@@ -8,3 +8,4 @@ ql-20260911-030-bad4 | guard 白名单收口：git branch 整类只读放行改�
 | 2026-11-14 | 2026-11-14-scan-incremental | worktree-guard 新增 mode='scan-incremental' 白名单分支（增量 scan 重生成面放行/外照拦——D-006；存量 guard 与 mode='scan-refresh' 分支零改动） |
 | 2026-11-23 | 2026-11-23-worktree-fallback-consent | 主仓 worktree 降级改显式同意 |
 | 2026-11-28 | 2026-11-28-file-write-optimistic-lock | spec 文档写入层乐观锁 hook |
+| 2026-11-28 | 2026-11-28-file-guard-kill-switch | file-guard 补逃生阀 |

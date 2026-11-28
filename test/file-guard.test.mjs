@@ -215,6 +215,74 @@ console.log('\n--- D. FR-04 hook 集成 ---')
   assert(!notMonitored.stderr.includes('stale-read blocked'), '非监控路径不由 file-guard 拦截（乐观锁零干扰）')
 }
 
+// ── E. FR-01 逃生阀（库函数层）──
+console.log('\n--- E. 逃生阀（库函数层） ---')
+{
+  const root = makeSpecRoot('e1')
+  const doc = join(root, 'changes', 'demo', 'x.md')
+  writeFileSync(doc, 'v1\n')
+  process.env.SILLYSPEC_DISABLE_HOOKS = '1'
+  try {
+    const r = recordRead({ specRoot: root, sessionId: 'kill', filePath: doc })
+    assert(r.recorded === false && r.reason === 'disabled', '逃生阀：recordRead 不记录（reason=disabled）')
+    assert(!existsSync(baselinePath(root, 'kill')), '逃生阀：未产生基线文件')
+    writeFileSync(doc, 'v2\n')
+    assert(checkBeforeWrite({ specRoot: root, sessionId: 'kill', filePath: doc }).block === false, '逃生阀：checkBeforeWrite 不拦截')
+  } finally {
+    delete process.env.SILLYSPEC_DISABLE_HOOKS
+  }
+  process.env.SILLYSPEC_DISABLE_HOOKS = '0'
+  try {
+    recordRead({ specRoot: root, sessionId: 'kill2', filePath: doc })
+    writeFileSync(doc, 'v3\n')
+    assert(checkBeforeWrite({ specRoot: root, sessionId: 'kill2', filePath: doc }).block === true, '非 1 值：仍正常拦截')
+  } finally {
+    delete process.env.SILLYSPEC_DISABLE_HOOKS
+  }
+}
+
+// ── F. FR-02 逃生阀下 hook 入口短路 ──
+console.log('\n--- F. 逃生阀（hook 入口层） ---')
+{
+  const repoRoot = join(tmpRoot, 'f1')
+  const root = join(repoRoot, '.sillyspec')
+  mkdirSync(join(root, 'changes', 'demo'), { recursive: true })
+  const doc = join(root, 'changes', 'demo', 'y.md')
+  writeFileSync(doc, 'v1\n')
+  const preHook = join(process.cwd(), 'src', 'hooks', 'claude-pre-tool-use.cjs')
+  const postHook = join(process.cwd(), 'src', 'hooks', 'claude-post-tool-use.cjs')
+  // 造脏：读基线 → 他人改写
+  spawnSync(process.execPath, [postHook], {
+    input: JSON.stringify({ session_id: 'kill-hook', cwd: repoRoot, tool_name: 'Read', tool_input: { file_path: doc } }),
+    cwd: repoRoot, encoding: 'utf8', timeout: 20000,
+  })
+  writeFileSync(doc, 'v2-written-by-other\n')
+  const r = spawnSync(process.execPath, [preHook], {
+    input: JSON.stringify({ session_id: 'kill-hook', cwd: repoRoot, tool_name: 'Write', tool_input: { file_path: doc, content: 'x' } }),
+    cwd: repoRoot, encoding: 'utf8', timeout: 20000,
+    env: { ...process.env, SILLYSPEC_DISABLE_HOOKS: '1' },
+  })
+  assert(r.status === 0, '逃生阀：pre hook 短路放行（exit 0）')
+  assert(!String(r.stderr || '').includes('请重读后再写'), '逃生阀：无拦截文案')
+}
+
+// ── G. 跨仓编辑不被 cwd 项目的流程门误拦 ──
+console.log('\n--- G. 跨仓编辑 ---')
+{
+  const repoA = join(tmpRoot, 'g-a')
+  mkdirSync(join(repoA, '.sillyspec', '.runtime', 'state'), { recursive: true })
+  const repoB = join(tmpRoot, 'g-b')
+  mkdirSync(join(repoB, '.sillyspec', 'changes', 'demo'), { recursive: true })
+  const target = join(repoB, '.sillyspec', 'changes', 'demo', 'z.md')
+  writeFileSync(target, 'v1\n')
+  const preHook = join(process.cwd(), 'src', 'hooks', 'claude-pre-tool-use.cjs')
+  const r = spawnSync(process.execPath, [preHook], {
+    input: JSON.stringify({ session_id: 'cross', cwd: repoA, tool_name: 'Write', tool_input: { file_path: target, content: 'v2\n' } }),
+    cwd: repoA, encoding: 'utf8', timeout: 20000,
+  })
+  assert(r.status === 0, `跨仓编辑不被 cwd 项目流程门拦（exit 0，实得 ${r.status}）`)
+}
+
 try { rmSync(tmpRoot, { recursive: true, force: true }) } catch { /* 清理 best-effort */ }
 console.log(`\n${failures === 0 ? '✅ 全部通过' : `❌ ${failures} 项失败`}`)
 process.exit(failures === 0 ? 0 : 1)

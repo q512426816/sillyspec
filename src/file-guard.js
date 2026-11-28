@@ -132,10 +132,19 @@ function hashFileContent(absPath) {
 }
 
 /**
+ * 逃生阀（与 worktree-guard 同名同口径，2026-11-28-file-guard-kill-switch）：
+ * `SILLYSPEC_DISABLE_HOOKS=1` 精确匹配时整体关闭写入层保护。入口层亦短路。
+ */
+export function isGuardDisabled() {
+  return process.env.SILLYSPEC_DISABLE_HOOKS === '1'
+}
+
+/**
  * 记录一次读取基线（PostToolUse(Read) 消费）。
  * @returns {{ recorded: boolean, reason?: string }}
  */
 export function recordRead({ specRoot, sessionId, filePath, now = Date.now(), prefixes } = {}) {
+  if (isGuardDisabled()) return { recorded: false, reason: 'disabled' }
   try {
     const list = prefixes || resolveMonitorPrefixes(specRoot)
     if (!isMonitoredPath(specRoot, filePath, list)) return { recorded: false, reason: 'not-monitored' }
@@ -160,6 +169,7 @@ export function recordRead({ specRoot, sessionId, filePath, now = Date.now(), pr
  *   block=true 仅当「路径在监控面 + 有基线 + 当前盘面 hash 与基线不一致」。
  */
 export function checkBeforeWrite({ specRoot, sessionId, filePath, prefixes } = {}) {
+  if (isGuardDisabled()) return { block: false }
   try {
     const list = prefixes || resolveMonitorPrefixes(specRoot)
     if (!isMonitoredPath(specRoot, filePath, list)) return { block: false }

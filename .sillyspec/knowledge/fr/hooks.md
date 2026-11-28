@@ -57,3 +57,90 @@ created_at: 2026-09-29T07:47:04.323Z
 - 场景：默认场景 — Given 测试 相关模块就绪；When 既有测试全绿（worktree-guard 相关用例如断言旧文案；Then 按新口径适配）
 全文：.sillyspec/changes/archive/2026-09-29-skill-prompt-retire/requirements.md#FR-05
 最近确认：9a44c32586586969def3262a1e5de06919bb08b5
+
+## FR-hooks-006 recordRead 与 checkBeforeWrite 在 SILLYSPEC_DISABLE_HOOKS=1 时直接放行/不记录
+变更：2026-11-28-file-guard-kill-switch
+状态：active
+摘要：逃生阀关闭记录；逃生阀关闭拦截；非 1 值不生效
+场景正文：
+- 场景：逃生阀关闭记录 — Given 设置 `SILLYSPEC_DISABLE_HOOKS=1`，When 执行 recordRead，Then 不产生基线文件，返回 reason=disable
+- 场景：逃生阀关闭拦截 — Given 设置该变量且文件读后已被改写，When 执行 checkBeforeWrite，Then 返回 block=false（不拦截）。
+- 场景：非 1 值不生效 — Given 设置 `SILLYSPEC_DISABLE_HOOKS=0`，When 执行 checkBeforeWrite 且文件被改写，Then 仍返回 block=tr
+全文：.sillyspec/changes/archive/2026-11-28-file-guard-kill-switch/requirements.md#FR-01
+最近确认：4e819e00c9cb18083bc9026c003583357f3da753
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-file-guard-kill-switch:flow:测试绑定FR-01
+  tests: test/file-guard.test.mjs「逃生阀：recordRead 不记录 / checkBeforeWrite 不拦截 / 非 1 值不生效」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-file-guard-kill-switch
+  status: active
+
+## FR-hooks-007 两个 hook 入口在该变量下不做任何读写与校验
+变更：2026-11-28-file-guard-kill-switch
+状态：active
+摘要：入口短路
+场景正文：
+- 场景：入口短路 — Given 设置该变量，When 任一 hook 被调用（含本会被拦的改写场景），Then exit 0 且 stderr 无拦截文案。
+全文：.sillyspec/changes/archive/2026-11-28-file-guard-kill-switch/requirements.md#FR-02
+最近确认：4e819e00c9cb18083bc9026c003583357f3da753
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-file-guard-kill-switch:flow:测试绑定FR-02
+  tests: test/file-guard.test.mjs「逃生阀：pre/post hook 入口短路（exit 0 且无拦截文案）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-file-guard-kill-switch
+  status: active
+
+## FR-hooks-008 hook 入口按目标文件所属项目判定，跨仓编辑不被当前项目流程门误拦
+变更：2026-11-28-file-guard-kill-switch
+状态：active
+摘要：跨仓编辑放行；同仓编辑行为不变
+场景正文：
+- 场景：跨仓编辑放行 — Given 会话 cwd 在仓 A（无活跃流程），When 写入仓 B 的 `.sillyspec/` 下文件，Then 不被仓 A 的流程门拦截。
+- 场景：同仓编辑行为不变 — Given 目标文件属于 cwd 项目，When 写入，Then worktree-guard 判定与现状完全一致。
+全文：.sillyspec/changes/archive/2026-11-28-file-guard-kill-switch/requirements.md#FR-04
+最近确认：4e819e00c9cb18083bc9026c003583357f3da753
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-file-guard-kill-switch:flow:测试绑定FR-04
+  tests: test/file-guard.test.mjs「跨仓编辑不被 cwd 项目流程门拦」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-file-guard-kill-switch
+  status: active
+
+## FR-hooks-009 既有 file-guard 测试全绿，新增逃生阀用例
+变更：2026-11-28-file-guard-kill-switch
+状态：active
+摘要：测试与 lint 通过
+场景正文：
+- 场景：测试与 lint 通过 — Given 本变更落地，When 运行 file-guard 测试与仓内 lint，Then 全部通过。
+全文：.sillyspec/changes/archive/2026-11-28-file-guard-kill-switch/requirements.md#FR-03
+最近确认：4e819e00c9cb18083bc9026c003583357f3da753
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-file-guard-kill-switch:flow:测试绑定FR-03
+  tests: test/file-guard.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-file-guard-kill-switch
+  status: active

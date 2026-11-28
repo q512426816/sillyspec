@@ -31,3 +31,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：docs/file-write-optimistic-lock.md, src/file-guard.js, src/hooks/claude-post-tool-use.cjs, src/hooks/claude-pre-tool-use.cjs, test/file-guard.test.mjs, test/hub08-spec-sync-conflict.test.mjs
 最近确认：2c560803290281d6ba139bb1750f3df7aa594059
 理由：问题：repo-native 模式下 daemon 与 CLI 共用同一物理 spec 树，多个 agent 会话各自按上下文里的旧快照整文件 Write，互不感知（Claude 内置的 stale-read 校验只覆盖 Edit，不覆盖 Write 全文件覆盖，且 Codex 等引擎无此校验）。下行通道仲裁（2026-11-28-spec-downstream-write-arbitration）只防「同步通道覆盖」，防不了「另一个 agent 直接写」。 方案：**乐观锁放在 hook 层**，用「读取时记录 hash → 写入前比对」的标准乐观并发控制。三块改动： 1. 新增 `src/file-guard.js`（ESM 纯逻辑 + 状态读写）：`recordRead()` 在 PostToolUse(Read) 后把「路径 → sha256」写进 `specRoot/.runtime/state/file-read-baseline-<session_id>.json`；`checkBeforeWrite()` 在写前比对当前盘面 hash 与基线，不一致返回 block + 原因。只监控 `specRoot` 前缀（默认 `.sillyspec/`），避免全仓 hook 开销。 2. 新增 `src/hooks/claude-post-tool-use.cjs`（PostToolUse 入口，matcher `Read`）：调 recordRead，全程 fail-open。 3. 改 `src/hooks/claude-pre-tool-use.cjs`：在既有 worktree-guard 判定**之后**追加 file-guard 判定（worktree 拦截优先，行为零回归），file-guard 异常一律放行并留痕。 为什么不放在同步层：同步层只能事后发现「服务器/本地不一致」；写入层的窗口是「agent 读到写」这几分钟，只有写前拦截才能阻止覆盖本身。为什么用会话级基线文件而不是内存：hook 每次是独立进程，跨调用只能靠文件；`session_id` 由 Claude Code 注入，天然隔离并行会话。
+
+## D-hooks-003@v1 2026-11-28-file-guard-kill-switch——问题：`2026-11-28-file-write-optimistic-lock` 落地时 file-guard 没有逃生阀——`worktree-guard
+状态：implemented
+变更：2026-11-28-file-guard-kill-switch
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-28-file-guard-kill-switch/design.md
+文件：src/file-guard.js, src/hooks/claude-post-tool-use.cjs, src/hooks/claude-pre-tool-use.cjs, test/file-guard.test.mjs
+最近确认：4e819e00c9cb18083bc9026c003583357f3da753
+理由：问题：`2026-11-28-file-write-optimistic-lock` 落地时 file-guard 没有逃生阀——`worktree-guard.js:1047` 有 `SILLYSPEC_DISABLE_HOOKS === '1'` 短路，file-guard 没对齐。把乐观锁装到用户级（覆盖所有工作区）前必须先有统一关闭方式，否则误拦时只能手改 settings.json。 改法（三处，共约 10 行）：`src/file-guard.js` 的 `recordRead` / `checkBeforeWrite` 开头加环境变量短路；两个 hook 入口在解析 stdin 之前判断并 exit 0（入口级短路，省掉模块加载与状态读写开销）。口径与 worktree-guard 逐字一致（精确匹配字符串 `1`）。 **执行期补入（FR-04，实测暴露）**：把 hook 装到本仓后立刻发现——在 multi-agent-platform 会话里编辑 sillyspec 仓文件时，worktree-guard 按 **cwd 项目**（multi-agent-platform，无活跃流程）判定，把跨仓编辑误拦。多仓并行是平台常态，此缺陷会直接卡死跨仓工作。修法：pre hook 解析目标文件所属 specRoot，与 cwd 项目的 specRoot 不同则跳过 worktree-guard（其保护面是当前项目），file-guard 按目标文件所属 specRoot 校验；post hook 同理按目标文件解析。同仓行为逐字节不变。

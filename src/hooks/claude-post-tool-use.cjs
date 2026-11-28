@@ -38,6 +38,9 @@ function findSpecRoot(startDir) {
 }
 
 async function main() {
+  // 逃生阀（2026-11-28-file-guard-kill-switch）：与 worktree-guard 同名口径，直接放行。
+  if (process.env.SILLYSPEC_DISABLE_HOOKS === '1') process.exit(0)
+
   let input = ''
   try {
     input = await readStdin()
@@ -61,7 +64,8 @@ async function main() {
   const filePath = toolInput.file_path || toolInput.filePath
   if (!filePath) process.exit(0)
 
-  const specRoot = findSpecRoot(parsed.cwd || process.cwd())
+  // specRoot 按**目标文件**所属项目解析（跨项目读取也要记到正确项目），找不到回落 cwd。
+  const specRoot = findSpecRoot(path.dirname(filePath)) || findSpecRoot(parsed.cwd || process.cwd())
   if (!specRoot) process.exit(0)
 
   try {

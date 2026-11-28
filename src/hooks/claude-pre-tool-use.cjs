@@ -48,6 +48,12 @@ async function main() {
     process.exit(0)
   }
 
+  // 逃生阀（2026-11-28-file-guard-kill-switch）：与 worktree-guard 同名口径，直接放行。
+  if (process.env.SILLYSPEC_DISABLE_HOOKS === '1') {
+    console.error('[sillyspec-hook] SILLYSPEC_DISABLE_HOOKS=1：hook 保护已临时关闭')
+    process.exit(0)
+  }
+
   // 解析 Claude Code hook 输入格式
   // 格式：{ tool_name: string, tool_input: { ... } }
   const toolName = parsed.tool_name || parsed.tool || ''
@@ -96,7 +102,13 @@ async function main() {
     process.exit(0)
   }
 
-  const result = shouldBlock(opts)
+  // 跨项目编辑（2026-11-28-file-guard-kill-switch）：worktree-guard 的保护面是「当前项目」，
+  // 目标文件若属于另一个仓（多仓并行会话常见），不能按本项目流程门误拦——跳过 worktree 判定，
+  // 仅由下方 file-guard 按目标文件所属 specRoot 做乐观锁校验。
+  const targetSpecRoot = opts.filePath ? findSpecRoot(path.dirname(opts.filePath)) : null
+  const cwdSpecRoot = findSpecRoot(parsed.cwd || process.cwd())
+  const crossProject = Boolean(targetSpecRoot && cwdSpecRoot && targetSpecRoot !== cwdSpecRoot)
+  const result = crossProject ? { blocked: false } : shouldBlock(opts)
 
   if (result.blocked) {
     // 输出错误信息（Claude Code 会显示给 agent）
@@ -113,7 +125,7 @@ async function main() {
     if (opts.filePath) targets.push(opts.filePath)
     if (Array.isArray(opts.filePaths)) targets.push(...opts.filePaths)
     if (targets.length > 0) {
-      const specRoot = findSpecRoot(parsed.cwd || process.cwd())
+      const specRoot = findSpecRoot(path.dirname(targets[0])) || findSpecRoot(parsed.cwd || process.cwd())
       if (specRoot) {
         try {
           const fg = await import('../file-guard.js')
