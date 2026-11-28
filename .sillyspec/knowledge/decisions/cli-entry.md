@@ -309,3 +309,12 @@ supersedes：D-010@v1
 文件：src/flow.js, src/index.js, src/run/shared.js, test/flow-help-flag.test.mjs, test/uninit-cwd-gate.test.mjs
 最近确认：bbd0bd2171b3656b97a3b2074e6ee933bf7e1e4e
 理由：cmdFlow 此前只按 args[0] 分发，`--help` 留在 rest 里无人消费：start 分支以 `getFlag('--change') || <日期>-flow-<随机>` 生成临时名并一路走到需求清晰度门，其余子命令则报「需 --change <名>」。修法是在 cmdFlow 入口（算出 sub/rest 之后、平台 spec 根解析之前）加一道帮助短路：识别「子命令带 --help / -h」「flow --help / -h」「flow help [子命令]」三种形态，打印用法到 stdout 后正常返回。用法行由新的纯函数生成——八个子命令各一行，旗标按 cmdFlow 实际消费的集合枚举；start 的 `--input` 照抄形态与预段同意门提示抽成共享行组，兜底分支照旧打印同一份，stderr 文本与退出码 2 逐字不变。实现期发现 CLI 入口还有一道更靠前的关卡——未初始化目录门先于命令分发，会让帮助请求在未初始化目录被拦成报错；由于帮助零副作用，给该门加一个由调用方按命令声明的「帮助请求」入参（仅 flow 族声明），放行到命令层打印用法。
+
+## D-cli-entry-020@v1 2026-11-28-dirty-gate-deliverable-scope——三刀修复「平台用户被迫提交才能归档」：A `collectFreezeFiles` 增 `declaredPaths` 参数，dirty 缺口按 design
+状态：implemented
+变更：2026-11-28-dirty-gate-deliverable-scope
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-28-dirty-gate-deliverable-scope/design.md
+文件：.gitignore, src/flow-parity.js, src/flow-preflight.js, src/flow.js, test/closeout-noise-fix.test.mjs, test/dirty-gate-deliverable-scope.test.mjs, test/review-anchor-annotation-tolerance.test.mjs
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+理由：三刀修复「平台用户被迫提交才能归档」：A `collectFreezeFiles` 增 `declaredPaths` 参数，dirty 缺口按 design 交付面收窄——面外（与本变更无关的本地工作）归 `dirtyOutsideFace` 降 advisory 放行，面内仍硬阻断；预检与权威门同调此函数（单一源防漂移）。B 两处阻断提示的三选一把 `--accept-dirty-gap`（无损出口）提为①。C `flow start` 横幅与断点①提示的「交付纪律」按仓形态条件化：worktree 自动并入无需提交 / 共享仓三选一 / `.sillyspec` 被 gitignore 的仓勾选证据走 `task-ticks.jsonl`/`review.json` 侧车、禁止 `git add` 被忽略路径。 **证据**：会话导出 `非智能产线检验_5c6d0de2`（2026-11-25）——交付纪律单一路径文案（`src/flow.js:1238-1240`/`:824`）是「必须提交」的直接来源；其仓 `.sillyspec` gitignore 下 `git add` 撞 `paths are ignored` 2 次，tasks.md 提交指引不可执行。

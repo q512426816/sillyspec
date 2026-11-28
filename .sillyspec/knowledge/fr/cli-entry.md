@@ -12726,3 +12726,150 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-28-spec-downstream-write-arbitration
   status: active
+
+## FR-cli-entry-671 共享主仓：dirty 缺口全在 design 交付面外 → 不阻断，advisory 留痕后放行
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：交付面外 dirty 放行
+场景正文：
+- 场景：交付面外 dirty 放行 — Given 共享主仓、design 文件变更清单含 `src/a.js`、工作区 dirty 仅 `docs/note.md`（面外）；When `flow done`；Then 不 exit 1，输出含「交付面外」语义的 advisory 行，patch 照常冻结、归档继续
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-01
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-01
+  tests: test/dirty-gate-deliverable-scope.test.mjs「面外 dirty 降 advisory 放行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
+
+## FR-cli-entry-672 共享主仓：dirty 缺口含 design 交付面内文件 → 仍硬阻断 exit 1（原语义不变）
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：交付面内 dirty 阻断
+场景正文：
+- 场景：交付面内 dirty 阻断 — Given 共享主仓、design 清单含 `src/a.js`、dirty 含 `src/a.js`；When `flow done`；Then exit 1，提示三选一处置
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-02
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-02
+  tests: test/dirty-gate-deliverable-scope.test.mjs「面内 dirty 仍硬阻断」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
+
+## FR-cli-entry-673 design.md 清单缺失或不可解析 → 维持原硬阻断（fail-closed 不降级）
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：清单缺失 fail-closed
+场景正文：
+- 场景：清单缺失 fail-closed — Given 共享主仓、design.md 无文件变更清单节、存在 dirty；When `flow done`；Then exit 1（同改动前行为逐字一致）
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-03
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-03
+  tests: test/dirty-gate-deliverable-scope.test.mjs「清单缺失 fail-closed」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
+
+## FR-cli-entry-674 独占树（worktree / --freeze-dirty）行为逐字不变
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：worktree 独占零影响
+场景正文：
+- 场景：worktree 独占零影响 — Given 会话专属 worktree、任意 dirty；When `flow done`；Then 未提交文件全部入冻（既有 🔒 行），无新增告警/判定
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-04
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-04
+  tests: test/dirty-gate-deliverable-scope.test.mjs「独占树行为不变」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
+
+## FR-cli-entry-675 报错三选一顺序：--accept-dirty-gap 第一、--freeze-dirty 第二、提交第三
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：提示顺序
+场景正文：
+- 场景：提示顺序 — Given 共享主仓 hard block 触发；When 读 stderr；Then 首个选项为 `--accept-dirty-gap`，提交列第三
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-05
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-05
+  tests: test/dirty-gate-deliverable-scope.test.mjs「三选一顺序」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
+
+## FR-cli-entry-676 交付纪律 prompt 按仓形态条件化（平台用户「必须提交」文案源头修复）
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：gitignore 仓文案
+场景正文：
+- 场景：gitignore 仓文案 — Given `.sillyspec` 在 .gitignore 的仓；When `flow start`；Then 横幅明确「勾选证据走侧车，勿 git add 被忽略路径」，且不出现「唯一路径=提交」的表述
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-06
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-06
+  tests: test/flow-protocol.test.mjs「交付纪律行仍在场」 | test/tick-loop-nudge.test.mjs「交付纪律条件化文案（同步更新）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
+
+## FR-cli-entry-677 新增测试覆盖上述分支，既有 dirty 门/文案测试同步更新并全绿
+变更：2026-11-28-dirty-gate-deliverable-scope
+状态：active
+摘要：测试面
+场景正文：
+- 场景：测试面 — Given 本变更测试文件；When `node --test`；Then 新增用例全绿且既有 dirty 门/flow-protocol 测试全绿
+全文：.sillyspec/changes/archive/2026-11-28-dirty-gate-deliverable-scope/requirements.md#FR-07
+最近确认：c6e66125311beae38a0cc952c9601302953298c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-dirty-gate-deliverable-scope:flow:测试绑定FR-07
+  tests: test/closeout-noise-fix.test.mjs | test/dirty-gate-deliverable-scope.test.mjs | test/flow-done-preflight.test.mjs「既有面零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-dirty-gate-deliverable-scope
+  status: active
