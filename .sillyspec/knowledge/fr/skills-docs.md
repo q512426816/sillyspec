@@ -1750,3 +1750,31 @@ created_at: 2026-10-15T01:21:44.811Z
 - 场景：默认场景 — Given CLAUDE.md、AGENTS.md、.claude/skills/（sillyspec-archive/flow/commit 等）、docs/sillys；When 涉及「变更文档随提交入库/归档件提交」的惯例措辞与动作指引；Then 改写为按 doc_tracking 条件执行（repo 值才入库/提交归档件），与 CLI 实际行为一致
 全文：.sillyspec/changes/archive/2026-11-27-changes-dir-platform-default/requirements.md#FR-06
 最近确认：f9086f027c622b68172f5961ce3a5f6930412512
+
+## FR-skills-docs-097 git check-ignore .sillyspec.local.yaml.bak 退出码为 0（被忽略）
+变更：2026-11-29-cred-bak-ignore
+状态：active
+摘要：主路径；恢复失败残留备份不被暂存
+场景正文：
+- 场景：主路径 — Given .gitignore 已含 `*.local.yaml.bak` 规则；When 执行 `git check-ignore -v .sillyspec.local.yaml.bak`；Then 退出码 0，输出命中 `.gitignore:<行号>:*.local.yaml.bak`
+- 场景：恢复失败残留备份不被暂存 — Given `platform pull --spec --force` 在 sync.js:2081 兜底也失败，含 token 的 `.sillyspec.local.；When 任意会话执行目录级 `git add .`（即便违反仓纪律）；Then 该文件不进入暂存区，`git status --short` 不列出它
+全文：.sillyspec/changes/archive/2026-11-29-cred-bak-ignore/requirements.md#FR-01
+最近确认：8de7b4369617ab6b2f42a6605da25ea78cca7ff4
+
+## FR-skills-docs-098 临时创建 .sillyspec.local.yaml.bak 后 npm pack --dry-run 清单不含该文件（验证后删除临时文件）
+变更：2026-11-29-cred-bak-ignore
+状态：active
+摘要：发布打包排除残留备份
+场景正文：
+- 场景：发布打包排除残留备份 — Given 仓根存在临时文件 `.sillyspec.local.yaml.bak`；When 执行 `npm pack --dry-run`；Then 清单不含 `.sillyspec.local.yaml.bak`，验证后删除该临时文件
+全文：.sillyspec/changes/archive/2026-11-29-cred-bak-ignore/requirements.md#FR-02
+最近确认：8de7b4369617ab6b2f42a6605da25ea78cca7ff4
+
+## FR-skills-docs-099 .gitignore/.npmignore 规则用 glob *.local.yaml.bak，覆盖 --spec-dir 自定义命名的备份文件
+变更：2026-11-29-cred-bak-ignore
+状态：active
+摘要：自定义 spec-dir 的备份同样被忽略
+场景正文：
+- 场景：自定义 spec-dir 的备份同样被忽略 — Given 用户以 `--spec-dir foo/spec` 运行，备份落为 `foo/spec.local.yaml.bak`；When 执行 `git check-ignore -v foo/spec.local.yaml.bak`；Then 退出码 0
+全文：.sillyspec/changes/archive/2026-11-29-cred-bak-ignore/requirements.md#FR-03
+最近确认：8de7b4369617ab6b2f42a6605da25ea78cca7ff4
