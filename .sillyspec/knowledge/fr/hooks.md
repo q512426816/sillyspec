@@ -144,3 +144,66 @@ created_at: 2026-09-29T07:47:04.323Z
   confirmed_at: null
   source_change: 2026-11-28-file-guard-kill-switch
   status: active
+
+## FR-hooks-010 cwd 项目无 .sillyspec 时 pre hook 直接放行（不做 worktree-guard 与 file-guard 判定）
+变更：2026-11-28-hook-non-sillyspec-passthrough
+状态：active
+摘要：非 SillySpec 项目写入放行
+场景正文：
+- 场景：非 SillySpec 项目写入放行 — Given cwd 项目无 .sillyspec，When 对项目内源码执行 Write/Edit，Then exit 0 放行。
+全文：.sillyspec/changes/archive/2026-11-28-hook-non-sillyspec-passthrough/requirements.md#FR-01
+最近确认：fa4d6cc9057586363aca547ef6d956d51b5c054d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-hook-non-sillyspec-passthrough:flow:测试绑定FR-01
+  tests: test/file-guard.test.mjs「非 SillySpec 项目写入放行（exit 0）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-hook-non-sillyspec-passthrough
+  status: active
+
+## FR-hooks-011 post hook 无 specRoot 时保持现有放行行为
+变更：2026-11-28-hook-non-sillyspec-passthrough
+状态：active
+摘要：无 specRoot 不记录
+场景正文：
+- 场景：无 specRoot 不记录 — Given 目标文件所在项目无 .sillyspec，When PostToolUse(Read) 触发，Then exit 0 且不产生状态文件。
+全文：.sillyspec/changes/archive/2026-11-28-hook-non-sillyspec-passthrough/requirements.md#FR-02
+最近确认：fa4d6cc9057586363aca547ef6d956d51b5c054d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-hook-non-sillyspec-passthrough:flow:测试绑定FR-02
+  tests: test/file-guard.test.mjs「无 specRoot 不记录基线」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-hook-non-sillyspec-passthrough
+  status: active
+
+## FR-hooks-012 既有 file-guard 测试全绿，新增穿越用例
+变更：2026-11-28-hook-non-sillyspec-passthrough
+状态：active
+摘要：测试与 lint 通过
+场景正文：
+- 场景：测试与 lint 通过 — Given 本变更落地，When 运行 file-guard 测试与仓内 lint，Then 全部通过。
+全文：.sillyspec/changes/archive/2026-11-28-hook-non-sillyspec-passthrough/requirements.md#FR-03
+最近确认：fa4d6cc9057586363aca547ef6d956d51b5c054d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-28-hook-non-sillyspec-passthrough:flow:测试绑定FR-03
+  tests: test/file-guard.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-28-hook-non-sillyspec-passthrough
+  status: active

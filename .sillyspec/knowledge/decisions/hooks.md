@@ -40,3 +40,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/file-guard.js, src/hooks/claude-post-tool-use.cjs, src/hooks/claude-pre-tool-use.cjs, test/file-guard.test.mjs
 最近确认：4e819e00c9cb18083bc9026c003583357f3da753
 理由：问题：`2026-11-28-file-write-optimistic-lock` 落地时 file-guard 没有逃生阀——`worktree-guard.js:1047` 有 `SILLYSPEC_DISABLE_HOOKS === '1'` 短路，file-guard 没对齐。把乐观锁装到用户级（覆盖所有工作区）前必须先有统一关闭方式，否则误拦时只能手改 settings.json。 改法（三处，共约 10 行）：`src/file-guard.js` 的 `recordRead` / `checkBeforeWrite` 开头加环境变量短路；两个 hook 入口在解析 stdin 之前判断并 exit 0（入口级短路，省掉模块加载与状态读写开销）。口径与 worktree-guard 逐字一致（精确匹配字符串 `1`）。 **执行期补入（FR-04，实测暴露）**：把 hook 装到本仓后立刻发现——在 multi-agent-platform 会话里编辑 sillyspec 仓文件时，worktree-guard 按 **cwd 项目**（multi-agent-platform，无活跃流程）判定，把跨仓编辑误拦。多仓并行是平台常态，此缺陷会直接卡死跨仓工作。修法：pre hook 解析目标文件所属 specRoot，与 cwd 项目的 specRoot 不同则跳过 worktree-guard（其保护面是当前项目），file-guard 按目标文件所属 specRoot 校验；post hook 同理按目标文件解析。同仓行为逐字节不变。
+
+## D-hooks-004@v1 2026-11-28-hook-non-sillyspec-passthrough——问题：pre hook 无条件加载 worktree-guard；非 SillySpec 项目（无 .sillyspec）里没有「活跃流程」概念，shouldB
+状态：implemented
+变更：2026-11-28-hook-non-sillyspec-passthrough
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-28-hook-non-sillyspec-passthrough/design.md
+文件：src/hooks/claude-post-tool-use.cjs, src/hooks/claude-pre-tool-use.cjs, test/file-guard.test.mjs
+最近确认：fa4d6cc9057586363aca547ef6d956d51b5c054d
+理由：问题：pre hook 无条件加载 worktree-guard；非 SillySpec 项目（无 .sillyspec）里没有「活跃流程」概念，shouldBlock 一律按「无活跃流程」拦截源码写入。装到用户级后本机所有项目都会中招（2026-11-28 实测：临时目录无 .sillyspec 写 app.js 得 exit 2）。 改法：pre hook 在加载 worktree-guard 前解析 cwd 项目的 specRoot；为 null（非 SillySpec 项目）直接 exit 0。post hook 已有 specRoot null 放行分支，补测试锁定。

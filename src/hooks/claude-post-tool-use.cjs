@@ -25,11 +25,16 @@
 const fs = require('fs')
 const path = require('path')
 
-/** 从 cwd 向上找 spec 根（原则同 pre hook：有 .sillyspec 的最近祖先）。 */
+/**
+ * 从 startDir 向上找 spec 根（同 pre hook：命中的 .sillyspec 必须与 .git 同目录，
+ * 防家目录/临时目录里的遗留 .sillyspec 误判整棵子树）。
+ */
 function findSpecRoot(startDir) {
   let dir = path.resolve(startDir || process.cwd())
   for (let i = 0; i < 12; i++) {
-    if (fs.existsSync(path.join(dir, '.sillyspec'))) return path.join(dir, '.sillyspec')
+    const hasSs = fs.existsSync(path.join(dir, '.sillyspec'))
+    const hasGit = fs.existsSync(path.join(dir, '.git'))
+    if (hasSs && hasGit) return path.join(dir, '.sillyspec')
     const parent = path.dirname(dir)
     if (parent === dir) break
     dir = parent

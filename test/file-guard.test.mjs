@@ -36,7 +36,10 @@ const sha = (s) => createHash('sha256').update(s).digest('hex')
 const tmpRoot = mkdtempSync(join(tmpdir(), `file-guard-${process.pid}-`))
 
 function makeSpecRoot(label) {
-  const root = join(tmpRoot, label, '.sillyspec')
+  const project = join(tmpRoot, label)
+  // findSpecRoot 要求 .sillyspec 与 .git 同目录（项目边界），夹具补 .git
+  mkdirSync(join(project, '.git'), { recursive: true })
+  const root = join(project, '.sillyspec')
   mkdirSync(join(root, 'changes', 'demo'), { recursive: true })
   mkdirSync(join(root, '.runtime', 'state'), { recursive: true })
   return root
@@ -245,6 +248,7 @@ console.log('\n--- E. 逃生阀（库函数层） ---')
 console.log('\n--- F. 逃生阀（hook 入口层） ---')
 {
   const repoRoot = join(tmpRoot, 'f1')
+  mkdirSync(join(repoRoot, '.git'), { recursive: true })
   const root = join(repoRoot, '.sillyspec')
   mkdirSync(join(root, 'changes', 'demo'), { recursive: true })
   const doc = join(root, 'changes', 'demo', 'y.md')
@@ -266,12 +270,37 @@ console.log('\n--- F. 逃生阀（hook 入口层） ---')
   assert(!String(r.stderr || '').includes('请重读后再写'), '逃生阀：无拦截文案')
 }
 
+// ── H. 非 SillySpec 项目穿越（用户级安装前提）──
+console.log('\n--- H. 非 SillySpec 项目穿越 ---')
+{
+  const plain = join(tmpRoot, 'plain-proj')
+  mkdirSync(join(plain, 'src'), { recursive: true })
+  const business = join(plain, 'src', 'app.js')
+  writeFileSync(business, 'code\n')
+  const preHook = join(process.cwd(), 'src', 'hooks', 'claude-pre-tool-use.cjs')
+  const r = spawnSync(process.execPath, [preHook], {
+    input: JSON.stringify({ session_id: 'plain', cwd: plain, tool_name: 'Write', tool_input: { file_path: business, content: 'x\n' } }),
+    cwd: plain, encoding: 'utf8', timeout: 20000,
+  })
+  assert(r.status === 0, `非 SillySpec 项目写入放行（exit 0，实得 ${r.status}）`)
+
+  const postHook = join(process.cwd(), 'src', 'hooks', 'claude-post-tool-use.cjs')
+  const r2 = spawnSync(process.execPath, [postHook], {
+    input: JSON.stringify({ session_id: 'plain', cwd: plain, tool_name: 'Read', tool_input: { file_path: business } }),
+    cwd: plain, encoding: 'utf8', timeout: 20000,
+  })
+  assert(r2.status === 0, '非 SillySpec 项目 Read 恒放行')
+  assert(!existsSync(join(plain, '.sillyspec')), '未凭空创建 .sillyspec（零污染）')
+}
+
 // ── G. 跨仓编辑不被 cwd 项目的流程门误拦 ──
 console.log('\n--- G. 跨仓编辑 ---')
 {
   const repoA = join(tmpRoot, 'g-a')
+  mkdirSync(join(repoA, '.git'), { recursive: true })
   mkdirSync(join(repoA, '.sillyspec', '.runtime', 'state'), { recursive: true })
   const repoB = join(tmpRoot, 'g-b')
+  mkdirSync(join(repoB, '.git'), { recursive: true })
   mkdirSync(join(repoB, '.sillyspec', 'changes', 'demo'), { recursive: true })
   const target = join(repoB, '.sillyspec', 'changes', 'demo', 'z.md')
   writeFileSync(target, 'v1\n')

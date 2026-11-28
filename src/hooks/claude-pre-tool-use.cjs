@@ -107,6 +107,10 @@ async function main() {
   // 仅由下方 file-guard 按目标文件所属 specRoot 做乐观锁校验。
   const targetSpecRoot = opts.filePath ? findSpecRoot(path.dirname(opts.filePath)) : null
   const cwdSpecRoot = findSpecRoot(parsed.cwd || process.cwd())
+  // 非 SillySpec 项目穿越（2026-11-28-hook-non-sillyspec-passthrough）：cwd 项目无 .sillyspec
+  // 时没有「流程」概念可言，guard 保护面不适用——整体放行（用户级安装后本机所有项目共用
+  // 本 hook，非 SillySpec 项目必须零影响）。
+  if (!cwdSpecRoot) process.exit(0)
   const crossProject = Boolean(targetSpecRoot && cwdSpecRoot && targetSpecRoot !== cwdSpecRoot)
   const result = crossProject ? { blocked: false } : shouldBlock(opts)
 
@@ -165,11 +169,20 @@ async function main() {
   process.exit(0)
 }
 
-/** 从 cwd 向上找 spec 根（有 .sillyspec 的最近祖先；找不到 → null）。 */
+/**
+ * 从 startDir 向上找 spec 根。
+ *
+ * 2026-11-28-hook-non-sillyspec-passthrough 收窄：命中的 `.sillyspec` 必须与 `.git`
+ * 同目录才算「项目根」——否则**家目录/临时目录**里遗留的 .sillyspec 会把其下所有目录
+ * 误判成 SillySpec 项目（实测 C:\Users\<user>\.sillyspec 存在，导致 temp 目录写文件被拦）。
+ * 无 .git 的 SillySpec 项目按「非 SillySpec」放行（安全侧失效，不阻塞用户）。
+ */
 function findSpecRoot(startDir) {
   let dir = path.resolve(startDir || process.cwd())
   for (let i = 0; i < 12; i++) {
-    if (fs.existsSync(path.join(dir, '.sillyspec'))) return path.join(dir, '.sillyspec')
+    const hasSs = fs.existsSync(path.join(dir, '.sillyspec'))
+    const hasGit = fs.existsSync(path.join(dir, '.git'))
+    if (hasSs && hasGit) return path.join(dir, '.sillyspec')
     const parent = path.dirname(dir)
     if (parent === dir) break
     dir = parent
