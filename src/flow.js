@@ -821,7 +821,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           `   勾选是收口证据面（逐格核提交 token/review.json）：做一件 → 勾一格（task tick 即时回显进度与下一任务）→ 继续下一条，勿攒一把勾；勾选修改与任务交付同一提交入库（pathspec 带上本变更 tasks.md——task tick 回显给现成命令）；`,
           `   任务拟法：收口/推送/发布类动作不单列 task（协议自身承担，成功标准照写 requirements）；确需单列的，勾选前先有消息预埋 task-NN token 的交付提交（回执类证据写进提交消息）。`,
           `   flow status --change ${change} 为自愿查看/恢复面（非协议必需，D-007 中间零必需交互；恢复时给下一任务指针与进度）。`,
-          `⚠️ 交付纪律：收口前交付代码显式 pathspec 提交——冻结件范围=baseline..HEAD，未提交不进审计件。`,
+          `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的 tasks.md 勾选证据走侧车（勿 git add 被忽略路径）。`,
           ``,
           `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
           ``,
@@ -1235,9 +1235,12 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `⚖️ 独立评审定档（flow done 按危险证据判，不看文件数）：高危承诺词/盲维实质作答/diff 危险`,
     `   原语/决策密度任一命中即需评审（届时会收到评审任务书，起子代理产出 review.json）；豁免`,
     `   也有 1/4 抽查采样。要强制/豁免可重启时带 --review / --no-review${reviewForce === true ? '（本变更已声明 --review）' : reviewForce === false ? '（本变更已声明 --no-review）' : ''}。`,
-    `⚠️ 交付纪律：收口前先把交付代码用显式 pathspec 提交（git add -- <文件> && git commit）——`,
-    `   patch 冻结件范围=baseline..HEAD 提交面，未提交的代码不进审计件（R16 评审 P2 实证）；`,
-    `   tasks.md 一并显式 pathspec 提交（勾选证据进 git 历史，勿 untracked 直至归档——R19 实证；task tick 回显会给现成命令）。`,
+    `⚠️ 交付纪律（按仓形态，2026-11-28-dirty-gate-deliverable-scope）：提交不是唯一路径——`,
+    `   · 会话专属 worktree：未提交交付自动并入冻结面，无需提交；`,
+    `   · 共享主仓未提交交付：三选一（收口提示会给出——--accept-dirty-gap 接受缺口 / --freeze-dirty 全归属 / 显式 pathspec 提交），`,
+    `     dirty 全在 design 交付面外时自动 advisory 放行；`,
+    `   · tasks.md 一并显式 pathspec 提交仅当 .sillyspec 可入库（勾选证据进 git 历史——R19 实证；task tick 回显会给现成命令）；`,
+    `     .sillyspec 被 gitignore 的仓：勾选证据走 task-ticks.jsonl / review.json 侧车，禁止 git add 被忽略路径（git 会以 paths are ignored 拒绝）。`,
     `✅ 任务面归你（工作分解契约，2026-10-07-thin-tasks-v3）：tasks.md 是你的工作队列——机器种子按真实实现路径改写`,
     `   （每行=可独立完成并当场验证的一步：做什么+怎么验证；增删改随意，保持 \`- [ ] task-NN:\` 行形态）；`,
     `   执行循环：对每个未勾行 Working on task N/M → 做一件 → 测试绿后当场勾这一格 → 下一行——CLI 以 checkbox 为进度状态机`,
@@ -1740,6 +1743,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 预检时点缺口数（2026-11-19-closeout-noise-fix 负面③）：null=预检未算（patchDone 守卫
       // 跳过/异常 fail-safe）；数值供 patch 子步权威门对比——数字增大时输出时点快照解释行。
       _preflightDirtyCount = (pre && typeof pre.dirtyCount === 'number') ? pre.dirtyCount : null
+      // FR-01 advisory 披露（预检侧与权威门同源，2026-11-28-dirty-gate-deliverable-scope）
+      if (pre && Array.isArray(pre.dirtyOutsideFace) && pre.dirtyOutsideFace.length > 0) {
+        console.log(`ℹ️ ${pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${pre.dirtyOutsideFace.slice(0, 5).join('、')}${pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
+      }
       if (pre.findings.length > 0) {
         console.error(`⛔ 收口预检未过——${pre.findings.length} 项阻断条件（fail-together 一次报全；实测未启动，处置后重跑同一条命令从断点续）：`)
         for (const f of pre.findings) {
@@ -1747,10 +1754,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             // 逐字复用 patch 子步权威门文案（防两路口径漂移——文案即契约面）；增量后缀同语义
             console.error(`   ▸ ${f.count} 个未提交交付文件未入冻结面${f.acceptedCount > 0 ? `（增量——另有 ${f.acceptedCount} 个已按签收免拦）` : ''}（共享主仓无法归属）——三选一：`)
             console.error(`⛔ 未提交交付缺口未显式处置——收口阻断（不归档；处置后重跑同一条命令从断点续）：`)
-            console.error(`   ① git commit 这些文件（信息尾缀带 (${change}) 或 （${change}）），重跑本命令——冻结面自动并入`)
-            console.error(`   ② 全部归属本变更：flow done --change ${change} --freeze-dirty`)
-            console.error(`   ③ 接受审计缺口：flow done --change ${change} --accept-dirty-gap`)
-            console.error(`   💡 快速通道：脏文件全属并行会话在途/运行残渣且不在本变更交付面时，直接重跑带 --accept-dirty-gap（显式 pathspec 提交面已隔离归属；属本变更的文件必须走①提交）`)
+            console.error(`   ① 接受审计缺口：flow done --change ${change} --accept-dirty-gap（缺口数随 change-patch.json 留痕，不丢证据）`)
+            console.error(`   ② 全部归属本变更：flow done --change ${change} --freeze-dirty（未提交文件全量并入冻结面）`)
+            console.error(`   ③ 先 git commit 这些文件（显式 pathspec，信息尾缀带 (${change})）后重跑——提交面自动并入`)
+            console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
             console.error(`   ④ 已知残渣固定忽略：.sillyspec/local.yaml 加 dirty_gate_ignore: <目录前缀>（单行逗号分隔，同 module_gate_ignore）`)
             console.error(`   ${f.files.slice(0, 3).join('、')}${f.files.length > 3 ? ' 等' : ''}`)
           } else if (f.id === 'orphan-face') {
@@ -2180,10 +2187,22 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         }
         const exclusive = exclusiveFrom != null
         let freeze = null
+        // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope FR-01~03）：design 文件变更清单
+        // 非空时面外 dirty 降 advisory；清单缺失/不可解析 → declaredPaths 空 → 原 fail-closed。
+        let _declaredFace = []
+        try {
+          const { parseFileChangeListDetailed } = await import('./change-list.js')
+          _declaredFace = parseFileChangeListDetailed(join(changeDir, 'design.md'))
+            .map((e) => String(e.path).replace(/^NEW:/, ''))
+            .filter((p) => p && !p.startsWith('.sillyspec/'))
+        } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
         try {
           const { collectFreezeFiles } = await import('./flow-parity.js')
-          freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive })
-        } catch { freeze = { files: [...committed], dirtyAdded: [], dirtyWarned: [] } }
+          freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: _declaredFace })
+        } catch { freeze = { files: [...committed], dirtyAdded: [], dirtyWarned: [], dirtyOutsideFace: [] } }
+        if (Array.isArray(freeze.dirtyOutsideFace) && freeze.dirtyOutsideFace.length > 0) {
+          console.log(`ℹ️ ${freeze.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（不影响冻结面，非本变更交付缺失）：${freeze.dirtyOutsideFace.slice(0, 5).join('、')}${freeze.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
+        }
         if (freeze.dirtyAdded.length > 0) {
           console.log(`🔒 ${exclusiveFrom === 'flag' ? '--freeze-dirty 显式声明' : '会话专属 worktree'}：${freeze.dirtyAdded.length} 个未提交交付文件一并入冻结面`)
         }
@@ -2222,10 +2241,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           }
           if (!freezeDirty && !acceptDirtyGap && !turbo) {
             console.error('⛔ 未提交交付缺口未显式处置——收口阻断（不归档；处置后重跑同一条命令从断点续）：')
-            console.error(`   ① git commit 这些文件（信息尾缀带 (${change}) 或 （${change}），重跑本命令——冻结面自动并入`)
-            console.error(`   ② 全部归属本变更：flow done --change ${change} --freeze-dirty`)
-            console.error(`   ③ 接受审计缺口：flow done --change ${change} --accept-dirty-gap`)
-            console.error(`   💡 快速通道：脏文件全属并行会话在途/运行残渣且不在本变更交付面时，直接重跑带 --accept-dirty-gap（显式 pathspec 提交面已隔离归属；属本变更的文件必须走①提交）`)
+            console.error(`   ① 接受审计缺口：flow done --change ${change} --accept-dirty-gap（缺口数随 change-patch.json 留痕，不丢证据）`)
+            console.error(`   ② 全部归属本变更：flow done --change ${change} --freeze-dirty（未提交文件全量并入冻结面）`)
+            console.error(`   ③ 先 git commit 这些文件（显式 pathspec，信息尾缀带 (${change})）后重跑——提交面自动并入`)
+            console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
             console.error(`   ④ 已知残渣固定忽略：.sillyspec/local.yaml 加 dirty_gate_ignore: <目录前缀>（单行逗号分隔，同 module_gate_ignore）`)
             reportMidFail('patch')
             process.exit(1)

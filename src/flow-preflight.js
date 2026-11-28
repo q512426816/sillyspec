@@ -33,6 +33,7 @@ import { gitQuiet } from './git-helper.js'
 export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false }) {
   const findings = []
   let dirtyCount = null
+  let dirtyOutsideFace = [] // FR-01 advisory 披露面（不阻断）
   const patchDone = st?.substeps?.patch === 'done'
   // ── dirty-gap / orphan-face 预判（镜像 patch 子步判定链）──
   if (!patchDone && st?.baseline_commit) {
@@ -50,8 +51,19 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       const { filterCommittedFace, collectFreezeFiles, scanOrphanFace } = await import('./flow-parity.js')
       const ownPrefix = `.sillyspec/changes/${change}/`
       const committed = filterCommittedFace(committedRaw, ownPrefix)
-      const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive })
+      // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope）：与权威门同源——design 文件
+      // 变更清单非空时面外 dirty 不进 dirtyWarned（不预拦）；清单缺失 → 空数组 → 原 fail-closed。
+      let declaredFace = []
+      try {
+        const { parseFileChangeListDetailed } = await import('./change-list.js')
+        const { join: pjoin } = await import('node:path')
+        declaredFace = parseFileChangeListDetailed(pjoin(specBase, 'changes', change, 'design.md'))
+          .map((e) => String(e.path).replace(/^NEW:/, ''))
+          .filter((p) => p && !p.startsWith('.sillyspec/'))
+      } catch { /* 清单缺失/不可解析 → 原行为 */ }
+      const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace })
       dirtyCount = freeze.dirtyWarned.length
+      dirtyOutsideFace = Array.isArray(freeze.dirtyOutsideFace) ? freeze.dirtyOutsideFace : []
       // 已签收面剔除镜像（2026-11-19-closeout-noise-fix 负面③）：--accept-dirty-gap 持久化签收
       // 清单（flow-state accept_dirty_gap.files）在预检同款生效——已签收面不预拦，增量面照拦
       // （与 patch 子步权威门同判定链，防两路口径漂移）。
@@ -71,7 +83,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       }
     } catch { /* 预检 fail-safe：异常静默放行（权威门仍在 patch 子步原序原判定） */ }
   }
-  return { findings, dirtyCount }
+  return { findings, dirtyCount, dirtyOutsideFace }
 }
 
 export default { collectCloseoutPreflight }

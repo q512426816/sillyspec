@@ -29,7 +29,7 @@ function gitRepo(dir) {
 }
 
 /** thin 夹具（dirty-gate-ignore 同款骨架）：交付已提交 + 可选残渣面；opts.testCmd 覆盖实测命令。 */
-function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', baseExtra = [] } = {}) {
+function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', baseExtra = [], declaredExtra = [] } = {}) {
   const run = gitRepo(cwd)
   mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
   writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), `project:\n  type: generic\ncommands:\n  test: "${testCmd}"\nflow:\n  mode: thin\n` + extraYaml)
@@ -47,7 +47,11 @@ function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', b
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
     .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
-    + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n')
+    + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n'
+    // 2026-11-28-dirty-gate-deliverable-scope：面外 dirty 已降 advisory，dirty 门用例的脏文件
+    // 需实际声明进 design 交付面（面内）才继续测原门语义。
+    + declaredExtra.map((p2) => `| 新增 | ${p2} | 夹具面内声明 |`).join('\n')
+    + (declaredExtra.length > 0 ? '\n' : ''))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面')
@@ -127,7 +131,7 @@ test('e2e：--accept-dirty-gap 签收清单持久化 flow-state（归档件可�
   const cwd = mkdtempSync(join(tmpdir(), 'noise-acc-'))
   const cn = '2026-01-01-acc-sign'
   try {
-    const { env } = setupThinChange(cwd, cn)
+    const { env } = setupThinChange(cwd, cn, { declaredExtra: ['residue/tmp-x.js'] })
     mkdirSync(join(cwd, 'residue'), { recursive: true })
     writeFileSync(join(cwd, 'residue', 'tmp-x.js'), 'residue\n')
     const d = doneCmd(cwd, cn, env, ['--accept-dirty-gap'])
@@ -142,7 +146,7 @@ test('e2e：预置签收清单 → 已签收面免拦收口完成；新增缺口
   const cwd = mkdtempSync(join(tmpdir(), 'noise-inc-'))
   const cn = '2026-01-01-acc-inc'
   try {
-    const { env, base } = setupThinChange(cwd, cn)
+    const { env, base } = setupThinChange(cwd, cn, { declaredExtra: ['residue/signed.js', 'residue/new-gap.js'] })
     // 预置签收清单（模拟上一轮 --accept-dirty-gap 后断点续跑形态）
     writeFileSync(join(base, 'flow-state.yaml'), readFileSync(join(base, 'flow-state.yaml'), 'utf8')
       + "\naccept_dirty_gap:\n  at: '2026-01-01T00:00:00.000Z'\n  by: fixture\n  files:\n    - residue/signed.js\n")
@@ -173,6 +177,7 @@ test('e2e：实测命令落脏文件 → 预检 0/权威门 N → 「时点快�
     const smoke = `import { test } from 'node:test'\nimport { mkdirSync, writeFileSync } from 'node:fs'\nimport '../src/work.js'\ntest('smoke', () => {\n  mkdirSync(${JSON.stringify(join(cwd, 'residue'))}, { recursive: true })\n  writeFileSync(${JSON.stringify(join(cwd, 'residue', 'during-test.js'))}, 'x\\n')\n})\n`
     const { env } = setupThinChange(cwd, cn, {
       baseExtra: [['test/smoke.test.mjs', smoke]],
+      declaredExtra: ['residue/during-test.js'],
     })
     const d = doneCmd(cwd, cn, env) // 预检时 residue/ 不存在（0 缺口）→ 实测写脏 → 权威门 1 个
     assert.notEqual(d.status, 0, '权威门缺口应拦')

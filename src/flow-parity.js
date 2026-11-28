@@ -453,7 +453,7 @@ export function missingFreezeLabels(changeDir) {
   return freezeGapLabels(inspectFreezeArtifacts(changeDir))
 }
 
-export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ownAuthors }) {
+export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ownAuthors, declaredPaths }) {
   try {
     if (!freezeHead) return { drifted: false, ownCommits: [], head: null, ownFiles: [], governanceOnly: false, touchedPromiseFace: false }
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true }).trim()
@@ -474,11 +474,28 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
         for (const f of c.files) ownFileSet.add(f)
       }
     }
+    // 声明面信号（坑 2026-11-25-flow-patch-freeze-before-commit / flow-done-empty-freeze-face-
+    // after-late-commit，与 worktree-apply-then-done-empty-freeze-face 同族末路兜底）：提交归属
+    // 四信号（具名/变更目录/作者/task token）全失效形态——平台自动提交包装层改写消息（无名
+    // 无 token）、交付文件不触变更目录、作者集不含——冻结后 HEAD 前进且 design 声明清单有
+    // 文件出现在窗口 diff：声明文件的事实变动即本变更交付面的最强证据，按漂移触发重冻结。
+    // 仅在四信号零命中时介入（有任一信号时以信号口径为准，不叠加）。
+    let declaredSignal = false
+    if (own.length === 0 && Array.isArray(declaredPaths) && declaredPaths.length > 0) {
+      const winDiff = execFileSync('git', ['diff', '--name-only', `${freezeHead}..HEAD`], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true })
+      const winSet = new Set(String(winDiff || '').split('\n').map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean))
+      const hits = [...new Set(declaredPaths.map((p) => String(p).replace(/\\/g, '/')))].filter((p) => winSet.has(p))
+      if (hits.length > 0) {
+        declaredSignal = true
+        own.push(`[声明面信号] ${hits.length} 个 design 声明文件在冻结后窗口 diff（归属四信号全失效——消息被包装层改写/裸提交形态）`)
+        for (const f of hits) ownFileSet.add(f)
+      }
+    }
     const ownFiles = [...ownFileSet]
     const promiseFace = [`.sillyspec/changes/${change}/requirements.md`, `.sillyspec/changes/${change}/design.md`]
     const governanceOnly = own.length > 0 && ownFiles.length > 0 && ownFiles.every((f) => f.startsWith('.sillyspec/'))
     const touchedPromiseFace = ownFiles.some((f) => promiseFace.includes(f))
-    return { drifted: own.length > 0, ownCommits: own, head, ownFiles, governanceOnly, touchedPromiseFace }
+    return { drifted: own.length > 0, ownCommits: own, head, ownFiles, governanceOnly, touchedPromiseFace, declaredSignal }
   } catch { return { drifted: false, ownCommits: [], head: null, ownFiles: [], governanceOnly: false, touchedPromiseFace: false } }
 }
 
@@ -577,7 +594,7 @@ export function collectDeletedFace(cwd, baseline) {
   return deleted
 }
 
-export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive }) {
+export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths }) {
   const deliverable = (f) => !String(f).replace(/\\/g, '/').startsWith('.sillyspec/')
     && !isToolGovernancePath(f)
   let dirty = []
@@ -608,8 +625,21 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
   try {
     ownDirty = splitOwnVsForeignDiffFiles(cwd, change, dirty, { specBase }).own
   } catch { /* 归属切分失败：exclusive 保留全量（声明即边界），共享主仓退全量警告 */ }
-  if (exclusive) return { files: [...new Set([...committed, ...ownDirty])], dirtyAdded: ownDirty, dirtyWarned: [], dirtyIgnored }
-  return { files: [...committed], dirtyAdded: [], dirtyWarned: ownDirty, dirtyIgnored }
+  if (exclusive) return { files: [...new Set([...committed, ...ownDirty])], dirtyAdded: ownDirty, dirtyWarned: [], dirtyIgnored, dirtyOutsideFace: [] }
+  // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope FR-01~03）：design 文件变更清单非空时，
+  // dirty 缺口只保留与声明面有交集的（面内未入冻=本变更交付缺失，照拦）；面外（用户本地其他
+  // 工作）归 dirtyOutsideFace 由调用方 advisory 披露、不阻断。清单缺席/为空 = fail-closed 原行为。
+  let dirtyWarned = ownDirty
+  let dirtyOutsideFace = []
+  const declared = Array.isArray(declaredPaths)
+    ? declaredPaths.map((p2) => String(p2).replace(/\\/g, '/').replace(/^NEW:/, '')).filter((p2) => p2 && !p2.startsWith('.sillyspec/'))
+    : []
+  if (declared.length > 0 && ownDirty.length > 0) {
+    const face = new Set(declared)
+    dirtyWarned = ownDirty.filter((f) => face.has(String(f).replace(/\\/g, '/')))
+    dirtyOutsideFace = ownDirty.filter((f) => !face.has(String(f).replace(/\\/g, '/')))
+  }
+  return { files: [...committed], dirtyAdded: [], dirtyWarned, dirtyIgnored, dirtyOutsideFace }
 }
 
 /**

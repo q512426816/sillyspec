@@ -112,6 +112,8 @@ test('③ 归一化不回写文件（校验器只读）', () => {
 
 test('③ flow.js dirty-gap 阻断文案含快速通道指引（源锚）', () => {
   const src = readFileSync(join(ROOT, 'src', 'flow.js'), 'utf8')
-  assert.ok(/快速通道：脏文件全属并行会话在途\/运行残渣且不在本变更交付面时，直接重跑带 --accept-dirty-gap/.test(src), '快速通道指引在场')
-  assert.ok(/属本变更的文件必须走①提交/.test(src), '限定句在场（防逃避①）')
+  // 2026-11-28-dirty-gate-deliverable-scope FR-05：三选一顺序调整（①=--accept-dirty-gap）后
+  // 快速通道句与防逃避限定句同步改到新语义（指引在场 + 交付面内文件不得走 gap 逃避）。
+  assert.ok(/快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap/.test(src), '快速通道指引在场')
+  assert.ok(/交付面内文件务必先提交或 --freeze-dirty/.test(src), '限定句在场（防逃避交付面内文件）')
 })
