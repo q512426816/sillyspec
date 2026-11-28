@@ -101,3 +101,44 @@ daemon 可直接移植同一判据（基线文件同为 `.runtime/state/spec-syn
 ① 先只把 `hasUnsyncedLocalChanges` 的 mtime 分支换成 hash 分支，保留 `pending_push` 标记；
 ② 加一个「hash 基线缺失 → 回退 mtime」的过渡分支；
 ③ 在 multi-agent-platform 仓走它自己的 SillySpec 流程实施。
+
+## 6. 覆盖范围与安装方式（2026-11-28 补）
+
+乐观锁是**逐项目激活**的：代码在 sillyspec 里（所有工作区共享），但 hook 必须写进
+**各项目自己的** settings（Claude 的 `.claude/settings.json`）才会生效。`sillyspec init`
+目前**不**自动安装。
+
+| 安装位置 | 覆盖范围 | 适用 |
+| --- | --- | --- |
+| 项目级（仓内 .claude/settings.json） | 仅该项目 | 精细控制 |
+| 用户级（用户目录下 .claude/settings.json） | 本机所有项目（含平台会话） | **推荐：一次覆盖** |
+
+用户级安装样例（**合并**进现有 hooks 段，勿整文件覆盖）：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Write|Edit|MultiEdit",
+        "hooks": [{ "type": "command", "command": "node",
+                    "args": ["<sillyspec 仓绝对路径>/src/hooks/claude-pre-tool-use.cjs"], "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Read",
+        "hooks": [{ "type": "command", "command": "node",
+                    "args": ["<sillyspec 仓绝对路径>/src/hooks/claude-post-tool-use.cjs"], "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+两层同时配置会**重复执行**（功能正确但每次写多约 100ms）；用户级装好后可删项目级同款条目。
+
+**三个实测局限（2026-11-28）**：
+
+1. **祖先 spec 根误判**：早期按「向上最近 .sillyspec」判定项目根，家目录或临时目录遗留的
+   .sillyspec 会把其下所有目录当成 SillySpec 项目。已修：命中的 .sillyspec 必须与 .git
+   同目录才算项目根；无 .git 的 SillySpec 项目会按非 SillySpec 放行（安全侧失效）。
+2. **非 SillySpec 项目**：已加整体穿越——无 .sillyspec 的项目完全不受 hook 影响。
+3. **逃生阀**：环境变量 SILLYSPEC_DISABLE_HOOKS=1 同时关闭 worktree-guard 与乐观锁
+   （改环境变量后需新会话生效）。
