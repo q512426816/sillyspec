@@ -4,6 +4,8 @@ node_modules/
 .npm-publish-token
 .sillyspec/codebase/SCAN-RAW.md
 .sillyspec/local.yaml
+# ↑ 的崩溃备份（sync.js pullSpecBundle 整树覆盖前落 specDir 父目录，兜底失败时残留——含明文 token）
+*.local.yaml.bak
 .sillyspec/.runtime/
 .idea
 .playwright-mcp/

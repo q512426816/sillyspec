@@ -19,6 +19,9 @@ packages/dashboard/node_modules/
 # 构建产物 / 敏感凭证
 *.tgz
 .npm-publish-token
+# 凭据崩溃备份（sync.js pullSpecBundle 整树覆盖前落 specDir 父目录，兜底失败时残留——含明文 token；
+# .npmignore 存在时 npm 不回退读 .gitignore，故此处须独立声明）
+*.local.yaml.bak
 bash.exe.stackdump
 
 # dashboard 纯开发期文件（运行时只依赖 dist/ + server/；src/ 是 Vite 构建源、public/ 与 dist/ 重复、
