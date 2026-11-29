@@ -128,3 +128,4 @@
 | 2026-11-28 | 2026-11-28-design-file-list-h1-heading | design 文件清单节兼容任意标题层级 |
 | 2026-11-28 | 2026-11-28-spec-downstream-write-arbitration | spec 树下行覆盖加本地优先仲裁 |
 | 2026-11-28 | 2026-11-28-dirty-gate-deliverable-scope | 共享仓 dirty 门按交付面收窄放行 |
+| 2026-11-29 | 2026-11-29-flow-robustness | flow 命令入口防御加固两项 |

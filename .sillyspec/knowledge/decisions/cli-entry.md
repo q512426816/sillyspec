@@ -318,3 +318,12 @@ supersedes：D-010@v1
 文件：.gitignore, src/flow-parity.js, src/flow-preflight.js, src/flow.js, test/closeout-noise-fix.test.mjs, test/dirty-gate-deliverable-scope.test.mjs, test/review-anchor-annotation-tolerance.test.mjs
 最近确认：c6e66125311beae38a0cc952c9601302953298c1
 理由：三刀修复「平台用户被迫提交才能归档」：A `collectFreezeFiles` 增 `declaredPaths` 参数，dirty 缺口按 design 交付面收窄——面外（与本变更无关的本地工作）归 `dirtyOutsideFace` 降 advisory 放行，面内仍硬阻断；预检与权威门同调此函数（单一源防漂移）。B 两处阻断提示的三选一把 `--accept-dirty-gap`（无损出口）提为①。C `flow start` 横幅与断点①提示的「交付纪律」按仓形态条件化：worktree 自动并入无需提交 / 共享仓三选一 / `.sillyspec` 被 gitignore 的仓勾选证据走 `task-ticks.jsonl`/`review.json` 侧车、禁止 `git add` 被忽略路径。 **证据**：会话导出 `非智能产线检验_5c6d0de2`（2026-11-25）——交付纪律单一路径文案（`src/flow.js:1238-1240`/`:824`）是「必须提交」的直接来源；其仓 `.sillyspec` gitignore 下 `git add` 撞 `paths are ignored` 2 次，tasks.md 提交指引不可执行。
+
+## D-cli-entry-021@v1 2026-11-29-flow-robustness——两处均改 `src/flow.js` 入口层。
+状态：implemented
+变更：2026-11-29-flow-robustness
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-29-flow-robustness/design.md
+文件：src/flow.js, test/flow-robustness.test.mjs
+最近确认：4ca335f012b47f59c0deb6af2ddbb3b87c4da850
+理由：两处均改 `src/flow.js` 入口层。① `cmdFlowStart` 的 brainstorm 收编分支（`if (hasBsArtifacts)` 内、收编动作之前）加归档同名拦截：`existsSync(join(changesDir,'archive',change))` 为真则 `console.error + process.exit(2)`，不写 flow-state、不改标题/baseline——堵住「归档残留目录被当预段重入收编、静默覆盖锚点」（2026-11-29 本会话实证）。② `cmdFlow`（getFlag/hasFlag 定义后、sub 分发前）加未知 flag 检测：对 rest 中 `--xxx` 剥离 `=value` 后不在已知 flag 并集内者打 warning（advisory 不阻断），堵住「拼错 flag 静默忽略」。

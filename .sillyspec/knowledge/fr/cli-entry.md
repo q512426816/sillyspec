@@ -12873,3 +12873,60 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-28-dirty-gate-deliverable-scope
   status: active
+
+## FR-cli-entry-678 flow start 对 DB 中 status=archived 的同名变更，不再走 brainstorm 收编，而是报错退出并提示换新名；真 brainstorm 预段（DB 无归档记录）照常收编
+变更：2026-11-29-flow-robustness
+状态：active
+摘要：归档同名残留重入；真预段收编（回归）
+全文：.sillyspec/changes/archive/2026-11-29-flow-robustness/requirements.md#FR-01
+最近确认：4ca335f012b47f59c0deb6af2ddbb3b87c4da850
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-flow-robustness:flow:测试绑定FR-01
+  tests: test/flow-robustness.test.mjs「FR-01 归档同名 flow start 拒收收编」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-flow-robustness
+  status: active
+
+## FR-cli-entry-679 cmdFlow 对子命令未识别的 --flag 输出可见提示（列出未识别项，不静默），不改变既有合法 flag 的行为与退出码
+变更：2026-11-29-flow-robustness
+状态：active
+摘要：拼错 flag；合法 flag 零误报（回归）
+全文：.sillyspec/changes/archive/2026-11-29-flow-robustness/requirements.md#FR-02
+最近确认：4ca335f012b47f59c0deb6af2ddbb3b87c4da850
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-flow-robustness:flow:测试绑定FR-02
+  tests: test/flow-robustness.test.mjs「FR-02 未知 flag 输出提示」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-flow-robustness
+  status: active
+
+## FR-cli-entry-680 新增测试覆盖两处（archived 同名拦截、未知 flag 提示），跑绿且既有 flow 测试不回归
+变更：2026-11-29-flow-robustness
+状态：active
+摘要：测试跑绿
+全文：.sillyspec/changes/archive/2026-11-29-flow-robustness/requirements.md#FR-03
+最近确认：4ca335f012b47f59c0deb6af2ddbb3b87c4da850
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-flow-robustness:flow:测试绑定FR-03
+  tests: test/change-name-date-gate.test.mjs「7c/7d 不回归」 | test/flow-robustness.test.mjs「上述用例」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-flow-robustness
+  status: active
