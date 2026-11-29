@@ -49,3 +49,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/hooks/claude-post-tool-use.cjs, src/hooks/claude-pre-tool-use.cjs, test/file-guard.test.mjs
 最近确认：fa4d6cc9057586363aca547ef6d956d51b5c054d
 理由：问题：pre hook 无条件加载 worktree-guard；非 SillySpec 项目（无 .sillyspec）里没有「活跃流程」概念，shouldBlock 一律按「无活跃流程」拦截源码写入。装到用户级后本机所有项目都会中招（2026-11-28 实测：临时目录无 .sillyspec 写 app.js 得 exit 2）。 改法：pre hook 在加载 worktree-guard 前解析 cwd 项目的 specRoot；为 null（非 SillySpec 项目）直接 exit 0。post hook 已有 specRoot null 放行分支，补测试锁定。
+
+## D-hooks-005@v1 hook 对已批准 thin 变更放行主仓 git add/commit/mv/rm，且 thin 判定只在非 execute/quick 分支生效
+状态：implemented
+变更：2026-11-29-hook-thin-flow-passthrough
+原编号：D-001@v1
+锚点：src/hooks/worktree-guard.js,src/task-tick.js
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+理由：放 git add/commit/mv/rm，拦 push/checkout/restore/reset/clean/branch 破坏性 flag/worktree remove/stash drop/rm；thin 判定只在 readCurrentStage 返回非 execute/quick 时生效。依据：task tick 回显（task-tick.js）与 CLAUDE.md 交付纪律都要求 agent 在主仓显式 pathspec 提交，拦 git commit 即与协议自相矛盾；只在原分支内判定则 execute/quick 路径零回归，代价是 execute 与已批准 thin 并存时 thin 在主仓写仍被拦（在 worktree 内不受影响）。
+复潮条件：若未来 hook 需要区分 agent 正在为哪个变更写文件（变更级归属而非仓级阶段），或引入 sillyspec 主仓 pathspec 提交命令，可重议 Bash 放行面

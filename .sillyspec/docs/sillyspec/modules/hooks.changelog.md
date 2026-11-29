@@ -10,3 +10,4 @@ ql-20260911-030-bad4 | guard 白名单收口：git branch 整类只读放行改�
 | 2026-11-28 | 2026-11-28-file-write-optimistic-lock | spec 文档写入层乐观锁 hook |
 | 2026-11-28 | 2026-11-28-file-guard-kill-switch | file-guard 补逃生阀 |
 | 2026-11-28 | 2026-11-28-hook-non-sillyspec-passthrough | 非 SillySpec 项目不归 hook 管 |
+| 2026-11-29 | 2026-11-29-hook-thin-flow-passthrough | 修复 hook 门禁误拦已批准轻量变更的源码写入；动机：multi-agent-platform 仓… |

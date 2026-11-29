@@ -183,3 +183,12 @@
 文件：docs/sillyspec/archify-reference-analysis-2026-09-04.md, docs/sillyspec/architecture-4a.md, docs/sillyspec/doc-consistency-debt.md, docs/sillyspec/file-lifecycle.md, docs/sillyspec/platform-interface-map.md, docs/sillyspec/prompt-control-debt.md, docs/sillyspec/review-2026-08-20-full-audit.md, docs/sillyspec/sillyhub-path-a-contract.md, docs/troubleshooting.md
 最近确认：3790c73790f0fafd315e9435cc9254fa62c3b255
 理由：答：pre-push 的 docs gate 按「失效数 ≤ 基线」ratchet 拦截推送，当前工作区 155 处失效（HEAD 模式 186）— 绝大多数是 `repo://sillyhub/...` 跨仓引用随代码重构产生的行号漂移，以及 `2026-11-26-verify-stage-retire` 删除 verify 阶段后的过时路径。使用工具自带 `docs check --fix` 批量重锚可自动定位项（D-006 保守：歧义/无 token 线索保留待人工），一次性消除 93 处，剩余 62 处按原样留作存量（不硬改语义）。
+
+## D-docs-015@v1 2026-11-29-hook-thin-flow-passthrough——**问题**：worktree-guard 的阶段门禁只认 execute/quick 两个 current_stage（`readCurrentStage`
+状态：implemented
+变更：2026-11-29-hook-thin-flow-passthrough
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-29-hook-thin-flow-passthrough/design.md
+文件：docs/sillyspec/file-lifecycle/worktree-and-guard.md, docs/troubleshooting.md, src/hooks/worktree-guard.js, test/worktree-guard-thin-flow.test.mjs
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+理由：**问题**：worktree-guard 的阶段门禁只认 execute/quick 两个 current_stage（`readCurrentStage` 的 SQL `IN ('execute','quick')`）。轻量变更在 DB 的 current_stage 是 thin 或 brainstorm，永远不在名单内——flow approve 批准后主仓写源码被拦「没有检测到活跃的 SillySpec 流程」；唯一出口是进已登记 worktree（`isInsideRegisteredWorktree` 位置豁免不问阶段），于是 agent 被迫建树、Junction node_modules、apply 回主仓，并把「源码只能在 worktree 改」固化成记忆。拦截提示还叫人「轻量变更走 flow」，走了 flow 仍被拦——自相矛盾。 **方案**：在 `shouldBlockWrite` / `shouldBlockBash` 的「非 execute/quick」分支内加一道 thin 判定。新增内部函数 `detectThinFlowState(projectRoot)`：用 `group_concat(name, char(10))` 单行单列 SQL 复用 `queryDbFirstCell` 的只读连接与 fail-closed 语义读出全部 active 变更名；逐个经 `safeChangeName` 防穿越后读 `.sillyspec/changes/<名>/flow-state.yaml`（js-yaml 惰性 `createRequire`，仅在有活跃变更且文件存在时加载——与 CLI `readFlowState` 同一解析器防漂移）；返回 `{ approved, unapproved }`——tier=thin 且 spec_approved=true 或 autopilot=true 记 approved，tier=thin 否则记 unapproved（都取 last_active 顺序首个）。Write 侧：approved → 放行；否则 unapproved → 新提示 `buildThinUnapprovedHint`；都没有 → 原 `buildStageHint`。Bash 侧：approved → 收窄版危险黑名单（`matchDangerBlacklist(command, { gitAllow: ['add','commit','mv','rm'] })`）拦、其余放行；否则原逻辑。 **为什么选它**：(a) 判据三条件（DB active + tier thin + 批准留痕）全是协议已有的权威源，不引入配置键——默认零配置可用；(b) 只在原分支内加判定，execute/quick 路径、`STAGE_HINTS` 原文、无 opts 的 `matchDangerBlacklist` 调用零改动；(c) 升厚（tier→thick）与归档（status→archived）自然不命中，与「升厚即失效恢复全量仪式」既有语义一致。

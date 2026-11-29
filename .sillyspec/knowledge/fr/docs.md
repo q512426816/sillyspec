@@ -2778,3 +2778,105 @@ created_at: 2026-10-15T09:21:13.934Z
 - 场景：提交面核对 — Given 工作区同时存在并行会话的代码改动；；When 执行本变更提交；；Then `git show --stat` 的文件清单仅含文档路径。
 全文：.sillyspec/changes/archive/2026-11-28-docs-anchor-repair/requirements.md#FR-03
 最近确认：3790c73790f0fafd315e9435cc9254fa62c3b255
+
+## FR-docs-159 已批准 thin 变更在主仓写源码放行：DB 该变更 status=active、变更目录 flow-state.yaml 的 tier=thin 且 spec_approved=true 三者同时成立时，shouldBlockWrite 返回 blocked=false
+变更：2026-11-29-hook-thin-flow-passthrough
+状态：active
+摘要：主路径；autopilot 等价批准；多变更并存任一命中即放行
+全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-01
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-thin-flow-passthrough:flow:测试绑定FR-01
+  tests: test/worktree-guard-thin-flow.test.mjs「[1] thin 已批准主仓写源码放行／autopilot 等价／多变更任一命中」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-thin-flow-passthrough
+  status: active
+
+## FR-docs-160 thin 变更存在但未批准：主仓写源码仍拦截，提示指向 flow approve --change 该变更名，且不再出现「没有检测到活跃的 SillySpec 流程」
+变更：2026-11-29-hook-thin-flow-passthrough
+状态：active
+摘要：主路径；tier 不是 thin 不触发新提示
+全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-02
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-thin-flow-passthrough:flow:测试绑定FR-02
+  tests: test/worktree-guard-thin-flow.test.mjs「[2] thin 未批准拦截且提示指向 flow approve／tier=thick 走原提示」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-thin-flow-passthrough
+  status: active
+
+## FR-docs-161 无 thin 变更的仓：拦截行为与提示原文与改前逐字一致（既有六个 worktree-guard 测试文件零改动全绿）
+变更：2026-11-29-hook-thin-flow-passthrough
+状态：active
+摘要：主路径；完整流程阶段提示不变
+全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-03
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-thin-flow-passthrough:flow:测试绑定FR-03
+  tests: test/worktree-guard-thin-flow.test.mjs「[3] 无 thin 零回归」 | test/worktree-guard.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-thin-flow-passthrough
+  status: active
+
+## FR-docs-162 完整流程不受影响：execute 期主仓写源码仍拦截、brainstorm 期仍拦截、quick 期行为不变、fail-closed（DB 缺失或损坏时仍拦截）不变
+变更：2026-11-29-hook-thin-flow-passthrough
+状态：active
+摘要：execute 与已批准 thin 并存；DB 损坏时 fail-closed；archived 变更不参与
+全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-04
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-thin-flow-passthrough:flow:测试绑定FR-04
+  tests: test/worktree-guard-thin-flow.test.mjs「[4] execute 并存仍拦／DB 损坏 fail-closed／archived 不参与」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-thin-flow-passthrough
+  status: active
+
+## FR-docs-163 thin 已批准时主仓 Bash 非危险命令（跑测试类）放行，危险黑名单命令（git commit、git push 等）仍拦截
+变更：2026-11-29-hook-thin-flow-passthrough
+状态：active
+摘要：跑测试放行；显式 pathspec 提交放行；破坏性命令仍拦；未批准维持原行为
+全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-05
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-thin-flow-passthrough:flow:测试绑定FR-05
+  tests: test/worktree-guard-thin-flow.test.mjs「[5] Bash：测试放行／pathspec 提交放行／破坏性仍拦／未批准原行为」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-thin-flow-passthrough
+  status: active
+
+## FR-docs-164 文档同步：worktree-and-guard.md 阶段门禁节描述新规则并更新 updated_at，troubleshooting.md 登记本坑
+变更：2026-11-29-hook-thin-flow-passthrough
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-06
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262

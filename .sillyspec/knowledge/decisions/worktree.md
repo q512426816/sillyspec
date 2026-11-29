@@ -172,3 +172,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/worktree-cross.js, test/cross-worktree-placement.test.mjs
 最近确认：03e871bfb30c51a26d809d290c8b83b81e886e1c
 理由：改 `src/worktree-cross.js` 的 `ensureCrossWorktrees`：`ensureRepoLocalExclude(repoRoot, '.sillyspec/')` 调用前加 dogfood 豁免判定——目标仓 `git ls-files .sillyspec` 非空（自身跟踪 .sillyspec 内容，sillyspec 自托管/dogfood 形态）则跳过追加。选最小切口而非改 `ensureRepoLocalExclude` 本体：函数本体是通用幂等追加器（签名只管"写条目"），"要不要写"是跨仓语义，归调用点判；宿主仓路径零触碰。 背景（2026-11-16 生产实证）：sillyspec 主仓被写入该条目后，显式 pathspec 的 `git add/commit -- .sillyspec/...` 对已跟踪文件报「paths are ignored」exit 1（发布期两笔提交被拦出假失败——报错却部分生效），且 .sillyspec 下新文件从 status 未跟踪提示中消失。本机存量条目已手工清除，本变更为代码面根治。
+
+## D-hooks-005@v1 hook 对已批准 thin 变更放行主仓 git add/commit/mv/rm，且 thin 判定只在非 execute/quick 分支生效
+状态：implemented
+变更：2026-11-29-hook-thin-flow-passthrough
+原编号：D-001@v1
+锚点：src/hooks/worktree-guard.js,src/task-tick.js
+最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+理由：放 git add/commit/mv/rm，拦 push/checkout/restore/reset/clean/branch 破坏性 flag/worktree remove/stash drop/rm；thin 判定只在 readCurrentStage 返回非 execute/quick 时生效。依据：task tick 回显（task-tick.js）与 CLAUDE.md 交付纪律都要求 agent 在主仓显式 pathspec 提交，拦 git commit 即与协议自相矛盾；只在原分支内判定则 execute/quick 路径零回归，代价是 execute 与已批准 thin 并存时 thin 在主仓写仍被拦（在 worktree 内不受影响）。
+复潮条件：若未来 hook 需要区分 agent 正在为哪个变更写文件（变更级归属而非仓级阶段），或引入 sillyspec 主仓 pathspec 提交命令，可重议 Bash 放行面

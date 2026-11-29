@@ -4,6 +4,10 @@
  * 三重门禁：stageGate × locationGate × fileGate
  * 纯判断模块，不做实际的 hook 注入。
  *
+ * thin 放行（2026-11-29-hook-thin-flow-passthrough）：阶段门只认 execute/quick，轻量变更
+ * （tier=thin）已批准后在非 execute/quick 分支放行主仓源码写入与 Bash；未批准仍拦但提示
+ * 指向 flow approve。判据三条件见 detectThinFlowState。
+ *
  * P0 优化：
  * - 阶段检测：直读 sillyspec.db currentStage（task-10 废 gate-status.json 缓存双源）
  * - 拦截提示针对每个阶段给出具体修复建议
@@ -38,6 +42,11 @@ const DANGER_GIT_SUBS = new Set([
   'add', 'commit', 'push', 'checkout', 'restore', 'reset', 'clean',
   'mv', 'rm',
 ])
+
+/** thin 已批准时放行的 git 危险子命令（2026-11-29-hook-thin-flow-passthrough）：交付纪律所需的
+ *  暂存 / 显式 pathspec 提交 / 重命名 / 删除——task tick 回显与 CLAUDE.md 都要求 agent 在主仓
+ *  显式 pathspec 提交，拦它即与协议自相矛盾。push / checkout / restore / reset / clean 仍拦。 */
+const THIN_ALLOWED_GIT_SUBS = ['add', 'commit', 'mv', 'rm']
 
 /** git branch 的破坏性 flag（-d/-D 删分支、-m/-M 改名、-f 强建重指；含长形同义）——
  *  删/改分支会让 task review 的 base/head ref 引用悬空（gc 后真丢），2026-09-11 审查 P1 收口 */
@@ -123,6 +132,55 @@ function safeChangeName(changeName) {
     && !changeName.includes('..')
     && !changeName.includes('/')
     && !changeName.includes('\\')
+}
+
+/**
+ * 读变更目录 flow-state.yaml（2026-11-29-hook-thin-flow-passthrough）。
+ * 解析器与 CLI 的 readFlowState（src/flow-state.js）同为 js-yaml——单一解析器防双写漂移；
+ * js-yaml 走惰性 createRequire，只在「有活跃变更且文件存在」时才加载（无活跃变更的仓零开销；
+ * 以本文件位置解析包名，不受 hook cwd 影响）。缺文件/损坏/非对象 → null（fail-closed）。
+ */
+function readFlowStateForHook(projectRoot, changeName) {
+  const file = path.join(projectRoot, '.sillyspec', 'changes', changeName, 'flow-state.yaml')
+  if (!existsSync(file)) return null
+  try {
+    const yaml = createRequire(import.meta.url)('js-yaml')
+    const obj = yaml.load(readFileSync(file, 'utf8'))
+    return obj && typeof obj === 'object' ? obj : null
+  } catch {
+    return null
+  }
+}
+
+/** tier=thin 且 spec_approved=true（flow approve 留痕）或 autopilot=true（用户显式 --autopilot 等价批准）。 */
+function isThinApprovedState(st) {
+  return !!st && st.tier === 'thin' && (st.spec_approved === true || st.autopilot === true)
+}
+
+/**
+ * thin（轻量变更）判定（2026-11-29-hook-thin-flow-passthrough）。
+ * 遍历 sillyspec.db 全部 active 变更（last_active 降序），读各自 flow-state.yaml：
+ *   approved   = 首个 tier=thin 且已批准的变更名（命中即停，优先于 unapproved）
+ *   unapproved = 首个 tier=thin 但未批准的变更名（last_active 最新的那个，用于拦截提示）
+ * 三条件缺一不命中：DB status=active + tier=thin + 批准留痕。升厚（tier=thick）与归档
+ * （status≠active）自然不命中。任一环节失败（DB 不可读 / 变更名非法 / 文件缺或损坏）
+ * 按「无 thin」处理——fail-closed 回原拦截，绝不 fail-open。
+ */
+function detectThinFlowState(projectRoot) {
+  const result = { approved: null, unapproved: null }
+  const names = queryDbFirstColumn(projectRoot, "SELECT name FROM changes WHERE status='active' ORDER BY last_active DESC")
+  if (!names) return result
+  for (const name of names) {
+    if (!safeChangeName(name)) continue
+    const st = readFlowStateForHook(projectRoot, name)
+    if (!st || st.tier !== 'thin') continue
+    if (isThinApprovedState(st)) {
+      result.approved = name
+      break
+    }
+    if (!result.unapproved) result.unapproved = name
+  }
+  return result
 }
 
 function readWorktreeMeta(cwd, changeName) {
@@ -270,7 +328,7 @@ function isInsideWorktreeStorage(filePath, cwd) {
 }
 
 /**
- * 同步只读查询 sillyspec.db 第一行第一列（不依赖外部 sqlite3 CLI）。
+ * 打开只读 sillyspec.db 连接执行 fn（queryDbFirstCell / queryDbFirstColumn 共用底座）。
  *
  * 进程内 createRequire 同步加载 node:sqlite 的 DatabaseSync（2026-09-11 审查性能包②：旧实现
  * 每次查询 spawn 一个 node 子进程，Windows 100-300ms/次，hook 每次 Write/Edit/Bash 触发 1-2 次；
@@ -280,13 +338,15 @@ function isInsideWorktreeStorage(filePath, cwd) {
  *   看不见 WAL 的过渡态可见性窗口）。db 缺失/损坏由 open 异常自然触发 fail-closed（外层 catch）。
  *
  * 环境假设（R-09）：WAL 模式下只读连接仍需在 .runtime/ 目录建/更新 -shm 索引文件，故 .runtime
- * 必须可写（与主进程一致）——“只读”指不改 DB 数据，不等于不对 -shm 加索引。
+ * 必须可写（与主进程一致）——"只读"指不改 DB 数据，不等于不对 -shm 加索引。
  *
  * fail-closed：db 文件不存在 / 打开、查询异常 / node:sqlite 不可用——一律 console.warn
- * （含 e.stderr 详情）并返回 null，调用方（readCurrentStage/isNoWorktreeMode）对 null 走
- * fail-closed，禁止 fail-open。
+ * （含 e.stderr 详情）并返回 null，调用方（readCurrentStage/isNoWorktreeMode/detectThinFlowState）
+ * 对 null 走 fail-closed，禁止 fail-open。
+ *
+ * @returns {any} fn 的返回值；任何异常 → null
  */
-function queryDbFirstCell(cwd, sql) {
+function withReadOnlyDb(cwd, fn) {
   const dbPath = path.join(cwd, '.sillyspec', '.runtime', 'sillyspec.db')
   if (!existsSync(dbPath)) {
     // db 文件不存在（findProjectRoot 命中 local.yaml/projects 但无 DB，或 DB 被删）：fail-closed。
@@ -304,9 +364,7 @@ function queryDbFirstCell(cwd, sql) {
     let db
     try {
       db = new DatabaseSync(dbPath, { readOnly: true })
-      const row = db.prepare(sql).get()
-      const v = row === undefined ? undefined : Object.values(row)[0]
-      return v === undefined ? null : (String(v ?? '') || null)
+      return fn(db)
     } finally {
       if (db) db.close()
     }
@@ -317,6 +375,27 @@ function queryDbFirstCell(cwd, sql) {
     console.warn('⚠️ sillyspec.db 查询失败，hook 降级 fail-closed: ' + detail)
     return null
   }
+}
+
+/** 首行首列（既有语义不变）：无行 → null；空串 → null。 */
+function queryDbFirstCell(cwd, sql) {
+  return withReadOnlyDb(cwd, (db) => {
+    const row = db.prepare(sql).get()
+    const v = row === undefined ? undefined : Object.values(row)[0]
+    return v === undefined ? null : (String(v ?? '') || null)
+  })
+}
+
+/**
+ * 首列多行（2026-11-29-hook-thin-flow-passthrough：detectThinFlowState 读全部 active 变更名）。
+ * 行序 = SQL ORDER BY 的序（不依赖 group_concat 的聚合顺序）；DB 缺失/损坏 → null（fail-closed）。
+ */
+function queryDbFirstColumn(cwd, sql) {
+  return withReadOnlyDb(cwd, (db) => {
+    const rows = db.prepare(sql).all()
+    if (!Array.isArray(rows)) return null
+    return rows.map((r) => Object.values(r)[0]).filter((v) => v !== undefined && v !== null).map(String)
+  })
 }
 
 export { queryDbFirstCell as _queryDbFirstCellForTest };
@@ -613,9 +692,11 @@ function isSingleCommandReadonly(cmd, extraReadonlyCommands = []) {
 /**
  * 判断单个命令片段是否匹配危险黑名单
  * @param {string} cmd - 单个命令片段
+ * @param {{ gitAllow?: string[] }} [opts] - gitAllow：命中 DANGER_GIT_SUBS 但应豁免的子命令
+ *   （thin 已批准路径传 THIN_ALLOWED_GIT_SUBS；缺省/无 opts 行为逐字不变）
  * @returns {boolean}
  */
-function isSingleCommandDangerous(cmd) {
+function isSingleCommandDangerous(cmd, opts = {}) {
   const trimmed = cmd.trim().toLowerCase()
 
   for (const prefix of DANGER_PREFIXES) {
@@ -627,7 +708,7 @@ function isSingleCommandDangerous(cmd) {
 
   if (cmdName === 'git') {
     const sub = parts[1] || ''
-    if (DANGER_GIT_SUBS.has(sub)) return true
+    if (DANGER_GIT_SUBS.has(sub) && !(Array.isArray(opts.gitAllow) && opts.gitAllow.includes(sub))) return true
     // git branch -d/-D/-m/-M/-f（含长形）：删/改分支让 task review 的 base/head 引用悬空
     if (sub === 'branch' && hasDestructiveBranchFlag(parts)) return true
     // git worktree remove/prune：删工作区（可能含未提交改动）——清理走 sillyspec worktree cleanup
@@ -686,9 +767,9 @@ function dangerBlockHint(command) {
   return ''
 }
 
-function matchDangerBlacklist(command) {
+function matchDangerBlacklist(command, opts = {}) {
   const parts = splitCommandParts(command)
-  return parts.some(p => isSingleCommandDangerous(p))
+  return parts.some(p => isSingleCommandDangerous(p, opts))
 }
 
 /**
@@ -699,6 +780,22 @@ function matchDangerBlacklist(command) {
 function buildStageHint(stage) {
   const hint = STAGE_HINTS[stage] || STAGE_HINTS['(none)']
   return hint.join('\n')
+}
+
+/**
+ * thin 变更已立项未批准的拦截提示（2026-11-29-hook-thin-flow-passthrough）。
+ * 此前该情形落到 STAGE_HINTS['(none)']——「没有检测到活跃的 SillySpec 流程」并叫人走 flow，
+ * 而用户恰恰已经走了 flow：提示与事实矛盾，agent 被误导去 worktree create 绕行。
+ * 只在「存在 tier=thin 变更且无任一已批准」时使用；其余情形仍走 buildStageHint。
+ */
+function buildThinUnapprovedHint(changeName) {
+  return [
+    `轻量变更 ${changeName} 已立项但 spec 面尚未批准，批准前不允许源码写入。`,
+    '先答 spec 面（requirements FR 行为句 + 测试绑定行、design.md 四节作答），',
+    '再用 AskUserQuestion 向用户呈请批准，用户确认后运行：',
+    `  sillyspec flow approve --change ${changeName}`,
+    '批准后即可在主仓直接改源码——轻量变更不建 worktree，无需 worktree create。',
+  ].join('\n')
 }
 
 /**
@@ -824,9 +921,16 @@ export function shouldBlockWrite(filePath, cwd) {
   if (isInsideRegisteredWorktree(absPath, projectRoot)) return { blocked: false }
 
   if (!['execute', 'quick'].includes(stage)) {
+    // thin 放行（2026-11-29-hook-thin-flow-passthrough）：轻量变更在 DB 的 current_stage 是
+    // thin/brainstorm，永远不在 execute/quick 名单内——此前 flow approve 批准后主仓写源码仍被拦
+    // 「没有检测到活跃流程」，唯一出口是进已登记 worktree（位置豁免不问阶段），agent 被迫建树
+    // 绕行并把「源码只能在 worktree 改」固化成记忆。已批准 thin → 放行；未批准 → 仍拦但提示指向
+    // flow approve；无 thin 变更 → 原提示零变化。stage 为 execute/quick 时不进此分支（零回归）。
+    const thin = detectThinFlowState(projectRoot)
+    if (thin.approved) return { blocked: false }
     return {
       blocked: true,
-      reason: buildStageHint(stage)
+      reason: thin.unapproved ? buildThinUnapprovedHint(thin.unapproved) : buildStageHint(stage)
     }
   }
 
@@ -992,9 +1096,20 @@ function shouldBlockBash(command, cwd) {
         return { blocked: false }
       }
     }
+    // thin 判定（2026-11-29-hook-thin-flow-passthrough，与 Write 侧对称）：只读白名单与跨仓放行
+    // 都没命中才查（已批准的仓非只读命令也常见，判定开销只落在这一段）。已批准 → 危险黑名单
+    // 收窄为破坏性子集（git add/commit/mv/rm 放行）、其余放行；未批准 → 仍拦但提示指向
+    // flow approve；无 thin 变更 → 原提示零变化。stage 为 execute/quick 时不进此分支（零回归）。
+    const thin = detectThinFlowState(projectRoot)
+    if (thin.approved) {
+      if (matchDangerBlacklist(command, { gitAllow: THIN_ALLOWED_GIT_SUBS })) {
+        return { blocked: true, reason: `dangerous command blocked: ${command.trim()}${dangerBlockHint(command)}` }
+      }
+      return { blocked: false }
+    }
     return {
       blocked: true,
-      reason: buildStageHint(stage)
+      reason: thin.unapproved ? buildThinUnapprovedHint(thin.unapproved) : buildStageHint(stage)
     }
   }
 

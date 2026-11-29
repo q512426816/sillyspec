@@ -56,3 +56,4 @@
 | 2026-11-27 | 2026-11-27-changes-dir-platform-default | 2026-11-27-changes-dir-platform-default |
 | 2026-11-28 | 2026-11-28-file-write-optimistic-lock | spec 文档写入层乐观锁 hook |
 | 2026-11-28 | 2026-11-28-docs-anchor-repair | 批量重锚文档失效引用 |
+| 2026-11-29 | 2026-11-29-hook-thin-flow-passthrough | 修复 hook 门禁误拦已批准轻量变更的源码写入；动机：multi-agent-platform 仓… |

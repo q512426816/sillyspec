@@ -195,3 +195,20 @@ sed -n '20,34p' src/decision-values.js
 复核条件：下一个含 `.claude/` 交付的变更收口时验证是否仍判空。
 
 > 关联：[[D-002@v1]]（`2026-11-22-roadmap-loop-closure`——工具工作区资产位置裁决，同批闭环欠账清理）。
+
+---
+
+## hook 阶段门禁误拦已批准轻量变更的源码写入——agent 被迫进 worktree 绕行
+
+### 现象
+装了 `claude-pre-tool-use.cjs`（matcher `Write|Edit|MultiEdit`）的仓（实证：multi-agent-platform），轻量变更 `flow start` → 答 spec → `flow approve` 批准后，在主仓 Write/Edit 源码一律被拦「[sillyspec] ❌ 没有检测到活跃的 SillySpec 流程」，提示还叫人「轻量变更走 flow」——用户恰恰已经走了 flow。agent 被拦后唯一出口是 `worktree create` 进已登记树（位置豁免不问阶段），随后把「源码只能在 worktree 改」固化进记忆，每个轻量变更平白多出建树 / Junction node_modules / 逐 task 提交 / `flow done` 先 exit 1 再 `worktree apply` 一整套仪式。用户感知：「现在变更都会进 worktree 执行吗？最近经常进。」
+
+### 根因
+`worktree-guard.js` 的 `readCurrentStage` 只认 `current_stage IN ('execute','quick')`——这是 flow 轻量道出现之前的门禁设计。轻量变更在 DB 的 `current_stage` 是 `thin`（flow 原生立项）或 `brainstorm`（收编预段时），永远不在名单内，于是 hook 把它当「无流程裸改」拦截。flow 协议本身不建 worktree（`flow.js` 零 `WorktreeManager` 调用，`flow approve` 输出只说「现在可以开始写码」），门禁与协议脱节。顺带发现：`STAGE_HINTS` 的 brainstorm/plan/archive/explore 条目因此是永远触发不到的死条目（`readCurrentStage` 对这些阶段一律返回 null → `(none)`）。
+
+### 处置
+**已修复**（`2026-11-29-hook-thin-flow-passthrough`）：`shouldBlockWrite` / `shouldBlockBash` 的非 execute/quick 分支内加 `detectThinFlowState`——DB active + flow-state `tier: thin` + 批准留痕（`spec_approved` 或 `autopilot`）三条件齐 → 主仓源码写入放行、Bash 危险黑名单收窄为破坏性子集（`git add/commit/mv/rm` 放行，push/checkout/restore/reset/clean 等仍拦）；未批准仍拦但提示改为指向 `flow approve --change <变更名>`；无 thin 变更零变化。规则详见 `docs/sillyspec/file-lifecycle/worktree-and-guard.md`「thin（轻量变更）放行」节。
+
+复核条件：下一个在装 hook 的仓里跑的轻量变更，批准后主仓 Write 源码应直接放行、不再出现 `worktree create`；未批准动码应被拦且提示含 `flow approve --change`。
+
+遗留两点（不在该变更交付面）：① 目标仓 agent 记忆「源码只能在 worktree 改」需在该仓会话里更新，否则 hook 放行了 agent 仍按记忆进树；② `STAGE_HINTS` 死条目是既有现状，若要让完整流程各阶段提示真正生效需让 `readCurrentStage` 返回非 execute/quick 阶段——独立变更处理。

@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-06-04 16:25:42
-updated_at: 2026-08-24
+updated_at: 2026-11-29
 ---
 
 # Worktree 与 Hook 门禁
@@ -227,6 +227,17 @@ quick 当前不创建 worktree。
 
 只有 `execute` 和 `quick` 被视为允许源码写入的阶段。
 
+### thin（轻量变更）放行（2026-11-29-hook-thin-flow-passthrough）
+
+轻量变更（`flow start`）在 DB 的 `current_stage` 是 `thin` 或 `brainstorm`，不在上式名单内——此前 flow approve 批准后主仓写源码仍被拦「没有检测到活跃的 SillySpec 流程」，agent 被迫 `worktree create` 进树绕行。现于 `shouldBlockWrite` / `shouldBlockBash` 的「非 execute/quick」分支内加一道 thin 判定（`detectThinFlowState`）：
+
+- **判据三条件**（缺一不命中）：`changes.status='active'` + `.sillyspec/changes/<变更名>/flow-state.yaml` 的 `tier: thin` + 批准留痕（`spec_approved: true` 或 `autopilot: true`，用户显式 `--autopilot` 等价批准）。
+- **已批准**：主仓源码写入放行；Bash 危险黑名单收窄为破坏性子集——`git add/commit/mv/rm` 放行（交付纪律所需的显式 pathspec 提交），`git push/checkout/restore/reset/clean`、`branch -d/-D/-m/-M/-f`、`worktree remove/prune`、`stash drop/clear/pop`、`sudo/rm/rmdir` 仍拦，其余非黑名单命令（跑测试等）放行。
+- **未批准**（存在 thin 变更但无任一已批准）：仍拦截，提示改为指向 `sillyspec flow approve --change <变更名>`（取 last_active 最新者），不再说「没有检测到活跃流程」。
+- **无 thin 变更**：原提示原文零变化；升厚（`tier: thick`）与归档（status≠active）自然不命中；stage 为 execute/quick 时不进此分支。
+- **fail-closed**：DB 缺失/损坏、变更名非法（`safeChangeName`）、flow-state 缺失/损坏一律按「无 thin」回原拦截。flow-state 用 js-yaml 惰性加载解析，与 CLI `readFlowState`（`src/flow-state.js`）同一解析器。
+- 已知边缘：仓里同时有 execute 变更（last_active 最新）与已批准 thin 变更时，stage=execute 走原路径，thin 变更在主仓写仍被拦（在 worktree 内不受影响）——与 execute+quick 并存只认最新活跃的既有取舍一致。
+
 ### execute 写入
 
 execute 阶段的源码写入必须位于已登记 worktree 内：
@@ -244,7 +255,7 @@ quick 阶段写文件直接放行，不要求 worktree。
 ### Bash 命令
 
 - 已登记 worktree 内 cwd：全部 Bash 放行。
-- 非 execute/quick：只读白名单放行。
+- 非 execute/quick：只读白名单放行；其后的 thin 判定——已批准 thin 变更放行非破坏性命令（`git add/commit/mv/rm` 在内），破坏性黑名单仍拦；未批准维持只读白名单口径但提示指向 flow approve（见上节）。
 - quick：危险黑名单拦截，其余放行。
 - execute 主工作区：危险黑名单拦截；只读白名单放行；其他不确定命令当前放行。
 

@@ -1,0 +1,372 @@
+/**
+ * thin（轻量变更）主仓放行用例（2026-11-29-hook-thin-flow-passthrough FR-01~05）
+ *
+ * 背景：worktree-guard 的阶段门禁只认 current_stage IN ('execute','quick')，轻量变更在 DB 的
+ * current_stage 是 thin / brainstorm，永远不在名单内——flow approve 批准后主仓写源码被拦
+ * 「没有检测到活跃的 SillySpec 流程」，agent 被迫 worktree create 进树绕行并把「源码只能在
+ * worktree 改」固化成记忆。本测试实证 thin 判定的放行面与零回归面：
+ *   [1] 已批准 thin（DB active + flow-state tier thin + spec_approved/autopilot）主仓写源码放行
+ *   [2] 未批准 thin 仍拦但提示指向 flow approve；tier=thick 走原提示
+ *   [3] 无 thin 变更零回归：无 active 行 / brainstorm 阶段提示原文不变
+ *   [4] 完整流程不变：execute 并存走原路径 / archived 不参与 / DB 损坏 fail-closed
+ *   [5] Bash 侧：已批准放行测试与显式 pathspec 提交、破坏性命令仍拦；未批准维持原行为；
+ *       无 opts 的 matchDangerBlacklist 零变化
+ *
+ * 跨平台：mkdtemp 临时目录 + node:sqlite DatabaseSync 同步绑定；路径全用 path.join。
+ */
+import {
+  shouldBlock,
+  shouldBlockWrite,
+  _matchDangerBlacklistForTest as matchDangerBlacklist,
+} from '../src/hooks/worktree-guard.js'
+import { DB } from '../src/db.js'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+let passed = 0
+let failed = 0
+function assert(condition, message) {
+  if (condition) {
+    passed++
+    console.log('  ✅ ' + message)
+  } else {
+    failed++
+    console.error('  ❌ ' + message)
+  }
+}
+
+const cleanups = []
+function mkProject(prefix) {
+  const cwd = mkdtempSync(join(tmpdir(), prefix + '-'))
+  cleanups.push(() => {
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* Windows 偶发文件占用，忽略 */ }
+  })
+  return cwd
+}
+
+/**
+ * 在 temp 项目里建 sillyspec.db 并种 changes 行（可多行）。
+ * 用 DB 类建库让 findProjectRoot 命中 temp 项目（.sillyspec/.runtime/sillyspec.db 标记）；
+ * close 触发 WAL checkpoint，数据落主库供 hook 只读连接读到。
+ * rows[]: { name, stage='thin', status='active', lastActive }
+ */
+function seedDb(cwd, rows) {
+  const runtimeDir = join(cwd, '.sillyspec', '.runtime')
+  mkdirSync(runtimeDir, { recursive: true })
+  mkdirSync(join(runtimeDir, 'state'), { recursive: true })
+  const db = new DB(join(runtimeDir, 'sillyspec.db'))
+  db.init()
+  const sq = db.getDb()
+  sq.prepare("INSERT OR IGNORE INTO project (id,name,created_at,updated_at) VALUES (1,'p','t','t')").run()
+  sq.prepare('DELETE FROM changes').run()
+  for (const r of rows) {
+    sq.prepare("INSERT INTO changes (name,current_stage,status,no_worktree,created_at,last_active) VALUES (?,?,?,0,'t',?)")
+      .run(r.name, r.stage || 'thin', r.status || 'active', r.lastActive || '2026-01-01T00:00:00Z')
+  }
+  db.close()
+}
+
+/** 写变更目录的 flow-state.yaml（与 writeFlowState 的 yaml.dump 产物同形：顶层 key: value）。 */
+function writeFlowState(cwd, change, fields) {
+  const dir = join(cwd, '.sillyspec', 'changes', change)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, 'flow-state.yaml'),
+    Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n') + '\n'
+  )
+}
+
+const OLD_NONE_HEAD = '没有检测到活跃的 SillySpec 流程。'
+
+try {
+  // ── 1. 已批准 thin 主仓写源码放行（FR-01） ──
+  console.log('\n[1] 已批准 thin：主仓写源码放行 / autopilot 等价 / 多变更任一命中')
+  {
+    // 1a. spec_approved=true
+    const cwdA = mkProject('wg-thin-approved')
+    seedDb(cwdA, [{ name: 'c-thin' }])
+    writeFlowState(cwdA, 'c-thin', { tier: 'thin', spec_approved: true })
+    assert(
+      shouldBlock({ tool: 'Write', filePath: join(cwdA, 'src', 'foo.js'), cwd: cwdA }).blocked === false,
+      '1a spec_approved=true：Write 主仓 src/foo.js 放行'
+    )
+    assert(
+      shouldBlock({ tool: 'Edit', filePath: join(cwdA, 'src', 'bar.js'), cwd: cwdA }).blocked === false,
+      '1a2 spec_approved=true：Edit 主仓 src/bar.js 放行'
+    )
+
+    // 1b. autopilot=true（用户显式授权等价批准，无 spec_approved）
+    const cwdB = mkProject('wg-thin-autopilot')
+    seedDb(cwdB, [{ name: 'c-auto' }])
+    writeFlowState(cwdB, 'c-auto', { tier: 'thin', autopilot: true })
+    assert(
+      shouldBlockWrite(join(cwdB, 'src', 'foo.js'), cwdB).blocked === false,
+      '1b autopilot=true：主仓写源码放行'
+    )
+
+    // 1c. 多变更并存：A 未批准（较旧）+ B 已批准（最新）→ 任一命中即放行
+    const cwdC = mkProject('wg-thin-multi')
+    seedDb(cwdC, [
+      { name: 'c-unapproved', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-approved', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdC, 'c-unapproved', { tier: 'thin' })
+    writeFlowState(cwdC, 'c-approved', { tier: 'thin', spec_approved: true })
+    assert(
+      shouldBlockWrite(join(cwdC, 'src', 'foo.js'), cwdC).blocked === false,
+      '1c 多变更并存：任一已批准即放行'
+    )
+
+    // 1d. DB 行 current_stage=brainstorm（flow start 收编 brainstorm 时的实际形态）不影响放行
+    const cwdD = mkProject('wg-thin-bsstage')
+    seedDb(cwdD, [{ name: 'c-bs', stage: 'brainstorm' }])
+    writeFlowState(cwdD, 'c-bs', { tier: 'thin', spec_approved: true })
+    assert(
+      shouldBlockWrite(join(cwdD, 'src', 'foo.js'), cwdD).blocked === false,
+      '1d current_stage=brainstorm 的已批准 thin：放行'
+    )
+  }
+
+  // ── 2. 未批准 thin：仍拦但提示指向 flow approve；tier=thick 走原提示（FR-02） ──
+  console.log('\n[2] 未批准 thin：拦截且提示指向 flow approve / tier=thick 走原提示')
+  {
+    const cwdA = mkProject('wg-thin-unapproved')
+    seedDb(cwdA, [{ name: 'c-thin' }])
+    writeFlowState(cwdA, 'c-thin', { tier: 'thin' })
+    const blk = shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA)
+    assert(blk.blocked === true, '2a 未批准 thin：主仓写源码拦截')
+    assert(
+      typeof blk.reason === 'string' && blk.reason.includes('flow approve --change c-thin'),
+      `2a2 提示含「flow approve --change c-thin」（实际 ${JSON.stringify(blk.reason && blk.reason.slice(0, 80))}）`
+    )
+    assert(
+      typeof blk.reason === 'string' && !blk.reason.includes(OLD_NONE_HEAD),
+      '2a3 提示不再出现「没有检测到活跃的 SillySpec 流程」'
+    )
+
+    // 2b. 多变更全未批准：提示取 last_active 最新的那个
+    const cwdB = mkProject('wg-thin-unapproved-multi')
+    seedDb(cwdB, [
+      { name: 'c-old', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-new', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdB, 'c-old', { tier: 'thin' })
+    writeFlowState(cwdB, 'c-new', { tier: 'thin' })
+    const blkB = shouldBlockWrite(join(cwdB, 'src', 'foo.js'), cwdB)
+    assert(
+      blkB.blocked === true && blkB.reason.includes('flow approve --change c-new'),
+      '2b 多变更全未批准：提示取 last_active 最新的变更名'
+    )
+
+    // 2c. tier=thick（升厚后）即使 spec_approved 也不命中：走原 (none) 提示
+    const cwdC = mkProject('wg-thin-thick')
+    seedDb(cwdC, [{ name: 'c-thick' }])
+    writeFlowState(cwdC, 'c-thick', { tier: 'thick', spec_approved: true })
+    const blkC = shouldBlockWrite(join(cwdC, 'src', 'foo.js'), cwdC)
+    assert(blkC.blocked === true, '2c tier=thick 已批准：主仓写源码仍拦截（升厚即失效）')
+    assert(
+      typeof blkC.reason === 'string' && blkC.reason.startsWith(OLD_NONE_HEAD),
+      '2c2 tier=thick：提示为既有 STAGE_HINTS[(none)] 原文'
+    )
+
+    // 2d. spec_approved 非 true（false / 字符串）不命中
+    const cwdD = mkProject('wg-thin-falseflag')
+    seedDb(cwdD, [{ name: 'c-false' }])
+    writeFlowState(cwdD, 'c-false', { tier: 'thin', spec_approved: false })
+    assert(
+      shouldBlockWrite(join(cwdD, 'src', 'foo.js'), cwdD).blocked === true,
+      '2d spec_approved=false：拦截'
+    )
+  }
+
+  // ── 3. 无 thin 变更零回归（FR-03） ──
+  console.log('\n[3] 无 thin 变更：拦截行为与提示原文零回归')
+  {
+    // 3a. 无 active 行：原 (none) 提示
+    const cwdA = mkProject('wg-thin-none')
+    seedDb(cwdA, [])
+    const blkA = shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA)
+    assert(blkA.blocked === true && blkA.reason.startsWith(OLD_NONE_HEAD), '3a 无 active 变更：原 (none) 提示不变')
+
+    // 3b. brainstorm 阶段且无 flow-state：原提示不变。注意 readCurrentStage 只返回
+    //     execute/quick，brainstorm 变更在 hook 眼里就是 (none)——改前真实提示即 (none)
+    //     条目（STAGE_HINTS 的 brainstorm/plan/archive 条目因此是触发不到的死条目，
+    //     属既有现状，不在本变更范围）。零回归断言按改前实际行为钉死。
+    const cwdB = mkProject('wg-thin-bsplain')
+    seedDb(cwdB, [{ name: 'c-bsplain', stage: 'brainstorm' }])
+    const blkB = shouldBlockWrite(join(cwdB, 'src', 'foo.js'), cwdB)
+    assert(
+      blkB.blocked === true && blkB.reason.startsWith(OLD_NONE_HEAD),
+      '3b 完整流程 brainstorm 无 flow-state：原 (none) 提示不变（改前实际行为）'
+    )
+
+    // 3c. 变更目录存在但无 flow-state.yaml（完整流程变更）：原提示不变
+    const cwdC = mkProject('wg-thin-noflowstate')
+    seedDb(cwdC, [{ name: 'c-nofs', stage: 'brainstorm' }])
+    mkdirSync(join(cwdC, '.sillyspec', 'changes', 'c-nofs'), { recursive: true })
+    const blkC = shouldBlockWrite(join(cwdC, 'src', 'foo.js'), cwdC)
+    assert(
+      blkC.blocked === true && blkC.reason.startsWith(OLD_NONE_HEAD),
+      '3c 变更目录无 flow-state.yaml：原 (none) 提示不变（改前实际行为）'
+    )
+
+    // 3d. flow-state 损坏（非 YAML 对象）：fail-closed 回原提示
+    const cwdD = mkProject('wg-thin-corruptstate')
+    seedDb(cwdD, [{ name: 'c-bad' }])
+    const dirD = join(cwdD, '.sillyspec', 'changes', 'c-bad')
+    mkdirSync(dirD, { recursive: true })
+    writeFileSync(join(dirD, 'flow-state.yaml'), ': : : not yaml [')
+    const blkD = shouldBlockWrite(join(cwdD, 'src', 'foo.js'), cwdD)
+    assert(
+      blkD.blocked === true && blkD.reason.startsWith(OLD_NONE_HEAD),
+      '3d flow-state 损坏：fail-closed 回原 (none) 提示'
+    )
+  }
+
+  // ── 4. 完整流程不变（FR-04） ──
+  console.log('\n[4] 完整流程：execute 并存走原路径 / archived 不参与 / DB 损坏 fail-closed')
+  {
+    // 4a. execute 变更（last_active 最新）与已批准 thin 并存：stage=execute 走原路径，主仓写拦
+    const cwdA = mkProject('wg-thin-execcoexist')
+    seedDb(cwdA, [
+      { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-exec', stage: 'execute', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdA, 'c-thin', { tier: 'thin', spec_approved: true })
+    const blkA = shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA)
+    assert(blkA.blocked === true, '4a execute 与已批准 thin 并存：stage=execute 主仓写源码仍拦截')
+    assert(
+      typeof blkA.reason === 'string' && blkA.reason.includes('worktree'),
+      '4a2 提示为 execute 期既有 worktree 指引'
+    )
+
+    // 4b. archived 的已批准 thin 不参与：原 (none) 提示
+    const cwdB = mkProject('wg-thin-archived')
+    seedDb(cwdB, [{ name: 'c-thin', status: 'archived' }])
+    writeFlowState(cwdB, 'c-thin', { tier: 'thin', spec_approved: true })
+    const blkB = shouldBlockWrite(join(cwdB, 'src', 'foo.js'), cwdB)
+    assert(
+      blkB.blocked === true && blkB.reason.startsWith(OLD_NONE_HEAD),
+      '4b archived 变更的已批准 flow-state 不参与：原 (none) 提示'
+    )
+
+    // 4c. DB 损坏：即使磁盘上有已批准 flow-state 也拦截（fail-closed）
+    const cwdC = mkProject('wg-thin-dbbroken')
+    seedDb(cwdC, [{ name: 'c-thin' }])
+    writeFlowState(cwdC, 'c-thin', { tier: 'thin', spec_approved: true })
+    const dbPath = join(cwdC, '.sillyspec', '.runtime', 'sillyspec.db')
+    writeFileSync(dbPath, 'NOT-SQLITE-GARBAGE-CONTENT')
+    try { rmSync(dbPath + '-wal', { force: true }) } catch { /* WAL 侧车可能不存在 */ }
+    try { rmSync(dbPath + '-shm', { force: true }) } catch { /* 同上 */ }
+    assert(
+      shouldBlockWrite(join(cwdC, 'src', 'foo.js'), cwdC).blocked === true,
+      '4c DB 损坏：已批准 flow-state 不生效，拦截（fail-closed）'
+    )
+
+    // 4d. 变更名含路径片段（DB 脏数据）：不拼路径读取，不放行
+    const cwdD = mkProject('wg-thin-traversal')
+    seedDb(cwdD, [{ name: '../escape' }])
+    writeFlowState(cwdD, 'escape', { tier: 'thin', spec_approved: true })
+    assert(
+      shouldBlockWrite(join(cwdD, 'src', 'foo.js'), cwdD).blocked === true,
+      '4d 变更名含路径片段：不读不放大（safeChangeName）'
+    )
+  }
+
+  // ── 5. Bash 侧（FR-05） ──
+  console.log('\n[5] Bash：已批准放行测试与显式 pathspec 提交 / 破坏性仍拦 / 未批准维持原行为')
+  {
+    const cwdA = mkProject('wg-thin-bash-approved')
+    seedDb(cwdA, [{ name: 'c-thin' }])
+    writeFlowState(cwdA, 'c-thin', { tier: 'thin', spec_approved: true })
+    const bash = (cmd) => shouldBlock({ tool: 'Bash', command: cmd, cwd: cwdA }, { cwd: cwdA })
+
+    assert(bash('npx vitest run src/foo.test.ts').blocked === false, '5a 已批准：npx vitest run 放行')
+    assert(bash('pnpm test').blocked === false, '5a2 已批准：pnpm test 放行')
+    assert(bash('node scripts/build.mjs').blocked === false, '5a3 已批准：node 脚本放行')
+    assert(bash('git add -- src/foo.js').blocked === false, '5b 已批准：git add 放行')
+    assert(bash('git commit -m "feat: x (c-thin task-01)" -- src/foo.js').blocked === false, '5b2 已批准：显式 pathspec git commit 放行')
+    assert(bash('git mv a.js b.js').blocked === false, '5b3 已批准：git mv 放行')
+    assert(bash('git rm -- old.js').blocked === false, '5b4 已批准：git rm 放行')
+    assert(bash('git status').blocked === false, '5b5 已批准：只读白名单照旧放行')
+
+    for (const [cmd, label] of [
+      ['git push', 'git push'],
+      ['git reset --hard HEAD~1', 'git reset --hard'],
+      ['git checkout main', 'git checkout'],
+      ['git restore src/foo.js', 'git restore'],
+      ['git clean -fd', 'git clean'],
+      ['git branch -D feat', 'git branch -D'],
+      ['git worktree remove x', 'git worktree remove'],
+      ['git stash drop', 'git stash drop'],
+      ['rm -rf src', 'rm -rf'],
+      ['sudo npm test', 'sudo'],
+    ]) {
+      const r = bash(cmd)
+      assert(
+        r.blocked === true && typeof r.reason === 'string' && r.reason.startsWith('dangerous command blocked:'),
+        `5c 已批准：${label} 仍拦截且 reason 以 dangerous command blocked: 开头`
+      )
+    }
+    // 链式命令：放行段 + 破坏段 → 整条拦
+    assert(bash('npm test && git push').blocked === true, '5c2 链式含破坏段：整条拦截')
+
+    // 未批准：维持原行为
+    const cwdB = mkProject('wg-thin-bash-unapproved')
+    seedDb(cwdB, [{ name: 'c-thin' }])
+    writeFlowState(cwdB, 'c-thin', { tier: 'thin' })
+    const bashB = (cmd) => shouldBlock({ tool: 'Bash', command: cmd, cwd: cwdB }, { cwd: cwdB })
+    const blkVitest = bashB('npx vitest run')
+    assert(blkVitest.blocked === true, '5d 未批准：npx vitest run 拦截（非只读白名单，原行为）')
+    assert(
+      typeof blkVitest.reason === 'string' && blkVitest.reason.includes('flow approve --change c-thin'),
+      '5d2 未批准：Bash 拦截提示同样指向 flow approve'
+    )
+    assert(bashB('git status').blocked === false, '5d3 未批准：只读白名单照旧放行')
+
+    // 无 opts 的 matchDangerBlacklist：git commit 仍判危险（execute/quick 路径零回归）
+    assert(matchDangerBlacklist('git commit -m x') === true, '5e 无 opts matchDangerBlacklist：git commit 仍判危险')
+    assert(matchDangerBlacklist('git add -- a.js') === true, '5e2 无 opts matchDangerBlacklist：git add 仍判危险')
+    assert(matchDangerBlacklist('git status') === false, '5e3 无 opts matchDangerBlacklist：git status 不判危险')
+
+    // 5f. 已批准：协议回显的链式提交形态（task tick / CLAUDE.md 交付纪律）放行；裸 rm / rmdir 仍拦
+    assert(
+      bash('git add -- src/foo.js && git commit -m "feat: x (c-thin task-01)" -- src/foo.js').blocked === false,
+      '5f 已批准：git add && git commit 链式提交放行'
+    )
+    assert(bash('rm src/foo.js').blocked === true, '5f2 已批准：裸 rm 仍拦截')
+    assert(bash('rmdir src').blocked === true, '5f3 已批准：rmdir 仍拦截')
+
+    // 5g. 无 thin 变更：Bash 原行为零回归——非只读命令拦且 reason 为 (none) 原提示
+    const cwdC = mkProject('wg-thin-bash-none')
+    seedDb(cwdC, [])
+    const blkC = shouldBlock({ tool: 'Bash', command: 'npx vitest run', cwd: cwdC }, { cwd: cwdC })
+    assert(
+      blkC.blocked === true && typeof blkC.reason === 'string' && blkC.reason.startsWith(OLD_NONE_HEAD),
+      '5g 无 thin 变更：npx vitest run 拦截且提示为原 (none) 原文'
+    )
+
+    // 5h. execute 与已批准 thin 并存：stage=execute 走原路径——git commit 仍按危险黑名单拦截（无 opts）
+    const cwdD = mkProject('wg-thin-bash-execcoexist')
+    seedDb(cwdD, [
+      { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-exec', stage: 'execute', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdD, 'c-thin', { tier: 'thin', spec_approved: true })
+    const blkD = shouldBlock({ tool: 'Bash', command: 'git commit -m x', cwd: cwdD }, { cwd: cwdD })
+    assert(
+      blkD.blocked === true && typeof blkD.reason === 'string' && blkD.reason.startsWith('dangerous command blocked:'),
+      '5h execute 与已批准 thin 并存：git commit 仍按 execute 期危险黑名单拦截'
+    )
+  }
+
+  // ── 汇总 ──
+  console.log(`\n${'='.repeat(60)}`)
+  console.log(`✅ 通过: ${passed}  ❌ 失败: ${failed}`)
+  console.log(`${'='.repeat(60)}`)
+} finally {
+  for (const fn of cleanups) fn()
+}
+
+if (failed > 0) process.exit(1)
