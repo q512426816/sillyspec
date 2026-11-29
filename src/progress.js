@@ -1509,7 +1509,7 @@ export class ProgressManager {
    * 按 plan.md 声明对齐 execute 阶段派生进度戳。
    * 仅当 plan.md 所有 task checkbox 全勾时，把 execute 阶段所有非 completed step 标 completed，
    * 并显式置 execute stageData.status='completed' + completedAt（绕过 completeStep 推导，D-003@v2）。
-   * 不复核代码，信任 plan.md 声明（与 archive 同源，verify 阶段兜底，D-002/D-004）。
+   * 不复核代码，信任 plan.md 声明（与 archive 同源，archive 收口门兜底，D-002/D-004）。
    *
    * @param {string} cwd
    * @param {string} changeName

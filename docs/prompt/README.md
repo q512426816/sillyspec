@@ -148,8 +148,8 @@ prompt 正文中出现的占位符，运行时由 `outputStep` 替换。下表�
 | `{REVIEW_SCHEMA_VERSION}` | task review.json 示例模板用，替换为 CLI 当前 `REVIEW_SCHEMA_VERSION` 常量值（`src/task-review.js`，现=1）。避免 agent 照抄 design 目标版本（1→2）与 CLI 写侧常量漂移；升 v2 时随常量走，prompt 自动跟。与 `{REVIEW_JSON_CONTRACT}` 内 schemaVersion 同源（均取自该常量） | execute（task review 示例模板） |
 | `{TASK_COMPLETION_REPORT}` | `task-review.js` 的 `summarizeTaskCompletion({changeDir, runtimeRoot, changeName})` 产出的客观完成度报告：以 execute run 的 review.json verdict（specVerdict+qualityVerdict 均≠fail 视为完成）为准，替代 plan.md checkbox（依赖 autoCheckPlanFromReviews 回填，断裂时失真）；无 runId marker 时降级 checkbox 统计 + 标注 source | archive（Step 1 任务完成度检查） |
 | `{WORKTREE_BASELINE_INFO}` | `run/prompt.js` 注入的 worktree 基线锚点：变更 worktree 分支名 + 真实基点（git merge-base）+「勿用主仓 HEAD 当基点」警示（主仓在 execute 期间被并行推进时，用错基点会把别人的演进误判为越权改动）。分支/meta 不可读时降级自查指引，占位符绝不残留 | verify（Step 2 加载规范并锚定） |
-| `{EVIDENCE_AUTO_RECOMMENDATION}` | evidence-auto 推荐注入（`run/prompt.js` outputStep，verify 专属）：`verify-postcheck.js` 的 `resolveTestStrategy({yamlText, changeDir})` 按 local.yaml `test_strategy` 与变更文件解析出的 `evidence_auto_recommendation.summary`（含推荐理由、降级注记与「可在 verify-result.md 否决并改跑全量」路径——prompt 时点注入供 agent 预知并否决，与 --done 事后对账闭环）。仅 `test_strategy: evidence-auto` 且推荐非空时渲染；full/module/skip/未配置替换为空串；fail-soft：读取/解析异常降级单行说明不抛 | verify（运行测试和质量扫描步） |
-| `{LOCAL_COMMANDS}` | 构建命令注入（2026-09-07 注入缺口批次）：local.yaml `commands:` 段原文（块级缩进扫描到下一顶层 key 止）；local.yaml 缺失/无 commands 段 → `sillyspec local detect` 指引文案。fail-soft 不留残留占位符 | brainstorm / plan / execute / verify / quick（各「加载上下文/构建命令」步） |
+| `{EVIDENCE_AUTO_RECOMMENDATION}` | evidence-auto 推荐注入（`run/prompt.js` outputStep，原 verify 专属）：`verify-postcheck.js` 的 `resolveTestStrategy({yamlText, changeDir})` 按 local.yaml `test_strategy` 与变更文件解析出的 `evidence_auto_recommendation.summary`（含推荐理由、降级注记与「可在 verify-result.md 否决并改跑全量」路径——prompt 时点注入供 agent 预知并否决，与 --done 事后对账闭环）。仅 `test_strategy: evidence-auto` 且推荐非空时渲染；full/module/skip/未配置替换为空串；fail-soft：读取/解析异常降级单行说明不抛 | verify（运行测试和质量扫描步） |
+| `{LOCAL_COMMANDS}` | 构建命令注入（2026-09-07 注入缺口批次）：local.yaml `commands:` 段原文（块级缩进扫描到下一顶层 key 止）；local.yaml 缺失/无 commands 段 → `sillyspec local detect` 指引文案。fail-soft 不留残留占位符 | brainstorm / plan / execute / quick（各「加载上下文/构建命令」步） |
 | `{GIT_DIRTY}` | 工作区脏文件清单注入：`gitQuiet status --porcelain` 输出（>40 行截断提示）；干净仓 → 「工作区干净，无脏文件」 | quick（Step 3 暂存和更新记录） |
 | `{SS_META}` | **auto 专属注入（2026-09-08-auto-driver）**：每步 prompt 尾部单行 `<!--SS-META:{json}-->` 机器可读块（stage/stepIndex/stepName/requiresUser 四源判定/doneCommand 与正文同源/waitHint）——driver 化元数据，agent 免关键词猜与命令记忆；单阶段 run 零显形（autoMeta 缺省 null） |
 | `{TASKS_CHECKBOX}` | tasks.md 勾选状态投影：`- [ ]/- [x] task-NN` 行计数 + 逐行原文（>60 条截断）；无 tasks.md → 跳过说明 | verify（Step 3 逐项检查任务） |
@@ -159,9 +159,9 @@ prompt 正文中出现的占位符，运行时由 `outputStep` 替换。下表�
 
 | 形式 | 行为 |
 |---|---|
-| `{{include: <name>}}` | `resolvePromptIncludes`（`src/run/shared.js`）在所有占位符替换**之前**，把仓库根 `templates/prompts/<name>.md` 文件内容拉进 prompt 正文（代码自动补 `.md` 后缀）。**verify 阶段「对照设计检查」step 使用了 `{{include: verify-probes}}`**（自动探针片段）；**plan 阶段「生成 TaskCard」step 使用了 `{{include: taskcard-rules}}`**（TaskCard 公共格式规则 + 保存前自检，每个子代理 prompt 展开后相同）；**execute 阶段「Wave 执行」step 使用了 `{{include: testcase-design}}`**（测试用例设计按层适用块＋7 条检查——纯逻辑先行/行为契约断用户所见/样式与纯配置不写，任务含测试代码时调度者整段复制进子代理 prompt）。 |
+| `{{include: <name>}}` | `resolvePromptIncludes`（`src/run/shared.js`）在所有占位符替换**之前**，把仓库根 `templates/prompts/<name>.md` 文件内容拉进 prompt 正文（代码自动补 `.md` 后缀）。**plan 阶段「生成 TaskCard」step 使用了 `{{include: taskcard-rules}}`**（TaskCard 公共格式规则 + 保存前自检，每个子代理 prompt 展开后相同）；**execute 阶段「Wave 执行」step 使用了 `{{include: testcase-design}}`**（测试用例设计按层适用块＋7 条检查——纯逻辑先行/行为契约断用户所见/样式与纯配置不写，任务含测试代码时调度者整段复制进子代理 prompt）。 |
 
-> ⚠️ **重要**：本目录各 `<stage>.md` 与 `_extracted.json` 展示的是 `resolvePromptIncludes` **替换前**的 prompt 原文，即保留 `{{include: verify-probes}}` / `{{include: taskcard-rules}}` / `{{include: testcase-design}}` 字面。agent 实际收到的是替换后的片段内容（运行时从 `templates/prompts/` 读取注入）。要查看展开后的片段全文，读 `templates/prompts/verify-probes.md`、`templates/prompts/taskcard-rules.md` 或 `templates/prompts/testcase-design.md` 文件。
+> ⚠️ **重要**：本目录各 `<stage>.md` 与 `_extracted.json` 展示的是 `resolvePromptIncludes` **替换前**的 prompt 原文，即保留 `{{include: taskcard-rules}}` / `{{include: testcase-design}}` 字面。agent 实际收到的是替换后的片段内容（运行时从 `templates/prompts/` 读取注入）。要查看展开后的片段全文，读 `templates/prompts/taskcard-rules.md` 或 `templates/prompts/testcase-design.md` 文件。
 
 ---
 

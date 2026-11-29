@@ -227,12 +227,12 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
   }
 
   // ── 共享主仓竞态防护（坑 parallel-shared-main-race，2026-08-23 实证：并行会话共享主仓
-  // 工作区/共享部署库的竞态——文件被清、alembic 被推进、staged 混入他者文件）。execute/verify
+  // 工作区/共享部署库的竞态——文件被清、alembic 被推进、staged 混入他者文件）。execute
   // 启动时探测三类信号并 advisory（不阻断——并发是合法工作模式，但要让 agent 知道环境在变）：
   //   1. 主仓未提交改动中含非本变更文件（staged 混入：commit 时注意 pathspec）
   //   2. worktree 存在时 base..HEAD 主仓推进（主仓在他者 apply 后已前进，diff 口径注意）
-  // best-effort：异常静默。
-  if ((stageName === 'execute' || stageName === 'verify') && changeName) {
+  // best-effort：异常静默。（verify 已退役，2026-11-29-verify-retire-residual-sweep 去除其分支）
+  if (stageName === 'execute' && changeName) {
     try {
       const mainDirty = (safeGit(cwd, ['status', '--porcelain'], { trim: false }).value || '')
         .split('\n').filter(Boolean).map(l => l.slice(3).trim().split(' -> ').pop() || '')

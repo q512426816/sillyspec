@@ -376,7 +376,7 @@ export function applyDeclarationCatchUp({ currentDoc, recomputedTier, recomputed
 }
 
 /**
- * 双跑收口对账（verify --done / archive confirm 两出口）：事实面仅重跑 blast+span 两轴
+ * 双跑收口对账（archive confirm 出口——原 verify --done 出口已随阶段退役）：事实面仅重跑 blast+span 两轴
  * （实际 diff 无声明通道；摩擦属过程面，阶段门已计过价，不重复升档），与开跑声明档比对。
  * 声明档低于事实档 → mismatch=true、severity='error'（懒 agent 低报硬 flag）；声明档高于
  * 事实档 → 高报态 severity='warn'（D-005：只记账不阻断——高报代价是更重仪式自罚机制天然

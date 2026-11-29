@@ -2,7 +2,7 @@
  * flow-review-pack.js — 轻量评审任务书预消化材料包（2026-10-19-thin-review-material-pack）。
  *
  * 病根：轻量评审任务书把原始件（requirements/design/change.patch）原样丢给零上下文评审员，
- * 定位类通读 + 大 patch 整吞 prefill 是主要成本（冻结件实测最大 365KB）。完整流程五阶段
+ * 定位类通读 + 大 patch 整吞 prefill 是主要成本（冻结件实测最大 365KB）。完整流程四阶段
  * 2026-09-19 已为同一病根（评审 ~200x 信息放大）建过材料包（review-material-pack.js），
  * 本模块把同款机制移植到轻量道，三条护栏（design 记录）：
  *   ① 纯机械抽取零模型摘要——全部产出来自确定性行/正则解析，防「自述换皮」破坏「不信自述」；

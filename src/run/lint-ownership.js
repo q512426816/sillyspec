@@ -2,7 +2,7 @@
  * lint 归属鉴定降档（共享 helper）——2026-10-15-lint-triage-path-unify。
  *
  * 背景（消费仓坑档案 docs/sillyspec/verify-lint-triage-path-divergence.md，2026-10-15
- * -dsh-engine-acp verify 实证）：降档判定原先只实现在 gates.js 的 verify --done 拦截面；
+ * -dsh-engine-acp 实证）：降档判定原先只实现在 gates.js 的收口门拦截面（原 verify --done）；
  * verify step6「noAI 质量扫描」（verify-quality-scan.js）只做 shouldBlockVerifyLint 二值
  * 判定直接 throw——同一失败两路径行为分叉（step6 throw / --done 降档）。本模块把判定与
  * 提示文案收敛为单一来源，两路径同接线。

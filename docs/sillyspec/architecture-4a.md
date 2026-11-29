@@ -51,8 +51,7 @@ SillySpec 是给 AI Agent 调用的 **CLI 流程状态机**：Agent 通过 CLI �
 
 ```
 brainstorm (allowedFrom:[]) → plan (allowedFrom:[brainstorm])
-  → execute (allowedFrom:[plan]) → verify (allowedFrom:[execute])
-  → archive (allowedFrom:[verify])
+  → execute (allowedFrom:[plan]) → archive (allowedFrom:[execute])
 ```
 
 规则要点：辅助阶段（除 archive）随时可执行；同阶段可重跑；`scan` 处于 `failed_post_check` 时禁止进入主链下游；变更起始只能进 brainstorm 或辅助阶段。
@@ -129,12 +128,12 @@ brainstorm (allowedFrom:[]) → plan (allowedFrom:[brainstorm])
 
 | 资产 | 产出阶段 | 消费者 | 血缘要点 |
 |---|---|---|---|
-| `design.md` | brainstorm 第 6 步（frontmatter `scale`） | plan/execute/verify、worktree apply、quick | **多阶段血缘核心**：`change-list.js` 解析文件清单 → worktree-apply allow list |
+| `design.md` | brainstorm 第 6 步（frontmatter `scale`） | plan/execute、worktree apply、quick | **多阶段血缘核心**：`change-list.js` 解析文件清单 → worktree-apply allow list |
 | `plan.md` | plan 步骤 | `completeStep` 读取 → `buildPlanSteps` 动态插任务步骤 | 解析 `- [ ] task-XX:` 触发动态步骤 |
 | `tasks/task-NN.md` | 任务蓝图子代理 | execute 按 Wave 执行；archive | frontmatter `allowed_paths` 是 worktree apply 的 task 级允许路径 |
 | `proposal.md`/`requirements.md` | brainstorm 第 8 步（仅 large） | propose/plan/verify | 与 design.md 合称"四件套" |
-| `verify-result.md` | verify 末步 | `validateVerifyOutputs` + CLI 实测对账 | **双源对账**：自报告 vs `.runtime/verify-runs/<ts>/test-result.json` |
-| `module-impact.md` | archive `extract-module-impact` | archive post-check | **多阶段血缘终点**：plan 首版→execute 更新→verify 核对→archive 终审 |
+| `verify-result.md` | 轻量道 flow done 收口（原 verify 末步）| 原 `validateVerifyOutputs` + CLI 实测对账（随 verify 阶段退役）| **双源对账**：自报告 vs `.runtime/verify-runs/<ts>/test-result.json` |
+| `module-impact.md` | archive `extract-module-impact` | archive post-check | **多阶段血缘终点**：plan 首版→execute 更新→archive 终审 |
 | scan 文档（7 份） | scan | brainstorm/plan 参考 | ARCHITECTURE/CONVENTIONS/STRUCTURE/INTEGRATIONS/TESTING/CONCERNS/PROJECT |
 | QUICKLOG | CLI 接管（`src/quicklog.js`） | 人类对账、DB↔QUICKLOG 反查 | O_EXCL lockfile 串行 + `writeAtomic` 原子覆盖 + >500 行轮转 |
 
@@ -289,7 +288,7 @@ TA  Node22 ESM · node:sqlite(WAL) · git worktree · 跨平台 fs-atomic · hus
 | 4A 术语 | SillySpec 实例 |
 |---|---|
 | 业务能力地图 | `src/stages/index.js` 的 `stageRegistry` |
-| 业务流程（端到端） | 状态机 `brainstorm→plan→execute→verify→archive` |
+| 业务流程（端到端） | 状态机 `brainstorm→plan→execute→archive`（verify 已退役） |
 | 业务-IT 对齐 | spec 文档（意图）↔ 落盘代码（实现）的对账 |
 | 主数据（黄金记录） | `sillyspec.db` 的 `changes`/`stages`/`steps` 行 |
 | 数据治理 | WAL/BUSY 退避/.bak 回退/consistency-doctor |

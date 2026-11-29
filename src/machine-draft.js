@@ -6,8 +6,8 @@
  *
  * 三件套语义（护栏#2：守卫必须是验收侧的机制，永远不是生成侧的劝说）：
  *   - wrapSection：机器预填段以 MACHINE-DRAFT begin/end 注释对包裹，begin 内嵌段内容
- *     sha256（CRLF 归一）；amendCmd 按消费方参数化（verify-result 指向 verify-probes
- *     --amend-draft，flow 稿指向 flow amend-draft——勿把 agent 引向错误命令）；
+ *     sha256（CRLF 归一）；amendCmd 按消费方参数化（flow 稿指向 flow amend-draft——勿把 agent
+ *     引向错误命令；原 verify-result 稿指向 verify-probes --amend-draft 的形态已随 verify 阶段退役）；
  *   - verifyMarkers：三态拒收判定——标记缺失（被删/整份重写）/内容哈希失配（改写）/
  *     手工重锚未审计（标记哈希与台账不一致）；
  *   - reanchorText：按当前内容重锚哈希的纯文本变换（amend 留痕通道的机械半边；
@@ -41,7 +41,7 @@ export function bodyHash(s) {
  * 包裹机器段（begin 标记 + body + end 标记 + 尾空行）。标记格式与既有 MARK_*_RE 逐字兼容。
  * @returns {string} 四行块（含尾空行，消费方按原位替换）
  */
-export function wrapSection({ key, body, amendCmd, guardNote = '整段改写会被 verify --done 拒收' }) {
+export function wrapSection({ key, body, amendCmd, guardNote = '整段改写会被收口门拒收' }) {
   return [
     `<!-- MACHINE-DRAFT:${key}:${bodyHash(body)}:begin 机器预填段——${guardNote}；确要修改：${amendCmd} 留痕重锚 -->`,
     body,
@@ -102,7 +102,7 @@ export function verifyMarkers({ text, sections, amendCmd }) {
  * 按当前内容重锚全部标记段（纯文本变换；不落盘不记台账——消费方持 mdPath/台账）。
  * @returns {{text:string, keys:string[], contentByKey:Object<string,string>}}
  */
-export function reanchorText({ text, amendCmd, guardNote = '整段改写会被 verify --done 拒收' }) {
+export function reanchorText({ text, amendCmd, guardNote = '整段改写会被收口门拒收' }) {
   const lines = String(text).replace(/\r\n/g, '\n').split('\n')
   const contentLinesByKey = new Map()
   let current = null

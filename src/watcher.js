@@ -59,7 +59,11 @@ const PUSH_TIMEOUT_MS = 5_000;
 const LOG_TRUNCATE_THRESHOLD = 1_000_000;
 const LOG_TRUNCATE_KEEP = 512 * 1024;
 
-/** 已知产物 → 阶段映射（阶段推断=产物签名；未列出的文件不发事件，防噪声）。 */
+/** 已知产物 → 阶段映射（阶段推断=产物签名；未列出的文件不发事件，防噪声）。
+ *  verify 阶段已退役（2026-11-26-verify-stage-retire）：verify-result.md 现仅由轻量道 flow done
+ *  收口产出→归 archive；module-impact.md / symbol-impact.md 由 plan 生成、execute 回填→归 execute
+ *  （2026-11-29-verify-retire-residual-sweep：原三键映射 'verify' 会给平台 stageTiming 喂一个
+ *  已不存在的问题桶）。 */
 const STAGE_FILES = {
   'proposal.md': 'proposal',
   'requirements.md': 'requirements',
@@ -67,9 +71,9 @@ const STAGE_FILES = {
   'plan.md': 'plan',
   'tasks.md': 'tasks',
   'decisions.md': 'proposal',
-  'verify-result.md': 'verify',
-  'module-impact.md': 'verify',
-  'symbol-impact.md': 'verify',
+  'verify-result.md': 'archive',
+  'module-impact.md': 'execute',
+  'symbol-impact.md': 'execute',
 };
 
 /** pid 活性探测（跨平台）：signal 0 探测；EPERM = 进程存在但属他户，保守按活。 */
@@ -358,13 +362,15 @@ export function inferEvents(prev, next) {
     events.push(mk('commit', null, next.head));
   }
   if (next.scan && (!prev.scan || prev.scan.mtimeMs !== next.scan.mtimeMs || prev.scan.size !== next.scan.size)) {
-    events.push(mk('verify', 'verify', prev.scan ? '质量扫描记录更新' : '质量扫描记录出现'));
+    // kind 保留 'verify'（事件种类名，平台侧既有消费者按 kind 订阅）；stage 归 archive——
+    // 质量扫描现挂 archive 首步（verify 已退役，2026-11-29-verify-retire-residual-sweep）。
+    events.push(mk('verify', 'archive', prev.scan ? '质量扫描记录更新' : '质量扫描记录出现'));
   }
   // 门实测结论事件（2026-09-28-watcher-signal-widen）：新实测记录出现即事件（含结论与耗时
   // ——停滞判定的活跃信号，ruleStall 经 baseEvents 非空自然计入 lastActivityAt）。
   if (next.gateRun && (!prev.gateRun || prev.gateRun.dir !== next.gateRun.dir)) {
     const dur = typeof next.gateRun.durationMs === 'number' ? `（${(next.gateRun.durationMs / 1000).toFixed(1)}s）` : '';
-    events.push(mk('gate-run', 'verify', `门实测 ${next.gateRun.status}${dur} · ${next.gateRun.dir}`));
+    events.push(mk('gate-run', 'archive', `门实测 ${next.gateRun.status}${dur} · ${next.gateRun.dir}`));
   }
   // 本地配置变更事实事件（内容不上行——gitignored 文件只留 mtime 痕迹）
   if (next.localConfig && (!prev.localConfig || prev.localConfig.mtimeMs !== next.localConfig.mtimeMs)) {

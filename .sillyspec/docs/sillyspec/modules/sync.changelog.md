@@ -28,3 +28,4 @@
 - 2026-11-28-spec-sync-push-adaptive-timeout | 文件树推送超时改为按块自适应并在失败时二分降级
 - 2026-11-28-spec-downstream-write-arbitration | spec 树下行覆盖加本地优先仲裁
 - 2026-11-28-spec-sync-guard-dead-exports | 清理 spec-sync-guard 两个未引用导出
+- 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段

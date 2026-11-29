@@ -62,7 +62,7 @@ export function isEndToEndTaskText(text = '') {
 /** 每项 requiredVerification 的需求描述 + 字面期望 */
 const VERIFICATION_NEEDS = {
   unit_tests: {
-    desc: '单元测试（verify 必做；在 verify-result.md 写明测试套件与结果）',
+    desc: '单元测试（execute 必做——task review.json 记结果；archive 收口门实测核验，verify 阶段已退役）',
     literals: [],
   },
   contract_tests: {

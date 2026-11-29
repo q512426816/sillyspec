@@ -57,7 +57,7 @@ function resolveChangeDir(cwd, changeName, specRoot = null) {
  * 存在，不存在则 fail-fast，把 cwd 漂移暴露给用户。
  *
  * 豁免：
- *   - 非 plan/execute/verify/archive 阶段（scan/brainstorm/quick/explore 不校验：
+ *   - 非 plan/execute/archive 阶段（scan/brainstorm/quick/explore 不校验：
  *     brainstorm 可新建变更、quick 用 sessionId、scan/explore 无 change 语义）
  *   - quick-<8hex> sessionId（quick 会话 changeName 是 sessionId，不在 changes/）
  *
@@ -866,7 +866,7 @@ export function checkTransition(fromStage, toStage, options = {}) {
   }
 
   // task-07: failed_post_check 门控
-  // scan post-check 未通过时，禁止进入主流程的下游阶段（brainstorm/plan/execute/verify/archive）
+  // scan post-check 未通过时，禁止进入主流程的下游阶段（brainstorm/plan/execute/archive）
   // 必须先重跑 scan 修复。toStage === 'scan' 的重跑路径已被上方 fromStage === toStage 放行。
   // fromStageData.status 缺失（旧数据）时门控不触发（向后兼容）。
   if (fromStage === 'scan' && fromStageData?.status === 'failed_post_check' && toStage !== 'scan') {

@@ -48,7 +48,7 @@ export function qualityScanRecordPath(specBase, changeName) {
 }
 
 /**
- * 指纹非代码面排除：verify 阶段步骤 6 实测 → --done 窗口内的合法产出只有规范文档——
+ * 指纹非代码面排除：archive 首步收口实测（原 verify 阶段步骤 6）→ --done 窗口内的合法产出只有规范文档——
  * 排除后这些写入不再触发失配重跑；src 一动（护栏外行为）立即失配照旧亲测。
  */
 // 非代码路径判据已迁 code-face-key.js（口径单点，2026-10-09-verify-reuse-friction FR-03）。

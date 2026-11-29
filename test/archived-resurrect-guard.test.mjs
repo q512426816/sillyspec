@@ -3,8 +3,8 @@
  * 路径 → run <stage> 自动注册幽灵行 + doctor 无检测。
  *
  * 锁定：
- *   ① run verify --change <同名>：活跃目录 + archive 同名 + 库内无活跃行 → 拒绝注册
- *      （exit 2 + 幽灵复活指认），不建进度行；
+ *   ① run <stage> --change <同名>：活跃目录 + archive 同名 + 库内无活跃行 → 拒绝注册
+ *      （exit 2 + 幽灵复活指认），不建进度行（用 run brainstorm 触发——verify 已退役）；
  *   ② 库内有活跃行（正常在途变更 + 已有归档同名旧档并存）→ 照常放行（不误拦恢复场景）；
  *   ③ doctor archive_integrity：同名并存 → FAILED + resurrected 清单 + 勿 align 警示。
  */
@@ -46,7 +46,7 @@ test('① 幽灵复活：活跃目录 + archive 同名 + 库无活跃行 → run
   const activeDir = join(cwd, '.sillyspec', 'changes', cn)
   mkdirSync(activeDir, { recursive: true })
   writeFileSync(join(activeDir, 'design.md'), '# v1 旧版（merge 带回）\n')
-  const r = cli(cwd, ['run', 'verify', '--change', cn])
+  const r = cli(cwd, ['run', 'brainstorm', '--change', cn])
   assert.notEqual(r.status, 0, '应拒绝注册')
   const out = r.stdout + r.stderr
   assert.ok(out.includes('幽灵复活'), `指认幽灵复活：${out.split('\n').filter((l) => l.includes('幽灵')).join(' | ')}`)
@@ -64,7 +64,7 @@ test('② 库内有活跃行的同名并存（归档后重开恢复场景）→ 
   // 先注册活跃行（模拟恢复归档流程：行在库、目录回活跃）
   const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })
   pm.initChange(cwd, cn)
-  const r = cli(cwd, ['run', 'verify', '--change', cn])
+  const r = cli(cwd, ['run', 'brainstorm', '--change', cn])
   const out = r.stdout + r.stderr
   assert.ok(!out.includes('幽灵复活'), '有活跃行不拦（恢复场景）')
 })

@@ -5,7 +5,7 @@
  * execute 阶段：
  *   - 后端 task 完成后自动提取 endpoint artifact
  *   - 前端 task 开始时注入上游契约
- * verify 阶段：读取 artifact 做 parity check
+ * 契约对账（原 verify 阶段探针 5 消费；阶段退役后 verifyApiParity 无生产调用方，保留供独立对账工具复用）：读取 artifact 做 parity check
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'fs'
@@ -455,7 +455,7 @@ function _resolveDiffFilesForParity(specBase, scanRoot, changeName, runtimeRoot)
 }
 
 /**
- * verify 阶段执行 API parity check
+ * API parity check（原 verify 阶段探针 5 消费；阶段退役后无生产调用方）
  * @param {string} specBase - .sillyspec 目录
  * @param {string} worktreePath - worktree 路径
  * @returns {{ ok: boolean, missingBackend: Array, unusedBackend: Array, summary: string, backendCount: number, frontendCount: number }}

@@ -24,7 +24,7 @@ updated_at: 2026-09-08
 ├── history/
 ├── logs/
 ├── templates/
-├── verify-runs/                  (verify 阶段 CLI 实测测试结果)
+├── verify-runs/                  (收口实测测试结果——archive 首步；目录名保留历史兼容)
 ├── workflow-runs/                (workflow check 归档，写入侧滚动保留最新 30 份)
 ├── doctor-dumps/                 (孤儿库诊断 dump，写入侧滚动保留最新 5 份)
 └── worktrees/
@@ -164,9 +164,9 @@ updated_at: 2026-09-08
 
 位置：`.sillyspec/.runtime/verify-runs/<YYYYMMDDHHMMSS>/test-result.json`
 
-写入方：`verify-postcheck.js` 的 `runVerifyTestCheck()`，在 verify 阶段完成、产物校验通过后由 `run.js` 触发。
+写入方：`run/archive-quality-scan.js` 的收口实测门（`runArchiveCloseGate`，原 `verify-postcheck.js` 的 `runVerifyTestCheck`），在 archive 首步（noAI）执行。
 
-内容：CLI 亲自执行 `local.yaml` `commands.test` 的客观结果（`command`、`exit_code`、`status`、`duration_ms`、`output_tail`、`reason`、`ran_at`）。实测失败会阻断 verify 阶段完成（与 verify-result.md 自报告对账）。未配置 test 命令（或标记 `unavailable`）时跳过执行、不落盘、不阻断。额外字段：全量 fallback 时含 `fallback_reason`（非 null 表示本次全量是非显式 fallback——未配 `test_strategy` / `modules:` 块无效 / git 未命中——失败可能含未变更模块的预存错误）；`test_strategy: module` 命中子集时含 `modules` 各模块明细（`name`/`command`/`exit_code`/`status` 等）。归档后该目录按 change 精确回收，见下方「归档取证回收」。
+内容：CLI 亲自执行 `local.yaml` `commands.test` 的客观结果（`command`、`exit_code`、`status`、`duration_ms`、`output_tail`、`reason`、`ran_at`）。实测失败会阻断归档完成（本仓 `commands.test` 标 `unavailable` 时跳过并留痕归 CI）。未配置 test 命令（或标记 `unavailable`）时跳过执行、不落盘、不阻断。额外字段：全量 fallback 时含 `fallback_reason`（非 null 表示本次全量是非显式 fallback——未配 `test_strategy` / `modules:` 块无效 / git 未命中——失败可能含未变更模块的预存错误）；`test_strategy: module` 命中子集时含 `modules` 各模块明细（`name`/`command`/`exit_code`/`status` 等）。归档后该目录按 change 精确回收，见下方「归档取证回收」。
 
 ## 归档取证回收
 

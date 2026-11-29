@@ -53,7 +53,7 @@ sillyspec run brainstorm --reset
 
 ## 下游 cascade 规则
 
-阶段顺序：`scan → brainstorm → plan → execute → verify → archive`
+阶段顺序：`scan → brainstorm → plan → execute → archive`（verify 阶段已退役）
 
 reopen 任意阶段，其下游所有已 completed 的阶段自动变为 stale，并记录 staleReason。
 
@@ -63,7 +63,6 @@ reopen brainstorm --from-step 2
   → brainstorm: revising
   → plan: stale (上游 brainstorm 已修订)
   → execute: stale
-  → verify: stale
   → archive: stale (已有归档文件保留但不再可信)
 ```
 

@@ -82,10 +82,11 @@ console.log('\n[stage-wall] 档位读取：env 强制 > yaml > 缺省 advisory')
   assert(!threw && mode === 'advisory', '坏 YAML → advisory 不抛')
 }
 
-// Case 6: 常量形态（墙后阶段与前驱映射——runStage 入口门与 handoff 提示共用的单一事实源）
+// Case 6: 常量形态（墙后阶段与前驱映射——runStage 入口门与 handoff 提示共用的单一事实源；
+// 2026-11-29-verify-retire-residual-sweep：verify 已退役，墙后阶段只剩 execute）
 {
-  assert(JSON.stringify(STAGE_WALL_STAGES) === JSON.stringify(['execute', 'verify']), 'STAGE_WALL_STAGES = execute/verify')
-  assert(STAGE_WALL_PREDECESSOR.execute === 'plan' && STAGE_WALL_PREDECESSOR.verify === 'execute', '前驱映射：execute←plan / verify←execute')
+  assert(JSON.stringify(STAGE_WALL_STAGES) === JSON.stringify(['execute']), 'STAGE_WALL_STAGES = execute（verify 已退役）')
+  assert(STAGE_WALL_PREDECESSOR.execute === 'plan' && !('verify' in STAGE_WALL_PREDECESSOR), '前驱映射：execute←plan，无 verify 键')
 }
 
 // Case 7: isStageWallBlocked 拦截判定（R16-b 实证修正 2026-09-25：SESSION_ID 是变更所有权
@@ -99,7 +100,8 @@ console.log('\n[stage-wall] 档位读取：env 强制 > yaml > 缺省 advisory')
   assert(p({ ...base, handoffAt: '2026-09-25T17:00:00.000Z' }) === true, 'handoffAt 早于收口（收口前旧章）→ 仍拦截')
   assert(p(base, { curSession: 'S2' }) === false, '不同 SESSION_ID（他机/他会话接管）→ 放行')
   assert(p(base, { stageHasData: true }) === false, '目标阶段已有进度（--reopen 重入）→ 放行')
-  assert(p(base, { stageName: 'verify' }) === false, 'lastStage=plan 不匹配 verify 前驱 → 放行')
+  assert(p(base, { stageName: 'verify' }) === false, 'verify 非墙后阶段（已退役）→ 不进墙判定直接放行')
+  assert(p(base, { stageName: 'archive' }) === false, 'archive 非墙后阶段 → 放行')
   assert(p(null) === false, '无 ledger → 放行（fail-open）')
   assert(p(base, { curSession: '' }) === false, '会话标识缺省 → 放行（fail-open）')
 }

@@ -13,7 +13,7 @@ created_at: 2026-09-10 22:35:00
 
 | 事实 | 实测值 | 依据 |
 |---|---|---|
-| 全流程 agent 步数 | ≈40 步（brainstorm 9 / plan 6 / execute 10+Wave / verify 8 / archive 7；quick 3） | src/stages/*.js 步骤表 |
+| 全流程 agent 步数 | ≈40 步（brainstorm 9 / plan 6 / execute 10+Wave / archive 7；quick 3；verify 已退役不列） | src/stages/*.js 步骤表 |
 | 每步固定开销 | 2 次 CLI 调用（run 渲染 + --done）+ agent 手打 --output 摘要 | src/run/command.js |
 | 已有 noAI 步 | 8 种 _cliAction（三主阶段进度确认、scan×5、planPostcheck、doctor 诊断） | src/run/complete.js:368 |
 | CLI 算事实注入 | 20+ 占位符（LOCAL_COMMANDS / GIT_DIRTY / TASKS_CHECKBOX / SCAN_FACTS / WORKTREE_META / ARCHIVE_IMPACT_AUDIT / SCOPE_AUDIT_TABLE / DOCS_DEBT / MODULE_RESOLVE_TABLE…） | src/run/prompt.js |

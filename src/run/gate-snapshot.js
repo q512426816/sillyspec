@@ -496,7 +496,7 @@ export function applyGateSnapshotCopy(cwd, snapshotRoot) {
  */
 export function createGateSnapshot({ cwd, files, carriedFiles = [], sourceRoot = null, skipImportSmoke = false, mergeBase = null, runtimeRoot = null, failRef = null }) {
   // failRef 可选出参（坑 snapshot-fallback-reason-blind，2026-10-16 下游实证）：所有失败分支
-  // 把结构化原因写进 failRef.reason——调用方（verify --done 实测门 / noAI 质量扫描）消费它
+  // 把结构化原因写进 failRef.reason——调用方（收口实测门 / noAI 质量扫描）消费它
   // 替换硬编码笼统文案，降级原因可直读（pnpm 布局拒建 ≠ 文件集为空 ≠ junction 失败）。
   // 返回契约不变（失败恒 null）；不传 failRef 行为与既有逐字节一致。
   const setFail = (reason) => { if (failRef && typeof failRef === 'object') failRef.reason = reason }

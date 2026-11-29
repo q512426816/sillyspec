@@ -873,7 +873,7 @@ export function resolveTestStrategy({ yamlText, changeDir = null, moduleImpactTe
     const summary = [
       'test_strategy: evidence-auto 推荐：',
       `- ⚠️ 降级注记：${degradedReason}——已降级 module 策略（多测不漏测），推荐结果不可信时请显式设 test_strategy: full/module。`,
-      '- 可在 verify-result.md 否决本推荐并改跑全量（显式设 test_strategy: full）。',
+      '- 可在 local.yaml 显式设 test_strategy: full 否决本推荐并改跑全量。',
     ].join('\n')
     return {
       strategy: 'module',
@@ -906,9 +906,9 @@ export function resolveTestStrategy({ yamlText, changeDir = null, moduleImpactTe
   const summaryLines = ['test_strategy: evidence-auto 推荐（依据变更目录 module-impact.md 影响面）：']
   for (const c of checks) summaryLines.push(`- ${c.reason}`)
   if (resolved === 'skip') {
-    summaryLines.push('- 测试不在推荐组合内（module-impact.md 无行为类影响）——CLI 实测将跳过；如需全量实测，可在 verify-result.md 否决本推荐并显式设 test_strategy: full。')
+    summaryLines.push('- 测试不在推荐组合内（module-impact.md 无行为类影响）——CLI 实测将跳过；如需全量实测，可在 local.yaml 显式设 test_strategy: full 否决本推荐。')
   } else {
-    summaryLines.push('- 可在 verify-result.md 否决本推荐并改跑全量（显式设 test_strategy: full）。')
+    summaryLines.push('- 可在 local.yaml 显式设 test_strategy: full 否决本推荐并改跑全量。')
   }
   return {
     strategy: resolved,
@@ -4951,7 +4951,7 @@ async function resolveCeremonyDualRunSession({ session, cwd }) {
 }
 
 /**
- * ceremony 双跑收口对账检查（verify --done / archive confirm 两出口共用；照 runVerifyTestCheck /
+ * ceremony 双跑收口对账检查（archive confirm 出口消费——原 verify --done 出口已随阶段退役；照 runVerifyTestCheck /
  * reconcileTargetFiles 检查族先例：单结果对象 + 配套 print 导出）。
  *
  * 流程：声明档读 `.runtime/ceremony-tier-<change>.json`（task-03 开跑定价产物）的 tier →

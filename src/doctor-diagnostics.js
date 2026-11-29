@@ -1343,7 +1343,7 @@ const TAX_TYPE_LABELS = [['gate_rollback', 'gate 回滚'], ['verify_run_failed',
 
 /**
  * 自维护税面（FR-03，只读）：「哪个变更税重」从回忆变成可查数据。
- *   ① 活跃变更非零 tally 列示（runtimeRoot 下 friction-tally-*.json——verify 收尾 consume 清零
+ *   ① 活跃变更非零 tally 列示（runtimeRoot 下 friction-tally-*.json——archive 收尾 consume 清零
  *      后仍非零 = 有未消费的进行中摩擦）：纯信息不拉状态；
  *   ② 台账聚合（friction-ledger.json）：近 90 天 total top5 + 累计总量：纯信息不拉状态；
  *   ③ 仅单变更 total≥3 记 WARNING（X-07 刻意——detail 注明评估机制群简化/退役）；
@@ -1512,7 +1512,7 @@ export function detectArchiveIntegrity(cwd, authoritySpecDir) {
     const dir = join(archiveDir, name);
     const reasons = [];
     // ② plan.md 在场性——thin 协议归档豁免（2026-10-09-archive-integrity-thin-aware）：
-    //    flow-state.yaml 在场 = flow 轻量道归档，plan.md 非其契约面（厚道五阶段 plan 阶段产物）；
+    //    flow-state.yaml 在场 = flow 轻量道归档，plan.md 非其契约面（厚道 plan 阶段产物）；
     //    2026-09-29 thin-default 后轻量道成默认路径，一刀切要求 plan.md 把 172 份正常 thin 归档
     //    全判欠账（检查模型漂移，非真欠账）。任务未勾检查不豁免——thin 也要全勾。
     const isThinArchive = existsSync(join(dir, 'flow-state.yaml'));

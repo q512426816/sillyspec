@@ -2859,13 +2859,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   } catch (e) { console.warn(`⚠️ route-hindsight 指标接线失败（best-effort 不阻断收口）: ${(e && e.message) || e}`) }
 
   // ③ probes：thin 轻量跑无 verify-result 骨架——探针产物面（probe1-8 事实核验）由 flow done
-  // 裁决自含（测试门+工件指纹）；升厚（tier=thick）时探针链由 run verify 的既有 --init --draft
-  // 产物面承接（第 3 批资产复用，不重做）。本子步记账占位：thin=not-applicable 直过。
+  // 裁决自含（测试门+工件指纹）；升厚（tier=thick）时原由 run verify 探针链承接的产物面
+  // 已随阶段退役（收口实测门挂 run archive 首步）。本子步记账占位：thin=not-applicable 直过。
   if (st.substeps?.probes === 'done') { skip('probes') } else {
     if (st.tier === 'thick') console.log('ℹ️ 厚档探针链已随 verify 阶段退役（2026-11-26-verify-stage-retire）：收口实测门随 run archive 首步执行')
     // 探针 12 error 档收口拦截（2026-09-27-ui-visual-guidance：UI 视觉证据分级门——
     // 视觉降级无用户裁决留痕恒拦；ui_visual_gate=error 时缺 visual-evidence.md 亦拦；
-    // 默认 warn 档只警告不拦。与 run/gates.js verify 收尾同一检测单点，不二算）。
+    // 默认 warn 档只警告不拦。本处是 ui 视觉证据的收口执法单点——verify 退役后 run archive
+    // 未挂该门，execute --done 侧仅 uiEvidenceExecuteAdvisory warn 级提示，不二算）。
     try {
       if (turbo) {
         // 极速模式（2026-10-14-thin-turbo-mode FR-02/D-002）：ui 视觉探针跳过留痕

@@ -90,3 +90,4 @@
 | 2026-11-23 | 2026-11-22-include-param-primitives | prompt include 参数化与首批纪律原语抽取 |
 | 2026-11-26 | 2026-11-26-unavailable-wording-fix | 订正收口实测门配置文案与语义 |
 | 2026-11-27 | 2026-11-27-cli-roundtrip-merge | 2026-11-27-cli-roundtrip-merge |
+| 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |

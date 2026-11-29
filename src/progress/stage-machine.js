@@ -308,7 +308,7 @@ export class StageMachine {
       if (stall) {
         console.log(`     ⏳ ${stall.text}`);
         console.log(stall.kind === 'likely-complete'
-          ? `        → 建议：${stall.command ? `${stall.command} 收口后走 verify，或 ` : ''}sillyspec doctor --align-execute-progress 对齐派生戳`
+          ? `        → 建议：${stall.command ? `${stall.command} 收口后走 archive，或 ` : ''}sillyspec doctor --align-execute-progress 对齐派生戳`
           : `        → 若已放弃：sillyspec change-delete --change ${cn}（默认 dry-run）`);
       }
       console.log('');
@@ -532,7 +532,7 @@ export class StageMachine {
       console.log('');
       console.log(`  ⏳ ${stall.text}`);
       console.log(stall.kind === 'likely-complete'
-        ? `     建议：${stall.command ? `${stall.command} 收口后走 verify，或 ` : ''}sillyspec doctor --align-execute-progress 对齐派生戳`
+        ? `     建议：${stall.command ? `${stall.command} 收口后走 archive，或 ` : ''}sillyspec doctor --align-execute-progress 对齐派生戳`
         : `     若已放弃：sillyspec change-delete --change ${changeName}（默认 dry-run）；若仍在推进请忽略`);
     }
 
@@ -611,11 +611,11 @@ export class StageMachine {
 
     // 找主流程里第一个「未完成且上游已就绪」的阶段，推荐它作为下一步。
     // 修两个缺陷（曾导致 brainstorm 完成后误推 archive）：
-    //   ① 原 steps.length>0 要求：plan/execute/verify 首次 run 前惰性未初始化(steps 空)被跳过；
-    //   ② 原 upstream 把 pending 当就绪：archive 的上游 plan/execute/verify 即便 pending 也算 ok。
+    //   ① 原 steps.length>0 要求：plan/execute 首次 run 前惰性未初始化(steps 空)被跳过；
+    //   ② 原 upstream 把 pending 当就绪：archive 的上游 plan/execute 即便 pending 也算 ok。
     //   叠加 → 循环跳过未初始化的中间阶段，漏到 archive(steps 非空)误推，违反流程顺序。
     // 改为：不要求 steps(空=该开始了)；upstream 必须全 completed(pending 不算就绪)——
-    // archive 只在 scan/brainstorm/plan/execute/verify 全完成后才可能被推荐。
+    // archive 只在 scan/brainstorm/plan/execute 全完成后才可能被推荐（verify 已退役）。
     for (const s of STAGE_ORDER) {
       if (s === 'scan') continue  // scan 是 auxiliary（按需显式跑），不作"下一步"推荐——否则未 completed 时恒处 STAGE_ORDER 首位且 upstream 空→恒就绪→误推 scan（回头路，与 complete.js brainstorm/quick 专属分支同类根因）。prompt-control-debt plan-c。
       const sd = data.stages[s];
@@ -863,7 +863,7 @@ export class StageMachine {
     if (!data || !data.stages) return null;
     if (data.stages.archive?.status === 'completed' || data.currentStage === 'archive') return null;
     const stageLabel = STAGE_LABELS[data.currentStage] || data.currentStage || '(无)';
-    // ① 实现疑似完成：tasks 全勾 + execute 未完成（回 verify 收口的前置是 execute 收口）
+    // ① 实现疑似完成：tasks 全勾 + execute 未完成（回 archive 收口的前置是 execute 收口）
     if (data.stages.execute?.status !== 'completed') {
       let plan = null;
       try {

@@ -90,14 +90,41 @@ test('inferEvents: git 新提交→commit 事件带短哈希', () => {
   assert.equal(ev[0].detail, 'def5678')
 })
 
-test('inferEvents: 质量扫描记录出现与更新→verify 事件', () => {
+test('inferEvents: 质量扫描记录出现与更新→stage=archive 事件（verify 已退役，质量扫描挂 archive 首步）', () => {
   const appear = inferEvents(snap(), snap({ scan: { mtimeMs: 1, size: 10 } }))
   assert.equal(appear.length, 1)
   assert.equal(appear[0].kind, 'verify')
-  assert.equal(appear[0].stage, 'verify')
+  assert.equal(appear[0].stage, 'archive')
   const update = inferEvents(snap({ scan: { mtimeMs: 1, size: 10 } }), snap({ scan: { mtimeMs: 2, size: 12 } }))
   assert.equal(update.length, 1)
   assert.equal(update[0].kind, 'verify')
+  assert.equal(update[0].stage, 'archive')
+})
+
+test('inferEvents: 门实测记录出现→stage=archive（不再落 verify 桶）', () => {
+  const ev = inferEvents(snap(), snap({ gateRun: { dir: 'd1', status: 'passed', durationMs: 1500 } }))
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].kind, 'gate-run')
+  assert.equal(ev[0].stage, 'archive')
+})
+
+test('STAGE_FILES 产物签名映射不产出 verify 阶段（verify-result→archive，module/symbol-impact→execute）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wt-stagefiles-'))
+  const changeDir = join(root, 'changes', 'c1')
+  mkdirSync(changeDir, { recursive: true })
+  writeFileSync(join(changeDir, 'verify-result.md'), '# R\n')
+  writeFileSync(join(changeDir, 'module-impact.md'), '# M\n')
+  writeFileSync(join(changeDir, 'symbol-impact.md'), '# S\n')
+  const s = buildSnapshot({ changeDir, cwd: root, runtimeRoot: join(root, '.runtime'), changeName: 'c1', gitHeadImpl: () => null })
+  assert.equal(s.files['verify-result.md'].stage, 'archive')
+  assert.equal(s.files['module-impact.md'].stage, 'execute')
+  assert.equal(s.files['symbol-impact.md'].stage, 'execute')
+  assert.equal(Object.values(s.files).some((f) => f.stage === 'verify'), false)
+  // 首现事件阶段随映射走（平台 stageTiming 归桶依据）
+  const ev = inferEvents(snap(), s)
+  assert.equal(ev.length, 3)
+  assert.deepEqual(ev.map((e) => e.stage).sort(), ['archive', 'execute', 'execute'])
+  rmSync(root, { recursive: true, force: true })
 })
 
 test('inferEvents: archived 终态唯一事件（change 目录移入 archive）', () => {
@@ -116,11 +143,11 @@ test('aggregateStageTiming: 阶段聚合按首事件时序、时长单调', () =
     { ts: 1000, kind: 'file', stage: 'proposal', provisional: true },
     { ts: 2500, kind: 'file', stage: 'proposal', provisional: true },
     { ts: 5000, kind: 'file', stage: 'design', provisional: true },
-    { ts: 9000, kind: 'verify', stage: 'verify', provisional: true },
+    { ts: 9000, kind: 'verify', stage: 'archive', provisional: true },
     { ts: 200, kind: 'commit', stage: null, provisional: true }, // 无 stage 不计入
   ]
   const timing = aggregateStageTiming(events)
-  assert.deepEqual(timing.map((t) => t.stage), ['proposal', 'design', 'verify'])
+  assert.deepEqual(timing.map((t) => t.stage), ['proposal', 'design', 'archive'])
   assert.equal(timing[0].durationMs, 1500)
   assert.equal(timing[0].events, 2)
 })

@@ -2,7 +2,7 @@
  * run/gates.js（W6 Step4 从 run.js 抽出）。
  *
  * 阶段完成校验 gate 级联 + execute deps 硬门 + 完成回滚（自洽叶子模块，仅被 completeStep 调用）：
- *   - runStageCompletionGates：runValidators → verify-test 对账 → Plan→Execute contract →
+ *   - runStageCompletionGates：runValidators → test 实测对账 → Plan→Execute contract →
  *     Stage Review Gate，任一失败走 rollbackCompletionAndReturn（Execute Task Review Gate
  *     已随 2026-09-26-task-review-retire 退役——R18 实证任务粒度评审在无独立评审者供给时
  *     全降形式合规、实质拦截为零）；
@@ -541,9 +541,8 @@ function rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx,
 }
 
 // ════════ 仪式档位摩擦升档（2026-09-18-ceremony-risk-pricing task-03 / D-008）════════
-// 依据：design.md「总体方案 Phase 1 friction 段」+「生命周期契约表」。四阶段完成门（brainstorm/
-// plan/execute/verify）各钉一个升档检查点：读 friction-ledger 按 change 过滤的累计账（禁读
-// friction-tally——其 consumeFrictionHint 消费即删 + verify 收尾清零，读它会给 verify 门引入
+// 依据：design.md「总体方案 Phase 1 friction 段」+「生命周期契约表」。完成门（brainstorm/plan/execute）各钉一个升档检查点（原 verify 挂点随阶段退役）：读 friction-ledger 按 change 过滤的累计账（禁读
+// friction-tally——其 consumeFrictionHint 消费即删 + archive 收尾清零（D-010），读它会给收口门引入
 // 隐式次序依赖，plan 全局硬约束 1），escalateByFriction 超阈 min(S3, tier+1) 只升不降，迁移记录
 // 追加写 .runtime/ceremony-tier-<change>.json。档位文件是纯派生数据（与 friction-ledger 同目录
 // 同生命周期，archive 时随 runtime 清理，不进 git）；读改写整段持 withFileLock（先例 complete.js
@@ -697,7 +696,7 @@ async function escalateCeremonyTierAtGate({ cwd, specBase, platformOpts, progres
 }
 /**
  * 阶段完成校验 gate 级联（从 completeStep 抽出，行为保持）。仅当所有步骤确实标记为 completed 时
- * 由 completeStep 调用。顺序：runValidators → verify-test 对账 → Plan→Execute contract →
+ * 由 completeStep 调用。顺序：runValidators → test 实测对账 → Plan→Execute contract →
  * Stage Review Gate。任一 gate 失败 → rollbackCompletionAndReturn
  * （统一回滚 + 返回 early-return 对象）；全部通过 → 返回 null（completeStep 继续收尾）。
  *
@@ -903,7 +902,7 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
   // ── module-impact pending 死信 execute 收尾提示（坑 module-impact-debt-late-warn，
   // 2026-08-22 实证：死信门在 verify 才硬拦，文档债拖到 verify 末尾才暴露、上次也拦）。
   // execute --done 即 advisory 提示（不阻断 execute——execute 期间可能仍在迭代模块文档；
-  // verify 的硬拦不变），让 agent 当场清债而非攒到 verify 撞门。
+  // archive 前置死信校验的硬拦不变——verify 退役后归档是最后一道），让 agent 当场清债而非攒到 archive 撞门。
   if (stageName === 'execute') {
     try {
       const execChangeDir = resolveChangeDir(cwd, progress, platformOpts?.specRoot)
@@ -912,15 +911,15 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
         const { extractPendingDocSyncRows } = await import('./complete-handlers.js')
         const execPendingRows = extractPendingDocSyncRows(readFileSync(execImpactPath, 'utf8'))
         if (execPendingRows.length > 0) {
-          console.warn(`\n⚠️ module-impact.md「更新结果」表有 ${execPendingRows.length} 个 pending/待办项（文档同步债）——verify 阶段会硬拦：`)
+          console.warn(`\n⚠️ module-impact.md「更新结果」表有 ${execPendingRows.length} 个 pending/待办项（文档同步债）——archive 前置死信校验会硬拦：`)
           for (const row of execPendingRows) console.warn(`   - ${row}`)
-          console.warn('   建议 execute 收尾就完成模块文档同步并回填 done/skipped（说明原因），别把债拖到 verify 末尾。')
+          console.warn('   建议 execute 收尾就完成模块文档同步并回填 done/skipped（说明原因），别把债拖到 archive 末尾。')
           console.warn('   批量跳过不同步行可一键回填：sillyspec module-impact --change <变更名> --fill-skipped --reason "<真实原因>"')
         }
       }
     } catch { /* 提示失败不阻断 execute */ }
     // UI 视觉证据前置 advisory（2026-10-07-flow-friction-batch3 task-05）：证据应执行期随手落盘、
-    // verify 收口才执法（postmortem 实证发现时机太晚）。warn 级不阻断 execute；fail-soft。
+    // flow done 收口才执法（error 档；verify 退役后完整流程归档前仅此 advisory）。warn 级不阻断 execute；fail-soft。
     try {
       const uiChangeDir = resolveChangeDir(cwd, progress, platformOpts?.specRoot)
       if (uiChangeDir) {
@@ -1230,7 +1229,7 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
   // 绑定槽此前只在 thin flow start 收编时追加（flow.js ensureBindingSlots）；full 流程
   // requirements 由 brainstorm 产出、无绑定面且不经过 flow start → test-trace 恒空 →
   // FR 入库永远无 tests 绑定，动态门 FR 回归源对 full 出身 FR 失效。此处单源复用
-  // ensureBindingSlots（已有槽/无 FR 块均 no-op），verify --done 的 auto-bind 因槽在场闭环。
+  // ensureBindingSlots（已有槽/无 FR 块均 no-op），verify --done 的 auto-bind 因槽在场闭环（完整流程该晋升路径已随 verify 退役，归档前需手工作答——2026-11-29 残留清扫注）。
   // best-effort：追加失败只告警不阻断 brainstorm 收尾。
   if (stageName === 'brainstorm' && changeName) {
     try {
@@ -1239,7 +1238,7 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
         const { ensureBindingSlots } = await import('../flow-draft.js')
         const b = ensureBindingSlots({ changeDir })
         if (b.appended) {
-          console.log(`📌 追加测试绑定槽 ${b.slots} 枚（full 流程 requirements 无绑定面——plan/execute 写测试时作答，verify --done 将从实测结果自动补全空槽）`)
+          console.log(`📌 追加测试绑定槽 ${b.slots} 枚（full 流程 requirements 无绑定面——plan/execute 写测试时作答；轻量道 flow done 会从实测结果自动补全空槽，完整流程归档前请手工作答）`)
         }
       }
     } catch (e) {
@@ -1286,7 +1285,7 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
     pm._write(cwd, progress, changeName)
   }
 
-  // 阶段完成校验 gate 级联（runValidators → verify-test → Plan→Execute → Stage Review）
+  // 阶段完成校验 gate 级联（runValidators → test 实测 → Plan→Execute → Stage Review）
   if (settledCount === total && total > 0) {
     const _gateEarlyReturn = await runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx })
     if (_gateEarlyReturn) return _gateEarlyReturn

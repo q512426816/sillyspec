@@ -100,7 +100,7 @@ execute 完成时，每个 task 必须有 `review.json` 且 verdict 通过，否
 >
 > 手写整文件仍是兼容路径：mechanics 字段勿手算——可瞎填占位（如 `"base": "TODO"`），写完跑 `sillyspec backfill-reviews --change <变更名> --adopt` 一键重算代填（verdict 原样保留）；gate 拦下 mechanics 错误时也跑同一条命令修复。
 
-- 后端 router task 另需产出 API 端点清单：`sillyspec endpoints extract --change <变更名> --task <task-NN>`（CLI 静态扫描 FastAPI/Express/Spring 路由装饰器生成 endpoints.json，verify 探针 5 消费；扫描面默认取 task 卡 allowed_paths ∪ design 清单，也可 `--dir`/`--files` 显式指定）。勿手扫装饰器手写——易漏 endpoint。
+- 后端 router task 另需产出 API 端点清单：`sillyspec endpoints extract --change <变更名> --task <task-NN>`（CLI 静态扫描 FastAPI/Express/Spring 路由装饰器生成 endpoints.json，sillyspec validate-artifacts 契约面校验消费（原 verify 探针 5 已随阶段退役）；扫描面默认取 task 卡 allowed_paths ∪ design 清单，也可 `--dir`/`--files` 显式指定）。勿手扫装饰器手写——易漏 endpoint。
 
 ### Stage Review Gate（execute 末尾的 acceptance review.json）
 
@@ -202,10 +202,10 @@ sillyspec worktree doctor [--fix]              # 健康检查 + 修复
 ## 阶段流转
 
 ```
-plan → execute → verify
+plan → execute → archive
 ```
 
-execute 完成后（所有 Wave/task 完成 + Task Review Gate 通过），运行 `sillyspec run verify --change <变更名>` 验证。
+execute 完成后（所有 Wave/task 完成 + Task Review Gate 通过），运行 `sillyspec run archive --change <变更名>` 收口归档（verify 阶段已退役）。
 
 ### 批量完成（一次 --done 收尾）
 

@@ -182,8 +182,7 @@ SillySpec CLI — 规范驱动开发工具包
   sillyspec init
   sillyspec run brainstorm --change 2026-07-03-add-login
   sillyspec flow start --change 2026-07-03-my-fix --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）＋动机与背景详述＋独立一行『成功标准：』＋每行一条『- 可验证标准』>"   # 轻量变更（默认快道，2 次调用；变更名须 YYYY-MM-DD-<简短描述> 日期前缀)
-  sillyspec run archive --done --confirm --output "归档完成"（verify 阶段已退役——execute 完成后直接归档）
-  sillyspec run archive --done --confirm --output "归档完成"
+  sillyspec run archive --done --confirm --output "归档完成"   # execute 完成后直接归档（verify 阶段已退役）
   sillyspec run plan --reopen --from-step 2          # 修订 plan，从第 2 步重做
   sillyspec progress show
   sillyspec progress show --all         # 多变更汇总时无信号变更全量单行列出（默认折叠超 8 个）
@@ -728,7 +727,7 @@ async function main() {
       const gateChangeIdx = args.indexOf('--change');
       const gateChange = gateChangeIdx >= 0 && args[gateChangeIdx + 1] && !String(args[gateChangeIdx + 1]).startsWith("--") ? args[gateChangeIdx + 1] : null;
       if (!gateStage || gateStage.startsWith('-') || !gateChange) {
-        console.error('用法: sillyspec gate <stage|last> --change <name> [--json] [--full|--docs-only]\n  stage: brainstorm | plan | execute | archive | ...\n  --full 覆盖 --done 独有贵检查（reconcile/stage review 预检）；--docs-only 轻量档（verify）跳过 test/lint 执行只核文档契约面；两者互斥\n  gate last --change <name>：读上轮 verify --done 阻断稳定锚点（gate-last-<change>.json）并打印 blocked 明细，不重跑检查');
+        console.error('用法: sillyspec gate <stage|last> --change <name> [--json] [--full|--docs-only]\n  stage: brainstorm | plan | execute | archive | ...\n  --full 覆盖 --done 独有贵检查（reconcile/stage review 预检）；--docs-only 轻量档跳过 test/lint 执行只核文档契约面；两者互斥\n  gate last --change <name>：读上轮收口门（archive --done / flow done）阻断稳定锚点（gate-last-<change>.json）并打印 blocked 明细，不重跑检查');
         process.exit(2);
       }
       // 与 run 入口同源消毒（防路径穿越；gate 下游拼 marker/changes 路径）
@@ -787,9 +786,9 @@ async function main() {
         if (json) {
           console.log(JSON.stringify(summary, null, 2));
         } else if (!summary.found) {
-          console.log(`📭 无 gate-last 记录（${summary.pointerPath}）——该变更尚未发生 verify --done 阻断落锚。`);
+          console.log(`📭 无 gate-last 记录（${summary.pointerPath}）——该变更尚未发生收口门（archive --done / flow done）阻断落锚。`);
         } else if (summary.unreadable) {
-          console.error(`❌ gate-last 指针不可读: ${summary.pointerPath}（${summary.error || 'JSON 损坏'}）——删除该文件后重跑一次 verify --done 重建锚点。`);
+          console.error(`❌ gate-last 指针不可读: ${summary.pointerPath}（${summary.error || 'JSON 损坏'}）——删除该文件后重跑一次收口门（archive --done / flow done）重建锚点。`);
         } else {
           console.log(`📌 gate-last [${gateChange}] blocked=${summary.blocked}${summary.note ? `（${summary.note}）` : ''}  written_at=${summary.written_at || '?'}`);
           console.log(`   最新取证目录: ${summary.run_dir_resolved || summary.latest_run_dir || '?'}`);
@@ -1645,7 +1644,7 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
           console.log(`ℹ️ 无 pending/待办行可回填（幂等零改动）: ${miPath0}`);
         } else {
           console.log(`✅ 已回填 ${miRes.filled} 行 pending/待办 → skipped${miReason ? `（操作列追加——skipped：${miReason}）` : '（未给 --reason 只翻状态——建议补真实原因）'}: ${miPath0}`);
-          console.log(`   verify 门禁（extractPendingDocSyncRows 同源口径）将不再拦这些行；reason 是审计面，请确认真实。`);
+          console.log(`   archive 前置死信校验（extractPendingDocSyncRows 同源口径）将不再拦这些行；reason 是审计面，请确认真实。`);
         }
         break;
       }
@@ -1770,10 +1769,10 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       // endpoints artifact 生成（2026-08-21 审计第三批 H6）：后端 router task 的 endpoints.json
       // 此前靠 agent 手扫装饰器手写（易漏 endpoint）。CLI 复用 endpoint-extractor 全套提取器
       // （FastAPI @router.* / Express router.* / Spring @*Mapping）静态扫描生成，
-      // verify 探针 5（verifyApiParity）直接消费该产物。
+      // sillyspec validate-artifacts 契约面校验消费该产物（原 verify 探针 5 已随阶段退役）。
       // --all-tasks（坑 probe5-single-task-artifact-scope，2026-08-28 实证：单 task 产物对账
       // 产生大量假 missing）：聚合模式——逐 task 卡提取，各自落 contract-artifacts/<change>/<task>/，
-      // 与 verifyApiParity 的聚合读侧（contract-artifacts/<change>/*/endpoints.json 全量并集）对齐。
+      // 聚合形态与原 verifyApiParity 聚合读侧同构（contract-artifacts/<change>/*/endpoints.json 全量并集）。
       const epSub = filteredArgs[1];
       // 子分发（变更 2026-09-07-endpoint-baseline task-02）：baseline（变更前基线）+ extract（原样）。
       if (epSub === 'baseline') {
@@ -1846,7 +1845,7 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
         break;
       }
       if (epSub !== 'extract') {
-        console.error('用法: sillyspec endpoints extract --change <name> [--task task-NN | --all-tasks] [--dir <backendRoot> | --files <a.py,b.js...>] [--spec-dir <path>]\n  静态扫描后端路由装饰器生成 endpoints.json（FastAPI/Express/Spring）；verify 探针 5 消费。\n  --all-tasks：聚合逐 task 卡 allowed_paths 各自提取（对账口径与探针 5 聚合读侧一致，推荐）。\n  execute worktree 模式：allowed_paths 自动按 worktree 根解析，产物恒落主仓 spec（坑 endpoints-extract-worktree-pitfalls）\nsillyspec endpoints baseline --change <name> [--spec-dir <path>] [--json]\n  拍变更前端点基线（全仓现扫，幂等已拍过不覆盖）→ .runtime/endpoint-baselines/<change>.json；归档 delta 端点增删的 before 侧。worktree 内跑自动锚定主仓。');
+        console.error('用法: sillyspec endpoints extract --change <name> [--task task-NN | --all-tasks] [--dir <backendRoot> | --files <a.py,b.js...>] [--spec-dir <path>]\n  静态扫描后端路由装饰器生成 endpoints.json（FastAPI/Express/Spring）；sillyspec validate-artifacts 契约面校验消费（verify 探针 5 已随阶段退役）。\n  --all-tasks：聚合逐 task 卡 allowed_paths 各自提取（推荐）。\n  execute worktree 模式：allowed_paths 自动按 worktree 根解析，产物恒落主仓 spec（坑 endpoints-extract-worktree-pitfalls）\nsillyspec endpoints baseline --change <name> [--spec-dir <path>] [--json]\n  拍变更前端点基线（全仓现扫，幂等已拍过不覆盖）→ .runtime/endpoint-baselines/<change>.json；归档 delta 端点增删的 before 侧。worktree 内跑自动锚定主仓。');
         process.exit(2);
       }
       const epChangeIdx = args.indexOf('--change');
@@ -1872,7 +1871,7 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       let epSpecBase = resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec');
       // 坑 endpoints-extract-worktree-pitfalls ②（2026-08-29 实测）：CLI 在 execute worktree 内跑时
       // spec 命中副本（worktree 内 checkout 出来的 .sillyspec）→ 产物落 worktree 自己的
-      // contract-artifacts/，主仓 verify 探针 5 读不到。复用 detectWorktreeSpecDrift 判据锚回
+      // contract-artifacts/，主仓 validate-artifacts 读不到。复用 detectWorktreeSpecDrift 判据锚回
       // 主仓 spec：产物落点恒主仓，扫描面（--dir/--files 绝对路径）不受影响。
       const epDrift = (await import('./run/shared.js')).detectWorktreeSpecDrift(epSpecBase);
       if (epDrift) {
@@ -1934,7 +1933,7 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       } else if (epFilesRaw) {
         for (const f of epFilesRaw.split(',').map(s => s.trim()).filter(Boolean)) collectFile(f)
       } else if (epAllTasks) {
-        // 聚合模式：逐 task 卡 allowed_paths 提取，各自落产物目录（对齐 verifyApiParity 聚合读侧）
+        // 聚合模式：逐 task 卡 allowed_paths 提取，各自落产物目录（聚合读侧形态与原 verifyApiParity 同构）
         const { parseAllowedPaths } = await import('./stages/plan-postcheck.js')
         const tasksDir = join(epChangeDir, 'tasks')
         const taskCards = existsSync(tasksDir)
@@ -1997,7 +1996,7 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       }
       const outPath = writeArtifact(epTask || 'scan', endpoints);
       console.log(`✅ 提取 ${endpoints.length} 个端点 → ${outPath}`);
-      console.log(`   verify 阶段探针 5（API 契约对账）自动消费该产物；FastAPI/Express/Spring 装饰器均支持。`);
+      console.log(`   sillyspec validate-artifacts 契约面校验自动消费该产物；FastAPI/Express/Spring 装饰器均支持。`);
       break;
     }
     case 'scan-fix-headers': {
@@ -5385,8 +5384,8 @@ SillySpec config — local.yaml 配置键速查
         'current-quick-run-id': '当前 quick sessionId 指针（--done 无 --change 时 fallback）',
         'scan-runs': '平台模式 scan/workflow 取证目录',
         'artifacts': '派生产物目录（init 预建）',
-        'contract-artifacts': 'execute endpoint 契约产物（verify 阶段读取）',
-        'verify-runs': 'verify --done 门禁取证目录（reconcile-result.json / probe-consistency-result.json 明细 + gate-last-<change>.json 稳定锚点；sillyspec gate last --change <名> 直读锚点与 blocked 明细，verify-result-backup-*.md 是 --force/--refresh-probes 的自动备份）',
+        'contract-artifacts': 'execute endpoint 契约产物（sillyspec validate-artifacts 读取；verify 阶段已退役）',
+        'verify-runs': '收口门禁取证目录（目录名保留历史兼容——verify 阶段已退役）：archive 首步收口实测 test-result.json + gate-last-<change>.json 稳定锚点；sillyspec gate last --change <名> 直读锚点与 blocked 明细',
         'history': '历史记录目录（init 预建）',
         'logs': '日志目录（init 预建）',
         'templates': '工作流模板目录（init 预建）',

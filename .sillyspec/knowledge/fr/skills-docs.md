@@ -1806,3 +1806,117 @@ created_at: 2026-10-15T01:21:44.811Z
 摘要：init 依赖面仍在
 全文：.sillyspec/changes/archive/2026-11-29-npm-pack-slim/requirements.md#FR-04
 最近确认：06797423cbb891c885582f06ba9b057e6a1ff99b
+
+## FR-skills-docs-104 src 中 STAGE_BURST_STAGES / STAGE_WALL_STAGES / STAGE_WALL_PREDECESSOR 不含 verify；watcher.js 产物映射与 scan/gate-run 事件的 stage 字段不再产出 verify；run/stage.js 不再有 stageName===verify 分支
+变更：2026-11-29-verify-retire-residual-sweep
+状态：active
+摘要：枚举四阶段口径；watcher 事件不再落 verify 桶；run/stage.js 死分支清除（回归）
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-residual-sweep/requirements.md#FR-01
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-residual-sweep:flow:测试绑定FR-01
+  tests: test/stage-machine-verify-retired.test.mjs「burst/wall 白名单不含 verify」 | test/stage-wall.test.mjs「STAGE_WALL_STAGES = execute」 | test/watcher.test.mjs「inferEvents: 产物与门实测事件归 archive/execute 不落 verify」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-residual-sweep
+  status: active
+
+## FR-skills-docs-105 src/stages/*.js 的 prompt 原文与 CLI 用户可见文案中，不再出现「完整五阶段」「verify 阶段会硬拦/收口/兜底」「run verify」「verify --done」「由 verify 阶段写入/消费」类指路（「verify 阶段已退役」指路语、TaskCard verify: 字段、历史实验数据引用除外）
+变更：2026-11-29-verify-retire-residual-sweep
+状态：active
+摘要：plan prompt 验收指路；brainstorm 规模档位描述；execute 收尾死信提示执法点；退役指路语保留（回归）
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-residual-sweep/requirements.md#FR-02
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-residual-sweep:flow:测试绑定FR-02
+  tests: test/verify-retire-residual-sweep.test.mjs「FR-02 阶段 prompt 与 CLI 文案无 verify 现行指路」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-residual-sweep
+  status: active
+
+## FR-skills-docs-106 README.md / docs/revision-mode.md / docs/sillyspec/file-lifecycle.md 及 file-lifecycle/*.md / interface-contract.md / architecture-4a.md / platform-interface-map.md / noai-ir-roadmap.md / docs/prompt/README.md 的阶段序列与阶段表均为四阶段，不再把 verify 列为现行阶段；docs/prompt/*.md 镜像由 _extract.mjs 重新生成与源码一致
+变更：2026-11-29-verify-retire-residual-sweep
+状态：active
+摘要：文档阶段序列四阶段；镜像与源码一致
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-residual-sweep/requirements.md#FR-03
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-residual-sweep:flow:测试绑定FR-03
+  tests: test/verify-retire-residual-sweep.test.mjs「FR-03 现行文档阶段序列无 verify」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-residual-sweep
+  status: active
+
+## FR-skills-docs-107 .claude/skills/sillyspec-auto / continue / flow / execute / doctor 的 SKILL.md 不再指路 verify 阶段 / run verify / 五阶段
+变更：2026-11-29-verify-retire-residual-sweep
+状态：active
+摘要：skill 指路四阶段
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-residual-sweep/requirements.md#FR-04
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-residual-sweep:flow:测试绑定FR-04
+  tests: test/verify-retire-residual-sweep.test.mjs「FR-04 skills 无 verify 阶段指路」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-residual-sweep
+  status: active
+
+## FR-skills-docs-108 test/stage-wall.test.mjs、test/watcher.test.mjs 断言同步更新并通过；test/stage-machine-verify-retired.test.mjs 新增 STAGE_BURST_STAGES / STAGE_WALL_STAGES 不含 verify 的断言并通过
+变更：2026-11-29-verify-retire-residual-sweep
+状态：active
+摘要：测试跑绿
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-residual-sweep/requirements.md#FR-05
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-residual-sweep:flow:测试绑定FR-05
+  tests: test/stage-machine-verify-retired.test.mjs「全文件」 | test/stage-wall.test.mjs「全文件」 | test/verify-retire-residual-sweep.test.mjs「全文件」 | test/watcher.test.mjs「全文件」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-residual-sweep
+  status: active
+
+## FR-skills-docs-109 收口 grep 护栏：src 内「五阶段」仅剩历史实验数据引用；「verify 阶段」仅剩退役指路语与 legacy 盖戳注释
+变更：2026-11-29-verify-retire-residual-sweep
+状态：active
+摘要：护栏断言
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-residual-sweep/requirements.md#FR-06
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-residual-sweep:flow:测试绑定FR-06
+  tests: test/verify-retire-residual-sweep.test.mjs「FR-06 src 护栏：五阶段仅历史引用 / verify 阶段仅退役指路」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-residual-sweep
+  status: active

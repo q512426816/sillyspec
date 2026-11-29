@@ -323,3 +323,19 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 理由：否决方案 A（布尔 `changes.git_tracking` 最小面，用户选定方案 B）
 否决理由：布尔表达力不足——平台侧另立变更定稿后仍需二次演进为枚举，两次改配置面+两轮文档+两轮存量迁移指引，总成本高于一次枚举到位
 复潮条件：平台侧变更无法定稿策略词汇（分歧持续）需要先解耦落地时，可降级回布尔形态并事后升级
+
+## D-unmapped-523@v1 完整流程 archive 未挂 ui_visual_gate error 门——登记遗留不补机制
+状态：implemented
+变更：2026-11-29-verify-retire-residual-sweep
+原编号：D-004@v1
+锚点：未记录
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+理由：`runUiVisualProbe` 现只在轻量道 flow done 按 `ui_visual_gate` 执法；完整流程 archive 路径**没有**挂 error 门（verify 退役时该门随阶段丢失）。execute --done 侧仅 `uiEvidenceExecuteAdvisory` warn 级提示。
+
+## D-unmapped-524@v1 docs/prompt md 镜像非自动生成（工具缺陷登记）
+状态：implemented
+变更：2026-11-29-verify-retire-residual-sweep
+原编号：D-005@v1
+锚点：docs/prompt/_extract.mjs
+最近确认：55e964786f03de811efb9307f35e332ee29aec1b
+理由：CLAUDE.md「提示词文档同步」称 `node docs/prompt/_extract.mjs` 一键再生 md 镜像，但实际脚本只产 `_extracted.json`，`docs/prompt/<stage>.md` 需手工同步；长期漂移（如 execute.md 仍留「run verify」而 src 早已改 `run archive`）。

@@ -77,8 +77,8 @@ SillySpec 进度库使用 SQLite 持久化（基于 Node.js 内置的 `node:sqli
 ## 完整工作流
 
 ```
-绿地：init  → brainstorm → plan → execute → [verify] → archive
-棕地：scan  → brainstorm → plan → execute →  verify  → archive
+绿地：init  → brainstorm → plan → execute → archive
+棕地：scan  → brainstorm → plan → execute → archive
 全自动：auto（自动推进全部阶段，支持用户确认门控）
 大模块：brainstorm（多图）→ 拆分 → MASTER.md → 逐 stage 全流程 → archive
 ```
@@ -123,7 +123,7 @@ SillySpec 进度库使用 SQLite 持久化（基于 Node.js 内置的 `node:sqli
 ## CLI 命令
 
 ```bash
-sillyspec run <stage>            执行阶段（auto/brainstorm/plan/execute/verify/archive/scan/explore）
+sillyspec run <stage>            执行阶段（auto/brainstorm/plan/execute/archive/scan/explore）
 sillyspec run <stage> --done     完成当前步骤并推进到下一步
 sillyspec run <stage> --status   查看阶段进度
 sillyspec progress show          显示当前项目状态
@@ -149,7 +149,7 @@ sillyspec change-delete <变更名>    删除变更（DB status=deleted 与归�
 **第二层：确定性对账（机械核验，零模型轮次）**
 
 - **范围对账** — 计划改动 × 实际改动三态对账（planned / unplanned / untouched），"偷偷改了计划外的东西"会被告警
-- **API 契约矩阵** — 自动识别 task 间 provider / consumer 关系，后端完成提取 endpoint 契约注入前端 task，verify 阶段前后端 API parity 对账
+- **API 契约矩阵** — 自动识别 task 间 provider / consumer 关系，后端完成提取 endpoint 契约注入前端 task，契约产物由 `sillyspec validate-artifacts` 校验（verify 阶段前后端 API parity 对账已随阶段退役）
 - **文档一致性棘轮** — 文档里源码引用真实性校验（HEAD 模式），失败数只降不升
 - **noAI 下沉** — 机械轮次（骨架预生成 / 上下文注入 / 归档核对代算）下沉为 CLI 代码，判断层留给 agent，token 成本与模型能力同向优化
 
@@ -211,7 +211,7 @@ sillyspec/
 │   ├── dispatch/             # 任务派发（本地 agent / SillyHub MCP）
 │   ├── sillyhub-mcp/         # SillyHub MCP 客户端
 │   ├── hooks/                # worktree 守卫等钩子
-│   └── stages/               # 各阶段定义（scan/brainstorm/plan/execute/verify/...）
+│   └── stages/               # 各阶段定义（scan/brainstorm/plan/execute/archive/...）
 ├── templates/workflows/      # 工作流定义（scan-docs / archive-impact）
 ├── test/                     # 原生 node:test 测试套件
 ├── packages/dashboard/       # 独立可视化面板子包

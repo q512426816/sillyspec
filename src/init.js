@@ -32,7 +32,7 @@ const RUNTIME_KEEP = new Set([
   'worktrees',          // worktree 目录 + meta.json（worktree.js:17）
   'sillyspec.db',       // SQLite 进度库（权威状态源，progress.js:7）
   'global.json',        // 项目名/活跃变更缓存（progress.js:8）
-  'contract-artifacts', // execute endpoint 契约（verify 阶段读取）
+  'contract-artifacts', // execute endpoint 契约（validate-artifacts 读取；verify 阶段已退役）
   'execute-runs',       // task review 结果（task-review.js）
 ]);
 

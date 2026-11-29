@@ -76,7 +76,7 @@ export const LOCAL_YAML_SCHEMA = {
         { path: 'commands.lint_timeout_sec', type: 'number', optional: true, status: 'live', readers: ['runVerifyLintCheck (src/verify-postcheck.js)'], desc: 'commands.lint 超时秒数——优先级 显式调用参 > 本键 > env SILLYSPEC_LINT_TIMEOUT_MS > 缺省 180（快照内 junction I/O 慢，快照路径调用侧显式传 300）。', example: '600' },
         { path: 'commands.metrics', type: 'string', optional: true, status: 'live', readers: ['runVerifyMetricsCheck (src/verify-postcheck.js)', 'runQuickTestLintGate (src/run/quick-audit.js)'], desc: '【2026-10-29-open-metrics-gate】可选指标门命令——收口实测在隔离快照内执行，非零退出=门红阻断收口；未配置或标 unavailable 跳过留痕（fail-open）。适合复杂度上限/重复率/死代码/覆盖率阈值类秒级检查：命令开放不绑定工具，生态/构建工具检查任务（npx 类零安装、mvn/gradle 检查目标等）或仓内自写脚本均可；执行时注入 SILLYSPEC_CHANGE_FILES（本变更文件清单，POSIX 相对路径换行分隔）供大仓增量门只扫变更面（历史存量债不拦新变更）；变异测试等慢工具建议提帽或放 pre-push/CI 层。', example: 'npx jscpd src' },
         { path: 'commands.metrics_timeout_sec', type: 'number', optional: true, status: 'live', readers: ['runVerifyMetricsCheck (src/verify-postcheck.js)'], desc: 'commands.metrics 超时秒数——优先级 显式调用参 > 本键 > env SILLYSPEC_METRICS_TIMEOUT_MS（毫秒） > 缺省 180（快照内 junction I/O 慢，快照路径调用侧显式传 300）。', example: '600' },
-        { path: 'commands.smoke', type: 'string', optional: true, status: 'live', readers: ['runArchiveCloseGate (src/run/archive-quality-scan.js)'], desc: '接口冒烟命令——verify 阶段 CLI 亲跑（脚本自理服务生命周期：后台起服+轮询就绪+finally 杀），300s 超时帽，失败/超时只记失败态不阻断本步、触发 PASS 封顶（D-002）；指纹含此键，未变不重跑。', example: 'node scripts/smoke.mjs' },
+        { path: 'commands.smoke', type: 'string', optional: true, status: 'live', readers: ['runArchiveCloseGate (src/run/archive-quality-scan.js)'], desc: '接口冒烟命令——archive 收口门 CLI 亲跑（脚本自理服务生命周期：后台起服+轮询就绪+finally 杀），300s 超时帽，失败/超时只记失败态不阻断本步（PASS 封顶已随 verify 阶段退役删除）；指纹含此键，未变不重跑。', example: 'node scripts/smoke.mjs' },
         { path: 'commands.install', type: 'string', optional: true, status: 'live', readers: ['extractInstallCommand (src/worktree-deps.js)'], desc: '依赖安装命令（worktree 依赖 provisioning 用）。', example: 'npm install' },
         { path: 'commands.knowledge-gate', type: 'boolean', optional: true, status: 'live', readers: ['completeStep (src/run/complete.js)'], desc: '【2026-09-28-unclear-req-to-brainstorm FR-03/D-004】brainstorm 方案步（提出 2-3 种方案）--done 知识检索命中回显开关——缺省 true=开（对 --output 与 decisions.md 条目跑既有检索匹配器，命中 warn 回显「须 evidence 回应或说明不复潮」不阻断）；false（或 off）关回显，无命中时输出与现状一致。', example: 'false' },
         { path: 'commands.scan:check', type: 'string', optional: true, status: 'live', readers: ['scan 漂移检查（scripts/scan-drift-check.py 经 scan 流程调用）'], desc: '【2026-10-23-schema-registration-debt 平台仓 dogfood 补登】scan 产物漂移自检命令。', example: 'python scripts/scan-drift-check.py' },
@@ -169,7 +169,7 @@ export const LOCAL_YAML_SCHEMA = {
     {
       id: 'test_strategy',
       title: '测试策略',
-      note: 'verify 阶段 CLI 对账的收窄策略（D-005@v2：skip 接线兑现 + evidence-auto 新增，full/module 语义不变）。',
+      note: '收口实测门（archive 首步 / 轻量道 flow done）CLI 对账的收窄策略（D-005@v2：skip 接线兑现 + evidence-auto 新增，full/module 语义不变；verify 阶段已退役）。',
       keys: [
         { path: 'verify.test_rerun', type: 'enum', values: ['incremental', 'full'], optional: true, status: 'live', readers: ['readTestRerunConfig (src/verify-postcheck.js — dynamic-subset 分支增量档)'], desc: '实测门失败后重跑档：incremental（缺省）= 前轮失败后，下轮只跑「失败批测试文件 ∪ 自失败基线以来变更文件」的三源推断面（未触碰绿面复用，返工轮分钟级）；full = 恒全子集重跑（2026-10-07 前现状，保守项目用）。env SILLYSPEC_TEST_RERUN 优先。仅作用 dynamic-subset 档（显式 test_strategy: full 不受影响）。', example: 'verify: { test_rerun: full }' },
         { path: 'verify.gate_scope', type: 'enum', values: ['lean', 'legacy'], optional: true, status: 'live', readers: ['readGateScopeConfig (src/verify-postcheck.js — 动态子集预计算与 runModuleSubset 组装段)'], desc: '【2026-11-21-verify-gate-scope-speed 分层门】收口实测阻断面档：lean（缺省）= 阻断面收窄到「本变更测试 ∪ 非枢纽依赖命中」，枢纽源命中测试（命中数>8）与 FR 回归层为间接面——收口不执行、披露行+ledger 留痕、归 pre-push/CI 门（防枢纽模块单点改动拖全量面、收口跑半天）；legacy = 三源全阻断面（2026-11-21 前旧行为逐字恢复，逃生阀）。env SILLYSPEC_GATE_SCOPE 优先。', example: 'gate_scope: legacy' },
@@ -196,7 +196,7 @@ export const LOCAL_YAML_SCHEMA = {
       title: '等效验证先例库',
       note: '标准测试/构建命令在本仓不可用（框架硬编码 skip、依赖外部基础设施等）时，登记已验证的等效验证口径，verify prompt 自动注入提示复用（2026-09-15 EHS 实证：mvn test 被框架 parent pom 硬编码 surefire skip，等效口径第二次靠 agent 翻旧 verify-result 正文续命——先例只活在散文里换 agent 即断档）。',
       keys: [
-        { path: 'verify_precedents', type: 'array', optional: true, status: 'live', readers: ['parseVerifyPrecedents (src/run/prompt.js)'], desc: '等效验证先例对象数组（id/standard_command/reason/equivalent/established_by/notes）。verify 阶段 prompt 与 test_strategy 预检提示同挂点注入；行动指引=把等效命令配进 commands.test 照常全量实测对账，而非只靠 test_strategy: skip 放行。', example: '- id: mvn-test-surefire-skip\n  standard_command: mvn test\n  reason: parent pom 硬编码 surefire skip=true\n  equivalent: dependency:build-classpath + javac + JUnitCore 直跑\n  established_by: 2026-08-26-building-area-ledger' },
+        { path: 'verify_precedents', type: 'array', optional: true, status: 'deprecated', readers: ['（无消费者——verify 阶段退役后 parseVerifyPrecedents 注入点已删，2026-11-26-verify-stage-retire）'], desc: '【已退役】等效验证先例对象数组（id/standard_command/reason/equivalent/established_by/notes）。原由 verify 阶段 prompt 与 test_strategy 预检提示注入；阶段退役后键读到忽略不报错，存量 local.yaml 残留无需清理。等效验证口径的行动指引仍有效：把等效命令配进 commands.test 照常全量实测对账，而非只靠 test_strategy: skip 放行。', example: '- id: mvn-test-surefire-skip\n  standard_command: mvn test\n  reason: parent pom 硬编码 surefire skip=true\n  equivalent: dependency:build-classpath + javac + JUnitCore 直跑\n  established_by: 2026-08-26-building-area-ledger' },
       ],
     },
     {
@@ -306,7 +306,7 @@ export const LOCAL_YAML_SCHEMA = {
     {
       id: 'friction_hint',
       title: '摩擦提示开关',
-      note: 'quick/verify 收尾的摩擦信号计数提示配置（friction-signal-hint）。读键按「存在则读、不存在用缺省」容错：读失败与未配置同兜底为默认开。',
+      note: 'quick/archive 收尾的摩擦信号计数提示配置（friction-signal-hint；verify 退役后完整流程消费点随 D-010 迁 archive 收尾）。读键按「存在则读、不存在用缺省」容错：读失败与未配置同兜底为默认开。',
       keys: [
         { path: 'friction_hint.enabled', type: 'boolean', optional: true, status: 'live', readers: ['readFrictionHintEnabled (src/friction-tally.js)'], desc: '摩擦提示开关，默认 true；设 false 关闭摩擦提示（gate 回滚/验证失败/审查打回的收尾 advisory 与计数落盘全停，.runtime 零写入）。', example: 'true' },
       ],
@@ -587,7 +587,7 @@ review_probes:
       - 变更触及启动路径时，核对新增注册项与既有注册互斥
     # command: node scripts/list-review-probes.js   # 可选动态行源（任意 shell，stdout 非空行追加）
 
-# ── 摩擦提示开关（quick/verify 收尾的摩擦信号一行 advisory：gate 回滚/验证失败/审查打回计数）──
+# ── 摩擦提示开关（quick/archive 收尾的摩擦信号一行 advisory：gate 回滚/验证失败/审查打回计数）──
 # 默认 true 开启；false 一键全关（计数与提示双停，.runtime 零写入）
 friction_hint:
   enabled: true
@@ -601,7 +601,8 @@ semantic_guard:
 known_failures:
   - tests/some-old-stable-failure
 
-# ── 等效验证先例库（标准测试/构建命令在本仓不可用时的既有替代口径；verify prompt 自动注入）──
+# ── 等效验证先例库（标准测试/构建命令在本仓不可用时的既有替代口径）——
+# 【已退役·键读到忽略】verify 阶段退役后 prompt 注入点已删，本段无消费者；保留作变更文档里的口径留档 ──
 verify_precedents:
   - id: standard-test-command-blocked
     standard_command: mvn test

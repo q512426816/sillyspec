@@ -25,12 +25,12 @@ schema_version: 1
 
 ```
 用法: sillyspec gate <stage> --change <name> [--json]
-  stage 取值: brainstorm | plan | execute | verify | archive | ...
+  stage 取值: brainstorm | plan | execute | archive | ...
   --change <name> 必填，变更目录名
   --json        选填；给出时 stdout 只输出单段 envelope JSON（无任何装饰文本），日志走 stderr
 ```
 
-- **stage 取值**：与 `run <stage>` 一致，由 `src/stages/` 定义。常见为 `brainstorm` / `plan` / `execute` / `verify` / `archive`（及各阶段细分）。
+- **stage 取值**：与 `run <stage>` 一致，由 `src/stages/` 定义。常见为 `brainstorm` / `plan` / `execute` / `archive`（及各阶段细分；verify 阶段已退役）。
 - **聚合的 check 项**（checks 数组，逐项独立结论）：
 
   | check id | 适用阶段 | 复用实现 | 是否参与综合 ok |
@@ -348,7 +348,7 @@ docs check 的 ratchet 门：**欠账只许减少不许增加**。挂进 pre-pus
 
 ### 5.2 重复执行行为
 
-driver 流程中可能出现「daemon 先 `gate verify`（跑一次测试）→ 随后 `run verify --done`（又跑一次测试）」的测试翻倍（D-009@v1）。**P1 接受此行为**，理由：
+（verify 阶段已退役，本条为退役前历史形态，保留作 D-009@v1 记录）driver 流程中曾可能出现「daemon 先 `gate verify`（跑一次测试）→ 随后 `run verify --done`（又跑一次测试）」的测试翻倍（D-009@v1）。**P1 接受此行为**，理由：
 - 测试幂等，两次执行各自落盘取证、可追溯；
 - 避免过早设计缓存失效策略。
 

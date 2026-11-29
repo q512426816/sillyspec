@@ -188,7 +188,7 @@ export function summarizeTaskCompletion({ changeDir, runtimeRoot, changeName }) 
     : '  （无）'
   const draftLines = cannotVerifyCount > 0
     ? `- cannot_verify 草稿（未真正复核）: ${cannotVerifyCount}\n` +
-      '  ⚠️ 这些 task 的 review 是 cannot_verify（含自动草稿兜底）而非 pass——归档前应确认 verify 阶段已兑现其 requiredEvidence，否则派独立子代理对照 task brief + git diff 补真实复核，勿静默放行\n'
+      '  ⚠️ 这些 task 的 review 是 cannot_verify（含自动草稿兜底）而非 pass——verify 阶段已退役，归档是最后一道完成度注视：派独立子代理对照 task brief + git diff 兑现其 requiredEvidence 补真实复核（升级 pass/fail），勿静默放行\n'
     : ''
   return {
     source: 'review.json', total: taskIds.length, completed: completed.length, pending, cannotVerify: cannotVerifyCount, runId,
@@ -399,7 +399,7 @@ export function validateCheckedTaskReviews({ planContent, runtimeRoot, executeRu
  *   - specVerdict 或 qualityVerdict 为 fail → 整体 fail
  *   - specVerdict 或 qualityVerdict 为 cannot_verify → warning（requiredEvidence 非空）
  *   - cannot_verify + requiredEvidence 为空 → fail（agent 逃避判断）
- *   - cannot_verify 的 requiredEvidence 汇总到 requiredEvidence 字段，供 verify 阶段消费
+ *   - cannot_verify 的 requiredEvidence 汇总到 requiredEvidence 字段，供 archive 归档前补复核消费（verify 阶段已退役）
  *
  * @param {object} opts
  * @param {string} opts.planContent - plan.md 内容
@@ -577,7 +577,7 @@ export function validateTaskReviews(opts) {
         const verdicts = []
         if (review.specVerdict === 'cannot_verify') verdicts.push('spec')
         if (review.qualityVerdict === 'cannot_verify') verdicts.push('quality')
-        warnings.push(`${taskId}: ${verdicts.join('+')}=cannot_verify，requiredEvidence 必须在 verify 阶段满足`)
+        warnings.push(`${taskId}: ${verdicts.join('+')}=cannot_verify，requiredEvidence 必须在 archive 归档前补复核满足（verify 阶段已退役）`)
         requiredEvidence.push({
           task: taskId,
           verdict: verdicts.join('+'),
@@ -1318,7 +1318,7 @@ export function collectWorktreeChangedFiles(cwd, changeName, meta = null, opts =
  * 行为：
  *   - 仅 review.json 不存在时写（幂等，已有人工/子代理 verdict 一律跳过，绝不覆盖）
  *   - changedFiles 为空的 task 不生成（verifyReviewGitEvidence 判空 diff 伪造，留给 agent）
- *   - 草稿 verdict=cannot_verify + 非空 requiredEvidence（过 schema，流转 verify 阶段兑现）
+ *   - 草稿 verdict=cannot_verify + 非空 requiredEvidence（过 schema，流转 archive 归档前兑现）
  *   - 不属任何 task 的文件累计 unattributed（顺带修复/非源码），不强塞某 task
  *
  * fail-open：任何异常 → 返回统计，仅 console.warn，不阻断 execute 完成（草稿是兜底，
@@ -1538,7 +1538,7 @@ export async function generateTaskReviewDrafts({ changeName, cwd, platformOpts =
 
     // 空 changedFiles 的 task 也生成「无归属」草稿（坑 task-review-draft-skip-leak，2026-08-21
     // 实证：task-08/task-10 两次都因 allowed_paths 未命中 diff 被静默跳过，--done gate 拦截后
-    // agent 只能从零手写 review.json）。cannot_verify 草稿本就待复核（verify 阶段兑现
+    // agent 只能从零手写 review.json）。cannot_verify 草稿本就待复核（archive 归档前兑现
     // requiredEvidence），空 changedFiles 不触发 emptyDiff 伪造误判（该判定看真实 git diff 而非
     // review.changedFiles），shouldAutoCheckTask 零 diff 守卫也保证不会被自动勾选——草稿从
     // 「漏了让 agent 从零写」变成「给了骨架让 agent 升级 verdict」。

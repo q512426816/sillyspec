@@ -4,3 +4,4 @@
 - 2026-10-21-verify-reuse-large-repo | verify 实测复用大仓全链失效根治
 - 2026-10-21-protocol-tax | 砍协议税：心跳往返合并＋输出增量＋计时观测
 - 2026-10-21-knowledge-tier-denoise | 知识库分级治理：注入去噪、缓存止血与存量清偿
+- 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段

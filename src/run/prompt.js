@@ -1301,7 +1301,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   // git status / 手数勾选（全流程 7+ 处步骤的高频机械读）。全部 fail-soft：异常注入单行
   // 说明，不留残留占位符；替换后占位符即消失（不存在的档位自然零输出）。
 
-  // ① {LOCAL_COMMANDS}：local.yaml commands 段原文（brainstorm/plan/execute/verify/quick 多步消费）
+  // ① {LOCAL_COMMANDS}：local.yaml commands 段原文（brainstorm/plan/execute/quick 多步消费）
   if (promptText.includes('{LOCAL_COMMANDS}')) {
     let localBlock = ''
     try {

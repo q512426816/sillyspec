@@ -58,3 +58,4 @@
 | 2026-11-28 | 2026-11-28-docs-anchor-repair | 批量重锚文档失效引用 |
 | 2026-11-29 | 2026-11-29-hook-thin-flow-passthrough | 修复 hook 门禁误拦已批准轻量变更的源码写入；动机：multi-agent-platform 仓… |
 | 2026-11-29 | 2026-11-29-hook-stage-hint-readstage-fix | hook 阶段读取返回真实阶段名修复提示死条目；动机：上一个变更 2026-11-29-hook-t… |
+| 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |

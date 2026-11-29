@@ -1,8 +1,8 @@
 /**
- * green-cache.js — verify 门禁绿结果指纹缓存（R8 对撞修复，2026-09-23）。
+ * green-cache.js — gate 门禁绿结果指纹缓存（R8 对撞修复，2026-09-23）。
  *
  * 问题：verify 收敛循环里同一套 commands.test/lint 被重复真跑——gate verify ×3 +
- * verify --done 收口再跑（2026-09-23 change-events-channel 基线实测 ≈13min 纯重复执行）。
+ * 收口再跑（2026-09-23 change-events-channel 基线实测 ≈13min 纯重复执行；当时为 verify --done 出口）。
  * 「亲自实测」的防作弊语义只要求结果真实，不要求重复产生：同指纹（HEAD + 代码脏面 +
  * local.yaml）下近期真跑出的绿结果可复用；命中必须明示 cached——结论仍是真的，但
  * 「本次没跑」必须披露，不冒充本次执行（真实性口径：known_failures 失败签名去重

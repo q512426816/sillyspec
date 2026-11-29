@@ -354,7 +354,7 @@ export function detectQuickSessionDrift(cwd, currentSpecBase, sessionId) {
  *
  * 判据:specBase 路径含 `.sillyspec/.runtime/worktrees/<seg>/.sillyspec`。主仓 specBase=<mainRepo>/.sillyspec
  * 无此段 → null,零误伤。返回 null=通过;对象=漂移(含 mainSpecBase/changeName/message),风格仿
- * validateChangeExists。覆盖 plan/execute/verify/archive(同 Set)——都要求 change 已存在、都会被副本骗过。
+ * validateChangeExists。覆盖 plan/execute/archive(同 Set)——都要求 change 已存在、都会被副本骗过。
  * 平台模式/--spec-dir 已明确指定,由调用方跳过。
  */
 export function detectWorktreeSpecDrift(specBase) {
@@ -372,7 +372,7 @@ export function detectWorktreeSpecDrift(specBase) {
         changeName,
         mainSpecBase: mainSpec,
         message: `当前 spec 命中 worktree 副本(${specBase})——这是 ${changeName} 隔离工作树内 checkout 出来的 .sillyspec,不是主仓 spec。\n` +
-          `   在此跑 plan/execute/verify/archive 会把进度与产出写到副本,与主仓 .sillyspec 分裂(副本随工作树清理而丢失)。\n` +
+          `   在此跑 plan/execute/archive 会把进度与产出写到副本,与主仓 .sillyspec 分裂(副本随工作树清理而丢失)。\n` +
           `   排查:① cd 回 ${dirname(mainSpec)}(主仓根)再跑;② 或 --spec-dir ${mainSpec} 显式指定主仓 spec。`,
       }
     }
@@ -386,7 +386,7 @@ export function detectWorktreeSpecDrift(specBase) {
  * worktree 副本 .sillyspec 与主仓进度库分裂）。
  *
  * 与 detectWorktreeSpecDrift 的分工：那边判 specBase（恒以 .sillyspec 结尾，runCommand 内自动
- * 锚定用，只覆盖 plan/execute/verify/archive 四 stage）；这边判任意目录（CLI 入口硬拦用，目录
+ * 锚定用，只覆盖 plan/execute/archive 三 stage）；这边判任意目录（CLI 入口硬拦用，目录
  * 可以是 worktree 根或其任意子目录，无尾段要求）。
  *
  * @param {string} dir 目标目录（通常为 process.cwd() 或 --dir 显式值）
@@ -2283,17 +2283,20 @@ export async function readStageBurst(cwd) {
 
 /**
  * burst 作用域白名单（D-006）：三主阶段。quick 排除（末步四字段硬契约与 P0-2 事实合成不兼容，
- * complete.js:224 已把 quick 列为合成豁免）；verify/archive 任务书明确不动（--init --draft 与
+ * complete.js:224 已把 quick 列为合成豁免）；archive 任务书明确不动（--init --draft 与
  * 就绪度已压到 1-2 次调用）；辅助阶段（scan/doctor/explore）不在本轮验收面。渲染侧（stage.js
  * renderStageBurst 门）与完成侧（command.js --done 分发门）共用本单一事实源。
+ * verify 已退役（2026-11-26-verify-stage-retire；本清单随 2026-11-29-verify-retire-residual-sweep
+ * 去除幽灵条目，与 MAIN_FLOW_ORDER 四阶段同口径）。
  */
-export const STAGE_BURST_STAGES = ['brainstorm', 'plan', 'execute', 'verify', 'archive']
+export const STAGE_BURST_STAGES = ['brainstorm', 'plan', 'execute', 'archive']
 
 /**
  * 阶段墙档位（R16 减负批次 A 相位，2026-09-24）：advisory（缺省——阶段完成时提示可 handoff
  * 换会话，不阻断）| hard（同会话刚收口前驱阶段后硬续墙后阶段 → run <stage> 拒启动，
- * --same-session 逃生口）。墙后阶段 = STAGE_WALL_STAGES（execute/verify——上下文最贵两段，
- * R15 实测 execute 均轮 263K，断崖拆会话后回落 120-170K）。env SILLYSPEC_STAGE_WALL 强制。
+ * --same-session 逃生口）。墙后阶段 = STAGE_WALL_STAGES（execute——上下文最贵一段，
+ * R15 实测 execute 均轮 263K，断崖拆会话后回落 120-170K；verify 已退役，2026-11-29 残留清扫
+ * 去除该条目）。env SILLYSPEC_STAGE_WALL 强制。
  */
 export async function readStageWall(cwd) {
   const env = process.env.SILLYSPEC_STAGE_WALL
@@ -2312,9 +2315,9 @@ export async function readStageWall(cwd) {
 }
 
 /** 墙后阶段（runStage 入口 hard 门的作用面；stage-session ledger 判定「同会话刚收口前驱」） */
-export const STAGE_WALL_STAGES = ['execute', 'verify']
-/** 墙后阶段的直接前驱（execute←plan / verify←execute） */
-export const STAGE_WALL_PREDECESSOR = { execute: 'plan', verify: 'execute' }
+export const STAGE_WALL_STAGES = ['execute']
+/** 墙后阶段的直接前驱（execute←plan；verify 已退役无条目） */
+export const STAGE_WALL_PREDECESSOR = { execute: 'plan' }
 
 /**
  * 阶段墙拦截判定（纯函数，R16-b 实证修正 2026-09-25）：

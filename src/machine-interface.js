@@ -103,7 +103,7 @@ export function buildEnvelope({
  * 只读：仅调 ProgressManager.read，不写状态（D-002@v1）。
  * 只聚合：每个 check 复用既有策略引擎，不在本模块重写校验逻辑（design §2）。
  *
- * @param {string} stage - 目标阶段（brainstorm/plan/execute/verify/...）
+ * @param {string} stage - 目标阶段（brainstorm/plan/execute/archive/...）
  * @param {string} changeName - 变更名
  * @param {object} opts
  * @param {string} opts.cwd - 项目根目录
@@ -118,7 +118,7 @@ export function buildEnvelope({
  * @returns {Promise<{ envelope: object, exitCode: number }>}
  */
 /**
- * verify 门禁 check 的绿结果缓存包装（R8 对撞修复 2026-09-23，实现见 src/run/green-cache.js）。
+ * gate 门禁 check 的绿结果缓存包装（R8 对撞修复 2026-09-23，实现见 src/run/green-cache.js）。
  * 同指纹（HEAD+代码脏面+local.yaml）近期真跑的绿结果复用：命中 → synth(hit) 合成等价结果
  * （带 cached 披露字段，调用方进 warnings——「结果是真的、本次没跑」必须明示）；未命中 →
  * 真跑，status==='passed' 时写缓存。fail-open：无根/指纹失败/缓存异常一律回退真跑（零回归）。
@@ -205,7 +205,8 @@ export async function runGate(stage, changeName, { cwd, specBase, runtimeRoot, s
     const sharedEvidence = stage === 'execute' ? checkExecuteCodeEvidence(cwd, changeName) : undefined;
 
     // ── gate 预检实况注入（2026-10-14-gate-verify-apiface-preflight FR-01~FR-03）：facts.apiFace
-    // 唯一生产者是 run verify --done 收尾前置 backfill（run/gates.js），gate 路径不回填且 --init
+    // 唯一生产者曾是 run verify --done 收尾前置 backfill（run/gates.js）——已随 verify 阶段退役删除，
+    // 现无生产者；gate 路径不回填且 --init
     // 刻意不落键 → 锚点核对 parseSet 空/旧 → design接口表# 锚点恒空指（平台 6 轮 gate 实证）。
     // 此处以同一解析器实况解析 design.md 经 context 注入 validator（与 --done backfill 产物同形
     // 同源，零落盘守 D-002 只读契约）；design.md 缺失/不可读 helper 返 null、解析异常 fail-soft
@@ -615,8 +616,8 @@ export async function runDerive(facet, changeName, { cwd, specBase, runtimeRoot,
 
       // ── d. artifacts：当前阶段产物校验 ──
       // runValidators 需要 stage：用 progress.currentStage（若为空串则校验器内部处理）。
-      // verify 阶段同款实况注入（2026-10-14-gate-verify-apiface-preflight）：与 runGate 同因——
-      // facts.apiFace 唯一生产者是 --done backfill，derive 不回填 → 锚点核对恒空指；零落盘 +
+      // 与 runGate 同款实况注入（原 2026-10-14-gate-verify-apiface-preflight 为 verify 阶段加，阶段退役后沿用）：同因——
+      // facts.apiFace 原生产者 --done backfill 已随 verify 退役（现无生产者），derive 不回填 → 锚点核对恒空指；零落盘 +
       // fail-soft（缺失返 null/异常两态都不注入退回 facts 口径），守 D-002 只读契约。
       case 'artifacts': {
         const r = runValidators(currentStage, cwd, changeName, {
@@ -776,7 +777,7 @@ export function writeGateResultArtifact({ specBase, stage, changeName, envelope 
 
 /**
  * gate last 的读取面（2026-10-06-verify-friction-fix task-02）：writeVerifyGatePointer（gates.js
- * quick-D）只写不读——看上轮 verify --done blocked 原因只能重跑全量 gate（超时转后台）或手翻
+ * quick-D）只写不读——看上轮收口门（archive --done / flow done）blocked 原因只能重跑全量 gate（超时转后台）或手翻
  * 两层 JSON。本函数读稳定指针并带上其指向取证目录里的 reconcile/probe-consistency 明细。
  * run 目录用指针内 latest_run_dir 的 basename 在当前根下重推导（指针里的绝对路径可能来自
  * 另一机器/根，跨环境直接拼会静默指空）。fail-soft：指针缺失 → found:false；损坏 → unreadable。

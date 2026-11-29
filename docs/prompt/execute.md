@@ -239,7 +239,7 @@ task-01: 默认任务 1 (TBD) → task-01.md
 4. 4. 如存在模块文档（{SPEC_ROOT}/docs/*/modules/），按需读取涉及模块的 <module>.md 参考接口约定和数据流——读主仓路径（CLI 已替换为绝对路径），不要读 worktree 副本
 5. 任务含测试代码时，把下方「测试用例设计」整段复制进子代理 prompt，要求子代理按此设计测试用例
 6. **增量落盘与中断接手指引**：每完成一个可见产出（代码/测试/文档），立即写盘并执行一次最小验证（如语法检查、单跑相关测试）。工作过程中如被 429/API 配额/会话中断，应在最终回复里输出「已完成清单」（含文件路径、测试命令、当前卡点），不要只输出结论——主代理会依据磁盘产物和该清单判断哪些部分已完成，哪些需接手补做，避免重做已落盘的工作
-   **中间验证定向优先：node --test <本任务测试文件>；全量 npm test 留 task 收口与 verify --done**（测选路引导，2026-09-18-preflight-slimming task-04：中间验证只跑本任务相关测试文件，全量套件留给 task 收口与 verify --done，防每步全量测试拖慢执行；与 taskcard-rules.md verify 段同款文案）
+   **中间验证定向优先：node --test <本任务测试文件>；全量 npm test 留 task 收口与 archive 收口门**（测选路引导，2026-09-18-preflight-slimming task-04：中间验证只跑本任务相关测试文件，全量套件留给 task 收口与 archive 收口门，防每步全量测试拖慢执行；与 taskcard-rules.md verify 段同款文案）
 7. **任务边界铁律**：严格只实现本 task 的 `allowed_paths` 内文件；若 design.md/plan.md 明确指定了接口/回调/钩子接入位置，必须逐字遵守；不允许顺手实现其他 task 的内容（如 task-01 不要把 task-02 的接入也做了）。如发现必须改其他 task 文件才能继续，先回到主代理由主代理决定是否重分 Wave 或调整 plan，禁止子代理私自越界
 8. **batch 子代理协议**（仅当按「执行方式」节条件合并 batch 时附加进该子代理 prompt）：按 batch 内 task 顺序逐个完成实现闭环——读取 tasks/task-N.md → 实现 → 跑该 task 的 verify 命令 → 记录该 task 报告（改动文件清单 / verify 结果 / 卡点）→ 才开始下一个 task；最终回复输出逐 task 报告清单。禁止写 review.json、禁止勾选 tasks.md checkbox——task 审查与勾选归主 agent，在子代理返回后逐 task 进行。越权即停：发现必须改 batch 内其他 task 或任何 batch 外 task 的 allowed_paths 文件 → 立即停止本 task 及后续，报告冲突文件与卡点，回主 agent 裁决（重分 Wave / 调整 plan / 回退独立子代理）。第 7 条任务边界铁律在 batch 语境下的「本 task」= 当前正在实现的 task
 
@@ -329,7 +329,7 @@ task-XX 对应：{SPEC_ROOT}/.runtime/execute-runs/{EXECUTE_RUN_ID}/tasks/task-X
 - 更新受影响模块的影响类型/说明（实际改动可能与 plan 首版预估不同，据实修正）
 - **不由各 task 子代理分别改**（同 Wave 并行子代理改同一文件会互相覆盖）——只由主代理在 Wave 收尾统一更新一次
 - 无 _module-map.yaml 时跳过模块匹配，仅按文件清单更新 unmapped 部分
-这是可选更新（不阻断 execute 完成），但保持 module-impact 与实际变更一致利于 verify 核对与 archive 终审。
+这是可选更新（不阻断 execute 完成），但保持 module-impact 与实际变更一致利于 archive 终审（死信校验归 archive 前置）。
 
 ### 知识沉淀（主代理在本 Wave 收尾，与 module-impact.md 同批）
 本 Wave 各 task 子代理报告里若提到**真正的项目特有坑**（跨变更可复用、未来 agent 可能再次踩到、且不是本任务专属细节），由你在 Wave 收尾统一追加到 `{SPEC_ROOT}/knowledge/uncategorized.md`：
@@ -340,10 +340,10 @@ task-XX 对应：{SPEC_ROOT}/.runtime/execute-runs/{EXECUTE_RUN_ID}/tasks/task-X
 
 ### 完成后
 1. 为每个后端 router task 生成 API 端点 artifact——**用 CLI 命令，勿手扫装饰器手写（易漏 endpoint）**：
-   - 聚合一次跑全：sillyspec endpoints extract --change <change> --all-tasks（逐 task 卡 allowed_paths 各自提取落盘，<change> = 当前变更名；与 verify 探针 5 聚合对账口径一致）
+   - 聚合一次跑全：sillyspec endpoints extract --change <change> --all-tasks（逐 task 卡 allowed_paths 各自提取落盘，<change> = 当前变更名；供 sillyspec validate-artifacts 契约面校验消费）
    - CLI 静态扫描变更文件（FastAPI @router.* / Express router.* / Spring @*Mapping）生成
      {SPEC_ROOT}/.runtime/contract-artifacts/<task-name>/endpoints.json
-   - 格式: { "task": "task-XX", "type": "backend_endpoints", "endpoints": [{ "method": "GET", "path": "/api/ppm/xxx" }] }（CLI 已按此格式写好，verify 探针 5 直接消费）
+   - 格式: { "task": "task-XX", "type": "backend_endpoints", "endpoints": [{ "method": "GET", "path": "/api/ppm/xxx" }] }（CLI 已按此格式写好，sillyspec validate-artifacts 直接消费）
    - 只提单 task（--task task-NN）会让探针 5 用局部端点集对账放大假 missing——多 task 变更必用 --all-tasks
 
 ````
@@ -576,20 +576,20 @@ Action: auto-applied | blocked
 6. **BLOCKED** → 不 apply，输出原因，提示用户检查：
    - `sillyspec worktree diff <change-name>` 查看具体变更
    - `sillyspec worktree cleanup <change-name>` 丢弃
-7. 建议下一步：`sillyspec run verify`
+7. 建议下一步：`sillyspec run archive`
 
 ### 操作（mode = native-worktree，用户已有的 linked worktree）
 1. 同上自动审计流程
 2. SAFE/WARNING → `sillyspec worktree apply <change-name>`
 3. **不要运行 cleanup**
 4. 输出 Worktree: kept
-5. 建议下一步：`sillyspec run verify`
+5. 建议下一步：`sillyspec run archive`
 
 ### 操作（mode = in-place-fallback，降级模式无隔离目录）
 1. 展示本次执行摘要（`git diff` 查看变更）
 2. 跳过 apply 和 cleanup
 3. 输出 Worktree: none
-4. 建议下一步：`sillyspec run verify`
+4. 建议下一步：`sillyspec run archive`
 
 ### 输出
 Apply Decision + 下一步建议
@@ -633,7 +633,7 @@ execute 是**动态阶段**，steps 由 `buildExecuteSteps(planFilePath, options
 
 - `review.json` 路径：`{SPEC_ROOT}/.runtime/execute-runs/{EXECUTE_RUN_ID}/tasks/task-XX/review.json`，其中 `{EXECUTE_RUN_ID}` 是本 execute run 的固定 ID。
 - 必填字段：`schemaVersion`、`task`、`base`/`head`（git commit）、`changedFiles`、`specVerdict`/`qualityVerdict`（`pass|fail|cannot_verify`）、`reviewerNotes`、`requiredEvidence`。
-- `cannot_verify` 必须配合非空 `requiredEvidence`；verify 阶段会消费 `verify-required-evidence.json` 逐条核验。
+- `cannot_verify` 必须配合非空 `requiredEvidence`；归档前由独立子代理对照 task brief + git diff 补真实复核兑现（verify 阶段已退役，归档是最后一道完成度注视）。
 - `sillyspec run execute --done` 会校验所有 task 的 review.json，缺失或 `fail` 会阻断 execute 完成。
 
 机制总览见 [README.md「动态阶段说明 → execute」](./README.md#动态阶段说明)。

@@ -1113,10 +1113,10 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
   }
 
   // worktree 副本漂移自动锚定守卫(坑 worktree-execute-spec-drift,D-03@v1):specBase 命中 worktree 内
-  // .sillyspec checkout 副本 = agent 误 cd 进 worktree 跑 plan/execute/verify/archive(100% 误操作场景)。
+  // .sillyspec checkout 副本 = agent 误 cd 进 worktree 跑 plan/execute/archive(100% 误操作场景)。
   // 不 exit:自动把 specBase 锚回主仓 wt.mainSpecBase 后继续——进度/产出落主仓,不再写分裂副本(副本随
   // 工作树清理丢失)。必须在 validateChangeExists 之前:副本里 change 目录真实存在,存在性校验会被骗
-  // 放行;锚定后用主仓 specBase 复查。覆盖 plan/execute/verify/archive(validateChangeExists 同 Set)。
+  // 放行;锚定后用主仓 specBase 复查。覆盖 plan/execute/archive(validateChangeExists 同 Set)。
   // 关键坑:连带重写 specBase/specRoot/specDir + 重建 pm——四者同源派生(pm._customSpecDir 持旧 specRoot),
   // 只改 specBase 会让下游 validateChangeExists(specBase) 与 pm.read(走 pm._customSpecDir) 仍指副本。
   // 平台模式/显式 --spec-dir 跳过(已明确指定,与 line~285 warn / quick 守卫条件对齐)。
@@ -1309,7 +1309,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     const autoChange = changeName || resolveChangeNameAuto(cwd, specRoot)
     if (autoChange) {
       // 归档同名幽灵复活门（坑 archived-change-resurrect-by-merge，2026-10-10 实证：远端
-      // merge 把已归档变更的旧四件套带回活跃路径，run verify 见活跃目录即自动注册新进度行、
+      // merge 把已归档变更的旧四件套带回活跃路径，run <stage> 见活跃目录即自动注册新进度行、
       // 幽灵态推上平台）。活跃目录与 changes/archive/<同名>/ 并存且库内无该变更活跃行 →
       // 拒绝注册，指向两出口（认归档：清幽灵目录 / 真要重开：换新名或先恢复归档）。
       try {

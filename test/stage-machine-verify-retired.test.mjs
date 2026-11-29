@@ -14,6 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { VALID_STAGES, STAGE_LABELS, STAGE_ORDER, MAIN_FLOW_ORDER } from '../src/progress/shared.js'
+import { STAGE_BURST_STAGES, STAGE_WALL_STAGES, STAGE_WALL_PREDECESSOR } from '../src/run/shared.js'
 import { checkTransition } from '../src/stage-contract.js'
 import { stageRegistry } from '../src/stages/index.js'
 
@@ -22,6 +23,15 @@ test('枚举不含 verify：VALID_STAGES/STAGE_ORDER/MAIN_FLOW_ORDER/STAGE_LABEL
   assert.equal(STAGE_ORDER.includes('verify'), false)
   assert.equal(MAIN_FLOW_ORDER.includes('verify'), false)
   assert.equal('verify' in STAGE_LABELS, false)
+})
+
+// 2026-11-29-verify-retire-residual-sweep FR-01：run 侧白名单/作用面与阶段机同口径——
+// 退役变更漏扫的三处常量（burst 门白名单 / 阶段墙作用面 / 墙前驱映射）不得再含 verify 幽灵条目。
+test('burst/wall 白名单不含 verify：STAGE_BURST_STAGES/STAGE_WALL_STAGES/STAGE_WALL_PREDECESSOR', () => {
+  assert.deepEqual(STAGE_BURST_STAGES, ['brainstorm', 'plan', 'execute', 'archive'])
+  assert.deepEqual(STAGE_WALL_STAGES, ['execute'])
+  assert.equal('verify' in STAGE_WALL_PREDECESSOR, false)
+  assert.deepEqual(Object.keys(STAGE_WALL_PREDECESSOR), ['execute'])
 })
 
 test('主流程序为四阶段：brainstorm → plan → execute → archive', () => {

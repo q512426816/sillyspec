@@ -129,3 +129,4 @@
 | 2026-11-28 | 2026-11-28-spec-downstream-write-arbitration | spec 树下行覆盖加本地优先仲裁 |
 | 2026-11-28 | 2026-11-28-dirty-gate-deliverable-scope | 共享仓 dirty 门按交付面收窄放行 |
 | 2026-11-29 | 2026-11-29-flow-robustness | flow 命令入口防御加固两项 |
+| 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |

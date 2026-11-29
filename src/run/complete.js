@@ -872,7 +872,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       if (stageName === 'plan') {
         // 阶段断崖 B（R16 减负批次 A 相位，2026-09-24）：plan→execute 是第二大跳变——
         // execute 是最大单段（R15 45.6M/173r/均轮 263K，占全流程 53%），带着 brainstorm+plan
-        // 的 14-16M 历史跑 execute 每轮都在重放。⛔ directive 级（同 execute→verify 模板）。
+        // 的 14-16M 历史跑 execute 每轮都在重放。⛔ directive 级（同 execute→archive 模板）。
         console.log(``)
         console.log(`⛔ 阶段断崖：plan 已收口，execute 建议在新的瘦会话执行。`)
         console.log(`   本会话上下文已含 brainstorm+plan 全部历史（R15 实测 execute 段 45.6M/173 轮/均轮 263K——大头是历史重放税，活只有十几 M）。`)
@@ -909,10 +909,11 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     writePlatformDocsPointer(cwd, changeName, platformOpts, stageName)
 
     // task-04（2026-09-10-change-scope-audit）：execute 完成打范围对账全表+落 .runtime 快照 /
-    // verify 完成出一行漂移确认。advisory fail-soft（D-006）——helper 内部全兜，绝不阻断完成。
+    // archive 完成出一行漂移确认（原 verify 完成出，阶段退役后归 archive）。advisory fail-soft
+    // （D-006）——helper 内部全兜，绝不阻断完成。
     await printStageCompletionScopeAudit({ stageName, cwd, changeName, specBase, platformOpts })
 
-    // 摩擦信号消费（friction-signal-hint task-03）：verify 收尾读一次 friction tally，非零打
+    // 摩擦信号消费（friction-signal-hint task-03；2026-11-26 D-010 由 verify 收尾迁 archive 收尾）：读一次 friction tally，非零打
     // 一行 advisory 引导补 postmortem（consume 内部提示后清零）；全零/读失败零输出——
     // 摩擦提示失败不影响收尾。
     if (stageName === 'archive') {
@@ -964,7 +965,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       // 历史教训：曾因此让 agent 在 brainstorm 完成后被误导去跑 scan。
       const _bscale = readDesignScale(specBase, changeName)
       if (_bscale === 'large') {
-        console.log(`\n👉 brainstorm 已完成（large）。下一步：sillyspec run plan${changeName ? ` --change ${changeName}` : ''}（完整五阶段）`)
+        console.log(`\n👉 brainstorm 已完成（large）。下一步：sillyspec run plan${changeName ? ` --change ${changeName}` : ''}（完整流程四阶段）`)
       } else {
         // 未标/small 默认收编轻量道（2026-09-29-brainstorm-exit-thin-default：此前「未标走完整 plan」
         // 是缺省即厚；翻转与 thin-default-flip 同哲学——升厚留运行时证据＋用户决策）
@@ -985,7 +986,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
         console.log(`\n👉 ${next.text}`)
         console.log(`   下一步命令：${next.command}`)
       } else {
-        console.log(`\n下一步由你决定：sillyspec run <stage>（brainstorm/plan/execute/verify/archive 等）`)
+        console.log(`\n下一步由你决定：sillyspec run <stage>（brainstorm/plan/execute/archive 等）`)
       }
     }
 
@@ -1072,11 +1073,11 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
 //     只写 .runtime 运行时产物区不动 git 状态）。
 //   - verify：读快照对比文件集差集出一行「变更范围：N 文件 +X/-Y（vs execute 时点：一致|漂移
 //     M 文件：<列表截断>）」。漂移过滤面 = filterDeliverableFiles 结果（resolveReconcileActualFiles
-//     已过、本就保留 docs 子树）再排除 .sillyspec/docs/**——verify 阶段合法文档同步不计漂移
+//     已过、本就保留 docs 子树）再排除 .sillyspec/docs/**——archive 阶段合法文档同步不计漂移
 //     （Grill C-5/P2-②：组合过滤在本侧做，不动 worktree-apply.js 过滤器本体）。快照缺失/降级 →
 //     跳过对比只打当前 totals 一行。
 
-/** 漂移对比排除面：verify 阶段合法文档同步子树（posix 归一后前缀匹配） */
+/** 漂移对比排除面：archive 阶段合法文档同步子树（posix 归一后前缀匹配） */
 const SCOPE_DRIFT_EXCLUDE_RE = /^\.sillyspec\/docs\//
 
 /** 快照/当前结果 → 漂移对比用文件集（posix 归一 + docs 子树排除）；畸形结构防御式得空集 */
@@ -1728,7 +1729,7 @@ export async function detectExecuteBatchFinish({ pm, stageName, changeName, cwd,
     // ── 缺席草稿自动补齐（坑 task-review-retired-archive-mismatch，2026-10-15 归档门口实证）──
     // Task Review 层退役（2026-09-26）后 execute 批量完成不再产 per-task review.json，但本函数
     // 下方复核循环与 archive step2 完成度判定（真相源=review.json verdict）仍以它在场为前提——
-    // 正常走完五阶段的变更到归档门口必然全量「review.json 缺失」。退役时 generateTaskReviewDrafts
+    // 正常走完完整流程的变更到归档门口必然全量「review.json 缺失」。退役时 generateTaskReviewDrafts
     // 只摘了调用点（函数本体与 backfill-reviews 手动通道都在）：此处对缺失面重新接线——机械
     // 幂等（已存在不覆盖人工/子代理 verdict），失败 fail-open 不阻断批量（最坏退回修复前形态，
     // 下方复核循环照旧拦）。挂在 runId marker 读取之前：run 缺失时生成器建 run + 写 marker，
@@ -2291,7 +2292,7 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
     const nextStageHint = { brainstorm: 'plan', plan: 'execute', execute: 'archive' }[stageName]
     if (nextStageHint) {
       // brainstorm 按 design.md frontmatter 的 scale 分叉（2026-09-29-brainstorm-exit-thin-default
-      // 与 completeStep 主路径同口径）：large → run plan（完整五阶段）；small/未标 → flow start
+      // 与 completeStep 主路径同口径）：large → run plan（完整流程四阶段）；small/未标 → flow start
       // 收编轻量道（此前 small→quick --linked-changes 是旧收编通道、未标→plan 是缺省即厚，均已退役）。
       let hintStage = nextStageHint
       let hintChangeFlag = changeName ? ` --change ${changeName}` : ''

@@ -30,7 +30,6 @@ updated_at: 2026-08-19T17:11:14+08:00
 | propose | 7 | 第 5 步生成四件套，第 6 步自检门控 |
 | plan | 8+ | 生成 `plan.md`；如解析到任务，会动态插入任务蓝图协调器 |
 | execute | 12+ | 生成/使用 worktree，按 Wave 执行；最终 apply/cleanup；完成时 `validateExecuteOutputs` 核验真实代码变更 + Task Review Gate 做 review.json git 交叉校验 |
-| verify | 7 | 写 `verify-result.md`；完成时 CLI 实测 `commands.test` 与自报告对账 |
 | archive | 5 | 写 `module-impact.md`，同步模块文档，归档目录 |
 | quick | 3 | quicklog 由 CLI 写入（启动分配 ql-ID + 「进行中」，完成翻「已完成」）；关联变更时 CLI 在各 change tasks.md 追加/勾选 task；直接改主工作区 |
 
@@ -41,9 +40,9 @@ updated_at: 2026-08-19T17:11:14+08:00
 | 文件 | 当前创建方式 | 后续消费者 |
 |---|---|---|
 | `proposal.md` | brainstorm 第 8 步（仅 large）；propose 第 5 步 | propose/plan/verify/archive prompt |
-| `design.md` | brainstorm 第 6 步（frontmatter 含 `scale`）；propose 第 5 步 | plan、execute、verify、worktree apply、quick 的文件清单 |
-| `requirements.md` | brainstorm 第 8 步（仅 large）；propose 第 5 步 | plan、verify |
-| `tasks.md` | brainstorm 第 8 步（仅 large）；propose 第 5 步；quick 关联变更时可追加 task | plan、execute、verify、archive |
+| `design.md` | brainstorm 第 6 步（frontmatter 含 `scale`）；propose 第 5 步 | plan、execute、worktree apply、quick 的文件清单 |
+| `requirements.md` | brainstorm 第 8 步（仅 large）；propose 第 5 步 | plan |
+| `tasks.md` | brainstorm 第 8 步（仅 large）；propose 第 5 步；quick 关联变更时可追加 task | plan、execute、archive |
 
 `run.js validateFileLocations()` 在阶段完成时会检查：
 
@@ -51,7 +50,6 @@ updated_at: 2026-08-19T17:11:14+08:00
 |---|---|
 | propose | `proposal.md`、`design.md`、`requirements.md`、`tasks.md` |
 | plan | `plan.md` |
-| verify | `verify-result.md` |
 | archive | `module-impact.md` |
 
 这个检查只打印警告，不会阻止流程。
@@ -100,23 +98,7 @@ updated_at: 2026-08-19T17:11:14+08:00
 
 路径：`.sillyspec/changes/<change>/verify-result.md`
 
-创建方式：`sillyspec verify-probes --change <变更名> --init` 骨架（探针段机械预填 + 结论枚举槽）+ verify 阶段最后一步填判断散文。v2（2026-09-08-ir-verify-facts）起骨架另含两受控槽段：「## 证据账（cannot_verify 任务）」（逐 task 状态三选一 + verifiedFiles 精确路径 + 豁免后缀）与「## 集成验证回执」（claim/command/exit/log 四字段）——占位不含枚举词 fail-closed；已存在报告缺槽段时 --init 仅追加骨架（幂等）。
-
-`run.js` 不生成报告正文；verify 阶段完成时依次执行（v2 次序）：
-
-1. slot-backfill：CLI 把结论枚举槽/证据账/回执槽解析固化进 `verify-facts.json`（只固化既有底稿；创建唯一入口 --init）。
-2. `validateVerifyOutputs`：文件必须存在、结论非 FAIL（读槽）、集成证据满足风险门控（回执槽优先绿判据，literals 存量回退），否则阻断并回滚阶段状态。
-3. CLI 实测对账（`verify-postcheck.js`）：执行 `local.yaml` 的 `commands.test`，结果写 `.runtime/verify-runs/<ts>/test-result.json` 并二次回填 facts.tests 段；自报告通过但实测失败 → 阻断完成。未配置 test 命令时降级 warning。
-4. cannot_verify 硬门：`runVerifyRequiredEvidenceCheck` 槽优先分类核验（code 类 存在×mtime×diff 交集 / artifact 类豁免 diff；verifyStartAt = execute 行 completed_at）——blocked（missing 无豁免或核验不过）→ 阻断回滚。
-5. facts 基线对比：checkProbeConsistency 重跑指标 vs facts 快照（probe1/6=ERROR、probe3/5=WARNING）——md 被手改对齐新代码而底稿过期时报出。
-
-均通过后才提示下一步 `sillyspec run archive`。
-
-## `verify-facts.json`
-
-路径：`.sillyspec/changes/<change>/verify-facts.json`（CLI 全权写，agent 勿手改）
-
-schemaVersion 2（2026-09-08-ir-verify-facts）：`probes`（--init 机械快照）+ slot-backfill/实测固化段 `conclusion / tests / requiredEvidence / runtimeEvidence` + `factsConsistency`（基线对比结论）。写入语义：--init 分段合并（刷新 probes、保留固化段）；--done 回填只固化既有底稿。消费方：P3d delta 回灌（后续变更）与 verify 各门禁。schema 单点 `src/verify-facts-schema.js`。
+verify 阶段的探针骨架（`verify-probes --init`）、`run.js` 完成链（slot-backfill / `validateVerifyOutputs` / 实测对账 / cannot_verify 硬门 / facts 基线对比）与 `verify-facts.json` 均已于 2026-11-26（verify-stage-retire）随阶段退役删除。同名 `verify-result.md` 现由**轻量道 `flow done`** 收口时合成（人类可读收口结论，随归档留档），不再有骨架/探针/facts 配套。
 
 ## `module-impact.md`
 

@@ -271,10 +271,11 @@ export function runUiVisualProbe({ changeDir, gate = 'warn' }) {
 
 /**
  * execute 收口的前置 advisory（2026-10-07-flow-friction-batch3 task-05）：UI 触达变更的
- * visual-evidence.md 应在执行期随手落盘，但执法只在 verify 收口（error 档）——postmortem
- * （provider-model-list）实证 agent 到 verify 末步才发现缺证据。本函数供 execute --done 的
- * gates 调用（warn 级提示，不阻断 execute；verify 的 error 档语义不动）：UI 触达且证据
- * 缺失时返回提示串，否则 null（非 UI / 证据在场 / gate off 零打扰）。
+ * visual-evidence.md 应在执行期随手落盘，但执法只在 flow done 收口（error 档，src/flow.js
+ * runUiVisualProbe 挂点）——postmortem（provider-model-list）实证 agent 到收口末步才发现缺证据。
+ * 本函数供 execute --done 的 gates 调用（warn 级提示，不阻断 execute；flow done 的 error 档
+ * 语义不动）：UI 触达且证据缺失时返回提示串，否则 null（非 UI / 证据在场 / gate off 零打扰）。
+ * verify 阶段退役（2026-11-26）后完整流程 archive 路径未挂 error 门——本 advisory 是厚道唯一提示面。
  * @param {{ changeDir: string, specBase?: string }} opts
  * @returns {string|null}
  */
@@ -285,9 +286,9 @@ export function uiEvidenceExecuteAdvisory({ changeDir, specBase = null }) {
     if (!probe.applicable) return null
     if (probe.evidencePresent) return null
     const hard = gate === 'error'
-    return `UI 触达变更但变更目录尚无 ${UI_EVIDENCE_FILENAME}——渲染对照证据应在执行期随手落盘（截图/对照结论，收口只验在场不产新证据）${hard ? '；本仓 ui_visual_gate=error，verify 收口会硬拦' : '；verify 收口会警告'}。落盘路径：${join(changeDir, UI_EVIDENCE_FILENAME)}`
+    return `UI 触达变更但变更目录尚无 ${UI_EVIDENCE_FILENAME}——渲染对照证据应在执行期随手落盘（截图/对照结论，收口只验在场不产新证据）${hard ? '；本仓 ui_visual_gate=error，flow done 收口会硬拦' : '；flow done 收口会警告'}。落盘路径：${join(changeDir, UI_EVIDENCE_FILENAME)}`
   } catch {
-    return null // fail-soft：探测异常零打扰（verify 侧同款口径兜底）
+    return null // fail-soft：探测异常零打扰（flow done 侧同款口径兜底）
   }
 }
 

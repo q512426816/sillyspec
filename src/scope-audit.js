@@ -2,7 +2,7 @@
  * 变更范围对账纯函数模块（变更 2026-09-10-change-scope-audit task-01，design §总体方案 Wave 1）。
  *
  * 「计划改动 × 实际改动」机械对账的单一数据源（D-003 同源）：scope-audit 命令（task-03）与
- * execute --done / verify --done / archive --confirm / quick --done 四处注入（task-04 至 task-06）
+ * execute --done / archive --confirm / quick --done 三处注入（task-04 至 task-06；原 verify --done 注入点随阶段退役）
  * 全部只 import 本模块三个导出，禁止各自实现采集。
  *
  * 双模式自动判定（design 接口定义）：

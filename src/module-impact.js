@@ -264,7 +264,7 @@ export function generateModuleImpactSkeleton({ cwd, changeName, specDir = null, 
   L.push('')
   L.push('逻辑变更 / 数据结构变更 / 接口变更 / 调用关系变更 / 配置变更 / 新增；不确定的影响标 needs review。')
   L.push('')
-  // 「更新结果」表骨架（2026-08-21 审查 CLI-3）：verify --done 死信门（extractPendingDocSyncRows）
+  // 「更新结果」表骨架（2026-08-21 审查 CLI-3）：archive 前置死信门（extractPendingDocSyncRows；原 verify --done）
   // 与 archive 移动前校验同一口径硬校验本表无 pending 行，但骨架此前不产出该表——agent 只能
   // 从 gate 报错反推格式（plan.js prompt 自认的坑）。此处按矩阵命中模块机械生成行，agent 只回填状态。
   L.push('## 更新结果')

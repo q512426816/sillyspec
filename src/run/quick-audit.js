@@ -436,7 +436,7 @@ export function buildSemanticGuardHits({ cwd, specBase, files, changeName } = {}
  *
  * 语义（对齐规则 8 + verify-postcheck 既有降级哲学）：
  *   - 变更文件未触及 src/ 或 test/（纯 doc/配置改动）→ skip（不跑不阻断）
- *   - 触及 → 亲自执行 local.yaml 的 commands.test / commands.lint（复用 verify 阶段
+ *   - 触及 → 亲自执行 local.yaml 的 commands.test / commands.lint（复用收口门
  *     对账引擎 runVerifyTestCheck/runVerifyLintCheck，含 test_strategy/known_failures/
  *     超时语义）；未配置命令 → 内部 skipped，不阻断（兼容无测试项目）
  *   - 任一实测 failed → fail（调用方阻断 --done，step 回 pending）

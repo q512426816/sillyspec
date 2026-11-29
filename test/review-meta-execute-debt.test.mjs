@@ -129,7 +129,7 @@ console.log('\n=== ③ execute 收尾提示 module-impact pending 死信（坑 m
   const out = r.out
   assertTrue(out.includes('pending/待办项') && out.includes('文档同步债'),
     `execute --done 输出 pending 死信提示（尾 300：${out.slice(-300).replace(/\n/g, ' ')}）`)
-  assertTrue(out.includes('verify 阶段会硬拦'), '提示明示 verify 硬拦（提前知情）')
+  assertTrue(out.includes('archive 前置死信校验会硬拦'), '提示明示 archive 前置硬拦（提前知情）')
   assertTrue(out.includes('modules/auth.md'), '死信行点名（auth）')
 }
 

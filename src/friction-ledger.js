@@ -1,13 +1,13 @@
 /**
  * friction-ledger.js — 摩擦幸存台账数据层（2026-09-15-tax-governance 方案 B / FR-02）
  *
- * 定位：摩擦历史此前「归档即失忆」——friction tally 在 verify 收尾被 consumeFrictionHint
+ * 定位：摩擦历史此前「归档即失忆」——friction tally 在 archive 收尾被 consumeFrictionHint（D-010 迁自 verify 收尾）
  * 删除（计数清零），归档时 prune 只见残余，无任何幸存记录，「哪个变更税重」全凭回忆。
  * 本模块把 consume 到的 counts 按 change 滚动合并进 <runtimeRoot>/friction-ledger.json
  * （JSON 数组，D-001@v2），doctor 的 self_maintenance_tax 维度据此做聚合展示与阈值提示。
  *
  * 两个滚动点（design.md 方案 B，Grill P1-1 修订）：
- *   - 主滚动：complete.js 两处 verify 收尾（consumeFrictionHint 返回 counts 后）走
+ *   - 主滚动：complete.js 两处 archive 收尾（consumeFrictionHint 返回 counts 后；D-010 迁自 verify）走
  *     mergeFrictionEntry（withFileLock + writeAtomicSync 读改写，锁先例 friction-tally.js:180-193）
  *   - 兜底滚动：complete-handlers.js pruneArchivedChangeRuntime 删 tally 前读残余
  *     events[type].count 走 mergeFrictionEntrySync 并落 archivedAt——prune 是同步契约
@@ -154,7 +154,7 @@ export function mergeFrictionEntrySync(runtimeRoot, entry) {
 }
 
 /**
- * 台账滚动主入口（complete.js 两处 verify 收尾 consume 后调用）：withFileLock 串行化
+ * 台账滚动主入口（complete.js 两处 archive 收尾 consume 后调用；D-010 迁自 verify）：withFileLock 串行化
  * 读改写（锁先例 friction-tally.js:180-193——台账会被收尾/归档进程并发读改，无锁交错
  * 丢更新；坏文件/写失败仍按空数组起 / fail-soft）。锁内即 mergeFrictionEntrySync。
  * @param {string} runtimeRoot .runtime 根目录（调用方 resolveRuntimeRoot 同源解析）
