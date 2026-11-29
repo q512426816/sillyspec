@@ -10,9 +10,6 @@
  * 纯函数模块——禁止 import flow.js / flow-draft.js（防环）。
  */
 
-/** 表头列名（起草端 draftDesignRecordV2 与本解析端同源约定；解析按列数不按列名匹配——agent 改列名不算结构缺陷由拒收文案兜底）。 */
-export const ENTRY_TABLE_HEADERS = ['入口', '预期行为', '确定性', '依据', '对端约束']
-
 /** 有效行形态（D-008：certainty 枚举 {高,低}；高必须带依据）。 */
 const CERTAINTY_VALUES = ['高', '低']
 

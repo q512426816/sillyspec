@@ -135,7 +135,7 @@ function hashFileContent(absPath) {
  * 逃生阀（与 worktree-guard 同名同口径，2026-11-28-file-guard-kill-switch）：
  * `SILLYSPEC_DISABLE_HOOKS=1` 精确匹配时整体关闭写入层保护。入口层亦短路。
  */
-export function isGuardDisabled() {
+function isGuardDisabled() {
   return process.env.SILLYSPEC_DISABLE_HOOKS === '1'
 }
 
