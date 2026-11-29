@@ -49,7 +49,8 @@ function makeRepoE() {
 function fillDocsE(specBase, change) {
   const base = join(specBase, 'changes', change)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+    .replace(/^(逐行列出)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——第五节豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
@@ -159,7 +160,7 @@ test('②e e2e：证据完备一把勾（反馈实证形态）→ advisory 放�
     writeFileSync(join(specBase, '.runtime', 'state', `watcher-events-${change}.jsonl`),
       `${JSON.stringify({ ts: Date.now() - 60_000, kind: 'task-done', stage: 'tasks', detail: 'checked 0→3', source: 'watcher', provisional: true })}\n`)
     writeReviewE(specBase, cwd, change)
-    const s2 = cliE(cwd, ['flow', 'done', '--change', change])
+    const s2 = cliE(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `证据完备一把勾应放行: ${s2.stdout}\n${s2.stderr}`)
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.doesNotMatch(out, /单拍勾选拒收/, '不再硬拒')
@@ -302,7 +303,7 @@ test('②g e2e：CLI 快连点侧车突发（证据完备）→ advisory 放行 
       writeFileSync(join(specBase, 'changes', change, 'task-ticks.jsonl'),
         ['task-01', 'task-02', 'task-03'].map((t, i) => JSON.stringify({ ts: now - 60_000 + i * 900, task: t, source: 'task-tick' })).join('\n') + '\n')
       writeReviewE(specBase, cwd, change)
-      const s2 = cliE(cwd, ['flow', 'done', '--change', change])
+      const s2 = cliE(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
       assert.equal(s2.status, 0, `证据完备快连点应放行: ${s2.stdout}\n${s2.stderr}`)
       const out = `${s2.stdout}\n${s2.stderr}`
       assert.doesNotMatch(out, /单拍勾选拒收/, '不硬拒')
@@ -335,7 +336,7 @@ test('②g e2e：CLI 快连点侧车突发（证据完备）→ advisory 放行 
       writeFileSync(join(specBase, 'changes', change, 'task-ticks.jsonl'),
         ['task-01', 'task-02', 'task-03'].map((t, i) => JSON.stringify({ ts: now - (3 - i) * 300_000, task: t, source: 'task-tick' })).join('\n') + '\n')
       writeReviewE(specBase, cwd, change)
-      const s2 = cliE(cwd, ['flow', 'done', '--change', change])
+      const s2 = cliE(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
       assert.equal(s2.status, 0, `渐进勾选应放行: ${s2.stdout}\n${s2.stderr}`)
       const out = `${s2.stdout}\n${s2.stderr}`
       assert.doesNotMatch(out, /勾选节奏|单拍勾选/, '渐进零节奏告警（不误伤）')

@@ -12930,3 +12930,167 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-29-flow-robustness
   status: active
+
+## FR-cli-entry-681 design v2 骨架新增第五节「入口与边界」管道表
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；骨架不含示例数据行
+依据决策：D-004@v1、D-006@v2
+场景正文：
+- 场景：默认场景 — Given `DESIGN_QUESTIONS.sections` 含 `key: 'entries'` 节；When flow start 为新变更起草 design.md
+- 场景：骨架不含示例数据行 — Given 新变更立项；When 读取起草的 design.md 第五节；Then 只有表头与分隔行，无 `|` 开头的数据行
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-01
+最近确认：31e79185
+
+## FR-cli-entry-682 第五节作答判定走 parseEntryTable 有效行（仅替换通用判定中的实质作答项）
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；骨架零作答被拒；全不适用通过；高且依据空被拒
+依据决策：D-006@v2、D-008@v1
+场景正文：
+- 场景：默认场景 — Given 新代别变更的 design.md；When flow done / flow approve 校验第五节；Then 标题在场与指引句在场检查 MUST 与其他节同款（被删 / 改写仍拒收）；「实质作答」判定 MUST 改走 parseEntryTable：有效数据行 0 且无
+- 场景：骨架零作答被拒 — Given 第五节只有骨架表头与分隔行；When flow approve；Then exit 1，violation 指向第五节有效行 0
+- 场景：全不适用通过 — Given 第五节含一行「不适用：纯文档变更」；When flow approve；Then 第五节校验通过
+- 场景：高且依据空被拒 — Given 数据行确定性列为「高」且依据列为空；When flow done；Then 该行判无效，violation 附示例行
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-02
+最近确认：31e79185
+
+## FR-cli-entry-683 新代别判定单一源 fail-closed
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；无 anchor 变更不被误判
+依据决策：D-011@v1
+场景正文：
+- 场景：默认场景 — Given ledger anchor（可能为空）；When 任一门判断是否为新代别；Then `isEntryTableGeneration(anchor)` MUST 等于「anchor 非空且 designQuestions.sections 含 k
+- 场景：无 anchor 变更不被误判 — Given ledger 缺失（跨机 / 存量）；When flow done；Then isEntryTableGeneration 返回 false，新门全部不生效
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-03
+最近确认：31e79185
+
+## FR-cli-entry-684 approve 对低确定性未裁决行拒批并渲染待裁决问题块
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；虚写编号被拒；引用存在条目放行
+依据决策：D-007@v1
+场景正文：
+- 场景：默认场景 — Given 新代别变更入口表含「确定性=低」行；When flow approve
+- 场景：虚写编号被拒 — Given 低行依据列填 D-099 但 decisions.md 无该条；When flow approve；Then exit 1，violation 指出该行未裁决
+- 场景：引用存在条目放行 — Given 低行依据列填 D-003 且 decisions.md 存在 D-003@v1；When flow approve；Then 低行门通过
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-04
+最近确认：31e79185
+
+## FR-cli-entry-685 契约节动词前缀指引与对账代别锚
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-002@v2
+场景正文：
+- 场景：默认场景 — Given `DESIGN_QUESTIONS` contract 节 lines 文本含「动词前缀」格式说明（新增 / 删除 / 改签名 / 行为）；When 新变更立项并快照 anchor；Then `isContractFormatGeneration(anchor)` 为 true；存量 anchor 的 contract 节不含该字样 → 对账 MUS
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-05
+最近确认：31e79185
+
+## FR-cli-entry-686 契约对账四类判定
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；未 add 的新文件算做了；测试未适配被删符号算偏离；文档引用归人判
+依据决策：D-002@v2、D-009@v2
+场景正文：
+- 场景：默认场景 — Given 契约节含 `- 新增 \`sym\` @path` / `- 删除 \`sym\` @path` / `- 改签名 \`old\` → \`new\` @pat；When flow done contract 子步对账
+- 场景：未 add 的新文件算做了 — Given 契约行「新增 `parseEntryTable` @src/entry-table.js」且该文件未 git add；When 对账；Then `--untracked` 命中，verdict = done
+- 场景：测试未适配被删符号算偏离 — Given 契约行「删除 `showSingle`」且 test/x.test.mjs 仍调用 showSingle；When 对账；Then verdict = drift，hits 列出测试文件位置
+- 场景：文档引用归人判 — Given 删除符号在 docs/x.md 被提及；When 对账；Then verdict = manual，不计入 drift
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-06
+最近确认：31e79185
+
+## FR-cli-entry-687 git grep 异常不 fail-open
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；超时归人判
+依据决策：D-002@v2
+场景正文：
+- 场景：默认场景 — Given git grep 超时 / ENOENT / 退出码 ∉ {0, 1}；When 对账判定；Then 该行 verdict MUST 为 manual 并 note 原因；MUST NOT 把异常折叠成 0 命中判「做了」；执行 MUST 用显式 spawnSy
+- 场景：超时归人判 — Given git grep 被 timeout 杀死（signal 非 null）；When 对账；Then verdict = manual，note 含「git grep 异常」
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-07
+最近确认：31e79185
+
+## FR-cli-entry-688 契约偏离阻断与签收
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-002@v2
+场景正文：
+- 场景：默认场景 — Given 对账结果偏离 > 0；When flow done
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-08
+最近确认：31e79185
+
+## FR-cli-entry-689 验收清单预检渲染与权威子步兜底
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；预检异常子步仍拦
+依据决策：D-001@v1、D-012@v1
+场景正文：
+- 场景：默认场景 — Given `acceptanceRequired({ st, anchor, turbo, designExists })` = `isEntryTableGenerat；When flow done；Then 预检层 MUST 出 `{ id: 'acceptance' }` finding（先于实测门、不付实测费）并渲染验收清单（每行「☐ 〈入口〉 → 〈预期行为〉
+- 场景：预检异常子步仍拦 — Given 预检抛异常被 fail-safe 吞成空 findings；When flow done 进入 acceptance 子步；Then 子步按谓词为真仍拦并渲染清单
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-09
+最近确认：31e79185
+
+## FR-cli-entry-690 验收三态记录（先校验后写盘）
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景；agent 模式 evidence 空；turbo 自动留痕
+依据决策：D-001@v1、D-012@v1
+场景正文：
+- 场景：默认场景 — Given flow done 带 `--acceptance self|agent|skip [--evidence <path>]`；When 校验；Then agent 模式 evidence 空 → MUST exit 2 且 MUST NOT 写盘；通过 → 写 flow-state `acceptance: {
+- 场景：agent 模式 evidence 空 — Given `--acceptance agent` 未带 --evidence；When flow done；Then exit 2，flow-state 无 acceptance 字段
+- 场景：turbo 自动留痕 — Given --turbo 变更首次 done 无 acceptance；When flow done；Then 不拦，flow-state.acceptance.mode = skip、by = turbo
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-10
+最近确认：31e79185
+
+## FR-cli-entry-691 首轮带 flag 允许 + flow status 预呈现
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-010@v1
+场景正文：
+- 场景：默认场景 — Given agent 已完成实现尚未 done；When flow status 首次 flow done 直接带 --acceptance（从未被预检拦下）；Then 输出 MUST 含「验收清单」块（同 FR-09 渲染规则）且 MUST NOT 写盘 MUST 允许并按 FR-10 记录；`acceptance_rende
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-11
+最近确认：31e79185
+
+## FR-cli-entry-692 adopted brainstorm 变更豁免与 skipDesign 同向
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-003@v1、D-012@v1
+场景正文：
+- 场景：默认场景 — Given `st.adopted_from === 'brainstorm'` 且 design.md 在场（`isAdoptedBrainstormDesign`）；When flow done / flow approve
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-12
+最近确认：31e79185
+
+## FR-cli-entry-693 存量零影响
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-003@v1、D-011@v1
+场景正文：
+- 场景：默认场景 — Given anchor 无 entries 的在途 v2 变更 / v1 指纹轨 / 无 ledger 变更；When flow approve / flow done
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-13
+最近确认：31e79185
+
+## FR-cli-entry-694 flow start 横幅引导
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-006@v2、D-010@v1
+场景正文：
+- 场景：默认场景 — Given flow start 渲染横幅；When 输出；Then 「design.md 四节」措辞 MUST 改为「五节」；MUST 含第五节填写规则（至少一行数据或「不适用：<理由>」；低确定性行须在 approve 前裁决
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-14
+最近确认：31e79185
+
+## FR-cli-entry-695 文档与 skill 同步
+变更：2026-11-29-flow-entry-table-acceptance
+状态：active
+摘要：默认场景
+依据决策：D-004@v1
+场景正文：
+- 场景：默认场景 — Given 本变更落地；When 收口；Then docs/sillyspec/file-lifecycle.md MUST 含第五节、flow-state 三字段（acceptance / acceptanc
+全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-15
+最近确认：31e79185

@@ -69,7 +69,7 @@ function fillSlots(cwd, change) {
       .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 协议测试夹具行为\nGiven 轻量变更在跑\nWhen flow done 执行\nThen 全部子步通过')
       .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——无独立测试面'))
   } else {
-    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
+    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
     writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
@@ -134,7 +134,7 @@ test('③ flow done 收口周期：done 调用面同样登记（last_command=don
 
   // --accept-dirty-gap（2026-10-08-thin-done-dirty-gate）：fake-agent-session.jsonl 是日志观测
   // fixture（非交付）——新 dirty 门要求显式处置，接受缺口（与 flow-protocol ③ pass.flag 同款）
-  const d = cli(cwd, ['flow', 'done', '--change', change, '--accept-dirty-gap'], { agentLog })
+  const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--accept-dirty-gap'], { agentLog })
   assert.equal(d.status, 0, `done 失败: ${d.stdout}\n${d.stderr}`)
   assert.match(d.stdout, /flow done 完成（2\/2 协议调用收口）/)
   assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', change)), false, '已归档')

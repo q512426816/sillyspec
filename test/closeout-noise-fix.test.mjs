@@ -46,7 +46,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', b
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
     + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n'
     // 2026-11-28-dirty-gate-deliverable-scope：面外 dirty 已降 advisory，dirty 门用例的脏文件
     // 需实际声明进 design 交付面（面内）才继续测原门语义。
@@ -66,7 +66,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', b
 }
 
 const doneCmd = (cwd, cn, env, extra = []) =>
-  spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
 /** 合并输出面断言用：dirty 门/对账警告走 stderr（console.warn/error），收口进度走 stdout。 */
 const outOf = (d) => `${d.stdout || ''}\n${d.stderr || ''}`
 

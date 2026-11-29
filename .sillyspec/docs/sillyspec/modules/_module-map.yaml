@@ -73,6 +73,8 @@ modules:
       - src/review-probes.js
       - src/flow-parity.js
       - src/flow-preflight.js
+      - src/entry-table.js
+      - src/contract-reconcile.js
 
   progress:
     status: active

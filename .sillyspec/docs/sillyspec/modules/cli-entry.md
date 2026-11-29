@@ -20,6 +20,8 @@ CLI 入口域——bin 垫片与 src/index.js 命令分发（子命令懒加载�
 
 > agent-log 注记（2026-09-29）：2026-09-29-flow-agent-log-report：flow 族四子命令（start/status/done/amend-draft）在 change 解析+校验后接入 recordAgentLogInvocation（runCommand 入口同款，src/agent-session-log.js）——agent 会话日志登记 + POST /api/agent-logs 上报；context.change_key=flow change 名、quick_id 恒空；best-effort 失败静默不阻断协议面（协议见 docs/platform-agent-log-protocol.md）
 
+> entry-table 注记（2026-11-29）：2026-11-29-flow-entry-table-acceptance：轻量道五节+双门——design v2 骨架新增第五节「入口与边界」（src/entry-table.js：parseEntryTable 有效行判定 + isEntryTableGeneration 无 anchor fail-closed；存量代别零影响）；approve 低行裁决门（低确定性行须引用 decisions.md 实际 D-xxx 或改高填依据，未裁决拒批+待裁决问题块）；done contract 子步（src/contract-reconcile.js：动词前缀行 git grep --untracked 对账、.md 归人判、异常 fail-closed，偏离阻断可 --accept-contract-drift 签收）；done acceptance 权威子步 + 预检 acceptance finding（src/flow-preflight.js acceptanceRequired/isAdoptedBrainstormDesign 同源谓词；--acceptance self|agent|skip 先校验后写盘、turbo 留痕）；flow status 验收清单块（只读预呈现）。详见 cli-entry.changelog.md 条目与 docs/sillyspec/file-lifecycle/stage-artifacts.md「轻量道（flow）产物」节。
+
 ## 定位
 
 CLI 入口 + 命令分发 + 阶段执行引擎。`bin/sillyspec.js` 是 shebang 入口，`src/index.js` 负责命令路由（init / setup / progress / run / …），`src/run.js` 是 `sillyspec run` 的核心执行引擎，管理步骤流转、审批门禁、自动模式。不负责数据库层实现（委托 ProgressManager/DB）。

@@ -32,7 +32,10 @@ function fixture(input) {
   const fill = (f, fn) => writeFileSync(join(changeDir, f), fn(readFileSync(join(changeDir, f), 'utf8')))
   // 例行作答（design 四节 + FR 行为句 + 绑定行）——各用例在其上做破坏
   const fillAll = () => {
-    fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n答：一行作答'))
+    // 问句前缀含 entries 节（逐行列出…）——第五节以「不适用：」豁免行作答（2026-11-29-flow-entry-table-acceptance）
+    fill('design.md', (t) => t
+      .replace(/^(本变更怎么解决问题|动哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n答：一行作答')
+      .replace(/^(逐行列出)([^\n]*)$/gm, '$&\n不适用：例行作答夹具（第五节豁免）'))
     fill('requirements.md', (t) => t
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 实现该条标准行为')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/x.test.mjs「用例」'))
@@ -98,7 +101,7 @@ test('④ 结构破坏拒收面：design 节整删 / requirements 整删 / 绑�
   assert.ok(v.violations.some((x) => /边界与并发.*被删/.test(x)), `节整删应拒: ${JSON.stringify(v.violations)}`)
   assert.ok(v.violations.some((x) => x.includes('3. 切换/生命周期：会话、请求或变更中途切换/中断时状态是否安全？')), `节被删文案带问题完整原文（不再 30 字截断）: ${JSON.stringify(v.violations)}`)
   // 还原后删 requirements（文件级缺失）
-  fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&'))
+  fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&'))
   rmSync(join(changeDir, 'requirements.md'))
   v = verifyThinDocsV2({ changeDir, ledger })
   assert.ok(v.violations.some((x) => /requirements\.md 缺失/.test(x)), '整删拒收')

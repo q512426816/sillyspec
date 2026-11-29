@@ -38,7 +38,7 @@ function setupThinChange(cwd, cn, { leaveDirty = false } = {}) {
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
     + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n')
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
@@ -58,7 +58,7 @@ function setupThinChange(cwd, cn, { leaveDirty = false } = {}) {
 }
 
 const doneCmd = (cwd, cn, env, extra = []) =>
-  spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
 
 test('① dirty 命中：实测未启动 + 一次报全 + 零子步新增标记', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'pf-'))
@@ -142,4 +142,38 @@ test('④ 干净面全过：预检静默、收口形态不变', () => {
     assert.match(out, /实测面对账/, '实测照常')
     assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', cn)), '归档完成')
   } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }) }
+})
+
+// ── task-05（2026-11-29-flow-entry-table-acceptance）：acceptance 预判与同源谓词 ──
+import { acceptanceRequired, isAdoptedBrainstormDesign } from '../src/flow-preflight.js'
+
+const ANCHOR_ENTRIES = { designQuestions: { sections: [{ key: 'approach' }, { key: 'entries' }] } }
+const ANCHOR_OLD = { designQuestions: { sections: [{ key: 'approach' }, { key: 'contract' }] } }
+
+test('⑤a acceptanceRequired 四态直测（D-012@v1 同源谓词）', () => {
+  const st = {}
+  assert.equal(acceptanceRequired({ st, anchor: ANCHOR_ENTRIES, turbo: false, designExists: true }), true, '新代别未记录→需验收')
+  assert.equal(acceptanceRequired({ st: { acceptance: { mode: 'skip' } }, anchor: ANCHOR_ENTRIES, turbo: false, designExists: true }), false, '已记录→不需')
+  assert.equal(acceptanceRequired({ st, anchor: ANCHOR_ENTRIES, turbo: true, designExists: true }), false, 'turbo→不需（子步留痕面）')
+  assert.equal(acceptanceRequired({ st: { adopted_from: 'brainstorm' }, anchor: ANCHOR_ENTRIES, turbo: false, designExists: true }), false, 'adopted+design 在场→不需（skipDesign 同向）')
+  assert.equal(acceptanceRequired({ st: { adopted_from: 'brainstorm' }, anchor: ANCHOR_ENTRIES, turbo: false, designExists: false }), true, 'adopted 但 design 被删→仍需（镜像 skipDesign 含在场条件）')
+  assert.equal(acceptanceRequired({ st, anchor: null, turbo: false, designExists: true }), false, '无 anchor→不需（D-011 fail-closed）')
+  assert.equal(acceptanceRequired({ st, anchor: ANCHOR_OLD, turbo: false, designExists: true }), false, '存量 anchor→不需')
+})
+
+test('⑤b isAdoptedBrainstormDesign 镜像判定直测', () => {
+  assert.equal(isAdoptedBrainstormDesign({ adopted_from: 'brainstorm' }, true), true)
+  assert.equal(isAdoptedBrainstormDesign({ adopted_from: 'brainstorm' }, false), false, 'design 不在场不豁免')
+  assert.equal(isAdoptedBrainstormDesign({}, true), false)
+  assert.equal(isAdoptedBrainstormDesign(undefined, true), false)
+})
+
+test('⑤c collectCloseoutPreflight 产 acceptance finding（与 dirty-gap 同批、零写盘）', async () => {
+  // 无 baseline_commit 的 st → dirty-gap 分支跳过，纯验收预判面
+  const r = await collectCloseoutPreflight({ cwd: 'Z:/nonexistent', specBase: 'Z:/nonexistent', change: 'c1', st: {}, anchor: ANCHOR_ENTRIES, turbo: false, designExists: true })
+  assert.ok(r.findings.some((f) => f.id === 'acceptance'), `acceptance finding 在场（findings：${JSON.stringify(r.findings)}）`)
+  const r2 = await collectCloseoutPreflight({ cwd: 'Z:/nonexistent', specBase: 'Z:/nonexistent', change: 'c1', st: { acceptance: { mode: 'self' } }, anchor: ANCHOR_ENTRIES, turbo: false, designExists: true })
+  assert.ok(!r2.findings.some((f) => f.id === 'acceptance'), '已记录→无 finding')
+  const r3 = await collectCloseoutPreflight({ cwd: 'Z:/nonexistent', specBase: 'Z:/nonexistent', change: 'c1', st: {}, anchor: null, turbo: false, designExists: true })
+  assert.ok(!r3.findings.some((f) => f.id === 'acceptance'), '无 anchor→无 finding（存量零影响）')
 })

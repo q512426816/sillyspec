@@ -339,3 +339,13 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 锚点：docs/prompt/_extract.mjs
 最近确认：55e964786f03de811efb9307f35e332ee29aec1b
 理由：CLAUDE.md「提示词文档同步」称 `node docs/prompt/_extract.mjs` 一键再生 md 镜像，但实际脚本只产 `_extracted.json`，`docs/prompt/<stage>.md` 需手工同步；长期漂移（如 execute.md 仍留「run verify」而 src 早已改 `run archive`）。
+
+## D-unmapped-525@v1 方案 B（入口表机器态化 + 独立 flow accept 命令）落选
+状态：rejected
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-005@v1
+锚点：未记录
+最近确认：31e79185
+理由：用户未选方案 B。
+否决理由：违背 v2 轨「零机器态 Markup、文档即正文」设计初衷（ledger 为源 + 只读视图是走回头路）；agent 多学 flow entry add / flow accept 两条命令；ledger schema 膨胀；改动面约方案 A 的 1.6 倍；只读视图存在「agent 手改被下次渲染覆盖」的丢内容面。
+复潮条件：管道表解析误拒收率实证过高（如 >5% 变更因表格写歪被拒且文案修复无效），或 draft ledger 已有同类结构化字段可零成本复用使改动面反转。

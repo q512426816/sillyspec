@@ -60,7 +60,7 @@ function fillSlots(cwd, change) {
       .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 前门测试夹具行为\nGiven 轻量变更在跑\nWhen flow done 执行\nThen 全部子步通过')
       .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：前门测试夹具——无独立测试面'))
   } else {
-    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：前门测试夹具——一行作答即合规'))
+    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：前门测试夹具——一行作答即合规'))
     writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（前门夹具行为句）')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：前门测试夹具——无独立测试面'))
@@ -185,14 +185,14 @@ test('④ 端到端：正常轻量变更收口不再因 tasks 改写率落标记
     .replace(/^- \[ \] (task-\d+): .*$/gm, '- [ ] $1: 真实实现路径——按工作分解契约改写（协议正典形态）'))
   // design 例行作答 + FR 行为句/绑定行（v2 正文书写面）+ spec 断点批准
   writeFileSync(join(cd, 'design.md'), readFileSync(join(cd, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：回路夹具——一行作答即合规'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：回路夹具——一行作答即合规'))
   const rp = join(cd, 'requirements.md')
   writeFileSync(rp, readFileSync(rp, 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 不因 tasks 改写率落标记（回路夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：回路夹具——无独立测试面'))
   const sap = cli(cwd, ['flow', 'approve', '--change', c1])
   assert.equal(sap.status, 0, `flow approve 失败: ${sap.stdout}\n${sap.stderr}`)
-  const s2 = cli(cwd, ['flow', 'done', '--change', c1])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', c1])
   assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
   // 判定退役：种子全量改写（旧口径 tasksRewriteRatio=1.0）+ design 锚零改写 + 零盲维零失败
   // → 不落标记（旧断言曾要求落库——本变更起反转）

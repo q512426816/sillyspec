@@ -2,6 +2,7 @@
 
 > 由 sillyspec modules split-changelog 自模块卡迁出；新条目继续追加到本文件，勿写回模块卡。
 
+- 2026-11-29-flow-entry-table-acceptance | 轻量道五节+双门：design v2 骨架新增第五节「入口与边界」五列表（entry-table.js parseEntryTable/isEntryTableGeneration——无 anchor fail-closed，entries 节仅替换 answered 判定）；approve 低行裁决门（低确定性行须引用 decisions.md 实际 D-xxx 或改高填依据，未裁决拒批+待裁决问题块）；done contract 子步（contract-reconcile.js 四类动词行 git grep --untracked -F -e 对账，.md 归人判，异常 fail-closed，偏离阻断可 --accept-contract-drift 签收）；done acceptance 权威子步 + 预检 acceptance finding（acceptanceRequired/isAdoptedBrainstormDesign 同源谓词，验收清单渲染，--acceptance self|agent|skip 先校验后写盘，turbo 留痕）；flow status 验收清单块（只读预呈现）；start 横幅五节+契约格式+验收预告。存量代别与 adopted brainstorm 零影响。
 - 2026-08-13-worktree-execute-loss-guard | execute 完成路径阶段级核验 warn（`handleExecuteDeliverableCheck` + `findMissingDeliverables`，聚合最新 execute run 各 task review.changedFiles 核验落盘，防空跑谎报 D-002@v1）+ 显式 worktree cleanup 命令 blocked 分支（D-001@v1）+ execute reset 清理 worktree 显式 `force:true`（D-006@v1）。
 - ql-20260816-003-8a14 | quick 关联变更存在性守卫：--change/--linked-changes 装载的 linkedChanges 逐一 existsSync 校验，幻影名 exit(2) + 三条出路文案（坑 quick-change-phantom-linked，f70c9c3 后误用仍被静默接受的剩余面）。
 - ql-20260807-001-a260 | gate/derive 顶层命令补 worktree drift 锚定：未显式 --spec-dir 时 detectWorktreeSpecDrift(resolveSpecDir(dir)) 命中即向 runGate/runDerive 传 specDriftAnchor（对齐 machine-interface 已扩展入参），execute/task-reviews marker 读主仓 .runtime（补 test/gate-derive-spec-drift.test.mjs 3 场景 e2e）。

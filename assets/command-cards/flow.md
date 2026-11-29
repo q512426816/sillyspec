@@ -18,8 +18,12 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    极速变体：用户显式说「极速/别验证/只要 spec 和代码」类原话时才加 --turbo（仅用户显式触发，
 #    禁止你自行启用）——flow-state 留痕，收口跳过实测与重仪式门（hunk/dirty/ui 探针/评审），
 #    spec 结构校验、tasks 全勾、ledger、patch 冻结、distill、归档照常；升厚即失效恢复全量仪式。
-# ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 测试绑定行、design.md 四节作答
-#    （空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节）；tasks.md 改写为工作队列
+# ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 测试绑定行、design.md 五节作答
+#    （空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节）。第五节「入口与边界」五列表：
+#    逐行列出功能全部入口×预期行为×确定性（高=依据列注明既有依据；低=approve 前 AskUserQuestion
+#    问用户落 D-xxx 后依据列引用，未裁决低行 approve 拒批）；接口契约节动词前缀格式（done 对账）：
+#    - 新增 `sym` @src/path.js / - 删除 `sym` @src/path.js / - 改签名 `old` → `new` @src/path.js /
+#    - 行为：<自由文本>，无契约变更写「无接口变更」；tasks.md 改写为工作队列
 #    ——机器种子改写为实现步骤（每行做什么+怎么验证，保持 `- [ ] task-NN:` 行形态）。
 #    然后过断点①：用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户
 #    ——不要用纯文字提问等回复；用户批准后运行 sillyspec flow approve --change <名>（批准留痕；
@@ -28,8 +32,12 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    执行循环：Working on task N/M → 做一件 → 测试绿后当场勾一格（sillyspec task tick --change <名> --task task-NN
 #    即时回显进度与下一任务）→ 下一行；每格勾选要有对应提交（消息带 task-NN），一把勾收口被拒。
 #    交付代码显式 pathspec 提交（patch 冻结面=baseline..HEAD 提交面，未提交不进审计件）
-# ④ 收口（CLI 亲自实测 test/lint + 独立评审定档 + patch 留档；--turbo 变更自动跳过实测与重仪式门）：
+# ④ 收口（CLI 亲自实测 test/lint + 独立评审定档 + 契约对账 + 验收门 + patch 留档；--turbo 自动跳过实测与重仪式门）：
 sillyspec flow done --change <变更名>
+#    验收门（首次 done 会拦）：渲染验收清单（入口 ☐ 行+契约需人判行）后阻断——先 flow status
+#    预呈现清单，AskUserQuestion 呈用户三选一：self=用户照单自验 / agent=agent 冒烟带
+#    --evidence <路径>（空则零写盘 exit 2）/ skip=留痕跳过，带 --acceptance <态> 重跑续接；
+#    契约偏离阻断时按提示 --accept-contract-drift 签收（flow-state 留痕可审计）
 # 断点恢复 / 随时查进度：
 sillyspec flow status --change <变更名>
 ```

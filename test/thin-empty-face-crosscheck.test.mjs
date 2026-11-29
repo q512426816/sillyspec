@@ -77,7 +77,7 @@ function fillDocs(specBase, change, extraDesign = '') {
   const base = join(specBase, 'changes', change)
   const dp = join(base, 'design.md')
   writeFileSync(dp, readFileSync(dp, 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
     + (extraDesign ? `\n${extraDesign}\n` : ''))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
@@ -111,7 +111,7 @@ test('空面+声明清单裸写仓目录前缀 → 阻断：三处置+三种正�
     assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
     fillDocs(specBase, change, FLIST_TABLE(['libx/src/routes/X.js']))
     tickTasks(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.notEqual(s2.status, 0, '空面+未标注声明必须阻断')
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.match(out, /冻结面为空.*声明/, '矛盾点名')
@@ -137,7 +137,7 @@ test('空面+仓根相对路径（首段不命中注册仓）→ 仍点名阻断
     cli(cwd, ['flow', 'start', '--change', change, '--input', '盲区形态主仓缺文件点名\n成功标准：\n- 主仓不存在即点名', '--autopilot'])
     fillDocs(specBase, change, FLIST_TABLE(['src/routes/X.js']))
     tickTasks(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.notEqual(s2.status, 0, '盲区形态也必须阻断')
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.match(out, /src\/routes\/X\.js（主仓不存在）/, '主仓不存在点名（无注册仓标注）')
@@ -160,7 +160,7 @@ test('非空面：未标注跨仓声明仍出防呆告警且不阻断（零回�
     fillDocs(specBase, change, FLIST_TABLE(['work.txt', 'libx/src/y.js']))
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change) // 豁免面有 1/4 抽查采样——评审件预置，免采样抖动
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `非空面不阻断: ${s2.stdout}\n${s2.stderr}`)
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.match(out, /疑似跨仓声明未按规范标注/, '防呆告警在场')
@@ -181,21 +181,21 @@ test('--accept-empty-face：签收放行 + flow-state 持久化 + 无 flag 重�
     fillDocs(specBase, change, FLIST_TABLE(['libx/src/routes/X.js']))
     tickTasks(specBase, cwd, change)
     // 首跑无 flag：阻断在 patch
-    const s1 = cli(cwd, ['flow', 'done', '--change', change])
+    const s1 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.notEqual(s1.status, 0, '首跑阻断')
     // 带 flag：过 patch，断在 review（无 review.json——空面证据不足需代行评审）
-    const s2 = cli(cwd, ['flow', 'done', '--change', change, '--accept-empty-face'])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--accept-empty-face'])
     const out2 = `${s2.stdout}\n${s2.stderr}`
     assert.match(out2, /--accept-empty-face：显式签收/, '签收提示在场')
     assert.match(out2, /中断于子步「review」/, '过了 patch 断在 review')
     // 无 flag 重跑：accept_empty_face 已持久化，patch 不再拦
-    const s3 = cli(cwd, ['flow', 'done', '--change', change])
+    const s3 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     const out3 = `${s3.stdout}\n${s3.stderr}`
     assert.match(out3, /中断于子步「review」/, '重跑仍过 patch（免重拦）')
     assert.doesNotMatch(out3, /冻结面为空但.*声明清单.*阻断/, '不再空面阻断')
     // 补评审件 → 完整归档；归档 flow-state 带签收留痕
     writeReviewFixture(specBase, cwd, change)
-    const s4 = cli(cwd, ['flow', 'done', '--change', change])
+    const s4 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s4.status, 0, `归档完成: ${s4.stdout}\n${s4.stderr}`)
     const archived = readdirSyncSafe(join(specBase, 'changes', 'archive')).find((d) => d.includes(change))
     assert.ok(archived, '归档目录在')
@@ -216,7 +216,7 @@ test('纯跨仓规范标注空面：不阻断，出空面跨仓冻结缺口 advi
     fillDocs(specBase, change, ['## 文件变更清单', '', '### libx', '', '- src/routes/X.js'].join('\n'))
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `纯跨仓标注不阻断: ${s2.stdout}\n${s2.stderr}`)
     assert.match(`${s2.stdout}\n${s2.stderr}`, /跨仓规范标注.*冻结面为空|冻结面为空.*跨仓/, '空面跨仓缺口 advisory')
     assert.ok(readdirSyncSafe(join(specBase, 'changes', 'archive')).some((d) => d.includes(change)), '归档完成')
@@ -236,7 +236,7 @@ test('空面 + 清单用「## libx 仓变更」h2 段头 → 识别为规范标�
     fillDocs(specBase, change, ['## 文件变更清单', '', '## libx 仓变更', '', '| 操作 | 路径 | 说明 |', '|---|---|---|', '| 修改 | src/routes/X.js | 交付 |'].join('\n'))
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `h2 段头不阻断: ${s2.stdout}\n${s2.stderr}`)
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.match(out, /跨仓规范标注.*冻结面为空|冻结面为空.*跨仓/, '空面跨仓缺口 advisory（段头被识别）')
@@ -274,7 +274,7 @@ test('空面 + 跨仓规范标注且跨仓有交付 → JSON-only 跨仓冻结',
     writeFileSync(join(specBase, 'changes', change, 'change.patch'), 'diff --git a/stale b/stale\n')
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `空面跨仓冻结: ${s2.stdout}\n${s2.stderr}`)
     const arch = join(specBase, 'changes', 'archive', change)
     const metaPath = join(arch, 'change-patch.json')
@@ -343,7 +343,7 @@ test('无清单段 + 注册跨仓有交付 → 窗口探测点名（advisory 不
     fillDocs(specBase, change) // 刻意不写文件变更清单
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `探测不阻断: ${s2.stdout}\n${s2.stderr}`)
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.match(out, /注册跨仓窗口内有交付改动/, '探测命中')
@@ -365,7 +365,7 @@ test('无清单段 + 注册跨仓零改动 → 探测零输出', () => {
     fillDocs(specBase, change)
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `零改动不阻断: ${s2.stdout}\n${s2.stderr}`)
     assert.doesNotMatch(`${s2.stdout}\n${s2.stderr}`, /注册跨仓窗口内有交付改动/, '零改动零输出')
   } finally {
@@ -392,7 +392,7 @@ test('e2e：.claude/ 与 CLAUDE.md 剔除，正常源码保留', () => {
     fillDocs(specBase, change)
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `tool-filter: ${s2.stdout}\n${s2.stderr}`)
     const arch = join(specBase, 'changes', 'archive', change)
     const meta = JSON.parse(readFileSync(join(arch, 'change-patch.json'), 'utf8'))
@@ -423,7 +423,7 @@ test('NEW: 前缀新建声明（已提交在盘）→ 零跨仓嫌疑告警 + �
     fillDocs(specBase, change, FLIST_TABLE(['NEW:src/newmod/helper.js']))
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `NEW: 声明应收口通过: ${s2.stdout}\n${s2.stderr}`)
     const out = `${s2.stdout}\n${s2.stderr}`
     assert.doesNotMatch(out, /疑似跨仓声明未按规范标注/, '剥前缀后主仓存在 → 不落跨仓嫌疑')
@@ -466,7 +466,7 @@ test('增量复审：resolved P1 + verdict PASS → 收口通过；open P1（显
         schemaVersion: 1, change, reviewer: 'test-fixture', verdict: 'PASS', reviewedAgainst: head,
         findings, dimensionNotes: { 乱序: 'n/a', 并发: 'n/a', 切换: 'n/a', 作用域: 'n/a' }, reviewedAt: new Date().toISOString(),
       }, null, 2))
-      const s2 = cli(cwd, ['flow', 'done', '--change', change])
+      const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
       if (wantStatus === 0) {
         assert.equal(s2.status, 0, `resolved P1 应放行: ${s2.stdout}\n${s2.stderr}`)
         assert.ok(readdirSyncSafe(join(specBase, 'changes', 'archive')).some((d) => d.includes(change)), '归档完成')

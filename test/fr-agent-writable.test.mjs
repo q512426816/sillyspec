@@ -32,7 +32,7 @@ function fixture() {
 function fillAnswers(dir) {
   // design 四节作答 + FR 行为句 + 绑定行（v2 合法书写=写正文）
   const fill = (f, fn) => writeFileSync(join(dir, f), fn(readFileSync(join(dir, f), 'utf8')))
-  fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：一行作答'))
+  fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：一行作答'))
   return fill
 }
 

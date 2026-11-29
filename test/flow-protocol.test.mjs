@@ -65,7 +65,7 @@ function fillDesignSlots(cwd, change) {
       .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——无独立测试面'))
   } else {
     // v2：问题下方作答 + FR 行为句（强度词）+ 绑定行
-    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
+    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
     writeFileSync(rp, readFileSync(rp, 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
@@ -104,7 +104,7 @@ test('① 机械 harness 2 调用走通轻量跑道：start→干活→done，�
   fillDesignSlots(cwd, change)
 
   // 协议调用 2/2：flow done
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
   assert.match(s2.stdout, /flow done 完成（2\/2 协议调用收口）/)
   assert.equal(existsSync(join(specBase, 'changes', change)), false, '源目录已归档搬走')
@@ -147,7 +147,7 @@ test('③ fail-closed：实测失败=整单 FAIL exit≠0 不归档；修复后�
   // 嵌套 test-runner 防污染（实测注：内层 node --test 继承 NODE_TEST_CONTEXT 静默不跑）
   delete process.env.NODE_TEST_CONTEXT
   // 实测失败 → 整单 FAIL exit 1，change 仍 active（不可假绿）
-  const fail = cli(cwd, ['flow', 'done', '--change', change])
+  const fail = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(fail.status, 1, `首跑应整单 FAIL: ${fail.stdout}\n${fail.stderr}`)
   assert.match(fail.stdout + fail.stderr, /整单 FAIL/)
   assert.ok(existsSync(join(specBase, 'changes', change)), '未归档（归档子步未执行）')
@@ -156,7 +156,7 @@ test('③ fail-closed：实测失败=整单 FAIL exit≠0 不归档；修复后�
   // --accept-dirty-gap（2026-10-08-thin-done-dirty-gate）：pass.flag 是测试翻转旗（非交付），
   // 新 dirty 门要求显式处置——接受缺口走旧行为语义（旗本就不入冻结面）
   writeFileSync(join(cwd, 'pass.flag'), '1\n')
-  const retry = cli(cwd, ['flow', 'done', '--change', change, '--accept-dirty-gap'])
+  const retry = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--accept-dirty-gap'])
   assert.equal(retry.status, 0, `重入失败: ${retry.stdout}\n${retry.stderr}`)
   assert.match(retry.stdout, /artifacts\(skip\)/, '已完成子步幂等跳过')
   assert.equal(existsSync(join(specBase, 'changes', change)), false, '重入后归档完成')
@@ -196,7 +196,7 @@ test('⑤ 混跑回退写读两侧 + 升厚同意门：无 --upgrade-thick 拒�
   assert.match(st, /legacy_fallback: true/)
   assert.match(st, /upgraded_by_consent:/, '同意时点留痕')
   // 读侧：flow done 拒裁并指路
-  const done = cli(cwd, ['flow', 'done', '--change', change])
+  const done = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(done.status, 2)
   assert.match(done.stderr, /混跑回退 legacy/)
   rmSync(cwd, { recursive: true, force: true })
@@ -221,7 +221,7 @@ test('⑥ FR 索引提炼接线：轻量变更 flow done 后 requirements 进 kn
   fillDesignSlots(cwd, change)
   approve(cwd, change)
 
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
   const frFile = join(specBase, 'knowledge', 'fr', 'auto-backend.md')
   assert.ok(existsSync(frFile), 'FR 索引条目落盘（auto-backend 伪域——无 design.md 时按交付文件路由）')
@@ -241,7 +241,7 @@ test('⑥b 设计记录空槽拒收（CLI 级）：不填 design 槽 → done ex
   const specBase = join(cwd, '.sillyspec')
 
   // 空节 → artifacts 子步拒收 exit 1（v2：verifyThinDocsV2 点名未作答节），change 仍 active
-  const fail = cli(cwd, ['flow', 'done', '--change', change])
+  const fail = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(fail.status, 1, `空节应拒收: ${fail.stdout}\n${fail.stderr}`)
   assert.match(fail.stdout + fail.stderr, /未作答/)
   assert.match(fail.stdout + fail.stderr, /中断于子步「artifacts」/)
@@ -251,14 +251,14 @@ test('⑥b 设计记录空槽拒收（CLI 级）：不填 design 槽 → done ex
   fillDesignSlots(cwd, change)
   approve(cwd, change)
   writeFileSync(join(cwd, 'wip-dirty.txt'), 'uncommitted') // 未提交交付文件 → dirty 缺口门（2026-10-08-thin-done-dirty-gate：旧行为「警告后继续归档」改为阻断——三选一在归档后不可达的坑）
-  const blocked = cli(cwd, ['flow', 'done', '--change', change])
+  const blocked = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(blocked.status, 1, `dirty 缺口未处置应阻断: ${blocked.stdout}\n${blocked.stderr}`)
   assert.match(blocked.stdout + blocked.stderr, /个未提交交付文件未入冻结面/, 'dirty 警告点名')
   assert.match(blocked.stdout + blocked.stderr, /三选一/, '三选一指引在场（评审 P2② 断言，移至阻断轮）')
   assert.match(blocked.stdout + blocked.stderr, /收口阻断/, '阻断信息在场')
   assert.match(blocked.stdout + blocked.stderr, /中断于子步「patch」/, '阻断点=patch 子步（半态可重入）')
   assert.ok(existsSync(join(specBase, 'changes', change)), '阻断不归档（change 仍 active）')
-  const ok = cli(cwd, ['flow', 'done', '--change', change, '--accept-dirty-gap'])
+  const ok = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--accept-dirty-gap'])
   assert.equal(ok.status, 0, `显式接受缺口后应通过: ${ok.stdout}\n${ok.stderr}`)
   // 实测面对账行移至放行轮（2026-10-23-flow-done-preflight：dirty 预检在实测门前拦截——
   // 阻断轮不再白跑一轮实测；放行轮 ledger 首跑输出对账行，再后续重跑才幂等 skip）
@@ -290,12 +290,12 @@ test('⑨ 绑定链 e2e：绑定槽写真实测试路径 → test-trace.json 落
   execFileSync('git', ['commit', '-q', '-m', 'work (task-01)'], { cwd, stdio: 'pipe' })
   const base = join(cwd, '.sillyspec', 'changes', change)
   // design 四节作答 + FR 行为句 + 绑定行写真实测试路径（v2 纯 markdown；触发行提取与提升）
-  writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8').replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：绑定链夹具'))
+  writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8').replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：绑定链夹具'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成绑定链行为（test-trace 落盘并提升）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flow-protocol.test.mjs ⑨ 绑定链用例'))
   approve(cwd, change)
-  const done = cli(cwd, ['flow', 'done', '--change', change])
+  const done = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(done.status, 0, `done 失败: ${done.stdout}\n${done.stderr}`)
   assert.match(done.stdout, /测试绑定行落盘：1 行/, '绑定行落盘输出')
   assert.match(done.stdout, /测试绑定归档提升/, '发号后提升进 knowledge/fr')
@@ -369,7 +369,7 @@ test('⑬ adopt 收编：brainstorm 产物目录 → flow start 收编轻量变�
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成收编行为（design 豁免+绑定行追加）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flow-protocol.test.mjs ⑬ 收编用例'))
   approve(cwd, change)
-  const done = cli(cwd, ['flow', 'done', '--change', change])
+  const done = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(done.status, 0, `done 失败: ${done.stdout}\n${done.stderr}`)
   assert.match(done.stdout, /豁免 design 四节槽门/, 'adopted design 豁免提示')
   rmSync(cwd, { recursive: true, force: true })
@@ -414,7 +414,7 @@ test('⑮ 承诺词必评全链：任务书下发→review.json 回收→PASS �
   const changeDir = join(specBase, 'changes', change)
 
   // 首跑：承诺词命中 → 评审任务书下发 exit 1（断点在 review 子步）
-  const f1 = cli(cwd, ['flow', 'done', '--change', change])
+  const f1 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(f1.status, 1, `首跑应在 review 断点: ${f1.stdout}\n${f1.stderr}`)
   assert.match(f1.stdout, /需要独立评审（.*承诺词.*）/, '承诺词定档理由')
   assert.match(f1.stdout, /独立评审任务书/, '任务书渲染')
@@ -426,7 +426,7 @@ test('⑮ 承诺词必评全链：任务书下发→review.json 回收→PASS �
     schemaVersion: 1, change, reviewer: 'subagent', verdict: 'PASS', findings: [],
     dimensionNotes: { 乱序: 'n/a', 并发: 'n/a', 切换: 'n/a', 作用域: 'n/a' }, reviewedAt: new Date().toISOString(),
   }))
-  const ok = cli(cwd, ['flow', 'done', '--change', change])
+  const ok = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(ok.status, 0, `复跑应通过: ${ok.stdout}\n${ok.stderr}`)
   assert.match(ok.stdout, /独立评审通过（reviewer=subagent）/)
   const archDir = join(specBase, 'changes', 'archive')
@@ -457,7 +457,7 @@ test('⑯ 评审 P1 拦截：FAIL+P1 发现 → 拒归档并列明细，修复�
     findings: [{ severity: 'P1', title: '承诺违反：声称的收敛未实现', evidence: 'diff 无重试路径', location: 'work.js:1' }],
     dimensionNotes: {}, reviewedAt: new Date().toISOString(),
   }))
-  const f = cli(cwd, ['flow', 'done', '--change', change])
+  const f = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(f.status, 1, 'P1 必须拒归档')
   assert.match(f.stdout + f.stderr, /\[P1\] 承诺违反/, 'P1 明细列出')
   assert.match(f.stdout + f.stderr, /修复后删除 review\.json/, '重评指引')
@@ -476,7 +476,7 @@ test('⑰ 声明通道：--review 一票必评 / --no-review 一票豁免', () =
   execFileSync('git', ['commit', '-q', '-m', 'work (task-01)'], { cwd, stdio: 'pipe' })
   fillDesignSlots(cwd, change)
   approve(cwd, change)
-  const f = cli(cwd, ['flow', 'done', '--change', change])
+  const f = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(f.status, 1, '无产物无声明外的他信号，--review 单独即必评')
   assert.match(f.stdout, /显式 --review 声明/, '声明一票理由')
   rmSync(cwd, { recursive: true, force: true })
@@ -498,7 +498,7 @@ test('⑱ 平台参数面：--spec-dir 外置根全链（start→done 归档落�
   execFileSync('git', ['commit', '-q', '-m', 'work (task-01)'], { cwd, stdio: 'pipe' })
   // 外置根无 .sillyspec 层——change 目录直挂 spec 根下，正文作答（v2）
   const pc = join(plat, 'changes', change)
-  writeFileSync(join(pc, 'design.md'), readFileSync(join(pc, 'design.md'), 'utf8').replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：平台参数面夹具'))
+  writeFileSync(join(pc, 'design.md'), readFileSync(join(pc, 'design.md'), 'utf8').replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：平台参数面夹具'))
   writeFileSync(join(pc, 'requirements.md'), readFileSync(join(pc, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 全链落外置根（平台参数面行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：平台参数面夹具'))
@@ -507,7 +507,7 @@ test('⑱ 平台参数面：--spec-dir 外置根全链（start→done 归档落�
     const r = cli(cwd, ['flow', 'approve', '--change', change, '--spec-dir', plat])
     assert.equal(r.status, 0, `外置根 approve 应通过: ${r.stdout}\n${r.stderr}`)
   }
-  const d = cli(cwd, ['flow', 'done', '--change', change, '--spec-dir', plat])
+  const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--spec-dir', plat])
   assert.equal(d.status, 0, `外置根 done 应通过: ${d.stdout}\n${d.stderr}`)
   assert.ok(existsSync(join(plat, 'changes', 'archive')), '归档落外置根')
   rmSync(cwd, { recursive: true, force: true })
@@ -580,7 +580,7 @@ test('⑱ --freeze-dirty 显式声明入冻 + 归档 git 整理指引', () => {
   writeFileSync(join(cwd, 'late-dirty.py'), 'x = 1\n') // 未提交交付文件 → --freeze-dirty 并入
   fillDesignSlots(cwd, change)
   approve(cwd, change)
-  const ok = cli(cwd, ['flow', 'done', '--change', change, '--freeze-dirty'])
+  const ok = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--freeze-dirty'])
   assert.equal(ok.status, 0, `done 失败: ${ok.stdout}\n${ok.stderr}`)
   assert.match(ok.stdout + ok.stderr, /显式声明.*并入冻结面|--freeze-dirty.*并入冻结/, '声明入冻提示')
   assert.match(ok.stdout, /sillyspec push 压扁本地未推送提交/, '压扁指引在场（4af0b660 指引改版：sillyspec push 压扁为新契约）')

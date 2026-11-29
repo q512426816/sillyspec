@@ -327,3 +327,98 @@ supersedes：D-010@v1
 文件：src/flow.js, test/flow-robustness.test.mjs
 最近确认：4ca335f012b47f59c0deb6af2ddbb3b87c4da850
 理由：两处均改 `src/flow.js` 入口层。① `cmdFlowStart` 的 brainstorm 收编分支（`if (hasBsArtifacts)` 内、收编动作之前）加归档同名拦截：`existsSync(join(changesDir,'archive',change))` 为真则 `console.error + process.exit(2)`，不写 flow-state、不改标题/baseline——堵住「归档残留目录被当预段重入收编、静默覆盖锚点」（2026-11-29 本会话实证）。② `cmdFlow`（getFlag/hasFlag 定义后、sub 分发前）加未知 flag 检测：对 rest 中 `--xxx` 剥离 `=value` 后不在已知 flag 并集内者打 warning（advisory 不阻断），堵住「拼错 flag 静默忽略」。
+
+## D-cli-entry-022@v1 验收门默认 self 闸门——首次 done 渲染清单并阻断，用户照表自验后记录续跑
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-001@v1
+锚点：src/flow-preflight.js:33
+最近确认：31e79185
+理由：用户选「self 闸门」：验收门是预检层便宜阻断（与 dirty-gap 门同构，不付实测费）——首次 done 渲染清单 + 阻断；agent 用 AskUserQuestion 呈给用户三选一；self＝用户照清单自验、记录后续跑。agent 冒烟只在用户显式选 agent 时发生。turbo 形态下降为 advisory（与 hunk/dirty 门同款处理）。
+故障面：用户习惯性选 skip → 门退化为形式；agent 代选 self 冒充用户自验（需 flow-state 记录 by 身份区分）
+退役判据：平台仓连续两周修复类变更占比 < 15%（返工率显著下降）时可评估降为 advisory
+
+## D-cli-entry-023@v1 实现路径选方案 A——文档内管道表 + git grep 对账 + 门挂 done 子步
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-004@v1
+锚点：src/flow.js:1368
+最近确认：31e79185
+理由：用户选方案 A：入口表=design.md 第五节内 markdown 管道表（`draftDesignRecordV2` 预填表头，新解析器 `src/entry-table.js` 读表）；契约对账走 `git grep`（新模块 `src/contract-reconcile.js`）；验收门与对账作为 flow done 子步，预检层加 acceptance 预判。理由：与 v2「文档即人类可读正文、零机器态 Markup」哲学一致；门复用 agent 已熟悉的 violations / mark 子步 / 预检阻断机制，零新命令；grep 误报只标「需人判」不阻断。
+故障面：管道表写歪（CRLF / 转义竖线 / 列数不齐）→ 解析为空行被误拒收——拒收文案须带可照抄示例行；grep 符号名碰撞 → 「需人判」噪音
+退役判据：连续一个月入口表「不适用」行占比 > 80%（机制空转）或对账零命中时评估收缩
+
+## D-cli-entry-024@v1 「确定性=低」行的裁决方式 = 表行引用 decisions.md 当前版本 D-xxx，或改「高」并填依据
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-007@v1
+锚点：src/flow.js:3234
+最近确认：31e79185
+理由：我的判断：两种合法闭合——①表行「依据」列填 `D-xxx`（裸号词边界匹配 decisions.md 当前版本条目，与 brainstorm 完成契约 decision-coverage 同款判法）；②确定性改为「高」且依据列非空。两者皆无 → approve 拒批并列出该行。不要求 D-xxx 必须由 AskUserQuestion 产生（无法验证来源），但 flow start 横幅提示用 AskUserQuestion 呈低行。
+故障面：agent 虚写一个 D-xxx 编号引用不存在的条目——校验查 decisions.md 实际存在性，不存在即拒
+
+## D-cli-entry-025@v1 入口表机器校验只拦结构缺陷——列数不足无效、确定性枚举外拒收、依据列空拒收；依据「是否存疑」需人判
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-008@v1
+锚点：src/flow-draft.js:333
+最近确认：31e79185
+理由：我的判断：机器只拦可确定判定的结构面——①数据行列数 ≠ 5 → 无效行（不计入有效行，文案带可照抄示例）；②「确定性」列 ∉ {高, 低} → 拒收；③「确定性=高」且「依据」列空 → 拒收（防全填高逃逸）；④「对端约束」列不校验（跨端判定不可靠，留空合法）。依据本身「是否存疑」（如引用单组裁决到多组场景）机器不判——那是验收清单与评审的事。
+故障面：表格对齐写歪被整行判无效 → 拒收文案附示例行与常见坑（CRLF / 转义竖线 / 列数）
+
+## D-cli-entry-026@v2 契约动词前缀格式不变——排除面措辞以 D-009@v2 为准，grep 命令形态修订为单 `--` + `-e`
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-002@v2
+锚点：src/flow-draft.js:46
+最近确认：31e79185
+理由：用户选定的动词前缀四类格式不变。修订两处：① D-002@v1 answer 中「排除 design/docs/测试自身」措辞作废，排除面与残留口径以 D-009@v2 为准（测试引用算残留；.md 归需人判）；② git grep 命令统一为 `git grep --untracked -n -F -e <sym> -- <pathspec>`——单 `--` 结束选项、`-e` 显式 pattern（双 `--` 使第二个落 pathspec 位成空匹配，删除判定恒 0 命中恒「做了」）；`--untracked` 覆盖未提交交付（flow 协议允许，src/flow.js:1247）。
+supersedes：D-002@v1
+
+## D-cli-entry-027@v2 第五节必填 + 不适用豁免不变——entries 节绕交通用「实质作答」判定，改走 parseEntryTable 有效行判定
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-006@v2
+锚点：src/flow-draft.js:424
+最近确认：31e79185
+理由：「全部必填 + 不适用单行豁免」不变。修订判定接线：verifyThinDocsV2 对 `key === 'entries'` 的节跳过通用作答循环，改走 parseEntryTable——节缺失 / 有效数据行 0 且无「不适用：」行 / invalid 非空 → violation。D-006@v1 evidence 所引通用判定仅作「实质作答」概念参照，不作为第五节的判定实现。
+supersedes：D-006@v1
+故障面：agent 一律写「不适用」逃逸——done 验收清单输出「入口表全豁免，验收面=成功标准」留痕（同 v1）
+
+## D-cli-entry-028@v2 契约「删除」残留判定——单 `--` + `-e` 命令、排除面不排 .md、.md 命中归需人判、测试引用算残留
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-009@v2
+锚点：src/flow-draft.js:46
+最近确认：31e79185
+理由：用户裁决（B-08）：`.md` 命中归需人判。命令修订：`git grep --untracked -n -F -e <sym> -- ':!.sillyspec' ':!node_modules' ':!dist'`（单 `--` + `-e`；排除面**不含 `*.md` / docs**——文档提已删符号多为漂移信号，skills / 现行文档引用须修，changelog 历史记录由人判排除）。分拣：`.md` 命中 → 需人判；非 `.md` 命中 0 → 做了，1～20 → 偏离（列命中位置），>20 → 需人判（短词降级）。**测试文件中的引用算残留**（不变）。
+supersedes：D-009@v1
+故障面：changelog / 归档记录提已删符号带来人判噪音——清单文案提示可忽略（R-09）
+
+## D-cli-entry-029@v1 首次 flow done 允许直接带 --acceptance，flow status 渲染验收清单作预呈现面
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-010@v1
+锚点：src/flow.js:1368
+最近确认：31e79185
+理由：用户选「允许，flow status 预渲染」：省一轮 RTT。agent 干完活 → `flow status` 看验收清单 → AskUserQuestion 三选一 → 带 flag 首轮 done。首轮带 flag 且 flow-state `acceptance_rendered_at` 缺失（清单未经预检拦截渲染）→ advisory 留痕不阻断。（增量复审修正措辞）`flow status` 为只读命令不写 rendered_at，故审计**只能**看到预检拦截留痕，status 预呈现靠 agent 自证——advisory 文案只陈述事实「清单未经预检拦截渲染（若已经 flow status 预呈现可忽略）」，不声称可区分「先呈现」与「绕过」。
+故障面：agent 不跑 status 直接带 flag 绕过清单呈现——R-10 advisory 留痕；用户接受该代价换 RTT
+退役判据：同 D-001@v1
+
+## D-cli-entry-030@v1 新代别判定单一 helper isEntryTableGeneration(anchor)——无 anchor 恒 false，不回退当前常量
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-011@v1
+锚点：src/flow-draft.js:349
+最近确认：31e79185
+理由：我的判断（经独立审查确认 gap）：`isEntryTableGeneration(anchor)` = anchor 非空且 `anchor.designQuestions.sections` 含 `key === 'entries'`；**无 anchor → false**，不走 src/flow-draft.js:349 的 `|| DESIGN_QUESTIONS.sections` 回退（否则跨机 / 存量无 ledger 变更被误判新代别而被新门拦）。verifyThinDocsV2 第五节校验、approve 低行门、preflight 预判、acceptance 权威子步四处同用；contract 对账用对偶 `isContractFormatGeneration(anchor)`（contract 节 lines 含「动词前缀」）。
+故障面：老代别变更 agent 手动加「## 入口与边界」节——anchor 无 entries 故不校验，节被忽略；与四处一致不误拦，文档里出现未校验的表属可接受（无门即无承诺）
+
+## D-cli-entry-031@v1 acceptance 子步升为权威门——与预检同源谓词，预检 fail-safe 放行时验收不消失
+状态：implemented
+变更：2026-11-29-flow-entry-table-acceptance
+原编号：D-012@v1
+锚点：src/flow-preflight.js:33
+最近确认：31e79185
+理由：我的判断：不够。单一谓词 `acceptanceRequired({ st, anchor, turbo })` = `isEntryTableGeneration(anchor) && st.adopted_from !== 'brainstorm' && !st.acceptance && !turbo`，由 src/flow-preflight.js 导出；预检层与 acceptance 子步同源复用——预检拦（先于实测门、不付实测费），子步再判（漏报兜底）。turbo 下子步不拦但写 `acceptance = { mode: 'skip', by: 'turbo', at }` 留痕。`--acceptance agent` 先校验 evidence 非空再写盘（空 → exit 2 不写）。adopted brainstorm 变更与 skipDesign 豁免同向不拦。
+故障面：预检与子步谓词若各自内联会判定漂移——单一函数导出强制同源；turbo 自动留痕的 by='turbo' 与真实用户 skip 可区分

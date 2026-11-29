@@ -45,7 +45,7 @@ function cli(cwd, args) {
 function fillDocs(specBase, change) {
   const base = join(specBase, 'changes', change)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
@@ -133,7 +133,7 @@ test('归档态：读 change-patch.json scopeAudit 渲染 totals，--json 同构
       + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 修改 | work.txt | 交付 |\n')
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
-    const done = cli(cwd, ['flow', 'done', '--change', change])
+    const done = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(done.status, 0, `done: ${done.stdout}\n${done.stderr}`)
     const meta = JSON.parse(readFileSync(join(specBase, 'changes', 'archive', change, 'change-patch.json'), 'utf8'))
     const s2 = cli(cwd, ['flow', 'diff', '--change', change])

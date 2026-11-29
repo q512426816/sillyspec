@@ -50,7 +50,7 @@ function fillSlots(cwd, change) {
       .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 夹具行为\nGiven 轻量变更在跑\nWhen flow done 执行\nThen 全部子步通过')
       .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：夹带告警夹具——无独立测试面'))
   } else {
-    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：夹带告警夹具'))
+    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：夹带告警夹具'))
     writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（夹带告警夹具）')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：夹带告警夹具——无独立测试面'))
@@ -75,7 +75,7 @@ test('① 夹带嫌疑：提交面含未声明交付文件 → 点名警告；�
   execFileSync('git', ['add', 'work.txt', 'foreign-page.tsx'], { cwd, stdio: 'pipe' })
   execFileSync('git', ['commit', '-q', '-m', 'work（夹带 foreign-page.tsx）（task-01）'], { cwd, stdio: 'pipe' })
 
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 应 advisory 不阻断: ${s2.stdout}\n${s2.stderr}`)
   const carryLine = (s2.stdout + s2.stderr).split('\n').find((l) => l.includes('夹带嫌疑'))
   assert.ok(carryLine, '夹带嫌疑警告在场')
@@ -93,7 +93,7 @@ test('② 声明面全空：不指认夹带，降为「无声明面」软提示'
   writeFileSync(join(cwd, 'work.txt'), 'done\n')
   execFileSync('git', ['add', 'work.txt'], { cwd, stdio: 'pipe' })
   execFileSync('git', ['commit', '-q', '-m', 'work (task-01)'], { cwd, stdio: 'pipe' })
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 不阻断: ${s2.stdout}\n${s2.stderr}`)
   const out = s2.stdout + s2.stderr
   assert.ok(!out.includes('夹带嫌疑'), '无声明面时不指认夹带')

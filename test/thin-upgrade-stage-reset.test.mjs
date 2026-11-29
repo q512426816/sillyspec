@@ -47,7 +47,7 @@ test('① gate FAIL 自动升厚：行值 thin → brainstorm（e2e）', async (
   {
     const dp = join(base, 'design.md')
     writeFileSync(dp, readFileSyncWrap(dp, 'utf8')
-      .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, (mm) => mm + '\n不适用：升厚夹具'))
+      .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, (mm) => mm + '\n不适用：升厚夹具'))
     const rp = join(base, 'requirements.md')
     writeFileSync(rp, readFileSyncWrap(rp, 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在升厚时重置行值（夹具行为句）')
@@ -64,7 +64,7 @@ test('① gate FAIL 自动升厚：行值 thin → brainstorm（e2e）', async (
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const x = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', 'work task-01'])
   assert.equal(cli(cwd, ['flow', 'approve', '--change', cn]).status, 0, 'approve')
-  const r = cli(cwd, ['flow', 'done', '--change', cn])
+  const r = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', cn])
   assert.notEqual(r.status, 0, 'lint 门红 FAIL')
   const out = r.stdout + r.stderr
   assert.ok(out.includes('已自动升厚档'), '升厚发生')

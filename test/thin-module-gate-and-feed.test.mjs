@@ -70,7 +70,7 @@ function setupThinModuleChange(cwd, cn, { deliverDir = 'src/newdir', sidecar = f
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
     + `\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | ${deliverDir}/work.js | 交付 |\n`)
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
@@ -87,7 +87,7 @@ function setupThinModuleChange(cwd, cn, { deliverDir = 'src/newdir', sidecar = f
 }
 
 function doneCmd(cwd, cn, env, extra = []) {
-  return spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  return spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
 }
 
 // ───────────────────────── 单元：evaluateModuleGate ─────────────────────────

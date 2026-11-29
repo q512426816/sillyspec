@@ -151,7 +151,7 @@ function fillDesignSlots(cwd, change) {
       .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 模块对账结果随 change-patch.json 落盘\nGiven 仓内有模块图\nWhen flow done 执行\nThen change-patch.json 含 modules/uncoveredDirs/moduleMaps 三键')
       .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：本变更为 flow done 行为本身（test/flow-parity.test.mjs ④ 集成锁定）'))
   } else {
-    writeFileSync(join(base, 'design.md'), dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：模块对账落盘夹具——一行作答即合规'))
+    writeFileSync(join(base, 'design.md'), dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：模块对账落盘夹具——一行作答即合规'))
     writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 使 change-patch.json 含 modules/uncoveredDirs/moduleMaps 三键（模块对账行为句）')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：本变更为 flow done 行为本身（test/flow-parity.test.mjs ④ 集成锁定）'))
@@ -173,7 +173,7 @@ test('④ 集成：flow done 后归档件 change-patch.json 落盘模块对账�
   run(['add', 'src/core/a.js', '.sillyspec/docs/demo/modules/core.md'])
   run(['commit', '-q', '-m', 'feat: core 变更（task-01）（task-02）'])
   fillDesignSlots(cwd, change)
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
   assert.match(s2.stdout, /📎 模块文档对账（advisory）：交付面命中 1 个模块/, 'console 对账行走同一计算（FR-02）')
   const archiveDir = join(cwd, '.sillyspec', 'changes', 'archive', change)

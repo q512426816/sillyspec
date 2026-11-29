@@ -144,7 +144,7 @@ test('⑤ e2e：清单写「work.txt（交付：单文件）」→ 收口 scopeA
     git(cwd, ['commit', '-q', '-m', `work (${change}) (task-01)`])
     const base = join(specBase, 'changes', change)
     const fill = (f, fn) => writeFileSync(join(base, f), fn(readFileSync(join(base, f), 'utf8')))
-    fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具')
+    fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具')
       + '\n## 文件变更清单\n\n- work.txt（交付：单文件小改）\n')
     fill('requirements.md', (t) => t.replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为').replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具'))
     const tasksPath = join(base, 'tasks.md')
@@ -155,7 +155,7 @@ test('⑤ e2e：清单写「work.txt（交付：单文件）」→ 收口 scopeA
       schemaVersion: 1, change, reviewer: 'test-fixture', verdict: 'PASS', reviewedAgainst: git(cwd, ['rev-parse', 'HEAD']),
       findings: [], dimensionNotes: { 乱序: 'n/a', 并发: 'n/a', 切换: 'n/a', 作用域: 'n/a' }, reviewedAt: new Date().toISOString(),
     }, null, 2))
-    const done = cli(['flow', 'done', '--change', change])
+    const done = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(done.status, 0, `done: ${done.stdout}\n${done.stderr}`)
     const archDir = join(specBase, 'changes', 'archive')
     const archived = readdirSync(archDir).find((d) => d.includes(change))

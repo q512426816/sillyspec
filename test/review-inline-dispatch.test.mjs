@@ -138,7 +138,7 @@ test('⑤ e2e 键未配置：评审缺席分支与改前一致（任务书+exit 
     assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
     const base = join(cwd, '.sillyspec', 'changes', cn)
     writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-      .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n夹具实质作答——触发盲维必评信号。')
+      .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, (m, q) => q === '逐行列出' ? m + '\n不适用：评审派发夹具无行为入口' : m + '\n夹具实质作答——触发盲维必评信号。')
       + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | docs/note.md | 交付 |\n')
     writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
@@ -147,7 +147,7 @@ test('⑤ e2e 键未配置：评审缺席分支与改前一致（任务书+exit 
     mkdirSync(join(cwd, 'docs'), { recursive: true }); writeFileSync(join(cwd, 'docs', 'note.md'), '# n\n')
     writeFileSync(join(cwd, 'ev.txt'), 'ev\n')
     run(['add', 'ev.txt', 'docs/note.md']); run(['commit', '-q', '-m', `docs (${cn}) (task-01)`])
-    const s = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+    const s = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
     const out = s.stdout + s.stderr
     assert.ok(s.status !== 0, '必评面停评审 exit 1')
     assert.match(out, /评审任务书如下，任务书原样复制给子代理/, '原版派发纪律横幅（逐字一致）')

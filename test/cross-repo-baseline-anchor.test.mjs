@@ -53,7 +53,7 @@ function fillDocs(specBase, change) {
   const base = join(specBase, 'changes', change)
   const fill = (f, fn) => writeFileSync(join(base, f), fn(readFileSync(join(base, f), 'utf8')))
   fill('design.md', (t) => t
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
     // 主仓面（保证非空冻结面——纯跨仓空面不落 patch 两件，scopeAudit 无载体）+ 跨仓段头声明
     + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 修改 | work.txt | 主仓交付 |\n\n## libx 仓变更\n\n- impl.txt（交付：主文件）\n- fix.txt\n')
   fill('requirements.md', (t) => t
@@ -111,7 +111,7 @@ test('e2e：start 记基线（首写者胜）；两笔跨仓交付+untracked 全
     assert.equal(readState(specBase, change).cross_baselines?.libx, baseSha, '重入不刷新（首写者胜）')
     fillDocs(specBase, change)
     finish(main, specBase, change)
-    const done = cli(main, ['flow', 'done', '--change', change])
+    const done = cli(main, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(done.status, 0, `done: ${done.stdout}\n${done.stderr}`)
     const arch = join(specBase, 'changes', 'archive', change)
     const meta = JSON.parse(readFileSync(join(arch, 'change-patch.json'), 'utf8'))
@@ -146,7 +146,7 @@ test('回退面：零 token 命中 → 全窗口（外来可见）；基线 sha 
     deliverMain(main, change)
     fillDocs(specBase, change)
     finish(main, specBase, change)
-    let done = cli(main, ['flow', 'done', '--change', change])
+    let done = cli(main, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(done.status, 0, `done: ${done.stdout}\n${done.stderr}`)
     let arch = join(specBase, 'changes', 'archive', change)
     let rows = (JSON.parse(readFileSync(join(arch, 'change-patch.json'), 'utf8')).scopeAudit || {}).rows || []
@@ -172,7 +172,7 @@ test('回退面：零 token 命中 → 全窗口（外来可见）；基线 sha 
     deliverMain(f2.main, change2)
     fillDocs(join(f2.main, '.sillyspec'), change2)
     finish(f2.main, join(f2.main, '.sillyspec'), change2)
-    const done = cli(f2.main, ['flow', 'done', '--change', change2])
+    const done = cli(f2.main, ['flow', 'done', '--acceptance', 'skip', '--change', change2])
     assert.equal(done.status, 0, `done: ${done.stdout}\n${done.stderr}`)
     const arch = join(f2.main, '.sillyspec', 'changes', 'archive', change2)
     const meta = JSON.parse(readFileSync(join(arch, 'change-patch.json'), 'utf8'))

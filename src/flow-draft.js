@@ -26,6 +26,17 @@ import { SKELETON_THEN_PLACEHOLDER } from './fr-index.js'
 import { runtimeStatePath } from './runtime-paths.js'
 // 2026-11-28-design-file-list-h1-heading：清单节「在场但解析为空」提前拦截。
 import { detectFileListSectionIssue } from './change-list.js'
+// 2026-11-29-flow-entry-table-acceptance：第五节入口表解析单一源（D-006@v2/D-008@v1/D-011@v1）。
+import { parseEntryTable, isEntryTableGeneration, ENTRY_TABLE_EXAMPLE_ROW } from './entry-table.js'
+
+/** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头）。 */
+function hasNaExemptionLine(lines, start, end) {
+  for (let i = start + 1; i < end; i++) {
+    const t = lines[i].trim()
+    if (t.startsWith('不适用：') && !t.startsWith('|')) return true
+  }
+  return false
+}
 
 /** 读文件并归一化 CRLF→LF（2026-09-25-feedback-fixes④：Python/编辑器写盘 CRLF 会破坏 
  锚定的槽位识别 regex）。 */
@@ -45,7 +56,11 @@ export const DRAFT_SCHEMA_V2 = 2
 export const DESIGN_QUESTIONS = {
   sections: [
     { key: 'approach', heading: '做法概述', lines: ['本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。'] },
-    { key: 'contract', heading: '接口契约', lines: ['动了哪些函数/端点/命令/文件格式？对外可见的签名或行为变化是什么（含「无」的说明）？'] },
+    { key: 'contract', heading: '接口契约', lines: [
+      // 动词前缀格式（2026-11-29-flow-entry-table-acceptance D-002@v2）——「动词前缀」字样是
+      // isContractFormatGeneration 的代别锚（anchor contract 节 lines 含此字样才做 done 契约对账）。
+      '动哪些函数/端点/命令/文件格式？动词前缀格式逐行写（done 时按行 git grep 对账）：- 新增 `sym` @src/path.js、- 删除 `sym` @src/path.js、- 改签名 `old(params)` → `new(params)` @src/path.js、- 行为：<自由文本>；无契约变更写「无接口变更」。',
+    ] },
     {
       key: 'boundaries',
       heading: '边界与并发（盲维四问——每问必答，答不了即设计缺口）',
@@ -57,6 +72,12 @@ export const DESIGN_QUESTIONS = {
       ],
     },
     { key: 'risks', heading: '风险与死路', lines: ['本方案最大的风险是什么？试过但放弃的方案及放弃理由？'] },
+    // 第五节（2026-11-29-flow-entry-table-acceptance D-006@v2/D-008@v1）：入口与边界表——从抽象盲维落到具体
+    // 操作入口，低确定性行逼 agent 在 approve 前问用户（D-007@v1）。表格由 draftDesignRecordV2 预填表头；
+    // answered 判定走 parseEntryTable 有效行（骨架表头/分隔行不算作答——X-4 实证通用判定恒真的缺口）。
+    { key: 'entries', heading: '入口与边界', lines: [
+      '逐行列出本功能的所有操作入口（新建/右键/拖拽/快捷键/刷新/切换/多实例/移动端/并行会话——开放集，按实际枚举）及其改动后预期行为。确定性：高=有既有 FR/文档/代码依据并在依据列注明；低=待用户裁决（approve 前用 AskUserQuestion 问用户落 decisions.md D-xxx 并在依据列引用，或确认无歧义改高填依据）。表格至少一行数据，纯文档/无行为入口的变更写「不适用：<理由>」单行。',
+    ] },
   ],
 }
 
@@ -289,6 +310,8 @@ function draftDesignRecordV2({ change }) {
     '',
     ...s.lines,
     '',
+    // entries 节（D-006@v2）：预填五列表头+分隔行，不预填数据行——示例放横幅与拒收文案（防示例被计为有效行）
+    ...(s.key === 'entries' ? ['| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |', '|---|---|---|---|---|', ''] : []),
   ])
   return [
     '---',
@@ -346,7 +369,10 @@ export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair
     const dText = read('design.md')
     if (dText === null) violations.push('design.md 缺失（v2 起草件在案）——删除后重入 flow start 补生成')
     else {
-      const anchorSections = ledger?.anchor?.designQuestions?.sections || DESIGN_QUESTIONS.sections
+      // 回退仅作四问节文本源（存量无 ledger 降级路径）；entries 节（第五节）在回退形态下剔除——
+      // 代别判定 fail-closed（D-011@v1：无 anchor 不校验第五节，防回退常量把存量变更误判新代别被新门拦）。
+      const fallbackSections = DESIGN_QUESTIONS.sections.filter((s) => s.key !== 'entries')
+      const anchorSections = ledger?.anchor?.designQuestions?.sections || fallbackSections
       let dLines = dText.split('\n')
       // 回填通道：改写先到不了归档（回填后进归档的就是锚文本，与人工恢复等价），写盘失败降级
       // 回带全文的拒收文案（不抛异常阻断 CLI）。
@@ -416,10 +442,23 @@ export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair
         for (const q of sec.lines) {
           if (!questionPresent(dLines, q)) violations.push(`design「${sec.heading}」问题文本被改写——原文：${q}（问题钉死，答案写在下方；折进回答行前缀亦算在场）`)
         }
-        // 实质作答：节内非空行 - 标题行 - 问题行 - 引导行（> 开头）≥1
+        // 实质作答：节内非空行 - 标题行 - 问题行 - 引导行（> 开头）≥1。
+        // entries 节（2026-11-29-flow-entry-table-acceptance D-006@v2 / Design Grill X-4）例外：
+        // 通用判定对骨架自带的表头/分隔行恒真（agent 零作答也能过）——仅替换 answered 判定为
+        // parseEntryTable 有效行（标题在场/指引句在场检查保留，与其他节同款）。
         const start = dLines.findIndex((l) => l.trim() === `## ${sec.heading}`)
         let end = dLines.findIndex((l, i) => i > start && /^##\s/.test(l))
         if (end === -1) end = dLines.length
+        if (sec.key === 'entries') {
+          const { rows, invalid } = parseEntryTable(dText)
+          for (const inv of invalid) violations.push(`design「${sec.heading}」入口表无效行：${inv}`)
+          // 零数据行且无「不适用：」豁免行 = 未作答（骨架表头/分隔行不算作答——D-006@v2/X-4；
+          // parseEntryTable 的 applicable 只表达「节在场且非全豁免」，零行判定以 rows 为准）。
+          if (rows.length === 0 && !hasNaExemptionLine(dLines, start, end)) {
+            violations.push(`design「${sec.heading}」未作答——表格至少一行数据或写「不适用：<理由>」单行（有效行 0）；可照抄：${ENTRY_TABLE_EXAMPLE_ROW}`)
+          }
+          continue
+        }
         const qSet = new Set(sec.lines)
         const answered = dLines.slice(start + 1, end).some((l) => {
           const t = l.trim()

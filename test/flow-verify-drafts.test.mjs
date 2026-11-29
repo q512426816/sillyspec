@@ -41,6 +41,7 @@ function answerDocs(dir) {
     .replace(/(## 接口契约\n)/, '$1新增只读子命令，approve 签名零变化。\n')
     .replace(/(## 边界与并发（盲维四问——每问必答，答不了即设计缺口）\n)/, '$11. 乱序成立：时点快照。\n2. 并发：零写盘无冲突。\n3. 切换：无状态副作用。\n4. 作用域：ledger 机本位降级同源。\n')
     .replace(/(## 风险与死路\n)/, '$1最大风险是判定漂移，单一源+回归锚保底。\n')
+    .replace(/(## 入口与边界\n)/, '$1不适用：approve 门零新行为入口（例行作答夹具豁免）。\n')
   writeFileSync(join(dir, 'design.md'), withAnswers)
   const r = readFileSync(join(dir, 'requirements.md'), 'utf8')
   writeFileSync(join(dir, 'requirements.md'), r

@@ -40,7 +40,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', docsOnly = true, flagTurbo =
   const base = join(cwd, '.sillyspec', 'changes', cn)
   // 盲维四问实质作答（2026-10-23 四子代理分析：实质作答即触发评审定档——本测试的必评对照面）
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|本方案最大的风险)([^\n]*)$/gm, '$&\n新增配置档与面判定，五个消费点读同一变量继承。')
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|本方案最大的风险)([^\n]*)$/gm, (m, q) => q === '逐行列出' ? m + '\n不适用：纯配置档变更无行为入口' : m + '\n新增配置档与面判定，五个消费点读同一变量继承。')
     .replace(/^(1\. 乱序\/迟到到达|2\. 并发写|3\. 切换\/生命周期|4\. 作用域)([^\n]*)$/gm, '$&\n成立：面判定读 done 调用时点快照，与实测门/冻结面同一批只读事实，无新序依赖。')
     + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | docs/note.md | 交付 |\n')
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
@@ -58,7 +58,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', docsOnly = true, flagTurbo =
 }
 
 const doneCmd = (cwd, cn, env, extra = []) =>
-  spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn, ...extra], { cwd, encoding: 'utf8', timeout: 300_000, env })
 
 test('① 配置+纯文档面：收口一次完成，无评审任务书，授权源留痕（盲维实质作答的必评对照面）', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'tda-'))

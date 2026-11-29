@@ -62,7 +62,7 @@ function fillDesignSlots(specBase, change) {
       .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 协议测试夹具行为\nGiven 轻量变更在跑\nWhen flow done 执行\nThen 全部子步通过')
       .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——无独立测试面'))
   } else {
-    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
+    writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规'))
     writeFileSync(rp, readFileSync(rp, 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
       .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
@@ -84,7 +84,7 @@ test('flow 冻结面剔除 .sillyspec/changes 子树保留 docs 交付', () => {
     git(cwd, ['add', 'work.txt', '.sillyspec/docs/x/modules/setup.md'])
     git(cwd, ['commit', '-q', '-m', `work (${change}) (task-01)`])
     fillDesignSlots(specBase, change)
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
     const archDir = join(specBase, 'changes', 'archive')
     const archived = readdirSyncSafe(archDir).find((d) => d.includes(change))
@@ -126,7 +126,7 @@ test('工件-only 面输出空面提示不落 patch', () => {
       schemaVersion: 1, change, reviewer: 'test-fixture', verdict: 'PASS', reviewedAgainst: head,
       findings: [], dimensionNotes: { 乱序: 'n/a', 并发: 'n/a', 切换: 'n/a', 作用域: 'n/a' }, reviewedAt: new Date().toISOString(),
     }, null, 2))
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
     assert.match(s2.stdout, /可归属文件面为空/, '空面哨兵显式提示')
     const archDir = join(specBase, 'changes', 'archive')
@@ -244,14 +244,14 @@ test('孤儿提交触及交付面阻断收口（worktree e2e）+ --accept-orphan
     git(wtPath, ['commit', '-q', '-m', `feat: ok (${change}) (task-01)`])
     fillDesignSlots(specBase, change)
     // flow done 在 worktree 内跑（--spec-dir 锚主仓 specBase）
-    const s2 = cli(wtPath, ['flow', 'done', '--change', change, '--spec-dir', specBase, '--allow-worktree-cwd'])
+    const s2 = cli(wtPath, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--spec-dir', specBase, '--allow-worktree-cwd'])
     assert.notEqual(s2.status, 0, '孤儿提交必须阻断收口')
     const out = s2.stdout + s2.stderr
     assert.match(out, /冻结面外交付改动/, '阻断理由点名孤儿面')
     assert.match(out, /--accept-orphan-face/, '处置指引含放行 flag')
     assert.equal(existsSync(join(specBase, 'changes', change)), true, '变更未归档（阻断半态可重入）')
     // 放行重跑
-    const s3 = cli(wtPath, ['flow', 'done', '--change', change, '--spec-dir', specBase, '--allow-worktree-cwd', '--accept-orphan-face'])
+    const s3 = cli(wtPath, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--spec-dir', specBase, '--allow-worktree-cwd', '--accept-orphan-face'])
     assert.equal(s3.status, 0, `accept 放行失败: ${s3.stdout}\n${s3.stderr}`)
     const archDir = join(specBase, 'changes', 'archive')
     const archived = readdirSyncSafe(archDir).find((d) => d.includes(change))

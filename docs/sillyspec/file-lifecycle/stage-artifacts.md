@@ -54,6 +54,26 @@ updated_at: 2026-08-19T17:11:14+08:00
 
 这个检查只打印警告，不会阻止流程。
 
+## 轻量道（flow）产物（2026-11-29-flow-entry-table-acceptance 起五节+验收三态）
+
+轻量变更由 `src/flow.js` + `src/flow-draft.js` 驱动（v2 纯 markdown 代，`draft-ledger-<change>.json` 锚定），不走 run 阶段机。
+
+### design.md 五节骨架（flow start 机器起草）
+
+`DESIGN_QUESTIONS.sections`（`src/flow-draft.js`）单一源：做法概述 / 接口契约（动词前缀格式指引——`isContractFormatGeneration` 代别锚）/ 边界与并发（盲维四问）/ 风险与死路 / **入口与边界**（第五节，2026-11-29 起——五列管道表 `| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |`，`draftDesignRecordV2` 预填表头不预填数据行）。问题/指引文本随 `ledger.anchor.designQuestions.sections` 立项快照钉死，`verifyThinDocsV2` 文档↔锚对比：改写回填、删节拒收。第五节作答判定走 `parseEntryTable`（`src/entry-table.js`）有效行（表头/分隔行不算作答）；「确定性=低」行 approve 拒批直到依据列引用 decisions.md 实际存在的 D-xxx 或改高填依据（`isEntryTableGeneration` 无 anchor 恒 false——存量变更零影响）。
+
+### flow done 子步序列与 flow-state 新字段
+
+子步：`artifacts → contract → acceptance → ledger（实测门） → patch → review → probes → distill → archive → events`。
+
+- **contract**（2026-11-29 起）：`reconcileContract`（`src/contract-reconcile.js`）对接口契约节动词前缀行做 `git grep --untracked -F -e` 对账（做了/偏离/需人判；`.md` 命中归人判；git grep 异常行级 fail-closed 归 manual 不折叠 0 命中）；偏离>0 未签收阻断，`--accept-contract-drift` 签收留痕 `flow-state.accept_contract_drift: {at, by}`；turbo 降 advisory。
+- **acceptance**（验收门，self 闸门）：同源谓词 `acceptanceRequired`（`src/flow-preflight.js` 导出，含 `isAdoptedBrainstormDesign` 镜像 skipDesign）供预检层与权威子步双面消费——预检渲染验收清单（☐ 入口 → 预期行为，契约需人判行并入；全豁免时「验收面=成功标准 N 条」）并写 `acceptance_rendered_at` 后拦；预检 fail-safe 时子步兜底。三态记录 `flow-state.acceptance: {mode: self|agent|skip, at, by, evidence?}`（`--acceptance` + `--evidence`；agent 模式 evidence 空 exit 2 零写盘）；turbo 自动留痕 `mode: skip, by: turbo`；首轮带 flag 且无 rendered_at 出诚实 advisory（`flow status` 预呈现为只读，审计只见预检留痕）。
+- 断点续：子步 mark 后幂等跳过；`flow status` 渲染验收清单块（未记录预呈现 / 已记录显示 mode/by/evidence / 存量不渲染）。
+
+### 存量兼容
+
+anchor 无 entries 节 / 契约节无动词前缀（存量在途变更与 v1 指纹轨）：第五节校验、低行门、contract 对账、acceptance 门全部不生效（各出一行 advisory）；adopted brainstorm 变更（`adopted_from: brainstorm` 且 design.md 在场）与 skipDesign 同向豁免。
+
 ## `design.md` 文件变更清单
 
 解析方：`src/change-list.js`

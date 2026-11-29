@@ -23,6 +23,8 @@
  * 预检不构成新失败面；全程零写盘（不落冻结件、不 mark 子步、不写 flow-state）。
  */
 import { gitQuiet } from './git-helper.js'
+// 验收门代别判定单一源（2026-11-29-flow-entry-table-acceptance D-011/D-012）。
+import { isEntryTableGeneration as isEntryTableGenerationFn } from './entry-table.js'
 
 /**
  * 收集收口预检阻断条件（纯计算零打印）。
@@ -30,11 +32,42 @@ import { gitQuiet } from './git-helper.js'
  *   dirtyCount：预检时点 dirty 缺口原始计数（2026-11-19-closeout-noise-fix 负面③——未经签收
  *   过滤的原始值，供权威门对比输出时点快照解释行；null=预检未算（patchDone 守卫跳过/异常））
  */
-export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false }) {
+/**
+ * adopted brainstorm 设计在场判定（2026-11-29-flow-entry-table-acceptance D-012@v1）：
+ * 镜像 src/flow.js computeSpecFaceChecks / cmdFlowDone 的 skipDesign 判定
+ * （st.adopted_from === 'brainstorm' && design.md 在场）——单一源供验收谓词复用，防两处判定漂移。
+ */
+export function isAdoptedBrainstormDesign(st, designExists) {
+  return st?.adopted_from === 'brainstorm' && designExists === true
+}
+
+/**
+ * 验收门谓词（D-001@v1 / D-012@v1 单一源）：预检层与 acceptance 权威子步同源复用。
+ * 新代别（anchor 含 entries——D-011 fail-closed，无 anchor 恒 false）× 非 adopted brainstorm
+ * 设计 × 未记录 acceptance × 非 turbo 才需要验收。
+ * @param {{st?: object, anchor?: object|null, turbo?: boolean, designExists?: boolean}} opts
+ */
+export function acceptanceRequired({ st, anchor, turbo = false, designExists = false }) {
+  let isEntryGeneration = false
+  try { isEntryGeneration = isEntryTableGenerationFn(anchor) } catch { /* fail-safe */ }
+  return isEntryGeneration
+    && !isAdoptedBrainstormDesign(st, designExists)
+    && !st?.acceptance
+    && turbo !== true
+}
+
+export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false }) {
   const findings = []
   let dirtyCount = null
   let dirtyOutsideFace = [] // FR-01 advisory 披露面（不阻断）
   const patchDone = st?.substeps?.patch === 'done'
+  // ── acceptance 预判（2026-11-29-flow-entry-table-acceptance D-012@v1）──
+  // 与 acceptance 权威子步同源谓词（漏报由子步兜底）；零写盘；谓词异常 fail-safe 静默放行。
+  try {
+    if (acceptanceRequired({ st, anchor, turbo, designExists })) {
+      findings.push({ id: 'acceptance' })
+    }
+  } catch { /* 预检 fail-safe：异常静默放行（权威子步仍在原序兜底） */ }
   // ── dirty-gap / orphan-face 预判（镜像 patch 子步判定链）──
   if (!patchDone && st?.baseline_commit) {
     try {

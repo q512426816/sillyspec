@@ -1,6 +1,6 @@
 ---
 name: sillyspec:flow
-description: 轻量变更（默认快道）——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"。协议链：flow start → 补 spec 面（FR 绑定+design 四节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
+description: 轻量变更（默认快道）——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
 ---
 
 ## 交互规范
@@ -44,13 +44,15 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 ### ② 补 spec 面（动码前）
 
 - requirements：每条 FR 行为句（带强度词 必须/禁止/SHOULD）+ 测试绑定行（无测试面写「不适用：理由」）
-- design.md 四节 AGENT 槽作答（做法概述/接口契约/边界并发四问/风险与死路）——**动码前完成**，每节至少一行，写「不适用：<理由>」也算答，空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节
+- design.md 五节作答（做法概述/接口契约/边界并发四问/风险与死路/入口与边界）——**动码前完成**，每节至少一行，写「不适用：<理由>」也算答，空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节
+- 第五节「入口与边界」五列表（`| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |`）：逐行列出功能全部操作入口×改动后预期行为；确定性「高」须在依据列注明既有 FR/文档/代码，「低」须 approve 前用 AskUserQuestion 问用户落 decisions.md D-xxx 并在依据列引用（approve 对未裁决低行拒批并渲染待裁决问题块）
+- 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断可 --accept-contract-drift 签收）：`- 新增 \`sym\` @src/path.js`、`- 删除 \`sym\` @src/path.js`、`- 改签名 \`old\` → \`new\` @src/path.js`、`- 行为：<自由文本>`；无契约变更写「无接口变更」
 - 变更目录若已有收割生成的 decisions.md（frontmatter `author: flow-machine-draft`），它是底稿不是终稿：槽4 作答含「放弃方案」的，收口前把每个放弃方案拆成独立 rejected 条目（问题=决策专属问句、否决理由=放弃理由、复潮条件=重提前提），风险与对策留在主条目——rejected 条目才走蒸馏防复潮通道，埋在散文里的否决理由进不了通道；无实质放弃方案则不动
 - tasks.md 改写为真实工作分解（机器种子按实现路径改写，保持 `- [ ] task-NN:` 行形态）
 
 ### ③ 断点①：批准后才动码
 
-用 AskUserQuestion 把 FR 条目+design 四节摘要与选项（批准开始实现 / 需要调整 / 否决）呈现给用户——不要用纯文字提问等回复 → 用户批准后运行 `sillyspec flow approve --change <名>`（agent 代跑如实声明通道 `--user-confirmed` / `--self-approved`，无 flag 按 unattested 留痕）；用户明确说「直接跑完/不用问我」→ 重跑 `flow start --autopilot` 声明豁免（用户显式授权，非 agent 自选补救）。未批准且未声明 --autopilot 时 flow done 拒收。
+用 AskUserQuestion 把 FR 条目+design 五节摘要与选项（批准开始实现 / 需要调整 / 否决）呈现给用户——不要用纯文字提问等回复 → 用户批准后运行 `sillyspec flow approve --change <名>`（agent 代跑如实声明通道 `--user-confirmed` / `--self-approved`，无 flag 按 unattested 留痕）；用户明确说「直接跑完/不用问我」→ 重跑 `flow start --autopilot` 声明豁免（用户显式授权，非 agent 自选补救）。未批准且未声明 --autopilot 时 flow done 拒收。
 
 ### ④ 干活（已批准）
 
@@ -63,6 +65,8 @@ sillyspec flow done --change <变更名>
 ```
 
 CLI 亲自实测（测试面按变更动态推断——本变更测试 ∪ FR 关联回归 ∪ import 依赖，runner 自项目结构推断；lint 走 `local.yaml` 的 `commands.lint`；实测失败中断于对应子步、断点续，修好重跑即可）；按危险证据定档独立评审；patch 留档变更级归档。
+
+**验收门（首次 done 会拦）**：渲染「验收清单」（入口表逐行 ☐ 入口 → 预期行为，契约需人判行并入）后阻断——先 `flow status --change <名>` 预呈现清单，用 AskUserQuestion 呈用户三选一：① 用户照单自验 → `--acceptance self`；② 用户选让 agent 冒烟 → agent 真跑链路留证据 → `--acceptance agent --evidence <日志/截图路径>`（evidence 空零写盘 exit 2）；③ 用户选跳过 → `--acceptance skip`（flow-state.acceptance 留痕可审计）。turbo 变更自动留痕 mode=skip by=turbo 不拦。存量在途变更（anchor 无 entries）零影响。
 
 ## 边界
 

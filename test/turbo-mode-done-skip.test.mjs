@@ -45,7 +45,7 @@ function fillDesignSlots(cwd, change) {
   const dp = join(base, 'design.md')
   const rp = join(base, 'requirements.md')
   const dText = readFileSync(dp, 'utf8')
-  writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：极速夹具——一行作答即合规'))
+  writeFileSync(dp, dText.replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：极速夹具——一行作答即合规'))
   writeFileSync(rp, readFileSync(rp, 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（极速夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：极速夹具——无独立测试面'))
@@ -67,7 +67,7 @@ function deliverAndClose({ turbo }) {
 
 test('① turbo done：实测门合成 skipped + ⚡极速标注 + 评审豁免，收口归档成功', () => {
   const { cwd, change } = deliverAndClose({ turbo: true })
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
   assert.match(s2.stdout, /⚡极速模式｜test: skipped — 跳过原因：⚡ 极速模式/, 'gateSummary 极速前缀 + test skipped 带跳过原因')
   assert.match(s2.stdout, /本次收口不含测试客观核验/, '无测试客观核验显式标注（R-03）')
@@ -83,7 +83,7 @@ test('② 升厚即失效（D-007）：tier=thick 后 turbo 残留不短路—�
   const { cwd, change } = deliverAndClose({ turbo: true })
   const stPath = join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
   writeFileSync(stPath, readFileSync(stPath, 'utf8').replace(/^tier: thin$/m, 'tier: thick'))
-  const s2 = cli(cwd, ['flow', 'done', '--change', change])
+  const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.doesNotMatch(s2.stdout, /⚡极速模式｜/, '无极速前缀——实测门恢复全量')
   assert.match(s2.stdout, /test: —｜lint: —/, '实测门真跑（纯文档面走 gate 既有 skip，非 turbo 合成对象）')
   assert.doesNotMatch(s2.stdout, /评审子步豁免（用户显式极速声明/, '评审不走 turbo 豁免分支')
@@ -97,7 +97,7 @@ test('③ dirty 降 advisory 行为对照（评审 P3① 补断言）：turbo �
   {
     const { cwd, change } = deliverAndClose({ turbo: true })
     writeFileSync(join(cwd, 'dirty.txt'), 'uncommitted\n')
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(s2.status, 0, `turbo dirty 应放行: ${s2.stdout}\n${s2.stderr}`)
     assert.match(s2.stdout + s2.stderr, /⚡ 极速模式：未提交交付缺口未显式处置——降 advisory 放行/, '降档留痕行在场（console.warn 走 stderr——断言面含 stderr）')
     rmSync(cwd, { recursive: true, force: true })
@@ -106,7 +106,7 @@ test('③ dirty 降 advisory 行为对照（评审 P3① 补断言）：turbo �
   {
     const { cwd, change } = deliverAndClose({ turbo: false })
     writeFileSync(join(cwd, 'dirty.txt'), 'uncommitted\n')
-    const s2 = cli(cwd, ['flow', 'done', '--change', change])
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.notEqual(s2.status, 0, '非 turbo dirty 照常阻断')
     assert.match(s2.stdout + s2.stderr, /未提交交付缺口未显式处置——收口阻断/, '三选一阻断语义不变')
     rmSync(cwd, { recursive: true, force: true })

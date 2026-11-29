@@ -1222,18 +1222,24 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // 顺序正典（2026-10-19-thin-order-canon）：行动句必须是顺序句——实证（artifact 时间戳
     // 还原+跨仓 14 例抽样）agent 跟从【你要做的】首义行动，旧句「直接干活」把动码提前、
     // 文档与批准沦为收口仪式；正典=先答 spec 面 → 批准 → 才动码（读代码探究不算动码）。
-    `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+测试绑定行、design.md 四节作答（动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
+    `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+测试绑定行、design.md 五节作答（动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
     // 收口拒收红线前置（2026-10-11-flow-start-redline-frontload）：钉死/空槽/绑定三面都是文档
     // 先行校验，实证第一次最容易踩（四问文本被改写、区间 task-NN 写法零证据被拒）——横幅
     // 头部先行告知，收口才暴露的规则前置到动笔前。
     `🚫 收口拒收红线（文档须先于动码——动笔前先读，第一次最容易踩的就是这三条）：`,
-    `   ① design 四问文本与 FR 标题锚逐字钉死勿改写——问题原文保持原样、答案写在问题下方，改写/删除即收口拒收（文档↔锚逐字对比）；`,
-    `   ② design.md 四节（做法/接口契约/边界并发四问/风险）每节至少一行——空节拒收（写「不适用：<理由>」也算答；动码前作答）；`,
+    `   ① design 五节问题/指引文本与 FR 标题锚逐字钉死勿改写——问题原文保持原样、答案写在问题下方，改写/删除即收口拒收（文档↔锚逐字对比）；`,
+    `   ② design.md 五节（做法/接口契约/边界并发四问/风险/入口与边界）每节至少一行——空节拒收（写「不适用：<理由>」也算答；动码前作答）；`,
     `   ③ requirements 每条 FR 须有带强度词的行为句（必须/禁止/SHOULD）+ 测试绑定行——缺任一即拒收（动码前作答）。`,
-    `书写面（纯 markdown 起草）：requirements FR 正文/design 四节作答/测试绑定行都直接写正文——`,
+    `书写面（纯 markdown 起草）：requirements FR 正文/design 五节作答/测试绑定行都直接写正文——`,
     `   文档内零指纹标记、零槽注释、零书写指导（规则以本横幅与命令卡为唯一源）；成功标准漂移只出 advisory 不拒收。`,
-    `⚠️ design.md 四节动码前作答（它是断点① 批准的输入——后补属超期补写、留痕可审计）；列改动文件用独立「## 文件变更清单」节+表格（| 操作 | 路径 | 说明 |）`,
+    `⚠️ design.md 五节动码前作答（它是断点① 批准的输入——后补属超期补写、留痕可审计）；列改动文件用独立「## 文件变更清单」节+表格（| 操作 | 路径 | 说明 |）`,
     `   ——勿写在「接口契约」节内（收口按节名解析声明面）。`,
+    // 入口表与契约格式引导（2026-11-29-flow-entry-table-acceptance D-006@v2/D-002@v2/D-010@v1——横幅三行级增量 R-06，详细规则在命令卡）
+    `🧭 第五节「入口与边界」表：逐行列出功能的所有操作入口×改动后预期行为×确定性——`,
+    `   | 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |，如 | 新建会话 | 分屏组保持 | 高 | FR-xxx | — |；`,
+    `   确定性：高=有既有 FR/文档/代码依据并在依据列注明，低=待用户裁决（approve 拒批——用 AskUserQuestion 问用户落 decisions.md D-xxx 后依据列引用该编号）；无行为入口写「不适用：<理由>」。`,
+    `🧾 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断）：- 新增 \`sym\` @src/path.js、- 删除 \`sym\` @src/path.js、- 改签名 \`old(params)\` → \`new(params)\` @src/path.js、- 行为：<自由文本>；无契约变更写「无接口变更」。`,
+    `🫸 验收门预告（收口时）：首次 flow done 会渲染「验收清单」拦下——先 flow status 预呈现清单，用 AskUserQuestion 呈用户三选一（self=用户照单自验 / agent=agent 冒烟附证据 / skip=留痕跳过）后带 --acceptance <态> 重跑。`,
     ...crossRepoHintLines,
     `📜 requirements 每条 FR = 标题锚 + 行为句 + 按需场景块（#### 场景：名 + Given/When/Then）；`,
     `   测试绑定节每条 FR 一行 \`FR-NN: test/路径「用例」\`（无测试面写「不适用：理由」）。`,
@@ -1365,9 +1371,32 @@ export function remainingSubstepsAtFail({ snapshotSubsteps = {}, doneList = [], 
   return SUBSTEPS.filter((k) => k !== failed && snapshotSubsteps?.[k] !== 'done' && !doneNow.has(k))
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false }) {
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
+  // 验收三态记录（2026-11-29-flow-entry-table-acceptance D-001@v1/D-010@v1 FR-10）：先校验后
+  // 写盘，且先于一切子步（contract/实测门前生效）——agent 模式 evidence 空 exit 2 零落盘；
+  // 通过则写 flow-state.acceptance（by=会话身份）并同步内存 st，预检与权威子步同轮放行。
+  // 首轮带 flag 且无 acceptance_rendered_at → advisory（D-010 诚实文案：status 预呈现靠自证）。
+  if (acceptance != null && st) {
+    if (!['self', 'agent', 'skip'].includes(acceptance)) {
+      console.error(`❌ --acceptance 取值非法：${acceptance}（合法：self=用户照清单自验 / agent=agent 冒烟并附证据 / skip=留痕跳过）`)
+      process.exit(2)
+    }
+    if (acceptance === 'agent' && (!evidence || !String(evidence).trim())) {
+      console.error(`❌ --acceptance agent 需 --evidence <路径>（冒烟日志/截图证据落盘路径）——先校验后写盘，本次零落盘（flow-state 无 acceptance 字段）`)
+      process.exit(2)
+    }
+    let by = 'user'
+    try { const { resolveSessionIdentity } = await import('./progress.js'); by = (resolveSessionIdentity({ cwd }) || {}).session || 'user' } catch { /* 身份降级 */ }
+    const acceptanceRecord = { mode: acceptance, at: new Date().toISOString(), by, ...(evidence ? { evidence: String(evidence) } : {}) }
+    writeFlowState(changeDir, { acceptance: acceptanceRecord })
+    st.acceptance = acceptanceRecord
+    if (!st.acceptance_rendered_at) {
+      console.warn(`⚠️ 验收清单未经预检拦截渲染（advisory 留痕不阻断；若已经 flow status 预呈现清单可忽略）`)
+    }
+    console.log(`✍️ 验收已记录：mode=${acceptance}${evidence ? ` evidence=${evidence}` : ''}（by=${by}）——预检与权威子步本轮放行`)
+  }
   // 预检时点 dirty 缺口数（2026-11-19-closeout-noise-fix 负面③）：函数体级作用域——收口预检块
   // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
   // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
@@ -1450,6 +1479,33 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   }
   let markDir = changeDir
   const mark = (k) => { writeFlowState(markDir, { substeps: { [k]: 'done' } }); doneList.push(k) }
+  // 契约对账 items（2026-11-29-flow-entry-table-acceptance）：contract 子步算出后供 acceptance
+  // 子步验收清单并入「需人判」行（断点续时从本子步重算，不持久化中间态）。
+  let contractItemsForAcceptance = []
+  // 验收门代别判定面（D-011/D-012）：预检块填充，acceptance 权威子步同源消费。
+  let closeoutAnchor = null
+  let closeoutDesignExists = false
+  // 验收清单渲染单一源（D-001@v1 FR-09）：入口表逐行「☐ 入口 → 预期行为」+ 低行标注 +
+  // 契约需人判行并入 + 全豁免文案（验收面=成功标准 N 条）。预检 finding 与权威子步共用。
+  const { parseEntryTable: parseEntryTableDone, isEntryTableGeneration: isEntryGenDone } = await import('./entry-table.js')
+  const renderAcceptanceChecklist = (anchor) => {
+    console.error(`   ── 验收清单（入口 × 预期行为）──`)
+    try {
+      const dText = existsSync(join(changeDir, 'design.md')) ? readFileSync(join(changeDir, 'design.md'), 'utf8') : ''
+      const { applicable, rows } = parseEntryTableDone(dText)
+      if (!applicable && rows.length === 0) {
+        const n = Array.isArray(anchor?.criteria) ? anchor.criteria.length : 0
+        console.error(`   ☐ 入口表全豁免，验收面=成功标准 ${n} 条（逐条核对交付是否达成）`)
+      } else {
+        for (const r of rows) {
+          console.error(`   ☐ ${r.entry} → ${r.behavior}${r.certainty === '低' ? `（低确定性·依据：${r.basis || '未填'}）` : ''}`)
+        }
+      }
+      for (const m of contractItemsForAcceptance.filter((i) => i.verdict === 'manual')) {
+        console.error(`   ☐ 契约需人判：[${m.kind}] ${m.symbol}${m.note ? `——${m.note}` : ''}`)
+      }
+    } catch { /* 清单渲染异常不阻断门——三态说明仍输出 */ }
+  }
   const doneList = []
   const skip = (k) => { doneList.push(`${k}(skip)`) }
   let reviewOutcome = null
@@ -1546,6 +1602,55 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
     }
     mark('artifacts')
+  }
+
+  // ①.5 contract：接口契约节动词前缀行对账（2026-11-29-flow-entry-table-acceptance D-002@v2/D-009@v2）。
+  // 代别判定 isContractFormatGeneration（存量自由文本 anchor 跳过零影响）；四类动词行 git grep
+  // --untracked -F -e 对账（异常/超时行级 fail-closed 归 manual 不折叠 0 命中——R-13）；.md 命中
+  // 归人判（用户 B-08 裁决）；drift>0 未签收阻断可 --accept-contract-drift 留痕续跑；turbo 降 advisory。
+  if (st.substeps?.contract === 'done') {
+    skip('contract')
+  } else {
+    try {
+      const { reconcileContract } = await import('./contract-reconcile.js')
+      let anchor = null
+      try { anchor = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger→存量跳过 */ }
+      const dText = existsSync(join(changeDir, 'design.md')) ? readFileSync(join(changeDir, 'design.md'), 'utf8') : ''
+      const rec = reconcileContract({ designText: dText, anchor, cwd })
+      if (!rec.enabled) {
+        console.log(`ℹ️ 契约对账跳过：本变更立项于契约对账机制之前（anchor 契约节无动词前缀格式）——存量零影响`)
+      } else {
+        contractItemsForAcceptance = rec.items
+        const doneItems = rec.items.filter((i) => i.verdict === 'done')
+        const driftItems = rec.items.filter((i) => i.verdict === 'drift')
+        const manualItems = rec.items.filter((i) => i.verdict === 'manual')
+        console.log(`📋 契约对账：做了 ${doneItems.length} / 偏离 ${driftItems.length} / 需人判 ${manualItems.length}`)
+        for (const m of manualItems) console.log(`   🙋 [${m.kind}] ${m.symbol}${m.note ? `——${m.note}` : ''}`)
+        if (driftItems.length > 0) {
+          const signed = st.accept_contract_drift
+          if (signed) {
+            console.log(`ℹ️ 契约偏离 ${driftItems.length} 项已签收（accept_contract_drift @${signed.at || '?'} by ${signed.by || '?'}）——按签收续跑`)
+          } else if (turbo) {
+            console.warn(`⚠️ 契约偏离 ${driftItems.length} 项（turbo 降 advisory 不阻断）：${driftItems.map((d) => `[${d.kind}]${d.symbol}${d.path ? `@${d.path}` : ''}`).join('、')}`)
+          } else if (acceptContractDrift) {
+            let by = 'user'
+            try { const { resolveSessionIdentity } = await import('./progress.js'); by = (resolveSessionIdentity({ cwd }) || {}).session || 'user' } catch { /* 身份降级 */ }
+            writeFlowState(changeDir, { accept_contract_drift: { at: new Date().toISOString(), by } })
+            console.log(`✍️ 契约偏离 ${driftItems.length} 项已按 --accept-contract-drift 签收留痕（by=${by}）——续跑`)
+          } else {
+            for (const d of driftItems) {
+              console.error(`   ❌ [${d.kind}] ${d.symbol}${d.path ? ` @${d.path}` : ''}${d.note ? `——${d.note}` : ''}${Array.isArray(d.hits) && d.hits.length ? `（命中：${d.hits.slice(0, 5).join('、')}${d.hits.length > 5 ? ' 等' : ''}）` : ''}`)
+            }
+            console.error(`❌ 契约偏离 ${driftItems.length} 项——实现与 design「接口契约」节不一致（偏离阻断）。修复实现或契约后重跑；确需带偏离收口：sillyspec flow done --change ${change} --accept-contract-drift（留痕 accept_contract_drift 可审计）`)
+            reportMidFail('contract')
+            process.exit(1)
+          }
+        }
+      }
+    } catch (e) {
+      console.warn(`⚠️ 契约对账异常跳过（fail-open 留痕）：${e?.message || e}——行级 grep 异常已在 reconcileContract 内归 manual，此处为模块级故障兜底`)
+    }
+    mark('contract')
   }
 
   // ② ledger：P2 账本对账+亲测（runQuickTestLintGate 同源：账本优先→真跑→recordTestLedger 落账）
@@ -1747,7 +1852,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     //    fail-safe：异常静默放行，权威门仍在原子步原序）。
     {
       const { collectCloseoutPreflight } = await import('./flow-preflight.js')
-      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo })
+      // 验收门代别判定面（D-011/D-012）：anchor 供 acceptanceRequired 同源谓词；design 在场镜像 skipDesign。
+      try { closeoutAnchor = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger→存量 */ }
+      closeoutDesignExists = existsSync(join(changeDir, 'design.md'))
+      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists })
       // 预检时点缺口数（2026-11-19-closeout-noise-fix 负面③）：null=预检未算（patchDone 守卫
       // 跳过/异常 fail-safe）；数值供 patch 子步权威门对比——数字增大时输出时点快照解释行。
       _preflightDirtyCount = (pre && typeof pre.dirtyCount === 'number') ? pre.dirtyCount : null
@@ -1777,11 +1885,47 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`   ① git rebase/cherry-pick 这些提交到 HEAD（补齐冻结面）后重跑`)
             console.error(`   ② 确认放弃这些提交：清理对应分支/reflog 源后重跑`)
             console.error(`   ③ 接受缺口留痕：flow done --change ${change} --accept-orphan-face`)
+          } else if (f.id === 'acceptance') {
+            // 验收清单渲染（D-001@v1 FR-09）：入口表逐行 + 契约需人判行并入 + 全豁免文案 + 三态说明
+            renderAcceptanceChecklist(closeoutAnchor)
+            writeFlowState(changeDir, { acceptance_rendered_at: new Date().toISOString() })
+            st.acceptance_rendered_at = new Date().toISOString()
+            console.error(`   ▸ 验收清单未记录——三选一后带 flag 重跑：`)
+            console.error(`⛔ 验收门（self 闸门，D-001@v1）：收口前把「入口 × 预期行为」清单交用户验收——阻断（不归档；处置后重跑同一条命令从断点续）：`)
+            console.error(`   ① self：你（agent）用 AskUserQuestion 呈现上述清单，用户照单自验后 → flow done --change ${change} --acceptance self`)
+            console.error(`   ② agent：用户选「让 agent 冒烟」→ agent 真跑链路并把日志/截图落盘 → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
+            console.error(`   ③ skip：用户选跳过 → flow done --change ${change} --acceptance skip（留痕 flow-state.acceptance 可审计）`)
           }
         }
         reportMidFail('patch')
         process.exit(1)
       }
+    }
+    // ①.7 acceptance：验收权威子步（2026-11-29-flow-entry-table-acceptance D-012@v1）——预检
+    // fail-safe 静默放行时的兜底门（同源谓词 acceptanceRequired，flow-preflight.js 导出，漏报
+    // 由本子步兜底）。mark 后断点续零重拦；turbo 下不拦但写 flow-state 留痕（mode=skip by=turbo，
+    // 持久化而非内存 skip()）；存量代别 / adopted brainstorm 直接 mark 零副作用。
+    if (st.substeps?.acceptance === 'done') {
+      skip('acceptance')
+    } else {
+      const { acceptanceRequired: acceptanceRequiredFn, isAdoptedBrainstormDesign: isAdoptedFn } = await import('./flow-preflight.js')
+      if (acceptanceRequiredFn({ st, anchor: closeoutAnchor, turbo, designExists: closeoutDesignExists })) {
+        renderAcceptanceChecklist(closeoutAnchor)
+        writeFlowState(changeDir, { acceptance_rendered_at: new Date().toISOString() })
+        st.acceptance_rendered_at = new Date().toISOString()
+        console.error(`⛔ 验收门（权威子步兜底——预检 fail-safe 放行时验收不消失）：清单未记录，三选一后带 flag 重跑：`)
+        console.error(`   ① self：用 AskUserQuestion 呈现上述清单，用户照单自验 → flow done --change ${change} --acceptance self`)
+        console.error(`   ② agent：用户选让 agent 冒烟 → 真跑链路留证据 → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
+        console.error(`   ③ skip：用户选跳过 → flow done --change ${change} --acceptance skip（留痕 flow-state.acceptance 可审计）`)
+        reportMidFail('acceptance')
+        process.exit(1)
+      }
+      if (turbo && !st.acceptance && isEntryGenDone(closeoutAnchor) && !isAdoptedFn(st, closeoutDesignExists)) {
+        writeFlowState(changeDir, { acceptance: { mode: 'skip', by: 'turbo', at: new Date().toISOString() } })
+        st.acceptance = { mode: 'skip', by: 'turbo', at: new Date().toISOString() }
+        console.log(`✍️ turbo 极速档验收留痕：acceptance={mode:skip, by:turbo}（本次收口不含用户验收——审计可见）`)
+      }
+      mark('acceptance')
     }
     // 极速模式实测门跳过（2026-10-14-thin-turbo-mode FR-02/D-002）：turbo 在场不调
     // runQuickTestLintGate，合成 gate 同形状 skipped 对象（带 status:'skipped' 完整形态——
@@ -3141,7 +3285,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
  */
 async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt = null }) {
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
-  const { verifyFlowDrafts, verifyDesignRecordFilled } = await import('./flow-draft.js')
+  const { verifyFlowDrafts, verifyDesignRecordFilled, draftLedgerPath } = await import('./flow-draft.js')
   const st = readFlowState(changeDir) || {}
   const adoptedDesign = st.adopted_from === 'brainstorm' && existsSync(join(changeDir, 'design.md'))
   const r = verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign: adoptedDesign, repair: false })
@@ -3149,6 +3293,36 @@ async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootO
     applicable: r.applicable === true, schema: r.schema || null,
     violations: r.violations || [], advisories: r.advisories || [],
     skipDesign: adoptedDesign, degraded: false, v1EmptySlots: [],
+    // 低确定性待裁决行（2026-11-29-flow-entry-table-acceptance D-007@v1）：approve 渲染待裁决问题块用
+    pendingEntries: [],
+  }
+  // 低行裁决门（D-007@v1）：新代别（anchor 含 entries，D-011 fail-closed——无 ledger 跳过）时，
+  // 入口表「确定性=低」行必须已裁决——依据列引用 decisions.md 实际存在的 D-xxx（裸号任一版本
+  // 在场即算，含 superseded），或该行已改高填依据。未裁决 → violation + pendingEntries 供
+  // cmdFlowApprove 渲染待裁决问题块。只读不写盘（repair:false 同轨）。
+  if (!adoptedDesign && r.applicable) {
+    try {
+      const { parseEntryTable, isEntryTableGeneration } = await import('./entry-table.js')
+      const anchor = JSON.parse(readFileSync(draftLedgerPath(runtimeRoot, change), 'utf8'))?.anchor
+      if (isEntryTableGeneration(anchor)) {
+        const dText = readFileSync(join(changeDir, 'design.md'), 'utf8')
+        const { rows } = parseEntryTable(dText)
+        const lowRows = rows.filter((row) => row.certainty === '低')
+        if (lowRows.length > 0) {
+          let knownDecisions = new Set()
+          try {
+            const decText = readFileSync(join(changeDir, 'decisions.md'), 'utf8')
+            knownDecisions = new Set([...decText.matchAll(/^## (D-\d{3})@v\d+/gm)].map((m) => m[1]))
+          } catch { /* 无 decisions.md——全部低行未裁决 */ }
+          for (const row of lowRows) {
+            const cited = /\b(D-\d{3})\b/.exec(row.basis || '')
+            if (cited && knownDecisions.has(cited[1])) continue // 已裁决（依据引用实际存在的决策）
+            out.violations.push(`入口〈${row.entry}〉确定性低且未裁决——用 AskUserQuestion 问用户后 sillyspec decisions add 落 D-xxx 并在依据列引用该编号（或确认无歧义改「高」并填依据）`)
+            out.pendingEntries.push(row)
+          }
+        }
+      }
+    } catch { /* anchor/design/decisions 读取异常——低行门 fail-open（工件校验已拦结构面） */ }
   }
   if (!r.applicable) {
     // draft-ledger 机本位缺失（跨机/存量变更）：fail-open 降级——仅 v1（AGENT 槽形态）跑空槽
@@ -3258,6 +3432,15 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     if (r.applicable && r.violations.length > 0) {
       console.error(`❌ spec 断点未批准——文档未齐（批准是动码前置，先答 spec 面再批）：`)
       for (const v of r.violations) console.error(`   - ${v}`)
+      // 待裁决问题块（2026-11-29-flow-entry-table-acceptance D-007@v1 / FR-04）：低确定性行
+      // 逐条渲染两条合法闭合路径——把「入口该怎样」摆到用户面前裁决，而不是 agent 自答。
+      if (Array.isArray(r.pendingEntries) && r.pendingEntries.length > 0) {
+        console.error(`   ── 待裁决问题块（${r.pendingEntries.length} 条低确定性行）──`)
+        for (const row of r.pendingEntries) {
+          console.error(`   ❓ 入口〈${row.entry}〉：改动后预期〈${row.behavior}〉`)
+          console.error(`      闭合路径二选一：① AskUserQuestion 问用户 → sillyspec decisions add 落 D-xxx → 依据列填该编号；② 确认无歧义 → 确定性改「高」并填依据（既有 FR/文档/代码）`)
+        }
+      }
       console.error(`   作答齐备后重跑：sillyspec flow approve --change ${change} [--user-confirmed|--self-approved]`)
       process.exit(1)
     }
@@ -3353,7 +3536,7 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  */
 const FLOW_SUBCOMMAND_USAGE = {
   start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--json]',
-  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face]',
+  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--acceptance <self|agent|skip>] [--evidence <路径>]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
   diff: 'sillyspec flow diff --change <名> [--json]',
@@ -3451,6 +3634,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--reason', '--json', '--spec-root', '--spec-dir', '--runtime-root', '--accept-dirty-gap',
       '--accept-empty-face', '--accept-orphan-face', '--accept-unmapped', '--allow-batch-tick',
       '--freeze-dirty', '--refreeze', '--by', '--help', '-h',
+      // 2026-11-29-flow-entry-table-acceptance：契约签收 + 验收三态 + 证据
+      '--accept-contract-drift', '--acceptance', '--evidence',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {
@@ -3685,6 +3870,35 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       tasksChecked = (t.match(/^- \[x\]/gm) || []).length
       tasksTotal = (t.match(/^- \[( |x)\]/gm) || []).length
     } catch { /* 无 tasks.md */ }
+    // 验收清单块（2026-11-29-flow-entry-table-acceptance D-010@v1 FR-11）：新代别未记录时渲染
+    // 清单作首轮带 flag 前的预呈现面——status 只读零写盘（不写 acceptance_rendered_at，审计面
+    // 只有预检拦截留痕）；已记录显示记录态（mode/by/at/evidence）；存量代别与 adopted 不渲染。
+    let acceptanceLines = []
+    try {
+      const { acceptanceRequired: arFn } = await import('./flow-preflight.js')
+      const { parseEntryTable: peFn, isEntryTableGeneration: ieFn } = await import('./entry-table.js')
+      const rrStatus = resolveRuntimeRoot({}, specBase)
+      let anchorStatus = null
+      try { anchorStatus = JSON.parse(readFileSync(runtimeStatePath(rrStatus, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger→存量 */ }
+      const designExistsStatus = existsSync(join(changeDir, 'design.md'))
+      if (st.acceptance) {
+        const a = st.acceptance
+        acceptanceLines.push(`   验收：✅ 已记录（mode=${a.mode}${a.evidence ? `，evidence=${a.evidence}` : ''}，by=${a.by || '?'}，at=${a.at || '?'})`)
+      } else if (ieFn(anchorStatus) && st.adopted_from !== 'brainstorm') {
+        const needNow = arFn({ st, anchor: anchorStatus, turbo: false, designExists: designExistsStatus })
+        if (needNow) {
+          const dTextStatus = readFileSync(join(changeDir, 'design.md'), 'utf8')
+          const { applicable, rows } = peFn(dTextStatus)
+          acceptanceLines.push(`   验收：⬜ 未记录（收口时渲染清单并拦——可用 AskUserQuestion 先呈用户）`)
+          if (!applicable && rows.length === 0) {
+            const n = Array.isArray(anchorStatus?.criteria) ? anchorStatus.criteria.length : 0
+            acceptanceLines.push(`     ☐ 入口表全豁免，验收面=成功标准 ${n} 条`)
+          } else {
+            for (const r of rows) acceptanceLines.push(`     ☐ ${r.entry} → ${r.behavior}${r.certainty === '低' ? `（低确定性·依据：${r.basis || '未填'}）` : ''}`)
+          }
+        }
+      }
+    } catch { /* 验收块 fail-safe 静默——status 是查询面不拦 */ }
     if (json) {
       console.log(JSON.stringify({
         change, status: 'active', phase, title: changeTitle,
@@ -3706,6 +3920,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       ...(heartbeat || []),
       `   子步：${subDone.length}/${SUBSTEPS.length}${subDone.length > 0 ? `（${subDone.join('、')}）` : ''}`,
       subLeft.length > 0 ? `   待办：${subLeft.join('、')}` : '',
+      ...acceptanceLines,
       st.legacy_fallback ? `   ⚠️ 已升厚（legacy_fallback）——剩余流程走 run <stage>` : '',
     ].filter(Boolean).join('\n'))
     return
@@ -3725,7 +3940,13 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         console.log('🔄 --refreeze：patch 子步标记已重置，本次 done 将重新冻结（change.patch 按 baseline..HEAD 最新面重建）')
       }
     }
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face') })
+        // --acceptance 三态 + --evidence（2026-11-29-flow-entry-table-acceptance D-001@v1/D-010@v1）：
+        // 验收记录先校验后写盘面在 cmdFlowDone 内（agent 模式 evidence 空 exit 2 不写盘）。
+        const acceptanceRaw = getFlag('--acceptance')
+        const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
+          ? acceptanceRaw
+          : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；

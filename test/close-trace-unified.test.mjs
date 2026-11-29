@@ -223,7 +223,7 @@ test('FR-01/02 thin CLI e2e：flow done 落盘恰好两件 + 查询走快照态'
     const base = join(cwd, '.sillyspec', 'changes', cn)
     // design 四问一行作答（plain，不触发评审定档）+ 文件变更清单声明交付文件
     writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-      .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
+      .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
       + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n')
     writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
       .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
@@ -234,7 +234,7 @@ test('FR-01/02 thin CLI e2e：flow done 落盘恰好两件 + 查询走快照态'
     writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
     sh(cwd, ['add', 'src/work.js']); sh(cwd, ['commit', '-q', '-m', `work (${cn}) (task-01)`])
 
-    const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+    const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
     const out2 = s2.stdout + s2.stderr
     assert.equal(s2.status, 0, `done 失败: ${out2.split('\n').slice(-8).join(' | ')}`)
     assert.match(out2, /变更 patch 留档（单套）/, '单套留档行')

@@ -70,7 +70,7 @@ test('② e2e：flow done lint 门 FAIL 输出 lint 命令/尾部/失败文件�
   // v2 纯 markdown（零 AGENT 槽）——填槽改正文作答；done 前需 spec 断点批准（flow approve）。
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：lint 输出夹具'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：lint 输出夹具'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在 lint 门红时输出命令与尾部（夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：门禁夹具'))
@@ -80,7 +80,7 @@ test('② e2e：flow done lint 门 FAIL 输出 lint 命令/尾部/失败文件�
   const ap = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'approve', '--change', cn], { cwd, encoding: 'utf8', timeout: 60_000, env })
   assert.equal(ap.status, 0, `approve 失败: ${ap.stderr}`)
 
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 180_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 180_000, env })
   assert.notEqual(s2.status, 0, `lint 门红应 FAIL（实际 ${s2.status}）: ${(s2.stdout + s2.stderr).split('\n').filter((l) => /实测面|测试门/.test(l)).join(' | ')}`)
   const out = s2.stdout + s2.stderr
   assert.ok(out.includes('测试门 FAIL'), 'FAIL 主输出在场')

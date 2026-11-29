@@ -25,3 +25,15 @@ test('AGENTS 模板注入推送纪律', () => {
   assert.match(tpl, /sillyspec push/)
   assert.match(tpl, /git reset --soft/)
 })
+
+test('入口表与契约格式横幅引导（2026-11-29-flow-entry-table-acceptance FR-14）', async () => {
+  const src = readFileSync(join(ROOT, '..', 'src', 'flow.js'), 'utf8')
+  assert.ok(src.includes('design.md 五节（做法/接口契约/边界并发四问/风险/入口与边界）每节至少一行'), '红线②五节措辞')
+  assert.ok(src.includes('确定性：高=有既有 FR/文档/代码依据并在依据列注明'), '第五节填写规则行')
+  assert.ok(src.includes('低=待用户裁决（approve 拒批'), '低行裁决指引')
+  assert.ok(src.includes('接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断）'), '契约格式行')
+  assert.ok(src.includes('- 新增 \\`sym\\` @src/path.js'), '契约行示例（源码反引号转义形态）')
+  assert.ok(src.includes('🫸 验收门预告'), '验收预告行')
+  assert.ok(src.includes('先 flow status 预呈现清单'), 'status 预呈现指引')
+  assert.ok(!src.includes('design.md 四节（做法/接口契约/边界并发四问/风险）每节至少一行'), '旧四节红线措辞退场')
+})
