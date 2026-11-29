@@ -159,15 +159,17 @@ try {
       '2b 多变更全未批准：提示取 last_active 最新的变更名'
     )
 
-    // 2c. tier=thick（升厚后）即使 spec_approved 也不命中：走原 (none) 提示
+    // 2c. tier=thick（升厚后）即使 spec_approved 也不命中：走真实阶段提示（不触发 thin 新提示）。
+    //     2026-11-29-hook-stage-hint-readstage-fix 后 readCurrentStage 返回真实阶段，故断言改为
+    //     「不含 flow approve --change」而非钉死 (none) 原文——核心契约是「thick 不走 thin 分支」。
     const cwdC = mkProject('wg-thin-thick')
     seedDb(cwdC, [{ name: 'c-thick' }])
     writeFlowState(cwdC, 'c-thick', { tier: 'thick', spec_approved: true })
     const blkC = shouldBlockWrite(join(cwdC, 'src', 'foo.js'), cwdC)
     assert(blkC.blocked === true, '2c tier=thick 已批准：主仓写源码仍拦截（升厚即失效）')
     assert(
-      typeof blkC.reason === 'string' && blkC.reason.startsWith(OLD_NONE_HEAD),
-      '2c2 tier=thick：提示为既有 STAGE_HINTS[(none)] 原文'
+      typeof blkC.reason === 'string' && !blkC.reason.includes('flow approve --change'),
+      '2c2 tier=thick：不触发 thin 未批准新提示（走真实阶段提示，非 thin 分支）'
     )
 
     // 2d. spec_approved 非 true（false / 字符串）不命中
@@ -189,29 +191,29 @@ try {
     const blkA = shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA)
     assert(blkA.blocked === true && blkA.reason.startsWith(OLD_NONE_HEAD), '3a 无 active 变更：原 (none) 提示不变')
 
-    // 3b. brainstorm 阶段且无 flow-state：原提示不变。注意 readCurrentStage 只返回
-    //     execute/quick，brainstorm 变更在 hook 眼里就是 (none)——改前真实提示即 (none)
-    //     条目（STAGE_HINTS 的 brainstorm/plan/archive 条目因此是触发不到的死条目，
-    //     属既有现状，不在本变更范围）。零回归断言按改前实际行为钉死。
+    // 3b. brainstorm 阶段且无 flow-state：提示为 brainstorm 阶段条目。
+    //     2026-11-29-hook-stage-hint-readstage-fix：readCurrentStage 现返回真实阶段，
+    //     brainstorm 变更不再落到 (none)（此断言在上一变更刻意钉死过 (none)，按新行为更新）。
     const cwdB = mkProject('wg-thin-bsplain')
     seedDb(cwdB, [{ name: 'c-bsplain', stage: 'brainstorm' }])
     const blkB = shouldBlockWrite(join(cwdB, 'src', 'foo.js'), cwdB)
     assert(
-      blkB.blocked === true && blkB.reason.startsWith(OLD_NONE_HEAD),
-      '3b 完整流程 brainstorm 无 flow-state：原 (none) 提示不变（改前实际行为）'
+      blkB.blocked === true && blkB.reason.startsWith('当前在 brainstorm（需求分析）阶段'),
+      '3b 完整流程 brainstorm 无 flow-state：提示为 brainstorm 阶段条目（不再是 (none)）'
     )
 
-    // 3c. 变更目录存在但无 flow-state.yaml（完整流程变更）：原提示不变
+    // 3c. 变更目录存在但无 flow-state.yaml（完整流程变更）：同样命中 brainstorm 阶段条目
     const cwdC = mkProject('wg-thin-noflowstate')
     seedDb(cwdC, [{ name: 'c-nofs', stage: 'brainstorm' }])
     mkdirSync(join(cwdC, '.sillyspec', 'changes', 'c-nofs'), { recursive: true })
     const blkC = shouldBlockWrite(join(cwdC, 'src', 'foo.js'), cwdC)
     assert(
-      blkC.blocked === true && blkC.reason.startsWith(OLD_NONE_HEAD),
-      '3c 变更目录无 flow-state.yaml：原 (none) 提示不变（改前实际行为）'
+      blkC.blocked === true && blkC.reason.startsWith('当前在 brainstorm（需求分析）阶段'),
+      '3c 变更目录无 flow-state.yaml：提示为 brainstorm 阶段条目（不再是 (none)）'
     )
 
-    // 3d. flow-state 损坏（非 YAML 对象）：fail-closed 回原提示
+    // 3d. flow-state 损坏（非 YAML 对象）：fail-closed 仍拦截，提示落到 thin 阶段条目
+    //     （stage=thin + flow-state 读不出 → thin 判定不命中 → buildStageHint('thin')）
     const cwdD = mkProject('wg-thin-corruptstate')
     seedDb(cwdD, [{ name: 'c-bad' }])
     const dirD = join(cwdD, '.sillyspec', 'changes', 'c-bad')
@@ -219,8 +221,8 @@ try {
     writeFileSync(join(dirD, 'flow-state.yaml'), ': : : not yaml [')
     const blkD = shouldBlockWrite(join(cwdD, 'src', 'foo.js'), cwdD)
     assert(
-      blkD.blocked === true && blkD.reason.startsWith(OLD_NONE_HEAD),
-      '3d flow-state 损坏：fail-closed 回原 (none) 提示'
+      blkD.blocked === true && blkD.reason.startsWith('当前有轻量变更'),
+      '3d flow-state 损坏：fail-closed 仍拦截，提示落到 thin 阶段条目（不再是 (none)）'
     )
   }
 
@@ -358,6 +360,74 @@ try {
     assert(
       blkD.blocked === true && typeof blkD.reason === 'string' && blkD.reason.startsWith('dangerous command blocked:'),
       '5h execute 与已批准 thin 并存：git commit 仍按 execute 期危险黑名单拦截'
+    )
+  }
+
+  // ── 6. 非 execute/quick 阶段提示命中真实阶段（FR-01 / FR-06，2026-11-29-hook-stage-hint-readstage-fix） ──
+  console.log('\n[6] brainstorm/plan/archive/scan 阶段提示命中（不再是 (none)）；scan/thin 条目存在')
+  {
+    const cases = [
+      ['brainstorm', '当前在 brainstorm（需求分析）阶段'],
+      ['plan', '当前在 plan（计划制定）阶段'],
+      ['archive', '当前在 archive（归档）阶段'],
+      ['scan', '当前在 scan（代码库扫描）阶段'],
+    ]
+    for (const [stage, head] of cases) {
+      const cwd = mkProject('wg-stage-' + stage)
+      seedDb(cwd, [{ name: 'c-' + stage, stage }])
+      const w = shouldBlockWrite(join(cwd, 'src', 'foo.js'), cwd)
+      assert(
+        w.blocked === true && typeof w.reason === 'string' && w.reason.startsWith(head) && !w.reason.includes(OLD_NONE_HEAD),
+        `6 ${stage} 阶段 Write：提示为该阶段条目（不再是 (none)）`
+      )
+      const b = shouldBlock({ tool: 'Bash', command: 'node scripts/x.mjs', cwd }, { cwd })
+      assert(
+        b.blocked === true && typeof b.reason === 'string' && b.reason.startsWith(head),
+        `6 Bash ${stage} 阶段：非只读命令提示为该阶段条目`
+      )
+    }
+
+    // 6b. scan / thin 条目存在且内容不是 (none)
+    const cwdS = mkProject('wg-stage-scan-item')
+    seedDb(cwdS, [{ name: 'c-scan', stage: 'scan' }])
+    const scanBlk = shouldBlockWrite(join(cwdS, 'src', 'foo.js'), cwdS)
+    assert(
+      typeof scanBlk.reason === 'string' && scanBlk.reason.includes('scan') && !scanBlk.reason.startsWith(OLD_NONE_HEAD),
+      '6b scan 条目存在且非 (none) 内容'
+    )
+    const cwdT = mkProject('wg-stage-thin-item')
+    seedDb(cwdT, [{ name: 'c-thinitem', stage: 'thin' }])
+    // 不写 flow-state → thin 判定不命中 → buildStageHint('thin')
+    const thinBlk = shouldBlockWrite(join(cwdT, 'src', 'foo.js'), cwdT)
+    assert(
+      typeof thinBlk.reason === 'string' && thinBlk.reason.startsWith('当前有轻量变更') && !thinBlk.reason.startsWith(OLD_NONE_HEAD),
+      '6b2 thin 条目存在且非 (none) 内容（flow-state 缺失时的回退）'
+    )
+  }
+
+  // ── 7. execute/quick 优先（FR-02，2026-11-29-hook-stage-hint-readstage-fix） ──
+  console.log('\n[7] execute 优先于更新的 brainstorm 活跃变更（读阶段顺序）')
+  {
+    // 7a. execute 较早、brainstorm 较新：execute 优先 → 走 worktree 指引，不是 brainstorm 提示
+    const cwdA = mkProject('wg-order-exec')
+    seedDb(cwdA, [
+      { name: 'c-exec', stage: 'execute', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-bs', stage: 'brainstorm', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    const blkA = shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA)
+    assert(blkA.blocked === true, '7a execute 较早 + brainstorm 较新：主仓写仍拦截')
+    assert(
+      typeof blkA.reason === 'string' && blkA.reason.includes('worktree') && !blkA.reason.startsWith('当前在 brainstorm'),
+      '7a2 execute 优先：提示为 worktree 指引，不是 brainstorm 阶段条目'
+    )
+
+    // 7b. 纯 brainstorm（无 execute）：提示为 brainstorm 阶段条目
+    const cwdB = mkProject('wg-order-bs')
+    seedDb(cwdB, [{ name: 'c-bs', stage: 'brainstorm', lastActive: '2026-11-29T11:00:00Z' }])
+    const blkB = shouldBlockWrite(join(cwdB, 'src', 'foo.js'), cwdB)
+    assert(
+      typeof blkB.reason === 'string' && blkB.reason.startsWith('当前在 brainstorm（需求分析）阶段'),
+      '7b 纯 brainstorm：提示为 brainstorm 阶段条目'
     )
   }
 

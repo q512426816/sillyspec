@@ -101,6 +101,16 @@ const STAGE_HINTS = {
     '当前在 explore（探索）阶段，只读不写。',
     '确认方案后使用：sillyspec run brainstorm，或小改动直接走轻量变更 sillyspec flow start',
   ],
+  // 2026-11-29-hook-stage-hint-readstage-fix：db 真实存在但此前缺条目的两个取值。
+  'scan': [
+    '当前在 scan（代码库扫描）阶段，不修改源码。',
+    '确认方案后使用：sillyspec run brainstorm，或小改动直接走轻量变更 sillyspec flow start',
+  ],
+  'thin': [
+    '当前有轻量变更，但流程状态文件 flow-state.yaml 缺失或损坏——先查看并恢复：',
+    '  sillyspec flow status --change <变更名>',
+    '恢复后按提示答 spec 面、flow approve 批准，再在主仓改源码（轻量变更不建 worktree）。',
+  ],
 }
 
 // ── 辅助函数 ──
@@ -412,8 +422,13 @@ export {
  * @returns {string|null} 阶段名，null 表示无法确定
  */
 function readCurrentStage(cwd) {
-  // 直读 sillyspec.db（node + node:sqlite 只读子进程，不依赖外部 sqlite3 CLI——Windows 默认没有）
-  const v = queryDbFirstCell(cwd, "SELECT current_stage FROM changes WHERE status='active' AND current_stage IN ('execute','quick') ORDER BY last_active DESC LIMIT 1")
+  // 直读 sillyspec.db（node + node:sqlite 只读子进程，不依赖外部 sqlite3 CLI——Windows 默认没有）。
+  // 2026-11-29-hook-stage-hint-readstage-fix：此前只认 execute/quick，其余阶段一律 null → stage
+  // 落 (none)，STAGE_HINTS 的 brainstorm/plan/archive/explore 条目成死代码、提示永远误导成「没有
+  // 检测到活跃流程」。现改成带优先级的单查询：有 execute/quick 活跃变更时优先返回它（与改前逐字
+  // 一致，execute 期主仓写仍强制进 worktree、最严格），否则返回 newest active 变更的真实阶段
+  // （brainstorm/plan/archive/scan/thin）。无 active 行时 ORDER BY/LIMIT 无行 → null（(none) 不变）。
+  const v = queryDbFirstCell(cwd, "SELECT current_stage FROM changes WHERE status='active' ORDER BY CASE WHEN current_stage IN ('execute','quick') THEN 0 ELSE 1 END, last_active DESC LIMIT 1")
   return v || null
 }
 

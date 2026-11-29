@@ -225,7 +225,9 @@ quick 当前不创建 worktree。
 
 阶段读取顺序：hook 直读 `.sillyspec/.runtime/sillyspec.db`（`worktree-guard.js` 的 `queryDbFirstCell` 起真实 node 子进程，用 `node:sqlite` 的 **readonly + fileMustExist** 连接查 `changes.current_stage`；WAL 并发安全，**不依赖外部 `sqlite3` CLI**——Windows 默认没有）。db 缺失/损坏/`node:sqlite` 解析失败时 hook **fail-closed**（warn + null，源码写一律拦截，不 fail-open）。进度库是唯一权威状态源，hook 不再依赖任何缓存侧文件。
 
-只有 `execute` 和 `quick` 被视为允许源码写入的阶段。
+**读阶段的取值规则**（2026-11-29-hook-stage-hint-readstage-fix）：`readCurrentStage` 用一条带优先级排序的查询——`ORDER BY CASE WHEN current_stage IN ('execute','quick') THEN 0 ELSE 1 END, last_active DESC LIMIT 1`。有 `execute`/`quick` 活跃变更时优先返回它（最严格，execute 期主仓写仍强制进 worktree），否则返回 newest active 变更的真实阶段（`brainstorm`/`plan`/`archive`/`scan`/`thin`）。无 active 行返回 null → `(none)`。此前只认 execute/quick、其余返回 null，导致 `STAGE_HINTS` 的 brainstorm/plan/archive/explore 条目成死代码、提示永远误导成「没有检测到活跃流程」。
+
+只有 `execute` 和 `quick` 被视为**允许源码写入**的阶段；`STAGE_HINTS` 覆盖 `(none)`/`brainstorm`/`plan`/`archive`/`explore`/`scan`/`thin` 七个键（后两者 2026-11-29-hook-stage-hint-readstage-fix 补齐——scan 为 DB 真实存在的阶段，thin 为 flow-state 缺失时的回退），各阶段给出对应指引而非一律「没有检测到活跃流程」。
 
 ### thin（轻量变更）放行（2026-11-29-hook-thin-flow-passthrough）
 
