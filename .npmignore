@@ -59,3 +59,26 @@ packages/dashboard/package-lock.json
 # ⚠️ 不要忽略 assets/command-cards/ ——
 # sillyspec init 从该目录读取流程命令卡（src/command-cards.js readCardAssets）注入用户项目。
 # 黑名单模式维持（勿引入 package.json files 白名单——翻转效应见 2026-09-21-flow-command-cards Grill P1-2）。
+
+# 非运行时仓库资产（2026-11-29-npm-pack-slim 瘦身）：评测/实验/需求附件/审计产物/临时/开发钩子/
+# 维护者 skill/CI 等开发期资产，src/ 无运行时读取（init 只依赖 templates/、.claude/skills/、
+# assets/command-cards/，均保留）。全部前导 / 锚定包根，避免误伤 .claude/skills/*/SKILL.md 等同名文件。
+/eval/
+/round4/
+/attachments/
+/asset-audit-2026-09-20/
+/r7-test-env/
+/.scratch/
+/quicklog/
+/.husky/
+/.agents/
+/.github/
+/SKILL.md
+/INSTRUCTIONS.md
+/meta.json
+/AGENTS.md
+/architecture-analysis.md
+/results-review-tier.md
+/analyze-transcript.cjs
+/.zcodeignore
+/SillySpec-能力亮点全景-2026-09-14.pptx
