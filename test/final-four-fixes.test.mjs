@@ -10,8 +10,7 @@ import path from 'path'
 import os from 'os'
 import { execSync, spawnSync } from 'child_process'
 import { fileURLToPath } from 'node:url'
-import { checkIntegrationEvidence } from '../src/change-risk-profile.js'
-import { runValidators } from '../src/stage-contract.js'
+import { checkIntegrationEvidence, resolveChangeRisk } from '../src/change-risk-profile.js'
 
 const __dirname = fileURLToPath(import.meta.url).replace(/[^/\\]+$/, '')
 const root = join(__dirname, '..')
@@ -75,34 +74,25 @@ console.log('\n=== ③ 字面证据同义扩充 + CLI 回执（坑 verify-litera
   const r5 = checkIntegrationEvidence('PASS', ['real_startup_once', 'runtime_log_evidence'],
     { extraEvidenceText: 'CLI 回执：verify 服务进程已回收 2 个（PID 已登记，真实启动，运行时证据 reapedAt=2026-08-22）' })
   assertTrue(r5.errors.length === 0, `CLI 回执注入 → 措辞无关也过（errors: ${r5.errors.join('; ')}）`)
-  // 3e：e2e——validator 读回执文件（runtime/verify-services.receipt.json）
+  // 3e：风险判级 × 回执闭环（2026-11-29-verify-retire-template-cards：verify 阶段契约已随
+  // 2026-11-26-verify-stage-retire 注销——contracts['verify'] 删除使 runValidators('verify') 恒空过、
+  // stage-contract 内「回执文件读取 → checkIntegrationEvidence」整段随删，原 e2e 的运行时挂点消失
+  // → 断言降到同一机制的函数级：blast 声明 evidence:true 经 resolveChangeRisk 得出
+  // requiredVerification，回执文本注入即过、缺回执即拦。证据门在四阶段流程的运行时重挂归后续
+  // 变更（缺口已登记 multi-agent-platform docs/sillyspec/2026-11-29-verify-retire-evidence-gate-gap.md）。
   {
-    const d = mkRepo('receipt')
-    const cn = '2026-08-22-rcpt'
-    const changeDir = join(d, '.sillyspec', 'changes', cn)
-    fs.mkdirSync(changeDir, { recursive: true })
-    // 证据要求声明面（2026-09-19-ceremony-pricing-five-cuts D-009 架构现代化）：evidence 门只认
-    // blast 段 evidence:true 声明（risk_level 只压仪式档不再触发证据）——夹具补声明使本对照
-    // （回执是决定性信号）在新架构下仍有对象：src/server.js 命中 evidence:true → requiredVerification
-    // 含 real_startup_once/runtime_log_evidence。
-    const mapDir = join(d, '.sillyspec', 'docs', 'app', 'modules')
-    fs.mkdirSync(mapDir, { recursive: true })
-    fs.writeFileSync(join(mapDir, '_module-map.yaml'),
-      'blast:\n  - prefixes:\n      - src/server.js\n    tier: S3\n    evidence: true\n')
-    fs.writeFileSync(join(changeDir, 'design.md'), '---\nauthor: t\ncreated_at: 2026-08-22 00:00:00\nrisk_level: deployment-critical\n---\n# D\n\ndaemon 与 backend 集成、server.js 启动入口。\n\n## 文件变更清单\n| 操作 | 文件路径 | 说明 |\n|---|---|---|\n| 修改 | src/server.js | 入口 |\n')
-    fs.writeFileSync(join(changeDir, 'plan.md'), '---\nplan_level: none\n---\n# Plan\n')
-    fs.writeFileSync(join(changeDir, 'verify-result.md'),
-      '---\nauthor: t\ncreated_at: 2026-08-22 00:00:00\n---\n# 验证\n\n## 结论\n\nPASS\n\n测试全过。\n')
-    const runtimeRoot = join(d, '.sillyspec', '.runtime')
-    fs.mkdirSync(runtimeRoot, { recursive: true })
-    fs.writeFileSync(join(runtimeRoot, 'verify-services.receipt.json'),
-      JSON.stringify({ change: cn, reapedPidCount: 2, reapedAt: '2026-08-22T10:00:00Z' }))
-    const before = runValidators('verify', d, cn, {})
-    assertTrue(before.ok === true || before.errors.length === 0,
-      `e2e：回执文件让 deployment-critical 证据门通过（errors: ${before.errors.slice(0, 2).join('; ').slice(0, 100)}）`)
-    fs.rmSync(join(runtimeRoot, 'verify-services.receipt.json'))
-    const after = runValidators('verify', d, cn, {})
-    assertTrue(after.errors.length > 0, `对照：删回执后同样措辞被拦（回执是决定性信号，errors: ${after.errors.length}）`)
+    const risk = resolveChangeRisk({
+      files: ['src/server.js'],
+      blastDeclarations: [{ prefixes: ['src/server.js'], tier: 'S3', evidence: true }],
+      explicitRiskLevel: 'deployment-critical',
+    })
+    const body = '测试全过。' // 措辞不含任何证据词（对照 r4：无回执时即拦）
+    const withReceipt = checkIntegrationEvidence(body, risk.requiredVerification,
+      { extraEvidenceText: 'CLI 回执：verify 服务进程已回收 2 个（PID 已登记，真实启动，verify-services）' })
+    assertTrue(withReceipt.ok === true || withReceipt.errors.length === 0,
+      `e2e：回执让 deployment-critical 证据门通过（errors: ${withReceipt.errors.slice(0, 2).join('; ').slice(0, 100)}）`)
+    const noReceipt = checkIntegrationEvidence(body, risk.requiredVerification, {})
+    assertTrue(noReceipt.errors.length > 0, `对照：缺回执同样措辞被拦（回执是决定性信号，errors: ${noReceipt.errors.length}）`)
   }
 }
 
