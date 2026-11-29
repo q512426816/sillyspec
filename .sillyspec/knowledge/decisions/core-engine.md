@@ -875,3 +875,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/fr-index.js, src/knowledge-graph.js, src/test-bindings.js, test/fr-anchor-underscore.test.mjs
 最近确认：7cf8089430dc3b19b71d32b80561ba51db7f9445
 理由：词表对齐（charset 补下划线），不改任何流程结构：FR 全局 id 的域段取自模块 id（`resolveTouchedDomains` 命中的模块目录名，`tool_gateway`/`frontend_components` 等下划线形态属正常产出），发号侧字符串拼接不设字符集，而九处解析/校验正则的域字符类均不含 `_`——补齐即可，单调放宽（任何此前通过的锚仍然通过，仅新增合法形态）。改四处： 1. `src/test-bindings.js`：ANCHOR_RE（FR 分支 `[A-Za-z0-9-]+` → `[A-Za-z0-9_-]+`）、frEntryExists 两处标题扫描（523/550 同步）。 2. `src/fr-index.js`：FR_SECTION_RE（`[a-z0-9-]` → `[a-z0-9_-]`，注释同步「含连字符」→「含连字符/下划线」）、FR_GLOBAL_ID_RE 同步、退役理由令牌扫描（:199）、索引节头扫描（:777）。 3. `src/knowledge-graph.js`：FR 节头解析（:233）与承接引用 supersede 扫描（:241）。 4. 新增 `test/fr-anchor-underscore.test.mjs`：FR-01/02/03 三组先红后绿用例（ANCHOR_RE/normalizeRow/upsertFrBindings、四侧词表解析与重读不丢节、既有形态零回归）。 测试先行：新增用例先实证红（现状 ANCHOR_RE 拒 FR-tool_gateway-001、FR_SECTION_RE 不识别带下划线节头），实现后转绿。
+
+## D-core-engine-069@v1 2026-11-29-verify-deadcode-cleanup——上一变更 verify-retire-residual-sweep 按 D-003 把这些定性为「可识别死码」但不删（死码清理独立项）。
+状态：implemented
+变更：2026-11-29-verify-deadcode-cleanup
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-29-verify-deadcode-cleanup/design.md
+文件：src/test-bindings.js, templates/prompts/verify-probes.md, test/test-bindings.test.mjs
+最近确认：6a0e0892e4eaaec558f4be76f2979e3354815825
+理由：上一变更 verify-retire-residual-sweep 按 D-003 把这些定性为「可识别死码」但不删（死码清理独立项）。本变更专删两处**确证零生产调用且不连坐**的死码： 1. `src/test-bindings.js` 的 `promoteTraceFromMatrix`（原 `run verify --done` 绑定晋升路径）——verify 阶段退役后 `src/` 零调用，仅 `test/test-bindings.test.mjs` 的 B3 用例在测。函数体内调的 `readChangeTrace` / `writeChangeTrace` / `normalizeRow` 是模块共享 helper（`parseEntryBindings` / `upsertFrBindings` 等仍用），**不连坐删除**；只删函数体 + 其 JSDoc。 2. `templates/prompts/verify-probes.md`——`{{include: verify-probes}}` 已零引用（原在 verify 阶段的「对照设计检查」step，随阶段删除），无任何脚本读取，纯死模板。 做法=纯删除（不新增机制）：`src` 删函数段、`test` 删 import item + B3 用例块、`templates` 删文件。复核后 **`verifyApiParity` 不删**——它有 7 个测试文件依赖（probe5-*×4 / contract-matrix-pipeline / final-verify-feedback / fullflow-feedback-five）且保留供未来独立对账工具，不属纯死码，只删真正零引用的两项。

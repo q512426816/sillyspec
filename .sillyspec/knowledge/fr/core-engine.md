@@ -5882,3 +5882,67 @@
   confirmed_at: null
   source_change: 2026-11-26-fr-anchor-underscore-domain-align
   status: active
+
+## FR-core-engine-311 src/test-bindings.js 删除 promoteTraceFromMatrix 导出（函数体+注释），全仓 src 零引用
+变更：2026-11-29-verify-deadcode-cleanup
+状态：active
+摘要：函数体与注释整体删除；共享 helper 不连坐（回归）
+全文：.sillyspec/changes/archive/2026-11-29-verify-deadcode-cleanup/requirements.md#FR-01
+最近确认：6a0e0892e4eaaec558f4be76f2979e3354815825
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-deadcode-cleanup:flow:测试绑定FR-01
+  tests: test/test-bindings.test.mjs「B1/B2/B4 非 B3 用例通过（共享 helper 不连坐）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-deadcode-cleanup
+  status: active
+
+## FR-core-engine-312 test/test-bindings.test.mjs 删除 promoteTraceFromMatrix 的 import 与 B3 用例（其余用例不动），跑绿
+变更：2026-11-29-verify-deadcode-cleanup
+状态：active
+摘要：B3 用例删除、其余保留
+全文：.sillyspec/changes/archive/2026-11-29-verify-deadcode-cleanup/requirements.md#FR-02
+最近确认：6a0e0892e4eaaec558f4be76f2979e3354815825
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-deadcode-cleanup:flow:测试绑定FR-02
+  tests: test/test-bindings.test.mjs「删除 B3 用例后文件跑绿、剩余用例数 = 原−1」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-deadcode-cleanup
+  status: active
+
+## FR-core-engine-313 templates/prompts/verify-probes.md 删除，全仓无 {{include: verify-probes}} 与脚本读取引用
+变更：2026-11-29-verify-deadcode-cleanup
+状态：active
+摘要：死模板删除且无悬空引用
+全文：.sillyspec/changes/archive/2026-11-29-verify-deadcode-cleanup/requirements.md#FR-03
+最近确认：6a0e0892e4eaaec558f4be76f2979e3354815825
+
+## FR-core-engine-314 test/test-bindings.test.mjs 与相关测试跑绿，无 dangling import
+变更：2026-11-29-verify-deadcode-cleanup
+状态：active
+摘要：全绿且无悬空 import
+全文：.sillyspec/changes/archive/2026-11-29-verify-deadcode-cleanup/requirements.md#FR-04
+最近确认：6a0e0892e4eaaec558f4be76f2979e3354815825
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-deadcode-cleanup:flow:测试绑定FR-04
+  tests: test/test-bindings.test.mjs「全文件跑绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-deadcode-cleanup
+  status: active

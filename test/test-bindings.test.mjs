@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
   normalizeRow, orphanAccRef, changeTracePath, readChangeTrace, writeChangeTrace,
-  promoteTraceFromMatrix, parseEntryBindings, upsertFrBindings, readFrBindings,
+  parseEntryBindings, upsertFrBindings, readFrBindings,
   markFrBindingsSuperseded, unbindFrRows, readQlBindings, upsertQlBindings, unbindQlRows,
   queryByAnchor, queryByChange, anchorResolvable,
 } from '../src/test-bindings.js'
@@ -63,39 +63,6 @@ test('B2 变更期 trace：写读回放 + 幂等（内容不变跳写）', () =>
   assert.equal(r2.changed, false, 'B2: 同内容跳写')
   assert.equal(readFileSync(changeTracePath(dir), 'utf8'), before, 'B2: 字节零漂移')
   assert.deepEqual(readChangeTrace(dir).map(r => r.row_id), ['chg-a:task-01:acc-0-abc12345'])
-})
-
-test('B3 晋升：covered→active（confirmed_by=agent）、partial 留 candidate、uncovered 删行、重跑零漂移', () => {
-  const dir = mk('tb-promo-')
-  const rows = [
-    cand(),
-    cand({ row_id: 'chg-a:task-01:acc-1-def00001', tests: ['test/b.test.mjs'] }),
-    cand({ row_id: 'chg-a:task-02:acc-0-22222222' }),
-    cand({ row_id: 'chg-a:task-02:acc-1-33333333', tests: ['test/b.test.mjs'] }),
-  ]
-  writeChangeTrace(dir, 'chg-a', rows)
-  const res = promoteTraceFromMatrix({
-    changeDir: dir, changeName: 'chg-a',
-    matrixRows: [
-      { task: 'task-01', verdict: 'covered' },
-      { task: 'task-01', verdict: 'partial' },
-      { task: 'task-02', verdict: 'uncovered' },
-      { task: 'task-02', verdict: 'covered-service' },
-    ],
-  })
-  assert.equal(res.promoted, 2, 'B3: covered+covered-service 晋升')
-  assert.equal(res.dropped, 1, 'B3: uncovered 删行')
-  const after = readChangeTrace(dir)
-  assert.equal(after.length, 3, 'B3: 3 行存活')
-  assert.equal(after[0].state, 'active', 'B3: covered 行 active')
-  assert.equal(after[0].confirmed_by, 'agent', 'B3: confirmed_by=agent')
-  assert.equal(after[1].state, 'candidate', 'B3: partial 留 candidate')
-  assert.equal(after[2].state, 'active', 'B3: covered-service 行 active')
-  const res2 = promoteTraceFromMatrix({
-    changeDir: dir, changeName: 'chg-a',
-    matrixRows: [{ task: 'task-01', verdict: 'covered' }, { task: 'task-01', verdict: 'partial' }, { task: 'task-02', verdict: 'covered-service' }],
-  })
-  assert.equal(res2.promoted, 0, 'B3: 重跑零晋升（幂等）')
 })
 
 test('B4 条目 upsert：插入/幂等零漂移/agent 行保护/他源行不动', () => {

@@ -136,3 +136,4 @@
 | 2026-11-26 | 2026-11-26-fr-anchor-underscore-domain-align | FR 锚与提炼域词表对齐支持下划线域名 |
 | 2026-11-27 | 2026-11-27-changes-dir-platform-default | 2026-11-27-changes-dir-platform-default |
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
+| 2026-11-29 | 2026-11-29-verify-deadcode-cleanup | 清理 verify 退役死码：删死函数与死模板 |

@@ -234,40 +234,6 @@ export function writeChangeTrace(changeDir, changeName, rows) {
   return { changed: true, path: p }
 }
 
-/** verify --done 晋升（D-003@v1）：判定列驱动 candidate→active；uncovered/non-testable 删行。
- *  matrixRows = extractAcceptanceMatrixSlots().rows（{task, verdict} 按文档序）——与 trace 行
- *  按 task 分组后顺序 zip（矩阵行由 acceptance 列表渲染，1:1 同源；计数不齐的 task 跳过不晋升）。 */
-export function promoteTraceFromMatrix({ changeDir, changeName, matrixRows }) {
-  const head = (() => { try { return gitQuiet(process.cwd(), ['rev-parse', 'HEAD'])?.trim() || null } catch { return null } })()
-  const byTask = new Map()
-  for (const m of (matrixRows || [])) {
-    if (!m || !m.task) continue
-    if (!byTask.has(m.task)) byTask.set(m.task, [])
-    byTask.get(m.task).push(m.verdict)
-  }
-  const rows = readChangeTrace(changeDir)
-  const traceByTask = new Map()
-  for (const r of rows) {
-    const t = String(r.row_id).split(':')[1] || ''
-    if (!traceByTask.has(t)) traceByTask.set(t, [])
-    traceByTask.get(t).push(r)
-  }
-  const out = []
-  let promoted = 0, kept = 0, dropped = 0
-  for (const r of rows) {
-    const t = String(r.row_id).split(':')[1] || ''
-    const verdicts = byTask.get(t) || []
-    const idx = traceByTask.get(t).indexOf(r)
-    const verdict = verdicts.length === traceByTask.get(t).length ? verdicts[idx] : undefined
-    if (verdict === 'uncovered' || verdict === 'non-testable') { dropped++; continue }
-    if ((verdict === 'covered' || verdict === 'covered-service') && r.state !== 'active') {
-      out.push(normalizeRow({ ...r, state: 'active', confirmed_by: 'agent', confirmed_at: head || r.confirmed_at })); promoted++
-    } else { out.push(normalizeRow(r)); kept++ }
-  }
-  const res = writeChangeTrace(changeDir, changeName, out)
-  return { promoted, kept, dropped, ...res }
-}
-
 // ── 真源① FR：knowledge/fr/<域>.md 条目「测试绑定：」子块 ──
 
 /** 解析条目文本内的绑定子块 → rows（条目内行不带 anchor——锚=条目 id 本身） */
