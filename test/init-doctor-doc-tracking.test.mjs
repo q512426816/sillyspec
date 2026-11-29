@@ -27,6 +27,12 @@ function initRepo(cwd) {
   git(cwd, ['config', 'user.name', 't'])
 }
 
+test('FR-01 ignoreRules 三值均含 *.local.yaml.bak', () => {
+  for (const v of ['platform', 'never', 'repo']) {
+    assert.ok(buildSillyspecIgnoreRules(v).includes('*.local.yaml.bak'), `${v} 应含凭据备份忽略规则 *.local.yaml.bak`)
+  }
+})
+
 test('FR-03① ignoreRules：platform/never 追加 changes 行、repo 不追加、既有规则恒在', () => {
   for (const v of ['platform', 'never']) {
     const rules = buildSillyspecIgnoreRules(v)

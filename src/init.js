@@ -285,6 +285,9 @@ export function buildSillyspecIgnoreRules(docTracking) {
   const rules = [
     '.sillyspec/codebase/SCAN-RAW.md', '.sillyspec/local.yaml', '.sillyspec/.runtime/',
     '.sillyspec-platform.json', '.sillyspec-platform-managed', '.sillyspec-platform-cleaned',
+    // local.yaml 崩溃备份（sync.js pullSpecBundle 整树覆盖前落 specDir 父目录、兜底失败时残留——
+    // 含明文平台/MCP token）；glob 覆盖 --spec-dir 自定义命名，与本仓 .gitignore 同款
+    '*.local.yaml.bak',
   ];
   if (docTracking !== 'repo') rules.push('.sillyspec/changes/');
   return rules;
