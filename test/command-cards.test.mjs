@@ -12,8 +12,11 @@ const mk = (p) => { const d = mkdtempSync(join(tmpdir(), p)); tmpRoots.push(d); 
 const anchorRe = /<!-- sillyspec-card: v(\S+) sha256=([0-9a-f]{64}) -->$/
 
 // ── 1. 资产齐全（发布白屏本地防线）──
+// 计数由名单派生（2026-11-29-verify-retire-template-cards：run-verify 卡随 verify 退役删除，
+// 名单 8→7——魔法数字改派生，增删卡不再需要同步改测试）
+const N = COMMAND_CARD_NAMES.length
 const assets = readCardAssets()
-t(assets.size === 8, `包内卡资产 8 张（实得 ${assets.size}）`)
+t(assets.size === N, `包内卡资产 ${N} 张（实得 ${assets.size}）`)
 for (const n of COMMAND_CARD_NAMES) t(assets.has(n), `资产在列：${n}.md`)
 
 // ── 2. 四段契约内容锚（FR-04）──
@@ -29,7 +32,7 @@ t(flowCard.includes('flow start') && flowCard.includes('成功标准：') && flo
 // ── 3. 注入产生双落点 7 卡（FR-01/03）──
 const proj = mk('cc-')
 const r1 = await injectCommandCards(proj, { tools: ['zcode', 'claude'], version: '9.9.9' })
-t(r1.written.length === 16 && r1.warnings.length === 0, `首轮全写（8×2，实得 ${r1.written.length}；警告 ${r1.warnings.length}）`)
+t(r1.written.length === N * 2 && r1.warnings.length === 0, `首轮全写（${N}×2，实得 ${r1.written.length}；警告 ${r1.warnings.length}）`)
 t(existsSync(join(proj, COMMAND_CARD_TARGETS.zcode, 'run-plan.md')), 'zcode 落点在')
 t(existsSync(join(proj, COMMAND_CARD_TARGETS.claude, 'status.md')), 'claude 落点在')
 const landed = readFileSync(join(proj, COMMAND_CARD_TARGETS.zcode, 'run-plan.md'), 'utf8')
@@ -41,14 +44,14 @@ const before = readFileSync(f1).toString()
 const stat = statSync(f1)
 await new Promise((r) => setTimeout(r, 1100))
 const r2 = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.9' })
-t(r2.written.length === 0 && r2.updated.length === 0 && r2.skipped.length === 8, `同参重跑 no-op（skipped=${r2.skipped.length}）`)
+t(r2.written.length === 0 && r2.updated.length === 0 && r2.skipped.length === N, `同参重跑 no-op（skipped=${r2.skipped.length}）`)
 t(r2.warnings.length === 0, `no-op 零警告（完好文件勿误判手改——实得 ${JSON.stringify(r2.warnings)}）`)
 t(statSync(f1).mtimeMs === stat.mtimeMs, 'mtime 不动')
 t(readFileSync(f1).toString() === before, '内容零变化')
 
 // ── 5. 内容更新覆盖（分支 2b：完好但内容旧——纯版本号变内容同应 no-op，先钉语义）──
 const r3a = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.10' })
-t(r3a.updated.length === 0 && r3a.skipped.length === 8, '纯版本变内容同 → no-op（内容 sha 才是判据）')
+t(r3a.updated.length === 0 && r3a.skipped.length === N, '纯版本变内容同 → no-op（内容 sha 才是判据）')
 const fFlow = join(proj, COMMAND_CARD_TARGETS.zcode, 'flow.md')
 const curLanded = readFileSync(fFlow, 'utf8')
 const curBody = curLanded.slice(0, curLanded.match(/<!-- sillyspec-card/).index)
@@ -58,7 +61,7 @@ const oldSha = createHash('sha256').update(oldBody, 'utf8').digest('hex')
 writeFileSync(fFlow, `${oldBody}<!-- sillyspec-card: v9.9.9 sha256=${oldSha} -->
 `, 'utf8')
 const r3 = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.10' })
-t(r3.updated.length === 1 && r3.updated.includes('flow') && r3.skipped.length === 7, `内容更新覆盖（仅旧内容那张：updated=${JSON.stringify(r3.updated)} skipped=${r3.skipped.length}）`)
+t(r3.updated.length === 1 && r3.updated.includes('flow') && r3.skipped.length === N - 1, `内容更新覆盖（仅旧内容那张：updated=${JSON.stringify(r3.updated)} skipped=${r3.skipped.length}）`)
 t(readFileSync(fFlow, 'utf8').includes('v9.9.10') && !readFileSync(fFlow, 'utf8').includes('旧版内容'), '覆盖后为新内容+新锚')
 
 // ── 6. 手改正文 → 跳过；force → 覆盖（分支 3）──

@@ -1,6 +1,6 @@
 ---
 name: sillyspec
-description: "多 agent 仓库的变更账本 + 确定性验收层，规范驱动开发工具包。默认快道=轻量变更（flow start/done 2 次调用：机器起草治理工件+每条 FR 测试绑定槽+收口实测门+patch 留档；需求不清晰 CLI 拦下指路头脑风暴预段，产物自动收编）。复杂变更走完整流程 scan → brainstorm → plan → execute → verify → archive（轻量变更实测失败自动升厚）；绿地 /sillyspec:init，棕地 /sillyspec:scan，全自动 /sillyspec:auto。核心能力：CLI 实测验收门禁（自报不算、亲测才算）、多 agent 并发控制（会话/worktree/跨仓隔离 + 竞态硬门）、SQLite 持久账本断点恢复、范围对账与 API 契约矩阵。兼容 Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini。"
+description: "多 agent 仓库的变更账本 + 确定性验收层，规范驱动开发工具包。默认快道=轻量变更（flow start/done 2 次调用：机器起草治理工件+每条 FR 测试绑定槽+收口实测门+patch 留档；需求不清晰 CLI 拦下指路头脑风暴预段，产物自动收编）。复杂变更走完整流程 scan → brainstorm → plan → execute → archive（verify 已退役；轻量变更实测失败自动升厚）；绿地 /sillyspec:init，棕地 /sillyspec:scan，全自动 /sillyspec:auto。核心能力：CLI 实测验收门禁（自报不算、亲测才算）、多 agent 并发控制（会话/worktree/跨仓隔离 + 竞态硬门）、SQLite 持久账本断点恢复、范围对账与 API 契约矩阵。兼容 Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini。"
 ---
 
 # SillySpec
@@ -24,9 +24,9 @@ Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini 通用。
 
 ```
 默认快道（轻量变更）：flow start → 干活 → flow done（需求不清晰时 CLI 拦下指路头脑风暴预段，产物自动收编）
-复杂变更（完整流程）：brainstorm → plan → execute → verify → archive（轻量变更实测失败自动升厚至此）
-绿地：init → brainstorm → plan → execute → verify → archive
-棕地：scan → brainstorm → plan → execute → verify → archive
+复杂变更（完整流程）：brainstorm → plan → execute → archive（verify 已退役；轻量变更实测失败自动升厚至此）
+绿地：init → brainstorm → plan → execute → archive
+棕地：scan → brainstorm → plan → execute → archive
 全自动：auto（自动推进全部阶段，支持用户确认门控）
 ```
 
@@ -40,7 +40,6 @@ Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini 通用。
 | `/sillyspec:brainstorm` | 需求探索 + 生成设计文档 |
 | `/sillyspec:plan` | 编写实现计划（Wave 分组 + 拓扑排序） |
 | `/sillyspec:execute` | TDD 执行 + 子代理并行 |
-| `/sillyspec:verify` | 验证（测试 + 代码审查 + E2E） |
 | `/sillyspec:archive` | 归档变更 |
 
 ## 辅助命令
@@ -67,7 +66,6 @@ sillyspec run scan            执行代码扫描阶段
 sillyspec run brainstorm      执行需求探索阶段
 sillyspec run plan            执行实现计划阶段
 sillyspec run execute         执行开发阶段（子代理并行 + worktree 隔离）
-sillyspec run verify          执行验证阶段
 sillyspec run archive         执行归档阶段
 sillyspec flow start/done/status  轻量变更（默认快道，2 次调用收口）
 sillyspec push                推送前压扁本地未推送提交并快进推送（默认 by-change）
@@ -81,12 +79,12 @@ sillyspec init                初始化（零交互，自动检测工具）
 
 **护城河层（外部状态，模型能力不可替代）**
 - **多 agent 并发控制** — 会话/变更/worktree 三级隔离；文件锁 ql-ID 分配 + 双占用 fail-closed 硬拦；边界声明归属切分（窗口∩声明）；并发写预检告警；平台乐观锁（base_ts + 身份头 + 服务器权威钟）
-- **实测验收门禁** — verify 收尾时 CLI 亲自执行 test/lint 与自报对账，不符即阻断回滚；docHash 重算 + git 证据交叉对账防伪造；门禁跑在隔离快照里不受并行会话脏文件污染
+- **实测验收门禁** — 收口时（flow done / archive）CLI 亲自执行 test/lint 与自报对账，不符即阻断回滚；docHash 重算 + git 证据交叉对账防伪造；门禁跑在隔离快照里不受并行会话脏文件污染
 - **持久账本 + 断点恢复** — SQLite 单一进度源，进度/决策/审批答复全落库，跨会话跨天续跑；quicklog 四字段结构化台账
 - **跨仓变更管理** — task 卡声明 `repo:` 字段，跨仓同构 worktree 隔离，base 锚快照，apply 不覆盖用户在途改动
 
 **确定性对账层（机械核验，零模型轮次）**
-- **范围对账** — 计划改动 × 实际改动三态对账（planned/unplanned/untouched），execute/verify/archive 三处收尾注入
+- **范围对账** — 计划改动 × 实际改动三态对账（planned/unplanned/untouched），execute/archive 收尾与 flow done 注入
 - **API 契约矩阵** — provider/consumer 识别、endpoint 工件提取、前后端 API parity 对账
 - **文档一致性棘轮** — 源码引用真实性校验（HEAD 模式），失败数只降不升
 - **noAI 下沉 / IR 事实层** — 机械轮次下沉 CLI（骨架预生成、注入、代算对账），判断层留给 agent；同一契约清单事前渲染预览、事后引擎核验
