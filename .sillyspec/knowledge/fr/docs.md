@@ -2880,3 +2880,143 @@ created_at: 2026-10-15T09:21:13.934Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-11-29-hook-thin-flow-passthrough/requirements.md#FR-06
 最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
+
+## FR-docs-165 活跃变更处于 brainstorm/plan/archive/scan 阶段时，主仓写源码与 Bash 非只读命令的拦截提示为该阶段的 STAGE_HINTS 提示，不再是「没有检测到活跃的 SillySpec 流程」
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：brainstorm 阶段；Bash 同理；plan / archive / scan 各自命中
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-01
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-01
+  tests: test/worktree-guard-thin-flow.test.mjs「[6] brainstorm/plan/archive/scan 阶段提示命中（不再是 (none)）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
+
+## FR-docs-166 有 execute 或 quick 活跃变更时，readCurrentStage 仍优先返回 execute/quick，主仓写源码的拦截路径与提示与改前逐字一致
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：execute 优先于更新的 brainstorm
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-02
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-02
+  tests: test/worktree-guard-thin-flow.test.mjs「[7] execute 优先于更新的 brainstorm 活跃变更」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
+
+## FR-docs-167 无任何 active 变更时仍返回 null、提示为既有 (none) 条目原文
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-03
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-03
+  tests: test/worktree-guard-thin-flow.test.mjs「3a 无 active 变更：原 (none) 提示不变」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
+
+## FR-docs-168 thin 变更判定行为完全不变：已批准 thin 主仓写源码放行、未批准提示指向 flow approve，tier=thick 不触发 thin 新提示
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：thin 已批准放行 / 未批准新提示；tier=thick 不触发 thin 新提示
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-04
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-04
+  tests: test/worktree-guard-thin-flow.test.mjs「[1] 已批准放行／[2] 未批准新提示／2c2 tier=thick 不触发 thin 新提示」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
+
+## FR-docs-169 fail-closed 不变：sillyspec.db 缺失或损坏时读阶段为 null，源码写拦截不误放行
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-05
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-05
+  tests: test/worktree-guard-thin-flow.test.mjs「4c DB 损坏：已批准 flow-state 不生效，拦截（fail-closed）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
+
+## FR-docs-170 STAGE_HINTS 补齐 db 真实存在但缺条目的 scan 与 thin 两个键，避免这两类活跃变更仍落到 (none)
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-06
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-06
+  tests: test/worktree-guard-thin-flow.test.mjs「[6] scan/thin 条目存在且非 (none) 内容」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
+
+## FR-docs-171 文档同步：worktree-and-guard.md 阶段门禁节说明阶段读取改为 execute/quick 优先否则 newest 真实阶段，并更新 updated_at
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-07
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+## FR-docs-172 测试：既有六个 worktree-guard 测试零改动全绿；worktree-guard-thin-flow.test.mjs 的 3b/3c/2c2 三条按新行为更新（它们此前刻意钉死了改前 (none) 行为）
+变更：2026-11-29-hook-stage-hint-readstage-fix
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-hook-stage-hint-readstage-fix/requirements.md#FR-08
+最近确认：e940fa98f34930a33b6b105ca026ded5845dcfc9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-hook-stage-hint-readstage-fix:flow:测试绑定FR-08
+  tests: test/worktree-guard-thin-flow.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-hook-stage-hint-readstage-fix
+  status: active
