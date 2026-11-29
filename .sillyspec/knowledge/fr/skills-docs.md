@@ -1778,3 +1778,31 @@ created_at: 2026-10-15T01:21:44.811Z
 - 场景：自定义 spec-dir 的备份同样被忽略 — Given 用户以 `--spec-dir foo/spec` 运行，备份落为 `foo/spec.local.yaml.bak`；When 执行 `git check-ignore -v foo/spec.local.yaml.bak`；Then 退出码 0
 全文：.sillyspec/changes/archive/2026-11-29-cred-bak-ignore/requirements.md#FR-03
 最近确认：8de7b4369617ab6b2f42a6605da25ea78cca7ff4
+
+## FR-skills-docs-100 npm pack --dry-run 解压体积从 17.54 MB 降至约 8 MB（排除约 9.7 MB 非运行时资产）
+变更：2026-11-29-npm-pack-slim
+状态：active
+摘要：打包实测
+全文：.sillyspec/changes/archive/2026-11-29-npm-pack-slim/requirements.md#FR-01
+最近确认：06797423cbb891c885582f06ba9b057e6a1ff99b
+
+## FR-skills-docs-101 清单不含 eval/ round4/ attachments/ asset-audit-2026-09-20/ r7-test-env/ .scratch/ quicklog/ .husky/ .agents/ .github/ 及上述杂项文件
+变更：2026-11-29-npm-pack-slim
+状态：active
+摘要：清单核对
+全文：.sillyspec/changes/archive/2026-11-29-npm-pack-slim/requirements.md#FR-02
+最近确认：06797423cbb891c885582f06ba9b057e6a1ff99b
+
+## FR-skills-docs-102 运行时必需面仍在包内：src/ bin/ templates/ assets/ packages/ .claude/skills/ package.json README.md logo.jpg
+变更：2026-11-29-npm-pack-slim
+状态：active
+摘要：必需面在场
+全文：.sillyspec/changes/archive/2026-11-29-npm-pack-slim/requirements.md#FR-03
+最近确认：06797423cbb891c885582f06ba9b057e6a1ff99b
+
+## FR-skills-docs-103 用户项目 init 依赖面（templates/、.claude/skills/、assets/command-cards/）不受影响
+变更：2026-11-29-npm-pack-slim
+状态：active
+摘要：init 依赖面仍在
+全文：.sillyspec/changes/archive/2026-11-29-npm-pack-slim/requirements.md#FR-04
+最近确认：06797423cbb891c885582f06ba9b057e6a1ff99b
