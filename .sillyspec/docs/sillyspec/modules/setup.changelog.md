@@ -49,3 +49,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-26 | 2026-11-26-verify-skip-switch | 验证阶段加跳过开关先止血 |
 | 2026-11-27 | 2026-11-27-changes-dir-platform-default | 2026-11-27-changes-dir-platform-default |
 | 2026-11-29 | 2026-11-29-init-ignore-cred-bak | sillyspec init 项目忽略面补凭据备份 |
+| 2026-11-29 | 2026-11-29-verify-retire-template-cards | verify 退役补遗，init 模板与命令卡收敛四阶段 |

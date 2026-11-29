@@ -2853,3 +2853,98 @@ created_at: 2026-09-20T18:20:21.442Z
   confirmed_at: null
   source_change: 2026-11-29-init-ignore-cred-bak
   status: active
+
+## FR-setup-164 templates/agents-instruction.md 选道表完整流程行与 AGENTS.md 同口径：四阶段 run brainstorm → plan → execute → archive 且含「verify 已退役」，全文不含「execute → verify → archive」
+变更：2026-11-29-verify-retire-template-cards
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-template-cards/requirements.md#FR-01
+最近确认：4230ec778f67095665aa48b4e98b1e60dfc910e9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-template-cards:flow:测试绑定FR-01
+  tests: test/verify-retire-template-cards.test.mjs「模板选道表完整流程行与 AGENTS.md 逐字同款且全文无 execute → verify → archive」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-template-cards
+  status: active
+
+## FR-setup-165 SKILL.md 的 description 与「完整工作流」段三行流程链均为 brainstorm → plan → execute → archive 四阶段，不含 verify 节点
+变更：2026-11-29-verify-retire-template-cards
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-template-cards/requirements.md#FR-02
+最近确认：4230ec778f67095665aa48b4e98b1e60dfc910e9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-template-cards:flow:测试绑定FR-02
+  tests: test/verify-retire-template-cards.test.mjs「SKILL.md description 与完整工作流三行流程链均为四阶段」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-template-cards
+  status: active
+
+## FR-setup-166 assets/command-cards/flow.md「何时用」段的完整流程指路改四阶段，不含「五阶段」
+变更：2026-11-29-verify-retire-template-cards
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-template-cards/requirements.md#FR-03
+最近确认：4230ec778f67095665aa48b4e98b1e60dfc910e9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-template-cards:flow:测试绑定FR-03
+  tests: test/verify-retire-template-cards.test.mjs「flow 命令卡完整流程指路为四阶段、不含五阶段」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-template-cards
+  status: active
+
+## FR-setup-167 assets/command-cards/run-verify.md 删除；src/command-cards.js COMMAND_CARD_NAMES 移除 run-verify；test/command-cards.test.mjs 与 test/push-skill.test.mjs 通过
+变更：2026-11-29-verify-retire-template-cards
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-template-cards/requirements.md#FR-04
+最近确认：4230ec778f67095665aa48b4e98b1e60dfc910e9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-template-cards:flow:测试绑定FR-04
+  tests: test/command-cards.test.mjs「资产在列遍历」 | test/push-skill.test.mjs「COMMAND_CARD_NAMES 注册含 push」 | test/verify-retire-template-cards.test.mjs「run-verify 命令卡已删且 COMMAND_CARD_NAMES 不含 run-verify」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-template-cards
+  status: active
+
+## FR-setup-168 test/final-four-fixes.test.mjs ③ 证据门 e2e 随 verify 契约注销适配——回执决定性语义改由 checkIntegrationEvidence × resolveChangeRisk 函数级守护，测试全绿
+变更：2026-11-29-verify-retire-template-cards
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-29-verify-retire-template-cards/requirements.md#FR-05
+最近确认：4230ec778f67095665aa48b4e98b1e60dfc910e9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-verify-retire-template-cards:flow:测试绑定FR-05
+  tests: test/final-four-fixes.test.mjs「e2e：回执让 deployment-critical 证据门通过」 | test/final-four-fixes.test.mjs「对照：缺回执同样措辞被拦（回执是决定性信号）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-verify-retire-template-cards
+  status: active
