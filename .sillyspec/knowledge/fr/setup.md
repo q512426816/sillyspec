@@ -2796,3 +2796,60 @@ created_at: 2026-09-20T18:20:21.442Z
   confirmed_at: null
   source_change: 2026-11-23-worktree-fallback-consent
   status: active
+
+## FR-setup-161 src/init.js 的 buildSillyspecIgnoreRules 对 platform/never/repo 三值返回的规则集均含 *.local.yaml.bak
+变更：2026-11-29-init-ignore-cred-bak
+状态：active
+摘要：三值均含
+全文：.sillyspec/changes/archive/2026-11-29-init-ignore-cred-bak/requirements.md#FR-01
+最近确认：bb54fca8b86f3c92ff11364d03096daac898c2e6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-init-ignore-cred-bak:flow:测试绑定FR-01
+  tests: test/init-doctor-doc-tracking.test.mjs「FR-01 ignoreRules 三值均含 *.local.yaml.bak」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-init-ignore-cred-bak
+  status: active
+
+## FR-setup-162 sillyspec init 为用户项目生成的 .gitignore 含 *.local.yaml.bak 行
+变更：2026-11-29-init-ignore-cred-bak
+状态：active
+摘要：新项目首次写入；既有 .gitignore 幂等追加
+全文：.sillyspec/changes/archive/2026-11-29-init-ignore-cred-bak/requirements.md#FR-02
+最近确认：bb54fca8b86f3c92ff11364d03096daac898c2e6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-init-ignore-cred-bak:flow:测试绑定FR-02
+  tests: test/init-doctor-doc-tracking.test.mjs「FR-01 ignoreRules 三值均含 *.local.yaml.bak」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-init-ignore-cred-bak
+  status: active
+
+## FR-setup-163 test/init-doctor-doc-tracking.test.mjs 新增断言覆盖该规则，跑绿且既有 FR-03 断言不回归
+变更：2026-11-29-init-ignore-cred-bak
+状态：active
+摘要：测试跑绿
+全文：.sillyspec/changes/archive/2026-11-29-init-ignore-cred-bak/requirements.md#FR-03
+最近确认：bb54fca8b86f3c92ff11364d03096daac898c2e6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-29-init-ignore-cred-bak:flow:测试绑定FR-03
+  tests: test/init-doctor-doc-tracking.test.mjs「FR-03① ignoreRules：platform/never 追加 changes 行、repo 不追加、既有规则恒在」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-29-init-ignore-cred-bak
+  status: active

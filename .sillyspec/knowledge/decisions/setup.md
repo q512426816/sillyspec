@@ -105,3 +105,12 @@ supersedes：D-005@v1
 文件：assets/command-cards/flow.md, src/flow.js, test/flow-checkpoints.test.mjs, test/flow-order-canon.test.mjs
 最近确认：a556e11727995f1b448dbe20ffeb2a6b4cb7bbea
 理由：轻量变更目前没有完整流程的 wait 机制（`run <stage> --wait --json`），断点①②③只提示「把结果给用户看」，Agent 于是用纯文字提问等回复。本变更只在教导面（CLI 输出文案 + skill + 命令卡）补强约束：凡向用户征询确认/选择，必须用 AskUserQuestion 工具呈现选项，禁止纯文字问答。 改动面四处：`src/flow.js` 主 start 横幅（断点①、【你要做的】、三断点纪律、恢复简报）与 adopt 路径断点①；`assets/command-cards/flow.md` 的断点①说明；`.claude/skills/sillyspec-flow/SKILL.md` 断点①段落；两测试文件补文案断言。不改流程状态机、不新增 CLI 参数、不新增 JSON 契约。
+
+## D-setup-005@v1 2026-11-29-init-ignore-cred-bak——在 `src/init.js` 的 `buildSillyspecIgnoreRules` 规则数组里追加一项 `'*.local.yaml.bak'`（src
+状态：implemented
+变更：2026-11-29-init-ignore-cred-bak
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-29-init-ignore-cred-bak/design.md
+文件：src/init.js, test/init-doctor-doc-tracking.test.mjs
+最近确认：bb54fca8b86f3c92ff11364d03096daac898c2e6
+理由：在 `src/init.js` 的 `buildSillyspecIgnoreRules` 规则数组里追加一项 `'*.local.yaml.bak'`（src/init.js:284-291）。该函数是 `sillyspec init` 给用户项目写 `.gitignore` 的唯一规则源（src/init.js:428），追加后用户项目初始化即获得与 sillyspec 本仓一致的凭据备份忽略面。本仓的 `.gitignore`/`.npmignore` 已由 8de7b436 覆盖，本变更只补用户项目侧这一半，不动 sync.js（泄漏面在落点不在产生点）。

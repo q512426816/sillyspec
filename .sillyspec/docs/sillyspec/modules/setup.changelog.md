@@ -48,3 +48,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-23 | 2026-11-23-worktree-fallback-consent | 主仓 worktree 降级改显式同意 |
 | 2026-11-26 | 2026-11-26-verify-skip-switch | 验证阶段加跳过开关先止血 |
 | 2026-11-27 | 2026-11-27-changes-dir-platform-default | 2026-11-27-changes-dir-platform-default |
+| 2026-11-29 | 2026-11-29-init-ignore-cred-bak | sillyspec init 项目忽略面补凭据备份 |
