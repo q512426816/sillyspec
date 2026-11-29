@@ -745,6 +745,14 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       // 保留，机器只补缺件与绑定面。无产物 = 真 legacy 既有变更，维持原拒收。
       const hasBsArtifacts = existsSync(join(changeDir, 'proposal.md')) || existsSync(join(changeDir, 'design.md'))
       if (hasBsArtifacts) {
+        // 防归档残留误收编（2026-11-29-flow-robustness）：同名变更已归档（changes/archive/<name>
+        // 在场=归档物理真相，与 DB status=archived 同步产生）时，changes/<name> 的残留目录不应
+        // 重入 brainstorm 收编——否则静默覆盖 baseline_commit（写当前 HEAD）与标题（本仓 2026-11-29
+        // 实证：重入后标题被改、baseline 由 84056e8e 改为 34b53409）。真预段（无归档目录）照常收编。
+        if (existsSync(join(changesDir, 'archive', change))) {
+          console.error(`❌ 变更「${change}」已归档（changes/archive/${change} 在场）——残留目录不应重入头脑风暴收编（会覆盖归档锚点与标题），请换一个新变更名重新立项。`)
+          process.exit(2)
+        }
         // 预段反馈闭环（2026-10-14-prestage-consent-gate）：走了头脑风暴预段=选道正确，
         // 消费 route-hindsight 标记（同意门的一次性豁免在这里用掉，无声明 flag 也放行）
         try {
@@ -3431,6 +3439,23 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     return i !== -1 && i + 1 < rest.length ? rest[i + 1] : null
   }
   const hasFlag = (name) => rest.includes(name)
+  // 未知 flag 提示（2026-11-29-flow-robustness）：cmdFlow 用 getFlag/hasFlag 取已知 flag，此前
+  // 拼错 flag（如 --turboo）被静默忽略、按非预期形态执行。此处按已知 flag 并集打可见 warning——
+  // 与 run/push 的 exit 2 有意区分（flow flag 形态多、随版本演进，漏登记会硬拦正常用法；
+  // advisory 只提示不阻断，误报代价仅一行）。`--xxx=value` 取 '=' 前 flag 名比对。
+  {
+    const KNOWN_FLOW_FLAGS = new Set([
+      '--change', '--input', '--title', '--thick', '--with-tasks', '--no-prestage', '--turbo',
+      '--no-review', '--review', '--upgrade-thick', '--autopilot', '--user-confirmed', '--self-approved',
+      '--reason', '--json', '--spec-root', '--spec-dir', '--runtime-root', '--accept-dirty-gap',
+      '--accept-empty-face', '--accept-orphan-face', '--accept-unmapped', '--allow-batch-tick',
+      '--freeze-dirty', '--refreeze', '--by', '--help', '-h',
+    ])
+    const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
+    if (_unknownFlags.length > 0) {
+      console.warn(`⚠️ 未识别的 flow 参数（已忽略）：${[...new Set(_unknownFlags)].join('、')}——已知参数见 sillyspec flow --help`)
+    }
+  }
   let specBase
   try {
     const { resolvePlatformSpecDir } = await import('./progress.js')
