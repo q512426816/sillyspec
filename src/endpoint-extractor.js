@@ -20,8 +20,21 @@ import { execSync } from 'child_process'
  * 静默漏 → endpoints.json artifact 与 live 扫描双失真 → probe5 missingBackend 误报（11 个
  * 存量端点）。装饰器匹配改为全文正则（`\s*` 天然跨换行），行号取起始行。
  */
-function lineOfIndex(content, index) {
-  return content.slice(0, index).split('\n').length
+export function makeLineCounter(content) {
+  // 2026-11-30-endpoint-scan-fixes：一次扫描换行位置后 O(log n) 查询——旧实现每个匹配
+  // slice(0,index).split('\n') 全文切片，匹配数×文件长为二次方。每文件建一次计数器。
+  const nl = []
+  for (let i = 0; i < content.length; i++) if (content.charCodeAt(i) === 10) nl.push(i)
+  return (idx) => {
+    let lo = 0
+    let hi = nl.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (nl[mid] < idx) lo = mid + 1
+      else hi = mid
+    }
+    return lo + 1
+  }
 }
 
 /**
@@ -73,6 +86,7 @@ function stripCommentsKeepLength(content) {
  */
 export function extractFastApiEndpoints(filePath) {
   const content = readFileSync(filePath, 'utf8')
+  const lineAt = makeLineCounter(content)
   const lines = content.split('\n')
   const endpoints = []
 
@@ -97,7 +111,7 @@ export function extractFastApiEndpoints(filePath) {
       method: m[1].toUpperCase(),
       path: routerPrefix + m[2],
       source: filePath,
-      line: lineOfIndex(content, m.index),
+      line: lineAt(m.index),
     })
   }
 
@@ -120,6 +134,7 @@ export function extractExpressEndpoints(filePath) {
   // 替换注释区为空格（换行保留）：字符串字面量不动（真路由在字符串里），索引/行号零漂移，
   // 下游 lineOfIndex/正则全兼容。
   const content = stripCommentsKeepLength(rawContent)
+  const lineAt = makeLineCounter(content) // 2026-11-30-endpoint-scan-fixes：每文件一次换行扫描
   const lines = content.split('\n')
   const endpoints = []
 
@@ -135,7 +150,7 @@ export function extractExpressEndpoints(filePath) {
   const routeRe = /\b(?:app|router)\.(get|post|put|delete|patch)\s*\(\s*["'`]([^"'`]*)["'`]/gi
   let m
   while ((m = routeRe.exec(content)) !== null) {
-    endpoints.push({ method: m[1].toUpperCase(), path: routerPrefix + m[2], source: filePath, line: lineOfIndex(content, m.index) })
+    endpoints.push({ method: m[1].toUpperCase(), path: routerPrefix + m[2], source: filePath, line: lineAt(m.index) })
   }
 
   // 链式 .route(path).get(h).put(h) —— 同行所有 method 配上 path（跨行链式不扩面，维持逐行）
@@ -180,12 +195,12 @@ export function extractSpringEndpoints(filePath) {
   const shortRe = /@(Get|Post|Put|Delete|Patch)Mapping\s*\(\s*(?:value\s*=\s*)?["'`]([^"'`]+)["'`]/gi
   let m
   while ((m = shortRe.exec(content)) !== null) {
-    endpoints.push({ method: methodMap[m[1].toLowerCase()], path: classPrefix + m[2], source: filePath, line: lineOfIndex(content, m.index) })
+    endpoints.push({ method: methodMap[m[1].toLowerCase()], path: classPrefix + m[2], source: filePath, line: lineAt(m.index) })
   }
   // 旧形式全文匹配（[^)]*? 字符类可跨行，`@RequestMapping(\n value="/p",\n method=…)` 随全文化一并覆盖）
   const oldRe = /@RequestMapping\s*\(\s*(?:value\s*=\s*)?["'`]([^"'`]+)["'`][^)]*?method\s*=\s*RequestMethod\.(\w+)/gi
   while ((m = oldRe.exec(content)) !== null) {
-    endpoints.push({ method: m[2].toUpperCase(), path: classPrefix + m[1], source: filePath, line: lineOfIndex(content, m.index) })
+    endpoints.push({ method: m[2].toUpperCase(), path: classPrefix + m[1], source: filePath, line: lineAt(m.index) })
   }
 
   return endpoints
@@ -203,6 +218,7 @@ export function extractSpringEndpoints(filePath) {
  */
 export function extractMountPrefixes(filePath) {
   const content = readFileSync(filePath, 'utf8')
+  const lineAt = makeLineCounter(content)
   const prefixes = []
   for (const m of content.matchAll(/\.include_router\s*\([^)]*?prefix\s*=\s*["'`]([^"'`]+)["'`]/g)) {
     prefixes.push(m[1])
@@ -220,9 +236,10 @@ const BACKEND_DIR_EXCLUDE = [
   /^__pycache__$/, /^node_modules$/, /^\.venv$/, /^venv$/, /^\.git$/, /^\.gradle$/,
   /^\.claude$/, /^\.vscode$/, /^\.idea$/, /^\.cursor$/, /^\.next$/, /^\.nuxt$/,
   /^\.output$/, /^\.turbo$/, /^\.parcel-cache$/, /^coverage$/,
-  /^\.sillyspec$/, /^\.worktrees$/, /^\.d\.ts$/,
+  /^\.sillyspec$/, /^\.worktrees$/,
   /^(dist|build|target|out)$/i,
-  /test/i,
+  // 2026-11-30-endpoint-scan-fixes：/test/i 误排 latest/attestation/contest 等整目录——改整段全等
+  /^(test|tests|__tests__|e2e)$/,
 ]
 
 /**
@@ -243,6 +260,7 @@ export function scanMountPrefixes(dir, opts = {}) {
         walk(full)
       } else if (entry.isFile()) {
         const ext = extname(entry.name).toLowerCase()
+        if (entry.name.endsWith('.d.ts')) continue // 2026-11-30-endpoint-scan-fixes：声明文件不是路由实现
         if (ext !== '.py' && ext !== '.js' && ext !== '.ts') continue
         try {
           for (const p of extractMountPrefixes(full)) prefixes.add(p)
@@ -278,7 +296,7 @@ export function scanBackendEndpoints(dir, opts = {}) {
         const ext = extname(entry.name).toLowerCase()
         try {
           if (ext === '.py') results.push(...extractFastApiEndpoints(full))
-          else if (ext === '.js' || ext === '.ts') results.push(...extractExpressEndpoints(full))
+          else if ((ext === '.js' || ext === '.ts') && !entry.name.endsWith('.d.ts')) results.push(...extractExpressEndpoints(full))
           else if (ext === '.java') results.push(...extractSpringEndpoints(full))
         } catch {}
       }
@@ -304,6 +322,7 @@ export function scanBackendEndpoints(dir, opts = {}) {
  */
 export function extractFrontendApiCalls(filePath) {
   const content = readFileSync(filePath, 'utf8')
+  const lineAt = makeLineCounter(content)
   const lines = content.split('\n')
   const results = []
 
