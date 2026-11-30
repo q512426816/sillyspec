@@ -28,6 +28,7 @@ import { createHash } from 'crypto'
 import { IR_STRICT_SINCE } from './constants.js'
 import { gitQuiet } from './git-helper.js'
 import { resolveRuntimeRoot } from './run/shared.js'
+import { isCodeFaceFile } from './run/code-face-key.js'
 import { unquoteYamlScalar } from './yaml-scalar-unquote.js'
 import { collectTouchedExportSymbols, namedImportEvidence, DEPS_SYMBOL_NARROW_HUB_MIN } from './deps-symbol-narrow.js'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, appendFileSync } from 'fs'
@@ -1135,8 +1136,9 @@ export function discoverModuleDependentTests({ cwd, changedFiles, coveredCommand
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return withAttribution ? { files: [], attribution: {}, hitCountBySrc: {} } : []
   const norm = (p) => String(p).replace(/\\/g, '/')
   const changedAll = [...new Set(changedFiles.map(norm))]
-  // 代码面：非测试文件本身（JS/TS + Python 源——deps-auto 泛化，不再限定 src/ 前缀与自家目录形态）
-  const changedSrc = changedAll.filter(p => !isTestFilePath(p) && /\.(js|mjs|cjs|ts|tsx|py)$/.test(p))
+  // 代码面（2026-11-30-code-face-reverse）：反向口径 isCodeFaceFile——凡非 .sillyspec/docs/*.md
+  // 即代码面（Dart/.m/.sql/.sh/Go 等不再被扩展名白名单漏判为「零代码面」跳过实测）。
+  const changedSrc = changedAll.filter(p => !isTestFilePath(p) && isCodeFaceFile(p))
   const changedTests = changedAll.filter(p => isTestFilePath(p))
   if (changedSrc.length === 0 && changedTests.length === 0) return withAttribution ? { files: [], attribution: {}, hitCountBySrc: {} } : []
   const covered = coveredCommands.filter(Boolean).join(' ')

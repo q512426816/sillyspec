@@ -43,6 +43,16 @@ export function isNonCodePath(p) {
 }
 
 /**
+ * 代码面文件判据（2026-11-30-code-face-reverse 单源）：非 isNonCodePath 即视为代码面。
+ * 反向口径——不枚举语言/扩展名（Dart/.m/.sql/.sh/Go/Lua… 皆入），只排除 .sillyspec/、docs/、
+ * *.md 规范面；与 AGENTS 规约 00「不锁死开发语言/框架」对齐。quick 实测门与 verify-postcheck
+ * 依赖面共用本判据（旧扩展名白名单已退役出判定面）。
+ */
+export function isCodeFaceFile(p) {
+  return typeof p === 'string' && p.length > 0 && !isNonCodePath(p);
+}
+
+/**
  * porcelain 行过滤为「代码面」（原 green-cache.js 实现迁入，语义不变）：
  * rename 行「old -> new」两侧任一是文档面即整行剔除（防 rename 伪装穿透）；排序保序。
  */

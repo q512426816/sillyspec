@@ -14,6 +14,7 @@
 import { join, dirname } from 'node:path'
 import { existsSync, readFileSync, readdirSync, cpSync, rmSync, renameSync } from 'node:fs'
 import { parsePorcelainPath, safeGit } from './shared.js'
+import { isCodeFaceFile } from './code-face-key.js'
 import { collectRecentForeignDelivery, detectAssertionRewrites, readSemanticGuardEnabled } from '../semantic-guard.js'
 
 /**
@@ -495,9 +496,9 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   // 仓根 src/、test/ 前缀——monorepo 子包（<pkg>/src/**、backend/app/**.py）全漏。
   // 新口径双通道，方向取「宁可多跑不可漏跑」（门禁漏跑=静默放行，多跑只是费一次实测），
   // 常量已提为模块级 CODE_PATH_SEGMENT_RE / CODE_EXTENSION_RE（advisory 同口径复用）。
-  const codeFiles = files.filter(
-    (f) => typeof f === 'string' && (CODE_PATH_SEGMENT_RE.test(f) || CODE_EXTENSION_RE.test(f)),
-  )
+  // 2026-11-30-code-face-reverse：反向口径——非 .sillyspec/docs/*.md 即代码面（不枚举语言）。
+  // 旧扩展名白名单把 Dart/.m/.sql/.sh/Lua 等判纯 doc 静默 SKIP 实测门（AGENTS 规约 00 违规形态）。
+  const codeFiles = files.filter(isCodeFaceFile)
   if (files.length === 0) {
     return { action: 'skip', failed: [], reason: `无变更文件清单（${fileSource}口径均空——brownfield 无 guard 或空审计），跳过`, test: null, lint: null, metrics: null, metricsRoutes: null }
   }
