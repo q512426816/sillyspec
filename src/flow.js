@@ -1371,6 +1371,66 @@ export function remainingSubstepsAtFail({ snapshotSubsteps = {}, doneList = [], 
   return SUBSTEPS.filter((k) => k !== failed && snapshotSubsteps?.[k] !== 'done' && !doneNow.has(k))
 }
 
+/**
+ * 绑定空槽自动补全（2026-11-30-flow-autobind-runtime-root）：从 `<runtimeRoot>/verify-runs`
+ * 最近 3 个测试结果的 command 提取测试文件，补 v1 槽（`<!--AGENT:测试绑定` 后空行）与 v2
+ * 待填行（`FR-NN: （待填…）`），原子写回 requirements.md。旧实现内联在 cmdFlowDone 并引用
+ * 未声明 platformOpts——ReferenceError 被 fail-soft 吞掉，整块永不执行；抽函数后失败可见、
+ * 可直测。返回补全数（0=无可补/异常，调用方走未作答拒收兜底）。
+ * @param {{ runtimeRoot: string, changeDir: string }} opts
+ * @returns {Promise<number>}
+ */
+export async function autoFillRequirementBindings({ runtimeRoot, changeDir }) {
+  try {
+    const runsDir = join(runtimeRoot, 'verify-runs')
+    const testFiles = new Set()
+    if (existsSync(runsDir)) {
+      const runs = readdirSync(runsDir).sort().reverse()
+      for (const rd of runs.slice(0, 3)) {
+        const tr = join(runsDir, rd, 'test-result.json')
+        if (!existsSync(tr)) continue
+        try {
+          const j = JSON.parse(readFileSync(tr, 'utf8'))
+          // 从 command 解析测试文件路径（匹配 test_*.py / *.test.ts / *.spec.tsx 等）
+          const cmd = String(j.command || '')
+          for (const fm of cmd.matchAll(/([\w\/\\.-]+\.\w{1,5})/g)) {
+            if (/test|spec/i.test(fm[1])) testFiles.add(fm[1].replace(/\\/g, '/'))
+          }
+          if (testFiles.size > 0) break
+        } catch { /* 单个 run 结果坏 → 尝试下一个 */ }
+      }
+    }
+    if (testFiles.size === 0) return 0
+    const reqPath = join(changeDir, 'requirements.md')
+    const lines = readFileSync(reqPath, 'utf8').split('\n')
+    const bindingLine = [...testFiles].slice(0, 3).join('、')
+    let filled = 0
+    for (let li = 0; li < lines.length - 1; li++) {
+      if (/^<!--\s*AGENT:测试绑定/.test(lines[li]) && !lines[li + 1].trim()) {
+        lines[li + 1] = bindingLine
+        filled++
+        li++
+      }
+    }
+    // v2 纯文本绑定行（2026-10-04-thin-docs-v2）：`FR-NN: （待填…）` → 测试结果补全
+    for (let li = 0; li < lines.length; li++) {
+      const bm = lines[li].match(/^(FR-\d{2}: )（待填[^）]*）\s*$/)
+      if (bm) {
+        lines[li] = bm[1] + bindingLine
+        filled++
+      }
+    }
+    if (filled > 0) {
+      const { writeAtomicSync } = await import('./fs-atomic.js')
+      writeAtomicSync(reqPath, lines.join('\n'))
+      console.log(`✅ [自动绑定] ${filled} 个空绑定槽已从测试结果补全（${bindingLine.slice(0, 60)}）——agent 可覆盖`)
+    }
+    return filled
+  } catch {
+    return 0 // fail-soft：自动补全不可用不阻断（未作答门兜底）
+  }
+}
+
 export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
@@ -2007,53 +2067,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const { verifyRequirementBindings: _vrb } = await import('./flow-draft.js')
     let _rb = _vrb({ changeDir })
     if (_rb.applicable && _rb.emptySlots.length > 0) {
+      // 2026-11-30-flow-autobind-runtime-root：改用本函数已解析的 runtimeRoot（原 platformOpts
+      // 未声明 → ReferenceError 被吞 → 整块永不执行）；逻辑抽为可直测函数。
       let _autoFilled = 0
       try {
-        const _runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
-        const _runsDir = join(_runtimeRoot, 'verify-runs')
-        let _testFiles = new Set()
-        if (existsSync(_runsDir)) {
-          const _runs = readdirSync(_runsDir).sort().reverse()
-          for (const _rd of _runs.slice(0, 3)) {
-            const _tr = join(_runsDir, _rd, 'test-result.json')
-            if (!existsSync(_tr)) continue
-            try {
-              const _j = JSON.parse(readFileSync(_tr, 'utf8'))
-              // P1 修复：从 command 解析测试文件路径（匹配 test_*.py / *.test.ts / *.spec.tsx 等）
-              const _cmd = String(_j.command || '')
-              for (const _fm of _cmd.matchAll(/([\w\/\\.-]+\.\w{1,5})/g)) {
-                if (/test|spec/i.test(_fm[1])) _testFiles.add(_fm[1].replace(/\\/g, '/'))
-              }
-              if (_testFiles.size > 0) break
-            } catch {}
-          }
-        }
-        if (_testFiles.size > 0) {
-          const _reqPath = join(changeDir, 'requirements.md')
-          const _lines = readFileSync(_reqPath, 'utf8').split('\n')
-          const _bindingLine = [..._testFiles].slice(0, 3).join('、')
-          for (let _li = 0; _li < _lines.length - 1; _li++) {
-            if (/^<!--\s*AGENT:测试绑定/.test(_lines[_li]) && !_lines[_li + 1].trim()) {
-              _lines[_li + 1] = _bindingLine
-              _autoFilled++
-              _li++
-            }
-          }
-          // v2 纯文本绑定行（2026-10-04-thin-docs-v2）：`FR-NN: （待填…）` → 测试结果补全
-          for (let _li = 0; _li < _lines.length; _li++) {
-            const _bm = _lines[_li].match(/^(FR-\d{2}: )（待填[^）]*）\s*$/)
-            if (_bm) {
-              _lines[_li] = _bm[1] + _bindingLine
-              _autoFilled++
-            }
-          }
-          if (_autoFilled > 0) {
-            const { writeAtomicSync } = await import('./fs-atomic.js')
-            writeAtomicSync(_reqPath, _lines.join('\n'))
-            console.log(`✅ [自动绑定] ${_autoFilled} 个空绑定槽已从测试结果补全（${_bindingLine.slice(0, 60)}）——agent 可覆盖`)
-            _rb = _vrb({ changeDir })
-          }
-        }
+        _autoFilled = await autoFillRequirementBindings({ runtimeRoot, changeDir })
+        if (_autoFilled > 0) _rb = _vrb({ changeDir })
       } catch { /* 自动补全 fail-soft */ }
       if (_rb.applicable && _rb.emptySlots.length > 0 && _autoFilled === 0) {
         console.error(`❌ 需求测试绑定未作答：requirements.md ${_rb.emptySlots.length} 处（${_rb.emptySlots.slice(0, 4).join('、')}${_rb.emptySlots.length > 4 ? ' 等' : ''}）`)
