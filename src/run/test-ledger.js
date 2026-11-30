@@ -11,9 +11,11 @@
  *   ③ 严格全等——key 为三键分量的 sha256 串比对，无模糊匹配、无时间窗放宽。
  *
  * **三键定义**：
- *   - codeFingerprint：{ head, dirtyDigest }——HEAD commit + porcelain 未提交摘要（路径+内容
- *     hash 归一）。与 verify-quality-scan 的代码指纹同思想（P0-1 先例），本模块独立实现不耦合
- *     （quality-scan 是 noAI 步→verify 门单向，本账本多消费点）。
+ *   - codeFingerprint：{ head, dirtyDigest }——HEAD commit + 未提交摘要（porcelain 路径行
+ *     **加脏文件内容**：git diff HEAD 补丁 + 未跟踪文件内容。2026-11-30-test-ledger-content-ttl：
+ *     旧口径只哈希 porcelain 行，同路径内容变化不换键 → test 过、lint 败后改同一脏文件修，
+ *     重跑命中旧账本跳过测试直达归档=假绿）。与 verify-quality-scan 的代码指纹同思想（P0-1
+ *     先例），本模块独立实现不耦合（quality-scan 是 noAI 步→verify 门单向，本账本多消费点）。
  *   - testSet（**v2**，P0 修正——fr-test-binding 方案 §3.5 立项前置）：{ runPlan, configDigest,
  *     testFaceDigest }——runPlan=[{ runner, files }]（runner=实解命令，resolveTestSetIdentity
  *     经 extractTestCommand 单一解析源解析，调用方不再传字面量；files=段级选中集合，residual
@@ -45,6 +47,55 @@ import { writeAtomicSync } from '../fs-atomic.js'
 import { extractTestCommand } from '../verify-postcheck.js'
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
+
+/**
+ * 账本时效（2026-11-30-test-ledger-content-ttl）：条目超过 TTL 不再复用——防环境/依赖漂移
+ * 下的陈旧绿被无限期复用。SILLYSPEC_TEST_LEDGER_TTL_MS 可覆盖（0=禁用时效，仅供逃生）。
+ */
+export const LEDGER_TTL_MS = 30 * 60 * 1000
+/** 未跟踪文件内容摘要单文件上限：超过退化为 size+mtime（防大二进制整读） */
+const MAX_UNTRACKED_HASH_BYTES = 2 * 1024 * 1024
+
+function isIgnoredDirtyPath(p, ignore) {
+  if (ignore.has(p)) return true
+  for (const f of ignore) {
+    if (p.startsWith(f.endsWith('/') ? f : f + '/')) return true
+    if (p.endsWith('/') && f.startsWith(p)) return true
+  }
+  return false
+}
+
+/**
+ * 脏内容摘要：已跟踪变更取 `git diff HEAD --binary` 全文（含暂存+未暂存），未跟踪文件逐文件
+ * 内容 sha256（>2MB 用 size+mtime 兜底；账本自污染路径排除）。任一 git 读取失败 → null
+ * （fail-closed：键不可得则不复用）。
+ * @param {string} projectRoot
+ * @param {Set<string>} ignore 账本自身相对路径集合
+ * @returns {string|null}
+ */
+function computeDirtyContentDigest(projectRoot, ignore) {
+  const diffText = gitQuiet(projectRoot, ['diff', 'HEAD', '--binary', '--no-color'], { trim: false })
+  if (diffText === null) return null
+  const untrackedRaw = gitQuiet(projectRoot, ['ls-files', '--others', '--exclude-standard', '-z'])
+  if (untrackedRaw === null) return null
+  const parts = []
+  for (const p of untrackedRaw.split('\0').filter(Boolean).sort()) {
+    if (isIgnoredDirtyPath(p, ignore)) continue
+    try {
+      const abs = join(projectRoot, p)
+      const st = statSync(abs)
+      if (!st.isFile()) continue
+      if (st.size > MAX_UNTRACKED_HASH_BYTES) {
+        parts.push(`${p}:large:${st.size}:${Math.floor(st.mtimeMs)}`)
+      } else {
+        parts.push(`${p}:${sha256(readFileSync(abs))}`)
+      }
+    } catch {
+      parts.push(`${p}:unreadable`)
+    }
+  }
+  return sha256(`${diffText}\n##untracked##\n${parts.join('|')}`)
+}
 
 /** 行为开关 env 集（影响测试结果的 SILLYSPEC_* 键——P4 翻默认后 STEP_GUIDE 直接改 stdout 形态） */
 const BEHAVIOR_ENV_KEYS = [
@@ -99,7 +150,14 @@ export function computeCodeFingerprint(projectRoot, { ignoreFiles = [] } = {}) {
         return true
       })
       .sort()
-    const dirtyDigest = sha256(lines.join('\n') || '(clean)')
+    // 脏内容摘要（2026-11-30-test-ledger-content-ttl）：干净态零额外 git 调用（porcelain 空
+    // ⟺ diff/untracked 皆空）；脏态内容不可读 → null（fail-closed：键不可得则不复用）。
+    let dirtyContent = '(clean)'
+    if (lines.length > 0) {
+      dirtyContent = computeDirtyContentDigest(projectRoot, ignore)
+      if (dirtyContent === null) return null
+    }
+    const dirtyDigest = sha256(`${lines.join('\n')}\n##dirty-content##\n${dirtyContent}`)
     return { head: head.trim(), dirtyDigest }
   } catch { return null }
 }
@@ -229,6 +287,13 @@ export function consultTestLedger({ runtimeRoot, changeName, projectRoot, testRo
       return { reuse: false, reason: 'ledger-invalid-or-failed-entry', key }
     }
     if (j.key !== key) return { reuse: false, reason: 'key-mismatch', key }
+    // 时效（2026-11-30-test-ledger-content-ttl）：陈旧绿不复用（环境/依赖漂移防线）
+    const ttlRaw = Number(process.env.SILLYSPEC_TEST_LEDGER_TTL_MS)
+    const ttlMs = Number.isFinite(ttlRaw) && ttlRaw >= 0 ? ttlRaw : LEDGER_TTL_MS
+    const ranAt = Date.parse(String(j.result.ranAt || ''))
+    if (!Number.isFinite(ranAt) || Date.now() - ranAt > ttlMs) {
+      return { reuse: false, reason: 'ledger-expired', key }
+    }
     return { reuse: true, result: j.result, runPlan: Array.isArray(j.runPlan) ? j.runPlan : null, reason: 'match', key }
   } catch {
     return { reuse: false, reason: 'ledger-read-error', key }
