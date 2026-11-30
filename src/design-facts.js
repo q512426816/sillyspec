@@ -434,34 +434,44 @@ function stripPathPlaceholders(p) {
  * @param {string} normalized 失效路径（已剥占位符）
  * @returns {string[]} 仓根相对 posix 路径建议（≤3 条，零命中返回 []）
  */
-function suggestClosePaths(root, normalized) {
-  const base = normalized.split('/').pop().toLowerCase()
-  if (!base || base.length < 3) return []
-  const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'out', 'venv', '.venv', '__pycache__', '.runtime', 'coverage', 'target', '.sillyspec'])
-  const hits = []
+const CLOSE_SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'out', 'venv', '.venv', '__pycache__', '.runtime', 'coverage', 'target', '.sillyspec'])
+
+/**
+ * basename → 相对路径索引（一次受控 BFS，2026-11-30-design-facts-close-index）：旧实现对每条
+ * 失效路径各做一次全树 BFS（k 条失效 ≈ k 次遍历）；改成每次 validate 每根建一次索引，多条共享。
+ * 扫描量上限 8000 文件；同名最多保留 3 条最短路径。
+ */
+function buildBasenameIndex(root) {
+  const index = new Map()
   let scanned = 0
   const queue = [root]
-  while (queue.length > 0 && hits.length < 3 && scanned < 8000) {
+  while (queue.length > 0 && scanned < 8000) {
     const dir = queue.shift()
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
     for (const e of entries) {
-      if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue
+      if (e.name.startsWith('.') || CLOSE_SKIP_DIRS.has(e.name)) continue
       const abs = join(dir, e.name)
       if (e.isDirectory()) { queue.push(abs); continue }
       scanned++
-      if (e.name.toLowerCase() === base) {
-        hits.push(relative(root, abs).split('\\').join('/'))
-        if (hits.length >= 3) break
+      const k = e.name.toLowerCase()
+      const rel = relative(root, abs).split(String.fromCharCode(92)).join('/')
+      const arr = index.get(k) || []
+      if (arr.length < 3) {
+        arr.push(rel)
+        arr.sort((a, b) => a.length - b.length)
+        index.set(k, arr)
       }
     }
   }
-  return hits.sort((a, b) => a.length - b.length)
+  return index
 }
 
 export function validateDesignFileList({ changeDir, cwd } = {}) {
   const errors = []
   const warnings = []
+  // 2026-11-30-design-facts-close-index：每根一次 basename 索引，多条失效路径共享
+  const closeIndexCache = new Map()
   try {
     if (!changeDir || !cwd) {
       return { ok: true, errors, warnings: ['design 清单核验跳过：缺少 changeDir/cwd'] }
@@ -486,7 +496,10 @@ export function validateDesignFileList({ changeDir, cwd } = {}) {
           // 相近路径指路（2026-10-07-flow-friction-batch3 task-02）：幻觉路径多为缺目录前缀
           // （如漏 backend/）或近似书写——basename did-you-mean 把「三轮试错」压成「一眼改对」；
           // 无相近命中不附建议段（不加噪）
-          const close = suggestClosePaths(root, normalized)
+          const base = normalized.split('/').pop().toLowerCase()
+          let closeIdx = closeIndexCache.get(root)
+          if (!closeIdx) { closeIdx = buildBasenameIndex(root); closeIndexCache.set(root, closeIdx) }
+          const close = base.length >= 3 ? (closeIdx.get(base) || []) : []
           errors.push({
             path: rawPath,
             message: `design_file_ref_invalid：文件变更清单条目「${rawPath}」在${repoLabel}（${root}）下不存在且无 NEW: 前缀（幻觉路径/书写错误）——修正路径，或计划新建的文件改为 NEW:${rawPath} 前缀${close.length > 0 ? `；相近既有路径：${close.join('、')}` : ''}`,
