@@ -25,7 +25,7 @@ updated_at: 2026-08-19T17:11:14+08:00
 
 | 阶段 | 步骤数 | 产物口径 |
 |---|---:|---|
-| scan | 10 | 生成 `.sillyspec/docs/<project>/...`，step 2 后动态展开项目级步骤 |
+| scan | 11 | 生成 `.sillyspec/docs/<project>/...`；quick 档运行时裁剪为 3 步；不按项目展开步骤表（多项目由 step prompt 循环承载） |
 | brainstorm | 8 | 第 6 步写 `design.md` 并自审，第 7 步 Design Grill 交叉审查，第 8 步确认后按 `scale` 分叉（large→四件套 / small→仅 design.md）；第 2 步含早期规模筛查（明显小变更建议走 quick），第 3 步合并对话探索+原型分析+范围评估+需求澄清Grill；可选生成 `MASTER.md`、prototype、后续包骨架 |
 | propose | 7 | 第 5 步生成四件套，第 6 步自检门控 |
 | plan | 8+ | 生成 `plan.md`；如解析到任务，会动态插入任务蓝图协调器 |
@@ -142,7 +142,7 @@ verify 阶段的探针骨架（`verify-probes --init`）、`run.js` 完成链（
 - `CONCERNS.md`
 - `PROJECT.md`
 
-`scan` step 2 之后，`run.js` 会把所有带 `perProject: true` 的步骤按项目展开，并在 `.sillyspec/.runtime/scan-projects.json` 记录已展开状态。
+`scan` 不按项目展开步骤表：多项目语义由后续各 step prompt「对扫描列表中的每个项目分别执行」循环承载（2026-11-30-scan-perproject-expand-retire 移除旧展开机制与 `scan-projects.json` 状态文件）。
 
 ## 模块文档
 

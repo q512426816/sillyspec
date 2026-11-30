@@ -2,7 +2,7 @@
  * task-09: sanitizeProjectName 字母校验 + 长度≥2 + 编号正则收紧
  *
  * 覆盖：
- * - 纯数字 "0"/"7" → null（核心目标，scan-projects.json 脏数据来源）
+ * - 纯数字 "0"/"7" → null（核心目标，防脏项目名落盘 projects/<id>.yaml）
  * - "0/7" 清洗 "07" 无字母 → null
  * - "a" 长度<2 → null
  * - "fe" 含字母长度≥2 → 通过

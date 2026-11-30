@@ -16,7 +16,6 @@ updated_at: 2026-09-08
 ├── sillyspec.db.pre-import-<ts>.bak  (import 前全库快照，滚动只留最新 1 份，见下)
 ├── user-inputs.md
 ├── platform-scan.json            (平台 scan 参数暂存)
-├── scan-projects.json            (scan step 2 后的项目展开状态)
 ├── audit.log                     (--force 绕过校验的审计记录，JSONL)
 ├── sync-noise-mute.json          (平台连接类失败噪音闸窗口 marker，成功即清，见 sync 模块卡)
 ├── spec-sync-follow-reported.json (follower/stale 集合去重 marker，集合变化才重报)

@@ -4,7 +4,7 @@
  * completeStep 的子 handler + archive 收尾（自洽叶子模块，仅被 completeStep 调用）：
  *   - handleArchiveConfirmStep：archive「确认归档」步骤 --confirm 门控 + 推荐文档校验
  *   - handlePlanGeneratePlanStep：plan「generate_plan」完成后动态插入 coordinator + postcheck 步骤
- *   - handleScanProjectListStep：scan step 2 完成后按项目展开 perProject 步骤（用 sanitizeProjectName/validateParsedProjects）
+ *   - handleScanProjectListStep：scan step 2 完成后注册扫描项目（用 sanitizeProjectName/validateParsedProjects）
  *   - archiveChangeDirectory：归档移动变更目录（移动前所有权硬校验 + 未 apply 交付面门（--skip-apply 留痕）+ 6 处 process.exit(1) + worktree 清理；handleArchiveConfirmStep 内部调用）
  *     srcDir 缺失时走 findAlreadyArchivedDir 幂等自愈（issue archive-stage-physical-tracking-desync）；
  *     archiveChangeDirectory + findAlreadyArchivedDir 已 export 供 test 直接 import
@@ -22,7 +22,7 @@
  *     extractQuickCauseField export 供 test/knowledge-baseline.test.mjs 直接 import（实现收拢文件尾）。
  *
  * 路径修正（相对 src/run/）：
- *   - resolveChangeDir 从 './shared.js'；renameSyncRetry 从 '../fs-atomic.js'；stageRegistry 从 '../stages/index.js'
+ *   - resolveChangeDir 从 './shared.js'；renameSyncRetry 从 '../fs-atomic.js'
  *   - 动态 import './stages/plan.js' / './worktree.js' → '../'（src/ 下，退一层；真环依赖保留动态）
  *   - 删除 archiveChangeDirectory 内死代码 `const { renameSync } = await import('fs')`（renameSync 解构未用，实际走 renameSyncRetry）
  *
@@ -37,7 +37,6 @@ import { renameSyncRetry, writeAtomicSync } from '../fs-atomic.js'
 import { gitQuiet } from '../git-helper.js'
 import { resolveChangeDir, resolveQuickSessionsDir, safeGit, auditQuickCompletion, triggerSync, isQuickMetadata, isQuicklogFileLineNoise, resolveRuntimeRoot, collectOtherQuickSessionDeclarations, mergeQuickBoundaryFiles, QUICK_SID_RE } from './shared.js'
 import { detectConcurrentChanges, formatConcurrentWarning, resolveConcurrentAnchor } from './concurrent-detect.js'
-import { stageRegistry } from '../stages/index.js'
 import { readDocTrackingFromRepo } from '../config-schema.js'
 import { SCAN_STATUS, POINTER_STATUS } from '../constants.js'
 import { printQuickAuditReview, runQuickTestLintGate, printQuickTestLintGate, buildGateAuditNote } from './quick-audit.js'
@@ -59,7 +58,7 @@ import { parseUncategorizedEntries } from '../knowledge-classify.js'
 
 /**
  * 清洗项目名：只保留 ASCII 字母/数字/横线/下划线/点，过滤中文和特殊字符。
- * - 必须含至少一个字母（拒绝纯数字 "0"/"7"/"07"，避免 scan-projects.json 脏数据）
+ * - 必须含至少一个字母（拒绝纯数字 "0"/"7"/"07"，避免脏项目名落盘 projects/）
  * - 长度必须 ≥ 2（拒绝单字符 "a"/"0"）
  * @param {string} name - 原始项目名候选
  * @returns {string | null} 合法项目名或 null（拒绝）
@@ -74,7 +73,7 @@ export function sanitizeProjectName(name) {
 }
 /**
  * 校验从 step 2 解析出的项目列表。
- * 不通过则不落盘 projects/*.yaml、不展开 perProject 步骤。
+ * 不通过则不落盘 projects/*.yaml。
  *
  * @param {Array<{id: string, path?: string}>} projects - 项目列表（含可选 path）
  * @param {string} sourceRoot - 源码根目录，用于 path 安全校验
@@ -1275,7 +1274,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
 try {
   const stagedRaw = gitQuiet(cwd, ['diff', '--cached', '--name-status'])
   const headTreeRaw = gitQuiet(cwd, ['ls-tree', '-r', '--name-only', 'HEAD'])
-  const { pathspecs, dropped } = resolveArchiveCommitPathspecs({
+  const { pathspecs, dropped, stagedDeletionSrc } = resolveArchiveCommitPathspecs({
     changeName,
     stagedNameStatus: String(stagedRaw || ''),
     headTreeFiles: String(headTreeRaw || ''),
@@ -1295,6 +1294,14 @@ try {
       console.log(`🧾 归档提交一笔到位（归档路径已在 HEAD 树——余下 staged 面一笔带走；src 锚 HEAD 树/归档侧目录 pathspec/共享面按在场——共享暂存区竞态加固）：`)
     }
     out(`   git commit -m "chore(archive): ${changeName} 归档留档" -- ${pathspecs.join(' ')}`)
+    if (stagedDeletionSrc.length > 0) {
+      // 删除侧环境分裂披露（坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable）：
+      // 已暂存删除的源路径在部分 git 环境下不被 pathspec 提交支持（did not match——本仓 2.5x
+      // 实测可过、坑环境不可过）。命令失败时删除侧专用出路：裸 commit 受平台代执行层改写，
+      // 稳妥走临时 index plumbing（read-tree 父树 → update-index --force-remove 源路径 →
+      // write-tree → commit-tree → update-ref CAS），完整命令见坑文档。
+      out(`   ⚠️ ${stagedDeletionSrc.length} 个源目录路径为已暂存删除（${stagedDeletionSrc.length > 3 ? stagedDeletionSrc.slice(0, 3).join('、') + ' 等' : stagedDeletionSrc.join('、')}）——部分 git 环境对删除路径的 pathspec 提交报 did not match：若上命令失败，先用实际在场 pathspec（archive 目录+共享面）提交主体，删除侧单独走临时 index plumbing（read-tree 父树→force-remove 源→write-tree→commit-tree→update-ref CAS，见坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable 规程），勿裸 git commit（共享暂存区会卷并行会话文件）`)
+    }
     if (dropped.length > 0) {
       out(`   ⚠️ 丢弃 ${dropped.length} 个瞬时暂存条目（HEAD 不在册且工作区不在场——并行会话动了共享暂存区，未入命令）：${dropped.join('、')}`)
     }
@@ -1552,11 +1559,12 @@ export async function handlePlanGeneratePlanStep({ stageName, steps, currentIdx,
   console.log(`  📝 已动态插入 ${coordinatorSteps.length} 个步骤（${coordinatorSteps.map(s => s.name).join(', ')}）`)
 }
 /**
- * scan 阶段 step 2「构建扫描项目列表」完成后，按项目展开 perProject 步骤（从 completeStep 抽出，行为保持）。
+ * scan 阶段 step 2「构建扫描项目列表」完成后注册项目（从 completeStep 抽出，行为保持）。
  *
  * 只接受结构化输出（scan_projects YAML block 或 BEGIN_PROJECT_LIST 标记块），校验通过后
- * 自动注册 projects/<id>.yaml + 写 scan-projects.json + 把 perProject 步骤按项目展开。
- * 不展开 completeStep 提前 return（失败只记 validationError，由 completeStep 继续推进下一步）。
+ * 自动注册 projects/<id>.yaml（path 写相对源码根的 posix 路径）。不展开步骤表——多项目
+ * 语义由后续 step prompt「对扫描列表中的每个项目分别执行」循环承载。
+ * 不提前 return（失败只记 validationError，由 completeStep 继续推进下一步）。
  */
 export async function handleScanProjectListStep({ stageName, steps, currentIdx, outputText, stageData, specBase, cwd, platformOpts }) {
   if (stageName !== 'scan' || steps[currentIdx]?.name !== '构建扫描项目列表') return
@@ -1639,7 +1647,7 @@ export async function handleScanProjectListStep({ stageName, steps, currentIdx, 
       console.error('❌ step 2 未输出结构化项目列表，且 projects/ 下无合法项目配置')
       console.error('   请在 --output 中输出 scan_projects YAML block 或 BEGIN_PROJECT_LIST 标记块')
       steps[currentIdx].validationError = '未输出结构化项目列表且无合法 fallback'
-      // 不展开 perProject 步骤，直接跳到下一步
+      // 不注册项目，直接跳到下一步
     }
   }
 
@@ -1647,11 +1655,15 @@ export async function handleScanProjectListStep({ stageName, steps, currentIdx, 
   const validation = validateParsedProjects(parsedProjects, cwd)
   if (!validation.ok) {
     console.error(`❌ 项目列表校验失败: ${validation.errors.join('; ')}`)
-    console.error('   step 2 完成，但不展开 perProject 步骤。请检查 --output 中的项目列表。')
+    console.error('   step 2 完成，但项目未注册。请检查 --output 中的项目列表。')
     steps[currentIdx].validationError = validation.errors.join('; ')
   }
 
-  // 自动注册 + 保存 runtime + 展开 perProject 步骤（仅在校验通过时）
+  // 自动注册 projects/<id>.yaml（仅在校验通过时）。多项目语义由后续 step prompt
+  // 「对扫描列表中的每个项目分别执行」循环承载——不按项目展开步骤表：旧展开机制
+  // （2026-11-30-scan-perproject-expand-retire 移除）插入的 [项目] 后缀步在下一条命令
+  // 入口被 ensureStageSteps 按精确名重播种必然丢弃，原始 perProject 步残留反造成每次
+  // scan 必现的假「步骤表漂移」警告。
   const projectsDir = join(specBase, 'projects')
   if (validation.ok) {
     for (const proj of parsedProjects) {
@@ -1668,67 +1680,15 @@ export async function handleScanProjectListStep({ stageName, steps, currentIdx, 
         ]
         const detected = candidates.find(c => existsSync(c))
         const regPath = detected || join(cwd, pName)
-        writeFileSync(projYaml, `name: ${pName}\npath: ${regPath}\nstatus: active\n`)
-        console.log(`  📝 自动注册子项目: ${pName} → ${regPath}`)
+        // path 写相对源码根的 posix 路径：projects/ 可能被 git 追踪，绝对路径跨机器失效后
+        // fallback 会把它当垃圾配置静默跳过；scan-incremental 已按 `\`→`/`、剥 `./` 归一消费。
+        const relPath = relative(cwd, regPath).replace(/\\/g, '/') || '.'
+        writeFileSync(projYaml, `name: ${pName}\npath: ${relPath}\nstatus: active\n`)
+        console.log(`  📝 自动注册子项目: ${pName} → ${relPath}`)
       }
     }
-
-    // 保存 runtime 状态
-    const scanStatePath = join(specBase, '.runtime', 'scan-projects.json')
-    mkdirSync(join(specBase, '.runtime'), { recursive: true })
-    let scanState = { projects: projectNames, expanded: false }
-    if (existsSync(scanStatePath)) {
-      try { scanState = JSON.parse(readFileSync(scanStatePath, 'utf8')) } catch {}
-    }
-
-    // 收集当前步骤之后所有 perProject 步骤
-    const stageDef = stageRegistry[stageName]
-    const allSteps = stageDef?.steps || []
-    const perProjectSteps = allSteps.filter(s => s.perProject)
-
-    // 防重复展开
-    const alreadyExpanded = scanState.expanded || steps.some(s => s.name?.match(/\[.+\]\s*$/))
-    if (!alreadyExpanded && perProjectSteps.length > 0) {
-    // 找到当前步骤（step 2）在动态 steps 中的位置
-    const insertBase = currentIdx + 1
-    let insertPos = insertBase
-    for (const pName of projectNames) {
-      // 读取项目配置获取 projectRoot
-      const projYaml = join(specBase, 'projects', `${pName}.yaml`)
-      let projectRoot = '.'
-      if (existsSync(projYaml)) {
-        const yamlContent = readFileSync(projYaml, 'utf8')
-        const pathMatch = yamlContent.match(/^path:\s*(.+)/m)
-        if (pathMatch) projectRoot = pathMatch[1].trim()
-      }
-      const docOutputDir = platformOpts.specRoot ? `${specBase}/docs/${pName}` : `.sillyspec/docs/${pName}`
-      const contextPrefix = `\n---\n## 当前项目\n- **项目名**: ${pName}\n- **项目路径**: ${projectRoot}\n- **文档输出**: ${docOutputDir}\n\n⚠️ 本步骤只处理上面这个项目，不要处理其他项目。\n---\n\n`
-
-      for (const ppStep of perProjectSteps) {
-        steps.splice(insertPos, 0, {
-          name: `${ppStep.name} [${pName}]`,
-          project: pName,
-          status: 'pending',
-          prompt: contextPrefix + ppStep.prompt,
-          outputHint: ppStep.outputHint,
-          optional: ppStep.optional
-        })
-        insertPos++
-      }
-    }
-    // 移除原始的 perProject 步骤（未展开的版本）
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (steps[i].perProject && !steps[i].name?.includes('[')) {
-        steps.splice(i, 1)
-      }
-    }
-    console.log(`  📝 已按项目展开 ${perProjectSteps.length} 个步骤 × ${projectNames.length} 个项目 = ${perProjectSteps.length * projectNames.length} 个项目步骤`)
     console.log(`  📁 扫描项目：${projectNames.join(', ')}`)
-    // 标记已展开，防止 resume 重复插入
-    scanState.expanded = true
-    writeFileSync(scanStatePath, JSON.stringify(scanState))
-  } // end !alreadyExpanded
-  } // end validation.ok
+  }
 }
 /**
  * Workflow post_check（W6 Step6 从 completeStep 内联块抽出）：
@@ -1752,7 +1712,7 @@ export async function handleWorkflowPostCheck({ stageName, steps, currentIdx, cw
         // 确定当前项目（优先级链）：
         //   progress.project (dbProjectName，平台模式真实项目名，与 outputStep 占位符渲染对齐)
         //   > change?.project (变更对象的项目字段，平台模式 change 创建时传入)
-        //   > steps[idx].project (perProject 展开标记，兼容旧模式)
+        //   > steps[idx].project (旧 perProject 展开标记，存量进度库兼容)
         //   > steps[idx].name 正则提取 [xxx] 后缀
         //   > null（回退检查所有项目）
         // task-05 修复：日志显示项目名变 frontend 是 perProject 误展开 bug，
@@ -1765,10 +1725,10 @@ export async function handleWorkflowPostCheck({ stageName, steps, currentIdx, cw
         // 确定要检查的项目列表
         let projectsToCheck = []
         if (currentProjectName) {
-          // 按项目展开模式：只检查当前项目
+          // 已确定当前项目：只检查该项目
           projectsToCheck = [currentProjectName]
         } else {
-          // 兼容旧模式（未展开）：检查所有项目
+          // 未确定项目：检查所有项目
           const projectsDir = join(specBase, 'projects')
           const projectFiles = existsSync(projectsDir)
             ? readdirSync(projectsDir).filter(f => f.endsWith('.yaml'))

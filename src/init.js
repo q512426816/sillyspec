@@ -35,7 +35,7 @@ const __dirname = dirname(__filename);
 const RUNTIME_PRUNE = new Set([
   'artifacts',             // 运行期临时产物
   'scan-runs',             // scan 运行态
-  'scan-projects.json',    // scan 步骤展开状态（可重建）
+  'scan-projects.json',    // 历史遗留（旧 scan 步骤展开状态，展开机制已移除；存量仍可清理）
   'postcheck-result.json', // postcheck 结构化结果（可重建）
   'step-guides',           // 步骤指引渲染产物
   'step-guide-state',      // 步骤指引复入状态
