@@ -44,8 +44,8 @@ generator: sillyspec-scan
 `npm run lint` 不是 ESLint，是零依赖自研检查，全部 hard fail（非零退出）：
 
 1. **语法**：并发池对 `src/` + `test/` 全部 `.js/.cjs/.mjs` 跑 `node --check`（`test/check-syntax.mjs:26` 起，池上限 8）。
-2. **test/ 内容规则**：禁用 `console.assert`（失败只打印不抛，会让 runner 按 exit 0 误判绿），必须用 `node:assert`（`test/check-syntax.mjs:57`）。
-3. **未引用导出**：`src/` 非入口模块的 `export` 符号在 `src/`+`test/` 其余文件零文本引用即报（`test/check-syntax.mjs:71` 起；入口白名单 + `PENDING_EXPORT_WHITELIST` 契约过渡通道）。
+2. **test/ 内容规则**：禁用 `console.assert`（失败只打印不抛，会让 runner 按 exit 0 误判绿），必须用 `node:assert`（`test/check-syntax.mjs:57` 的 `BAD` 字面量检测）。
+3. **未引用导出**：`src/` 非入口模块的 `export` 符号在 `src/`+`test/` 其余文件零文本引用即报（`test/check-syntax.mjs:130` 判定；入口白名单 + `PENDING_EXPORT_WHITELIST` 契约过渡通道见 `test/check-syntax.mjs:83`）。
 4. **module-map 覆盖**：`src/` 每个文件必须被 `.sillyspec/docs/sillyspec/modules/_module-map.yaml`（schema_version 2）的 paths 覆盖，否则报「模块归属盲区」（`test/check-syntax.mjs:151` 起）。
 
 ## 门禁（pre-push / CI）

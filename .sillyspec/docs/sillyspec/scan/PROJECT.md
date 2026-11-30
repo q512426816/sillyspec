@@ -47,7 +47,7 @@ generator: sillyspec-scan
 
 - **阶段（stage）/ 步骤（step）**：阶段机是 `brainstorm → plan → execute → archive`（**verify 已退役**，见 `docs/sillyspec/file-lifecycle.md:53`）。注册表 `src/stages/index.js` 导出 `stageRegistry`：`brainstorm`/`plan`/`execute` 为主流程，`scan`/`quick`/`explore`/`archive`/`status`/`doctor` 标记为 auxiliary。每个阶段由 `definition.steps[]` 定义，每步有 prompt、产物文件名与门禁；进度以 stage+step 粒度持久化。
 - **变更（change）**：一次工作单元，产物落在 `.sillyspec/changes/<变更名>/`（design.md / plan.md / tasks.md / module-impact.md 等），归档后移入 `.sillyspec/changes/archive/`。多 agent 并行时以 `--change <名>` 隔离，change 所有权带 session 判定。
-- **flow 轻量道**：需求已含决策的小/中改动走两调用协议 `flow start` → `flow done`（`src/flow.js:5` 起注释）。`flow start` 一次下发建变更、基线锚定与材料路径清单；`flow done` 是唯一裁决点，幂等执行工件校验、账本对账、实测门、distill 等子步。`local.yaml` 的 `flow.mode: thin|legacy` 控制，缺省 thin。
+- **flow 轻量道**：需求已含决策的小/中改动走两调用协议 `flow start` → `flow done`（`src/flow.js:720` 的 `cmdFlowStart` 与 `cmdFlowDone`）。`flow start` 一次下发建变更、基线锚定与材料路径清单；`flow done` 是唯一裁决点，幂等执行工件校验、账本对账、实测门、distill 等子步。`local.yaml` 的 `flow.mode: thin|legacy` 控制，缺省 thin。
 - **收口实测门**：verify 阶段退役后，测试实测前移到 `archive` 首步（`runArchiveCloseGate`，前缀 `archive-quality-scan-`）与 `flow done`；CLI 亲自跑变更测试面（新增测试 + 受影响既有面），失败阻断收口，不信任 agent 口头「已完成」。
 - **知识库（knowledge）**：`src/knowledge-*.js` 一族（classify / digest / graph / match / vector / vocab / scope / stats / hits）提供决策、坑、词汇的可检索沉淀；`sillyspec knowledge search` 命中会由 CLI 自动注入 prompt；变更内 `decisions add` 随收口 distill 入库。
 - **scan 工具链**：`sillyspec scan` 扫描代码库生成结构/架构/约定/测试/关注点/集成/项目七份文档 + `.sillyspec/docs/sillyspec/modules/_module-map.yaml` 模块映射（本文即 scan 产物之一）。

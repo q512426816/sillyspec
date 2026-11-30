@@ -621,7 +621,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     } else if (_cliAction === 'scanResumeCheck') {
       await executeScanResumeCheck(cwd, platformOpts)
     } else if (_cliAction === 'scanFinalize') {
-      await executeScanFinalize(cwd, platformOpts)
+      await executeScanFinalize(cwd, platformOpts, stageData?.scanMeta?.projectNames || null)
     } else if (_cliAction === 'planPostcheck') {
       await runPlanPostcheckLib({ cwd, specRoot: platformOpts?.specRoot, resolveChangeDir, progress })
     } else if (_cliAction === 'progressConfirm') {

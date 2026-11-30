@@ -35,7 +35,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, unlink
 import { createHash } from 'node:crypto'
 import { renameSyncRetry, writeAtomicSync } from '../fs-atomic.js'
 import { gitQuiet } from '../git-helper.js'
-import { resolveChangeDir, resolveQuickSessionsDir, safeGit, auditQuickCompletion, triggerSync, isQuickMetadata, isQuicklogFileLineNoise, resolveRuntimeRoot, collectOtherQuickSessionDeclarations, mergeQuickBoundaryFiles, QUICK_SID_RE } from './shared.js'
+import { resolveChangeDir, resolveQuickSessionsDir, safeGit, auditQuickCompletion, triggerSync, isQuickMetadata, isQuicklogFileLineNoise, resolveRuntimeRoot, collectOtherQuickSessionDeclarations, mergeQuickBoundaryFiles, QUICK_SID_RE, isPlaceholderProjectName, resolveProjectName } from './shared.js'
 import { detectConcurrentChanges, formatConcurrentWarning, resolveConcurrentAnchor } from './concurrent-detect.js'
 import { readDocTrackingFromRepo } from '../config-schema.js'
 import { SCAN_STATUS, POINTER_STATUS } from '../constants.js'
@@ -1724,6 +1724,10 @@ export async function handleScanProjectListStep({ stageName, steps, currentIdx, 
         console.log(`  📝 自动注册子项目: ${pName} → ${relPath}`)
       }
     }
+    // 本次扫描项目列表落进度库（2026-11-30-scan-toolchain-fixes FR-03）：scanFinalize 收尾
+    // 据此把 git add 收窄到本次项目 scan 目录，不再整树夹带其他项目的未提交改动。
+    stageData.scanMeta = stageData.scanMeta || {}
+    stageData.scanMeta.projectNames = [...projectNames]
     console.log(`  📁 扫描项目：${projectNames.join(', ')}`)
   }
 }
@@ -1754,7 +1758,7 @@ export async function handleWorkflowPostCheck({ stageName, steps, currentIdx, cw
         //   > null（回退检查所有项目）
         // task-05 修复：日志显示项目名变 frontend 是 perProject 误展开 bug，
         // 用 progress.project（与 outputStep 占位符渲染路径一致）修正 myaaa/frontend 分裂。
-        const currentProjectName = progress.project
+        const currentProjectName = (isPlaceholderProjectName(progress.project) ? null : progress.project)
           || steps[currentIdx].project
           || (steps[currentIdx].name.match(/\[([^\]]+)\]\s*$/) || [])[1]
           || null
@@ -1817,7 +1821,7 @@ export async function handleWorkflowPostCheck({ stageName, steps, currentIdx, cw
       if (wf && changeName) {
         const raw = JSON.stringify(wf)
         const resolved = JSON.parse(raw.replace(/<change-name>/g, changeName))
-        const result = runPostCheck(resolved, cwd, progress.project || basename(cwd), {}, specBase)
+        const result = runPostCheck(resolved, cwd, resolveProjectName(progress.project, cwd), {}, specBase)
         // 只报告 impact-analyzer 的结果（doc-syncer 是后续步骤）
         const impactResult = (result.roles || []).find(r => r.id === 'impact-analyzer')
         if (impactResult) {
@@ -2048,7 +2052,7 @@ export async function handleQuickStageCompletion({ stageName, steps, currentIdx,
     try {
       // ② changelog 边车追加——projectName 同源修复（S2 执行审查缺陷①a）：progress.project
       // （与 outputStep 占位符渲染同源，平台模式真实项目名）三级回退，不再硬编码 null。
-      const projName = progress.project
+      const projName = (isPlaceholderProjectName(progress.project) ? null : progress.project)
         || steps[currentIdx].project
         || (steps[currentIdx].name.match(/\[([^\]]+)\]\s*$/) || [])[1]
         || null

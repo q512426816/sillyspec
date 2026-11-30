@@ -635,7 +635,7 @@ async function executeNoAiCliAction({ cliAction, stepName, stageName, cwd, specB
   } else if (cliAction === 'scanResumeCheck') {
     await executeScanResumeCheck(cwd, platformOpts)
   } else if (cliAction === 'scanFinalize') {
-    await executeScanFinalize(cwd, platformOpts)
+    await executeScanFinalize(cwd, platformOpts, stageData?.scanMeta?.projectNames || null)
   } else if (cliAction === 'planPostcheck') {
     await executePlanPostcheck(cwd, platformOpts, progress)
   } else if (cliAction === 'doctorRunDiagnostics') {

@@ -67,3 +67,4 @@
 | 2026-11-30 | 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档 |
 | 2026-11-30 | 2026-11-30-scan-p2-cleanup | 清理 scan 阶段剩余死检查与口径漂移 |
 | 2026-11-30 | 2026-11-30-misc-loose-ends-sweep | 零散项巡检留痕与文档重锚 |
+| 2026-11-30 | 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦 |

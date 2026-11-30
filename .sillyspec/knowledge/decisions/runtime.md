@@ -535,3 +535,12 @@ supersedes：D-004@v1
 文件：src/run/complete-handlers.js, test/archive-commit-untracked-selfadd.test.mjs
 最近确认：298e23a14d52b5d030db09285f66e2ad060fe08d
 理由：**问题**：`changes.doc_tracking: repo` 下，flow done 终态用 `computeArchiveLanding` 重算归档回执并 `renderArchiveLandingEpilogue` 打印「一次性」提交命令。但该命令是纯 `git commit -- <pathspec>`，而 `resolveArchiveCommitPathspecs` 只在**暂存区已有归档条目**（`archiveHit`）时才把归档目录纳入 pathspec；归档目录若磁盘在场但 **untracked**（断点续跑轮归档子步 skip、窄化 add 未生效等），命令既不含归档面、`git commit -- <untracked>` 本身也被 git 直接 fatal（实证：`error: pathspec ... did not match any file(s) known to git`）。agent 只能手动 `git add` 再重跑——即平台反馈的「只打印不执行 + 归档目录 untracked 需手动 add，连续两轮手补」。 **方案**：`resolveArchiveCommitPathspecs` 增加「磁盘在场但未暂存」判定——用已注入的 `existsFn` 探归档目录，若在场且无对应暂存条目则标 `untrackedArchive=true` 并把归档目录纳入 pathspecs；未跟踪的 knowledge/docs 蒸馏文件由 `computeArchiveLanding` 经 `git status --porcelain -uall` 的 `??` 行收集（`collectUntrackedSharedPaths`）。`computeArchiveLanding` 据此在需要时把打印命令渲染为「`git add -- <untracked 归档目录/蒸馏文件> && git commit -m ... -- <pathspecs>`」——自包含一条、照抄即落库。已暂存/已落库路径逐字不变（`untrackedArchive=false` 时不加前缀）。 **为什么选它**：(a) 尊重「提交确认权在人、不自动提交」——只把命令补全为一次可执行，不替人执行；(b) 复用既有 `existsFn` 注入缝，不新增 git 子进程、不加配置键；(c) `doc_tracking: platform/never` 走 `renderDocTrackingEpilogue` 短路，不在本函数触发，零影响。
+
+## D-runtime-039@v1 2026-11-30-scan-toolchain-fixes——三处工具摩擦各用最小切口修复：①`shared.js` 新增 `isPlaceholderProjectName` / `resolveProjectName`
+状态：implemented
+变更：2026-11-30-scan-toolchain-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-scan-toolchain-fixes/design.md
+文件：docs/prompt/_extracted.json, docs/prompt/scan.md, src/run/complete-handlers.js, src/run/complete.js, src/run/gates.js, src/run/prompt.js, src/run/scan-profile.js, src/run/shared.js, src/run/stage.js, src/stages/scan.js, test/project-name-fallback.test.mjs, test/scan-finalize-add-scope.test.mjs
+最近确认：f05103f4d58e9db124003913857c4e866180600c
+理由：三处工具摩擦各用最小切口修复：①`shared.js` 新增 `isPlaceholderProjectName` / `resolveProjectName`（占位集合 `{'project'}`），prompt.js 9 处渲染点、gates.js 1 处、complete-handlers.js 3 处链式解析统一改用——脏库一次自愈、零新参数；②`scan.js` step 5 的「事实引用纪律」段追加 CLI 层2 符号规则明文（与引用同行 + 含大写/_/.$ + 窗口命中），`docs/prompt/scan.md` 机械同步；③step 2 handler 落 `stageData.scanMeta.projectNames`，`executeScanFinalize` 增可选 `projectNames` 参数，git add 从 docs/knowledge 整树收窄到「本次项目 scan 目录 + knowledge 5 个已知文件」，消除跨项目残留夹带。

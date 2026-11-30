@@ -28,14 +28,14 @@
  *
  * 不搬：ensureDepsFreshness（execute 入口 deps 自检，调用方 runStage 非 completeStep，归属未来 execute-handler）
  */
-import { basename, join, relative, dirname } from 'node:path'
+import { join, relative, dirname } from 'node:path'
 import { timedAsync } from '../timing.js'
 import { runtimeStatePath } from '../runtime-paths.js'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { writeAtomicSync } from '../fs-atomic.js'
-import { triggerSync, resolveChangeDir, resolveRuntimeRoot } from './shared.js'
+import { triggerSync, resolveChangeDir, resolveRuntimeRoot, resolveProjectName } from './shared.js'
 import { runValidators } from '../stage-contract.js'
 import { handleScanStageCompleted, handleExecuteWorktreeCleanup } from './complete-handlers.js'
 
@@ -702,7 +702,7 @@ async function escalateCeremonyTierAtGate({ cwd, specBase, platformOpts, progres
  * @returns {{stageCompleted:false,currentIdx,nextPendingIdx:number}|null}
  */
 export async function runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx = null }) {
-  const projectName = progress.project || basename(cwd)
+  const projectName = resolveProjectName(progress.project, cwd)
   // ── 纯文档门收集模式（R16 减负批次，2026-09-24）──
   // 对撞 R15 实证「execute 收口连挡 4 次」：多门串行 fail-fast，每次 --done 只暴露一个门，
   // 修复重跑才见下一个门。纯文档 blocking 门（validators / verify 死信与预填注 / Stage

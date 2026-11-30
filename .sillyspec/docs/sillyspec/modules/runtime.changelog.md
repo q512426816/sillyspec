@@ -127,3 +127,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档
 - 2026-11-30-archive-commit-untracked-selfadd | 归档提交命令自包含未跟踪文件 add
 - 2026-11-30-scan-p2-cleanup | 清理 scan 阶段剩余死检查与口径漂移
+- 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦

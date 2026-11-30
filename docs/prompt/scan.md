@@ -208,6 +208,7 @@
   - INTEGRATIONS.md = # 集成（Integrations）
   - PROJECT.md = # 项目（Project）
 - **事实引用纪律**：子代理写入文档的关键事实（模块职责、技术栈组件、外部集成、核心命令）必须带反引号包裹的 path:line 引用（如 `src/db.js:42`），且引用必须真实——CLI postcheck 会逐条核验 file:line，失效引用产生 warning。**禁止猜行号**：不确定时只写文件路径不写行号；无法确证的结论标「待确认」，不写成事实。
+- **引用符号形态（CLI 层2 核验规则，务必遵守）**：每个 path:line 引用的**同一行**内必须有一个反引号符号，形态为「字母/数字/下划线/点/美元符」且至少含一个大写字母/下划线/点/美元符（如 `fetchJson`、`FRONTMATTER_HEADER_WINDOW`、`chokidar.watch`）；全小写单词、含空格/斜杠/冒号的串（如 `flow start`、`POST /api/x`、`poll_interval_ms = 3000`）**不算有效符号**；该符号须真实出现在源文件引用行附近（CLI 取 start-3..end+5 窗口）。
 
 ### 收敛规则（防打转）
 - `sillyspec workflow check scan-docs` 报告失败项后，**只修复报告点名的角色/文件对应的问题**，不要重写未失败的文档

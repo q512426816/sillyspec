@@ -93,3 +93,4 @@
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
 | 2026-11-30 | 2026-11-30-review-open-finding | 评审清单补开放发现项，抓更简单方案与既有覆盖 |
 | 2026-11-30 | 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档 |
+| 2026-11-30 | 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦 |

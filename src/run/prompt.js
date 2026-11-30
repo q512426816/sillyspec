@@ -18,7 +18,7 @@
  *   - 删除 outputStep 内死代码 `const { execSync } = await import('child_process')`（execSync 解构未用，实际走 safeGit）
  *   - loadModuleContextIndex/buildModuleContextInjection 内 require('fs'/'path') 改顶部静态 import
  */
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { timedAsync } from '../timing.js'
 import { runtimeStatePath } from '../runtime-paths.js'
 import { existsSync, readFileSync, mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto'
 import jsYaml from 'js-yaml'
 import { writeAtomicSync } from '../fs-atomic.js'
 import { stageRegistry } from '../stages/index.js'
-import { resolvePromptIncludes, resolveRuntimeRoot, safeGit, parsePorcelainPath, WAIT_MARKER_RE, QUICK_SID_RE, triggerStepStartSync } from './shared.js'
+import { resolvePromptIncludes, resolveRuntimeRoot, safeGit, parsePorcelainPath, WAIT_MARKER_RE, QUICK_SID_RE, triggerStepStartSync, resolveProjectName } from './shared.js'
 
 /**
  * step-guide 旧指纹清理（2026-10-06-verify-docs-prefill task-05）：guide 文件名 =
@@ -956,7 +956,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     return i === -1 ? 0 : i
   })()
 
-  const projectName = dbProjectName || basename(cwd)
+  const projectName = resolveProjectName(dbProjectName, cwd)
 
   // ── Revision context injection ──
   const revisionCtx = platformOpts?._revision
@@ -1137,7 +1137,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   }
   // 平台模式：注入路径覆盖指令
   if (platformOpts?.specRoot || platformOpts?.runtimeRoot) {
-    const projectName = dbProjectName || basename(cwd)
+    const projectName = resolveProjectName(dbProjectName, cwd)
     // platformOpts.specRoot 现在指向 specDir 本身（可能是 cwd/.sillyspec 或外部路径）
     const specSillyspec = resolvePromptSpecBase(platformOpts, cwd)
     const docsRoot = join(specSillyspec, 'docs', projectName)
@@ -1202,7 +1202,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   } else {
     // 常规模式（无平台 specRoot）：占位符替换为 cwd/.sillyspec 下对应路径
     // 让用 {SPEC_ROOT}/{DOCS_ROOT} 等占位符的 prompt（如 quick/scan）在常规模式也写到正确位置
-    const projectName = dbProjectName || basename(cwd)
+    const projectName = resolveProjectName(dbProjectName, cwd)
     const specSillyspec = resolvePromptSpecBase(platformOpts, cwd)
     promptText = applyRootPlaceholders(promptText, {
       specRoot: specSillyspec,
@@ -1230,7 +1230,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     promptText = profileDirectives.join('\n') + '\n\n' + promptText
 
     // scanProfile 分支也要替换占位符（非 platform 模式也会走到这里）
-    const _pName = dbProjectName || basename(cwd)
+    const _pName = resolveProjectName(dbProjectName, cwd)
     const _specSS = resolvePromptSpecBase(platformOpts, cwd)
     const _docsRoot = join(_specSS, 'docs', _pName)
     promptText = applyRootPlaceholders(promptText, {
@@ -1242,7 +1242,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     })
   } else {
     // 非 platform 模式也要替换占位符
-    const projectName = dbProjectName || basename(cwd)
+    const projectName = resolveProjectName(dbProjectName, cwd)
     const specSillyspec = resolvePromptSpecBase(platformOpts, cwd)
     const docsRoot = join(specSillyspec, 'docs', projectName)
     const projectsRoot = join(specSillyspec, 'projects')
@@ -1258,7 +1258,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     try {
       const { computeScanStaleness } = await import('../scan-staleness.js')
       const stalenessSpecBase = resolvePromptSpecBase(platformOpts, cwd)
-      const projectName = dbProjectName || basename(cwd)
+      const projectName = resolveProjectName(dbProjectName, cwd)
       const fact = computeScanStaleness({ projectRoot: cwd, specBase: stalenessSpecBase, projectName })
       const injected = fact
         ? `[docs-debt] scan 基线漂移：${fact.message}`
@@ -1280,7 +1280,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     let factsInjected = ''
     try {
       const factsSpecBase = resolvePromptSpecBase(platformOpts, cwd)
-      const factsProjectName = dbProjectName || basename(cwd)
+      const factsProjectName = resolveProjectName(dbProjectName, cwd)
       const factsPath = join(factsSpecBase, 'docs', factsProjectName, 'scan', '_facts.md')
       if (existsSync(factsPath)) {
         const factsBuf = readFileSync(factsPath) // Buffer：按 UTF-8 字节判 15KB 阈值
@@ -1530,7 +1530,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   if (stageName === 'execute' && promptText.includes('{DOCS_DEBT}')) {
     try {
       const debtSpecBase = resolvePromptSpecBase(platformOpts, cwd)
-      const debtProjectName = dbProjectName || basename(cwd)
+      const debtProjectName = resolveProjectName(dbProjectName, cwd)
       const { collectExecuteChangedFiles, computeDocsDebt, computeDecisionTouches, renderDecisionTouchFacts } = await import('../docs-debt.js')
       const { root: debtProjectRoot, changedFiles } = collectExecuteChangedFiles({ specBase: debtSpecBase, changeName, cwd })
       const result = computeDocsDebt({

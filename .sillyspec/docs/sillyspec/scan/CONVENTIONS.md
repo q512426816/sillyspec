@@ -44,7 +44,7 @@ generator: sillyspec-scan
 - **按层适用**：纯逻辑先写测试；行为契约断言用户可见行为；视觉样式与纯配置/文档不写测试，记「不适用：理由」。
 - **只跑变更相关测试，不跑全量**（`.claude/CLAUDE.md:12`）：全量套件归 pre-push/CI 门；收口证据＝变更测试面（新增测试+受影响既有面）+ lint。
 - **测试文件命名 `*.test.mjs`**，runner 递归收集（含子目录如 `test/dispatch/`），见 `test/run-tests.mjs:69-79`。
-- **test/ 禁用 `console.assert`**：其失败只打印不抛，runner 按 exit code 判通过会误显示绿；必须用 `node:assert`（`test/check-syntax.mjs:54-64` 的 lint 内容规则强制）。
+- **test/ 禁用 `console.assert`**：其失败只打印不抛，runner 按 exit code 判通过会误显示绿；必须用 `node:assert`（`test/check-syntax.mjs:57` 的 `BAD` 字面量检测强制）。
 - **套件级 TEMP/HOME 隔离**：runner 将子进程 `TEMP/TMP/TMPDIR/HOME/USERPROFILE` 统一指向唯一临时目录，避免并发双套件互踩（`test/run-tests.mjs:13-44`）；新增测试应复用此隔离，勿写死全局路径。
 - **导出即契约**：`src/` 非入口模块的 `export` 符号在 `src/`+`test/` 其余文件零引用即 lint hard fail（`test/check-syntax.mjs:71-146`）——新导出一旦落盘必须被真实引用，或按白名单带变更名/接线归期注释（`test/check-syntax.mjs:80-105`）。
 - **新文件必须录 `_module-map.yaml`**：`src/` 下新增文件未在 `.sillyspec/docs/sillyspec/modules/_module-map.yaml` 的模块 `paths` 覆盖，lint 直接失败（`test/check-syntax.mjs:148-166`）——模块卡匹配/影响推导/上下文注入依赖此映射。

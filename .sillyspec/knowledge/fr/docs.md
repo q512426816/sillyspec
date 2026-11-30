@@ -3564,3 +3564,55 @@ created_at: 2026-10-15T09:21:13.934Z
   confirmed_at: null
   source_change: 2026-11-30-misc-loose-ends-sweep
   status: active
+
+## FR-docs-205 prompt.js/gates.js 等渲染点在 dbProjectName 为占位 "project" 时回退 basename(cwd)，scan DOCS_ROOT 不再渲染 docs/project/
+变更：2026-11-30-scan-toolchain-fixes
+状态：active
+摘要：主路径；正常项目名
+全文：.sillyspec/changes/archive/2026-11-30-scan-toolchain-fixes/requirements.md#FR-01
+最近确认：f05103f4d58e9db124003913857c4e866180600c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-toolchain-fixes:flow:测试绑定FR-01
+  tests: test/project-name-fallback.test.mjs「占位 project 回退 basename / 正常名不回退」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-toolchain-fixes
+  status: active
+
+## FR-docs-206 src/stages/scan.js step 5 的引用纪律段明示「符号与引用同行 + 含大写/_/.$」规则；docs/prompt/scan.md 同步
+变更：2026-11-30-scan-toolchain-fixes
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-toolchain-fixes/requirements.md#FR-02
+最近确认：f05103f4d58e9db124003913857c4e866180600c
+
+## FR-docs-207 executeScanFinalize 的 git add 精确到本次扫描项目 docs/<p>/scan 与 knowledge 5 个已知文件，不夹带 dashboard/SillyHub
+变更：2026-11-30-scan-toolchain-fixes
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-toolchain-fixes/requirements.md#FR-03
+最近确认：f05103f4d58e9db124003913857c4e866180600c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-toolchain-fixes:flow:测试绑定FR-03
+  tests: test/scan-finalize-add-scope.test.mjs「finalize 只暂存本次项目 scan 与 knowledge 已知文件」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-toolchain-fixes
+  status: active
+
+## FR-docs-208 相关测试（scan 相关 + 新增 project 回退用例）跑绿
+变更：2026-11-30-scan-toolchain-fixes
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-toolchain-fixes/requirements.md#FR-04
+最近确认：f05103f4d58e9db124003913857c4e866180600c

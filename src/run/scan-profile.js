@@ -355,7 +355,7 @@ export async function executeScanResumeCheck(cwd, platformOpts) {
  * → 非平台 git add 扫描产物（不 commit）。failed_post_check 不在此 throw——状态由
  * handleScanStageCompleted 收尾分支落盘并阻断完成（本地/平台同款）。
  */
-export async function executeScanFinalize(cwd, platformOpts) {
+export async function executeScanFinalize(cwd, platformOpts, projectNames = null) {
   const specDir = platformOpts?.specRoot || null
   const specBase = specDir || join(cwd, '.sillyspec')
   const { stampScanDocHeaders, runScanPostCheck, printScanPostCheckResult } = await import('../scan-postcheck.js')
@@ -405,8 +405,19 @@ export async function executeScanFinalize(cwd, platformOpts) {
   // 由 complete-handlers 非平台收尾分支负责。本动作只负责：盖章 + 清理 + 即时报告 + 暂存。
 
   if (!specDir) {
-    const r = safeGit(cwd, ['add', '.sillyspec/docs', '.sillyspec/knowledge'])
+    // 精确暂存面（2026-11-30-scan-toolchain-fixes FR-03）：只 add 本次扫描项目的 scan 目录
+    // + knowledge 5 个已知文件（存在才加）——此前整树 add 会夹带其他项目/并行会话的未提交
+    // 改动（实证 dashboard/SillyHub 旧残留被反复扫入）；knowledge 目录不存在时整条 add 失败
+    // 的连带 bug 也一并消除（逐路径存在性过滤）。
+    const projects = Array.isArray(projectNames) && projectNames.length > 0
+      ? projectNames
+      : listRegisteredProjects(specBase, cwd)
+    const addPaths = projects.map(p => `.sillyspec/docs/${p}/scan`)
+    for (const f of ['INDEX.md', 'conventions.md', 'patterns.md', 'known-issues.md', 'uncategorized.md']) {
+      if (existsSync(join(cwd, '.sillyspec', 'knowledge', f))) addPaths.push(`.sillyspec/knowledge/${f}`)
+    }
+    const r = addPaths.length > 0 ? safeGit(cwd, ['add', '--', ...addPaths]) : null
     if (r && r.error) console.warn(`  ⚠️ git add 扫描产物失败（可手动处理）`)
-    else console.log('  📦 已暂存扫描产物 .sillyspec/docs 与 .sillyspec/knowledge（未提交，由统一提交工具处理）')
+    else console.log(`  📦 已暂存扫描产物（${projects.join(', ')} 的 scan 与 knowledge 已知文件；未提交，由统一提交工具处理）`)
   }
 }

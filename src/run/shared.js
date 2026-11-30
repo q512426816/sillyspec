@@ -146,6 +146,22 @@ function parseIncludeArgs(seg) {
   return out
 }
 
+// ── 项目名占位回退（2026-11-30-scan-toolchain-fixes FR-01）────────────────────
+// 进度库 project 名为历史占位 "project"（init 时 basename 为空落下的默认值）时，
+// 渲染/路径推导须回退 basename(cwd)——否则 scan 的 {DOCS_ROOT} 错渲染 docs/project/。
+const PLACEHOLDER_PROJECT_NAMES = new Set(['project'])
+
+/** 项目名是否为占位（空 / 空白 / 占位集合命中） */
+export function isPlaceholderProjectName(name) {
+  const n = String(name ?? '').trim()
+  return n === '' || PLACEHOLDER_PROJECT_NAMES.has(n)
+}
+
+/** 解析渲染用项目名：占位回退 basename(cwd)，正常名原样 */
+export function resolveProjectName(dbProjectName, cwd) {
+  return isPlaceholderProjectName(dbProjectName) ? basename(cwd) : String(dbProjectName).trim()
+}
+
 export function resolvePromptIncludes(text) {
   return text.replace(INCLUDE_PARAM_RE, (match, name, argSeg) => {
     // shared.js 在 src/run/，templates/prompts 在仓库根 → 上两层
