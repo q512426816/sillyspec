@@ -31,3 +31,4 @@
 - 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段
 - 2026-11-30-spec-sync-delete-baseline-guard | spec 同步删除操作补基线守卫
 - 2026-11-30-sync-localdirty-null-base | pull 脏度谓词兼容无同步基线
+- 2026-11-30-sentinel-evidence-scope | 哨兵完成证据按变更限定

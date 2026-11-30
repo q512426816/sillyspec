@@ -73,3 +73,12 @@
 文件：src/sync.js, test/platform-sync-base-ts-advance.test.mjs, test/platform-sync-trigger-pull.test.mjs, test/sync-pull-null-base-dirty.test.mjs
 最近确认：ad33c1d8c490105dbefd28e9cf98d40551018f87
 理由：`src/sync.js` pull 的 `localDirty` 由 `localLastModified && localLastSynced && localLastModified > localLastSynced` 改为 `localLastModified && (!localLastSynced || localLastModified > localLastSynced)`。语义：本地有推进记录即为脏（脏度只回答「本地改过没有」，不要求「曾经同步过」）。从未成功推送的变更（`last_synced_platform_ts` NULL）从此走冲突/跳过路径，而不是被自动 pull 的 `pm.import` 重建六表（已完成步骤翻 pending、审批清空）。`db.js` v8 迁移「刷 last_local_modified_ts 否则 pull 见本地无脏度静默 import」的意图由此真正生效。
+
+## D-sync-009@v1 2026-11-30-sentinel-evidence-scope——`detectFakeCheckCompletion` 增加变更归属：`changeName = opts.changeName || basename(cha
+状态：implemented
+变更：2026-11-30-sentinel-evidence-scope
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-sentinel-evidence-scope/design.md
+文件：src/sentinel-assertions.js, test/sentinel-evidence-scope.test.mjs
+最近确认：5b5e0ff7ce66d9d78bff113759a823ddfb3c70aa
+理由：`detectFakeCheckCompletion` 增加变更归属：`changeName = opts.changeName || basename(changeDir)`（无 changeDir/无注入时保持旧行为，存量测试与调用零回归）。`taskTokenRe` 加左边界 `(?:^|[^A-Za-z0-9_-])task-NN(?!\d)`；提交证据按 `commitAttributableTo`：消息显式点名日期式变更名（YYYY-MM-DD-xxx）时名单须含本变更，未点名的旧式匿名提交保持兼容（横幅既有 token 契约不失效）。`listReviewEvidence` 按 run 的 `change` 戳过滤：读 `<specBase>/.runtime/execute-runs/<run>/change`，戳存在且 ≠ changeName → 排除；无戳（旧 run/测试夹具）保留。

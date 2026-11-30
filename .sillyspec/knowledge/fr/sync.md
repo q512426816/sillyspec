@@ -1282,3 +1282,66 @@ created_at: 2026-09-22T09:42:59.537Z
   confirmed_at: null
   source_change: 2026-11-30-sync-localdirty-null-base
   status: active
+
+## FR-sync-074 提交证据加左边界（subtask-01 不命中）且显式点名他变更的提交须排除
+变更：2026-11-30-sentinel-evidence-scope
+状态：active
+摘要：他变更提交与本变更同名 task
+场景正文：
+- 场景：他变更提交与本变更同名 task — Given 本变更 A 的窗口内出现变更 B 的提交「fix: B (task-01)」；When A 收口哨兵判定；Then 该提交不构成 A 的 task-01 证据（fake）
+全文：.sillyspec/changes/archive/2026-11-30-sentinel-evidence-scope/requirements.md#FR-01
+最近确认：5b5e0ff7ce66d9d78bff113759a823ddfb3c70aa
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sentinel-evidence-scope:flow:测试绑定FR-01
+  tests: test/sentinel-evidence-scope.test.mjs「subtask-01 左边界不命中」 | test/sentinel-evidence-scope.test.mjs「他变更提交不算证据」 | test/sentinel-evidence-scope.test.mjs「无变更名提交不算证据」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sentinel-evidence-scope
+  status: active
+
+## FR-sync-075 review 证据按 run 的 change 戳过滤，他变更 run 排除；无戳旧 run 保留兼容
+变更：2026-11-30-sentinel-evidence-scope
+状态：active
+摘要：他变更 run
+场景正文：
+- 场景：他变更 run — Given 仅存在 change='2026-11-30-b' 的 run 且其 tasks/task-01/review.json 在场；When 变更 A 判定；Then 该 review 不算 A 的证据
+全文：.sillyspec/changes/archive/2026-11-30-sentinel-evidence-scope/requirements.md#FR-02
+最近确认：5b5e0ff7ce66d9d78bff113759a823ddfb3c70aa
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sentinel-evidence-scope:flow:测试绑定FR-02
+  tests: test/sentinel-evidence-scope.test.mjs「他变更 run 的 review 不计入」 | test/sentinel-evidence-scope.test.mjs「无戳旧 run 兼容计入」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sentinel-evidence-scope
+  status: active
+
+## FR-sync-076 新增回归测试覆盖跨变更/无变更名/左边界三态并跑绿
+变更：2026-11-30-sentinel-evidence-scope
+状态：active
+摘要：三态回归
+场景正文：
+- 场景：三态回归 — Given 新测试文件 sentinel-evidence-scope.test.mjs；When 运行该文件与 sentinel-rules；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-sentinel-evidence-scope/requirements.md#FR-03
+最近确认：5b5e0ff7ce66d9d78bff113759a823ddfb3c70aa
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sentinel-evidence-scope:flow:测试绑定FR-03
+  tests: test/sentinel-evidence-scope.test.mjs「三态回归全绿」 | test/sentinel-rules.test.mjs「哨兵既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sentinel-evidence-scope
+  status: active
