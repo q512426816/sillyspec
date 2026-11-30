@@ -1034,7 +1034,9 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   const substitute = (re, value, isStaticToken = false) => {
     const v = String(value)
     if (!isStaticToken) dynSegments.push(v) // 非白名单占位符默认按动态收集（错收只多不少，漏收才是坑）
-    promptText = promptText.replace(re, v)
+    // 2026-11-30-prompt-substitute-literal：函数替换——值里的 $&/$`/$'/$1/$$ 不得被当作
+    // 替换模式展开（注入的 diff/知识/命令清单含 $ 时整段 prompt 重复或占位符字面泄漏）
+    promptText = applyDynamicReplace(promptText, re, v)
     return promptText
   }
   const substituteSplitJoin = (token, value) => {
@@ -2210,11 +2212,26 @@ ${maskVolatileForGuide(guideTemplate)}
  * git checkout 误覆盖其未提交版本，此处按 test/prompt-placeholders.test.mjs 的契约重建，
  * 行为等价。
  */
+/**
+ * 运行期值替换的字面量入口（2026-11-30-prompt-substitute-literal）：`String.replace(re, 字符串)`
+ * 会把值里的 `$&`/`` $` ``/`$'`/`$$`/`$1` 当替换模式展开——注入内容含 `$` 时整段 prompt
+ * 重复或占位符字面泄漏。统一走函数替换，值按字面落盘。
+ * @param {string} text 模板
+ * @param {RegExp} re 全局占位符正则
+ * @param {unknown} value 注入值
+ * @returns {string}
+ */
+export function applyDynamicReplace(text, re, value) {
+  return String(text).replace(re, () => String(value))
+}
+
 export function applyRootPlaceholders(text, roots) {
+  // 字符串 replaceAll 同样解释 $ 模式——值用函数返回，路径含 $ 也按字面保留（同上 FR）
+  const lit = (s) => () => String(s)
   return text
-    .replaceAll('{SPEC_ROOT}', roots.specRoot)
-    .replaceAll('{DOCS_ROOT}', roots.docsRoot)
-    .replaceAll('{PROJECTS_ROOT}', roots.projectsRoot)
-    .replaceAll('{WORKFLOWS_ROOT}', roots.workflowsRoot)
-    .replaceAll('{KNOWLEDGE_ROOT}', roots.knowledgeRoot)}
+    .replaceAll('{SPEC_ROOT}', lit(roots.specRoot))
+    .replaceAll('{DOCS_ROOT}', lit(roots.docsRoot))
+    .replaceAll('{PROJECTS_ROOT}', lit(roots.projectsRoot))
+    .replaceAll('{WORKFLOWS_ROOT}', lit(roots.workflowsRoot))
+    .replaceAll('{KNOWLEDGE_ROOT}', lit(roots.knowledgeRoot))}
 
