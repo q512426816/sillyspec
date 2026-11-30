@@ -120,13 +120,35 @@ export async function finalizePendingFinalSyncMarkers(cwd, platformOpts = {}, op
  * @param {string} cwd @param {object} platformOpts
  * @param {object} [opts] { syncImpl, now, ttl(默认 FINAL_SYNC_PENDING_TTL_MS) }
  */
+// 2026-11-30-final-sync-budget：验证性同步固定总预算（旧实现逐请求超时叠加，主命令可卡分钟级）
+export const FINAL_SYNC_VERIFY_BUDGET_MS = 45_000
+
+/** 给验证性同步套 aborted 总预算；超预算 reject（由调用方按失败补报）。 */
+async function withBudget(fn, ms) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ms)
+  timer.unref?.()
+  try {
+    return await Promise.race([
+      fn({ signal: controller.signal }),
+      new Promise((_, reject) => {
+        if (controller.signal.aborted) return reject(new Error('终态验证同步超预算'))
+        controller.signal.addEventListener('abort', () => reject(new Error('终态验证同步超预算')), { once: true })
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function consumeFinalSyncMarkers(cwd, platformOpts = {}, opts = {}) {
   const runtimeRoot = await resolveRoot(cwd, platformOpts);
   const markers = readMarkersSync(runtimeRoot);
   if (markers.length === 0) return;
   const now = opts.now ?? Date.now();
   const ttl = opts.ttl ?? FINAL_SYNC_PENDING_TTL_MS;
-  const syncImpl = opts.syncImpl ?? (async (name) => (await import('./sync.js')).sync(name, cwd, {}));
+  const budget = opts.verifyBudgetMs ?? FINAL_SYNC_VERIFY_BUDGET_MS;
+  const syncImpl = opts.syncImpl ?? (async (name, sig) => (await import('./sync.js')).sync(name, cwd, sig ? { signal: sig.signal } : {}));
   const dir = finalSyncDir(runtimeRoot);
   for (const m of markers) {
     try {
@@ -144,7 +166,8 @@ export async function consumeFinalSyncMarkers(cwd, platformOpts = {}, opts = {})
       if (now - (m.ts || 0) < ttl) continue;
       let ok = false;
       try {
-        const r = await syncImpl(m.change);
+        // 2026-11-30-final-sync-budget：总预算内的验证性同步
+        const r = await withBudget((sig) => syncImpl(m.change, sig), budget);
         ok = !!(r && r.treeOk === true);
       } catch { ok = false; }
       if (ok) {
