@@ -135,3 +135,4 @@
 | 2026-11-30 | 2026-11-30-index-arg-sanitize | indo CLI 参数消毒补齐三处 |
 | 2026-11-30 | 2026-11-30-freeze-declared-governance-face | 冻结面声明优先与 docs 归属过滤 |
 | 2026-11-30 | 2026-11-30-runtime-root-passthrough | runtime root 透传补齐 |
+| 2026-11-30 | 2026-11-30-cli-rejection-matrix | CLI 拒绝矩阵与用法错退出码 |

@@ -458,3 +458,12 @@ supersedes：D-009@v1
 文件：src/flow.js, src/run/complete.js, test/runtime-root-passthrough.test.mjs
 最近确认：dcb17d9a55667ab97245653fe84d1ad26915f5b1
 理由：flow CLI 层：`cmdFlowStart` 调用对象补 `runtimeRootOpt`；status 的 `rrStatus`、amend-draft 的 `runtimeRoot` 改 `resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)`；`cmdFlowApprove` 增加 `runtimeRootOpt` 参数并透传给 `computeSpecFaceChecks`（其已支持 runtimeRootOpt）。complete.js：`_completeStepInner` 与 `continueStep` 内定义 `runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)`，user-inputs.md、stage/wave 会话账本与其目录创建改落 runtimeRoot。
+
+## D-cli-entry-036@v1 2026-11-30-cli-rejection-matrix——`assertSafeChangeName` 的三个拒绝分支改抛带 `usage: true` 标记的 Error（文案不变）；`index.js` 的 `ma
+状态：implemented
+变更：2026-11-30-cli-rejection-matrix
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-cli-rejection-matrix/design.md
+文件：src/index.js, src/run/shared.js, test/cli-rejection-matrix.test.mjs
+最近确认：2ae0eba20e7410fd49121fc1e04bca9b29b8a219
+理由：`assertSafeChangeName` 的三个拒绝分支改抛带 `usage: true` 标记的 Error（文案不变）；`index.js` 的 `main().catch` 按 `err.usage` 输出 exit 2（其余仍 1；PointerUnreachableError 仍 1）。命令内显式 `try/catch` 且自行 `exit(2)` 的站点（taskcard 等）行为不变。新增 CLI 级拒绝矩阵覆盖八条代表命令（含位置参数 taskcard 与 stage 穿越 gate），锁定「exit 2 + 不越界写盘」。 全量「命令注册表统一参数解析」属架构级重构，本变更只收「用法错退出码 + 消毒回归矩阵」这一可验证核心；注册表化留待专项（已在报告批 6 中单列）。

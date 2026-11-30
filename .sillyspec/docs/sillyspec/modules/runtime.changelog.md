@@ -118,3 +118,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-sync-tails-background | 命令入口同步尾巴转后台
 - 2026-11-30-code-face-reverse | 代码面判定改反向口径
 - 2026-11-30-runtime-root-passthrough | runtime root 透传补齐
+- 2026-11-30-cli-rejection-matrix | CLI 拒绝矩阵与用法错退出码

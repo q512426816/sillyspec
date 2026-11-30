@@ -13312,3 +13312,66 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-30-runtime-root-passthrough
   status: active
+
+## FR-cli-entry-708 assertSafeChangeName 抛错标记 usage，main catch 对用法错统一 exit 2
+变更：2026-11-30-cli-rejection-matrix
+状态：active
+摘要：穿越名
+场景正文：
+- 场景：穿越名 — Given 临时已初始化项目；When 任一使用 assertSafeChangeName 的命令收到 `--change ../evil`；Then 进程 exit 2（不再落到通用 exit 1）
+全文：.sillyspec/changes/archive/2026-11-30-cli-rejection-matrix/requirements.md#FR-01
+最近确认：2ae0eba20e7410fd49121fc1e04bca9b29b8a219
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-cli-rejection-matrix:flow:测试绑定FR-01
+  tests: test/cli-rejection-matrix.test.mjs「拒绝矩阵：穿越名在各代表命令统一 exit 2 且不越界写盘」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-cli-rejection-matrix
+  status: active
+
+## FR-cli-entry-709 CLI 拒绝矩阵：代表命令带穿越名全部 exit 2 且不越界写盘
+变更：2026-11-30-cli-rejection-matrix
+状态：active
+摘要：矩阵
+场景正文：
+- 场景：矩阵 — Given 代表命令集合与穿越名用例；When 逐个 spawn CLI；Then 全量 exit 2 且无越界目录
+全文：.sillyspec/changes/archive/2026-11-30-cli-rejection-matrix/requirements.md#FR-02
+最近确认：2ae0eba20e7410fd49121fc1e04bca9b29b8a219
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-cli-rejection-matrix:flow:测试绑定FR-02
+  tests: test/cli-rejection-matrix.test.mjs「矩阵覆盖八命令」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-cli-rejection-matrix
+  status: active
+
+## FR-cli-entry-710 既有 CLI 参数测试面全绿
+变更：2026-11-30-cli-rejection-matrix
+状态：active
+摘要：既有面
+场景正文：
+- 场景：既有面 — Given assert-safe-change-name / index-arg-sanitize / change-delete 等既有面；When 运行；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-cli-rejection-matrix/requirements.md#FR-03
+最近确认：2ae0eba20e7410fd49121fc1e04bca9b29b8a219
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-cli-rejection-matrix:flow:测试绑定FR-03
+  tests: test/assert-safe-change-name.test.mjs「既有变更名消毒面」 | test/index-arg-sanitize.test.mjs「既有 CLI 消毒面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-cli-rejection-matrix
+  status: active
