@@ -21,7 +21,7 @@ import { WorktreeManager, detectDeliverableContained } from './worktree.js';
 import { getCrossWorktreeMeta, cleanupCrossWorktrees } from './worktree-cross.js';
 import { parseFileChangeList, parseFileChangeListDetailed, pathMatches } from './change-list.js';
 import { parseAllowedPaths, parseRepo } from './stages/plan-postcheck.js';
-import { git, gitQuiet, safeGit, gitRead, unquoteGitPath } from './git-helper.js';
+import { git, gitQuiet, safeGit, gitRead, batchCatFileContent, batchStageBlobSha256, unquoteGitPath } from './git-helper.js';
 import { resolveLatestExecuteRunId, resolveLatestExecuteRunIdWithTasks, readReview, readExecuteRunChangeStamp, normalizeRepoKey } from './task-review.js';
 import { collectActiveQuickGuardFiles } from './quicklog.js';
 import { appendWriteAudit, WRITE_AUDIT_FILE_CAP } from './write-audit.js';
@@ -138,6 +138,61 @@ export function filterDeliverableFiles(files) {
  */
 
 /**
+ * 批量 checkout（2026-11-30-apply-batch-git FR-03）：chunkPaths 分块 + 整块失败回退逐文件。
+ * `git checkout <ref> -- <多 pathspec>` 对不匹配 pathspec 整块非零退出（与逐文件的 per-file
+ * try/catch 容错不同）——回退逐文件保「合法文件仍恢复、坏 pathspec 错误聚合」的既有语义。
+ * 经 safeGit（旧 gitQuiet 形态永不抛错，失败静默 null——rollback 的 error 聚合实际是死代码，
+ * 本 helper 顺带修正：真实失败进 errors）。
+ * @param {string} cwd
+ * @param {string} ref
+ * @param {string[]} files
+ * @returns {{ ok: string[], errors: string[] }} ok = 成功恢复的文件（保序）
+ */
+export function checkoutFilesBatched(cwd, ref, files) {
+  const ok = []
+  const errors = []
+  for (const batch of chunkPaths(files)) {
+    const r = safeGit(cwd, ['checkout', ref, '--', ...batch], { timeout: 30000 })
+    if (r.value != null) { ok.push(...batch); continue }
+    for (const f of batch) {
+      const rf = safeGit(cwd, ['checkout', ref, '--', f], { timeout: 30000 })
+      if (rf.value != null) ok.push(f)
+      else errors.push(`checkout ${f}: ${rf.error || '未知错误'}`)
+    }
+  }
+  return { ok, errors }
+}
+
+/**
+ * 批量 dirty 归因（2026-11-30-apply-batch-git FR-04）：替代 align 循环的逐文件
+ * `status --porcelain -- <f>`（每文件一次 spawn）。行解析：`XY <path>`，rename 取 new 侧，
+ * 引号路径 unquoteGitPath，反斜杠归一。门禁读侧 fail-closed（2026-11-30-git-read-failclosed
+ * 同款纪律）：某块读失败 → 该块文件按 dirty 处理（保守跳过 checkout，防覆盖未提交改动）+ warn。
+ * @param {string} cwd
+ * @param {string[]} files
+ * @returns {Set<string>} dirty 路径集（含读失败块的全部文件）
+ */
+export function dirtyPathsBatched(cwd, files) {
+  const dirty = new Set()
+  for (const batch of chunkPaths(files)) {
+    const r = gitRead(cwd, ['status', '--porcelain', '--', ...batch], { trim: false })
+    if (!r.ok) {
+      console.warn(`⚠️ dirty 面不可判定（git 读失败：${r.error || '未知错误'}）——该批 ${batch.length} 个文件按 dirty 保守处理（跳过 checkout 防覆盖）`)
+      for (const f of batch) dirty.add(f.replace(/\\/g, '/'))
+      continue
+    }
+    for (const line of r.value.split('\n')) {
+      if (line.length < 4) continue
+      let p = line.slice(3).trim()
+      if (p.includes(' -> ')) p = p.split(' -> ').pop() // rename 取 new 侧
+      if (p.startsWith('"')) p = unquoteGitPath(p)
+      if (p) dirty.add(String(p).replace(/\\/g, '/'))
+    }
+  }
+  return dirty
+}
+
+/**
  * EXCLUDE-DIRTY 重叠文件的自动三方合并（坑 apply-dirty-block-no-merge，2026-09-10 驾驭
  * 小结第六批③，用户实证 daemon.ts 需手工 patch 合并——三仓并发活跃时 cp 清单不可用）。
  *
@@ -158,10 +213,14 @@ export function mergeDirtyOverlapThreeWay({ projectRoot, worktreePath, baseHash 
   const merged = []
   const conflicts = []
   const tmpDir = mkdtempSync(join(tmpdir(), 'sillyspec-3way-'))
+  // base 版本批量读取（2026-11-30-apply-batch-git FR-01）：单次 cat-file --batch 替代逐文件
+  // git show（spawn 税）；missing/整批失败 → null → 该文件 conflicts（与逐文件抛错同向）。
+  const baseMap = batchCatFileContent(projectRoot, overlapFiles.map((f) => `${baseHash}:${f}`))
   try {
     for (const f of overlapFiles) {
       try {
-        const baseRaw = git(projectRoot, ['show', `${baseHash}:${f}`], { encoding: 'buffer', timeout: 15000 })
+        const baseRaw = baseMap.get(`${baseHash}:${f}`)
+        if (baseRaw == null) { conflicts.push(f); continue } // 锚点无该文件 = 全新文件 → 原拦截
         const wtRaw = readFileSync(join(worktreePath, f))
         const mainRaw = readFileSync(join(projectRoot, f))
         const p = (tag) => join(tmpDir, `${tag}-${Math.random().toString(36).slice(2, 8)}`)
@@ -267,13 +326,19 @@ export function mergeMismatchThreeWay({ projectRoot, worktreePath, baseHash }, m
   const merged = []
   const conflicts = []
   const tmpDir = mkdtempSync(join(tmpdir(), 'sillyspec-3way-m-'))
+  // base+HEAD 双 ref 批量读取（2026-11-30-apply-batch-git FR-01）：单次 cat-file --batch 取
+  // `<baseHash>:<f>` 与 `HEAD:<f>` 全部（每文件两次 spawn → 整批两次）。
+  const _refs = []
+  for (const f of mismatchFiles) _refs.push(`${baseHash}:${f}`, `HEAD:${f}`)
+  const contentMap = batchCatFileContent(projectRoot, _refs)
   try {
     for (const f of mismatchFiles) {
       try {
-        // ours/HEAD 缺失（主干侧删除等 modify/delete 形态）→ git show 抛错 → conflicts（fail-soft，
+        // ours/HEAD 缺失（主干侧删除等 modify/delete 形态）→ 查表 miss → conflicts（fail-soft，
         // 删除语义 merge-file 无法表达，交既有出口 --3way/--merge 裁决）
-        const baseRaw = git(projectRoot, ['show', `${baseHash}:${f}`], { encoding: 'buffer', timeout: 15000 })
-        const oursRaw = git(projectRoot, ['show', `HEAD:${f}`], { encoding: 'buffer', timeout: 15000 })
+        const baseRaw = contentMap.get(`${baseHash}:${f}`)
+        const oursRaw = contentMap.get(`HEAD:${f}`)
+        if (baseRaw == null || oursRaw == null) { conflicts.push(f); continue }
         const wtRaw = readFileSync(join(worktreePath, f))
         const baseN = _toLfBuffer(baseRaw)
         const oursN = _toLfBuffer(oursRaw)
@@ -674,14 +739,14 @@ function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files
   const base = specBase || _silentPointerSpecRoot(projectRoot) || join(projectRoot, '.sillyspec');
   const changeDir = resolveActiveOrArchiveChangeDir(base, changeName);
   const entries = [];
+  // staged 指纹批量（2026-11-30-apply-batch-git FR-02）：单次 cat-file --batch 替代逐文件
+  // `git show :<f>`（git-helper 既有 batchStageBlobSha256，与 staged blob 同基）；查表 miss
+  // （不在 index：删除/未 add）→ readFile CRLF 归一 approx 回退（原语义逐条不变）。
+  const stagedSha = batchStageBlobSha256(projectRoot, face);
   for (const f of face) {
-    let sha256 = null;
+    let sha256 = stagedSha.get(f) ?? null;
     let approx = false;
-    try {
-      // staged blob（LF 规范态）：encoding buffer 保二进制原样；不在 index（删除/未 add）→ 抛错走回退
-      const blob = git(projectRoot, ['show', `:${f}`], { encoding: 'buffer', timeout: 15000 });
-      sha256 = createHash('sha256').update(blob).digest('hex');
-    } catch {
+    if (sha256 == null) {
       try {
         const raw = readFileSync(join(projectRoot, f));
         // CRLF→LF 归一（latin1 往返保字节，防 utf8 解码破坏二进制内容）
@@ -2411,9 +2476,12 @@ export function rollbackApply(projectRoot, trackedFiles, newFiles, rawStderr = '
     error = (error ? error + '\n' : '') + `原始 git apply 错误：${tail}`;
   }
   // 回滚 tracked 文件到 HEAD（强制从 HEAD 还原——--3way 冲突标记同时污染工作区和 index，
-  // `checkout -- f` 从 index 还原会拿到冲突版，必须 `checkout HEAD -- f` 才能还原干净）
-  for (const f of trackedFiles) {
-    try { gitQuiet(projectRoot, ['checkout', 'HEAD', '--', f]); } catch (e) { error = (error ? error + '; ' : '') + `checkout ${f}: ${e.message}`; }
+  // `checkout -- f` 从 index 还原会拿到冲突版，必须 `checkout HEAD -- f` 才能还原干净）。
+  // 批量化（2026-11-30-apply-batch-git FR-03）：chunkPaths 分块 + 坏块回退逐文件聚合 error
+  // （旧逐文件 catch 实为死代码——gitQuiet 永不抛，失败静默；safeGit 形态真实聚合）。
+  const rollbackRes = checkoutFilesBatched(projectRoot, 'HEAD', trackedFiles);
+  if (rollbackRes.errors.length > 0) {
+    error = (error ? error + '; ' : '') + rollbackRes.errors.join('; ');
   }
   // 删除 --3way 可能新建的文件（apply 前不存在）
   for (const f of newFiles) {
@@ -2576,22 +2644,41 @@ function preAlignBaselineToMain({ meta, branch, projectRoot, result }) {
         .split('\n').filter(Boolean)
     );
 
-    // (d) worktree 工作区 dirty + 两侧 HEAD 同内容排除 → 最终对齐集
+    // (d) worktree 工作区 dirty + 两侧 HEAD 同内容排除 → 最终对齐集。
+    // 批量归因（2026-11-30-apply-batch-git FR-04）：循环前一次取 dirty 集与 main↔branch 差异集，
+    // 替代循环内逐文件 status/diff（每文件两次 spawn）；判定结果与逐文件等价。
+    const wtDirty = dirtyPathsBatched(worktreePath, baselineSet);
+    const mainBranchDiff = new Set();
+    for (const batch of chunkPaths(baselineSet)) {
+      const d = gitRead(worktreePath, ['diff', '--no-renames', '--name-only', mainHead, branchTip, '--', ...batch]);
+      if (!d.ok) {
+        // 读失败按「有差异」保守处理？不——原语义 diff 为空=跳过对齐（不覆盖），读失败误判
+        // 有差异只会多做一次内容相同的 checkout（幂等无害）；误判相同会漏对齐（merge 期冲突）。
+        // 保守向取「跳过」（与判空同向），warn 留痕。
+        console.warn(`⚠️ main↔branch 差异面不可判定（git 读失败：${d.error || '未知错误'}）——该批 ${batch.length} 个文件跳过对齐`);
+        continue;
+      }
+      for (const l of d.value.split('\n')) {
+        if (l) mainBranchDiff.add(l.trim().replace(/\\/g, '/'));
+      }
+    }
     const candidates = [];
     for (const f of baselineSet) {
       if (!mainAdvanced.has(f) || branchChanged.has(f)) continue;
       // dirty（checkout 会覆盖 worktree 未提交改动）→ 跳过该文件
-      if ((gitQuiet(worktreePath, ['status', '--porcelain', '--', f]) || '') !== '') continue;
+      if (wtDirty.has(f)) continue;
       // main HEAD 与分支 tip 内容已一致 → 对齐无意义 + 防空提交
-      if ((gitQuiet(worktreePath, ['diff', '--name-only', mainHead, branchTip, '--', f]) || '') === '') continue;
+      if (!mainBranchDiff.has(f)) continue;
       candidates.push(f);
     }
     if (candidates.length === 0) return { aligned: [], commit: null };
 
-    // 对齐：逐文件 checkout main 版（worktree 内执行，同时更新 worktree 分支的 index+工作区）
-    for (const f of candidates) {
-      git(worktreePath, ['checkout', mainHead, '--', f]);
-      done.push(f);
+    // 对齐：批量 checkout main 版（worktree 内执行，同时更新 worktree 分支的 index+工作区）。
+    // 失败 → 外层 catch 降级回滚（done 只含成功文件，回滚面精确）。
+    const alignRes = checkoutFilesBatched(worktreePath, mainHead, candidates);
+    done.push(...alignRes.ok);
+    if (alignRes.errors.length > 0) {
+      throw new Error(alignRes.errors.join('; '));
     }
     // 显式 pathspec 提交：只提交对齐文件，不扫入 worktree 内其他 staged 改动（坑 git-commit-sweeps-prestaged）。
     // --no-verify：对齐 commit 与 baseline checkpoint 同性质（锚点非交付物，worktree.js _createBaselineCheckpoint
@@ -2609,9 +2696,7 @@ function preAlignBaselineToMain({ meta, branch, projectRoot, result }) {
     return { aligned: done, commit: shortHash };
   } catch (e) {
     // 降级：任一步失败 → best-effort 回滚已 checkout 文件（checkout <branchTip> -- f 还原 index+工作区）
-    for (const f of done) {
-      gitQuiet(worktreePath, ['checkout', branchTip, '--', f]);
-    }
+    checkoutFilesBatched(worktreePath, branchTip, done); // best-effort，回滚错误不叠加（原 gitQuiet 静默同款）
     const msg = `baseline 预对齐失败，已跳过（降级走原 merge 路径）：${(e.message || '').split('\n')[0]}` +
       (done.length > 0 ? `；已回滚 ${done.length} 个已 checkout 文件` : '');
     console.warn(`⚠️  ${msg}`);

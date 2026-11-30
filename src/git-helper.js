@@ -260,8 +260,11 @@ export function batchStageBlobSha256(cwd, paths) {
   if (!Array.isArray(paths) || paths.length === 0) return map
   let out
   try {
+    // ⚠ 不传 encoding（2026-11-30-apply-batch-git 实证）：execFileSync 在 encoding:'buffer'
+    // 与 input 同传时抛 "Unknown encoding: buffer"（Node 24 实测；无 input 时该值合法）——
+    // 旧形态恒进 catch 返回空 Map，manifest 指纹恒走 readFile approx 回退。缺省即返回 Buffer。
     out = execFileSync('git', buildFullArgs(cwd, ['cat-file', '--batch']), {
-      encoding: 'buffer', timeout: 30000, maxBuffer: GIT_MAX_BUFFER,
+      timeout: 30000, maxBuffer: GIT_MAX_BUFFER,
       input: paths.map((p) => `:${p}`).join('\n') + '\n',
       env: gitChildEnv(), windowsHide: true,
     })
@@ -288,6 +291,57 @@ export function batchStageBlobSha256(cwd, paths) {
   }
   // 尾部未覆盖的路径（流截断等）按未暂存处理——与逐查失败同向
   for (; idx < paths.length; idx++) map.set(paths[idx], null)
+  return map
+}
+
+/**
+ * 批量读 git 对象内容（2026-11-30-apply-batch-git）：stdin 逐行喂 ref 列表（形如
+ * `<sha>:<path>` / `HEAD:<path>` / 任意 revision 语法），单次 `cat-file --batch` 取回全部——
+ * 替代 apply 三方合并的逐文件 `git show <ref>:<path>`（Windows 单 spawn 100-150ms 税，
+ * 30 文件变更约 2.5-3.8s 纯 spawn 开销）。
+ *
+ * 响应严格按 stdin 请求序回流（git 协议保证），按输入顺序配对；missing/流截断/整批失败 →
+ * 对应项 null（与逐文件 git show 抛错同向 fail-soft，调用方按 conflicts/回退处理）。
+ * 二进制安全：返回 Buffer（subarray 视图，调用方按需 toString）。
+ * @param {string} cwd
+ * @param {string[]} refs revision 语法列表（键原样作为 Map 键返回）
+ * @returns {Map<string, Buffer|null>} ref → 对象内容（null = missing/不可解析/整批失败）
+ */
+export function batchCatFileContent(cwd, refs) {
+  const map = new Map()
+  if (!Array.isArray(refs) || refs.length === 0) return map
+  let out
+  try {
+    // ⚠ 不传 encoding：execFileSync 的 encoding:'buffer' 与 input 同传抛 "Unknown encoding:
+    // buffer"（Node 24 实测）——缺省即返回 Buffer（见 batchStageBlobSha256 同款注记）。
+    out = execFileSync('git', buildFullArgs(cwd, ['cat-file', '--batch']), {
+      timeout: 30000, maxBuffer: GIT_MAX_BUFFER,
+      input: refs.map((r) => String(r)).join('\n') + '\n',
+      env: gitChildEnv(), windowsHide: true,
+    })
+  } catch { return map }
+  const buf = Buffer.isBuffer(out) ? out : Buffer.from(String(out), 'binary')
+  let pos = 0
+  let idx = 0
+  while (pos < buf.length && idx < refs.length) {
+    const nl = buf.indexOf(0x0a, pos)
+    if (nl === -1) break
+    const header = buf.toString('utf8', pos, nl).trim()
+    pos = nl + 1
+    const parts = header.split(/\s+/)
+    if (parts[parts.length - 1] === 'missing') {
+      map.set(refs[idx], null)
+      idx++
+      continue
+    }
+    const size = Number.parseInt(parts[parts.length - 1], 10)
+    if (!Number.isFinite(size) || pos + size > buf.length) break // 形态意外：截断防错读
+    map.set(refs[idx], buf.subarray(pos, pos + size))
+    pos += size + 1 // 内容 + 尾随换行
+    idx++
+  }
+  // 尾部未覆盖的路径（流截断等）按 missing 处理——与逐查失败同向
+  for (; idx < refs.length; idx++) map.set(refs[idx], null)
   return map
 }
 
