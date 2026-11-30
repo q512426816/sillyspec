@@ -472,3 +472,12 @@ supersedes：D-004@v1
 文件：src/run/shared.js, test/platform-pointer-atomic-write.test.mjs
 最近确认：46fce5f01bdace4d8902c026061b8b0d49d7d6c7
 理由：`src/run/shared.js` 引入 `writeAtomicSync`（`../fs-atomic.js`），`writePlatformPointer` 的三处 `writeFileSync` 全部替换为 `writeAtomicSync`：读者（`checkPlatformManaged`、`resolvePlatformSpecDir`、progress 指针解析）任何时刻只会看到旧文件或完整新文件，不再读到半截 JSON 导致平台命令硬失败；失败仍走既有 try/catch 返回 false（不抛），已写文件保持完整。
+
+## D-runtime-032@v1 2026-11-30-bgsync-lock-and-watcher-cache——bg-sync：新增导出 `acquireBgSyncLock(runtimeRoot, lockData, now)`——先 `writeFileSync(.
+状态：implemented
+变更：2026-11-30-bgsync-lock-and-watcher-cache
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-bgsync-lock-and-watcher-cache/design.md
+文件：src/run/bg-sync.js, src/watcher.js, test/bgsync-lock-and-watcher-cache.test.mjs
+最近确认：45fcc2e1e7ad13eacd58f7f4d090de734c493569
+理由：bg-sync：新增导出 `acquireBgSyncLock(runtimeRoot, lockData, now)`——先 `writeFileSync(..., {flag:'wx'})` 原子抢锁；EEXIST 时读既有锁，`isBgSyncLockLive` 为活且 pid 非本进程 → `{acquired:false, existing}` 让位；死锁/过期 → `writeBgSyncLock` 接管。`isBgSyncLockLive` 改用 `heartbeatAt ?? startedAt` 作时效锚；子进程首轮前调用 acquire，每轮写锁携带 `heartbeatAt: Date.now()`。watcher：新增 `computeRefSig({cwd})`（.git 指针/HEAD/index/packed-refs/当前分支 ref 的 mtime+size 归一；读取失败→null 表示不可缓存）与 `computeRunsSig(runtimeRoot)`（verify-runs/**/test-result.json 的 mtime+size）；`buildSnapshot` 增加 `gateRunImpl` 注入面；轮询循环用指纹缓存 rev-parse/log/worktree-log 原始输出与 gateRun 解析，指纹变才重算。

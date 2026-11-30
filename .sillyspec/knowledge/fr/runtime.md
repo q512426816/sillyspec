@@ -2511,3 +2511,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-platform-pointer-atomic-write
   status: active
+
+## FR-runtime-149 子进程首轮前用 O_EXCL 抢锁，抢不到且活锁属他进程即让位；锁含 heartbeatAt，判活用心跳
+变更：2026-11-30-bgsync-lock-and-watcher-cache
+状态：active
+摘要：双 spawn 竞态
+场景正文：
+- 场景：双 spawn 竞态 — Given 两个子进程同时启动而父进程未占锁；When 两侧各自抢锁；Then 恰一个获得锁并同步，另一个首轮前让位退出
+全文：.sillyspec/changes/archive/2026-11-30-bgsync-lock-and-watcher-cache/requirements.md#FR-01
+最近确认：45fcc2e1e7ad13eacd58f7f4d090de734c493569
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-bgsync-lock-and-watcher-cache:flow:测试绑定FR-01
+  tests: test/bgsync-lock-and-watcher-cache.test.mjs「O_EXCL 首获与活锁拒绝」 | test/bgsync-lock-and-watcher-cache.test.mjs「心跳判活/判死」 | test/bgsync-lock-and-watcher-cache.test.mjs「死锁接管」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-bgsync-lock-and-watcher-cache
+  status: active
+
+## FR-runtime-150 watcher 以 .git refs 指纹缓存 rev-parse/log（含 worktree 分支），以 verify-runs 指纹缓存门实测解析，指纹不变零子进程
+变更：2026-11-30-bgsync-lock-and-watcher-cache
+状态：active
+摘要：无变更轮
+场景正文：
+- 场景：无变更轮 — Given 上一拍后 refs 与 verify-runs 指纹未变；When 下一拍；Then 复用缓存，快照字段与重算一致
+全文：.sillyspec/changes/archive/2026-11-30-bgsync-lock-and-watcher-cache/requirements.md#FR-02
+最近确认：45fcc2e1e7ad13eacd58f7f4d090de734c493569
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-bgsync-lock-and-watcher-cache:flow:测试绑定FR-02
+  tests: test/bgsync-lock-and-watcher-cache.test.mjs「ref 指纹随提交变化」 | test/bgsync-lock-and-watcher-cache.test.mjs「runs 指纹随 test-result 变化」 | test/bgsync-lock-and-watcher-cache.test.mjs「缓存快照与现算等价」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-bgsync-lock-and-watcher-cache
+  status: active
+
+## FR-runtime-151 新增回归测试覆盖锁竞争/心跳判死与缓存等价性并跑绿
+变更：2026-11-30-bgsync-lock-and-watcher-cache
+状态：active
+摘要：回归面
+场景正文：
+- 场景：回归面 — Given 新测试文件 bgsync-lock-and-watcher-cache.test.mjs；When 运行该测试与既有 bg-sync/watcher 测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-bgsync-lock-and-watcher-cache/requirements.md#FR-03
+最近确认：45fcc2e1e7ad13eacd58f7f4d090de734c493569
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-bgsync-lock-and-watcher-cache:flow:测试绑定FR-03
+  tests: test/bgsync-lock-and-watcher-cache.test.mjs「全绿」 | test/spec-sync-bg.test.mjs「bg-sync 既有面」 | test/watcher.test.mjs「watcher 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-bgsync-lock-and-watcher-cache
+  status: active

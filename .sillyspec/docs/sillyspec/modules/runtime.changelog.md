@@ -114,3 +114,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-auto-done-stage-completed-guard | run auto 收口尊重阶段未完成
 - 2026-11-30-platform-pointer-atomic-write | 平台指针三写改原子写
 - 2026-11-30-complete-write-cas | 长门写回加版本 CAS 防覆盖
+- 2026-11-30-bgsync-lock-and-watcher-cache | 后台同步锁加固与观测缓存
