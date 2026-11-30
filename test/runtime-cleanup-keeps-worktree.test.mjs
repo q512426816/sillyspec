@@ -61,7 +61,7 @@ console.log('--- Case 1: worktrees / db / global.json 保留 ---')
   assert(!existsSync(join(runtime, 'artifacts')), 'artifacts/ 缓存应删除')
   assert(!existsSync(join(runtime, 'scan-runs')), 'scan-runs/ 缓存应删除')
   assert(!existsSync(join(runtime, 'scan-projects.json')), 'scan-projects.json 缓存应删除')
-  assert(!existsSync(join(runtime, 'user-inputs.md')), 'user-inputs.md 缓存应删除')
+  assert(existsSync(join(runtime, 'user-inputs.md')), 'user-inputs.md 应保留（用户原话不可重建，2026-11-30-runtime-cleanup-blacklist）')
   assert(existsSync(join(legacyDir, 'local.yaml')), 'local.yaml 应保留（平台 init 下发凭据，清理不得删）')
   assert(!existsSync(join(legacyDir, 'codebase')), 'codebase/ 应删除')
 

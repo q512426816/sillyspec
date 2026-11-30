@@ -601,21 +601,12 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     const cleanedMarker = join(cwd, '.sillyspec-platform-cleaned')
     if (!existsSync(cleanedMarker)) {
       if (existsSync(legacyDir)) {
-        let hasChanges = false;
-        try {
-          const cd = join(legacyDir, 'changes');
-          if (existsSync(cd)) hasChanges = readdirSync(cd).length > 0;
-        } catch {}
-        let hasProjects = false;
-        try {
-          const pd = join(legacyDir, 'projects');
-          if (existsSync(pd)) hasProjects = readdirSync(pd).length > 0;
-        } catch {}
-        const hasDb = existsSync(join(legacyDir, 'sillyspec.db'));
+        // 真实资产判定单源在 init.js（2026-11-30-runtime-cleanup-blacklist：db 兼认
+        // .runtime/sillyspec.db 新布局，防纯新布局库被判无资产而整删）
+        const { cleanupRuntimeResidue, hasRealLocalAssets } = await import('../init.js')
 
-        if (hasChanges || hasProjects || hasDb) {
-          // 真实资产存在：只清运行时残留（白名单保留 worktrees/进度），不整删
-          const { cleanupRuntimeResidue } = await import('../init.js')
+        if (hasRealLocalAssets(legacyDir)) {
+          // 真实资产存在：只清可重建缓存（黑名单），状态/证据/备份面保留，不整删
           cleanupRuntimeResidue(legacyDir);
           console.log('ℹ️  [sillyspec] 源码目录 .sillyspec/ 含真实资产，已跳过整删，仅清理运行时残留（仅本次首次，后续不再提示）。');
         } else {

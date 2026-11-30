@@ -24,17 +24,47 @@ const __dirname = dirname(__filename);
 // 导致 depsStatus 恒为 unknown、branch already exists 死循环。
 // 详见 docs/sillyspec/runtime-cleanup-destroys-worktree-meta.md
 //
-// 策略：白名单保留权威状态，逐项删除可重建的缓存子项；未知子项默认保留（安全侧倾斜）。
+// 策略（2026-11-30-runtime-cleanup-blacklist）：黑名单删除——只删确定可再生的缓存子项，
+// 未知子项默认保留（安全侧倾斜）。旧实现是「白名单保留 5 项、其余全删」，与本节声明的
+// 安全侧倾斜相反：state/（未裁决冲突、deleted-changes 墓碑台账、spec-sync-base 基线）、
+// temp/（db 损坏回退备份）、stage-reviews/（评审证据）、user-inputs.md（用户原话）会在
+// 平台接管首次 run 时被整删。
 // local.yaml 同样保留：gitignored 凭据文件（平台 init lease 第 5 步下发 / local detect /
 // platform connect 写入，含用户手调 mcp 段），删除即永久丢失无法从 git 找回。本函数曾把它
 // 当非权威残留整删，与 platformMode 跳过清理的保护语义自相矛盾，2026-08-23 起不再删。
-const RUNTIME_KEEP = new Set([
-  'worktrees',          // worktree 目录 + meta.json（worktree.js:17）
-  'sillyspec.db',       // SQLite 进度库（权威状态源，progress.js:7）
-  'global.json',        // 项目名/活跃变更缓存（progress.js:8）
-  'contract-artifacts', // execute endpoint 契约（validate-artifacts 读取；verify 阶段已退役）
-  'execute-runs',       // task review 结果（task-review.js）
+const RUNTIME_PRUNE = new Set([
+  'artifacts',             // 运行期临时产物
+  'scan-runs',             // scan 运行态
+  'scan-projects.json',    // scan 步骤展开状态（可重建）
+  'postcheck-result.json', // postcheck 结构化结果（可重建）
+  'step-guides',           // 步骤指引渲染产物
+  'step-guide-state',      // 步骤指引复入状态
+  'logs',                  // 运行日志
+  'tmp',                   // 临时文件
 ]);
+
+/**
+ * 源码目录 .sillyspec/ 是否含真实资产（决定 runCommand 首启是「整删残留」还是「保留清理」）。
+ * 2026-11-30-runtime-cleanup-blacklist：单源化判定，db 兼认旧布局根路径与新布局
+ * `.runtime/sillyspec.db`——旧实现只认根路径，纯新布局库被判「无资产」→ 整删 .sillyspec
+ * 连 local.yaml 凭据一起。
+ * @param {string} legacyDir - 源码目录的 .sillyspec/ 路径
+ * @returns {boolean}
+ */
+export function hasRealLocalAssets(legacyDir) {
+  let hasChanges = false;
+  try {
+    const cd = join(legacyDir, 'changes');
+    if (existsSync(cd)) hasChanges = readdirSync(cd).length > 0;
+  } catch { /* fail-soft：读不到按无变更 */ }
+  let hasProjects = false;
+  try {
+    const pd = join(legacyDir, 'projects');
+    if (existsSync(pd)) hasProjects = readdirSync(pd).length > 0;
+  } catch { /* fail-soft：读不到按无项目 */ }
+  const hasDb = existsSync(join(legacyDir, 'sillyspec.db')) || existsSync(join(legacyDir, '.runtime', 'sillyspec.db'));
+  return hasChanges || hasProjects || hasDb;
+}
 
 /**
  * 清理 .sillyspec/ 下的运行时残留，保留权威状态。
@@ -46,13 +76,13 @@ export function cleanupRuntimeResidue(legacyDir) {
   // codebase/ 非权威，整删；local.yaml 是凭据配置，保留
   const codebasePath = join(legacyDir, 'codebase');
   if (existsSync(codebasePath)) { try { rmSync(codebasePath, { recursive: true, force: true }) } catch {} }
-  // .runtime/ 逐项清理，白名单保留
+  // .runtime/ 逐项清理：黑名单——只删可重建缓存，其余（状态/证据/备份/未知子项）保留
   const runtimeDir = join(legacyDir, '.runtime');
   if (existsSync(runtimeDir)) {
     let entries = [];
     try { entries = readdirSync(runtimeDir, { withFileTypes: true }); } catch {}
     for (const entry of entries) {
-      if (RUNTIME_KEEP.has(entry.name)) continue;
+      if (!RUNTIME_PRUNE.has(entry.name)) continue;
       const p = join(runtimeDir, entry.name);
       try { rmSync(p, { recursive: true, force: true }) } catch {}
     }
