@@ -60,3 +60,4 @@
 | 2026-11-29 | 2026-11-29-hook-stage-hint-readstage-fix | hook 阶段读取返回真实阶段名修复提示死条目；动机：上一个变更 2026-11-29-hook-t… |
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
 | 2026-11-30 | 2026-11-30-runtime-cleanup-blacklist | 运行时残留清理改黑名单语义 |
+| 2026-11-30 | 2026-11-30-file-guard-write-rebaseline | 写入后重记 file-guard 基线 |

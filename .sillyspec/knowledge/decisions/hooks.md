@@ -58,3 +58,12 @@ created_at: 2026-08-23T22:40:00+08:00
 最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
 理由：放 git add/commit/mv/rm，拦 push/checkout/restore/reset/clean/branch 破坏性 flag/worktree remove/stash drop/rm；thin 判定只在 readCurrentStage 返回非 execute/quick 时生效。依据：task tick 回显（task-tick.js）与 CLAUDE.md 交付纪律都要求 agent 在主仓显式 pathspec 提交，拦 git commit 即与协议自相矛盾；只在原分支内判定则 execute/quick 路径零回归，代价是 execute 与已批准 thin 并存时 thin 在主仓写仍被拦（在 worktree 内不受影响）。
 复潮条件：若未来 hook 需要区分 agent 正在为哪个变更写文件（变更级归属而非仓级阶段），或引入 sillyspec 主仓 pathspec 提交命令，可重议 Bash 放行面
+
+## D-hooks-006@v1 2026-11-30-file-guard-write-rebaseline——`src/file-guard.js` 新增导出 `recordWrite({...})`：与 `recordRead` 共用实现（对当前盘面内容记基线），独立
+状态：implemented
+变更：2026-11-30-file-guard-write-rebaseline
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-file-guard-write-rebaseline/design.md
+文件：docs/file-write-optimistic-lock.md, src/file-guard.js, src/hooks/claude-post-tool-use.cjs, test/file-guard-write-rebaseline.test.mjs
+最近确认：084b7bb8f0d28e6220c602921e0b8b2a6a0376ff
+理由：`src/file-guard.js` 新增导出 `recordWrite({...})`：与 `recordRead` 共用实现（对当前盘面内容记基线），独立命名承载「写后基线推进」语义并写入模块头注释。`src/hooks/claude-post-tool-use.cjs` 从只处理 Read 扩展为 `Read|Write|Edit|MultiEdit`：Read 记读取基线；写类工具在工具执行后对目标文件（含 MultiEdit 的 edits[]）重记基线——这样同会话下一次写前校验的 `cur` 与基线一致，不再误判 stale-read；而「读后被他人改写」的窗口仍由未重记的旧基线拦截，保护不降级。`docs/file-write-optimistic-lock.md` 的 settings 示例与说明同步。

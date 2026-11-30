@@ -3104,3 +3104,66 @@ created_at: 2026-10-15T09:21:13.934Z
   confirmed_at: null
   source_change: 2026-11-30-runtime-cleanup-blacklist
   status: active
+
+## FR-docs-177 新增 recordWrite 并在 PostToolUse(Write|Edit|MultiEdit) 时重记基线，同会话连续编辑不被误拦
+变更：2026-11-30-file-guard-write-rebaseline
+状态：active
+摘要：连续两次编辑
+场景正文：
+- 场景：连续两次编辑 — Given 同一会话已 Read 监控面文件，PreToolUse 放行第一次 Edit 并写后重记基线；When 第二次 Edit 前的 PreToolUse 校验；Then 不被拦截（基线已推进到写后内容）
+全文：.sillyspec/changes/archive/2026-11-30-file-guard-write-rebaseline/requirements.md#FR-01
+最近确认：084b7bb8f0d28e6220c602921e0b8b2a6a0376ff
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-file-guard-write-rebaseline:flow:测试绑定FR-01
+  tests: test/file-guard-write-rebaseline.test.mjs「写后重记：连续两次编辑不被拦」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-file-guard-write-rebaseline
+  status: active
+
+## FR-docs-178 外部改写仍被 stale-read 拦截（保护不降级）
+变更：2026-11-30-file-guard-write-rebaseline
+状态：active
+摘要：读后被他人改写
+场景正文：
+- 场景：读后被他人改写 — Given 会话 Read 文件后（未写），文件被其他进程改写；When 本会话写前校验；Then 拦截（stale-read）
+全文：.sillyspec/changes/archive/2026-11-30-file-guard-write-rebaseline/requirements.md#FR-02
+最近确认：084b7bb8f0d28e6220c602921e0b8b2a6a0376ff
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-file-guard-write-rebaseline:flow:测试绑定FR-02
+  tests: test/file-guard-write-rebaseline.test.mjs「读后被外部改写仍被拦」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-file-guard-write-rebaseline
+  status: active
+
+## FR-docs-179 新增回归测试覆盖两态，hook 脚本与文档 matcher 同步
+变更：2026-11-30-file-guard-write-rebaseline
+状态：active
+摘要：两态回归与文档
+场景正文：
+- 场景：两态回归与文档 — Given 新测试文件 file-guard-write-rebaseline.test.mjs；When 运行该测试；Then 全绿；文档 matcher 为 `Read|Write|Edit|MultiEdit`
+全文：.sillyspec/changes/archive/2026-11-30-file-guard-write-rebaseline/requirements.md#FR-03
+最近确认：084b7bb8f0d28e6220c602921e0b8b2a6a0376ff
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-file-guard-write-rebaseline:flow:测试绑定FR-03
+  tests: test/file-guard-write-rebaseline.test.mjs「两态回归全绿」 | test/file-guard.test.mjs「file-guard 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-file-guard-write-rebaseline
+  status: active

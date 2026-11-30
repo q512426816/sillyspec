@@ -12,3 +12,4 @@ ql-20260911-030-bad4 | guard 白名单收口：git branch 整类只读放行改�
 | 2026-11-28 | 2026-11-28-hook-non-sillyspec-passthrough | 非 SillySpec 项目不归 hook 管 |
 | 2026-11-29 | 2026-11-29-hook-thin-flow-passthrough | 修复 hook 门禁误拦已批准轻量变更的源码写入；动机：multi-agent-platform 仓… |
 | 2026-11-29 | 2026-11-29-hook-stage-hint-readstage-fix | hook 阶段读取返回真实阶段名修复提示死条目；动机：上一个变更 2026-11-29-hook-t… |
+| 2026-11-30 | 2026-11-30-file-guard-write-rebaseline | 写入后重记 file-guard 基线 |
