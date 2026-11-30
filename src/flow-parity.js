@@ -353,9 +353,15 @@ export function isToolGovernancePath(f) {
 }
 
 export function filterCommittedFace(committedRaw, ownPrefix, opts = {}) {
+  // 声明优先（2026-11-30-freeze-declared-governance-face）：design 文件变更清单显式声明的
+  // 工具治理路径（如 .claude/skills/**）是真实交付，保留；工具噪音过滤只作用于未声明面。
+  const declared = (Array.isArray(opts.declaredPaths) ? opts.declaredPaths : [])
+    .map((p) => String(p || '').replace(/\\/g, '/').replace(/^NEW:/, '').trim())
+    .filter(Boolean)
+  const isDeclared = (p) => declared.length > 0 && declared.some((d) => pathMatches(p, d))
   const base = committedRaw
     .map((f) => String(f).replace(/\\/g, '/'))
-    .filter((p) => !isToolGovernancePath(p))
+    .filter((p) => !isToolGovernancePath(p) || isDeclared(p))
     .filter((p) => !p.startsWith('.sillyspec/') || p.startsWith('.sillyspec/docs/'))
   try {
     const cwd = opts.cwd || process.cwd()
@@ -365,7 +371,10 @@ export function filterCommittedFace(committedRaw, ownPrefix, opts = {}) {
     const attr = commitAttributionForChange(cwd, specBase, pm[1], opts.baselineCommit || null)
     if (!attr) return base
     return base.filter((p) => {
-      if (p.startsWith('.sillyspec/')) return true // 治理面归属已由上方现状口径裁决
+      // .sillyspec/changes/** 已在现状过滤剔除；.sillyspec/docs/** 是交付文档，与普通交付
+      // 同口径按提交归属过滤——窗口内纯他侧提交的模块文档不得混入本变更审计件
+      // （2026-11-30-freeze-declared-governance-face FR-02）。
+      if (p.startsWith('.sillyspec/') && !p.startsWith('.sillyspec/docs/')) return true
       return !isForeignByCommit(attr.get(p), pm[1])
     })
   } catch { return base }

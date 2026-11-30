@@ -83,7 +83,6 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
         .split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
       const { filterCommittedFace, collectFreezeFiles, scanOrphanFace } = await import('./flow-parity.js')
       const ownPrefix = `.sillyspec/changes/${change}/`
-      const committed = filterCommittedFace(committedRaw, ownPrefix)
       // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope）：与权威门同源——design 文件
       // 变更清单非空时面外 dirty 不进 dirtyWarned（不预拦）；清单缺失 → 空数组 → 原 fail-closed。
       let declaredFace = []
@@ -94,6 +93,9 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
           .map((e) => String(e.path).replace(/^NEW:/, ''))
           .filter((p) => p && !p.startsWith('.sillyspec/'))
       } catch { /* 清单缺失/不可解析 → 原行为 */ }
+      // 声明优先（2026-11-30-freeze-declared-governance-face）：预检与权威门同口径，声明面
+      // 一并喂给提交面过滤，避免预检冻结面/缺口计数漂移。
+      const committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: declaredFace })
       const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace })
       dirtyCount = freeze.dirtyWarned.length
       dirtyOutsideFace = Array.isArray(freeze.dirtyOutsideFace) ? freeze.dirtyOutsideFace : []

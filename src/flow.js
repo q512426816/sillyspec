@@ -619,7 +619,14 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
       const ownPrefix = `.sillyspec/changes/${change}/`
       const committedRaw = String(gitQuiet(cwd, ['diff', '--name-only', `${baseline}..HEAD`]) || '').split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
       const { filterCommittedFace } = await import('./flow-parity.js')
-      const committed = filterCommittedFace(committedRaw, ownPrefix)
+      let _declaredFace = []
+      try {
+        const { parseFileChangeListDetailed } = await import('./change-list.js')
+        _declaredFace = parseFileChangeListDetailed(join(activeDir, 'design.md'))
+          .map((e) => String(e.path).replace(/^NEW:/, ''))
+          .filter((p) => p && !p.startsWith('.sillyspec/'))
+      } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
+      const committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: baseline, declaredPaths: _declaredFace })
       // dirty 面（含 untracked）：porcelain 全列，交付规则同冻结面（.sillyspec/ 剔、.sillyspec/docs/ 保、ownPrefix 剔）
       // ⚠ 行不可 trim——porcelain 前导状态码含空格（' M x'）；git() 默认整段 trim 会吃掉首行
       // 前导空格（实测 ' M work.txt' → 'M work.txt' → slice(3) 错位吃路径首字符），须 trim:false
@@ -2273,9 +2280,19 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 提交面过滤抽为 flow-parity.filterCommittedFace（2026-09-27-tool-debt-cleanup：
         // +.sillyspec/docs/ 交付文档保留——模块卡漏出审计 patch 的评审 P2 修复）
         const { filterCommittedFace } = await import('./flow-parity.js')
+        // 交付面声明（2026-11-30-freeze-declared-governance-face）：design 文件变更清单显式
+        // 声明的工具治理路径（如 .claude/skills/**）优先于噪音过滤进入冻结面；同一清单喂给
+        // collectFreezeFiles 的交付面收窄（下方复用，不重复解析）。
+        let _declaredFace = []
+        try {
+          const { parseFileChangeListDetailed } = await import('./change-list.js')
+          _declaredFace = parseFileChangeListDetailed(join(changeDir, 'design.md'))
+            .map((e) => String(e.path).replace(/^NEW:/, ''))
+            .filter((p) => p && !p.startsWith('.sillyspec/'))
+        } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
         // 显式传 cwd/specBase/baseline（2026-11-24-token-commit-change-dir-attribution）：提交归属按仓内
         // 变更根判定，`--dir <仓>` 从仓外调用时不得落到进程 cwd。
-        let committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit })
+        let committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: _declaredFace })
         // 夹带嫌疑 advisory（坑 parallel-session-stale-snapshot-carried-in-commit，2026-09-26
         // 实证：daemon 遥测主题提交整体夹带并行会话旧分叉 page.tsx，静默回滚 main 已落地三处
         // 功能——git 无冲突、聚焦测试不覆盖挂载面，绿灯直过）。提交面里未被本变更任何声明面
@@ -2360,13 +2377,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         let freeze = null
         // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope FR-01~03）：design 文件变更清单
         // 非空时面外 dirty 降 advisory；清单缺失/不可解析 → declaredPaths 空 → 原 fail-closed。
-        let _declaredFace = []
-        try {
-          const { parseFileChangeListDetailed } = await import('./change-list.js')
-          _declaredFace = parseFileChangeListDetailed(join(changeDir, 'design.md'))
-            .map((e) => String(e.path).replace(/^NEW:/, ''))
-            .filter((p) => p && !p.startsWith('.sillyspec/'))
-        } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
+        // 清单已在提交面过滤前解析（_declaredFace），此处直接复用。
         try {
           const { collectFreezeFiles } = await import('./flow-parity.js')
           freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: _declaredFace })
