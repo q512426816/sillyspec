@@ -2902,3 +2902,67 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-archive-commit-untracked-selfadd
   status: active
+
+## FR-runtime-168 archiveNarrowedGitAdd 无 module-impact 声明面时不执行 docs 面 git add，返回 {docsAdded:null, fallbackDocs:false}
+变更：2026-11-30-archive-docs-add-precise
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-docs-add-precise/requirements.md#FR-01
+最近确认：deade0a345bc7722329780781c67e076b72ccf97
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-docs-add-precise:flow:测试绑定FR-01
+  tests: test/flow-epilogue-doc-tracking.test.mjs「archiveNarrowedGitAdd 无 module-impact 声明面时不 add docs 面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-docs-add-precise
+  status: active
+
+## FR-runtime-169 有 module-impact「## 更新结果」表时仍逐文件精确 add（archive 道行为不变）
+变更：2026-11-30-archive-docs-add-precise
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-docs-add-precise/requirements.md#FR-02
+最近确认：deade0a345bc7722329780781c67e076b72ccf97
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-docs-add-precise:flow:测试绑定FR-02
+  tests: test/flow-epilogue-doc-tracking.test.mjs「FR-02② archiveNarrowedGitAdd platform 短路」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-docs-add-precise
+  status: active
+
+## FR-runtime-170 knowledge 蒸馏与 extraDocs 通道照常入暂存
+变更：2026-11-30-archive-docs-add-precise
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-docs-add-precise/requirements.md#FR-03
+最近确认：deade0a345bc7722329780781c67e076b72ccf97
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-docs-add-precise:flow:测试绑定FR-03
+  tests: test/flow-epilogue-doc-tracking.test.mjs「FR-02② archiveNarrowedGitAdd platform 短路：knowledge 面照常」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-docs-add-precise
+  status: active
+
+## FR-runtime-171 新增测试 test/flow-epilogue-doc-tracking.test.mjs「无声明面时不 add docs 面」跑绿；相关既有测试跑绿
+变更：2026-11-30-archive-docs-add-precise
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-docs-add-precise/requirements.md#FR-04
+最近确认：deade0a345bc7722329780781c67e076b72ccf97

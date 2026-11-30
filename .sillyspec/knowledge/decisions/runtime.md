@@ -544,3 +544,12 @@ supersedes：D-004@v1
 文件：docs/prompt/_extracted.json, docs/prompt/scan.md, src/run/complete-handlers.js, src/run/complete.js, src/run/gates.js, src/run/prompt.js, src/run/scan-profile.js, src/run/shared.js, src/run/stage.js, src/stages/scan.js, test/project-name-fallback.test.mjs, test/scan-finalize-add-scope.test.mjs
 最近确认：f05103f4d58e9db124003913857c4e866180600c
 理由：三处工具摩擦各用最小切口修复：①`shared.js` 新增 `isPlaceholderProjectName` / `resolveProjectName`（占位集合 `{'project'}`），prompt.js 9 处渲染点、gates.js 1 处、complete-handlers.js 3 处链式解析统一改用——脏库一次自愈、零新参数；②`scan.js` step 5 的「事实引用纪律」段追加 CLI 层2 符号规则明文（与引用同行 + 含大写/_/.$ + 窗口命中），`docs/prompt/scan.md` 机械同步；③step 2 handler 落 `stageData.scanMeta.projectNames`，`executeScanFinalize` 增可选 `projectNames` 参数，git add 从 docs/knowledge 整树收窄到「本次项目 scan 目录 + knowledge 5 个已知文件」，消除跨项目残留夹带。
+
+## D-runtime-040@v1 2026-11-30-archive-docs-add-precise——`archiveNarrowedGitAdd` 的 docs 侧三态改为：有 module-impact「## 更新结果」表 → 逐文件精确 add（不变）；表
+状态：implemented
+变更：2026-11-30-archive-docs-add-precise
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-archive-docs-add-precise/design.md
+文件：src/run/complete-handlers.js, test/flow-epilogue-doc-tracking.test.mjs
+最近确认：deade0a345bc7722329780781c67e076b72ccf97
+理由：`archiveNarrowedGitAdd` 的 docs 侧三态改为：有 module-impact「## 更新结果」表 → 逐文件精确 add（不变）；表在无 done 行 → 精确空集零 add（不变）；**无表/文件缺失/读取异常 → 不 add docs 面**（原为目录级整树 add）。根因是 flow 轻量道不产 module-impact.md，恒走回退分支，目录级 add 每次收口都夹带并行会话/旧残留 docs（2026-11-30 第五次实证：dashboard 7 份 + SillyHub 1 份 scan 文档被扫入）。放弃「用 deriveFlowDeliverableFace 的 docsIncrement 作回退清单」——它来自 baseline..HEAD + 全仓 dirty，仍含并行会话的 docs 改动，同样夹带。flow 道无 docs 声明时本变更通常无 docs 产物；确有需要时 warning 已列出清单供手动精确 add。

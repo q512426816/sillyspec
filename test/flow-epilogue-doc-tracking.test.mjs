@@ -55,6 +55,23 @@ test('FR-02① knowledge 面无暂存不出指引段', () => {
   assert.doesNotMatch(out, /归档蒸馏留档/)
 })
 
+test('archiveNarrowedGitAdd 无 module-impact 声明面时不 add docs 面（防夹带并行 docs）', () => {
+  const cwd = fx(); initRepo(cwd)
+  const destDir = join(cwd, '.sillyspec', 'changes', 'archive', '2026-11-30-z')
+  mkdirSync(destDir, { recursive: true })
+  writeFileSync(join(destDir, 'design.md'), '# spec')
+  // 模拟并行会话/旧残留：另一项目的 scan 文档未提交
+  const otherDocs = join(cwd, '.sillyspec', 'docs', 'otherproj', 'scan')
+  mkdirSync(otherDocs, { recursive: true })
+  writeFileSync(join(otherDocs, 'ARCHITECTURE.md'), '# other')
+
+  const r = archiveNarrowedGitAdd({ cwd, specBase: join(cwd, '.sillyspec'), destDir, destName: '2026-11-30-z', extraDocs: [], docTracking: 'platform' })
+  assert.equal(r.docsAdded, null, 'docsAdded 为 null（未精确 add）')
+  assert.equal(r.fallbackDocs, false, '不再走回退语义')
+  const staged = git(cwd, ['diff', '--cached', '--name-only']).split('\n').map(s => s.trim()).filter(Boolean)
+  assert.ok(!staged.some(p => p.replace(/\\/g, '/').startsWith('.sillyspec/docs/')), `无声明面时 docs 面零暂存，实际 ${JSON.stringify(staged)}`)
+})
+
 test('FR-02② archiveNarrowedGitAdd platform 短路：changes 面不入暂存、knowledge 面照常', () => {
   const cwd = fx(); initRepo(cwd)
   const destDir = join(cwd, '.sillyspec', 'changes', 'archive', '2026-11-27-x')

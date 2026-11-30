@@ -632,10 +632,10 @@ export function renderStageSourceSideMovesMessage(r) {
  * changes 侧：本变更归档目录精确 pathspec（closeSingleQuickLinkedChange 的 :1641 先例）——
  * 目录级 .sillyspec/changes/archive/ 会把并行会话停在 archive/ 下的未提交归档包一并扫进
  * 共享暂存区。docs 侧：从（已移动到归档目录的）module-impact.md「## 更新结果」done 行提取
- * 目标文档逐文件 add；提取失败（无表 / 读取异常）回退目录级 add，但前置 warning 列出将被
- * 扫入的未提交 docs 文件（git status --porcelain -- .sillyspec/docs/ 差集——回退态无本变更
- * 声明面，差集即全部未提交项），提示 agent 提交时改用精确 pathspec。表在且解析成功（含
- * 空集 = 无声明文档，docs 面零 add）不回退。幂等：git add 重复执行无有害副作用。
+ * 目标文档逐文件 add；**无表 / 文件缺失 / 读取异常时不 add docs 面**（2026-11-30 起——此前
+ * 回退目录级 add 已五次夹带并行会话/旧残留 docs，flow 轻量道恒无 module-impact.md 故恒走此
+ * 分支），只输出精确提交指引。表在且解析成功（含空集 = 无声明文档，docs 面零 add）。
+ * 幂等：git add 重复执行无有害副作用。
  *
  * 独立函数（非内联）+ export 供 test 直接构造双变更目录场景驱动（不依赖 process.exit 的
  * archiveChangeDirectory 主链）。
@@ -715,20 +715,22 @@ export function archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraD
     return { docsAdded: docPaths, fallbackDocs: false }
   }
 
-  // 回退：目录级（旧行为），前置 warning 列将被扫入的未提交 docs 文件（unstaged/untracked 面）
+  // 无 module-impact 声明面（flow 轻量道不产该文件——恒走此分支）：**不再目录级 add 整树**。
+  // 2026-11-30 第五次实证：整树 add 反复夹带并行会话/旧残留 docs（dashboard/SillyHub scan
+  // 文档），且 flow 道无 docs 声明时本变更通常无 docs 产物。改为只输出精确提交指引——需要
+  // 暂存 docs 的变更按清单手动 add（extraDocs/knowledge 通道不受影响，照常入暂存）。
   try {
     const raw = gitQuiet(cwd, ['status', '--porcelain', '--', '.sillyspec/docs/'], { trim: false })
     const swept = (raw ? String(raw).split('\n') : []).filter(Boolean)
       .filter(l => l.length > 3 && (l.slice(0, 2).includes('?') || l[1] !== ' '))
       .map(l => l.slice(3).trim().replace(/^"|"$/g, ''))
     if (swept.length > 0) {
-      console.warn(`⚠️ 归档 git add 回退目录级 .sillyspec/docs/（module-impact.md 无「## 更新结果」表或读取失败）——以下 ${swept.length} 个未提交 docs 文件将被扫入共享暂存区（可能含并行会话在途文件），提交时请用精确 pathspec：`)
+      console.warn(`⚠️ 归档 docs 面未自动暂存（无 module-impact「## 更新结果」声明面——flow 轻量道常态；2026-11-30 起不再目录级 add 防夹带）——以下 ${swept.length} 个未提交 docs 文件如属本变更请精确 add：`)
       for (const p of swept.slice(0, 10)) console.warn(`   - ${p}`)
       if (swept.length > 10) console.warn(`   … 共 ${swept.length} 个（git status --porcelain -- .sillyspec/docs/ 查看全量）`)
     }
-  } catch { /* 差集探测失败不阻断 add 本身（advisory） */ }
-  safeGit(cwd, ['add', '--', '.sillyspec/docs/'])
-  return { docsAdded: null, fallbackDocs: true }
+  } catch { /* 差集探测失败不阻断（advisory） */ }
+  return { docsAdded: null, fallbackDocs: false }
 }
 
 /**
@@ -1204,8 +1206,8 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
   // （目录已移动 + change 已注销），由 step5 prompt git add + agent git status 核对兜底。
   // ql-20260915-001 修复④（坑 archive-git-add-sweeps-parallel-docs，2026-09-14 实证：目录级
   // pathspec 把并行会话同目录未提交文件夹带进共享暂存区）：改为窄化——changes 侧只 add 本变更
-  // 归档目录 archive/<destName>/，docs 侧按 module-impact「更新结果」done 行精确文件集（提取
-  // 失败回退目录级 + 前置 warning，见 archiveNarrowedGitAdd）。
+  // 归档目录 archive/<destName>/，docs 侧按 module-impact「更新结果」done 行精确文件集；无
+  // 声明面时不 add docs（2026-11-30 起，见 archiveNarrowedGitAdd）。
   // destName 推导（2026-10-05-flow-tail-polish 根因修复）：本链签名无 destName——此前下方
   // 调用引用未声明标识符抛 ReferenceError 被空 catch 静默吞，archiveNarrowedGitAdd 在 flow
   // done 路径从未生效（归档目录/knowledge/docs 自动暂存全失效，靠 agent 手工兜底——实测
