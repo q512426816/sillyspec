@@ -2061,7 +2061,10 @@ async function runAutoMode(pm, progress, cwd, flags, changeName, platformOpts = 
     const next = i !== -1 ? flags[i + 1] : undefined
     return next && !String(next).startsWith('--') ? next : null
   }
-  const outputText = autoFlagValue('--output')
+  // let 而非 const（2026-11-30-failsoft-undef-fixes）：下方 --done 合成分支（:2236 附近）会在
+  // 省略 --output 时对 outputText 赋合成值——const 形态（65a0dd05 防污染修复引入）让该赋值
+  // 必抛 Assignment to constant variable，注释声称的「--output 可省略」实际省略即崩。
+  let outputText = autoFlagValue('--output')
   const inputText = autoFlagValue('--input')
   const skipApproval = flags.includes('--skip-approval')
   const explicitMode = autoFlagValue('--mode')

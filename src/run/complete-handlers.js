@@ -31,7 +31,7 @@
  */
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path'
 import { runtimeStatePath, runtimeStateFileNames } from '../runtime-paths.js'
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, rmSync, renameSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, rmSync, renameSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { renameSyncRetry, writeAtomicSync } from '../fs-atomic.js'
 import { gitQuiet } from '../git-helper.js'

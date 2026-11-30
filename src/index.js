@@ -2323,7 +2323,10 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
       try {
         const { ProgressManager } = await import('./progress.js');
         const dlPm = new ProgressManager({ specDir: dlSpecBase });
-        const dlProgress = dlPm.read(cwd, dlChange);
+        // dir 而非 cwd（2026-11-30-failsoft-undef-fixes）：本分支作用域只有 dir（--dir 目标
+        // 项目目录），未定义的 cwd 让 ReferenceError 恒进 catch → project 恒 null → 报告恒
+        // 「无 module-map」降级（2026-09-07-ir-hardening D-005@v1 的修复意图从未生效）。
+        const dlProgress = dlPm.read(dir, dlChange);
         dlProject = dlProgress?.project || null;
       } catch { /* 读 progress 失败 → null 兜底降级（fail-soft） */ }
       const dlResult = buildDeltaReport({

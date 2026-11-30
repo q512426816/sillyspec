@@ -4466,7 +4466,7 @@ export function resolveReconcileActualFiles({ cwd, specBase, runtimeRoot, change
     let metaBranchRef = null
     if (!(typeof branchHash === 'string' && branchHash.trim()) && !gitQuiet(cwd, ['rev-parse', '--verify', '--quiet', auditTag + '^{commit}'], { timeout: 30 * 1000 })) {
       try {
-        const wtBase = join(runtimeRoot || join(sb, '.runtime'), 'worktrees')
+        const wtBase = join(runtimeRoot || join(specBase, '.runtime'), 'worktrees')
         if (existsSync(wtBase)) {
           for (const e of readdirSync(wtBase, { withFileTypes: true })) {
             if (!e.isDirectory()) continue

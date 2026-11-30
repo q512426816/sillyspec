@@ -23,7 +23,7 @@
  * 用户显式命令（platform connect 的 health ping / platform sync 手动推送）不应被静默——
  * 调用方传 noMute 绕过。
  */
-import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, unlinkSync, existsSync } from 'fs'
 import { runtimeStatePath } from './runtime-paths.js'
 import { join } from 'path'
 
