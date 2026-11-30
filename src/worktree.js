@@ -1608,6 +1608,25 @@ export class WorktreeManager {
     return { hit: null, candidates };
   }
 
+  /**
+   * git worktree list --porcelain 的全部注册路径（主工作树含在内——调用方按需排除）。
+   * 2026-11-30-worktree-cleanup-main-guard：cleanup fallback 硬删的放行依据之一。
+   * @private
+   * @returns {string[]}
+   */
+  _registeredWorktreePaths() {
+    try {
+      const out = gitQuiet(this.cwd, ['worktree', 'list', '--porcelain'], { timeout: 30000 });
+      const paths = [];
+      for (const line of String(out || '').split('\n')) {
+        if (line.startsWith('worktree ')) paths.push(line.slice('worktree '.length).trim());
+      }
+      return paths;
+    } catch {
+      return [];
+    }
+  }
+
   cleanup(changeName, { force = false, maxRetries = 3 } = {}) {
     const name = validateChangeName(changeName);
     const meta = this.getMeta(name);
@@ -1632,7 +1651,17 @@ export class WorktreeManager {
       }
     }
 
-    const mode = meta?.mode || 'worktree';
+    // 主仓根硬守卫（2026-11-30-worktree-cleanup-main-guard）：meta 缺失时的分支探测可能命中
+    // 「主仓根自己检出 sillyspec/<name>」（in-place 降级的常态：首次归档清了 meta、branch -D
+    // 因分支被检出静默失败，主仓仍停在该分支）。不先排除主仓根，mode 会退化为 'worktree'，
+    // git worktree remove 对主工作树必败后 fallback rmSync 直删主仓（归档自愈路径 force 直达）。
+    const toPosixNorm = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
+    const isMainRootPath = toPosixNorm(resolve(worktreePath)) === toPosixNorm(resolve(this._resolveMainRepoRoot()));
+    if (isMainRootPath) {
+      details.push('主仓根路径守卫：worktreePath 解析到主仓根（疑似 in-place 残留），按 in-place 处理——只清 meta，不删目录/分支');
+    }
+
+    const mode = isMainRootPath ? 'in-place-fallback' : (meta?.mode || 'worktree');
     // in-place 模式：worktreePath === 主工作区，绝对禁止删除目录本身，但 meta 目录仍应清理
     // （否则永久残留）。native-worktree：外部隔离环境，整体跳过。
     const isInPlace = mode === 'in-place-fallback';
@@ -1702,11 +1731,22 @@ export class WorktreeManager {
 
     // 2. fallback: 确保 worktree 目录已删除（in-place 跳过——worktreePath 是主工作区）
     if (!isInPlace && existsSync(worktreePath)) {
-      try {
-        rmSync(worktreePath, { recursive: true, force: true });
-        details.push('worktree directory force-removed (fallback)');
-      } catch (e) {
-        details.push(`worktree directory force-remove failed: ${e.message}`);
+      // 范围守卫（2026-11-30-worktree-cleanup-main-guard）：meta/探测漂移可能指向主仓根或
+      // worktreeBase 之外的任意目录；fallback 硬删只允许 worktreeBase 子树或 git 注册的
+      // 非主 worktree，其余宁留不删（残留由下次 doctor/人工处置）。
+      const target = resolve(worktreePath);
+      const relToBase = relative(resolve(this.worktreeBase), target);
+      const inBase = relToBase !== '' && !relToBase.startsWith('..') && !isAbsolute(relToBase);
+      const registered = this._registeredWorktreePaths().some((p) => toPosixNorm(resolve(p)) === toPosixNorm(target));
+      if (inBase || (registered && !isMainRootPath)) {
+        try {
+          rmSync(worktreePath, { recursive: true, force: true });
+          details.push('worktree directory force-removed (fallback)');
+        } catch (e) {
+          details.push(`worktree directory force-remove failed: ${e.message}`);
+        }
+      } else {
+        details.push(`fallback rmSync 跳过：${target} 不在 worktreeBase 之下且非 git 注册的非主 worktree`);
       }
     }
 
@@ -1721,7 +1761,10 @@ export class WorktreeManager {
     //    丢弃内容，不含丢弃审计链；确要删用 git branch -D 手动执行）
     //    native-worktree 豁免（坑 worktree-user-branch-conflict，2026-08-24）：该模式 meta.branch
     //    记的是用户自己的检出分支（非 sillyspec 所建），force 也不删——只清 sillyspec 侧注册。
-    if (mode === 'native-worktree') {
+    if (isMainRootPath) {
+      // 主仓根当前检出该分支时 git 会拒绝删除——如实留痕，不再谎报 branch deleted。
+      details.push(`branch kept: 主仓根当前检出 ${branch}（删除会失败；切回主线后可 git branch -D ${branch} 手动清理）`);
+    } else if (mode === 'native-worktree') {
       details.push(`branch kept: native-worktree 模式的 branch（${branch}）是用户自己的检出分支，不删除`);
     } else
     //    升级（坑 cleanup-branch-review-anchor-tag，2026-08-21 实证）：分支被 review.json 引用
@@ -1774,7 +1817,7 @@ export class WorktreeManager {
     if (existsSync(metaDir)) residual.push(`meta dir: ${metaDir}`);
     // 斜杠方向归一后比较（体检 BUG-07）：Windows 下 git worktree list 输出正斜杠、
     // worktreePath 是反斜杠，直接 includes 恒 false → 残留场景漏报、cleanup 误报 cleaned
-    const toPosixNorm = (p) => String(p || '').replace(/\\/g, '/').toLowerCase()
+    // （toPosixNorm 已在方法前部定义，主仓根守卫共用同一口径）
     const wtListOut = gitQuiet(this.cwd, ['worktree', 'list'], { timeout: 30000 })
     if (!isInPlace && wtListOut && toPosixNorm(wtListOut).includes(toPosixNorm(worktreePath))) {
       residual.push('git worktree list still references this worktree');
