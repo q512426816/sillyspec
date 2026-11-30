@@ -64,3 +64,12 @@
 文件：src/spec-sync.js, test/platform-spec-sync-incremental.test.mjs, test/spec-sync-delete-baseline-guard.test.mjs, test/spec-tree-sync-conflict-decouple.test.mjs
 最近确认：278227a7bf97124abcfbd59ff3b12904256d11d6
 理由：在生成层（`computeSpecOps`）给 delete 加基线证据：函数新增可选第三参 `baseHashes`（`readBaseSnapshot` 的产物，`{ [path]: hash } | null`）。delete 分支仅在 `Object.prototype.hasOwnProperty.call(baseHashes, p)` 时生成；`UPLOAD_EXCLUDE_FILENAMES`（`local.yaml`）例外照常删除，保留清服务器 token 存量语义。调用点 `syncSpecTreeImpl` 把 `readBaseSnapshot` 上移到 `computeSpecOps` 之前并透传，删除原先在其后的重复读取。 不把守卫放进 `dropFollowServerUpdates`/`filterStaleUpdates`：那两个过滤器是「防旧副本回推」，只在 `!opts.forcePush` 时生效；而「本地从未见过该路径」在 forcePush 下同样不构成删除证据，守卫必须对 forcePush 一并生效，且职责上属于「生成证据」而非「回推过滤」。
+
+## D-sync-008@v1 2026-11-30-sync-localdirty-null-base——`src/sync.js` pull 的 `localDirty` 由 `localLastModified && localLastSynced && loc
+状态：implemented
+变更：2026-11-30-sync-localdirty-null-base
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-sync-localdirty-null-base/design.md
+文件：src/sync.js, test/platform-sync-base-ts-advance.test.mjs, test/platform-sync-trigger-pull.test.mjs, test/sync-pull-null-base-dirty.test.mjs
+最近确认：ad33c1d8c490105dbefd28e9cf98d40551018f87
+理由：`src/sync.js` pull 的 `localDirty` 由 `localLastModified && localLastSynced && localLastModified > localLastSynced` 改为 `localLastModified && (!localLastSynced || localLastModified > localLastSynced)`。语义：本地有推进记录即为脏（脏度只回答「本地改过没有」，不要求「曾经同步过」）。从未成功推送的变更（`last_synced_platform_ts` NULL）从此走冲突/跳过路径，而不是被自动 pull 的 `pm.import` 重建六表（已完成步骤翻 pending、审批清空）。`db.js` v8 迁移「刷 last_local_modified_ts 否则 pull 见本地无脏度静默 import」的意图由此真正生效。

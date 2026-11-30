@@ -1219,3 +1219,66 @@ created_at: 2026-09-22T09:42:59.537Z
   confirmed_at: null
   source_change: 2026-11-30-spec-sync-delete-baseline-guard
   status: active
+
+## FR-sync-071 localDirty 谓词改为 localLastModified 非空且（last_synced 为空或 localLastModified > last_synced）
+变更：2026-11-30-sync-localdirty-null-base
+状态：active
+摘要：本地已推进但从未成功推送
+场景正文：
+- 场景：本地已推进但从未成功推送 — Given 本地变更已写入完成步骤且 `last_synced_platform_ts` 为 NULL；When 平台存在同名进度快照并触发自动 pull；Then 不执行 import，本地步骤保持完成态（不得翻回 pending）
+全文：.sillyspec/changes/archive/2026-11-30-sync-localdirty-null-base/requirements.md#FR-01
+最近确认：ad33c1d8c490105dbefd28e9cf98d40551018f87
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sync-localdirty-null-base:flow:测试绑定FR-01
+  tests: test/sync-pull-null-base-dirty.test.mjs「本地推进且 last_synced=NULL 时 pull 不 import」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sync-localdirty-null-base
+  status: active
+
+## FR-sync-072 新增回归：本地已推进且 last_synced=NULL 时 triggerPull 不 import，本地进度保留
+变更：2026-11-30-sync-localdirty-null-base
+状态：active
+摘要：triggerPull 不覆盖
+场景正文：
+- 场景：triggerPull 不覆盖 — Given 临时仓 + mock 平台（返回空 stages 的同名快照）；When triggerPull(cwd, changeName)；Then 本地 stages 中已完成的步骤仍在
+全文：.sillyspec/changes/archive/2026-11-30-sync-localdirty-null-base/requirements.md#FR-02
+最近确认：ad33c1d8c490105dbefd28e9cf98d40551018f87
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sync-localdirty-null-base:flow:测试绑定FR-02
+  tests: test/sync-pull-null-base-dirty.test.mjs「triggerPull 后本地完成步骤保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sync-localdirty-null-base
+  status: active
+
+## FR-sync-073 既有 pull/冲突相关测试面全绿
+变更：2026-11-30-sync-localdirty-null-base
+状态：active
+摘要：既有面
+场景正文：
+- 场景：既有面 — Given 本变更改动 src/sync.js 的 pull 脏度判定；When 运行 pull/冲突相关既有测试；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-sync-localdirty-null-base/requirements.md#FR-03
+最近确认：ad33c1d8c490105dbefd28e9cf98d40551018f87
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sync-localdirty-null-base:flow:测试绑定FR-03
+  tests: test/platform-sync-base-ts-advance.test.mjs「base_ts 推进既有面」 | test/platform-sync-conflict.test.mjs「pull 冲突既有面」 | test/platform-sync-dirty.test.mjs「脏度既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sync-localdirty-null-base
+  status: active
