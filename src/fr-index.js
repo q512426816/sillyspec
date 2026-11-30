@@ -47,6 +47,71 @@ export function deliverableFilesFromDesignText(text) {
   return out;
 }
 
+// ── 全历史批量索引（2026-11-30-fr-index-history-batch）──
+// 旧实现对每个来源变更各 spawn 一次 `git log --all --grep <名>`——本仓单域 162 变更 ≈24s/次，
+// flow start/done 被拖数十秒。改一次 `git log --all --name-only` 建块索引（%x1e 分块、%x1f 分
+// message/files），进程内按 refs 指纹缓存（git rev-parse --all 变化即失效）。
+const _historyIndexCache = new Map(); // archiveRoot → { sig, blocks: [{ message, files:Set }] }
+
+function gitRefsSig(archiveRoot) {
+  try {
+    return execFileSync('git', ['rev-parse', '--all'], { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trim();
+  } catch { return null; }
+}
+
+/**
+ * 构建（或取缓存）全历史索引。
+ * @param {string} archiveRoot 仓根
+ * @returns {{ sig: string|null, blocks: Array<{ message: string, files: Set<string> }> }}
+ */
+export function buildGitHistoryIndex(archiveRoot) {
+  try {
+    const out = execFileSync('git', ['log', '--all', '--name-only', '--pretty=format:%x1e%B%x1f'],
+      { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const blocks = [];
+    for (const raw of String(out).split('\x1e')) {
+      if (!raw) continue;
+      const sep = raw.indexOf('\x1f');
+      if (sep === -1) continue;
+      const message = raw.slice(0, sep);
+      const files = new Set();
+      for (const f of raw.slice(sep + 1).split(/\r?\n/)) {
+        const v = f.trim().replace(/\\/g, '/');
+        if (v && !v.startsWith('.sillyspec/')) files.add(v);
+      }
+      blocks.push({ message, files });
+    }
+    return { sig: gitRefsSig(archiveRoot), blocks };
+  } catch { return { sig: null, blocks: [] } }
+}
+
+/** 清进程内索引缓存（测试/诊断用）。 */
+export function clearGitHistoryIndexCache(archiveRoot) {
+  if (archiveRoot) _historyIndexCache.delete(archiveRoot);
+  else _historyIndexCache.clear();
+}
+
+function historyIndexFor(archiveRoot) {
+  const sig = gitRefsSig(archiveRoot);
+  const cached = _historyIndexCache.get(archiveRoot);
+  if (sig && cached && cached.sig === sig) return cached;
+  const fresh = buildGitHistoryIndex(archiveRoot);
+  if (fresh.sig) _historyIndexCache.set(archiveRoot, fresh);
+  return fresh;
+}
+
+/** 按变更名从索引分桶取文件（消息含变更名即可，与旧 --grep 子串口径对齐）。 */
+function coverageFromHistory(index, changeName) {
+  const name = String(changeName || '');
+  if (!name || !index || !Array.isArray(index.blocks)) return [];
+  const out = new Set();
+  for (const b of index.blocks) {
+    if (!String(b.message || '').includes(name)) continue;
+    for (const f of b.files) out.add(f);
+  }
+  return [...out];
+}
+
 /**
  * FR 覆盖文件集（fr-rot-precision：rot 三分判据/存量清理的文件面底座）——归档变更三源并集：
  * ①design.md 交付表（厚道主源，剥反引号）②change-patch.json 的 files（thin 主源——thin 归档
@@ -76,19 +141,15 @@ export function frCoverageFiles({ archiveRoot, changeName }) {
       }
     }
   } catch { /* 源2 fail-soft */ }
-  try {
-    // 源3（2026-10-15-rot-coverage-git-source）：thin 归档常无交付表无 patch 文件清单——覆盖面
-    // 从 git 历史恢复：提交主题含变更名的提交的 name-only 文件集（--grep 子串匹配，变更名含
-    // 日期前缀足够特异；剔除 .sillyspec/ 自身工件面）。只读确定性；调用侧 covCache 每运行缓存，
-    // 非 git 仓/无记录 fail-soft=源缺（六顽固化 unknown 来源实测全部可恢复 1~23 文件）。
-    const gitOut = execFileSync('git', ['log', '--all', '--name-only', '--pretty=format:COMMIT', '--grep', String(changeName || '')],
-      { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    for (const f of String(gitOut).split(/\r?\n/)) {
-      const v = f.trim().replace(/\\/g, '/');
-      if (!v || v.startsWith('COMMIT') || v.startsWith('.sillyspec/')) continue;
-      out.add(v);
-    }
-  } catch { /* 源3 fail-soft（非 git 仓/无记录） */ }
+  // 源3（2026-10-15 rot 覆盖 git 源 → 2026-11-30-fr-index-history-batch 批量化）：thin 归档常无
+  // 交付表无 patch 文件清单——覆盖面从 git 历史恢复：提交消息含变更名的提交的 name-only 文件集。
+  // 批量口径：一次 `git log --all` 建 (message, files) 块索引（进程内按 refs 指纹缓存），按变更名
+  // 分桶取用；源1/2 已有文件即短路（历史面只作缺省恢复）。非 git 仓/无记录 fail-soft=源缺。
+  if (out.size === 0) {
+    try {
+      for (const f of coverageFromHistory(historyIndexFor(archiveRoot), changeName)) out.add(f);
+    } catch { /* 源3 fail-soft */ }
+  }
   return [...out].filter((p) => !p.startsWith('.sillyspec/'));
 }
 
