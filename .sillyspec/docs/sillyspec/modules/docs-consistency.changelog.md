@@ -43,3 +43,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-21 | 2026-11-21-prompt-microdesign-pack | 阶段提示词吸收微设计技巧包 |
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
 | 2026-11-30 | 2026-11-30-refs-length-cap | 引用正则加长度帽防回溯 |
+| 2026-11-30 | 2026-11-30-knowledge-write-atomic | 知识库写入原子化加锁与条目级幂等 |

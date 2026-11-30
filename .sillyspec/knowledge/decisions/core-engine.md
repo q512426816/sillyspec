@@ -920,3 +920,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/knowledge-digest.js, src/test-bindings.js, test/bindings-from-text.test.mjs
 最近确认：57df4d8c4768cedc919dbbbe8e72908d0e4984b1
 理由：`test-bindings.js` 抽出 `readEntryBindingsFromText(text, frId)`：按 `## <id>` 段切片 + `parseEntryBindings`，段缺失 null / 段在场无块 []；`readFrBindings` 逐文件读时复用它（找到段即返回，保持旧「首个命中文件」语义）。`knowledge-digest.js` 循环内改用 `readEntryBindingsFromText(text, e.id) || []`——text 已在手，O(条目×文件) 降到 O(条目)。
+
+## D-core-engine-074@v1 2026-11-30-knowledge-write-atomic——fs-atomic 新增 `withSyncFileLock`（O_EXCL + 25ms 重试 + 60s 陈旧接管，fail-open）。
+状态：implemented
+变更：2026-11-30-knowledge-write-atomic
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-knowledge-write-atomic/design.md
+文件：src/decision-distill.js, src/fr-index.js, src/fs-atomic.js, src/run/complete.js, src/run/gates.js, test/knowledge-write-atomic.test.mjs
+最近确认：00cc697a75ab839b7bf4bd6dab22c5e77e236388
+理由：fs-atomic 新增 `withSyncFileLock`（O_EXCL + 25ms 重试 + 60s 陈旧接管，fail-open）。fr-index 拆 `indexRequirementsCore`，外壳套 `fr/fr-index.lock`；域写改 `writeAtomicSync`；幂等闸改条目级（change+title 键，只补缺失，返回 `skipped` 说明）。decision-distill 拆 `distillIntoKnowledgeCore` 套 `decisions/.distill.lock`；INDEX/域写改 `writeAtomicSync`；域写前比对渲染文本，一致则跳过并回撤 written（文件级幂等）；同版本同渲染行不再报 update。附带修复：3-3 的 CAS 在长门窗口把 **gates 自身合法写** 判为并行冲突（quick --done exit 1）——`completeStageGates` 增 `onPersist` 回调接同一乐观锚，completeStep 在 gates 前刷新锚。

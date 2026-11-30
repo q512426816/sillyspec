@@ -2084,3 +2084,87 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-11-30-refs-length-cap
   status: active
+
+## FR-docs-consistency-098 域文件与 INDEX 写改 writeAtomicSync；两函数读-改-写套同步文件锁（withSyncFileLock）
+变更：2026-11-30-knowledge-write-atomic
+状态：active
+摘要：并发/半截
+场景正文：
+- 场景：并发/半截 — Given 两进程并发归档同域；When 任一进程写域文件；Then 读者只见到完整旧/新文件，写序列串行化（锁）；锁不可用时 fail-open 不阻断
+全文：.sillyspec/changes/archive/2026-11-30-knowledge-write-atomic/requirements.md#FR-01
+最近确认：00cc697a75ab839b7bf4bd6dab22c5e77e236388
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-knowledge-write-atomic:flow:测试绑定FR-01
+  tests: test/knowledge-write-atomic.test.mjs「withSyncFileLock：互斥执行、释放后可重取、陈旧锁可接管」 | test/knowledge-write-atomic.test.mjs「原子写源码契约：两模块域文件写入走 writeAtomicSync 且用同步锁」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-knowledge-write-atomic
+  status: active
+
+## FR-docs-consistency-099 fr-index 改条目级幂等：重跑只补缺失 FR，多域半写可自愈
+变更：2026-11-30-knowledge-write-atomic
+状态：active
+摘要：半写自愈
+场景正文：
+- 场景：半写自愈 — Given 首次写 2 条 FR 后追加第 3 条再跑；When indexRequirements；Then 只写缺失的 1 条；同内容重跑 written 为空
+全文：.sillyspec/changes/archive/2026-11-30-knowledge-write-atomic/requirements.md#FR-02
+最近确认：00cc697a75ab839b7bf4bd6dab22c5e77e236388
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-knowledge-write-atomic:flow:测试绑定FR-02
+  tests: test/knowledge-write-atomic.test.mjs「条目级幂等：重跑零新增；新增 FR 只补缺失，多域半写可自愈」 | test/knowledge-write-atomic.test.mjs「蒸馏条目级幂等：同决策重跑零新增」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-knowledge-write-atomic
+  status: active
+
+## FR-docs-consistency-100 长门写回 CAS 不再自伤：gates 内部写走同一乐观锚
+变更：2026-11-30-knowledge-write-atomic
+状态：active
+摘要：quick --done
+场景正文：
+- 场景：quick --done — Given quick 会话收尾走真实 CLI；When gates 内部发生合法进度写；Then 收尾 exit 0（不再报「进入锚 ≠ 当前锚」）
+全文：.sillyspec/changes/archive/2026-11-30-knowledge-write-atomic/requirements.md#FR-03
+最近确认：00cc697a75ab839b7bf4bd6dab22c5e77e236388
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-knowledge-write-atomic:flow:测试绑定FR-03
+  tests: test/knowledge-baseline.test.mjs「quick --done 长门收尾 exit 0（E1-E3）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-knowledge-write-atomic
+  status: active
+
+## FR-docs-consistency-101 新增回归（锁基础/条目级幂等/原子写契约）并跑绿知识库写入测试面
+变更：2026-11-30-knowledge-write-atomic
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/knowledge-write-atomic.test.mjs 与 knowledge-baseline 等；When 运行；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-knowledge-write-atomic/requirements.md#FR-04
+最近确认：00cc697a75ab839b7bf4bd6dab22c5e77e236388
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-knowledge-write-atomic:flow:测试绑定FR-04
+  tests: test/knowledge-write-atomic.test.mjs「锁/幂等/契约全绿」 | test/progress-write-cas.test.mjs「CAS 单元面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-knowledge-write-atomic
+  status: active
