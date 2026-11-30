@@ -465,7 +465,8 @@ function detectRetiredVerifyInFlight(pointer, multiDb) {
     `verify 阶段已退役，但 ${stuck.length} 个活跃变更仍停在 verify：${stuck.slice(0, 10).join(', ')}${stuck.length > 10 ? ' …' : ''}——` +
     '按新的四阶段流转无法继续（TRANSITION 无 verify 边）'
   );
-  dim.safe_actions.push('sillyspec doctor --legacy-complete-verify --change <名>（dry-run）→ 加 --confirm 盖戳后 run archive');
+  // 2026-11-30-doctor-safe-actions：对象形态（字符串会被 formatDoctorJson 展开成字符索引垃圾对象）
+  dim.safe_actions.push({ action: 'sillyspec doctor --legacy-complete-verify --change <名>（dry-run）→ 加 --confirm 盖戳后 run archive' });
   return dim;
 }
 
@@ -542,7 +543,7 @@ function detectChangeDbConsistency(cwd, pointer, multiDb) {
     severity,
     findings,
     safe_actions: ghostRows.length > 0 || emptyShells.length > 0
-      ? ['sillyspec doctor --cleanup-ghosts（dry-run）→ 加 --confirm 归档幽灵行/空壳目录']
+      ? [{ action: 'sillyspec doctor --cleanup-ghosts（dry-run）→ 加 --confirm 归档幽灵行/空壳目录' }]
       : [],
     authority_spec_root: authoritySpecRoot,
     dir_count: dirChanges.length,
@@ -1786,7 +1787,11 @@ export function renderDoctorSummary(diagnostics) {
     L.push(`${icon} ${d.label || d.name}`)
     for (const f of (d.findings || []).slice(0, 3)) L.push(`   · ${f}`)
     if ((d.findings || []).length > 3) L.push(`   · …还有 ${d.findings.length - 3} 条`)
-    for (const a of (d.safe_actions || []).slice(0, 2)) L.push(`   🔧 ${a.action}：${a.next_step || a.rationale || ''}`)
+    // 2026-11-30-doctor-safe-actions：字符串条目兜底（与 formatDoctorJson 同口径）
+    for (const raw of (d.safe_actions || []).slice(0, 2)) {
+      const a = typeof raw === 'string' ? { action: raw } : raw
+      L.push(`   🔧 ${a.action}：${a.next_step || a.rationale || ''}`)
+    }
   }
   L.push('')
   return L.join('\n')
@@ -1982,7 +1987,8 @@ export function formatDoctorJson(result, meta = {}) {
 
   const safeActions = [];
   for (const d of dims) {
-    for (const a of d.safe_actions || []) safeActions.push({ dimension: d.name, ...a });
+    // 2026-11-30-doctor-safe-actions：字符串条目兜底包成对象（防展开成字符索引）
+    for (const a of d.safe_actions || []) safeActions.push({ dimension: d.name, ...(typeof a === 'string' ? { action: a } : a) });
   }
 
   return {
