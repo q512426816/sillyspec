@@ -611,3 +611,87 @@ created_at: 2026-10-05T11:39:44.226Z
   confirmed_at: null
   source_change: 2026-11-16-cross-exclude-dogfood-guard
   status: active
+
+## FR-worktree-032 worktreePath 解析到主仓根时按 in-place 处理，只清 meta，不执行 git worktree remove 与 rmSync
+变更：2026-11-30-worktree-cleanup-main-guard
+状态：active
+摘要：主仓检出 sillyspec 分支且 meta 缺失
+场景正文：
+- 场景：主仓检出 sillyspec 分支且 meta 缺失 — Given 主仓当前检出 `sillyspec/<name>` 分支、worktree 目录与 meta 均不存在；When 执行 `cleanup(<name>, { force: true })`（分支探测兜底命中主仓根）；Then 主仓目录及其中文件原样存活，result=cleaned、mode=in-place-fallback，details 含主仓根守卫留痕
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cleanup-main-guard/requirements.md#FR-01
+最近确认：9e5fceeb96453e4eb22f98de7ea403bb4d0b45fe
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cleanup-main-guard:flow:测试绑定FR-01
+  tests: test/worktree-cleanup-main-guard.test.mjs「主仓检出 sillyspec 分支 + meta 缺失 + force 不删主仓」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cleanup-main-guard
+  status: active
+
+## FR-worktree-033 fallback rmSync 仅允许 worktreeBase 之下或 git 注册的非主 worktree 路径
+变更：2026-11-30-worktree-cleanup-main-guard
+状态：active
+摘要：探测指向 worktreeBase 之外的野路径
+场景正文：
+- 场景：探测指向 worktreeBase 之外的野路径 — Given meta 缺失且探测返回一个既不在 worktreeBase 之下、也不在 git worktree 注册表中的路径；When 执行 `cleanup(<name>, { force: true })`；Then 该目录不被删除，details 记录 fallback rmSync 跳过原因
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cleanup-main-guard/requirements.md#FR-02
+最近确认：9e5fceeb96453e4eb22f98de7ea403bb4d0b45fe
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cleanup-main-guard:flow:测试绑定FR-02
+  tests: test/worktree-cleanup-main-guard.test.mjs「worktreeBase 外非注册路径 fallback 跳过」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cleanup-main-guard
+  status: active
+
+## FR-worktree-034 新增回归测试覆盖主仓根命中与外部注册 worktree 正常清理两态
+变更：2026-11-30-worktree-cleanup-main-guard
+状态：active
+摘要：两态回归
+场景正文：
+- 场景：两态回归 — Given 新测试文件 worktree-cleanup-main-guard.test.mjs；When 运行 node --test 该文件；Then 两态断言全绿
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cleanup-main-guard/requirements.md#FR-03
+最近确认：9e5fceeb96453e4eb22f98de7ea403bb4d0b45fe
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cleanup-main-guard:flow:测试绑定FR-03
+  tests: test/worktree-cleanup-main-guard.test.mjs「外部 git 注册 worktree 照常清理」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cleanup-main-guard
+  status: active
+
+## FR-worktree-035 既有 worktree 相关测试面全绿
+变更：2026-11-30-worktree-cleanup-main-guard
+状态：active
+摘要：相关测试面
+场景正文：
+- 场景：相关测试面 — Given 本变更改动 src/worktree.js 的 cleanup 路径；When 运行 worktree 相关既有测试；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cleanup-main-guard/requirements.md#FR-04
+最近确认：9e5fceeb96453e4eb22f98de7ea403bb4d0b45fe
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cleanup-main-guard:flow:测试绑定FR-04
+  tests: test/worktree-cleanup-guard.test.mjs「worktree cleanup 既有面」 | test/worktree-cleanup-main-guard.test.mjs「两态回归全绿」 | test/worktree-doctor.test.mjs「worktree doctor 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cleanup-main-guard
+  status: active

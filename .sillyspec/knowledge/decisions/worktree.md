@@ -181,3 +181,12 @@ created_at: 2026-08-23T22:40:00+08:00
 最近确认：c230ca60d9c03d140f96ba81e46d5bbba7a93262
 理由：放 git add/commit/mv/rm，拦 push/checkout/restore/reset/clean/branch 破坏性 flag/worktree remove/stash drop/rm；thin 判定只在 readCurrentStage 返回非 execute/quick 时生效。依据：task tick 回显（task-tick.js）与 CLAUDE.md 交付纪律都要求 agent 在主仓显式 pathspec 提交，拦 git commit 即与协议自相矛盾；只在原分支内判定则 execute/quick 路径零回归，代价是 execute 与已批准 thin 并存时 thin 在主仓写仍被拦（在 worktree 内不受影响）。
 复潮条件：若未来 hook 需要区分 agent 正在为哪个变更写文件（变更级归属而非仓级阶段），或引入 sillyspec 主仓 pathspec 提交命令，可重议 Bash 放行面
+
+## D-worktree-009@v1 2026-11-30-worktree-cleanup-main-guard——在 `WorktreeManager.cleanup` 的 mode 推导前做「主仓根归一比较」（复用方法内已有的 `toPosixNorm` 口径：斜杠归一+
+状态：implemented
+变更：2026-11-30-worktree-cleanup-main-guard
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-worktree-cleanup-main-guard/design.md
+文件：src/worktree.js, test/worktree-cleanup-main-guard.test.mjs
+最近确认：9e5fceeb96453e4eb22f98de7ea403bb4d0b45fe
+理由：在 `WorktreeManager.cleanup` 的 mode 推导前做「主仓根归一比较」（复用方法内已有的 `toPosixNorm` 口径：斜杠归一+小写）：`worktreePath` 解析后等于 `_resolveMainRepoRoot()` 时，把 mode 覆盖为 `in-place-fallback` 并在 details 留痕——后续既有 `isInPlace` 分支自然跳过 salvage、junction 解链、`git worktree remove` 与 fallback `rmSync`。同时给 fallback `rmSync` 加范围守卫：目标只允许位于 `worktreeBase` 子树（`path.relative` 判定）或 `git worktree list --porcelain` 注册的非主 worktree（新增私有助手 `_registeredWorktreePaths`）；其余路径跳过删除并留痕。分支删除步骤对主仓根命中改写为「branch kept」留痕，不再谎报已删。 守卫放在 cleanup 内而非只改探测：探测结果同样可能来自 `runtimeRoot` 口径目录探针与 meta 漂移，清理范围的权威判据应在删除动作之前统一收口。
