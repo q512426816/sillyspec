@@ -409,6 +409,12 @@ async function main() {
   }
 
   const command = filteredArgs[0];
+  // 2026-11-30-command-registry：命令→变更名参数形态单源，分发前统一消毒（命令内既有断言保留，
+  // 幂等双保险；拒绝经 usage 标记由 main catch 统一 exit 2）。
+  {
+    const { validateRegistryCommand } = await import('./command-registry.js')
+    validateRegistryCommand(command, filteredArgs)
+  }
   // 支持 sillyspec init /path/to/project 语法：如果第二个参数看起来像路径，当作 targetDir
   if (command === 'init' && filteredArgs[1] && !filteredArgs[1].startsWith('-')) {
     targetDir = resolve(filteredArgs[1]);

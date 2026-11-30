@@ -51,6 +51,7 @@ modules:
     paths:
       - src/handoff.js
       - src/index.js
+      - src/command-registry.js
       - src/push.js
       - src/ui-visual.js
       - src/hunk-attribution.js
