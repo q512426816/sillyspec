@@ -17,7 +17,8 @@ import { REVIEW_CHECKLISTS } from '../src/stage-review-checklist.js'
 import { definition as brainstormDefinition } from '../src/stages/brainstorm.js'
 import { buildPlanSteps } from '../src/stages/plan.js'
 import { buildExecuteSteps } from '../src/stages/execute.js'
-import { definition as verifyDefinition } from '../src/stages/verify.js'
+// verify 阶段已退役（2026-11-26-verify-stage-retire 删除 src/stages/verify.js）——verify 键常量
+// 与快照断言保留（常量仍在），渲染面断言随阶段删除。
 
 let passed = 0
 let failed = 0
@@ -58,6 +59,9 @@ const SNAPSHOT_BRAINSTORM_CROSS_POINTS = [
   // 破产、R14-P1-3/OS 审计③ spec 与实现矛盾均为此型）。
   '**承诺可兑现性**：design 的每个可测承诺（如 at-least-once / 不重不漏 / 恒定窗口）逐条过最坏输入四维——乱序到达、并发写、会话或变更切换、多工作区作用域——实现能否兑现？不能兑现则降级承诺文案或改取简方案（如全量重拉结构性消灭整类时序缺陷），禁止立兑现不了的承诺（R14/R15 对撞 5 个 P1 全落此维，pytest 覆盖不到）',
   '**三方对齐**：spec 文本、design、实现三者的取舍矛盾必须二选一对齐——不许"实现跟 design、spec 跟 design"各说各话（增量 vs 全量、有上限 vs 无上限是归档审计翻出的主型）；design 拒绝备选方案的理由不得同样适用于自选方案（自我论证矛盾）',
+  // 【快照随 2026-11-30-review-open-finding 同步更新】交叉点自 10 条扩 11 条：新增「清单外开放发现」
+  // （EGM 零上下文评审的发散视角——更简单做法/既有覆盖/清单外风险，补清单式评审「清单外无激励」盲区）。
+  '**清单外开放发现**：清单逐条作答之外，独立回答三问并给证据锚点——(a) 是否已有被现有模块/知识库覆盖的方案（查模块文档或知识检索，点名锚点）；(b) 是否存在显著更简单的实现路径（重复造轮子/过度设计）；(c) 清单之外本设计最大的风险面是什么？三问各答「有/无 + 依据」，有发现进 Unresolved Blockers 或推荐修正',
 ]
 // plan =「审查清单（读取 plan.md 的 plan_level，逐条核对）」下方条目（渲染为「- [ ] 」checkbox 行）
 const SNAPSHOT_PLAN = [
@@ -106,7 +110,7 @@ console.log('\n=== 内嵌迁移前快照逐条比对（钉死「迁移=逐字」
   assertDeepEqual(
     REVIEW_CHECKLISTS.brainstorm,
     [...SNAPSHOT_BRAINSTORM_LAYERS, ...SNAPSHOT_BRAINSTORM_CROSS_POINTS],
-    'brainstorm: 常量 == 迁移前三层检查(3) + 交叉点(10) 快照（逐字；task-06/FR-11 两条 + R16 减负批次两条同步在册）'
+    'brainstorm: 常量 == 迁移前三层检查(3) + 交叉点(11) 快照（逐字；task-06/FR-11 两条 + R16 减负批次两条 + 2026-11-30 开放发现一条同步在册）'
   )
   // FR-11 两条新条目字面钉住（角色/字典→生产查询口径；新页面→菜单/注册 DML 对账）
   assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('以生产查询口径可解析到目标结果') && it.includes('enname+tenant')),
@@ -118,6 +122,9 @@ console.log('\n=== 内嵌迁移前快照逐条比对（钉死「迁移=逐字」
     'R16: 清单含「承诺可兑现性」条目（乱序/并发/切换/作用域四维，R14/R15 5 个 P1 成因前移）')
   assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('三方对齐') && it.includes('自我论证矛盾')),
     'R16: 清单含「三方对齐」条目（spec/design/实现矛盾二选一对齐）')
+  // open-finding（2026-11-30-review-open-finding）：清单外开放发现条目字面钉住（EGM 发散视角）
+  assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('清单外开放发现') && it.includes('显著更简单的实现路径') && it.includes('有/无 + 依据')),
+    'open-finding: 清单含「清单外开放发现」条目（既有覆盖/更简单路径/清单外风险三问，有/无+依据）')
   assertDeepEqual(REVIEW_CHECKLISTS.plan, SNAPSHOT_PLAN, 'plan: 常量 == 迁移前审查清单(10 条) 快照（逐字）')
   assertDeepEqual(REVIEW_CHECKLISTS.execute, SNAPSHOT_EXECUTE, 'execute: 常量 == 迁移前三项必查(3 条) 快照（逐字）')
   // FR-07（task-06）：verify 键新增形态——快照逐字照 design §6 四段，首条内嵌命中条件
@@ -131,11 +138,9 @@ console.log('\n=== 四 stage prompt 渲染产物含全部条目字面（期望�
   const grill = brainstormDefinition.steps.find(s => s.name === 'Design Grill 交叉审查')
   const planReview = buildPlanSteps(null).find(s => s.name === '审查计划')
   const acceptance = buildExecuteSteps(null).find(s => s.name === '对照设计检查')
-  const verifyReport = verifyDefinition.steps.find(s => s.name === '输出验证报告')
   assert(!!grill && typeof grill.prompt === 'string', 'brainstorm: 定位「Design Grill 交叉审查」step')
   assert(!!planReview && typeof planReview.prompt === 'string', 'plan: 定位「审查计划」step')
   assert(!!acceptance && typeof acceptance.prompt === 'string', 'execute: 定位「对照设计检查」step')
-  assert(!!verifyReport && typeof verifyReport.prompt === 'string', 'verify: 定位「输出验证报告」step')
 
   const layerBlock = SNAPSHOT_BRAINSTORM_LAYERS.map((it, i) => `${i + 1}. ${it}`).join('\n')
   const crossBlock = SNAPSHOT_BRAINSTORM_CROSS_POINTS.map(it => `- ${it}`).join('\n')
@@ -151,14 +156,7 @@ console.log('\n=== 四 stage prompt 渲染产物含全部条目字面（期望�
   assert(acceptance.prompt.includes(execBlock), 'execute prompt: 三项必查齐全（2 空格缩进序号行形态，逐字）')
   assert(acceptance.prompt.split(execBlock).length - 1 === 1, 'execute prompt: 三项块恰好出现一次（无双重渲染）')
 
-  const verifyBlock = SNAPSHOT_VERIFY.map(it => '   - ' + it).join('\n')
-  assert(verifyReport.prompt.includes(verifyBlock), 'verify prompt: smoke 纪律四条齐全（3 空格缩进列表行形态，逐字）')
-  assert(verifyReport.prompt.split(verifyBlock).length - 1 === 1, 'verify prompt: 纪律块恰好出现一次（无双重渲染）')
-  assert(verifyReport.prompt.includes('local.yaml 配置 commands.smoke 或本变更命中 evidence:true 声明危险面时执行以下纪律'),
-    'verify prompt: 段首命中条件说明在场（commands.smoke 配置或 evidence:true 声明面——2026-09-19-ceremony-pricing-five-cuts D-009 措辞，判级 critical→evidence 位）')
-  // 【task-07 增量】verify 纪律段渲染形态锚：编号条目挂靠 + ①~④ 段编号 + 段尾标点（照 design §6 原文）
-  assert(verifyReport.prompt.includes('8. **smoke 纪律'),
-    'verify prompt: 纪律段挂靠「### 操作」第 8 条编号条目（8. **smoke 纪律 锚——静态导出段的结构位置）')
+  // verify 阶段退役后渲染面断言删除（src/stages/verify.js 不存在）；常量形态断言保留（常量仍在）
   assert(REVIEW_CHECKLISTS.verify[0].includes('①') && ['②', '③', '④'].every((n, i) => REVIEW_CHECKLISTS.verify[i + 1].startsWith(n)),
     'verify 四段编号形态：①嵌于首条（命中条件说明后）、②③④各段段首（照 design §6 ①~④ 分段）')
   assert(REVIEW_CHECKLISTS.verify.slice(0, 3).every(it => it.endsWith('；')) && REVIEW_CHECKLISTS.verify[3].endsWith('。'),
@@ -173,9 +171,6 @@ console.log('\n=== 四 stage prompt 渲染产物含全部条目字面（期望�
   }
   for (const it of REVIEW_CHECKLISTS.execute) {
     assert(acceptance.prompt.includes(it), `execute prompt 含条目字面: ${it.slice(0, 16)}...`)
-  }
-  for (const it of REVIEW_CHECKLISTS.verify) {
-    assert(verifyReport.prompt.includes(it), `verify prompt 含条目字面: ${it.slice(0, 16)}...`)
   }
 }
 

@@ -394,3 +394,13 @@ test('任务书检查单含空实现判据与根因判据', () => {
   assert.ok(book.includes('根因判据') && book.includes('guard'), '检查单含根因判据（guard 掩盖≠修复）')
   assert.ok(/6\./.test(book), '判据为编号检查项（可逐条作答）')
 })
+
+// ── 开放发现（2026-11-30-review-open-finding / FR-02）──
+test('任务书检查单含开放发现项', () => {
+  const book = renderReviewerTaskbook({ change: 'c-open', changeDir: '/x/c-open' })
+  assert.ok(book.includes('7. 开放发现'), '检查单含编号第 7 条开放发现（清单外独立判断）')
+  assert.ok(book.includes('显著更简单的实现路径') && book.includes('重复造轮子'), '开放发现含更简单路径问（重复造轮子/过度设计）')
+  assert.ok(book.includes('可复用的实现被绕过'), '开放发现含既有实现被绕过问（点名锚点）')
+  assert.ok(book.includes('「无」式敷衍'), '开放发现禁止「无」式敷衍（须给依据）')
+  assert.ok(book.includes('基于已读材料回答三问'), '开放发现基于已读材料作答（不增请求预算）')
+})
