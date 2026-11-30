@@ -1,0 +1,111 @@
+# Changelog
+
+本文件记录 sillyspec 各发布版本的变更内容。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。条目源自各已归档变更的提交（Conventional Commits），括号内为来源变更名（`.sillyspec/changes/archive/` 下同名目录）或提交短哈希，可逐条对账。
+
+## [4.0.0] - 2026-12-01
+
+> 上一发布 [3.34.11]（2026-11-25）。本版累积 103 个功能类变更（54 fix / 15 perf / 8 feat / 7 test / 6 docs / 12 chore / 1 refactor）。
+> **major 升版原因**：verify 阶段退役、lint 门收紧、变更文档默认不入库、CLI 退出码与参数消毒口径变更等不兼容改动。
+
+### ⚠ Breaking Changes
+
+- **verify 阶段退役**：完整流程由五阶段收敛为四阶段 `brainstorm → plan → execute → archive`——`run verify` 入口、verify-probes 模板卡与 verify 门测试全部移除，init 模板 / SKILL / 命令卡同步四阶段口径（`2026-11-26-verify-stage-retire`、`2026-11-29-verify-retire-residual-sweep`、`2026-11-29-verify-retire-template-cards`、`2026-11-30-verify-retire-test-debt`、`2026-11-29-verify-deadcode-cleanup`、`2026-11-30-skills-verify-stage-residual`）
+- **lint 门收紧**：`commands.lint` 纳入 ESLint 静态缺陷小集（`no-undef` 等 14 条 error 规则），此前被 fail-soft 吞掉的未声明变量现在阻断收口；工具不可用时 fail-soft 跳过留痕（`2026-11-30-lint-undef-gate`）
+- **变更文档默认不入库**：`changes.doc_tracking` 枚举策略化，缺省 `platform`——`.sillyspec/changes/` 不再自动 `git add`，需归档件入库的仓显式声明 `repo`（`2026-11-27-changes-dir-platform-default`、收口修复 `3bbf693f`）
+- **CLI 用法错误统一 exit 2**：补八命令拒绝矩阵，此前部分用法错误 exit 0/1（`2026-11-30-cli-rejection-matrix`）
+- **`--change` 参数统一消毒**：命令变更名参数注册表单源，非法变更名在分发前拒绝；task / fourpiece-init 补消毒与 gate stage 白名单（`2026-11-30-command-registry`、`2026-11-30-index-arg-sanitize`）
+- **代码面判定改反向口径**：Dart / `.m` / `.sql` 等语言不再静默跳过实测门（`2026-11-30-code-face-reverse`）
+- **门禁读侧 git 失败不再放行**：`gitRead` 30s 读档包装，apply 脏门 / hunk 门 / flow diff 失败按「不可判定」分档处置（`2026-11-30-git-read-failclosed`）
+- **dirty 门按 design 交付面收窄** + 三选一改序 + 交付纪律文案条件化（`2026-11-28-dirty-gate-deliverable-scope`）
+- **spec 同步数据安全反转**：下行覆盖加本地优先仲裁（take-platform / pull 保留本地未同步改动）；上行 delete 加基线守卫（基线无该路径不发删，`local.yaml` 例外）（`2026-11-28-spec-downstream-write-arbitration`、`2026-11-30-spec-sync-delete-baseline-guard`）
+- **跨仓 worktree 清理 fail-closed**：未落地检测与解链失败不再放行，堵跨仓清理误删未 apply 交付（`2026-11-30-worktree-cross-cleanup-fail-closed`）
+- **`setup` 写 mcp.json 解析失败拒写并备份**，不再静默清空既有 MCP 配置（`2026-11-30-setup-mcp-config-guard`）
+- **agent-log 后台上报改调用方显式开关**，库默认同步零回归（`2026-11-30-sync-tails-background` `e6a52e5e`）
+
+### Added
+
+- 评审清单补「清单外开放发现项」，brainstorm 与轻量评审双通道（`2026-11-30-review-open-finding`）
+- hooks：spec 文档写入层乐观锁——读记基线、写前比对、被改写即阻止重读（`2026-11-28-file-write-optimistic-lock`）
+- flow：design 第五节「入口与边界」表解析器 `parseEntryTable`，管道表结构校验与代别判定 fail-closed（`2026-11-29-flow-entry-table-acceptance`）
+- file-guard 补逃生阀；跨仓编辑不再被 cwd 项目流程门误拦（`2026-11-28-file-guard-kill-switch`）
+
+### Fixed
+
+**flow / CLI**
+- `--runtime-root` 全链同源，complete 产物落 `resolveRuntimeRoot`（`2026-11-30-runtime-root-passthrough`）
+- 冻结面声明优先保留工具治理交付，docs 归属过滤剔他侧（`2026-11-30-freeze-declared-governance-face`）
+- 绑定自动补全接通 runtimeRoot 并抽可测函数，复活自动绑定（`2026-11-30-flow-autobind-runtime-root`）
+- 入口防御加固——归档同名拒收编 + 未知 flag 提示（`1a913cc3`）
+- 帮助旗标短路——`flow` 子命令带 `--help/-h`、`flow help` 不再生成临时变更名或走需求清晰度门（`2026-11-26-flow-help-flag-shortcircuit`）
+- FR 域词表两侧对齐补下划线——`FR-tool_gateway-001` 等带下划线域不再被拒 / 静默丢节，九处正则单调放宽 + 七例回归（`2026-11-26-fr-anchor-underscore-domain-align`）
+- 文件变更清单节兼容 1~6 级标题并提前拦截解析为空（`2026-11-28-design-file-list-h1-heading`）
+- prompt 注入值改函数替换，堵 `$&` / `$'` / `` $` `` / `$$` 展开污染（`2026-11-30-prompt-substitute-literal`）
+
+**run / 门禁 / 审计**
+- 修复 6 处审计实测确认缺陷——auto `--done` const 回归 + 4 处未声明变量被 fail-soft 吞（`2026-11-30-failsoft-undef-fixes`）
+- auto `--done` 尊重 `stageCompleted=false`，堵陈旧推进越过未完成阶段（`2026-11-30-auto-done-stage-completed-guard`）
+- 长门写回加版本 CAS，拒绝旧快照覆盖并行推进（`2026-11-30-complete-write-cas`）
+- file-guard 写后重记基线，同会话连续编辑不再误拦（`2026-11-30-file-guard-write-rebaseline`）
+- checkpoint：临时索引名唯一 + 显式 pathspec 快照替代裸 `add -A`；零依赖唯一名与 NUL 分隔符修正（`2026-11-30-checkpoint-tick-scope`）
+- test-ledger 脏指纹纳入文件内容并加 TTL，堵同脏文件假绿复用（`2026-11-30-test-ledger-content-ttl`）
+- `buildDepsBatches` 接通 specBase，`runner_flags` 配置真实生效（`2026-11-30-deps-batches-runner-flags-wire`）
+
+**git / worktree**
+- `safeGit` 错误面取 stderr fatal 行，复活 `index.lock` 退避重试（`2026-11-30-git-helper-error-surface`）
+- worktree-apply 回滚自证接通 patch 文件面，复活残留二次还原（`2026-11-30-worktree-apply-rollback-selfcheck`）
+- worktree cleanup 补主仓根硬守卫与 fallback 删除范围守卫（`2026-11-30-worktree-cleanup-main-guard`）
+
+**sync / 平台**
+- pull 脏度谓词兼容无同步基线，防本地进度被平台快照覆盖（`2026-11-30-sync-localdirty-null-base`）
+- 平台指针三写改原子写，读者不再读到半截 JSON（`2026-11-30-platform-pointer-atomic-write`）
+- bg-sync 首轮前 `O_EXCL` 抢锁 + 心跳判活；watcher 按 ref/runs 指纹缓存（`2026-11-30-bgsync-lock-and-watcher-cache`）
+- 推送超时按块自适应 + 块超时二分降级 + 缺省块 1MB + 失败计数分键（`2026-11-28-spec-sync-push-adaptive-timeout`）
+
+**hooks**
+- thin 放行前置到 stage 判定之前 + execute design 归属护栏（`2026-11-30-thin-passthrough-parallel-execute`）
+- 非 SillySpec 项目穿越 + `findSpecRoot` 要求 `.git` 同目录，防家目录遗留 `.sillyspec` 误判子树（`2026-11-28-hook-non-sillyspec-passthrough`）
+
+**knowledge / sentinel / review**
+- 域写原子化 + 同步锁 + 条目级幂等；修长门 CAS 自伤（`2026-11-30-knowledge-write-atomic`）
+- 完成证据按变更限定，堵跨变更 task 误认；兼容旧式匿名提交（`2026-11-30-sentinel-evidence-scope`）
+- 审查产出空窗改为宽限重试，不误判终态不误引导降级（`2026-11-30-review-dispatch-extract-grace`）
+
+**archive / scan / doctor / init**
+- 归档提交命令自包含未跟踪归档目录 / 蒸馏文件的前置 `git add`（`2026-11-30-archive-commit-untracked-selfadd`）
+- 无 module-impact 声明面时不再目录级 add docs，改精确提示；module-impact 存在但无更新结果表时告警（`2026-11-30-archive-docs-add-precise`、`2026-11-30-archive-impact-table-warning`）
+- scan：project 名占位回退、引用符号规则明示、finalize 精确暂存；本地 postcheck 收紧为 `failed_post_check` 并按注册表遍历项目（`2026-11-30-scan-toolchain-fixes`、`2026-11-30-scan-postcheck-hardening`）
+- endpoint：Spring 提取器补 `lineAt`（`2026-11-30-endpoint-scan-fixes`）
+- doctor `safe_actions` 对象化，`--json` 不再出字符索引垃圾对象（`2026-11-30-doctor-safe-actions`）
+- init 运行时残留清理改黑名单语义并兼认新布局 db（`2026-11-30-runtime-cleanup-blacklist`）
+- 安全：凭据崩溃备份 `*.local.yaml.bak` 纳入 git / npm 忽略面，用户项目 `.gitignore` 规则集补齐（`2026-11-29-cred-bak-ignore`、`2026-11-29-init-ignore-cred-bak`）
+
+### Performance
+
+- apply 链六处逐文件 git 改批量——`cat-file --batch` / 分块 checkout+回退 / 批量归因；附带修复 `batchStageBlobSha256` 恒空 Map 的 encoding+input 冲突（`2026-11-30-apply-batch-git`）
+- lint 语法检查并发池 + 导出扫描 token 集合，124s→29s（`2026-11-30-lint-parallel`）
+- docs 引用提取改行/token 锚定线性化、符号锚 docLine 改游标累计、引用正则加长度帽堵二次方回溯（`2026-11-30-docs-refs-linear`、`2026-11-30-docs-symbol-cursor`、`2026-11-30-refs-length-cap`）
+- 依赖符号收集改两次批量 diff + ls-files 兜底，spawn 2N→≤3（`2026-11-30-deps-symbol-batch-diff`）
+- FR 覆盖面源3 改一次 `git log` 索引 + refs 指纹缓存，源1/2 短路（`2026-11-30-fr-index-history-batch`）
+- knowledge 绑定读取改从已读文本切段，digest O(E×D)→O(E)（`2026-11-30-bindings-from-text`）
+- sync：agent-log 推送入队、stepStart 后台化，平台黑洞不再拖命令；终态 marker 验证同步加 45s 总预算（`2026-11-30-sync-tails-background`、`2026-11-30-final-sync-budget`）
+- scan 链：facade 探测改模块候选集合查找消四重循环、codegraph affected 参数分块、endpoint 行号游标化 + 目录排除收窄、redomain 两面对账共享一次历史索引、design-facts 相近路径建议一次 basename 索引（`2026-11-30-facade-hint-cache`、`2026-11-30-scan-codegraph-chunk`、`2026-11-30-endpoint-scan-fixes`、`2026-11-30-redomain-history-index`、`2026-11-30-design-facts-close-index`）
+
+### Docs & Chore
+
+- npm 发布包瘦身——排除非运行时仓库资产（`2026-11-29-npm-pack-slim`）
+- sillyspec 7 份扫描文档全量重扫对齐最新实现（`62d99de5`）；scan 清理死检查与口径漂移、删 perProject 步骤展开死代码（`2026-11-30-scan-p2-cleanup`、`2026-11-30-scan-perproject-expand-retire`）
+- hooks 补用户级安装指引与三条实测局限（`20cdd875`）；CLI 往返合并设计四件套 + Grill 评审（`2026-11-27-cli-roundtrip-merge`）；订正 `unavailable` 配置文案（`2026-11-26-unavailable-wording-fix`）
+- docs check 批量重锚失效引用 93 处 + 本轮重构后行号重锚（`2026-11-28-docs-anchor-repair`、`2026-11-30-misc-loose-ends-sweep`）
+- 死码清理：redlines / green-cache 死接线、spec-sync-guard 私有符号 export、verify `promoteTraceFromMatrix` 与 verify-probes 模板（`2026-11-30-dead-code-sweep`、`2026-11-28-spec-sync-guard-dead-exports`、`2026-11-29-verify-deadcode-cleanup`）
+- 治理：未接线标注 + 知识库锁落点回归修复（`2026-11-30-misc-loose-ends-sweep`）；`.gitignore` 活跃侧 spec 路径清理（`a8dc70f6`）
+
+### Tests
+
+- 新增 flow-robustness、thin 轻量变更主仓放行、hook 四阶段与 execute 优先用例；verify 退役测试债清理（孤儿引用归零）；final-four-fixes 证据门 e2e 适配四阶段（`6d14ce6f`、`2026-11-29-hook-thin-flow-passthrough`、`2026-11-29-hook-stage-hint-readstage-fix`、`2026-11-30-verify-retire-test-debt`、`8bd8ccb8`）
+
+## [3.34.11] - 2026-11-25
+
+- 版本面最小升级（3.34.10→3.34.11），无功能变更（`2026-11-25-release-3411`）。
+
+[4.0.0]: https://www.npmjs.com/package/sillyspec/v/4.0.0
+[3.34.11]: https://www.npmjs.com/package/sillyspec/v/3.34.11
