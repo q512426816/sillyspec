@@ -476,3 +476,12 @@ supersedes：D-009@v1
 文件：src/command-registry.js, src/index.js, test/command-registry.test.mjs
 最近确认：2795b4c07b70215d1375e6f0adae2cd2d92f4cee
 理由：新建 `src/command-registry.js`：声明式 `COMMAND_CHANGE_ARGS`（flag / positional；只登记参数确为变更名的命令），`extractRegistryChanges` 支持 `--change v`、`--change=v` 与位置参数；`validateRegistryCommand` 逐个走 `assertSafeChangeName`（usage 错误 → main catch exit 2）。`src/index.js` 在 `filteredArgs[0]` 解析后、分发前调用中央校验；命令内既有断言保留（幂等双保险，防未来分支绕开）。新文件补录 `_module-map.yaml` cli-entry paths。
+
+## D-cli-entry-038@v1 2026-11-30-lint-undef-gate——根因治理：本日审计 4 处 no-undef 长期存活的土壤是 lint 门（`node test/check-syntax.mjs` → `node --ch
+状态：implemented
+变更：2026-11-30-lint-undef-gate
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-lint-undef-gate/design.md
+文件：eslint.config.mjs, src/flow.js, test/_static-lint.mjs, test/check-syntax.mjs, test/lint-gate-undef.test.mjs
+最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
+理由：根因治理：本日审计 4 处 no-undef 长期存活的土壤是 lint 门（`node test/check-syntax.mjs` → `node --check`）结构上只做语法解析、不做作用域解析。方案：①仓内落 `eslint.config.mjs`（ESLint 9 flat config：error 级零误报小集——no-undef/no-const-assign/no-dupe-keys/no-unreachable/no-func-assign/no-dupe-args/no-self-assign/no-import-assign/no-class-assign/no-unsafe-finally + node globals 白名单；不引 eslint 依赖，npx 运行时拉取锁 9.39.5）；②check-syntax.mjs 在既有并行语法检查后加第二阶段 spawn `npx --yes eslint@9.39.5`——eslint exit 1（真违规）聚合为 lint 失败，exit ≥2 或 spawn error（工具不可用）warn 留痕跳过（与 local.yaml unavailable 键同语义的 fail-soft，网络/离线不误伤）；③`.sillyspec/local.yaml` `commands.lint` 从未配置（收口 lint 门一直空转留痕跳过）→ 写入 `node test/check-syntax.mjs`，收口实测门真正跑起来。顺手清零唯一存量命中（flow.js writeFlowState 冗余 `substeps: {}` 重复键，最后深合并键恒产出对象、删除行为等价）。

@@ -13508,3 +13508,63 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-30-git-read-failclosed
   status: active
+
+## FR-cli-entry-719 故意引入未声明变量的 fixture 被 lint 门 exit 1 拦住
+变更：2026-11-30-lint-undef-gate
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — 
+全文：.sillyspec/changes/archive/2026-11-30-lint-undef-gate/requirements.md#FR-01
+最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-lint-undef-gate:flow:测试绑定FR-01
+  tests: test/lint-gate-undef.test.mjs「fixture 含未声明变量/const 重赋值/重复键 → ESLint 阶段 exit 1 并点名」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-lint-undef-gate
+  status: active
+
+## FR-cli-entry-720 src/ bin/ 现网代码 ESLint 小集规则零命中（lint 全仓通过）
+变更：2026-11-30-lint-undef-gate
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — When lint 阶段扫 src/ bin/；Then exit 0 无违规输出。
+全文：.sillyspec/changes/archive/2026-11-30-lint-undef-gate/requirements.md#FR-02
+最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-lint-undef-gate:flow:测试绑定FR-02
+  tests: test/lint-gate-undef.test.mjs「src/ bin/ 现网面 ESLint 小集零命中」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-lint-undef-gate
+  status: active
+
+## FR-cli-entry-721 eslint 工具不可用时 warn 留痕跳过不误伤
+变更：2026-11-30-lint-undef-gate
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given npx eslint 不可用（离线/网络失败）；When 跑 check-syntax；Then 语法阶段正常执行，ESLint 阶段 warn 后整体退出码只
+全文：.sillyspec/changes/archive/2026-11-30-lint-undef-gate/requirements.md#FR-03
+最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
+
+## FR-cli-entry-722 local.yaml commands.lint 配置生效
+变更：2026-11-30-lint-undef-gate
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given 配置写入；When flow done 收口；Then lint 实测门跑 `node test/check-syntax.mjs` 并以其退出码为门。
+全文：.sillyspec/changes/archive/2026-11-30-lint-undef-gate/requirements.md#FR-04
+最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
