@@ -499,3 +499,12 @@ supersedes：D-004@v1
 文件：src/run/code-face-key.js, src/run/quick-audit.js, src/verify-postcheck.js, test/code-face-reverse.test.mjs
 最近确认：2e0ccc8e7f748a7010336382927881d7860f589b
 理由：在 `run/code-face-key.js` 增加单源判据 `isCodeFaceFile(p) = 非 isNonCodePath(p)`；`runQuickTestLintGate` 的 codeFiles 过滤与 `runVerifyTestCheck` 的 changedSrc 过滤改用该判据，退役「扩展名白名单决定是否执行」的口径。CODE_PATH_SEGMENT_RE/CODE_EXTENSION_RE 常量保留——flow.js docs-auto 档另有「只认 src/test/代码扩展名」的纯文档面判定，不在本次范围。
+
+## D-runtime-035@v1 2026-11-30-scan-codegraph-chunk——`affectedTests` 内新增 `chunkFileArgs`（按 `len+1` 字符预算 6000 切块，单文件超预算也独占一块）；逐块 `runC
+状态：implemented
+变更：2026-11-30-scan-codegraph-chunk
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-scan-codegraph-chunk/design.md
+文件：src/scan-codegraph.js, test/scan-codegraph-chunk.test.mjs
+最近确认：addcc05eb32df73f9af59e57163fa13c7fb64301
+理由：`affectedTests` 内新增 `chunkFileArgs`（按 `len+1` 字符预算 6000 切块，单文件超预算也独占一块）；逐块 `runCodegraph(['affected','-p',root,'-j',...chunk])`，解析后并集去重，最终按 AFFECTED_TESTS_LIMIT 截断并置 truncated。任一块对象无效 → 整体 null，保持旧 fail-soft 语义。

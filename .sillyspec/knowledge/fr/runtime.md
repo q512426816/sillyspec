@@ -2700,3 +2700,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-code-face-reverse
   status: active
+
+## FR-runtime-158 按字符预算分块调用 affected 并并集
+变更：2026-11-30-scan-codegraph-chunk
+状态：active
+摘要：长清单
+场景正文：
+- 场景：长清单 — Given 200+ 长路径文件；When affectedTests；Then 多块 spawn、每块预算内、并集去重、超限 truncated=true
+全文：.sillyspec/changes/archive/2026-11-30-scan-codegraph-chunk/requirements.md#FR-01
+最近确认：addcc05eb32df73f9af59e57163fa13c7fb64301
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-codegraph-chunk:flow:测试绑定FR-01
+  tests: test/scan-codegraph-chunk.test.mjs「长清单分块：多块 spawn、结果并集、截断标记正确」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-codegraph-chunk
+  status: active
+
+## FR-runtime-159 单块与无效块语义不变
+变更：2026-11-30-scan-codegraph-chunk
+状态：active
+摘要：短清单 / 无效块
+场景正文：
+- 场景：短清单 / 无效块 — Given 1 个文件 / 200+ 文件且第二块输出无效；When affectedTests；Then 前者单块返回原结果；后者 null
+全文：.sillyspec/changes/archive/2026-11-30-scan-codegraph-chunk/requirements.md#FR-02
+最近确认：addcc05eb32df73f9af59e57163fa13c7fb64301
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-codegraph-chunk:flow:测试绑定FR-02
+  tests: test/scan-codegraph-chunk.test.mjs「任一块无效 → null（fail-soft 语义不变）」 | test/scan-codegraph-chunk.test.mjs「短清单单块：行为与旧实现一致」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-codegraph-chunk
+  status: active
+
+## FR-runtime-160 新增回归覆盖三态并跑绿既有面
+变更：2026-11-30-scan-codegraph-chunk
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/scan-codegraph-chunk.test.mjs；When 运行该测试与 scan-codegraph 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-scan-codegraph-chunk/requirements.md#FR-03
+最近确认：addcc05eb32df73f9af59e57163fa13c7fb64301
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-codegraph-chunk:flow:测试绑定FR-03
+  tests: test/scan-codegraph.test.mjs「scan-codegraph 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-codegraph-chunk
+  status: active
