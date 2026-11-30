@@ -481,19 +481,37 @@ export function cleanupCrossWorktrees({ cwd, changeName, specBase, force = false
       // hasUnappliedChanges 哲学；跨仓侧以「分支上有交付 diff 且未 apply」近似）。
       // 自家 meta.json 不算交付（坑 cross-wt-ghost-metadata 顺带修正：CLI 写的 meta.json 恒为
       // untracked，此前计入未 apply 面使 force=false 清理对刚建的空 worktree 恒误报 blocked）。
+      // 2026-11-30-worktree-cross-cleanup-fail-closed：gitQuiet 失败返回 null——旧实现 `|| ''`
+      // 把失败当空 diff，检测恒「干净」→ fail-open 删除含未 apply 交付的目录；异常还「按 force
+      // 处理」。检测不可得一律 blocked（宁留不删），与 probeCrossWorktreeEntry 的 fail-safe 口径一致。
       try {
-        const diff = gitQuiet(wtPath, ['diff', '--name-only', meta.baseHash]) || '';
-        const untracked = (gitQuiet(wtPath, ['ls-files', '--others', '--exclude-standard']) || '')
+        const diffRaw = gitQuiet(wtPath, ['diff', '--name-only', meta.baseHash]);
+        const untrackedRaw = gitQuiet(wtPath, ['ls-files', '--others', '--exclude-standard']);
+        if (diffRaw === null || untrackedRaw === null) {
+          results.push({ repoKey, result: 'partial', details: ['blocked: 未落地检测失败（git 不可达/仓库损坏），无法判定交付是否已 apply——人工核对后显式 --force'], residual: [wtPath] });
+          continue;
+        }
+        const untracked = untrackedRaw
           .split('\n').map((s) => s.trim()).filter((f) => f && f !== META_FILE);
-        if (diff.trim() || untracked.length > 0) {
+        if (diffRaw.trim() || untracked.length > 0) {
           results.push({ repoKey, result: 'partial', details: [`blocked: 跨仓 worktree 有未 apply 的交付改动（git diff ${String(meta.baseHash).slice(0, 8)} 非空）——先 apply 或显式 --force`], residual: [wtPath] });
           continue;
         }
       } catch (e) {
-        details.push(`未落地检测失败（${e.message}），按 force 处理`);
+        results.push({ repoKey, result: 'partial', details: [`blocked: 未落地检测异常（${e.message}）——人工核对后显式 --force`], residual: [wtPath] });
+        continue;
       }
     }
-    try { unlinkNodeModulesLinks(wtPath, meta, details) } catch (e) { details.push(`junction 解链失败: ${e.message}`) }
+    try {
+      unlinkNodeModulesLinks(wtPath, meta, details)
+    } catch (e) {
+      // 解链失败继续删会穿透主仓 node_modules（坑 ghost-dir-junction-pierce）——阻断删除
+      // （2026-11-30-worktree-cross-cleanup-fail-closed，对齐主仓 cleanup 的 fail-loud 口径）
+      details.push(`junction 解链失败: ${e.message}`)
+      residual.push(`解链失败，未执行删除: ${wtPath}`)
+      results.push({ repoKey, result: 'partial', details, residual })
+      continue
+    }
     try {
       git(repoRoot, ['worktree', 'remove', '--force', wtPath], { timeout: 60000 });
     } catch {

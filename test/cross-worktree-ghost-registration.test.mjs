@@ -18,7 +18,7 @@
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execSync, execFileSync } from 'node:child_process';
@@ -144,6 +144,28 @@ test('cleanupCrossWorktrees：正常路径 remove 后 list 复核→cleaned+注�
   assert.equal(worktreeListHas(cross, wtPath), false, '注册已消失（双清复核通过）');
   assert.ok(!readPlacementRegistry(specBase)[`${changeName}--front`], '注册表键已回收');
   assert.ok(git(cross, ['branch', '--list', `sillyspec/${changeName}`]), '分支保留作 review 锚点');
+});
+
+test('cleanupCrossWorktrees：未落地检测不可得时 fail-closed 保留目录（#20 回归）', () => {
+  const { main, cross, specBase, changeName } = makeFixture('2026-10-12-failclosed-test');
+  // 构造「任何 git 仓库之外」的目录形态（跨仓搬迁/重新 clone 后损坏）：git diff 必失败返回 null
+  const brokenWt = mkdtempSync(join(tmpdir(), 'cxw-broken-wt-'));
+  tempDirs.push(brokenWt);
+  writeFileSync(join(brokenWt, 'stale.txt'), 'stale delivery\n');
+  const metaHost = join(specBase, '.runtime', 'worktrees', `${changeName}--front`);
+  mkdirSync(metaHost, { recursive: true });
+  writeFileSync(join(metaHost, 'meta.json'), JSON.stringify({
+    changeName, repoKey: 'front', isCross: true, crossRepoRoot: cross,
+    worktreePath: brokenWt, baseHash: revHead(cross), branch: `sillyspec/${changeName}`, mode: 'worktree',
+  }));
+
+  const cr = cleanupCrossWorktrees({ cwd: main, changeName, specBase, force: false });
+  const r = cr.results.find((x) => x.repoKey === 'front');
+  assert.equal(r.result, 'partial', `检测不可得必须 blocked（实际 ${r.result}）`);
+  assert.ok((r.details || []).some((d) => d.includes('未落地检测失败')), `details 指明原因（实际 ${JSON.stringify(r.details)}）`);
+  assert.ok(existsSync(join(brokenWt, 'stale.txt')), '目录原样保留（fail-closed：宁留不删）');
+  // 收尾：force 清理（非注册目录走 safeRemoveWorktreeDir 兜底）
+  cleanupCrossWorktrees({ cwd: main, changeName, specBase, force: true });
 });
 
 test('archiveWorktreeCleanup：归档兜底清理跨仓（无交付→清理+注册消失+分支保留）', async () => {
