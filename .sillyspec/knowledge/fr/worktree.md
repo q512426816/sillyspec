@@ -758,3 +758,66 @@ created_at: 2026-10-05T11:39:44.226Z
   confirmed_at: null
   source_change: 2026-11-30-worktree-cross-cleanup-fail-closed
   status: active
+
+## FR-worktree-039 safeGit 的 error 取 stderr 首个 fatal:/error: 行（无则首行），锁冲突错误文本含 index.lock
+变更：2026-11-30-git-helper-error-surface
+状态：active
+摘要：index.lock 被占用
+场景正文：
+- 场景：index.lock 被占用 — Given 仓库内存在 `.git/index.lock`；When 调用 `safeGit(repo, ['add', 'x.txt'])`；Then `error` 为非空字符串且匹配 `/index\.lock/i`
+全文：.sillyspec/changes/archive/2026-11-30-git-helper-error-surface/requirements.md#FR-01
+最近确认：c4b940a6d9260815fc337562df230d1f853096cd
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-git-helper-error-surface:flow:测试绑定FR-01
+  tests: test/git-helper-error-surface.test.mjs「index.lock 占用时 error 含 index.lock」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-git-helper-error-surface
+  status: active
+
+## FR-worktree-040 成功路径与 ETIMEDOUT 重试行为不变
+变更：2026-11-30-git-helper-error-surface
+状态：active
+摘要：成功与超时
+场景正文：
+- 场景：成功与超时 — Given 正常 git 仓库；When `safeGit(repo, ['rev-parse', 'HEAD'])`；Then `error=null` 且 `value` 为 commit hash
+全文：.sillyspec/changes/archive/2026-11-30-git-helper-error-surface/requirements.md#FR-02
+最近确认：c4b940a6d9260815fc337562df230d1f853096cd
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-git-helper-error-surface:flow:测试绑定FR-02
+  tests: test/git-helper-error-surface.test.mjs「成功路径 value/error 不变」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-git-helper-error-surface
+  status: active
+
+## FR-worktree-041 新增回归测试：index.lock 占用时 safeGit 错误文本可识别，且非 git 目录错误不以命令行开头
+变更：2026-11-30-git-helper-error-surface
+状态：active
+摘要：错误面回归
+场景正文：
+- 场景：错误面回归 — Given 新测试文件 git-helper-error-surface.test.mjs；When 运行该测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-git-helper-error-surface/requirements.md#FR-03
+最近确认：c4b940a6d9260815fc337562df230d1f853096cd
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-git-helper-error-surface:flow:测试绑定FR-03
+  tests: test/git-helper-error-surface.test.mjs「非 git 目录 error 取自 stderr/fatal 行」 | test/git-helper-input.test.mjs「git-helper 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-git-helper-error-surface
+  status: active

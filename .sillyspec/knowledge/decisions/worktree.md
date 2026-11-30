@@ -199,3 +199,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/worktree-cross.js, test/cross-worktree-ghost-registration.test.mjs
 最近确认：3254995f159106e76b5f4e327faf15c54b5c9eda
 理由：在 `cleanupCrossWorktrees` 的非 force 段：把 `gitQuiet(...) || ''` 改为显式判 `null`——`git diff` 或 `ls-files --others` 任一返回 null（git 不可达/仓库损坏）→ `partial` + residual + `continue`，不再落空 diff；catch 分支由「按 force 处理」改为同样 blocked。junction 解链失败时不再只记 details 继续删，而是 `partial` + residual 并 `continue`，阻断后续 `git worktree remove`/目录删除。与同文件 `probeCrossWorktreeEntry`「查询失败按已注册处理」的 fail-safe 口径一致。
+
+## D-worktree-011@v1 2026-11-30-git-helper-error-surface——`git-helper.js` 的 `safeGit` 失败返回改为经 `extractGitErrorLine(errorObj)`：优先用 `errorOb
+状态：implemented
+变更：2026-11-30-git-helper-error-surface
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-git-helper-error-surface/design.md
+文件：src/git-helper.js, test/git-helper-error-surface.test.mjs
+最近确认：c4b940a6d9260815fc337562df230d1f853096cd
+理由：`git-helper.js` 的 `safeGit` 失败返回改为经 `extractGitErrorLine(errorObj)`：优先用 `errorObj.stderr` 文本，按行 trim 后取首个 `/^(fatal|error):/i` 行；stderr 缺失时退回 `errorObj.message`（`Command failed: …\n<stderr>`）做同样提取；都取不到时取首个非空行。这样锁冲突（`fatal: Unable to create '…/index.lock': File exists.`）与权限/路径错误（`fatal: pathspec … did not match`）等真实原因直接成为 `error` 文本：`wt-commit.js`/`quicklog.js` 的 `/index\.lock|HEAD\.lock|cannot lock ref/i` 退避重试恢复生效，用户错误信息也一次给全。`retryOnTimeout` 判定继续走 `errorObj.code === 'ETIMEDOUT'`，与本改动无关。

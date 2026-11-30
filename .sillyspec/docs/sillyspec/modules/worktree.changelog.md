@@ -35,3 +35,4 @@ ql-20260911-030-bad4 | hasUnappliedChanges 无 meta 改保守 true（对齐 dir 
 | 2026-11-23 | 2026-11-23-worktree-fallback-consent | 主仓 worktree 降级改显式同意 |
 | 2026-11-30 | 2026-11-30-worktree-cleanup-main-guard | worktree 清理补主仓路径硬守卫 |
 | 2026-11-30 | 2026-11-30-worktree-cross-cleanup-fail-closed | 跨仓 worktree 清理检测改 fail-closed |
+| 2026-11-30 | 2026-11-30-git-helper-error-surface | safeGit 错误面保留 stderr 首行 |
