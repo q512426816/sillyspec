@@ -3295,3 +3295,67 @@ created_at: 2026-10-15T09:21:13.934Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-11-30-scan-perproject-expand-retire/requirements.md#FR-05
 最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5
+
+## FR-docs-188 他变更处于 execute 时，已批准 thin 变更在主仓写源码不再被拦（单测覆盖）
+变更：2026-11-30-thin-passthrough-parallel-execute
+状态：active
+摘要：并行 execute 存在时 thin 主仓写源码；并行 execute 存在时 thin 主仓 Bash 交付命令
+全文：.sillyspec/changes/archive/2026-11-30-thin-passthrough-parallel-execute/requirements.md#FR-01
+最近确认：47902713dfe7ea66fd10b5f946fdc96d672e8978
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-thin-passthrough-parallel-execute:flow:测试绑定FR-01
+  tests: test/worktree-guard-thin-flow.test.mjs「并行 execute 存在时已批准 thin Bash 交付命令放行」 | test/worktree-guard-thin-flow.test.mjs「并行 execute 存在时已批准 thin 主仓 Write/Edit 放行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-thin-passthrough-parallel-execute
+  status: active
+
+## FR-docs-189 目标文件命中活跃 execute 变更 design 交付清单时 thin 放行不生效、仍拦（单测覆盖）
+变更：2026-11-30-thin-passthrough-parallel-execute
+状态：active
+摘要：目标文件属于 execute 变更交付面
+全文：.sillyspec/changes/archive/2026-11-30-thin-passthrough-parallel-execute/requirements.md#FR-02
+最近确认：47902713dfe7ea66fd10b5f946fdc96d672e8978
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-thin-passthrough-parallel-execute:flow:测试绑定FR-02
+  tests: test/worktree-guard-thin-flow.test.mjs「目标文件命中 execute 变更 design 清单仍拦并指名归属」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-thin-passthrough-parallel-execute
+  status: active
+
+## FR-docs-190 无 thin / thin 未批准 / 全项目无 execute 时，原拦截与放行行为逐字不变（回归单测）
+变更：2026-11-30-thin-passthrough-parallel-execute
+状态：active
+摘要：已批准 thin 无并行 execute（原路径零回归）；无 thin 变更
+全文：.sillyspec/changes/archive/2026-11-30-thin-passthrough-parallel-execute/requirements.md#FR-03
+最近确认：47902713dfe7ea66fd10b5f946fdc96d672e8978
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-thin-passthrough-parallel-execute:flow:测试绑定FR-03
+  tests: test/worktree-guard-thin-flow.test.mjs「已批准 thin 无并行 execute 原路径零回归」 | test/worktree-guard-thin-flow.test.mjs「无 thin / 未批准 / thick / archived / DB 损坏 fail-closed 回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-thin-passthrough-parallel-execute
+  status: active
+
+## FR-docs-191 变更相关测试与 lint 实测通过（flow done 实测门）
+变更：2026-11-30-thin-passthrough-parallel-execute
+状态：active
+摘要：收口实测
+全文：.sillyspec/changes/archive/2026-11-30-thin-passthrough-parallel-execute/requirements.md#FR-04
+最近确认：47902713dfe7ea66fd10b5f946fdc96d672e8978
