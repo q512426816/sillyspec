@@ -13094,3 +13094,30 @@ superseded_by：FR-core-engine-142
 - 场景：默认场景 — Given 本变更落地；When 收口；Then docs/sillyspec/file-lifecycle.md MUST 含第五节、flow-state 三字段（acceptance / acceptanc
 全文：.sillyspec/changes/archive/2026-11-29-flow-entry-table-acceptance/requirements.md#FR-15
 最近确认：31e79185
+
+## FR-cli-entry-696 自动补全使用 cmdFlowDone 已解析的 runtimeRoot，verify-runs 结果可真实补全 v1 槽与 v2 待填行
+变更：2026-11-30-flow-autobind-runtime-root
+状态：active
+摘要：v2 待填行补全
+场景正文：
+- 场景：v2 待填行补全 — Given requirements.md 含 `FR-01: （待填——哪个测试文件）`，verify-runs 最近结果的 command 为 `node --test；When `flow done` 执行绑定自动补全；Then FR-01 行被替换为含 `test/foo.test.mjs` 的绑定行且不再报「未作答」
+全文：.sillyspec/changes/archive/2026-11-30-flow-autobind-runtime-root/requirements.md#FR-01
+最近确认：7633be02e0cf74a68f4eac00b50d90e46e30a331
+
+## FR-cli-entry-697 抽出可直测函数 autoFillRequirementBindings 并新增两形态回归测试
+变更：2026-11-30-flow-autobind-runtime-root
+状态：active
+摘要：两形态
+场景正文：
+- 场景：两形态 — Given 临时 changeDir 与 runtimeRoot；When 调用 autoFillRequirementBindings；Then 返回补全数并原子写回；无 verify-runs 时返回 0 且文件不变
+全文：.sillyspec/changes/archive/2026-11-30-flow-autobind-runtime-root/requirements.md#FR-02
+最近确认：7633be02e0cf74a68f4eac00b50d90e46e30a331
+
+## FR-cli-entry-698 既有 flow 绑定相关测试面全绿
+变更：2026-11-30-flow-autobind-runtime-root
+状态：active
+摘要：既有面
+场景正文：
+- 场景：既有面 — Given 本变更改动 src/flow.js 的 ledger 子步；When 运行 flow 绑定相关既有测试；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-flow-autobind-runtime-root/requirements.md#FR-03
+最近确认：7633be02e0cf74a68f4eac00b50d90e46e30a331

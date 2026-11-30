@@ -422,3 +422,12 @@ supersedes：D-009@v1
 最近确认：31e79185
 理由：我的判断：不够。单一谓词 `acceptanceRequired({ st, anchor, turbo })` = `isEntryTableGeneration(anchor) && st.adopted_from !== 'brainstorm' && !st.acceptance && !turbo`，由 src/flow-preflight.js 导出；预检层与 acceptance 子步同源复用——预检拦（先于实测门、不付实测费），子步再判（漏报兜底）。turbo 下子步不拦但写 `acceptance = { mode: 'skip', by: 'turbo', at }` 留痕。`--acceptance agent` 先校验 evidence 非空再写盘（空 → exit 2 不写）。adopted brainstorm 变更与 skipDesign 豁免同向不拦。
 故障面：预检与子步谓词若各自内联会判定漂移——单一函数导出强制同源；turbo 自动留痕的 by='turbo' 与真实用户 skip 可区分
+
+## D-cli-entry-032@v1 2026-11-30-flow-autobind-runtime-root——把 `cmdFlowDone` ledger 子步里的自动补全块抽为导出函数 `autoFillRequirementBindings({ runtimeRoo
+状态：implemented
+变更：2026-11-30-flow-autobind-runtime-root
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-flow-autobind-runtime-root/design.md
+文件：src/flow.js, test/flow-autobind-runtime-root.test.mjs
+最近确认：7633be02e0cf74a68f4eac00b50d90e46e30a331
+理由：把 `cmdFlowDone` ledger 子步里的自动补全块抽为导出函数 `autoFillRequirementBindings({ runtimeRoot, changeDir })`：读取 `<runtimeRoot>/verify-runs/*/test-result.json`（最近 3 个 run）的 command，正则提取测试文件；补 v1 槽（`<!--AGENT:测试绑定` 后的空行）与 v2 待填行（`FR-NN: （待填…）`），原子写回 requirements.md 并返回补全数（0 = 无可补）。调用侧改为传入命令已解析的 `runtimeRoot`（原为未声明 `platformOpts`，ReferenceError 被 fail-soft 吞掉导致整块永不执行）。

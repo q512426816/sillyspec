@@ -131,3 +131,4 @@
 | 2026-11-28 | 2026-11-28-dirty-gate-deliverable-scope | 共享仓 dirty 门按交付面收窄放行 |
 | 2026-11-29 | 2026-11-29-flow-robustness | flow 命令入口防御加固两项 |
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
+| 2026-11-30 | 2026-11-30-flow-autobind-runtime-root | flow 自动绑定接通 runtime root |
