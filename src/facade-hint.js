@@ -80,6 +80,25 @@ export function specRefsModule(spec, mod) {
 }
 
 /**
+ * 单 specifier 可命中的模块名集合（2026-11-30-facade-hint-cache）：与 specRefsModule 等价——
+ * spec 本身 + 每个 `.`/`/` 之后的后缀（endsWith('.'+mod) / endsWith('/'+mod) ⟺ mod 是某后缀）。
+ * 每文件预计算一次，探测循环改集合查找，消除 allowed×files×specs×dirMods 四重扫描。
+ */
+export function moduleCandidates(spec) {
+  const out = new Set()
+  const t = String(spec || '')
+  if (!t) return out
+  out.add(t)
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]
+    if (c !== '.' && c !== '/') continue
+    const rest = t.slice(i + 1)
+    if (rest) out.add(rest)
+  }
+  return out
+}
+
+/**
  * 探测 allowed_paths 之外的 facade/聚合候选文件。
  *
  * @param {{ cwd: string, allowedPaths: string[] }} opts
@@ -111,7 +130,10 @@ export function findFacadeCandidates({ cwd, allowedPaths }) {
     if (isAllowed(f)) continue
     let text
     try { text = readFileSync(f, 'utf8') } catch { continue }
-    fileSpecs.push({ file: f, specs: extractImportSpecifiers(text, extname(f).toLowerCase()) })
+    const specs = extractImportSpecifiers(text, extname(f).toLowerCase())
+    const mods = new Set()
+    for (const sp of specs) for (const m of moduleCandidates(sp)) mods.add(m)
+    fileSpecs.push({ file: f, specs, mods })
   }
 
   // 逐 allowed 文件探测 direct + aggregate 命中
@@ -122,17 +144,13 @@ export function findFacadeCandidates({ cwd, allowedPaths }) {
     const dirKey = toPosix(resolve(root, dirname(p)))
     const dirLabel = toPosix(dirname(p))
     const dirModSet = dirModules.get(dirKey) || new Set()
-    for (const { file, specs } of fileSpecs) {
+    for (const { file, mods } of fileSpecs) {
       const via = []
-      if (specs.some(s => specRefsModule(s, mod))) via.push(`direct import of ${mod}`)
+      if (mods.has(mod)) via.push(`direct import of ${mod}`)
       // aggregate：R 引用 mod 同目录 ≥2 个不同仓内模块（mod 自身可不在——新增模块形态）
-      const hitMods = new Set()
-      for (const s of specs) {
-        for (const b of dirModSet) {
-          if (specRefsModule(s, b)) { hitMods.add(b); break }
-        }
-      }
-      if (hitMods.size >= 2) via.push(`aggregates ≥2 modules of ${dirLabel === '.' ? './' : dirLabel + '/'}`)
+      let hitCount = 0
+      for (const b of dirModSet) if (mods.has(b)) hitCount++
+      if (hitCount >= 2) via.push(`aggregates ≥2 modules of ${dirLabel === '.' ? './' : dirLabel + '/'}`)
       if (via.length === 0) continue
       const existing = byFile.get(file) || []
       for (const v of via) if (!existing.includes(v)) existing.push(v)
