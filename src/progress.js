@@ -1019,6 +1019,35 @@ export class ProgressManager {
     return timedSync('state-write', () => this._writeImpl(cwd, data, changeName))
   }
 
+  /**
+   * 读 changes.last_local_modified_ts（乐观写 CAS 的版本锚）。缺行/异常 → null。
+   * 2026-11-30-complete-write-cas：CLI 长门（实测/评审分钟级）窗口内并行会话推进的检测依据。
+   */
+  readChangeModifiedTs(cwd, changeName) {
+    try {
+      if (!changeName) return null
+      const row = this._ensureDB(cwd).getDb()
+        .prepare('SELECT last_local_modified_ts FROM changes WHERE name = ?').get(changeName)
+      return row ? (row.last_local_modified_ts ?? null) : null
+    } catch { return null }
+  }
+
+  /**
+   * 乐观写（2026-11-30-complete-write-cas）：expectedTs = 调用方读库时的 last_local_modified_ts
+   * （null=无锚，退化为普通 _write）。落盘前重读版本锚——已被他方推进（值变化）→ 不写并返回
+   * { ok:false, currentTs }；否则 _write 并返回写后新锚，供同命令后续写续用。全量 UPSERT 回滚
+   * 并行进度的窗口由此以「拒绝覆盖」收口（CAS 语义：宁失败不静默吞并行进度）。
+   */
+  _writeOptimistic(cwd, data, changeName, expectedTs) {
+    const cn = changeName || data.currentChange
+    const currentTs = this.readChangeModifiedTs(cwd, cn)
+    if (expectedTs != null && currentTs != null && String(currentTs) !== String(expectedTs)) {
+      return { ok: false, currentTs }
+    }
+    this._write(cwd, data, cn)
+    return { ok: true, ts: this.readChangeModifiedTs(cwd, cn) }
+  }
+
   _writeImpl(cwd, data, changeName = null) {
     const cn = changeName || data.currentChange;
     if (!cn) {

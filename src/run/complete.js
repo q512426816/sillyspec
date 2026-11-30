@@ -196,6 +196,27 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   const specBase = platformOpts.specRoot || platformOpts.specDriftAnchor || join(cwd, '.sillyspec')
   const stageData = progress.stages[stageName]
 
+  // ── 写回版本 CAS（2026-11-30-complete-write-cas）──
+  // 进入命令时锚定 changes.last_local_modified_ts；每次落盘前重读，锚变化 =（分钟级实测/评审
+  // 窗口内）并行会话已推进本变更 → 拒绝旧快照全量覆盖并 exit 1（现有防护只覆盖「同一步重复完成」）。
+  // 同命令内多次写以每次写后新锚续用；无锚（读库失败/缺行）退化为普通 _write。
+  const _casChange = changeName || progress.currentChange
+  let _writeTsAnchor = typeof pm.readChangeModifiedTs === 'function' ? pm.readChangeModifiedTs(cwd, _casChange) : null
+  const _persist = () => {
+    if (typeof pm._writeOptimistic === 'function') {
+      const r = pm._writeOptimistic(cwd, progress, changeName, _writeTsAnchor)
+      if (!r.ok) {
+        console.error('❌ 写回冲突：本命令执行期间该变更已被并行会话推进（版本锚变化）——拒绝覆盖，未写入任何状态。')
+        console.error(`   当前锚 ${r.currentTs} ≠ 进入锚 ${_writeTsAnchor}。排查：sillyspec progress show${changeName ? ` --change ${changeName}` : ''}`)
+        console.error('   若并行会话的推进正确，无需重跑；否则确认后 --reopen 退回对应步骤再重试。')
+        process.exit(1)
+      }
+      _writeTsAnchor = r.ts
+      return
+    }
+    pm._write(cwd, progress, changeName)
+  }
+
   // ── WAIT MARKER 硬校验 ──
   // 如果 output 包含等待标记，拒绝 --done 推进
   if (outputText) {
@@ -336,6 +357,8 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
         if (reseeded && reseedChange) {
           pm._write(cwd, progress, reseedChange)
           progress = pm.read(cwd, reseedChange) || progress
+          // 2026-11-30-complete-write-cas：自愈写后锚续用（避免后续 _persist 误判自写为他人推进）
+          _writeTsAnchor = typeof pm.readChangeModifiedTs === 'function' ? pm.readChangeModifiedTs(cwd, reseedChange) : null
         }
         const freshSteps = progress?.stages?.[stageName]?.steps || []
         const freshPending = freshSteps.findIndex(s => s.status === 'pending' || s.status === 'in-progress')
@@ -412,7 +435,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // ── execute deps 验证硬门（change 2026-06-28-worktree-deps-provision）──
   // persist 回调：gate 置 step=blocked 后 exit(1) 前落库（否则 blocked 只在内存，
   // progress show/doctor 看到的仍是 pending，误导诊断）
-  const persistBlocked = () => pm._write(cwd, progress, changeName)
+  const persistBlocked = () => _persist()
   await enforceDepsGate(stageName, cwd, changeName, steps[currentIdx], steps, currentIdx, specBase, platformOpts, persistBlocked)
   // review.json 字段硬门（enforceReviewJsonGate）已随 Task Review 层退役删除
   // （2026-09-26-task-review-retire）——勾选回归 agent 手动（完成=实现+测试绿+wt-commit 即勾）。
@@ -738,7 +761,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     if (hasWaiting) {
       // 有等待中的步骤，阶段未完成
       progress.lastActive = new Date().toLocaleString('zh-CN',{hour12:false})
-      pm._write(cwd, progress, changeName)
+      _persist()
       const wsIdx = steps.findIndex(s => s.status === 'waiting')
       console.log(`\n⏸️  阶段暂停：Step ${wsIdx + 1} 等待用户输入`)
       if (steps[wsIdx].waitReason) console.log(`   原因：${steps[wsIdx].waitReason}`)
@@ -772,7 +795,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
         console.error(`   ② 确认方案未变用 --done --confirm 一次性回填收尾`)
         console.error(`   stale 步骤：${staleNames}`)
         progress.lastActive = new Date().toLocaleString('zh-CN',{hour12:false})
-        pm._write(cwd, progress, changeName)
+        _persist()
         return { stageCompleted: false, currentIdx, nextPendingIdx: -1, staleBlocked: true }
       }
       // 带 confirm：按现行回填逻辑 + 审计记录
@@ -781,7 +804,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
         st.status = 'completed'
         st.completedAt = st.completedAt || nowStr
       }
-      pm._write(cwd, progress, changeName)
+      _persist()
       console.log(`  ⚠️ 同步回填 ${staleSteps.length} 个 stale 步骤为 completed（reopen --from-step N 后 --done --confirm，方案未变）`)
       // 审计记录 reopen-stale-backfill
       try {
@@ -841,7 +864,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     refreshChangeTitleFromArtifacts(pm, cwd, specBase, changeName)
 
     // gate 全过：persist completed（task-01 移后）。此处到 _write 之间若崩，DB 仍 in-progress（内存已 completed 但未落盘），下次进 CLI 读 DB 即 in-progress，不产生"假 completed"。
-    pm._write(cwd, progress, changeName)
+    _persist()
     // 终态强校验（2026-10-17-archive-half-state-location-stuck-active）：状态机驱动——仅
     // DB status 已达 archived/deleted（archive 阶段完成即此态）走内联强校验，其余阶段
     // 原样委托 triggerSync（后台化不变，非终态零行为变化）。见 run/shared.js 契约注释。
@@ -994,7 +1017,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   }
 
   progress.lastActive = new Date().toLocaleString('zh-CN',{hour12:false})
-  pm._write(cwd, progress, changeName)
+  _persist()
   triggerSync(cwd, changeName, platformOpts, { completion: true })
   // 单步完成也刷新 change title：design.md 在 brainstorm step6 落盘，此后每次 --done 都该让
   // changes.title 反映中文描述，不等阶段收尾（机制见 refreshChangeTitleFromArtifacts）。
