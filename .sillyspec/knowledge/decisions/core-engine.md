@@ -884,3 +884,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/test-bindings.js, templates/prompts/verify-probes.md, test/test-bindings.test.mjs
 最近确认：6a0e0892e4eaaec558f4be76f2979e3354815825
 理由：上一变更 verify-retire-residual-sweep 按 D-003 把这些定性为「可识别死码」但不删（死码清理独立项）。本变更专删两处**确证零生产调用且不连坐**的死码： 1. `src/test-bindings.js` 的 `promoteTraceFromMatrix`（原 `run verify --done` 绑定晋升路径）——verify 阶段退役后 `src/` 零调用，仅 `test/test-bindings.test.mjs` 的 B3 用例在测。函数体内调的 `readChangeTrace` / `writeChangeTrace` / `normalizeRow` 是模块共享 helper（`parseEntryBindings` / `upsertFrBindings` 等仍用），**不连坐删除**；只删函数体 + 其 JSDoc。 2. `templates/prompts/verify-probes.md`——`{{include: verify-probes}}` 已零引用（原在 verify 阶段的「对照设计检查」step，随阶段删除），无任何脚本读取，纯死模板。 做法=纯删除（不新增机制）：`src` 删函数段、`test` 删 import item + B3 用例块、`templates` 删文件。复核后 **`verifyApiParity` 不删**——它有 7 个测试文件依赖（probe5-*×4 / contract-matrix-pipeline / final-verify-feedback / fullflow-feedback-five）且保留供未来独立对账工具，不属纯死码，只删真正零引用的两项。
+
+## D-core-engine-070@v1 2026-11-30-deps-batches-runner-flags-wire——`buildDepsBatches` 增加 `specBase = null` 参数并改为导出（直测先例：`readRunnerFlags` 同款）。
+状态：implemented
+变更：2026-11-30-deps-batches-runner-flags-wire
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-deps-batches-runner-flags-wire/design.md
+文件：src/verify-postcheck.js, test/deps-batches-runner-flags.test.mjs
+最近确认：c119072c7585956dcd9b79d4bf358c6e3df42579
+理由：`buildDepsBatches` 增加 `specBase = null` 参数并改为导出（直测先例：`readRunnerFlags` 同款）。三处接线：`runModuleSubset`（已有 specBase）在 3988 调用点传入；`runTraceResidual` 与 `runTraceResidualInner` 增加 `specBase` 参数并在 3691 调用点传入，`runVerifyTestCheck` 在 3764 调用 `runTraceResidual` 时透传自己的 `specBase`。函数体内 `readRunnerFlags(specBase)` 从此读到真实配置：`flagsSuffix('js')` 注入 jsNative 批、`runner_flags.py` 追加到 py 组命令尾、`flagsSuffix('jsx')` 注入 jsx 批——与既有注释承诺一致。

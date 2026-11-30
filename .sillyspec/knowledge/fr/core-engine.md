@@ -5946,3 +5946,66 @@
   confirmed_at: null
   source_change: 2026-11-29-verify-deadcode-cleanup
   status: active
+
+## FR-core-engine-315 buildDepsBatches 接收 specBase 并由 runModuleSubset 与 trace 残差链路透传
+变更：2026-11-30-deps-batches-runner-flags-wire
+状态：active
+摘要：runModuleSubset 动态子集
+场景正文：
+- 场景：runModuleSubset 动态子集 — Given 变更依赖面非空且 local.yaml 配置 `runner_flags`；When runModuleSubset 组卷依赖批；Then 依赖批命令携带对应 flags（js 置于文件参数之前，py 追加于命令尾）
+全文：.sillyspec/changes/archive/2026-11-30-deps-batches-runner-flags-wire/requirements.md#FR-01
+最近确认：c119072c7585956dcd9b79d4bf358c6e3df42579
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-deps-batches-runner-flags-wire:flow:测试绑定FR-01
+  tests: test/deps-batches-runner-flags.test.mjs「js 批命令含 runner_flags」 | test/deps-batches-runner-flags.test.mjs「py 批命令含 runner_flags」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-deps-batches-runner-flags-wire
+  status: active
+
+## FR-core-engine-316 直测：临时 local.yaml 配 runner_flags 时 js/py 批命令含对应 flags；未配置时零回归
+变更：2026-11-30-deps-batches-runner-flags-wire
+状态：active
+摘要：js 与 py 两类别
+场景正文：
+- 场景：js 与 py 两类别 — When 以 js 测试文件与 py 测试文件调用 buildDepsBatches；Then js 批命令含 `--test-concurrency=1`（文件参数前）、py 批命令含 `-n auto`
+全文：.sillyspec/changes/archive/2026-11-30-deps-batches-runner-flags-wire/requirements.md#FR-02
+最近确认：c119072c7585956dcd9b79d4bf358c6e3df42579
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-deps-batches-runner-flags-wire:flow:测试绑定FR-02
+  tests: test/deps-batches-runner-flags.test.mjs「未配置零注入零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-deps-batches-runner-flags-wire
+  status: active
+
+## FR-core-engine-317 新增回归测试并跑绿，与既有 runner-flags 测试同面
+变更：2026-11-30-deps-batches-runner-flags-wire
+状态：active
+摘要：回归面
+场景正文：
+- 场景：回归面 — Given 新测试文件 deps-batches-runner-flags.test.mjs；When 运行该文件与 runner-flags-generic；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-deps-batches-runner-flags-wire/requirements.md#FR-03
+最近确认：c119072c7585956dcd9b79d4bf358c6e3df42579
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-deps-batches-runner-flags-wire:flow:测试绑定FR-03
+  tests: test/deps-batches-runner-flags.test.mjs「三态回归全绿」 | test/runner-flags-generic.test.mjs「runner_flags 解析既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-deps-batches-runner-flags-wire
+  status: active
