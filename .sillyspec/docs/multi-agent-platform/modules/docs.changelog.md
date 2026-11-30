@@ -64,3 +64,4 @@
 | 2026-11-30 | 2026-11-30-review-open-finding | 评审清单补开放发现项，抓更简单方案与既有覆盖 |
 | 2026-11-30 | 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码 |
 | 2026-11-30 | 2026-11-30-thin-passthrough-parallel-execute | thin 放行不被并行 execute 遮蔽 |
+| 2026-11-30 | 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档 |

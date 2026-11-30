@@ -3359,3 +3359,86 @@ created_at: 2026-10-15T09:21:13.934Z
 摘要：收口实测
 全文：.sillyspec/changes/archive/2026-11-30-thin-passthrough-parallel-execute/requirements.md#FR-04
 最近确认：47902713dfe7ea66fd10b5f946fdc96d672e8978
+
+## FR-docs-192 本地模式缺必需文档时 runScanPostCheck 返回 failed_post_check（与平台同款），handleScanStageCompleted 本地分支落 stageData.status 并阻断完成
+变更：2026-11-30-scan-postcheck-hardening
+状态：active
+摘要：主路径；文档齐全
+全文：.sillyspec/changes/archive/2026-11-30-scan-postcheck-hardening/requirements.md#FR-01
+最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-postcheck-hardening:flow:测试绑定FR-01
+  tests: test/scan-postcheck-local-hardening.test.mjs「本地缺文档 → failed_post_check」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-postcheck-hardening
+  status: active
+
+## FR-docs-193 failed_post_check 后 run brainstorm 被 stage-contract 门控拒绝（既有 :872 链路生效）
+变更：2026-11-30-scan-postcheck-hardening
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-postcheck-hardening/requirements.md#FR-02
+最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-postcheck-hardening:flow:测试绑定FR-02
+  tests: test/scan-postcheck-local-hardening.test.mjs「scan failed_post_check 时 checkTransition 拒绝 brainstorm」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-postcheck-hardening
+  status: active
+
+## FR-docs-194 runScanPostCheck 按 projects/*.yaml 注册表遍历所有项目；无注册时回退 basename(cwd)（存量兼容）
+变更：2026-11-30-scan-postcheck-hardening
+状态：active
+摘要：多项目部分缺失；无注册回退
+全文：.sillyspec/changes/archive/2026-11-30-scan-postcheck-hardening/requirements.md#FR-03
+最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-postcheck-hardening:flow:测试绑定FR-03
+  tests: test/scan-postcheck-registry.test.mjs「按注册表遍历：多项目部分缺失 failed / 无注册回退 basename」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-postcheck-hardening
+  status: active
+
+## FR-docs-195 docs/prompt/scan.md 的 Step 1/4/11 与 _extracted.json 逐字一致（noAI 空 prompt + 新 outputHint）
+变更：2026-11-30-scan-postcheck-hardening
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-postcheck-hardening/requirements.md#FR-04
+最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
+
+## FR-docs-196 scan-profile.js 注释与 maxDocs 同 SCAN_REQUIRED_DOCS_QUICK 4 份一致；scanFinalize 注释去掉「throw」措辞
+变更：2026-11-30-scan-postcheck-hardening
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-postcheck-hardening/requirements.md#FR-05
+最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-postcheck-hardening:flow:测试绑定FR-05
+  tests: test/scan-profile.test.mjs「quick profile maxDocs 与 SCAN_REQUIRED_DOCS_QUICK 一致」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-postcheck-hardening
+  status: active

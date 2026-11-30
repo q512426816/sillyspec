@@ -517,3 +517,12 @@ supersedes：D-004@v1
 文件：src/facade-hint.js, test/facade-hint-cache.test.mjs
 最近确认：df8eb9648a91ca71a535ad924c1f6558fa7e6c65
 理由：新增导出 `moduleCandidates(spec)`：spec 本身 + 每个 `.`/`/` 之后的后缀集合（endsWith('.'+mod)/endsWith('/'+mod) 的等价形式）；每文件 import 读取时一次性并入 `mods` 集合，探测循环的 direct 与 aggregate 判定改为 `mods.has(x)`，四重扫描降为 allowed×files 的集合查找。
+
+## D-runtime-037@v1 2026-11-30-scan-postcheck-hardening——四项收尾：①本地模式 `missing_docs` 由 WARNING 升 FAILED，`handleScanStageCompleted` 非平台分支补「落
+状态：implemented
+变更：2026-11-30-scan-postcheck-hardening
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-scan-postcheck-hardening/design.md
+文件：docs/prompt/scan.md, src/run/complete-handlers.js, src/run/scan-profile.js, src/scan-postcheck.js, src/stages/scan.js, test/scan-postcheck-local-hardening.test.mjs, test/scan-postcheck-registry.test.mjs, test/scan-postcheck.test.mjs, test/scan-profile.test.mjs
+最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
+理由：四项收尾：①本地模式 `missing_docs` 由 WARNING 升 FAILED，`handleScanStageCompleted` 非平台分支补「落 `failed_post_check` + 返回 `{stageCompleted:false}`」——`stage-contract.js:872` 既有门控自动生效，无需新写门控；②`runScanPostCheck` 项目列表从 `specBase/projects/*.yaml` 取（回退 `basename(cwd)`），逐项目检查 scan 目录与必需文档，header/引用核验同步遍历——修复只查单目录导致的多项目漏检；③`docs/prompt/scan.md` 的 Step 1/4/11 按 `_extracted.json` 同步 noAI 化后的空 prompt 与新 outputHint；④`maxDocs: 5→4` 与 `SCAN_REQUIRED_DOCS_QUICK`（4 份）对齐，过时「throw」注释如实化。
