@@ -37,6 +37,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { modulePathMatches } from './modules.js'
 import { basename, dirname, join, relative } from 'node:path'
 import { KNOWLEDGE_STATUSES, KNOWLEDGE_TYPES } from './decision-values.js'
+import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js'
 
 // 入选集=正典单一源派生（2026-10-20-decision-caliber-unify）。历史：五类集漏选 8 条
 // feasibility+accepted 决策（2026-09-11 驾驭第十二批，2026-08-08-concurrent-write-preflight
@@ -559,6 +560,7 @@ function applyEntryToSections(sections, entry, headHash, sectionNumber, originId
   } else {
     const same = sameNumber.find(s => s.version === entry.version)
     const slot = same || sameNumber[0]
+    const prev = { version: slot.version, title: slot.title, number: slot.number, id: slot.id, origin: slot.origin, originNumber: slot.originNumber, lines: slot.lines }
     if (!same && !supersedesNote) supersedesNote = `${slot.number}@v${slot.version}`
     slot.version = entry.version
     slot.title = entry.title
@@ -567,6 +569,13 @@ function applyEntryToSections(sections, entry, headHash, sectionNumber, originId
     slot.origin = originId
     slot.originNumber = originNumber
     slot.lines = renderBlockLines(entry, headHash, supersedesNote, change || undefined, sectionNumber, originId)
+    // 2026-11-30-knowledge-write-atomic：同版本同内容 → 零变更（幂等重跑不再报 update/重写文件）
+    // 文件级幂等判据：渲染行逐字相等即零变更（其余元字段不影响落盘内容）
+    const unchanged = Boolean(same) && JSON.stringify(prev.lines) === JSON.stringify(slot.lines)
+    if (unchanged) {
+      Object.assign(slot, prev)
+      return null
+    }
     // 同变更同段（号或原编号匹配）旧版本就地清除——同文件内同变更同段只留一个段
     for (let i = sections.length - 1; i >= 0; i--) {
       if (sameDecisionNumber(sections[i], entry) && sections[i] !== slot) sections.splice(i, 1)
@@ -668,7 +677,7 @@ export function syncIndexRoutingLines(knowledgeRoot, opts = {}) {
   let next = lines.join('\n').replace(/\n{3,}$/, '\n')
   if (!next.endsWith('\n')) next += '\n'
   if (next === original) return false
-  writeFileSync(indexPath, next)
+  writeAtomicSync(indexPath, next)
   return true
 }
 
@@ -692,6 +701,12 @@ export function syncIndexRoutingLines(knowledgeRoot, opts = {}) {
  *   缺否决理由/复潮条件被拦下（该条目未写盘，其余条目照常提炼）。
  */
 export function distillIntoKnowledge(changeDir, knowledgeRoot, headHash, moduleIndex = null, opts = {}) {
+  // 2026-11-30-knowledge-write-atomic：读-改-写临界区套同步文件锁（并发归档丢条目/撞号防护）
+  return withSyncFileLock(join(knowledgeRoot, 'decisions', '.distill.lock'),
+    () => distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleIndex, opts));
+}
+
+function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleIndex = null, opts = {}) {
   // 变更名限定（坑 distill-cross-change-supersede）：条目幂等键 = 号+变更。changeDir 末段
   // 即变更名（changes/<name> 与 archive 后的 changes/archive/<name> 同为 <name>）。
   const changeName = basename(changeDir)
@@ -889,7 +904,18 @@ export function distillIntoKnowledge(changeDir, knowledgeRoot, headHash, moduleI
   }
 
   for (const [domain, st] of store) {
-    if (st.dirty) writeFileSync(join(decisionsDir, `${domain}.md`), joinKnowledgeFile(st.preamble, st.sections))
+    if (!st.dirty) continue
+    const file = join(decisionsDir, `${domain}.md`)
+    const nextText = joinKnowledgeFile(st.preamble, st.sections)
+    // 2026-11-30-knowledge-write-atomic：文件级幂等——渲染结果与盘面一致则不写、不计 written
+    let prevText = null
+    try { prevText = readFileSync(file, 'utf8') } catch { /* 新文件 */ }
+    if (prevText === nextText) {
+      const tag = `decisions/${domain}.md`
+      for (let i = written.length - 1; i >= 0; i--) if (written[i].file === tag) written.splice(i, 1)
+      continue
+    }
+    writeAtomicSync(file, nextText)
   }
 
   // INDEX 路由行对账（仅在实际有条目写入时；零输出场景不动 INDEX）

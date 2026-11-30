@@ -23,7 +23,7 @@ import { suggestDomainFromFiles, snapDomainToDictionary } from './knowledge-dige
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { execFileSync } from 'node:child_process';
-import { writeAtomicSync } from './fs-atomic.js';
+import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js';
 import {
   splitKnowledgeSections,
   joinKnowledgeFile,
@@ -498,7 +498,12 @@ function deriveProjectRootFromSpec(specBase) {
   return null
 }
 
-export function indexRequirements({ changeDir, knowledgeRoot, headHash = '', deliverableFiles = null, projectRoot = null }) {
+export function indexRequirements(args) {
+  // 2026-11-30-knowledge-write-atomic：读-改-写临界区套同步文件锁（并发归档撞号/丢条目防护）
+  return withSyncFileLock(join(frDirPath(args.knowledgeRoot), '.fr-index.lock'), () => indexRequirementsCore(args));
+}
+
+function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', deliverableFiles = null, projectRoot = null }) {
   const changeName = changeDir.split(/[\\/]/).pop();
   const parsed = parseChangeRequirements(changeDir);
   if (parsed.missing) {
@@ -513,11 +518,15 @@ export function indexRequirements({ changeDir, knowledgeRoot, headHash = '', del
   const domains = resolveTouchedDomains(changeDir, moduleIndex, deliverableFiles, knowledgeRoot);
   const all = scanAllDomains(knowledgeRoot);
 
-  // 幂等闸门：任一域文件已有本变更「来源变更」条目 → 全量 no-op（同变更重跑零新增零漂移）
+  // 条目级幂等（2026-11-30-knowledge-write-atomic）：同变更重跑只补缺失条目——旧实现「任一域
+  // 含本变更即整体 no-op」，多域写到一半被杀后重跑永不补齐（INDEX/翻链/其余域缺失）。
+  const _existingKeys = new Set();
   for (const st of all.values()) {
-    if (st.sections.some((s) => s.change === changeName)) {
-      return { written: [], superseded: [], unreferenced: [], warnings };
-    }
+    for (const s of st.sections) _existingKeys.add(`${s.change || ''}::${s.title || ''}`);
+  }
+  const frsToIndex = parsed.frs.filter((fr) => !_existingKeys.has(`${changeName}::${fr.title || ''}`));
+  if (frsToIndex.length === 0) {
+    return { written: [], superseded: [], unreferenced: [], warnings, skipped: '本变更 FR 均已索引（条目级幂等）' };
   }
 
   // 承接校验：引用的全局 id 必须在现有索引中存在（typo → warn 不阻断）
@@ -543,7 +552,7 @@ export function indexRequirements({ changeDir, knowledgeRoot, headHash = '', del
   const dirtyDomains = new Set();
   const primaryDomain = domains[0];
   const st = ensureDomain(primaryDomain);
-  for (const fr of parsed.frs) {
+  for (const fr of frsToIndex) {
     const id = nextIdForDomain(primaryDomain, all);
     perDomainCounter.set(primaryDomain, (perDomainCounter.get(primaryDomain) || 0) + 1);
     st.sections.push({
@@ -626,7 +635,8 @@ export function indexRequirements({ changeDir, knowledgeRoot, headHash = '', del
   mkdirSync(frDirPath(knowledgeRoot), { recursive: true });
   for (const d of dirtyDomains) {
     const stx = all.get(d);
-    writeFileSync(join(frDirPath(knowledgeRoot), `${d}.md`), joinKnowledgeFile(stx.preamble, stx.sections));
+    // 2026-11-30-knowledge-write-atomic：域文件原子写（读者不再读到半截）
+    writeAtomicSync(join(frDirPath(knowledgeRoot), `${d}.md`), joinKnowledgeFile(stx.preamble, stx.sections));
   }
   // ── 归档提升（2026-09-24-fr-test-bindings task-06，fr-test-binding §3.2）：本变更 test-trace
   //    的 FR 局部锚行随发号映射铸全局后 upsert 进活库条目机器子块（source_change+row_id 键、
@@ -638,7 +648,7 @@ export function indexRequirements({ changeDir, knowledgeRoot, headHash = '', del
     if (traceRows.length > 0) {
       // 局部→全局映射：本函数发号段 written[{id}] 与 parsed.frs 逐条对应（同循环序）
       const localToGlobal = new Map();
-      parsed.frs.forEach((fr, i) => { if (written[i] && written[i].id) localToGlobal.set(fr.local, written[i].id); });
+      frsToIndex.forEach((fr, i) => { if (written[i] && written[i].id) localToGlobal.set(fr.local, written[i].id); });
       for (const [local, globalId] of localToGlobal) {
         const rows = traceRows.filter((r) => r.anchor === local);
         if (rows.length === 0) continue;
@@ -938,7 +948,7 @@ export function markSkeletonThin(knowledgeRoot) {
       marked.push({ domain, id: s.number || s.id })
     }
     if (dirty) {
-      writeFileSync(join(frDirPath(knowledgeRoot), `${domain}.md`), joinKnowledgeFile(st.preamble, st.sections))
+      writeAtomicSync(join(frDirPath(knowledgeRoot), `${domain}.md`), joinKnowledgeFile(st.preamble, st.sections))
       files.push(`${FR_DIR}/${domain}.md`)
     }
   }

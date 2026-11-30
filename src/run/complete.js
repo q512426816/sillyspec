@@ -857,7 +857,11 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     } catch (e) {
       console.warn('⚠️ 阶段完成 ctx 构造失败，降级单仓 gate（' + (e && e.message ? e.message : e) + '）')
     }
-    const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx: _completeCtx })
+    // 2026-11-30-knowledge-write-atomic：gates 前吸收本命令此前各步自身的合法写（handler/回填等）；
+    // 长门 CAS 只覆盖 gates 窗口内的外部推进（gates 内部写经 onPersist 续锚）。
+    if (typeof pm.readChangeModifiedTs === 'function') _writeTsAnchor = pm.readChangeModifiedTs(cwd, changeName)
+    // 2026-11-30-knowledge-write-atomic：gates 内部的合法写走同一乐观锚（防长门 CAS 自伤）
+    const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx: _completeCtx, onPersist: () => _persist() })
     // task-04 / A5：gate 失败（stageCompleted===false）设进程退出码 1，对齐 quick 审计 blocked→exit 1 惯例。
     // 用 process.exitCode 而非 process.exit(1)：让回滚 pm._write + triggerSync 落盘完成后自然退出，保留失败现场。
     if (_stageGatesResult?.stageCompleted === false) process.exitCode = 1

@@ -7,7 +7,7 @@
  * 注意：DB 持久化由 node:sqlite 引擎承担（提交即落盘 sillyspec.db + WAL 侧车），
  * 不经此处的 writeAtomicSync；sillyspec.db 不走原子写改名。
  */
-import { renameSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync, statSync, mkdirSync } from 'fs';
+import { renameSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync, statSync, mkdirSync, readFileSync } from 'fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, basename, join } from 'path';
 
@@ -90,5 +90,43 @@ export function writeAtomicSync(filePath, content) {
   } catch (err) {
     try { unlinkSync(tmpPath); } catch { /* tmp 可能已被 rename 走，忽略 */ }
     throw err;
+  }
+}
+
+/**
+ * 同步文件锁（2026-11-30-knowledge-write-atomic）：O_EXCL 建锁 + 有限重试 + 陈旧接管，
+ * fn 执行后按归属释放。供 sync 的读-改-写临界区（knowledge 域文件）使用；异步场景仍用
+ * withFileLock（quicklog.js）。锁不可用/超时一律 fail-open 直接执行——锁是增强不是正确性依赖。
+ * @param {string} lockPath
+ * @param {() => any} fn
+ * @param {{timeoutMs?: number, retryMs?: number, staleMs?: number}} [opts]
+ */
+export function withSyncFileLock(lockPath, fn, { timeoutMs = 5000, retryMs = 25, staleMs = 60_000 } = {}) {
+  try { mkdirSync(dirname(lockPath), { recursive: true }); } catch { /* fail-open */ }
+  const token = `${process.pid}:${randomBytes(6).toString('hex')}`;
+  const deadline = Date.now() + timeoutMs;
+  let acquired = false;
+  for (;;) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      try { writeSync(fd, token); } finally { closeSync(fd); }
+      acquired = true;
+      break;
+    } catch (e) {
+      if (e && e.code !== 'EEXIST') return fn(); // 锁不可建（权限等）→ fail-open
+      try {
+        const st = statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) { try { unlinkSync(lockPath); } catch { /* 竞态 */ } continue; }
+      } catch { continue; } // 锁刚被释放 → 立即重试
+      if (Date.now() >= deadline) return fn(); // 超时 fail-open（不阻塞主流程）
+      sleepSync(retryMs);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try { if (readFileSync(lockPath, 'utf8').trim() === token) unlinkSync(lockPath); } catch { /* 已被接管 */ }
+    }
   }
 }

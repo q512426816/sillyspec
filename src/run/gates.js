@@ -1185,7 +1185,7 @@ export async function completeStageGates(args) {
   return timedAsync('gates', () => completeStageGatesImpl(args))
 }
 
-async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx = null }) {
+async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx = null, onPersist = null }) {
   // 整体 try/catch（task-04 / review-2026-08-09 #2）：收尾段（execute 预检 + scan handler + validate* +
   // auxiliary 重置 + runStageCompletionGates）任一段抛非结构化异常 → rollbackCompletionAndReturn
   // （回滚 in-progress + 落盘 + 返回未完成对象），不冒顶 exit 1。正常的 _scanResult/_gateEarlyReturn
@@ -1282,7 +1282,10 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
     // 下次 --status 走 ensureStageSteps 时 11 vs 3 误报漂移重播种。下次 run scan 会重算 profile。
     if (stageName === 'scan' && stageData.scanProfile) delete stageData.scanProfile
     if (progress.currentStage === stageName) progress.currentStage = ''
-    pm._write(cwd, progress, changeName)
+    // 2026-11-30-knowledge-write-atomic 附带：本写属本命令内的合法推进——若上层注入乐观写回调，
+    // 走同一锚（否则长门后 completeStep 的 CAS 会把自身 gate 写误判为并行会话冲突）。
+    if (typeof onPersist === 'function') onPersist()
+    else pm._write(cwd, progress, changeName)
   }
 
   // 阶段完成校验 gate 级联（runValidators → test 实测 → Plan→Execute → Stage Review）
