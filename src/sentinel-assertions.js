@@ -14,15 +14,18 @@
  * （负向前瞻，task-01 不证 task-010）或对应 review.json 在场（.runtime/execute-runs
  * 任意 run 的 tasks 目录下对应任务子目录）。
  */
-import { join, dirname } from 'path';
+import { join, dirname, basename } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 
 /** 判集行锚：`- [x] task-01: …`（id 行才是可验证主张；无 id 勾选行不入判——不可验证不拒收）。 */
 const CHECKED_TASK_LINE_RE = /^[-*] \[( |x|X)\] (task-\d+)/;
 
-/** task id 完整 token 匹配（词边界，与 watcher R1 同口径）。 */
+/**
+ * task id 完整 token 边界匹配（2026-11-30-sentinel-evidence-scope）：左右都要边界——
+ * 左边界排除 `subtask-01`/`x-task-01`（此前只有负向前瞻，subtask-01 会命中 task-01）。
+ */
 function taskTokenRe(id) {
-  return new RegExp(`${id}(?!\\d)`);
+  return new RegExp(`(?:^|[^A-Za-z0-9_-])${id}(?!\\d)`);
 }
 
 /**
@@ -53,15 +56,23 @@ export function expandTaskShorthand(messages) {
  * （changes/.runtime/，目录不存在恒扫空），通道自 2026-10-07-thin-tasks-v3 引入以来从未生效。
  * 修正为上两级（specBase）。
  */
-function listReviewEvidence(changeDir, opts) {
+function listReviewEvidence(changeDir, opts, changeName = null) {
   if (typeof opts.listReviewsImpl === 'function') {
     try { return opts.listReviewsImpl(changeDir) || []; } catch { return []; }
   }
   if (!changeDir) return [];
   try {
-    const runsRoot = join(dirname(dirname(changeDir)), '.runtime', 'execute-runs');
+    const specBase = dirname(dirname(changeDir));
+    const runsRoot = join(specBase, '.runtime', 'execute-runs');
     const out = [];
     for (const run of readdirSync(runsRoot)) {
+      // 2026-11-30-sentinel-evidence-scope：run 归属戳存在且非本变更 → 排除（他变更 task-NN
+      // 与本变更同名同构，只看目录会跨变更误认）；无戳旧 run 保留（向后兼容）。
+      if (changeName) {
+        let stamp = null;
+        try { stamp = readFileSync(join(runsRoot, run, 'change'), 'utf8').trim() || null; } catch { /* 无戳 */ }
+        if (stamp && stamp !== changeName) continue;
+      }
       let names = [];
       try { names = readdirSync(join(runsRoot, run, 'tasks')); } catch { continue; }
       for (const t of names) {
@@ -123,7 +134,10 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
   if (claimTotal === 0 || checked < claimTotal) {
     return { status: 'none', claimTotal, checked, missing: [] };
   }
-  const reviews = listReviewEvidence(changeDir, opts);
+  // 变更归属（2026-11-30-sentinel-evidence-scope）：changeDir 目录名即变更名；无 changeDir/无
+  // 注入时保持旧语义（存量测试与调用零回归）。
+  const changeName = opts.changeName || (changeDir ? basename(String(changeDir)) : null);
+  const reviews = listReviewEvidence(changeDir, opts, changeName);
   // 第三通道（2026-11-15-sentinel-evidence-channel FR-02）：变更目录 review.json 文本证据
   const changeReviewText = readChangeReviewText(changeDir);
   // 连写组先展开（坑 flow-done-sentinel-token-split）：task-01/02/03 → 独立 token 再字面判
@@ -132,7 +146,9 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
     .filter((e) => {
       if (!e.checked) return false;
       const re = taskTokenRe(e.id);
-      const byCommit = expanded.some((msg) => re.test(msg));
+      // 提交证据须同时命中变更名（有归属时）——全仓 baseline..HEAD 会混入他变更提交，
+      // task-NN 是变更内局部号，不带变更名无法归因。
+      const byCommit = expanded.some((msg) => re.test(msg) && (!changeName || String(msg).includes(changeName)));
       const byReview = reviews.some((p) => p.includes(`/tasks/${e.id}/`))
         || (changeReviewText !== null && re.test(changeReviewText));
       return !(byCommit || byReview);
