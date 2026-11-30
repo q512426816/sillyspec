@@ -2273,3 +2273,66 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-11-30-docs-symbol-cursor
   status: active
+
+## FR-docs-consistency-107 collectDocRefs 改行/token 切分 + 锚定全匹配（回退 token 内 matchAll），语义等价
+变更：2026-11-30-docs-refs-linear
+状态：active
+摘要：等价
+场景正文：
+- 场景：等价 — Given 行号/范围/?/repo:///方括号路由/圆括号路由/markdown 链接/相邻标点/CRLF/超长路径语料；When 与旧全文正则金标准对拍；Then 逐项一致
+全文：.sillyspec/changes/archive/2026-11-30-docs-refs-linear/requirements.md#FR-01
+最近确认：836dbbb87332db468c48f2dbaab48b7a95142f57
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-docs-refs-linear:flow:测试绑定FR-01
+  tests: test/docs-refs-linear.test.mjs「金标准等价：多形态语料逐项一致（含行号/范围/?/repo/括号路由/markdown/CRLF/相邻/长路径）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-docs-refs-linear
+  status: active
+
+## FR-docs-consistency-108 两类引用 2000 锚长行线性完成（<500ms）
+变更：2026-11-30-docs-refs-linear
+状态：active
+摘要：性能
+场景正文：
+- 场景：性能 — Given 2000 条带长 pad 的引用；When collectDocRefs；Then <500ms 且行号正确
+全文：.sillyspec/changes/archive/2026-11-30-docs-refs-linear/requirements.md#FR-02
+最近确认：836dbbb87332db468c48f2dbaab48b7a95142f57
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-docs-refs-linear:flow:测试绑定FR-02
+  tests: test/docs-refs-linear.test.mjs「2000 符号锚长行线性化（<500ms；旧全文扫描 ~2.5s）」 | test/docs-refs-linear.test.mjs「长行行号式同样有界（2000 条 <500ms）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-docs-refs-linear
+  status: active
+
+## FR-docs-consistency-109 新增回归并跑绿引用既有面
+变更：2026-11-30-docs-refs-linear
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/docs-refs-linear.test.mjs；When 运行相关面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-docs-refs-linear/requirements.md#FR-03
+最近确认：836dbbb87332db468c48f2dbaab48b7a95142f57
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-docs-refs-linear:flow:测试绑定FR-03
+  tests: test/docs-symbol-cursor.test.mjs「混排/逐条」 | test/refs-length-cap.test.mjs「病理行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-docs-refs-linear
+  status: active

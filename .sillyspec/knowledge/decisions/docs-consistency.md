@@ -245,3 +245,12 @@ supersedes：D-003@v1
 文件：src/docs-check.js, test/docs-symbol-cursor.test.mjs
 最近确认：f73f8defb9ba3736d604644acc3ad910a26f8512
 理由：符号锚二遍扫描引入 symCursor/symLine：每匹配前仅推进上锚到本锚之间的换行计数，docLine=symLine；与行号式游标口径一致，去掉每条全文切片分配。回归钉住混排行号与 60 条逐条正确。
+
+## D-docs-consistency-020@v1 2026-11-30-docs-refs-linear——collectDocRefs 重写：按行 split，再按空白/反引号/引号/尖括号/竖线/中文标点切 token；token 无 ':' 直接跳过；先 ^..
+状态：implemented
+变更：2026-11-30-docs-refs-linear
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-docs-refs-linear/design.md
+文件：src/docs-check.js, test/docs-refs-linear.test.mjs, test/docs-symbol-cursor.test.mjs
+最近确认：836dbbb87332db468c48f2dbaab48b7a95142f57
+理由：collectDocRefs 重写：按行 split，再按空白/反引号/引号/尖括号/竖线/中文标点切 token；token 无 ':' 直接跳过；先 ^...$ 锚定 REF/SYMBOL 全匹配（单起点 O(段长)，长 pad token 仅常数成本），锚定失败才在 token 内做两次 matchAll 回退（markdown 链接/相邻引号内嵌，token 有界）。docLine=行索引。金标准语料与旧全文正则逐项对拍。
