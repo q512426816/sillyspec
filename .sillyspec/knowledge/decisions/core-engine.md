@@ -938,3 +938,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/doctor-diagnostics.js, test/doctor-safe-actions.test.mjs
 最近确认：f0052214b9e65756a31f8a6655d0fb49ed681f54
 理由：retired-verify-in-flight 与 change↔db 两个维度的字符串条目改为 `{ action }` 对象；`formatDoctorJson` 与 `renderDoctorSummary` 对历史/注入的字符串条目做同口径兜底（`typeof a === 'string' ? { action: a } : a`），确保 --json 消费方永远拿到对象、数字索引键不再出现，人类摘要不再打 `undefined`。
+
+## D-core-engine-076@v1 2026-11-30-redomain-history-index——`frCoverageFiles` 增可选 `historyIndex`，缺省仍用 refs 指纹缓存路径（零回归）；`redomain-unmapped` 在
+状态：implemented
+变更：2026-11-30-redomain-history-index
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-redomain-history-index/design.md
+文件：src/fr-index.js, src/redomain-unmapped.js, test/redomain-history-index.test.mjs
+最近确认：34faa2e12a7c0a4a2e76b9d1a67a1d73963a0573
+理由：`frCoverageFiles` 增可选 `historyIndex`，缺省仍用 refs 指纹缓存路径（零回归）；`redomain-unmapped` 在 `planUnmappedRedomain` 内用惰性 `safeBuildHistoryIndex(archiveRoot)`（按 archiveRoot 进程内缓存、异常回落 null）一次性构建，decisions/fr 两面共享透传。unmapped 段数从数百次 rev-parse/全量 log 降到一次。

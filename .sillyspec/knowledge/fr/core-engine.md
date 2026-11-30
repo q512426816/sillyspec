@@ -6262,3 +6262,66 @@
   confirmed_at: null
   source_change: 2026-11-30-doctor-safe-actions
   status: active
+
+## FR-core-engine-330 frCoverageFiles 接受注入 historyIndex；redomain 两处调用共享一次构建并进程内缓存
+变更：2026-11-30-redomain-history-index
+状态：active
+摘要：注入零 spawn
+场景正文：
+- 场景：注入零 spawn — Given 非 git 目录作为 archiveRoot + 注入索引；When frCoverageFiles；Then 按变更名从注入索引分桶返回文件（不 spawn git）
+全文：.sillyspec/changes/archive/2026-11-30-redomain-history-index/requirements.md#FR-01
+最近确认：34faa2e12a7c0a4a2e76b9d1a67a1d73963a0573
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-redomain-history-index:flow:测试绑定FR-01
+  tests: test/redomain-history-index.test.mjs「注入历史索引：非 git 目录也能取覆盖面（证明未 spawn git）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-redomain-history-index
+  status: active
+
+## FR-core-engine-331 redomain 消费面透传
+变更：2026-11-30-redomain-history-index
+状态：active
+摘要：源码契约
+场景正文：
+- 场景：源码契约 — Given src/redomain-unmapped.js；When 检查实现；Then 两处理 frCoverageFiles 调用均含 historyIndex，且存在一次构建助手
+全文：.sillyspec/changes/archive/2026-11-30-redomain-history-index/requirements.md#FR-02
+最近确认：34faa2e12a7c0a4a2e76b9d1a67a1d73963a0573
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-redomain-history-index:flow:测试绑定FR-02
+  tests: test/redomain-history-index.test.mjs「redomain-unmapped 消费面：两处 frCoverageFiles 均传 historyIndex，且一次构建缓存」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-redomain-history-index
+  status: active
+
+## FR-core-engine-332 新增回归并跑绿 redomain 既有测试面
+变更：2026-11-30-redomain-history-index
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/redomain-history-index.test.mjs；When 运行该测试与 redomain 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-redomain-history-index/requirements.md#FR-03
+最近确认：34faa2e12a7c0a4a2e76b9d1a67a1d73963a0573
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-redomain-history-index:flow:测试绑定FR-03
+  tests: test/redomain-unmapped-bulk.test.mjs「redomain 批量既有面」 | test/redomain.test.mjs「redomain 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-redomain-history-index
+  status: active
