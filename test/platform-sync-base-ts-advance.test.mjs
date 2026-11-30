@@ -194,7 +194,9 @@ console.log('\n--- 6. run 命令启动 pull 接线 ---');
   ).run();
   connectYaml(cwd);
   // 探针：triggerPullActiveChange import 成功会把 current_stage 对齐平台 scan
-  //（last_synced NULL → 不脏 → platformNewer=true → import）
+  //（2026-11-30-sync-localdirty-null-base：夹具代表无本地推进的干净态——last_local_modified_ts
+  // 置 NULL 才「不脏」；有本地推进的变更走冲突/跳过，见 sync-pull-null-base-dirty 用例）
+  pm._ensureDB(cwd).getDb().prepare('UPDATE changes SET last_local_modified_ts = NULL WHERE name = ?').run('wire-change');
   const { promisify } = await import('util');
   const execFileP = promisify(execFile);
   await execFileP(process.execPath, [join(repoRoot, 'bin', 'sillyspec.js'), 'run', 'status', '--status'], {

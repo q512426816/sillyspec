@@ -75,6 +75,9 @@ console.log('\n--- 2. 连接调 pull ---');
   const pm = makePM(cwd);
   pm.init(cwd);
   pm.initChange(cwd, 'rt-change');
+  // 2026-11-30-sync-localdirty-null-base：本用例验证 pull 管道/import 生效，夹具代表「无本地推进」
+  // 的干净态（last_local_modified_ts=NULL）；本地有推进的变更走冲突/跳过（见 sync-pull-null-base-dirty）
+  pm._ensureDB(cwd).getDb().prepare('UPDATE changes SET last_local_modified_ts = NULL WHERE name = ?').run('rt-change');
   writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), `platform:\n  url: ${mockUrl}\n  token: tok\n`, 'utf8');
   const before = pullCount;
   let threw = false;

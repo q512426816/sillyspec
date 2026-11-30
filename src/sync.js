@@ -1692,7 +1692,11 @@ export class SyncManager {
       } catch (err) {
         console.warn(`[sync] 读取本地脏度失败 (${changeName}): ${err.message}`);
       }
-      let localDirty = localLastModified && localLastSynced && localLastModified > localLastSynced;
+      // 2026-11-30-sync-localdirty-null-base：脏度只回答「本地改过没有」——从未成功推送
+      // （last_synced_platform_ts 为空）但有本地推进记录同样算脏；旧谓词要求 base 非空，
+      // 把这类变更判「不脏」→ 自动 pull 直接 import 平台快照重建六表（已完成步骤翻 pending、
+      // 审批清空）。db.js v8 迁移刷 last_local_modified_ts 的意图由此真正生效。
+      let localDirty = localLastModified && (!localLastSynced || localLastModified > localLastSynced);
       let platformNewer = platformPushedAt && (!localLastSynced || platformPushedAt > localLastSynced);
       // 自竞态防御（坑 2026-08-19-platform-sync-base-ts-silent-conflict 改进点 3）：
       // 判冲突用的 localLastSynced 若落后于本进程刚完成的 push 回填（另一连接 3ms 前推完、
