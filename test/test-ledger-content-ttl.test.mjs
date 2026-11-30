@@ -13,7 +13,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'nod
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execSync } from 'node:child_process'
-import { consultTestLedger, recordTestLedger, testLedgerPath } from '../src/run/test-ledger.js'
+import { consultTestLedger, recordTestLedger, testLedgerPath, LEDGER_TTL_MS } from '../src/run/test-ledger.js'
 
 const roots = []
 function mk(p) { const d = mkdtempSync(join(tmpdir(), p)); roots.push(d); return d }
@@ -73,6 +73,10 @@ test('C3 超 TTL 账本不复用', () => {
   const miss = consultTestLedger(args)
   assert.equal(miss.reuse, false, 'C3: 超 TTL 必须不复用')
   assert.equal(miss.reason, 'ledger-expired', `C3: 过期原因（实际 ${miss.reason}）`)
+})
+
+test('C3b 默认 TTL 常量存在（30 分钟）', () => {
+  assert.equal(LEDGER_TTL_MS, 30 * 60 * 1000)
 })
 
 test('C4 干净态同码同环境仍复用（零回归）', () => {

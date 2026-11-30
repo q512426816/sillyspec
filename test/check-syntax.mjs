@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { cpus } from 'node:os'
 import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -21,10 +22,33 @@ function collect(root) {
 const srcFiles = collect('src')
 const testFiles = collect('test')
 
-// 1. 语法检查（src + test）
+// 1. 语法检查（src + test）——2026-11-30-lint-parallel：并发池（cpu-1，上限 8）。
+// 旧串行 1128 个 node --check 本机实测 124s；并行后目标 <20s。失败码聚合，任一失败非零退出。
 const allFiles = [...srcFiles, ...testFiles].sort()
-for (const file of allFiles) {
-  execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' })
+const CHECK_LIMIT = Math.max(2, Math.min(8, (cpus().length || 4) - 1))
+function checkOne(file) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--check', file], { stdio: 'inherit' })
+    child.on('close', (code) => resolve(code === 0 ? 0 : 1))
+    child.on('error', () => resolve(1))
+  })
+}
+{
+  let idx = 0
+  const failures = []
+  const workers = Array.from({ length: Math.min(CHECK_LIMIT, allFiles.length) }, async () => {
+    for (;;) {
+      const i = idx++
+      if (i >= allFiles.length) break
+      if (await checkOne(allFiles[i]) !== 0) failures.push(allFiles[i])
+    }
+  })
+  await Promise.all(workers)
+  if (failures.length > 0) {
+    console.error('\n❌ 语法检查失败 ' + failures.length + ' 个文件：')
+    for (const f of failures) console.error('  - ' + f)
+    process.exit(1)
+  }
 }
 
 // 2. 内容规则：test/ 禁用 console 的 assert 方法（拆字定义 BAD，避免本文件自匹配）。
@@ -89,6 +113,9 @@ const testContents = new Map()
 for (const f of testFiles) testContents.set(f.replaceAll('\\', '/'), readFileSync(f, 'utf8'))
 // 全体内容合串（引用检测语料）；排除待检文件自身
 const allContent = [...srcContents.entries(), ...testContents.entries()]
+// 2026-11-30-lint-parallel：一次 tokenize（词边界单词集合）——旧实现对每个符号新建正则扫全量语料，
+// O(符号×文件×长度)；改为集合查找 O(符号×文件)。
+const tokenSets = allContent.map(([f, c]) => [f, new Set(c.match(/[A-Za-z_$][\w$]*/g) || [])])
 
 for (const [file, content] of srcContents) {
   if (ENTRY_WHITELIST.has(file)) continue
@@ -103,8 +130,7 @@ for (const [file, content] of srcContents) {
     if (PENDING_EXPORT_WHITELIST.get(sym) === file) continue // pending 契约导出（接线归期见白名单注释）
     // 宽松文本级判定：符号名出现在其他任一 src/+test/ 文件即算引用（防误报优先；
     // 动态 import 字符串路径、destructure、注释提及都会命中——代价是漏报，可接受）
-    const refRe = new RegExp(`\\b${sym}\\b`)
-    const referenced = allContent.some(([f2, c2]) => f2 !== file && refRe.test(c2))
+    const referenced = tokenSets.some(([f2, tokens]) => f2 !== file && tokens.has(sym))
     if (!referenced) {
       deadExports.push(`${file}: export \`${sym}\` 在 src/+test/ 其余文件零引用`)
     }

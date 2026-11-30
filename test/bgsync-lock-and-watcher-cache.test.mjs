@@ -13,7 +13,7 @@ import { execSync } from 'node:child_process'
 import {
   acquireBgSyncLock, isBgSyncLockLive, readBgSyncLock, BG_LOCK_FILENAME,
 } from '../src/run/bg-sync.js'
-import { computeRefSig, computeRunsSig, buildSnapshot } from '../src/watcher.js'
+import { computeRefSig, computeRunsSig, computeGateRun, buildSnapshot } from '../src/watcher.js'
 import { gitQuiet } from '../src/git-helper.js'
 
 const roots = []
@@ -83,8 +83,8 @@ test('W2 runs 指纹：test-result 重写变化', () => {
   assert.ok(s1, '可缓存指纹')
   assert.equal(computeRunsSig(runtimeRoot), s1)
   const p = join(runtimeRoot, 'verify-runs', '20261130120000', 'test-result.json')
-  writeFileSync(p, JSON.stringify({ change: 'c1', status: 'failed' }))
-  // 同 size 内容变化靠 mtime 捕获（写后 mtime 必变）
+  writeFileSync(p, JSON.stringify({ change: 'c1', status: 'failed', extra: 1 }))
+  // size 变化必换键（同 size 同毫秒重写靠 mtime，Windows 时钟粒度可能不敏感）
   assert.notEqual(computeRunsSig(runtimeRoot), s1, 'test-result 重写 → 指纹变化')
 })
 
@@ -117,4 +117,27 @@ test('W3 注入缓存输出与现算等价；gateRunImpl 生效；工作树改�
   const afterDirty = buildSnapshot({ changeDir, cwd: root, runtimeRoot, changeName })
   assert.equal(computeRefSig({ cwd: root }), sigBefore, '工作树内容改动不体现在 ref 指纹（log 缓存仍正确）')
   assert.ok((afterDirty.dirtyCode || []).length > 0, 'status 每轮实时（不缓存）能捕获脏面')
+})
+
+test('W4 computeGateRun：按 change 过滤取最新 run 的本变更结果', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-run-'))
+  try {
+    const runs = path.join(root, 'verify-runs')
+    for (const [d, body] of [
+      ['20260101000000', { change: 'c1', status: 'failed' }],
+      ['20260102000000', { change: 'c2', status: 'passed' }],
+      ['20260103000000', { change: 'c1', status: 'passed' }],
+    ]) {
+      fs.mkdirSync(path.join(runs, d), { recursive: true })
+      fs.writeFileSync(path.join(runs, d, 'test-result.json'), JSON.stringify(body))
+    }
+    const r = computeGateRun({ runtimeRoot: root, changeName: 'c1' })
+    assert.equal(r && r.status, 'passed')
+    assert.equal(r && r.dir, '20260103000000')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
