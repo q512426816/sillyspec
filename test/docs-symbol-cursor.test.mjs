@@ -27,8 +27,8 @@ test('S2 多条符号锚行号逐条正确（游标累计，不依赖 slice）',
   for (let i = 0; i < 60; i++) assert.equal(refs[i].docLine, i + 1)
 })
 
-test('S3 源码契约：符号锚行号走游标（无逐条 slice+split）', () => {
+test('S3 源码契约：行号不再逐条 slice（token 线性化为最终形态）', () => {
   const src = readFileSync(join(ROOT, 'src', 'docs-check.js'), 'utf8')
-  assert.ok(src.includes('symCursor'), '游标变量存在')
-  assert.ok(!src.includes('docLine: md.slice(0, sm.index)'), '旧逐条切片已移除')
+  assert.ok(src.includes('docs-refs-linear'), 'token 线性化实现标记存在')
+  assert.ok(!src.includes('docLine: md.slice'), '旧逐条切片已移除')
 })

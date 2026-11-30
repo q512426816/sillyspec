@@ -216,48 +216,70 @@ export function findSymbolDefLine(lines, symbol) {
  */
 export function collectDocRefs(md) {
   if (!md || typeof md !== 'string') return []
+  // 2026-11-30-docs-refs-linear：按行/token 切分 + 锚定全匹配（回退 token 内 matchAll）——
+  // 旧全文正则虽有长度帽，长行每起始位置仍扫常数窗口（2000 锚长行实测秒级）；锚定后单起点
+  // O(段长)，只对含 ':' 的 token 做匹配（无冒号不可能成引用）。全形态等价由金标准语料钉住。
+  const REF_FULL = new RegExp('^' + REF_RE.source + '$')
+  const SYMBOL_FULL = new RegExp('^' + SYMBOL_REF_RE.source + '$')
   const refs = []
-  const re = new RegExp(REF_RE.source, 'g')
-  // 行号单遍计算：regex match 天然按 index 升序，游标只前进——原逐引用
-  // slice(0,m.index).split() 是 O(引用数 × 文档长度)，长文档×多引用退化明显
-  let line = 1
-  let cursor = 0
-  let m
-  while ((m = re.exec(md)) !== null) {
-    for (let i = cursor; i < m.index; i++) {
-      if (md.charCodeAt(i) === 10) line++ // '\n'（\r\n 也以 \n 计数，1-based 行号不受影响）
+  const lines = md.split(/\r?\n/)
+  for (let li = 0; li < lines.length; li++) {
+    const docLine = li + 1
+    for (const raw of lines[li].split(/[ \t\r\f\v`"'<>|（）【】「」《》，。；;、]+/)) {
+      if (!raw || !raw.includes(':')) continue
+      let m = REF_FULL.exec(raw)
+      if (m) {
+        refs.push({
+          ref: m[0],
+          repo: m[1] !== undefined ? m[1] : null,
+          file: m[2],
+          start: parseInt(m[3], 10),
+          end: m[4] !== undefined ? parseInt(m[4], 10) : parseInt(m[3], 10),
+          kwSkip: m[5] === '?',
+          docLine,
+        })
+        continue
+      }
+      m = SYMBOL_FULL.exec(raw)
+      if (m) {
+        refs.push({
+          ref: m[0],
+          repo: m[1] !== undefined ? m[1] : null,
+          file: m[2],
+          symbol: m[3],
+          kind: 'symbol',
+          start: null,
+          end: null,
+          docLine,
+        })
+        continue
+      }
+      // 回退：token 内嵌引用（markdown 链接 [t](foo.js:12)、相邻引号包夹等）——token 有界，
+      // 两次 matchAll 成本受 token 长度约束。
+      for (const mm of raw.matchAll(REF_RE)) {
+        refs.push({
+          ref: mm[0],
+          repo: mm[1] !== undefined ? mm[1] : null,
+          file: mm[2],
+          start: parseInt(mm[3], 10),
+          end: mm[4] !== undefined ? parseInt(mm[4], 10) : parseInt(mm[3], 10),
+          kwSkip: mm[5] === '?',
+          docLine,
+        })
+      }
+      for (const mm of raw.matchAll(SYMBOL_REF_RE)) {
+        refs.push({
+          ref: mm[0],
+          repo: mm[1] !== undefined ? mm[1] : null,
+          file: mm[2],
+          symbol: mm[3],
+          kind: 'symbol',
+          start: null,
+          end: null,
+          docLine,
+        })
+      }
     }
-    cursor = m.index
-    refs.push({
-      ref: m[0],
-      repo: m[1] !== undefined ? m[1] : null,
-      file: m[2],
-      start: parseInt(m[3], 10),
-      end: m[4] !== undefined ? parseInt(m[4], 10) : parseInt(m[3], 10),
-      kwSkip: m[5] === '?', // 纯位置锚（file.js:123?）：层1 照校、层2 跳过
-      docLine: line,
-    })
-  }
-  // 符号锚引用（P1-2）：独立正则二遍扫描（与行号式互斥，无重叠去重需求）。
-  // 符号式引用量级远小于行号式，docLine 逐个 O(index) 计算不构成退化面。
-  const symRe = new RegExp(SYMBOL_REF_RE.source, 'g')
-  // 2026-11-30-docs-symbol-cursor：游标累计行号（与行号式同源；旧实现每条 slice+split 全文为二次方）
-  let symCursor = 0
-  let symLine = 1
-  let sm
-  while ((sm = symRe.exec(md)) !== null) {
-    for (let i = symCursor; i < sm.index; i++) if (md.charCodeAt(i) === 10) symLine++
-    symCursor = sm.index
-    refs.push({
-      ref: sm[0],
-      repo: sm[1] !== undefined ? sm[1] : null,
-      file: sm[2],
-      symbol: sm[3],
-      kind: 'symbol',
-      start: null,
-      end: null,
-      docLine: symLine,
-    })
   }
   return refs
 }
