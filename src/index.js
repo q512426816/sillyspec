@@ -751,6 +751,17 @@ async function main() {
         }
         gateOpts.docsOnly = true;
       }
+      // stage 白名单（2026-11-30-index-arg-sanitize）：下游按 <stage> 拼结果文件名
+      // （verify-runs/gate-<stage>-<change>.json）——含 ../ 的 stage 会穿出 .runtime。
+      // 置于档位互斥检查之后（D3 契约：互斥错先于其它前置检查报出）。
+      {
+        const { VALID_STAGES } = await import('./progress/shared.js');
+        const allowed = [...VALID_STAGES, 'last'];
+        if (!allowed.includes(gateStage)) {
+          console.error(`❌ 未知阶段: ${gateStage}（允许: ${allowed.join(' | ')}）`);
+          process.exit(2);
+        }
+      }
       // A4：平台指针 / 显式 --spec-dir / 本地 fallback 三合一解析 specBase——平台模式（指针指向外部
       // specDir）下 gate 也能核验（原只传 cwd 致 runGate 的 resolveSpecDir 指向本地孤儿库，恒
       // 「无法核验」exit 2）。resolvePlatformSpecDir 指针失效时抛 PointerUnreachableError，由顶层 catch 优雅 fail-closed。
@@ -1061,6 +1072,8 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       const tEvidenceIdx = filteredArgs.indexOf('--evidence');
       const tEvidence = tEvidenceIdx >= 0 && filteredArgs[tEvidenceIdx + 1] && !String(filteredArgs[tEvidenceIdx + 1]).startsWith("--") ? filteredArgs[tEvidenceIdx + 1] : null;
       if (!tChange) { console.error('❌ 缺 --change <变更名>'); process.exit(2); }
+      // 2026-11-30-index-arg-sanitize：--change 直入 join（task-progress/<name>），穿越名可越权写盘
+      assertSafeChangeName(tChange, '--change 变更名');
       if (taskSub !== 'list') {
         if (!tTask || !/^task-\d+$/.test(tTask)) { console.error('❌ --task 格式应为 task-NN'); process.exit(2); }
       }
@@ -2065,6 +2078,8 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
         console.error('用法: sillyspec fourpiece-init --change <name> [--json] [--spec-dir <path>]\n  生成 proposal.md/requirements.md/decisions.md 骨架（frontmatter+章节标题+模板占位；已存在不覆盖；design.md 归 design-init）');
         process.exit(2);
       }
+      // 2026-11-30-index-arg-sanitize：--change 直入 join（changes/<name>/），穿越名可越权建目录写骨架
+      assertSafeChangeName(fpChange, '--change 变更名');
       const fpSpecBase = resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec');
       const fpDir = join(fpSpecBase, 'changes', fpChange);
       mkdirSync(fpDir, { recursive: true });

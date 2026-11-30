@@ -760,6 +760,9 @@ export function runStatusOverview({ cwd, specBase } = {}) {
  */
 export function writeGateResultArtifact({ specBase, stage, changeName, envelope }) {
   try {
+    // 纵深防御（2026-11-30-index-arg-sanitize）：MCP 直调路径不经过 CLI 白名单——stage 只允许
+    // 小写字母/连字符，防拼出 .runtime 之外的路径；不合规视为无附件（与 catch 同语义）。
+    if (typeof stage !== 'string' || !/^[a-z-]+$/.test(stage)) return null
     const runsDir = join(specBase, '.runtime', 'verify-runs')
     const resultPath = join(runsDir, `gate-${stage}-${changeName}.json`)
     mkdirSync(runsDir, { recursive: true })
