@@ -165,4 +165,20 @@ if (deadExports.length) {
   }
 }
 
-console.log(`Checked ${allFiles.length} JavaScript files (src ${srcFiles.length} + test ${testFiles.length}); test/ 内容规则通过 + 未引用导出 ${deadExports.length} 项（hard fail）+ module-map 覆盖全`)
+// 5. ESLint 静态缺陷小集（2026-11-30-lint-undef-gate）：node --check 测不到未声明变量
+//    （作用域解析缺失）——4 处 no-undef 长期存活的根因。exit 1=真违规阻断；工具不可用
+//    （exit≥2/spawn 失败/超时，如离线拉不到 npx 包）warn 留痕跳过，语法门不受影响。
+{
+  const { runStaticLint } = await import('./_static-lint.mjs')
+  const r = await runStaticLint(['src', 'bin'])
+  if (r.code === 1) {
+    console.error('\n❌ ESLint 静态缺陷门未过（未声明变量/const 重赋值/重复键等）：')
+    console.error(r.output.trim())
+    process.exit(1)
+  }
+  if (r.code === null) {
+    console.warn(`\n⚠️ ESLint 静态缺陷门跳过（${r.reason}）——本轮仅语法/内容/死码/映射面生效，静态缺陷面留待网络可用环境`)
+  }
+}
+
+console.log(`Checked ${allFiles.length} JavaScript files (src ${srcFiles.length} + test ${testFiles.length}); test/ 内容规则通过 + 未引用导出 ${deadExports.length} 项（hard fail）+ module-map 覆盖全 + ESLint 静态缺陷门`)

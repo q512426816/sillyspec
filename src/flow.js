@@ -57,7 +57,8 @@ export function writeFlowState(changeDir, patch) {
   writeAtomicSync(join(changeDir, FLOW_STATE_FILE), yaml.dump({
     tier: 'thin',
     legacy_fallback: false,
-    substeps: {},
+    // substeps 只在下方深合并行声明一次（2026-11-30-lint-undef-gate：此处曾有重复占位键，
+    // 被最后的深合并键恒覆盖——no-dupe-keys 命中面，删除行为等价）
     ...cur,
     ...patch,
     substeps: { ...(cur.substeps || {}), ...(patch.substeps || {}) },
