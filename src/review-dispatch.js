@@ -41,6 +41,20 @@ const STAGE_MAIN_DOC = { brainstorm: 'design.md', plan: 'plan.md', execute: 'des
 /** 在途记录状态机（design 生命周期契约表）：五态，终态即清记录（无 terminalAt 字段）。 */
 const DISPATCH_STATES = ['dispatching', 'in-flight', 'completed', 'failed', 'abandoned']
 
+/**
+ * completed 后产出可见性宽限窗（2026-11-30-review-dispatch-extract-grace）：
+ * 平台 get_worker_result 的 artifacts/answer 在 worker status=completed 之后**异步可见**
+ * （实证 2026-11-30 mission cbe5044f / worker 95a371d1：14:41 首查为空判 completed-no-artifact，
+ * 15:07 同一 worker 可读完整 summary）。旧实现立即判终态并引导降级 → 真独立审查被误降级
+ * self 自审。宽限窗内按「在途」引导继续轮询，超窗才落回终态出口。
+ * 默认 180s；`SILLYSPEC_REVIEW_EXTRACT_GRACE_MS` 可调（0 = 恢复旧行为）。
+ */
+const COMPLETED_EXTRACT_GRACE_DEFAULT_MS = 180_000
+export function resolveExtractGraceMs(env = process.env) {
+  const v = Number(env && env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS)
+  return Number.isFinite(v) && v >= 0 ? v : COMPLETED_EXTRACT_GRACE_DEFAULT_MS
+}
+
 /** 在途记录路径：{SPEC_ROOT}/.runtime/review-dispatch-<change>.json */
 function dispatchRecordPath(specBase, changeName) {
   return runtimeStatePath(join(specBase, '.runtime'), `review-dispatch-${changeName}.json`)
@@ -476,6 +490,24 @@ export async function runReviewDispatch(opts = {}) {
         const answerPath = writeWorkerAnswer({ runtimeRoot, stage: rec.stage, reviewRunId: rec.reviewRunId, gr })
         const review = extractReviewFromArtifacts(gr && gr.artifacts, gr && gr.answer)
         if (!review) {
+          // 完成产出可见性宽限窗（2026-11-30-review-dispatch-extract-grace）：completed 但产物暂不可读
+          // 时先按在途引导重试，不判终态、不引导降级——避免把异步可见的产出误判为缺失。
+          const graceMs = resolveExtractGraceMs()
+          if (typeof rec.completedAt !== 'number') {
+            try {
+              updateDispatchRecord(specBase, changeName, { completedAt: Date.now() })
+              rec.completedAt = Date.now()
+            } catch { /* 记录写失败不阻断判定（退化为本次即窗口起点） */ }
+          }
+          const readyAt = typeof rec.completedAt === 'number' ? rec.completedAt : Date.now()
+          const waitLeft = graceMs - (Date.now() - readyAt)
+          if (waitLeft > 0) {
+            const salvageHint = salvage && answerPath ? `；原文暂存 ${answerPath}` : ''
+            return {
+              ok: true, state: 'completed-extracting', statusLine,
+              nextStep: `worker 已完成但产出（answer/artifacts）暂未就绪——平台异步可见窗口，约 ${Math.ceil(waitLeft / 1000)}s 后重试 --status（宽限 ${Math.round(graceMs / 1000)}s；窗口内勿降级通道${salvageHint}）`,
+            }
+          }
           // 两步出口（dsh 事故复盘：旧文案「--kill 降级」混写处置与降级，误导 agent 跳过回收直接自审）：
           // ① --salvage 兜底回收（落盘原文 + --from 指引）② 确认平台确无结果才降级
           const reason = 'worker completed 但三通道（artifacts kind / artifacts 文本 / answer 正文）均提取不到 review JSON'
@@ -484,7 +516,7 @@ export async function runReviewDispatch(opts = {}) {
               ok: false, state: 'completed-no-artifact', statusLine, salvagePath: answerPath, reason,
               guidance: answerPath
                 ? `① worker 终态原文已落盘 ${answerPath}——人工核对/修整出 review.json 后运行 sillyspec register-stage-review --change ${changeName} --stage ${rec.stage} --from <修整后的review.json> 回收\n② 确认平台确无结果（UI 核对 mission ${rec.missionId}）才按通道优先序降级：\n${renderFallbackGuidance(cwd)}`
-                : `① 平台未回传任何终态原文（answer 与 artifacts 均空）——在平台 UI 核对 mission ${rec.missionId} / worker ${rec.workerId}\n② 确认确无结果才按通道优先序降级：\n${renderFallbackGuidance(cwd)}`,
+                : `① 平台未回传任何终态原文（answer 与 artifacts 均空）——若 worker 刚转为 completed，请等待 1-3 分钟后重试 --status（平台产出异步可见，宽限窗内不应降级）；在平台 UI 核对 mission ${rec.missionId} / worker ${rec.workerId}\n② 确认确无结果才按通道优先序降级：\n${renderFallbackGuidance(cwd)}`,
             }
           }
           return {
@@ -602,6 +634,8 @@ export async function runThinReviewInline(opts = {}) {
         const gr = await cl.getWorkerResult({ missionId, workerId })
         const extracted = extractReviewFromArtifacts(gr && gr.artifacts, gr && gr.answer)
         if (!extracted || typeof extracted !== 'object') {
+          // 产出异步可见（见 COMPLETED_EXTRACT_GRACE_DEFAULT_MS 注释）——未到 deadline 继续轮询，不提前失败
+          if (Date.now() < deadline) { lastState = ''; continue }
           return { ok: false, reason: 'worker completed 但三通道提取不到 review JSON（artifacts kind/文本、answer 正文）——平台 UI 可回看 mission', missionId, workerId }
         }
         // reviewer 如实标注（覆盖 worker 任意填法）；change 对齐本变更；其余字段产物原样不改写
