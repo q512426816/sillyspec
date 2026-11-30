@@ -227,10 +227,25 @@ function readBaselineCommit({ cwd, specBase, changeName }) {
   return null
 }
 
+/** 批量 diff 按 `diff --git a/<p> b/<p>` 头切分到文件（2026-11-30-deps-symbol-batch-diff）。 */
+function splitDiffByFile(diffText) {
+  const map = new Map()
+  if (!diffText) return map
+  const matches = [...String(diffText).matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)]
+  for (let i = 0; i < matches.length; i++) {
+    const seg = String(diffText).slice(matches[i].index, i + 1 < matches.length ? matches[i + 1].index : String(diffText).length)
+    const p = matches[i][2]
+    map.set(p, (map.get(p) || '') + seg)
+  }
+  return map
+}
+
 /**
- * diff 收集器：变更 JS/TS 源文件逐个提「触达导出符号集」。anchor 取 flow-state baseline_commit
+ * diff 收集器：变更 JS/TS 源文件提「触达导出符号集」。anchor 取 flow-state baseline_commit
  * （缺失 → 仅脏面）；diff = 提交面（anchor..HEAD）∪ 脏面（HEAD..工作区）；untracked 新文件
  * → 全文件视为新增（全符号触达=等价模块级，不产生收窄）。
+ * 2026-11-30-deps-symbol-batch-diff：两次无 pathspec diff 批量取回、按 diff 头切分到文件，
+ * ls-files 一次兜底——子进程从 2N~3N 降到 ≤3（大仓 30 文件变更省 2.5-3.8s spawn 税）。
  * 任何失败返回 null（fail-soft——调用方回落现状）；文件不可读（删除）/无符号 → 不进结果
  * （该文件由 discover 侧回落模块级）。
  * @returns {Object<string, string[]>|null} posixPath → 符号名数组
@@ -245,15 +260,22 @@ export function collectTouchedExportSymbols({ cwd, changeName, specBase, changed
     if (srcFiles.length === 0) return null
     const anchor = readBaselineCommit({ cwd, specBase, changeName })
     const out = {}
+    const commitMap = anchor ? splitDiffByFile(safeDiff(run, cwd, ['diff', `${anchor}..HEAD`])) : new Map()
+    const dirtyMap = splitDiffByFile(safeDiff(run, cwd, ['diff', 'HEAD']))
+    let trackedAll = null
+    const isTracked = (f) => {
+      if (trackedAll === null) {
+        trackedAll = new Set(String(safeDiff(run, cwd, ['ls-files', '-z']))
+          .split('\0').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean))
+      }
+      return trackedAll.has(f)
+    }
     for (const f of srcFiles) {
       let content
       try { content = readFileSync(join(cwd, f), 'utf8') } catch { continue }
-      let diffText = ''
-      if (anchor) diffText += safeDiff(run, cwd, ['diff', `${anchor}..HEAD`, '--', f])
-      diffText += safeDiff(run, cwd, ['diff', 'HEAD', '--', f])
-      if (!diffText.trim()) {
-        const tracked = safeDiff(run, cwd, ['ls-files', '--', f])
-        if (!tracked.trim()) diffText = content.split('\n').map((l) => '+' + l).join('\n')
+      let diffText = (commitMap.get(f) || '') + (dirtyMap.get(f) || '')
+      if (!diffText.trim() && !isTracked(f)) {
+        diffText = content.split('\n').map((l) => '+' + l).join('\n')
       }
       const symbols = extractTouchedExports(content, diffText)
       if (symbols.length > 0) out[f] = symbols
