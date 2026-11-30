@@ -180,6 +180,7 @@ export function extractSpringEndpoints(filePath) {
   // 注释掩码同 Express（坑 endpoint-extractor-selfdoc-noise；Java 与 JS 注释语法同族 // /* */
   // ——掩码器共用。注解本体不在注释内，掩码零影响；注释里的 @GetMapping 示例不再入面）
   const content = stripCommentsKeepLength(readFileSync(filePath, 'utf8'))
+  const lineAt = makeLineCounter(content) // 2026-11-30-endpoint-scan-fixes：每文件一次换行扫描
   const lines = content.split('\n')
   const endpoints = []
 
