@@ -6388,3 +6388,66 @@
   confirmed_at: null
   source_change: 2026-11-30-endpoint-scan-fixes
   status: active
+
+## FR-core-engine-336 临时索引名加 pid+随机段，匿名并发 tick 不互删
+变更：2026-11-30-checkpoint-tick-scope
+状态：active
+摘要：唯一性
+场景正文：
+- 场景：唯一性 — Given 同会话两次取临时索引路径；When tmpIndexPathFor；Then 两次不同且含 pid
+全文：.sillyspec/changes/archive/2026-11-30-checkpoint-tick-scope/requirements.md#FR-01
+最近确认：bd17531d1b36f0bc971863aa7f3334896e6f8eb1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-checkpoint-tick-scope:flow:测试绑定FR-01
+  tests: test/checkpoint-tick-scope.test.mjs「临时索引名：pid + 随机段，两次不同（并发匿名会话不互删）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-checkpoint-tick-scope
+  status: active
+
+## FR-core-engine-337 显式 pathspec（diff HEAD∪untracked，check-ignore 过滤，分块）替代裸 add -A
+变更：2026-11-30-checkpoint-tick-scope
+状态：active
+摘要：快照内容
+场景正文：
+- 场景：快照内容 — Given 改 a.txt、新增 b.txt、ignored-dir/c.txt；When createCheckpoint；Then 快照含 a.txt+b.txt（2 文件），ignored 不入
+全文：.sillyspec/changes/archive/2026-11-30-checkpoint-tick-scope/requirements.md#FR-02
+最近确认：bd17531d1b36f0bc971863aa7f3334896e6f8eb1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-checkpoint-tick-scope:flow:测试绑定FR-02
+  tests: test/checkpoint-tick-scope.test.mjs「显式 pathspec 快照：改+未跟踪入快照、ignored 排除、源码无裸 add -A」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-checkpoint-tick-scope
+  status: active
+
+## FR-core-engine-338 新增回归并跑绿 checkpoint 既有面
+变更：2026-11-30-checkpoint-tick-scope
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/checkpoint-tick-scope.test.mjs；When 运行该测试与既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-checkpoint-tick-scope/requirements.md#FR-03
+最近确认：bd17531d1b36f0bc971863aa7f3334896e6f8eb1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-checkpoint-tick-scope:flow:测试绑定FR-03
+  tests: test/checkpoint.test.mjs「checkpoint 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-checkpoint-tick-scope
+  status: active

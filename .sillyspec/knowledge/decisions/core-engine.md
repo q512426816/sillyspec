@@ -956,3 +956,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/endpoint-extractor.js, test/endpoint-scan-fixes.test.mjs
 最近确认：5b2f14d5c4d51af28810165f5c29be79ddd26d82
 理由：新增导出 `makeLineCounter(content)`：一次扫描换行 offset，返回二分查询；三个提取器每文件建一次（Express 在注释掩码后的 content 上建，与旧索引口径一致）。`BACKEND_DIR_EXCLUDE` 的 `/test/i` 收窄为 `^(test|tests|__tests__|e2e)$`；删除无效的目录级 `.d.ts` 规则，改在两个 walker 的文件分支按文件名跳过。
+
+## D-core-engine-078@v1 2026-11-30-checkpoint-tick-scope——新增 tmpIndexPathFor(gitDir, session)：会话+pid+随机段；createCheckpoint 使用之并保留 sessionId
+状态：implemented
+变更：2026-11-30-checkpoint-tick-scope
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-checkpoint-tick-scope/design.md
+文件：src/checkpoint.js, test/checkpoint-tick-scope.test.mjs
+最近确认：bd17531d1b36f0bc971863aa7f3334896e6f8eb1
+理由：新增 tmpIndexPathFor(gitDir, session)：会话+pid+随机段；createCheckpoint 使用之并保留 sessionId 供提交消息。新增 collectSnapshotPaths：diff HEAD 与未跟踪集合并集，经 check-ignore 过滤后按 200/块 `add -A --`；替换裸 add -A（对非忽略文件语义等价，避免全仓索引重算，并消除命令行长度风险）。

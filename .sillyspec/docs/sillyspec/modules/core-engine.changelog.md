@@ -147,3 +147,4 @@
 | 2026-11-30 | 2026-11-30-doctor-safe-actions | doctor 建议动作对象化 |
 | 2026-11-30 | 2026-11-30-redomain-history-index | redomain 对账复用历史索引 |
 | 2026-11-30 | 2026-11-30-endpoint-scan-fixes | 端点扫描机制三处修复与提速 |
+| 2026-11-30 | 2026-11-30-checkpoint-tick-scope | 影子存档临时索引与快照范围治理 |
