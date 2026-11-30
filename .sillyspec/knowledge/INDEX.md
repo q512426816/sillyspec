@@ -168,6 +168,7 @@
 - release → [decisions/release.md](decisions/release.md)
 - eval → [decisions/eval.md](decisions/eval.md)
 - dispatch → [decisions/dispatch.md](decisions/dispatch.md)
+- machine-interface → [decisions/machine-interface.md](decisions/machine-interface.md)
 
 ## FR 需求索引
 - host-fs-handler → [fr/host-fs-handler.md](fr/host-fs-handler.md)

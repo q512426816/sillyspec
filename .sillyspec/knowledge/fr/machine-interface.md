@@ -168,3 +168,66 @@ created_at: 2026-10-14T06:33:52.447Z
   confirmed_at: null
   source_change: 2026-10-21-verify-reuse-large-repo
   status: active
+
+## FR-machine-interface-009 删除 redlines 死码及其死代码测试
+变更：2026-11-30-dead-code-sweep
+状态：active
+摘要：残留检查
+场景正文：
+- 场景：残留检查 — Given 删除后全仓源码；When 扫描 `redlines\.js`；Then 零命中
+全文：.sillyspec/changes/archive/2026-11-30-dead-code-sweep/requirements.md#FR-01
+最近确认：84b455713fc775108d5c155ef51ba8f87176a427
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-dead-code-sweep:flow:测试绑定FR-01
+  tests: test/dead-code-sweep.test.mjs「redlines 已删除且全仓无残留引用」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-dead-code-sweep
+  status: active
+
+## FR-machine-interface-010 移除 green-cache 死接线；保留模块与动态 import 消费方
+变更：2026-11-30-dead-code-sweep
+状态：active
+摘要：边界钉
+场景正文：
+- 场景：边界钉 — Given 清理后源码；When 检查两文件导入与动态消费方；Then 无 green-cache 引用且 classify-change/quick-recommend 仍在
+全文：.sillyspec/changes/archive/2026-11-30-dead-code-sweep/requirements.md#FR-02
+最近确认：84b455713fc775108d5c155ef51ba8f87176a427
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-dead-code-sweep:flow:测试绑定FR-02
+  tests: test/dead-code-sweep.test.mjs「green-cache 死接线已移除；模块与动态 import 消费方保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-dead-code-sweep
+  status: active
+
+## FR-machine-interface-011 lint 仍全绿；新增回归并跑绿相关测试面
+变更：2026-11-30-dead-code-sweep
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/dead-code-sweep.test.mjs；When 运行该测试与 lint/相关既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-dead-code-sweep/requirements.md#FR-03
+最近确认：84b455713fc775108d5c155ef51ba8f87176a427
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-dead-code-sweep:flow:测试绑定FR-03
+  tests: test/gate-last-reader.test.mjs「gates 既有面」 | test/mcp-server.test.mjs「machine-interface 既有面」 | test/quick-recommend-filter.test.mjs「动态消费方既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-dead-code-sweep
+  status: active
