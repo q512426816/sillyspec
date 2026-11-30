@@ -1,84 +1,64 @@
 ---
-created_at: 2026-05-13T08:38:50+08:00
-author: qinyi
-source_commit: 4401b3d
-updated_at: 2026-08-16T19:30:00+08:00
+author: t
+created_at: 2026-11-30 15:49:09
+source_commit: bb241cb2
+updated_at: 2026-11-30T07:49:09.963Z
 generator: sillyspec-scan
 ---
 
-# TESTING
+# 测试（Testing）
 
-## 测试命令
+> 2026-11-30 全量重扫（--force-rescan）。本文依据 `package.json`、`test/run-tests.mjs`、`test/check-syntax.mjs`、`.github/workflows/ci.yml`、`.husky/pre-push` 实测重写；旧版（source_commit 4401b3d，210 文件、「CI 未配置」）已过时。
 
-| 命令 | 用途 | 实际执行 |
+## 测试命令与分层
+
+`package.json` scripts 定义了四条测试相关入口，主链路是「自研 runner + 并发子进程」：
+
+| 命令 | 实际执行 | 用途 |
 | --- | --- | --- |
-| `npm test` | 跑全部测试 | `node test/run-tests.mjs` |
-| `npm run lint` | 语法检查 | `node test/check-syntax.mjs` |
+| `npm test` | `node test/run-tests.mjs` | 收集并并发跑 `test/` 下全部 `*.test.mjs`（当前约 947 个） |
+| `npm run test:core` | `node --test` + 60 个显式列出的核心文件 | 秒级—分钟级冒烟子集，覆盖 db/preview/flow/gate/push 等基座 |
+| `npm run lint` | `node test/check-syntax.mjs` | 语法 + test/ 内容规则 + 未引用导出 + module-map 覆盖 |
+| `npm run eval:dry / eval:pilot / eval:knowledge` | `node eval/run.mjs` / `node eval/knowledge/run.mjs` | 流程/知识库评测夹具 |
 
-`npm test` 不依赖任何第三方测试框架，由 `test/run-tests.mjs` 自实现 runner：
+无 build 步骤：纯 ESM 直接发布，`bin/sillyspec.js` 即入口。
 
-- 递归收集 `test/` 下所有 `*.test.mjs`（含子目录如 `test/dispatch/`，210 个测试文件）；
-- 每个文件用 `execFile` 独立子进程执行，单文件超时 120 秒；
-- **并发池**执行：`CONCURRENCY = max(4, min(12, os.cpus().length))`，完成一个补一个，带进度输出锁防并行打印交错；
-- 套件前后清理 HOME 指针污染（`~/.sillyspec-platform.json` / `~/.sillyspec-platform-managed`——测试可能把全局指针写到 HOME，不清理会污染用户真实环境）。
+## 自研 runner（`test/run-tests.mjs`）
 
-`npm run lint` 同样不依赖 ESLint/JSHint，`test/check-syntax.mjs` 递归遍历 `src/` 目录所有 `.js/.cjs/.mjs` 文件，对每个调用 `node --check` 做纯语法校验（不解析语义、不做风格规则）。
+- 递归收集 `*.test.mjs`，每个文件用 `execFile` 独立子进程执行，单文件超时保护。
+- 并发池：`CONCURRENCY = max(4, min(12, os.cpus().length))`（`test/run-tests.mjs:108`），完成一个补一个（`:166` 起）。
+- 套件级隔离：入口 `mkdtempSync` 建唯一 `suiteTmp`（`test/run-tests.mjs:17`），子进程 `TEMP/TMP/TMPDIR/HOME/USERPROFILE` 全部指向该目录，并预置最小 `.gitconfig`——防并行双套件互踩固定 tmp 路径与污染真实 HOME。
+- watcher 逃生阀：子进程环境注入 `SILLYSPEC_WATCHER=0`，避免测试期拉起观测旁路产生孤儿 watcher。
+- 失败面增量复跑：`node test/run-tests.mjs --failed` 只重跑上次失败文件，清单落 `.sillyspec/.runtime/test-last-failures.txt`（`test/run-tests.mjs:88`；纯函数在 `test/runner-failure-face.mjs`，全绿自清）。
 
-## pre-push 三道关
+## 测试形态（三类）
 
-`.husky/pre-push` 依次跑：`npm run lint` → `npm test` → `node bin/sillyspec.js docs gate`（文档引用 ratchet 门：docs check 失效数 ≤ 基线 `.sillyspec/docs-check-baseline` 放行，超基线拦；基线缺失 fail-closed exit 2）。任何一道失败 abort push，**禁止跳过 hook 提交**。
+1. **`node:test` + `node:assert`**：约 500 个文件 import `node:test`、约 514 个文件 import `node:assert`（大量文件两者并用 `describe`/`it`/`assert`）。
+2. **CLI 子进程 harness**：`test/_cli-step-harness.mjs` 起 `spawnSync` 调 `bin/sillyspec.js`（`test/_cli-step-harness.mjs:9` 文件头说明），`makeRepo` 建临时 git 仓、`runCLI/runStage` 断言对外行为；`test/_complete-step-harness.mjs` 为其前身/补充。
+3. **内联断言**：部分老测试仍用自定义 `assertEqual`/`assertThrows`，逐步向 `node:assert` 收敛。
 
-## 测试框架
+测试规模按前缀（`ls test/*.test.mjs | awk`）：`worktree-*` 62、`quick-*` 43、`platform-*` 40、`knowledge-*` 32、`flow-*` 32、`plan-*` 27、`verify-*` 25（历史命名，verify 阶段已退役）、`archive-*` 23、`gate-*` 22、`stage-*` 19、`scan-*` 19。另有 `test/dispatch/`（strategy / path-a-probe / execute-dispatch-integration）、`test/helpers/`、`test/fixtures/`、`test/rt/`。
 
-- 原生 `node:test`（`describe` / `it`）— 约 22 个文件显式使用（含 `test/contract-artifacts.test.mjs`、`test/dispatch/*.test.mjs` 等）
-- 原生 `node:assert/strict` — 多个文件直接引入
-- 其余测试文件使用自定义 `assertEqual` / `assertThrows` 等内联断言函数，未统一抽象为共享 util
-- 两个共享测试 harness：`test/_cli-step-harness.mjs` / `test/_complete-step-harness.mjs`（run-complete-step 簇迁移模式：seed-real-steps 起 CLI 子进程验证）
+## lint 检查项（`test/check-syntax.mjs`）
 
-## 测试文件清单（`find test -name "*.test.mjs"` 共 210 个，按前缀分布）
+`npm run lint` 不是 ESLint，是零依赖自研检查，全部 hard fail（非零退出）：
 
-**入口与工具（非测试本体）**
-- `test/run-tests.mjs` — 测试 runner 入口（`npm test` 调用）
-- `test/check-syntax.mjs` — 语法检查入口（`npm run lint` 调用）
-- `test/_cli-step-harness.mjs` / `test/_complete-step-harness.mjs` — 共享 harness
+1. **语法**：并发池对 `src/` + `test/` 全部 `.js/.cjs/.mjs` 跑 `node --check`（`test/check-syntax.mjs:26` 起，池上限 8）。
+2. **test/ 内容规则**：禁用 `console.assert`（失败只打印不抛，会让 runner 按 exit 0 误判绿），必须用 `node:assert`（`test/check-syntax.mjs:57`）。
+3. **未引用导出**：`src/` 非入口模块的 `export` 符号在 `src/`+`test/` 其余文件零文本引用即报（`test/check-syntax.mjs:71` 起；入口白名单 + `PENDING_EXPORT_WHITELIST` 契约过渡通道）。
+4. **module-map 覆盖**：`src/` 每个文件必须被 `.sillyspec/docs/sillyspec/modules/_module-map.yaml`（schema_version 2）的 paths 覆盖，否则报「模块归属盲区」（`test/check-syntax.mjs:151` 起）。
 
-**按主题前缀分布（grep 实测 top）**
+## 门禁（pre-push / CI）
 
-| 前缀 | 文件数 | 覆盖 |
-| --- | --- | --- |
-| `worktree-*` | 33 | worktree 创建/apply/cleanup/守卫/native overlay/deps 供给 |
-| `platform-*` | 18 | 平台同步（artifacts / recovery / pointer / P0） |
-| `run-*` | 16 | runCommand 生命周期 / stage 流转 / dispatch 集成 |
-| `quick-*` | 16 | quick 审计 / quicklog / 关联推荐 |
-| `stage-*` | 10 | 阶段定义与契约（contract-spec / review） |
-| `plan-*` | 9 | plan 动态步骤 / TaskCard / postcheck |
-| `scan-*` | 8 | scan postcheck / 路径 / 知识 / 断点续扫 |
-| `execute-*` | 7 | execute 步骤 / dispatch 注入 / task review |
-| `verify-*` | 6 | verify 对账 / known_failures 豁免 |
-| `archive-*` | 5 | 归档流程 |
-| 其他（init / docs / cross / change / wait / task / prompt / db / review / dispatch/ …） | 80+ | 入口别名、文档校验、跨阶段、等待门、DB 并发、评审回填、SillyHub dispatch（`test/dispatch/` 3 个：strategy / path-a-probe / execute-dispatch-integration） |
+- **`.husky/pre-push`**：跑 `npm run lint` + `node bin/sillyspec.js docs gate --against HEAD`（docs 引用 ratchet：失效数 ≤ `.sillyspec/docs-check-baseline` 放行，超基线拦，基线缺失 fail-closed exit 2）+ `archive_integrity` advisory（只告警不阻断）。**全量测试已移交 CI**，本地只留秒级 lint + docs 门。
+- **`.github/workflows/ci.yml`**：三个 job——`lint`（`npm run lint`）、`test`（`npm ci` 后 `npm test --silent`，timeout 40 分钟，注释实测全量 10–20 分钟）、`docs-gate`（`docs gate --against HEAD`）。统一 Node 24（注释：Node 22 的 `mock.module` 内置模块 named exports 枚举不全）。
+- **收口实测门**：SillySpec 自身 `flow done` / `archive` 首步会按变更测试面实测测试命令；本仓 `.sillyspec/local.yaml` 的 `commands.test: unavailable`（`unavailable` ≠ 跳过，执行层仍回退项目结构推断实测）。
 
-## 特色机制
+## 已知测试纪律
 
-- **doc-ref-check 接入 npm test**：`test/doc-ref-check.test.mjs` 被 runner 自动收集，对白名单文档（`docs/sillyspec/platform-interface-map.md` 等）跑 docs-check 行号引用校验——改源码导致行号漂移会直接红测试。
-- **known_failures 预存豁免**（`src/verify-postcheck.js:134` `extractKnownFailures` + `test/verify-postcheck-known-failures.test.mjs`）：local.yaml 可声明 `known_failures: [...]` 豁免清单，verify 对账时预存失败不阻断，但豁免 0 命中会强制人工出口（防豁免清单烂尾）。
-- **CLI 子进程验证模式**：run-complete-step 簇测试不 mock 内部函数，而是 seed 真实步骤数据后起 CLI 子进程验证等价性（两路等价测试用 `--spec-dir` 钉死隔离，避免 Windows 文件锁 flaky）。
-- **HOME 指针清理**：runner 入口即清 HOME 指针污染（见上），兜底所有测试。
-
-## 覆盖范围
-
-- **阶段流转**：brainstorm / plan / execute / verify / archive / scan / status / doctor / quick 各阶段的契约、产物校验、失败分支
-- **worktree 子系统**：创建 / apply / cleanup / native overlay / deps junction 供给 / 并发冲突恢复，覆盖最密（33 文件）
-- **平台同步**：sync 链路（artifacts / recovery / recovery-chain / scan-p0 / pointer）完整正向 + 失败样本
-- **dispatch 抽象**：策略两分支 mock probe、路径 A 探测、execute 集成
-- **入口 CLI**：顶层命令别名解析、`--json`、机器接口
-
-## 运行方式
-
-```
-npm test          # 跑全部 210 个测试文件（并发 4~12），逐个打印结果汇总
-npm run lint      # 仅对 src/ 做语法检查，不跑逻辑
-node test/<name>.test.mjs   # 单跑一个测试文件（调试用）
-```
-
-CI 未配置（仓库内无 `.github/workflows`），测试靠本地执行 + `.husky/pre-push` 三道关拦截。
+- **不跑全量**：全量 10–20 分钟且并发负载下偶发套件间假红，日常只跑变更测试面，全量归 CI。失败后优先 `--failed` 增量复跑，别整体重跑。
+- **先红后绿**：bug 类变更先写能复现的失败测试/命令，再改代码（sillyspec-diagnose 纪律）。
+- **逻辑有误不改测试**：非测试逻辑本身有误时修逻辑，不修测试「通过」。
+- **共享仓全量红先做归属判别**：非本变更引入的红如实留痕、不阻断收口。
+- **套件隔离是硬前提**：新增测试若用固定 tmp 路径或写 HOME，必须走 harness 的隔离环境，否则并行双套件互踩。
+- 跑批输出落 `.sillyspec/.runtime/logs/`，回看尾部，勿整段吞掉。

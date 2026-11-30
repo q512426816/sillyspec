@@ -1,61 +1,67 @@
 ---
-created_at: 2026-05-13T08:38:55+08:00
-author: qinyi
-source_commit: 4401b3d
-updated_at: 2026-08-16T19:30:00+08:00
+author: t
+created_at: 2026-11-30 15:49:09
+source_commit: bb241cb2
+updated_at: 2026-11-30T07:49:09.963Z
 generator: sillyspec-scan
 ---
 
-# CONCERNS
+# 关注点（Concerns）
 
-按严重程度分组列出当前代码库实际存在的技术债务与风险，来源全部为 grep/rg 扫描得到的真实条目（不编造）。
+> 2026-11-30 全量重扫（--force-rescan）。来源均为本轮 grep/实测的真实条目，带 `path:line` 证据；旧版（source_commit 4401b3d）已过时，按当前源码重写。
 
 ## 代码质量
 
 ### 🔴 高
 
-- ~~**propose 阶段死代码**~~ 已清理（2026-08-07 A6）：`src/stages/propose.js` 已删除，阶段注册表无 propose 条目。knowledge 阶段另有 `propose` 子命令（知识条目提议），与已移除的 propose 阶段无关。
-- **无 lint 框架、无静态分析**：`npm run lint` 仅是 `node --check` 语法校验（见 `test/check-syntax.mjs`），未接入 ESLint/Biome。无未使用变量、未处理 Promise、import 顺序等检查，质量风险靠人工巡检 + pre-push 三道关兜底。
-- **测试框架不统一**：210 个测试文件中约 22 个用 `node:test` 的 describe/it，其余多用内联自定义断言函数（`assertEqual`/`assertThrows`），无共享 util，断言失败信息与可读性参差。
+- **入口与核心文件超大，单文件承担多重职责**：`src/index.js` 5738 行（CLI 命令路由巨壳，64+ case 分支全部 `await import` 懒加载）、`src/verify-postcheck.js` 5203 行、`src/flow.js` 4023 行、`src/run/complete-handlers.js` 3635 行、`src/worktree-apply.js` 3018 行、`src/worktree.js` 2707 行、`src/sync.js` 2701 行。这些文件单点改动的影响面大、冲突面高（多 agent 并行时尤其），阅读与 review 成本随行数非线性上升。
+- **无标准 lint / 静态分析框架**：`npm run lint` 是自研 `test/check-syntax.mjs`，只做 `node --check` 语法 + 四条内容规则（`console.assert` 禁用、未引用导出、module-map 覆盖），**没有** ESLint/Biome 级的未使用变量、未处理 Promise、复杂度、import 顺序等规则；质量靠人工巡检 + pre-push/CI 兜底。
+- **best-effort 降级面庞大**：`src/` 下 `console.warn(` 共 768 处、分布于 65 个文件。关键路径（worktree 创建、平台同步、归档暂存、门禁快照）大量采用「失败只 warn 继续」而非阻断，降级后状态差异（如 `in-place-fallback` 标记 degraded）需人工感知，存在静默不完整执行的风险。
 
 ### 🟡 中
 
-- **TODO 未完成项**（grep `TODO` 真实命中，历史扫描后多数已消化）：
-  - `src/sync.js:955` — `// TBD-hub-api: approve/reject 端点路径与请求体以 SillyHub 仓库实际 API 为准`——approve/reject 入口（`sync.js:1023`/`sync.js:1027`）与 `_submitApproval` 已实现，仅端点契约待 SillyHub 侧对齐（decisions.md D-006@v1：显式动作失败打 error 并置 exitCode=1，非 best-effort warn）。
-- **大量 best-effort 容错点**（grep `console.warn(` 在 `src/` 共 200+ 处），关键路径降级后继续执行而非失败，包括：
-  - `src/progress/` 子模块多处空值/异常跳过写入（`change-registry.js:28/66/94/166/170/245`——registerChange/renameChange/unregisterChange 空值跳过、isolation 状态更新失败仅 warn）。
-  - gate-status.json 缓存双源已废除（progress.js 头注 task-10）：worktree-guard hook 直读 sillyspec.db，不再有「写入失败仅 warn 致门禁状态丢失」路径。
-  - `src/run/` 模块多处校验失败仅 warn 不阻断（quick baseline 采集失败 `stage.js:246`、reset 清理 worktree 失败 `command.js:1080`、审批状态未知按本地模式放行 `command.js:1234` 等）。
-  - `src/worktree.js` 占位 meta 写入失败仅 warn（`:498`，若 create 中断可能误判幽灵 worktree）；baseline overlay 同目录跳仅 warn（`:614`）。
-- **`in-place-fallback` 降级路径**：`src/worktree.js` 多处出现 `in-place-fallback` 模式（`:474`、`:627`、`:664`、`:698`），当 git worktree 创建失败或 sandbox 权限不足时降级为主仓库内执行，标记为 `degraded`。这是核心隔离能力的降级路径，行为差异需文档化提醒用户。
-- **多 agent 并发协作陷阱面大**（见 docs/sillyspec/troubleshooting.md #9 等）：git add/commit 会夹带他人已暂存文件、并行删除产生假审计信号、并发 archive 撞中途态——均靠 agent 纪律（显式 pathspec、仓外备份）而非机制硬拦。
+- **遗留待办注释残留 78 处**（源码内待办标记 grep 计数）：多在跨仓契约/平台端点尚未对齐处（如平台 API 边界），属预期内的待办，但缺少统一清单，易长期烂尾。
+- **测试断言风格不统一**：约 514 个文件用 `node:assert`，但仍有部分老测试使用自定义 `assertEqual`/`assertThrows`，失败信息与可读性参差，尚未统一到共享 util。
+- **verify 阶段退役后的命名残留**：阶段机已是 `brainstorm → plan → execute → archive`（`docs/sillyspec/file-lifecycle.md:53` 记载 verify 已删除），但 `src/verify-postcheck.js`（5203 行）及大量 `verify-*` 测试前缀仍在。该文件仍被 `src/flow.js`、`src/archive-delta.js`、`src/docs-check.js` 等复用（非死码），但「verify」命名与新四阶段心智不一致，检索与新人上手有误导成本。
 
 ### 🟢 低
 
-- **历史迁移残留**：`src/migrate.js:51` 注释 `// 2. specs/ is deprecated — designs live in changes/<变更名>/design.md`，迁移代码保留以兼容老结构。
-- **`@deprecated` 标注未清理**：`src/workflow.js:549` 注释 `* @deprecated 直接用 runPostCheck 返回的 retry_prompts`，旧 API 仍在文件内。
-- **_module-map.yaml schema_version=1 警告刷屏**（troubleshooting #5）：已止血，根因待修。
+- **`@deprecated` 标注 7 处**：旧 API 仍留在文件内未删，属渐进清理对象。
+- **迁移兼容分支**：`src/db.js:107` 起保留 `.bak` 兼容回退、`src/migrate.js` 保留老结构迁移代码，向后兼容包袱可控但增加分支。
 
 ## 依赖风险
 
+运行时依赖仅 7 个（`package.json` dependencies），整体轻量，选型主流、社区活跃，单点弃维护风险低；风险主要在「面窄但深」的间接约束：
+
 ### 🔴 高
 
-- ~~**sql.js 体积与启动开销**~~ 已消除（2026-08-11 迁移）：数据库引擎已从 sql.js（SQLite WASM，~1MB+ wasm 冷启动）迁至 **node:sqlite 原生 DatabaseSync**（`src/db-engine.js` 抽象层），打开即持久化，无 WASM 加载开销。代价是 `engines.node >= 22.13` 硬性抬高（见下）。
-- **平台同步链路依赖外部服务**：`src/sync.js` 的 approve/reject（`:1023`/`:1027`）依赖 SillyHub 平台侧实现，端点契约 TBD-hub-api 待对齐；本地侧已实现完整入口，无平台配置时完全本地运行。
+- **无（未发现高危依赖）**。核心存储走 Node 内置 `node:sqlite`（`src/db-engine.js` 抽象），测试框架与 runner 零第三方，攻击面与供应链风险被显著压低。
 
 ### 🟡 中
 
-- **Node 版本下限抬至 22.13**：`engines.node >= 22.13.0`（node:sqlite 要求），排除 LTS 18/20 用户群——发布 npm 包的可安装面收窄，属已知取舍。
-- **依赖锁定粒度**：版本用 `^` 区间（如 `^7.10.1`、`^5.6.2`），有 `package-lock.json`（仓库内已存在），CI 未配置所以锁文件约束力靠本地纪律。
-- **双数据库引擎过渡残留**：better-sqlite3 / sql.js 双引擎时期的经验教训（sql.js 宽容掩盖双引号 SQL 字面量 / 数组参数展开两类 bug）已随 node:sqlite 迁移收敛，但 `src/db.js` 仍保留 sql.js 时代 `.bak` 兼容回退分支（`:97` 注释），属向后兼容包袱。
+- **Node 下限抬到 `>=22.13.0`**（`package.json` engines，node:sqlite 原生引擎要求），排除 LTS 18/20 用户群；CI 统一 Node 24（注释：Node 22 的内置模块 named exports 枚举不全），本地版本与 CI 版本需保持对齐，否则 `mock.module` 类测试会假红。
+- **`@inquirer/prompts`（^7.10.1）/ `ora`（^9.3.0）大版本迭代较快**：交互与 spinner 属体验层，升级需回归交互路径；两者都只在 setup/交互命令使用，隔离面较好。
+- **`chokidar`（^4.0）与 `ws`（^8.21.3）服务于 watcher / dashboard 旁路**：文件监听在 Windows 上的 inotify/fs 语义差异与文件锁是长期成本，测试环境需用 `SILLYSPEC_WATCHER=0` 逃生阀（见 TESTING）。
+- **版本区间用 `^`**：有 `package-lock.json` 约束，但 CI 用 `npm ci` 锁定，本地偶发「先 `npm install` 漂移锁」需靠纪律避免。
 
 ### 🟢 低
 
-- **无 build/打包步骤**：纯 ESM 源码直接发布，无 tree-shaking，`packages/dashboard/dist/` 是独立子包的预构建产物，主 CLI 体积与依赖直接成正比。
-- **Windows 兼容为长期成本**：CRLF/文件锁/rename EPERM 等坑反复出现（fs-atomic 退避重试、测试 `--spec-dir` 隔离、bash 内联脚本转义陷阱均为此而生），每次跨平台改动需三平台顾忌。
+- **`js-yaml`（^4.3.1）/ `open`（^10.1）/ `chalk`（^5.6.2）**：成熟稳定，升级风险低。
+- **无 build/打包**：纯 ESM 直接发布，无 tree-shaking，主包体积与依赖直接成正比；`packages/dashboard/` 是独立子包预构建产物，不影响主 CLI。
 
-## 平台 / 集成关注
+## 架构债
 
-- **平台模式状态分裂**：D1-D4 + pointer fail-closed 已落地，P2 migration 待办（旧项目迁移到平台模式的通道未完成）。
-- **dispatch 路径 A 未完全支持**：SillyHub 侧 Path A（跨仓合并）stub 恒 false，策略层已做降级提示段 + Local 兜底指令（D-003@v2），但双后端完整体验依赖 SillyHub 侧实现进度。
-- **文档一致性债**：enforcement 集中在 design↔代码，模块文档四环节（同步率）降级为劝说机制，债单见 `docs/sillyspec/doc-consistency-debt.md`（D-1~D-8）与 `docs/sillyspec/prompt-control-debt.md`。
+### 🔴 高
+
+- **归档 git add 目录级回退（已知遗留）**：归档收尾默认走窄化 pathspec `git add -- .sillyspec/changes/archive/<change>/`（`src/run/complete-handlers.js:653`），但当 `module-impact.md` 无「## 更新结果」表或读取失败时，**回退为目录级 `.sillyspec/docs/`**（`src/run/complete-handlers.js:725`，仅 warn 并提示用精确 pathspec）。在并行会话共享仓下，这会把同目录他人在途文件扫入共享暂存区——机制上未硬拦，靠 agent 提交纪律兜底。
+
+### 🟡 中
+
+- **docs/prompt 镜像是「源码 → md」手工同步**：唯一数据源是 `src/stages/*.js` + `src/run/prompt.js`，`docs/prompt/*.md` 为机械提取镜像（`docs/prompt/_extract.mjs` 头部说明）。改提示词必须「改源码 → 重跑 `_extract.mjs` → 逐字替换对应 md」，多一步手工环节即有漂移窗口；`docs/prompt/` 当前 11 个 md。
+- **module-map 手工维护且不能重建**：`.sillyspec/docs/sillyspec/modules/_module-map.yaml` 头注明确「⚠️ 勿跑 modules rebuild --force——会清空本文件手动维护的 paths」；`test/check-syntax.mjs:151` 强制 `src/` 全覆盖，新文件漏录即 lint 红，但维护本身靠人工。
+- **平台同步链路依赖外部 SillyHub 服务**：`src/sync.js` 2.7k 行的同步/审批逻辑与平台端点契约耦合，端点未对齐处只能本地降级；离线可完整运行，但双向协作体验受外部服务进度约束。
+- **多 agent 并发协作陷阱面大**：暂存区夹带、幽灵变更复活、并行 archive 撞中途态等靠显式 pathspec / change 隔离 / ownership 守卫等机制 + agent 纪律共同约束，尚无单点硬保证。
+
+### 🟢 低
+
+- **状态时序债**：门禁快照、失败清单、runtime 产物多套生命周期并存，`runtime-paths.js` 的 state/temp 分层与黑名单清理已收敛大部分，历史命名（verify-runs 等）仍偶现于清理白/黑名单。

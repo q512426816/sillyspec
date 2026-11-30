@@ -1,3 +1,11 @@
+---
+author: t
+created_at: 2026-11-30 15:49:09
+source_commit: bb241cb2
+updated_at: 2026-11-30T07:49:09.963Z
+generator: sillyspec-scan
+---
+
 # scan 事实底稿（CLI 确定性抽取）
 
 > 生成：sillyspec scan facts · 2026-11-30 15:28:51 · 范围：（主项目根） · git HEAD：180c6ffa
