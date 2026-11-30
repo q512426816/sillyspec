@@ -13,6 +13,7 @@
 import { basename, join, resolve, dirname, sep } from 'node:path'
 import { timedAsync } from '../timing.js'
 import { runtimeTempPath } from '../runtime-paths.js'
+import { writeAtomicSync } from '../fs-atomic.js'
 import { existsSync, readdirSync, readFileSync, statSync, mkdirSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
@@ -752,10 +753,12 @@ export function writePlatformPointer(cwd, platformOpts, extra = {}) {
     // 对该组合整体失效。分步写：specRoot 缺失只跳过 platform-scan.json，指针/声明照写。
     if (platformOpts.specRoot) {
       mkdirSync(join(platformOpts.specRoot, '.runtime'), { recursive: true })
-      writeFileSync(join(platformOpts.specRoot, '.runtime', 'platform-scan.json'), JSON.stringify(payload, null, 2) + '\n')
+      writeAtomicSync(join(platformOpts.specRoot, '.runtime', 'platform-scan.json'), JSON.stringify(payload, null, 2) + '\n')
     }
-    writeFileSync(join(cwd, '.sillyspec-platform.json'), JSON.stringify(payload, null, 2) + '\n')
-    writeFileSync(join(cwd, PLATFORM_MANAGED_FILENAME), JSON.stringify(declaration, null, 2) + '\n')
+    // 2026-11-30-platform-pointer-atomic-write：三写原子（tmp+rename）——裸 writeFileSync 分次写
+    // 时进程被杀/并发读者会读到半截 JSON，所有平台命令硬失败需人工重扫。
+    writeAtomicSync(join(cwd, '.sillyspec-platform.json'), JSON.stringify(payload, null, 2) + '\n')
+    writeAtomicSync(join(cwd, PLATFORM_MANAGED_FILENAME), JSON.stringify(declaration, null, 2) + '\n')
     return true
   } catch {
     return false
