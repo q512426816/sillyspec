@@ -146,3 +146,4 @@
 | 2026-11-30 | 2026-11-30-review-open-finding | 评审清单补开放发现项，抓更简单方案与既有覆盖 |
 | 2026-11-30 | 2026-11-30-doctor-safe-actions | doctor 建议动作对象化 |
 | 2026-11-30 | 2026-11-30-redomain-history-index | redomain 对账复用历史索引 |
+| 2026-11-30 | 2026-11-30-endpoint-scan-fixes | 端点扫描机制三处修复与提速 |

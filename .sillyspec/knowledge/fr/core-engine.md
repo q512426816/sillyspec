@@ -6325,3 +6325,66 @@
   confirmed_at: null
   source_change: 2026-11-30-redomain-history-index
   status: active
+
+## FR-core-engine-333 行号改每文件一次换行扫描 + 二分查询
+变更：2026-11-30-endpoint-scan-fixes
+状态：active
+摘要：大文件
+场景正文：
+- 场景：大文件 — Given 800KB 内容与 5000 次查询；When makeLineCounter；Then 总耗时 <200ms
+全文：.sillyspec/changes/archive/2026-11-30-endpoint-scan-fixes/requirements.md#FR-01
+最近确认：5b2f14d5c4d51af28810165f5c29be79ddd26d82
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-endpoint-scan-fixes:flow:测试绑定FR-01
+  tests: test/endpoint-scan-fixes.test.mjs「行号计数器：结果正确且大规模查询亚线性（一次扫描）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-endpoint-scan-fixes
+  status: active
+
+## FR-core-engine-334 目录排除收窄；.d.ts 按文件名排除
+变更：2026-11-30-endpoint-scan-fixes
+状态：active
+摘要：latest/contest 与声明文件
+场景正文：
+- 场景：latest/contest 与声明文件 — Given latest/contest 目录含路由、types.d.ts 含伪路由；When scanBackendEndpoints；Then latest/contest 路由被扫到、.d.ts 不产出
+全文：.sillyspec/changes/archive/2026-11-30-endpoint-scan-fixes/requirements.md#FR-02
+最近确认：5b2f14d5c4d51af28810165f5c29be79ddd26d82
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-endpoint-scan-fixes:flow:测试绑定FR-02
+  tests: test/endpoint-scan-fixes.test.mjs | test/endpoint-scan-fixes.test.mjs「目录排除收窄：latest/contest 不再被 /test/i 误排」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-endpoint-scan-fixes
+  status: active
+
+## FR-core-engine-335 新增回归覆盖三态并跑绿 endpoint 既有测试面
+变更：2026-11-30-endpoint-scan-fixes
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/endpoint-scan-fixes.test.mjs；When 运行该测试与既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-endpoint-scan-fixes/requirements.md#FR-03
+最近确认：5b2f14d5c4d51af28810165f5c29be79ddd26d82
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-endpoint-scan-fixes:flow:测试绑定FR-03
+  tests: test/endpoint-extractor.test.mjs「endpoint 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-endpoint-scan-fixes
+  status: active

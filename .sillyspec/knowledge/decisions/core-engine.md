@@ -947,3 +947,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/fr-index.js, src/redomain-unmapped.js, test/redomain-history-index.test.mjs
 最近确认：34faa2e12a7c0a4a2e76b9d1a67a1d73963a0573
 理由：`frCoverageFiles` 增可选 `historyIndex`，缺省仍用 refs 指纹缓存路径（零回归）；`redomain-unmapped` 在 `planUnmappedRedomain` 内用惰性 `safeBuildHistoryIndex(archiveRoot)`（按 archiveRoot 进程内缓存、异常回落 null）一次性构建，decisions/fr 两面共享透传。unmapped 段数从数百次 rev-parse/全量 log 降到一次。
+
+## D-core-engine-077@v1 2026-11-30-endpoint-scan-fixes——新增导出 `makeLineCounter(content)`：一次扫描换行 offset，返回二分查询；三个提取器每文件建一次（Express 在注释掩码后的
+状态：implemented
+变更：2026-11-30-endpoint-scan-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-endpoint-scan-fixes/design.md
+文件：src/endpoint-extractor.js, test/endpoint-scan-fixes.test.mjs
+最近确认：5b2f14d5c4d51af28810165f5c29be79ddd26d82
+理由：新增导出 `makeLineCounter(content)`：一次扫描换行 offset，返回二分查询；三个提取器每文件建一次（Express 在注释掩码后的 content 上建，与旧索引口径一致）。`BACKEND_DIR_EXCLUDE` 的 `/test/i` 收窄为 `^(test|tests|__tests__|e2e)$`；删除无效的目录级 `.d.ts` 规则，改在两个 walker 的文件分支按文件名跳过。
