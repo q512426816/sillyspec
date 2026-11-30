@@ -1408,3 +1408,74 @@ created_at: 2026-09-22T09:42:59.537Z
   confirmed_at: null
   source_change: 2026-11-30-final-sync-budget
   status: active
+
+## FR-sync-080 run auto --done 省略 --output 不再抛 Assignment to constant variable，按注释语义合成步骤摘要
+变更：2026-11-30-failsoft-undef-fixes
+状态：active
+摘要：主路径；带 --output 与 burst 开启时零回归
+场景正文：
+- 场景：主路径 — Given 活跃变更有处于 pending/in-progress 的步骤、`stage.burst` 未开启；When `sillyspec run auto --don
+- 场景：带 --output 与 burst 开启时零回归 — Given `--output` 已提供，或 `SILLYSPEC_STAGE_BURST=1`；When 同命令；Then 行为与改前字节一致（合成分支不进入）。
+全文：.sillyspec/changes/archive/2026-11-30-failsoft-undef-fixes/requirements.md#FR-01
+最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-failsoft-undef-fixes:flow:测试绑定FR-01
+  tests: test/auto-done-no-output.test.mjs「run auto --done 省略 --output 不抛 const 赋值异常并合成摘要」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-failsoft-undef-fixes
+  status: active
+
+## FR-sync-081 quick 收口触达模块的 changelog 边车能实际追加留痕行（appendFileSync 导入补齐）
+变更：2026-11-30-failsoft-undef-fixes
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given quick 会话完成且 `lastQuickReview.changedFiles` 命中模块索引中某模块的 paths/core_files、该模块边车 `.
+全文：.sillyspec/changes/archive/2026-11-30-failsoft-undef-fixes/requirements.md#FR-02
+最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
+
+## FR-sync-082 sillyspec delta 报告 project 字段能从 progress 读取而非恒 null（cwd 改 dir）
+变更：2026-11-30-failsoft-undef-fixes
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — 
+全文：.sillyspec/changes/archive/2026-11-30-failsoft-undef-fixes/requirements.md#FR-03
+最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
+
+## FR-sync-083 平台接管仓 sync-noise marker 落 specRoot/.runtime（existsSync 导入补齐）
+变更：2026-11-30-failsoft-undef-fixes
+状态：active
+摘要：主路径；坏指针/缺指针零回归
+场景正文：
+- 场景：主路径 — Given cwd 下存在 `.sillyspec-platform.json` 且其 `specRoot` 指向平台 spec 根；When `bindSyncNoise
+- 场景：坏指针/缺指针零回归 — Given 指针缺失、损坏或缺 specRoot 字段；When 同上；Then 回落 `join(cwd, '.sillyspec', '.runtime')`（既有 f
+全文：.sillyspec/changes/archive/2026-11-30-failsoft-undef-fixes/requirements.md#FR-04
+最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-failsoft-undef-fixes:flow:测试绑定FR-04
+  tests: test/sync-noise-bind-root.test.mjs「平台指针在场时 marker 目录绑定为 specRoot/.runtime」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-failsoft-undef-fixes
+  status: active
+
+## FR-sync-084 verify-postcheck reconcile 扫 worktrees 不再引用未定义标识符 sb（改 specBase）
+变更：2026-11-30-failsoft-undef-fixes
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given post-apply 形态、`sillyspec/<change>` 分支与审计 tag 均不可解析、`runtimeRoot` 为空；When reconci
+全文：.sillyspec/changes/archive/2026-11-30-failsoft-undef-fixes/requirements.md#FR-05
+最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645

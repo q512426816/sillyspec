@@ -91,3 +91,12 @@
 文件：src/final-sync.js, test/final-sync-budget.test.mjs
 最近确认：dab1e0fb4435f503ab63169b392e75efe72a12c1
 理由：`final-sync.js` 新增 `FINAL_SYNC_VERIFY_BUDGET_MS=45_000` 与 `withBudget(fn, ms)`（AbortController + Promise.race，超时 reject）；`consumeFinalSyncMarkers` 的验证性同步改 `withBudget((sig) => syncImpl(m.change, sig), budget)`，默认 syncImpl 把 signal 传入 `sync()`；budget 可由 `opts.verifyBudgetMs` 覆盖（测试用）。超预算走原 catch → 失败 → 🚨 补报 + 清 marker，语义与「同步失败」一致。
+
+## D-sync-011@v1 2026-11-30-failsoft-undef-fixes——2026-11-30 全仓审计（ESLint 机械扫描 + 主控逐条读码核验）确认 6 处同族缺陷：1 处 `const` 回归（`65a0dd05` 修 `-
+状态：implemented
+变更：2026-11-30-failsoft-undef-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-failsoft-undef-fixes/design.md
+文件：src/commit-guard.js, src/index.js, src/run/command.js, src/run/complete-handlers.js, src/sync-noise.js, src/verify-postcheck.js, test/auto-done-no-output.test.mjs, test/sync-noise-bind-root.test.mjs
+最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
+理由：2026-11-30 全仓审计（ESLint 机械扫描 + 主控逐条读码核验）确认 6 处同族缺陷：1 处 `const` 回归（`65a0dd05` 修 `--output --done` 污染时把 `outputText` 改成 const，未同步下方 `:2236` 的合成分支赋值 → `run auto --done` 省略 `--output` 必抛 TypeError）；4 处未声明标识符被 fail-soft catch 吞成静默降级/死功能（`appendFileSync`/`existsSync`/`sb`/`cwd`）；1 处 `commit-guard.js` stdio 键重复残留（无功能影响）。全部按最小修法：const→let、导入补齐、标识符改为函数签名内正确变量（`specBase`/`dir`）、删重复行。不改任何门禁语义、不改 catch 结构——修的是「不该进 catch 的 ReferenceError」，不是「catch 太宽」。
