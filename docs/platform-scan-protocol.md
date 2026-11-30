@@ -237,21 +237,20 @@ scan 完成后追加：
 |---|---|---|
 | `source_root_docs_leak` | critical | docs 文档泄漏到 source_root/.sillyspec/docs/ |
 | `source_root_leak` | critical | projects/workflows/knowledge/manifest/local 等泄漏到 source_root |
-| `all_docs_missing` | critical | 必需 scan 文档全部缺失 |
-| `partial_docs_missing` | critical | 部分 scan 文档缺失（quick profile 按 4 份核心清单） |
-| `missing_docs` | warning | quick profile 下缺少非核心文档（3 份深度文档，待 deep 补齐） |
+| `all_docs_missing` | critical | 所有注册项目均无 scan 目录（扫描可能未执行） |
+| `partial_docs_missing` | critical | 部分项目 scan 文档缺失（detail 列明项目与缺失文件；quick profile 按 4 份核心清单） |
+| `missing_docs` | critical | 本地模式缺必需文档（与平台同款 failed_post_check，2026-11-30 起） |
+| `unscanned_projects` | warning | 注册项目无 scan 目录（未扫描，不阻断，提示补扫） |
 | `quick_profile_notice` | warning | 本次为 quick scan（仅 4 份核心文档）提示 |
 | `docs_missing_header` | warning | 文档缺少 frontmatter |
 | `local_config_invalid` | warning | local.yaml 中命令不存在 |
-| `api_error_529` | warning | AI 输出中多次 API Error 529 |
-| `rate_limit_exhausted` | warning | AI 输出中多次 rate_limit exhausted |
 | `knowledge_index_missing` | warning | knowledge/INDEX.md 不存在 |
 | `knowledge_broken_refs` | warning | INDEX.md 引用了不存在的文件 |
 | `knowledge_dir_missing` | warning | knowledge/ 目录不存在 |
 | `manifest_write_failed` | critical | manifest.json 写入失败，平台无法消费 scan 结果 |
 | `project_list_parse_failed` | warning | Step 2 项目列表解析失败，回退注册列表 |
 
-> 早期草案的 `tool_use_error` / `api_error` check 已移除/改名（对应现 `api_error_529` / `rate_limit_exhausted`）。
+> 早期草案的 `tool_use_error` / `api_error` / `fallback_or_skip` check 已移除；`api_error_529` / `rate_limit_exhausted` 也已于 2026-11-30-scan-p2-cleanup 移除（step 11 noAI 化后阶段完成时无 agent 输出可检，真实失败由文档缺失/header/manifest 等 check 捕获）。
 
 ## workflow-runs
 
@@ -309,7 +308,7 @@ SillyHub 判断 scan 结果的推荐顺序：
 | `path_pollution` | source_root_leak, source_root_docs_leak |
 | `missing_outputs` | all_docs_missing, partial_docs_missing, missing_docs |
 | `bad_references` | local_config_invalid |
-| `quality_warnings` | tool_use_error, api_error_529, rate_limit_exhausted, fallback_or_skip |
+| `quality_warnings` | docs_missing_header, quick_profile_notice, unscanned_projects |
 | `violations` | manifest_write_failed, project_list_parse_failed + 所有 path_pollution |
 
 SillyHub 可以按类别快速定位问题域，而不需要遍历所有 checks。

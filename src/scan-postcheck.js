@@ -16,6 +16,13 @@ import { collectInvalidDocRefs } from './docs-check.js'
 const REQUIRED_SCAN_DOCS = SCAN_REQUIRED_DOCS
 
 /**
+ * frontmatter header 检查窗口（字节）：postcheck / backfillFrontmatter / stampScanDocHeaders
+ * 三处共用。统一宽松侧（600）——长 frontmatter 下 512 窗口会漏看 author/created_at 误报
+ * docs_missing_header（2026-11-30-scan-p2-cleanup FR-03）。
+ */
+const FRONTMATTER_HEADER_WINDOW = 600
+
+/**
  * scan 文档引用事实核验（archify 借鉴 P0，2026-09-04）：
  * 对 scan 产物里显式写的 file:line 引用跑 docs-check 的联合核验（层1 存在性+行号边界 +
  * 层2 引用行符号窗口断言，语义单一源 collectInvalidDocRefs）。
@@ -94,7 +101,7 @@ function renderGaps(missingByProject) {
  * @param {object} opts
  * @param {string} opts.cwd - 源码项目根目录 (source_root)
  * @param {string} opts.specDir - 规范目录 (spec-root)，null 时为非平台模式
- * @param {string} [opts.outputText] - 最后一步（自检）的 AI 输出文本
+ * @param {string} [opts.outputText] - 已不使用（step 11 noAI 化后无 agent 输出可检；参数保留兼容调用点）
  * @param {object} [opts.scanMeta] - scan 元数据（由 runCommand 传入）
  * @param {boolean} [opts.scanMeta.projectListParsed] - Step 2 项目列表是否成功解析
  * @param {boolean} [opts.scanMeta.manifestWritten] - manifest.json 是否写入成功
@@ -207,7 +214,7 @@ export function runScanPostCheck({ cwd, specDir, outputText = '', scanMeta = {},
     const scanDir = join(specDir, 'docs', p, 'scan')
     for (const doc of requiredDocs.filter(f => existsSync(join(scanDir, f)))) {
       const content = readFileSync(join(scanDir, doc), 'utf8')
-      const headerSlice = content.slice(0, 512)
+      const headerSlice = content.slice(0, FRONTMATTER_HEADER_WINDOW)
       if (!/author\s*:/.test(headerSlice) || !/created_at\s*:/.test(headerSlice)) {
         docsMissingHeader.push(`${p}/${doc}`)
       }
@@ -252,23 +259,10 @@ export function runScanPostCheck({ cwd, specDir, outputText = '', scanMeta = {},
     }
   }
 
-  // 5. 检查 AI 输出中的真实错误标记
-  // 注意：不对 agent 描述性文本做全文正则匹配，防止误报。
-  // 只检测明显是 agent 运行时失败的信号（未被捕获的错误块），
-  // 而非 agent 正常描述中提到这些词。
-  if (outputText) {
-    // 5a: 检测未被恢复的 API 错误（连续多次、非描述性提及）
-    const apiErrorCount = (outputText.match(/API Error\b.*?\b529\b/gi) || []).length
-    if (apiErrorCount >= 2) {
-      checks.push({ name: 'api_error_529', severity: CHECK_SEVERITY.WARNING, detail: 'AI 输出中包含多次 API Error 529' })
-    }
-    const rateLimitCount = (outputText.match(/rate.?limit.*?exhausted/gi) || []).length
-    if (rateLimitCount >= 2) {
-      checks.push({ name: 'rate_limit_exhausted', severity: CHECK_SEVERITY.WARNING, detail: 'AI 输出中包含多次 rate_limit exhausted' })
-    }
-    // tool_use_error 和 fallback 已移除：agent 描述性文本中正常提及这些词
-    // 不应触发 warning。真正的问题会通过文档缺失、manifest 失败等其他检查捕获。
-  }
+  // 5. agent 输出错误标记检查已移除（2026-11-30-scan-p2-cleanup FR-01）：step 11 noAI 化后
+  // 阶段完成时 outputText 仅剩 step 10 摘要，API 529 / rate_limit 正则价值归零（tool_use_error
+  // / fallback 更早已移除）。真实失败由文档缺失、header、manifest 等 FAILED 检查捕获。
+  // outputText 参数保留（签名兼容，调用点零改动）。
 
   // 6. manifest 写入状态检查
   if (scanMeta.manifestWritten === false) {
@@ -409,10 +403,6 @@ export function formatStructuredResult(result, meta = {}) {
     // 引用无效类
     else if (check.name === 'local_config_invalid' || check.name === 'scan_doc_ref_invalid') {
       structured.failure_categories.bad_references.push(entry)
-    }
-    // AI 输出质量类
-    else if (['api_error_529', 'rate_limit_exhausted'].includes(check.name)) {
-      structured.failure_categories.quality_warnings.push(entry)
     }
     // manifest/project 列表问题
     else if (check.name === 'manifest_write_failed' || check.name === 'project_list_parse_failed') {
@@ -557,7 +547,7 @@ export function fixScanDocHeaders({ cwd, specDir = null, project = null }) {
  * @returns {{ changed: boolean, content: string }}
  */
 export function backfillFrontmatter(content, { author, createdAt }) {
-  const header = String(content || '').slice(0, 512)
+  const header = String(content || '').slice(0, FRONTMATTER_HEADER_WINDOW)
   const hasAuthor = /author\s*:/.test(header)
   const hasCreated = /created_at\s*:/.test(header)
   if (hasAuthor && hasCreated) return { changed: false, content }
@@ -610,7 +600,7 @@ export function stampScanDocHeaders({ cwd, specDir = null, project = null, mode 
       const filePath = join(scanDir, f)
       let content
       try { content = readFileSync(filePath, 'utf8') } catch { continue }
-      const header = content.slice(0, 600)
+      const header = content.slice(0, FRONTMATTER_HEADER_WINDOW)
       const inserts = []
       if (!/author\s*:/.test(header)) { inserts.push(`author: ${author}`); stampedKeys++ }
       if (!/created_at\s*:/.test(header)) { inserts.push(`created_at: ${now}`); stampedKeys++ }

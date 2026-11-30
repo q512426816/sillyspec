@@ -105,18 +105,15 @@ console.log('\n=== Test 4: local.yaml 命令不存在 → completed_with_warning
   clean(cwd, spec)
 }
 
-// ── 5-8: AI 输出错误标记 → warnings ──
-// 注意：tool_use_error 和 fallback 已移除（agent 描述性文本正常提及不应触发）
-const errorCases = [
-  { id: 'e6', name: 'API Error 529', output: 'API Error 529 server overloaded. API Error 529 retry failed' },
-  { id: 'e7', name: 'rate_limit', output: 'rate limit exhausted, rate limit exhausted again' },
-]
-for (const ec of errorCases) {
-  console.log(`\n=== Test: ${ec.name} → completed_with_warnings ===`)
-  const cwd = setup(ec.id), spec = specSetup(ec.id)
+// ── AI 输出错误标记检查已移除（2026-11-30-scan-p2-cleanup FR-01）──
+// step 11 noAI 化后阶段完成时 outputText 仅剩 step 10 摘要，API 529 / rate_limit 正则价值
+// 归零；真实失败由文档缺失/header/manifest 等 FAILED 检查捕获。保留一条反向断言防复潮。
+console.log('\n=== Test: outputText 含 API 529 不再产生 warning ===')
+{
+  const cwd = setup('e9'), spec = specSetup('e9')
   writeFull(cwd, spec)
-  const r = runScanPostCheck({ cwd, specDir: spec, outputText: ec.output })
-  assert(r.status === 'completed_with_warnings', `${ec.name}: 状态 ${r.status}`)
+  const r = runScanPostCheck({ cwd, specDir: spec, outputText: 'API Error 529 server overloaded. API Error 529 retry failed\nrate limit exhausted, rate limit exhausted again' })
+  assert(!r.checks.some(c => c.name === 'api_error_529' || c.name === 'rate_limit_exhausted'), '不应有 api_error_529/rate_limit_exhausted')
   clean(cwd, spec)
 }
 

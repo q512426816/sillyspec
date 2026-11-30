@@ -183,8 +183,9 @@ export function applyScanProfileSteps(stageData, profile, cwd, platformOpts) {
   }
 
   if (mode === 'standard') {
-    // 跳过 Step 4（断点续扫检测），跳过 Step 9（flows+glossary，可选）
-    const skipNames = ['断点续扫检测', '生成业务流程和术语表（可选）']
+    // 跳过 Step 9（flows+glossary，可选）。「断点续扫检测」不再跳过（2026-11-30-scan-p2-cleanup
+    // FR-02）：noAI 化后零 token，其输出（缺失文档清单 + IR 增量 advisory）被 step 5 prompt 依赖。
+    const skipNames = ['生成业务流程和术语表（可选）']
     for (const step of stageData.steps) {
       if (skipNames.includes(step.name) && step.status === 'pending') {
         step.status = 'skipped'

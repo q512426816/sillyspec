@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { computeScanProfile, estimateSourceSize } from '../src/run/scan-profile.js'
+import { computeScanProfile, estimateSourceSize, applyScanProfileSteps } from '../src/run/scan-profile.js'
 import { runScanPostCheck } from '../src/scan-postcheck.js'
 import { SCAN_REQUIRED_DOCS_QUICK } from '../src/constants.js'
 
@@ -77,6 +77,21 @@ test('runScanPostCheck: quick 平台模式只要求 4 份，不 failed', () => {
     rmSync(cwd, { recursive: true, force: true })
     rmSync(specDir, { recursive: true, force: true })
   }
+})
+
+test('applyScanProfileSteps: standard 档不跳过断点续扫检测（noAI 零 token，输出被 step 5 依赖）', () => {
+  const stageData = {
+    steps: [
+      { name: '构建环境探测', status: 'pending' },
+      { name: '断点续扫检测', status: 'pending' },
+      { name: '生成业务流程和术语表（可选）', status: 'pending' },
+    ],
+  }
+  applyScanProfileSteps(stageData, { mode: 'standard' }, '.', {})
+  const waitStep = stageData.steps.find(s => s.name === '断点续扫检测')
+  const flowsStep = stageData.steps.find(s => s.name === '生成业务流程和术语表（可选）')
+  assert.equal(waitStep.status, 'pending', '断点续扫检测应保持 pending')
+  assert.equal(flowsStep.status, 'skipped', 'flows 步应 skipped')
 })
 
 test('computeScanProfile: quick 档 maxDocs 与 SCAN_REQUIRED_DOCS_QUICK 一致', () => {
