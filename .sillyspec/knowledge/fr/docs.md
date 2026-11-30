@@ -3167,3 +3167,60 @@ created_at: 2026-10-15T09:21:13.934Z
   confirmed_at: null
   source_change: 2026-11-30-file-guard-write-rebaseline
   status: active
+
+## FR-docs-180 brainstorm 评审清单新增清单外开放发现项
+变更：2026-11-30-review-open-finding
+状态：active
+摘要：Design Grill 渲染
+全文：.sillyspec/changes/archive/2026-11-30-review-open-finding/requirements.md#FR-01
+最近确认：b103b74b319120c515c98942e8e1a337b03df1fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-open-finding:flow:测试绑定FR-01
+  tests: test/stage-review-checklist.test.mjs「内嵌迁移前快照逐条比对」 | test/stage-review-checklist.test.mjs「四 stage prompt 渲染产物含全部条目字面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-open-finding
+  status: active
+
+## FR-docs-181 轻量评审检查单新增同口径开放发现项
+变更：2026-11-30-review-open-finding
+状态：active
+摘要：轻量变更收口评审任务书
+全文：.sillyspec/changes/archive/2026-11-30-review-open-finding/requirements.md#FR-02
+最近确认：b103b74b319120c515c98942e8e1a337b03df1fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-open-finding:flow:测试绑定FR-02
+  tests: test/flow-review.test.mjs「任务书检查单含开放发现项」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-open-finding
+  status: active
+
+## FR-docs-182 测试同步且全绿
+变更：2026-11-30-review-open-finding
+状态：active
+摘要：快照与渲染断言
+全文：.sillyspec/changes/archive/2026-11-30-review-open-finding/requirements.md#FR-03
+最近确认：b103b74b319120c515c98942e8e1a337b03df1fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-open-finding:flow:测试绑定FR-03
+  tests: test/flow-review.test.mjs「任务书检查单含开放发现项」 | test/stage-review-checklist.test.mjs「内嵌迁移前快照逐条比对」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-open-finding
+  status: active
