@@ -194,6 +194,9 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // 与 prompt.js resolvePromptSpecBase 同序：--done 收尾的 user-inputs.md/超长 artifact 落盘
   // 必须与 prompt 渲染同一根，否则写进 worktree 副本目录、随 cleanup 整目录删除。
   const specBase = platformOpts.specRoot || platformOpts.specDriftAnchor || join(cwd, '.sillyspec')
+  // 2026-11-30-runtime-root-passthrough：运行期产物（user-inputs/会话账本）落 resolveRuntimeRoot
+  // 口径——平台模式 --runtime-root 异位时不再误写 specBase/.runtime。
+  const runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
   const stageData = progress.stages[stageName]
 
   // ── 写回版本 CAS（2026-11-30-complete-write-cas）──
@@ -833,7 +836,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
 
     // Append to user-inputs.md
     if (outputText) {
-      const inputsPath = join(specBase, '.runtime', 'user-inputs.md')
+      const inputsPath = join(runtimeRoot, 'user-inputs.md')
       const entry = `\n## ${new Date().toLocaleString('zh-CN',{hour12:false})} | ${changeName || '?'} | ${stageName}: ${steps[currentIdx].name}\n${inputText ? "- 输入：" + inputText + "\n" : ""}- 输出：${outputText}\n`
       try {
         appendFileSync(inputsPath, entry)
@@ -883,12 +886,12 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       let stageLedger = null
       let crossStage = false
       try {
-        const ledgerPath = runtimeStatePath(join(specBase, '.runtime'), `stage-session-ledger-${changeName}.json`)
+        const ledgerPath = runtimeStatePath(runtimeRoot, `stage-session-ledger-${changeName}.json`)
         try { stageLedger = JSON.parse(readFileSync(ledgerPath, 'utf8')) } catch { /* 首阶段 */ }
         const r = updateStageSessionLedger(stageLedger, process.env.SILLYSPEC_SESSION_ID, stageName)
         stageLedger = r.ledger
         crossStage = r.crossStageAdvisory
-        try { mkdirSync(join(specBase, '.runtime'), { recursive: true }); writeFileSync(ledgerPath, JSON.stringify(stageLedger, null, 1) + '\n', 'utf8') } catch { /* 账本 best-effort */ }
+        try { mkdirSync(runtimeRoot, { recursive: true }); writeFileSync(ledgerPath, JSON.stringify(stageLedger, null, 1) + '\n', 'utf8') } catch { /* 账本 best-effort */ }
       } catch { /* ④ 升级提示 best-effort 零副作用 */ }
       // R16-b 修正（2026-09-25）：plan ⛔ 优先于 crossStage 升级告警——plan+brainstorm 同会话
       // 完成时（stageCount=2）此前走告警分支把 ⛔ 压掉了，agent 只见建议不见断崖动作。
@@ -1025,7 +1028,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
 
   // Append to user-inputs.md
   if (outputText) {
-    const inputsPath = join(specBase, '.runtime', 'user-inputs.md')
+    const inputsPath = join(runtimeRoot, 'user-inputs.md')
     const entry = `\n## ${new Date().toLocaleString('zh-CN',{hour12:false})} | ${changeName || '?'} | ${stageName}: ${steps[currentIdx].name}\n${inputText ? "- 输入：" + inputText + "\n" : ""}- 输出：${outputText}\n`
     try {
       appendFileSync(inputsPath, entry)
@@ -1057,11 +1060,11 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     if (stageName === 'execute' && changeName && defSteps && defSteps[currentIdx] && defSteps[nextPendingIdx] &&
         /Wave \d+ 执行/.test(defSteps[currentIdx].name || '') && /Wave \d+ 执行/.test(defSteps[nextPendingIdx].name || '')) {
       try {
-        const ledgerPath = runtimeStatePath(join(specBase, '.runtime'), `wave-session-ledger-${changeName}.json`)
+        const ledgerPath = runtimeStatePath(runtimeRoot, `wave-session-ledger-${changeName}.json`)
         let ledger = null
         try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) } catch { /* 首 Wave */ }
         const { ledger: nextLedger, crossWaveAdvisory } = updateWaveSessionLedger(ledger, process.env.SILLYSPEC_SESSION_ID, defSteps[currentIdx].name)
-        try { mkdirSync(join(specBase, '.runtime'), { recursive: true }); writeFileSync(ledgerPath, JSON.stringify(nextLedger, null, 1) + '\n', 'utf8') } catch { /* 账本 best-effort */ }
+        try { mkdirSync(runtimeRoot, { recursive: true }); writeFileSync(ledgerPath, JSON.stringify(nextLedger, null, 1) + '\n', 'utf8') } catch { /* 账本 best-effort */ }
         console.log(`\n🔄 Wave 边界——默认动作：下一 Wave 换瘦会话续跑（每请求背全量历史，130K 上下文 ×每步重发≈1/4 墙钟，实测 2026-09-21）：`)
         console.log(`   1. sillyspec handoff --change ${changeName}   # 生成交接块（含任务面/未决阻断/决策 ID 回源）`)
         console.log(`   2. 新会话（SILLYSPEC_SESSION_ID 不变）粘贴交接块 → sillyspec run execute --change ${changeName}`)
@@ -2059,6 +2062,8 @@ function parseAnswersSpec(spec) {
 export async function continueStep(pm, progress, stageName, cwd, answer, options = {}) {
   const { changeName, platformOpts = {}, fromStep, answersSpec = null } = options
   const specBase = platformOpts.specRoot || join(cwd, '.sillyspec')
+  // 2026-11-30-runtime-root-passthrough：同 _completeStepInner 口径
+  const runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
   const stageData = progress.stages[stageName]
 
   if (!stageData || !stageData.steps) {
@@ -2226,7 +2231,7 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
   console.log(`   回答：${answer}`)
 
   // Append to user-inputs.md
-  const inputsPath = join(specBase, '.runtime', 'user-inputs.md')
+  const inputsPath = join(runtimeRoot, 'user-inputs.md')
   const entry = `\n## ${now} | ${changeName || '?'} | ${stageName}: ${currentStep.name} [CONTINUED]\n- 回答：${answer}\n`
   try {
     appendFileSync(inputsPath, entry)

@@ -3435,7 +3435,7 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
  * 诚实边界：同机 agent 仍可谎报 --user-confirmed（与 --by 同界）——通道的价值是必留痕+
  * 可区分+评审抽查兜底，非防伪；强凭据属平台层课题（CLI 直连用户问询），不在此层伪造。
  */
-async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = null }) {
+async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = null, runtimeRootOpt = null }) {
   const changeDir = join(specBase, 'changes', change)
   if (!existsSync(changeDir)) {
     console.error(`❌ 变更不存在：${change}（flow approve 在 flow start 之后运行）`)
@@ -3457,7 +3457,8 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   // 计算单一源 computeSpecFaceChecks（2026-10-23-flow-verify-drafts 抽取共享）——本块只保留
   // approve 面的渲染与退出，文案与退出码逐字保持（既有测试零改动作回归锚）。
   {
-    const r = await computeSpecFaceChecks({ changeDir, change, specBase })
+    // 2026-11-30-runtime-root-passthrough：approve 与 start 的 ledger 落点同源（否则降级放行）
+    const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt })
     for (const a of r.advisories || []) console.warn(`⚠️ [门柱漂移 advisory] ${a}（不阻断批准）`)
     if (r.applicable && r.violations.length > 0) {
       console.error(`❌ spec 断点未批准——文档未齐（批准是动码前置，先答 spec 面再批）：`)
@@ -3749,6 +3750,9 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       autopilot: hasFlag('--autopilot'),
       prestageAck: hasFlag('--no-prestage'),
       turbo: hasFlag('--turbo'),
+      // 2026-11-30-runtime-root-passthrough：start 曾丢弃 --runtime-root，ledger 落 specBase 而
+      // done/verify-drafts 从 X 读 → 校验降级。全链同源透传。
+      runtimeRootOpt,
       cwd, specBase,
       json: hasFlag('--json') || jsonGlobal,
     })
@@ -3765,7 +3769,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       process.exit(2)
     }
     await reportAgentLog(change, sub)
-    return cmdFlowApprove({ change, cwd, specBase, by: getFlag('--by') || null, channelFlag: userConfirmed ? 'user-confirmed' : (selfApproved ? 'self-approved' : null) })
+    return cmdFlowApprove({ change, cwd, specBase, by: getFlag('--by') || null, channelFlag: userConfirmed ? 'user-confirmed' : (selfApproved ? 'self-approved' : null), runtimeRootOpt })
   }
   if (sub === 'reject') {
     const change = getFlag('--change')
@@ -3907,7 +3911,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     try {
       const { acceptanceRequired: arFn } = await import('./flow-preflight.js')
       const { parseEntryTable: peFn, isEntryTableGeneration: ieFn } = await import('./entry-table.js')
-      const rrStatus = resolveRuntimeRoot({}, specBase)
+      // 2026-11-30-runtime-root-passthrough：status 与 start/done 同源读 ledger 落点
+      const rrStatus = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
       let anchorStatus = null
       try { anchorStatus = JSON.parse(readFileSync(runtimeStatePath(rrStatus, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger→存量 */ }
       const designExistsStatus = existsSync(join(changeDir, 'design.md'))
@@ -3988,7 +3993,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     validateChangeName(change)
     await reportAgentLog(change, sub)
     const changeDir = join(specBase, 'changes', change)
-    const runtimeRoot = resolveRuntimeRoot({}, specBase)
+    // 2026-11-30-runtime-root-passthrough：amend-draft 与 start/done 同源
+    const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
     const { amendFlowDraft } = await import('./flow-draft.js')
     const r = amendFlowDraft({ changeDir, change, runtimeRoot })
     if (r.reanchored.length === 0) {
