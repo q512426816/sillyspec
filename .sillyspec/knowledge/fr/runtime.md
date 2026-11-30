@@ -2322,3 +2322,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-test-ledger-content-ttl
   status: active
+
+## FR-runtime-140 动态注入值与根路径替换中的 $&、$'、$`、$$ 必须按字面保留
+变更：2026-11-30-prompt-substitute-literal
+状态：active
+摘要：注入内容含美元替换模式
+场景正文：
+- 场景：注入内容含美元替换模式 — Given 注入值为 ``x$`y``、`$&`、`$'` 或 `$$`；When 渲染占位符替换；Then 输出中这些字符原样保留、占位符只被替换一次
+全文：.sillyspec/changes/archive/2026-11-30-prompt-substitute-literal/requirements.md#FR-01
+最近确认：460d59a3f3c3189c90586eae4d0c7bc622f38d0e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-prompt-substitute-literal:flow:测试绑定FR-01
+  tests: test/prompt-substitute-literal.test.mjs「四种 $ 形态字面保留」 | test/prompt-substitute-literal.test.mjs「根路径含 $ 字面保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-prompt-substitute-literal
+  status: active
+
+## FR-runtime-141 既有占位符替换行为不变（正常路径零回归）
+变更：2026-11-30-prompt-substitute-literal
+状态：active
+摘要：常规替换
+场景正文：
+- 场景：常规替换 — Given 注入值 `plain-value`；When 渲染占位符替换；Then 输出与改动前一致
+全文：.sillyspec/changes/archive/2026-11-30-prompt-substitute-literal/requirements.md#FR-02
+最近确认：460d59a3f3c3189c90586eae4d0c7bc622f38d0e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-prompt-substitute-literal:flow:测试绑定FR-02
+  tests: test/prompt-placeholders.test.mjs「占位符既有面」 | test/prompt-substitute-literal.test.mjs「常规值替换零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-prompt-substitute-literal
+  status: active
+
+## FR-runtime-142 新增回归测试覆盖四种 $ 形态并跑绿
+变更：2026-11-30-prompt-substitute-literal
+状态：active
+摘要：四形态回归
+场景正文：
+- 场景：四形态回归 — Given 新测试文件 prompt-substitute-literal.test.mjs；When 运行该文件与 prompt-placeholders 既有测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-prompt-substitute-literal/requirements.md#FR-03
+最近确认：460d59a3f3c3189c90586eae4d0c7bc622f38d0e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-prompt-substitute-literal:flow:测试绑定FR-03
+  tests: test/prompt-substitute-literal.test.mjs「四形态回归全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-prompt-substitute-literal
+  status: active

@@ -445,3 +445,12 @@ supersedes：D-004@v1
 文件：src/run/test-ledger.js, test/test-ledger-content-ttl.test.mjs
 最近确认：6dde17eb30a3b167f9f1051283cae4cfc1e1df15
 理由：在 `computeCodeFingerprint` 的 `dirtyDigest` 中追加「脏内容摘要」：`git diff HEAD --binary`（覆盖暂存+未暂存已跟踪变更）与 `ls-files --others --exclude-standard -z` 列出的每个未跟踪文件内容 sha256（单文件 >2MB 退化为 size+mtime 兜底；账本自污染路径继续排除）。最终 `dirtyDigest = sha256(porcelainLines + '##dirty-content##' + contentDigest)`——保留原路径归一性质，同时让同路径内容变化换键。任一 git 读取失败 → 内容摘要 null → 键不可得 → 不复用（fail-closed）。 `consultTestLedger` 增加 TTL：`LEDGER_TTL_MS`（默认 30 分钟，`SILLYSPEC_TEST_LEDGER_TTL_MS` 可覆盖）；`ranAt` 缺失/不可解析/超时 → 不复用并给出 `ledger-expired` 原因。`recordTestLedger` 无需改动（已写 `ranAt`）。
+
+## D-runtime-029@v1 2026-11-30-prompt-substitute-literal——新增导出助手 `applyDynamicReplace(text, re, value)`：内部 `String(text).replace(re, () =>
+状态：implemented
+变更：2026-11-30-prompt-substitute-literal
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-prompt-substitute-literal/design.md
+文件：src/run/prompt.js, test/prompt-substitute-literal.test.mjs
+最近确认：460d59a3f3c3189c90586eae4d0c7bc622f38d0e
+理由：新增导出助手 `applyDynamicReplace(text, re, value)`：内部 `String(text).replace(re, () => String(value))`——函数替换不解释替换模式，值按字面写入。`outputStep` 内的 `substitute` 改调该助手（保留 dynSegments 收集不变）。`applyRootPlaceholders` 的 5 处 `replaceAll(token, roots.x)` 改为 `replaceAll(token, () => String(roots.x))`（字符串替换同样解释 `$` 模式）。
