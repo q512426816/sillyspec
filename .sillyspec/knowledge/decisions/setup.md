@@ -113,7 +113,7 @@ supersedes：D-005@v1
 锚点：.sillyspec/changes/2026-11-29-init-ignore-cred-bak/design.md
 文件：src/init.js, test/init-doctor-doc-tracking.test.mjs
 最近确认：bb54fca8b86f3c92ff11364d03096daac898c2e6
-理由：在 `src/init.js` 的 `buildSillyspecIgnoreRules` 规则数组里追加一项 `'*.local.yaml.bak'`（src/init.js:284-291）。该函数是 `sillyspec init` 给用户项目写 `.gitignore` 的唯一规则源（src/init.js:428），追加后用户项目初始化即获得与 sillyspec 本仓一致的凭据备份忽略面。本仓的 `.gitignore`/`.npmignore` 已由 8de7b436 覆盖，本变更只补用户项目侧这一半，不动 sync.js（泄漏面在落点不在产生点）。
+理由：在 `src/init.js` 的 `buildSillyspecIgnoreRules` 规则数组里追加一项 `'*.local.yaml.bak'`（src/init.js:314）。该函数是 `sillyspec init` 给用户项目写 `.gitignore` 的唯一规则源（src/init.js:461），追加后用户项目初始化即获得与 sillyspec 本仓一致的凭据备份忽略面。本仓的 `.gitignore`/`.npmignore` 已由 8de7b436 覆盖，本变更只补用户项目侧这一半，不动 sync.js（泄漏面在落点不在产生点）。
 
 ## D-setup-006@v1 2026-11-29-verify-retire-template-cards——2026-11-26-verify-stage-retire 把 verify 从阶段机注销，其 task-10 覆盖了 AGENTS.md / CLAUDE.
 状态：implemented

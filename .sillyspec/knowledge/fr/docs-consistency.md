@@ -2021,3 +2021,66 @@ created_at: 2026-09-28T17:07:05.883Z
 - 场景：D-001 真的回来 — Given 回填已执行；When `grep "活规格树" .sillyspec/knowledge/decisions/`；Then 命中 D-001@v1 条目
 全文：.sillyspec/changes/archive/2026-11-12-freeze-decision-recall/requirements.md#FR-05
 最近确认：d15c2e235e2c43f4a33b4ebec7504aa6cfe19e27
+
+## FR-docs-consistency-095 文件段与路径段量词加长度帽（{0,256}/{1,256}），每位置成本变常数
+变更：2026-11-30-refs-length-cap
+状态：active
+摘要：超长病理行
+场景正文：
+- 场景：超长病理行 — Given 32k 连续 [A-Za-z0-9_./-] 字符 + `.js:1`；When collectDocRefs；Then <500ms 完成（旧实现 ≈1.4s）
+全文：.sillyspec/changes/archive/2026-11-30-refs-length-cap/requirements.md#FR-01
+最近确认：01f748f01becc31b2dfd513ea63ab20d9fe7482a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-refs-length-cap:flow:测试绑定FR-01
+  tests: test/refs-length-cap.test.mjs「符号式病理行同样有界」 | test/refs-length-cap.test.mjs「超长病理行：32k 连续字符不再二次方（<500ms）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-refs-length-cap
+  status: active
+
+## FR-docs-consistency-096 既有引用检出零变化（行号/范围/? 锚/仓库限定/方括号路由/符号式）
+变更：2026-11-30-refs-length-cap
+状态：active
+摘要：形态回归
+场景正文：
+- 场景：形态回归 — Given 行号、范围、? 锚、repo:// 限定、[slug]/(group) 路由与 ::symbol 混合文档；When collectDocRefs；Then 行号式 5 条、符号式 2 条且字段正确
+全文：.sillyspec/changes/archive/2026-11-30-refs-length-cap/requirements.md#FR-02
+最近确认：01f748f01becc31b2dfd513ea63ab20d9fe7482a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-refs-length-cap:flow:测试绑定FR-02
+  tests: test/refs-length-cap.test.mjs「既有引用形态零变化」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-refs-length-cap
+  status: active
+
+## FR-docs-consistency-097 新增回归测试并跑绿 docs-check 既有面
+变更：2026-11-30-refs-length-cap
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/refs-length-cap.test.mjs；When 运行该测试与 doc-ref-check；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-refs-length-cap/requirements.md#FR-03
+最近确认：01f748f01becc31b2dfd513ea63ab20d9fe7482a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-refs-length-cap:flow:测试绑定FR-03
+  tests: test/doc-ref-check.test.mjs「docs 引用既有面」 | test/refs-length-cap.test.mjs「三态回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-refs-length-cap
+  status: active

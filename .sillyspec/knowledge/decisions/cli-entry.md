@@ -317,7 +317,7 @@ supersedes：D-010@v1
 锚点：.sillyspec/changes/2026-11-28-dirty-gate-deliverable-scope/design.md
 文件：.gitignore, src/flow-parity.js, src/flow-preflight.js, src/flow.js, test/closeout-noise-fix.test.mjs, test/dirty-gate-deliverable-scope.test.mjs, test/review-anchor-annotation-tolerance.test.mjs
 最近确认：c6e66125311beae38a0cc952c9601302953298c1
-理由：三刀修复「平台用户被迫提交才能归档」：A `collectFreezeFiles` 增 `declaredPaths` 参数，dirty 缺口按 design 交付面收窄——面外（与本变更无关的本地工作）归 `dirtyOutsideFace` 降 advisory 放行，面内仍硬阻断；预检与权威门同调此函数（单一源防漂移）。B 两处阻断提示的三选一把 `--accept-dirty-gap`（无损出口）提为①。C `flow start` 横幅与断点①提示的「交付纪律」按仓形态条件化：worktree 自动并入无需提交 / 共享仓三选一 / `.sillyspec` 被 gitignore 的仓勾选证据走 `task-ticks.jsonl`/`review.json` 侧车、禁止 `git add` 被忽略路径。 **证据**：会话导出 `非智能产线检验_5c6d0de2`（2026-11-25）——交付纪律单一路径文案（`src/flow.js:1238-1240`/`:824`）是「必须提交」的直接来源；其仓 `.sillyspec` gitignore 下 `git add` 撞 `paths are ignored` 2 次，tasks.md 提交指引不可执行。
+理由：三刀修复「平台用户被迫提交才能归档」：A `collectFreezeFiles` 增 `declaredPaths` 参数，dirty 缺口按 design 交付面收窄——面外（与本变更无关的本地工作）归 `dirtyOutsideFace` 降 advisory 放行，面内仍硬阻断；预检与权威门同调此函数（单一源防漂移）。B 两处阻断提示的三选一把 `--accept-dirty-gap`（无损出口）提为①。C `flow start` 横幅与断点①提示的「交付纪律」按仓形态条件化：worktree 自动并入无需提交 / 共享仓三选一 / `.sillyspec` 被 gitignore 的仓勾选证据走 `task-ticks.jsonl`/`review.json` 侧车、禁止 `git add` 被忽略路径。 **证据**：会话导出 `非智能产线检验_5c6d0de2`（2026-11-25）——交付纪律单一路径文案（`src/flow.js:1257`/`:824`）是「必须提交」的直接来源；其仓 `.sillyspec` gitignore 下 `git add` 撞 `paths are ignored` 2 次，tasks.md 提交指引不可执行。
 
 ## D-cli-entry-021@v1 2026-11-29-flow-robustness——两处均改 `src/flow.js` 入口层。
 状态：implemented
@@ -411,7 +411,7 @@ supersedes：D-009@v1
 原编号：D-011@v1
 锚点：src/flow-draft.js:349
 最近确认：31e79185
-理由：我的判断（经独立审查确认 gap）：`isEntryTableGeneration(anchor)` = anchor 非空且 `anchor.designQuestions.sections` 含 `key === 'entries'`；**无 anchor → false**，不走 src/flow-draft.js:349 的 `|| DESIGN_QUESTIONS.sections` 回退（否则跨机 / 存量无 ledger 变更被误判新代别而被新门拦）。verifyThinDocsV2 第五节校验、approve 低行门、preflight 预判、acceptance 权威子步四处同用；contract 对账用对偶 `isContractFormatGeneration(anchor)`（contract 节 lines 含「动词前缀」）。
+理由：我的判断（经独立审查确认 gap）：`isEntryTableGeneration(anchor)` = anchor 非空且 `anchor.designQuestions.sections` 含 `key === 'entries'`；**无 anchor → false**，不走 src/flow-draft.js:375 的 `|| DESIGN_QUESTIONS.sections` 回退（否则跨机 / 存量无 ledger 变更被误判新代别而被新门拦）。verifyThinDocsV2 第五节校验、approve 低行门、preflight 预判、acceptance 权威子步四处同用；contract 对账用对偶 `isContractFormatGeneration(anchor)`（contract 节 lines 含「动词前缀」）。
 故障面：老代别变更 agent 手动加「## 入口与边界」节——anchor 无 entries 故不校验，节被忽略；与四处一致不误拦，文档里出现未校验的表属可接受（无门即无承诺）
 
 ## D-cli-entry-031@v1 acceptance 子步升为权威门——与预检同源谓词，预检 fail-safe 放行时验收不消失

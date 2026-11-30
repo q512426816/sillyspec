@@ -292,7 +292,7 @@ supersedes：无（修订 design 初稿注入时机）
 原编号：D-007@v1
 锚点：未记录
 最近确认：9f9450d0
-理由：放 src/run/shared.js export `readStageBurst(cwd)`：复用既有 `readLocalYamlRaw(cwd)`（src/run/shared.js:2108）+ js-yaml 动态 import 读 `doc?.stage?.burst === true`——与 resolveLivingDocs 读 `docs-check.living-docs` 同款范式（src/run/shared.js:1627），绕开 parseSimpleYaml 缩进坑（known-issues 实证）。env 覆写：`SILLYSPEC_STAGE_BURST=0` → false / `=1` → true，优先于配置；坏 YAML/读失败 → false。锚定 cwd 而非 specBase：burst 是仓库本地开发偏好（与 resolveLivingDocs 同锚定），不随平台/worktree specRoot 漂移。
+理由：放 src/run/shared.js export `readStageBurst(cwd)`：复用既有 `readLocalYamlRaw(cwd)`（src/run/shared.js:2128）+ js-yaml 动态 import 读 `doc?.stage?.burst === true`——与 resolveLivingDocs 读 `docs-check.living-docs` 同款范式（src/run/shared.js:1647），绕开 parseSimpleYaml 缩进坑（known-issues 实证）。env 覆写：`SILLYSPEC_STAGE_BURST=0` → false / `=1` → true，优先于配置；坏 YAML/读失败 → false。锚定 cwd 而非 specBase：burst 是仓库本地开发偏好（与 resolveLivingDocs 同锚定），不随平台/worktree specRoot 漂移。
 故障面：js-yaml 动态 import 失败 → false（fail-safe 回缺省）。
 退役判据：无。
 
@@ -462,7 +462,7 @@ supersedes：D-004@v1
 锚点：.sillyspec/changes/2026-11-30-auto-done-stage-completed-guard/design.md
 文件：src/run/command.js, test/auto-done-stage-completed-guard.test.mjs
 最近确认：85d8f02b2e63d7d9e54149ce4960938640dd1677
-理由：`run/command.js` 的 auto 分支在 `completeStep(Burst)` 之后新增导出判定 `shouldAutoAdvance(result)`：`Boolean(result) && result.stageCompleted !== false`。原实现只判 `!result`——`completeStep` 在 stale 阻断（`complete.js:776` 返回 `{stageCompleted:false, staleBlocked:true}`）与等待中（`hasWaiting`）等路径均返回对象而非空值，auto 随之打印“advanced”、把 `currentStage` 写成下一阶段，validators/阶段完成门整段跳过。判定抽函数便于直测三态。
+理由：`run/command.js` 的 auto 分支在 `completeStep(Burst)` 之后新增导出判定 `shouldAutoAdvance(result)`：`Boolean(result) && result.stageCompleted !== false`。原实现只判 `!result`——`completeStep` 在 stale 阻断（`complete.js:764` 返回 `{stageCompleted:false, staleBlocked:true}`）与等待中（`hasWaiting`）等路径均返回对象而非空值，auto 随之打印“advanced”、把 `currentStage` 写成下一阶段，validators/阶段完成门整段跳过。判定抽函数便于直测三态。
 
 ## D-runtime-031@v1 2026-11-30-platform-pointer-atomic-write——`src/run/shared.js` 引入 `writeAtomicSync`（`../fs-atomic.js`），`writePlatformPointe
 状态：implemented

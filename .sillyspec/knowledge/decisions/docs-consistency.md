@@ -218,3 +218,12 @@ supersedes：D-003@v1
 文件：src/archive-baseline-replay.js, src/decision-distill.js, src/knowledge-match.js, test/archive-baseline-entry.test.mjs
 最近确认：8664008791f4f457425593045ccc2416ca3ff9aa
 理由：在 src/decision-distill.js 的 distillIntoKnowledge 注入「叙事基线条目」：parseDecisions 后构造 buildBaselineEntry（读 design 做法概述段、flow-state 标题、change-patch 交付面，模块匹配派生域），合格即以 D-000@v1 人工条目同构形态进 batch，走既有 入选/幂等/发号/写入 机器（零新写入路径）。存量回放经同一函数的 baselineOnly 参数只写基线不碰人工存量（src/archive-baseline-replay.js 编排扫描/门控/幂等预扫，词表参数化）。排序去重挂 src/knowledge-match.js 的 scoredHuman 比较器（同文件内原编号 D-000 者降位）。选此方案而非复活槽4 收割/归档检索通道的原因：槽4 已于 2026-11-02-slot4-harvest-retire 下线（产物全模板底稿致停车场膨胀，刚治理完）；检索通道（B）被评审与数据实测双重否决（D-002 边界治理成本/双通道维护/与蒸馏重复）。
+
+## D-docs-consistency-017@v1 2026-11-30-refs-length-cap——REF_RE/SYMBOL_REF_RE 的文件段 `[A-Za-z0-9_.\-\/]*` 改 `{0,256}`、括号段内容 `+` 改 `{1,256}`
+状态：implemented
+变更：2026-11-30-refs-length-cap
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-refs-length-cap/design.md
+文件：src/docs-check.js, test/refs-length-cap.test.mjs
+最近确认：01f748f01becc31b2dfd513ea63ab20d9fe7482a
+理由：REF_RE/SYMBOL_REF_RE 的文件段 `[A-Za-z0-9_.\-\/]*` 改 `{0,256}`、括号段内容 `+` 改 `{1,256}`、括号后段 `*` 改 `{0,256}`。字符类含 `.` 时，无限量词在未命中 `\.(ext)` 前需逐字符回退，整行 O(L²)；帽把每次尝试限制在常数窗口内。正常路径长度远小于帽，检出结果不变（C1 形态回归锁定）。
