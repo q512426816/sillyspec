@@ -133,3 +133,4 @@
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
 | 2026-11-30 | 2026-11-30-flow-autobind-runtime-root | flow 自动绑定接通 runtime root |
 | 2026-11-30 | 2026-11-30-index-arg-sanitize | indo CLI 参数消毒补齐三处 |
+| 2026-11-30 | 2026-11-30-freeze-declared-governance-face | 冻结面声明优先与 docs 归属过滤 |

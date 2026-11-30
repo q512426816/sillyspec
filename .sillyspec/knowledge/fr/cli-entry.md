@@ -13184,3 +13184,68 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-30-index-arg-sanitize
   status: active
+
+## FR-cli-entry-702 design 文件变更清单显式声明的 .claude/skills 路径必须保留在 flow done 冻结面，scopeAudit 该行非 untouched
+变更：2026-11-30-freeze-declared-governance-face
+状态：active
+摘要：声明优先；未声明仍剔除
+场景正文：
+- 场景：声明优先 — Given 变更 design 文件变更清单声明 `.claude/skills/x/SKILL.md`；When `flow done` 采集 baseline..HEAD 提交面并调用 `filterCommittedFace`；Then 该文件保留在冻结面，`scopeAudit` 对应行 verdict 为 planned 且行数非 0/0
+- 场景：未声明仍剔除 — Given design 未声明 `.claude/skills/y/SKILL.md`；When 提交面包含该文件；Then `filterCommittedFace` 仍将其剔除
+全文：.sillyspec/changes/archive/2026-11-30-freeze-declared-governance-face/requirements.md#FR-01
+最近确认：c850005a5aa07f85793accc4d16c1cbfc1d05851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-freeze-declared-governance-face:flow:测试绑定FR-01
+  tests: test/freeze-declared-governance-face.test.mjs「声明 .claude/skills 入冻结面且 scopeAudit 行非 untouched」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-freeze-declared-governance-face
+  status: active
+
+## FR-cli-entry-703 窗口内纯他侧提交的 .sillyspec/docs/** 文件不得进入本变更 change.patch
+变更：2026-11-30-freeze-declared-governance-face
+状态：active
+摘要：他侧 docs 剔除；本变更 docs 保留
+场景正文：
+- 场景：他侧 docs 剔除 — Given baseline..HEAD 窗口内 `.sillyspec/docs/x.md` 仅被他侧变更提交触碰；When 本变更 `flow done` 冻结提交面；Then 该文件不进入本变更 `change.patch` 与 `scopeAudit` 实际面
+- 场景：本变更 docs 保留 — Given `.sillyspec/docs/y.md` 由本变更提交（消息带变更名或 task token）触碰；When 本变更 `flow done` 冻结提交面；Then 该文件保留在冻结面
+全文：.sillyspec/changes/archive/2026-11-30-freeze-declared-governance-face/requirements.md#FR-02
+最近确认：c850005a5aa07f85793accc4d16c1cbfc1d05851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-freeze-declared-governance-face:flow:测试绑定FR-02
+  tests: test/freeze-declared-governance-face.test.mjs「纯他侧 .sillyspec/docs 提交不入冻结面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-freeze-declared-governance-face
+  status: active
+
+## FR-cli-entry-704 新增回归测试覆盖上述两臂；既有 filter-committed-face 测试零回归
+变更：2026-11-30-freeze-declared-governance-face
+状态：active
+摘要：回归面
+场景正文：
+- 场景：回归面 — Given 新增测试文件与既有 filter-committed-face 测试；When `node --test` 跑这两份测试；Then 全部通过，既有用例断言不变
+全文：.sillyspec/changes/archive/2026-11-30-freeze-declared-governance-face/requirements.md#FR-03
+最近确认：c850005a5aa07f85793accc4d16c1cbfc1d05851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-freeze-declared-governance-face:flow:测试绑定FR-03
+  tests: test/filter-committed-face.test.mjs「既有工具治理过滤零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-freeze-declared-governance-face
+  status: active
