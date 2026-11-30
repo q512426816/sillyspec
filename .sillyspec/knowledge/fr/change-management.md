@@ -410,3 +410,66 @@ created_at: 2026-09-27T13:23:17.271Z
   confirmed_at: null
   source_change: 2026-11-28-design-file-list-h1-heading
   status: active
+
+## FR-change-management-021 语法检查改并发池（cpu-1，上限 8），失败码聚合
+变更：2026-11-30-lint-parallel
+状态：active
+摘要：并发
+场景正文：
+- 场景：并发 — Given 1153 个 JS 文件；When 运行 lint；Then 并发完成、任一语法失败 exit 1 并列出全部失败文件
+全文：.sillyspec/changes/archive/2026-11-30-lint-parallel/requirements.md#FR-01
+最近确认：51ad4997a860e82817943c77689006353705fe3c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-lint-parallel:flow:测试绑定FR-01
+  tests: test/lint-parallel.test.mjs「源码契约：并发池 spawn + tokenSets 判定（无串行 loop / 无逐符号正则）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-lint-parallel
+  status: active
+
+## FR-change-management-022 导出扫描改一次 token 集合判定（替代逐符号新建正则）
+变更：2026-11-30-lint-parallel
+状态：active
+摘要：死码检测
+场景正文：
+- 场景：死码检测 — Given src 符号导出；When 扫描引用；Then 语义不变（其余文件零引用即报），复杂度 O(符号×文件)
+全文：.sillyspec/changes/archive/2026-11-30-lint-parallel/requirements.md#FR-02
+最近确认：51ad4997a860e82817943c77689006353705fe3c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-lint-parallel:flow:测试绑定FR-02
+  tests: test/lint-parallel.test.mjs「源码契约：并发池 spawn + tokenSets 判定（无串行 loop / 无逐符号正则）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-lint-parallel
+  status: active
+
+## FR-change-management-023 本机单次 <120s，退出语义不变；新增回归并跑绿
+变更：2026-11-30-lint-parallel
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/lint-parallel.test.mjs；When 运行；Then 契约通过且 lint exit 0、<120s
+全文：.sillyspec/changes/archive/2026-11-30-lint-parallel/requirements.md#FR-03
+最近确认：51ad4997a860e82817943c77689006353705fe3c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-lint-parallel:flow:测试绑定FR-03
+  tests: test/lint-parallel.test.mjs「实际运行：lint 全绿且单次 <120s（旧串行 124s）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-lint-parallel
+  status: active
