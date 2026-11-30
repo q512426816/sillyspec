@@ -473,3 +473,55 @@ created_at: 2026-09-27T13:23:17.271Z
   confirmed_at: null
   source_change: 2026-11-30-lint-parallel
   status: active
+
+## FR-change-management-024 task-review-retire 测试的 verify 分支删除
+变更：2026-11-30-verify-retire-test-debt
+状态：active
+摘要：verify 分支删除后跑绿
+全文：.sillyspec/changes/archive/2026-11-30-verify-retire-test-debt/requirements.md#FR-01
+最近确认：6568a3cf5ace86b37c5c3137378f81ff9e0962e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-verify-retire-test-debt:flow:测试绑定FR-01
+  tests: test/task-review-retire.test.mjs「③ 勾选迁移文案钉（手动勾选语义在场，旧自动勾选条款退役）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-verify-retire-test-debt
+  status: active
+
+## FR-change-management-025 task-truth-unify 测试的 verifyDef 依赖删除
+变更：2026-11-30-verify-retire-test-debt
+状态：active
+摘要：verifyDef 依赖删除后跑绿
+全文：.sillyspec/changes/archive/2026-11-30-verify-retire-test-debt/requirements.md#FR-02
+最近确认：6568a3cf5ace86b37c5c3137378f81ff9e0962e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-verify-retire-test-debt:flow:测试绑定FR-02
+  tests: test/task-truth-unify.test.mjs「prompt 契约：勾选回归 agent 手动（2026-09-26 Task Review 退役），旧 CLI 单写者声明退役」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-verify-retire-test-debt
+  status: active
+
+## FR-change-management-026 verify-gate-restrictfiles 孤儿测试文件删除
+变更：2026-11-30-verify-retire-test-debt
+状态：active
+摘要：删除孤儿文件
+全文：.sillyspec/changes/archive/2026-11-30-verify-retire-test-debt/requirements.md#FR-03
+最近确认：6568a3cf5ace86b37c5c3137378f81ff9e0962e7
+
+## FR-change-management-027 test/ 下 stages/verify 引用零命中
+变更：2026-11-30-verify-retire-test-debt
+状态：active
+摘要：grep 零命中验证
+全文：.sillyspec/changes/archive/2026-11-30-verify-retire-test-debt/requirements.md#FR-04
+最近确认：6568a3cf5ace86b37c5c3137378f81ff9e0962e7
