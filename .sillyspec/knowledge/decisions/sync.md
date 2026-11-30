@@ -55,3 +55,12 @@
 文件：src/spec-sync-guard.js
 最近确认：c8d156930188f059c5b20f32a008f8f436c89016
 理由：答：`src/spec-sync-guard.js` 的 `SPEC_SYNC_BASE_FILENAME` / `hashFileContent` 只在本模块内使用（`readBaseHashes`、`shouldKeepLocal`、default 聚合），`src`/`test` 其余文件零引用；`test/check-syntax.mjs` 的 22e-b 死码判据按文本引用检查，default export 聚合不算引用，因此 lint 恒红。修法：去掉两个符号的 `export` 关键字，降级为模块私有；保留 default 聚合与内部调用（零行为变化），不扩大到「让 sync.js 共享常量」的跨文件重构。
+
+## D-sync-007@v1 2026-11-30-spec-sync-delete-baseline-guard——在生成层（`computeSpecOps`）给 delete 加基线证据：函数新增可选第三参 `baseHashes`（`readBaseSnapshot` 的
+状态：implemented
+变更：2026-11-30-spec-sync-delete-baseline-guard
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-spec-sync-delete-baseline-guard/design.md
+文件：src/spec-sync.js, test/platform-spec-sync-incremental.test.mjs, test/spec-sync-delete-baseline-guard.test.mjs, test/spec-tree-sync-conflict-decouple.test.mjs
+最近确认：278227a7bf97124abcfbd59ff3b12904256d11d6
+理由：在生成层（`computeSpecOps`）给 delete 加基线证据：函数新增可选第三参 `baseHashes`（`readBaseSnapshot` 的产物，`{ [path]: hash } | null`）。delete 分支仅在 `Object.prototype.hasOwnProperty.call(baseHashes, p)` 时生成；`UPLOAD_EXCLUDE_FILENAMES`（`local.yaml`）例外照常删除，保留清服务器 token 存量语义。调用点 `syncSpecTreeImpl` 把 `readBaseSnapshot` 上移到 `computeSpecOps` 之前并透传，删除原先在其后的重复读取。 不把守卫放进 `dropFollowServerUpdates`/`filterStaleUpdates`：那两个过滤器是「防旧副本回推」，只在 `!opts.forcePush` 时生效；而「本地从未见过该路径」在 forcePush 下同样不构成删除证据，守卫必须对 forcePush 一并生效，且职责上属于「生成证据」而非「回推过滤」。

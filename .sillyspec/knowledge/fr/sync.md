@@ -1135,3 +1135,87 @@ created_at: 2026-09-22T09:42:59.537Z
   confirmed_at: null
   source_change: 2026-11-28-spec-sync-guard-dead-exports
   status: active
+
+## FR-sync-067 computeSpecOps 接收基线快照，基线无该路径时不生成 delete
+变更：2026-11-30-spec-sync-delete-baseline-guard
+状态：active
+摘要：基线缺失时服务器独有路径不删
+场景正文：
+- 场景：基线缺失时服务器独有路径不删 — Given 服务器清单含 `changes/other-machine/design.md`，本地 spec 树无该文件，基线快照为 null（新克隆/未 pull 落地）；When 调用 computeSpecOps 生成上行 ops；Then ops 中不含该路径的 delete，其余 add/update/rename 不受影响
+全文：.sillyspec/changes/archive/2026-11-30-spec-sync-delete-baseline-guard/requirements.md#FR-01
+最近确认：278227a7bf97124abcfbd59ff3b12904256d11d6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-spec-sync-delete-baseline-guard:flow:测试绑定FR-01
+  tests: test/spec-sync-delete-baseline-guard.test.mjs「基线为 null 时全部 delete 抑制」 | test/spec-sync-delete-baseline-guard.test.mjs「基线缺失时服务器独有路径不生成 delete」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-spec-sync-delete-baseline-guard
+  status: active
+
+## FR-sync-068 本地确已删除（基线有、盘面无）时 delete 照常生成
+变更：2026-11-30-spec-sync-delete-baseline-guard
+状态：active
+摘要：基线有、本地删
+场景正文：
+- 场景：基线有、本地删 — Given 基线快照含 `changes/gone/design.md`，本地 spec 树无该文件，服务器清单仍含该路径；When 调用 computeSpecOps；Then ops 恰含一条该路径的 delete，base_version 为服务器 version
+全文：.sillyspec/changes/archive/2026-11-30-spec-sync-delete-baseline-guard/requirements.md#FR-02
+最近确认：278227a7bf97124abcfbd59ff3b12904256d11d6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-spec-sync-delete-baseline-guard:flow:测试绑定FR-02
+  tests: test/spec-sync-delete-baseline-guard.test.mjs「基线有且本地缺失时照常生成 delete」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-spec-sync-delete-baseline-guard
+  status: active
+
+## FR-sync-069 local.yaml 残留清理语义保留（上传排除面例外）
+变更：2026-11-30-spec-sync-delete-baseline-guard
+状态：active
+摘要：local.yaml 残留清理
+场景正文：
+- 场景：local.yaml 残留清理 — Given 服务器清单含 `local.yaml`，本地 spec 树无该文件（walk 排除），基线快照为 null；When 调用 computeSpecOps；Then ops 含 `local.yaml` 的 delete，base_version 为服务器 version
+全文：.sillyspec/changes/archive/2026-11-30-spec-sync-delete-baseline-guard/requirements.md#FR-03
+最近确认：278227a7bf97124abcfbd59ff3b12904256d11d6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-spec-sync-delete-baseline-guard:flow:测试绑定FR-03
+  tests: test/platform-spec-sync-incremental.test.mjs「服务器清单残留 local.yaml 行 → delete op」 | test/spec-sync-delete-baseline-guard.test.mjs「local.yaml 残留照常生成 delete」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-spec-sync-delete-baseline-guard
+  status: active
+
+## FR-sync-070 新增回归测试覆盖上述四态并通过
+变更：2026-11-30-spec-sync-delete-baseline-guard
+状态：active
+摘要：四态回归
+场景正文：
+- 场景：四态回归 — Given 新测试文件 test/spec-sync-delete-baseline-guard.test.mjs；When 运行 node --test 该文件与 platform-spec-sync-incremental / backlog-batch-e / junction-；Then 全部用例通过
+全文：.sillyspec/changes/archive/2026-11-30-spec-sync-delete-baseline-guard/requirements.md#FR-04
+最近确认：278227a7bf97124abcfbd59ff3b12904256d11d6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-spec-sync-delete-baseline-guard:flow:测试绑定FR-04
+  tests: test/spec-sync-delete-baseline-guard.test.mjs「四态回归全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-spec-sync-delete-baseline-guard
+  status: active
