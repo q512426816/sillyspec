@@ -17,7 +17,7 @@ import { REVIEW_CHECKLISTS } from '../src/stage-review-checklist.js'
 import { definition as brainstormDefinition } from '../src/stages/brainstorm.js'
 import { buildPlanSteps } from '../src/stages/plan.js'
 import { buildExecuteSteps } from '../src/stages/execute.js'
-// verify 阶段已退役（2026-11-26-verify-stage-retire 删除 src/stages/verify.js）——verify 键常量
+// verify 阶段已退役（2026-11-26-verify-stage-retire 删除阶段文件）——verify 键常量
 // 与快照断言保留（常量仍在），渲染面断言随阶段删除。
 
 let passed = 0
@@ -156,7 +156,7 @@ console.log('\n=== 四 stage prompt 渲染产物含全部条目字面（期望�
   assert(acceptance.prompt.includes(execBlock), 'execute prompt: 三项必查齐全（2 空格缩进序号行形态，逐字）')
   assert(acceptance.prompt.split(execBlock).length - 1 === 1, 'execute prompt: 三项块恰好出现一次（无双重渲染）')
 
-  // verify 阶段退役后渲染面断言删除（src/stages/verify.js 不存在）；常量形态断言保留（常量仍在）
+  // verify 阶段退役后渲染面断言删除（阶段文件不存在）；常量形态断言保留（常量仍在）
   assert(REVIEW_CHECKLISTS.verify[0].includes('①') && ['②', '③', '④'].every((n, i) => REVIEW_CHECKLISTS.verify[i + 1].startsWith(n)),
     'verify 四段编号形态：①嵌于首条（命中条件说明后）、②③④各段段首（照 design §6 ①~④ 分段）')
   assert(REVIEW_CHECKLISTS.verify.slice(0, 3).every(it => it.endsWith('；')) && REVIEW_CHECKLISTS.verify[3].endsWith('。'),

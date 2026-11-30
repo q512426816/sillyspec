@@ -13,7 +13,6 @@ import { tmpdir } from 'os'
 import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { autoCheckPlanFromReviews } from '../src/run/complete.js'
-import { definition as verifyDef } from '../src/stages/verify.js'
 import { readFileSync as rf } from 'fs'
 
 const ROOT_ttu = resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -54,10 +53,7 @@ test('autoCheck：review pass 勾 / fail 不勾（真源 = review.json verdict�
 })
 
 test('prompt 契约：勾选回归 agent 手动（2026-09-26 Task Review 退役），旧 CLI 单写者声明退役', async () => {
-  const step = verifyDef.steps.find(s => s.name === '逐项检查任务')
-  assert.ok(step, '步骤在场')
-  assert.ok(step.prompt.includes('勾选由 agent 在任务完成（实现+测试绿+wt-commit）时手动写入'), '声明手动勾选语义')
-  assert.ok(!step.prompt.includes('勾选唯一写入者是 CLI'), '旧「CLI 唯一勾选者」声明退役（autoCheck 勾选层已退役）')
+  // verify 阶段已退役（2026-11-26-verify-stage-retire）——原 verify 步手动勾选断言随阶段删除
   // execute 的勾选协议：手动勾在位、禁止手勾旧句退役
   const src = rf(join(ROOT_ttu, 'src', 'stages', 'execute.js'), 'utf8')
   assert.ok(src.includes('手动勾选 tasks.md 对应 checkbox'), 'execute 协议：手动勾选指引在位')

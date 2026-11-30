@@ -161,7 +161,7 @@ console.log('\n=== blast-surface：声明面解析与装载 ===\n')
     { prefixes: ['src/friction-ledger.js', 'src/worktree.js', 'src/progress/'], tier: 'S3', evidence: true },
     { prefixes: ['src/stage-contract.js', 'src/verify-probes.js', 'src/probe7-anchor-check.js', 'src/ceremony-tier.js', 'src/run/gates.js'], tier: 'S2' },
   ]
-  const apiMatrix = ['src/stage-contract.js', 'src/verify-probes.js', 'src/probe7-anchor-check.js', 'src/index.js', 'src/stages/verify.js', 'templates/prompts/verify-probes.md', 'test/api-coverage-matrix.test.mjs', 'test/acceptance-matrix-probe.test.mjs']
+  const apiMatrix = ['src/stage-contract.js', 'src/verify-probes.js', 'src/probe7-anchor-check.js', 'src/index.js', 'templates/prompts/verify-probes.md', 'test/api-coverage-matrix.test.mjs', 'test/acceptance-matrix-probe.test.mjs']
   const am = resolveBlastSurfaces(apiMatrix, decls)
   assert(am.tier === 'S2' && am.evidence === false, `D-010 验收：api-matrix 类文件面 → S2 无 evidence（实际 ${am.tier}/${am.evidence}）`)
   const session = resolveBlastSurfaces(['src/friction-ledger.js', 'src/progress/x.js'], decls)

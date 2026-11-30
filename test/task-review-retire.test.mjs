@@ -62,21 +62,21 @@ test('② complete.js 生成侧停写（批量完成与代码证据核验保留�
 
 test('③ 勾选迁移文案钉（手动勾选语义在场，旧自动勾选条款退役）', () => {
   const exec = read('src/stages/execute.js')
-  const verify = read('src/stages/verify.js')
+  // verify 阶段已退役（2026-11-26-verify-stage-retire）——原 verify 步口径句断言随阶段删除
   // 新语义
   assert.ok(exec.includes('手动勾选 tasks.md 对应 checkbox'), 'execute 指引：手动勾选在位')
   assert.ok(exec.includes('完成=实现+测试绿+wt-commit 即勾'), 'execute 指引：完成判定三要素（实现+测试绿+wt-commit）')
-  assert.ok(verify.includes('勾选由 agent 在任务完成（实现+测试绿+wt-commit）时手动写入'), 'verify 逐项检查步：手动勾选口径句')
   // 旧条款退役
   assert.ok(!exec.includes('禁止手动勾选 tasks.md 的 checkbox'), '旧「禁止手动勾选」退役')
   assert.ok(!exec.includes('checkbox 由 CLI 自动勾选'), '旧「CLI 自动勾选」句退役')
   assert.ok(!exec.includes('写 review.json 即可'), '旧「写 review.json 即可」句退役')
   assert.ok(!exec.includes('### Task Review Gate'), 'Task Review Gate 指引段已删')
-  // 降级自审句收敛（豁免声明句在场）
+  // 降级自审句收敛（豁免声明句在场）——plan.js 已模板化为 {{include: review-unsupervised-exempt}}，
+  // 字面或 include 任一形态均视为在场（存量对齐：模板内容本身含 review-unsupervised.md）
   for (const f of ['src/stages/brainstorm.js', 'src/stages/plan.js', 'src/stages/execute.js']) {
     const t = read(f)
     assert.ok(!t.includes('主代理切换为审查者角色自审替代'), `${f} 旧降级自审句已删`)
-    assert.ok(t.includes('review-unsupervised.md'), `${f} 豁免声明句在场`)
+    assert.ok(t.includes('review-unsupervised.md') || t.includes('{{include: review-unsupervised-exempt}}'), `${f} 豁免声明句在场（字面或 include 模板）`)
   }
   // 跨仓回收段
   assert.ok(exec.includes('手动勾选 tasks.md 对应 checkbox（完成=实现+测试绿+wt-commit 即勾，同 thin 工作单元语义）'), '跨仓回收段手动勾选句在位')
