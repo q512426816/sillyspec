@@ -206,3 +206,66 @@ created_at: 2026-10-13T16:20:31.476Z
   confirmed_at: null
   source_change: 2026-11-04-junction-guard-rename-content
   status: active
+
+## FR-progress-011 progress 新增 readChangeModifiedTs 与 _writeOptimistic，completeStep 各写点改乐观写，锚变化即拒绝并 exit 1
+变更：2026-11-30-complete-write-cas
+状态：active
+摘要：长门窗口内并行推进
+场景正文：
+- 场景：长门窗口内并行推进 — Given 会话 A 持有旧快照，会话 B 在 A 的实测窗口内推进了另一步；When A 写回；Then 写回被拒（exit 1），B 的推进保持不变
+全文：.sillyspec/changes/archive/2026-11-30-complete-write-cas/requirements.md#FR-01
+最近确认：848c7c33c46afce4129ed91f988d2b28513ebd4a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-complete-write-cas:flow:测试绑定FR-01
+  tests: test/progress-write-cas.test.mjs「锚变化拒绝写入且保留并行推进」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-complete-write-cas
+  status: active
+
+## FR-progress-012 并发复现：A 持旧快照、B 推进后 A 写回被拒且 B 的推进保留
+变更：2026-11-30-complete-write-cas
+状态：active
+摘要：CAS 拒绝
+场景正文：
+- 场景：CAS 拒绝 — Given A anchor=T0 快照未含 B 的推进；When B 写回后 A 以 T0 调用 _writeOptimistic；Then ok:false 且 DB 保留 B 的推进
+全文：.sillyspec/changes/archive/2026-11-30-complete-write-cas/requirements.md#FR-02
+最近确认：848c7c33c46afce4129ed91f988d2b28513ebd4a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-complete-write-cas:flow:测试绑定FR-02
+  tests: test/progress-write-cas.test.mjs「A 旧锚写入被拒」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-complete-write-cas
+  status: active
+
+## FR-progress-013 新增回归测试并跑绿，既有 complete/progress 测试面全绿
+变更：2026-11-30-complete-write-cas
+状态：active
+摘要：回归面
+场景正文：
+- 场景：回归面 — Given 本变更改动 src/progress.js 与 src/run/complete.js 的写入面；When 运行相关测试；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-complete-write-cas/requirements.md#FR-03
+最近确认：848c7c33c46afce4129ed91f988d2b28513ebd4a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-complete-write-cas:flow:测试绑定FR-03
+  tests: test/db-concurrency.test.mjs「DB 并发既有面」 | test/preview-progress.test.mjs「progress 既有面」 | test/progress-write-cas.test.mjs「同命令新锚续用」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-complete-write-cas
+  status: active
