@@ -553,3 +553,12 @@ supersedes：D-004@v1
 文件：src/run/complete-handlers.js, test/flow-epilogue-doc-tracking.test.mjs
 最近确认：deade0a345bc7722329780781c67e076b72ccf97
 理由：`archiveNarrowedGitAdd` 的 docs 侧三态改为：有 module-impact「## 更新结果」表 → 逐文件精确 add（不变）；表在无 done 行 → 精确空集零 add（不变）；**无表/文件缺失/读取异常 → 不 add docs 面**（原为目录级整树 add）。根因是 flow 轻量道不产 module-impact.md，恒走回退分支，目录级 add 每次收口都夹带并行会话/旧残留 docs（2026-11-30 第五次实证：dashboard 7 份 + SillyHub 1 份 scan 文档被扫入）。放弃「用 deriveFlowDeliverableFace 的 docsIncrement 作回退清单」——它来自 baseline..HEAD + 全仓 dirty，仍含并行会话的 docs 改动，同样夹带。flow 道无 docs 声明时本变更通常无 docs 产物；确有需要时 warning 已列出清单供手动精确 add。
+
+## D-runtime-041@v1 2026-11-30-archive-impact-table-warning——`archiveNarrowedGitAdd` 的 docs 侧判定引入「文件存在性」与「表存在性」两维：module-impact.md 不存在（flow 道
+状态：implemented
+变更：2026-11-30-archive-impact-table-warning
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-archive-impact-table-warning/design.md
+文件：src/run/complete-handlers.js, test/flow-epilogue-doc-tracking.test.mjs
+最近确认：8843e3f24f4798ea5b7db838109c4a1a78de4b79
+理由：`archiveNarrowedGitAdd` 的 docs 侧判定引入「文件存在性」与「表存在性」两维：module-impact.md 不存在（flow 道常态）→ 静默零 add；存在但无「## 更新结果」段（archive 道 agent 漏填）→ warning 提示补表或手动精确 add、仍零 add；存在且有表 → 逐文件精确 add。区分两维是为了避免 flow 道每次收口刷 warning，只在 archive 道真漏填时告警。

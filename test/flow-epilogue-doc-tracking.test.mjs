@@ -72,6 +72,28 @@ test('archiveNarrowedGitAdd 无 module-impact 声明面时不 add docs 面（防
   assert.ok(!staged.some(p => p.replace(/\\/g, '/').startsWith('.sillyspec/docs/')), `无声明面时 docs 面零暂存，实际 ${JSON.stringify(staged)}`)
 })
 
+test('module-impact 存在但无更新结果表 → warning 且不 add', () => {
+  const cwd = fx(); initRepo(cwd)
+  const destDir = join(cwd, '.sillyspec', 'changes', 'archive', '2026-11-30-w')
+  mkdirSync(destDir, { recursive: true })
+  // 骨架/未填表形态（无「## 更新结果」段）
+  writeFileSync(join(destDir, 'module-impact.md'), '# 模块影响\n\n（骨架，未填表）\n')
+  const otherDocs = join(cwd, '.sillyspec', 'docs', 'p', 'scan')
+  mkdirSync(otherDocs, { recursive: true })
+  writeFileSync(join(otherDocs, 'A.md'), 'x')
+
+  const warns = []
+  const origWarn = console.warn
+  console.warn = (...a) => warns.push(a.join(' '))
+  try {
+    const r = archiveNarrowedGitAdd({ cwd, specBase: join(cwd, '.sillyspec'), destDir, destName: '2026-11-30-w', extraDocs: [], docTracking: 'platform' })
+    assert.equal(r.docsAdded, null)
+    assert.ok(warns.some(w => w.includes('module-impact.md 存在但无')), `应告警「module-impact.md 存在但无」，实际 ${JSON.stringify(warns)}`)
+  } finally { console.warn = origWarn }
+  const staged = git(cwd, ['diff', '--cached', '--name-only']).split('\n').map(s => s.trim()).filter(Boolean)
+  assert.ok(!staged.some(p => p.replace(/\\/g, '/').startsWith('.sillyspec/docs/')), `docs 零暂存，实际 ${JSON.stringify(staged)}`)
+})
+
 test('FR-02② archiveNarrowedGitAdd platform 短路：changes 面不入暂存、knowledge 面照常', () => {
   const cwd = fx(); initRepo(cwd)
   const destDir = join(cwd, '.sillyspec', 'changes', 'archive', '2026-11-27-x')

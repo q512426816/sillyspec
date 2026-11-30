@@ -689,8 +689,9 @@ export function archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraD
   }
 
   // docs 侧：module-impact「更新结果」done 行 → 精确文件集。
-  // 三态（对齐修复④要求）：
-  //   - module-impact.md 无「## 更新结果」段 / 文件缺失 / 读取异常 → docPaths=null → 回退目录级
+  // 四态（存在性 × 表存在性）：
+  //   - 文件不存在（flow 轻量道常态）→ docPaths=null → 静默零 add
+  //   - 存在但无「## 更新结果」段（archive 道 agent 漏填）→ warning 提示补表/手动 add，零 add
   //   - 表在但无 done 行（全 skipped / 只有表头）→ 精确空集 → docs 面零 add（不回退——
   //     本变更声明了不同步，目录级扫入他者文件才是错）
   //   - 表在有 done 行 → 逐文件精确 add
@@ -702,11 +703,13 @@ export function archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraD
       // 段存在性判定与 extractDoneDocTargets/extractPendingDocSyncRows 同一标题正则口径
       if (/^#{2,3}\s*更新结果\s*$/m.test(content.replace(/\r\n/g, '\n'))) {
         docPaths = resolveArchiveDocAddPaths(cwd, specBase, extractDoneDocTargets(content))
+      } else {
+        console.warn(`⚠️ module-impact.md 存在但无「## 更新结果」表——docs 面无法精确暂存（agent 漏填表？补表后重跑收口，或按下方清单手动精确 add）`)
       }
     }
   } catch (e) {
     docPaths = null
-    console.warn(`⚠️ 归档 docs 精确 add 目标提取失败（${e && e.message ? e.message : e}）——回退目录级 .sillyspec/docs/ add`)
+    console.warn(`⚠️ 归档 docs 精确 add 目标提取失败（${e && e.message ? e.message : e}）——docs 面不自动暂存，请手动精确 add`)
   }
   if (Array.isArray(docPaths)) {
     for (const batch of chunkPaths(docPaths)) {

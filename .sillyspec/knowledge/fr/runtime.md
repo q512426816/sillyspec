@@ -2966,3 +2966,67 @@ superseded_by：FR-cli-entry-102
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-11-30-archive-docs-add-precise/requirements.md#FR-04
 最近确认：deade0a345bc7722329780781c67e076b72ccf97
+
+## FR-runtime-172 module-impact.md 存在但无「## 更新结果」段时 archiveNarrowedGitAdd 输出 warning，且 docs 面不 add
+变更：2026-11-30-archive-impact-table-warning
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-impact-table-warning/requirements.md#FR-01
+最近确认：8843e3f24f4798ea5b7db838109c4a1a78de4b79
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-impact-table-warning:flow:测试绑定FR-01
+  tests: test/flow-epilogue-doc-tracking.test.mjs「module-impact 存在但无更新结果表 → warning 且不 add」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-impact-table-warning
+  status: active
+
+## FR-runtime-173 module-impact.md 不存在（flow 道）时零 warning 零 add（现状不变）
+变更：2026-11-30-archive-impact-table-warning
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-impact-table-warning/requirements.md#FR-02
+最近确认：8843e3f24f4798ea5b7db838109c4a1a78de4b79
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-impact-table-warning:flow:测试绑定FR-02
+  tests: test/flow-epilogue-doc-tracking.test.mjs「archiveNarrowedGitAdd 无 module-impact 声明面时不 add docs 面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-impact-table-warning
+  status: active
+
+## FR-runtime-174 有「## 更新结果」表时逐文件精确 add（不变）
+变更：2026-11-30-archive-impact-table-warning
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-impact-table-warning/requirements.md#FR-03
+最近确认：8843e3f24f4798ea5b7db838109c4a1a78de4b79
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-impact-table-warning:flow:测试绑定FR-03
+  tests: test/flow-epilogue-doc-tracking.test.mjs「FR-02② archiveNarrowedGitAdd platform 短路」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-impact-table-warning
+  status: active
+
+## FR-runtime-175 新增/扩展测试覆盖上述三分支并跑绿
+变更：2026-11-30-archive-impact-table-warning
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-archive-impact-table-warning/requirements.md#FR-04
+最近确认：8843e3f24f4798ea5b7db838109c4a1a78de4b79
