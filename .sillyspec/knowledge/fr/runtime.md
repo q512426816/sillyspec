@@ -2448,3 +2448,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-auto-done-stage-completed-guard
   status: active
+
+## FR-runtime-146 三处写全部改 writeAtomicSync，任何时刻读者只看到旧或完整新文件、无 .tmp 残留
+变更：2026-11-30-platform-pointer-atomic-write
+状态：active
+摘要：三写原子
+场景正文：
+- 场景：三写原子 — Given 合法平台参数与可写目录；When 调用 writePlatformPointer；Then 三个文件均为完整可解析 JSON，且目录内无 `*.tmp` 残留
+全文：.sillyspec/changes/archive/2026-11-30-platform-pointer-atomic-write/requirements.md#FR-01
+最近确认：46fce5f01bdace4d8902c026061b8b0d49d7d6c7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-platform-pointer-atomic-write:flow:测试绑定FR-01
+  tests: test/platform-pointer-atomic-write.test.mjs「三文件有效且无 tmp 残留」 | test/platform-pointer-atomic-write.test.mjs「源码契约：三写均为 writeAtomicSync」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-platform-pointer-atomic-write
+  status: active
+
+## FR-runtime-147 写失败时既有文件保持可解析，函数返回 false 不抛
+变更：2026-11-30-platform-pointer-atomic-write
+状态：active
+摘要：声明路径被目录占用
+场景正文：
+- 场景：声明路径被目录占用 — Given `.sillyspec-platform-managed` 位置已存在同名目录；When 调用 writePlatformPointer；Then 返回 false，其余文件仍可 JSON.parse
+全文：.sillyspec/changes/archive/2026-11-30-platform-pointer-atomic-write/requirements.md#FR-02
+最近确认：46fce5f01bdace4d8902c026061b8b0d49d7d6c7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-platform-pointer-atomic-write:flow:测试绑定FR-02
+  tests: test/platform-pointer-atomic-write.test.mjs「声明路径被目录占用时返回 false 且文件仍可解析」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-platform-pointer-atomic-write
+  status: active
+
+## FR-runtime-148 新增回归测试（源码契约 + 行为 + 失败非破坏）并跑绿
+变更：2026-11-30-platform-pointer-atomic-write
+状态：active
+摘要：三态回归
+场景正文：
+- 场景：三态回归 — Given 新测试文件 platform-pointer-atomic-write.test.mjs；When 运行该测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-platform-pointer-atomic-write/requirements.md#FR-03
+最近确认：46fce5f01bdace4d8902c026061b8b0d49d7d6c7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-platform-pointer-atomic-write:flow:测试绑定FR-03
+  tests: test/platform-pointer-atomic-write.test.mjs「三态回归全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-platform-pointer-atomic-write
+  status: active

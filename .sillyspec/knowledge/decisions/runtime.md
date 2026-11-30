@@ -463,3 +463,12 @@ supersedes：D-004@v1
 文件：src/run/command.js, test/auto-done-stage-completed-guard.test.mjs
 最近确认：85d8f02b2e63d7d9e54149ce4960938640dd1677
 理由：`run/command.js` 的 auto 分支在 `completeStep(Burst)` 之后新增导出判定 `shouldAutoAdvance(result)`：`Boolean(result) && result.stageCompleted !== false`。原实现只判 `!result`——`completeStep` 在 stale 阻断（`complete.js:776` 返回 `{stageCompleted:false, staleBlocked:true}`）与等待中（`hasWaiting`）等路径均返回对象而非空值，auto 随之打印“advanced”、把 `currentStage` 写成下一阶段，validators/阶段完成门整段跳过。判定抽函数便于直测三态。
+
+## D-runtime-031@v1 2026-11-30-platform-pointer-atomic-write——`src/run/shared.js` 引入 `writeAtomicSync`（`../fs-atomic.js`），`writePlatformPointe
+状态：implemented
+变更：2026-11-30-platform-pointer-atomic-write
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-platform-pointer-atomic-write/design.md
+文件：src/run/shared.js, test/platform-pointer-atomic-write.test.mjs
+最近确认：46fce5f01bdace4d8902c026061b8b0d49d7d6c7
+理由：`src/run/shared.js` 引入 `writeAtomicSync`（`../fs-atomic.js`），`writePlatformPointer` 的三处 `writeFileSync` 全部替换为 `writeAtomicSync`：读者（`checkPlatformManaged`、`resolvePlatformSpecDir`、progress 指针解析）任何时刻只会看到旧文件或完整新文件，不再读到半截 JSON 导致平台命令硬失败；失败仍走既有 try/catch 返回 false（不抛），已写文件保持完整。
