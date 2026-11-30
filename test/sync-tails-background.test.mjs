@@ -6,10 +6,10 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { enqueueAgentLogPush } from '../src/agent-session-log.js'
+import { enqueueAgentLogPush, recordAgentLogInvocation, AGENT_LOG_ENV_OVERRIDE, AGENT_LOG_ARTIFACT_FILENAME } from '../src/agent-session-log.js'
 import { triggerStepStartSync } from '../src/run/shared.js'
 
 const roots = []
@@ -28,6 +28,28 @@ test('T1 agent-log 推送入队非阻塞：挂起 fetch 也不拖住调用方', 
   assert.ok(elapsed < 100, `入队应立即返回（实际 ${elapsed}ms）`)
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(captured, true, 'push 已发起（异步）')
+})
+
+test('T1b record(background:true) 端口：入队不阻塞且本地留底已落盘', async () => {
+  const cwd = mk()
+  const specBase = join(cwd, '.sillyspec')
+  mkdirSync(specBase, { recursive: true })
+  writeFileSync(join(specBase, 'local.yaml'), 'platform:\n  url: http://hub.test\n  token: tok\n')
+  const home = mk()
+  const log = join(home, 'a.jsonl')
+  writeFileSync(log, '{}\n')
+  const savedFetch = globalThis.fetch
+  globalThis.fetch = () => new Promise(() => {}) // 平台黑洞
+  try {
+    const t0 = Date.now()
+    const r = await recordAgentLogInvocation({ cwd, specBase, homeDir: home, env: { [AGENT_LOG_ENV_OVERRIDE]: log }, background: true })
+    const elapsed = Date.now() - t0
+    assert.equal(r && r.reason, 'background', 'background 端口返回 reason=background')
+    assert.ok(elapsed < 800, `登记不阻塞（实际 ${elapsed}ms）`)
+    assert.ok(existsSync(join(specBase, '.runtime', AGENT_LOG_ARTIFACT_FILENAME)), '本地留底已落盘')
+  } finally {
+    globalThis.fetch = savedFetch
+  }
 })
 
 test('T2 stepStart：bg spawned/coalesced 零内联；spawn 异常降级内联一次', async () => {

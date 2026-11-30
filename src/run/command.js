@@ -983,6 +983,8 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
       platformOpts,
       specBase,
       context: agentLogContext,
+      // 2026-11-30-sync-tails-background：命令入口要求后台上报（本地留底已同步落盘）
+      background: true,
       // 只记 flag 名不记值（--output 等 flag 值是 agent 工作文本，不进产物）
       command: [stageName, ...flags.filter(t => typeof t === 'string' && t.startsWith('--'))].join(' '),
     })

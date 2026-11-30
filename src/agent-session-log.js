@@ -1133,7 +1133,7 @@ export function readAgentLogArtifact(runtimeRoot) {
  * @returns {Promise<{artifactPath:string, detected:number, latestLogPath:string|null, isNew:boolean, pushed:boolean|null}|null>}
  *   null = 未探测到 / 失败（调用方无需区分）
  */
-export async function recordAgentLogInvocation({ cwd, invokedCwd, platformOpts = {}, specBase, command, context = {}, env, homeDir, now, windowMs } = {}) {
+export async function recordAgentLogInvocation({ cwd, invokedCwd, platformOpts = {}, specBase, command, context = {}, env, homeDir, now, windowMs, background = false } = {}) {
   try {
     if (!cwd || !specBase) return null;
     const cwdCandidates = [...new Set([invokedCwd, cwd].filter(Boolean))];
@@ -1262,24 +1262,25 @@ export async function recordAgentLogInvocation({ cwd, invokedCwd, platformOpts =
     const payloadEntries = merged.entries.filter(e => ownPaths.has(e.log_path));
     let push = { pushed: null, reason: 'no-own-entries' };
     if (payloadEntries.length > 0) {
-      // 2026-11-30-sync-tails-background：本地留底已落盘，HTTP 推送入队不阻塞 run 返回
-      //（平台慢/黑洞时此前每条命令最多 +5s）。失败由 pushAgentLogToPlatform 经噪音闸留痕。
-      enqueueAgentLogPush({
-        specBase,
-        env: env || process.env,
-        payload: {
-          schema_version: AGENT_LOG_SCHEMA_VERSION,
-          pushed_at: nowIso,
-          agent_cwd: toPosix(invokedCwd || cwd),
-          workspace_id: platformOpts.workspaceId ?? null,
-          scan_run_id: platformOpts.scanRunId ?? null,
-          // body 级会话关联键（run 所属平台会话唯一；非空才带，schema_version 保持 1 纯可选增量）
-          ...(hubSessionId ? { hub_session_id: hubSessionId } : {}),
-          // entries 各自带 entry 级 ctx（change_key/quick_id，随 entry 持久化的原值或本次 run 的新值）
-          entries: payloadEntries,
-        },
-      });
-      push = { pushed: null, reason: 'background' };
+      const payload = {
+        schema_version: AGENT_LOG_SCHEMA_VERSION,
+        pushed_at: nowIso,
+        agent_cwd: toPosix(invokedCwd || cwd),
+        workspace_id: platformOpts.workspaceId ?? null,
+        scan_run_id: platformOpts.scanRunId ?? null,
+        // body 级会话关联键（run 所属平台会话唯一；非空才带，schema_version 保持 1 纯可选增量）
+        ...(hubSessionId ? { hub_session_id: hubSessionId } : {}),
+        // entries 各自带 entry 级 ctx（change_key/quick_id，随 entry 持久化的原值或本次 run 的新值）
+        entries: payloadEntries,
+      };
+      if (background) {
+        // 2026-11-30-sync-tails-background：CLI 命令入口显式要求后台——本地留底已落盘，HTTP
+        // 推送入队不阻塞 run 返回（平台慢/黑洞时每条命令最多 +5s）。库默认同步（零回归）。
+        enqueueAgentLogPush({ specBase, env: env || process.env, payload });
+        push = { pushed: null, reason: 'background' };
+      } else {
+        push = await pushAgentLogToPlatform({ specBase, env: env || process.env, payload });
+      }
     } else {
       debugLog('无 own 留底条目（D-007 推送收敛），跳过上报');
     }
@@ -1290,6 +1291,7 @@ export async function recordAgentLogInvocation({ cwd, invokedCwd, platformOpts =
       latestLogPath: latest ? latest.log_path : null,
       isNew,
       pushed: push.pushed,
+      reason: push.reason,
     };
   } catch (e) {
     console.warn(`[agent-log] 登记失败（忽略，不影响主流程）: ${e && e.message ? e.message : e}`);
