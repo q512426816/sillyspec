@@ -449,3 +449,12 @@ supersedes：D-009@v1
 文件：src/flow-parity.js, src/flow-preflight.js, src/flow.js, test/freeze-declared-governance-face.test.mjs
 最近确认：c850005a5aa07f85793accc4d16c1cbfc1d05851
 理由：在 `src/flow-parity.js` 的 `filterCommittedFace` 增加可选 `opts.declaredPaths`：先归一化 design 文件变更清单（正斜杠、剥 `NEW:`），工具治理路径（`.claude/**` 等）只在被声明命中时保留，未声明仍按原逻辑剔除；同时把 `.sillyspec/docs/**` 从「无条件保留」改为按 `isForeignByCommit` 归属过滤——纯他侧提交剔除，本变更提交/令牌提交/归属不明保留。调用面三处传入声明面：`src/flow.js` 的 flow done patch 子步（把原本稍后才解析的 `_declaredFace` 前移复用）、`src/flow.js` 的 `flow diff` 活跃态视图、`src/flow-preflight.js` 的预检镜像。选择声明优先而非按仓豁免（dogfood 识别）：声明是显式意图、作用域最小，且不会改变未声明脚手架噪音的既有剔除语义。
+
+## D-cli-entry-035@v1 2026-11-30-runtime-root-passthrough——flow CLI 层：`cmdFlowStart` 调用对象补 `runtimeRootOpt`；status 的 `rrStatus`、amend-draft
+状态：implemented
+变更：2026-11-30-runtime-root-passthrough
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-runtime-root-passthrough/design.md
+文件：src/flow.js, src/run/complete.js, test/runtime-root-passthrough.test.mjs
+最近确认：dcb17d9a55667ab97245653fe84d1ad26915f5b1
+理由：flow CLI 层：`cmdFlowStart` 调用对象补 `runtimeRootOpt`；status 的 `rrStatus`、amend-draft 的 `runtimeRoot` 改 `resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)`；`cmdFlowApprove` 增加 `runtimeRootOpt` 参数并透传给 `computeSpecFaceChecks`（其已支持 runtimeRootOpt）。complete.js：`_completeStepInner` 与 `continueStep` 内定义 `runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)`，user-inputs.md、stage/wave 会话账本与其目录创建改落 runtimeRoot。

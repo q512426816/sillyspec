@@ -13249,3 +13249,66 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-30-freeze-declared-governance-face
   status: active
+
+## FR-cli-entry-705 start/status/amend-draft/approve 全链透传 --runtime-root，ledger 读写同源
+变更：2026-11-30-runtime-root-passthrough
+状态：active
+摘要：CLI 级同源
+场景正文：
+- 场景：CLI 级同源 — Given 临时项目带 .sillyspec，指定 --runtime-root rt-x；When flow start 后 flow approve 同带 --runtime-root；Then ledger 落在 rt-x/state 且 approve 读到 ledger 做真校验（未填文档即拒收 exit 1，不降级）
+全文：.sillyspec/changes/archive/2026-11-30-runtime-root-passthrough/requirements.md#FR-01
+最近确认：dcb17d9a55667ab97245653fe84d1ad26915f5b1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-root-passthrough:flow:测试绑定FR-01
+  tests: test/runtime-root-passthrough.test.mjs「flow start/approve 与 --runtime-root 同源（ledger 不在 specBase/.runtime）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-root-passthrough
+  status: active
+
+## FR-cli-entry-706 complete.js 的 user-inputs 与 stage-session-ledger 落 resolveRuntimeRoot 口径
+变更：2026-11-30-runtime-root-passthrough
+状态：active
+摘要：源码契约
+场景正文：
+- 场景：源码契约 — Given complete.js 两处 run 期产物落点；When 检查实现；Then 均以 runtimeRoot 变量写入且不存在 specBase/.runtime 硬编码
+全文：.sillyspec/changes/archive/2026-11-30-runtime-root-passthrough/requirements.md#FR-02
+最近确认：dcb17d9a55667ab97245653fe84d1ad26915f5b1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-root-passthrough:flow:测试绑定FR-02
+  tests: test/runtime-root-passthrough.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-root-passthrough
+  status: active
+
+## FR-cli-entry-707 新增回归（CLI 级 ledger 落点 + 源码契约）并跑绿 flow/complete 相关测试面
+变更：2026-11-30-runtime-root-passthrough
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/runtime-root-passthrough.test.mjs；When 运行该测试与 flow-protocol、flow-draft 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-runtime-root-passthrough/requirements.md#FR-03
+最近确认：dcb17d9a55667ab97245653fe84d1ad26915f5b1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-root-passthrough:flow:测试绑定FR-03
+  tests: test/flow-protocol.test.mjs「flow 协议既有面」 | test/runtime-root-passthrough.test.mjs「同源与契约两态」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-root-passthrough
+  status: active
