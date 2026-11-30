@@ -6009,3 +6009,67 @@
   confirmed_at: null
   source_change: 2026-11-30-deps-batches-runner-flags-wire
   status: active
+
+## FR-core-engine-318 全历史一次 git log 索引（%x1e/%x1f 分隔）并按变更名分桶，进程内按 refs 指纹缓存
+变更：2026-11-30-fr-index-history-batch
+状态：active
+摘要：多变更分桶；新提交失效重取
+场景正文：
+- 场景：多变更分桶 — Given 仓内两次提交分别点名变更 A/B、一次匿名提交；When 分别以 A/B/不存在变更名取覆盖面；Then A/B 各自只拿到本变更提交的文件集合，不存在变更名为空
+- 场景：新提交失效重取 — Given 已取过变更 C 的覆盖面（索引已缓存）；When 仓内新增一条点名 C 的提交后再次取用；Then 覆盖面包含新提交的文件（缓存按 refs 指纹失效重建）
+全文：.sillyspec/changes/archive/2026-11-30-fr-index-history-batch/requirements.md#FR-01
+最近确认：85266f096db15979eec692e082e489f12f25de3c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-fr-index-history-batch:flow:测试绑定FR-01
+  tests: test/fr-index-history-batch.test.mjs「一次索引按变更名分桶：多变更互不串台，无匹配为空」 | test/fr-index-history-batch.test.mjs「新提交后指纹失效重取（缓存不陈旧）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-fr-index-history-batch
+  status: active
+
+## FR-core-engine-319 源1/2 已有覆盖文件时跳过 git；索引失败 fail-soft 为空
+变更：2026-11-30-fr-index-history-batch
+状态：active
+摘要：design 交付表在场
+场景正文：
+- 场景：design 交付表在场 — Given 归档目录 design.md 含交付表、历史提交还触及额外文件；When 取用该变更覆盖面；Then 返回值只含设计交付表文件（不并入历史面）
+全文：.sillyspec/changes/archive/2026-11-30-fr-index-history-batch/requirements.md#FR-02
+最近确认：85266f096db15979eec692e082e489f12f25de3c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-fr-index-history-batch:flow:测试绑定FR-02
+  tests: test/fr-index-history-batch.test.mjs「源1（design 交付表）在场时短路，不并入历史面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-fr-index-history-batch
+  status: active
+
+## FR-core-engine-320 新增回归：多变更分桶 / 无匹配为空 / git 新提交后缓存失效重取
+变更：2026-11-30-fr-index-history-batch
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/fr-index-history-batch.test.mjs；When 运行该测试与 fr-regress-cap-drop 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-fr-index-history-batch/requirements.md#FR-03
+最近确认：85266f096db15979eec692e082e489f12f25de3c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-fr-index-history-batch:flow:测试绑定FR-03
+  tests: test/fr-index-history-batch.test.mjs「多变更分桶 / 短路 / 失效三态全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-fr-index-history-batch
+  status: active

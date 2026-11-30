@@ -138,3 +138,4 @@
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
 | 2026-11-29 | 2026-11-29-verify-deadcode-cleanup | 清理 verify 退役死码：删死函数与死模板 |
 | 2026-11-30 | 2026-11-30-deps-batches-runner-flags-wire | 依赖批组卷接通 runner flags |
+| 2026-11-30 | 2026-11-30-fr-index-history-batch | FR 覆盖面改批量历史索引 |

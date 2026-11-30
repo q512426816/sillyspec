@@ -893,3 +893,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/verify-postcheck.js, test/deps-batches-runner-flags.test.mjs
 最近确认：c119072c7585956dcd9b79d4bf358c6e3df42579
 理由：`buildDepsBatches` 增加 `specBase = null` 参数并改为导出（直测先例：`readRunnerFlags` 同款）。三处接线：`runModuleSubset`（已有 specBase）在 3988 调用点传入；`runTraceResidual` 与 `runTraceResidualInner` 增加 `specBase` 参数并在 3691 调用点传入，`runVerifyTestCheck` 在 3764 调用 `runTraceResidual` 时透传自己的 `specBase`。函数体内 `readRunnerFlags(specBase)` 从此读到真实配置：`flagsSuffix('js')` 注入 jsNative 批、`runner_flags.py` 追加到 py 组命令尾、`flagsSuffix('jsx')` 注入 jsx 批——与既有注释承诺一致。
+
+## D-core-engine-071@v1 2026-11-30-fr-index-history-batch——`frCoverageFiles` 的源3 从「每变更一次 `git log --all --grep <名>`」改为「一次 `git log --all --
+状态：implemented
+变更：2026-11-30-fr-index-history-batch
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-fr-index-history-batch/design.md
+文件：src/fr-index.js, test/fr-index-history-batch.test.mjs
+最近确认：85266f096db15979eec692e082e489f12f25de3c
+理由：`frCoverageFiles` 的源3 从「每变更一次 `git log --all --grep <名>`」改为「一次 `git log --all --name-only --pretty=format:%x1e%B%x1f` 建全历史块索引，进程内按 refs 指纹缓存」：`buildGitHistoryIndex` 产 `{ sig, blocks:[{message, files}] }`，`historyIndexFor` 以 `git rev-parse --all` 为缓存键（refs 前进即重建），`coverageFromHistory` 按「消息含变更名」子串分桶对齐旧 `--grep` 口径。另按审查建议：源1（design 交付表）/源2（change-patch.json）已有文件即短路，历史面只作缺省恢复。 不做「一次 spawn 后按 --grep 多模式」：`--grep` 多模式会改变并集语义；块索引同一次 IO 且可分桶复用，语义更直白。
