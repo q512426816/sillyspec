@@ -431,3 +431,12 @@ supersedes：D-009@v1
 文件：src/flow.js, test/flow-autobind-runtime-root.test.mjs
 最近确认：7633be02e0cf74a68f4eac00b50d90e46e30a331
 理由：把 `cmdFlowDone` ledger 子步里的自动补全块抽为导出函数 `autoFillRequirementBindings({ runtimeRoot, changeDir })`：读取 `<runtimeRoot>/verify-runs/*/test-result.json`（最近 3 个 run）的 command，正则提取测试文件；补 v1 槽（`<!--AGENT:测试绑定` 后的空行）与 v2 待填行（`FR-NN: （待填…）`），原子写回 requirements.md 并返回补全数（0 = 无可补）。调用侧改为传入命令已解析的 `runtimeRoot`（原为未声明 `platformOpts`，ReferenceError 被 fail-soft 吞掉导致整块永不执行）。
+
+## D-cli-entry-033@v1 2026-11-30-index-arg-sanitize——在三个 CLI 入口补与同族一致的消毒：`task` 分支在 `--change` 判空后调用 `assertSafeChangeName(tChange, '
+状态：implemented
+变更：2026-11-30-index-arg-sanitize
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-index-arg-sanitize/design.md
+文件：src/index.js, src/machine-interface.js, test/index-arg-sanitize.test.mjs
+最近确认：4d83d91096045a219779f286b64ca3b7bb11943f
+理由：在三个 CLI 入口补与同族一致的消毒：`task` 分支在 `--change` 判空后调用 `assertSafeChangeName(tChange, '--change 变更名')`；`fourpiece-init` 在用法检查后同样调用；`gate` 分支在已有 `--change` 消毒之外增加 stage 白名单——动态 `import('./progress/shared.js')` 取 `VALID_STAGES`，允许 `VALID_STAGES ∪ {'last'}`，未知阶段打印允许清单并 exit 2（在下游拼 marker/结果文件名之前拦截）。`machine-interface.js` 的 `writeGateResultArtifact` 对 stage 增加字符集守卫（`/^[a-z-]+$/`，不匹配返回 null），作为 MCP 直调路径的纵深防御。

@@ -5,3 +5,4 @@
 - 2026-10-21-protocol-tax | 砍协议税：心跳往返合并＋输出增量＋计时观测
 - 2026-10-21-knowledge-tier-denoise | 知识库分级治理：注入去噪、缓存止血与存量清偿
 - 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段
+- 2026-11-30-index-arg-sanitize | indo CLI 参数消毒补齐三处

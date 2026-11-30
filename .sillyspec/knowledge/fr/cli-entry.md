@@ -13121,3 +13121,66 @@ superseded_by：FR-core-engine-142
 - 场景：既有面 — Given 本变更改动 src/flow.js 的 ledger 子步；When 运行 flow 绑定相关既有测试；Then 零失败
 全文：.sillyspec/changes/archive/2026-11-30-flow-autobind-runtime-root/requirements.md#FR-03
 最近确认：7633be02e0cf74a68f4eac00b50d90e46e30a331
+
+## FR-cli-entry-699 task 与 fourpiece-init 的 --change 走 assertSafeChangeName，穿越名 exit 2 且不落盘
+变更：2026-11-30-index-arg-sanitize
+状态：active
+摘要：穿越名
+场景正文：
+- 场景：穿越名 — Given 当前目录为临时目录；When 执行 `task start --change ../evil --task task-01` 或 `fourpiece-init --change ../ev；Then exit 2，输出含变更名消毒说明，未创建逃逸目录
+全文：.sillyspec/changes/archive/2026-11-30-index-arg-sanitize/requirements.md#FR-01
+最近确认：4d83d91096045a219779f286b64ca3b7bb11943f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-index-arg-sanitize:flow:测试绑定FR-01
+  tests: test/index-arg-sanitize.test.mjs「fourpiece-init 穿越名 exit 2 且不落盘」 | test/index-arg-sanitize.test.mjs「task 穿越名 exit 2 且不落盘」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-index-arg-sanitize
+  status: active
+
+## FR-cli-entry-700 gate 的 stage 限 VALID_STAGES 与 last，未知阶段给出允许清单并 exit 2
+变更：2026-11-30-index-arg-sanitize
+状态：active
+摘要：未知阶段
+场景正文：
+- 场景：未知阶段 — Given 正常变更名；When 执行 `gate ../trav --change ok-name`；Then exit 2，输出含「未知阶段」与允许清单，不产生 gate 结果文件
+全文：.sillyspec/changes/archive/2026-11-30-index-arg-sanitize/requirements.md#FR-02
+最近确认：4d83d91096045a219779f286b64ca3b7bb11943f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-index-arg-sanitize:flow:测试绑定FR-02
+  tests: test/index-arg-sanitize.test.mjs「gate 未知阶段 exit 2 且给允许清单」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-index-arg-sanitize
+  status: active
+
+## FR-cli-entry-701 新增 CLI 级回归测试覆盖三处拒绝并跑绿
+变更：2026-11-30-index-arg-sanitize
+状态：active
+摘要：CLI 级三态
+场景正文：
+- 场景：CLI 级三态 — Given 新测试文件 index-arg-sanitize.test.mjs；When 运行该测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-index-arg-sanitize/requirements.md#FR-03
+最近确认：4d83d91096045a219779f286b64ca3b7bb11943f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-index-arg-sanitize:flow:测试绑定FR-03
+  tests: test/index-arg-sanitize.test.mjs「合法名正例零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-index-arg-sanitize
+  status: active
