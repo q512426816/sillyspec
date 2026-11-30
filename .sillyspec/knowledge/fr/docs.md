@@ -3224,3 +3224,74 @@ created_at: 2026-10-15T09:21:13.934Z
   confirmed_at: null
   source_change: 2026-11-30-review-open-finding
   status: active
+
+## FR-docs-183 step 2 --done 带 scan_projects 后 DB 步骤表仍为 11 步，无 [项目名] 后缀步骤
+变更：2026-11-30-scan-perproject-expand-retire
+状态：active
+摘要：主路径；多项目
+全文：.sillyspec/changes/archive/2026-11-30-scan-perproject-expand-retire/requirements.md#FR-01
+最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-perproject-expand-retire:flow:测试绑定FR-01
+  tests: test/run-complete-step-scan.test.mjs「scan step2 完成后步骤表仍为 11 步」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-perproject-expand-retire
+  status: active
+
+## FR-docs-184 后续 run scan 不再出现「步骤表与当前定义漂移」警告
+变更：2026-11-30-scan-perproject-expand-retire
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-perproject-expand-retire/requirements.md#FR-02
+最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-perproject-expand-retire:flow:测试绑定FR-02
+  tests: test/run-complete-step-scan.test.mjs「后续 run scan 无步骤表漂移警告」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-perproject-expand-retire
+  status: active
+
+## FR-docs-185 自动注册 projects/<id>.yaml 改写相对路径（与仓内现存 yaml 口径一致）
+变更：2026-11-30-scan-perproject-expand-retire
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-perproject-expand-retire/requirements.md#FR-03
+最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-perproject-expand-retire:flow:测试绑定FR-03
+  tests: test/run-complete-step-scan.test.mjs「自动注册 projects/<id>.yaml 写相对路径」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-perproject-expand-retire
+  status: active
+
+## FR-docs-186 test/run-complete-step-scan.test.mjs 改为断言上述两点，跑绿
+变更：2026-11-30-scan-perproject-expand-retire
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-perproject-expand-retire/requirements.md#FR-04
+最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5
+
+## FR-docs-187 docs/sillyspec/file-lifecycle.md:284 改为 11 步并删「动态展开项目级步骤」描述
+变更：2026-11-30-scan-perproject-expand-retire
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-perproject-expand-retire/requirements.md#FR-05
+最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5

@@ -54,3 +54,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-29 | 2026-11-29-verify-deadcode-cleanup | 清理 verify 退役死码：删死函数与死模板 |
 | 2026-11-30 | 2026-11-30-runtime-cleanup-blacklist | 运行时残留清理改黑名单语义 |
 | 2026-11-30 | 2026-11-30-setup-mcp-config-guard | setup 保护既有 MCP 配置 |
+| 2026-11-30 | 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码 |

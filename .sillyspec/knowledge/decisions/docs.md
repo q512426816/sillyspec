@@ -228,3 +228,12 @@
 文件：docs/prompt/_extracted.json, docs/prompt/brainstorm.md, src/flow-review.js, src/stage-review-checklist.js, src/stages/brainstorm.js, test/flow-review.test.mjs, test/stage-definitions.test.mjs, test/stage-review-checklist.test.mjs
 最近确认：b103b74b319120c515c98942e8e1a337b03df1fb
 理由：在两处评审界面各追加一条「开放发现」纯文本条目，零逻辑分支、零新增门禁、零新增必读材料： 1. `src/stage-review-checklist.js`：`REVIEW_CHECKLISTS.brainstorm` 尾部追加第 11 条交叉点项（自动进 Design Grill 交叉点块 + review-dispatch 的 brainstorm 阶段评审任务书）。 2. `src/stages/brainstorm.js`：「交叉点抽取」块尾静态说明句「后两条为命中条件注入项」改为语义化表述——新条目追加后位置词失效，会误指新条目。 3. `src/flow-review.js`：轻量评审任务书检查单追加第 7 条。**已核实** flow-review 不消费 `REVIEW_CHECKLISTS`（独立检查单），必须单独加——此前"全部通道自动生效"的初判是错的。 4. 测试两处（快照同步 + 渲染断言）；`docs/prompt/brainstorm.md` 由 `node docs/prompt/_extract.mjs` 机械再生。 选此方案而非 N 条金鱼并行代理：开放发现的价值在「问对问题」而非「多几个脑子」，清单级增量成本≈0 且随发布自动被现有评审通道消费；并行代理与 review-tier 风险定价体系逆方向，成本 ×N 且无法随变更规模动态降档。
+
+## D-docs-020@v1 2026-11-30-scan-perproject-expand-retire——删除 `handleScanProjectListStep` 中的 perProject 步骤展开段与 `scan-projects.json` 读写，保留结构
+状态：implemented
+变更：2026-11-30-scan-perproject-expand-retire
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-scan-perproject-expand-retire/design.md
+文件：docs/sillyspec/file-lifecycle.md, docs/sillyspec/file-lifecycle/stage-artifacts.md, docs/sillyspec/file-lifecycle/storage-and-state.md, src/init.js, src/run/complete-handlers.js, src/run/complete.js, test/run-complete-step-scan.test.mjs, test/run-sanitize-project-name.test.mjs
+最近确认：9908842625a9f92dd54273a5eeeaf7f7b1911dd5
+理由：删除 `handleScanProjectListStep` 中的 perProject 步骤展开段与 `scan-projects.json` 读写，保留结构化解析 / fallback / `validateParsedProjects` / `projects/<id>.yaml` 自动注册。scan 的多项目语义一直由 step prompt「对扫描列表中的每个项目分别执行」循环承载；展开机制自实现起即死——展开步名带 `[项目]` 后缀，下一条命令入口 `ensureStageSteps`（command.js:200-220）按精确名重播种必然丢弃，原始 perProject 步因 DB 步骤无 `perProject` 属性而残留，产生每次 scan 必现的假「步骤表漂移」警告。删除后步骤表恒为注册表长度，噪音源与死代码一并消失。顺带把自动注册的 `path:` 从绝对路径改为相对源码根的 posix 路径（本仓 `projects/` 被 git 追踪，绝对路径跨机器失效后 fallback 会把它当垃圾配置静默跳过）。

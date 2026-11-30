@@ -123,3 +123,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-dead-code-sweep | 死码治理切片清理与残留接线移除
 - 2026-11-30-scan-codegraph-chunk | codegraph 受影响测试参数分块
 - 2026-11-30-facade-hint-cache | facade 探测四重循环集合化
+- 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码
