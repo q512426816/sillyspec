@@ -1920,3 +1920,30 @@ created_at: 2026-10-15T01:21:44.811Z
   confirmed_at: null
   source_change: 2026-11-29-verify-retire-residual-sweep
   status: active
+
+## FR-skills-docs-110 sillyspec-archive/SKILL.md 不再出现「verify 已通过」等阶段主语，改用「收口完成」
+变更：2026-11-30-skills-verify-stage-residual
+状态：active
+摘要：归档入口描述
+场景正文：
+- 场景：归档入口描述 — Given 用户询问归档 / 收尾变更；When 读取 `sillyspec-archive/SKILL.md` 的 description 与「何时使用」；Then 只看到「收口完成 / 归档沉淀」表述，不出现「verify 已通过」
+全文：.sillyspec/changes/archive/2026-11-30-skills-verify-stage-residual/requirements.md#FR-01
+最近确认：0f82519ec461d382c0621acfa7e3a5627e7e05d9
+
+## FR-skills-docs-111 sillyspec-quick/SKILL.md 阶段列表为 plan/execute/archive（去 verify）
+变更：2026-11-30-skills-verify-stage-residual
+状态：active
+摘要：quick 关联变更收尾判定
+场景正文：
+- 场景：quick 关联变更收尾判定 — Given 关联变更已勾完 tasks.md 且已进入完整流程；When 读取 quick 收尾顺序说明；Then 阶段列表不包含 verify
+全文：.sillyspec/changes/archive/2026-11-30-skills-verify-stage-residual/requirements.md#FR-02
+最近确认：0f82519ec461d382c0621acfa7e3a5627e7e05d9
+
+## FR-skills-docs-112 两文件 grep verify 仅剩合法用法（cannot_verify / git rev-parse --verify / 退役说明）
+变更：2026-11-30-skills-verify-stage-residual
+状态：active
+摘要：残留引用检查
+场景正文：
+- 场景：残留引用检查 — Given 完成两份技能文档改写；When 对两份文件执行 `grep -n verify`；Then 全部命中均为合法用法，无阶段主语残留
+全文：.sillyspec/changes/archive/2026-11-30-skills-verify-stage-residual/requirements.md#FR-03
+最近确认：0f82519ec461d382c0621acfa7e3a5627e7e05d9
