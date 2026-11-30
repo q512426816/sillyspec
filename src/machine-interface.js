@@ -22,7 +22,6 @@ import { resolveRuntimeRoot } from './run/shared.js';
 import { runValidators, checkTransition, checkExecuteCodeEvidence } from './stage-contract.js';
 import { validateTaskReviews, resolveLatestExecuteRunId } from './task-review.js';
 import { runVerifyTestCheck } from './verify-postcheck.js';
-import { computeGateFingerprint, lookupGreenCache, storeGreenCache, greenCacheNotice } from './run/green-cache.js';
 import { checkCode } from './diagnostic-codes.js';
 
 // ============ 退出码常量（D-004@v1）============
@@ -117,30 +116,6 @@ export function buildEnvelope({
  *   让两函数按 ctx 切跨仓 gitDir / per-repo cwd。null 时两函数按既有单仓行为零回归。
  * @returns {Promise<{ envelope: object, exitCode: number }>}
  */
-/**
- * gate 门禁 check 的绿结果缓存包装（R8 对撞修复 2026-09-23，实现见 src/run/green-cache.js）。
- * 同指纹（HEAD+代码脏面+local.yaml）近期真跑的绿结果复用：命中 → synth(hit) 合成等价结果
- * （带 cached 披露字段，调用方进 warnings——「结果是真的、本次没跑」必须明示）；未命中 →
- * 真跑，status==='passed' 时写缓存。fail-open：无根/指纹失败/缓存异常一律回退真跑（零回归）。
- */
-function greenCachedCheck({ kind, greenRoot, cwd, specBase, changeName }, runReal, synth) {
-  if (!greenRoot) return runReal();
-  let fingerprint = null;
-  try { fingerprint = computeGateFingerprint({ cwd, specBase }); } catch { fingerprint = null; }
-  if (!fingerprint) return runReal();
-  const scope = `change:${changeName}`;
-  let hit = null;
-  try { hit = lookupGreenCache({ runtimeRoot: greenRoot, scope, kind, fingerprint }); } catch { hit = null; }
-  if (hit) return synth(hit);
-  const result = runReal();
-  try {
-    if (result && result.status === 'passed') {
-      storeGreenCache({ runtimeRoot: greenRoot, scope, kind, fingerprint, result: { status: 'passed', exitCode: result.exitCode ?? 0, mode: result.mode ?? null } });
-    }
-  } catch { /* best-effort 写缓存 */ }
-  return result;
-}
-
 export async function runGate(stage, changeName, { cwd, specBase, runtimeRoot, specDriftAnchor, ctx = null, full = false, docsOnly = false } = {}) {
   const specRoot = specBase || resolveSpecDir(cwd);
   // A4：pm 用 specRoot（而非默认 resolveSpecDir(cwd)）——--spec-dir/平台模式下 specBase 是真实
