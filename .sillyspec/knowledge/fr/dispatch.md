@@ -65,3 +65,89 @@ created_at: 2026-11-21T18:58:34.350Z
   confirmed_at: null
   source_change: 2026-11-21-shadow-dispatch-form-respect
   status: active
+
+## FR-dispatch-004 status 分支宽限窗
+变更：2026-11-30-review-dispatch-extract-grace
+状态：active
+摘要：产出未就绪首查；宽限窗内重复轮询；超窗仍空
+场景正文：
+- 场景：产出未就绪首查 — Given 派发记录存在、worker 状态 completed、`get_worker_result` 返回空 artifacts 且 answer 为 null；When 调用 `review-dispatch --status`；Then 返回 ok=true / state=completed-extracting，nextStep 含「稍后重试」，guidance 不含降级序列，记录写入 co
+- 场景：宽限窗内重复轮询 — Given 记录已带 completedAt 且距今小于宽限窗；When 再次 `--status` 且产出仍空；Then 仍返回 completed-extracting，completedAt 不被重置
+- 场景：超窗仍空 — Given completedAt 距今超过宽限窗且产出仍空；When 调用 `--status`；Then 返回 ok=false / state=completed-no-artifact，保留两步出口（salvage / 降级指引）
+全文：.sillyspec/changes/archive/2026-11-30-review-dispatch-extract-grace/requirements.md#FR-01
+最近确认：b94397b1347187bb788d32c71f647a8938f51065
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-dispatch-extract-grace:flow:测试绑定FR-01
+  tests: test/review-dispatch-extract-grace.test.mjs「completed 空产出窗口内返回 completed-extracting / 超窗返回 completed-no-artifact」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-dispatch-extract-grace
+  status: active
+
+## FR-dispatch-005 inline 派发分支宽限
+变更：2026-11-30-review-dispatch-extract-grace
+状态：active
+摘要：窗口内产出延迟
+场景正文：
+- 场景：窗口内产出延迟 — Given inline waitMs=60s、worker 第 10s completed 但产出 30s 后才可读；When 轮询至完成；Then 不提前失败，产出可读后提取成功并落 review.json
+全文：.sillyspec/changes/archive/2026-11-30-review-dispatch-extract-grace/requirements.md#FR-02
+最近确认：b94397b1347187bb788d32c71f647a8938f51065
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-dispatch-extract-grace:flow:测试绑定FR-02
+  tests: test/review-dispatch-extract-grace.test.mjs「inline 轮询产出延迟不提前失败」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-dispatch-extract-grace
+  status: active
+
+## FR-dispatch-006 salvage 文案
+变更：2026-11-30-review-dispatch-extract-grace
+状态：active
+摘要：salvage 遇空窗
+场景正文：
+- 场景：salvage 遇空窗 — Given worker completed、产出一时为空；When `--status --salvage`；Then 指引含「稍后重试」提示，且不改变原文落盘行为
+全文：.sillyspec/changes/archive/2026-11-30-review-dispatch-extract-grace/requirements.md#FR-03
+最近确认：b94397b1347187bb788d32c71f647a8938f51065
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-dispatch-extract-grace:flow:测试绑定FR-03
+  tests: test/review-dispatch-extract-grace.test.mjs「salvage 空产出指引含稍后重试」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-dispatch-extract-grace
+  status: active
+
+## FR-dispatch-007 测试覆盖
+变更：2026-11-30-review-dispatch-extract-grace
+状态：active
+摘要：用例入仓
+场景正文：
+- 场景：用例入仓 — Given 新增测试文件；When 运行 `node --test <文件>`；Then 全部用例通过且覆盖 completed-extracting / 超窗终态 / 就绪成功三路径
+全文：.sillyspec/changes/archive/2026-11-30-review-dispatch-extract-grace/requirements.md#FR-04
+最近确认：b94397b1347187bb788d32c71f647a8938f51065
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-review-dispatch-extract-grace:flow:测试绑定FR-04
+  tests: test/review-dispatch-extract-grace.test.mjs「全部用例通过（node --test）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-review-dispatch-extract-grace
+  status: active

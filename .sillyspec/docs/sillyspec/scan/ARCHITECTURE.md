@@ -48,7 +48,7 @@ generator: sillyspec-scan
                        │  (23 行 barrel → src/run/ 叶子模块)  │
                        │  runCommand → runStage → runAutoMode │
                        │  --done / --reset / --reopen / --skip│
-                       │  perProject 步骤按项目展开            │
+                       │  scan 步骤表恒为注册表长度            │
                        └───────────────┬─────────────────────┘
                                        │ 读取定义
                                        ▼
@@ -122,11 +122,11 @@ scan-profile.js 扫描档位 / concurrent-detect.js 并发检测 / multi-repo-co
 | `--wait` / `--answer` | step 进入等待用户输入状态 / 一步完成 wait+done |
 | `--auto` | 进入自动模式连跑主流程 |
 
-**perProject 按项目展开**：scan 阶段大量 step 带 `perProject: true` 标记（grep 自
-`src/stages/scan.js`，共 8 处）。`handleScanProjectListStep`（`src/run/complete-handlers.js:7`）
-逻辑：scan 第 2 步"构建扫描项目列表"
-完成后，把后续所有 `perProject` step 按 `projectNames` 展开成
-`步骤 × 项目` 个独立子步骤，移除原始未展开版本。
+**不按项目展开步骤表**：scan 各 step 带 `perProject: true` 标记（`src/stages/scan.js`），
+但步骤表恒为注册表长度（standard/deep 11 步）——多项目语义由各 step prompt「对扫描列表中
+的每个项目分别执行」循环承载。`handleScanProjectListStep`
+（`src/run/complete-handlers.js:1606`）只做项目解析/校验/`projects/<id>.yaml` 注册，
+不展开步骤（2026-11-30-scan-perproject-expand-retire 移除旧展开机制）。
 
 ### 阶段定义注册表（src/stages/）
 
