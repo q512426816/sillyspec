@@ -82,3 +82,12 @@
 文件：src/sentinel-assertions.js, test/sentinel-evidence-scope.test.mjs
 最近确认：5b5e0ff7ce66d9d78bff113759a823ddfb3c70aa
 理由：`detectFakeCheckCompletion` 增加变更归属：`changeName = opts.changeName || basename(changeDir)`（无 changeDir/无注入时保持旧行为，存量测试与调用零回归）。`taskTokenRe` 加左边界 `(?:^|[^A-Za-z0-9_-])task-NN(?!\d)`；提交证据按 `commitAttributableTo`：消息显式点名日期式变更名（YYYY-MM-DD-xxx）时名单须含本变更，未点名的旧式匿名提交保持兼容（横幅既有 token 契约不失效）。`listReviewEvidence` 按 run 的 `change` 戳过滤：读 `<specBase>/.runtime/execute-runs/<run>/change`，戳存在且 ≠ changeName → 排除；无戳（旧 run/测试夹具）保留。
+
+## D-sync-010@v1 2026-11-30-final-sync-budget——`final-sync.js` 新增 `FINAL_SYNC_VERIFY_BUDGET_MS=45_000` 与 `withBudget(fn, ms)`（A
+状态：implemented
+变更：2026-11-30-final-sync-budget
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-final-sync-budget/design.md
+文件：src/final-sync.js, test/final-sync-budget.test.mjs
+最近确认：dab1e0fb4435f503ab63169b392e75efe72a12c1
+理由：`final-sync.js` 新增 `FINAL_SYNC_VERIFY_BUDGET_MS=45_000` 与 `withBudget(fn, ms)`（AbortController + Promise.race，超时 reject）；`consumeFinalSyncMarkers` 的验证性同步改 `withBudget((sig) => syncImpl(m.change, sig), budget)`，默认 syncImpl 把 signal 传入 `sync()`；budget 可由 `opts.verifyBudgetMs` 覆盖（测试用）。超预算走原 catch → 失败 → 🚨 补报 + 清 marker，语义与「同步失败」一致。

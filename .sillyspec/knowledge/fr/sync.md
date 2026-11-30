@@ -1345,3 +1345,66 @@ created_at: 2026-09-22T09:42:59.537Z
   confirmed_at: null
   source_change: 2026-11-30-sentinel-evidence-scope
   status: active
+
+## FR-sync-077 验证性同步套固定总预算（默认 45s，可 opts 覆盖），超预算按失败补报并清 marker
+变更：2026-11-30-final-sync-budget
+状态：active
+摘要：挂起同步
+场景正文：
+- 场景：挂起同步 — Given pending marker 与永不/极慢返回的 syncImpl；When consumeFinalSyncMarkers（verifyBudgetMs=60）；Then 2s 内收敛、marker 被清理
+全文：.sillyspec/changes/archive/2026-11-30-final-sync-budget/requirements.md#FR-01
+最近确认：dab1e0fb4435f503ab63169b392e75efe72a12c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-final-sync-budget:flow:测试绑定FR-01
+  tests: test/final-sync-budget.test.mjs「挂起同步：verifyBudgetMs 到点收敛并按失败清理（不拖死主命令）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-final-sync-budget
+  status: active
+
+## FR-sync-078 快路径（treeOk=true）与失败路径行为不变
+变更：2026-11-30-final-sync-budget
+状态：active
+摘要：成功清理
+场景正文：
+- 场景：成功清理 — Given pending marker 与返回 {treeOk:true} 的 syncImpl；When consume；Then marker 清理、无 🚨
+全文：.sillyspec/changes/archive/2026-11-30-final-sync-budget/requirements.md#FR-02
+最近确认：dab1e0fb4435f503ab63169b392e75efe72a12c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-final-sync-budget:flow:测试绑定FR-02
+  tests: test/final-sync-budget.test.mjs「快路径：treeOk=true 静默清理」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-final-sync-budget
+  status: active
+
+## FR-sync-079 新增回归覆盖两态并跑绿 final-sync 测试面
+变更：2026-11-30-final-sync-budget
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/final-sync-budget.test.mjs；When 运行该测试与 final-sync 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-final-sync-budget/requirements.md#FR-03
+最近确认：dab1e0fb4435f503ab63169b392e75efe72a12c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-final-sync-budget:flow:测试绑定FR-03
+  tests: test/final-sync-marker.test.mjs「marker 既有面」 | test/terminal-sync-strict.test.mjs「终态严格既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-final-sync-budget
+  status: active

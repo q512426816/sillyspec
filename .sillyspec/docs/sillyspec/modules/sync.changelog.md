@@ -33,3 +33,4 @@
 - 2026-11-30-sync-localdirty-null-base | pull 脏度谓词兼容无同步基线
 - 2026-11-30-sentinel-evidence-scope | 哨兵完成证据按变更限定
 - 2026-11-30-bgsync-lock-and-watcher-cache | 后台同步锁加固与观测缓存
+- 2026-11-30-final-sync-budget | 终态 marker 验证同步加总预算
