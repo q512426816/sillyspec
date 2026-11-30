@@ -138,7 +138,9 @@ export function createHeadReader(projectRoot, ref = 'HEAD') {
  * ((x)) 与 [[x]]/[[...slug]] 内容含 `(`/`[` 不属括号段字符类 → 段不成立，部分提取残段（与旧正则
  * 逐字节一致）。⚠ 不用原子序列 (?:A+|B+)+——经典嵌套量词 ReDoS（Grill 实证 n=30 长 token 73.8s），
  * 展开循环每次迭代必含完整开闭同形括号对 → 划分唯一 → 线性。 */
-const REF_RE = /(?:repo:\/\/([A-Za-z0-9_.\-]+)\/)?([A-Za-z0-9_.\-\/]*(?:(?:\([A-Za-z0-9_.\-\/]+\)|\[[A-Za-z0-9_.\-\/]+\])[A-Za-z0-9_.\-\/]*)*\.(?:js|mjs|cjs|ts|tsx|jsx|py|java|go)):(\d+)(?:-(\d+))?(\?)?/g
+const REF_RE = /(?:repo:\/\/([A-Za-z0-9_.\-]+)\/)?([A-Za-z0-9_.\-\/]{0,256}(?:(?:\([A-Za-z0-9_.\-\/]{1,256}\)|\[[A-Za-z0-9_.\-\/]{1,256}\])[A-Za-z0-9_.\-\/]{0,256})*\.(?:js|mjs|cjs|ts|tsx|jsx|py|java|go)):(\d+)(?:-(\d+))?(\?)?/g
+// 长度帽（2026-11-30-refs-length-cap）：段内量词 {0,256}/{1,256}——字符类含 "." 时无限长 run
+// 的逐字符回退是二次方（32k 连续字符实测 1.4s）；帽后每起始位置成本常数，正常路径名远小于帽。
 
 /** 缺省扫描范围：docs/ + .sillyspec/docs/（scan/modules 产物同是文档，失效即该暴露；2026-08-16 用户裁决改缺省，见 doc-consistency-debt.md §八）
  * + .sillyspec/changes/ + .sillyspec/knowledge/（P1-1，noai-ir-roadmap §4：最活跃、最易产生
@@ -188,7 +190,7 @@ export class DocsCheckConfigError extends Error {}
  * 中文括注不触发，QUICKLOG file-notes 的 `path::注` 约定因注解非标识符而天然互斥）。
  * 与 REF_RE 互斥：`::ident` 无数字不匹配行号式；`file.js:12` 无 `::` 不匹配符号式。
  */
-const SYMBOL_REF_RE = /(?:repo:\/\/([A-Za-z0-9_.\-]+)\/)?([A-Za-z0-9_.\-\/]*(?:(?:\([A-Za-z0-9_.\-\/]+\)|\[[A-Za-z0-9_.\-\/]+\])[A-Za-z0-9_.\-\/]*)*\.(?:js|mjs|cjs|ts|tsx|jsx|py|java|go))::([A-Za-z_$][A-Za-z0-9_$]*)/g
+const SYMBOL_REF_RE = /(?:repo:\/\/([A-Za-z0-9_.\-]+)\/)?([A-Za-z0-9_.\-\/]{0,256}(?:(?:\([A-Za-z0-9_.\-\/]{1,256}\)|\[[A-Za-z0-9_.\-\/]{1,256}\])[A-Za-z0-9_.\-\/]{0,256})*\.(?:js|mjs|cjs|ts|tsx|jsx|py|java|go))::([A-Za-z_$][A-Za-z0-9_$]*)/g
 
 /**
  * 符号定义行定位（与 classifyFix 的 defRe 同款形态，单一判定口径）：function/const/let/
