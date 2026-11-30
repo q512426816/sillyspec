@@ -2385,3 +2385,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-prompt-substitute-literal
   status: active
+
+## FR-runtime-143 auto 推进前检查 stageCompleted === false 即不推进（stale/等待/门回滚一律停在当前阶段）
+变更：2026-11-30-auto-done-stage-completed-guard
+状态：active
+摘要：reopen 后尾随 stale
+场景正文：
+- 场景：reopen 后尾随 stale — Given 变更 reopen --from-step 后存在 stale 步骤，completeStep 返回 `{ stageCompleted:false, stal；When `run auto --done`；Then 不打印“advanced to next stage”，currentStage 保持原阶段
+全文：.sillyspec/changes/archive/2026-11-30-auto-done-stage-completed-guard/requirements.md#FR-01
+最近确认：85d8f02b2e63d7d9e54149ce4960938640dd1677
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-auto-done-stage-completed-guard:flow:测试绑定FR-01
+  tests: test/auto-done-stage-completed-guard.test.mjs「stale 阻断形态不推进」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-auto-done-stage-completed-guard
+  status: active
+
+## FR-runtime-144 抽可直测判定函数并新增回归覆盖 stale/等待/正常三态
+变更：2026-11-30-auto-done-stage-completed-guard
+状态：active
+摘要：三态判定
+场景正文：
+- 场景：三态判定 — Given 三种返回形态；When 调用 shouldAutoAdvance；Then 与契约一致
+全文：.sillyspec/changes/archive/2026-11-30-auto-done-stage-completed-guard/requirements.md#FR-02
+最近确认：85d8f02b2e63d7d9e54149ce4960938640dd1677
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-auto-done-stage-completed-guard:flow:测试绑定FR-02
+  tests: test/auto-done-stage-completed-guard.test.mjs「null 与旧形态」 | test/auto-done-stage-completed-guard.test.mjs「三态判定」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-auto-done-stage-completed-guard
+  status: active
+
+## FR-runtime-145 既有 run auto 相关测试面全绿
+变更：2026-11-30-auto-done-stage-completed-guard
+状态：active
+摘要：既有面
+场景正文：
+- 场景：既有面 — Given 本变更改动 src/run/command.js 的 auto 推进分支；When 运行 run auto 相关既有测试；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-auto-done-stage-completed-guard/requirements.md#FR-03
+最近确认：85d8f02b2e63d7d9e54149ce4960938640dd1677
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-auto-done-stage-completed-guard:flow:测试绑定FR-03
+  tests: test/auto-driver-meta.test.mjs「auto 驱动既有面」 | test/brainstorm-auto-retire.test.mjs「auto 退役路径既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-auto-done-stage-completed-guard
+  status: active

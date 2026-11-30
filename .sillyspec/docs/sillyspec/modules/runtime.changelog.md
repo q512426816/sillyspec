@@ -111,3 +111,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-runtime-cleanup-blacklist | 运行时残留清理改黑名单语义
 - 2026-11-30-test-ledger-content-ttl | 测试账本改内容指纹并加时效
 - 2026-11-30-prompt-substitute-literal | 提示词注入替换改字面量
+- 2026-11-30-auto-done-stage-completed-guard | run auto 收口尊重阶段未完成

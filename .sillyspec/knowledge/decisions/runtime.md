@@ -454,3 +454,12 @@ supersedes：D-004@v1
 文件：src/run/prompt.js, test/prompt-substitute-literal.test.mjs
 最近确认：460d59a3f3c3189c90586eae4d0c7bc622f38d0e
 理由：新增导出助手 `applyDynamicReplace(text, re, value)`：内部 `String(text).replace(re, () => String(value))`——函数替换不解释替换模式，值按字面写入。`outputStep` 内的 `substitute` 改调该助手（保留 dynSegments 收集不变）。`applyRootPlaceholders` 的 5 处 `replaceAll(token, roots.x)` 改为 `replaceAll(token, () => String(roots.x))`（字符串替换同样解释 `$` 模式）。
+
+## D-runtime-030@v1 2026-11-30-auto-done-stage-completed-guard——`run/command.js` 的 auto 分支在 `completeStep(Burst)` 之后新增导出判定 `shouldAutoAdvance(re
+状态：implemented
+变更：2026-11-30-auto-done-stage-completed-guard
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-auto-done-stage-completed-guard/design.md
+文件：src/run/command.js, test/auto-done-stage-completed-guard.test.mjs
+最近确认：85d8f02b2e63d7d9e54149ce4960938640dd1677
+理由：`run/command.js` 的 auto 分支在 `completeStep(Burst)` 之后新增导出判定 `shouldAutoAdvance(result)`：`Boolean(result) && result.stageCompleted !== false`。原实现只判 `!result`——`completeStep` 在 stale 阻断（`complete.js:776` 返回 `{stageCompleted:false, staleBlocked:true}`）与等待中（`hasWaiting`）等路径均返回对象而非空值，auto 随之打印“advanced”、把 `currentStage` 写成下一阶段，validators/阶段完成门整段跳过。判定抽函数便于直测三态。
