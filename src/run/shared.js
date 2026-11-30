@@ -72,13 +72,16 @@ export function didYouMean(input, candidates) {
 export function assertSafeChangeName(name, label = '变更名') {
   if (name == null) return
   const s = String(name)
-  if (s === '') throw new Error(`${label}不能为空`)
+  // 2026-11-30-cli-rejection-matrix：用法错误统一 exit 2——抛错带 usage 标记，main catch 据此
+  // 输出 2（原文案与抛出点不变；命令内显式 try/catch 的站点仍自管退出码）。
+  const usageError = (msg) => { const e = new Error(msg); e.usage = true; return e }
+  if (s === '') throw usageError(`${label}不能为空`)
   // 含路径分隔符 或 父目录穿越段 → 拒绝（Windows 下 \\ 也算）
   if (/[\\/]/.test(s) || /(^|[/\\])\.\.(?=$|[/\\])/.test(s) || s === '..' || s.includes('..')) {
-    throw new Error(`${label}「${s}」含路径分隔符或 ..，禁止路径穿越（变更名只能是 .sillyspec/changes/ 下的一个目录名，不能逃出）`)
+    throw usageError(`${label}「${s}」含路径分隔符或 ..，禁止路径穿越（变更名只能是 .sillyspec/changes/ 下的一个目录名，不能逃出）`)
   }
   if (!/^[\w.\-一-鿿]+$/.test(s)) {
-    throw new Error(`${label}「${s}」含非法字符（仅允许字母、数字、._-、中文）`)
+    throw usageError(`${label}「${s}」含非法字符（仅允许字母、数字、._-、中文）`)
   }
 }
 

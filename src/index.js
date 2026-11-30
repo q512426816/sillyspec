@@ -5726,5 +5726,7 @@ main().catch((err) => {
   // 把退出码污染成 127（与 shell "command not found" 撞码）的问题。
   console.error(`❌ SillySpec 发生错误：${err?.message || err}`);
   if (err?.stack) console.error(err.stack);
-  process.exitCode = 1;
+  // 2026-11-30-cli-rejection-matrix：用法错误（assertSafeChangeName 等标记 usage）统一 exit 2，
+  // 与显式用法错站点同码；其余运行错保持 1。
+  process.exitCode = err?.usage ? 2 : 1;
 });
