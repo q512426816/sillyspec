@@ -30,7 +30,7 @@ import { runtimeStatePath, runtimeTempPath } from './runtime-paths.js'
 import { join, relative, dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import yaml from 'js-yaml'
-import { git, gitQuiet } from './git-helper.js'
+import { git, gitQuiet, gitRead } from './git-helper.js'
 import { scopeTelemetryRefs } from './knowledge-graph.js'
 // 防复潮过滤单一源（2026-11-12-freeze-decision-recall FR-03）：两处注入面共用谓词，
 // 防「改一处漏一处」的口径漂移。
@@ -596,6 +596,7 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
   const rows = []
   let mode = null
   let baseline = null
+  let degradedGit = false
   if (existsSync(archiveJson)) {
     mode = 'archived'
     try {
@@ -617,7 +618,15 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
     baseline = st?.baseline_commit || null
     if (baseline) {
       const ownPrefix = `.sillyspec/changes/${change}/`
-      const committedRaw = String(gitQuiet(cwd, ['diff', '--name-only', `${baseline}..HEAD`]) || '').split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
+      // 门禁读侧提档（2026-11-30-git-read-failclosed FR-03）：cmdFlowDiff 是只读显示面（非门禁）
+      // ——三读经 gitRead（30s 读档超时），失败降级 warn + json degradedGit:true，不阻断展示。
+      const degrade = (which, err) => {
+        degradedGit = true
+        console.warn(`⚠️ flow diff ${which} 采集 git 读失败（${err || '未知错误'}）——展示面可能不完整`)
+      }
+      const committedRes = gitRead(cwd, ['diff', '--name-only', `${baseline}..HEAD`])
+      if (!committedRes.ok) degrade('已提交面', committedRes.error)
+      const committedRaw = committedRes.ok ? committedRes.value.split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean) : []
       const { filterCommittedFace } = await import('./flow-parity.js')
       let _declaredFace = []
       try {
@@ -630,7 +639,9 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
       // dirty 面（含 untracked）：porcelain 全列，交付规则同冻结面（.sillyspec/ 剔、.sillyspec/docs/ 保、ownPrefix 剔）
       // ⚠ 行不可 trim——porcelain 前导状态码含空格（' M x'）；git() 默认整段 trim 会吃掉首行
       // 前导空格（实测 ' M work.txt' → 'M work.txt' → slice(3) 错位吃路径首字符），须 trim:false
-      const por = String(gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false }) || '').split('\n').filter((s) => s.length >= 4)
+      const porRes = gitRead(cwd, ['status', '--porcelain', '-uall'], { trim: false })
+      if (!porRes.ok) degrade('脏面', porRes.error)
+      const por = porRes.ok ? porRes.value.split('\n').filter((s) => s.length >= 4) : []
       const dirtyState = new Map() // path -> 'dirty' | 'untracked'
       for (const line of por) {
         const xy = line.slice(0, 2)
@@ -643,7 +654,9 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
       const face = [...new Set([...committed, ...dirtyState.keys()])]
       // 累计口径 numstat：baseline → 工作树（无 HEAD 上限，含未提交；untracked 不入 git diff 单独算）
       const tracked = face.filter((f) => dirtyState.get(f) !== 'untracked')
-      const nsOut = String(gitQuiet(cwd, ['diff', '--numstat', baseline, '--', ...tracked]) || '')
+      const nsRes = tracked.length > 0 ? gitRead(cwd, ['diff', '--numstat', baseline, '--', ...tracked]) : { ok: true, value: '' }
+      if (!nsRes.ok) degrade('行数统计', nsRes.error)
+      const nsOut = nsRes.ok ? nsRes.value : ''
       const ns = new Map()
       for (const l of nsOut.split('\n').filter(Boolean)) {
         const [a, d, ...rest] = l.split('\t')
@@ -676,7 +689,7 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
     ? archivedTotals
     : { files: rows.length, additions: rows.reduce((s, r) => s + (r.additions || 0), 0), deletions: rows.reduce((s, r) => s + (r.deletions || 0), 0) }
   if (json) {
-    console.log(JSON.stringify({ change, mode, baseline, rows, totals }))
+    console.log(JSON.stringify({ change, mode, baseline, rows, totals, ...(degradedGit ? { degradedGit: true } : {}) }))
     return
   }
   if (mode === 'active' && !baseline) {
@@ -3069,10 +3082,23 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 判定链路照跑（三类信号照常渲染），仅 error 阻断档解除（降 advisory 留痕不阻断）。
       const gate = turbo ? 'warn' : readHunkGate(specBase)
       let committedForGate = []
+      // 门禁读侧 fail-closed（2026-11-30-git-read-failclosed FR-02）：已提交面经 gitRead（30s
+      // 读档超时），失败不再 `|| ''` 静默空面假绿——error 档阻断收口（断点续重跑），warn/off 档
+      // 显式 warn 留漏检风险后跳过该门。
       try {
-        committedForGate = String(gitQuiet(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`]) || '')
-          .split('\n').map((x) => x.trim().replace(/\\/g, '/')).filter(Boolean)
-      } catch { /* 无 git/无基线 → 空面，模块内降级跳过 */ }
+        const cg = gitRead(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`])
+        if (!cg.ok) {
+          const msg = `已提交面不可判定（git 读失败：${cg.error || '未知错误'}）——hunk 归属门无法执法`
+          if (gate === 'error') {
+            console.error(`❌ ${msg}`)
+            reportMidFail('probes')
+            process.exit(1)
+          }
+          console.warn(`⚠️ ${msg}，本轮跳过（存在漏检风险）`)
+        } else {
+          committedForGate = cg.value.split('\n').map((x) => x.trim().replace(/\\/g, '/')).filter(Boolean)
+        }
+      } catch { /* 无基线等异常 → 空面，模块内降级跳过（原语义） */ }
       const hunkResult = await runHunkAttributionGate({
         cwd, specBase, changeName: change, baselineCommit: st.baseline_commit,
         committedFiles: committedForGate, gitFn: gitQuiet, gate,

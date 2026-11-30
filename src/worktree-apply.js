@@ -21,7 +21,7 @@ import { WorktreeManager, detectDeliverableContained } from './worktree.js';
 import { getCrossWorktreeMeta, cleanupCrossWorktrees } from './worktree-cross.js';
 import { parseFileChangeList, parseFileChangeListDetailed, pathMatches } from './change-list.js';
 import { parseAllowedPaths, parseRepo } from './stages/plan-postcheck.js';
-import { git, gitQuiet, safeGit, unquoteGitPath } from './git-helper.js';
+import { git, gitQuiet, safeGit, gitRead, unquoteGitPath } from './git-helper.js';
 import { resolveLatestExecuteRunId, resolveLatestExecuteRunIdWithTasks, readReview, readExecuteRunChangeStamp, normalizeRepoKey } from './task-review.js';
 import { collectActiveQuickGuardFiles } from './quicklog.js';
 import { appendWriteAudit, WRITE_AUDIT_FILE_CAP } from './write-audit.js';
@@ -1719,17 +1719,20 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
     // 否则别人改 CLAUDE.md/AGENTS.md/docs/.claude → 判定 dirty → apply 误阻断（多操作者仓库高频踩坑）。
     // 注意：排除规则必须和 computeBaselineHash (worktree.js) 一致（虽已不比对 hash，仍用同一口径判当前 dirty）。
     if (meta.baselineHash) {
-      // pathspec：`--` 结束选项，`.` 包含全部，后续 :(exclude) 排除非交付物元数据/文档 churn
-      // （与 computeBaselineHash 同口径）。数组形式逐元素传递，:(exclude) magic 字面直传不经 shell。
-      const exclude = ['--', '.', ':(exclude).sillyspec/', ':(exclude).claude/', ':(exclude)docs/', ':(exclude)CLAUDE.md', ':(exclude)AGENTS.md'];
-      const staged = gitQuiet(projectRoot, ['diff', '--cached', ...exclude]) || '';
-      const unstaged = gitQuiet(projectRoot, ['diff', ...exclude]) || '';
-      const untracked = gitQuiet(projectRoot, ['ls-files', '--others', '--exclude-standard', ...exclude]) || '';
-      // 意图（与 computeBaselineHash 注释一致）：只看「未提交 dirty」——git apply --3way 对 dirty 工作区不稳。
-      // 不比对 hash 是否等于 execute 启动时 baselineHash：主仓 dirty→clean（execute 期间 commit 无关文件）后
-      // hash 必变，若仍比对会永久死锁（须手改 meta.baselineHash）。改判「排除规则下当前是否有未提交 dirty」。
-      const hasUncommittedDirty = staged !== '' || unstaged !== '' || untracked !== '';
-      if (hasUncommittedDirty) {
+      // 门禁读侧 fail-closed（2026-11-30-git-read-failclosed FR-01）：三读经 gitRead（30s 读档
+      // 超时），任一失败 → 「脏面不可判定」拒绝 apply——旧 `gitQuiet(...) || ''` 把超时/失败折成
+      // 空清单按「无脏放行」，git apply --3way + rollback 可能误覆盖未提交工作。
+      const dirtyGate = readApplyDirtyGate(projectRoot);
+      if (!dirtyGate.ok) {
+        result.errors.push(
+          `主工作区脏面不可判定（git 读失败：${dirtyGate.error || '未知错误'}）——apply 前置脏检查无法确认未提交改动面，` +
+          `拒绝执行以防误覆盖：排查 git 可用性/超时（大仓冷缓存可重试）后重新 apply，` +
+          `或 git status 自查确认无未提交改动后用 --stash-dirty 通道`
+        );
+        if (!checkOnly) return result; // checkOnly 收集不短路（一次报全，与既有拦截出口同款）
+      }
+      const hasUncommittedDirty = dirtyGate.ok ? dirtyGate.hasUncommittedDirty : false;
+      if (dirtyGate.ok && hasUncommittedDirty) {
         // ql-20260915-001 修复①：4.5b 已合并写回并暂存的 mismatch 文件不出现在此脏清单——它们
         // 是本次 apply 自己的产物（非他者无关脏文件），列进「无关未提交文件」警告会误导。
         // 对 overlapDirty 无影响（合并文件已从 changedFiles 剔除，交集恒空）；集合空时为恒等过滤。
@@ -2318,6 +2321,28 @@ export function restoreMainStash(projectRoot, { sha, marker }) {
  * @param {string} [rawStderr] git apply 原始错误输出（FR-06：解析冲突文件列表）
  * @returns {{ conflicts: string[], error: string|null }} conflicts=冲突文件列表
  */
+/**
+ * apply 前置脏门三读（2026-11-30-git-read-failclosed FR-01/FR-05）：staged/unstaged/untracked
+ * 各一次 gitRead（30s 读档超时），失败返回 { ok:false, error }（error 为首个 git 错误行）——
+ * 调用方必须显式处置 !ok 报「脏面不可判定」，禁止折成空清单按无脏放行。
+ * 排除规则与 computeBaselineHash 同口径（非交付物元数据/文档 churn 不算脏）。
+ * @param {string} projectRoot
+ * @returns {{ ok: true, hasUncommittedDirty: boolean } | { ok: false, error: string|null }}
+ */
+export function readApplyDirtyGate(projectRoot) {
+  const exclude = ['--', '.', ':(exclude).sillyspec/', ':(exclude).claude/', ':(exclude)docs/', ':(exclude)CLAUDE.md', ':(exclude)AGENTS.md'];
+  const reads = [
+    gitRead(projectRoot, ['diff', '--cached', ...exclude]),
+    gitRead(projectRoot, ['diff', ...exclude]),
+    gitRead(projectRoot, ['ls-files', '--others', '--exclude-standard', ...exclude]),
+  ];
+  const failed = reads.filter((r) => !r.ok);
+  if (failed.length > 0) {
+    return { ok: false, error: failed.map((r) => r.error).filter(Boolean).join('；') || null };
+  }
+  return { ok: true, hasUncommittedDirty: reads.some((r) => r.value !== '') };
+}
+
 export function rollbackApply(projectRoot, trackedFiles, newFiles, rawStderr = '') {
   let error = null;
   // 2026-11-30-worktree-apply-rollback-selfcheck：patch 面 = tracked ∪ new（去重）。旧实现下方
@@ -2327,9 +2352,15 @@ export function rollbackApply(projectRoot, trackedFiles, newFiles, rawStderr = '
   let conflicts = [];
 
   // 1. git status 探测（工作区遗留的 UU/AA 标记）
+  // 门禁读侧 fail-closed（2026-11-30-git-read-failclosed FR-04）：读失败 → 显式 warn（回滚
+  // 还原可能未覆盖全部冲突文件），stderr 解析兜底保留——不再 `|| ''` 静默当无冲突。
   try {
-    const unmerged = gitQuiet(projectRoot, ['diff', '--name-only', '--diff-filter=U']) || '';
-    conflicts = unmerged.split('\n').filter(Boolean);
+    const unmerged = gitRead(projectRoot, ['diff', '--name-only', '--diff-filter=U']);
+    if (!unmerged.ok) {
+      console.warn(`⚠️ 冲突面不可判定（git 读失败：${unmerged.error || '未知错误'}）——回滚还原可能未覆盖全部冲突文件，请 git status --diff-filter=U 自查`);
+    } else {
+      conflicts = unmerged.value.split('\n').filter(Boolean);
+    }
   } catch {}
 
   // 2. 解析 git apply stderr（FR-06）：提取冲突文件列表

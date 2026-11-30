@@ -312,6 +312,32 @@ export function gitQuiet(cwd, args, opts = {}) {
 }
 
 /**
+ * 门禁读侧超时缺省（2026-11-30-git-read-failclosed）：读档命令（status --porcelain /
+ * diff --name-only / ls-files 等）在大仓/冷缓存下常超 git() 的 5s 写侧缺省——对齐仓内
+ * 既有读侧显式 30000 先例（worktree.js:478-480）。仅作 gitRead 缺省，不改变 git()/gitQuiet
+ * 的 5s 写侧缺省与既有调用点。
+ */
+export const GIT_READ_TIMEOUT_MS = 30_000
+
+/**
+ * 门禁读侧专用 git（2026-11-30-git-read-failclosed）：经 safeGit，缺省 30s 读档超时，
+ * 失败返回结构化 { ok:false, error }（error 为 git 错误首行，extractGitErrorLine 同源），
+ * 成功返回 { ok:true, value }（value 可为 ''——空 diff = 干净，与失败可区分）。
+ * 调用方纪律：门禁读侧必须显式处置 !ok（报「不可判定」而非当空清单放行）；
+ * fail-soft 展示面也应 warn 留痕。需要旧静默语义的场合继续用 gitQuiet。
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {{ trim?: boolean, timeout?: number, retryOnTimeout?: boolean }} [opts]
+ * @returns {{ ok: true, value: string } | { ok: false, error: string|null }}
+ */
+export function gitRead(cwd, args, opts = {}) {
+  const { timeout = GIT_READ_TIMEOUT_MS, ...rest } = opts
+  const r = safeGit(cwd, args, { ...rest, timeout })
+  if (r.value == null) return { ok: false, error: r.error }
+  return { ok: true, value: r.value }
+}
+
+/**
  * 归档产物机械暂存（2026-09-05 全流程审计：原 archive 步骤 6 的 3 条 git add agent 指令 CLI 化）。
  * 固定路径：changes/archive/（归档产物）、knowledge/decisions/（决策提炼）、docs/<project>/modules/
  * （本次同步的模块文档——按已存在目录枚举，未变的目录 git add 是无害 no-op）。
