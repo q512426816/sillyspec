@@ -123,3 +123,12 @@ supersedes：D-005@v1
 文件：SKILL.md, assets/command-cards/flow.md, assets/command-cards/run-verify.md, src/command-cards.js, templates/agents-instruction.md, test/command-cards.test.mjs, test/final-four-fixes.test.mjs, test/verify-retire-template-cards.test.mjs
 最近确认：4230ec778f67095665aa48b4e98b1e60dfc910e9
 理由：2026-11-26-verify-stage-retire 把 verify 从阶段机注销，其 task-10 覆盖了 AGENTS.md / CLAUDE.md / .claude/CLAUDE.md 与部分 skills 的五阶段→四阶段，但 init 模板 `templates/agents-instruction.md`、仓根 `SKILL.md`、`assets/command-cards/` 三处面向 Agent 的入口面漏扫：init 生成到各用户工作区的 AGENTS.md 仍教 Agent 走 `run verify`（平台仓坑 2026-11-29-agents-template-stale-verify-stage 实证），`COMMAND_CARD_NAMES` 仍注册 `run-verify` 并经 init 注入指向不存在命令的卡。本变更只做文案与名单收敛，不引入新机制：模板选道表完整流程行与仓内 AGENTS.md 既有退役文案逐字对齐；SKILL.md 三条流程链与 description 去 verify 节点；flow 命令卡「五阶段」改「四阶段」；删除 run-verify 卡并同步名单。与并行变更 2026-11-29-verify-retire-residual-sweep（负责 src/stages prompt 文案、docs/prompt 镜像、.claude/skills 五个 SKILL.md）按文件划分边界，本变更不触碰其范围。新增一份守护测试把模板/卡/名单与阶段机口径锁死——verify 退役漏扫模板正是因为此前没有锚。
+
+## D-setup-007@v1 2026-11-30-setup-mcp-config-guard——新增 `readMcpConfigStrict(dir, configPath)`：返回 `{ status: 'missing' | 'ok' | 'inva
+状态：implemented
+变更：2026-11-30-setup-mcp-config-guard
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-setup-mcp-config-guard/design.md
+文件：src/setup.js, test/setup-mcp-config-guard.test.mjs
+最近确认：48d32de94bc0cc2b1ffa27d9af8094c69196040e
+理由：新增 `readMcpConfigStrict(dir, configPath)`：返回 `{ status: 'missing' | 'ok' | 'invalid', config?, error? }`；读取后剥离 UTF-8 BOM，空/纯空白文件视为 `ok + null`（按空配置处理）。安装路径（`cmdSetup` 的 MCP 写入循环）遇到 `invalid` 时：`spinner.fail` + 打印「未做任何修改」、解析错误与待合并条目清单 + 失败计数，最终 `process.exitCode = 1`，**不写文件**。原 `readMcpConfig` 改为对 strict 版的宽容包装（`--list` 只读面，invalid/missing 均视为未安装）。 `writeMcpConfig` 增加 `{ backup = false }`：写入前若目标存在则 `copyFileSync` 出 `<path>.bak`（失败仅 warn），写入改 `writeAtomicSync`（fs-atomic）。

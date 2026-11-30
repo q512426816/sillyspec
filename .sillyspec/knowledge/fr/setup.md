@@ -2948,3 +2948,66 @@ created_at: 2026-09-20T18:20:21.442Z
   confirmed_at: null
   source_change: 2026-11-29-verify-retire-template-cards
   status: active
+
+## FR-setup-169 配置解析失败时拒绝写入，打印人工合并指引并以失败退出码收场，不得覆盖既有文件
+变更：2026-11-30-setup-mcp-config-guard
+状态：active
+摘要：JSONC 配置
+场景正文：
+- 场景：JSONC 配置 — Given `.claude/mcp.json` 含行注释或尾逗号；When 运行 setup 安装任一 MCP；Then 该文件字节不变，输出含修复/合并指引，进程 exit code 非 0
+全文：.sillyspec/changes/archive/2026-11-30-setup-mcp-config-guard/requirements.md#FR-01
+最近确认：48d32de94bc0cc2b1ffa27d9af8094c69196040e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-setup-mcp-config-guard:flow:测试绑定FR-01
+  tests: test/setup-mcp-config-guard.test.mjs「非法 JSON 返回 invalid 且不产生写入」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-setup-mcp-config-guard
+  status: active
+
+## FR-setup-170 BOM 容错解析；缺省/空文件路径行为不变；写入前生成 .bak 备份
+变更：2026-11-30-setup-mcp-config-guard
+状态：active
+摘要：BOM 与备份
+场景正文：
+- 场景：BOM 与备份 — Given `mcp.json` 为带 BOM 的合法 JSON，或目标已存在且合法；When 读取 / 写入；Then BOM 配置解析成功；写入前生成 `.bak`，写入后 JSON 仍含既有条目
+全文：.sillyspec/changes/archive/2026-11-30-setup-mcp-config-guard/requirements.md#FR-02
+最近确认：48d32de94bc0cc2b1ffa27d9af8094c69196040e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-setup-mcp-config-guard:flow:测试绑定FR-02
+  tests: test/setup-mcp-config-guard.test.mjs「BOM 合法解析」 | test/setup-mcp-config-guard.test.mjs「写入前生成 .bak 备份」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-setup-mcp-config-guard
+  status: active
+
+## FR-setup-171 新增回归测试覆盖 missing/ok/BOM/invalid 四态并跑绿
+变更：2026-11-30-setup-mcp-config-guard
+状态：active
+摘要：四态回归
+场景正文：
+- 场景：四态回归 — Given 新测试文件 setup-mcp-config-guard.test.mjs；When 运行该测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-setup-mcp-config-guard/requirements.md#FR-03
+最近确认：48d32de94bc0cc2b1ffa27d9af8094c69196040e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-setup-mcp-config-guard:flow:测试绑定FR-03
+  tests: test/setup-mcp-config-guard.test.mjs「四态回归全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-setup-mcp-config-guard
+  status: active
