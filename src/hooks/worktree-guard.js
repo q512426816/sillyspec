@@ -16,6 +16,9 @@
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import path from 'path'
 import { createRequire } from 'node:module'
+// design 文件变更清单解析（2026-11-30-thin-passthrough-parallel-execute：thin 归属护栏复用
+// plan 覆盖对账同一解析口径 parseFileChangeList / pathMatches，不引入第二套解析器）。
+import { parseFileChangeList, pathMatches } from '../change-list.js'
 
 // ── 常量 ──
 
@@ -814,6 +817,45 @@ function buildThinUnapprovedHint(changeName) {
 }
 
 /**
+ * 目标文件是否归属某活跃 execute/quick 变更的 design 交付清单（2026-11-30-thin-passthrough-parallel-execute）。
+ * thin 放行前置到全局 stage 判定之前后，可能出现「并行 execute 变更 + 已批准 thin」窗口——若不放行
+ * 就复现旧 bug（thin 被遮蔽），若无条件放行则可能让 thin 顺带改写 execute 变更的源码。归属护栏即此
+ * 权衡：目标文件命中某 execute/quick 变更 design「文件变更清单」→ 不放行（返回归属变更名）；否则
+ * 放行（返回 null）。解析复用 parseFileChangeList + pathMatches（plan 覆盖对账同一口径）。
+ * fail-open：design 缺失/解析异常视为不拥有——execute 变更本应在其 worktree 内工作，本护栏是
+ * defense-in-depth 而非唯一防线（见 design 风险节）。
+ * @param {string} absPath - 目标文件绝对路径
+ * @param {string} projectRoot
+ * @returns {string|null} 归属的活跃 execute/quick 变更名，无归属返回 null
+ */
+function findOwningExecuteChange(absPath, projectRoot) {
+  const names = queryDbFirstColumn(projectRoot, "SELECT name FROM changes WHERE status='active' AND current_stage IN ('execute','quick') ORDER BY last_active DESC")
+  if (!names || names.length === 0) return null
+  const rel = path.relative(projectRoot, absPath).split(path.sep).join('/')
+  if (!rel || rel === '..' || rel.startsWith('../')) return null
+  for (const name of names) {
+    if (!safeChangeName(name)) continue
+    const designPath = path.join(projectRoot, '.sillyspec', 'changes', name, 'design.md')
+    if (!existsSync(designPath)) continue
+    let declared
+    try { declared = parseFileChangeList(designPath) } catch { continue }
+    for (const p of declared) {
+      if (pathMatches(rel, p)) return name
+    }
+  }
+  return null
+}
+
+/** thin 已批准但目标文件归属某 execute/quick 变更交付清单的拦截提示（2026-11-30-thin-passthrough-parallel-execute）。 */
+function buildThinOwnedBlockHint(thinChange, ownerChange) {
+  return [
+    `目标文件属于活跃 execute 变更「${ownerChange}」的 design 文件变更清单——已批准的轻量变更「${thinChange}」不放行，以防 thin 顺带改写 execute 变更的源码（并行隔离）。`,
+    `处置：若该文件应归「${thinChange}」，先从「${ownerChange}」的 design 文件变更清单移除或等其收尾；`,
+    `若确属「${ownerChange}」，请在其 worktree 隔离环境内修改（sillyspec worktree create ${ownerChange}）。`,
+  ].join('\n')
+}
+
+/**
  * 读取并合并所有活跃 quick session 的 guard（D-002@v1）
  *
  * 为什么合并而不是读单个 session：
@@ -935,14 +977,35 @@ export function shouldBlockWrite(filePath, cwd) {
   // 未登记的 worktrees 存储区子目录不沾此豁免（下方阶段门照拦）。
   if (isInsideRegisteredWorktree(absPath, projectRoot)) return { blocked: false }
 
+  // thin 放行前置（2026-11-30-thin-passthrough-parallel-execute）：上一版把 thin 判定埋在
+  // 「非 execute/quick」分支内，但 readCurrentStage 是项目级单值、execute/quick 优先——任一他变更
+  // 处于 execute 即 stage=execute，thin 放行整段被跳过，已批准 thin 主仓写仍被拦、被迫建 worktree。
+  // 现把 thin 判定提到 stage 判定之前：命中已批准即按 thin 语义放行；但目标文件命中某活跃
+  // execute/quick 变更 design 交付清单时不允许（归属护栏，防 thin 顺带改写 execute 源码）。
+  const thin = detectThinFlowState(projectRoot)
+  if (thin.approved) {
+    const owner = findOwningExecuteChange(absPath, projectRoot)
+    if (owner) return { blocked: true, reason: buildThinOwnedBlockHint(thin.approved, owner) }
+    // 并行 quick 存在时保留其 baseline 边界保护（不让 thin 绕过 quick 的既有防护，零回归）
+    if (stage === 'quick') {
+      const { baselineFiles } = readAllQuickGuards(projectRoot)
+      const relTarget = path.relative(projectRoot, absPath).split(path.sep).join('/')
+      if (baselineFiles.some(f => relTarget === f || relTarget.startsWith(f + '/'))) {
+        return {
+          blocked: true,
+          reason: [
+            `⚠️ quick 变更边界保护：${relTarget} 是 baseline 文件，不允许覆盖。`,
+            `当前 quick 任务不能修改任务开始前已修改的文件。`,
+            `如确需修改，请在 quick 完成后单独处理此文件。`,
+          ].join('\n')
+        }
+      }
+    }
+    return { blocked: false }
+  }
+
   if (!['execute', 'quick'].includes(stage)) {
-    // thin 放行（2026-11-29-hook-thin-flow-passthrough）：轻量变更在 DB 的 current_stage 是
-    // thin/brainstorm，永远不在 execute/quick 名单内——此前 flow approve 批准后主仓写源码仍被拦
-    // 「没有检测到活跃流程」，唯一出口是进已登记 worktree（位置豁免不问阶段），agent 被迫建树
-    // 绕行并把「源码只能在 worktree 改」固化成记忆。已批准 thin → 放行；未批准 → 仍拦但提示指向
-    // flow approve；无 thin 变更 → 原提示零变化。stage 为 execute/quick 时不进此分支（零回归）。
-    const thin = detectThinFlowState(projectRoot)
-    if (thin.approved) return { blocked: false }
+    // 无已批准 thin：未批准 → 提示指向 flow approve；否则走真实阶段提示（原行为）。
     return {
       blocked: true,
       reason: thin.unapproved ? buildThinUnapprovedHint(thin.unapproved) : buildStageHint(stage)
@@ -1096,6 +1159,18 @@ function shouldBlockBash(command, cwd) {
   // 阶段门禁（直读 sillyspec.db）
   const stage = readCurrentStage(projectRoot) || '(none)'
 
+  // thin 放行前置（2026-11-30-thin-passthrough-parallel-execute，与 Write 侧对称）：thin 判定不再
+  // 埋在「非 execute/quick」分支内——全局 stage 被并行 execute 遮蔽时，已批准 thin 的 git 交付
+  // 命令仍应放行。已批准 → 危险黑名单收窄为破坏性子集（git add/commit/mv/rm 放行）、其余放行；
+  // 破坏性 git/文件命令照拦。Bash 无目标文件可解析，不做 design 归属判定（见 design 风险节）。
+  const thin = detectThinFlowState(projectRoot)
+  if (thin.approved) {
+    if (matchDangerBlacklist(command, { gitAllow: THIN_ALLOWED_GIT_SUBS })) {
+      return { blocked: true, reason: `dangerous command blocked: ${command.trim()}${dangerBlockHint(command)}` }
+    }
+    return { blocked: false }
+  }
+
   if (!['execute', 'quick'].includes(stage)) {
     // 非 execute/quick 阶段，只允许只读白名单
     const localConfig = loadLocalConfig(projectRoot)
@@ -1111,17 +1186,7 @@ function shouldBlockBash(command, cwd) {
         return { blocked: false }
       }
     }
-    // thin 判定（2026-11-29-hook-thin-flow-passthrough，与 Write 侧对称）：只读白名单与跨仓放行
-    // 都没命中才查（已批准的仓非只读命令也常见，判定开销只落在这一段）。已批准 → 危险黑名单
-    // 收窄为破坏性子集（git add/commit/mv/rm 放行）、其余放行；未批准 → 仍拦但提示指向
-    // flow approve；无 thin 变更 → 原提示零变化。stage 为 execute/quick 时不进此分支（零回归）。
-    const thin = detectThinFlowState(projectRoot)
-    if (thin.approved) {
-      if (matchDangerBlacklist(command, { gitAllow: THIN_ALLOWED_GIT_SUBS })) {
-        return { blocked: true, reason: `dangerous command blocked: ${command.trim()}${dangerBlockHint(command)}` }
-      }
-      return { blocked: false }
-    }
+    // 无已批准 thin：未批准 → 提示指向 flow approve；否则走真实阶段提示（原行为）。
     return {
       blocked: true,
       reason: thin.unapproved ? buildThinUnapprovedHint(thin.unapproved) : buildStageHint(stage)

@@ -229,7 +229,8 @@ try {
   // ── 4. 完整流程不变（FR-04） ──
   console.log('\n[4] 完整流程：execute 并存走原路径 / archived 不参与 / DB 损坏 fail-closed')
   {
-    // 4a. execute 变更（last_active 最新）与已批准 thin 并存：stage=execute 走原路径，主仓写拦
+    // 4a. execute 变更（last_active 最新）与已批准 thin 并存：2026-11-30-thin-passthrough-parallel-execute
+    //     修复后 thin 放行不再被全局 stage 遮蔽——c-exec 无 design 声明，目标不归属任何 execute 变更 → 放行。
     const cwdA = mkProject('wg-thin-execcoexist')
     seedDb(cwdA, [
       { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
@@ -237,11 +238,7 @@ try {
     ])
     writeFlowState(cwdA, 'c-thin', { tier: 'thin', spec_approved: true })
     const blkA = shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA)
-    assert(blkA.blocked === true, '4a execute 与已批准 thin 并存：stage=execute 主仓写源码仍拦截')
-    assert(
-      typeof blkA.reason === 'string' && blkA.reason.includes('worktree'),
-      '4a2 提示为 execute 期既有 worktree 指引'
-    )
+    assert(blkA.blocked === false, '4a execute 与已批准 thin 并存：thin 放行不再被全局 stage 遮蔽（修复后放行）')
 
     // 4b. archived 的已批准 thin 不参与：原 (none) 提示
     const cwdB = mkProject('wg-thin-archived')
@@ -349,7 +346,8 @@ try {
       '5g 无 thin 变更：npx vitest run 拦截且提示为原 (none) 原文'
     )
 
-    // 5h. execute 与已批准 thin 并存：stage=execute 走原路径——git commit 仍按危险黑名单拦截（无 opts）
+    // 5h. execute 与已批准 thin 并存：2026-11-30-thin-passthrough-parallel-execute 修复后 thin 语义生效——
+    //     git commit 属 THIN_ALLOWED_GIT_SUBS，不再被 execute 期危险黑名单拦（破坏性命令仍拦，见 8a4/8a5）
     const cwdD = mkProject('wg-thin-bash-execcoexist')
     seedDb(cwdD, [
       { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
@@ -357,10 +355,7 @@ try {
     ])
     writeFlowState(cwdD, 'c-thin', { tier: 'thin', spec_approved: true })
     const blkD = shouldBlock({ tool: 'Bash', command: 'git commit -m x', cwd: cwdD }, { cwd: cwdD })
-    assert(
-      blkD.blocked === true && typeof blkD.reason === 'string' && blkD.reason.startsWith('dangerous command blocked:'),
-      '5h execute 与已批准 thin 并存：git commit 仍按 execute 期危险黑名单拦截'
-    )
+    assert(blkD.blocked === false, '5h execute 与已批准 thin 并存：git commit 按 thin 语义放行（修复后）')
   }
 
   // ── 6. 非 execute/quick 阶段提示命中真实阶段（FR-01 / FR-06，2026-11-29-hook-stage-hint-readstage-fix） ──
@@ -429,6 +424,74 @@ try {
       typeof blkB.reason === 'string' && blkB.reason.startsWith('当前在 brainstorm（需求分析）阶段'),
       '7b 纯 brainstorm：提示为 brainstorm 阶段条目'
     )
+  }
+
+  // ── 8. 并行 execute + 已批准 thin：thin 放行前置 + design 归属护栏 ──
+  //     2026-11-30-thin-passthrough-parallel-execute FR-01/FR-02：thin 放行不再被全局 stage 遮蔽；
+  //     目标文件命中某 execute 变更 design 文件变更清单时仍拦并指名归属。
+  console.log('\n[8] 并行 execute 下 thin 放行前置；目标属 execute design 交付面仍拦')
+  {
+    // 8a. 并行 execute + 已批准 thin，c-exec 无 design 声明 → 目标不归属任何 execute 变更 → 放行
+    const cwdA = mkProject('wg-thin-parallel-pass')
+    seedDb(cwdA, [
+      { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-exec', stage: 'execute', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdA, 'c-thin', { tier: 'thin', spec_approved: true })
+    assert(shouldBlockWrite(join(cwdA, 'src', 'foo.js'), cwdA).blocked === false, '8a Write 并行 execute + 已批准 thin：放行')
+    assert(shouldBlock({ tool: 'Edit', filePath: join(cwdA, 'src', 'bar.js'), cwd: cwdA }).blocked === false, '8a2 Edit 放行')
+    const bashA = (cmd) => shouldBlock({ tool: 'Bash', command: cmd, cwd: cwdA }, { cwd: cwdA })
+    assert(bashA('git add -- src/foo.js && git commit -m "feat: x (c-thin task-01)" -- src/foo.js').blocked === false, '8a3 Bash git add && commit 放行')
+    assert(bashA('git push').blocked === true, '8a4 Bash git push 仍拦')
+    assert(bashA('git reset --hard HEAD~1').blocked === true, '8a5 Bash git reset --hard 仍拦')
+
+    // 8b. execute 变更 design 文件变更清单声明 src/owned.js → thin 写该文件仍拦并指名 c-exec
+    const cwdB = mkProject('wg-thin-parallel-owned')
+    seedDb(cwdB, [
+      { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-exec', stage: 'execute', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdB, 'c-thin', { tier: 'thin', spec_approved: true })
+    const execDirB = join(cwdB, '.sillyspec', 'changes', 'c-exec')
+    mkdirSync(execDirB, { recursive: true })
+    writeFileSync(join(execDirB, 'design.md'), [
+      '# design',
+      '',
+      '## 文件变更清单',
+      '',
+      '| 操作 | 路径 | 说明 |',
+      '|------|------|------|',
+      '| M | src/owned.js | execute 变更交付面 |',
+      '',
+    ].join('\n'))
+    const blkB = shouldBlockWrite(join(cwdB, 'src', 'owned.js'), cwdB)
+    assert(blkB.blocked === true, '8b 目标属 execute design 清单：thin 仍拦')
+    assert(typeof blkB.reason === 'string' && blkB.reason.includes('c-exec'), '8b2 提示指名归属 execute 变更 c-exec')
+    assert(shouldBlockWrite(join(cwdB, 'src', 'other.js'), cwdB).blocked === false, '8b3 非 execute 交付面文件仍放行（护栏只针对命中文件）')
+
+    // 8c. design 声明目录前缀（src/sub）→ 其下文件也判归属、仍拦
+    const cwdC = mkProject('wg-thin-parallel-owned-dir')
+    seedDb(cwdC, [
+      { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-exec', stage: 'execute', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdC, 'c-thin', { tier: 'thin', spec_approved: true })
+    const execDirC = join(cwdC, '.sillyspec', 'changes', 'c-exec')
+    mkdirSync(execDirC, { recursive: true })
+    writeFileSync(join(execDirC, 'design.md'), '## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| A | src/sub/ | 目录 |\n')
+    assert(shouldBlockWrite(join(cwdC, 'src', 'sub', 'x.js'), cwdC).blocked === true, '8c design 声明目录前缀：其下文件仍拦')
+
+    // 8d. 归属变更已归档（status=archived）→ 不再计入归属集，thin 写其旧交付文件放行
+    const cwdD = mkProject('wg-thin-parallel-owned-archived')
+    seedDb(cwdD, [
+      { name: 'c-thin', lastActive: '2026-11-29T10:00:00Z' },
+      { name: 'c-exec', stage: 'execute', status: 'archived', lastActive: '2026-11-29T11:00:00Z' },
+    ])
+    writeFlowState(cwdD, 'c-thin', { tier: 'thin', spec_approved: true })
+    const execDirD = join(cwdD, '.sillyspec', 'changes', 'c-exec')
+    mkdirSync(execDirD, { recursive: true })
+    writeFileSync(join(execDirD, 'design.md'), '## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| M | src/owned.js | 归档变更 |\n')
+    assert(shouldBlockWrite(join(cwdD, 'src', 'owned.js'), cwdD).blocked === false, '8d 归属变更已归档：不计入归属集，放行')
   }
 
   // ── 汇总 ──
