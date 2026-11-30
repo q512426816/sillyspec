@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { execSync } from 'child_process';
+import { writeAtomicSync } from './fs-atomic.js';
 import { gitQuiet } from './git-helper.js';
 import chalk from 'chalk';
 import ora from 'ora';
@@ -109,20 +110,55 @@ const MCP_CONFIG_PATHS = [
 
 // ── 工具函数 ──
 
-function readMcpConfig(dir, configPath) {
+/**
+ * 严格读 MCP 配置（2026-11-30-setup-mcp-config-guard）：返回三态，调用方据此决定能否写。
+ * 旧实现解析失败返回 null，安装路径把它当空配置整文件重写 → 静默清空用户既有 MCP 条目。
+ * - BOM 剥离后解析（PowerShell Out-File -Encoding UTF8 产物带 BOM）
+ * - 空/纯空白文件视作 ok + null（按空配置处理，行为不变）
+ * - 注释/尾逗号等非严格 JSON → invalid + error（调用方必须拒写并给人工合并指引）
+ * @returns {{status:'missing'}|{status:'ok',config:object|null}|{status:'invalid',error:string}}
+ */
+export function readMcpConfigStrict(dir, configPath) {
   const fullPath = join(dir, configPath);
-  if (!existsSync(fullPath)) return null;
+  if (!existsSync(fullPath)) return { status: 'missing' };
+  let text;
   try {
-    return JSON.parse(readFileSync(fullPath, 'utf8'));
-  } catch {
-    return null;
+    text = readFileSync(fullPath, 'utf8');
+  } catch (e) {
+    return { status: 'invalid', error: `读取失败: ${e.message}` };
+  }
+  const cleaned = text.replace(/^﻿/, '');
+  if (cleaned.trim() === '') return { status: 'ok', config: null };
+  try {
+    return { status: 'ok', config: JSON.parse(cleaned) };
+  } catch (e) {
+    const jsoncHint = /(^|\s)\/\/|(^|\s)\/\*/.test(cleaned) || /,\s*[}\]]/.test(cleaned)
+      ? '（疑似含注释或尾逗号——非严格 JSON）' : '';
+    return { status: 'invalid', error: `${e.message}${jsoncHint}` };
   }
 }
 
-function writeMcpConfig(dir, configPath, config) {
+/** 宽容读（--list 只读面）：invalid/missing 均视为 null=未安装；写路径必须用 readMcpConfigStrict。 */
+function readMcpConfig(dir, configPath) {
+  const r = readMcpConfigStrict(dir, configPath);
+  return r.status === 'ok' ? r.config : null;
+}
+
+/**
+ * 写 MCP 配置：原子写；backup=true 且目标已存在时先复制 `<path>.bak`（备份失败仅 warn，
+ * 不阻断——原文件在原子 rename 语义下仍完整）。
+ */
+export function writeMcpConfig(dir, configPath, config, { backup = false } = {}) {
   const fullPath = join(dir, configPath);
   mkdirSync(dirname(fullPath), { recursive: true });
-  writeFileSync(fullPath, JSON.stringify(config, null, 2) + '\n');
+  if (backup && existsSync(fullPath)) {
+    try {
+      copyFileSync(fullPath, fullPath + '.bak');
+    } catch (e) {
+      console.warn(`⚠️ 备份 ${configPath} → .bak 失败（继续写入）: ${e.message}`);
+    }
+  }
+  writeAtomicSync(fullPath, JSON.stringify(config, null, 2) + '\n');
 }
 
 function installMcp(config, mcpTool) {
@@ -349,13 +385,26 @@ export async function cmdSetup(dir, options = {}) {
     const targets = availableTools.filter(t => targetTools.includes(t.key));
 
     console.log('');
+    let mcpWriteFailures = 0;
     for (const { tool, path } of targets) {
       const spinner = ora(`安装 MCP 到 ${tool}...`).start();
-      let config = readMcpConfig(dir, path) || { mcpServers: {} };
+      // 2026-11-30-setup-mcp-config-guard：解析失败绝不覆盖（旧实现当空配置整文件重写，
+      // 静默清空用户既有 MCP 条目且无备份）
+      const read = readMcpConfigStrict(dir, path);
+      if (read.status === 'invalid') {
+        spinner.fail(`${tool} MCP 配置解析失败，未做任何修改`);
+        console.error(`  ❌ ${path} 不是合法 JSON：${read.error}`);
+        console.error(`     为避免清空既有 MCP 配置，本次跳过写入。处理：去掉注释/尾逗号等非严格语法后重跑，`);
+        console.error(`     或手动把以下条目合并进该文件的 mcpServers：`);
+        for (const mcp of allMcp) console.error(`       "${mcp.id}": ${JSON.stringify({ command: mcp.command, args: mcp.args })}`);
+        mcpWriteFailures++;
+        continue;
+      }
+      let config = read.status === 'ok' && read.config ? read.config : { mcpServers: {} };
       for (const mcp of allMcp) {
         config = installMcp(config, mcp);
       }
-      writeMcpConfig(dir, path, config);
+      writeMcpConfig(dir, path, config, { backup: true });
       spinner.succeed(`${tool} MCP 完成 (${allMcp.length} 个工具)`);
       // 凭据提交风险提示（sec-c）：.claude/mcp.json / .cursor/mcp.json 是项目共享文件、通常随 git
       // 提交，而 DB MCP 的 env 含明文连接串/密码。检测 git 跟踪状态，已跟踪/未忽略时显式警告。
@@ -369,6 +418,10 @@ export async function cmdSetup(dir, options = {}) {
           console.warn(chalk.yellow(`  ⚠️ ${path} 含数据库连接串/密码且未被 .gitignore 忽略——提交前请先加入 .gitignore 或改用环境变量`));
         }
       }
+    }
+    if (mcpWriteFailures > 0) {
+      process.exitCode = 1;
+      console.error(`\n⚠️ ${mcpWriteFailures} 个 MCP 配置文件因解析失败未写入（既有内容未被修改）。`);
     }
   }
 
