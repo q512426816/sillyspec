@@ -221,13 +221,39 @@ export async function listIndexFiles(root, deps = {}) {
  * @param {string[]} files 变更源码文件（仓库相对 POSIX）
  * @returns {Promise<{affectedTests: string[], truncated: boolean}|null>} 失败 → null
  */
+// 2026-11-30-scan-codegraph-chunk：命令参数分块（Windows CreateProcess 命令行上限——长文件清单
+// 一次性展开会让 spawn 失败被上层 catch 成 null 静默不披露）。按字符预算切块，各块结果并集。
+const AFFECTED_ARGS_MAX_CHARS = 6000
+
+function chunkFileArgs(files, max = AFFECTED_ARGS_MAX_CHARS) {
+  const chunks = []
+  let cur = []
+  let len = 0
+  for (const f of files) {
+    const add = String(f).length + 1
+    if (cur.length > 0 && len + add > max) {
+      chunks.push(cur)
+      cur = []
+      len = 0
+    }
+    cur.push(f)
+    len += add
+  }
+  if (cur.length > 0) chunks.push(cur)
+  return chunks
+}
+
 export async function affectedTests(root, files, deps = {}) {
   if (!Array.isArray(files) || files.length === 0) return { affectedTests: [], truncated: false }
   try {
-    const out = await runCodegraph(root, ['affected', '-p', root, '-j', ...files], CODEGRAPH_TIMEOUTS_MS.affected, deps)
-    const obj = parseJsonLoose(out)
-    if (!obj || !Array.isArray(obj.affectedTests)) return null
-    const list = obj.affectedTests.filter((t) => typeof t === 'string')
+    const union = new Set()
+    for (const chunk of chunkFileArgs(files)) {
+      const out = await runCodegraph(root, ['affected', '-p', root, '-j', ...chunk], CODEGRAPH_TIMEOUTS_MS.affected, deps)
+      const obj = parseJsonLoose(out)
+      if (!obj || !Array.isArray(obj.affectedTests)) return null
+      for (const t of obj.affectedTests) if (typeof t === 'string') union.add(t)
+    }
+    const list = [...union]
     return {
       affectedTests: list.slice(0, AFFECTED_TESTS_LIMIT),
       truncated: list.length > AFFECTED_TESTS_LIMIT,
