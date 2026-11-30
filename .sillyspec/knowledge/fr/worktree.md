@@ -884,3 +884,110 @@ created_at: 2026-10-05T11:39:44.226Z
   confirmed_at: null
   source_change: 2026-11-30-worktree-apply-rollback-selfcheck
   status: active
+
+## FR-worktree-045 三方合并 base/HEAD 版本读取改 cat-file --batch 批量（含边界路径与 missing 语义）
+变更：2026-11-30-apply-batch-git
+状态：active
+摘要：主路径（批量读取等价）；missing（锚点无该文件）
+场景正文：
+- 场景：主路径（批量读取等价） — Given 仓库含中文与含空格路径的文本改动及二进制文件；When 三方合并读 base/HEAD 版本；Then 批量结果与逐文件 `git show` 字节一致，cle
+- 场景：missing（锚点无该文件） — Given 文件在 baseHash 不存在；When 批量读取；Then 对应项 null → conflicts（与逐文件 git show 抛错等价）。
+全文：.sillyspec/changes/archive/2026-11-30-apply-batch-git/requirements.md#FR-01
+最近确认：beda31805c89bb3e17d01da7295f54e137509781
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-apply-batch-git:flow:测试绑定FR-01
+  tests: test/batch-git-paths.test.mjs「batchCatFileContent 与逐文件 git show 等价（文本/中文空格/二进制/missing）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-apply-batch-git
+  status: active
+
+## FR-worktree-046 manifest 指纹改用既有 batchStageBlobSha256（miss→readFile 回退原语义不变）
+变更：2026-11-30-apply-batch-git
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given apply 后文件面含 staged 与未 staged 文件；When manifest 写入；Then staged 文件 sha256 与逐文件版一致、未
+全文：.sillyspec/changes/archive/2026-11-30-apply-batch-git/requirements.md#FR-02
+最近确认：beda31805c89bb3e17d01da7295f54e137509781
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-apply-batch-git:flow:测试绑定FR-02
+  tests: test/batch-git-paths.test.mjs「manifest 批量指纹：staged/未staged回退/删除面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-apply-batch-git
+  status: active
+
+## FR-worktree-047 rollback/align 的 checkout 改 chunkPaths 批量（整块失败回退逐文件聚合 error）
+变更：2026-11-30-apply-batch-git
+状态：active
+摘要：主路径（全部 pathspec 合法）；坏 pathspec 混入（回退保语义）
+场景正文：
+- 场景：主路径（全部 pathspec 合法） — Given 多文件恢复；When 批量 checkout；Then 一次分块调用完成恢复（spawn 数 ~块数），文件内容与逐文件一致。
+- 场景：坏 pathspec 混入（回退保语义） — Given 块内混入 HEAD 不存在的 pathspec；When 批量 checkout 整块失败；Then 回退逐文件——合法文件仍恢复、坏 pathspec 错误聚
+全文：.sillyspec/changes/archive/2026-11-30-apply-batch-git/requirements.md#FR-03
+最近确认：beda31805c89bb3e17d01da7295f54e137509781
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-apply-batch-git:flow:测试绑定FR-03
+  tests: test/batch-git-paths.test.mjs「checkoutFilesBatched：多文件一次恢复；坏 pathspec 回退聚合」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-apply-batch-git
+  status: active
+
+## FR-worktree-048 align 循环的逐文件 status/diff 改批量归因（dirty set / diff set）
+变更：2026-11-30-apply-batch-git
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given baselineSet 含 dirty/untracked/rename/干净多态；When 批量归因；Then dirty 集与逐文件判定逐一同结果，cand
+全文：.sillyspec/changes/archive/2026-11-30-apply-batch-git/requirements.md#FR-04
+最近确认：beda31805c89bb3e17d01da7295f54e137509781
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-apply-batch-git:flow:测试绑定FR-04
+  tests: test/batch-git-paths.test.mjs「dirtyPathsBatched/diff set 归因与逐文件等价」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-apply-batch-git
+  status: active
+
+## FR-worktree-049 新增单元测试锁批量与逐文件产出等价；apply 族既有测试全绿
+变更：2026-11-30-apply-batch-git
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — When 跑新增测试与 apply 族回归；Then 全部通过。
+全文：.sillyspec/changes/archive/2026-11-30-apply-batch-git/requirements.md#FR-05
+最近确认：beda31805c89bb3e17d01da7295f54e137509781
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-apply-batch-git:flow:测试绑定FR-05
+  tests: test/apply-conflict-hardening.test.mjs「既有面全绿」 | test/apply-dirty-threeway.test.mjs「既有面全绿」 | test/worktree-merge-baseline-align.test.mjs「既有面全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-apply-batch-git
+  status: active

@@ -226,3 +226,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/flow.js, src/git-helper.js, src/worktree-apply.js, test/git-read-failclosed.test.mjs
 最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
 理由：审计遗留：`gitQuiet(...) || ''` 把 git 失败（git() 默认 5s 超时、非零退出）折成空结果，门禁读侧 fail-open——apply 前脏检查空清单=放行（可能误覆盖未提交工作）、hunk 门已提交面空=假绿。方案：git-helper 新增读侧包装 `gitRead`（经既有 safeGit，默认 30s 读档超时，失败返回结构化 `{ok:false,error}`）；5 个调用点按各自语义显式处置失败——worktree-apply 脏门/回滚冲突面/flow diff 显示面各一档，hunk 门按 error/warn 档分档。不改 git()/gitQuiet 既有签名与 5s 写侧默认（70+ 既有调用点零波及），只在新门禁读侧用新包装。范围校正（相对派单原文）：run/command.js 经 grep 无门禁读侧脏检查（剔除）；flow.js:620/633/646 外围是 cmdFlowDiff 只读显示面（降级 warn 非阻断，非门禁）。
+
+## D-worktree-014@v1 2026-11-30-apply-batch-git——审计遗留性能项：worktree-apply.js 六处逐文件 git（Windows 单 spawn 100-150ms 税）。
+状态：implemented
+变更：2026-11-30-apply-batch-git
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-apply-batch-git/design.md
+文件：src/git-helper.js, src/worktree-apply.js, test/batch-git-paths.test.mjs
+最近确认：beda31805c89bb3e17d01da7295f54e137509781
+理由：审计遗留性能项：worktree-apply.js 六处逐文件 git（Windows 单 spawn 100-150ms 税）。方案：①三方合并的 base/HEAD 版本读取 → git-helper 新增 `batchCatFileContent`（`cat-file --batch`，stdin 喂 `<ref>:<path>` 列表，按序配对，二进制 Buffer 安全；解析骨架与既有 batchStageBlobSha256 同构）；②manifest 指纹 → 直接换用既有 `batchStageBlobSha256`；③rollback/align 的 checkout → chunkPaths 分块批量 + 整块失败回退逐文件（保 per-file 容错与 error 聚合）；④align (d) 循环的逐文件 status/diff → 循环前批量取 dirty set / diff set，循环内改集合查询。派单列四组；实勘补两处同族（:2586 逐文件 diff 与 :2584 同循环、:682 有现成批量先例）。产出等价是硬约束——每处批量形态都与逐文件版做等价性论证并落测试。
