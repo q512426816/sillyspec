@@ -821,3 +821,66 @@ created_at: 2026-10-05T11:39:44.226Z
   confirmed_at: null
   source_change: 2026-11-30-git-helper-error-surface
   status: active
+
+## FR-worktree-042 rollbackApply 以 trackedFiles∪newFiles 作为 patch 文件面，残留自证真实执行并二次还原
+变更：2026-11-30-worktree-apply-rollback-selfcheck
+状态：active
+摘要：回滚后仍残留
+场景正文：
+- 场景：回滚后仍残留 — Given 一次回滚中某 patch 文件删除失败（残留 untracked 目录）；When 调用 `rollbackApply(repo, tracked, newFiles, stderr)`；Then leftovers 非空（自证真实执行），error 记录失败原因
+全文：.sillyspec/changes/archive/2026-11-30-worktree-apply-rollback-selfcheck/requirements.md#FR-01
+最近确认：64b8556436a81d76ee5c58cd93d9a11a14ff30e8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-apply-rollback-selfcheck:flow:测试绑定FR-01
+  tests: test/worktree-apply-rollback-selfcheck.test.mjs「残留自证：leftovers 非空且 error 记录」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-apply-rollback-selfcheck
+  status: active
+
+## FR-worktree-043 导出 rollbackApply 供直测；新增回归覆盖正常回滚与残留自证两态
+变更：2026-11-30-worktree-apply-rollback-selfcheck
+状态：active
+摘要：正常回滚
+场景正文：
+- 场景：正常回滚 — Given 仓库中 tracked 文件被修改、new 文件为 apply 新建；When 调用 rollbackApply；Then tracked 恢复 HEAD 内容、new 被删除、leftovers 为空
+全文：.sillyspec/changes/archive/2026-11-30-worktree-apply-rollback-selfcheck/requirements.md#FR-02
+最近确认：64b8556436a81d76ee5c58cd93d9a11a14ff30e8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-apply-rollback-selfcheck:flow:测试绑定FR-02
+  tests: test/worktree-apply-rollback-selfcheck.test.mjs「正常回滚：tracked 还原 + new 删除 + leftovers 空」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-apply-rollback-selfcheck
+  status: active
+
+## FR-worktree-044 既有 apply/回滚相关测试面全绿
+变更：2026-11-30-worktree-apply-rollback-selfcheck
+状态：active
+摘要：既有面
+场景正文：
+- 场景：既有面 — Given 本变更改动 src/worktree-apply.js 的 rollbackApply；When 运行 worktree-apply 相关既有测试；Then 零失败
+全文：.sillyspec/changes/archive/2026-11-30-worktree-apply-rollback-selfcheck/requirements.md#FR-03
+最近确认：64b8556436a81d76ee5c58cd93d9a11a14ff30e8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-apply-rollback-selfcheck:flow:测试绑定FR-03
+  tests: test/worktree-apply-rescue.test.mjs「apply 回滚救援既有面」 | test/worktree-apply-uncommitted.test.mjs「apply 未提交既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-apply-rollback-selfcheck
+  status: active

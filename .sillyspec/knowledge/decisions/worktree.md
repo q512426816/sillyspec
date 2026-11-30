@@ -208,3 +208,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/git-helper.js, test/git-helper-error-surface.test.mjs
 最近确认：c4b940a6d9260815fc337562df230d1f853096cd
 理由：`git-helper.js` 的 `safeGit` 失败返回改为经 `extractGitErrorLine(errorObj)`：优先用 `errorObj.stderr` 文本，按行 trim 后取首个 `/^(fatal|error):/i` 行；stderr 缺失时退回 `errorObj.message`（`Command failed: …\n<stderr>`）做同样提取；都取不到时取首个非空行。这样锁冲突（`fatal: Unable to create '…/index.lock': File exists.`）与权限/路径错误（`fatal: pathspec … did not match`）等真实原因直接成为 `error` 文本：`wt-commit.js`/`quicklog.js` 的 `/index\.lock|HEAD\.lock|cannot lock ref/i` 退避重试恢复生效，用户错误信息也一次给全。`retryOnTimeout` 判定继续走 `errorObj.code === 'ETIMEDOUT'`，与本改动无关。
+
+## D-worktree-012@v1 2026-11-30-worktree-apply-rollback-selfcheck——`rollbackApply` 函数体开头新增 `const patchFiles = [...new Set([...trackedFiles, ...new
+状态：implemented
+变更：2026-11-30-worktree-apply-rollback-selfcheck
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-worktree-apply-rollback-selfcheck/design.md
+文件：src/worktree-apply.js, test/worktree-apply-rollback-selfcheck.test.mjs
+最近确认：64b8556436a81d76ee5c58cd93d9a11a14ff30e8
+理由：`rollbackApply` 函数体开头新增 `const patchFiles = [...new Set([...trackedFiles, ...newFiles])]`——回滚完整性自证的两处 `git status --porcelain -- ...patchFiles` 恢复真实依据（原引用未声明变量，ReferenceError 被状态探测的 try/catch 吞掉，自证与二次还原整段死代码）。函数改为导出以便直测。
