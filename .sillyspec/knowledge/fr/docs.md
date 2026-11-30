@@ -3501,3 +3501,66 @@ created_at: 2026-10-15T09:21:13.934Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-11-30-scan-p2-cleanup/requirements.md#FR-05
 最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6
+
+## FR-docs-202 runDecisionRules 未接线状态显式标注（含接线热点）
+变更：2026-11-30-misc-loose-ends-sweep
+状态：active
+摘要：标注
+场景正文：
+- 场景：标注 — Given src/docs-check.js；When 检查；Then 含「未接线」与热点说明；函数仍可导出调用且缺库返回 empty
+全文：.sillyspec/changes/archive/2026-11-30-misc-loose-ends-sweep/requirements.md#FR-01
+最近确认：71e3815752a2073bb846b22bd9cfa8afbecb252a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-misc-loose-ends-sweep:flow:测试绑定FR-01
+  tests: test/misc-loose-ends-sweep.test.mjs「未接线函数行为不变：缺库零信号返回 empty」 | test/misc-loose-ends-sweep.test.mjs「未接线状态与接线注意有显式标注」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-misc-loose-ends-sweep
+  status: active
+
+## FR-docs-203 知识库同步锁落点回归修复（knowledgeRoot 根，不凭空建子目录）
+变更：2026-11-30-misc-loose-ends-sweep
+状态：active
+摘要：零输出不建子目录
+场景正文：
+- 场景：零输出不建子目录 — Given needsWait 条目不写盘；When distillIntoKnowledge；Then knowledge/decisions 目录不存在
+全文：.sillyspec/changes/archive/2026-11-30-misc-loose-ends-sweep/requirements.md#FR-02
+最近确认：71e3815752a2073bb846b22bd9cfa8afbecb252a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-misc-loose-ends-sweep:flow:测试绑定FR-02
+  tests: test/decisions-lifecycle.test.mjs「缺否决理由/复潮条件 → needsWait 非空且未写盘（无目录零输出）」 | test/knowledge-write-atomic.test.mjs「原子写源码契约：两模块域文件写入走 writeAtomicSync 且用同步锁」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-misc-loose-ends-sweep
+  status: active
+
+## FR-docs-204 文档重锚与相关面全绿
+变更：2026-11-30-misc-loose-ends-sweep
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given 相关测试面；When 运行；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-misc-loose-ends-sweep/requirements.md#FR-03
+最近确认：71e3815752a2073bb846b22bd9cfa8afbecb252a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-misc-loose-ends-sweep:flow:测试绑定FR-03
+  tests: test/decisions-lifecycle.test.mjs「提炼幂等与版本前进」 | test/doc-ref-check.test.mjs「docs 引用既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-misc-loose-ends-sweep
+  status: active

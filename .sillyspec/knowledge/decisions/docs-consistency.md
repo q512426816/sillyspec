@@ -254,3 +254,12 @@ supersedes：D-003@v1
 文件：src/docs-check.js, test/docs-refs-linear.test.mjs, test/docs-symbol-cursor.test.mjs
 最近确认：836dbbb87332db468c48f2dbaab48b7a95142f57
 理由：collectDocRefs 重写：按行 split，再按空白/反引号/引号/尖括号/竖线/中文标点切 token；token 无 ':' 直接跳过；先 ^...$ 锚定 REF/SYMBOL 全匹配（单起点 O(段长)，长 pad token 仅常数成本），锚定失败才在 token 内做两次 matchAll 回退（markdown 链接/相邻引号内嵌，token 有界）。docLine=行索引。金标准语料与旧全文正则逐项对拍。
+
+## D-docs-consistency-021@v1 2026-11-30-misc-loose-ends-sweep——巡检结论：runDecisionRules 零生产调用（仅测试），在 JSDoc 显式标注未接线与接线热点；knowledge-vector 已有 AbortS
+状态：implemented
+变更：2026-11-30-misc-loose-ends-sweep
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-misc-loose-ends-sweep/design.md
+文件：docs/sillyspec/platform-interface-map.md, src/decision-distill.js, src/docs-check.js, src/fr-index.js, test/decisions-lifecycle.test.mjs, test/knowledge-write-atomic.test.mjs, test/misc-loose-ends-sweep.test.mjs
+最近确认：71e3815752a2073bb846b22bd9cfa8afbecb252a
+理由：巡检结论：runDecisionRules 零生产调用（仅测试），在 JSDoc 显式标注未接线与接线热点；knowledge-vector 已有 AbortSignal.timeout 与 fail-soft，无越界缺陷；docs-check applyFix 多引用按行内降序替换（无偏移错位）。修复前批锁落点回归：.distill.lock/.fr-index.lock 改置 knowledgeRoot 根，避免零输出路径凭空创建 decisions//fr/ 子目录（幂等测试钉）。
