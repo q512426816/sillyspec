@@ -929,3 +929,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/decision-distill.js, src/fr-index.js, src/fs-atomic.js, src/run/complete.js, src/run/gates.js, test/knowledge-write-atomic.test.mjs
 最近确认：00cc697a75ab839b7bf4bd6dab22c5e77e236388
 理由：fs-atomic 新增 `withSyncFileLock`（O_EXCL + 25ms 重试 + 60s 陈旧接管，fail-open）。fr-index 拆 `indexRequirementsCore`，外壳套 `fr/fr-index.lock`；域写改 `writeAtomicSync`；幂等闸改条目级（change+title 键，只补缺失，返回 `skipped` 说明）。decision-distill 拆 `distillIntoKnowledgeCore` 套 `decisions/.distill.lock`；INDEX/域写改 `writeAtomicSync`；域写前比对渲染文本，一致则跳过并回撤 written（文件级幂等）；同版本同渲染行不再报 update。附带修复：3-3 的 CAS 在长门窗口把 **gates 自身合法写** 判为并行冲突（quick --done exit 1）——`completeStageGates` 增 `onPersist` 回调接同一乐观锚，completeStep 在 gates 前刷新锚。
+
+## D-core-engine-075@v1 2026-11-30-doctor-safe-actions——retired-verify-in-flight 与 change↔db 两个维度的字符串条目改为 `{ action }` 对象；`formatDoctorJ
+状态：implemented
+变更：2026-11-30-doctor-safe-actions
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-doctor-safe-actions/design.md
+文件：src/doctor-diagnostics.js, test/doctor-safe-actions.test.mjs
+最近确认：f0052214b9e65756a31f8a6655d0fb49ed681f54
+理由：retired-verify-in-flight 与 change↔db 两个维度的字符串条目改为 `{ action }` 对象；`formatDoctorJson` 与 `renderDoctorSummary` 对历史/注入的字符串条目做同口径兜底（`typeof a === 'string' ? { action: a } : a`），确保 --json 消费方永远拿到对象、数字索引键不再出现，人类摘要不再打 `undefined`。

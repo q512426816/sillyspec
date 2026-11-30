@@ -6199,3 +6199,66 @@
   confirmed_at: null
   source_change: 2026-11-30-bindings-from-text
   status: active
+
+## FR-core-engine-327 两处字符串 safe_actions 改对象形态；formatDoctorJson 对字符串条目兜底
+变更：2026-11-30-doctor-safe-actions
+状态：active
+摘要：--json 消费
+场景正文：
+- 场景：--json 消费 — Given 维度 safe_actions 混有字符串与对象；When formatDoctorJson；Then safe_actions 全部为对象且 action 字段可用、无数字键
+全文：.sillyspec/changes/archive/2026-11-30-doctor-safe-actions/requirements.md#FR-01
+最近确认：f0052214b9e65756a31f8a6655d0fb49ed681f54
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-doctor-safe-actions:flow:测试绑定FR-01
+  tests: test/doctor-safe-actions.test.mjs「--json：字符串条目兜底为对象，无字符索引垃圾」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-doctor-safe-actions
+  status: active
+
+## FR-core-engine-328 人类摘要正常渲染
+变更：2026-11-30-doctor-safe-actions
+状态：active
+摘要：摘要
+场景正文：
+- 场景：摘要 — Given 同上夹具；When renderDoctorSummary；Then 文本含命令且无 `🔧 undefined`
+全文：.sillyspec/changes/archive/2026-11-30-doctor-safe-actions/requirements.md#FR-02
+最近确认：f0052214b9e65756a31f8a6655d0fb49ed681f54
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-doctor-safe-actions:flow:测试绑定FR-02
+  tests: test/doctor-safe-actions.test.mjs「人类摘要：action 正常渲染、无 undefined」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-doctor-safe-actions
+  status: active
+
+## FR-core-engine-329 新增回归并跑绿 doctor 既有测试面
+变更：2026-11-30-doctor-safe-actions
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/doctor-safe-actions.test.mjs；When 运行该测试与 doctor 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-doctor-safe-actions/requirements.md#FR-03
+最近确认：f0052214b9e65756a31f8a6655d0fb49ed681f54
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-doctor-safe-actions:flow:测试绑定FR-03
+  tests: test/doctor-align-execute-progress.test.mjs「doctor 既有面」 | test/doctor-safe-actions.test.mjs「源码契约：不再以字符串 push safe_actions」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-doctor-safe-actions
+  status: active
