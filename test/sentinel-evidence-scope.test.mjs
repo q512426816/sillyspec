@@ -42,12 +42,17 @@ test('E1 他变更 run 的 review 不计入（review 证据按 change 戳过滤�
   assert.equal(r.status, 'fake', `他变更 run 不得构成本变更证据（实际 ${r.status}，missing=${r.missing}）`)
 })
 
-test('E2 无变更名的提交不算证据；带变更名才生效', () => {
+test('E2 显式点名他变更的提交不算证据；匿名旧式提交保持兼容', () => {
   const { changeDir } = fixture('- [x] task-01: a\n')
+  // 旧式匿名提交（未点名任何变更名）保持兼容——横幅既有契约「消息带 task-NN」不失效
   const bare = detectFakeCheckCompletion({ changeDir, tasksMd: '- [x] task-01: a\n', commits: ['fix: done (task-01)'] })
-  assert.equal(bare.status, 'fake', '缺变更名的提交不得算证据')
+  assert.equal(bare.status, 'complete', '匿名旧式提交兼容')
+  // 点名本变更 → 证据
   const named = detectFakeCheckCompletion({ changeDir, tasksMd: '- [x] task-01: a\n', commits: [`fix: done (${CHANGE} task-01)`] })
-  assert.equal(named.status, 'complete', '含变更名的提交算证据')
+  assert.equal(named.status, 'complete', '含本变更名算证据')
+  // 点名他变更 → 排除（跨变更误认靶面）
+  const other = detectFakeCheckCompletion({ changeDir, tasksMd: '- [x] task-01: a\n', commits: ['fix: other (2026-11-30-b task-01)'] })
+  assert.equal(other.status, 'fake', '点名他变更的提交不得算证据')
 })
 
 test('E3 subtask-01 左边界不命中 task-01', () => {

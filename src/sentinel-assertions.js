@@ -28,6 +28,23 @@ function taskTokenRe(id) {
   return new RegExp(`(?:^|[^A-Za-z0-9_-])${id}(?!\\d)`);
 }
 
+/** 提交消息中显式点名的日期式变更名（YYYY-MM-DD-xxx，含中文尾）。 */
+const DATED_CHANGE_NAME_RE = /\d{4}-\d{2}-\d{2}-[\w一-鿿.-]+/g;
+
+/**
+ * 提交归属判定（2026-11-30-sentinel-evidence-scope）：消息显式点名了变更名时须命中本变更
+ * （排除他变更提交）；未点名任何变更名的旧式提交保持兼容（横幅既有契约：token 即可）。
+ * changeName 非日期形态（quick 会话 / legacy）不做点名比对。
+ * @param {string} msg 提交消息
+ * @param {string|null} changeName 本变更名
+ * @returns {boolean}
+ */
+function commitAttributableTo(msg, changeName) {
+  if (!changeName || !/^\d{4}-\d{2}-\d{2}-/.test(String(changeName))) return true;
+  const named = String(msg).match(DATED_CHANGE_NAME_RE) || [];
+  return named.length === 0 || named.includes(String(changeName));
+}
+
 /**
  * 提交消息连写 token 组展开（坑 flow-done-sentinel-token-split，2026-10-08 实证）：
  * `task-01/02/03`、`task-1、2，03` 等自然语言连写组只含首个完整 token——字面匹配判
@@ -146,9 +163,10 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
     .filter((e) => {
       if (!e.checked) return false;
       const re = taskTokenRe(e.id);
-      // 提交证据须同时命中变更名（有归属时）——全仓 baseline..HEAD 会混入他变更提交，
-      // task-NN 是变更内局部号，不带变更名无法归因。
-      const byCommit = expanded.some((msg) => re.test(msg) && (!changeName || String(msg).includes(changeName)));
+      // 提交证据（2026-11-30-sentinel-evidence-scope）：全仓 baseline..HEAD 会混入他变更提交，
+      // task-NN 是变更内局部号。规则：token 带左右边界；消息显式点名了变更名（带日期的
+      // YYYY-MM-DD-xxx 形态）时，名单必须包含本变更；未点名任何变更名的旧式提交保持兼容。
+      const byCommit = expanded.some((msg) => re.test(msg) && commitAttributableTo(String(msg), changeName));
       const byReview = reviews.some((p) => p.includes(`/tasks/${e.id}/`))
         || (changeReviewText !== null && re.test(changeReviewText));
       return !(byCommit || byReview);
