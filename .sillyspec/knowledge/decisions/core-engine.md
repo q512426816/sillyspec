@@ -911,3 +911,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/deps-symbol-narrow.js, test/deps-symbol-batch-diff.test.mjs
 最近确认：cae143a882f90399ea3309fee03ad0661df571f9
 理由：`collectTouchedExportSymbols` 从逐文件 `git diff … -- <f>` / `git ls-files -- <f>` 改为：anchor 面与脏面各一次无 pathspec `git diff`，`splitDiffByFile` 按 `diff --git a/<p> b/<p>` 头切段归并到 Map；跟踪判定惰性调用一次 `git ls-files -z`。未跟踪新文件仍按「全文件 + 行」合成 diff（等量旧语义）。子进程 2N~3N → ≤3。 不改 `extractTouchedExports` 的词法/span 逻辑——本变更只换 diff 取数层，符号判定保持单测已锁定的行为（B2/B3 与既有 9 例同面验证）。带空格/非 ASCII 路径的 diff 头会被 git 引号化——此类文件按「无 diff」落跟踪兜底（跟踪文件→不收窄=模块级，安全向）。
+
+## D-core-engine-073@v1 2026-11-30-bindings-from-text——`test-bindings.js` 抽出 `readEntryBindingsFromText(text, frId)`：按 `## <id>` 段切片 +
+状态：implemented
+变更：2026-11-30-bindings-from-text
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-bindings-from-text/design.md
+文件：src/knowledge-digest.js, src/test-bindings.js, test/bindings-from-text.test.mjs
+最近确认：57df4d8c4768cedc919dbbbe8e72908d0e4984b1
+理由：`test-bindings.js` 抽出 `readEntryBindingsFromText(text, frId)`：按 `## <id>` 段切片 + `parseEntryBindings`，段缺失 null / 段在场无块 []；`readFrBindings` 逐文件读时复用它（找到段即返回，保持旧「首个命中文件」语义）。`knowledge-digest.js` 循环内改用 `readEntryBindingsFromText(text, e.id) || []`——text 已在手，O(条目×文件) 降到 O(条目)。

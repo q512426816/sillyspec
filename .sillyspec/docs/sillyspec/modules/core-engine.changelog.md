@@ -141,3 +141,4 @@
 | 2026-11-30 | 2026-11-30-fr-index-history-batch | FR 覆盖面改批量历史索引 |
 | 2026-11-30 | 2026-11-30-deps-symbol-batch-diff | 依赖符号收集改批量 diff |
 | 2026-11-30 | 2026-11-30-code-face-reverse | 代码面判定改反向口径 |
+| 2026-11-30 | 2026-11-30-bindings-from-text | 绑定读取改从已读文本切段 |

@@ -6136,3 +6136,66 @@
   confirmed_at: null
   source_change: 2026-11-30-deps-symbol-batch-diff
   status: active
+
+## FR-core-engine-324 新增 readEntryBindingsFromText（条目切片解析），readFrBindings 复用之
+变更：2026-11-30-bindings-from-text
+状态：active
+摘要：切片解析
+场景正文：
+- 场景：切片解析 — Given 域文件文本含 FR-x-1 绑定块与无绑定块的 FR-x-2；When readEntryBindingsFromText 分别取 FR-x-1 / FR-x-2 / 不存在 id；Then 分别返回 1 行绑定 / [] / null
+全文：.sillyspec/changes/archive/2026-11-30-bindings-from-text/requirements.md#FR-01
+最近确认：57df4d8c4768cedc919dbbbe8e72908d0e4984b1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-bindings-from-text:flow:测试绑定FR-01
+  tests: test/bindings-from-text.test.mjs「readFrBindings 复用切片实现：与文本切段结果一致」 | test/bindings-from-text.test.mjs「已有文本切段：命中条目返回绑定、缺失返回 null、条目间不串」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-bindings-from-text
+  status: active
+
+## FR-core-engine-325 knowledge-digest 循环改从已读 text 取绑定（O(E×D)→O(E)）
+变更：2026-11-30-bindings-from-text
+状态：active
+摘要：digest 消费面
+场景正文：
+- 场景：digest 消费面 — Given src/knowledge-digest.js；When 检查实现；Then 使用 readEntryBindingsFromText(text, e.id) 且不调用 readFrBindings
+全文：.sillyspec/changes/archive/2026-11-30-bindings-from-text/requirements.md#FR-02
+最近确认：57df4d8c4768cedc919dbbbe8e72908d0e4984b1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-bindings-from-text:flow:测试绑定FR-02
+  tests: test/bindings-from-text.test.mjs「digest 消费面：源码从已读 text 取绑定（不再逐条目 readFrBindings）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-bindings-from-text
+  status: active
+
+## FR-core-engine-326 新增回归覆盖切片解析与 digest 源码契约，跑绿绑定相关测试面
+变更：2026-11-30-bindings-from-text
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/bindings-from-text.test.mjs；When 运行该测试与 test-bindings 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-bindings-from-text/requirements.md#FR-03
+最近确认：57df4d8c4768cedc919dbbbe8e72908d0e4984b1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-bindings-from-text:flow:测试绑定FR-03
+  tests: test/test-bindings.test.mjs「绑定既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-bindings-from-text
+  status: active
