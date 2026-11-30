@@ -125,3 +125,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-facade-hint-cache | facade 探测四重循环集合化
 - 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码
 - 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档
+- 2026-11-30-archive-commit-untracked-selfadd | 归档提交命令自包含未跟踪文件 add

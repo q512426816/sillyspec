@@ -526,3 +526,12 @@ supersedes：D-004@v1
 文件：docs/prompt/scan.md, src/run/complete-handlers.js, src/run/scan-profile.js, src/scan-postcheck.js, src/stages/scan.js, test/scan-postcheck-local-hardening.test.mjs, test/scan-postcheck-registry.test.mjs, test/scan-postcheck.test.mjs, test/scan-profile.test.mjs
 最近确认：ca4f77022a7317a6f85a0a0cd6e2d524fcea6712
 理由：四项收尾：①本地模式 `missing_docs` 由 WARNING 升 FAILED，`handleScanStageCompleted` 非平台分支补「落 `failed_post_check` + 返回 `{stageCompleted:false}`」——`stage-contract.js:872` 既有门控自动生效，无需新写门控；②`runScanPostCheck` 项目列表从 `specBase/projects/*.yaml` 取（回退 `basename(cwd)`），逐项目检查 scan 目录与必需文档，header/引用核验同步遍历——修复只查单目录导致的多项目漏检；③`docs/prompt/scan.md` 的 Step 1/4/11 按 `_extracted.json` 同步 noAI 化后的空 prompt 与新 outputHint；④`maxDocs: 5→4` 与 `SCAN_REQUIRED_DOCS_QUICK`（4 份）对齐，过时「throw」注释如实化。
+
+## D-runtime-038@v1 2026-11-30-archive-commit-untracked-selfadd——**问题**：`changes.doc_tracking: repo` 下，flow done 终态用 `computeArchiveLanding` 重算归档
+状态：implemented
+变更：2026-11-30-archive-commit-untracked-selfadd
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-archive-commit-untracked-selfadd/design.md
+文件：src/run/complete-handlers.js, test/archive-commit-untracked-selfadd.test.mjs
+最近确认：298e23a14d52b5d030db09285f66e2ad060fe08d
+理由：**问题**：`changes.doc_tracking: repo` 下，flow done 终态用 `computeArchiveLanding` 重算归档回执并 `renderArchiveLandingEpilogue` 打印「一次性」提交命令。但该命令是纯 `git commit -- <pathspec>`，而 `resolveArchiveCommitPathspecs` 只在**暂存区已有归档条目**（`archiveHit`）时才把归档目录纳入 pathspec；归档目录若磁盘在场但 **untracked**（断点续跑轮归档子步 skip、窄化 add 未生效等），命令既不含归档面、`git commit -- <untracked>` 本身也被 git 直接 fatal（实证：`error: pathspec ... did not match any file(s) known to git`）。agent 只能手动 `git add` 再重跑——即平台反馈的「只打印不执行 + 归档目录 untracked 需手动 add，连续两轮手补」。 **方案**：`resolveArchiveCommitPathspecs` 增加「磁盘在场但未暂存」判定——用已注入的 `existsFn` 探归档目录，若在场且无对应暂存条目则标 `untrackedArchive=true` 并把归档目录纳入 pathspecs；未跟踪的 knowledge/docs 蒸馏文件由 `computeArchiveLanding` 经 `git status --porcelain -uall` 的 `??` 行收集（`collectUntrackedSharedPaths`）。`computeArchiveLanding` 据此在需要时把打印命令渲染为「`git add -- <untracked 归档目录/蒸馏文件> && git commit -m ... -- <pathspecs>`」——自包含一条、照抄即落库。已暂存/已落库路径逐字不变（`untrackedArchive=false` 时不加前缀）。 **为什么选它**：(a) 尊重「提交确认权在人、不自动提交」——只把命令补全为一次可执行，不替人执行；(b) 复用既有 `existsFn` 注入缝，不新增 git 子进程、不加配置键；(c) `doc_tracking: platform/never` 走 `renderDocTrackingEpilogue` 短路，不在本函数触发，零影响。

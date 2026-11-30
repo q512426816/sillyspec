@@ -2826,3 +2826,79 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-facade-hint-cache
   status: active
+
+## FR-runtime-164 归档目录磁盘在场但未暂存时，终态归档提交命令自包含：先 git add 归档目录再 git commit，照抄一次即落库，不再需要手补 add
+变更：2026-11-30-archive-commit-untracked-selfadd
+状态：active
+摘要：归档目录未暂存；未跟踪的 knowledge 蒸馏文件
+全文：.sillyspec/changes/archive/2026-11-30-archive-commit-untracked-selfadd/requirements.md#FR-01
+最近确认：298e23a14d52b5d030db09285f66e2ad060fe08d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-commit-untracked-selfadd:flow:测试绑定FR-01
+  tests: test/archive-commit-untracked-selfadd.test.mjs「归档目录未暂存：命令前置信 git add」 | test/archive-commit-untracked-selfadd.test.mjs「未跟踪 knowledge 文件纳入前置 add」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-commit-untracked-selfadd
+  status: active
+
+## FR-runtime-165 归档目录已暂存或已落库时，命令与现行为一致且无多余 add
+变更：2026-11-30-archive-commit-untracked-selfadd
+状态：active
+摘要：已暂存未落库；已落库
+全文：.sillyspec/changes/archive/2026-11-30-archive-commit-untracked-selfadd/requirements.md#FR-02
+最近确认：298e23a14d52b5d030db09285f66e2ad060fe08d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-commit-untracked-selfadd:flow:测试绑定FR-02
+  tests: test/archive-commit-untracked-selfadd.test.mjs「已落库：landed 且无命令」 | test/archive-commit-untracked-selfadd.test.mjs「归档目录已暂存：纯 commit 无 add」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-commit-untracked-selfadd
+  status: active
+
+## FR-runtime-166 changes doc_tracking 为 platform 或 never 时不打印变更文档提交，现行为不变
+变更：2026-11-30-archive-commit-untracked-selfadd
+状态：active
+摘要：platform 不入库
+全文：.sillyspec/changes/archive/2026-11-30-archive-commit-untracked-selfadd/requirements.md#FR-03
+最近确认：298e23a14d52b5d030db09285f66e2ad060fe08d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-commit-untracked-selfadd:flow:测试绑定FR-03
+  tests: test/archive-commit-untracked-selfadd.test.mjs「doc_tracking platform/never：不产 changes 提交命令（走 doc_tracking 分支）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-commit-untracked-selfadd
+  status: active
+
+## FR-runtime-167 单测覆盖归档目录未跟踪场景下提交命令含 add，回归全绿
+变更：2026-11-30-archive-commit-untracked-selfadd
+状态：active
+摘要：单测全绿
+全文：.sillyspec/changes/archive/2026-11-30-archive-commit-untracked-selfadd/requirements.md#FR-04
+最近确认：298e23a14d52b5d030db09285f66e2ad060fe08d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-archive-commit-untracked-selfadd:flow:测试绑定FR-04
+  tests: test/archive-commit-untracked-selfadd.test.mjs「resolve 回归：已暂存/已落库路径与现行为一致」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-archive-commit-untracked-selfadd
+  status: active
