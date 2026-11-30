@@ -695,3 +695,66 @@ created_at: 2026-10-05T11:39:44.226Z
   confirmed_at: null
   source_change: 2026-11-30-worktree-cleanup-main-guard
   status: active
+
+## FR-worktree-036 未落地检测 git 失败/异常时一律 blocked 保留（宁留不删），不再按 force 处理
+变更：2026-11-30-worktree-cross-cleanup-fail-closed
+状态：active
+摘要：跨仓 worktree 的 .git 指针损坏
+场景正文：
+- 场景：跨仓 worktree 的 .git 指针损坏 — Given 跨仓 worktree 目录存在但其 `.git` 指针不可解析（跨仓搬迁/重新 clone 后的真实形态）；When 执行 `cleanupCrossWorktrees(..., { force: false })`；Then 结果 partial、details 指明检测失败、目录原样保留
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cross-cleanup-fail-closed/requirements.md#FR-01
+最近确认：3254995f159106e76b5f4e327faf15c54b5c9eda
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cross-cleanup-fail-closed:flow:测试绑定FR-01
+  tests: test/cross-worktree-ghost-registration.test.mjs「未落地检测不可得时 fail-closed 保留目录」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cross-cleanup-fail-closed
+  status: active
+
+## FR-worktree-037 junction 解链失败阻断删除并以 partial 留痕
+变更：2026-11-30-worktree-cross-cleanup-fail-closed
+状态：active
+摘要：解链失败
+场景正文：
+- 场景：解链失败 — Given worktree 内 node_modules junction 解链抛错；When 执行非 force 清理；Then 删除被阻断、residual 记录、结果 partial
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cross-cleanup-fail-closed/requirements.md#FR-02
+最近确认：3254995f159106e76b5f4e327faf15c54b5c9eda
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cross-cleanup-fail-closed:flow:测试绑定FR-02
+  tests: test/cross-worktree-ghost-registration.test.mjs「未落地检测不可得时 fail-closed 保留目录」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cross-cleanup-fail-closed
+  status: active
+
+## FR-worktree-038 新增回归测试覆盖检测不可得 blocked 与正常清理两态并跑绿
+变更：2026-11-30-worktree-cross-cleanup-fail-closed
+状态：active
+摘要：两态回归
+场景正文：
+- 场景：两态回归 — Given 既有跨仓测试夹具（主仓 + 跨仓仓）；When 运行新用例与既有跨仓测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-worktree-cross-cleanup-fail-closed/requirements.md#FR-03
+最近确认：3254995f159106e76b5f4e327faf15c54b5c9eda
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-worktree-cross-cleanup-fail-closed:flow:测试绑定FR-03
+  tests: test/cross-repo-worktree-isolation.test.mjs「跨仓隔离既有面」 | test/cross-worktree-ghost-registration.test.mjs「正常路径清理零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-worktree-cross-cleanup-fail-closed
+  status: active

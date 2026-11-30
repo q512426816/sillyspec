@@ -190,3 +190,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/worktree.js, test/worktree-cleanup-main-guard.test.mjs
 最近确认：9e5fceeb96453e4eb22f98de7ea403bb4d0b45fe
 理由：在 `WorktreeManager.cleanup` 的 mode 推导前做「主仓根归一比较」（复用方法内已有的 `toPosixNorm` 口径：斜杠归一+小写）：`worktreePath` 解析后等于 `_resolveMainRepoRoot()` 时，把 mode 覆盖为 `in-place-fallback` 并在 details 留痕——后续既有 `isInPlace` 分支自然跳过 salvage、junction 解链、`git worktree remove` 与 fallback `rmSync`。同时给 fallback `rmSync` 加范围守卫：目标只允许位于 `worktreeBase` 子树（`path.relative` 判定）或 `git worktree list --porcelain` 注册的非主 worktree（新增私有助手 `_registeredWorktreePaths`）；其余路径跳过删除并留痕。分支删除步骤对主仓根命中改写为「branch kept」留痕，不再谎报已删。 守卫放在 cleanup 内而非只改探测：探测结果同样可能来自 `runtimeRoot` 口径目录探针与 meta 漂移，清理范围的权威判据应在删除动作之前统一收口。
+
+## D-worktree-010@v1 2026-11-30-worktree-cross-cleanup-fail-closed——在 `cleanupCrossWorktrees` 的非 force 段：把 `gitQuiet(...) || ''` 改为显式判 `null`——`git
+状态：implemented
+变更：2026-11-30-worktree-cross-cleanup-fail-closed
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-worktree-cross-cleanup-fail-closed/design.md
+文件：src/worktree-cross.js, test/cross-worktree-ghost-registration.test.mjs
+最近确认：3254995f159106e76b5f4e327faf15c54b5c9eda
+理由：在 `cleanupCrossWorktrees` 的非 force 段：把 `gitQuiet(...) || ''` 改为显式判 `null`——`git diff` 或 `ls-files --others` 任一返回 null（git 不可达/仓库损坏）→ `partial` + residual + `continue`，不再落空 diff；catch 分支由「按 force 处理」改为同样 blocked。junction 解链失败时不再只记 details 继续删，而是 `partial` + residual 并 `continue`，阻断后续 `git worktree remove`/目录删除。与同文件 `probeCrossWorktreeEntry`「查询失败按已注册处理」的 fail-safe 口径一致。
