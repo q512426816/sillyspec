@@ -119,7 +119,7 @@ function coverageFromHistory(index, changeName) {
  * 统一剔 .sillyspec/ 前缀（内部产物≠交付面）；POSIX 归一；fail-soft（缺件=空贡献）。
  * 匹配口径（消费方约定）：changed 恒为文件级路径，判定用单向「相等 || changed.startsWith(cov 补/ 结尾)」。
  */
-export function frCoverageFiles({ archiveRoot, changeName }) {
+export function frCoverageFiles({ archiveRoot, changeName, historyIndex = null }) {
   const out = new Set();
   const dir = join(archiveRoot, String(changeName || ''));
   try {
@@ -147,7 +147,8 @@ export function frCoverageFiles({ archiveRoot, changeName }) {
   // 分桶取用；源1/2 已有文件即短路（历史面只作缺省恢复）。非 git 仓/无记录 fail-soft=源缺。
   if (out.size === 0) {
     try {
-      for (const f of coverageFromHistory(historyIndexFor(archiveRoot), changeName)) out.add(f);
+      // 2026-11-30-redomain-history-index：调用方可传入一次构建的历史索引复用（免每次 rev-parse+首次全量 log）
+      for (const f of coverageFromHistory(historyIndex || historyIndexFor(archiveRoot), changeName)) out.add(f);
     } catch { /* 源3 fail-soft */ }
   }
   return [...out].filter((p) => !p.startsWith('.sillyspec/'));

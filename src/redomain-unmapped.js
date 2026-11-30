@@ -14,7 +14,7 @@ import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { splitKnowledgeSections, discoverModuleIndex, joinKnowledgeFile, syncIndexRoutingLines, DECISIONS_ROUTE_STRIP_TOKENS, FR_ROUTE_STRIP_TOKENS } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
-import { matchedModuleIds, frCoverageFiles, FR_SECTION_RE } from './fr-index.js'
+import { matchedModuleIds, frCoverageFiles, FR_SECTION_RE, buildGitHistoryIndex } from './fr-index.js'
 import { anchorFilePaths } from './knowledge-match.js'
 import { redomainDecisionEntries, sectionMeta } from './decision-redomain.js'
 import { redomainFrEntries } from './redomain.js'
@@ -58,7 +58,7 @@ function voteDomain(files, moduleIndex) {
   return [...tally.entries()].sort((a, b) => (b[1] - a[1]) || (a[0] < b[0] ? -1 : 1))[0][0]
 }
 
-function planDecisionsFace(knowledgeRoot, archiveRoot, moduleIndex) {
+function planDecisionsFace(knowledgeRoot, archiveRoot, moduleIndex, historyIndex = null) {
   const fromPath = join(knowledgeRoot, 'decisions', 'unmapped.md')
   if (!existsSync(fromPath)) return { absent: true, groups: [], leftover: [] }
   const parsed = splitKnowledgeSections(readFileSync(fromPath, 'utf8'))
@@ -73,7 +73,7 @@ function planDecisionsFace(knowledgeRoot, archiveRoot, moduleIndex) {
     const change = changeFromSection(s.lines)
     let domain = files.length > 0 ? voteDomain(files, moduleIndex) : null
     if (!domain && change) {
-      const cov = [...frCoverageFiles({ archiveRoot, changeName: change })]
+      const cov = [...frCoverageFiles({ archiveRoot, changeName: change, historyIndex })]
       if (cov.length > 0) domain = voteDomain(cov, moduleIndex)
     }
     if (!domain) {
@@ -93,7 +93,7 @@ function planDecisionsFace(knowledgeRoot, archiveRoot, moduleIndex) {
   }
 }
 
-function planFrFace(knowledgeRoot, archiveRoot, moduleIndex) {
+function planFrFace(knowledgeRoot, archiveRoot, moduleIndex, historyIndex = null) {
   const fromPath = join(knowledgeRoot, 'fr', 'unmapped.md')
   if (!existsSync(fromPath)) return { absent: true, groups: [], leftover: [] }
   const parsed = splitKnowledgeSections(readFileSync(fromPath, 'utf8'), { sectionRegex: FR_SECTION_RE, buildId: (n) => n })
@@ -105,7 +105,7 @@ function planFrFace(knowledgeRoot, archiveRoot, moduleIndex) {
     const id = h[1]
     const title = (h[2] || '').trim()
     const change = changeFromSection(s.lines)
-    const files = change ? [...frCoverageFiles({ archiveRoot, changeName: change })] : []
+    const files = change ? [...frCoverageFiles({ archiveRoot, changeName: change, historyIndex })] : []
     const domain = files.length > 0 ? voteDomain(files, moduleIndex) : null
     if (!domain) {
       leftover.push({ id, title, reason: !change ? '无来源变更' : '来源变更覆盖面不命中任何模块' })
@@ -126,11 +126,24 @@ function planFrFace(knowledgeRoot, archiveRoot, moduleIndex) {
  * @param {{knowledgeRoot: string, archiveRoot: string}} opts
  * @returns {{decisions: object, fr: object}} 各面 {absent?, groups, leftover, total?}
  */
+// 2026-11-30-redomain-history-index：惰性构建一次历史索引（失败 → null 由 frCoverageFiles 内部 fail-soft）
+let _historyIndexCache = { root: null, idx: null }
+function safeBuildHistoryIndex(archiveRoot) {
+  try {
+    if (_historyIndexCache.root === archiveRoot) return _historyIndexCache.idx
+    const idx = buildGitHistoryIndex(archiveRoot)
+    _historyIndexCache = { root: archiveRoot, idx }
+    return idx
+  } catch { return null }
+}
+
 export function planUnmappedRedomain({ knowledgeRoot, archiveRoot }) {
+  const historyIndexRef = { value: null }
   const moduleIndex = discoverModuleIndex(knowledgeRoot) || { modules: {} }
   return {
-    decisions: planDecisionsFace(knowledgeRoot, archiveRoot, moduleIndex),
-    fr: planFrFace(knowledgeRoot, archiveRoot, moduleIndex),
+    // 2026-11-30-redomain-history-index：一次构建全历史索引，两面对账共享（每段免一次全量 log/rev-parse）
+    decisions: planDecisionsFace(knowledgeRoot, archiveRoot, moduleIndex, (historyIndexRef.value ??= safeBuildHistoryIndex(archiveRoot))),
+    fr: planFrFace(knowledgeRoot, archiveRoot, moduleIndex, (historyIndexRef.value ??= safeBuildHistoryIndex(archiveRoot))),
   }
 }
 
