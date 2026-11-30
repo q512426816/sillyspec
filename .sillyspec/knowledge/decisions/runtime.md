@@ -508,3 +508,12 @@ supersedes：D-004@v1
 文件：src/scan-codegraph.js, test/scan-codegraph-chunk.test.mjs
 最近确认：addcc05eb32df73f9af59e57163fa13c7fb64301
 理由：`affectedTests` 内新增 `chunkFileArgs`（按 `len+1` 字符预算 6000 切块，单文件超预算也独占一块）；逐块 `runCodegraph(['affected','-p',root,'-j',...chunk])`，解析后并集去重，最终按 AFFECTED_TESTS_LIMIT 截断并置 truncated。任一块对象无效 → 整体 null，保持旧 fail-soft 语义。
+
+## D-runtime-036@v1 2026-11-30-facade-hint-cache——新增导出 `moduleCandidates(spec)`：spec 本身 + 每个 `.`/`/` 之后的后缀集合（endsWith('.'+mod)/end
+状态：implemented
+变更：2026-11-30-facade-hint-cache
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-facade-hint-cache/design.md
+文件：src/facade-hint.js, test/facade-hint-cache.test.mjs
+最近确认：df8eb9648a91ca71a535ad924c1f6558fa7e6c65
+理由：新增导出 `moduleCandidates(spec)`：spec 本身 + 每个 `.`/`/` 之后的后缀集合（endsWith('.'+mod)/endsWith('/'+mod) 的等价形式）；每文件 import 读取时一次性并入 `mods` 集合，探测循环的 direct 与 aggregate 判定改为 `mods.has(x)`，四重扫描降为 allowed×files 的集合查找。

@@ -2763,3 +2763,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-scan-codegraph-chunk
   status: active
+
+## FR-runtime-161 每文件预计算可命中模块名集合（moduleCandidates 与 specRefsModule 等价）
+变更：2026-11-30-facade-hint-cache
+状态：active
+摘要：等价
+场景正文：
+- 场景：等价 — Given 多样 spec 与 mod 抽样；When 比较集合成员与 specRefsModule；Then 判定逐项一致
+全文：.sillyspec/changes/archive/2026-11-30-facade-hint-cache/requirements.md#FR-01
+最近确认：df8eb9648a91ca71a535ad924c1f6558fa7e6c65
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-facade-hint-cache:flow:测试绑定FR-01
+  tests: test/facade-hint-cache.test.mjs「moduleCandidates 与 specRefsModule 判定等价（抽样）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-facade-hint-cache
+  status: active
+
+## FR-runtime-162 探测结果与旧口径一致
+变更：2026-11-30-facade-hint-cache
+状态：active
+摘要：对拍
+场景正文：
+- 场景：对拍 — Given 聚合器 index.js + direct user.js 的 fixture；When findFacadeCandidates；Then 两类候选均命中
+全文：.sillyspec/changes/archive/2026-11-30-facade-hint-cache/requirements.md#FR-02
+最近确认：df8eb9648a91ca71a535ad924c1f6558fa7e6c65
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-facade-hint-cache:flow:测试绑定FR-02
+  tests: test/facade-hint-cache.test.mjs「探测结果与旧口径一致（fixture 对拍）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-facade-hint-cache
+  status: active
+
+## FR-runtime-163 新增回归并跑绿既有面
+变更：2026-11-30-facade-hint-cache
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/facade-hint-cache.test.mjs；When 运行该测试与既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-facade-hint-cache/requirements.md#FR-03
+最近确认：df8eb9648a91ca71a535ad924c1f6558fa7e6c65
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-facade-hint-cache:flow:测试绑定FR-03
+  tests: test/facade-hint.test.mjs「facade-hint 既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-facade-hint-cache
+  status: active
