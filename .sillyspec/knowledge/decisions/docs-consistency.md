@@ -227,3 +227,12 @@ supersedes：D-003@v1
 文件：src/docs-check.js, test/refs-length-cap.test.mjs
 最近确认：01f748f01becc31b2dfd513ea63ab20d9fe7482a
 理由：REF_RE/SYMBOL_REF_RE 的文件段 `[A-Za-z0-9_.\-\/]*` 改 `{0,256}`、括号段内容 `+` 改 `{1,256}`、括号后段 `*` 改 `{0,256}`。字符类含 `.` 时，无限量词在未命中 `\.(ext)` 前需逐字符回退，整行 O(L²)；帽把每次尝试限制在常数窗口内。正常路径长度远小于帽，检出结果不变（C1 形态回归锁定）。
+
+## D-docs-consistency-018@v1 2026-11-30-design-facts-close-index——删除逐路径 BFS 的 suggestClosePaths，新增 buildBasenameIndex(root)：一次受控 BFS（跳 node_module
+状态：implemented
+变更：2026-11-30-design-facts-close-index
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-design-facts-close-index/design.md
+文件：src/design-facts.js, test/design-facts-close-index.test.mjs
+最近确认：c7c446e3ce55dde82c0545a59a6771edca557fe4
+理由：删除逐路径 BFS 的 suggestClosePaths，新增 buildBasenameIndex(root)：一次受控 BFS（跳 node_modules/.git/dist 等，8000 文件帽）建 basename→相对路径数组（同名保留 3 条最短）；validateDesignFileList 内 closeIndexCache 按根缓存，失效路径建议改查索引。

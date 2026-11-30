@@ -2168,3 +2168,66 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-11-30-knowledge-write-atomic
   status: active
+
+## FR-docs-consistency-102 每次校验每根一次 basename 索引（同名保留 3 条最短），多条失效路径共享
+变更：2026-11-30-design-facts-close-index
+状态：active
+摘要：多失效共享
+场景正文：
+- 场景：多失效共享 — Given 3 条失效路径（其中两条基名存在于树中、一条不存在）；When validateDesignFileList；Then 两条附相近建议（取最短路径）、无相近的一条不附建议段
+全文：.sillyspec/changes/archive/2026-11-30-design-facts-close-index/requirements.md#FR-01
+最近确认：c7c446e3ce55dde82c0545a59a6771edca557fe4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-design-facts-close-index:flow:测试绑定FR-01
+  tests: test/design-facts-close-index.test.mjs「相近建议命中：同一索引服务多条失效路径，无相近则不附建议」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-design-facts-close-index
+  status: active
+
+## FR-docs-consistency-103 建议文案与命中口径不变；无相近不附建议段
+变更：2026-11-30-design-facts-close-index
+状态：active
+摘要：口径一致
+场景正文：
+- 场景：口径一致 — Given 同名文件两处；When 建议；Then 返回最短路径优先的 ≤3 条
+全文：.sillyspec/changes/archive/2026-11-30-design-facts-close-index/requirements.md#FR-02
+最近确认：c7c446e3ce55dde82c0545a59a6771edca557fe4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-design-facts-close-index:flow:测试绑定FR-02
+  tests: test/design-facts-close-index.test.mjs「相近建议命中：同一索引服务多条失效路径，无相近则不附建议」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-design-facts-close-index
+  status: active
+
+## FR-docs-consistency-104 新增回归（命中/契约/性能）并跑绿 design-facts 既有面
+变更：2026-11-30-design-facts-close-index
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/design-facts-close-index.test.mjs；When 运行；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-design-facts-close-index/requirements.md#FR-03
+最近确认：c7c446e3ce55dde82c0545a59a6771edca557fe4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-design-facts-close-index:flow:测试绑定FR-03
+  tests: test/design-facts-close-index.test.mjs「多条失效路径性能：300 目录 × 8 失效 < 2500ms」 | test/design-facts-close-index.test.mjs「源码契约：一次索引共享（无逐路径全树 BFS）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-design-facts-close-index
+  status: active
