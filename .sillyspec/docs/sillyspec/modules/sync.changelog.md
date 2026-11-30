@@ -34,3 +34,4 @@
 - 2026-11-30-sentinel-evidence-scope | 哨兵完成证据按变更限定
 - 2026-11-30-bgsync-lock-and-watcher-cache | 后台同步锁加固与观测缓存
 - 2026-11-30-final-sync-budget | 终态 marker 验证同步加总预算
+- 2026-11-30-failsoft-undef-fixes | 修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…

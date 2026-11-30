@@ -37,3 +37,5 @@ ql-20260911-030-bad4 | hasUnappliedChanges 无 meta 改保守 true（对齐 dir 
 | 2026-11-30 | 2026-11-30-worktree-cross-cleanup-fail-closed | 跨仓 worktree 清理检测改 fail-closed |
 | 2026-11-30 | 2026-11-30-git-helper-error-surface | safeGit 错误面保留 stderr 首行 |
 | 2026-11-30 | 2026-11-30-worktree-apply-rollback-selfcheck | 回滚自证接通 patch 文件面 |
+| 2026-11-30 | 2026-11-30-git-read-failclosed | 门禁读侧 git 失败改不可判定不放行；审计遗留：gitQuiet() // '' 把 git 失败… |
+| 2026-11-30 | 2026-11-30-apply-batch-git | apply 链逐文件 git 调用改批量；审计遗留性能项：worktree-apply.js 六处逐… |

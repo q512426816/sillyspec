@@ -151,3 +151,4 @@
 | 2026-11-30 | 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档 |
 | 2026-11-30 | 2026-11-30-scan-p2-cleanup | 清理 scan 阶段剩余死检查与口径漂移 |
 | 2026-11-30 | 2026-11-30-misc-loose-ends-sweep | 零散项巡检留痕与文档重锚 |
+| 2026-11-30 | 2026-11-30-failsoft-undef-fixes | 修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto… |

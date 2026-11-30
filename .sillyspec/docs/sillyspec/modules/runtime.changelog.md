@@ -128,3 +128,6 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-archive-commit-untracked-selfadd | 归档提交命令自包含未跟踪文件 add
 - 2026-11-30-scan-p2-cleanup | 清理 scan 阶段剩余死检查与口径漂移
 - 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦
+- 2026-11-30-archive-docs-add-precise | 归档收尾 docs 暂存改精确清单
+- 2026-11-30-archive-impact-table-warning | 归档 module-impact 表缺失告警
+- 2026-11-30-failsoft-undef-fixes | 修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…
