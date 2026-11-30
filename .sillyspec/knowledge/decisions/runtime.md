@@ -481,3 +481,12 @@ supersedes：D-004@v1
 文件：src/run/bg-sync.js, src/watcher.js, test/bgsync-lock-and-watcher-cache.test.mjs
 最近确认：45fcc2e1e7ad13eacd58f7f4d090de734c493569
 理由：bg-sync：新增导出 `acquireBgSyncLock(runtimeRoot, lockData, now)`——先 `writeFileSync(..., {flag:'wx'})` 原子抢锁；EEXIST 时读既有锁，`isBgSyncLockLive` 为活且 pid 非本进程 → `{acquired:false, existing}` 让位；死锁/过期 → `writeBgSyncLock` 接管。`isBgSyncLockLive` 改用 `heartbeatAt ?? startedAt` 作时效锚；子进程首轮前调用 acquire，每轮写锁携带 `heartbeatAt: Date.now()`。watcher：新增 `computeRefSig({cwd})`（.git 指针/HEAD/index/packed-refs/当前分支 ref 的 mtime+size 归一；读取失败→null 表示不可缓存）与 `computeRunsSig(runtimeRoot)`（verify-runs/**/test-result.json 的 mtime+size）；`buildSnapshot` 增加 `gateRunImpl` 注入面；轮询循环用指纹缓存 rev-parse/log/worktree-log 原始输出与 gateRun 解析，指纹变才重算。
+
+## D-runtime-033@v1 2026-11-30-sync-tails-background——agent-log：新增 `enqueueAgentLogPush`（微任务发起，不 await），`recordAgentLogInvocation` 新增
+状态：implemented
+变更：2026-11-30-sync-tails-background
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-sync-tails-background/design.md
+文件：src/agent-session-log.js, src/run/bg-sync.js, src/run/command.js, src/run/shared.js, test/sync-tails-background.test.mjs
+最近确认：e6a52e5ea6065da1628c578ecb6483c46e69d84b
+理由：agent-log：新增 `enqueueAgentLogPush`（微任务发起，不 await），`recordAgentLogInvocation` 新增 `background` 开关——CLI 命令入口（run/command.js）显式传 `background:true` 时本地留底落盘后改入队并返回 `pushed:null, reason:'background'`；库默认仍同步（既有测试面与其它调用方零回归）。`pushAgentLogToPlatform` 的失败 warn 改走 `syncConnectionWarn` 噪音闸。stepStart：`triggerStepStartSyncImpl` 先走 `spawnBackgroundSync({stepStart:true})`（spawned/coalesced 即返回；异常/not-connected 降级内联，保留 `opts.bgImpl/syncImpl` 注入缝）；父侧 dump `SILLYSPEC_BG_SYNC_STEP_START` env，子进程每轮 `triggerSync(..., {stepStart})`，`triggerSync` 内联分支把 stepStart 透传给 `sync()`。

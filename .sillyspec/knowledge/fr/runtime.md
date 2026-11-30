@@ -2574,3 +2574,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-bgsync-lock-and-watcher-cache
   status: active
+
+## FR-runtime-152 agent-log 推送改入队不阻塞命令（本地留底照旧），失败走 syncConnectionWarn 噪音闸
+变更：2026-11-30-sync-tails-background
+状态：active
+摘要：平台黑洞
+场景正文：
+- 场景：平台黑洞 — Given 平台推送永久挂起（网络黑洞）；When run 命令登记 agent 日志；Then 登记调用立即返回（<100ms），本地留底已写，push 在后台发起
+全文：.sillyspec/changes/archive/2026-11-30-sync-tails-background/requirements.md#FR-01
+最近确认：e6a52e5ea6065da1628c578ecb6483c46e69d84b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sync-tails-background:flow:测试绑定FR-01
+  tests: test/sync-tails-background.test.mjs「agent-log 推送入队非阻塞：挂起 fetch 也不拖住调用方」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sync-tails-background
+  status: active
+
+## FR-runtime-153 stepStart 优先 spawnBackgroundSync（子进程按 stepStart 标志上报），spawn 失败降级内联
+变更：2026-11-30-sync-tails-background
+状态：active
+摘要：后台化与降级
+场景正文：
+- 场景：后台化与降级 — Given stepStart 上报触发；When bg 返回 spawned/coalesced 或 spawn 抛错；Then 前者零内联；后者降级内联一次
+全文：.sillyspec/changes/archive/2026-11-30-sync-tails-background/requirements.md#FR-02
+最近确认：e6a52e5ea6065da1628c578ecb6483c46e69d84b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sync-tails-background:flow:测试绑定FR-02
+  tests: test/sync-tails-background.test.mjs「stepStart：bg spawned/coalesced 零内联；spawn 异常降级内联一次」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sync-tails-background
+  status: active
+
+## FR-runtime-154 新增回归覆盖入队非阻塞与 stepStart spawned/降级两态并跑绿
+变更：2026-11-30-sync-tails-background
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/sync-tails-background.test.mjs；When 运行该测试与 spec-sync-bg/flow-agent-log-report 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-sync-tails-background/requirements.md#FR-03
+最近确认：e6a52e5ea6065da1628c578ecb6483c46e69d84b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-sync-tails-background:flow:测试绑定FR-03
+  tests: test/sync-tails-background.test.mjs「入队与 stepStart 两态全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-sync-tails-background
+  status: active
