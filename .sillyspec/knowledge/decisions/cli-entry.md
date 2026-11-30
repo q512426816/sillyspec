@@ -467,3 +467,12 @@ supersedes：D-009@v1
 文件：src/index.js, src/run/shared.js, test/cli-rejection-matrix.test.mjs
 最近确认：2ae0eba20e7410fd49121fc1e04bca9b29b8a219
 理由：`assertSafeChangeName` 的三个拒绝分支改抛带 `usage: true` 标记的 Error（文案不变）；`index.js` 的 `main().catch` 按 `err.usage` 输出 exit 2（其余仍 1；PointerUnreachableError 仍 1）。命令内显式 `try/catch` 且自行 `exit(2)` 的站点（taskcard 等）行为不变。新增 CLI 级拒绝矩阵覆盖八条代表命令（含位置参数 taskcard 与 stage 穿越 gate），锁定「exit 2 + 不越界写盘」。 全量「命令注册表统一参数解析」属架构级重构，本变更只收「用法错退出码 + 消毒回归矩阵」这一可验证核心；注册表化留待专项（已在报告批 6 中单列）。
+
+## D-cli-entry-037@v1 2026-11-30-command-registry——新建 `src/command-registry.js`：声明式 `COMMAND_CHANGE_ARGS`（flag / positional；只登记参数确为
+状态：implemented
+变更：2026-11-30-command-registry
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-command-registry/design.md
+文件：src/command-registry.js, src/index.js, test/command-registry.test.mjs
+最近确认：2795b4c07b70215d1375e6f0adae2cd2d92f4cee
+理由：新建 `src/command-registry.js`：声明式 `COMMAND_CHANGE_ARGS`（flag / positional；只登记参数确为变更名的命令），`extractRegistryChanges` 支持 `--change v`、`--change=v` 与位置参数；`validateRegistryCommand` 逐个走 `assertSafeChangeName`（usage 错误 → main catch exit 2）。`src/index.js` 在 `filteredArgs[0]` 解析后、分发前调用中央校验；命令内既有断言保留（幂等双保险，防未来分支绕开）。新文件补录 `_module-map.yaml` cli-entry paths。

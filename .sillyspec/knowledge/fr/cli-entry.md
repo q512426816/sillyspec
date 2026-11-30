@@ -13375,3 +13375,66 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-30-cli-rejection-matrix
   status: active
+
+## FR-cli-entry-711 新建 command-registry 描述命令→变更名参数形态，main 前置统一消毒
+变更：2026-11-30-command-registry
+状态：active
+摘要：抽取
+场景正文：
+- 场景：抽取 — Given task/taskcard/change-rename/worktree/gate 等命令形态；When extractRegistryChanges；Then flag、flag=value、位置参数均正确抽取；未知命令为空
+全文：.sillyspec/changes/archive/2026-11-30-command-registry/requirements.md#FR-01
+最近确认：2795b4c07b70215d1375e6f0adae2cd2d92f4cee
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-command-registry:flow:测试绑定FR-01
+  tests: test/command-registry.test.mjs「抽取：flag / flag=value / 位置参数 / 未知命令」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-command-registry
+  status: active
+
+## FR-cli-entry-712 CLI 快照：注册表命令带穿越名统一非零且 exit 2
+变更：2026-11-30-command-registry
+状态：active
+摘要：快照
+场景正文：
+- 场景：快照 — Given 六条代表命令 + ../evil；When spawn CLI；Then 全量 exit 2
+全文：.sillyspec/changes/archive/2026-11-30-command-registry/requirements.md#FR-02
+最近确认：2795b4c07b70215d1375e6f0adae2cd2d92f4cee
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-command-registry:flow:测试绑定FR-02
+  tests: test/command-registry.test.mjs「CLI 快照：注册表命令带穿越名统一 exit 2」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-command-registry
+  status: active
+
+## FR-cli-entry-713 跑绿 CLI 参数既有面与 lint（含 module-map 补录）
+变更：2026-11-30-command-registry
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given index-arg-sanitize/cli-rejection-matrix/assert-safe-change-name/task-tick；When 运行 + lint；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-command-registry/requirements.md#FR-03
+最近确认：2795b4c07b70215d1375e6f0adae2cd2d92f4cee
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-command-registry:flow:测试绑定FR-03
+  tests: test/cli-rejection-matrix.test.mjs「既有拒绝矩阵」 | test/index-arg-sanitize.test.mjs「既有消毒面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-command-registry
+  status: active

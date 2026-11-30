@@ -137,3 +137,4 @@
 | 2026-11-30 | 2026-11-30-runtime-root-passthrough | runtime root 透传补齐 |
 | 2026-11-30 | 2026-11-30-cli-rejection-matrix | CLI 拒绝矩阵与用法错退出码 |
 | 2026-11-30 | 2026-11-30-review-open-finding | 评审清单补开放发现项，抓更简单方案与既有覆盖 |
+| 2026-11-30 | 2026-11-30-command-registry | 命令变更名参数注册表单源 |
