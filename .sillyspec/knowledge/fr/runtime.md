@@ -2259,3 +2259,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-28-spec-sync-push-adaptive-timeout
   status: active
+
+## FR-runtime-137 dirtyDigest 纳入脏文件内容（git diff HEAD + untracked 文件内容），同路径内容变化必须换键
+变更：2026-11-30-test-ledger-content-ttl
+状态：active
+摘要：同路径脏文件内容变化
+场景正文：
+- 场景：同路径脏文件内容变化 — Given 变更内某源码文件处于未提交脏态（porcelain 行不变）；When 该文件内容在一次测试通过后又修改（仍未提交）再查询账本；Then 键不等、不复用旧绿，测试必须真跑
+全文：.sillyspec/changes/archive/2026-11-30-test-ledger-content-ttl/requirements.md#FR-01
+最近确认：6dde17eb30a3b167f9f1051283cae4cfc1e1df15
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-test-ledger-content-ttl:flow:测试绑定FR-01
+  tests: test/test-ledger-content-ttl.test.mjs「同一脏文件内容变化后账本键不等」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-test-ledger-content-ttl
+  status: active
+
+## FR-runtime-138 账本条目超过 TTL（默认 30 分钟）不再复用
+变更：2026-11-30-test-ledger-content-ttl
+状态：active
+摘要：超时账本
+场景正文：
+- 场景：超时账本 — Given 账本键与当前全等但 `result.ranAt` 为 2 小时前；When 查询账本；Then `reuse=false` 且 reason 为过期
+全文：.sillyspec/changes/archive/2026-11-30-test-ledger-content-ttl/requirements.md#FR-02
+最近确认：6dde17eb30a3b167f9f1051283cae4cfc1e1df15
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-test-ledger-content-ttl:flow:测试绑定FR-02
+  tests: test/test-ledger-content-ttl.test.mjs「超 TTL 账本不复用」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-test-ledger-content-ttl
+  status: active
+
+## FR-runtime-139 新增回归测试覆盖内容换键与 TTL 过期两态并跑绿
+变更：2026-11-30-test-ledger-content-ttl
+状态：active
+摘要：两态回归
+场景正文：
+- 场景：两态回归 — Given 新测试文件 test-ledger-content-ttl.test.mjs；When 运行该文件与既有 test-ledger 测试；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-test-ledger-content-ttl/requirements.md#FR-03
+最近确认：6dde17eb30a3b167f9f1051283cae4cfc1e1df15
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-test-ledger-content-ttl:flow:测试绑定FR-03
+  tests: test/test-ledger-content-ttl.test.mjs「两态回归全绿」 | test/test-ledger.test.mjs「三键账本既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-test-ledger-content-ttl
+  status: active

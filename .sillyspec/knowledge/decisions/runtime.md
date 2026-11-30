@@ -436,3 +436,12 @@ supersedes：D-004@v1
 文件：src/run/bg-sync.js, src/spec-sync.js, test/sync-push-adaptive-timeout.test.mjs
 最近确认：a45d7b267c4001356bbe7cec02ee549fb1c8be83
 理由：生产实证（multi-agent-platform 2026-11-27，连续 13 轮文件树推送失败）：`src/spec-sync.js` 的 `PUSH_TIMEOUT_DEFAULT_MS = 30_000` 与 `CHUNK_BYTES_DEFAULT = 2MB` 互不关联——上行 512Kbps 时传完一块需 32s，结构性必超；每轮只能推进到第一个超时块，断点续传速度输给新写入速度，永不收敛。同日另一并行变更同症，属系统性缺陷。 改法（全部集中在 `src/spec-sync.js`，零新增文件）： 1. **超时按块算**：`resolvePushTimeoutMs(chunkBytes)` = env 优先，否则 `max(30s, 基线 15s + 块字节 / 32KBps)`。2MB 块 → 15s + 64s = 79s，覆盖劣化宽带。 2. **失败二分降级**：新增 `pushChunkWithFallback`——块推送捕获 TimeoutError / 网络类异常时，若块内 op 数 > 1 且降级深度 < 4，二分后递归重试；HTTP 非 2xx 不进降级（维持既有「失败即停」语义，防放大服务端错误）。任何链路慢到极致时，最坏退化为「单 op 小块逐个推」，总能完成。 3. **缺省块 2MB → 1MB**：单块失败成本减半，与降级互补。 4. **失败计数分键**：`bumpFailStreak` 调用键改为 `${label}:${类别}`（timeout/http/net），新增按前缀清除——避免超时把服务端业务错误淹在同一个 streak 里（13 次告警可能混了多种原因）。 5. **后台轮预算同步上调（D-001，执行期实证补入）**：块级自适应落地后真实推送仍在 45s 单轮预算处熔断（前 1/8 块落地即停），故 `src/run/bg-sync.js` 的 `BG_ROUND_FLOOR_MS` 45s→120s、`BG_TOTAL_BUDGET_MS` 150s→300s。inline 路径 8s 总熔断不动（历史决策治 `--done` 体感挂起，后台接续兜底）。 时序上不改动成功路径：小批量（单块）直发行为与现状逐字节一致；只有「块失败」这一异常路径新增了拆分重试。
+
+## D-runtime-028@v1 2026-11-30-test-ledger-content-ttl——在 `computeCodeFingerprint` 的 `dirtyDigest` 中追加「脏内容摘要」：`git diff HEAD --binary`（覆
+状态：implemented
+变更：2026-11-30-test-ledger-content-ttl
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-test-ledger-content-ttl/design.md
+文件：src/run/test-ledger.js, test/test-ledger-content-ttl.test.mjs
+最近确认：6dde17eb30a3b167f9f1051283cae4cfc1e1df15
+理由：在 `computeCodeFingerprint` 的 `dirtyDigest` 中追加「脏内容摘要」：`git diff HEAD --binary`（覆盖暂存+未暂存已跟踪变更）与 `ls-files --others --exclude-standard -z` 列出的每个未跟踪文件内容 sha256（单文件 >2MB 退化为 size+mtime 兜底；账本自污染路径继续排除）。最终 `dirtyDigest = sha256(porcelainLines + '##dirty-content##' + contentDigest)`——保留原路径归一性质，同时让同路径内容变化换键。任一 git 读取失败 → 内容摘要 null → 键不可得 → 不复用（fail-closed）。 `consultTestLedger` 增加 TTL：`LEDGER_TTL_MS`（默认 30 分钟，`SILLYSPEC_TEST_LEDGER_TTL_MS` 可覆盖）；`ranAt` 缺失/不可解析/超时 → 不复用并给出 `ledger-expired` 原因。`recordTestLedger` 无需改动（已写 `ranAt`）。
