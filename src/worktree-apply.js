@@ -2318,8 +2318,11 @@ export function restoreMainStash(projectRoot, { sha, marker }) {
  * @param {string} [rawStderr] git apply 原始错误输出（FR-06：解析冲突文件列表）
  * @returns {{ conflicts: string[], error: string|null }} conflicts=冲突文件列表
  */
-function rollbackApply(projectRoot, trackedFiles, newFiles, rawStderr = '') {
+export function rollbackApply(projectRoot, trackedFiles, newFiles, rawStderr = '') {
   let error = null;
+  // 2026-11-30-worktree-apply-rollback-selfcheck：patch 面 = tracked ∪ new（去重）。旧实现下方
+  // 自证引用未声明 patchFiles → ReferenceError 被状态探测的 catch 吞掉 → 自证/二次还原死代码。
+  const patchFiles = [...new Set([...trackedFiles, ...newFiles])];
   // 冲突文件来源：git status 探测 + stderr 解析（FR-06）
   let conflicts = [];
 
