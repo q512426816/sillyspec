@@ -3020,3 +3020,87 @@ created_at: 2026-10-15T09:21:13.934Z
   confirmed_at: null
   source_change: 2026-11-29-hook-stage-hint-readstage-fix
   status: active
+
+## FR-docs-173 清理只删确定可再生的缓存子项（artifacts/scan-runs/scan-projects.json/postcheck-result.json/step-guides/step-guide-state/logs/tmp），未知子项一律保留
+变更：2026-11-30-runtime-cleanup-blacklist
+状态：active
+摘要：未知子项与缓存并存
+场景正文：
+- 场景：未知子项与缓存并存 — Given `.runtime/` 下同时存在 `artifacts/`（缓存）与 `unknown-dir/`（未知）；When 执行 cleanupRuntimeResidue；Then `artifacts/` 被删除，`unknown-dir/` 原样保留
+全文：.sillyspec/changes/archive/2026-11-30-runtime-cleanup-blacklist/requirements.md#FR-01
+最近确认：3b79a05cb8f9a7638b6fba116a03f9296cb91a76
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-cleanup-blacklist:flow:测试绑定FR-01
+  tests: test/runtime-cleanup-blacklist-guard.test.mjs「可重建缓存删除且未知子项保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-cleanup-blacklist
+  status: active
+
+## FR-docs-174 state/ temp/ stage-reviews/ stage-reviews-shadow/ merge-backups/ user-inputs.md 保留
+变更：2026-11-30-runtime-cleanup-blacklist
+状态：active
+摘要：平台接管首次 run 的清理
+场景正文：
+- 场景：平台接管首次 run 的清理 — Given `.runtime/` 含 state/（sync-conflict 文件）、temp/（sillyspec.db.bak）、stage-reviews/、us；When 执行 cleanupRuntimeResidue；Then 五者全部原样保留
+全文：.sillyspec/changes/archive/2026-11-30-runtime-cleanup-blacklist/requirements.md#FR-02
+最近确认：3b79a05cb8f9a7638b6fba116a03f9296cb91a76
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-cleanup-blacklist:flow:测试绑定FR-02
+  tests: test/runtime-cleanup-blacklist-guard.test.mjs「状态与证据面保留」 | test/runtime-cleanup-keeps-worktree.test.mjs「user-inputs.md 应保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-cleanup-blacklist
+  status: active
+
+## FR-docs-175 真实资产判定兼认 .runtime/sillyspec.db（新布局）
+变更：2026-11-30-runtime-cleanup-blacklist
+状态：active
+摘要：纯新布局库
+场景正文：
+- 场景：纯新布局库 — Given `legacyDir` 仅有 `.runtime/sillyspec.db`（无 changes/ 与 projects/）；When 调用 hasRealLocalAssets(legacyDir)；Then 返回 true（走保留清理分支，不整删目录含 local.yaml）
+全文：.sillyspec/changes/archive/2026-11-30-runtime-cleanup-blacklist/requirements.md#FR-03
+最近确认：3b79a05cb8f9a7638b6fba116a03f9296cb91a76
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-cleanup-blacklist:flow:测试绑定FR-03
+  tests: test/runtime-cleanup-blacklist-guard.test.mjs「hasRealLocalAssets 兼认 .runtime/sillyspec.db」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-cleanup-blacklist
+  status: active
+
+## FR-docs-176 新增回归测试覆盖保留/删除两侧并跑绿，同步 file-lifecycle.md
+变更：2026-11-30-runtime-cleanup-blacklist
+状态：active
+摘要：回归与文档同步
+场景正文：
+- 场景：回归与文档同步 — Given 新测试文件 runtime-cleanup-blacklist-guard.test.mjs；When 运行该文件与既有 runtime-cleanup-keeps-worktree.test.mjs；Then 全绿；file-lifecycle.md 描述与新实现一致
+全文：.sillyspec/changes/archive/2026-11-30-runtime-cleanup-blacklist/requirements.md#FR-04
+最近确认：3b79a05cb8f9a7638b6fba116a03f9296cb91a76
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-runtime-cleanup-blacklist:flow:测试绑定FR-04
+  tests: test/runtime-cleanup-blacklist-guard.test.mjs「保留/删除两侧全绿」 | test/runtime-cleanup-keeps-worktree.test.mjs「Bug A 回归全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-runtime-cleanup-blacklist
+  status: active
