@@ -107,6 +107,24 @@ function gitChildEnv(env) {
  *   - stdio: 显式覆盖子进程 stdio
  * @returns {{ value: string|null, error: string|null }}
  */
+/**
+ * 从 git 失败对象提取用户可读错误行（2026-11-30-git-helper-error-surface）：优先 stderr 中
+ * 首个 `fatal:`/`error:` 行；stderr 不可用时对 message（`Command failed: <命令行>\n<stderr>`）
+ * 做同样提取；都取不到退回首个非空行。旧实现只返回命令行首行，stderr 全丢——锁冲突
+ * （fatal: Unable to create '…/index.lock': File exists.）等真实原因不可见，且 wt-commit /
+ * quicklog 按 error 文本匹配 index.lock 的退避重试永不命中（死代码）。
+ * @param {Error & {stderr?: string}} errorObj
+ * @returns {string|null}
+ */
+function extractGitErrorLine(errorObj) {
+  if (!errorObj) return null
+  const stderr = typeof errorObj.stderr === 'string' ? errorObj.stderr : ''
+  const source = stderr.trim() ? stderr : String(errorObj.message || errorObj)
+  const lines = source.split('\n').map((l) => l.trim()).filter(Boolean)
+  const fatal = lines.find((l) => /^(fatal|error):/i.test(l))
+  return fatal || lines[0] || null
+}
+
 export function safeGit(cwd, args, opts = {}) {
   const { trim = true, timeout = 5000, retryOnTimeout = false, input, stdio = null } = opts
   const fullArgs = buildFullArgs(cwd, args)
@@ -131,7 +149,7 @@ export function safeGit(cwd, args, opts = {}) {
   if (errorObj && retryOnTimeout && errorObj.code === 'ETIMEDOUT') {
     ({ value, errorObj } = attempt(timeout * 2))
   }
-  return { value, error: errorObj ? errorObj.message.split('\n')[0] : null }
+  return { value, error: extractGitErrorLine(errorObj) }
 }
 
 /**
