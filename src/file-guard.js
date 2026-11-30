@@ -163,6 +163,17 @@ export function recordRead({ specRoot, sessionId, filePath, now = Date.now(), pr
 }
 
 /**
+ * 写后重记基线（PostToolUse(Write|Edit|MultiEdit) 消费，2026-11-30-file-guard-write-rebaseline）。
+ * 与 recordRead 同实现（对当前盘面内容记基线），独立命名承载「写后基线推进」语义：工具写入
+ * 落地后把基线推进到新内容，使同会话下一次写前校验不再把「自己的上一次写入」误判 stale-read；
+ * 他方在两次写之间改写仍会与基线不一致 → 照常拦截。
+ * @returns {{ recorded: boolean, reason?: string }}
+ */
+export function recordWrite(opts = {}) {
+  return recordRead(opts)
+}
+
+/**
  * 写前校验（PreToolUse(Write|Edit|MultiEdit) 消费）。
  *
  * @returns {{ block: boolean, reason?: 'stale-read', path?: string, baselineAt?: number }}
@@ -213,6 +224,7 @@ export function cleanupStaleBaselines(specRoot, now = Date.now()) {
 
 export default {
   recordRead,
+  recordWrite,
   checkBeforeWrite,
   readBaselines,
   pruneStale,

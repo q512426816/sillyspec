@@ -2,14 +2,16 @@
 /**
  * Claude Code PostToolUse hook 入口（2026-11-28-file-write-optimistic-lock）。
  *
- * 职责：Read 完成后记录目标文件的内容 sha256 基线，供 PreToolUse 写前校验比对
+ * 职责：Read 完成后记录目标文件的内容 sha256 基线（recordRead）；Write/Edit/MultiEdit
+ * 完成后把基线推进到写后内容（recordWrite，2026-11-30-file-guard-write-rebaseline）——
+ * 否则同会话第二次编辑必被误判「他人改写」。供 PreToolUse 写前校验比对
  * （写入层乐观锁的另一半在 claude-pre-tool-use.cjs）。
  *
  * Claude Code settings.json 配置片段：
  * {
  *   "hooks": {
  *     "PostToolUse": [
- *       { "matcher": "Read",
+ *       { "matcher": "Read|Write|Edit|MultiEdit",
  *         "hooks": [{ "type": "command",
  *                     "command": "node /path/to/sillyspec/src/hooks/claude-post-tool-use.cjs" }] }
  *     ]
@@ -63,21 +65,39 @@ async function main() {
   }
 
   const toolName = parsed.tool_name || ''
-  if (toolName !== 'Read') process.exit(0)
+  const isRead = toolName === 'Read'
+  const isWriteLike = toolName === 'Write' || toolName === 'Edit' || toolName === 'MultiEdit'
+  if (!isRead && !isWriteLike) process.exit(0)
 
   const toolInput = parsed.tool_input || {}
-  const filePath = toolInput.file_path || toolInput.filePath
-  if (!filePath) process.exit(0)
+  const targets = []
+  const single = toolInput.file_path || toolInput.filePath
+  if (single) targets.push(single)
+  if (Array.isArray(toolInput.edits)) {
+    for (const e of toolInput.edits) {
+      const fp = e && (e.file_path || e.filePath)
+      if (fp) targets.push(fp)
+    }
+  }
+  if (targets.length === 0) process.exit(0)
 
-  // specRoot 按**目标文件**所属项目解析（跨项目读取也要记到正确项目），找不到回落 cwd。
-  const specRoot = findSpecRoot(path.dirname(filePath)) || findSpecRoot(parsed.cwd || process.cwd())
-  if (!specRoot) process.exit(0)
-
+  const seen = new Set()
   try {
     const mod = await import('../file-guard.js')
-    const r = mod.recordRead({ specRoot, sessionId: parsed.session_id, filePath })
-    if (!r.recorded && r.reason && r.reason !== 'not-monitored') {
-      console.error(`[sillyspec-hook] 读取基线未记录（放行）: ${r.reason} ${filePath}`)
+    for (const filePath of targets) {
+      const abs = path.resolve(filePath)
+      if (seen.has(abs)) continue
+      seen.add(abs)
+      // specRoot 按**目标文件**所属项目解析（跨项目读写也要记到正确项目），找不到回落 cwd。
+      const specRoot = findSpecRoot(path.dirname(abs)) || findSpecRoot(parsed.cwd || process.cwd())
+      if (!specRoot) continue
+      // Read → 记读取基线；写类工具执行后 → 基线推进到写后内容（2026-11-30-file-guard-write-rebaseline）
+      const r = isRead
+        ? mod.recordRead({ specRoot, sessionId: parsed.session_id, filePath: abs })
+        : mod.recordWrite({ specRoot, sessionId: parsed.session_id, filePath: abs })
+      if (!r.recorded && r.reason && r.reason !== 'not-monitored') {
+        console.error(`[sillyspec-hook] ${isRead ? '读取' : '写后'}基线未记录（放行）: ${r.reason} ${abs}`)
+      }
     }
   } catch (e) {
     console.error(`[sillyspec-hook] file-guard 加载失败（放行）: ${e.message}`)

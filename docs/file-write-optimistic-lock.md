@@ -42,7 +42,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Read",
+        "matcher": "Read|Write|Edit|MultiEdit",
         "hooks": [
           { "type": "command", "command": "node /绝对路径/sillyspec/src/hooks/claude-post-tool-use.cjs" }
         ]
