@@ -18,7 +18,7 @@ const tmpRoots = []
 const CHANGE = '2026-10-16-demo-x'
 const DELETED_TASK = `changes/${CHANGE}/tasks/task-06.md`
 
-function makeFixture({ localFiles = [] } = {}) {
+function makeFixture({ localFiles = [], baseHashes = null } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'ss-decouple-'))
   tmpRoots.push(cwd)
   const specDir = join(cwd, '.sillyspec')
@@ -28,6 +28,14 @@ function makeFixture({ localFiles = [] } = {}) {
     writeFileSync(join(specDir, rel), content, 'utf8')
   }
   mkdirSync(join(specDir, '.runtime', 'state'), { recursive: true })
+  // 2026-11-30-spec-sync-delete-baseline-guard：delete 需基线证据，夹具按需预落基线快照
+  if (baseHashes) {
+    writeFileSync(
+      join(specDir, '.runtime', 'state', 'spec-sync-base.json'),
+      JSON.stringify({ ts: Date.now(), hashes: baseHashes }) + '\n',
+      'utf8',
+    )
+  }
   // progress 未决冲突文件（sync() 抑制分支的触发面；不带 platform_last_pushed_at
   // → 跳过过期自清的 DB 读取，直接进抑制分支）
   writeFileSync(
@@ -79,6 +87,8 @@ after(() => {
 test('1. 冲突抑制期间 spec 树删除 op 照常上行（红→绿：此前整轮被跳过）', async () => {
   const { cwd, specDir } = makeFixture({
     localFiles: [[`changes/${CHANGE}/tasks/task-01.md`, '# task-01\n']],
+    // 已成功同步过的机器：基线含两文件，task-06 的 delete 属「基线有、本地删」
+    baseHashes: { [`changes/${CHANGE}/tasks/task-01.md`]: 'h-task01', [DELETED_TASK]: 'h-task06' },
   })
   const postBodyCapture = []
   const restore = makeMockFetch({

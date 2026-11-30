@@ -350,12 +350,16 @@ export function hashFiles(entries) {
  *
  * 规则（与 daemon computeIncrementalOps 对齐）：
  * - 本地有、服务器无 → add（base_version=0）
- * - 服务器有 exists=true、本地无 → delete（base_version=服务器 version）
+ * - 服务器有 exists=true、本地无、基线含该路径 → delete（base_version=服务器 version）
  * - 服务器有 exists=false、本地无 → 不生成 delete（已软删）
  * - 同路径 hash 不同 → update（base_version=服务器 version）
  * - 服务器旧路径有、本地新路径有且 hash 相同 → rename（base_version=服务器旧路径 version）
+ *
+ * @param {object} serverManifest 服务器清单 { [path]: { hash, version, exists } }
+ * @param {Array} localFiles hashFiles 结果 { path, hash, mtime }
+ * @param {object|null} baseHashes 基线快照（上次成功同步的本地盘点）{ [path]: hash }；null=无基线
  */
-export function computeSpecOps(serverManifest, localFiles) {
+export function computeSpecOps(serverManifest, localFiles, baseHashes = null) {
   const server = serverManifest || {};
   const localMap = new Map(localFiles.map((f) => [f.path, f]));
   const localSet = new Set(localMap.keys());
@@ -445,11 +449,20 @@ export function computeSpecOps(serverManifest, localFiles) {
         });
       }
     } else {
-      ops.push({
-        op: 'delete',
-        path: p,
-        base_version: server[p].version,
-      });
+      // 基线守卫（2026-11-30-spec-sync-delete-baseline-guard）：delete 是「本机确已删除」的
+      // 上行证据，只有基线快照（上次成功同步的本地盘点）显式含该路径才成立。基线缺失时
+      // （新克隆——changes/ 不入库、旧分支 worktree、未 pull 落地的新机）本地树只是服务器
+      // 子集，无条件 delete 即整树清空平台并回传他端。上传排除面（local.yaml）例外：从不上传
+      // 故基线永不含它，保留「清服务器 token 存量」语义。forcePush 不豁免——「本机从未见过」
+      // 不是删除证据。
+      const isExcludeResidue = UPLOAD_EXCLUDE_FILENAMES.has(p.split('/').pop());
+      if (isExcludeResidue || (baseHashes && Object.prototype.hasOwnProperty.call(baseHashes, p))) {
+        ops.push({
+          op: 'delete',
+          path: p,
+          base_version: server[p].version,
+        });
+      }
     }
   }
 
@@ -1031,15 +1044,17 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
   try {
     cleanupPlatformDisposedProposed(specRoot, serverManifest);
   } catch { /* 清理 fail-soft——不阻断文件树同步 */ }
-  let ops = computeSpecOps(serverManifest, localFiles);
+  // 基线快照在 ops 生成前读取：delete 的基线守卫（2026-11-30-spec-sync-delete-baseline-guard，
+  // 「本机确已删除」证据）与下方旧副本回推防护共用同一份快照。
+  const lastSyncTs = readLastSyncTs(specRoot);
+  const baseHashes = readBaseSnapshot(specRoot);
+  let ops = computeSpecOps(serverManifest, localFiles, baseHashes);
 
   // 旧副本回推防护（并行会话一致性）：上次同步后本地从未改动的文件不回推覆盖服务器新内容。
   // 双层判据（坑 quicksync-conflict-granularity）：内容基线快照（hash 级，免疫 git 操作刷新
   // mtime——pull/checkout/归档重写后的旧文件内容未变即「未改动」）为主，mtime 启发式兜底
   // 快照缺失的过渡期/新文件。forcePush（resolve --keep-local 强制重推）全旁路——用户显式
   // 裁决「以本地为准」时本地意志高于跟随服务器语义，不得被防回推削掉。
-  const lastSyncTs = readLastSyncTs(specRoot);
-  const baseHashes = readBaseSnapshot(specRoot);
   if (!opts.forcePush) {
     const dropped = dropFollowServerUpdates(ops, localFiles, baseHashes);
     if (dropped.followed.length > 0) {

@@ -78,6 +78,21 @@ writeFileSync(join(specRoot1, 'changes', '2026-08-17-demo', 'design.md'), '# Des
 writeFileSync(join(specRoot1, 'changes', '2026-08-17-demo', 'plan.md'), '# Plan\n', 'utf8');
 // ql-20260818-002：local.yaml（本机 token 配置）不上传——walk 必须排除
 writeFileSync(join(specRoot1, 'local.yaml'), 'platform:\n  token: shpsync_secret\n', 'utf8');
+// 2026-11-30-spec-sync-delete-baseline-guard：本夹具代表「已成功同步过的机器」——预落基线
+// （含 old.md），delete 才符合「基线有、本地删」的真实删除语义。
+mkdirSync(join(specRoot1, '.runtime', 'state'), { recursive: true });
+writeFileSync(
+  join(specRoot1, '.runtime', 'state', 'spec-sync-base.json'),
+  JSON.stringify({
+    ts: Date.now(),
+    hashes: {
+      'changes/2026-08-17-demo/design.md': 'old-hash',
+      'changes/2026-08-17-demo/plan.md': 'whatever',
+      'changes/2026-08-17-demo/old.md': 'x',
+    },
+  }) + '\n',
+  'utf8',
+);
 
 manifestBody = {
   files: {
@@ -189,12 +204,14 @@ const ops6 = computeSpecOps(
 );
 assert(ops6.length === 0, `本地非空但无 changes/ → 整体跳过（实际 ${JSON.stringify(ops6)}）`);
 // 正向对照：本地仍有其他 changes/ 文件时，单变更目录的合法 delete 照常发出
+// （2026-11-30-spec-sync-delete-baseline-guard：delete 需基线证据——gone 在基线里即本地真实删除）
 const ops6b = computeSpecOps(
   {
     'changes/live/design.md': { hash: 'h1', version: 1, exists: true },
     'changes/gone/design.md': { hash: 'h2', version: 2, exists: true },
   },
   [{ path: 'changes/live/design.md', hash: 'h1', mtime: 1000, absPath: 'x' }],
+  { 'changes/live/design.md': 'h1', 'changes/gone/design.md': 'h2' },
 );
 const del6b = ops6b.find((o) => o.path === 'changes/gone/design.md');
 assert(ops6b.length === 1 && del6b && del6b.op === 'delete',
