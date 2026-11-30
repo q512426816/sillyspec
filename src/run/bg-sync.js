@@ -202,6 +202,8 @@ export async function spawnBackgroundSync(cwd, changeName, platformOpts = {}, op
     ...process.env,
     SILLYSPEC_BG_SYNC_CHANGE: String(changeName),
     SILLYSPEC_BG_SYNC_CWD: String(cwd),
+    // 2026-11-30-sync-tails-background：stepStart 口径后台化标志（子进程按此上报首步投影）
+    SILLYSPEC_BG_SYNC_STEP_START: opts.stepStart ? '1' : '0',
   };
   if (platformOpts?.specRoot) env.SILLYSPEC_BG_SYNC_SPEC_ROOT = String(platformOpts.specRoot);
   if (platformOpts?.runtimeRoot) env.SILLYSPEC_BG_SYNC_RUNTIME_ROOT = String(platformOpts.runtimeRoot);
@@ -298,6 +300,8 @@ export async function runBgSyncFromEnv(env = process.env) {
 
   const roundTimeoutMs = Math.max(resolveSyncTotalTimeoutMs(), BG_ROUND_FLOOR_MS);
   const deadline = startedAt + BG_TOTAL_BUDGET_MS;
+  // 2026-11-30-sync-tails-background：stepStart 口径由父侧 env 透传（首轮按首步投影上报）
+  const stepStart = env.SILLYSPEC_BG_SYNC_STEP_START === '1';
   for (let round = 1; round <= BG_MAX_ROUNDS; round++) {
     // 轮前清位：本轮 triggerSync 的树 hash 晚于清位时刻，覆盖此后到达的全部状态；
     // 读→写间隙内的置位存在丢失窗口（毫秒级），由下一条命令的同步兜底收敛。
@@ -305,7 +309,7 @@ export async function runBgSyncFromEnv(env = process.env) {
     writeBgSyncLock(runtimeRoot, { pid: process.pid, startedAt: cur?.startedAt || startedAt, heartbeatAt: Date.now(), change: changeName, rerunQueued: false });
     console.log(`[spec-sync-bg] 第 ${round}/${BG_MAX_ROUNDS} 轮开始 ${new Date().toISOString()}: ${changeName}`);
     try {
-      await triggerSync(cwd, changeName, platformOpts, { inline: true, timeoutMs: roundTimeoutMs });
+      await triggerSync(cwd, changeName, platformOpts, { inline: true, timeoutMs: roundTimeoutMs, ...(stepStart ? { stepStart: true } : {}) });
     } catch (e) {
       console.warn(`[spec-sync-bg] 本轮同步异常（best-effort，下一条命令自动重试）: ${(e && e.message) || e}`);
     }

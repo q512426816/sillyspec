@@ -54,6 +54,7 @@ import { pathToFileURL } from 'url';
 import { writeAtomicSync } from './fs-atomic.js';
 import { withFileLock } from './quicklog.js';
 import { resolveRuntimeRoot } from './run/shared.js';
+import { syncConnectionWarn } from './sync-noise.js';
 
 // node:sqlite 惰性同步加载通道（zcode 锚定读 db.sqlite 用）：ESM 下无同步动态 import，
 // createRequire 在调用点 require——node:sqlite 不可用（Node<22.13/构建裁剪）时 try/catch
@@ -1036,6 +1037,23 @@ export function readPlatformPushConfig(specBase, env = process.env) {
  * @param {object} p.payload  - 上报 body（见 protocol 文档 §3）
  * @returns {Promise<{pushed:boolean|null, reason?:string}>} pushed=null 表示未配置/被禁用
  */
+/**
+ * agent-log 推送入队（2026-11-30-sync-tails-background）：本地留底落盘后 HTTP 推送不阻塞
+ * 调用方——平台黑洞态 run 命令不再每条 +5s。失败由 pushAgentLogToPlatform 内部经噪音闸
+ * 留痕；pushImpl 注入缝供测试。
+ * @returns {{scheduled:boolean}}
+ */
+export function enqueueAgentLogPush({ specBase, env = process.env, payload, pushImpl = pushAgentLogToPlatform } = {}) {
+  try {
+    Promise.resolve()
+      .then(() => pushImpl({ specBase, env, payload }))
+      .catch(() => { /* best-effort：上报失败不惊动调用方 */ });
+    return { scheduled: true };
+  } catch {
+    return { scheduled: false };
+  }
+}
+
 async function pushAgentLogToPlatform({ specBase, env = process.env, payload }) {
   if (env.SILLYSPEC_AGENT_LOG_PUSH === '0') {
     debugLog('SILLYSPEC_AGENT_LOG_PUSH=0，上报关闭');
@@ -1056,13 +1074,14 @@ async function pushAgentLogToPlatform({ specBase, env = process.env, payload }) 
       signal: controller.signal,
     });
     if (!res.ok) {
-      console.warn(`[agent-log-push] → HTTP ${res.status}（本地产物已落盘兜底，不影响主流程）`);
+      // 2026-11-30-sync-tails-background：失败行走同步噪音闸（平台故障期不再每条命令刷屏）
+      syncConnectionWarn(`[agent-log-push] → HTTP ${res.status}（本地产物已落盘兜底，不影响主流程）`);
       return { pushed: false, reason: `http-${res.status}` };
     }
     return { pushed: true };
   } catch (err) {
     const msg = err && err.name === 'AbortError' ? '超时' : (err && err.message ? err.message : err);
-    console.warn(`[agent-log-push] 上报失败: ${msg}（本地产物已落盘兜底）`);
+    syncConnectionWarn(`[agent-log-push] 上报失败: ${msg}（本地产物已落盘兜底）`);
     return { pushed: false, reason: 'network' };
   } finally {
     clearTimeout(timer);
@@ -1243,7 +1262,9 @@ export async function recordAgentLogInvocation({ cwd, invokedCwd, platformOpts =
     const payloadEntries = merged.entries.filter(e => ownPaths.has(e.log_path));
     let push = { pushed: null, reason: 'no-own-entries' };
     if (payloadEntries.length > 0) {
-      push = await pushAgentLogToPlatform({
+      // 2026-11-30-sync-tails-background：本地留底已落盘，HTTP 推送入队不阻塞 run 返回
+      //（平台慢/黑洞时此前每条命令最多 +5s）。失败由 pushAgentLogToPlatform 经噪音闸留痕。
+      enqueueAgentLogPush({
         specBase,
         env: env || process.env,
         payload: {
@@ -1258,6 +1279,7 @@ export async function recordAgentLogInvocation({ cwd, invokedCwd, platformOpts =
           entries: payloadEntries,
         },
       });
+      push = { pushed: null, reason: 'background' };
     } else {
       debugLog('无 own 留底条目（D-007 推送收敛），跳过上报');
     }

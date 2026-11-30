@@ -987,7 +987,10 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
       command: [stageName, ...flags.filter(t => typeof t === 'string' && t.startsWith('--'))].join(' '),
     })
     if (r && r.isNew && r.latestLogPath) {
-      const pushNote = r.pushed === true ? '已上报平台' : r.pushed === false ? '上报失败（本地已留底）' : '本地留底'
+      const pushNote = r.pushed === true ? '已上报平台'
+        : r.pushed === false ? '上报失败（本地已留底）'
+        : r.reason === 'background' ? '后台上报（不阻塞）'
+        : '本地留底'
       console.log(`📄 本地 agent 日志已登记（${pushNote}）: ${r.latestLogPath}`)
     }
   } catch { /* best-effort：登记失败不影响 run 主流程 */ }

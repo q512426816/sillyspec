@@ -1085,7 +1085,8 @@ async function triggerSyncImpl(cwd, changeName, platformOpts = {}, opts = {}) {
     // 无 DB 行，sync() 在发出任何 HTTP 前即 return，仅多一行 warn（未连接平台则完全静默）。
     // shared.js 在 src/run/，sync.js 在 src/ → 退一层
     const syncMod = await import('../sync.js')
-    await raceWithAbort((sig) => syncMod.sync(changeName, cwd, sig), opts.timeoutMs)
+    // 2026-11-30-sync-tails-background：stepStart 口径随 opts 透传到 sync（后台子进程同源）
+    await raceWithAbort((sig) => syncMod.sync(changeName, cwd, { ...sig, ...(opts.stepStart ? { stepStart: true } : {}) }), opts.timeoutMs)
   } catch (e) {
     // sync.js 不存在或同步失败，静默跳过
     console.warn('⚠️ 同步失败:', e.message)
@@ -1228,6 +1229,19 @@ async function triggerStepStartSyncImpl(cwd, changeName, platformOpts = {}, opts
     const tsSpecBase = platformOpts?.specRoot || join(cwd, '.sillyspec')
     if (changeName && QUICK_SID_RE.test(changeName) && !existsSync(join(tsSpecBase, 'changes', changeName))) {
       return // quick 会话无 progress 实体（与 triggerSync 同判），无步骤可报
+    }
+    // 2026-11-30-sync-tails-background：优先转后台（与 triggerSync 同款契约）——子进程按
+    // SILLYSPEC_BG_SYNC_STEP_START 以 stepStart 口径上报；spawn 异常/未连接落回内联。
+    if (process.env.SILLYSPEC_SYNC_BG !== '0') {
+      try {
+        const spawnFn = typeof opts.bgImpl === 'function' ? opts.bgImpl : (await import('./bg-sync.js')).spawnBackgroundSync
+        const r = await spawnFn(cwd, changeName, platformOpts, { ...opts, stepStart: true })
+        if (r && (r.status === 'spawned' || r.status === 'coalesced')) return
+      } catch { /* 降级内联（best-effort 契约不变） */ }
+    }
+    if (typeof opts.syncImpl === 'function') {
+      await opts.syncImpl({ changeName, cwd, stepStart: true })
+      return
     }
     // shared.js 在 src/run/，sync.js 在 src/ → 退一层
     const syncMod = await import('../sync.js')
