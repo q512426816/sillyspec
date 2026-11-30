@@ -396,18 +396,31 @@ export function upsertFrBindingsRaw({ knowledgeRoot, frId, rows }) {
   return { ok: false, error: `条目 ${frId} 未找到` }
 }
 
-/** 读单条目绑定行（全局锚回填） */
+/**
+ * 从**已读文本**切出单条目绑定（2026-11-30-bindings-from-text）：调用方持有域文件全文时
+ * 直接按 `## <id>` 段切片解析，零额外读盘（knowledge digest 曾对每条 FR 重扫全部域文件，
+ * O(条目×文件) → O(条目)）。段不存在返回 null（与空绑定区分）；解析异常 → null。
+ */
+export function readEntryBindingsFromText(text, frId) {
+  try {
+    const lines = String(text || '').split(/\r?\n/)
+    const start = lines.findIndex(l => l.startsWith(`## ${frId} `) || l === `## ${frId}`)
+    if (start === -1) return null
+    let end = lines.length
+    for (let i = start + 1; i < lines.length; i++) { if (/^##\s/.test(lines[i])) { end = i; break } }
+    return parseEntryBindings(lines.slice(start, end).join('\n')).map(r => ({ ...r, anchor: frId }))
+  } catch { return null }
+}
+
+/** 读单条目绑定行（全局锚回填）——跨文件定位；已持文本的调用方用 readEntryBindingsFromText。 */
 export function readFrBindings({ knowledgeRoot, frId }) {
   const dir = join(knowledgeRoot, 'fr')
   try {
     for (const f of readdirSync(dir).filter(x => x.endsWith('.md')).sort()) {
       const text = readFileSync(join(dir, f), 'utf8')
-      const lines = text.split(/\r?\n/)
-      const start = lines.findIndex(l => l.startsWith(`## ${frId} `) || l === `## ${frId}`)
-      if (start === -1) continue
-      let end = lines.length
-      for (let i = start + 1; i < lines.length; i++) { if (/^##\s/.test(lines[i])) { end = i; break } }
-      return parseEntryBindings(lines.slice(start, end).join('\n')).map(r => ({ ...r, anchor: frId }))
+      const rows = readEntryBindingsFromText(text, frId)
+      if (rows === null) continue
+      return rows
     }
   } catch { /* 读失败 → 空 */ }
   return []

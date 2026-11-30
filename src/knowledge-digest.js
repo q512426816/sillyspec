@@ -16,7 +16,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
-import { readFrBindings, resolveTestFileRel, testAnchorFile } from './test-bindings.js'
+import { readEntryBindingsFromText, resolveTestFileRel, testAnchorFile } from './test-bindings.js'
 import { listProposedPending } from './knowledge-classify.js'
 
 /** 伪域判定：auto- 前缀（scaffold 时代机器蒸馏域）或 unmapped 池 */
@@ -121,7 +121,8 @@ export function collectKnowledgeDigest({ specBase, projectRoot }) {
     }
     // 绑定解析失败（与 repair-paths 同口径：先根相对直取，再 resolveTestFileRel）
     for (const e of entries) {
-      const rows = readFrBindings({ knowledgeRoot, frId: e.id })
+      // 2026-11-30-bindings-from-text：条目所在文件 text 已在手——切段解析，免全目录重扫
+      const rows = readEntryBindingsFromText(text, e.id) || []
       for (const row of rows) {
         for (const t of row.tests || []) {
           // 锚剥离单源（评审 P1 清偿）：testAnchorFile 吃全部分隔形态（#/::/「」/>）——
