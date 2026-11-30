@@ -902,3 +902,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/fr-index.js, test/fr-index-history-batch.test.mjs
 最近确认：85266f096db15979eec692e082e489f12f25de3c
 理由：`frCoverageFiles` 的源3 从「每变更一次 `git log --all --grep <名>`」改为「一次 `git log --all --name-only --pretty=format:%x1e%B%x1f` 建全历史块索引，进程内按 refs 指纹缓存」：`buildGitHistoryIndex` 产 `{ sig, blocks:[{message, files}] }`，`historyIndexFor` 以 `git rev-parse --all` 为缓存键（refs 前进即重建），`coverageFromHistory` 按「消息含变更名」子串分桶对齐旧 `--grep` 口径。另按审查建议：源1（design 交付表）/源2（change-patch.json）已有文件即短路，历史面只作缺省恢复。 不做「一次 spawn 后按 --grep 多模式」：`--grep` 多模式会改变并集语义；块索引同一次 IO 且可分桶复用，语义更直白。
+
+## D-core-engine-072@v1 2026-11-30-deps-symbol-batch-diff——`collectTouchedExportSymbols` 从逐文件 `git diff … -- <f>` / `git ls-files -- <f>` 改
+状态：implemented
+变更：2026-11-30-deps-symbol-batch-diff
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-deps-symbol-batch-diff/design.md
+文件：src/deps-symbol-narrow.js, test/deps-symbol-batch-diff.test.mjs
+最近确认：cae143a882f90399ea3309fee03ad0661df571f9
+理由：`collectTouchedExportSymbols` 从逐文件 `git diff … -- <f>` / `git ls-files -- <f>` 改为：anchor 面与脏面各一次无 pathspec `git diff`，`splitDiffByFile` 按 `diff --git a/<p> b/<p>` 头切段归并到 Map；跟踪判定惰性调用一次 `git ls-files -z`。未跟踪新文件仍按「全文件 + 行」合成 diff（等量旧语义）。子进程 2N~3N → ≤3。 不改 `extractTouchedExports` 的词法/span 逻辑——本变更只换 diff 取数层，符号判定保持单测已锁定的行为（B2/B3 与既有 9 例同面验证）。带空格/非 ASCII 路径的 diff 头会被 git 引号化——此类文件按「无 diff」落跟踪兜底（跟踪文件→不收窄=模块级，安全向）。

@@ -6073,3 +6073,66 @@
   confirmed_at: null
   source_change: 2026-11-30-fr-index-history-batch
   status: active
+
+## FR-core-engine-321 一次 diff anchor..HEAD + 一次 diff HEAD 按 diff --git 头切分；ls-files 一次兜底
+变更：2026-11-30-deps-symbol-batch-diff
+状态：active
+摘要：脏面多文件
+场景正文：
+- 场景：脏面多文件 — Given 两个源文件均有未提交内容变化；When collectTouchedExportSymbols；Then 子进程调用数 ≤3 且两文件符号均正确抽取
+全文：.sillyspec/changes/archive/2026-11-30-deps-symbol-batch-diff/requirements.md#FR-01
+最近确认：cae143a882f90399ea3309fee03ad0661df571f9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-deps-symbol-batch-diff:flow:测试绑定FR-01
+  tests: test/deps-symbol-batch-diff.test.mjs「脏面两文件：一次 diff HEAD 完成（子进程 ≤3），符号正确」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-deps-symbol-batch-diff
+  status: active
+
+## FR-core-engine-322 子进程调用数从 2N~3N 降到 ≤3（gitFn 计数断言）
+变更：2026-11-30-deps-symbol-batch-diff
+状态：active
+摘要：anchor 提交面
+场景正文：
+- 场景：anchor 提交面 — Given flow-state baseline_commit 在场且两文件提交面有改动；When collectTouchedExportSymbols；Then 调用数 ≤3 且提交面改动符号正确抽取
+全文：.sillyspec/changes/archive/2026-11-30-deps-symbol-batch-diff/requirements.md#FR-02
+最近确认：cae143a882f90399ea3309fee03ad0661df571f9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-deps-symbol-batch-diff:flow:测试绑定FR-02
+  tests: test/deps-symbol-batch-diff.test.mjs「anchor 提交面：diff anchor..HEAD 批量切分，符号正确且调用数 ≤3」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-deps-symbol-batch-diff
+  status: active
+
+## FR-core-engine-323 新增回归覆盖符号抽取正确性与调用数，既有依赖收窄测试面全绿
+变更：2026-11-30-deps-symbol-batch-diff
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/deps-symbol-batch-diff.test.mjs；When 运行该测试与 deps-symbol-narrow 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-deps-symbol-batch-diff/requirements.md#FR-03
+最近确认：cae143a882f90399ea3309fee03ad0661df571f9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-deps-symbol-batch-diff:flow:测试绑定FR-03
+  tests: test/deps-symbol-batch-diff.test.mjs「未跟踪新文件：ls-files 兜底后全文件符号（一次调用）」 | test/deps-symbol-narrow.test.mjs「既有收窄面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-deps-symbol-batch-diff
+  status: active
