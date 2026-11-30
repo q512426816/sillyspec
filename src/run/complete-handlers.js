@@ -884,17 +884,46 @@ export function computeArchiveLanding({ cwd, changeName }) {
   const landed = archiveLandedInHeadTree({ headTreeFiles, changeName })
   let commitCommand = null
   if (!landed) {
-    const { pathspecs } = resolveArchiveCommitPathspecs({
+    const { pathspecs, untrackedArchive } = resolveArchiveCommitPathspecs({
       changeName,
       stagedNameStatus: String(stagedRaw || ''),
       headTreeFiles,
       existsFn: (p) => { try { return existsSync(join(cwd, p)) } catch { return false } },
     })
-    if (pathspecs.length > 0) {
-      commitCommand = `git commit -m "chore(archive): ${changeName} 归档留档" -- ${pathspecs.join(' ')}`
+    // 未跟踪的蒸馏面文件（?? 前缀，knowledge/docs 共享面）——`git commit -- <untracked>` 会被 git
+    // fatal，需与未暂存归档目录一并前置信 `git add`（2026-11-30-archive-commit-untracked-selfadd）。
+    const untrackedShared = collectUntrackedSharedPaths(cwd)
+    const addList = []
+    if (untrackedArchive) addList.push(`.sillyspec/changes/archive/${changeName}/`)
+    for (const p of untrackedShared) if (!addList.includes(p)) addList.push(p)
+    const finalPathspecs = [...pathspecs]
+    for (const p of untrackedShared) if (!finalPathspecs.includes(p)) finalPathspecs.push(p)
+    if (finalPathspecs.length > 0) {
+      const prefix = addList.length > 0 ? `git add -- ${addList.join(' ')} && ` : ''
+      commitCommand = `${prefix}git commit -m "chore(archive): ${changeName} 归档留档" -- ${finalPathspecs.join(' ')}`
     }
   }
   return { landed, commitCommand }
+}
+
+/**
+ * 未跟踪的蒸馏面文件（skill 蒸馏产物新产 A 形态 → porcelain `??`，knowledge/docs 共享面）。
+ * 2026-11-30-archive-commit-untracked-selfadd：这些文件不在 `git diff --cached`（未暂存），但
+ * `git commit -- <untracked>` 会 fatal——由 computeArchiveLanding 收集后前置信 `git add`。
+ * 纯读（git status 子进程）；仅取 `??` 且本文档面前缀，不扫变更文档/他侧路径。
+ * @param {string} cwd
+ * @returns {string[]} 相对路径（正斜杠）
+ */
+function collectUntrackedSharedPaths(cwd) {
+  const raw = gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false })
+  if (!raw) return []
+  const out = []
+  for (const line of String(raw).split('\n')) {
+    if (!line.startsWith('?? ')) continue
+    const p = line.slice(3).trim().replace(/^"|"$/g, '').replace(/\\/g, '/')
+    if (p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/')) out.push(p)
+  }
+  return out
 }
 
 /** FR-01 渲染纯函数：落库 → 单行确认；未落库 → 🚨 尾块（作为 flow done 输出最后内容）。 */
@@ -999,9 +1028,17 @@ export function resolveArchiveCommitPathspecs({ changeName, stagedNameStatus, he
       else dropped.push(p)
     }
   }
-  const pathspecs = [...(archiveHit ? [`${changesPrefix}archive/${changeName}/`] : []), ...srcPaths, ...sharedPaths]
+  // 归档目录磁盘在场但未暂存（2026-11-30-archive-commit-untracked-selfadd）：断点续跑轮归档子步
+  // skip / 窄化 add 未生效时，暂存区无归档条目 → archiveHit=false，但目录已在磁盘。此时纯
+  // `git commit -- <untracked>` 会被 git 直接 fatal（pathspec did not match，实证），故目录须纳入
+  // pathspecs 并由调用方前置信 `git add`。已暂存（archiveHit）行为不变。
+  const archiveDirPath = `${changesPrefix}archive/${changeName}/`
+  const archiveOnDisk = typeof existsFn === 'function'
+    && (() => { try { return existsFn(`${changesPrefix}archive/${changeName}`) } catch { return false } })()
+  const untrackedArchive = archiveOnDisk && !archiveHit
+  const pathspecs = [...((archiveHit || untrackedArchive) ? [archiveDirPath] : []), ...srcPaths, ...sharedPaths]
   const stagedDeletionSrc = [...stagedDeletionSrcSet].filter((p) => p.startsWith(changesPrefix + changeName + '/'))
-  return { pathspecs, dropped, stagedDeletionSrc }
+  return { pathspecs, dropped, stagedDeletionSrc, untrackedArchive }
 }
 
 /**
