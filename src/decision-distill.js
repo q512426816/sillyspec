@@ -702,7 +702,8 @@ export function syncIndexRoutingLines(knowledgeRoot, opts = {}) {
  */
 export function distillIntoKnowledge(changeDir, knowledgeRoot, headHash, moduleIndex = null, opts = {}) {
   // 2026-11-30-knowledge-write-atomic：读-改-写临界区套同步文件锁（并发归档丢条目/撞号防护）
-  return withSyncFileLock(join(knowledgeRoot, 'decisions', '.distill.lock'),
+  // 锁置于 knowledgeRoot 根（不入 decisions/——空库/零输出路径不得凭空建子目录，幂等测试钉）
+  return withSyncFileLock(join(knowledgeRoot, '.distill.lock'),
     () => distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleIndex, opts));
 }
 

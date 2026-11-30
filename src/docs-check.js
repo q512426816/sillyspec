@@ -982,6 +982,9 @@ export function applyFixes(projectRoot, fixes, opts = {}) {
 
 // ---------------------------------------------------------------------------
 // 决策规则族（advisory，change: 2026-08-23-adopt-harness-practices task-05，FR-06 / D-003@v1）
+// 2026-11-30-misc-loose-ends-sweep：⚠️ 未接线——当前生产零调用（仅 decisions-lifecycle 测试覆盖）。
+// 接线前注意：每条 implemented 决策起 3 个 git 子进程（log -1 ×2 + rev-list），全库数百决策即数十秒；
+// 应先批量取时间戳/按域缓存后再挂 docs check 或收口面。
 //
 // 校验对象：knowledge/decisions/<模块域>.md 的 D-xxx@vN 条目（producer = decision-distill
 // 归档提炼，条目字段行 状态/锚点/最近确认 是本处的机械解析契约）。两项规则：

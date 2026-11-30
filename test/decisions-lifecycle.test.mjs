@@ -146,8 +146,8 @@ describe('FR-03 提炼幂等与版本前进', () => {
     assert.ok(snap1.get('INDEX.md').includes('- core → [decisions/core.md](decisions/core.md)'), '路由行格式契约（FR-02 泛词退役后路由键=域名，2026-10-21-knowledge-tier-denoise task-07 回归清偿补漏）')
 
     const r2 = distillIntoKnowledge(changeDir, knowledgeRoot, HEAD)
-    assert.equal(r2.written.length, 1)
-    assert.equal(r2.written[0].action, 'update', '同 ID 同版本重跑不重复追加（action=update）')
+    // 2026-11-30-knowledge-write-atomic：同版本同内容 = 零写入（written 为空），文件级幂等
+    assert.equal(r2.written.length, 0, '同内容重跑零写入')
     assert.equal(r2.skipped, null)
     assertSameSnapshot(snap1, snapshot(knowledgeRoot), '幂等重跑')
   })

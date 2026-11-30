@@ -501,7 +501,8 @@ function deriveProjectRootFromSpec(specBase) {
 
 export function indexRequirements(args) {
   // 2026-11-30-knowledge-write-atomic：读-改-写临界区套同步文件锁（并发归档撞号/丢条目防护）
-  return withSyncFileLock(join(frDirPath(args.knowledgeRoot), '.fr-index.lock'), () => indexRequirementsCore(args));
+  // 锁置于 knowledgeRoot 根（零输出路径不得凭空建 fr/ 子目录）
+  return withSyncFileLock(join(args.knowledgeRoot, '.fr-index.lock'), () => indexRequirementsCore(args));
 }
 
 function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', deliverableFiles = null, projectRoot = null }) {

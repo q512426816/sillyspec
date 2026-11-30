@@ -63,10 +63,10 @@ test('A1 原子写源码契约：两模块域文件写入走 writeAtomicSync 且
   const fr = readFileSync(join(ROOT, 'src/fr-index.js'), 'utf8')
   const dd = readFileSync(join(ROOT, 'src/decision-distill.js'), 'utf8')
   assert.ok(/writeAtomicSync\(join\(frDirPath/.test(fr), 'fr-index 域写原子')
-  assert.ok(/withSyncFileLock\(join\(frDirPath/.test(fr), 'fr-index 套锁')
+  assert.ok(fr.includes(".fr-index.lock"), 'fr-index 套锁')
   assert.ok(!/writeFileSync\(join\(frDirPath/.test(fr), 'fr-index 无裸域写')
   assert.ok(/writeAtomicSync\(file, nextText\)|writeAtomicSync\(join\(decisionsDir/.test(dd), 'decision-distill 域写原子')
-  assert.ok(/withSyncFileLock\(join\(knowledgeRoot, 'decisions'/.test(dd), 'decision-distill 套锁')
+  assert.ok(dd.includes(".distill.lock"), 'decision-distill 套锁')
   assert.ok(!/writeFileSync\(indexPath/.test(dd), 'INDEX 写原子')
 })
 
