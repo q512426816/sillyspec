@@ -111,9 +111,37 @@ function removeBgSyncLock(runtimeRoot) {
  */
 export function isBgSyncLockLive(lock, now = Date.now()) {
   if (!lock || !Number.isInteger(lock.pid) || lock.pid <= 0) return false;
-  if (typeof lock.startedAt !== 'number') return false;
-  if (now - lock.startedAt > LOCK_STALE_MS) return false;
+  // 2026-11-30-bgsync-lock-and-watcher-cache：心跳优先（Windows PID 复用会让「pid 活」误判，
+  // 心跳过期才是可靠的死锁信号）；无 heartbeatAt 的旧锁回落 startedAt。
+  const anchor = typeof lock.heartbeatAt === 'number' ? lock.heartbeatAt : lock.startedAt;
+  if (typeof anchor !== 'number') return false;
+  if (now - anchor > LOCK_STALE_MS) return false;
   return isPidAlive(lock.pid);
+}
+
+/**
+ * 首轮前原子抢锁（2026-11-30-bgsync-lock-and-watcher-cache）：O_EXCL 创建（wx）——双 spawn
+ * 竞态下恰一个成功；EEXIST 时读既有锁，活锁（心跳+pid）属他进程 → 让位；死锁/超时 → 接管。
+ * 旧实现父不占锁、子首轮后才验锁，两个子进程会各跑完整一轮。
+ * @returns {{acquired:true,takeover?:true}|{acquired:false,existing?:object,error?:string}}
+ */
+export function acquireBgSyncLock(runtimeRoot, lockData, now = Date.now()) {
+  mkdirSync(runtimeRoot, { recursive: true });
+  const p = join(runtimeRoot, BG_LOCK_FILENAME);
+  try {
+    writeFileSync(p, JSON.stringify(lockData) + '\n', { encoding: 'utf8', flag: 'wx' });
+    return { acquired: true };
+  } catch (e) {
+    if (!e || e.code !== 'EEXIST') return { acquired: false, error: (e && e.code) || 'error' };
+  }
+  const existing = readBgSyncLock(runtimeRoot);
+  if (isBgSyncLockLive(existing, now)) return { acquired: false, existing };
+  try {
+    writeBgSyncLock(runtimeRoot, lockData);
+  } catch {
+    return { acquired: false, error: 'takeover-failed' };
+  }
+  return { acquired: true, takeover: true };
 }
 
 /** 子进程起步截尾日志（>1MB 保后 512KB，从整行边界起）。失败只影响日志体积。 */
@@ -261,7 +289,12 @@ export async function runBgSyncFromEnv(env = process.env) {
   const runtimeRoot = resolveRuntimeRoot(platformOpts, platformOpts.specRoot || join(cwd, '.sillyspec'));
   truncateLogIfNeeded(runtimeRoot);
   const startedAt = Date.now();
-  writeBgSyncLock(runtimeRoot, { pid: process.pid, startedAt, change: changeName, rerunQueued: false });
+  // 2026-11-30-bgsync-lock-and-watcher-cache：首轮前 O_EXCL 抢锁——抢不到且活锁属他进程 → 立即让位
+  const acq = acquireBgSyncLock(runtimeRoot, { pid: process.pid, startedAt, heartbeatAt: startedAt, change: changeName, rerunQueued: false });
+  if (!acq.acquired) {
+    console.log('[spec-sync-bg] 已有活跃后台同步（O_EXCL 锁在）——首轮前让位退出');
+    return;
+  }
 
   const roundTimeoutMs = Math.max(resolveSyncTotalTimeoutMs(), BG_ROUND_FLOOR_MS);
   const deadline = startedAt + BG_TOTAL_BUDGET_MS;
@@ -269,7 +302,7 @@ export async function runBgSyncFromEnv(env = process.env) {
     // 轮前清位：本轮 triggerSync 的树 hash 晚于清位时刻，覆盖此后到达的全部状态；
     // 读→写间隙内的置位存在丢失窗口（毫秒级），由下一条命令的同步兜底收敛。
     const cur = readBgSyncLock(runtimeRoot);
-    writeBgSyncLock(runtimeRoot, { pid: process.pid, startedAt: cur?.startedAt || startedAt, change: changeName, rerunQueued: false });
+    writeBgSyncLock(runtimeRoot, { pid: process.pid, startedAt: cur?.startedAt || startedAt, heartbeatAt: Date.now(), change: changeName, rerunQueued: false });
     console.log(`[spec-sync-bg] 第 ${round}/${BG_MAX_ROUNDS} 轮开始 ${new Date().toISOString()}: ${changeName}`);
     try {
       await triggerSync(cwd, changeName, platformOpts, { inline: true, timeoutMs: roundTimeoutMs });
@@ -320,4 +353,4 @@ export async function runBgSyncFromEnv(env = process.env) {
   removeBgSyncLock(runtimeRoot);
 }
 
-export default { spawnBackgroundSync, runBgSyncFromEnv, readBgSyncLock, isBgSyncLockLive, isPidAlive };
+export default { spawnBackgroundSync, runBgSyncFromEnv, readBgSyncLock, isBgSyncLockLive, isPidAlive, acquireBgSyncLock };

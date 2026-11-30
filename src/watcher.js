@@ -231,7 +231,7 @@ function collectReviewMtimes(runtimeRoot, readdirSyncImpl, statSyncImpl) {
  *   哨兵四源（git 失败 → commits/dirtyCode null，规则 fail-open）；全部 JSON 可序列化
  *   （水位回补落盘依赖）。
  */
-export function buildSnapshot({ changeDir, cwd, runtimeRoot, changeName, readFileSyncImpl = readFileSync, statSyncImpl = statSync, readdirSyncImpl = readdirSync, gitHeadImpl, gitLogImpl, gitLogWorktreeImpl, porcelainImpl }) {
+export function buildSnapshot({ changeDir, cwd, runtimeRoot, changeName, readFileSyncImpl = readFileSync, statSyncImpl = statSync, readdirSyncImpl = readdirSync, gitHeadImpl, gitLogImpl, gitLogWorktreeImpl, porcelainImpl, gateRunImpl }) {
   const snap = { ts: Date.now(), archived: false, head: null, files: {}, scan: null, commits: null, dirtyCode: null, scanStatus: null, reviews: {} };
   if (!existsSync(changeDir)) {
     snap.archived = true;
@@ -306,6 +306,26 @@ export function buildSnapshot({ changeDir, cwd, runtimeRoot, changeName, readFil
   // 哨兵源五（2026-09-28-watcher-signal-widen）：门实测结论——verify-runs 下本变更最新
   // test-result.json（目录名 YYYYMMDDHHMMSS 字典序即时序）。停滞判定的核心活跃信号：
   // 门在跑/失败/过此前对观测面完全不可见（15 分钟苦战被判停滞的实证）。
+  if (typeof gateRunImpl === 'function') {
+    // 缓存注入面（2026-11-30-bgsync-lock-and-watcher-cache）：runs 指纹不变时复用解析结果
+    try { snap.gateRun = gateRunImpl(); } catch { snap.gateRun = null; }
+  } else {
+    snap.gateRun = computeGateRun({ runtimeRoot, changeName, readFileSyncImpl, readdirSyncImpl });
+  }
+  // 哨兵源六：本地配置变更事实（local.yaml mtime——gitignored 无 git 信号；内容不上行只留痕，
+  // 「门为何突然过了」的豁免配置变更在时间线可见）
+  try {
+    const cfgStat = statSyncImpl(join(resolve(changeDir, '..', '..'), 'local.yaml'));
+    snap.localConfig = { mtimeMs: Math.round(cfgStat.mtimeMs) };
+  } catch { snap.localConfig = null; }
+  return snap;
+}
+
+/**
+ * 门实测最新结果解析（2026-11-30-bgsync-lock-and-watcher-cache：从 buildSnapshot 内联段抽出，
+ * 供轮询按 runs 指纹缓存复用）。verify-runs/<dir>/test-result.json 中 change 匹配的最新一条。
+ */
+export function computeGateRun({ runtimeRoot, changeName, readFileSyncImpl = readFileSync, readdirSyncImpl = readdirSync }) {
   try {
     const runsDir = join(runtimeRoot, 'verify-runs');
     let latest = null;
@@ -317,15 +337,65 @@ export function buildSnapshot({ changeDir, cwd, runtimeRoot, changeName, readFil
         }
       } catch { /* 半写/坏行跳过 */ }
     }
-    snap.gateRun = latest;
-  } catch { snap.gateRun = null; }
-  // 哨兵源六：本地配置变更事实（local.yaml mtime——gitignored 无 git 信号；内容不上行只留痕，
-  // 「门为何突然过了」的豁免配置变更在时间线可见）
+    return latest;
+  } catch { return null; }
+}
+
+/**
+ * git refs 指纹（2026-11-30-bgsync-lock-and-watcher-cache）：HEAD/index/packed-refs/当前分支
+ * ref 与工作树指针（.git 文件）的 mtime+size 归一。指纹不变 ⟺ rev-parse/log 输出不变，
+ * 轮询可复用原始输出（git status 仍每轮实时——工作树内容变化不体现于 refs）。
+ * 读取失败 → null（调用方回退逐轮重算，fail-open）。
+ */
+export function computeRefSig({ cwd } = {}) {
   try {
-    const cfgStat = statSyncImpl(join(resolve(changeDir, '..', '..'), 'local.yaml'));
-    snap.localConfig = { mtimeMs: Math.round(cfgStat.mtimeMs) };
-  } catch { snap.localConfig = null; }
-  return snap;
+    const parts = [];
+    const statOf = (p, label) => {
+      const st = statSync(p);
+      parts.push(`${label}:${Math.round(st.mtimeMs)}:${st.size}`);
+    };
+    const dotGit = join(cwd, '.git');
+    let gitDir = dotGit;
+    statOf(dotGit, 'dotgit');
+    try {
+      if (statSync(dotGit).isFile()) {
+        const t = readFileSync(dotGit, 'utf8');
+        const m = /^gitdir:\s*(.+)$/m.exec(t);
+        if (m) gitDir = resolve(cwd, m[1].trim());
+      }
+    } catch { /* 保持 dotGit */ }
+    for (const f of ['HEAD', 'index', 'packed-refs']) {
+      try { statOf(join(gitDir, f), f); } catch { /* 缺文件合法（packed-refs/首次仓） */ }
+    }
+    try {
+      const head = readFileSync(join(gitDir, 'HEAD'), 'utf8');
+      const rm = /^ref:\s*(\S+)/.exec(head);
+      if (rm) { try { statOf(join(gitDir, rm[1]), 'head-ref'); } catch { parts.push('head-ref:missing'); } }
+      else parts.push('head-detached');
+    } catch { return null; }
+    return parts.join('|');
+  } catch { return null; }
+}
+
+/**
+ * verify-runs 指纹（2026-11-30-bgsync-lock-and-watcher-cache）：各 run 的 test-result.json
+ * mtime+size 归一。指纹不变 ⟺ 门实测解析结果不变，轮询可复用 computeGateRun 结果。
+ * runs 目录不存在 → ''（空指纹，可缓存空结果）；异常 → null（回退重算）。
+ */
+export function computeRunsSig(runtimeRoot) {
+  try {
+    const runsDir = join(runtimeRoot, 'verify-runs');
+    let dirs;
+    try { dirs = readdirSync(runsDir).sort(); } catch { return ''; }
+    const parts = [];
+    for (const d of dirs) {
+      try {
+        const st = statSync(join(runsDir, d, 'test-result.json'));
+        parts.push(`${d}:${Math.round(st.mtimeMs)}:${st.size}`);
+      } catch { /* 半写/缺文件 */ }
+    }
+    return parts.join('|');
+  } catch { return null; }
 }
 
 /**
@@ -989,6 +1059,8 @@ export async function runWatcherFromEnv(env = process.env, opts = {}) {
   // 早已停滞，首拍就应告警而非再等满阈值，Grill 修正②）
   let sentinelState = createSentinelState(Math.max(Date.now(), useWatermark ? watermark.ts : 0));
   const watermarkCache = { last: null };
+  // 轮询缓存（2026-11-30-bgsync-lock-and-watcher-cache）：refSig → git 原始输出；runsSig → 门解析
+  const pollCache = { refSig: null, refRaw: null, runsSig: null, gateRun: undefined };
   // eslint-disable-next-line no-constant-condition
   while (true) {
     await new Promise((r) => setTimeout(r, opts.pollIntervalMs ?? POLL_INTERVAL_MS));
@@ -998,9 +1070,35 @@ export async function runWatcherFromEnv(env = process.env, opts = {}) {
       break;
     }
 
+    // 2026-11-30-bgsync-lock-and-watcher-cache：refs 指纹不变 → 复用 rev-parse/log（含 worktree
+    // 分支）；runs 指纹不变 → 复用车门实测解析。git status 仍每轮实时（工作树内容无廉价指纹）。
+    const refSig = computeRefSig({ cwd });
+    if (!(refSig && refSig === pollCache.refSig && pollCache.refRaw)) {
+      pollCache.refRaw = {
+        headRaw: gitQuiet(cwd, ['rev-parse', '--short', 'HEAD']),
+        mainLog: gitQuiet(cwd, ['log', '-20', '--format=%h|%s', '--name-only']),
+        wtLog: changeName ? gitQuiet(cwd, ['log', '-20', '--format=%h|%s', '--name-only', `sillyspec/${changeName}`]) : null,
+      };
+      pollCache.refSig = refSig;
+    }
+    const runsSig = computeRunsSig(runtimeRoot);
+    if (!(runsSig !== null && runsSig === pollCache.runsSig && pollCache.gateRun !== undefined)) {
+      pollCache.gateRun = computeGateRun({ runtimeRoot, changeName });
+      pollCache.runsSig = runsSig;
+    }
+
     let snap;
     try {
-      snap = buildSnapshot({ changeDir, cwd, runtimeRoot, changeName });
+      snap = buildSnapshot({
+        changeDir, cwd, runtimeRoot, changeName,
+        gitHeadImpl: () => {
+          const h = pollCache.refRaw.headRaw;
+          return typeof h === 'string' && h.trim() ? h.trim() : null;
+        },
+        gitLogImpl: () => pollCache.refRaw.mainLog,
+        gitLogWorktreeImpl: changeName ? () => pollCache.refRaw.wtLog : undefined,
+        gateRunImpl: () => pollCache.gateRun,
+      });
     } catch (e) {
       console.warn(`[watcher] 快照构建异常（本轮跳过）: ${(e && e.message) || e}`);
       continue;
