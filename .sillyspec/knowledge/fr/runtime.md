@@ -2637,3 +2637,66 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-11-30-sync-tails-background
   status: active
+
+## FR-runtime-155 新增 isCodeFaceFile（code-face-key 单源），quick 门与 verify-postcheck 依赖面统一反向口径
+变更：2026-11-30-code-face-reverse
+状态：active
+摘要：语言中立
+场景正文：
+- 场景：语言中立 — Given 变更文件为 lib/main.dart、ios/AppDelegate.m、db/001.sql、scripts/build.sh、cmd/main.go；When 判定代码面；Then 全部判为代码面（不再静默 SKIP 实测门）
+全文：.sillyspec/changes/archive/2026-11-30-code-face-reverse/requirements.md#FR-01
+最近确认：2e0ccc8e7f748a7010336382927881d7860f589b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-code-face-reverse:flow:测试绑定FR-01
+  tests: test/code-face-reverse.test.mjs「语言中立：Dart/.m/.sql/.sh/.go/.ex 等均判代码面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-code-face-reverse
+  status: active
+
+## FR-runtime-156 Dart/.m/.sql/.sh/Go 等改动静默跳过消除；纯 doc/规范面仍跳过
+变更：2026-11-30-code-face-reverse
+状态：active
+摘要：文档排除
+场景正文：
+- 场景：文档排除 — Given 变更文件仅 docs/a.md 与 .sillyspec/changes/x/design.md；When 判定代码面；Then 全部判非代码面（门按纯文档跳过）
+全文：.sillyspec/changes/archive/2026-11-30-code-face-reverse/requirements.md#FR-02
+最近确认：2e0ccc8e7f748a7010336382927881d7860f589b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-code-face-reverse:flow:测试绑定FR-02
+  tests: test/code-face-reverse.test.mjs「规范/文档面仍排除：.sillyspec/ docs/ *.md」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-code-face-reverse
+  status: active
+
+## FR-runtime-157 新增回归覆盖语言中立与文档排除两态并跑绿相关测试面
+变更：2026-11-30-code-face-reverse
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/code-face-reverse.test.mjs；When 运行该测试与 quick-gate-profile 既有面；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-code-face-reverse/requirements.md#FR-03
+最近确认：2e0ccc8e7f748a7010336382927881d7860f589b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-code-face-reverse:flow:测试绑定FR-03
+  tests: test/code-face-reverse.test.mjs「消费面单源：quick 门与 verify-postcheck 均引用 isCodeFaceFile」 | test/quick-gate-profile.test.mjs「既有门档位面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-code-face-reverse
+  status: active

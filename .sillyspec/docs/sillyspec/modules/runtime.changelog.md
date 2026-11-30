@@ -116,3 +116,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-11-30-complete-write-cas | 长门写回加版本 CAS 防覆盖
 - 2026-11-30-bgsync-lock-and-watcher-cache | 后台同步锁加固与观测缓存
 - 2026-11-30-sync-tails-background | 命令入口同步尾巴转后台
+- 2026-11-30-code-face-reverse | 代码面判定改反向口径

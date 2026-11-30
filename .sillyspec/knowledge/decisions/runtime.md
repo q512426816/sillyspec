@@ -490,3 +490,12 @@ supersedes：D-004@v1
 文件：src/agent-session-log.js, src/run/bg-sync.js, src/run/command.js, src/run/shared.js, test/sync-tails-background.test.mjs
 最近确认：e6a52e5ea6065da1628c578ecb6483c46e69d84b
 理由：agent-log：新增 `enqueueAgentLogPush`（微任务发起，不 await），`recordAgentLogInvocation` 新增 `background` 开关——CLI 命令入口（run/command.js）显式传 `background:true` 时本地留底落盘后改入队并返回 `pushed:null, reason:'background'`；库默认仍同步（既有测试面与其它调用方零回归）。`pushAgentLogToPlatform` 的失败 warn 改走 `syncConnectionWarn` 噪音闸。stepStart：`triggerStepStartSyncImpl` 先走 `spawnBackgroundSync({stepStart:true})`（spawned/coalesced 即返回；异常/not-connected 降级内联，保留 `opts.bgImpl/syncImpl` 注入缝）；父侧 dump `SILLYSPEC_BG_SYNC_STEP_START` env，子进程每轮 `triggerSync(..., {stepStart})`，`triggerSync` 内联分支把 stepStart 透传给 `sync()`。
+
+## D-runtime-034@v1 2026-11-30-code-face-reverse——在 `run/code-face-key.js` 增加单源判据 `isCodeFaceFile(p) = 非 isNonCodePath(p)`；`runQui
+状态：implemented
+变更：2026-11-30-code-face-reverse
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-code-face-reverse/design.md
+文件：src/run/code-face-key.js, src/run/quick-audit.js, src/verify-postcheck.js, test/code-face-reverse.test.mjs
+最近确认：2e0ccc8e7f748a7010336382927881d7860f589b
+理由：在 `run/code-face-key.js` 增加单源判据 `isCodeFaceFile(p) = 非 isNonCodePath(p)`；`runQuickTestLintGate` 的 codeFiles 过滤与 `runVerifyTestCheck` 的 changedSrc 过滤改用该判据，退役「扩展名白名单决定是否执行」的口径。CODE_PATH_SEGMENT_RE/CODE_EXTENSION_RE 常量保留——flow.js docs-auto 档另有「只认 src/test/代码扩展名」的纯文档面判定，不在本次范围。
