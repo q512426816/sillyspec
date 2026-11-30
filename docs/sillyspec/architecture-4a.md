@@ -70,7 +70,7 @@ brainstorm (allowedFrom:[]) → plan (allowedFrom:[brainstorm])
 | 门 | 触发 | 阻断 | 依据 |
 |---|---|---|---|
 | 转换门 `checkTransition` | 阶段跳转不符合 allowedFrom / scan failed | `exit(1)` | `src/stage-contract.js:843` |
-| WAIT 门 | `--done` output 含等待标记 / step `requiresWait` 未答 | `exit(1)` | `src/run/complete.js:228` |
+| WAIT 门 | `--done` output 含等待标记 / step `requiresWait` 未答 | `exit(1)` | `src/run/complete.js:252` |
 | execute deps 门 | worktree `depsStatus` 未达标 | step blocked + `exit(1)` | `src/run/gates.js:369` |
 | execute review.json 门 | 已勾 task 缺 review.json | step blocked + `exit(1)` | `src/run/gates.js:273` |
 | 阶段完成 gate 级联 | 所有 step completed 时跑 | 失败回滚 | `src/run/gates.js:371,628` |
@@ -160,7 +160,7 @@ brainstorm (allowedFrom:[]) → plan (allowedFrom:[brainstorm])
 | **L7 机器接口** | `src/machine-interface.js` | `gate`/`derive` 无状态只读子命令，输出 envelope JSON 供外部 daemon |
 | **L8 工具层** | `fs-atomic.js`、`git-helper.js`、`db.js`、`constants.js` | 跨切面底层原语 |
 
-> W6 重构后 `run.js`（`run.js:5-6（barrel re-export）`）退化为纯 barrel，真正逻辑全在 `run/*.js` 叶子模块；`progress.js`（878 行）是 facade，转发给 4 个子模块（`progress.js:1152`）。
+> W6 重构后 `run.js`（`run.js:5-6（barrel re-export）`）退化为纯 barrel，真正逻辑全在 `run/*.js` 叶子模块；`progress.js`（878 行）是 facade，转发给 4 个子模块（`progress.js:1181`）。
 
 ### 3.2 调度内核（run/）职责
 
@@ -227,14 +227,14 @@ git worktree 隔离多 Agent 并发改动：每个 change 在 `.sillyspec/.runti
 
 - **创建**（方法 `worktree.js:360`，类 `worktree.js:286`）：submodule/native-worktree 检测 → gitignore 守卫 → 幽灵 worktree fail-closed → 解析 base → `git worktree add`（失败降级 in-place-fallback）→ 占位 meta 原子写 → dirty baseline overlay（`git diff --binary | git apply`）→ baseline checkpoint commit → 依赖供给 → 写完整 meta。
 - **三种 mode**：`worktree`（标准）/ `native-worktree`（外部已 linked）/ `in-place-fallback`（沙箱/权限降级）。
-- **cleanup**（`worktree.js:1651`）：三重清理 + **fail-closed**（`hasUnappliedChanges` 有未 apply 交付则拒绝，需 `--force`）；**Windows junction 必须先解链**（`worktree.js:1651`），否则 `rmSync` 跟随 junction 误删主仓 node_modules。
+- **cleanup**（`worktree.js:1680`）：三重清理 + **fail-closed**（`hasUnappliedChanges` 有未 apply 交付则拒绝，需 `--force`）；**Windows junction 必须先解链**（`worktree.js:1680`），否则 `rmSync` 跟随 junction 误删主仓 node_modules。
 - **node_modules provision**（`src/worktree-deps.js`）：junction/symlink 快路径（Windows `mklink /J`，POSIX `ln -s`，lockfile 一致才 link）+ install 兜底（`inferInstallCommand` 推断 node/maven/gradle/python/generic）。
 
 ### 4.4 跨平台（Win/Linux/macOS）
 
 - **原子写**（`src/fs-atomic.js`）：`writeAtomicSync`（同目录 tmp 含 pid → write → `renameSyncRetry` 覆盖）；`renameSyncRetry`（`:33`）对 `EPERM/EBUSY/EACCES/ENOTEMPTY`（Windows 杀毒/索引/IDE 占用）短退避重试。
 - **git 调用统一数组形式**（`src/git-helper.js`）：`execFileSync('git', [...args])` 不经 shell，路径含空格/元字符安全；统一带 `-c safe.directory` + `-C cwd`——跨平台 + 命令注入防御核心。
-- **CRLF/路径**：worktree-guard 的 `toPosixPath`/`isPathInside`（`hooks/worktree-guard.js:144`）；`_pathToChangeName` 用 `path.relative` 而非 `startsWith`（自动适配平台分隔符 + 跨盘符）。
+- **CRLF/路径**：worktree-guard 的 `toPosixPath`/`isPathInside`（`hooks/worktree-guard.js:207`）；`_pathToChangeName` 用 `path.relative` 而非 `startsWith`（自动适配平台分隔符 + 跨盘符）。
 - **Windows 长路径** `core.longpaths=true`（`worktree.js:454`）。
 - **不依赖外部命令**：`sleepMs` 用 busy-wait（Windows cmd 无 `sleep`）；hook 查 DB 用 `node -e` 子进程（Windows 默认无 `sqlite3` CLI）。
 
