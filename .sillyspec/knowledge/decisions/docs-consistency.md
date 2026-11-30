@@ -236,3 +236,12 @@ supersedes：D-003@v1
 文件：src/design-facts.js, test/design-facts-close-index.test.mjs
 最近确认：c7c446e3ce55dde82c0545a59a6771edca557fe4
 理由：删除逐路径 BFS 的 suggestClosePaths，新增 buildBasenameIndex(root)：一次受控 BFS（跳 node_modules/.git/dist 等，8000 文件帽）建 basename→相对路径数组（同名保留 3 条最短）；validateDesignFileList 内 closeIndexCache 按根缓存，失效路径建议改查索引。
+
+## D-docs-consistency-019@v1 2026-11-30-docs-symbol-cursor——符号锚二遍扫描引入 symCursor/symLine：每匹配前仅推进上锚到本锚之间的换行计数，docLine=symLine；与行号式游标口径一致，去掉每条全
+状态：implemented
+变更：2026-11-30-docs-symbol-cursor
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-docs-symbol-cursor/design.md
+文件：src/docs-check.js, test/docs-symbol-cursor.test.mjs
+最近确认：f73f8defb9ba3736d604644acc3ad910a26f8512
+理由：符号锚二遍扫描引入 symCursor/symLine：每匹配前仅推进上锚到本锚之间的换行计数，docLine=symLine；与行号式游标口径一致，去掉每条全文切片分配。回归钉住混排行号与 60 条逐条正确。

@@ -2231,3 +2231,45 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-11-30-design-facts-close-index
   status: active
+
+## FR-docs-consistency-105 符号锚行号改游标累计（与行号式同源），行号结果逐条不变
+变更：2026-11-30-docs-symbol-cursor
+状态：active
+摘要：混排与逐条
+场景正文：
+- 场景：混排与逐条 — Given 行号式与符号式混排文档 / 60 条符号锚；When collectDocRefs；Then 每条 docLine 正确
+全文：.sillyspec/changes/archive/2026-11-30-docs-symbol-cursor/requirements.md#FR-01
+最近确认：f73f8defb9ba3736d604644acc3ad910a26f8512
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-docs-symbol-cursor:flow:测试绑定FR-01
+  tests: test/docs-symbol-cursor.test.mjs「多条符号锚行号逐条正确（游标累计，不依赖 slice）」 | test/docs-symbol-cursor.test.mjs「符号锚行号正确（含与行号式混排）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-docs-symbol-cursor
+  status: active
+
+## FR-docs-consistency-106 新增回归（混排/逐条/源码契约）并跑绿引用既有面
+变更：2026-11-30-docs-symbol-cursor
+状态：active
+摘要：回归
+场景正文：
+- 场景：回归 — Given test/docs-symbol-cursor.test.mjs；When 运行该测试与 refs-length-cap/doc-ref-check；Then 全绿
+全文：.sillyspec/changes/archive/2026-11-30-docs-symbol-cursor/requirements.md#FR-02
+最近确认：f73f8defb9ba3736d604644acc3ad910a26f8512
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-docs-symbol-cursor:flow:测试绑定FR-02
+  tests: test/docs-symbol-cursor.test.mjs「源码契约：符号锚行号走游标（无逐条 slice+split）」 | test/refs-length-cap.test.mjs「引用正则既有面」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-docs-symbol-cursor
+  status: active
