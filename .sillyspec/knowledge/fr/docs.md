@@ -3442,3 +3442,62 @@ created_at: 2026-10-15T09:21:13.934Z
   confirmed_at: null
   source_change: 2026-11-30-scan-postcheck-hardening
   status: active
+
+## FR-docs-197 runScanPostCheck 不再产生 api_error_529 / rate_limit_exhausted check；outputText 参数保留并注释已不使用
+变更：2026-11-30-scan-p2-cleanup
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-p2-cleanup/requirements.md#FR-01
+最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-p2-cleanup:flow:测试绑定FR-01
+  tests: test/scan-postcheck.test.mjs「outputText 含 API 529 不再产生 warning」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-p2-cleanup
+  status: active
+
+## FR-docs-198 standard 档步骤表中「断点续扫检测」不再被 skipped（仅「生成业务流程和术语表（可选）」跳过）
+变更：2026-11-30-scan-p2-cleanup
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-p2-cleanup/requirements.md#FR-02
+最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-scan-p2-cleanup:flow:测试绑定FR-02
+  tests: test/scan-profile.test.mjs「standard 档不跳过断点续扫检测」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-scan-p2-cleanup
+  status: active
+
+## FR-docs-199 frontmatter header 窗口统一为 FRONTMATTER_HEADER_WINDOW=600，postcheck/backfill/stamp 三处共用
+变更：2026-11-30-scan-p2-cleanup
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-p2-cleanup/requirements.md#FR-03
+最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6
+
+## FR-docs-200 .sillyspec/docs/sillyspec/scan/ARCHITECTURE.md 不再出现「perProject 步骤按项目展开」描述，引用行号有效
+变更：2026-11-30-scan-p2-cleanup
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-p2-cleanup/requirements.md#FR-04
+最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6
+
+## FR-docs-201 相关测试改/增后跑绿（scan-postcheck、scan-profile）
+变更：2026-11-30-scan-p2-cleanup
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-30-scan-p2-cleanup/requirements.md#FR-05
+最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6

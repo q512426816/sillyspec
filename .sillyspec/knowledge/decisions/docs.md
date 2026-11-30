@@ -246,3 +246,12 @@
 文件：docs/sillyspec/file-lifecycle/worktree-and-guard.md, src/hooks/worktree-guard.js, test/worktree-guard-thin-flow.test.mjs
 最近确认：47902713dfe7ea66fd10b5f946fdc96d672e8978
 理由：**问题**：上一变更 `2026-11-29-hook-thin-flow-passthrough` 把 thin 放行放在 `shouldBlockWrite` / `shouldBlockBash` 的「非 execute/quick」分支内。但 `readCurrentStage()` 的 SQL 是**项目级单值、execute/quick 优先**——只要任意他变更处于 execute，全局 `stage` 就是 `execute`，thin 放行分支整段被跳过，已批准 thin 在主仓写源码/Bash 交付命令仍被拦，被迫建 worktree（恰恰是上一变更想消除的绕行）。平台仓 2026-11-30 实证（`docs/sillyspec/2026-11-30-thin-passthrough-blocked-by-other-execute.md`）。 **方案**：把 thin 判定从「stage 判定之后」提到「stage 判定之前」——白名单/scan 守卫/worktree 位置豁免（已有前置 return）之后，立即 `detectThinFlowState`，命中已批准即按 thin 语义放行，不再受全局 stage 遮蔽。Write/Edit 侧加一道**归属护栏**：新增内部函数 `findOwningExecuteChange(absPath, projectRoot)`，遍历 DB active 的 execute/quick 变更，读各自 `design.md` 的「文件变更清单」（复用 `parseFileChangeList` + `pathMatches`，与 plan 覆盖对账同一解析口径），目标文件命中即不放行、改拦并指明归属变更——防 thin 顺带改写 execute 变更源码。Bash 侧无目标文件可解析，按已批准 thin 收窄危险黑名单（`THIN_ALLOWED_GIT_SUBS`）放行，破坏性命令仍拦（与平台反馈选项②一致：execute 变更的隔离由其自身 worktree 协议 + 主仓位置门禁保障，Bash 侧不叠加归属判定）。 **为什么选它**：(a) 与平台反馈的修复方向逐条对齐（前置放行 + design 清单护栏 + 不误伤 execute）；(b) 复用既有解析器，不新增配置键、不引入双解析器；(c) worktree 内写入在更早的 `isInsideRegisteredWorktree` 位置豁免即 return，不受影响；无 thin / 未批准 / 无 execute 的语义逐字不变。
+
+## D-docs-022@v1 2026-11-30-scan-p2-cleanup——四项清扫：①删 `runScanPostCheck` 对 `outputText` 的 API 529/rate_limit 正则——step 11 noAI
+状态：implemented
+变更：2026-11-30-scan-p2-cleanup
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-scan-p2-cleanup/design.md
+文件：docs/platform-scan-protocol.md, src/run/scan-profile.js, src/scan-postcheck.js, test/scan-postcheck.test.mjs, test/scan-profile.test.mjs
+最近确认：4651edd68af64ed5341d5afd4790444c3fc1c3f6
+理由：四项清扫：①删 `runScanPostCheck` 对 `outputText` 的 API 529/rate_limit 正则——step 11 noAI 化后该路径仅剩 step 10 摘要，正则价值归零；`formatStructuredResult` 同步删分类，`outputText` 参数保留避免改 4 个调用点。②`applyScanProfileSteps` standard 档 `skipNames` 移除「断点续扫检测」——该步 noAI 零 token，跳过反丢 step 5 依赖的缺失文档清单与 IR 增量 advisory。③frontmatter header 窗口抽常量 `FRONTMATTER_HEADER_WINDOW = 600`，postcheck（原 512）/backfill（原 512）/stamp（原 600）三处共用，统一宽松侧防长 frontmatter 误报 `docs_missing_header`。④手修本仓 scan 产物 `ARCHITECTURE.md` 两处 perProject 展开描述（机制已移除），引用行号更新为 `complete-handlers.js:1606`；不重扫（重扫成本远大于手修，frontmatter staleness 如实保留）。
