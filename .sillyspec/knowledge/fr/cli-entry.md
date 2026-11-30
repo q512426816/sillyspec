@@ -13438,3 +13438,73 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-30-command-registry
   status: active
+
+## FR-cli-entry-714 worktree apply 前脏检查 git 读失败时报「脏面不可判定」拒绝 apply（不再当空清单放行）
+变更：2026-11-30-git-read-failclosed
+状态：active
+摘要：主路径（git 读失败 → 拒绝 apply）；零回归（git 正常）
+场景正文：
+- 场景：主路径（git 读失败 → 拒绝 apply） — Given 主仓 git 读不可用（超时/失败）；When worktree apply 执行前置脏检查；Then result.errors 含「脏面不可判定」与 git
+- 场景：零回归（git 正常） — Given git 正常且无未提交改动 → hasUncommittedDirty=false 照旧放行；有未提交改动 → 原重叠判定/三方合并/拦截链路行为不变。
+全文：.sillyspec/changes/archive/2026-11-30-git-read-failclosed/requirements.md#FR-01
+最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-git-read-failclosed:flow:测试绑定FR-01
+  tests: test/git-read-failclosed.test.mjs「readApplyDirtyGate：真仓干净/有脏两态」 | test/git-read-failclosed.test.mjs「readApplyDirtyGate：非 git 目录 → 不可判定」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-git-read-failclosed
+  status: active
+
+## FR-cli-entry-715 hunk 归属门已提交面 git 读失败时 error 档阻断、其余档显式 warn（不再静默假绿）
+变更：2026-11-30-git-read-failclosed
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given gate=error 且已提交面 git 读失败；When flow done probes 子步；Then 打印「已提交面不可判定」+ git 错误行，exi
+全文：.sillyspec/changes/archive/2026-11-30-git-read-failclosed/requirements.md#FR-02
+最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
+
+## FR-cli-entry-716 flow diff 展示面 git 读失败时打印降级 warn 且 json 输出带 degradedGit 标记
+变更：2026-11-30-git-read-failclosed
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given 活跃变更有 baseline 且任一 git 读失败；When `flow diff --json`；Then 输出含 degradedGit:true，std
+全文：.sillyspec/changes/archive/2026-11-30-git-read-failclosed/requirements.md#FR-03
+最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
+
+## FR-cli-entry-717 rollbackApply 冲突面读失败时 warn 提示（stderr 解析兜底保留）
+变更：2026-11-30-git-read-failclosed
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given rollback 执行且冲突探测 git 读失败；Then 有 warn 行，conflicts 回落 stderr 解析结果。
+全文：.sillyspec/changes/archive/2026-11-30-git-read-failclosed/requirements.md#FR-04
+最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
+
+## FR-cli-entry-718 新增门禁读侧 git 包装默认 30s 超时（读档提档；写侧 git() 默认 5s 不变）
+变更：2026-11-30-git-read-failclosed
+状态：active
+摘要：主路径
+场景正文：
+- 场景：主路径 — Given 真仓无改动 → `{ok:true, value:''}`；非 git 目录/超时 → `{ok:false, error:<git 错误行>}`。
+全文：.sillyspec/changes/archive/2026-11-30-git-read-failclosed/requirements.md#FR-05
+最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-30-git-read-failclosed:flow:测试绑定FR-05
+  tests: test/git-read-failclosed.test.mjs「gitRead：真仓 ok/非仓 fail/超时 fail（POSIX 假 git）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-30-git-read-failclosed
+  status: active

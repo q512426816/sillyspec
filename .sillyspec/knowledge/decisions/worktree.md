@@ -217,3 +217,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/worktree-apply.js, test/worktree-apply-rollback-selfcheck.test.mjs
 最近确认：64b8556436a81d76ee5c58cd93d9a11a14ff30e8
 理由：`rollbackApply` 函数体开头新增 `const patchFiles = [...new Set([...trackedFiles, ...newFiles])]`——回滚完整性自证的两处 `git status --porcelain -- ...patchFiles` 恢复真实依据（原引用未声明变量，ReferenceError 被状态探测的 try/catch 吞掉，自证与二次还原整段死代码）。函数改为导出以便直测。
+
+## D-worktree-013@v1 2026-11-30-git-read-failclosed——审计遗留：`gitQuiet(...) || ''` 把 git 失败（git() 默认 5s 超时、非零退出）折成空结果，门禁读侧 fail-open——ap
+状态：implemented
+变更：2026-11-30-git-read-failclosed
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-30-git-read-failclosed/design.md
+文件：src/flow.js, src/git-helper.js, src/worktree-apply.js, test/git-read-failclosed.test.mjs
+最近确认：75617e378efcdc1529c9920e058021fa9993f9ca
+理由：审计遗留：`gitQuiet(...) || ''` 把 git 失败（git() 默认 5s 超时、非零退出）折成空结果，门禁读侧 fail-open——apply 前脏检查空清单=放行（可能误覆盖未提交工作）、hunk 门已提交面空=假绿。方案：git-helper 新增读侧包装 `gitRead`（经既有 safeGit，默认 30s 读档超时，失败返回结构化 `{ok:false,error}`）；5 个调用点按各自语义显式处置失败——worktree-apply 脏门/回滚冲突面/flow diff 显示面各一档，hunk 门按 error/warn 档分档。不改 git()/gitQuiet 既有签名与 5s 写侧默认（70+ 既有调用点零波及），只在新门禁读侧用新包装。范围校正（相对派单原文）：run/command.js 经 grep 无门禁读侧脏检查（剔除）；flow.js:620/633/646 外围是 cmdFlowDiff 只读显示面（降级 warn 非阻断，非门禁）。
