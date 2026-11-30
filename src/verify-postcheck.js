@@ -3340,7 +3340,7 @@ function chunkByCommandLength(prefix, files, maxLen = 6000) {
   return chunks
 }
 
-function buildDepsBatches({ deps, changedFiles = [], hits = [], cwd = null, priorityFiles = [] }) {
+function buildDepsBatches({ deps, changedFiles = [], hits = [], cwd = null, priorityFiles = [], specBase = null }) {
   const norm = (p2) => String(p2).replace(/\\/g, '/')
   const changedSet = new Set((changedFiles || []).map(norm))
   // priorityFiles（FR 关联回归面）：与变更自身测试同级优先——绑定面钦定的回归不该被字母序挤出跑面
@@ -3422,6 +3422,8 @@ function buildDepsBatches({ deps, changedFiles = [], hits = [], cwd = null, prio
   // flags——批类别=CLI 自有 runner 分类（py|js|jsx|…，未知类别前向兼容，不枚举语言）。
   // hits 路径的模块命令自带 flags（extractRunnerTrailingFlags），此处不双加；flags 置于
   // 文件参数之前（node/go 类参数解析在首个位置参数处截断）；缺省空=零回归。
+  // 2026-11-30-deps-batches-runner-flags-wire：specBase 曾未声明（ReferenceError 被空 catch
+  // 吞）→ flags 恒空、配置从未生效。现由调用方透传（runModuleSubset / trace 残差链路）。
   let runnerFlags = {}
   try { runnerFlags = readRunnerFlags(specBase) } catch { /* fail-soft 空映射 */ }
   const flagsSuffix = (kind) => (runnerFlags[kind] ? `${runnerFlags[kind]} ` : '')
@@ -3665,7 +3667,7 @@ export function resolveTraceResidual({ specBase, changeName, cwd }) {
 
 /** 残差执行段：按 buildDepsBatches 同口径组卷（扩展名分语言/pytest 前缀自模块命令推断），
  * 30/块分卷破 deps 面的帽（残差是绑定面钦定必须跑的，不适用发现面防膨胀帽）。 */
-function runTraceResidual({ cwd, files, groups = null, hits, knownFailures = [] }) {
+function runTraceResidual({ cwd, files, groups = null, hits, knownFailures = [], specBase = null }) {
   // 嵌套 test-runner 防污染：孙代 node --test 会误连外层 reporter（NODE_TEST_* 环境变量，
   // 单测实测：嵌套下挂测被误判 passed）——spawn 前剥除、跑完还原（同步窗口安全；真实门禁
   // 进程无此变量，零影响）。
@@ -3678,17 +3680,17 @@ function runTraceResidual({ cwd, files, groups = null, hits, knownFailures = [] 
     const execGroups = Array.isArray(groups) && groups.length > 0
       ? groups
       : [{ repo: null, root: cwd, files }]
-    return execGroups.flatMap(g => runTraceResidualInner({ cwd: g.root, repoLabel: g.repo, files: g.files, hits, knownFailures }))
+    return execGroups.flatMap(g => runTraceResidualInner({ cwd: g.root, repoLabel: g.repo, files: g.files, hits, knownFailures, specBase }))
   } finally {
     for (const k of strippedKeys) process.env[k] = savedEnv[k]
   }
 }
-function runTraceResidualInner({ cwd, repoLabel = null, files, hits, knownFailures }) {
+function runTraceResidualInner({ cwd, repoLabel = null, files, hits, knownFailures, specBase = null }) {
   const norm = (p) => String(p).replace(/\\/g, '/')
   const segments = []
   for (let i = 0; i < files.length; i += 30) {
     const chunk = files.slice(i, i + 30)
-    const batches = buildDepsBatches({ deps: chunk, changedFiles: files, hits, cwd })
+    const batches = buildDepsBatches({ deps: chunk, changedFiles: files, hits, cwd, specBase })
     for (const b of batches) {
       if (b.skip) {
         // JSX 无项目运行器批（residual-runner-parity）：不跑不拦——残差披露如实记录转办，
@@ -3761,7 +3763,7 @@ export function applyTraceResidual({ mainResult, action, cwd, specBase, changeNa
   if (residualFiles.length === 0) return mainResult
   let segs
   try {
-    segs = runTraceResidual({ cwd, files: residualFiles, groups: residualGroups, hits, knownFailures })
+    segs = runTraceResidual({ cwd, files: residualFiles, groups: residualGroups, hits, knownFailures, specBase })
   } catch (e) {
     return { ...mainResult, status: 'failed', reason: `trace 残差段执行异常（fail-closed）：${e && e.message ? e.message : e}` }
   }
@@ -3985,7 +3987,7 @@ export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures
   const depsAll = [...new Set([...deps, ...frLinked])].sort()
   let depsBatches = []
   if (depsAll.length > 0) {
-    depsBatches = buildDepsBatches({ deps: depsAll, changedFiles, hits, cwd, priorityFiles: frAll })
+    depsBatches = buildDepsBatches({ deps: depsAll, changedFiles, hits, cwd, priorityFiles: frAll, specBase })
     for (const b of depsBatches) {
       if (b.skip) {
         // JSX 无项目运行器批（residual-runner-parity）：skip 不跑不拦，reason 点名让漏测可见
