@@ -267,6 +267,18 @@ sillyspec run ${stageName}${stage && stage.title ? ` — ${stage.title}` : ''}${
 }
 
 /**
+ * auto --done 推进判定（2026-11-30-auto-done-stage-completed-guard）：只有 completeStep 返回
+ * 真值且未显式标记 `stageCompleted:false` 才允许推进下一阶段——stale 阻断（complete.js:776
+ * 的 `{stageCompleted:false, staleBlocked:true}`）、等待中、门回滚都会返回对象，旧 `!result`
+ * 判空让状态机越过未完成阶段（validators/阶段完成门整段跳过）。
+ * @param {object|null|undefined} result
+ * @returns {boolean}
+ */
+export function shouldAutoAdvance(result) {
+  return Boolean(result) && result.stageCompleted !== false
+}
+
+/**
  * sillyspec run <stage> 主命令
  */
 export async function runCommand(args, cwd, specDir = null, opts = {}) {
@@ -2223,7 +2235,8 @@ async function runAutoMode(pm, progress, cwd, flags, changeName, platformOpts = 
   const result = _autoBurstOn
     ? await completeStepBurst(pm, progress, currentStage, cwd, outputText, inputText, { printNext: false, changeName, platformOpts })
     : await completeStep(pm, progress, currentStage, cwd, outputText, inputText, { printNext: false, changeName, platformOpts })
-  if (!result) return
+  // 2026-11-30-auto-done-stage-completed-guard：stageCompleted:false（stale/等待/门回滚）也不推进
+  if (!shouldAutoAdvance(result)) return
   progress = pm.read(cwd, changeName)
   // change 行被并发归档/删除时 read 返回 null（体检 BUG-05）：引导排查而非 TypeError 崩溃
   if (!progress) {
