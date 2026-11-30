@@ -173,7 +173,8 @@ console.log('\n=== Test 11: 非平台模式 ===')
     writeFileSync(p, 'author: bot\ncreated_at: now\n# doc\n')
   }
   const r = runScanPostCheck({ cwd, specDir: null })
-  assert(r.status === 'completed_with_warnings', `非平台: ${r.status}`)
+  // 2026-11-30-scan-postcheck-hardening FR-01：本地缺必需文档与平台同款判 failed_post_check
+  assert(r.status === 'failed_post_check', `非平台缺 2 份应 failed_post_check: ${r.status}`)
   assert(!r.checks.some(c => c.name === 'source_root_docs_leak'), `无 source_root_leak`)
   clean(cwd)
 }

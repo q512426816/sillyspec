@@ -12,7 +12,7 @@ import { join, basename, extname } from 'node:path'
 import { runtimeStatePath } from '../runtime-paths.js'
 import { existsSync, readdirSync, statSync, mkdirSync, writeFileSync, unlinkSync, readFileSync } from 'node:fs'
 import { safeGit, resolveRuntimeRoot } from './shared.js'
-import { SCAN_REQUIRED_DOCS } from '../constants.js'
+import { SCAN_REQUIRED_DOCS, SCAN_REQUIRED_DOCS_QUICK } from '../constants.js'
 
 /**
  * 估算源码规模（文件数 + 字节数）—— 跨平台 Node 遍历，替代 Unix `find`（原生 Windows 无 find，
@@ -59,7 +59,7 @@ export function estimateSourceSize(cwd, maxFiles = 5000, maxDepth = 6) {
 
 /**
  * 根据 project 规模计算 scan profile
- * quick:   fileCount≤30 && sourceBytes≤80KB && projectCount≤3 → 3 步，0 子代理，5 份文档
+ * quick:   fileCount≤30 && sourceBytes≤80KB && projectCount≤3 → 3 步，0 子代理，4 份文档
  * standard: fileCount≤200 && sourceBytes≤800KB → 压缩步骤，最多 1 子代理
  * deep:    大项目或 --deep → 完整流程
  */
@@ -67,7 +67,7 @@ export function computeScanProfile(cwd, platformOpts) {
   // 显式 profile flag 优先于自动判定（三档互斥由 command.js 检测；此处取首个命中即可）
   const flags = process.argv.slice(2)
   if (flags.includes('--quick')) {
-    return { mode: 'quick', reason: '用户指定 --quick', maxAgentCalls: 0, maxDocs: 5 }
+    return { mode: 'quick', reason: '用户指定 --quick', maxAgentCalls: 0, maxDocs: SCAN_REQUIRED_DOCS_QUICK.length }
   }
   if (flags.includes('--standard')) {
     return { mode: 'standard', reason: '用户指定 --standard', maxAgentCalls: 1, maxDocs: 8 }
@@ -98,7 +98,7 @@ export function computeScanProfile(cwd, platformOpts) {
   }
 
   if (fileCount <= 30 && sourceBytes <= 80_000 && projectCount <= 3) {
-    return { mode: 'quick', reason: `${fileCount} 源文件, ${Math.round(sourceBytes / 1024)}KB`, maxAgentCalls: 0, maxDocs: 5, _fileCount: fileCount, _sourceBytes: sourceBytes, _projectCount: projectCount }
+    return { mode: 'quick', reason: `${fileCount} 源文件, ${Math.round(sourceBytes / 1024)}KB`, maxAgentCalls: 0, maxDocs: SCAN_REQUIRED_DOCS_QUICK.length, _fileCount: fileCount, _sourceBytes: sourceBytes, _projectCount: projectCount }
   }
   if (fileCount <= 200 && sourceBytes <= 800_000) {
     return { mode: 'standard', reason: `${fileCount} 源文件, ${Math.round(sourceBytes / 1024)}KB`, maxAgentCalls: 1, maxDocs: 8, _fileCount: fileCount, _sourceBytes: sourceBytes, _projectCount: projectCount }
@@ -350,8 +350,9 @@ export async function executeScanResumeCheck(cwd, platformOpts) {
 
 /**
  * CLI-only: scan 终检（步骤 11「自检和提交」的 noAI 化，含 ② frontmatter 盖章）。
- * 顺序：frontmatter 注入（幂等）→ 清理 _env-detect.md → runScanPostCheck（本地轻量/平台严格）
- * → failed_post_check 时 throw（step 保持 pending）→ 非平台 git add 扫描产物（不 commit）。
+ * 顺序：frontmatter 注入（幂等）→ 清理 _env-detect.md → runScanPostCheck（本地/平台同款必需文档校验）
+ * → 非平台 git add 扫描产物（不 commit）。failed_post_check 不在此 throw——状态由
+ * handleScanStageCompleted 收尾分支落盘并阻断完成（本地/平台同款）。
  */
 export async function executeScanFinalize(cwd, platformOpts) {
   const specDir = platformOpts?.specRoot || null

@@ -3125,6 +3125,16 @@ export async function handleScanStageCompleted({ stageName, currentIdx, cwd, pro
     if (postcheckJsonPath) {
       console.log(`📄 postcheck-result.json 已写入: ${postcheckJsonPath}`)
     }
+    // 本地与平台同款收紧（2026-11-30-scan-postcheck-hardening FR-01）：failed_post_check 落状态
+    // 并阻断完成——stage-contract 的 scan→下游转阶段门控（:872）随之生效。修复文档后重跑 scan 恢复。
+    if (postResult.status === 'failed_post_check') {
+      stageData.status = SCAN_STATUS.FAILED_POST_CHECK
+      stageData.completedAt = new Date().toLocaleString('zh-CN', { hour12: false })
+      pm._write(cwd, progress, changeName)
+      triggerSync(cwd, changeName, platformOpts)
+      console.error(`\n❌ scan post-check 失败，状态设为 failed_post_check。补齐文档后重跑 scan 再进入下游。`)
+      return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx }
+    }
   }
   return null
 }

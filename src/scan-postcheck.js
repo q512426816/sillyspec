@@ -51,6 +51,46 @@ function checkScanDocRefs(cwd, scanDir, docs) {
 }
 
 /**
+ * post-check 项目列表：`specBase/projects/*.yaml` 文件名去后缀；无注册时回退 `[basename(cwd)]`。
+ * 修复只查 `basename(cwd)` 单目录导致的多项目 / 注册名≠仓名漏检
+ * （2026-11-30-scan-postcheck-hardening FR-03）。
+ */
+function listProjectsForPostCheck(specBase, cwd) {
+  try {
+    const names = readdirSync(join(specBase, 'projects'))
+      .filter(f => f.endsWith('.yaml'))
+      .map(f => f.replace(/\.yaml$/, ''))
+    if (names.length > 0) return names
+  } catch { /* 无 projects 目录 → 回退单项目口径 */ }
+  return [basename(cwd)]
+}
+
+/**
+ * 逐项目收集 scan 文档缺口：仅对「scan 目录存在」的项目检查必需文档；
+ * scan 目录不存在的注册项目归 unscanned（未扫描，WARNING 级提示补扫，不阻断）。
+ * @returns {{ projects: string[], missingByProject: Array<{project: string, missing: string[]}>, unscanned: string[], scanned: string[] }}
+ */
+function collectDocGaps(specBase, cwd, requiredDocs) {
+  const projects = listProjectsForPostCheck(specBase, cwd)
+  const missingByProject = []
+  const unscanned = []
+  const scanned = []
+  for (const p of projects) {
+    const scanDir = join(specBase, 'docs', p, 'scan')
+    if (!existsSync(scanDir)) { unscanned.push(p); continue }
+    scanned.push(p)
+    const missing = requiredDocs.filter(f => !existsSync(join(scanDir, f)))
+    if (missing.length > 0) missingByProject.push({ project: p, missing })
+  }
+  return { projects, missingByProject, unscanned, scanned }
+}
+
+/** 缺口 detail 渲染：`项目: A.md/B.md；项目2: ...` */
+function renderGaps(missingByProject) {
+  return missingByProject.map(m => `${m.project}: ${m.missing.join('/')}`).join('；')
+}
+
+/**
  * @param {object} opts
  * @param {string} opts.cwd - 源码项目根目录 (source_root)
  * @param {string} opts.specDir - 规范目录 (spec-root)，null 时为非平台模式
@@ -70,31 +110,41 @@ export function runScanPostCheck({ cwd, specDir, outputText = '', scanMeta = {},
   const checks = []
 
   if (!isPlatform) {
-    // 非平台模式：只做轻量检查
+    // 非平台模式：项目列表按注册表遍历（回退 basename(cwd)），缺必需文档与平台同款判 FAILED
+    // （2026-11-30-scan-postcheck-hardening FR-01 收紧：阻断进入下游，修复后重跑 scan 恢复）
     const localSpec = join(cwd, '.sillyspec')
-    const scanDir = join(localSpec, 'docs', basename(cwd), 'scan')
+    const { projects, missingByProject, unscanned, scanned } = collectDocGaps(localSpec, cwd, requiredDocs)
 
-    // 检查必需文档是否存在（quick profile 按 4 份清单，否则 7 份）
-    const missing = requiredDocs.filter(f => !existsSync(join(scanDir, f)))
-    if (missing.length > 0) {
-      checks.push({ name: 'missing_docs', severity: CHECK_SEVERITY.WARNING, detail: `缺少 ${missing.length} 份 scan 文档（${mode || 'full'} profile）: ${missing.join(', ')}` })
+    if (scanned.length === 0) {
+      checks.push({ name: 'missing_docs', severity: CHECK_SEVERITY.FAILED, detail: `无任何 scan 文档（已检查 ${projects.length} 个项目：${projects.join(', ')}；${mode || 'full'} profile 要求 ${requiredDocs.length} 份）` })
+    } else if (missingByProject.length > 0) {
+      checks.push({ name: 'missing_docs', severity: CHECK_SEVERITY.FAILED, detail: `${missingByProject.length} 个项目缺少 scan 文档（${mode || 'full'} profile 要求 ${requiredDocs.length} 份）: ${renderGaps(missingByProject)}` })
+    }
+    if (scanned.length > 0 && unscanned.length > 0) {
+      checks.push({ name: 'unscanned_projects', severity: CHECK_SEVERITY.WARNING, detail: `${unscanned.length} 个注册项目无 scan 目录（未扫描）: ${unscanned.join(', ')}` })
     }
     if (mode === 'quick') {
       checks.push({ name: 'quick_profile_notice', severity: CHECK_SEVERITY.WARNING, detail: 'quick scan：仅生成 4 份核心文档（PROJECT/ARCHITECTURE/CONVENTIONS/STRUCTURE），深度扫描待补齐' })
     }
 
-    // 引用事实核验（archify P0）：本地模式与平台模式同规则，防「本地过平台挂」
-    const existingLocalDocs = requiredDocs.filter(f => existsSync(join(scanDir, f)))
-    const refCheck = checkScanDocRefs(cwd, scanDir, existingLocalDocs)
-    if (refCheck) checks.push(refCheck)
+    // 引用事实核验（archify P0）：本地模式与平台模式同规则，防「本地过平台挂」——逐项目
+    for (const p of scanned) {
+      const scanDir = join(localSpec, 'docs', p, 'scan')
+      const existingLocalDocs = requiredDocs.filter(f => existsSync(join(scanDir, f)))
+      const refCheck = checkScanDocRefs(cwd, scanDir, existingLocalDocs)
+      if (refCheck) checks.push(refCheck)
+    }
 
-    const hasWarning = checks.some(c => c.severity === 'warning')
-    return { status: hasWarning ? 'completed_with_warnings' : 'success', checks }
+    const hasFailed = checks.some(c => c.severity === CHECK_SEVERITY.FAILED)
+    const hasWarning = checks.some(c => c.severity === CHECK_SEVERITY.WARNING)
+    const status = hasFailed ? SCAN_STATUS.FAILED_POST_CHECK
+      : hasWarning ? SCAN_STATUS.COMPLETED_WITH_WARNINGS
+      : SCAN_STATUS.SUCCESS
+    return { status, checks }
   }
 
   // ── 平台模式：严格检查 ──
 
-  const projectName = basename(cwd)
 
   // 1. source_root 污染检查（docs/projects/workflows/knowledge/manifest/local）
   const pollutePaths = ['docs', 'projects', 'workflows', 'knowledge']
@@ -125,30 +175,42 @@ export function runScanPostCheck({ cwd, specDir, outputText = '', scanMeta = {},
     }
   }
 
-  // 2. spec_root 检查必需文档（quick profile 按 4 份清单，否则 7 份）
-  const specScanDir = join(specDir, 'docs', projectName, 'scan')
-  const missingDocs = requiredDocs.filter(f => !existsSync(join(specScanDir, f)))
-  if (missingDocs.length > 0) {
+  // 2. spec_root 检查必需文档（项目列表按注册表遍历；quick profile 按 4 份清单，否则 7 份）
+  const { projects, missingByProject, unscanned, scanned } = collectDocGaps(specDir, cwd, requiredDocs)
+  if (scanned.length === 0) {
     checks.push({
-      name: missingDocs.length === requiredDocs.length ? 'all_docs_missing' : 'partial_docs_missing',
+      name: 'all_docs_missing',
       severity: CHECK_SEVERITY.FAILED,
-      detail: missingDocs.length === requiredDocs.length
-        ? `spec_root 下无任何 scan 文档（${specScanDir}/），扫描可能未执行`
-        : `spec_root 缺少必需文档: ${missingDocs.join(', ')}（${mode === 'quick' ? 'quick profile 要求 4 份核心文档' : '7 份 scan 文档均为 required'}）`
+      detail: `spec_root 下无任何 scan 文档（已检查 ${projects.length} 个注册项目：${projects.join(', ')}），扫描可能未执行`
+    })
+  } else if (missingByProject.length > 0) {
+    checks.push({
+      name: 'partial_docs_missing',
+      severity: CHECK_SEVERITY.FAILED,
+      detail: `${missingByProject.length} 个项目缺少必需文档（${mode === 'quick' ? 'quick profile 要求 4 份核心文档' : '7 份 scan 文档均为 required'}）: ${renderGaps(missingByProject)}`
+    })
+  }
+  if (scanned.length > 0 && unscanned.length > 0) {
+    checks.push({
+      name: 'unscanned_projects',
+      severity: CHECK_SEVERITY.WARNING,
+      detail: `${unscanned.length} 个注册项目无 scan 目录（未扫描，不阻断）: ${unscanned.join(', ')}`
     })
   }
   if (mode === 'quick') {
     checks.push({ name: 'quick_profile_notice', severity: CHECK_SEVERITY.WARNING, detail: 'quick scan：仅生成 4 份核心文档（PROJECT/ARCHITECTURE/CONVENTIONS/STRUCTURE），深度扫描待补齐' })
   }
 
-  // 3. 检查文档 header（author / created_at）— 只看文件头部，避免正文出现同名词被误判
-  const existingDocs = requiredDocs.filter(f => existsSync(join(specScanDir, f)))
+  // 3. 检查文档 header（author / created_at）— 只看文件头部，避免正文出现同名词被误判——逐项目
   const docsMissingHeader = []
-  for (const doc of existingDocs) {
-    const content = readFileSync(join(specScanDir, doc), 'utf8')
-    const headerSlice = content.slice(0, 512)
-    if (!/author\s*:/.test(headerSlice) || !/created_at\s*:/.test(headerSlice)) {
-      docsMissingHeader.push(doc)
+  for (const p of scanned) {
+    const scanDir = join(specDir, 'docs', p, 'scan')
+    for (const doc of requiredDocs.filter(f => existsSync(join(scanDir, f)))) {
+      const content = readFileSync(join(scanDir, doc), 'utf8')
+      const headerSlice = content.slice(0, 512)
+      if (!/author\s*:/.test(headerSlice) || !/created_at\s*:/.test(headerSlice)) {
+        docsMissingHeader.push(`${p}/${doc}`)
+      }
     }
   }
   if (docsMissingHeader.length > 0) {
@@ -161,9 +223,13 @@ export function runScanPostCheck({ cwd, specDir, outputText = '', scanMeta = {},
     })
   }
 
-  // 3.5 引用事实核验（archify 借鉴 P0）：scan 文档里显式写的 file:line 引用逐条核验
-  const refCheck = checkScanDocRefs(cwd, specScanDir, existingDocs)
-  if (refCheck) checks.push(refCheck)
+  // 3.5 引用事实核验（archify 借鉴 P0）：scan 文档里显式写的 file:line 引用逐条核验——逐项目
+  for (const p of scanned) {
+    const scanDir = join(specDir, 'docs', p, 'scan')
+    const existing = requiredDocs.filter(f => existsSync(join(scanDir, f)))
+    const refCheck = checkScanDocRefs(cwd, scanDir, existing)
+    if (refCheck) checks.push(refCheck)
+  }
 
   // 4. local.yaml 校验
   const localYamlPath = join(specDir, 'local.yaml')
@@ -335,6 +401,10 @@ export function formatStructuredResult(result, meta = {}) {
     // 文档缺失类
     else if (check.name === 'all_docs_missing' || check.name === 'partial_docs_missing' || check.name === 'missing_docs') {
       structured.failure_categories.missing_outputs.push(entry)
+    }
+    // 未扫描的注册项目（提示补扫，非缺陷）
+    else if (check.name === 'unscanned_projects') {
+      structured.failure_categories.quality_warnings.push(entry)
     }
     // 引用无效类
     else if (check.name === 'local_config_invalid' || check.name === 'scan_doc_ref_invalid') {

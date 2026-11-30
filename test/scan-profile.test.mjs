@@ -79,6 +79,17 @@ test('runScanPostCheck: quick 平台模式只要求 4 份，不 failed', () => {
   }
 })
 
+test('computeScanProfile: quick 档 maxDocs 与 SCAN_REQUIRED_DOCS_QUICK 一致', () => {
+  const saved = process.argv
+  try {
+    process.argv = ['node', 'sillyspec', 'scan', '--quick']
+    const p = computeScanProfile('.')
+    assert.equal(p.maxDocs, SCAN_REQUIRED_DOCS_QUICK.length, `maxDocs 应等于核心文档数 ${SCAN_REQUIRED_DOCS_QUICK.length}，实际 ${p.maxDocs}`)
+  } finally {
+    process.argv = saved
+  }
+})
+
 test('runScanPostCheck: 非 quick 平台模式缺 3 份仍 failed（向后兼容不破）', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'scan-src2-'))
   const specDir = mkdtempSync(join(tmpdir(), 'scan-spec2-'))

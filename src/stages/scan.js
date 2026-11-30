@@ -546,7 +546,8 @@ INDEX.md 维护索引，格式（每行：关键词1|关键词2 → [条目名](
     {
       // noAI 化（2026-09-05 ①②）：原 40 行自检 prompt 的职责全部机器化——
       // 文档存在性/header/路径污染/API 错误信号 → runScanPostCheck；frontmatter → stampScanDocHeaders；
-      // _env-detect 清理 + 非平台 git add → CLI 直做。failed_post_check 时 throw 保持 step pending。
+      // _env-detect 清理 + 非平台 git add → CLI 直做。failed_post_check 不在此 throw——状态由
+      // handleScanStageCompleted 落盘并阻断完成（本地/平台同款，2026-11-30-scan-postcheck-hardening）。
       name: '自检和提交',
       noAI: true,
       _cliAction: 'scanFinalize',
