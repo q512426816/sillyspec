@@ -128,6 +128,9 @@ test('③ 厚道 status 回收成功 → convergeMission 收口一次', withEnv(
 
 test('④ 厚道 status 提取失败（completed-no-artifact）→ 不调 converge', withEnv('sess-123', async () => {
   const sb = makeSpecBase()
+  // 出口形态用例：关闭宽限窗保持既有断言面（2026-11-30-review-dispatch-extract-grace）。
+  const prevGrace = process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS
+  process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS = '0'
   try {
     const client = mockThickClient({ reviewRaw: '前导噪声非 JSON' })
     await runReviewDispatch({ mode: 'create', cwd: sb, specBase: sb, changeName: CHANGE, stage: 'brainstorm', client, probe: OK_PROBE })
@@ -135,7 +138,11 @@ test('④ 厚道 status 提取失败（completed-no-artifact）→ 不调 conver
     assert.equal(r.ok, false)
     assert.equal(r.state, 'completed-no-artifact')
     assert.equal(client.calls.convergeMission.length, 0, '提取失败不收口（mission 留在途供 salvage/人工）')
-  } finally { rmSync(sb, { recursive: true, force: true, maxRetries: 3 }) }
+  } finally {
+    rmSync(sb, { recursive: true, force: true, maxRetries: 3 })
+    if (prevGrace === undefined) delete process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS
+    else process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS = prevGrace
+  }
 }))
 
 test('⑤ 薄道 inline：传参 + 校验通过落盘后 converge', withEnv('sess-456', async () => {

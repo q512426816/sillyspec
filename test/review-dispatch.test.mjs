@@ -336,6 +336,10 @@ test('status 链 e2e：artifacts 空 + answer 正文带 JSON → 第三通道回
 
 test('completed-no-artifact 文案：含 --salvage/--from 两步指引、不含 --kill、含降级兜底', async () => {
   const sb = makeSpecBase()
+  // 本用例测「提取失败后的出口形态」，与宽限窗正交——关闭宽限窗保持既有断言面
+  // （2026-11-30-review-dispatch-extract-grace 契约演进同步）。
+  const prevGrace = process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS
+  process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS = '0'
   try {
     const cli = makeMockClient()
     cli.getWorkerResult = async () => ({ workerId: 'w-1', status: 'completed', artifacts: [], answer: 'worker 只回了散文结论，没有可解析 JSON' })
@@ -348,11 +352,18 @@ test('completed-no-artifact 文案：含 --salvage/--from 两步指引、不含 
     assert.ok(st.guidance.includes('self'), '②降级兜底（确无结果才降级）在场')
     assert.ok(!st.guidance.includes('--kill'), '无「--kill 降级」混写（dsh 复盘：误导 agent 跳过回收直接自审）')
     assert.ok(readDispatchRecord(sb, 'c1'), '失败不清在途记录（--salvage 可重试）')
-  } finally { rmSync(sb, { recursive: true, force: true }) }
+  } finally {
+    rmSync(sb, { recursive: true, force: true })
+    if (prevGrace === undefined) delete process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS
+    else process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS = prevGrace
+  }
 })
 
 test('--salvage：worker-answer.md 落盘 run 目录 + salvagePath/--from 指引；确无结果形态走②', async () => {
   const sb = makeSpecBase()
+  // 同上：出口形态用例，关闭宽限窗（2026-11-30-review-dispatch-extract-grace）。
+  const prevGrace = process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS
+  process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS = '0'
   try {
     const cli = makeMockClient()
     cli.getWorkerResult = async () => ({ workerId: 'w-1', status: 'completed', artifacts: [], answer: '散文结论原文（供人工核对）' })
@@ -376,7 +387,11 @@ test('--salvage：worker-answer.md 落盘 run 目录 + salvagePath/--from 指引
     assert.equal(sv2.salvagePath, null, '无原文可落 → salvagePath null')
     assert.ok(sv2.guidance.includes('平台 UI'), '指引平台 UI 核对')
     assert.ok(sv2.guidance.includes('self'), '②降级兜底在场')
-  } finally { rmSync(sb, { recursive: true, force: true }) }
+  } finally {
+    rmSync(sb, { recursive: true, force: true })
+    if (prevGrace === undefined) delete process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS
+    else process.env.SILLYSPEC_REVIEW_EXTRACT_GRACE_MS = prevGrace
+  }
 })
 
 test('bad-review 分支：schema 不过走修整回收指引，无 --kill 混写', async () => {
