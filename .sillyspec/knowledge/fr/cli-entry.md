@@ -13639,3 +13639,136 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-12-01-flow-done-archive-landing-semantics
   status: active
+
+## FR-cli-entry-728 别的变更的 task-NN 提交不再触发本变更的审计时点漂移：带 task-NN 但无变更名的提交，在触及了其他变更的目录时不算本变更提交
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：标题写着他变更名且带 task token；他变更的 task 提交落地；触及归档目录
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-01
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-01
+  tests: test/flowdone-disposition-drift.test.mjs「⑧ 他变更的 token 裸提交不触发本变更漂移；触及本变更目录的 token 裸提交触发」 | test/thin-done-dirty-gate.test.mjs「FR-01 detectPatchDrift：全角括号交付提交判 drifted」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
+
+## FR-cli-entry-729 同一条规则贯通文件级归属：这类提交触碰的文件不进本变更的 own 面与 patch 冻结面
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：冻结面过滤；混合触碰保守
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-02
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-02
+  tests: test/commit-attribution-split.test.mjs「④ token 裸提交按触及的变更目录归属（纯函数）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
+
+## FR-cli-entry-730 带本变更名的提交、触及本变更目录的无名 task 提交、以及不触及任何变更目录的无名 task 提交，维持原行为（仍算本变更提交）——既有回归测试（含第 ⑦ 条）保持通过
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：返工提交（不触及变更目录）；spec 目录不在仓内或非 git 仓
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-03
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-03
+  tests: test/commit-attribution-split.test.mjs「① 解析纯函数：标题变更名提取与归属聚合」 | test/flowdone-disposition-drift.test.mjs「⑦ token 裸提交（无名有 task-NN）触发漂移；纯裸提交仍不触发；交付面锚定同口径」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
+
+## FR-cli-entry-731 补单测覆盖「他变更的 task-NN 提交不触发漂移」
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：改后自检
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-04
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-04
+  tests: test/commit-attribution-split.test.mjs「⑤ changesDirPrefixFor：仓内 spec 目录得相对前缀；仓外得空串」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
+
+## FR-cli-entry-732 task tick 给出的提交命令模板带上变更名
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：勾选回显模板
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-05
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-05
+  tests: test/task-tick.test.mjs「⑧ tick 回显提交命令模板与未入库提醒：命令含 task-NN 占位与 tasks.md/侧车 pathspec；已勾≥2 且 tasks.md 零提交 → 提醒；入库后提醒消失；幂等零教学重复」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
+
+## FR-cli-entry-733 收口时点名「分不清」的无名 task 提交（带 task token、未写变更名、未触及变更目录、已按本变更处理）——只提示不改判定
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：他侧分不清的提交进了冻结面；窗口内没有此类提交
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-06
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-06
+  tests: test/commit-attribution-split.test.mjs「⑦ listAmbiguousTokenCommits：分不清形态清单（无名有 token 且不触及变更目录）」 | test/flowdone-disposition-drift.test.mjs「⑩ e2e：分不清的无名 task 提交——漂移与隔离照旧，并点名提示（advisory）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
+
+## FR-cli-entry-734 「分不清」的无名 task 提交按作者身份补判——作者与本变更自身提交的作者不同时不算本变更提交
+变更：2026-11-24-token-commit-change-dir-attribution
+状态：active
+摘要：他会话的分不清提交；本变更自身的返工提交；本变更尚无自身提交
+全文：.sillyspec/changes/archive/2026-11-24-token-commit-change-dir-attribution/requirements.md#FR-07
+最近确认：560518b6462aa023303c617b9e03133c793fdc03
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-24-token-commit-change-dir-attribution:flow:测试绑定FR-07
+  tests: test/commit-attribution-split.test.mjs「⑧ 作者身份补判（文件级）：他作者的分不清提交文件判 foreign；同作者与无自身提交保守」 | test/flowdone-disposition-drift.test.mjs「⑪ 作者身份补判：他作者的分不清提交不触发漂移；同作者仍触发；无自身提交时保守」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-24-token-commit-change-dir-attribution
+  status: active
