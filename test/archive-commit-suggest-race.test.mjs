@@ -72,6 +72,9 @@ async function buildRepo({ phantom = false } = {}) {
   const k = join(cwd, '.sillyspec', 'knowledge')
   mkdirSync(c, { recursive: true })
   mkdirSync(k, { recursive: true })
+  // 本套件测 repo 分支归档收尾提示链路（🚨 升级 / ℹ️ 已落库分流）——fixture 显式设 doc_tracking=repo，
+  // 否则临时仓缺省 platform 走「不入库说明」分支（e18122d2 行为契约），断言的 repo 文案不再出现
+  writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'changes:\n  doc_tracking: repo\n')
   writeFileSync(join(c, 'design.md'), 'design v1\n')
   writeFileSync(join(c, 'flow-state.yaml'), 'tier: thin\n')
   writeFileSync(join(k, 'fr.md'), 'kn base\n')
@@ -95,10 +98,13 @@ async function driveArchiveChain(cwd) {
   const lines = []
   const orig = console.log
   const origErr = console.error
-  // 双流捕获（2026-10-23 缺陷③落库断言）：未落库态建议块走 console.error（🚨 升级），
-  // 已落库态走 console.log——两流合并后断言语义不变（命令行/execPrintedCommand 照旧）
+  const origWarn = console.warn
+  // 三流捕获（2026-10-23 缺陷③落库断言；e18122d2 后 warn 也载业务文案——dropped 丢弃回报、
+  // 烤制/补暂存降级提示走 renderArchiveCommitHint 的 console.warn 分流）：error（🚨 升级）/
+  // log（已落库 ℹ️）/ warn（dropped 等回报）合并捕获，断言语义不变（命令行/execPrintedCommand 照旧）
   console.log = (...a) => { lines.push(a.join(' ')) }
   console.error = (...a) => { lines.push(a.join(' ')) }
+  console.warn = (...a) => { lines.push(a.join(' ')) }
   try {
     await runArchiveChain({
       pm, cwd, specBase, changeName: CHANGE,
@@ -109,6 +115,7 @@ async function driveArchiveChain(cwd) {
   } finally {
     console.log = orig
     console.error = origErr
+    console.warn = origWarn
   }
   return lines.join('\n')
 }
@@ -208,4 +215,30 @@ test('④ test:core 清单驻留：本测试文件在 package.json test:core 内
     (pkg.scripts?.['test:core'] || '').includes('test/archive-commit-suggest-race.test.mjs'),
     'test:core 必须包含 test/archive-commit-suggest-race.test.mjs',
   )
+})
+
+// ── 坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable：暂存删除 src 侧披露 ──
+// R/D 行源路径收集为 stagedDeletionSrc（提示层据此给删除侧专用指引）；不改变 pathspecs 构成
+// （本仓 git 2.5x 实测删除 pathspec 可提交，坑环境不可——环境分裂只披露不改行为）。
+test('⑥ stagedDeletionSrc：R/D 行源路径收集、A/M 不入、仅限本变更前缀', () => {
+  const staged = [
+    `R100\t.sillyspec/changes/${CHANGE}/design.md\t.sillyspec/changes/archive/${CHANGE}/design.md`,
+    `D\t.sillyspec/changes/${CHANGE}/tasks.md`,
+    `A\t.sillyspec/changes/archive/${CHANGE}/review.json`,
+    `M\t.sillyspec/knowledge/fr.md`,
+    `D\t.sillyspec/changes/2026-11-26-other-change/other.md`,
+  ].join('\n')
+  const { pathspecs, stagedDeletionSrc } = resolveArchiveCommitPathspecs({
+    changeName: CHANGE,
+    stagedNameStatus: staged,
+    headTreeFiles: `.sillyspec/changes/${CHANGE}/design.md\n.sillyspec/changes/${CHANGE}/tasks.md\n.sillyspec/knowledge/fr.md`,
+    existsFn: () => false,
+  })
+  assert.ok(stagedDeletionSrc.includes(`.sillyspec/changes/${CHANGE}/design.md`), 'R 行源路径收集')
+  assert.ok(stagedDeletionSrc.includes(`.sillyspec/changes/${CHANGE}/tasks.md`), 'D 行路径收集')
+  assert.ok(!stagedDeletionSrc.some((p) => p.includes('other-change')), '他变更前缀不入披露面')
+  assert.ok(!stagedDeletionSrc.includes(`.sillyspec/knowledge/fr.md`), 'M 行不入（非删除）')
+  // pathspecs 构成零变化（src HEAD 在册照旧在列）
+  assert.ok(pathspecs.includes(`.sillyspec/changes/${CHANGE}/design.md`), 'src HEAD 在册照旧在 pathspecs')
+  assert.ok(pathspecs.includes(`.sillyspec/changes/${CHANGE}/tasks.md`), 'D src HEAD 在册照旧在列')
 })

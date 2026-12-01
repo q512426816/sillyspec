@@ -120,7 +120,7 @@ test('② e2e：处置重入——漂移警告 + 自动重冻结 + review.json �
   // v2 纯 markdown 填法：design 四问作实质作答（触发评审定档）+ FR 正文成形
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：漂移检测链路验证，存在时序窗口（冻结与处置提交之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：漂移检测链路验证，存在时序窗口（冻结与处置提交之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在处置重入时重冻结审计件（夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「② e2e 处置重入」'))
@@ -130,7 +130,7 @@ test('② e2e：处置重入——漂移警告 + 自动重冻结 + review.json �
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
   // 首轮 done：gate 过 → patch 冻结 → 评审任务书（exit 1）
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   assert.ok(existsSync(join(base, 'change-patch.json')), '首轮已冻结 patch')
@@ -138,7 +138,7 @@ test('② e2e：处置重入——漂移警告 + 自动重冻结 + review.json �
   assert.ok(patch1.includes('+++ b/src/work.js') && !patch1.includes('+++ b/src/work2.js'), '首轮冻结面不含处置文件（按 diff hunk 头判——design 清单字样不算）')
   // 模拟评审 FAIL（P1 发现）——flow done 消费后拦截在 review（不归档，等待处置）
   writeFileSync(join(base, 'review.json'), JSON.stringify({ schemaVersion: 1, change: cn, reviewer: 'subagent', verdict: 'FAIL', findings: [{ severity: 'P1', title: '夹具发现', evidence: 'e2e', location: 'src/work.js:1' }], dimensionNotes: { 乱序: 'finding', 并发: 'ok', 切换: 'ok', 作用域: 'ok' }, reviewedAt: new Date().toISOString() }, null, 2))
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   assert.ok(out3.includes('独立评审未过'), `第二轮应拦截在评审 FAIL（尾部：${out3.split('\n').slice(-5).join(' | ')}）`)
   assert.ok(s3.status !== 0, 'FAIL 拦截 exit≠0')
@@ -146,7 +146,7 @@ test('② e2e：处置重入——漂移警告 + 自动重冻结 + review.json �
   writeFileSync(join(cwd, 'src', 'work2.js'), 'export const b = 2\n')
   run(['add', 'src/work2.js']); run(['commit', '-q', '-m', `fix: 评审处置 (${cn}) (task-02)`])
   // 第三轮 done：漂移检测应触发——重冻结 + 隔离 FAIL review.json + 重评任务书再现
-  const s4 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s4 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out4 = s4.stdout + s4.stderr
   assert.ok(out4.includes('审计时点漂移'), `漂移警告在场（尾部：${out4.split('\n').slice(-6).join(' | ')}）`)
   const quarantined = readdirSync(base).find((f) => f.startsWith('review.json.superseded'))
@@ -180,7 +180,7 @@ test('③ e2e：治理面等价漂移——评审保留 + 自动重冻结 + 不�
   const base = join(cwd, '.sillyspec', 'changes', cn)
   // v2 纯 markdown 填法（同场景 ②）：design 实质作答触发评审定档 + FR 正文成形 + 清单声明
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：治理面等价保留链路验证，存在时序窗口（冻结与治理修复提交之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：治理面等价保留链路验证，存在时序窗口（冻结与治理修复提交之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在治理面等价漂移时保留评审（夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「③ e2e 治理面等价保留」'))
@@ -189,7 +189,7 @@ test('③ e2e：治理面等价漂移——评审保留 + 自动重冻结 + 不�
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
   // 首轮 done：gate 过 → patch 冻结 → 评审任务书（exit 1）
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   assert.ok(existsSync(join(base, 'change-patch.json')), '首轮已冻结 patch')
@@ -200,7 +200,7 @@ test('③ e2e：治理面等价漂移——评审保留 + 自动重冻结 + 不�
   writeFileSync(join(base, 'tasks.md'), readFileSync(join(base, 'tasks.md'), 'utf8') + '\n<!-- 夹具：P2 措辞修复 -->\n')
   run(['add', join('.sillyspec', 'changes', cn, 'tasks.md')]); run(['commit', '-q', '-m', `docs: 修评审 P2 措辞 (${cn}) (task-02)`])
   // 第二轮 done：漂移警告在场，但评审保留不隔离 → 消费 PASS → 不重印任务书 → 直接归档
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   assert.ok(out3.includes('审计时点漂移'), `漂移警告在场（尾部：${out3.split('\n').slice(-6).join(' | ')}）`)
   assert.ok(/review\.json 保留不隔离|评审对象（交付面）未变/.test(out3), `治理面等价保留说明在场（找「保留不隔离/交付面未变」）`)
@@ -235,7 +235,7 @@ test('④ e2e：冻结件缺失重入——存在性复查触发自动重冻结 
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：冻结件存在性复查链路验证，存在时序窗口（冻结与冻结件误删之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：冻结件存在性复查链路验证，存在时序窗口（冻结与冻结件误删之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在冻结件缺失重入时自动重冻结（夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「④ e2e 冻结件缺失重入」'))
@@ -244,7 +244,7 @@ test('④ e2e：冻结件缺失重入——存在性复查触发自动重冻结 
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
   // 首轮 done：patch 冻结 → 评审任务书（exit 1）
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   assert.ok(existsSync(join(base, 'change-patch.json')), '首轮已冻结 patch')
@@ -255,7 +255,7 @@ test('④ e2e：冻结件缺失重入——存在性复查触发自动重冻结 
   rmSync(join(base, 'change.patch'), { force: true })
   rmSync(join(base, 'change-patch.json'), { force: true })
   // 重入：存在性复查应触发「冻结件缺失」+ 自动重冻结 + anchored 评审保留 → 直接归档
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   assert.ok(out3.includes('冻结件缺失'), `存在性复查告警在场（尾部：${out3.split('\n').slice(-6).join(' | ')}）`)
   assert.ok(!out3.includes('审计时点漂移'), '无漂移警告（缺件 ≠ 漂移，不误报处置漂移）')
@@ -289,7 +289,7 @@ test('⑤ e2e：冻结件缺失 + 评审未锚定——隔离重评（fail-safe 
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：缺基面 review 处置链路验证，存在时序窗口（冻结与冻结件误删之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：缺基面 review 处置链路验证，存在时序窗口（冻结与冻结件误删之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在冻结件缺失且评审未锚定时隔离重评（夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「⑤ e2e 缺件+未锚定隔离重评」'))
@@ -297,14 +297,14 @@ test('⑤ e2e：冻结件缺失 + 评审未锚定——隔离重评（fail-safe 
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   // 评审 PASS 但 reviewedAgainst 锚在 base 提交（未锚定当前 HEAD——缺基面时无法证明对象一致）
   writeFileSync(join(base, 'review.json'), JSON.stringify({ schemaVersion: 1, change: cn, reviewer: 'subagent', verdict: 'PASS', reviewedAgainst: baseSha, findings: [], dimensionNotes: { 乱序: 'ok', 并发: 'ok', 切换: 'ok', 作用域: 'ok' }, reviewedAt: new Date().toISOString() }, null, 2))
   rmSync(join(base, 'change.patch'), { force: true })
   rmSync(join(base, 'change-patch.json'), { force: true })
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   assert.ok(out3.includes('冻结件缺失'), `存在性复查告警在场（尾部：${out3.split('\n').slice(-6).join(' | ')}）`)
   const quarantined = readdirSync(base).find((f) => f.startsWith('review.json.superseded'))
@@ -475,7 +475,7 @@ test('⑨ e2e：评审 PASS 后他变更 token 裸提交落地——不漂移不
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：并行会话漂移链路验证，存在时序窗口（评审与他侧提交之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：并行会话漂移链路验证，存在时序窗口（评审与他侧提交之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 在他变更的任务提交落地后不误判漂移（夹具行为句')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「⑨ e2e：评审 PASS 后他变更 token 裸提交落地」'))
@@ -484,7 +484,7 @@ test('⑨ e2e：评审 PASS 后他变更 token 裸提交落地——不漂移不
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
   // 首轮 done：patch 冻结 → 评审任务书（exit 1）
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   assert.ok(existsSync(join(base, 'change-patch.json')), '首轮已冻结 patch')
@@ -498,7 +498,7 @@ test('⑨ e2e：评审 PASS 后他变更 token 裸提交落地——不漂移不
   writeFileSync(join(cwd, 'src', 'theirs.js'), 'export const t = 2\n')
   run(['add', join('.sillyspec', 'changes', other), 'src/theirs.js']); run(['commit', '-q', '-m', 'fix: 他侧任务交付 (task-02)'])
   // 重跑：不报漂移、不隔离评审、直接归档
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   assert.ok(!out3.includes('审计时点漂移'), `他变更的任务提交不得触发本变更漂移（尾部：${out3.split('\n').slice(-6).join(' | ')}）`)
   assert.ok(!out3.includes('归属分不清'), '窗口内没有分不清形态的提交 → 不输出归属分不清提示')
@@ -530,7 +530,7 @@ test('⑩ e2e：分不清的无名 task 提交——漂移与隔离照旧，并�
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：分不清形态点名链路验证，存在时序窗口（评审与分不清提交之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：分不清形态点名链路验证，存在时序窗口（评审与分不清提交之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 点名分不清形态的无名 task 提交且不改变判定（夹具行为句')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「⑩ e2e：分不清的无名 task 提交——漂移与隔离照旧，并点名提示」'))
@@ -538,7 +538,7 @@ test('⑩ e2e：分不清的无名 task 提交——漂移与隔离照旧，并�
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   const headAtReview = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
@@ -546,7 +546,7 @@ test('⑩ e2e：分不清的无名 task 提交——漂移与隔离照旧，并�
   // 他会话的无目录 task 提交：无名、带 task token、不触及任何变更目录 → 分不清，保守按本变更处理
   writeFileSync(join(cwd, 'src', 'theirs-amb.js'), 'export const u = 3\n')
   run(['add', 'src/theirs-amb.js']); run(['commit', '-q', '-m', 'fix: 他侧无目录提交 (task-07)'])
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   // 判定不变：仍触发漂移、评审仍被隔离、重发评审任务书
   assert.ok(out3.includes('审计时点漂移'), '分不清形态维持保守 own：仍触发漂移（判定不变）')
@@ -633,7 +633,7 @@ test('⑫ e2e：他作者的分不清提交落地——不漂移不隔离，提�
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
-    .replace(/^(本变更怎么解决问题|动了哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：作者身份补判链路验证，存在时序窗口（评审与他作者提交之间）。'))
+    .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\ne2e 夹具实质作答：作者身份补判链路验证，存在时序窗口（评审与他作者提交之间）。\n不适用：e2e 夹具——第五节入口面豁免'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 把作者与本变更自身提交不同的分不清提交判为他侧（夹具行为句')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': test/flowdone-disposition-drift.test.mjs「⑫ e2e：他作者的分不清提交落地」'))
@@ -641,7 +641,7 @@ test('⑫ e2e：他作者的分不清提交落地——不漂移不隔离，提�
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   run(['add', 'src/work.js']); run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
-  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s2 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out2 = s2.stdout + s2.stderr
   assert.ok(out2.includes('独立评审任务书'), `首轮应停在评审任务书（实际尾部：${out2.split('\n').slice(-5).join(' | ')}）`)
   const headAtReview = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
@@ -649,7 +649,7 @@ test('⑫ e2e：他作者的分不清提交落地——不漂移不隔离，提�
   // 他会话的分不清提交：无名有 token、不触及变更目录，作者是另一身份
   writeFileSync(join(cwd, 'src', 'theirs-amb.js'), 'export const u = 3\n')
   run(['add', 'src/theirs-amb.js']); run(['commit', '-q', '--author', OTHER_AUTHOR, '-m', 'fix: 他作者无目录提交 (task-07)'])
-  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
+  const s3 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
   const out3 = s3.stdout + s3.stderr
   assert.ok(!out3.includes('审计时点漂移'), `他作者的分不清提交不得触发本变更漂移（尾部：${out3.split('\n').slice(-6).join(' | ')}）`)
   assert.ok(!out3.includes('独立评审任务书'), '不重印评审任务书（评审未被隔离）')
@@ -662,4 +662,39 @@ test('⑫ e2e：他作者的分不清提交落地——不漂移不隔离，提�
   const patch = readFileSync(join(archivedBase, 'change.patch'), 'utf8')
   assert.ok(patch.includes('+++ b/src/work.js'), '补丁含本变更交付面')
   assert.ok(!patch.includes('+++ b/src/theirs-amb.js'), '补丁不含他作者分不清提交的文件')
+})
+
+// ── 坑 2026-11-25-flow-patch-freeze-before-commit 族：声明面信号末路兜底 ──
+// 归属四信号（具名/变更目录/作者/task token）全失效形态——提交消息被包装层改写（无名无
+// token）、交付文件不触变更目录——旧口径恒判非 own → 漂移不触发 → patch 恒 skip、冻结件停在
+// 提交前（空面/缺代码归档）。声明面信号：design 声明清单文件出现在冻结后窗口 diff 即触发。
+test('⑧ 声明面信号：纯裸提交（四信号全灭）触及声明文件 → 漂移触发；不触及则不触发', () => {
+  const d = fx()
+  const run = gitRepo(d)
+  writeFileSync(join(d, 'base.txt'), 'base\n')
+  run(['add', '.']); run(['commit', '-q', '-m', 'base'])
+  const freezeHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: d, encoding: 'utf8' }).trim()
+  // 纯裸提交：无名、无 task token、不触变更目录、ownAuthors 给空集（作者补判排除）
+  mkdirSync(join(d, 'src'), { recursive: true }); writeFileSync(join(d, 'src', 'deliver.js'), 'x\n')
+  run(['add', '.']); run(['commit', '-q', '-m', 'chore: 工作区变更提交（agent 发起）'])
+  // 四信号全灭 → 旧口径不触发
+  let r = detectPatchDrift({ cwd: d, change: CHG, freezeHead, ownAuthors: new Set() })
+  assert.equal(r.drifted, false, '无声明面入参时四信号全灭不触发（既有语义）')
+  // 声明面命中 → 触发，declaredSignal 标注，ownFiles 含声明文件
+  r = detectPatchDrift({ cwd: d, change: CHG, freezeHead, ownAuthors: new Set(), declaredPaths: ['src/deliver.js', 'src/other.js'] })
+  assert.equal(r.drifted, true, '声明文件在冻结后窗口 diff → 漂移触发')
+  assert.equal(r.declaredSignal, true, 'declaredSignal 标注')
+  assert.ok(r.ownFiles.includes('src/deliver.js'), 'ownFiles 含命中声明文件')
+  assert.ok(!r.ownFiles.includes('src/other.js'), '未在窗口的声明文件不计入')
+  assert.equal(r.governanceOnly, false, '交付文件命中非治理面')
+  // 窗口内无任何声明文件 → 不触发（他侧裸提交不误伤）
+  const d2 = fx()
+  const run2 = gitRepo(d2)
+  writeFileSync(join(d2, 'base.txt'), 'b\n')
+  run2(['add', '.']); run2(['commit', '-q', '-m', 'base'])
+  const fh2 = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: d2, encoding: 'utf8' }).trim()
+  writeFileSync(join(d2, 'foreign.txt'), 'f\n')
+  run2(['add', '.']); run2(['commit', '-q', '-m', 'chore(release): v2'])
+  const r2 = detectPatchDrift({ cwd: d2, change: CHG, freezeHead: fh2, ownAuthors: new Set(), declaredPaths: ['src/deliver.js'] })
+  assert.equal(r2.drifted, false, '窗口无声明文件（他侧裸提交）不触发')
 })

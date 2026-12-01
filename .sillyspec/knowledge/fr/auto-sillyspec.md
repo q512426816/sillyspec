@@ -355,3 +355,55 @@ created_at: 2026-10-20T01:19:37.412Z
 - 场景：全绿与豁免清理 — Given 用例断言已对齐域稳定语义／When node --test test/decisions-lifecycle.test.mjs 与 收口实测门／Then 30/
 全文：.sillyspec/changes/archive/2026-11-20-decisions-lifecycle-stale-assertion/requirements.md#FR-03
 最近确认：172fdd866ee3cbf844456cddb5d8e0f4760fd4b7
+
+## FR-auto-sillyspec-053 5 个漏交文件全部显式 pathspec 入库
+变更：2026-12-01-land-leftover-archive-hint-adapt
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-land-leftover-archive-hint-adapt/requirements.md#FR-01
+最近确认：e72b20b636fd3931ffa083dfa09897c91771f73a
+
+## FR-auto-sillyspec-054 archive-commit-suggest-race ②②b③ 存量红 fixture 适配清偿
+变更：2026-12-01-land-leftover-archive-hint-adapt
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-land-leftover-archive-hint-adapt/requirements.md#FR-02
+最近确认：e72b20b636fd3931ffa083dfa09897c91771f73a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-land-leftover-archive-hint-adapt:flow:测试绑定FR-02
+  tests: test/archive-commit-suggest-race.test.mjs「② runArchiveChain 真链正常形态：未落库态 🚨 + 命令原样执行 exit 0，rename 两侧都落地」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-land-leftover-archive-hint-adapt
+  status: active
+
+## FR-auto-sillyspec-055 三套件测试绿保持
+变更：2026-12-01-land-leftover-archive-hint-adapt
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-land-leftover-archive-hint-adapt/requirements.md#FR-03
+最近确认：e72b20b636fd3931ffa083dfa09897c91771f73a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-land-leftover-archive-hint-adapt:flow:测试绑定FR-03
+  tests: test/flowdone-disposition-drift.test.mjs | test/input-teach-copyable.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-land-leftover-archive-hint-adapt
+  status: active
+
+## FR-auto-sillyspec-056 变更按 flow done 收口归档
+变更：2026-12-01-land-leftover-archive-hint-adapt
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-land-leftover-archive-hint-adapt/requirements.md#FR-04
+最近确认：e72b20b636fd3931ffa083dfa09897c91771f73a

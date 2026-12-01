@@ -70,9 +70,9 @@ test('② 各教学处带可照抄多行实例', () => {
     assert.ok(src.includes('--input "<一句 10-30 字中文概括（首行即变更标题'), `${p} 实例起行（首行概括句——段头诱导已断）`)
     assert.ok(src.includes('- <可验证标准>'), `${p} 实例条目行（- <可验证标准>）`)
   }
-  // worktree-guard 三处 stage 提示各带一份实例
+  // worktree-guard 两处 stage 提示各带一份实例（verify 退役 8d5da765 删除第三处提示，断言随之收敛）
   const guard = read('src/hooks/worktree-guard.js')
-  assert.ok((guard.match(/- <可验证标准>/g) || []).length >= 3, 'worktree-guard 三处 stage 提示各带实例')
+  assert.ok((guard.match(/- <可验证标准>/g) || []).length >= 2, 'worktree-guard 两处 stage 提示各带实例（verify 退役后）')
 })
 
 test('②b 非 src 教学面实例在场与模糊形态清零', () => {
