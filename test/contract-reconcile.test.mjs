@@ -152,3 +152,38 @@ test('reconcileContract：存量代别 anchor → enabled=false 跳过', () => {
   assert.deepEqual(r.items, [])
   rmSync(dir, { recursive: true, force: true })
 })
+
+// ── 坑 2026-11-30-flow-done-contract-path-misjudge：全角注记吞路径 ──
+// `\s` 不匹配全角字符——`@path（shell 函数）` 的路径捕获吞进 `xxx.sh（shell` 整段，
+// existsSync 恒 false 误报「文件不存在」（坑文归因 shell 符号/monorepo 口径均不对：
+// 对账是 grep 制，路径正确时 shell 函数与仓根相对多级路径都可过——两实证形态同根）。
+test('坑实证形态①：@path 后紧跟全角括号注记——路径截断于全角字符，shell 函数 grep 命中', () => {
+  const { dir } = mkRepo()
+  mkdirSync(join(dir, 'sillyhub-daemon', 'scripts'), { recursive: true })
+  writeFileSync(join(dir, 'sillyhub-daemon', 'scripts', 'build-bundle.sh'), 'find_pkg_dir() {\n  echo d\n}\n')
+  const r = reconcileContract({ designText: designWith('- 新增 `find_pkg_dir` @sillyhub-daemon/scripts/build-bundle.sh（shell 函数）'), anchor: ANCHOR_NEW, cwd: dir })
+  const item = r.items.find((i) => i.symbol === 'find_pkg_dir')
+  assert.ok(item, '条目在场')
+  assert.equal(item.path, 'sillyhub-daemon/scripts/build-bundle.sh', '路径截断于全角括号（不含注记）')
+  assert.equal(item.verdict, 'done', 'shell 函数 grep 命中判 done')
+})
+
+test('坑实证形态②：带签名符号 + 全角注记 + 仓根相对多级路径——逐字命中判 done', () => {
+  const { dir } = mkRepo()
+  mkdirSync(join(dir, 'sillyhub-extension', 'src'), { recursive: true })
+  writeFileSync(join(dir, 'sillyhub-extension', 'src', 'background.ts'), 'export function shouldAutoOpenOnAllFailed(pickerTabIsRegistered: boolean, staleCount: number): boolean {\n  return pickerTabIsRegistered && staleCount > 0\n}\n')
+  const r = reconcileContract({ designText: designWith('- 新增 `shouldAutoOpenOnAllFailed(pickerTabIsRegistered: boolean, staleCount: number): boolean` @sillyhub-extension/src/background.ts（TS 纯函数）'), anchor: ANCHOR_NEW, cwd: dir })
+  const item = r.items.find((i) => i.symbol && i.symbol.startsWith('shouldAutoOpenOnAllFailed'))
+  assert.ok(item, '条目在场')
+  assert.equal(item.path, 'sillyhub-extension/src/background.ts', '路径截断于全角括号')
+  assert.equal(item.verdict, 'done', '全签名逐字 grep 命中判 done')
+})
+
+test('负例：真不存在的路径仍报 drift（文件不存在），全角截断不虚造', () => {
+  const { dir } = mkRepo()
+  const r = reconcileContract({ designText: designWith('- 新增 `sym` @no-such-dir/no-file.js（注记）'), anchor: ANCHOR_NEW, cwd: dir })
+  const item = r.items.find((i) => i.symbol === 'sym')
+  assert.equal(item.verdict, 'drift')
+  assert.equal(item.note, '文件不存在')
+  assert.equal(item.path, 'no-such-dir/no-file.js', '路径不含注记尾巴')
+})

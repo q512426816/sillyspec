@@ -27,7 +27,11 @@ const GREP_TIMEOUT_MS = 30000
 /** 动词行提取：`sym` 与 `old` → `new` 与 @path（宽松匹配，提取不到的字段留 undefined 走人判）。 */
 function extractSymbols(rest) {
   const out = {}
-  const pathMatch = /@([^\s]+)/.exec(rest)
+  // 字符类排除全角标点（坑 2026-11-30-flow-done-contract-path-misjudge）：`\s` 只匹配 ASCII
+  // 空白——路径后紧跟的中文注记（`@path（shell 函数）`）里全角括号不终止捕获，path 吞进
+  // `xxx.sh（shell` 整段 → existsSync 恒 false → 误报「文件不存在」（坑文归因 shell 符号/
+  // monorepo 口径均不对——对账本就是 grep 制，shell 函数/仓根相对路径在 path 正确时可过）。
+  const pathMatch = /@([^\s（）【】，、；：！？·""'']+)/.exec(rest)
   if (pathMatch) out.path = pathMatch[1]
   const ticks = [...rest.matchAll(/`([^`]+)`/g)].map((m) => m[1])
   if (ticks.length === 1) out.symbol = ticks[0]
