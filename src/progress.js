@@ -88,6 +88,38 @@ export class PlatformManagedError extends PointerUnreachableError {
   }
 }
 
+/**
+ * 跨仓 spec 根守卫错误（2026-12-01-knowledge-backflow-guard FR-02 / D-001@v1，
+ * supersede 2026-11-04-junction-guard-rename-content D-001@v1「只告警不阻断」）。
+ * pointer 解析出的 specRoot 与 cwd 分属不同 git 仓 = workspace junction/指针错绑
+ * （2026-11-02～11-04 跨工作区污染事故实证：daemon 分身清理后把 specs/<wsId> 还原到
+ * 错仓，平台仓 agent 会话的写面全部落进 sillyspec 仓——warn 级告警对 agent 会话无效，
+ * agent 不会停下来人工裁决）。fail-closed 入口三：拒绝把进度/知识写进他仓。
+ * 逃生阀：env SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT=1（临时跨仓只读诉求）→ 降回 warn 放行。
+ *
+ * ⚠️ 不覆写 this.name（同 PlatformManagedError）——CLI 顶层 catch 按 name 严格匹配渲染。
+ */
+class CrossRepoSpecRootError extends PointerUnreachableError {
+  constructor({ pointerPath, specRoot, cwdRoot, specRootGit, hint }) {
+    super({
+      pointerPath,
+      specRoot,
+      reason: `平台 spec 根与当前目录分属不同 git 仓——workspace junction/指针疑似错绑（跨工作区污染事故形态），拒绝写入他仓\n` +
+        `  cwd 仓：${cwdRoot}\n` +
+        `  specRoot 仓：${specRootGit}`,
+      hint,
+    });
+    this.cwdRoot = cwdRoot;
+    this.specRootGit = specRootGit;
+  }
+}
+
+/** 逃生阀真值判定：SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT ∈ {1,true,yes}（大小写不敏感）。 */
+export function crossRepoEscapeHatchOn(env = process.env) {
+  const v = String(env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT ?? '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes';
+}
+
 // ── 会话标识三级解析（2026-09-14-change-ownership-guards task-02，FR-01 / D-001@v1）──
 // 优先级：--session flag > env SILLYSPEC_SESSION_ID > quick 场景 changeName（quick-<8hex>，
 // 既有 sessionId 机制——guard 按 change 名落盘天然跨进程）> anon@<hostname> 机器级降级。
@@ -166,23 +198,48 @@ function gitRootOf(startPath) {
   }
 }
 
-/** 跨仓错绑告警（2026-11-04-junction-guard-rename-content FR-01）：cwd 与解析出的
- *  specRoot 分属不同 git 仓 = workspace junction/指针错绑形态（2026-11-04 跨工作区污染
- *  事故实证：平台 workspace junction 指向 sillyspec 仓，CLI 忠实跟随零提示，sillyspec
- *  内容经平台 token 推进平台 workspace）。双侧都有 .git 才比对（裸快照目录不误报）；
- *  只告警不阻断（错绑下临时跨仓只读操作仍可用，由人裁决）。 */
-function warnIfCrossRepoSpecRoot(cwd, specRoot, pointerPath) {
+/** 跨仓错绑守卫（2026-11-04-junction-guard-rename-content FR-01 告警 → 2026-12-01-knowledge-
+ *  backflow-guard FR-02 升级默认阻断）：cwd 与解析出的 specRoot 分属不同 git 仓 = workspace
+ *  junction/指针错绑形态（2026-11-02～11-04 跨工作区污染事故：平台 workspace junction 指向
+ *  sillyspec 仓，CLI 忠实跟随仅 warn，平台仓 agent 会话照跑，sillyspec 内容经平台 token
+ *  推进平台 workspace）。双侧都有 .git 才比对（裸快照目录不误报）。
+ *  处置：默认抛 CrossRepoSpecRootError fail-closed（warn 的消费者是 agent 会话，agent 不会
+ *  停下裁决）；逃生阀 env SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT 真值时降回 11-04 版 warn
+ *  放行（临时跨仓只读诉求，文案逐字保留）。 */
+export function guardCrossRepoSpecRoot(cwd, specRoot, pointerPath) {
   let cwdRoot = null
   let specRootGit = null
-  try { cwdRoot = gitRootOf(cwd) } catch { /* 比对失败静默（告警 fail-open） */ }
+  // realpath 坍缩（2026-12-01 E2E 实证）：runCommand 恢复链回填的 specRoot 是 daemon junction
+  // 路径（~/.sillyhub/daemon/specs/<wsId>），gitRootOf 沿该路径向上不穿透 junction 永远找不到
+  // .git → specRootGit 恒 null → 守卫静默放行。函数内自做 realpath（resolvePlatformSpecDir
+  // 调用点已坍缩则幂等；失败回退原值，保守不干预）。
+  try {
+    const canonical = realpathSync(specRoot)
+    if (canonical) specRoot = canonical
+  } catch { /* realpath 失败 → 原值 */ }
+  try { cwdRoot = gitRootOf(cwd) } catch { /* 比对失败静默（守卫 fail-open） */ }
   try { specRootGit = gitRootOf(specRoot) } catch { /* 同上 */ }
   if (!cwdRoot || !specRootGit || cwdRoot === specRootGit) return
-  console.warn(
-    `⚠️ 平台 spec 根与当前目录分属不同 git 仓——workspace junction/指针疑似错绑（跨工作区污染事故形态）。\n` +
-    `   cwd 仓：${cwdRoot}\n` +
-    `   specRoot 仓：${specRootGit}\n` +
-    `   检查 ${pointerPath} 的 specRoot 与 ~/.sillyhub/daemon/specs/ 下对应 workspace 的 junction 绑定；或 sillyspec platform pointer --cleanup 后重扫。命令继续执行，请人工裁决。`
-  )
+  if (crossRepoEscapeHatchOn()) {
+    console.warn(
+      `⚠️ 平台 spec 根与当前目录分属不同 git 仓——workspace junction/指针疑似错绑（跨工作区污染事故形态）。\n` +
+      `   cwd 仓：${cwdRoot}\n` +
+      `   specRoot 仓：${specRootGit}\n` +
+      `   检查 ${pointerPath} 的 specRoot 与 ~/.sillyhub/daemon/specs/ 下对应 workspace 的 junction 绑定；或 sillyspec platform pointer --cleanup 后重扫。命令继续执行，请人工裁决。`
+    )
+    return
+  }
+  throw new CrossRepoSpecRootError({
+    pointerPath,
+    specRoot,
+    cwdRoot,
+    specRootGit,
+    hint: [
+      `① 核对 ~/.sillyhub/daemon/specs/ 下对应 workspace 的 junction 绑定是否指向本仓（错绑形态）`,
+      `② sillyspec platform pointer --cleanup 删除 ${pointerPath} 后重扫`,
+      `③ 确需临时跨仓操作（只读查询他仓快照）：SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT=1 降为告警放行`,
+    ].join('\n   '),
+  })
 }
 
 export function resolvePlatformSpecDir(cwd, explicitSpecDir = null) {
@@ -284,7 +341,7 @@ export function resolvePlatformSpecDir(cwd, explicitSpecDir = null) {
     const canonical = realpathSync(ptr.specRoot)
     if (canonical && canonical !== ptr.specRoot) resolvedSpecRoot = canonical
   } catch { /* realpath 失败（权限/竞态删除）→ 原值（上方已过存在性检查） */ }
-  warnIfCrossRepoSpecRoot(cwd, resolvedSpecRoot, pointerPath)
+  guardCrossRepoSpecRoot(cwd, resolvedSpecRoot, pointerPath)
   return resolvedSpecRoot;
 }
 

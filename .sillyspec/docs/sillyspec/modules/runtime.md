@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: runtime
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-11-14T00:00:00+08:00
+updated_at: 2026-12-01T09:10:00+08:00
 ---
 # runtime
 
@@ -139,3 +139,7 @@ gates.js verify 完成门重排：前置 slot-backfill（verify-result.md 槽段
 ## wait 提问方式指引注入（2026-11-14-wait-ask-tool-and-selfcheck-output）
 
 outputStep「完成后执行」段（prompt.js）requiresWait 与 mayNeedWait（WAIT_MARKER_RE 正文命中）两分支注入提问方式指引：优先用 harness 交互询问工具（Claude Code 即 AskUserQuestion）把 waitReason 与候选项（waitOptions " / " 连接）呈现给用户作答、回答逐字带入 `--answer` 一步合并收口，harness 无询问工具才退纯文字提问——对齐 flow.js 三断点横幅既有实践（此前 run 层只给命令模板，agent 只发纯文字问题不触发询问卡）。auto 模式（autoMeta）不注入（脚本驱动无交互 UI，命令模板零变化）。锁点 test/output-step-render.test.mjs Case 4/11/12。
+
+## runCommand 恢复链跨仓守卫接线（2026-12-01-knowledge-backflow-guard）
+
+runCommand 有独立于 `resolvePlatformSpecDir` 的平台参数恢复链（`command.js`：pointer → `<specRoot>/.runtime/platform-scan.json` 主文件回填 → `writePlatformPointer` 三写），此前只有自指 / temp 两道拦截无跨仓守卫——2026-12-01 真实错绑实证：11-04 事故窗口 daemon 写进本仓的 `platform-scan.json`（specRoot=平台仓 workspace）在 pointer 被删后由本链恢复并三写重建 pointer 与 `-managed` 声明，`status` 直接解析进平台仓 spec 根。现于回填成功后、三写前调 `guardCrossRepoSpecRoot`（progress 卡同源函数，默认 fail-closed / env 逃生阀 / 函数内自 realpath）；进入该块的前提已是「命令行未传平台参数」（显式 `--spec-dir/--spec-root` 天然豁免）。恢复链通用 catch 加 `PointerUnreachableError` 穿透——守卫抛错以 exit 1 状态保护阻断渲染，不被误包装为「平台模式参数文件读取失败」exit 2。**运维教训**：错绑持久源是三件套（`.sillyspec-platform.json` / `.sillyspec-platform-managed` / `.runtime/platform-scan.json`），单删指针会被恢复链重建，须一并删；根因在 daemon `sweepSpecJunctionsAfterWorktreeRemoval`（multi-agent-platform 仓 `sillyhub-daemon/src/host-fs/misc-ops.ts`，分身清理后 junction 一律还原到 `<workdir>/.sillyspec` 不校验 workspace 主仓）——CLI 守卫拒写不拒绑，根因另开变更。

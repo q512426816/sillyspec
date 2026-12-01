@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: progress
 author: qinyi
 created_at: 2026-08-16T19:05:00+08:00
-updated_at: 2026-09-02T11:20:00+08:00
+updated_at: 2026-12-01T09:10:00+08:00
 ---
 
 # progress
@@ -66,3 +66,7 @@ changes 表 v6 加 `owner_session` 列（NULL=无主——存量行迁移后任�
 平台同步投影扩列（D-005@v1）：`serializeForSync` changes 投影加 `owner_session`（NULL=无主随 payload 带出，平台消费端不强制）；`import()` 侧回写容错（payload 含该列才写）。接线点（apply/cleanup/assess/归档/quick 链）归 cli-entry / runtime / worktree 卡登记。
 
 - 2026-09-23-watcher-preview-progress：六读点 authority 保险丝（'cli' OR NULL）+权威 upsert 归章（INSERT/DO UPDATE 显式 'cli'）+serializeForSync 权威视图渲染（watcher 行按 pending CASE 投影，载荷逐字节一致 D-007）+readPreviewProgress 导出。测试锚 test/preview-migration / preview-gate-isolation。
+
+## 跨仓 spec 根守卫（2026-12-01-knowledge-backflow-guard）
+
+`resolvePlatformSpecDir` pointer 分支末尾（realpath 坍缩后）调 `guardCrossRepoSpecRoot(cwd, specRoot, pointerPath)`（导出，run/command.js 恢复链同源复用）：解析出的 specRoot 的 git 根与 cwd 的 git 根均存在且不同 → 默认抛 `CrossRepoSpecRootError`（继承 `PointerUnreachableError` 不覆写 name，顶层 catch 按 name 渲染 exit 1，message 含两仓路径 + junction 核对 / `platform pointer --cleanup` / 逃生阀三项指引）；env `SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT` ∈ {1,true,yes}（`crossRepoEscapeHatchOn`，大小写不敏感）降为 2026-11-04 版 warn 文案逐字放行。同仓 / 任一侧无 .git（裸快照）/ 显式 `--spec-dir` 三形态零告警零阻断。守卫函数内自 realpath：runCommand 回填的是 daemon junction 路径（`~/.sillyhub/daemon/specs/<wsId>`），`gitRootOf` 沿其向上不穿透 junction 恒 null → 不自 realpath 则静默放行（2026-12-01 真实错绑 E2E 实证）。supersede 2026-11-04-junction-guard-rename-content D-001@v1「只告警不阻断」：warn 的消费者是 agent 会话，agent 不会停下裁决；11-02～11-04 跨工作区污染事故（daemon 分身清理后 junction 还原错仓，平台仓 4 个变更写入 sillyspec 仓）为实证。测试 test/junction-guard-rename-content.test.mjs T1/T1a/T1b/T1c/T1d。

@@ -269,3 +269,36 @@ created_at: 2026-10-13T16:20:31.476Z
   confirmed_at: null
   source_change: 2026-11-30-complete-write-cas
   status: active
+
+## FR-progress-014 定位流入通道（哪个命令/配置/后台任务在把平台仓变更写进本仓 changes/ 与 sillyspec.db），给出证据（日志/代码路径）
+变更：2026-12-01-knowledge-backflow-guard
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-backflow-guard/requirements.md#FR-01
+最近确认：3e92b574cf5e08fa451080235bb5e8428e1a7f6a
+
+## FR-progress-015 该通道在本仓被关闭或加仓归属过滤，且不影响本仓自身变更的正常同步
+变更：2026-12-01-knowledge-backflow-guard
+状态：active
+摘要：跨仓错绑默认阻断；逃生阀降告警；三零形态不变；runCommand 恢复链（真 CLI）
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-backflow-guard/requirements.md#FR-02
+最近确认：3e92b574cf5e08fa451080235bb5e8428e1a7f6a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-knowledge-backflow-guard:flow:测试绑定FR-02
+  tests: test/junction-guard-rename-content.test.mjs「T1 跨仓错绑默认阻断（抛 PointerUnreachableError 子类）/T1a 逃生阀 env 降 warn 返回值不变/T1b 同仓·无git·显式specDir 三零形态/T1c junction 路径形态 guard 内 realpath/T1d 真 CLI runCommand 恢复链级 E2E」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-knowledge-backflow-guard
+  status: active
+
+## FR-progress-016 闭后复跑 sillyspec status 不再出现「本地无目录」的平台变更
+变更：2026-12-01-knowledge-backflow-guard
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-backflow-guard/requirements.md#FR-03
+最近确认：3e92b574cf5e08fa451080235bb5e8428e1a7f6a

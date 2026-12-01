@@ -33,7 +33,7 @@ import { runStage } from './stage.js'
 import { sanitizeDesc, deriveShortChangeTitle } from '../quicklog.js'
 // 变更身份行单一来源（2026-11-15-change-key-visibility）：净新建与 brainstorm 自动创建两处接线
 import { renderChangeIdentityLine } from '../change-identity.js'
-import { ProgressManager, resolveSessionIdentity } from '../progress.js'
+import { ProgressManager, resolveSessionIdentity, guardCrossRepoSpecRoot } from '../progress.js'
 import { validateChangeExists, checkTransition } from '../stage-contract.js'
 import { READONLY_AUXILIARY_STAGES } from '../constants.js'
 import { stageRegistry, auxiliaryStages } from '../stages/index.js'
@@ -501,8 +501,20 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
           }
           // 恢复成功：更新 specRoot（初始值可能是 cwd/.sillyspec，恢复后应为真实 specDir）
           specRoot = platformOpts.specRoot || specRoot
+          // 跨仓 spec 根守卫（2026-12-01-knowledge-backflow-guard FR-02，与 resolvePlatformSpecDir
+          // 入口同源单一函数）：runCommand 有独立恢复链（pointer / platform-scan.json 主文件）不经
+          // progress.js，不在此封堵则错绑 specRoot 畅通无阻——2026-12-01 实证：11-04 事故窗口 daemon
+          // 写进本仓的 platform-scan.json（specRoot=b97f8231 平台仓 workspace）在 pointer 被删后由本链
+          // 恢复并三写重建，本仓 `status` 直接解析进平台仓 spec 根。进入本块的前提已是「命令行未传
+          // 平台参数」（显式 --spec-dir/--spec-root 天然豁免，用户意志），回填值跨仓 ≠ 用户意志 → 默认
+          // fail-closed；env SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT 真值降 warn 放行。
+          guardCrossRepoSpecRoot(cwd, platformOpts.specRoot, platformPointer)
         }
       } catch (e) {
+        // 跨仓守卫错误穿透（2026-12-01-knowledge-backflow-guard）：guardCrossRepoSpecRoot 在本
+        // try 内抛出，属「状态保护阻断」（顶层 catch 按 PointerUnreachableError 渲染 exit 1）而非
+        // 「文件读取失败」（exit 2 + 文件损坏文案）——原样上抛，不被下方通用环境错文案误导。
+        if (e?.name === 'PointerUnreachableError') throw e
         console.error(`❌ 平台模式参数文件读取失败: ${platformOptsFile}`)
         console.error(`   错误: ${e.message}`)
         console.error('   可能原因：文件损坏')

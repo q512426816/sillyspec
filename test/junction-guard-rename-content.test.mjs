@@ -1,15 +1,18 @@
 // 2026-11-04-junction-guard-rename-content——两护栏：跨仓错绑告警（FR-01）与 rename op
 // 带内容（FR-02）。背景：2026-11-04 跨工作区污染事故（平台 workspace junction 错绑
 // sillyspec 仓，CLI 忠实跟随零提示）+ 归档 rename 无内容被服务端 422 拒整批（5 连败）。
+// 2026-12-01-knowledge-backflow-guard FR-02：跨仓告警升级默认 fail-closed（supersede 11-04
+// D-001@v1）——T1 改阻断断言，T1a 逃生阀 env 降 warn，T1b 三零形态逐字保留。
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 
 const root = join(fileURLToPath(import.meta.url), '..', '..')
-const { resolvePlatformSpecDir } = await import(pathToFileURL(join(root, 'src', 'progress.js')).href)
+const { resolvePlatformSpecDir, guardCrossRepoSpecRoot, crossRepoEscapeHatchOn } = await import(pathToFileURL(join(root, 'src', 'progress.js')).href)
 const { computeSpecOps } = await import(pathToFileURL(join(root, 'src', 'spec-sync.js')).href)
 
 let passed = 0, failed = 0
@@ -38,25 +41,53 @@ function mkRepo(name) {
   return d
 }
 
-// ── FR-01：跨仓告警 / 三零告警 ──
-console.log('\n=== T1: 跨仓错绑告警 ===')
+// ── FR-01（11-04 告警）→ 2026-12-01-knowledge-backflow-guard FR-02 升级：跨仓默认阻断 / 逃生阀降 warn / 三零形态 ──
+console.log('\n=== T1: 跨仓错绑默认阻断（fail-closed） ===')
 {
   const repoA = mkRepo('a')
   const repoB = mkRepo('b')
+  const pointer = join(repoA, '.sillyspec-platform.json')
   try {
     // 事故形态：仓 A 的 pointer 直接指向仓 B 的 .sillyspec（junction 已被 realpath 坍缩的等价形态）
-    const pointer = join(repoA, '.sillyspec-platform.json')
     writeFileSync(pointer, JSON.stringify({ specRoot: join(repoB, '.sillyspec'), workspaceId: null }))
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
+    let thrown = null
     let resolved = ''
-    let warns = captureWarn(() => { resolved = resolvePlatformSpecDir(repoA) })
-    ok(warns.includes('不同 git 仓'), `跨仓告警触发（实得 warn：${warns.slice(0, 60)}…）`)
-    ok(warns.includes('junction') && warns.includes('pointer --cleanup'), '告警含修复指引')
-    ok(resolved === join(repoB, '.sillyspec'), '返回值不受告警影响（不阻断）')
+    captureWarn(() => {
+      try { resolved = resolvePlatformSpecDir(repoA) } catch (e) { thrown = e }
+    })
+    ok(thrown !== null, '默认抛错（不再 warn 放行）')
+    ok(thrown?.name === 'PointerUnreachableError', 'name 保持父类 PointerUnreachableError（顶层 catch 按 name 渲染，不落 stack noise）')
+    ok(/不同 git 仓/.test(thrown?.message ?? ''), 'message 含「不同 git 仓」')
+    ok(thrown?.message?.includes(repoA) && thrown?.message?.includes(repoB), 'message 含两仓路径')
+    ok(thrown?.message?.includes('junction') && thrown?.message?.includes('pointer --cleanup'), 'message 含 junction 核对与 pointer --cleanup 修复指引')
+    ok(thrown?.message?.includes('SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT'), 'message 含逃生阀指引')
+    ok(thrown?.cwdRoot === repoA && thrown?.specRootGit === repoB, '错误实例携带 cwdRoot / specRootGit 字段')
+    ok(resolved === '', '未返回解析结果（零副作用退出）')
 
+    console.log('\n=== T1a: 逃生阀 env 降 warn 放行（临时跨仓只读诉求） ===')
+    for (const v of ['1', 'true', 'YES']) {
+      process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT = v
+      resolved = ''
+      const warns = captureWarn(() => { resolved = resolvePlatformSpecDir(repoA) })
+      ok(warns.includes('不同 git 仓') && warns.includes('junction') && warns.includes('pointer --cleanup'), `env=${v}：跨仓告警文案逐字保留`)
+      ok(resolved === join(repoB, '.sillyspec'), `env=${v}：返回值不受告警影响（放行）`)
+    }
+    // 非真值不放行
+    process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT = '0'
+    thrown = null
+    captureWarn(() => { try { resolvePlatformSpecDir(repoA) } catch (e) { thrown = e } })
+    ok(thrown?.name === 'PointerUnreachableError', 'env=0 非真值 → 仍阻断')
+    // 真值判定函数直测（钉死大小写不敏感 + 非真值集合）
+    ok(['1', 'true', 'TRUE', 'Yes', ' yes '].every(v => crossRepoEscapeHatchOn({ SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT: v })), 'crossRepoEscapeHatchOn：1/true/yes 大小写不敏感且容忍空白')
+    ok(['', '0', 'false', 'no', 'on'].every(v => !crossRepoEscapeHatchOn({ SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT: v })) && !crossRepoEscapeHatchOn({}), 'crossRepoEscapeHatchOn：空/0/false/no/on/未设 均非真值')
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
+
+    console.log('\n=== T1b: 同仓 / 无 git / 显式 specDir 三零形态（逐字保留） ===')
     // 同仓：pointer 指回本仓 .sillyspec
     writeFileSync(pointer, JSON.stringify({ specRoot: join(repoA, '.sillyspec') }))
-    warns = captureWarn(() => resolvePlatformSpecDir(repoA))
-    ok(!warns.includes('不同 git 仓'), '同仓零告警')
+    let warns = captureWarn(() => resolvePlatformSpecDir(repoA))
+    ok(!warns.includes('不同 git 仓'), '同仓零告警零阻断')
 
     // specRoot 无 .git（裸快照目录）——置系统 temp（无 .git 祖先；temp 指向警示文案不含断言词）
     const bare = join(tmpdir(), 'jgr-bare')
@@ -64,14 +95,70 @@ console.log('\n=== T1: 跨仓错绑告警 ===')
     mkdirSync(bare, { recursive: true })
     writeFileSync(pointer, JSON.stringify({ specRoot: bare }))
     warns = captureWarn(() => resolvePlatformSpecDir(repoA))
-    ok(!warns.includes('不同 git 仓'), 'specRoot 无 .git 零告警（gitRootOf 向上找不到 .git → 不比对）')
+    ok(!warns.includes('不同 git 仓'), 'specRoot 无 .git 零告警零阻断（gitRootOf 向上找不到 .git → 不比对）')
     rmSync(bare, { recursive: true, force: true })
 
-    // 显式 specDir：早返回不经告警
+    // 显式 specDir：早返回不经守卫
+    writeFileSync(pointer, JSON.stringify({ specRoot: join(repoB, '.sillyspec'), workspaceId: null }))
     warns = captureWarn(() => resolvePlatformSpecDir(repoA, join(repoB, '.sillyspec')))
-    ok(!warns.includes('不同 git 仓'), '显式 specDir 覆盖零告警（用户意志豁免）')
+    ok(!warns.includes('不同 git 仓'), '显式 specDir 覆盖零告警零阻断（用户意志豁免，跨仓形态亦放行）')
   } finally {
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
     rmSync(FIXTURE_ROOT, { recursive: true, force: true })
+  }
+}
+
+console.log('\n=== T1c: junction 路径形态（runCommand 回填 daemon junction 路径；guard 内 realpath 坍缩） ===')
+{
+  const repoA = mkRepo('a2')
+  const repoB = mkRepo('b2')
+  // 模拟 ~/.sillyhub/daemon/specs/<wsId> junction：链接本身无 .git 祖先，gitRootOf 沿其向上找不到仓
+  const link = join(FIXTURE_ROOT, 'ws-junction')
+  symlinkSync(join(repoB, '.sillyspec'), link, 'junction')
+  try {
+    const pointer = join(repoA, '.sillyspec-platform.json')
+    writeFileSync(pointer, JSON.stringify({ specRoot: link, workspaceId: null }))
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
+    let thrown = null
+    captureWarn(() => { try { resolvePlatformSpecDir(repoA) } catch (e) { thrown = e } })
+    ok(thrown?.name === 'PointerUnreachableError' && /不同 git 仓/.test(thrown?.message ?? ''), 'resolvePlatformSpecDir：junction 路径形态识别为跨仓并阻断')
+    ok(thrown?.message?.includes(repoB), 'message 的 specRoot 仓为 junction 真实目标仓（非链接路径）')
+    // runCommand 接入点形态：调用方传裸 junction 路径、不经 realpath——2026-12-01 E2E 实证此处曾静默放行
+    thrown = null
+    try { guardCrossRepoSpecRoot(repoA, link, pointer) } catch (e) { thrown = e }
+    ok(thrown?.name === 'PointerUnreachableError', 'guardCrossRepoSpecRoot 对裸 junction 路径同样阻断（函数内自 realpath，回归锚）')
+  } finally {
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
+    unlinkSync(link) // junction 只解链（rmSync recursive 会穿透删目标仓）
+    rmSync(FIXTURE_ROOT, { recursive: true, force: true })
+  }
+}
+
+console.log('\n=== T1d: runCommand 恢复链级 E2E（真 CLI status，pointer→他仓） ===')
+{
+  const repoA = mkRepo('a3')
+  const repoB = mkRepo('b3')
+  const pointer = join(repoA, '.sillyspec-platform.json')
+  writeFileSync(pointer, JSON.stringify({ specRoot: join(repoB, '.sillyspec'), workspaceId: null }))
+  const CLI = join(root, 'src', 'index.js')
+  // spawnSync 同时取 stdout/stderr（console.warn 走 stderr；execFileSync 成功路径只返回 stdout）
+  const runCli = (extraEnv = {}) => {
+    const r = spawnSync('node', [CLI, 'status'], { cwd: repoA, encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...extraEnv } })
+    return { rc: r.status ?? 1, out: String(r.stdout || '') + String(r.stderr || '') }
+  }
+  try {
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
+    const r1 = runCli()
+    ok(r1.rc === 1 && r1.out.includes('不同 git 仓') && r1.out.includes('拒绝写入他仓'), `真 CLI status 在 pointer→他仓形态下 exit 1 并打修复引导（rc=${r1.rc}）`)
+    ok(!r1.out.includes('平台模式参数文件读取失败'), '指针错误穿透恢复链通用 catch，不被误包装为「文件读取失败」exit 2')
+    const r2 = runCli({ SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT: '1' })
+    ok(r2.rc === 0 && r2.out.includes('不同 git 仓'), `逃生阀 env 下 exit 0 且打跨仓告警（rc=${r2.rc}）`)
+  } finally {
+    delete process.env.SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT
+    // status 子进程派生的后台 spec-sync 可能仍持有 fixture 句柄（Windows EBUSY）——best-effort 重试
+    for (let i = 0; i < 3; i++) {
+      try { rmSync(FIXTURE_ROOT, { recursive: true, force: true }); break } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300) }
+    }
   }
 }
 
