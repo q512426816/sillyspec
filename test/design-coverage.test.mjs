@@ -593,7 +593,7 @@ describe('validateDesignFileCoverage 跨仓分段（D-014）', () => {
 describe('纯模块文档清单自查（坑 2026-11-29-design-file-list-excludes-sillyspec-docs）', () => {
 // detectFileListSectionIssue 补 keepSillyspecDocs:true——dogfood 仓模块文档（.sillyspec/docs/**）
 // 作清单唯一路径时自查不再恒败（此前逼 agent 塞非 .sillyspec/ 路径绕行）。
-test('纯模块文档清单自查：.sillyspec/docs 路径有效，不再必败', () => {
+it('纯模块文档清单自查：.sillyspec/docs 路径有效，不再必败', () => {
   const d = mkdtempSync(join(tmpdir(), 'dfl-'))
   try {
     const design = join(d, 'design.md')
