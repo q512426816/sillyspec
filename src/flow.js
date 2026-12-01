@@ -3288,8 +3288,18 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   }
   appendTelemetry(reviewOutcome) // 成功收口（失败面已在各失败路径提前落账，appendTelemetry 单点）
 
+  // 2026-12-01-flow-done-archive-landing-semantics：终态行按归档落库实态条件渲染——
+  // repo 未落库时用「📦 已归档（半态）」替代「✅ flow done 完成」，根除 tail 消费的假成功。
+  // 提前读一次 docTracking / computeArchiveLanding（repo 才重算），供尾部 epilogue 复用。
+  const { value: docTracking } = readDocTrackingFromRepo(cwd)
+  let archiveLanding = null
+  if (docTracking === 'repo') {
+    const { computeArchiveLanding } = await import('./run/complete-handlers.js')
+    archiveLanding = computeArchiveLanding({ cwd, changeName: change })
+  }
   console.log(`📦 归档断点：全部子步完成，即将归档——agent 用 AskUserQuestion 把收口结果（子步清单+评审结论+验证回执）与选项（结束/处理遗留问题）呈现给用户。`)
-  console.log(`✅ flow done 完成（2/2 协议调用收口）：${change}——${SUBSTEPS.length} 子步 ${doneList.join('、')}；change 已归档注销。`)
+  const { renderFlowDoneTerminalLine } = await import('./run/flow-done-terminal.js')
+  console.log(renderFlowDoneTerminalLine({ change, subStepsLabel: `${SUBSTEPS.length} 子步 ${doneList.join('、')}`, docTracking, archiveLanded: archiveLanding ? archiveLanding.landed : null }))
   // Git 历史整理指引（2026-09-25-thin-freeze-git-hygiene）：多轮中间提交可压扁为单提交——审计
   // 真相在 change.patch（sha256 锚定）与归档产物，不依赖历史形态；baseline 在 change-patch.json。
   try {
@@ -3313,8 +3323,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // ——changes/ 面不跑 git 重算（computeArchiveLanding 短路，省 ls-tree/diff 子进程）；knowledge/docs
   // 面有暂存则保留落库指引（该面出口不因枚举消失——D-004@v2）。repo 值现行为逐字不变。
   try {
-    const { value: docTracking } = readDocTrackingFromRepo(cwd)
-    const { computeArchiveLanding, renderArchiveLandingEpilogue, renderDocTrackingEpilogue } = await import('./run/complete-handlers.js')
+    // docTracking / archiveLanding 已在终态行处读取计算（repo 才重算），此处复用，省 git 子进程。
+    const { renderArchiveLandingEpilogue, renderDocTrackingEpilogue } = await import('./run/complete-handlers.js')
     if (docTracking !== 'repo') {
       const stagedRaw = gitQuiet(cwd, ['diff', '--cached', '--name-status'])
       const cells = String(stagedRaw || '').split('\n').flatMap((l) => {
@@ -3326,7 +3336,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       })
       console.log(renderDocTrackingEpilogue({ docTracking, changeName: change, stagedKnowledgeCells: cells }))
     } else {
-      console.log(renderArchiveLandingEpilogue(computeArchiveLanding({ cwd, changeName: change })))
+      console.log(renderArchiveLandingEpilogue(archiveLanding))
     }
   } catch { /* 尾块 best-effort，不阻断协议面 */ }
   return { change, substeps: doneList }
