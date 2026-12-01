@@ -485,3 +485,12 @@ supersedes：D-009@v1
 文件：eslint.config.mjs, src/flow.js, test/_static-lint.mjs, test/check-syntax.mjs, test/lint-gate-undef.test.mjs
 最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
 理由：根因治理：本日审计 4 处 no-undef 长期存活的土壤是 lint 门（`node test/check-syntax.mjs` → `node --check`）结构上只做语法解析、不做作用域解析。方案：①仓内落 `eslint.config.mjs`（ESLint 9 flat config：error 级零误报小集——no-undef/no-const-assign/no-dupe-keys/no-unreachable/no-func-assign/no-dupe-args/no-self-assign/no-import-assign/no-class-assign/no-unsafe-finally + node globals 白名单；不引 eslint 依赖，npx 运行时拉取锁 9.39.5）；②check-syntax.mjs 在既有并行语法检查后加第二阶段 spawn `npx --yes eslint@9.39.5`——eslint exit 1（真违规）聚合为 lint 失败，exit ≥2 或 spawn error（工具不可用）warn 留痕跳过（与 local.yaml unavailable 键同语义的 fail-soft，网络/离线不误伤）；③`.sillyspec/local.yaml` `commands.lint` 从未配置（收口 lint 门一直空转留痕跳过）→ 写入 `node test/check-syntax.mjs`，收口实测门真正跑起来。顺手清零唯一存量命中（flow.js writeFlowState 冗余 `substeps: {}` 重复键，最后深合并键恒产出对象、删除行为等价）。
+
+## D-cli-entry-039@v1 2026-12-01-flow-done-archive-landing-semantics——- 根因（本变更负责的那半边）：`src/flow.js` 收口时无条件打印「✅ flow done 完成……change 已归档注销」，即便归档件尚未落库（r
+状态：implemented
+变更：2026-12-01-flow-done-archive-landing-semantics
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-01-flow-done-archive-landing-semantics/design.md
+文件：src/flow.js, src/run/flow-done-terminal.js, test/flow-done-terminal.test.mjs
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+理由：- 根因（本变更负责的那半边）：`src/flow.js` 收口时无条件打印「✅ flow done 完成……change 已归档注销」，即便归档件尚未落库（repo 模式）；尾部 epilogue 的 🚨 补救发生在 ✅ 之后，tail 消费（agent/人）得到假成功。修法：终态行改由纯函数 `renderFlowDoneTerminalLine` 渲染——repo 且未落库输出「📦 已归档（半态）」并指向尾部 🚨；repo 已落库与 platform/never 保持「✅ flow done 完成」。 - 分工（用户拍板）：`runArchiveChain` 13xx 段的 doc_tracking 分支（platform 抑制 🚨/命令、repo 命令前置 add）由并行变更 `2026-12-01-archive-epilogue-doctracking` 承担，本变更**不触碰 `src/run/complete-handlers.js`**，纯函数放独立新模块 `src/run/flow-done-terminal.js` 以零冲突。 - `flow.js` 提前读一次 `docTracking` 与 `computeArchiveLanding`（repo 才重算），终态行与尾部 epilogue 复用同一快照，避免重复 git 子进程。

@@ -13568,3 +13568,74 @@ superseded_by：FR-core-engine-142
 - 场景：主路径 — Given 配置写入；When flow done 收口；Then lint 实测门跑 `node test/check-syntax.mjs` 并以其退出码为门。
 全文：.sillyspec/changes/archive/2026-11-30-lint-undef-gate/requirements.md#FR-04
 最近确认：d13cda517292d2b2a5b827dc33e3c092634c95a1
+
+## FR-cli-entry-723 repo 模式未落库时终态不再无条件输出「✅ flow done 完成……change 已归档注销」，改为「已归档待提交（半态）」并保留手工提交命令与后果提示
+变更：2026-12-01-flow-done-archive-landing-semantics
+状态：active
+摘要：repo 未落库；repo 已落库；platform/never
+全文：.sillyspec/changes/archive/2026-12-01-flow-done-archive-landing-semantics/requirements.md#FR-01
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-flow-done-archive-landing-semantics:flow:测试绑定FR-01
+  tests: test/flow-done-terminal.test.mjs「renderFlowDoneTerminalLine：repo 未落库半态 / repo 已落库 ✅ / platform ✅」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-flow-done-archive-landing-semantics
+  status: active
+
+## FR-cli-entry-724 doc_tracking 为 platform/never 时 runArchiveChain 不再打印「归档提交未落库」🚨（changes 不入库为设计态），repo 模式保留该告警
+变更：2026-12-01-flow-done-archive-landing-semantics
+状态：active
+摘要：移交
+全文：.sillyspec/changes/archive/2026-12-01-flow-done-archive-landing-semantics/requirements.md#FR-02
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+## FR-cli-entry-725 未落库的半态提示统一出现在输出最后可见内容，消除「中段 🚨 + 后置 ✅」劈裂
+变更：2026-12-01-flow-done-archive-landing-semantics
+状态：active
+摘要：终态行去假成功
+全文：.sillyspec/changes/archive/2026-12-01-flow-done-archive-landing-semantics/requirements.md#FR-03
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-flow-done-archive-landing-semantics:flow:测试绑定FR-03
+  tests: test/flow-done-terminal.test.mjs「repo 未落库终态行不含「✅ flow done 完成」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-flow-done-archive-landing-semantics
+  status: active
+
+## FR-cli-entry-726 flow done 退出码在归档未落库时仍为 0（不推翻 FR-core-engine-283）
+变更：2026-12-01-flow-done-archive-landing-semantics
+状态：active
+摘要：未落库仍 exit 0
+全文：.sillyspec/changes/archive/2026-12-01-flow-done-archive-landing-semantics/requirements.md#FR-04
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+## FR-cli-entry-727 新增测试覆盖 repo/platform 两模式的终态渲染与 13xx 段抑制，既有 archive-landing-epilogue 与 archive-commit-suggest-race 测试全绿
+变更：2026-12-01-flow-done-archive-landing-semantics
+状态：active
+摘要：终态三态覆盖
+全文：.sillyspec/changes/archive/2026-12-01-flow-done-archive-landing-semantics/requirements.md#FR-05
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-flow-done-archive-landing-semantics:flow:测试绑定FR-05
+  tests: test/archive-commit-suggest-race.test.mjs | test/archive-landing-epilogue.test.mjs | test/flow-done-terminal.test.mjs「三态覆盖」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-flow-done-archive-landing-semantics
+  status: active

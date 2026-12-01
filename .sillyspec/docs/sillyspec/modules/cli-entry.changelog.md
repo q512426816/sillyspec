@@ -141,3 +141,5 @@
 | 2026-11-30 | 2026-11-30-failsoft-undef-fixes | 修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto… |
 | 2026-11-30 | 2026-11-30-git-read-failclosed | 门禁读侧 git 失败改不可判定不放行；审计遗留：gitQuiet() // '' 把 git 失败… |
 | 2026-11-30 | 2026-11-30-lint-undef-gate | lint 门纳入 ESLint 未声明变量检测；根因治理：本日审计 4 处 no-undef 存活的… |
+| 2026-12-01 | 2026-12-01-flow-done-archive-landing-semantics | 修正 flow done 归档未落库的假成功输出 |
+| 2026-12-01 | 2026-12-02-land-two-pitfall-fixes | 落库两处坑修与漏交回归测试 |
