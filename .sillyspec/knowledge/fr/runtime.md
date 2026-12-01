@@ -3030,3 +3030,79 @@ superseded_by：FR-cli-entry-102
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-11-30-archive-impact-table-warning/requirements.md#FR-04
 最近确认：8843e3f24f4798ea5b7db838109c4a1a78de4b79
+
+## FR-runtime-176 platform/never 模式下 runArchiveChain 尾部不再输出「归档目录已进暂存区（A/R）」与归档 commit 命令，改为如实说明「归档件未入库（doc_tracking=platform），如需入库请设 repo 或显式 add」
+变更：2026-12-01-archive-epilogue-doctracking
+状态：active
+摘要：platform 模式归档收尾
+全文：.sillyspec/changes/archive/2026-12-01-archive-epilogue-doctracking/requirements.md#FR-01
+最近确认：79f2ba4b2a101b58a3be33000afb5fbc7fb479f8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-archive-epilogue-doctracking:flow:测试绑定FR-01
+  tests: test/archive-commit-hint-doctracking.test.mjs「platform/never 不输出 A/R 与归档 commit 命令」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-archive-epilogue-doctracking
+  status: active
+
+## FR-runtime-177 platform/never 模式下 knowledge/docs 蒸馏面已暂存时保留落库指引
+变更：2026-12-01-archive-epilogue-doctracking
+状态：active
+摘要：platform 模式含蒸馏产物；platform 模式无蒸馏产物
+全文：.sillyspec/changes/archive/2026-12-01-archive-epilogue-doctracking/requirements.md#FR-02
+最近确认：79f2ba4b2a101b58a3be33000afb5fbc7fb479f8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-archive-epilogue-doctracking:flow:测试绑定FR-02
+  tests: test/archive-commit-hint-doctracking.test.mjs「platform 蒸馏面已暂存保留落库指引」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-archive-epilogue-doctracking
+  status: active
+
+## FR-runtime-178 repo 模式下归档路径确在暂存区才断言 A/R；归档目录 untracked 时输出含前置 git add 的 commit 命令，照抄可执行不 fatal
+变更：2026-12-01-archive-epilogue-doctracking
+状态：active
+摘要：repo 已暂存未落库；repo 归档未暂存
+全文：.sillyspec/changes/archive/2026-12-01-archive-epilogue-doctracking/requirements.md#FR-03
+最近确认：79f2ba4b2a101b58a3be33000afb5fbc7fb479f8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-archive-epilogue-doctracking:flow:测试绑定FR-03
+  tests: test/archive-commit-hint-doctracking.test.mjs「repo 已暂存断言 A/R」 | test/archive-commit-hint-doctracking.test.mjs「repo 归档 untracked 前置 git add」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-archive-epilogue-doctracking
+  status: active
+
+## FR-runtime-179 新增或更新测试覆盖 platform 与 repo 两分支文案与命令构成
+变更：2026-12-01-archive-epilogue-doctracking
+状态：active
+摘要：两分支测试
+全文：.sillyspec/changes/archive/2026-12-01-archive-epilogue-doctracking/requirements.md#FR-04
+最近确认：79f2ba4b2a101b58a3be33000afb5fbc7fb479f8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-archive-epilogue-doctracking:flow:测试绑定FR-04
+  tests: test/archive-commit-hint-doctracking.test.mjs「全量覆盖两分支」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-archive-epilogue-doctracking
+  status: active
