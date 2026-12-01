@@ -12,3 +12,4 @@
 | 2026-10-23 | 2026-10-23-review-inline-dispatch | 评审派发平台通道单调用化 |
 | 2026-11-21 | 2026-11-21-shadow-dispatch-form-respect | 免评审形态收口不再自动派影子审查 |
 | 2026-11-30 | 2026-11-30-review-dispatch-extract-grace | 2026-11-30 实证——平台 worker status=completed 后 get_wo… |
+| 2026-12-01 | 2026-11-13-review-dispatch-origin-session | 审查派发带会话锚点，平台会话页可见进度 |

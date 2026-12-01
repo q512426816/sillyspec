@@ -143,3 +143,4 @@
 | 2026-11-30 | 2026-11-30-lint-undef-gate | lint 门纳入 ESLint 未声明变量检测；根因治理：本日审计 4 处 no-undef 存活的… |
 | 2026-12-01 | 2026-12-01-flow-done-archive-landing-semantics | 修正 flow done 归档未落库的假成功输出 |
 | 2026-12-01 | 2026-12-02-land-two-pitfall-fixes | 落库两处坑修与漏交回归测试 |
+| 2026-12-01 | 2026-12-01-flow-reject-platform-sync | flow reject 补平台终态上行；上轮实证工具面缺口：flow reject 只写本地 flo… |

@@ -18,3 +18,4 @@
 | 2026-10-21 | 2026-10-21-review-dispatch-answer-salvage | 修独立评审回收链：answer 原文兜底 |
 | 2026-11-28 | 2026-11-28-spec-downstream-write-arbitration | spec 树下行覆盖加本地优先仲裁 |
 | 2026-11-30 | 2026-11-30-sync-localdirty-null-base | pull 脏度谓词兼容无同步基线 |
+| 2026-12-01 | 2026-11-13-review-dispatch-origin-session | 审查派发带会话锚点，平台会话页可见进度 |
