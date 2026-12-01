@@ -26,14 +26,12 @@ input: >-
 autopilot: false
 prestage_ack: true
 baseline_commit: df408e6884d4a7ba1acc19503fc53947e5871d84
-updatedAt: '2026-11-03T03:02:19.823Z'
+updatedAt: '2026-12-01T11:29:33.272Z'
 baseline_sha256: ab96c42589416a21e0741f956465ec6bd22cd2a7c97bfa0154b971e8a203ebce
 spec_approved: false
 spec_rejected: true
-spec_rejected_at: '2026-11-03T03:02:19.821Z'
-spec_rejected_reason: >-
-  误锚仓：平台指针 .sillyspec-platform.json 将 specRoot 解析到 daemon b97f8231（sillyspec CLI 仓 junction），变更应锚定
-  multi-agent-platform；立即以显式 --spec-dir 重立
+spec_rejected_at: '2026-12-01T11:29:33.268Z'
+spec_rejected_reason: 目标对象 propose 命令已退役（propose 已废弃重定向 brainstorm），FR-01/03 的加固前提不存在；变更自 2026-11-03 立项后 design 未填、未批准、零任务推进，废弃留痕
 spec_rejected_by: anon@DESKTOP-HJ0AM09
 spec_rejected_superseded_at: null
 

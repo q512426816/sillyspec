@@ -26,14 +26,14 @@ input: >-
 autopilot: false
 prestage_ack: true
 baseline_commit: 326f2942a944fbbf347fda2c6dbd20d28843a624
-updatedAt: '2026-11-03T23:23:40.621Z'
+updatedAt: '2026-12-01T11:29:42.249Z'
 baseline_sha256: 3852105a0a05dff9aa7dcce419781397839ac3598967b3f02ffc62aac4fa010f
 spec_approved: false
 spec_rejected: true
-spec_rejected_at: '2026-11-03T23:23:40.619Z'
+spec_rejected_at: '2026-12-01T11:29:42.247Z'
 spec_rejected_reason: >-
-  无增量交付：竞态缺陷已被并行变更在 326f2942a 修复（fireTurnActivityWatchdog 在 await interrupt 后二次复核双守卫 + 回归用例锁定，评审 P2 同源发现）；本会话独立复跑
-  turn-activity-watchdog 测试组 16/16 全绿验证成立，勿重复实现
-spec_rejected_by: zcode-watchdog-race-fix
+  目标 fireTurnActivityWatchdog 在平台仓 multi-agent-platform 而非本仓——本变更系 junction 错绑窗口平台仓变更流入本仓进度库的残留（其平台侧归档件已随 3e92b574
+  作为跨仓污染清理）；本仓零实现前提，废弃留痕，工作归平台仓
+spec_rejected_by: anon@DESKTOP-HJ0AM09
 spec_rejected_superseded_at: null
 

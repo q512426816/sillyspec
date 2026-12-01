@@ -26,15 +26,12 @@ input: >-
 autopilot: false
 prestage_ack: true
 baseline_commit: 63d3ff266d8f7974e916f8b12b47705cce6019d0
-updatedAt: '2026-11-04T02:56:42.931Z'
+updatedAt: '2026-12-01T11:29:53.389Z'
 baseline_sha256: 6540aee5e93024c60e4c69dc9fee81cf455b075e03f010d32544d64e9654a981
 spec_approved: false
 spec_rejected: true
-spec_rejected_at: '2026-11-04T02:56:42.928Z'
-spec_rejected_reason: >-
-  CLI 仓归属解析故障：cwd=multi-agent-platform 跑 flow start，变更目录被建到 sillyspec 仓（baseline_commit 锚的却是主仓 HEAD 63d3ff266）。目标交付文件
-  deploy/.env 在 multi-agent-platform 仓，变更材料错仓会导致 sync 污染（11-03 起同机制已污染 b97f8231，证据见平台侧确诊）。废弃本变更，deploy/.env 清理改由主仓显式
-  pathspec 提交手工执行并留痕，待 CLI 仓解析修复后无需重建。
-spec_rejected_by: platform-ws-cleanup-20261104
+spec_rejected_at: '2026-12-01T11:29:53.350Z'
+spec_rejected_reason: 目标 deploy/.env 在平台仓 multi-agent-platform 而非本仓（本仓无 deploy/ 目录）——junction 错绑窗口平台仓变更流入本仓进度库的残留；本仓零实现前提，废弃留痕，工作归平台仓
+spec_rejected_by: anon@DESKTOP-HJ0AM09
 spec_rejected_superseded_at: null
 
