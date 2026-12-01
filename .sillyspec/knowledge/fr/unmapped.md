@@ -8,15 +8,6 @@ author: sillyspec-fr-index
 > 不进注入/查重/测试门比对面（既有行为不变），条目仅供 knowledge search 检索与人工翻阅。
 > 机械可判域的 98 条已迁 daemon（ID 不换号）；后续归档流程与 redomain 通道持续收编新增存量。
 
-## FR-unmapped-001 普通项目可创建 Workspace
-变更：2026-05-27-platform-native-sillyspec
-状态：active
-摘要：默认场景
-场景正文：
-- 场景：默认场景 — Given 用户输入一个存在的普通代码目录 目标目录已存在 `.sillyspec`；When 用户执行 workspace scan 并创建 workspace 用户创建 workspace；Then 平台创建 workspace，`status=active`，不因缺少 `.sillyspec` 阻断 平台展示导入、镜像、忽略仓库规范三种选择
-全文：.sillyspec/changes/archive/2026-05-27-platform-native-sillyspec/requirements.md#FR-01
-最近确认：c0af692c7
-
 ## FR-unmapped-714 现有测试不回归
 变更：workspace-spec-root-managed-p0
 状态：active
@@ -72,3 +63,29 @@ author: sillyspec-fr-index
 摘要：提交面核对
 全文：.sillyspec/changes/archive/2026-11-14-module-cards-wait-ask-note/requirements.md#FR-04
 最近确认：cda8a621816bbfb38a813e6cc1e3a263eff497ff
+
+## FR-agent-001 .agents/skills/deploy/SKILL.md 存在且含五步链+坑清单速查表，frontmatter name/description 合规
+变更：2026-11-04-deploy-skill
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-04-deploy-skill/requirements.md#FR-01
+最近确认：5dfc97d629982c4f0a9875c9be08e077959201e2
+
+## FR-agent-002 不影响交付面（shipped-hygiene 扫描面不含 .agents）与既有测试
+变更：2026-11-04-deploy-skill
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-04-deploy-skill/requirements.md#FR-02
+最近确认：5dfc97d629982c4f0a9875c9be08e077959201e2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-04-deploy-skill:flow:测试绑定FR-02
+  tests: test/prompt-golden.test.mjs「stage 提示词金档比对」 | test/shipped-hygiene.test.mjs「交付面无开发物料」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-04-deploy-skill
+  status: active

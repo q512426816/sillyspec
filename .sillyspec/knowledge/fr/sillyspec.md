@@ -9,16 +9,6 @@ created_at: 2026-10-08T02:26:08.643Z
 > superseded 条目保留供取代链回溯；brainstorm 注入默认只给 active。
 > 模块卡：modules/sillyspec.md（域=模块 id 同构；行为条目↔模块契约互跳）
 
-## FR-auto-sillyspec-001 known-issues 观察项登记
-变更：2026-09-16-background-task-grace-timeout
-状态：active
-摘要：默认场景
-依据决策：D-001@v1
-场景正文：
-- 场景：默认场景 — Given hasBackgroundTaskGrace 无界宽限风险已被 R-01 接受但暴露差未文档化；When 本变更收尾（quick --linked-changes 落盘）；Then .sillyspec/knowledge/known-issues.md 新增观察项，含四要素：暴露差（stale-flip 60min 有界 vs bg-ta
-全文：.sillyspec/changes/archive/2026-09-16-background-task-grace-timeout/requirements.md#FR-01
-最近确认：83b402f6b
-
 ## FR-auto-sillyspec-002 test/state-machine-guards.test.mjs 全绿（1a 守卫恢复拦截）
 变更：2026-09-27-pushgate-birth-tests-sync
 状态：active

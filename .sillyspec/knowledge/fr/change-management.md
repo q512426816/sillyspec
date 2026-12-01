@@ -525,3 +525,52 @@ created_at: 2026-09-27T13:23:17.271Z
 摘要：grep 零命中验证
 全文：.sillyspec/changes/archive/2026-11-30-verify-retire-test-debt/requirements.md#FR-04
 最近确认：6568a3cf5ace86b37c5c3137378f81ff9e0962e7
+
+## FR-change-management-028 .sillyspec/projects/ 仅剩 sillyspec.yaml
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-01
+最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-029 .sillyspec/docs/ 仅剩 sillyspec/ 目录，文件数与清理前一致（63）
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径；M 状态文件
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-02
+最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-030 knowledge/decisions 不再含 backend/frontend/sillyhub-daemon/admin/auth/workspace 等平台域文件，knowledge/fr 同理（36 份平台域文件清零）
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-03
+最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-031 knowledge validate 零 error；knowledge graph summary 的 project 节点 = 1
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-04
+最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-032 local.yaml 不含 test_knowledge_search.py / page.test.tsx 等平台仓 known_failures
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-05
+最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-033 删除前散落在平台域文件中的本仓条目（deploy-skill / change-events-r11 等）已迁出到本仓域，不随文件丢失
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-06
+最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-034 knowledge/conventions.md 与 knowledge/patterns.md 替换为空骨架（用户裁决 2026-12-01）
+变更：2026-12-01-knowledge-decontam
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-07
+最近确认：e41413e87f24f707211aff48330c8353c8861981
