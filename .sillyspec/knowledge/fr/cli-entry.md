@@ -13772,3 +13772,60 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-11-24-token-commit-change-dir-attribution
   status: active
+
+## FR-cli-entry-735 cmdFlowReject 落盘留痕输出后触发 await triggerSync(cwd, change)（best-effort try-catch 包裹，失败不阻断 reject 协议面）——flow.js 达到 start/done/reject 三处接线
+变更：2026-12-01-flow-reject-platform-sync
+状态：active
+摘要：主路径；平台不可达
+全文：.sillyspec/changes/archive/2026-12-01-flow-reject-platform-sync/requirements.md#FR-01
+最近确认：155b67dd01ecc4f33ae6cd22962830f096a9d85a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-flow-reject-platform-sync:flow:测试绑定FR-01
+  tests: test/flow-protocol.test.mjs「⑦ 平台同步接线登记钉：flow start 与 flow done 尾部各一次 triggerSync（文本级，防回潮）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-flow-reject-platform-sync
+  status: active
+
+## FR-cli-entry-736 flow-protocol.test.mjs「⑦ 平台同步接线登记钉」断言升级为三处计数防回潮
+变更：2026-12-01-flow-reject-platform-sync
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-flow-reject-platform-sync/requirements.md#FR-02
+最近确认：155b67dd01ecc4f33ae6cd22962830f096a9d85a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-flow-reject-platform-sync:flow:测试绑定FR-02
+  tests: test/flow-protocol.test.mjs「⑦ 平台同步接线登记钉：flow start 与 flow done 尾部各一次 triggerSync（文本级，防回潮）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-flow-reject-platform-sync
+  status: active
+
+## FR-cli-entry-737 既有 reject 行为零变化
+变更：2026-12-01-flow-reject-platform-sync
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-01-flow-reject-platform-sync/requirements.md#FR-03
+最近确认：155b67dd01ecc4f33ae6cd22962830f096a9d85a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-flow-reject-platform-sync:flow:测试绑定FR-03
+  tests: test/cli-rejection-matrix.test.mjs | test/pitfall-rejected-fields.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-flow-reject-platform-sync
+  status: active

@@ -564,10 +564,12 @@ test('㉑ 平台指针恢复 + 清晰度门格式样例', () => {
   rmSync(cwd2, { recursive: true, force: true })
 })
 
-test('⑦ 平台同步接线登记钉：flow start 与 flow done 尾部各一次 triggerSync（文本级，防回潮）', () => {
+test('⑦ 平台同步接线登记钉：flow start / flow done / flow reject 尾部各一次 triggerSync（文本级，防回潮）', () => {
   const src = readFileSync(join(ROOT, 'src', 'flow.js'), 'utf8')
   const hits = src.split('await triggerSync(cwd, change)').length - 1
-  assert.ok(hits >= 2, `flow.js 应在 start/done 两处尾部触发 triggerSync（实际 ${hits} 处）`)
+  // reject 也须接线（2026-12-01-flow-reject-platform-sync）：rejected 目录态不在终态补推枚举
+  // （collectTerminalSyncPending 只认 archived/deleted），漏接线则平台镜像滞留旧阶段
+  assert.ok(hits >= 3, `flow.js 应在 start/done/reject 三处尾部触发 triggerSync（实际 ${hits} 处）`)
 })
 
 test('⑱ --freeze-dirty 显式声明入冻 + 归档 git 整理指引', () => {

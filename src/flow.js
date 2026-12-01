@@ -3588,6 +3588,11 @@ async function cmdFlowReject({ change, cwd, specBase, reason }) {
   console.log(`   理由：${reasonText}｜操作者：${rejectedBy}｜时间：${at}`)
   console.log(`   既有批准已撤销（spec_approved=false）——flow done 断点机器门将重新拦收。`)
   console.log(`   用户重新确认后批准须显式通道：flow approve --change ${change} --user-confirmed（agent 自批则 --self-approved 如实声明）`)
+  // 平台终态上行（2026-12-01-flow-reject-platform-sync）：rejected 目录态不在终态补推枚举
+  // （collectTerminalSyncPending 只认 archived/deleted——rejected 变更目录仍在 changes/ 下），
+  // 漏接线则平台镜像滞留旧阶段（2026-12-01 实证：4 个 reject 后均需手动 platform sync 补推）。
+  // 与 flow start 尾部先例同款 best-effort 后台推（同步绝不阻断协议面）。
+  try { await triggerSync(cwd, change) } catch { /* 同步绝不阻断协议面 */ }
 }
 
 // ── flow 帮助旗标短路（2026-11-26-flow-help-flag-shortcircuit）────────────────────
