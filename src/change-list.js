@@ -426,6 +426,11 @@ export function detectFileListSectionIssue(designMdPath) {
   const content = readFileSync(designMdPath, 'utf8').replace(/\r\n/g, '\n')
   const m = content.match(FILE_LIST_SECTION_RE)
   if (!m) return null
-  if (parseFileChangeList(designMdPath).size > 0) return null
+  // keepSillyspecDocs:true（坑 2026-11-29-design-file-list-excludes-sillyspec-docs）：
+  // 纯模块文档变更（dogfood 仓交付物在 .sillyspec/docs/**）的清单解析不得走默认过滤
+  // ——此前恒空集 → verify-drafts/approve 自查必报「未解析出有效路径」，逼 agent 在清单里
+  // 塞一条非 .sillyspec/ 路径绕行。判档过滤（fileCount）与自查口径分离：自查只看清单是否
+  // 有合法路径，模块文档路径就是合法交付路径。
+  if (parseFileChangeList(designMdPath, { keepSillyspecDocs: true }).size > 0) return null
   return { headingLevel: m[1].length, headingLine: m[0].trim() }
 }

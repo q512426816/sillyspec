@@ -12,10 +12,10 @@
  */
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, mkdirSync, rmSync } from 'fs'
+import { writeFileSync, mkdirSync, rmSync, mkdtempSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { parseFileChangeList, globMatch, pathMatches } from '../src/change-list.js'
+import { parseFileChangeList, globMatch, pathMatches, detectFileListSectionIssue } from '../src/change-list.js'
 import { validateDesignFileCoverage } from '../src/stages/plan-postcheck.js'
 
 // ─── 辅助 ────────────────────────────────────────────────────────────────
@@ -588,4 +588,40 @@ describe('validateDesignFileCoverage 跨仓分段（D-014）', () => {
     assert.equal(r.ok, true, JSON.stringify(r.errors))
     assert.equal(r.uncovered.length, 0)
   })
+})
+
+describe('纯模块文档清单自查（坑 2026-11-29-design-file-list-excludes-sillyspec-docs）', () => {
+// detectFileListSectionIssue 补 keepSillyspecDocs:true——dogfood 仓模块文档（.sillyspec/docs/**）
+// 作清单唯一路径时自查不再恒败（此前逼 agent 塞非 .sillyspec/ 路径绕行）。
+test('纯模块文档清单自查：.sillyspec/docs 路径有效，不再必败', () => {
+  const d = mkdtempSync(join(tmpdir(), 'dfl-'))
+  try {
+    const design = join(d, 'design.md')
+    writeFileSync(design, [
+      '# 设计记录',
+      '',
+      '## 文件变更清单',
+      '',
+      '| 操作 | 路径 | 说明 |',
+      '|---|---|---|',
+      '| 修改 | .sillyspec/docs/myproj/modules/scan.md | 模块卡更新 |',
+      '',
+    ].join('\n'))
+    const issue = detectFileListSectionIssue(design)
+    assert.equal(issue, null, '纯 .sillyspec/docs 清单自查应通过（实际有 issue）')
+    // 反例：清单无任何合法路径仍报
+    writeFileSync(design, [
+      '# 设计记录',
+      '',
+      '## 文件变更清单',
+      '',
+      '| 操作 | 路径 | 说明 |',
+      '|---|---|---|',
+      '| 修改 | （待填） | 占位 |',
+      '',
+    ].join('\n'))
+    const issue2 = detectFileListSectionIssue(design)
+    assert.ok(issue2 && issue2.headingLevel === 2, '无合法路径清单仍报自查违规')
+  } finally { rmSync(d, { recursive: true, force: true }) }
+})
 })
