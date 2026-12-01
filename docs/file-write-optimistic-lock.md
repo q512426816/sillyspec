@@ -6,11 +6,14 @@
 
 ## 1. 机制
 
-标准乐观并发控制，**读取记录基线 → 写前比对**：
+标准乐观并发控制，**读/写后记录基线 → 写前比对**：
 
 1. **PostToolUse(Read)**：把「文件相对路径 → 内容 sha256」写入会话级基线
    `.sillyspec/.runtime/state/file-read-baseline-<session_id>.json`；
-2. **PreToolUse(Write|Edit|MultiEdit)**：写前重算当前盘面 sha256 与基线比对：
+2. **PostToolUse(Write|Edit|MultiEdit)**：工具写落盘后把基线推进到写后内容
+   （`recordWrite`，2026-11-30-file-guard-write-rebaseline）——同会话下一次写前校验
+   不再把「自己的上一次写入」误判为 stale-read；他方在两次写之间改写仍会与基线不一致、照常拦截；
+3. **PreToolUse(Write|Edit|MultiEdit)**：写前重算当前盘面 sha256 与基线比对：
    - 一致 → 放行；
    - 不一致 → **阻止（exit 2）**并提示「文件已被他人改写，请重读后再写」；
    - 无基线（新文件 / 未读过 / 基线损坏）→ 放行。
@@ -124,7 +127,7 @@ daemon 可直接移植同一判据（基线文件同为 `.runtime/state/spec-syn
                     "args": ["<sillyspec 仓绝对路径>/src/hooks/claude-pre-tool-use.cjs"], "timeout": 10 }] }
     ],
     "PostToolUse": [
-      { "matcher": "Read",
+      { "matcher": "Read|Write|Edit|MultiEdit",
         "hooks": [{ "type": "command", "command": "node",
                     "args": ["<sillyspec 仓绝对路径>/src/hooks/claude-post-tool-use.cjs"], "timeout": 10 }] }
     ]
