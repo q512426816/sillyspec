@@ -151,3 +151,124 @@ created_at: 2026-11-21T18:58:34.350Z
   confirmed_at: null
   source_change: 2026-11-30-review-dispatch-extract-grace
   status: active
+
+## FR-dispatch-008 client.createMission 支持 originSessionId/originKind 透传（create_mission args 含 origin_session_id/origin_kind 两键）；新增 convergeMission 封装（best-effort 纯置位，失败仅告警不阻断）
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-01
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-13-review-dispatch-origin-session:flow:测试绑定FR-01
+  tests: test/review-dispatch-origin-session.test.mjs「⑦ client：origin 成对透传 snake_case / 单值不传 / convergeMission 封装」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-13-review-dispatch-origin-session
+  status: active
+
+## FR-dispatch-009 runReviewDispatch create 模式：env SILLYHUB_SESSION_ID 非空时 createMission 收到该值与 originKind=review；env 缺失静默不传
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-02
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-13-review-dispatch-origin-session:flow:测试绑定FR-02
+  tests: test/review-dispatch-origin-session.test.mjs「① 厚道 create：env 非空 → originSessionId/originKind=review 透传」 | test/review-dispatch-origin-session.test.mjs「② 厚道 create：env 缺失 → 不传两键（零回归）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-13-review-dispatch-origin-session
+  status: active
+
+## FR-dispatch-010 runReviewDispatch status 回收成功（completed 且 persistStageReview ok）后调用 convergeMission（mock 断言调用）
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-03
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-13-review-dispatch-origin-session:flow:测试绑定FR-03
+  tests: test/review-dispatch-origin-session.test.mjs「③ 厚道 status 回收成功 → convergeMission 收口一次」 | test/review-dispatch-origin-session.test.mjs「④ 厚道 status 提取失败 → 不调 converge」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-13-review-dispatch-origin-session
+  status: active
+
+## FR-dispatch-011 runThinReviewInline：同样传参 + 校验通过落盘后调 convergeMission
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-04
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-13-review-dispatch-origin-session:flow:测试绑定FR-04
+  tests: test/review-dispatch-origin-session.test.mjs「⑤ 薄道 inline：传参 + 校验通过落盘后 converge」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-13-review-dispatch-origin-session
+  status: active
+
+## FR-dispatch-012 renderSillyHubInstruction（execute 路径A指令模板）create_mission 调用指引含 origin_session_id/origin_kind（kind=execute，读 env SILLYHUB_SESSION_ID）；不加 converge 调用（维持 D-004 execute 边界）
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-05
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-13-review-dispatch-origin-session:flow:测试绑定FR-05
+  tests: test/review-dispatch-origin-session.test.mjs「⑥ execute 路径A指令模板：env 非空含 origin 行 / env 空无该行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-13-review-dispatch-origin-session
+  status: active
+
+## FR-dispatch-013 dispatchShadowReview 链路不读 env 不传 origin 键（现状保持，测试断言）
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-06
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+## FR-dispatch-014 既有触及面测试回归绿（node test/run-tests.mjs 定向跑）
+变更：2026-11-13-review-dispatch-origin-session
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-11-13-review-dispatch-origin-session/requirements.md#FR-07
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-11-13-review-dispatch-origin-session:flow:测试绑定FR-07
+  tests: test/execute-testcase-design-include.test.mjs | test/review-dispatch.test.mjs | test/review-inline-dispatch.test.mjs | test/sillyhub-mcp-platform-fixes.test.mjs | test/tdd-scope-guidance.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-11-13-review-dispatch-origin-session
+  status: active

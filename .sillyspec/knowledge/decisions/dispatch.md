@@ -19,3 +19,12 @@
 文件：src/review-dispatch.js, test/review-dispatch-extract-grace.test.mjs, test/review-dispatch-origin-session.test.mjs, test/review-dispatch.test.mjs
 最近确认：b94397b1347187bb788d32c71f647a8938f51065
 理由：在 `src/review-dispatch.js` 的 status 分支引入「completed 提取宽限窗」：当平台侧 worker 已 `completed` 但 `get_worker_result` 的 artifacts/answer 暂时为空时，不立即判 `completed-no-artifact` 并引导降级，而是在宽限窗（默认 180s，`SILLYSPEC_REVIEW_EXTRACT_GRACE_MS` 可调）内返回 `ok: true, state: 'completed-extracting'` 提示稍后重试；超窗才落回现有终态出口。同时在 dispatch record 首次观察到 completed 且提取失败时写入 `completedAt` 时间戳作为窗口基准。 inline 派发分支（`waitMs` 内轮询）同病：completed 但提取失败且未到 deadline 时改为继续轮询（`continue`），不立即返回失败。salvage 的空产出文案补一句「若 worker 刚转为 completed，请稍后重试——平台产出异步可见」。 依据：2026-11-30 实证（mission cbe5044f / worker 95a371d1，multi-agent-platform 2026-11-30-session-skills-mcp-visibility 的 plan 审查）：14:41 `--status` 判 completed-no-artifact 且 salvage 报「answer 与 artifacts 均空」；15:07 同一 worker 回收成功并拿到完整 summary JSON。平台侧读侧补采（`backend/app/modules/agent/mcp_tools.py:1565-1577 collect_run_artifacts_if_missing`）已存在，只能缩小窗口；CLI 侧宽限重试才是根治各类时序抖动的收敛点。
+
+## D-dispatch-003@v1 2026-11-13-review-dispatch-origin-session——派发侧把「发起会话锚点」传给平台，让平台会话页（主仓 2026-11-12-review-dispatch-session-display 已交付的审查/执行任
+状态：implemented
+变更：2026-11-13-review-dispatch-origin-session
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-11-13-review-dispatch-origin-session/design.md
+文件：src/dispatch/backends/sillyhub-mcp.js, src/review-dispatch.js, src/sillyhub-mcp/client.js, test/review-dispatch-origin-session.test.mjs
+最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
+理由：派发侧把「发起会话锚点」传给平台，让平台会话页（主仓 2026-11-12-review-dispatch-session-display 已交付的审查/执行任务卡）能回查本会话发起的外派任务。三处改动：① src/sillyhub-mcp/client.js——createMission 增 originSessionId/originKind 可选参（成对透传为 snake_case 两键；单值不传——平台参数对约束缺一即 400），新增 convergeMission 封装（best-effort 纯置位，失败仅告警）；② src/review-dispatch.js——originAnchorFromEnv(kind) 读 env SILLYHUB_SESSION_ID（daemon 托管会话内注入），厚道 create 与薄道 inline 的 createMission 调用展开透传（kind 恒 review）；两链路回收成功（厚道 persistStageReview ok / 薄道 validateReviewJson ok 落盘）后 convergeMissionBestEffort 收口；③ src/dispatch/backends/sillyhub-mcp.js——execute 路径A指令模板的 create_mission 参数段在 env 非空时附 origin_session_id+origin_kind='execute' 指引行。 选 env 透传而非 local.yaml 配置：锚点是「本次会话」的运行时事实（每次会话不同），配置是仓级静态——env 由 daemon 注入（spawn-env.ts:244，agent-session-log.js:1130 同源先例），手工终端天然缺失即静默降级，零配置零回归。
