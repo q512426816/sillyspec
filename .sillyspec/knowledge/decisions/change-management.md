@@ -55,3 +55,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/change-list.js, src/flow-draft.js, test/change-list-heading-level.test.mjs
 最近确认：661d2194f31bbcdc7f9b0b4fdd1dc7591af0a1f6
 理由：答：`src/change-list.js` 的 `FILE_LIST_SECTION_RE` 只认 2～3 级标题，design.md 写成一级 `# 文件变更清单` 时整节解析为空，`hunk-attribution` 的未归因判定与 stage-contract 的风险判级一起失明（multi-agent-platform 2026-11-28 实证）。改法：正则放宽到捕获 1～6 级标题的级别，节截取改为「遇到同级或更高级标题才断」（原硬编码 `^##`）；同时导出 `detectFileListSectionIssue`，供 `src/flow-draft.js` 的 `verifyThinDocsV2` 在「清单节在场但解析为空」时提前给出格式 violation，把问题从 done 阶段前移到 verify-drafts。不改表格解析规则、不改既有 2～3 级行为。
+
+## D-change-management-007@v1 2026-12-02-land-two-pitfall-fixes——这是倒推收尾：两处坑档的修复由前置会话完成并实证（本会话复跑确认），但滞留工作区未提交，导致相关坑档被提前关闭又撤回。
+状态：implemented
+变更：2026-12-02-land-two-pitfall-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-02-land-two-pitfall-fixes/design.md
+文件：src/change-list.js, src/contract-reconcile.js, test/autocheck-review-change-stamp.test.mjs, test/contract-reconcile.test.mjs, test/design-coverage.test.mjs
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+理由：这是倒推收尾：两处坑档的修复由前置会话完成并实证（本会话复跑确认），但滞留工作区未提交，导致相关坑档被提前关闭又撤回。本变更把已完成的改动原样落库，不改任何逻辑。落库内容：① src/change-list.js detectFileListSectionIssue 改传 `keepSillyspecDocs: true` + test/design-coverage.test.mjs 两臂用例（坑 2026-11-29-design-file-list-excludes-sillyspec-docs：纯模块文档变更的清单自查不再恒空集）；② src/contract-reconcile.js extractSymbols 正则排除全角标点 + test/contract-reconcile.test.mjs 截断/逐字/负例用例（坑 2026-11-30-flow-done-contract-path-misjudge：`@path（中文注记）` 截断于全角字符，不再吞整段误报文件不存在）；③ 补入库 test/autocheck-review-change-stamp.test.mjs（坑 execute-runs-orphan-review-false-check 的守卫已在 main，测试文件自 11-24 漏跟踪）。

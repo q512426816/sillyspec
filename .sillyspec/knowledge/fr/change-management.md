@@ -574,3 +574,98 @@ created_at: 2026-09-27T13:23:17.271Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-01-knowledge-decontam/requirements.md#FR-07
 最近确认：e41413e87f24f707211aff48330c8353c8861981
+
+## FR-change-management-035 test/design-coverage.test.mjs 全绿，含纯模块文档清单自查通过与无合法路径仍报两臂新测
+变更：2026-12-02-land-two-pitfall-fixes
+状态：active
+摘要：纯模块文档变更自查
+全文：.sillyspec/changes/archive/2026-12-02-land-two-pitfall-fixes/requirements.md#FR-01
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-land-two-pitfall-fixes:flow:测试绑定FR-01
+  tests: test/design-coverage.test.mjs「纯模块文档清单自查通过与无合法路径仍报两臂」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-land-two-pitfall-fixes
+  status: active
+
+## FR-change-management-036 test/contract-reconcile.test.mjs 全绿，含路径截断与全签名逐字命中两形态及真不存在路径负例
+变更：2026-12-02-land-two-pitfall-fixes
+状态：active
+摘要：@path 后紧跟中文注记
+全文：.sillyspec/changes/archive/2026-12-02-land-two-pitfall-fixes/requirements.md#FR-02
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-land-two-pitfall-fixes:flow:测试绑定FR-02
+  tests: test/contract-reconcile.test.mjs「@path 全角注记截断与负例」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-land-two-pitfall-fixes
+  status: active
+
+## FR-change-management-037 test/autocheck-review-change-stamp.test.mjs 四例全绿
+变更：2026-12-02-land-two-pitfall-fixes
+状态：active
+摘要：四例回归
+全文：.sillyspec/changes/archive/2026-12-02-land-two-pitfall-fixes/requirements.md#FR-03
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-land-two-pitfall-fixes:flow:测试绑定FR-03
+  tests: test/autocheck-review-change-stamp.test.mjs「marker fail-closed／change 戳拒用／存量兼容／非 execute no-op」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-land-two-pitfall-fixes
+  status: active
+
+## FR-change-management-038 node test/check-syntax.mjs 检查通过，未引用导出零新增
+变更：2026-12-02-land-two-pitfall-fixes
+状态：active
+摘要：语法与导出面
+全文：.sillyspec/changes/archive/2026-12-02-land-two-pitfall-fixes/requirements.md#FR-04
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-land-two-pitfall-fixes:flow:测试绑定FR-04
+  tests: test/autocheck-review-change-stamp.test.mjs「套件运行即覆盖语法与导出面（node --test exit 0）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-land-two-pitfall-fixes
+  status: active
+
+## FR-change-management-039 既有测试零回归
+变更：2026-12-02-land-two-pitfall-fixes
+状态：active
+摘要：相关面复跑
+全文：.sillyspec/changes/archive/2026-12-02-land-two-pitfall-fixes/requirements.md#FR-05
+最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-land-two-pitfall-fixes:flow:测试绑定FR-05
+  tests: test/design-coverage.test.mjs「套件复跑零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-land-two-pitfall-fixes
+  status: active

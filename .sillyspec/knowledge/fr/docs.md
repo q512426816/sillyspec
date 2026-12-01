@@ -3616,3 +3616,31 @@ created_at: 2026-10-15T09:21:13.934Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-11-30-scan-toolchain-fixes/requirements.md#FR-04
 最近确认：f05103f4d58e9db124003913857c4e866180600c
+
+## FR-docs-209 §6 样例 PostToolUse matcher 改为 Read|Write|Edit|MultiEdit
+变更：2026-12-01-file-guard-doc-matcher-sync
+状态：active
+摘要：照 §6 样例装用户级 hook
+全文：.sillyspec/changes/archive/2026-12-01-file-guard-doc-matcher-sync/requirements.md#FR-01
+最近确认：e8979134ae61f570e4f234981c4aef561104c5b6
+
+## FR-docs-210 §1 机制补写后重记基线条目，与 recordWrite 实现一致
+变更：2026-12-01-file-guard-doc-matcher-sync
+状态：active
+摘要：读者按 §1 理解连续编辑为何不误拦
+全文：.sillyspec/changes/archive/2026-12-01-file-guard-doc-matcher-sync/requirements.md#FR-02
+最近确认：e8979134ae61f570e4f234981c4aef561104c5b6
+
+## FR-docs-211 全文无残留 Read-only matcher 样例
+变更：2026-12-01-file-guard-doc-matcher-sync
+状态：active
+摘要：全文检索只读 matcher
+全文：.sillyspec/changes/archive/2026-12-01-file-guard-doc-matcher-sync/requirements.md#FR-03
+最近确认：e8979134ae61f570e4f234981c4aef561104c5b6
+
+## FR-docs-212 multi-agent-platform 的 .claude/settings.json PostToolUse matcher 同步为写类全量
+变更：2026-12-01-file-guard-doc-matcher-sync
+状态：active
+摘要：该仓会话连续编辑 spec 文档
+全文：.sillyspec/changes/archive/2026-12-01-file-guard-doc-matcher-sync/requirements.md#FR-04
+最近确认：e8979134ae61f570e4f234981c4aef561104c5b6
