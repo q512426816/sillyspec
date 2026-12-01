@@ -1047,6 +1047,82 @@ export function resolveArchiveCommitPathspecs({ changeName, stagedNameStatus, he
 }
 
 /**
+ * 归档提交提示渲染（2026-12-01-archive-epilogue-doctracking）。
+ *
+ * 动机：runArchiveChain 尾部内联块无条件输出「归档目录已进暂存区（A/R）」+ 🚨——platform
+ * （doc_tracking 缺省=不入库）下归档目录实为 untracked，文案与 git 实态不符；且该块把
+ * untracked 归档目录纳入 pathspec 却不前置 git add，照抄命令 fatal。策略经用户拍板：
+ * platform/never 归档件不入库（D-004@v2 语义），提示改为如实说明 + 蒸馏面落库指引。
+ *
+ * 纯函数（git 读数由调用方喂入）：
+ *   - docTracking 非 repo → 复用 renderDocTrackingEpilogue（📁 不入库说明 + 蒸馏面落库指引），
+ *     不产归档 commit 命令、无 🚨；
+ *   - repo → resolveArchiveCommitPathspecs + archiveLandedInHeadTree，按暂存实态分措辞：
+ *     已暂存未落库断言 A/R；仅 untracked 磁盘目录 → 说明未暂存并前置 git add。
+ * @param {{docTracking:string, changeName:string, stagedNameStatus:string, headTreeFiles:string,
+ *   existsFn?:(p:string)=>boolean, untrackedShared?:string[]}} p
+ * @returns {{lines: Array<{level:'log'|'warn'|'error', text:string}>}}
+ */
+export function renderArchiveCommitHint({ docTracking, changeName, stagedNameStatus, headTreeFiles, existsFn, untrackedShared = [] }) {
+  const staged = String(stagedNameStatus || '')
+  const stagedCells = staged.split('\n').flatMap((l) => {
+    if (!l.trim()) return []
+    return l.split('\t').slice(1).map((c) => c.trim().replace(/^"|"$/g, '').replace(/\\/g, '/'))
+  })
+
+  if (docTracking !== 'repo') {
+    const cells = stagedCells.filter((p) => p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/'))
+    return { lines: [{ level: 'log', text: renderDocTrackingEpilogue({ docTracking, changeName, stagedKnowledgeCells: cells }) }] }
+  }
+
+  const { pathspecs, dropped, stagedDeletionSrc, untrackedArchive } = resolveArchiveCommitPathspecs({
+    changeName,
+    stagedNameStatus: staged,
+    headTreeFiles,
+    existsFn,
+  })
+  if (pathspecs.length === 0) return { lines: [] }
+
+  const finalPathspecs = [...pathspecs]
+  const addList = []
+  if (untrackedArchive) addList.push(`.sillyspec/changes/archive/${changeName}/`)
+  for (const p of untrackedShared) if (!addList.includes(p)) addList.push(p)
+  for (const p of untrackedShared) if (!finalPathspecs.includes(p)) finalPathspecs.push(p)
+  const prefix = addList.length > 0 ? `git add -- ${addList.join(' ')} && ` : ''
+  const commitCommand = `${prefix}git commit -m "chore(archive): ${changeName} 归档留档" -- ${finalPathspecs.join(' ')}`
+
+  const landed = archiveLandedInHeadTree({ headTreeFiles, changeName })
+  const archivePrefix = `.sillyspec/changes/archive/${changeName}/`
+  const archiveStaged = stagedCells.some((p) => p.startsWith(archivePrefix))
+
+  const lines = []
+  const cmdLevel = landed ? 'log' : 'error'
+  if (landed) {
+    lines.push({ level: 'log', text: `🧾 归档提交一笔到位（归档路径已在 HEAD 树——余下 staged 面一笔带走；src 锚 HEAD 树/归档侧目录 pathspec/共享面按在场——共享暂存区竞态加固）：` })
+  } else if (archiveStaged) {
+    lines.push({ level: 'error', text: `🚨 归档提交未落库：归档目录已进暂存区（A/R）但 HEAD 树中无 .sillyspec/changes/archive/ 下本变更路径——只打印不执行 ≠ 归档成功（共享仓竞态：命令未被本会话执行或被并行会话抢跑）` })
+    lines.push({ level: 'error', text: `   立即执行（幂等；pathspec 限本变更面）：` })
+  } else if (untrackedArchive) {
+    lines.push({ level: 'error', text: `🚨 归档提交未落库：归档目录在工作区（未暂存，doc_tracking=repo 下应入库）但 HEAD 树中无本变更归档路径——下列命令已前置 git add，照抄执行即可落库` })
+  } else {
+    lines.push({ level: 'error', text: `🚨 归档提交未落库：暂存区与工作区均未见本变更归档目录，HEAD 树亦无——请核对归档是否成功（.sillyspec/changes/archive/${changeName}/）` })
+  }
+  lines.push({ level: cmdLevel, text: `   ${commitCommand}` })
+  if (stagedDeletionSrc.length > 0) {
+    lines.push({ level: 'warn', text: `   ⚠️ ${stagedDeletionSrc.length} 个源目录路径为已暂存删除（${stagedDeletionSrc.length > 3 ? stagedDeletionSrc.slice(0, 3).join('、') + ' 等' : stagedDeletionSrc.join('、')}）——部分 git 环境对删除路径的 pathspec 提交报 did not match：若上命令失败，先用实际在场 pathspec（archive 目录+共享面）提交主体，删除侧单独走临时 index plumbing（read-tree 父树→force-remove 源→write-tree→commit-tree→update-ref CAS，见坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable 规程），勿裸 git commit（共享暂存区会卷并行会话文件）` })
+  }
+  if (dropped.length > 0) {
+    lines.push({ level: 'warn', text: `   ⚠️ 丢弃 ${dropped.length} 个瞬时暂存条目（HEAD 不在册且工作区不在场——并行会话动了共享暂存区，未入命令）：${dropped.join('、')}` })
+  }
+  lines.push({ level: cmdLevel, text: `   （若执行报 pathspec 不匹配：共享仓暂存区在打印→执行间又被并行会话改动——git diff --cached --name-only 全量重核，以实际面替换 pathspec 后再提交）` })
+  if (!landed) {
+    const where = archiveStaged ? '只存在于暂存区' : '只存在于工作区'
+    lines.push({ level: 'error', text: `   不执行的后果：归档件${where}——下一次 pull/清理/工作区重置会丢归档。执行后核对：git log --oneline -1 应见「chore(archive): ${changeName} 归档留档」。` })
+  }
+  return { lines }
+}
+
+/**
  * runArchiveChain —— 归档执行链（R7 切片二 task-02 从 archiveChangeDirectory 抽出，纯搬运）。
  *
  * 链面：未 apply 交付面检查（--skip-apply 留痕旁路）→ plan.md 硬校验（skipPlanCheck 旁路：
@@ -1313,44 +1389,24 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
 // pathspec did not match——共享仓多会话/后台同步可在「打印→执行」窗口瞬改暂存区，单会话镜像
 // 复盘命令干净（竞态即现即逝）。照抄暂存面不可靠，pathspec 构成按稳定性分级（见
 // resolveArchiveCommitPathspecs JSDoc）；无 staged 面不打印（幂等重入）。
+// 2026-12-01-archive-epilogue-doctracking：改由纯函数 renderArchiveCommitHint 渲染——按
+// doc_tracking 分支（platform/never=不入库说明，无 A/R 断言与 🚨；repo=按暂存实态分措辞，
+// untracked 归档目录前置 git add），消除「平台态硬编码 A/R」与「照抄 fatal」两处缺陷。
 try {
   const stagedRaw = gitQuiet(cwd, ['diff', '--cached', '--name-status'])
   const headTreeRaw = gitQuiet(cwd, ['ls-tree', '-r', '--name-only', 'HEAD'])
-  const { pathspecs, dropped, stagedDeletionSrc } = resolveArchiveCommitPathspecs({
+  const hint = renderArchiveCommitHint({
+    docTracking,
     changeName,
     stagedNameStatus: String(stagedRaw || ''),
     headTreeFiles: String(headTreeRaw || ''),
     existsFn: (p) => { try { return existsSync(join(cwd, p)) } catch { return false } },
+    untrackedShared: collectUntrackedSharedPaths(cwd),
   })
-  if (pathspecs.length > 0) {
-    // 落库断言（2026-10-23-flow-done-shared-repo-multi-session-frictions 缺陷③）：打印命令≠落库
-    // ——共享暂存区竞态下命令没人执行/被并行会话抢跑，都呈现「归档目录全 staged（A/R）+ 源侧
-    // 删除停 D + flow done 报成功」的半态（实测 pull/清理丢归档）。终态不得只以打印当成功：
-    // HEAD 树含本变更归档路径=已落库（ℹ️ 语义不变）；未落库=🚨 升级 stderr + 可复制命令 + 后果。
-    const landed = archiveLandedInHeadTree({ headTreeFiles: String(headTreeRaw || ''), changeName })
-    const out = landed ? console.log : console.error
-    if (!landed) {
-      console.error(`🚨 归档提交未落库：归档目录已进暂存区（A/R）但 HEAD 树中无 .sillyspec/changes/archive/ 下本变更路径——只打印不执行 ≠ 归档成功（共享仓竞态：命令未被本会话执行或被并行会话抢跑）`)
-      console.error(`   立即执行（幂等；pathspec 限本变更面）：`)
-    } else {
-      console.log(`🧾 归档提交一笔到位（归档路径已在 HEAD 树——余下 staged 面一笔带走；src 锚 HEAD 树/归档侧目录 pathspec/共享面按在场——共享暂存区竞态加固）：`)
-    }
-    out(`   git commit -m "chore(archive): ${changeName} 归档留档" -- ${pathspecs.join(' ')}`)
-    if (stagedDeletionSrc.length > 0) {
-      // 删除侧环境分裂披露（坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable）：
-      // 已暂存删除的源路径在部分 git 环境下不被 pathspec 提交支持（did not match——本仓 2.5x
-      // 实测可过、坑环境不可过）。命令失败时删除侧专用出路：裸 commit 受平台代执行层改写，
-      // 稳妥走临时 index plumbing（read-tree 父树 → update-index --force-remove 源路径 →
-      // write-tree → commit-tree → update-ref CAS），完整命令见坑文档。
-      out(`   ⚠️ ${stagedDeletionSrc.length} 个源目录路径为已暂存删除（${stagedDeletionSrc.length > 3 ? stagedDeletionSrc.slice(0, 3).join('、') + ' 等' : stagedDeletionSrc.join('、')}）——部分 git 环境对删除路径的 pathspec 提交报 did not match：若上命令失败，先用实际在场 pathspec（archive 目录+共享面）提交主体，删除侧单独走临时 index plumbing（read-tree 父树→force-remove 源→write-tree→commit-tree→update-ref CAS，见坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable 规程），勿裸 git commit（共享暂存区会卷并行会话文件）`)
-    }
-    if (dropped.length > 0) {
-      out(`   ⚠️ 丢弃 ${dropped.length} 个瞬时暂存条目（HEAD 不在册且工作区不在场——并行会话动了共享暂存区，未入命令）：${dropped.join('、')}`)
-    }
-    out(`   （若执行报 pathspec 不匹配：共享仓暂存区在打印→执行间又被并行会话改动——git diff --cached --name-only 全量重核，以实际面替换 pathspec 后再提交）`)
-    if (!landed) {
-      console.error(`   不执行的后果：归档件只存在于暂存区——下一次 pull/清理/工作区重置会丢归档。执行后核对：git log --oneline -1 应见「chore(archive): ${changeName} 归档留档」。`)
-    }
+  for (const { level, text } of hint.lines) {
+    if (level === 'error') console.error(text)
+    else if (level === 'warn') console.warn(text)
+    else console.log(text)
   }
 } catch { /* 提示失败不阻断归档（advisory） */ }
       if (othersResidual.length > 0) {
