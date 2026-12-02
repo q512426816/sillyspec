@@ -6451,3 +6451,95 @@
   confirmed_at: null
   source_change: 2026-11-30-checkpoint-tick-scope
   status: active
+
+## FR-core-engine-339 GRAPH_CACHE_TTL_MS 去除（或 0 表示不限），readHotCache 调用 ttlMs 传 0；既有指纹/version 不匹配仍失效
+变更：2026-12-02-knowledge-graph-cache-no-ttl
+状态：active
+摘要：缓存超过 10min 指纹不变仍命中；version 不匹配仍失效重建；指纹不匹配仍失效重建
+场景正文：
+- 场景：缓存超过 10min 指纹不变仍命中 — Given 已落盘缓存且其 JSON `savedAt` 被改写为 11 分钟前；When 输入面无变化，再次调用 `buildKnowledgeGraph`；Then 返回缓存图（stats 等价），且缓存文件 `savedAt` 保持旧值（命中不重写——重写即重建证据）
+- 场景：version 不匹配仍失效重建 — Given 缓存 JSON `version` 被改写为非当前版本号；When 调用 `buildKnowledgeGraph`；Then 全量重建并把缓存文件 `savedAt` 刷新为当前时刻
+- 场景：指纹不匹配仍失效重建 — Given 已落盘缓存；When knowledge/decisions 下新增文件（指纹变化）；Then 全量重建（既有 T7 用例，零变化）
+全文：.sillyspec/changes/archive/2026-12-02-knowledge-graph-cache-no-ttl/requirements.md#FR-01
+最近确认：655ada92b1edd6080b35f907d018deb7e00d33d1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-knowledge-graph-cache-no-ttl:flow:测试绑定FR-01
+  tests: test/knowledge-hotpath-cache.test.mjs「T7: 输入面变化 → 指纹失效重建」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-knowledge-graph-cache-no-ttl
+  status: active
+
+## FR-core-engine-340 archive 流程末尾（归档写盘后）异步触发一次 knowledge graph summary 刷缓存，失败 fail-soft 不阻断归档
+变更：2026-12-02-knowledge-graph-cache-no-ttl
+状态：active
+摘要：归档成功后触发预构建；预构建 spawn 异常不阻断归档；逃生阀跳过；真子进程冒烟
+场景正文：
+- 场景：归档成功后触发预构建 — Given 变更目录与 plan.md 在场；When 调用 `runArchiveChain`（注入假 `graphWarmImpl`）；Then 目录搬移成功、unregisterChange 调用一次，且 `graphWarmImpl` 恰被调用一次、参数等于 specBase
+- 场景：预构建 spawn 异常不阻断归档 — Given `graphWarmImpl` 抛异常；When 调用 `runArchiveChain`；Then 归档照常成功（源目录已搬走、归档目录就位），不抛出
+- 场景：逃生阀跳过 — Given env `SILLYSPEC_GRAPH_WARM_BG=0`；When 调用 `spawnGraphCacheWarm`；Then 返回 `{ status: 'skipped' }` 且 spawnImpl 零调用
+- 场景：真子进程冒烟 — Given 临时 specRoot 含最小 knowledge 面、无进程 env 逃生阀、缓存目录为空；When 调用 `spawnGraphCacheWarm`（真实 spawn）；Then 在限时内 `knowledge-graph.warm.json` marker 出现且 `knowledge-graph.json` 缓存落盘，随后 `buil
+全文：.sillyspec/changes/archive/2026-12-02-knowledge-graph-cache-no-ttl/requirements.md#FR-02
+最近确认：655ada92b1edd6080b35f907d018deb7e00d33d1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-knowledge-graph-cache-no-ttl:flow:测试绑定FR-02
+  tests: test/knowledge-graph-warm.test.mjs「真子进程冒烟：marker 落盘 + 缓存落盘 + 后续 build 命中」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-knowledge-graph-cache-no-ttl
+  status: active
+
+## FR-core-engine-341 knowledge propose：body 首行为 H1 井号行时不再自动加 H1
+变更：2026-12-02-knowledge-graph-cache-no-ttl
+状态：active
+摘要：--body-file 首行为 H1 → 标题不重复；--body 首行为 H1 → 同款去重；首行为 H2 不算 H1 → 既有自动 H1 保持；首行非标题 → 既有行为零变化
+场景正文：
+- 场景：--body-file 首行为 H1 → 标题不重复 — Given body 文件首行为 `# 自带标题`；When `cmdPropose --title 自带标题 --body-file <该文件>`；Then 落盘文件中 `# 自带标题` 恰出现一次，且 frontmatter 结束 `---` 后紧跟该行
+- 场景：--body 首行为 H1 → 同款去重 — Given `--body "# 标题甲\n正文"`；When `cmdPropose`；Then 落盘文件中 `# 标题甲` 恰出现一次
+- 场景：首行为 H2 不算 H1 → 既有自动 H1 保持 — Given `--body "## 小节\n正文"`；When `cmdPropose`；Then 自动 `# ${title}` 行仍在，`## 小节` 原样保留
+- 场景：首行非标题 → 既有行为零变化 — Given `--body "正文"`（既有 T1 用例）；When `cmdPropose`；Then 自动 H1 行存在（既有断言不动的回归）
+全文：.sillyspec/changes/archive/2026-12-02-knowledge-graph-cache-no-ttl/requirements.md#FR-03
+最近确认：655ada92b1edd6080b35f907d018deb7e00d33d1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-knowledge-graph-cache-no-ttl:flow:测试绑定FR-03
+  tests: test/knowledge-propose-body-file.test.mjs「T7: --body 首行 H1 → 同款去重；H2 首行与非标题首行既有行为保持」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-knowledge-graph-cache-no-ttl
+  status: active
+
+## FR-core-engine-342 既有 knowledge/graph 相关测试零回归；新增「缓存超过 10min 指纹不变仍命中」用例
+变更：2026-12-02-knowledge-graph-cache-no-ttl
+状态：active
+摘要：变更测试面全绿
+场景正文：
+- 场景：变更测试面全绿 — Given 本变更全部实现落盘；When 跑上述测试文件；Then 全部通过，失败数 0
+全文：.sillyspec/changes/archive/2026-12-02-knowledge-graph-cache-no-ttl/requirements.md#FR-04
+最近确认：655ada92b1edd6080b35f907d018deb7e00d33d1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-02-knowledge-graph-cache-no-ttl:flow:测试绑定FR-04
+  tests: test/knowledge-graph-warm.test.mjs「node:test 全部 pass」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-02-knowledge-graph-cache-no-ttl
+  status: active

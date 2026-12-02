@@ -94,3 +94,4 @@
 | 2026-11-30 | 2026-11-30-review-open-finding | 评审清单补开放发现项，抓更简单方案与既有覆盖 |
 | 2026-11-30 | 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档 |
 | 2026-11-30 | 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦 |
+| 2026-12-02 | 2026-12-02-knowledge-graph-cache-no-ttl | 知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA… |
