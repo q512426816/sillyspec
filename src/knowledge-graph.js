@@ -400,11 +400,16 @@ function buildKnowledgeGraphFresh(specRoot) {
 // design.md+change-patch.json），flow start/知识门/doctor 热路径上无缓存重付。D-003 墓碑
 // 切割原则不变：md/yaml 仍是唯一真相源——缓存只存派生图、键在输入指纹上，不构成第二
 // 真相源；任何失配全量重建。
+// 失效闸门＝指纹+版本两闸，无 TTL（2026-12-02-knowledge-graph-cache-no-ttl）：指纹含
+// dirStamp(changes/archive)，本仓日均归档 5～10 次——每次归档指纹必变、缓存必失效，再叠
+// 10min 硬过期是多余的第三道失效；全量重建 ~40s 超 daemon 30s 超时，平台图谱页冷启动
+// 必超时（2026-12-01 实测 summary 冷 40.7s / 热缓存 6.4s）。
 // 陈旧边界（有意接受）：指纹感知本目录文件级变化与目录增删，但 docs 树深层就地重写若
-// 未触及被 stat 的文件面则漏——TTL 10min 硬上限兜底，advisory 面有界陈旧可接受。
+// 未触及被 stat 的文件面则漏——由归档后预构建（knowledge-graph-warm.js 子侧调
+// rebuildKnowledgeCache 强制全量重建）收敛到「两次归档间隔」内；逃生阀 SILLYSPEC_HOT_CACHE=
+// off 恒 miss 随时强制重建；advisory 面有界陈旧可接受。
 
 const GRAPH_CACHE_VERSION = 4
-const GRAPH_CACHE_TTL_MS = 10 * 60 * 1000
 
 function statSignature(p) {
   try { const s = statSync(p); return `${s.mtimeMs}:${s.size}` } catch { return null }
@@ -462,22 +467,38 @@ function reviveGraph(payload, specRoot) {
   return { root: payload.root || specRoot, nodes, edges, byEdgeType, stats }
 }
 
-/** 构建入口（缓存包装，签名与返回结构不变）：指纹+TTL+版本键三闸，命中零全量重扫。 */
+/** 构建入口（缓存包装，签名与返回结构不变）：指纹+版本两闸（ttlMs 传 0＝不限时），命中零全量重扫。 */
 export function buildKnowledgeGraph(specRoot) {
   const fingerprint = knowledgeGraphFingerprint(specRoot)
-  const cachePath = join(specRoot, '.runtime', 'cache', 'knowledge-graph.json')
   if (fingerprint) {
-    const cached = readHotCache(cachePath, { version: GRAPH_CACHE_VERSION, fingerprint, ttlMs: GRAPH_CACHE_TTL_MS })
+    const cached = readHotCache(graphCachePath(specRoot), { version: GRAPH_CACHE_VERSION, fingerprint, ttlMs: 0 })
     if (cached && Array.isArray(cached.nodes) && Array.isArray(cached.edges)) return reviveGraph(cached, specRoot)
   }
   const graph = buildKnowledgeGraphFresh(specRoot)
-  if (fingerprint) {
-    writeHotCache(cachePath, {
-      version: GRAPH_CACHE_VERSION,
-      fingerprint,
-      payload: { root: graph.root, nodes: [...graph.nodes.values()], edges: graph.edges },
-    })
-  }
+  writeGraphCache(specRoot, fingerprint, graph)
+  return graph
+}
+
+function graphCachePath(specRoot) {
+  return join(specRoot, '.runtime', 'cache', 'knowledge-graph.json')
+}
+
+function writeGraphCache(specRoot, fingerprint, graph) {
+  if (!fingerprint) return
+  writeHotCache(graphCachePath(specRoot), {
+    version: GRAPH_CACHE_VERSION,
+    fingerprint,
+    payload: { root: graph.root, nodes: [...graph.nodes.values()], edges: graph.edges },
+  })
+}
+
+/** 强制全量重建并写缓存（不读热缓存）：归档后预构建子侧入口（knowledge-graph-warm.js）——
+ *  指纹未变也重写，顺带收敛指纹盲区（深层就地重写不触 stat 面）的陈旧。返回结构与
+ *  buildKnowledgeGraph 一致。 */
+export function rebuildKnowledgeCache(specRoot) {
+  const fingerprint = knowledgeGraphFingerprint(specRoot)
+  const graph = buildKnowledgeGraphFresh(specRoot)
+  writeGraphCache(specRoot, fingerprint, graph)
   return graph
 }
 

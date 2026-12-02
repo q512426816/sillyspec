@@ -3,6 +3,8 @@
 // （「斜杠+中文标点」序列被误判为不存在的假路径，PowerShell/Bash 双中招）。本文件锁
 // FR-01~05：--body-file 主路径落盘一致/互斥报错/结构化错误码零落盘/既有 --body 零回归/
 // help+usage 文案同步。正文样本特意含误杀序列，验证文件通道畅通。
+// 2026-12-02-knowledge-graph-cache-no-ttl FR-03 追加 T6/T7：正文首行为 H1（`# ` 开头）时不再
+// 自动加 H1（平台 Step 1 实测重复标题）；argv 与文件通道同款；`##` 首行/非标题首行既有行为保持。
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -141,6 +143,59 @@ console.log('\n=== T5: help 与 usage 文案同步 ===')
   ok(kj.includes('从文件读正文'), 'help 注明从文件读正文语义')
   const idx = readFileSync(join(root, 'src', 'index.js'), 'utf8')
   ok(idx.includes('--body-file'), 'src/index.js usage 含 --body-file')
+}
+
+// ── T6: --body-file 首行 H1 → 不再自动加 H1（2026-12-02-knowledge-graph-cache-no-ttl FR-03）──
+// 平台 Step 1 实测：正文自带 H1 时 CLI 再加一行 `# ${title}` 落盘出现重复标题。
+console.log('\n=== T6: --body-file 首行为 H1 → 标题不重复（frontmatter 后紧跟正文自带 H1）===')
+{
+  const dir = setup('t6')
+  try {
+    const bodyFile = join(dir, 'body.md')
+    const body = ['# 自带标题', '', '正文第一段。', '', '## 小节', '正文第二段。'].join('\n')
+    writeFileSync(bodyFile, body, 'utf8')
+    const r = await runPropose(dir, ['--title', '自带标题', '--body-file', bodyFile])
+    ok(r.ok === true, `ok:true（实得 ok=${r.ok}）`)
+    const content = readFileSync(join(proposedDirOf(dir), '自带标题.md'), 'utf8')
+    const h1Count = (content.match(/^# 自带标题\s*$/gm) || []).length
+    ok(h1Count === 1, `「# 自带标题」恰出现一次（实得 ${h1Count}）`)
+    ok(content.includes('---\n\n# 自带标题\n\n正文第一段。'), 'frontmatter 结束 --- 后紧跟正文自带 H1（无自动 H1 行与其后空行叠加）')
+    ok(content.includes('正文第一段。') && content.includes('## 小节'), '正文其余内容逐字保留')
+    ok(content.includes('status: pending_review') && content.includes('> This is a proposed knowledge entry'), 'frontmatter 与尾部脚注结构不变')
+  } finally { clean(dir) }
+}
+
+// ── T7: --body 首行 H1 同款去重；H2 首行 / 非标题首行既有自动 H1 保持 ──
+console.log('\n=== T7: --body 首行 H1 同款去重；H2 与非标题首行既有行为保持 ===')
+{
+  const dir = setup('t7')
+  try {
+    // argv 通道首行 H1
+    const r1 = await runPropose(dir, ['--title', '标题甲', '--body', '# 标题甲\nargv 正文'])
+    ok(r1.ok === true, 'argv 首行 H1 ok:true')
+    const c1 = readFileSync(join(proposedDirOf(dir), '标题甲.md'), 'utf8')
+    ok((c1.match(/^# 标题甲\s*$/gm) || []).length === 1, 'argv 通道「# 标题甲」恰出现一次')
+    ok(!c1.includes('# 标题甲\n\n# 标题甲'), 'argv 通道无相邻重复 H1')
+
+    // 首行 H2（## 开头）不算 H1 → 既有自动 H1 行保持
+    const r2 = await runPropose(dir, ['--title', '标题乙', '--body', '## 小节\n正文'])
+    ok(r2.ok === true, 'H2 首行 ok:true')
+    const c2 = readFileSync(join(proposedDirOf(dir), '标题乙.md'), 'utf8')
+    ok(c2.includes('\n# 标题乙\n'), 'H2 首行仍自动加 `# 标题乙`')
+    ok(c2.includes('## 小节'), 'H2 行原样保留')
+
+    // 首行非标题（既有 T1 同形态回归）
+    const r3 = await runPropose(dir, ['--title', '标题丙', '--body', '纯正文'])
+    const c3 = readFileSync(join(proposedDirOf(dir), '标题丙.md'), 'utf8')
+    ok(c3.includes('\n# 标题丙\n') && c3.includes('纯正文'), '非标题首行既有自动 H1 行为零变化')
+
+    // 前导空白后 H1（trimStart 判定——正文先 trimStart 再测首行）
+    const bodyFile = join(dir, 'b.md')
+    writeFileSync(bodyFile, '\n\n# 缩进前空行标题\n正文', 'utf8')
+    const r4 = await runPropose(dir, ['--title', '缩进前空行标题', '--body-file', bodyFile])
+    const c4 = readFileSync(join(proposedDirOf(dir), '缩进前空行标题.md'), 'utf8')
+    ok((c4.match(/^# 缩进前空行标题\s*$/gm) || []).length === 1, '前导空行后的首行 H1 同样去重（trimStart 判定）')
+  } finally { clean(dir) }
 }
 
 console.log(`\n结果: ${passed} passed, ${failed} failed`)

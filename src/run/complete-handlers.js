@@ -1134,7 +1134,7 @@ export function renderArchiveCommitHint({ docTracking, changeName, stagedNameSta
  *
  * @returns {Promise<void>} 失败面沿链内既有 process.exit 语义（纯搬运不改）。
  */
-export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, destDir, skipApply = false, skipPlanCheck = false, deliverableFiles = null, docsIncrement = null, extraDocs = null } = {}) {
+export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, destDir, skipApply = false, skipPlanCheck = false, deliverableFiles = null, docsIncrement = null, extraDocs = null, graphWarmImpl = null } = {}) {
   const archiveDir = dirname(destDir) // 抽取补：原闭包变量（changes/archive），从 destDir 推导等价
   // ── 模块文档认领 advisory（资产三小件③，2026-09-23）──
   // flow done/burst 收口不产生模块文档增量（旧流程挂在 execute/verify 步骤）——交付面 ×
@@ -1417,6 +1417,26 @@ try {
       }
     }
   } catch { /* 探测失败不阻断归档（advisory） */ }
+
+  // ── 图谱缓存归档后预构建（2026-12-02-knowledge-graph-cache-no-ttl FR-02）──
+  // 图谱缓存去 TTL 后只在指纹变化时失效，而指纹含 dirStamp(changes/archive)——每次归档都让
+  // 下一读者（平台图谱页 / daemon 30s 超时）付 ~40s 全量重建。归档写盘后立刻 detached 后台
+  // 重建（rebuildKnowledgeCache 强制全量，顺带收敛指纹盲区陈旧），父进程零等待。fail-soft：
+  // 任何状态/异常只打一行，归档结果与 exit 语义零变化。graphWarmImpl 为测试注入缝（缺省真实）。
+  // 位于全部 git 操作之后（子进程只 stat/读文件不碰 git，但保持归档链 git 面串行更易推理）。
+  try {
+    const warm = graphWarmImpl
+      ? await graphWarmImpl(specBase)
+      : await (await import('../knowledge-graph-warm.js')).spawnGraphCacheWarm(specBase)
+    if (warm && warm.status === 'spawned') {
+      console.log('🧠 图谱缓存后台预构建已触发（归档写盘后刷新 knowledge-graph 缓存；失败不影响归档）')
+    } else if (warm && warm.status === 'failed') {
+      console.warn(`⚠️  图谱缓存预构建 spawn 失败（不阻断归档）: ${warm.error || warm.reason || 'unknown'}`)
+    }
+    // skipped（逃生阀 / 无 specRoot）静默——显式关闭不打扰
+  } catch (e) {
+    console.warn(`⚠️  图谱缓存预构建触发异常（不阻断归档）: ${(e && e.message) || e}`)
+  }
 }
 
 export async function archiveChangeDirectory(pm, cwd, progress, specBase, platformOpts = {}, gateOpts = {}) {

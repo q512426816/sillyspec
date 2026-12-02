@@ -499,6 +499,10 @@ export async function cmdPropose(dir, args, opts = {}) {
   const propPath = join(proposedDir, fileName)
   const isNew = !existsSync(propPath)
 
+  // 正文首行已是 H1（`# ` 开头，trimStart 后判定；`##` 不算）→ 不再自动加 `# ${title}`
+  // （2026-12-02-knowledge-graph-cache-no-ttl FR-03：平台 Step 1 实测正文自带 H1 被再加一行落重复标题）。
+  // argv 与文件通道同款；空正文兜底串与 `##` 开头正文不命中，既有自动 H1 行为零变化。
+  const bodyStartsWithH1 = /^#[ \t]+\S/.test(String(bodyText || '').trimStart())
   const content = [
     '---',
     `proposed_at: ${new Date().toISOString()}`,
@@ -507,8 +511,7 @@ export async function cmdPropose(dir, args, opts = {}) {
     'status: pending_review',
     '---',
     '',
-    `# ${title}`,
-    '',
+    ...(bodyStartsWithH1 ? [] : [`# ${title}`, '']),
     // argv 通道保持既有空兜底；文件通道逐字（空即空，见上方读取处注释）
     hasBodyFile ? bodyText : (bodyText || '(no body provided)'),
     '',
