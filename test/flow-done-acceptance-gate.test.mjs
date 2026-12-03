@@ -21,6 +21,19 @@ function gitRepo(dir) {
 }
 
 /**
+ * 夹具清理（2026-12-03-closeout-guidance-polish 收口阻塞修复）：Windows 下 teardown rmSync 撞
+ * 「CLI 子进程退出后句柄释放延迟/后台扫描」抛 EPERM，把断言全过的用例标红（实测门两轮 FAIL、
+ * 基线树 HEAD~1 同款复现=既有环境竞态非变更引入）。清理失败不影响测试有效性——重试 3 次
+ * （150ms 同步间隔），仍败仅 warn，绝不判用例失败；tmp 归 OS 清理。
+ */
+function rmFixture(p) {
+  for (let i = 0; i < 3; i++) {
+    try { rmSync(p, { recursive: true, force: true }); return } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150) }
+  }
+  try { rmSync(p, { recursive: true, force: true }) } catch (e) { console.warn(`teardown 清理失败（不影响用例判定）：${e.code || e.message} ${p}`) }
+}
+
+/**
  * thin 变更夹具（flow-done-preflight setupThinChange 同款）：start(autopilot+--no-review)
  * → 四节作答 + entries 表 + 契约动词行 + 文件清单 → tasks 勾选证据提交 → work 提交。
  * contractLines：接口契约节追加的动词前缀行数组。
@@ -74,7 +87,7 @@ test('⑥a contract：新增未 add 新文件 --untracked 命中 → done 不拦
   const out = r.stdout + r.stderr
   assert.ok(out.includes('做了 1 / 偏离 0'), `对账统计在场（输出尾部：${out.split('\n').slice(-8).join(' | ')}）`)
   assert.ok(!out.includes('契约偏离'), '零偏离不拦')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑥b contract：删除符号测试残留 → drift 阻断 exit≠0；--accept-contract-drift 签收续跑', () => {
@@ -94,7 +107,7 @@ test('⑥b contract：删除符号测试残留 → drift 阻断 exit≠0；--acc
   const r2 = cli(['flow', 'done', '--change', cn, '--accept-contract-drift', '--acceptance', 'skip'])
   const out2 = r2.stdout + r2.stderr
   assert.ok(out2.includes('已按 --accept-contract-drift 签收留痕') || out2.includes('已签收'), `签收留痕在场（尾部：${out2.split('\n').slice(-8).join(' | ')}）`)
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑥c contract：turbo 下 drift 降 advisory 不阻断', () => {
@@ -107,7 +120,7 @@ test('⑥c contract：turbo 下 drift 降 advisory 不阻断', () => {
   const out = r.stdout + r.stderr
   assert.ok(out.includes('契约偏离 1 项（turbo 降 advisory 不阻断）'), `turbo advisory 形态（尾部：${out.split('\n').slice(-8).join(' | ')}）`)
   assert.ok(out.includes('flow done 完成'), 'turbo 收口完成')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑥d contract：存量代别（anchor 无动词前缀）跳过 + advisory 一行', () => {
@@ -125,7 +138,7 @@ test('⑥d contract：存量代别（anchor 无动词前缀）跳过 + advisory 
   const out = r.stdout + r.stderr
   assert.ok(out.includes('契约对账跳过'), `存量 advisory 在场（尾部：${out.split('\n').slice(-8).join(' | ')}）`)
   assert.ok(out.includes('flow done 完成'), '存量收口完成')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── task-07（acceptance 权威子步 + 三态记录）──
@@ -153,7 +166,7 @@ test('⑦a 预检拦截渲染清单 + rendered_at 留痕；⑦b --acceptance ski
   const st2 = readFlowStateAny(base, cn)
   assert.ok(/mode:\s*skip/.test(st2), 'acceptance.mode 落盘')
   assert.ok(/by:/.test(st2), 'acceptance.by 落盘')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ⑦d（2026-12-03-closeout-guidance-polish FR-04）：行为类契约折叠呈现 ──
@@ -172,7 +185,7 @@ test('⑦d 行为类契约折叠：验收清单不逐列「契约需人判：[�
   assert.ok(!out1.includes('☐ 契约需人判：[行为]'), '验收清单不再逐行列行为类')
   assert.ok(out1.includes('☐ 行为契约 2 条需人判（见上方入口表 / 📋 契约对账段）'), '折叠一行计数在场')
   assert.ok(out1.includes('☐ CLI 命令'), '入口表行照常渲染')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑦c --acceptance agent evidence 空 → exit 2 零写盘', () => {
@@ -185,7 +198,7 @@ test('⑦c --acceptance agent evidence 空 → exit 2 零写盘', () => {
   assert.ok(out.includes('--evidence'), '缺证据指引在场')
   const st = readFlowStateAny(base, cn)
   assert.ok(!/mode:\s*agent/.test(st), '零写盘（flow-state 无 acceptance.mode）')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑦d 首轮带 flag（清单未经预检渲染）→ advisory 不阻断', () => {
@@ -197,7 +210,7 @@ test('⑦d 首轮带 flag（清单未经预检渲染）→ advisory 不阻断', 
   assert.ok(out.includes('清单未经预检拦截渲染'), `advisory 在场（尾部：${out.split('\n').slice(-8).join(' | ')}）`)
   assert.ok(out.includes('若已经 flow status 预呈现清单可忽略'), 'D-010 诚实文案在场')
   assert.ok(out.includes('flow done 完成'), '首轮带 flag 收口完成')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑦e turbo 留痕 mode=skip by=turbo 不拦', () => {
@@ -210,7 +223,7 @@ test('⑦e turbo 留痕 mode=skip by=turbo 不拦', () => {
   assert.ok(out.includes('flow done 完成'), 'turbo 收口完成')
   const st = readFlowStateAny(base, cn)
   assert.ok(/mode:\s*skip/.test(st) && /by:\s*turbo/.test(st), 'acceptance=skip/turbo 落盘')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑦f adopted brainstorm 变更不拦（skipDesign 同向豁免）', () => {
@@ -223,7 +236,7 @@ test('⑦f adopted brainstorm 变更不拦（skipDesign 同向豁免）', () => 
   const out = r.stdout + r.stderr
   assert.ok(!out.includes('验收清单（入口 × 预期行为）'), `adopted 不渲染清单（尾部：${out.split('\n').slice(-8).join(' | ')}）`)
   assert.ok(out.includes('flow done 完成'), 'adopted 收口完成')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑦g 存量代别（anchor 无 entries）验收门零生效零拦', () => {
@@ -238,7 +251,7 @@ test('⑦g 存量代别（anchor 无 entries）验收门零生效零拦', () => 
   const out = r.stdout + r.stderr
   assert.ok(!out.includes('验收清单（入口 × 预期行为）'), '存量不渲染清单')
   assert.ok(out.includes('flow done 完成'), '存量收口完成')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── task-08（flow status 验收清单渲染——只读预呈现面）──
@@ -258,7 +271,7 @@ test('⑧a status 渲染验收清单零写盘；⑧b 已记录态显示记录行
   // 记录后：显示记录行不渲染清单
   const d = cli(['flow', 'done', '--change', cn, '--acceptance', 'skip'])
   assert.ok((d.stdout + d.stderr).includes('flow done 完成'), '先行收口完成')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑧c 已记录变更 status 显示记录态（归档前路径）', () => {
@@ -272,7 +285,7 @@ test('⑧c 已记录变更 status 显示记录态（归档前路径）', () => {
   assert.ok(o.includes('验收：✅ 已记录'), `记录态显示（输出：${o.slice(0, 500)}）`)
   assert.ok(o.includes('mode=self'), 'mode 在场')
   assert.ok(!o.includes('☐ CLI 命令'), '已记录不渲染清单')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑧d 存量代别 status 不渲染验收块', () => {
@@ -286,5 +299,5 @@ test('⑧d 存量代别 status 不渲染验收块', () => {
   const s = cli(['flow', 'status', '--change', cn])
   const o = s.stdout + s.stderr
   assert.ok(!o.includes('验收：'), `存量不渲染（输出：${o.slice(0, 400)}）`)
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })

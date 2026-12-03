@@ -29,6 +29,19 @@ import { parseChangeNamesFromSubject } from '../src/foreign-declared.js'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
+/**
+ * 夹具清理（2026-12-03-closeout-guidance-polish 收口阻塞修复）：Windows 下 teardown rmSync 撞
+ * 「CLI 子进程退出后句柄释放延迟」抛 EPERM，把断言全过的用例标红（实测门两轮 FAIL、基线树
+ * HEAD~1 同款复现=既有环境竞态非变更引入）。清理失败不影响测试有效性——重试 3 次（150ms
+ * 同步间隔），仍败仅 warn，绝不判用例失败；tmp 归 OS 清理。
+ */
+function rmFixture(p) {
+  for (let i = 0; i < 3; i++) {
+    try { rmSync(p, { recursive: true, force: true }); return } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150) }
+  }
+  try { rmSync(p, { recursive: true, force: true }) } catch (e) { console.warn(`teardown 清理失败（不影响用例判定）：${e.code || e.message} ${p}`) }
+}
+
 function makeRepo() {
   const cwd = mkdtempSync(join(tmpdir(), 'vtt-'))
   const g = (a) => execFileSync('git', a, { cwd, stdio: 'pipe' })
@@ -111,7 +124,7 @@ test('②a task tick：翻格+进度回显+下一任务指针；幂等 exit 0', 
   const bad = cli(['task', 'tick', '--change', change, '--task', 'task-09'])
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /task-01、task-02、task-03/, '未知 id 列可选')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ③ 事件直写（2026-10-07-thin-tasks-v3）──
@@ -131,7 +144,7 @@ test('③ tick 事件直写：翻格追加精确 task-done（source:task-tick，
   assert.equal(cli(['task', 'tick', '--change', change, '--task', 'task-01']).status, 0, '幂等重勾')
   const after = readWatcherEvents({ path: evPath }).events.length
   assert.equal(after, before, '幂等分支零新事件')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ⑦ 侧车勾选留痕（2026-10-14-timeline-ticktime-anchor-scope）──
@@ -156,7 +169,7 @@ test('⑦a tick 侧车留痕：翻格追加 task-ticks.jsonl（ts+task+source）
   assert.equal(readFileSync(sidePath, 'utf8').trim().split('\n').length, 2, '第二格再追加一行')
   assert.equal(cli(['task', 'tick', '--change', change, '--task', 'task-01']).status, 0, '幂等重勾')
   assert.equal(readFileSync(sidePath, 'utf8').trim().split('\n').length, 2, 'already 分支零追加')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ⑧ 勾选随交付入库回显（2026-10-17-tick-timing-source，FR-03）──
@@ -190,7 +203,7 @@ test('⑧ tick 回显提交命令模板与未入库提醒：命令含 task-NN �
   const again = cli(['task', 'tick', '--change', change, '--task', 'task-03'])
   assert.match(again.stdout, /已是勾选态/)
   assert.doesNotMatch(again.stdout, /git commit -m/, '幂等分支零教学重复')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ⑧b~⑧e 候选交付面自动填充（2026-12-03-closeout-guidance-polish FR-02）──
@@ -220,7 +233,7 @@ test('⑧b 工作区有非 .sillyspec 改动（M + ?? + 含空格路径）→ �
     }
   }
   assert.doesNotMatch(t.stdout, /<交付文件…>/, '有候选时无占位符')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑧c 工作区无非 .sillyspec 改动 → 候选为空退回占位符形态，无候选面标注', () => {
@@ -229,7 +242,7 @@ test('⑧c 工作区无非 .sillyspec 改动 → 候选为空退回占位符形�
   assert.equal(t.status, 0, t.stderr)
   assert.match(t.stdout, /git add -- <交付文件…> /, '占位符形态在场')
   assert.doesNotMatch(t.stdout, /候选面|改动面过大/, '无候选零标注')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑧d 候选超 40 个 → 退回占位符 + 「改动面过大（41）」提示', () => {
@@ -241,7 +254,7 @@ test('⑧d 候选超 40 个 → 退回占位符 + 「改动面过大（41）」�
   assert.match(t.stdout, /改动面过大[^\n]*41/, '提示含改动面过大与 N=41')
   assert.doesNotMatch(t.stdout, /候选面——含他侧文件请删/, '超限不出候选标注')
   assert.ok(!t.stdout.includes('f41.js'), '超限不列候选路径')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑧e collectCandidateDeliverables 纯函数：箭头取后格/剥引号/滤 .sillyspec/ 前缀/去重/overLimit', async () => {
@@ -268,7 +281,7 @@ test('⑦b 侧车写失败仅告警不阻断翻格（目录占位 EISDIR 形态�
   const md = readFileSync(join(cwd, '.sillyspec', 'changes', change, 'tasks.md'), 'utf8')
   assert.match(md, /^- \[x\] task-01:/m, 'tasks.md 照常翻格')
   assert.match(t.stderr, /勾选留痕写失败|task-ticks/, '仅告警留痕')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ④ 节奏门去重（纯函数）──
@@ -317,7 +330,7 @@ test('⑤a 不勾+有交付 → 拒收（未全勾不放行——完成状态机
   assert.match(d.stdout + d.stderr, /任务未全勾（0\/2）/, '全勾硬门文案（进度面）')
   assert.match(d.stdout + d.stderr, /task tick/, '出口指引含 tick 动词')
   assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', change)), true, 'change 保持 active（断点续）')
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 test('⑤b 部分勾选（认领面勾一半）→ 同样拒收；补齐 token 提交后放行', () => {
@@ -340,7 +353,7 @@ test('⑤b 部分勾选（认领面勾一半）→ 同样拒收；补齐 token �
   assert.equal(cli(['task', 'tick', '--change', change, '--task', 'task-02']).status, 0)
   const ok = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(ok.status, 0, `补齐后放行: ${ok.stdout}\n${ok.stderr}`)
-  rmSync(cwd, { recursive: true, force: true })
+  rmFixture(cwd)
 })
 
 // ── ⑥ 工件即时重推接线钉（2026-10-07-allticked-gate-docs-resync）──
