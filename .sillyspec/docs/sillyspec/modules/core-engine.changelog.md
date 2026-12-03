@@ -153,3 +153,4 @@
 | 2026-11-30 | 2026-11-30-misc-loose-ends-sweep | 零散项巡检留痕与文档重锚 |
 | 2026-11-30 | 2026-11-30-failsoft-undef-fixes | 修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto… |
 | 2026-12-02 | 2026-12-02-knowledge-graph-cache-no-ttl | 知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA… |
+| 2026-12-03 | 2026-12-03-closeout-guidance-polish | 收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp… |

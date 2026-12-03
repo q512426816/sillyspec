@@ -144,3 +144,4 @@
 | 2026-12-01 | 2026-12-01-flow-done-archive-landing-semantics | 修正 flow done 归档未落库的假成功输出 |
 | 2026-12-01 | 2026-12-02-land-two-pitfall-fixes | 落库两处坑修与漏交回归测试 |
 | 2026-12-01 | 2026-12-01-flow-reject-platform-sync | flow reject 补平台终态上行；上轮实证工具面缺口：flow reject 只写本地 flo… |
+| 2026-12-03 | 2026-12-03-closeout-guidance-polish | 收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp… |

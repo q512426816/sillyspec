@@ -6543,3 +6543,86 @@
   confirmed_at: null
   source_change: 2026-12-02-knowledge-graph-cache-no-ttl
   status: active
+
+## FR-core-engine-343 renderDocTrackingEpilogue 的蒸馏面 commit 命令后追加失效检测两行：执行前核对命令（git diff --cached --name-only -- <cells>）+ 报 pathspec did not match 或 nothing to commit 时的释义与闭环核对命令（git log --oneline -1 -- <cells>）；无蒸馏面时输出不变
+变更：2026-12-03-closeout-guidance-polish
+状态：active
+摘要：主路径；无蒸馏面零变化
+全文：.sillyspec/changes/archive/2026-12-03-closeout-guidance-polish/requirements.md#FR-01
+最近确认：26a1d5a17222abaaf073a13906eeffd04664089b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-closeout-guidance-polish:flow:测试绑定FR-01
+  tests: test/flow-epilogue-doc-tracking.test.mjs「FR-01 无蒸馏面输出不变」 | test/flow-epilogue-doc-tracking.test.mjs「FR-01 蒸馏面指引追加失效检测两行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-closeout-guidance-polish
+  status: active
+
+## FR-core-engine-344 task tick 勾选随交付入库命令自动填候选交付面（工作区改动中非 .sillyspec/ 文件，与 deriveFlowDeliverableFace 同口径）并在命令上方标注「候选面——含他侧文件请删」；候选为空时退回现有占位符形态
+变更：2026-12-03-closeout-guidance-polish
+状态：active
+摘要：主路径（有候选）；无候选退回占位符；候选超限；纯函数解析边界
+全文：.sillyspec/changes/archive/2026-12-03-closeout-guidance-polish/requirements.md#FR-02
+最近确认：26a1d5a17222abaaf073a13906eeffd04664089b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-closeout-guidance-polish:flow:测试绑定FR-02
+  tests: test/task-tick.test.mjs「⑧b 候选交付面自动填充与标注」 | test/task-tick.test.mjs「⑧c 无候选退回占位符」 | test/task-tick.test.mjs「⑧d 候选超限退回」 | test/task-tick.test.mjs「⑧e collectCandidateDeliverables 解析边界」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-closeout-guidance-polish
+  status: active
+
+## FR-core-engine-345 checkpoint.js 全部 git 调用 timeout ≥30s 且 ETIMEDOUT 重试一次；task tick 对影子存档 skipped 同变更同原因连续第 2 次起不再输出该行（.runtime/state 留计数，原因变化时重新提示一次）
+变更：2026-12-03-closeout-guidance-polish
+状态：active
+摘要：主路径（同因连续 skip）；原因变化重提示；created/noop 重置；git() retryOnTimeout；源码守卫
+全文：.sillyspec/changes/archive/2026-12-03-closeout-guidance-polish/requirements.md#FR-03
+最近确认：26a1d5a17222abaaf073a13906eeffd04664089b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-closeout-guidance-polish:flow:测试绑定FR-03
+  tests: test/git-helper-injection.test.mjs「用例 6 git() retryOnTimeout」 | test/shadow-checkpoint.test.mjs「created 重置计数」 | test/shadow-checkpoint.test.mjs「原因变化重提示」 | test/shadow-checkpoint.test.mjs「同因连续 skip 第 2 次起静默」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-closeout-guidance-polish
+  status: active
+
+## FR-core-engine-346 renderAcceptanceChecklist 中 kind=行为 的 manual 行折叠为一行「☐ 行为契约 N 条需人判（见上方入口表 / 📋 契约对账段）」；符号类 manual 行照旧逐行；行为类为 0 时零新增行
+变更：2026-12-03-closeout-guidance-polish
+状态：active
+摘要：主路径（混合）；零行为类零新增行；flow done 验收门 e2e 回归
+全文：.sillyspec/changes/archive/2026-12-03-closeout-guidance-polish/requirements.md#FR-04
+最近确认：26a1d5a17222abaaf073a13906eeffd04664089b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-closeout-guidance-polish:flow:测试绑定FR-04
+  tests: test/contract-reconcile.test.mjs「renderManualContractLines 行为类折叠」 | test/flow-done-acceptance-gate.test.mjs「⑦d 行为类契约折叠（e2e）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-closeout-guidance-polish
+  status: active
+
+## FR-core-engine-347 既有相关测试面全绿、lint 零新增
+变更：2026-12-03-closeout-guidance-polish
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-03-closeout-guidance-polish/requirements.md#FR-05
+最近确认：26a1d5a17222abaaf073a13906eeffd04664089b
