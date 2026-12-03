@@ -81,12 +81,15 @@ async function main() {
     // Write/Edit/MultiEdit
     const fp = toolInput.file_path || toolInput.filePath
     if (fp) opts.filePath = fp
-    // MultiEdit 可能有多个文件
+    // MultiEdit 多目标清单供 worktree-guard 逐文件判定（乐观锁块不消费——写前只校验 Write）。
+    // Claude Code 的 MultiEdit payload：file_path 在顶层，edits[] 项只有 old/new_string——逐项
+    // 缺省回落顶层 file_path（2026-12-03-file-guard-write-only 实证：旧收集对真实 payload 恒空
+    // → worktree-guard「no file paths」exit 2，MultiEdit 一直被误拦；去重后单文件形态）。
     if (mappedTool === 'MultiEdit') {
       const fps = toolInput.edits
-        ? toolInput.edits.map(e => e.file_path || e.filePath).filter(Boolean)
-        : []
-      if (fps.length > 0) opts.filePaths = fps
+        ? toolInput.edits.map(e => e.file_path || e.filePath || fp).filter(Boolean)
+        : (fp ? [fp] : [])
+      if (fps.length > 0) opts.filePaths = [...new Set(fps)]
     }
   }
 
@@ -124,43 +127,40 @@ async function main() {
   // ── 写入层乐观锁（2026-11-28-file-write-optimistic-lock FR-02）──
   // worktree-guard 放行后追加：读→写窗口内文件被他人改写 → 阻止并提示重读。
   // 恒 fail-open：任何异常只留痕不阻断（乐观锁是增强，不是正确性依赖）。
-  if (mappedTool === 'Write' || mappedTool === 'Edit' || mappedTool === 'MultiEdit') {
-    const targets = []
-    if (opts.filePath) targets.push(opts.filePath)
-    if (Array.isArray(opts.filePaths)) targets.push(...opts.filePaths)
-    if (targets.length > 0) {
-      const specRoot = findSpecRoot(path.dirname(targets[0])) || findSpecRoot(parsed.cwd || process.cwd())
-      if (specRoot) {
-        try {
-          const fg = await import('../file-guard.js')
-          const seen = new Set()
-          for (const fp of targets) {
-            const abs = path.resolve(fp)
-            if (seen.has(abs)) continue
-            seen.add(abs)
-            const check = fg.checkBeforeWrite({
-              specRoot,
-              sessionId: parsed.session_id,
-              filePath: abs,
-            })
-            if (check.block) {
-              // eslint-disable-next-line no-console
-              console.error(
-                `[sillyspec] ❌ 文件已被他人改写，请重读后再写: ${check.path || fp}\n` +
-                `   该文件自本会话读取后内容已变化（乐观锁检测，防旧快照整文件覆盖）。` +
-                `请重新 Read 该文件确认最新内容后重试。`
-              )
-              // 留痕（取证）
-              console.error(
-                `[sillyspec-hook] stale-read blocked: session=${String(parsed.session_id || '').slice(0, 12)} path=${check.path || fp} baselineAt=${check.baselineAt || ''}`
-              )
-              process.exit(2)
-            }
-          }
-        } catch (e) {
+  // 校验面只有 Write（2026-12-03-file-guard-write-only）：乐观锁要防的是整文件覆盖把旧快照
+  // 盖回去；Edit/MultiEdit 的 old_string 必须在当前盘面唯一匹配，文件变了工具自身就报错，
+  // 自带「快照旧即失败」语义（Claude Code 内置另有 Edit stale-read 校验）。旧口径三查全拦
+  // 在并行 Edit 同一文件时连环误判（Post(Edit₁) 落基线前 Pre(Edit₂) 已跑——hook 进程异步），
+  // 每次拦截逼重读整文件，dogfood 实证一篇 design 来回写 7 次。写后基线推进
+  // （PostToolUse recordWrite）对 Edit/MultiEdit 不变——Edit 落盘后紧接同文件 Write 不误拦。
+  if (mappedTool === 'Write' && opts.filePath) {
+    const fp = opts.filePath
+    const specRoot = findSpecRoot(path.dirname(fp)) || findSpecRoot(parsed.cwd || process.cwd())
+    if (specRoot) {
+      try {
+        const fg = await import('../file-guard.js')
+        const abs = path.resolve(fp)
+        const check = fg.checkBeforeWrite({
+          specRoot,
+          sessionId: parsed.session_id,
+          filePath: abs,
+        })
+        if (check.block) {
           // eslint-disable-next-line no-console
-          console.error(`[sillyspec-hook] file-guard 异常（放行）: ${e && e.message}`)
+          console.error(
+            `[sillyspec] ❌ 文件已被他人改写，请重读后再写: ${check.path || fp}\n` +
+            `   该文件自本会话读取后内容已变化（乐观锁检测，防旧快照整文件覆盖）。` +
+            `请重新 Read 该文件确认最新内容后重试。`
+          )
+          // 留痕（取证）
+          console.error(
+            `[sillyspec-hook] stale-read blocked: session=${String(parsed.session_id || '').slice(0, 12)} path=${check.path || fp} baselineAt=${check.baselineAt || ''}`
+          )
+          process.exit(2)
         }
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.error(`[sillyspec-hook] file-guard 异常（放行）: ${e && e.message}`)
       }
     }
   }

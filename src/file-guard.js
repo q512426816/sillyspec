@@ -13,7 +13,11 @@
  *   - 无基线（新文件/未读）→ 放行，禁止把「未读过」当冲突；
  *   - 基线缺失/损坏 → 放行（fail-open）；
  *   - 基线按 session 隔离（hook 每次独立进程，跨调用靠状态小文件）；
- *   - 24h 过期清理，防状态文件无限增长。
+ *   - 24h 过期清理，防状态文件无限增长；
+ *   - 写前只校验 Write（2026-12-03-file-guard-write-only）：整文件覆盖才会把旧快照盖回去；
+ *     Edit/MultiEdit 写前不校验（old_string 须在当前盘面唯一匹配，自带「快照旧即失败」语义），
+ *     写后仍推进基线——并行 Edit 连环误拦（Post(Edit₁) 落基线前 Pre(Edit₂) 已跑）自此消失。
+ *     「对谁校验」是调用方（hook 入口）的口径，本模块 checkBeforeWrite 本身不感知工具名。
  */
 
 import { createHash } from 'crypto'
@@ -140,7 +144,7 @@ function isGuardDisabled() {
 }
 
 /**
- * 记录一次读取基线（PostToolUse(Read) 消费）。
+ * 记录一次读取基线（PostToolUse(Read) 消费；写类工具写后经 recordWrite 同实现推进）。
  * @returns {{ recorded: boolean, reason?: string }}
  */
 export function recordRead({ specRoot, sessionId, filePath, now = Date.now(), prefixes } = {}) {
@@ -174,7 +178,7 @@ export function recordWrite(opts = {}) {
 }
 
 /**
- * 写前校验（PreToolUse(Write|Edit|MultiEdit) 消费）。
+ * 写前校验（PreToolUse(Write) 消费——Edit/MultiEdit 写前不校验，见头注释口径）。
  *
  * @returns {{ block: boolean, reason?: 'stale-read', path?: string, baselineAt?: number }}
  *   block=true 仅当「路径在监控面 + 有基线 + 当前盘面 hash 与基线不一致」。
