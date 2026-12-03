@@ -157,15 +157,18 @@ export function safeGit(cwd, args, opts = {}) {
  * 调用方自行 catch；不经 shell，参数以数组元素传递。
  * @param {string} cwd
  * @param {string[]} args
- * @param {{ trim?: boolean, timeout?: number, encoding?: string, env?: NodeJS.ProcessEnv, input?: string|Buffer, stdio?: string[] }} [opts]
+ * @param {{ trim?: boolean, timeout?: number, encoding?: string, env?: NodeJS.ProcessEnv, input?: string|Buffer, stdio?: string[], retryOnTimeout?: boolean }} [opts]
  *   - encoding:'buffer' 返回原始 Buffer（git diff --binary 等**二进制输出**专用——
  *     utf8 解码会破坏 NUL 字节使补丁不可应用；Buffer 输出跳过 trim）
  *   - input: 写入子进程 stdin（如 commit-tree -F - 的多行消息）；传入时自动把 stdio[0] 设为 pipe
  *   - stdio: 显式覆盖子进程 stdio（push 需要实时透传 hook 输出时用 inherit）
+ *   - retryOnTimeout:true 时 ETIMEDOUT 用 2× timeout 重试一次（默认 false 向后兼容；与 safeGit
+ *     同语义——2026-12-03-closeout-guidance-polish：checkpoint 写侧在大仓机器忙时需重试，此前
+ *     抛错版独缺此选项）。非超时错误不重试，重试仍失败照常抛。
  * @returns {string|Buffer}
  */
 export function git(cwd, args, opts = {}) {
-  const { trim = true, timeout = 5000, encoding = 'utf8', env, input, stdio = null } = opts
+  const { trim = true, timeout = 5000, encoding = 'utf8', env, input, stdio = null, retryOnTimeout = false } = opts
   const fullArgs = buildFullArgs(cwd, args)
   // env（终批-③）：可选注入（如 baseline checkpoint 的临时 GIT identity）——调用方必须
   // 用 { ...process.env, GIT_xxx } 展开形式，裸替换会丢 SystemRoot/USERPROFILE/TEMP（Windows）；
@@ -173,10 +176,17 @@ export function git(cwd, args, opts = {}) {
   // stdio：input 传入时 stdin 必须 pipe——Node 在 stdio[0]='ignore' 下会静默丢弃 input
   // （commit-tree -F - 收到空消息）；push 用 inherit 透传 pre-push hook 输出。
   const childStdio = stdio || (input === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'])
-  const value = execFileSync('git', fullArgs, {
-    encoding, timeout, maxBuffer: GIT_MAX_BUFFER, stdio: childStdio,
+  const run = (t) => execFileSync('git', fullArgs, {
+    encoding, timeout: t, maxBuffer: GIT_MAX_BUFFER, stdio: childStdio,
     ...(input === undefined ? {} : { input }), env: gitChildEnv(env), windowsHide: true,
   })
+  let value
+  try {
+    value = run(timeout)
+  } catch (e) {
+    if (!retryOnTimeout || !e || e.code !== 'ETIMEDOUT') throw e
+    value = run(timeout * 2)
+  }
   if (Buffer.isBuffer(value)) return value
   return trim ? value.trim() : value
 }

@@ -167,3 +167,25 @@ export function reconcileContract({ designText, anchor, cwd }) {
   }
   return { enabled: true, items }
 }
+
+/**
+ * 验收清单「契约需人判」行渲染纯函数（2026-12-03-closeout-guidance-polish FR-04）。
+ * kind=行为 的 manual 行与入口表「入口 → 预期行为」语义重叠、且 📋 契约对账段已逐行 🙋 显示过
+ * ——验收清单折叠为一行计数（信息不丢、重复消除）；符号类（新增/删除/改签名）照旧逐行，
+ * 行形态与旧模板逐字一致（`   ☐ 契约需人判：[kind] symbol——note`）。flow.js 只负责逐行打印。
+ * 非 verdict=manual 项与非对象项静默跳过（调用方通常已 filter，此处双保险）。
+ * @param {Array<{kind?:string, symbol?:string, verdict?:string, note?:string}>} manualItems
+ * @returns {string[]}
+ */
+export function renderManualContractLines(manualItems) {
+  const list = Array.isArray(manualItems) ? manualItems : []
+  const lines = []
+  let behaviorCount = 0
+  for (const m of list) {
+    if (!m || typeof m !== 'object' || m.verdict !== 'manual') continue
+    if (m.kind === '行为') { behaviorCount++; continue }
+    lines.push(`   ☐ 契约需人判：[${m.kind}] ${m.symbol || ''}${m.note ? `——${m.note}` : ''}`)
+  }
+  if (behaviorCount > 0) lines.push(`   ☐ 行为契约 ${behaviorCount} 条需人判（见上方入口表 / 📋 契约对账段）`)
+  return lines
+}

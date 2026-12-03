@@ -5,7 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -186,4 +186,40 @@ test('负例：真不存在的路径仍报 drift（文件不存在），全角�
   assert.equal(item.verdict, 'drift')
   assert.equal(item.note, '文件不存在')
   assert.equal(item.path, 'no-such-dir/no-file.js', '路径不含注记尾巴')
+})
+
+// ── 2026-12-03-closeout-guidance-polish FR-04：验收清单「契约需人判」行渲染纯函数──
+//   kind=行为 的 manual 行与入口表「入口 → 预期行为」语义重叠且 📋 契约对账段已逐行显示——
+//   验收清单折叠为一行计数；符号类（新增/删除/改签名）manual 照旧逐行。
+test('renderManualContractLines：行为类折叠一行计数，符号类逐行保序', async () => {
+  const { renderManualContractLines } = await import('../src/contract-reconcile.js')
+  assert.equal(typeof renderManualContractLines, 'function', 'contract-reconcile.js 导出 renderManualContractLines')
+  const items = [
+    { kind: '行为', symbol: 'foo', verdict: 'manual', note: '行为类契约需人判（并入验收清单）' },
+    { kind: '新增', symbol: 'x', verdict: 'manual', note: '未能从行内提取 `sym` 反引号符号——人判' },
+    { kind: '行为', symbol: 'bar', verdict: 'manual', note: '行为类契约需人判（并入验收清单）' },
+    { kind: '删除', symbol: 'y', verdict: 'manual', note: 'git grep 异常:timeout(SIGTERM)' },
+    { kind: '行为', symbol: 'baz', verdict: 'manual', note: '行为类契约需人判（并入验收清单）' },
+  ]
+  assert.deepEqual(renderManualContractLines(items), [
+    '   ☐ 契约需人判：[新增] x——未能从行内提取 `sym` 反引号符号——人判',
+    '   ☐ 契约需人判：[删除] y——git grep 异常:timeout(SIGTERM)',
+    '   ☐ 行为契约 3 条需人判（见上方入口表 / 📋 契约对账段）',
+  ])
+})
+
+test('renderManualContractLines：零行为类零新增行；空/非数组输入空数组；note 缺省不带破折号', async () => {
+  const { renderManualContractLines } = await import('../src/contract-reconcile.js')
+  assert.deepEqual(renderManualContractLines([{ kind: '新增', symbol: 'x', verdict: 'manual', note: 'n' }]), ['   ☐ 契约需人判：[新增] x——n'])
+  assert.deepEqual(renderManualContractLines([{ kind: '新增', symbol: 'x', verdict: 'manual' }]), ['   ☐ 契约需人判：[新增] x'], 'note 缺省零尾巴')
+  assert.deepEqual(renderManualContractLines([{ kind: '行为', symbol: 'b', verdict: 'manual' }]), ['   ☐ 行为契约 1 条需人判（见上方入口表 / 📋 契约对账段）'], '单条也折叠')
+  assert.deepEqual(renderManualContractLines([]), [], '空输入')
+  assert.deepEqual(renderManualContractLines(null), [], 'null 当空')
+  assert.deepEqual(renderManualContractLines('nope'), [], '非数组当空')
+})
+
+test('源码守卫：flow.js 验收清单经 renderManualContractLines 渲染，不残留逐行「契约需人判：[${m.kind}」旧模板', () => {
+  const src = readFileSync(new URL('../src/flow.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('renderManualContractLines('), 'flow.js 调用 renderManualContractLines')
+  assert.ok(!src.includes('☐ 契约需人判：[${m.kind}]'), '旧逐行模板已移除（折叠行只由纯函数产出）')
 })

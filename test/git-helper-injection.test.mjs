@@ -288,4 +288,41 @@ console.log('git-helper 注入与空格回归测试')
   console.log(`  ✓ 用例4 反向断言：扫描 src/ ${scanned} 个 .js（排除 git-helper.js），无字符串拼接 git 调用残留`)
 }
 
+// ---------------------------------------------------------------------------
+// 用例 6：git() retryOnTimeout（2026-12-03-closeout-guidance-polish FR-03——checkpoint 写侧）
+//   与 safeGit 同语义：ETIMEDOUT 用 2× timeout 重试一次，默认 false 向后兼容，失败仍抛。
+//   思路：git alias `!node <script> <counter>`——首次执行忙等 3s 并计数、第二次直接退出。
+//   - retryOnTimeout=false + 500ms → 首次超时抛 ETIMEDOUT，计数=1（不重试）
+//   - retryOnTimeout=true  + 500ms → 首次超时 → 重试 → 第二次快 → 成功返回，计数=2（重试真发生）
+//   - retryOnTimeout=true + 默认 timeout + 正常命令 → 成功（重试逻辑不影响正常路径）
+// ---------------------------------------------------------------------------
+{
+  const dir = makeTempRepo('gh-git-retry-')
+  try {
+    const counter = path.join(dir, 'retry-count.txt')
+    const script = path.join(dir, 'slow-once.cjs')
+    fs.writeFileSync(script, "const fs=require('fs');const c=process.argv[2];let n=0;try{n=parseInt(fs.readFileSync(c,'utf8')||'0',10)||0}catch{};fs.writeFileSync(c,String(n+1));if(n===0){const end=Date.now()+3000;while(Date.now()<end){}}\n")
+    const alias = `alias.slow=!node "${script.replace(/\\/g, '/')}" "${counter.replace(/\\/g, '/')}"`
+    fs.writeFileSync(counter, '0')
+    let threw = null
+    try { git(dir, ['-c', alias, 'slow'], { timeout: 500 }) } catch (e) { threw = e }
+    assert.strictEqual(threw && threw.code, 'ETIMEDOUT', `用例6 retryOnTimeout=false：极小 timeout 抛 ETIMEDOUT（实得 code=${threw && threw.code} status=${threw && threw.status} stderr=${String((threw && threw.stderr) || '').slice(0, 200)}）`)
+    assert.strictEqual(fs.readFileSync(counter, 'utf8'), '1', '用例6 retryOnTimeout=false：命令只执行 1 次（不重试）')
+    passed++
+
+    fs.writeFileSync(counter, '0')
+    const v = git(dir, ['-c', alias, 'slow'], { timeout: 500, retryOnTimeout: true })
+    assert.strictEqual(v, '', '用例6 retryOnTimeout=true：首次超时后重试成功返回空输出')
+    assert.strictEqual(fs.readFileSync(counter, 'utf8'), '2', '用例6 retryOnTimeout=true：命令执行 2 次（重试真发生）')
+    passed++
+
+    const ok = git(dir, ['rev-parse', '--is-inside-work-tree'], { retryOnTimeout: true })
+    assert.strictEqual(ok, 'true', '用例6 retryOnTimeout=true：正常命令不受重试逻辑影响')
+    passed++
+    console.log('  ✓ 用例6 git() retryOnTimeout（不重试抛 / 重试一次成功 / 正常路径不受影响）')
+  } finally {
+    cleanup(dir)
+  }
+}
+
 console.log(`\n✅ 全部 ${passed} 个用例块通过（git-helper 注入与空格回归）`)

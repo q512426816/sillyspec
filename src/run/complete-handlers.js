@@ -956,6 +956,12 @@ export function renderDocTrackingEpilogue({ docTracking, changeName, stagedKnowl
   if (cells.length > 0) {
     lines.push('📚 knowledge/docs 蒸馏面已入暂存（与变更文档跟踪策略解耦）——落库指引（幂等；pathspec 限本变更蒸馏面）：')
     lines.push(`   git commit -m "chore(archive): ${changeName} 归档蒸馏留档" -- ${cells.join(' ')}`)
+    // 失效检测（2026-12-03-closeout-guidance-polish FR-01）：指引与提交时机脱节——打印时暂存的
+    // N 个蒸馏文件，agent 执行时可能已被并行会话落库或卷走，照抄报 pathspec did not match /
+    // nothing to commit 却无释义。repo 路径（renderArchiveCommitHint）早有同款提示，platform
+    // 路径漏了。渲染时无法预知未来，失效检测只能以「教 agent 自检」形态给出（零 git 调用）。
+    lines.push(`   执行前核对（应全在列）：git diff --cached --name-only -- ${cells.join(' ')}`)
+    lines.push(`   （若报 pathspec did not match / nothing to commit：蒸馏面在打印→执行间被并行会话落库或卷走——git log --oneline -1 -- ${cells.join(' ')} 逐文件核对，已在 HEAD 即闭环；仍未入库者 git diff --cached --name-only 重核暂存面后以其为 pathspec 重跑，勿盲目 git add）`)
   }
   return lines.join('\n')
 }

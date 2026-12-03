@@ -300,6 +300,69 @@ const refOf = (cn) => `refs/sillyspec/checkpoints/${cn}`
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 同因连续 skip 静默 + git 调用超时面（2026-12-03-closeout-guidance-polish FR-03）
+//   动机：2.5 万文件仓机器忙时 git ETIMEDOUT → 每次 tick 打一行「影子存档跳过」刷屏。
+//   口径：checkpoint.js 全部 git 调用 ≥30s + ETIMEDOUT 重试一次；仍败时同变更同原因第 1 次
+//   照常提示、第 2 次起静默（.runtime/state 计数），原因变化/created/noop 重置。
+// ═══════════════════════════════════════════════════════════════════════════
+{
+  const { advanceCheckpointSkipState, checkpointSkipStatePath } = await import('../src/checkpoint.js')
+  // 纯函数：前态 + reason → 新态 + muted
+  const s0 = advanceCheckpointSkipState(null, 'A', 1000)
+  assert(s0.state.count === 1 && s0.muted === false && s0.state.reason === 'A' && s0.state.at === 1000, '首次 skip：count=1 不静默')
+  const s1 = advanceCheckpointSkipState(s0.state, 'A', 2000)
+  assert(s1.state.count === 2 && s1.muted === true, '同因第 2 次：count=2 静默')
+  const s3 = advanceCheckpointSkipState(s1.state, 'A', 2500)
+  assert(s3.state.count === 3 && s3.muted === true, '同因第 3 次：持续静默')
+  const s2 = advanceCheckpointSkipState(s1.state, 'B', 3000)
+  assert(s2.state.count === 1 && s2.muted === false && s2.state.reason === 'B', '原因变化：重置 count=1 重新提示')
+  const sbad = advanceCheckpointSkipState({ reason: 'A' }, 'A', 4000)
+  assert(sbad.state.count === 1 && sbad.muted === false, '前态损坏（无 count）当无前态：count=1')
+  assert(advanceCheckpointSkipState(undefined, undefined).state.count === 1, 'reason 缺省也不抛')
+
+  // tick 集成：enabled=false → 每次 skip(checkpoint-disabled)
+  const { cwd, specBase } = makeRepo('cp-skip-muted-'); tmpRoots.push(cwd)
+  const CNm = '2026-12-03-cp-muted'
+  mkdirSync(join(specBase, 'changes', CNm), { recursive: true })
+  writeFileSync(join(specBase, 'changes', CNm, 'tasks.md'), `# 任务注册表\n\n- [ ] task-01: 甲\n- [ ] task-02: 乙\n- [ ] task-03: 丙\n- [ ] task-04: 丁\n- [ ] task-05: 戊\n`)
+  writeFileSync(join(specBase, 'local.yaml'), 'checkpoint:\n  enabled: false\n')
+  const env = { ...process.env, SILLYSPEC_SESSION_ID: 'muted-sess' }
+  const { resolveRuntimeRoot } = await import('../src/run/shared.js')
+  const statePath = checkpointSkipStatePath(resolveRuntimeRoot({}, specBase), CNm)
+  const m1 = runCLI(['task', 'tick', '--change', CNm, '--task', 'task-01'], { cwd, env })
+  assert(m1.status === 0 && /影子存档跳过[^\n]*checkpoint-disabled/.test(m1.combined), `同因第 1 次：照常提示（尾部：…${m1.combined.slice(-140).replace(/\n/g, ' ')}）`)
+  assert(existsSync(statePath), `state 文件落 .runtime/state（${statePath}）`)
+  const st1 = JSON.parse(readFileSync(statePath, 'utf8'))
+  assert(st1.reason === 'checkpoint-disabled' && st1.count === 1, `state reason/count（实得 ${JSON.stringify(st1)}）`)
+  const m2 = runCLI(['task', 'tick', '--change', CNm, '--task', 'task-02'], { cwd, env })
+  assert(m2.status === 0 && !m2.combined.includes('影子存档'), `同因第 2 次：静默（尾部：…${m2.combined.slice(-140).replace(/\n/g, ' ')}）`)
+  assert(JSON.parse(readFileSync(statePath, 'utf8')).count === 2, 'count=2 留痕')
+  // 原因变化 → 重新提示一次：enabled 缺省 + 体积护栏触发
+  writeFileSync(join(specBase, 'local.yaml'), 'checkpoint:\n  maxUntrackedMB: 0.001\n')
+  writeFileSync(join(cwd, 'big.bin'), 'x'.repeat(4096))
+  const m3 = runCLI(['task', 'tick', '--change', CNm, '--task', 'task-03'], { cwd, env })
+  assert(/影子存档跳过[^\n]*untracked-size-over-limit/.test(m3.combined), `原因变化：重新提示（尾部：…${m3.combined.slice(-140).replace(/\n/g, ' ')}）`)
+  assert(JSON.parse(readFileSync(statePath, 'utf8')).reason === 'untracked-size-over-limit', 'state reason 更新')
+  // created 重置：删大文件、恢复缺省 → 落档 → state 文件删除
+  try { rmSync(join(cwd, 'big.bin')) } catch { /* 已删 */ }
+  try { rmSync(join(specBase, 'local.yaml')) } catch { /* 已删 */ }
+  const m4 = runCLI(['task', 'tick', '--change', CNm, '--task', 'task-04'], { cwd, env })
+  assert(/影子存档 [0-9a-f]{8}/.test(m4.combined) || m4.combined.includes('影子存档 noop'), `created/noop 照常输出（尾部：…${m4.combined.slice(-140).replace(/\n/g, ' ')}）`)
+  assert(!existsSync(statePath), 'created/noop 后 state 重置删除')
+  // 重置后再 skip → 重新提示一次
+  writeFileSync(join(specBase, 'local.yaml'), 'checkpoint:\n  enabled: false\n')
+  const m5 = runCLI(['task', 'tick', '--change', CNm, '--task', 'task-05'], { cwd, env })
+  assert(m5.combined.includes('影子存档跳过'), '重置后同因再 skip：重新提示一次')
+
+  // 源码守卫：checkpoint.js 零 gitQuiet（5s 缺省）；写侧 git() 全部带 opts（timeout+retryOnTimeout）
+  const cpSrc = readFileSync(new URL('../src/checkpoint.js', import.meta.url), 'utf8')
+  assert(!/\bgitQuiet\(/.test(cpSrc), 'checkpoint.js 不再调用 gitQuiet（读侧走 gitRead 缺省 30s）')
+  const bareCalls = [...cpSrc.matchAll(/\bgit\(repoRoot,\s*\[[^\]]*\]\s*\)/g)]
+  assert(bareCalls.length === 0, `写侧 git() 全部带 timeout+retryOnTimeout（裸调用 ${bareCalls.length} 处：${bareCalls.map((b) => b[0].slice(0, 70)).join(' | ')}）`)
+  assert(cpSrc.includes('retryOnTimeout: true'), '写侧 opts 含 retryOnTimeout:true')
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 收尾
 // ═══════════════════════════════════════════════════════════════════════════
 for (const d of tmpRoots) { try { rmSync(d, { recursive: true, force: true }) } catch {} }

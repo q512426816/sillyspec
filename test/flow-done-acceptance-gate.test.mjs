@@ -156,6 +156,25 @@ test('⑦a 预检拦截渲染清单 + rendered_at 留痕；⑦b --acceptance ski
   rmSync(cwd, { recursive: true, force: true })
 })
 
+// ── ⑦d（2026-12-03-closeout-guidance-polish FR-04）：行为类契约折叠呈现 ──
+// 旧：验收清单入口表 5 行后再逐行「☐ 契约需人判：[行为] …」×N，与入口表/📋 契约对账段三重重复。
+// 新：行为类折叠一行计数；📋 契约对账段仍逐行 🙋（清单的「见 📋 契约对账段」指向此处）。
+test('⑦d 行为类契约折叠：验收清单不逐列「契约需人判：[行为]」，折叠一行计数；契约对账段仍逐行 🙋', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'accept-gate-'))
+  const cn = '2026-12-03-acc-behavior-fold'
+  const { cli } = setupThinWithContract(cwd, cn, ['- 行为：CLI 回显按行分派', '- 行为：回显文案保持既有形态'])
+  const r1 = cli(['flow', 'done', '--change', cn])
+  const out1 = r1.stdout + r1.stderr
+  assert.notEqual(r1.status, 0, '未记录验收必须拦')
+  assert.ok(out1.includes('需人判 2'), `契约对账计数在场（尾部：${out1.split('\n').slice(-12).join(' | ')}）`)
+  assert.ok(out1.includes('🙋 [行为] CLI 回显按行分派'), '📋 契约对账段行为项仍逐行 🙋')
+  assert.ok(out1.includes('验收清单（入口 × 预期行为）'), '清单标题在场')
+  assert.ok(!out1.includes('☐ 契约需人判：[行为]'), '验收清单不再逐行列行为类')
+  assert.ok(out1.includes('☐ 行为契约 2 条需人判（见上方入口表 / 📋 契约对账段）'), '折叠一行计数在场')
+  assert.ok(out1.includes('☐ CLI 命令'), '入口表行照常渲染')
+  rmSync(cwd, { recursive: true, force: true })
+})
+
 test('⑦c --acceptance agent evidence 空 → exit 2 零写盘', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'accept-gate-'))
   const cn = '2026-11-29-acc-agent-empty'

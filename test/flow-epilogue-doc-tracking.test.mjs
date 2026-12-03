@@ -55,6 +55,27 @@ test('FR-02① knowledge 面无暂存不出指引段', () => {
   assert.doesNotMatch(out, /归档蒸馏留档/)
 })
 
+// ── 2026-12-03-closeout-guidance-polish FR-01：蒸馏面指引失效检测（对齐 repo 路径 renderArchiveCommitHint
+//    的「若执行报 pathspec 不匹配」提示——打印→执行间暂存面被并行会话落库/卷走后照抄报错无释义）
+test('FR-01 蒸馏面指引：commit 命令后追加「执行前核对」与「失败释义+闭环核对」两行', () => {
+  const cells = ['.sillyspec/knowledge/fr/a.md', '.sillyspec/docs/b.md']
+  const out = renderDocTrackingEpilogue({ docTracking: 'platform', changeName: '2026-12-03-x', stagedKnowledgeCells: cells })
+  const lines = out.split('\n')
+  const cmdIdx = lines.findIndex((l) => l.includes('git commit -m "chore(archive): 2026-12-03-x 归档蒸馏留档"'))
+  assert.ok(cmdIdx >= 0, 'commit 命令在场')
+  assert.ok(lines[cmdIdx + 1]?.includes(`git diff --cached --name-only -- ${cells.join(' ')}`), `commit 后一行=执行前核对命令（实得 ${lines[cmdIdx + 1]}）`)
+  const explain = lines[cmdIdx + 2] || ''
+  assert.ok(explain.includes('pathspec did not match') && explain.includes('nothing to commit'), `失败释义含两种报错形态（实得 ${explain}）`)
+  assert.ok(explain.includes(`git log --oneline -1 -- ${cells.join(' ')}`), '失败释义含闭环核对命令（逐文件核 HEAD）')
+  assert.doesNotMatch(out, /🚨/, '失效检测不加 🚨（非阻断提示）')
+})
+
+test('FR-01 无蒸馏面：输出与现状逐字一致（仅 📁 一行，零失效检测行）', () => {
+  const out = renderDocTrackingEpilogue({ docTracking: 'never', changeName: 'x', stagedKnowledgeCells: [] })
+  assert.equal(out.split('\n').length, 1, `仅 📁 一行（实得 ${out.split('\n').length} 行）`)
+  assert.doesNotMatch(out, /git diff --cached|git log|pathspec did not match|执行前核对/)
+})
+
 test('archiveNarrowedGitAdd 无 module-impact 声明面时不 add docs 面（防夹带并行 docs）', () => {
   const cwd = fx(); initRepo(cwd)
   const destDir = join(cwd, '.sillyspec', 'changes', 'archive', '2026-11-30-z')

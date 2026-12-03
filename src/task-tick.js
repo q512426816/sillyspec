@@ -32,6 +32,35 @@ export function normalizeTaskId(id) {
   return m ? `task-${String(Number(m[1])).padStart(2, '0')}` : null
 }
 
+/** 候选交付面上限：超过即退回占位符（大面积 dirty 时自动填充反而扩大误抄面）。 */
+const CANDIDATE_DELIVERABLE_LIMIT = 40
+
+/**
+ * 候选交付面收集（2026-12-03-closeout-guidance-polish FR-02）：`git status --porcelain -uall`
+ * 文本 → 工作区改动中非 .sillyspec/ 的文件。纯函数零 git 依赖（读数由调用方喂入）。
+ * 解析口径与 watcher.parsePorcelainCodePaths / deriveFlowDeliverableFace 同源：XY 后取路径
+ * （rename ` -> ` 取后格）、剥首尾引号、反斜杠归一；`.sillyspec/` 前缀滤除（已提交面无需
+ * 再 add，故不并 baseline..HEAD——与 deriveFlowDeliverableFace 过滤口径同、范围不同）。
+ * 多会话共享仓第一约束：候选只是「省拼」不是「免核对」——调用方标注「含他侧文件请删」。
+ * @param {{statusPorcelain?: string, limit?: number}} p
+ * @returns {{candidates: string[], overLimit: boolean}}
+ */
+export function collectCandidateDeliverables({ statusPorcelain, limit = CANDIDATE_DELIVERABLE_LIMIT } = {}) {
+  const seen = new Set()
+  const out = []
+  for (const raw of String(statusPorcelain || '').split('\n')) {
+    if (raw.length < 4) continue
+    let p = raw.slice(3).trim()
+    const arrow = p.indexOf(' -> ')
+    if (arrow !== -1) p = p.slice(arrow + 4)
+    p = p.replace(/^"|"$/g, '').replace(/\\/g, '/')
+    if (!p || seen.has(p) || p.startsWith('.sillyspec/')) continue
+    seen.add(p)
+    out.push(p)
+  }
+  return { candidates: out, overLimit: out.length > limit }
+}
+
 /**
  * 任务行清单（行序即文档序）：[{id, checked, desc}]。
  * 围栏感知（2026-11-04-fence-aware-task-rows）：代码围栏内的示例任务行不计——
@@ -236,16 +265,27 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     // 影子存档（2026-10-28-shadow-checkpoint）：勾选即快照——tasks.md 翻格+侧车落盘后落一个
     // git 影子提交到 refs/sillyspec/checkpoints/<change>，断点恢复从进度级升到内容级。
     // best-effort fail-open（模块内零抛出，此处再兜一层）：任何失败只回显一行，绝不影响翻格。
+    // 同因连续 skip 静默（2026-12-03-closeout-guidance-polish FR-03）：大仓机器忙 git ETIMEDOUT 时
+    // 每次 tick 一行「影子存档跳过」刷屏——同变更同原因第 1 次照常提示、第 2 次起静默（.runtime/state
+    // 计数留痕）；原因变化重新提示一次；created/noop 重置。计数读写 fail-open（失败当无前态=照常提示）。
     try {
-      const { createCheckpoint } = await import('./checkpoint.js')
+      const { createCheckpoint, advanceCheckpointSkipState, checkpointSkipStatePath, readCheckpointSkipState, writeCheckpointSkipState, resetCheckpointSkipState } = await import('./checkpoint.js')
+      const { resolveRuntimeRoot } = await import('./run/shared.js')
       const cp = await createCheckpoint({
         repoRoot: cwd, changeName,
         session: process.env.SILLYSPEC_SESSION_ID,
         taskId: normalizeTaskId(taskId) || taskId,
       })
-      if (cp.kind === 'created') console.log(`🗂️  影子存档 ${String(cp.sha).slice(0, 8)}（${cp.files} 文件变更）→ refs/sillyspec/checkpoints/${changeName}`)
-      else if (cp.kind === 'noop') console.log(`🗂️  影子存档 noop（工作区无变化，零对象）`)
-      else console.log(`🗂️  影子存档跳过：${cp.reason}${cp.detail ? `（${cp.detail}）` : ''}`)
+      const statePath = checkpointSkipStatePath(resolveRuntimeRoot({}, specBase), changeName)
+      if (cp.kind === 'skipped') {
+        const { state, muted } = advanceCheckpointSkipState(readCheckpointSkipState(statePath), cp.reason)
+        writeCheckpointSkipState(statePath, state)
+        if (!muted) console.log(`🗂️  影子存档跳过：${cp.reason}${cp.detail ? `（${cp.detail}）` : ''}`)
+      } else {
+        resetCheckpointSkipState(statePath)
+        if (cp.kind === 'created') console.log(`🗂️  影子存档 ${String(cp.sha).slice(0, 8)}（${cp.files} 文件变更）→ refs/sillyspec/checkpoints/${changeName}`)
+        else console.log(`🗂️  影子存档 noop（工作区无变化，零对象）`)
+      }
     } catch (e) {
       console.warn(`⚠️ 影子存档失败（不阻断勾选）：${e && e.message ? e.message : e}`)
     }
@@ -273,13 +313,27 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     // 分不清是谁的 task（他侧任务提交曾被算成本变更的，冻结补丁与漂移检测双双失真）。
     try {
       const { relative } = await import('node:path')
+      const { gitQuiet } = await import('./git-helper.js')
       const rel = (p) => relative(cwd, p).split('\\').join('/')
       const sidecar = join(changesRoot, changeName, 'task-ticks.jsonl')
       const paths = `${rel(tasksPath)}${existsSync(sidecar) ? ` ${rel(sidecar)}` : ''}`
+      // 候选交付面（2026-12-03-closeout-guidance-polish FR-02）：<交付文件…> 占位符要 agent 自拼——
+      // CLI 读工作区改动面（非 .sillyspec/，collectCandidateDeliverables 口径）作候选填进 pathspec，
+      // 把「拼」换成「删」。多会话共享仓第一约束：候选可能含他侧 dirty 文件——标注「含他侧文件
+      // 请删」，核对责任仍在 agent（AGENTS.md 规则 11）；空/超限退回占位符。git 不可用（非 git
+      // 目录/失败 null）同走占位符。trim:false 保首行前导空格（porcelain 状态码的一部分）。
+      const cand = collectCandidateDeliverables({ statusPorcelain: gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false }) })
+      const hasCand = cand.candidates.length > 0 && !cand.overLimit
+      const quotePathspec = (p) => (/\s/.test(p) ? `"${p}"` : p)
+      const deliverable = hasCand ? cand.candidates.map(quotePathspec).join(' ') : '<交付文件…>'
       console.log(`📦 勾选随交付入库（add 与 commit 同一清单——勾选修改随任务交付同一提交）：`)
-      console.log(`   git add -- <交付文件…> ${paths}`)
-      console.log(`   git commit -m "<本任务交付概括> (${changeName} ${normalizeTaskId(taskId) || taskId})" -- <交付文件…> ${paths}`)
-      const { gitQuiet } = await import('./git-helper.js')
+      if (hasCand) {
+        console.log(`   ⚠️ 候选面（工作区改动中非 .sillyspec/ 文件 ${cand.candidates.length} 个，自动收集）——含他侧文件请删后再抄：`)
+      } else if (cand.overLimit) {
+        console.log(`   ⚠️ 工作区改动面过大（非 .sillyspec/ 文件 ${cand.candidates.length} 个）——请按本任务实际交付自拼 <交付文件…>：`)
+      }
+      console.log(`   git add -- ${deliverable} ${paths}`)
+      console.log(`   git commit -m "<本任务交付概括> (${changeName} ${normalizeTaskId(taskId) || taskId})" -- ${deliverable} ${paths}`)
       const touched = gitQuiet(cwd, ['log', '-n', '1', '--format=%h', '--', tasksPath])
       if (r.checked >= 2 && touched === '') {
         console.log(`ℹ️ tasks.md 尚无任何提交（此前勾选未随交付入库）——上面两行命令已把它带进清单，照抄即闭环`)

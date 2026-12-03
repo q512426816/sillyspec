@@ -193,6 +193,71 @@ test('⑧ tick 回显提交命令模板与未入库提醒：命令含 task-NN �
   rmSync(cwd, { recursive: true, force: true })
 })
 
+// ── ⑧b~⑧e 候选交付面自动填充（2026-12-03-closeout-guidance-polish FR-02）──
+// <交付文件…> 占位符要 agent 自拼易错；CLI 读工作区改动面（非 .sillyspec/）作候选填进 pathspec，
+// 标注「含他侧文件请删」——多会话共享仓第一约束：候选只是省拼不是免核对。空/超限退回占位符。
+const startFixture = (label) => {
+  const { cwd, cli } = makeRepo()
+  const change = `2026-12-01-vtt-${label}`
+  assert.equal(cli(['flow', 'start', '--change', change, '--input', '补齐候选交付面验证的面\n成功标准：\n- 行为甲\n- 行为乙\n- 行为丙']).status, 0)
+  return { cwd, cli, change }
+}
+
+test('⑧b 工作区有非 .sillyspec 改动（M + ?? + 含空格路径）→ 候选面自动填入两行命令 + 标注；无占位符', () => {
+  const { cwd, cli, change } = startFixture('cand')
+  mkdirSync(join(cwd, 'src'), { recursive: true })
+  writeFileSync(join(cwd, 'src', 'a.js'), 'x\n')
+  writeFileSync(join(cwd, 'sp ace.js'), 'y\n')
+  writeFileSync(join(cwd, 'base.txt'), 'modified\n')
+  const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
+  assert.equal(t.status, 0, t.stderr)
+  assert.match(t.stdout, /候选面[^\n]*含他侧文件请删/, '标注行：候选面——含他侧文件请删')
+  const addLine = t.stdout.split('\n').find((l) => l.includes('git add --')) || ''
+  const commitLine = t.stdout.split('\n').find((l) => l.includes('git commit -m')) || ''
+  for (const l of [addLine, commitLine]) {
+    for (const p of ['base.txt', 'src/a.js', '"sp ace.js"', `.sillyspec/changes/${change}/tasks.md`, '.sillyspec/changes/2026-12-01-vtt-cand/task-ticks.jsonl']) {
+      assert.ok(l.includes(p), `${l.includes('git add') ? 'add' : 'commit'} 行 pathspec 含 ${p}（行：${l}）`)
+    }
+  }
+  assert.doesNotMatch(t.stdout, /<交付文件…>/, '有候选时无占位符')
+  rmSync(cwd, { recursive: true, force: true })
+})
+
+test('⑧c 工作区无非 .sillyspec 改动 → 候选为空退回占位符形态，无候选面标注', () => {
+  const { cwd, cli, change } = startFixture('empty')
+  const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
+  assert.equal(t.status, 0, t.stderr)
+  assert.match(t.stdout, /git add -- <交付文件…> /, '占位符形态在场')
+  assert.doesNotMatch(t.stdout, /候选面|改动面过大/, '无候选零标注')
+  rmSync(cwd, { recursive: true, force: true })
+})
+
+test('⑧d 候选超 40 个 → 退回占位符 + 「改动面过大（41）」提示', () => {
+  const { cwd, cli, change } = startFixture('over')
+  for (let i = 1; i <= 41; i++) writeFileSync(join(cwd, `f${String(i).padStart(2, '0')}.js`), 'x\n')
+  const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
+  assert.equal(t.status, 0, t.stderr)
+  assert.match(t.stdout, /git add -- <交付文件…> /, '超限退回占位符')
+  assert.match(t.stdout, /改动面过大[^\n]*41/, '提示含改动面过大与 N=41')
+  assert.doesNotMatch(t.stdout, /候选面——含他侧文件请删/, '超限不出候选标注')
+  assert.ok(!t.stdout.includes('f41.js'), '超限不列候选路径')
+  rmSync(cwd, { recursive: true, force: true })
+})
+
+test('⑧e collectCandidateDeliverables 纯函数：箭头取后格/剥引号/滤 .sillyspec/ 前缀/去重/overLimit', async () => {
+  const { collectCandidateDeliverables } = await import('../src/task-tick.js')
+  assert.equal(typeof collectCandidateDeliverables, 'function', 'task-tick.js 导出 collectCandidateDeliverables')
+  const porcelain = [' M src/a.js', '?? test/b.test.mjs', 'R  old.js -> new.js', ' M .sillyspec/changes/x/tasks.md', '?? "sp ace.js"', ' M src/a.js', '', '?? .sillyspec/.runtime/state/y.json'].join('\n')
+  const r = collectCandidateDeliverables({ statusPorcelain: porcelain })
+  assert.deepEqual(r.candidates, ['src/a.js', 'test/b.test.mjs', 'new.js', 'sp ace.js'], '解析：箭头后格、剥引号、滤 .sillyspec/、去重保序')
+  assert.equal(r.overLimit, false)
+  assert.deepEqual(collectCandidateDeliverables({ statusPorcelain: '' }), { candidates: [], overLimit: false }, '空输入')
+  assert.deepEqual(collectCandidateDeliverables({}), { candidates: [], overLimit: false }, '缺省输入 fail-open')
+  const many = Array.from({ length: 41 }, (_, i) => ` M f${i}.js`).join('\n')
+  assert.equal(collectCandidateDeliverables({ statusPorcelain: many }).overLimit, true, '41 > 40 → overLimit')
+  assert.equal(collectCandidateDeliverables({ statusPorcelain: many, limit: 41 }).overLimit, false, 'limit 可注入：41 不超 41')
+})
+
 test('⑦b 侧车写失败仅告警不阻断翻格（目录占位 EISDIR 形态）', () => {
   const { cwd, cli } = makeRepo()
   const change = '2026-10-01-vtt-8'

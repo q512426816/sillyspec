@@ -1569,6 +1569,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 验收清单渲染单一源（D-001@v1 FR-09）：入口表逐行「☐ 入口 → 预期行为」+ 低行标注 +
   // 契约需人判行并入 + 全豁免文案（验收面=成功标准 N 条）。预检 finding 与权威子步共用。
   const { parseEntryTable: parseEntryTableDone, isEntryTableGeneration: isEntryGenDone } = await import('./entry-table.js')
+  // 契约需人判行渲染单一源（2026-12-03-closeout-guidance-polish FR-04）：行为类折叠一行计数——
+  // 与入口表「入口 → 预期行为」语义重叠且 📋 契约对账段已逐行显示，逐行并列是三重重复。
+  const { renderManualContractLines } = await import('./contract-reconcile.js')
   const renderAcceptanceChecklist = (anchor) => {
     console.error(`   ── 验收清单（入口 × 预期行为）──`)
     try {
@@ -1582,9 +1585,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           console.error(`   ☐ ${r.entry} → ${r.behavior}${r.certainty === '低' ? `（低确定性·依据：${r.basis || '未填'}）` : ''}`)
         }
       }
-      for (const m of contractItemsForAcceptance.filter((i) => i.verdict === 'manual')) {
-        console.error(`   ☐ 契约需人判：[${m.kind}] ${m.symbol}${m.note ? `——${m.note}` : ''}`)
-      }
+      for (const l of renderManualContractLines(contractItemsForAcceptance)) console.error(l)
     } catch { /* 清单渲染异常不阻断门——三态说明仍输出 */ }
   }
   const doneList = []
