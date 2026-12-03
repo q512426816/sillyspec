@@ -62,7 +62,7 @@ description: 用于 SillySpec local.yaml 配置引导。适合用户说"配置�
 <!-- scope: module:cli-entry,core-engine -->
 ```
 
-- `always`=每次变更恒注入（跨仓通用规约）；`repo`=本仓恒注入；`module:<域>[,<域>]`=触达该知识域时注入（域 id 与 FR 域同源）；无标记=关键词档不恒注入。
+- `always`=所在树对所有叠加它的仓恒注入（跨仓通用规约）；`repo`=本节点所在树恒注入；`module:<域>[,<域>]`=触达该知识域时注入（域 id 与 FR 域同源）；无标记=关键词档不恒注入。
 - 查看现状/语法自查：`sillyspec knowledge scope`（纯读；空态会提示「仅关键词档在用」）；flow start 注入块以 📌 行呈现。
 
 ## 边界

@@ -1947,3 +1947,111 @@ created_at: 2026-10-15T01:21:44.811Z
 - 场景：残留引用检查 — Given 完成两份技能文档改写；When 对两份文件执行 `grep -n verify`；Then 全部命中均为合法用法，无阶段主语残留
 全文：.sillyspec/changes/archive/2026-11-30-skills-verify-stage-residual/requirements.md#FR-03
 最近确认：0f82519ec461d382c0621acfa7e3a5627e7e05d9
+
+## FR-skills-docs-113 knowledge 子命令支持 --spec-dir 指向共享层子树，propose 落 proposed 且 frontmatter 完整含 from=layer-promote，悬空 --spec-dir 报错不建孤儿目录
+变更：2026-12-03-knowledge-layering
+状态：active
+摘要：propose 落共享层待审区；悬空 spec-dir 拒绝建孤儿树
+场景正文：
+- 场景：propose 落共享层待审区 — Given 存在目录 `<spec_dir>/shared/project`；When 执行 `sillyspec knowledge propose --title "测试规范" --category conventions --from "la；Then 在 `<spec_dir>/shared/project/knowledge/proposed/` 下生成 markdown 文件，frontmatter 包含
+- 场景：悬空 spec-dir 拒绝建孤儿树 — Given `--spec-dir` 指向不存在的路径 `<tmp>/nonexistent/shared/project`；When 执行 `knowledge propose / validate / refresh / digest / scope`；Then 命令返回 `ok: false` 且 `error.code === 'spec_dir_missing'`，磁盘上不创建任何孤儿目录
+全文：.sillyspec/changes/archive/2026-12-03-knowledge-layering/requirements.md#FR-01
+最近确认：a4f992e618ec5a5cb0779566ef611c69a020e056
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-knowledge-layering:flow:测试绑定FR-01
+  tests: test/knowledge-layering.test.mjs「FR-01: --spec-dir 指向 shared 子树 propose/validate/eval 排除与悬空 fail-loud」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-knowledge-layering
+  status: active
+
+## FR-skills-docs-114 buildResultFromPlatform 放宽前缀过滤，向量端点返回带 layer 的结果时 CLI 输出来源层标注，无 layer 时零回归
+变更：2026-12-03-knowledge-layering
+状态：active
+摘要：带 layer 标注的跨层向量结果；无 layer 字段零回归
+场景正文：
+- 场景：带 layer 标注的跨层向量结果 — When 调用 `buildResultFromPlatform` 并经 `buildSearchMatches` 渲染；Then 结果保留 `layer: "global"` 且 `display`/`title` 带来源层标注（如 `[通用层]`）
+- 场景：无 layer 字段零回归 — Given 平台向量端点返回不含 `layer` 字段的 `knowledge/decisions/<域>.md` 结果；When 调用 `buildResultFromPlatform`；Then 仍按现状执行停车场过滤、本地条目解析与分数排序，输出不含多余 `layer` 字段
+全文：.sillyspec/changes/archive/2026-12-03-knowledge-layering/requirements.md#FR-02
+最近确认：a4f992e618ec5a5cb0779566ef611c69a020e056
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-knowledge-layering:flow:测试绑定FR-02
+  tests: test/knowledge-layering.test.mjs「FR-02: buildResultFromPlatform 跨层 layer 标注与无 layer 零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-knowledge-layering
+  status: active
+
+## FR-skills-docs-115 knowledge-scope.js、sillyspec-config skill 与 knowledge scope 自查输出的 repo 与 always 语义同步更新
+变更：2026-12-03-knowledge-layering
+状态：active
+摘要：knowledge scope 自查输出新语义
+场景正文：
+- 场景：knowledge scope 自查输出新语义 — Given 运行 `sillyspec knowledge scope`（文本与 `--json` 形态）；When 检查引导文案与分组标题；Then `repo` 解释为「本节点所在树恒注入」，`always` 解释为「所在树对所有叠加它的仓恒注入」
+全文：.sillyspec/changes/archive/2026-12-03-knowledge-layering/requirements.md#FR-03
+最近确认：a4f992e618ec5a5cb0779566ef611c69a020e056
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-knowledge-layering:flow:测试绑定FR-03
+  tests: test/knowledge-layering.test.mjs「FR-03: knowledge scope 自查输出与 skill 文档 repo/always 语义同步」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-knowledge-layering
+  status: active
+
+## FR-skills-docs-116 归档蒸馏与默认路径永不写入共享通用层，对落点路径加守卫断言并有测试覆盖
+变更：2026-12-03-knowledge-layering
+状态：active
+摘要：蒸馏落点指向 shared/global 被拒
+场景正文：
+- 场景：蒸馏落点指向 shared/global 被拒 — Given 调用 `distillIntoKnowledge(changeDir, '<spec>/shared/global/knowledge', headHash)`；When 触发蒸馏入口校验；Then 立即抛出错误拒绝写入，磁盘无任何写入副作用
+全文：.sillyspec/changes/archive/2026-12-03-knowledge-layering/requirements.md#FR-04
+最近确认：a4f992e618ec5a5cb0779566ef611c69a020e056
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-knowledge-layering:flow:测试绑定FR-04
+  tests: test/knowledge-layering.test.mjs「FR-04: distillIntoKnowledge 拒绝写入 shared/global 守卫断言」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-knowledge-layering
+  status: active
+
+## FR-skills-docs-117 knowledge search 本地词面层容错读取 .layers 目录，flow start always 注入链按通用到项目到本仓顺序拼接且缺席跳过
+变更：2026-12-03-knowledge-layering
+状态：active
+摘要：.layers 目录在场时叠加检索与按序注入；.layers 目录缺席时零回归
+场景正文：
+- 场景：.layers 目录在场时叠加检索与按序注入 — Given `<specBase>/.layers/global/knowledge` 与 `.layers/project/knowledge` 存在知识条目与 `alw；When 执行本地词面检索或 `flow start` 作用域注入；Then 词面检索叠加返回带 `layer` 标注的层命中，`flow start` 的 `always` 列表按通用 → 项目 → 本仓顺序排列
+- 场景：.layers 目录缺席时零回归 — Given `<specBase>/.layers` 目录不存在；When 执行 `knowledge search` 或 `flow start`；Then 静默跳过层读取，输出与变更前完全一致
+全文：.sillyspec/changes/archive/2026-12-03-knowledge-layering/requirements.md#FR-05
+最近确认：a4f992e618ec5a5cb0779566ef611c69a020e056
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-knowledge-layering:flow:测试绑定FR-05
+  tests: test/knowledge-layering.test.mjs「FR-05: .layers 本地词面检索叠加与 flow start always 通用→项目→本仓注入链」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-knowledge-layering
+  status: active

@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, readdirSync, mkdirSync, statSync } from 'fs'
 import { join, basename, dirname } from 'path'
 import { writeAtomicSync } from '../fs-atomic.js'
-import { parseKnowledgeIndex, keywordMatchesContext, normalizeAnchorForCompare } from '../knowledge-match.js'
+import { parseKnowledgeIndex, keywordMatchesContext, normalizeAnchorForCompare, matchByRouting } from '../knowledge-match.js'
 import { matchKnowledgeHybrid, resultChannel } from '../knowledge-vector.js'
 
 // ── 工具函数 ──
@@ -27,6 +27,18 @@ import { matchKnowledgeHybrid, resultChannel } from '../knowledge-vector.js'
 function resolveKnowledgeDir(dir, specDir) {
   const base = specDir || join(dir, '.sillyspec')
   return join(base, 'knowledge')
+}
+
+/**
+ * 显式 --spec-dir 悬空校验（2026-12-03-knowledge-layering FR-01）：
+ * 指向 shared/<层>/ 子树时若目录不存在，禁止静默 mkdir 孤儿树，必须 fail-loud。
+ */
+function validateExplicitSpecDir(opts) {
+  if (opts && opts.specDir && !existsSync(opts.specDir)) {
+    output(false, {}, { code: 'spec_dir_missing', path: opts.specDir })
+    return false
+  }
+  return true
 }
 
 function output(ok, data, error) {
@@ -118,6 +130,31 @@ export async function cmdSearch(dir, args, opts = {}) {
   // 复用 knowledge-match 引擎（三层 hybrid：路由→平台向量→本地词片，2026-09-29-knowledge-vector-recall）
   const result = await matchKnowledgeHybrid(knowledgeDir, query, { cwd: dir, includeResolved })
 
+  // 本地词面叠加 .layers/{global,project}/knowledge（2026-12-03-knowledge-layering FR-05）：
+  // 目录缺席即跳过，零回归；在场时将层词面命中附带 layer 标注追加到结果。
+  const specBase = opts.specDir || join(dir, '.sillyspec')
+  const layersRoot = join(specBase, '.layers')
+  const layeredExtraEntries = []
+  for (const layerName of ['global', 'project']) {
+    const layerKDir = join(layersRoot, layerName, 'knowledge')
+    if (!existsSync(layerKDir)) continue
+    try {
+      const lr = matchByRouting(layerKDir, query, { includeResolved })
+      if (lr && lr.matched && Array.isArray(lr.entries)) {
+        for (const e of lr.entries) {
+          layeredExtraEntries.push({ ...e, layer: layerName, _layerKnowledgeDir: layerKDir })
+        }
+      }
+    } catch { /* 层目录读取 fail-soft */ }
+  }
+  const mergedResult = layeredExtraEntries.length > 0
+    ? {
+        ...result,
+        matched: true,
+        entries: [...(result && Array.isArray(result.entries) ? result.entries : []), ...layeredExtraEntries],
+      }
+    : result
+
   // 向量开关发现性提示（2026-10-15-vector-switch-discoverability）：平台已连接+开关未开
   // （缺省关）→ hint 键（vectorSwitchHint 单源，flow 注入零命中行同款文案）；其余空串零输出。
   let vectorHint = ''
@@ -128,9 +165,9 @@ export async function cmdSearch(dir, args, opts = {}) {
 
   // 停车场过滤披露（FR-01，2026-10-21-knowledge-tier-denoise）：查询命中过 unmapped 停车场
   // 文件但被检索核心滤除且最终零结果时，披露被滤文件——去噪不丢可见性，人工按需直查。
-  const parkingFiltered = !result.matched && Array.isArray(result.json && result.json.parkingFiltered)
-    ? result.json.parkingFiltered : []
-  const payload = buildSearchPayload(result, knowledgeDir, limit, query)
+  const parkingFiltered = !mergedResult.matched && Array.isArray(mergedResult.json && mergedResult.json.parkingFiltered)
+    ? mergedResult.json.parkingFiltered : []
+  const payload = buildSearchPayload(mergedResult, knowledgeDir, limit, query)
 
   // search 面遥测（FR-05，2026-11-05-knowledge-search-observability）：显式检索此前零落盘
   // ——查询形态/命中率/通道分布是向量层调优（地板值/词表收录）的唯一数据源。fail-soft：
@@ -193,7 +230,8 @@ export function buildSearchMatches(result, knowledgeDir, limit, query) {
   const ctx = String(query || '').toLowerCase()
   const channel = resultChannel(result)
   return result.entries.slice(0, limit).map((entry) => {
-    const filePath = join(knowledgeDir, entry.file)
+    const baseDir = entry._layerKnowledgeDir || knowledgeDir
+    const filePath = join(baseDir, entry.file)
     let title = entry.display
     let summary = ''
 
@@ -209,7 +247,7 @@ export function buildSearchMatches(result, knowledgeDir, limit, query) {
     // vectorScore 由 buildResultFromPlatform 挂文件级最高分。其余通道 score 口径不变。
     const vectorScore = channel === 'vector' && typeof entry.vectorScore === 'number' ? entry.vectorScore : null
     return {
-      id: pathToId(entry.file, knowledgeDir),
+      id: pathToId(entry.file, baseDir),
       path: join('knowledge', entry.file),
       title,
       summary,
@@ -217,6 +255,7 @@ export function buildSearchMatches(result, knowledgeDir, limit, query) {
       tags,
       channel,
       category: entry.category,
+      ...(entry.layer ? { layer: entry.layer } : {}),
     }
   })
 }
@@ -285,6 +324,7 @@ export async function cmdInspect(dir, args, opts = {}) {
 // ── validate ──
 
 export async function cmdValidate(dir, args, opts = {}) {
+  if (!validateExplicitSpecDir(opts)) return
   const knowledgeDir = resolveKnowledgeDir(dir, opts.specDir)
   const errors = []
   const warnings = []
@@ -415,6 +455,7 @@ export async function cmdValidate(dir, args, opts = {}) {
 // ── refresh ──
 
 export async function cmdRefresh(dir, args, opts = {}) {
+  if (!validateExplicitSpecDir(opts)) return
   // generated 切块退役（2026-11-07-knowledge-generated-retire）：双仓审计实证切块镜像为
   // 零消费死区（INDEX 零引用、检索四层零进语料、自带 INDEX 零读取方）且是双源漂移源
   // （平台仓同事实矛盾实证）——scan 文档本体在 docs 下项目 scan 目录，保留为唯一真相源，
@@ -429,6 +470,7 @@ export async function cmdRefresh(dir, args, opts = {}) {
 // ── propose ──
 
 export async function cmdPropose(dir, args, opts = {}) {
+  if (!validateExplicitSpecDir(opts)) return
   const knowledgeDir = resolveKnowledgeDir(dir, opts.specDir)
   const proposedDir = join(knowledgeDir, 'proposed')
 
@@ -539,6 +581,7 @@ function scanMdFiles(baseDir, prefix) {
   for (const item of items) {
     const rel = prefix ? `${prefix}/${item.name}` : item.name
     if (item.isDirectory()) {
+      if (item.name === 'eval') continue
       results.push(...scanMdFiles(join(baseDir, item.name), rel))
     } else if (item.name.endsWith('.md')) {
       results.push(rel)
@@ -736,6 +779,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       return mod.cmdKnowledgeStats(dir, args.slice(1), opts)
     }
     case 'scope': {
+      if (!validateExplicitSpecDir(opts)) return
       // 知识注入作用域发现面（2026-10-23-knowledge-scope-discoverability）：机制 2026-10-23-
       // knowledge-scope-inject 落地但零发现面（用户追问「在哪引导配置」）——本命令列四档现状+
       // 标记语法教学（示例与 collectScopedKnowledge 解析同源），空态明示仅关键词档在用。
@@ -748,8 +792,8 @@ export async function cmdKnowledge(args, dir, opts = {}) {
         const total = new Set([...scoped.always, ...scoped.repo, ...moduleEntries.flatMap(([, v]) => v)].map((e) => e.id)).size
         const guide = [
           '作用域标记（HTML 注释，写在 top-level knowledge/<文件>.md 的 section heading 之下；无标记=关键词命中现状）：',
-          '  <!-- scope: always -->              每次变更恒注入（跨仓通用规约）',
-          '  <!-- scope: repo -->                本仓每次变更恒注入（仓级约束）',
+          '  <!-- scope: always -->              所在树对所有叠加它的仓恒注入（跨仓通用规约）',
+          '  <!-- scope: repo -->                本节点所在树恒注入（仓级约束）',
           '  <!-- scope: module:<域>[,<域>] -->   仅当触达该知识域时注入（域 id 与 FR 域同源，逗号多域）',
           '查看现状：sillyspec knowledge scope；flow start 注入块中以 📌 行呈现；机制变更：2026-10-23-knowledge-scope-inject',
         ]
@@ -758,11 +802,11 @@ export async function cmdKnowledge(args, dir, opts = {}) {
         } else {
           console.log(`🧭 知识注入作用域现状（${total} 条 scoped；关键词档始终生效）`)
           if (scoped.always.length > 0) {
-            console.log('  always（每次变更恒注入）：')
+            console.log('  always（所在树对所有叠加它的仓恒注入）：')
             for (const e of scoped.always) console.log(`    - ${e.id}：${e.summary}`)
           }
           if (scoped.repo.length > 0) {
-            console.log('  repo（本仓恒注入）：')
+            console.log('  repo（本节点所在树恒注入）：')
             for (const e of scoped.repo) console.log(`    - ${e.id}：${e.summary}`)
           }
           for (const [d, list] of moduleEntries) {
@@ -778,6 +822,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       return
     }
     case 'digest': {
+      if (!validateExplicitSpecDir(opts)) return
       // 治理信号摘要（2026-09-27-knowledge-digest）：四类沉睡信号（rot 待复核/收件箱积压/
       // 伪域落库/绑定解析失败）超阈才见人——安静即健康态。--json 供平台 RPC 消费（信号卡）。
       const specBase = opts.specDir || join(dir, '.sillyspec')

@@ -311,9 +311,10 @@ export async function flowKnowledgeDigest({ specBase, change, changeDir, input, 
     // ②always/repo 条目恒注入（帽 5 条+溢出计数）；③module:<域> 条目仅触达域命中时注入；
     // ④无标记条目走关键词面（零改动）。解析/读取 fail-soft 零输出。
     try {
-      const { collectScopedKnowledge } = await import('./knowledge-scope.js')
+      const { collectScopedKnowledge, collectLayeredAlwaysKnowledge } = await import('./knowledge-scope.js')
       const scoped = collectScopedKnowledge(knowledgeRoot)
-      const alwaysRepo = [...scoped.always, ...scoped.repo]
+      const layeredAlways = collectLayeredAlwaysKnowledge(specBase)
+      const alwaysRepo = [...layeredAlways, ...scoped.repo]
       summary.scopedEntries = alwaysRepo.length
       scopedLines.push('   🧭 工具中立性（内置规约 00，每变更恒注入）：不枚举定义开放世界、不锁死开发语言/框架——配置与机制用 CLI 自有分类（批类别/路径集合），新增语言只加探测适配。')
       scopedLines.push('   🧭 反例（任务词汇——违规现场词面相似即命中）：评测工具缺省写死两个仓的路径即违规——每条路径必须来自 --repo 参数或缺省当前仓；出现具体项目名/项目特定 env/硬编码仓表即违规（2026-11-02 用户原话纠正实证）。')

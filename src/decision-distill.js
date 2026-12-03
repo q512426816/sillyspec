@@ -700,7 +700,20 @@ export function syncIndexRoutingLines(knowledgeRoot, opts = {}) {
  *   skipped 非空 = 无 decisions.md / 无入选条目（零输出）；needsWait 非空 = 有 rejected 条目
  *   缺否决理由/复潮条件被拦下（该条目未写盘，其余条目照常提炼）。
  */
+/**
+ * 蒸馏默认落层守卫（2026-12-03-knowledge-layering FR-04）：
+ * 归档蒸馏与任何自动落点路径禁止写入 shared/global/（通用层必须经 propose 待审区人工合并）。
+ * 统一归一反斜杠为 POSIX 斜杠后判定，兼容 Windows / Linux / macOS。
+ */
+export function assertNotSharedGlobalTarget(targetPath) {
+  const norm = String(targetPath || '').replace(/\\/g, '/')
+  if (/(^|\/)shared\/global(\/|$)/i.test(norm)) {
+    throw new Error(`禁止自动蒸馏写入 shared/global/（目标路径：${targetPath}）——通用层仅允许经 knowledge propose 进待审区人工合并`)
+  }
+}
+
 export function distillIntoKnowledge(changeDir, knowledgeRoot, headHash, moduleIndex = null, opts = {}) {
+  assertNotSharedGlobalTarget(knowledgeRoot)
   // 2026-11-30-knowledge-write-atomic：读-改-写临界区套同步文件锁（并发归档丢条目/撞号防护）
   // 锁置于 knowledgeRoot 根（不入 decisions/——空库/零输出路径不得凭空建子目录，幂等测试钉）
   return withSyncFileLock(join(knowledgeRoot, '.distill.lock'),

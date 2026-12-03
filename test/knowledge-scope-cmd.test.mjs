@@ -57,7 +57,7 @@ test('① CLI e2e：有 scoped 条目 → --json 分桶；人类输出含语义'
     const h = cli(d, ['knowledge', 'scope'])
     assert.equal(h.status, 0)
     assert.match(h.out, /知识注入作用域现状（3 条 scoped/, '人类输出计数')
-    assert.match(h.out, /always（每次变更恒注入）/, 'always 分节')
+    assert.match(h.out, /always（所在树对所有叠加它的仓恒注入）/, 'always 分节')
     assert.match(h.out, /scope: module:<域>/, '语法教学在场')
   } finally { rmSync(d, { recursive: true, force: true, maxRetries: 3 }) }
 })

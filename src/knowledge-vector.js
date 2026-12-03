@@ -188,24 +188,51 @@ export async function platformVectorRecall({ cwd, query, limit = 10, timeoutMs =
   }
 }
 
+/** 层级中文标签（2026-12-03-knowledge-layering FR-02）。 */
+export function layerLabel(layer) {
+  if (layer === 'global') return '通用层'
+  if (layer === 'project') return '项目层'
+  if (layer === 'workspace') return '工作区层'
+  return ''
+}
+
+/** 从 spec_path 推断层级（仅用于带 shared/<层>/knowledge/ 前缀的跨层路径）。 */
+function inferLayerFromSpecPath(specPath) {
+  const norm = String(specPath || '').replace(/\\/g, '/')
+  const m = norm.match(/(?:^|\/)shared\/(project|global)\/knowledge\//i)
+  return m ? m[1].toLowerCase() : null
+}
+
 /** spec_path（knowledge/decisions/x.md）→ INDEX 相对 file（decisions/x.md）。 */
 function specPathToFile(specPath) {
-  return String(specPath).replace(/^knowledge\//, '').replace(/\\/g, '/')
+  return String(specPath).replace(/\\/g, '/').replace(/^knowledge\//, '')
 }
 
 /** 平台候选 → matchKnowledge 同构结果（策略面全本地解析）。导出供测试（FR-01 停车场
- *  候选丢弃断言；策略面全在本地解析的契约不变）。 */
+ *  候选丢弃断言；策略面全在本地解析的契约不变；2026-12-03-knowledge-layering 放宽带 layer
+ *  与 shared/<层>/knowledge/ 跨层结果的前缀过滤并保留来源层标注，无 layer 零回归）。 */
 export function buildResultFromPlatform(indexDir, pvResults) {
   const byFile = new Map()
+  const layeredItems = []
   for (const r of pvResults) {
+    const explicitLayer = typeof r.layer === 'string' && r.layer.trim() ? r.layer.trim().toLowerCase() : null
+    const inferredLayer = inferLayerFromSpecPath(r.spec_path)
+    const effectiveLayer = explicitLayer || inferredLayer
+    const isCrossLayer = Boolean(effectiveLayer && effectiveLayer !== 'workspace') || Boolean(inferredLayer)
+
+    if (isCrossLayer) {
+      layeredItems.push({ ...r, _layer: effectiveLayer || 'project' })
+      continue
+    }
+
     const file = specPathToFile(r.spec_path)
     if (!file.startsWith('decisions/')) continue
     if (isParkingFile(file)) continue // 停车场候选丢弃（FR-01）——平台向量语料含 unmapped，策略面本地滤
     if (!byFile.has(file)) byFile.set(file, [])
-    byFile.get(file).push(r)
+    byFile.get(file).push(explicitLayer ? { ...r, _layer: explicitLayer } : r)
   }
-  if (byFile.size === 0) return null
-  const all = parseDecisionEntries(indexDir)
+  if (byFile.size === 0 && layeredItems.length === 0) return null
+  const all = byFile.size > 0 ? parseDecisionEntries(indexDir) : []
   const entries = []
   const decisionHits = []
   for (const [file, rs] of byFile) {
@@ -218,18 +245,48 @@ export function buildResultFromPlatform(indexDir, pvResults) {
         ? fileEntries.filter((e) => e.id === r.anchor && e.change === r.change)
         : fileEntries.filter((e) => e.id === r.anchor)
       for (const h of matched.length > 0 ? matched : []) {
-        decisionHits.push({ ...h, score: typeof r.score === 'number' ? r.score : 1 })
+        decisionHits.push({
+          ...h,
+          score: typeof r.score === 'number' ? r.score : 1,
+          ...(r._layer ? { layer: r._layer } : {}),
+        })
       }
     }
+    const entryLayer = rs.find((r) => r._layer)?._layer
+    const tag = entryLayer ? `[${layerLabel(entryLayer)}] ` : ''
     entries.push({
       category: 'Decisions',
       keywords: ['vector'],
       file,
       anchor: rs[0].anchor,
-      display: `${file}（平台向量召回）`,
+      display: `${tag}${file}（平台向量召回）`,
+      ...(entryLayer ? { layer: entryLayer } : {}),
       // search 面真实分透出（FR-03）：该文件命中的最高余弦分——buildSearchMatches
       // 对 vector 通道用它替代 keywords∩query 计数（原先恒 0 是错值不只是缺值）
       vectorScore: Math.max(...rs.map((r) => (typeof r.score === 'number' ? r.score : 1))),
+    })
+  }
+  for (const r of layeredItems) {
+    const normPath = String(r.spec_path).replace(/\\/g, '/')
+    const lbl = layerLabel(r._layer)
+    const score = typeof r.score === 'number' ? r.score : 1
+    entries.push({
+      category: 'Layered',
+      keywords: ['vector'],
+      file: normPath,
+      anchor: r.anchor,
+      display: `${lbl ? `[${lbl}] ` : ''}${r.anchor || normPath}（平台向量召回）`,
+      layer: r._layer,
+      vectorScore: score,
+    })
+    decisionHits.push({
+      id: r.anchor || normPath,
+      file: normPath,
+      title: r.anchor || normPath,
+      status: 'implemented',
+      change: r.change || '',
+      score,
+      layer: r._layer,
     })
   }
   if (decisionHits.length === 0) return null
@@ -256,7 +313,13 @@ export function buildResultFromPlatform(indexDir, pvResults) {
     report: `Status: platform-vector matched (${decisionHits.length} entries)`,
     json: {
       matched: true, entry_count: Math.min(entries.length, 3), vector: true,
-      entries: entries.slice(0, 3).map((e) => ({ file: e.file, anchor: e.anchor, keywords: e.keywords, category: e.category })),
+      entries: entries.slice(0, 3).map((e) => ({
+        file: e.file,
+        anchor: e.anchor,
+        keywords: e.keywords,
+        category: e.category,
+        ...(e.layer ? { layer: e.layer } : {}),
+      })),
     },
     decisionHits,
   }

@@ -5,8 +5,8 @@
  * 开放世界/不锁死开发语言框架）一直在指令文件里，但决策时点没有「每次都注入」通道，
  * agent 在配置/机制设计上犯语言锁定即实证（py_runner_flags 一案）。本模块让知识条目
  * 声明作用域，注入逻辑按类分流：
- *   - always：每次变更都注入（跨仓通用规约，如工具中立性）
- *   - repo：本仓库每次变更都注入（仓级约束）
+ *   - always：所在树对所有叠加它的仓恒注入（如跨仓通用规约）
+ *   - repo：本节点所在树恒注入（对工作区层树等价于本仓恒注入）
  *   - module:<域>[,<域>]：仅当触达域（resolveTouchedDomains 同源）命中时注入
  *   - 无标记：关键词命中现状（不恒注入）
  *
@@ -79,4 +79,28 @@ export function collectScopedKnowledge(knowledgeRoot) {
   return out
 }
 
-export default { collectScopedKnowledge }
+/**
+ * 按「通用 → 项目 → 本仓」顺序收集 always 作用域条目（2026-12-03-knowledge-layering FR-05）。
+ * .layers/{global,project}/knowledge 目录缺席时静默跳过，零回归。
+ * @param {string} specBase .sillyspec 根目录
+ * @param {{ layersRoot?: string }} [opts]
+ * @returns {Array<{ id: string, file: string, heading: string, summary: string, scope: string, layer: 'global'|'project'|'workspace' }>}
+ */
+export function collectLayeredAlwaysKnowledge(specBase, opts = {}) {
+  const layersRoot = opts.layersRoot || join(specBase, '.layers')
+  const sources = [
+    { layer: 'global', dir: join(layersRoot, 'global', 'knowledge') },
+    { layer: 'project', dir: join(layersRoot, 'project', 'knowledge') },
+    { layer: 'workspace', dir: join(specBase, 'knowledge') },
+  ]
+  const out = []
+  for (const src of sources) {
+    const scoped = collectScopedKnowledge(src.dir)
+    for (const entry of scoped.always) {
+      out.push({ ...entry, layer: src.layer })
+    }
+  }
+  return out
+}
+
+export default { collectScopedKnowledge, collectLayeredAlwaysKnowledge }
