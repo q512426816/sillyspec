@@ -14,3 +14,4 @@ ql-20260911-030-bad4 | guard 白名单收口：git branch 整类只读放行改�
 | 2026-11-29 | 2026-11-29-hook-stage-hint-readstage-fix | hook 阶段读取返回真实阶段名修复提示死条目；动机：上一个变更 2026-11-29-hook-t… |
 | 2026-11-30 | 2026-11-30-file-guard-write-rebaseline | 写入后重记 file-guard 基线 |
 | 2026-11-30 | 2026-11-30-thin-passthrough-parallel-execute | thin 放行不被并行 execute 遮蔽 |
+| 2026-12-03 | 2026-12-03-file-guard-write-only | 乐观锁写前校验收窄到 Write 整文件覆盖；动机：dogfood 实证并行 Edit 同一文件连环… |

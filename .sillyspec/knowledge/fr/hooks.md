@@ -207,3 +207,67 @@ created_at: 2026-09-29T07:47:04.323Z
   confirmed_at: null
   source_change: 2026-11-28-hook-non-sillyspec-passthrough
   status: active
+
+## FR-hooks-013 PreToolUse 写前乐观锁校验仅对 Write 执行；Edit/MultiEdit 写前零校验直接放行（测试钉：同文件有基线且盘面 hash 已变时，Edit 路径 block=false、Write 路径 block=true）
+变更：2026-12-03-file-guard-write-only
+状态：active
+摘要：主路径；未改动时 Edit 放行（既有行为零回归）
+全文：.sillyspec/changes/archive/2026-12-03-file-guard-write-only/requirements.md#FR-01
+最近确认：b6e34f4ee39c41dbabcdabd05e3a7a7fa4e49832
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-file-guard-write-only:flow:测试绑定FR-01
+  tests: test/file-guard-write-only.test.mjs「Y1 改写后 Edit 放行 / Write 仍拦」 | test/file-guard-write-only.test.mjs「Y2 改写后 MultiEdit 放行」 | test/file-guard.test.mjs「D 段 hook 集成」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-file-guard-write-only
+  status: active
+
+## FR-hooks-014 PostToolUse 对 Edit/MultiEdit 写后仍推进基线（recordWrite 行为不变）——Edit 后紧接 Write 同文件不被误拦（测试钉既有用例全绿）
+变更：2026-12-03-file-guard-write-only
+状态：active
+摘要：主路径；Edit 落盘但 Post 未跑（中断）
+全文：.sillyspec/changes/archive/2026-12-03-file-guard-write-only/requirements.md#FR-02
+最近确认：b6e34f4ee39c41dbabcdabd05e3a7a7fa4e49832
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-file-guard-write-only:flow:测试绑定FR-02
+  tests: test/file-guard-write-only.test.mjs「Y3 Post(Edit) 推进基线后 Write 放行」 | test/file-guard-write-rebaseline.test.mjs「W1 写后重记」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-file-guard-write-only
+  status: active
+
+## FR-hooks-015 file-guard.js 头注释口径段更新为「写前只校验 Write；Edit/MultiEdit 写后推进基线」，与 hook 实现一致
+变更：2026-12-03-file-guard-write-only
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-03-file-guard-write-only/requirements.md#FR-03
+最近确认：b6e34f4ee39c41dbabcdabd05e3a7a7fa4e49832
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-03-file-guard-write-only:flow:测试绑定FR-03
+  tests: test/file-guard-write-only.test.mjs「Y4 源码守卫：口径注释与 hook 条件同源」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-03-file-guard-write-only
+  status: active
+
+## FR-hooks-016 既有 file-guard 测试面全绿、lint 零新增
+变更：2026-12-03-file-guard-write-only
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-03-file-guard-write-only/requirements.md#FR-04
+最近确认：b6e34f4ee39c41dbabcdabd05e3a7a7fa4e49832
