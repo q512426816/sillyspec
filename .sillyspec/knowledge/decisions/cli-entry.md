@@ -512,3 +512,12 @@ supersedes：D-009@v1
 文件：src/flow.js, test/flow-protocol.test.mjs
 最近确认：155b67dd01ecc4f33ae6cd22962830f096a9d85a
 理由：缺口实证（上轮 4 个废弃变更处置中发现）：`cmdFlowReject`（src/flow.js ~3565）只写本地 flow-state.yaml 留痕、不触发平台同步；而 bg 轮终态补推扫描 `collectTerminalSyncPending` 只枚举 `status=archived/deleted` 目录态——rejected 变更目录仍留在 `changes/` 下，永远不会被自动补推，平台镜像滞留在最后一次同步的旧阶段（本次实际发生：4 个 reject 后均需手动 `platform sync --change` 补推）。修法=在 cmdFlowReject 尾部（writeFlowState + 控制台输出之后）加 `try { await triggerSync(cwd, change) } catch { /* 同步绝不阻断协议面 */ }`，与 flow start 尾部先例（flow.js:1329「对齐 run 族语义：尾部 best-effort 后台推」）完全同款。不选「把 rejected 纳入终态补推枚举」：rejected 非终态（可被 `flow approve --user-confirmed` 翻越复活），不该走墓碑通道。
+
+## D-cli-entry-042@v1 2026-12-04-review-pipeline-tiers——把轻量道评审从「完整评审 / 不评」二值改为 L0/L1/L2 三档，并补两道后处理。
+状态：implemented
+变更：2026-12-04-review-pipeline-tiers
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-04-review-pipeline-tiers/design.md
+文件：src/flow-review.js, src/flow.js, test/flow-done-preflight.test.mjs, test/flow-review.test.mjs
+最近确认：1c8a4bf09964b37527a355b336144fd72e2f98f4
+理由：把轻量道评审从「完整评审 / 不评」二值改为 L0/L1/L2 三档，并补两道后处理。L0 = 零 LLM 机械筛：`filterReviewableFiles` 解析 `change.patch` 的 `+++ b/` 路径，排除 docs/测试/生成物，`codeFiles` 为空即豁免；同时现有五路信号与不可逆面规则都归到同一纯函数 `classifyReviewNeed`，返回值新增 `lane`。L1 = 分组快评：`renderQuickReviewTaskbook` 只查 3 条 P1（FR 兑现/盲维真实性/声明边界），按目录挂内置规则集（`src/stages/`→prompt 契约、`src/hooks/`→路径安全、`docs/prompt/`→镜像一致），并要求每条 finding 带 `location`+`evidence`。L2 = 现有完整任务书，只给不可逆面（迁移/DDL/权限/删除/加密/跨仓冻结 repos>1）。后处理 `factCheckFindings` 解析 hunk 行号区间，把行号漂移与无证据的 P2/P3 降级为 warnings（不改 verdict、不删 findings）。预算经 `readFlowConfig` 三键注入任务书，未配置时零差异。选择「先不改 verdict、只 warning」是因为机械 fact-check 有误报可能，直接删 finding 会把真问题误杀；收敛靠任务书纪律（无证据不得列入）+ 输出提示，不靠 CLI 静默改写评审结论。

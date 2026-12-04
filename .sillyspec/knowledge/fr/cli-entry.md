@@ -13829,3 +13829,98 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-12-01-flow-reject-platform-sync
   status: active
+
+## FR-cli-entry-738 classifyReviewNeed 返回新增 lane 字段（L0/L1/L2）：不可逆面命中→L2；现有五路信号命中→L1；全不命中→L0（保留 1/4 抽样），旧调用方 required/sampled 语义零回归
+变更：2026-12-04-review-pipeline-tiers
+状态：active
+摘要：L2 不可逆面；L1 高危信号；L0 全静与声明通道
+全文：.sillyspec/changes/archive/2026-12-04-review-pipeline-tiers/requirements.md#FR-01
+最近确认：1c8a4bf09964b37527a355b336144fd72e2f98f4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-pipeline-tiers:flow:测试绑定FR-01
+  tests: test/flow-review.test.mjs「lane 定档矩阵：不可逆→L2/五路信号→L1/全静→L0/声明通道」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-pipeline-tiers
+  status: active
+
+## FR-cli-entry-739 新增纯函数 filterReviewableFiles 解析 change.patch 的 +++ b/ 路径，排除 docs/、*.md、test/、lock/生成物；仅非代码面时 L0 直接豁免（零 LLM）
+变更：2026-12-04-review-pipeline-tiers
+状态：active
+摘要：纯文档面；混合面
+全文：.sillyspec/changes/archive/2026-12-04-review-pipeline-tiers/requirements.md#FR-02
+最近确认：1c8a4bf09964b37527a355b336144fd72e2f98f4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-pipeline-tiers:flow:测试绑定FR-02
+  tests: test/flow-review.test.mjs「filterReviewableFiles 纯文档面与混合面；classifyReviewNeed L0 豁免证据」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-pipeline-tiers
+  status: active
+
+## FR-cli-entry-740 新增 renderQuickReviewTaskbook：3 条 P1 检查单 + 按目录分组规则集 + 预算行 + fact-check 纪律；flow.js 在 lane=L1 时渲染快评任务书，lane=L2 渲染现有完整任务书
+变更：2026-12-04-review-pipeline-tiers
+状态：active
+摘要：L1 快评任务书；L2 走完整任务书
+全文：.sillyspec/changes/archive/2026-12-04-review-pipeline-tiers/requirements.md#FR-03
+最近确认：1c8a4bf09964b37527a355b336144fd72e2f98f4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-pipeline-tiers:flow:测试绑定FR-03
+  tests: test/flow-review.test.mjs「renderQuickReviewTaskbook 含 3 条 P1/规则集/fact-check/schema」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-pipeline-tiers
+  status: active
+
+## FR-cli-entry-741 validateReviewJson 对 findings 做机械 fact-check：location 行号不在 change.patch 任何 hunk 内时产出 warnings「行号漂移」；P2/P3 缺 location+evidence 时产出 warnings「证据不足可能误报」；不自动删除/改判 verdict
+变更：2026-12-04-review-pipeline-tiers
+状态：active
+摘要：行号漂移；证据不足的 P2
+全文：.sillyspec/changes/archive/2026-12-04-review-pipeline-tiers/requirements.md#FR-04
+最近确认：1c8a4bf09964b37527a355b336144fd72e2f98f4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-pipeline-tiers:flow:测试绑定FR-04
+  tests: test/flow-review.test.mjs「factCheckFindings 行号漂移与证据不足 warning，findings 原样保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-pipeline-tiers
+  status: active
+
+## FR-cli-entry-742 预算键 review_effort/review_max_tokens/review_timeout_sec 从 local.yaml 读取并注入两类任务书；未配置时任务书与现状零差异
+变更：2026-12-04-review-pipeline-tiers
+状态：active
+摘要：配置注入；未配置零差异
+全文：.sillyspec/changes/archive/2026-12-04-review-pipeline-tiers/requirements.md#FR-05
+最近确认：1c8a4bf09964b37527a355b336144fd72e2f98f4
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-pipeline-tiers:flow:测试绑定FR-05
+  tests: test/flow-review.test.mjs「预算键注入与未配置零差异」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-pipeline-tiers
+  status: active

@@ -19,6 +19,17 @@ import { collectCloseoutPreflight } from '../src/flow-preflight.js'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
+// Windows 环境竞态：子进程刚退出时文件句柄可能未释放，rmSync 撞 EPERM。
+// 同步重试 6 次 × 150ms；仍败仅 warn 不判用例失败（断言已在清理前完成）。
+function rmFixture(dir) {
+  for (let i = 0; i < 6; i++) {
+    try { rmSync(dir, { recursive: true, force: true }); return } catch {
+      if (i === 5) { console.warn(`⚠️ 夹具清理失败（EPERM 环境竞态，不判用例失败）：${dir}`); return }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+    }
+  }
+}
+
 function gitRepo(dir) {
   const run = (args) => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim()
   run(['init', '-q', '-b', 'main']); run(['config', 'user.email', 't@t']); run(['config', 'user.name', 't'])
@@ -80,7 +91,7 @@ test('① dirty 命中：实测未启动 + 一次报全 + 零子步新增标记'
     const stText = readFileSync(join(cwd, '.sillyspec', 'changes', cn, 'flow-state.yaml'), 'utf8')
     assert.ok(!/ledger: done/.test(stText), 'flow-state 无 ledger 完成标记')
     assert.ok(!/patch: done/.test(stText), 'flow-state 无 patch 完成标记')
-  } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }) }
+  } finally { rmFixture(cwd) }
 })
 
 test('② --accept-dirty-gap 镜像放行：实测照常启动、收口完成、权威门留痕', () => {
@@ -97,7 +108,7 @@ test('② --accept-dirty-gap 镜像放行：实测照常启动、收口完成、
     assert.ok(existsSync(join(arch, 'change-patch.json')), '已归档留档')
     const pj = JSON.parse(readFileSync(join(arch, 'change-patch.json'), 'utf8'))
     assert.ok(pj.acceptedDirtyGap >= 1, `权威门复核留痕 acceptedDirtyGap（实际 ${JSON.stringify(pj.acceptedDirtyGap)}）`)
-  } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }) }
+  } finally { rmFixture(cwd) }
 })
 
 test('③ unit 镜像守卫：patch done / turbo / --freeze-dirty / --accept-dirty-gap 四态不产 finding', async () => {
@@ -127,7 +138,7 @@ test('③ unit 镜像守卫：patch done / turbo / --freeze-dirty / --accept-dir
     }
     const noBaseline = await collectCloseoutPreflight({ ...base, st: { substeps: {} } })
     assert.equal(noBaseline.findings.length, 0, '无基线跳过（patch 子步整体跳过面）')
-  } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }) }
+  } finally { rmFixture(cwd) }
 })
 
 test('④ 干净面全过：预检静默、收口形态不变', () => {
@@ -141,7 +152,7 @@ test('④ 干净面全过：预检静默、收口形态不变', () => {
     assert.ok(!out.includes('收口预检未过'), '全过预检静默（零额外输出）')
     assert.match(out, /实测面对账/, '实测照常')
     assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', cn)), '归档完成')
-  } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }) }
+  } finally { rmFixture(cwd) }
 })
 
 // ── task-05（2026-11-29-flow-entry-table-acceptance）：acceptance 预判与同源谓词 ──

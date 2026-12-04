@@ -97,6 +97,14 @@ export function readFlowConfig(specBase) {
     // review_inline_wait（2026-10-23-review-inline-dispatch）：薄道评审平台单调用通道的等待
     // 预算秒数（1-600 正整数有效；缺省/坏值 0=off——回退现状任务书面零回归）
     const riw = raw.match(/^\s*review_inline_wait\s*:\s*([0-9]+)\s*$/m)
+    // 评审预算键（2026-12-04-review-pipeline-tiers）：effort/max_tokens/timeout 注入任务书；
+    // 三键均未配置 → null（任务书零差异）。
+    const eff = raw.match(/^\s*review_effort\s*:\s*(low|medium|high)\s*$/m)
+    const mt = raw.match(/^\s*review_max_tokens\s*:\s*([0-9]+)\s*$/m)
+    const to = raw.match(/^\s*review_timeout_sec\s*:\s*([0-9]+)\s*$/m)
+    const reviewBudget = (eff || mt || to)
+      ? { effort: eff ? eff[1] : null, maxTokens: mt ? Number(mt[1]) : null, timeoutSec: to ? Number(to[1]) : null }
+      : null
     return {
       mode,
       editRatioThreshold: th ? Number(th[1]) : 0.5,
@@ -104,9 +112,10 @@ export function readFlowConfig(specBase) {
       moduleGateIgnore: ig ? ig[1].split(',').map((s) => s.trim()).filter(Boolean) : [],
       turboDocsAuto,
       reviewInlineWaitSeconds: riw ? Math.min(600, Math.max(0, Number(riw[1]))) : 0,
+      reviewBudget,
     }
   } catch {
-    return { mode: 'thin', editRatioThreshold: 0.5, editRatioEnforcement: 'advisory', moduleGateIgnore: [], turboDocsAuto: false, reviewInlineWaitSeconds: 0 }
+    return { mode: 'thin', editRatioThreshold: 0.5, editRatioEnforcement: 'advisory', moduleGateIgnore: [], turboDocsAuto: false, reviewInlineWaitSeconds: 0, reviewBudget: null }
   }
 }
 
@@ -2878,7 +2887,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     reviewOutcome = { required: false, sampled: false, verdict: 'exempt', turboExempt: true }
     mark('review')
   } else {
-    const { classifyReviewNeed, renderReviewerTaskbook, validateReviewJson } = await import('./flow-review.js')
+    const { classifyReviewNeed, renderReviewerTaskbook, renderQuickReviewTaskbook, validateReviewJson, filterReviewableFiles, factCheckFindings } = await import('./flow-review.js')
     let patchText = null
     try { patchText = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* patch 子步 skip/失败面 */ }
     // JSON-only 跨仓冻结（2026-10-19-thin-empty-face-cross-repo-freeze）：无主仓
@@ -2910,6 +2919,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 开放 P1 才阻断（2026-10-24-flow-done-review-findings-status-blind，坑实证）：增量复审
       // 保留历史条目并标 status（resolved/resolved-as-accepted/accepted/false-positive）——
       // 旧口径 findings.some(P1) 盲判 status，把 verdict=PASS 的增量复审恒拦在收口门。
+      // 机械 fact-check（2026-12-04-review-pipeline-tiers）：行号漂移/证据不足降级为 warning，
+      // 不改 verdict、不删 findings——收敛靠提示不靠静默改写评审结论。
+      const fc = factCheckFindings(v.review, patchText)
+      for (const w of fc.warnings) console.warn(`⚠️ 评审 fact-check：${w}`)
       const { isOpenFinding } = await import('./flow-review.js')
       const p1s = (v.review.findings || []).filter((f) => /^P1$/i.test(String(f.severity || '')) && isOpenFinding(f))
       const others = (v.review.findings || []).filter((f) => !p1s.includes(f))
@@ -2949,13 +2962,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 平台单调用通道（2026-10-23-review-inline-dispatch）：review_inline_wait 键门控——键有效
       // 先试 inline（派发→有界等待→回收→同调用登记，missing→PASS 往返消灭）；任何失败回退
       // 现状任务书面（零治理损失）。键 off 时本分支与改动前逐字一致。
-      const inlineWaitSec = readFlowConfig(specBase).reviewInlineWaitSeconds
+      const flowCfg = readFlowConfig(specBase)
+      const inlineWaitSec = flowCfg.reviewInlineWaitSeconds
+      const reviewBudget = flowCfg.reviewBudget
+      const lane = tier.lane || (tier.required ? 'L2' : 'L0')
+      const laneLabel = lane === 'L1' ? 'L1 快评' : 'L2 完整评审'
       if (inlineWaitSec > 0) {
-        console.log(`⚖️ 本变更需要独立评审（${tier.reasons.join('；')}）——平台单调用通道已启用（review_inline_wait=${inlineWaitSec}s），先试 inline 派发：`)
+        console.log(`⚖️ 本变更需要 ${laneLabel}（${tier.reasons.join('；')}）——平台单调用通道已启用（review_inline_wait=${inlineWaitSec}s），先试 inline 派发：`)
       } else {
         // 派发纪律（2026-10-19-thin-review-dispatch-verbatim）：横幅是主会话派发时最先读到的通道，
         // 明确「原样复制」——实测手写缩编会丢材料包（厚道 stage-review.js:803 同款指令的薄道对齐）。
-        console.log(`⚖️ 本变更需要独立评审（${tier.reasons.join('；')}）——评审任务书如下，任务书原样复制给子代理（勿自行改写增删）执行后重跑本命令：\n`)
+        console.log(`⚖️ 本变更需要 ${laneLabel}（${tier.reasons.join('；')}）——评审任务书如下，任务书原样复制给子代理（勿自行改写增删）执行后重跑本命令：\n`)
       }
       // 项目评审探针装配（2026-10-12-review-probe-injection）：local.yaml 数据驱动的项目特有
       // 必查面注入任务书（未配置零注入；装载告警/帽留痕 best-effort 提示，不阻断渲染）。
@@ -2996,7 +3013,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const _pack = assembleReviewPack({ changeDir, patchText, attribution: _attribution, testReceipt: _receipt })
         if (_pack && Array.isArray(_pack.lines) && _pack.lines.length > 0) _packLines = _pack.lines
       } catch { /* 材料包面 fail-soft：装配失败零注入 */ }
-      const taskbookText = renderReviewerTaskbook({ change, changeDir, head: taskbookHead, probeLines: _probeLines, packLines: _packLines })
+      // 档位选任务书（2026-12-04-review-pipeline-tiers）：L1 快评（3 条 P1 + 目录规则集），
+      // L2 完整（现有 7 条检查单）；预算键有配置时注入。
+      const taskbookText = lane === 'L1'
+        ? renderQuickReviewTaskbook({
+          change, changeDir, head: taskbookHead,
+          codeFiles: filterReviewableFiles(patchText).codeFiles,
+          budget: reviewBudget,
+        })
+        : renderReviewerTaskbook({ change, changeDir, head: taskbookHead, probeLines: _probeLines, packLines: _packLines, budget: reviewBudget })
       let inlineWritten = false
       if (inlineWaitSec > 0) {
         try {

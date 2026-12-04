@@ -67,6 +67,78 @@ const PRIMITIVE_RE = /asyncio\.(?:Lock|Event|Queue|gather)|threading\.|with_for_
 
 /** 豁免抽查采样：确定性哈希 1/4 定额（SALT 防碰巧连坐，调表需同步核对既有夹具零碰撞）。 */
 const SAMPLE_SALT = 7
+
+// ── 三档判定与机械筛（2026-12-04-review-pipeline-tiers）──
+// 不可逆面 = 迁移/DDL/权限鉴权/删除/加密。只认高置信通用证据，不枚举具体项目/框架。
+const IRREVERSIBLE_PATH_RE = /(^|\/)(migrations?|alembic|ddl|auth|permissions?|acl|rbac|security|crypto|secrets?)(\/|\.|$)/i
+const IRREVERSIBLE_DDL_RE = /\b(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|DROP\s+COLUMN|GRANT\s+|REVOKE\s+)/i
+// 非代码面（L0 机械筛）：文档、测试、锁文件、生成物。`.sillyspec/` 为流程治理面。
+const NONCODE_PATH_RE = /^(?:docs\/|test\/|tests\/|__tests__\/|\.sillyspec\/|dist\/|build\/)|(?:\.md$|\.test\.[^/]+$|\.spec\.[^/]+$|\.lock$|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$|\.min\.js$)/i
+
+/** 不可逆面信号（L2）：patch 路径 + DDL 关键词 + 跨仓冻结面 repos>1。 */
+function detectIrreversibleSignals(patchText, changeDir) {
+  const signals = []
+  const text = String(patchText || '')
+  const paths = [...text.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim()).filter((p) => p && p !== 'dev/null')
+  for (const p of paths) {
+    if (IRREVERSIBLE_PATH_RE.test(p)) { signals.push(`不可逆面路径：${p}`); break }
+  }
+  const ddl = text.match(IRREVERSIBLE_DDL_RE)
+  if (ddl) signals.push(`不可逆 DDL/数据操作：${ddl[0]}`)
+  try {
+    const meta = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8'))
+    const repos = meta && meta.scopeAudit && Array.isArray(meta.scopeAudit.repos) ? meta.scopeAudit.repos : []
+    if (repos.length > 1) signals.push(`跨仓冻结面 ${repos.length} 仓`)
+  } catch { /* 单仓/不可读 → 不加信号 */ }
+  return signals
+}
+
+/**
+ * 文件级机械筛（L0 零 LLM）：解析 change.patch 的 `+++ b/<path>`，切代码面/非代码面。
+ * fail-soft：空 patch / 非 diff 文本返回空数组，不抛错。
+ * @returns {{ codeFiles: string[], nonCodeFiles: string[] }}
+ */
+export function filterReviewableFiles(patchText) {
+  const codeFiles = []
+  const nonCodeFiles = []
+  for (const m of String(patchText || '').matchAll(/^\+\+\+ b\/(.+)$/gm)) {
+    const p = m[1].trim()
+    if (!p || p === 'dev/null') continue
+    if (NONCODE_PATH_RE.test(p)) nonCodeFiles.push(p)
+    else codeFiles.push(p)
+  }
+  return { codeFiles: [...new Set(codeFiles)], nonCodeFiles: [...new Set(nonCodeFiles)] }
+}
+
+/** 按目录挂规则集（L1 快评；通用组兜底）。match 顺序即优先级，首个命中即用。 */
+export const REVIEW_RULESETS = [
+  {
+    match: /^src\/stages\//,
+    name: 'prompt 契约',
+    rules: ['step 输出文件名/步骤顺序/占位符改动须与 docs/prompt 镜像、file-lifecycle 描述一致', 'prompt 文案改动不得改变既有门禁的硬校验口径'],
+  },
+  {
+    match: /^src\/hooks\//,
+    name: '路径安全',
+    rules: ['Windows/POSIX 路径与分隔符兼容', 'fail-open/fail-closed 选择须显式且与拦截目标一致', '不得拦截非目标文件'],
+  },
+  {
+    match: /^docs\/prompt\//,
+    name: '镜像一致',
+    rules: ['镜像正文须与 src/stages 源逐字一致；改源后重跑 _extract/_sync/_verify'],
+  },
+  { match: /.*/, name: '通用行为', rules: ['行为契约与 FR 一致', '新增分支有测试断言', '错误路径 fail 语义明确'] },
+]
+
+/** 预算行（effort / max_tokens / timeout）——未配置返回 null（零注入）。 */
+function budgetLine(budget) {
+  if (!budget) return null
+  const parts = []
+  if (budget.effort) parts.push(`effort=${budget.effort}`)
+  if (budget.maxTokens) parts.push(`max_tokens=${budget.maxTokens}`)
+  if (budget.timeoutSec) parts.push(`timeout=${budget.timeoutSec} 秒`)
+  return parts.length > 0 ? `【预算】${parts.join(' / ')}（到达即止；材料不足以作答写 cannot_verify）` : null
+}
 export function sampleBucket(name) {
   let h = 0
   for (const ch of String(name || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0
@@ -152,10 +224,14 @@ function stripV2QuestionLines(text) {
  * 危险证据定档。@returns {{required: boolean, reasons: string[], exemptEvidence: string[], sampled: boolean}}
  */
 export function classifyReviewNeed({ changeDir, input = '', patchText = null, editRatio = null, reviewForce = null, change = '' }) {
-  if (reviewForce === true) return { required: true, reasons: ['显式 --review 声明（一票）'], exemptEvidence: [], sampled: false }
-  if (reviewForce === false) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false }
+  // 声明通道一票优先；档位：--review 要完整评审（L2），--no-review 直接 L0 退出。
+  if (reviewForce === true) return { required: true, reasons: ['显式 --review 声明（一票）'], exemptEvidence: [], sampled: false, lane: 'L2' }
+  if (reviewForce === false) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false, lane: 'L0' }
   const reasons = []
   const exemptEvidence = []
+  // 不可逆面优先（L2）：迁移/DDL/权限/删除/加密/跨仓冻结。
+  const irreversible = detectIrreversibleSignals(patchText, changeDir)
+  if (irreversible.length > 0) reasons.push(...irreversible)
 
   // ① 承诺词：input + 治理工件全文（design 只扫作答面——机器问题模板含「串台」字样属模板自污染）
   const texts = [String(input || '')]
@@ -208,9 +284,16 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
   if (typeof editRatio === 'number' && editRatio > 0.5) reasons.push(`决策密度高（edit_ratio=${editRatio}）`)
   else exemptEvidence.push('决策密度低（无 amend 或未超阈）')
 
-  if (reasons.length > 0) return { required: true, reasons, exemptEvidence, sampled: false }
-  if (sampleBucket(change)) return { required: true, reasons: ['豁免抽查采样（1/4 定额）'], exemptEvidence, sampled: true }
-  return { required: false, reasons, exemptEvidence, sampled: false }
+  // L0 文件级机械筛：非代码面作为豁免证据（不覆盖五路信号）。
+  if (patchText != null && String(patchText).trim()) {
+    const { codeFiles } = filterReviewableFiles(patchText)
+    if (codeFiles.length === 0) exemptEvidence.push('无非文档/测试代码面')
+  }
+
+  const lane = irreversible.length > 0 ? 'L2' : reasons.length > 0 ? 'L1' : 'L0'
+  if (reasons.length > 0) return { required: true, reasons, exemptEvidence, sampled: false, lane }
+  if (sampleBucket(change)) return { required: true, reasons: ['豁免抽查采样（1/4 定额）'], exemptEvidence, sampled: true, lane: 'L1' }
+  return { required: false, reasons, exemptEvidence, sampled: false, lane: 'L0' }
 }
 
 /**
@@ -220,7 +303,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
  * 印出完整 sha 并要求 review.json 的 reviewedAgainst 照抄；漂移重冻结据此区分「对着旧冻结面的
  * 过期评审」与「对着当前 HEAD 的刚完成评审」（实测竞态：复审 PASS 落盘 26 秒后被误隔离）。
  */
-export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null }) {
+export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null, budget = null }) {
   const headFull = String(head || '').trim()
   // 前轮 findings 注入（2026-10-07-wave-auto-adopt-review-dedup task-02）：复审场景（前轮 FAIL/
   // 评审隔离重评）下任务书带上前轮清单——已报项只验修复与回归，重点找新增问题，勿整轮重报
@@ -292,6 +375,7 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     // 的定位类读与大 patch 整吞 prefill；段自带基准面语义行（包=索引非证据）；缺省/空数组
     // 零注入——任务书与现状逐字一致（既有调用方/既有测试零感知）。
     ...(Array.isArray(packLines) && packLines.length > 0 ? ['', ...packLines] : []),
+    ...(budgetLine(budget) ? ['', budgetLine(budget)] : []),
     ...(priorFindingsMd ? priorFindingsMd.split('\n') : []),
     ``,
     `【检查单（逐条作答，P1=承诺被违反或有数据正确性风险）】`,
@@ -479,4 +563,129 @@ export function reviewAnchoredToHead(reviewPath, head) {
   } catch { return false }
 }
 
-export default { classifyReviewNeed, renderReviewerTaskbook, validateReviewJson, reviewAnchoredToHead, sampleBucket }
+/** 按目录把代码面文件挂到规则集（L1 快评分组；通用组兜底）。 */
+function groupFilesByRuleset(codeFiles) {
+  const groups = new Map()
+  for (const f of codeFiles || []) {
+    const rs = REVIEW_RULESETS.find((r) => r.match.test(f)) || REVIEW_RULESETS[REVIEW_RULESETS.length - 1]
+    if (!groups.has(rs.name)) groups.set(rs.name, { rs, files: [] })
+    groups.get(rs.name).files.push(f)
+  }
+  return [...groups.values()]
+}
+
+/**
+ * L1 快评任务书（2026-12-04-review-pipeline-tiers）：只查 3 条 P1 + 按目录规则集 +
+ * fact-check 纪律 + 预算行。走完整任务书同一 review.json schema。
+ */
+export function renderQuickReviewTaskbook({ change, changeDir, head = null, codeFiles = [], budget = null } = {}) {
+  const headFull = String(head || '').trim()
+  const groups = groupFilesByRuleset(codeFiles)
+  const L = [
+    `⚖️ 轻量快评任务书（L1）— ${change}`,
+    `══════════════════════════════════════`,
+    `（派发纪律：本任务书原样复制给干净上下文子代理——检查单/材料生产权在 CLI，勿自行改写、增删或缩编）`,
+    `【角色】你是独立快评员（干净上下文，未参与实现）——只查 3 条 P1 承诺面，零误报标准。`,
+    ...(headFull
+      ? [`【评审对象】工作区实态 + git HEAD（${headFull}）——review.json 的 reviewedAgainst 照抄该 sha。`]
+      : [`【评审对象】工作区实态 + git HEAD——review.json 的 reviewedAgainst 填 git rev-parse HEAD 的完整 sha。`]),
+    ``,
+    `【材料（按需 Read，取证动作 ≤6 次；单文件整读仅限 requirements/design，其余用 grep/sed 批量取段）】`,
+    `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 测试绑定）`,
+    `  - ${join(changeDir, 'design.md')}（做法/接口契约/盲维四问作答/声明边界）`,
+    `  - ${join(changeDir, 'change.patch')}（交付 diff 冻结件——代码事实唯一来源）`,
+    ...(groups.length > 0
+      ? ['', `【代码面分组（${groups.reduce((n, g) => n + g.files.length, 0)} 个文件）】`,
+        ...groups.map((g) => `  - ${g.rs.name}：${g.files.slice(0, 12).join('、')}${g.files.length > 12 ? ` 等 ${g.files.length} 个` : ''}`)]
+      : []),
+    ...(budgetLine(budget) ? ['', budgetLine(budget)] : []),
+    ``,
+    `【检查单（只查 3 条 P1，逐条作答：pass 给证据锚点 / fail 给违诺实证 / 不足以作答写 cannot_verify）】`,
+    `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
+    `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
+    `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+    ...(groups.length > 0
+      ? ['', `【按目录规则集（命中组逐条对照）】`,
+        ...groups.flatMap((g) => [`  - ${g.rs.name}：`, ...g.rs.rules.map((r) => `    · ${r}`)])]
+      : []),
+    ``,
+    `【fact-check 纪律（硬约束）】`,
+    `  - 每条 finding 必须带 location=file:line（行号必须落在 change.patch 的变更 hunk 内）+ evidence（diff 锚点 + 机理一句话）。`,
+    `  - 给不出 location/evidence 的问题不得列入 findings；不确定的写进 dimensionNotes，不要凑数。`,
+    `  - 只报 P1；发现 P2/P3 写 dimensionNotes 备注，不阻断收口。`,
+    ``,
+    `【纪律】只读——禁止修改任何文件、禁止 git 操作；唯一产物是 review.json。`,
+    ``,
+    `【产物 schema（写到 ${join(changeDir, 'review.json')}，UTF-8 JSON）】`,
+    `{`,
+    `  "schemaVersion": 1, "change": "${change}", "reviewer": "subagent",`,
+    `  "verdict": "PASS" | "FAIL",`,
+    `  "reviewedAgainst": "<评审对象 HEAD 完整 sha>",`,
+    `  "findings": [ { "severity": "P1", "status": "open", "title": "…", "evidence": "代码锚点+机理", "location": "file:line" } ],`,
+    `  "dimensionNotes": { "乱序": "ok|finding|n/a", "并发": "ok|finding|n/a", "切换": "ok|finding|n/a", "作用域": "ok|finding|n/a" },`,
+    `  "reviewedAt": "<ISO 时间>"`,
+    `}`,
+    ``,
+    `完成后由主会话重跑：sillyspec flow done --change ${change}（断点续）`,
+  ]
+  return L.join('\n')
+}
+
+/**
+ * 解析 change.patch 每个文件的新文件侧 hunk 行号区间（fact-check / 重定位用）。
+ * @returns {Map<string, Array<[number, number]>>}
+ */
+function parsePatchHunks(patchText) {
+  const map = new Map()
+  let cur = null
+  for (const line of String(patchText || '').split('\n')) {
+    const pm = line.match(/^\+\+\+ b\/(.+)$/)
+    if (pm) { cur = pm[1].trim(); if (!map.has(cur)) map.set(cur, []); continue }
+    const hm = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/)
+    if (hm && cur) {
+      const start = Number(hm[1])
+      const count = hm[2] === undefined ? 1 : Number(hm[2])
+      map.get(cur).push([start, start + Math.max(count, 1) - 1])
+    }
+  }
+  return map
+}
+
+/**
+ * 机械 fact-check（只读，不删 finding 不改 verdict）：行号漂移 + 证据不足降级为 warnings。
+ */
+export function factCheckFindings(review, patchText) {
+  const warnings = []
+  const hunks = parsePatchHunks(patchText)
+  const findings = Array.isArray(review && review.findings) ? review.findings : []
+  findings.forEach((f, i) => {
+    const sev = String((f && f.severity) || '').toUpperCase()
+    const loc = String((f && f.location) || '').trim()
+    const evidence = String((f && f.evidence) || '').trim()
+    const title = (f && f.title) || '(无标题)'
+    if (!loc && !evidence && (sev === 'P2' || sev === 'P3')) {
+      warnings.push(`findings[${i}] 证据不足可能误报：${title} 缺 location/evidence`)
+    }
+    if (!loc && !evidence && sev === 'P1') {
+      warnings.push(`findings[${i}] P1 缺 diff 证据：${title}`)
+    }
+    if (loc) {
+      const m = loc.match(/^(.+?):(\d+)(?:[-:]\d+)?$/)
+      if (m) {
+        const file = m[1].replace(/^\.\//, '')
+        const line = Number(m[2])
+        const ranges = hunks.get(file)
+        if (!ranges) warnings.push(`findings[${i}] 行号漂移：${loc} 文件不在 change.patch`)
+        else if (!ranges.some(([a, b]) => line >= a && line <= b)) {
+          warnings.push(`findings[${i}] 行号漂移：${loc} 不在变更 hunk 内`)
+        }
+      }
+    }
+  })
+  return { warnings, stats: { total: findings.length } }
+}
+
+export default {
+  classifyReviewNeed, renderReviewerTaskbook, renderQuickReviewTaskbook, validateReviewJson,
+  reviewAnchoredToHead, sampleBucket, filterReviewableFiles, factCheckFindings,
+}

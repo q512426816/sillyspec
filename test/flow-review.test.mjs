@@ -404,3 +404,112 @@ test('任务书检查单含开放发现项', () => {
   assert.ok(book.includes('「无」式敷衍'), '开放发现禁止「无」式敷衍（须给依据）')
   assert.ok(book.includes('基于已读材料回答三问'), '开放发现基于已读材料作答（不增请求预算）')
 })
+
+// ── 轻量评审三档化与误报收敛（2026-12-04-review-pipeline-tiers FR-01~FR-05）──
+import {
+  filterReviewableFiles, renderQuickReviewTaskbook, factCheckFindings, REVIEW_RULESETS,
+} from '../src/flow-review.js'
+
+test('FR-01 lane 定档矩阵：不可逆→L2/五路信号→L1/全静→L0/声明通道', () => {
+  const emptyDir = mkdtempSync(join(tmpdir(), 'frv-'))
+  {
+    const t = classifyReviewNeed({ changeDir: emptyDir, patchText: '+++ b/migrations/versions/0001_x.py\n+ALTER TABLE t ADD COLUMN c int\n', change: 'lane-l2' })
+    assert.equal(t.required, true)
+    assert.equal(t.lane, 'L2')
+    assert.ok(t.reasons.some((r) => /不可逆/.test(r)), `L2 reasons: ${t.reasons}`)
+  }
+  {
+    const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n写入不丢失\n')
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'lane-l1' })
+    assert.equal(t.required, true)
+    assert.equal(t.lane, 'L1')
+    rmSync(root, { recursive: true, force: true })
+  }
+  {
+    const t = classifyReviewNeed({ changeDir: emptyDir, patchText: '+++ b/src/a.js\n+const x = 1\n', change: 'lane-l0-clean-1' })
+    assert.equal(t.lane, 'L0')
+    assert.equal(t.required, false)
+  }
+  {
+    const t = classifyReviewNeed({ changeDir: emptyDir, patchText: '', reviewForce: false, change: 'lane-l0-force' })
+    assert.equal(t.lane, 'L0')
+    assert.equal(t.required, false)
+  }
+  {
+    const t = classifyReviewNeed({ changeDir: emptyDir, patchText: '', reviewForce: true, change: 'lane-l2-force' })
+    assert.equal(t.lane, 'L2')
+    assert.equal(t.required, true)
+  }
+  rmSync(emptyDir, { recursive: true, force: true })
+})
+
+test('FR-02 filterReviewableFiles 纯文档面与混合面；classifyReviewNeed L0 豁免证据', () => {
+  const pure = [
+    '--- a/docs/a.md', '+++ b/docs/a.md', '@@ -1 +1 @@', '-x', '+y',
+    '--- a/test/x.test.mjs', '+++ b/test/x.test.mjs', '@@ -1 +1 @@', '-x', '+y',
+  ].join('\n')
+  const r1 = filterReviewableFiles(pure)
+  assert.deepEqual(r1.codeFiles, [])
+  assert.ok(r1.nonCodeFiles.includes('docs/a.md') && r1.nonCodeFiles.includes('test/x.test.mjs'))
+
+  const mixed = ['--- a/src/a.js', '+++ b/src/a.js', '@@ -1 +1 @@', '-x', '+y', '--- a/docs/a.md', '+++ b/docs/a.md', '@@ -1 +1 @@', '-x', '+y'].join('\n')
+  const r2 = filterReviewableFiles(mixed)
+  assert.deepEqual(r2.codeFiles, ['src/a.js'])
+
+  assert.deepEqual(filterReviewableFiles('').codeFiles, [])
+  assert.deepEqual(filterReviewableFiles(null).codeFiles, [])
+
+  const dir = mkdtempSync(join(tmpdir(), 'frv-'))
+  const t = classifyReviewNeed({ changeDir: dir, patchText: pure, change: 'l0-docs' })
+  assert.equal(t.lane, 'L0')
+  assert.ok(t.exemptEvidence.some((e) => /无非文档\/测试代码面/.test(e)), `exemptEvidence: ${t.exemptEvidence}`)
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('FR-03 renderQuickReviewTaskbook 含 3 条 P1/规则集/fact-check/schema', () => {
+  const book = renderQuickReviewTaskbook({
+    change: 'c-quick', changeDir: '/x/c-quick', head: 'abc1234',
+    codeFiles: ['src/stages/x.js', 'docs/prompt/brainstorm.md'],
+    budget: { effort: 'low', maxTokens: 50000, timeoutSec: 30 },
+  })
+  assert.ok(book.includes('FR 承诺兑现'), '含 P1-1 FR 承诺兑现')
+  assert.ok(book.includes('盲维作答真实性'), '含 P1-2 盲维真实性')
+  assert.ok(book.includes('声明边界'), '含 P1-3 声明边界裁决')
+  assert.ok(book.includes('src/stages/') && book.includes('prompt 契约'), '含 src/stages 规则集')
+  assert.ok(book.includes('docs/prompt/') && book.includes('镜像一致'), '含 docs/prompt 规则集')
+  assert.ok(book.includes('fact-check') && book.includes('location'), '含 fact-check 纪律')
+  assert.ok(book.includes('"verdict"') && book.includes('"findings"'), '含 review.json schema')
+  assert.ok(book.includes('effort=low') && book.includes('max_tokens=50000') && book.includes('timeout=30'), '含预算行')
+  assert.ok(REVIEW_RULESETS.length >= 4, '规则集至少 4 组')
+})
+
+test('FR-04 factCheckFindings 行号漂移与证据不足 warning，findings 原样保留', () => {
+  const patch = ['--- a/src/a.js', '+++ b/src/a.js', '@@ -1,3 +1,5 @@', '-x', '+y'].join('\n')
+  const review = {
+    verdict: 'PASS',
+    findings: [
+      { severity: 'P2', title: '漂移', location: 'src/a.js:900', evidence: 'e' },
+      { severity: 'P2', title: '无证据' },
+      { severity: 'P1', title: 'P1 有证据', location: 'src/a.js:3', evidence: 'e' },
+    ],
+  }
+  const r = factCheckFindings(review, patch)
+  assert.ok(r.warnings.some((w) => /行号漂移/.test(w) && /src\/a\.js:900/.test(w)), `漂移 warning: ${r.warnings}`)
+  assert.ok(r.warnings.some((w) => /证据不足可能误报/.test(w) && /无证据/.test(w)), `证据不足 warning: ${r.warnings}`)
+  assert.equal(review.findings.length, 3, 'findings 原样保留（不删）')
+  assert.equal(review.verdict, 'PASS', 'verdict 不变')
+  assert.ok(!r.warnings.some((w) => /P1 有证据/.test(w)), 'hunk 内 P1 不产漂移 warning')
+
+  const r2 = factCheckFindings({ verdict: 'PASS', findings: [{ severity: 'P2', title: 'x', location: 'src/b.js:1', evidence: 'e' }] }, patch)
+  assert.ok(r2.warnings.some((w) => /文件不在 change\.patch/.test(w)))
+})
+
+test('FR-05 预算键注入与未配置零差异', () => {
+  const base = renderReviewerTaskbook({ change: 'c-b', changeDir: '/x/c-b' })
+  const noBudget = renderReviewerTaskbook({ change: 'c-b', changeDir: '/x/c-b', budget: null })
+  assert.equal(base, noBudget, '未配置 budget 时完整任务书逐字一致')
+
+  const withBudget = renderReviewerTaskbook({ change: 'c-b', changeDir: '/x/c-b', budget: { effort: 'medium', maxTokens: 8000, timeoutSec: 60 } })
+  assert.ok(withBudget.includes('effort=medium') && withBudget.includes('max_tokens=8000') && withBudget.includes('timeout=60'), '完整任务书注入预算行')
+  assert.ok(withBudget.length > base.length, '预算行确实新增')
+})
