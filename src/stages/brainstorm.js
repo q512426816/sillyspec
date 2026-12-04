@@ -484,10 +484,12 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
   - 写通道降级：子代理{{include: review-subagent-discipline}}
 
   **审查经济学三律（2026-09-20 对撞实验实测驱动——前置阶段 23 分钟审查等待的结构性收口）**：
-  - **请求预算硬钳（时间盒的数字化形态）**：子代理审查是「按清单作答」不是「自由调研」——请求预算硬上限 **12 次**（设计审查 ≤8 次必读+≤4 次定向补证）；到达即基于已读材料出 verdict，禁止「再确认一下」式续读（2026-09-20 实证：48 请求审一份 287 行 design = 17 分钟纯等待，根因是审查者陷入自由调研）。派发 prompt 必须明示此预算。
-  - **FAIL 后增量复审（禁全文重审）**：首轮 verdict=fail → 你修复阻断项后，**resume 同一审查子代理**（SendMessage 回原 agent）只发修复说明与 diff，要求它仅验证「首轮阻断项是否解决」——不重开全文审（2026-09-20 实证：resume 增量复审 64s/8 调用 vs 新子代理全文审 322s/26 调用 = 5 倍差距）。复审 review.json 的 checklist 追加增量复核行（item 含「增量复审：首轮阻断项 N 条」），verdict 按增量结果改判。原 agent 已不可 resume（会话过期等）才允许新开子代理（此时 prompt 里附首轮 review.json 阻断项，仍只验阻断项）。
+  - **批量取证预算硬钳（时间盒的数字化形态）**：子代理审查是「按清单作答」不是「自由调研」——取证动作硬上限 **10 次**（设计审查 ≤7 次必读取证+≤3 次定向补证），鼓励**批量取证**：一条 bash 内 \`sed -n 'A,Bp;C,Dp'\` 读多段、\`grep -n\` 批量锚点、多文件串联——单文件整读仅限主审文档 design.md 与决策台账 decisions.md（2026-12-03 dogfood 实证：逐个 Read 19 文件耗 29 分钟 vs 批量取证 33 次 bash 10 分 41 秒覆盖 20+ 文件，差距在取证密度不在模型）；到达即基于已读材料出 verdict，禁止「再确认一下」式续读（2026-09-20 实证：48 请求审一份 287 行 design = 17 分钟纯等待，根因是审查者陷入自由调研）。派发 prompt 必须明示此预算。
+  - **FAIL 后增量复审（禁全文重审）**：首轮 verdict=fail → 你修复阻断项后，先跑 \`sillyspec register-stage-review --change <变更名> --stage brainstorm --refresh-hash\` 把 docHash 从占位钉成修订后真实值（增量复审必须对着修订后的文档），再 **resume 同一审查子代理**（SendMessage 回原 agent）只发修复说明与 diff，要求它仅验证「首轮阻断项是否解决」——不重开全文审（2026-09-20 实证：resume 增量复审 64s/8 调用 vs 新子代理全文审 322s/26 调用 = 5 倍差距）。复审 review.json 的 checklist 追加增量复核行（item 含「增量复审：首轮阻断项 N 条」），verdict 按增量结果改判；**改判 pass 时必须同时把 reviewScope 更新为 { "mode": "incremental", "coveredItems": [<首轮阻断项清单>], "fullReReview": false }**——gate 校验将对 pass+incremental 输出「增量通过：仅覆盖首轮 N 条，未全文复审」警示行，你的汇报必须原样带上该覆盖面声明，禁止把增量 pass 表述为整体通过（2026-12-03 dogfood 实证：9/9 增量 pass 被读成整体通过）。原 agent 已不可 resume（会话过期等）才允许新开子代理（此时 prompt 里附首轮 review.json 阻断项，仍只验阻断项）。
   - **Grill 并行化（fire-and-forget）**：tier=independent 时派发审查子代理用 **run_in_background: true**，然后**立即进入 Step 8 生成规范文件**——不阻塞等待审查结果（Grill 平均可省 15 分钟墙钟）。Step 8 产出完成、即将 \`--done\` 本步骤前，回收子代理结果：verdict=pass → 直接完成；verdict=fail → 走上条增量复审流程；子代理仍在跑 → 轮询等待（它有 12 请求预算不会发散太久）。Stage Review Gate 在 \`--done\` 时仍硬校验 review.json 在场——并行化省的是墙钟不是门。
   - **审查只读纪律（审查员是法医不是外科医生——并行化的前置安全条件）**：审查子代理的工具面**只读**（Read/Grep/只读 Bash 如 cat/ls/git log/git diff）；**禁止 Edit/Write 任何被审产物**（design.md/四件套/源码），唯一可写文件是 review.json。发现问题 → 写进 review.json 的 checklist/blockers 由主代理修复（2026-09-20 实证：Grill 审查员在审查窗口直接 Edit design.md 15 处——主会话零请求窗口铁证——三重危害：独立性破坏〔自己审自己改，pass 有效性打折〕、责任链断裂〔修改未经主代理复核即生效〕、回合数爆炸〔边审边改 48 回合 vs 正常 12~15〕）。与上条并行化叠加时本纪律是硬前提：审查员后台改文件的同时主链在前台写后续产物 = 同文件双写竞态。
+  - **三档平铺（产出面显性化）**：审查子代理的最终文本摘要必须三档平铺——①阻断项 ②实现者视角追问 ③**非阻断 gap**（checklist note 逐条外显，含文档一致性/计数/口径类发现），各成一节逐条列出；禁止只展开阻断项而把追问与非阻断项折叠进 review.json 不外显（2026-12-03 dogfood 实证：S2 实际发现 24 条只展示 9 条阻断项，非阻断面被折叠造成「发现少」错觉——同变更对照裸审全等级平铺 20 条的观感差）。
+  - **子代理 model 档位建议**：审查任务是「读＋比对＋判定」，不共享主代理的实现上下文——派发 Agent tool 时 model 参数用宿主可用的轻快档（如 haiku/flash 级）；主模型档位留给设计与实现（2026-12-03 dogfood 实证：flash 级审查 10 分 41 秒产出全等级报告，单位 token 发现效率高于主档位子代理的逐文件审法）。
 
 ### 仪式档位菜单（ceremony_tier 按 risk 客观定价——注入的 tier 行已标注当前档）
 - S0：CLI 清单核验——按下方交叉审查模型/交叉点清单机械逐项核对（零 token 发散），结论逐条附证据锚点，无需独立子代理
@@ -584,6 +586,12 @@ status: passed | needs-user-input | blocked | skipped
 | ID | 问题 | 为什么答案会改变产物 | 分堆（已答/我的判断/需用户） |
 |---|---|---|---|
 | B-001 | ... | ... | ... |
+
+## 非阻断 gap（三档平铺第三档——禁止折叠进 review.json 不外显）
+（checklist note 逐条：文档一致性/计数/口径/命名类发现；无则写「无」）
+| ID | 发现 | 位置 | 建议 |
+|---|---|---|---|
+| G-001 | ... | ... | ... |
 
 ## Unresolved Blockers
 | ID | priority | 问题 | 阻塞原因 | 下一步 |

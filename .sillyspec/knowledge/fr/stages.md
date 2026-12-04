@@ -611,3 +611,98 @@ created_at: 2026-09-20T15:18:10.810Z
 - 场景：默认场景 — Given 52 个 src 消费面迁移完成；When 收口验证执行 `grep -rn "verify-result\|verify-probes\|'verify'" src --include=*.js`；Then 命中仅剩白名单（归档区历史读取、历史注释），其余清零。
 全文：.sillyspec/changes/archive/2026-11-26-verify-stage-retire/requirements.md#FR-08
 最近确认：3bfdbd8c
+
+## FR-stages-037 brainstorm.js 与 plan.js 两处审查经济学三律文案改为「取证动作 ≤10 次 + 批量取证指引」（sed 多段/grep 批量/多文件串联，单文件整读仅限主审文档与决策台账），两处口径一致
+变更：2026-12-04-review-speed-transparency
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-review-speed-transparency/requirements.md#FR-01
+最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-speed-transparency:flow:测试绑定FR-01
+  tests: test/review-economics-wording.test.mjs「两阶段三律文案含取证动作与批量取证指引且旧计数口径移除」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-speed-transparency
+  status: active
+
+## FR-stages-038 Grill 步派发指引与输出格式节要求最终文本摘要三档平铺：阻断项/实现者追问/非阻断 gap 逐条列出，不再只展开阻断项
+变更：2026-12-04-review-speed-transparency
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-review-speed-transparency/requirements.md#FR-02
+最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-speed-transparency:flow:测试绑定FR-02
+  tests: test/review-economics-wording.test.mjs「Grill 派发与输出格式段三档平铺命名齐全」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-speed-transparency
+  status: active
+
+## FR-stages-039 renderReviewJsonContract 契约新增 reviewScope 字段说明与完整示例；validateStageReviewSchema 对其可选校验（存在时 mode∈{full,incremental} 且 incremental 时 coveredItems 非空），schema 校验有测试覆盖（红先绿后）
+变更：2026-12-04-review-speed-transparency
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-review-speed-transparency/requirements.md#FR-03
+最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-speed-transparency:flow:测试绑定FR-03
+  tests: test/stage-review.test.mjs「reviewScope 可选校验：incremental 缺 coveredItems 拒/合法增量过/无字段零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-speed-transparency
+  status: active
+
+## FR-stages-040 增量复审律文案要求 resume 前先 --refresh-hash、复审 pass 更新 reviewScope(mode=incremental+coveredItems)；validateStageReviewSchema 读到 incremental pass 时产出警示行（warnings）供收口输出面透出
+变更：2026-12-04-review-speed-transparency
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-review-speed-transparency/requirements.md#FR-04
+最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-speed-transparency:flow:测试绑定FR-04
+  tests: test/review-economics-wording.test.mjs「两处增量复审律含 --refresh-hash 与 reviewScope 更新要求」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-speed-transparency
+  status: active
+
+## FR-stages-041 两处派发指引均含子代理 model 轻快档建议行
+变更：2026-12-04-review-speed-transparency
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-review-speed-transparency/requirements.md#FR-05
+最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-review-speed-transparency:flow:测试绑定FR-05
+  tests: test/review-economics-wording.test.mjs「两处派发指引含 model 轻快档建议」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-review-speed-transparency
+  status: active

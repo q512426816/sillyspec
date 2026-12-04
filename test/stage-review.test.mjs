@@ -286,6 +286,64 @@ function validReview(overrides = {}) {
   assert(validateStageReviewSchema(validReview({ specVerdict: 'cannot_verify', requiredEvidence: ['需补集成测试'] })).ok,
     `cannot_verify + 非空 requiredEvidence → ok`)
 
+  // reviewScope 可选校验（2026-12-04-review-speed-transparency FR-03/FR-04）
+  {
+    // 旧产物零回归：无 reviewScope → ok 且零 warning（warnings 缺省 []）
+    const legacy = validateStageReviewSchema(validReview())
+    assert(legacy.ok && (legacy.warnings || []).length === 0,
+      `无 reviewScope 旧产物 → ok 且零 warning`)
+
+    // 合法 full（coveredItems 可缺省/空）
+    assert(validateStageReviewSchema(validReview({ reviewScope: { mode: 'full', fullReReview: true } })).ok,
+      `reviewScope.mode=full → ok`)
+
+    // 合法 incremental + coveredItems
+    assert(validateStageReviewSchema(validReview({ reviewScope: { mode: 'incremental', coveredItems: ['首轮阻断项 9 条'], fullReReview: false } })).ok,
+      `reviewScope.mode=incremental + coveredItems → ok`)
+
+    // incremental 缺 coveredItems → fail
+    assert(!validateStageReviewSchema(validReview({ reviewScope: { mode: 'incremental' } })).ok,
+      `incremental 缺 coveredItems → fail`)
+
+    // incremental coveredItems 空数组 → fail
+    assert(!validateStageReviewSchema(validReview({ reviewScope: { mode: 'incremental', coveredItems: [] } })).ok,
+      `incremental coveredItems 空数组 → fail`)
+
+    // coveredItems 元素非字符串 → fail
+    assert(!validateStageReviewSchema(validReview({ reviewScope: { mode: 'incremental', coveredItems: [1, 2] } })).ok,
+      `coveredItems 元素非字符串 → fail`)
+
+    // mode 非法 → fail
+    assert(!validateStageReviewSchema(validReview({ reviewScope: { mode: 'partial' } })).ok,
+      `reviewScope.mode 非法值 → fail`)
+
+    // reviewScope 非对象 → fail
+    assert(!validateStageReviewSchema(validReview({ reviewScope: 'incremental' })).ok,
+      `reviewScope 非对象 → fail`)
+
+    // fullReReview 非 boolean → fail
+    assert(!validateStageReviewSchema(validReview({ reviewScope: { mode: 'full', fullReReview: 'yes' } })).ok,
+      `fullReReview 非 boolean → fail`)
+
+    // pass + incremental → 警示 warnings「增量通过：仅覆盖…N 条」
+    {
+      const r = validateStageReviewSchema(validReview({ reviewScope: { mode: 'incremental', coveredItems: ['b1', 'b2', 'b3'] } }))
+      assert(r.ok, `incremental pass → schema ok`)
+      assert((r.warnings || []).some(w => w.includes('增量通过') && w.includes('3')),
+        `pass+incremental 出「增量通过…N 条」警示（实际：${(r.warnings || []).join(' | ') || '无'}）`)
+
+      // fail + incremental → 不出该警示（fail 本身已是阻断信号）
+      const f = validateStageReviewSchema(validReview({ specVerdict: 'fail', reviewScope: { mode: 'incremental', coveredItems: ['b1'] } }))
+      assert(!(f.warnings || []).some(w => w.includes('增量通过')),
+        `fail+incremental 不出「增量通过」警示`)
+
+      // pass + full → 不出该警示
+      const pf = validateStageReviewSchema(validReview({ reviewScope: { mode: 'full' } }))
+      assert(!(pf.warnings || []).some(w => w.includes('增量通过')),
+        `pass+full 不出「增量通过」警示`)
+    }
+  }
+
   assert(!validateStageReviewSchema(validReview({ reviewedFiles: [] })).ok, `空 reviewedFiles → fail`)
   assert(!validateStageReviewSchema(validReview({ reviewedFiles: undefined })).ok, `缺 reviewedFiles → fail`)
   assert(!validateStageReviewSchema(validReview({ docHash: undefined })).ok, `缺 docHash → fail`)

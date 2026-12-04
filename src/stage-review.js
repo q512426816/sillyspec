@@ -152,6 +152,7 @@ export function renderReviewJsonContract({ stage, changeDir, reviewRunId, tier, 
     '- `docHash`: reviewedFiles[0] 文件内容的 sha256(hex,见下方算法)',
     '- `requiredEvidence`: 非空数组(specVerdict 或 qualityVerdict = cannot_verify 时必填,反逃逸)',
     '- `checklist`(可选): 扁平数组 —— 每项 { item: string, result: ∈ { ' + CHECKLIST_RESULTS.join(' / ') + ' }, note?: string }。注意是**扁平数组**,不是按层(定义/一致/可行性)嵌套对象',
+    '- `reviewScope`(可选,覆盖面声明——增量复审语义显性化): { "mode": "full" | "incremental", "coveredItems"?: string[], "fullReReview"?: boolean } —— 全文审查填 mode=full;**增量复审改判 pass 时必须填 mode=incremental 且 coveredItems=首轮阻断项清单(非空字符串数组)**,gate 校验将对 pass+incremental 输出「增量通过:仅覆盖首轮 N 条,未全文复审」警示行——防止增量 pass 被读成整体通过。缺省=按 full 语义读(旧产物兼容,不校验不出警示)。',
     '- `reviewer`(可选,审计字段): { "channel": "agent-tool|platform|host-mcp|self", "missionId"?: string, "model"?: string } —— 审查执行通道落款(见上方「审查执行通道」段)',
     '- `reviewerNotes`: 说明(verdict=fail 时写明阻断项;宿主环境无 Agent tool 降级自审时**首行**记「降级：环境无子代理可用」——gate 放行但留 ⚠️ 审计行,勿伪装子代理审查)',
     '',
@@ -179,6 +180,7 @@ export function renderReviewJsonContract({ stage, changeDir, reviewRunId, tier, 
     '  "checklist": [',
     '    { "item": "<审查项>", "result": "pass", "note": "<证据/说明>" }',
     '  ],',
+    '  "reviewScope": { "mode": "full", "fullReReview": true },',
     '  "reviewer": { "channel": "<agent-tool|platform|host-mcp|self>", "missionId": null, "model": null },',
     '  "reviewerNotes": "<总结>"',
     '}',
@@ -219,8 +221,9 @@ export function computeDocHash(filePath) {
  */
 export function validateStageReviewSchema(review, stage = null) {
   const errors = []
+  const warnings = []
   if (!review || typeof review !== 'object') {
-    return { ok: false, errors: ['stage review.json 不是有效 JSON 对象'] }
+    return { ok: false, errors: ['stage review.json 不是有效 JSON 对象'], warnings: [] }
   }
 
   if (review.schemaVersion !== REVIEW_SCHEMA_VERSION) {
@@ -281,7 +284,36 @@ export function validateStageReviewSchema(review, stage = null) {
     }
   }
 
-  return { ok: errors.length === 0, errors }
+  // reviewScope 若提供，校验覆盖面声明（2026-12-04-review-speed-transparency）：
+  // mode=full/incremental；incremental 必须带非空字符串数组 coveredItems（首轮阻断项清单）；
+  // fullReReview 可选 boolean。pass + incremental → 警示「增量通过：仅覆盖首轮 N 条」——
+  // 防增量复审 pass 被读成整体通过（2026-12-03-knowledge-layering dogfood 实证）。
+  if (review.reviewScope !== undefined) {
+    const rs = review.reviewScope
+    if (!rs || typeof rs !== 'object' || Array.isArray(rs)) {
+      errors.push('reviewScope 若提供必须是对象 { mode, coveredItems?, fullReReview? }')
+    } else {
+      if (rs.mode !== 'full' && rs.mode !== 'incremental') {
+        errors.push(`reviewScope.mode 无效：${rs.mode}（应为 full/incremental）`)
+      }
+      if (rs.fullReReview !== undefined && typeof rs.fullReReview !== 'boolean') {
+        errors.push('reviewScope.fullReReview 若提供必须是 boolean')
+      }
+      if (rs.mode === 'incremental') {
+        if (!Array.isArray(rs.coveredItems) || rs.coveredItems.length === 0
+          || !rs.coveredItems.every((it) => typeof it === 'string' && it)) {
+          errors.push('reviewScope.mode=incremental 必须提供非空字符串数组 coveredItems（首轮阻断项清单）')
+        }
+      }
+      if (errors.length === 0 && rs.mode === 'incremental'
+        && review.specVerdict === 'pass' && review.qualityVerdict === 'pass') {
+        const n = Array.isArray(rs.coveredItems) ? rs.coveredItems.length : 0
+        warnings.push(`增量通过：仅覆盖首轮阻断项 ${n} 条（coveredItems），未全文复审——大幅改版须人工确认结论续用或重审`)
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings }
 }
 
 /**
@@ -679,6 +711,8 @@ export function validateStageReview(opts) {
   if (!schemaResult.ok) {
     return { ok: false, errors: [`${stage} review.json schema 校验失败 — ${schemaResult.errors.join('; ')}`], warnings, review: parsed }
   }
+  // reviewScope 警示透传（增量 pass 覆盖面声明）——schema 过了才透，fail 已由 verdict 分支阻断
+  for (const w of schemaResult.warnings || []) warnings.push(`${stage}: ${w}`)
 
   // reviewType 与期望一致性
   if (parsed.reviewType && parsed.reviewType !== reviewType) {

@@ -211,3 +211,12 @@ supersedes：D-001@v1 的「落点 validateCrossTaskContracts 预检」条目；
 文件：src/stages/knowledge.js, test/knowledge-generated-retire.test.mjs
 最近确认：a319d6d38ad27e63073b8777c0c771ca9eda69fa
 理由：generated 切块是双仓审计实证的死区（INDEX 零引用、检索四层零消费、自带 INDEX 零读取方）且是双源漂移源（平台仓已实证同事实矛盾）。方案：cmdRefresh（src/stages/knowledge.js:417-530）整体替换为废弃提示函数（保留子命令入口防脚本断链，行为=输出说明零写盘）；本仓 generated 存量目录直接 git rm（34 文件，零消费删除零影响）；help 行与 SKILL.md 同步废弃说明。scan 文档本体（docs 项目 scan 目录）不动——它是模块卡与架构文档的原料，退出的只是它的切块镜像。
+
+## D-stages-011@v1 2026-12-04-review-speed-transparency——四处收敛（全部在 prompt 契约与 schema 校验层，零运行时状态变更）：①把 brainstorm Grill 步与 plan 审查步的「请求预算硬钳
+状态：implemented
+变更：2026-12-04-review-speed-transparency
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-04-review-speed-transparency/design.md
+文件：docs/prompt/_extracted.json, docs/prompt/brainstorm.md, docs/prompt/plan.md, src/stage-review.js, src/stages/brainstorm.js, src/stages/plan.js, test/review-economics-wording.test.mjs, test/stage-review.test.mjs
+最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
+理由：四处收敛（全部在 prompt 契约与 schema 校验层，零运行时状态变更）：①把 brainstorm Grill 步与 plan 审查步的「请求预算硬钳」（12/10 次单请求计数）改为「取证动作 ≤10 次 + 批量取证指引」——实证依据：平台仓 2026-12-03-knowledge-layering 的 S2 首轮逐个 Read 19 文件耗 29 分钟，对照裸审 33 次 bash 批量取证（sed 多段/grep 批量/多文件串联）10 分 41 秒覆盖 20+ 文件，差距根源在取证密度而非模型能力；②Grill 派发指引与输出格式节强制三档平铺（阻断项/实现者追问/非阻断 gap）——实证：该次 S2 实际发现 24 条只展开 9 条，非阻断面被折叠进 review.json 造成「发现少」错觉；③review.json 契约新增可选字段 reviewScope（mode=full/incremental + coveredItems + fullReReview），schema 校验可选校验，增量 pass 出「仅覆盖首轮 N 条」警示 warnings 并经 validateStageReview 现有 warnings 通道透出——实证：增量复审 9/9 pass 被主代理与用户读成整体通过，且 docHash 占位 TODO 合法放行导致复审对象版本无法锚定；④两处派发指引各加一行子代理 model 轻快档建议。同步面：docs/prompt/ 镜像经 `node docs/prompt/_extract.mjs` 再生。

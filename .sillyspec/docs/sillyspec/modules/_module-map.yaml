@@ -16,6 +16,7 @@ modules:
       - src/stages/
       - src/plan-adopt-waves.js
       - src/taskcard-frontmatter.js
+      - docs/prompt/
 
   runtime:
     status: active
