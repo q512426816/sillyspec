@@ -21,6 +21,33 @@ import { safeGit } from './git-helper.js'
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
+/** 解析锁持有者（坑 2026-11-24-sillyspec-push-zero-diagnosis-lock-timeout CLI 锁面余项）：
+ * JSON content（push 锁写 {pid, session, startedAt, purpose}）整解析；quicklog 内部缺省
+ * `pid-hex` 形态取前导 pid。解析不出整数 pid 返回 null——调用方退回纯 mtime 年龄判定。 */
+function parseLockHolder(text) {
+  if (!text) return null
+  try {
+    const o = JSON.parse(text)
+    if (o && typeof o === 'object' && Number.isInteger(o.pid)) {
+      return {
+        pid: o.pid,
+        session: typeof o.session === 'string' ? o.session : null,
+        startedAt: typeof o.startedAt === 'string' ? o.startedAt : null,
+        purpose: typeof o.purpose === 'string' ? o.purpose : null,
+      }
+    }
+  } catch {}
+  const m = /^(\d+)-/.exec(text)
+  if (m) return { pid: Number(m[1]), session: null, startedAt: null, purpose: null }
+  return null
+}
+
+/** pid 存活探测（跨平台 signal-0）：ESRCH=已退出；EPERM=存活但无权限（按存活）。探测
+ * 异常按存活处理——fail-safe，不因探测故障误偷活锁。pid 复用撞车时退回 mtime 年龄兜底。 */
+function isPidAlive(pid) {
+  try { process.kill(pid, 0); return true } catch (e) { return Boolean(e && e.code === 'EPERM') }
+}
+
 /**
  * O_EXCL 文件锁。`openSync(lockPath,'wx')` 独占创建并写入持有者唯一 id；已存在则按
  * mtime 判 stale 偷锁（rename 原子抢占 + 内容校验），否则退避重试至超时。
@@ -34,8 +61,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms))
  * @param {string} lockPath 锁文件路径（建议与被保护文件同目录）
  * @param {() => (any|Promise<any>)} fn 临界区
  * @param {{staleMs?:number, timeoutMs?:number, retryMs?:number, content?:string}} opts
- *   content：锁文件内容（默认 pid-randomId）。供超时报错时展示持有者语义（如 apply 锁写
- *   {pid, changeName}）——仅展示用途，抢占/偷锁逻辑只比对内容一致性不解析语义。
+ *   content：锁文件内容（默认 pid-randomId）。可解析出 pid 时（JSON 或 `pid-hex` 形态）：
+ *   持有进程已退出的残留锁**不等 staleMs 立即按 stale 偷锁**，超时文案带持有者信息并标注
+ *   存活态（坑 2026-11-24-sillyspec-push-zero-diagnosis CLI 锁面：死锁干等 10 分钟 +
+ *   零持有者信息会诱发误删活锁）。解析不出 pid 的内容仍只做一致性比对，不解析语义。
  */
 export async function withFileLock(lockPath, fn, opts = {}) {
   const { staleMs = 30000, timeoutMs = 10000, retryMs = 50, content = null } = opts
@@ -51,10 +80,24 @@ export async function withFileLock(lockPath, fn, opts = {}) {
       break
     } catch (e) {
       if (e.code !== 'EEXIST') throw e
-      // 锁已存在：判 stale（持有进程崩溃残留）
+      // 锁已存在：判 stale（持有进程崩溃残留）——mtime 年龄或持有者 pid 已退出（后者不必
+      // 干等 staleMs；pid 探测 fail-safe：异常按存活，复用撞车退回 mtime 兜底）
+      let holder = null
+      try { holder = parseLockHolder(readFileSync(lockPath, 'utf8')) } catch {}
+      const timeoutErr = () => {
+        let note = ''
+        if (holder) {
+          const bits = [`pid=${holder.pid}`]
+          if (holder.session) bits.push(`session=${holder.session}`)
+          if (holder.startedAt) bits.push(`startedAt=${holder.startedAt}`)
+          if (holder.purpose) bits.push(`purpose=${holder.purpose}`)
+          note = `（持有者 ${bits.join(' ')}——进程${isPidAlive(holder.pid) ? '仍在运行，等它结束勿删锁' : '已不存在，残留锁可删'}）`
+        }
+        return new Error(`文件锁超时（${timeoutMs}ms）: ${lockPath}${note}`)
+      }
       try {
         const mtime = statSync(lockPath).mtimeMs
-        if (Date.now() - mtime > staleMs) {
+        if (Date.now() - mtime > staleMs || (holder && !isPidAlive(holder.pid))) {
           try {
             const observed = readFileSync(lockPath, 'utf8') // 观察到的持有者 id
             const claim = `${lockPath}.steal-${randomBytes(6).toString('hex')}`
@@ -72,14 +115,14 @@ export async function withFileLock(lockPath, fn, opts = {}) {
           // 旧版 continue 直接跳过下方检查——锁文件被 AV/索引器长期占用、renameSync 持续失败
           // （每次被外层 catch 吞掉）时忙等自旋：不检查 timeoutMs、不让出 CPU，命令挂死 + 100% CPU。
           if (Date.now() - start > timeoutMs) {
-            throw new Error(`文件锁超时（${timeoutMs}ms）: ${lockPath}`)
+            throw timeoutErr()
           }
           await sleep(retryMs)
           continue
         }
       } catch {}
       if (Date.now() - start > timeoutMs) {
-        throw new Error(`文件锁超时（${timeoutMs}ms）: ${lockPath}`)
+        throw timeoutErr()
       }
       await sleep(retryMs)
     }

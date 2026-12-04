@@ -10,7 +10,8 @@
  *   2. completeQuicklogEntry：翻状态 + 追加结果 + 勾选 tasks.md
  *   3. findQuicklogEntry：存在 / 不存在 / 目录缺失
  *   4. 轮转：>500 行 rename 归档，新条目写入新文件
- *   5. withFileLock：获取/释放、stale 偷锁、占用超时、无残留
+ *   5. withFileLock：获取/释放、stale 偷锁、占用超时、无残留、持有者 pid 感知
+ *     （死 pid 立即偷不等 staleMs / 超时文案带持有者信息与存活标注——坑 2026-11-24 CLI 锁面）
  *   6. 并发：spawn N 子进程并发 allocate → 全不同 ql-ID + 全条目俱在 + 无 lock 残留
  *   7. writeAtomic：原子覆盖 + 无临时文件残留（reader 读不到半截/中间态）
  *   8. reader-writer 并发：writer 循环 complete，并发 reader 校验每次读到完整文件（非空/非半截）
@@ -24,7 +25,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { execFile } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import { allocateQuicklogEntry, completeQuicklogEntry, findQuicklogEntry, withFileLock, deriveTitleFromLinkedChange, setQuickFileNotes, getQuickFileNotes, parseFileNotes } from '../src/quicklog.js'
@@ -445,6 +446,32 @@ console.log('\n--- 验收 5：withFileLock 锁行为 ---')
   } catch (e) { threw = e }
   assert(threw !== null, '锁被占用（fresh）时 withFileLock 超时抛错')
   rmSync(lpFresh, { force: true })
+
+  // 持有者 pid 感知（坑 2026-11-24-sillyspec-push-zero-diagnosis CLI 锁面）：死 pid 残留锁
+  // 立即偷（不等 staleMs）——mtime 全新，不带 pid 探测时 staleMs 内不会偷
+  const lpDead = join(lockDir, '.dead-holder.lock')
+  const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'])
+  const deadPid = exited && exited.pid
+  assert(Number.isInteger(deadPid), '取到已退出子进程的 pid')
+  writeFileSync(lpDead, JSON.stringify({ pid: deadPid, session: 'pit-lock-test', branch: 'main', purpose: 'push', startedAt: new Date().toISOString() }))
+  utimesSync(lpDead, new Date(), new Date()) // mtime 全新：排除年龄路径，只剩 pid 路径可偷
+  let deadRan = false
+  await withFileLock(lpDead, async () => { deadRan = true }, { staleMs: 60_000, timeoutMs: 3_000, retryMs: 20 })
+  assert(deadRan, '持有者 pid 已退出的锁立即被偷（不等 staleMs）')
+  assert(!existsSync(lpDead), '死持有者偷锁后无残留')
+
+  // 超时文案带持有者信息（活 pid：当前进程自身——不会偷，走到超时）
+  const lpLive = join(lockDir, '.live-holder.lock')
+  writeFileSync(lpLive, JSON.stringify({ pid: process.pid, session: 'pit-lock-self', purpose: 'push', startedAt: '2026-11-24T20:22:02.490Z' }))
+  let liveErr = null
+  try {
+    await withFileLock(lpLive, async () => {}, { timeoutMs: 300, retryMs: 50, staleMs: 60000 })
+  } catch (e) { liveErr = e }
+  assert(liveErr !== null, '活持有者锁占用超时抛错')
+  assert(String(liveErr && liveErr.message).includes(`pid=${process.pid}`), '超时文案带持有者 pid')
+  assert(String(liveErr && liveErr.message).includes('session=pit-lock-self'), '超时文案带持有者 session')
+  assert(String(liveErr && liveErr.message).includes('仍在运行'), '超时文案标注进程仍在运行（勿删锁）')
+  rmSync(lpLive, { force: true })
 }
 
 // ─────────────────────────────────────────

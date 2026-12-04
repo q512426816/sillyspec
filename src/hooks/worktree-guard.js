@@ -29,6 +29,12 @@ const FILE_WHITELIST_EXTS = ['.md']
 // 规则 0 拦 .sillyspec/ 之外的写入，2026-08-21 root-local-yaml 治理）
 const FILE_WHITELIST_NAMES = ['package.json', 'tsconfig.json']
 
+/** docs/ 树下放行的数据产物扩展名（坑 2026-12-03-brainstorm-hook-blocks-csv-write）：
+ * 分析报表类产物不是原型代码，brainstorm 期写 docs/analysis/*.csv 属正常文档工作流；
+ * 仅限路径含 docs 目录段——代码树（src/ 等）下同名扩展可能是代码消费的数据/配置，
+ * 不进白名单仍走阶段门。 */
+const DOCS_DATA_EXTS = ['.csv', '.tsv', '.xlsx', '.json', '.geojson']
+
 /** 只读命令（命令名） */
 const READONLY_COMMANDS = new Set([
   'grep', 'rg', 'ag', 'find', 'ls', 'cat', 'head', 'tail', 'wc', 'stat',
@@ -501,6 +507,10 @@ function matchFileWhitelist(filePath) {
   // 扩展名
   const ext = path.extname(filePath)
   if (FILE_WHITELIST_EXTS.includes(ext)) return true
+
+  // docs/ 树下的数据产物（坑 2026-12-03-brainstorm-hook-blocks-csv-write）：.csv/.xlsx 等
+  // 分析报表与 .md 同属文档面，brainstorm 期可写；分隔符双态兼容（绝对路径可能带正斜杠）。
+  if (DOCS_DATA_EXTS.includes(ext) && filePath.split(/[\\/]/).includes('docs')) return true
 
   // 文件名
   const base = path.basename(filePath)

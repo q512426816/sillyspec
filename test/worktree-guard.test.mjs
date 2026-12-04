@@ -84,6 +84,26 @@ try {
     'brainstorm-stage writes to unregistered worktree storage stay blocked'
   )
 
+  // ── 坑 2026-12-03-brainstorm-hook-blocks-csv-write：docs/ 树数据产物放行——分析报表
+  // （.csv/.xlsx/.json）不是原型代码；代码树下同名扩展仍拦（可能是代码消费的数据/配置）。 ──
+  {
+    const r = shouldBlock({ tool: 'Write', filePath: join(root, 'docs', 'analysis', 'user-profile.csv'), cwd: root })
+    assert.equal(r.blocked, false, 'brainstorm-stage docs/analysis/*.csv write allowed (data product, not prototype)')
+  }
+  {
+    const r = shouldBlock({ tool: 'Write', filePath: join(root, 'docs', 'report.xlsx'), cwd: root })
+    assert.equal(r.blocked, false, 'brainstorm-stage docs/*.xlsx write allowed')
+  }
+  {
+    const r = shouldBlock({ tool: 'Write', filePath: join(root, 'docs', 'data.json'), cwd: root })
+    assert.equal(r.blocked, false, 'brainstorm-stage docs/data.json write allowed')
+  }
+  assert.equal(
+    shouldBlock({ tool: 'Write', filePath: join(root, 'src', 'fixtures', 'table.csv'), cwd: root }).blocked,
+    true,
+    'brainstorm-stage src/**/*.csv still blocked (code-tree data face goes through stage gate)'
+  )
+
   // scan 阶段：readCurrentStage SQL 过滤 current_stage IN ('execute','quick')，scan 不在其中 →
   // 等价 '(none)'。scan 文档覆盖保护由 shouldBlockScanDocOverwrite 独立判定（阶段无关）。
   setStage('scan')
