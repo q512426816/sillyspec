@@ -999,7 +999,7 @@ export function registerStageReview({ changeName, stage, fromFile, cwd, platform
       ? join(resolveStageReviewDir(runtimeRoot, stage, existingRunId), 'review.json')
       : null
     if (!existingPath || !existsSync(existingPath)) {
-      throw new Error(`register-stage-review: --refresh-hash 找不到 ${stage} 的既有 review.json（marker ${existingRunId || '无'} 无对应 run）——先去掉 --refresh-hash 生成骨架，或派审查子代理产出 review`)
+      throw new Error(`register-stage-review: --refresh-hash 找不到 ${stage} 的既有 review.json（marker ${existingRunId || '无'} 无对应 run）——若评审已产出 review.json 但 marker 未登记，用 --from <review.json> 引入登记；若尚未评审，先去掉 --refresh-hash 生成骨架，或派审查子代理产出 review`)
     }
     let existing
     try {

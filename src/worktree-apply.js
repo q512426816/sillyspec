@@ -733,7 +733,7 @@ function _silentPointerSpecRoot(projectRoot) {
  *   baseHash 记 apply 锚点（deliverableBase 语义：baselineCommit || baseHash）
  * @returns {{ written: boolean, file?: string, files: Array<{path:string, sha256:string, approx?:true}>, skipped?: string }}
  */
-function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files }) {
+function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files, branch = null }) {
   const face = [...new Set((Array.isArray(files) ? files : []).filter(Boolean))];
   if (face.length === 0) return { written: false, files: [], skipped: 'empty-files' };
   const base = specBase || _silentPointerSpecRoot(projectRoot) || join(projectRoot, '.sillyspec');
@@ -757,17 +757,68 @@ function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files
     }
     entries.push(approx ? { path: f, sha256, approx: true } : { path: f, sha256 });
   }
+  // FR-03（2026-12-04-cli-defect-fixes）：记 branch/branchTip 作「已 apply 点」持久锚——分支被
+  // cleanup 删除后，二次 apply / 归档未交付面检查据此判定「已 apply」，不再回退 baseline 把主仓
+  // 并行提交算进交付面（假阳性）。旧 manifest 无这两字段读取端按缺省兼容。
+  const branchName = branch || `sillyspec/${changeName}`;
+  const branchTip = gitQuiet(projectRoot, ['rev-parse', '--verify', '--quiet', branchName]) || null;
   const manifest = {
     schemaVersion: 1,
     change: changeName,
     appliedAt: new Date().toISOString(),
     baseHash: baseHash || null,
+    branch: branchName,
+    branchTip,
     files: entries,
   };
   mkdirSync(changeDir, { recursive: true });
   const manifestPath = join(changeDir, 'apply-manifest.json');
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   return { written: true, file: manifestPath, files: entries };
+}
+
+/** specBase 解析链与 writeApplyManifest 同源（指针 specRoot > 本地 .sillyspec）。 */
+function resolveManifestSpecBase(projectRoot, specBase) {
+  return specBase || _silentPointerSpecRoot(projectRoot) || join(projectRoot, '.sillyspec');
+}
+
+/**
+ * 读本变更的 apply-manifest.json（active 或归档目录）。
+ * @returns {object|null} 缺失/解析失败 → null
+ */
+export function readApplyManifest({ projectRoot, changeName, specBase }) {
+  try {
+    const base = resolveManifestSpecBase(projectRoot, specBase);
+    const changeDir = resolveActiveOrArchiveChangeDir(base, changeName);
+    const p = join(changeDir, 'apply-manifest.json');
+    if (!existsSync(p)) return null;
+    return JSON.parse(readFileSync(p, 'utf8'));
+  } catch { return null; }
+}
+
+/**
+ * 判定 worktree 是否「已 apply」（FR-03 / 2026-12-04-cli-defect-fixes）：
+ *  - apply-manifest.json 存在，且
+ *  - 分支不存在（apply 成功后的 cleanup 删分支），或 manifest.branchTip == 当前分支 tip
+ * 命中 → { alreadyApplied:true, reason, appliedAt, files, branchTip }；否则 null（走原路径）。
+ * manifest 缺失（无 apply 历史 / 旧变更）→ null，零行为变化；据此把误判面限制在「确实 apply 过」。
+ */
+export function detectAlreadyApplied({ projectRoot, changeName, meta, specBase }) {
+  const m = readApplyManifest({ projectRoot, changeName, specBase });
+  if (!m) return null;
+  const branch = (meta && meta.branch) || m.branch || `sillyspec/${changeName}`;
+  const tip = gitQuiet(projectRoot, ['rev-parse', '--verify', '--quiet', branch]);
+  const files = (Array.isArray(m.files) ? m.files : [])
+    .map(e => (e && typeof e === 'object' ? e.path : e))
+    .filter(Boolean);
+  const appliedAt = m.appliedAt || null;
+  if (tip == null) {
+    return { alreadyApplied: true, reason: 'branch-deleted', appliedAt, files, branchTip: m.branchTip || null };
+  }
+  if (m.branchTip && String(tip).trim() === String(m.branchTip).trim()) {
+    return { alreadyApplied: true, reason: 'tip-equal', appliedAt, files, branchTip: m.branchTip };
+  }
+  return null;
 }
 
 // ── db/*.sql 声明门：随 verify 阶段退役（2026-11-26-verify-stage-retire / D-001 C3——
@@ -1390,19 +1441,44 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
 
   const { worktreePath, baseHash, baselineCommit, branch } = meta;
   // 改动点 5：交付集合锚点（判定 changedFiles，保「只合子代理改动」语义）
-  const deliverableBase = baselineCommit || baseHash;
+  const baseDeliverable = baselineCommit || baseHash;
+
+  // FR-03（2026-12-04-cli-defect-fixes）：已 apply（分支已删或 tip 未前进）→ 无待 apply 面。
+  // 早退避免回退 baseline 锚点，把主仓并行新提交的反向 diff 误算成「未 apply 交付面」。
+  const appliedManifest = readApplyManifest({ projectRoot, changeName });
+  const already = detectAlreadyApplied({ projectRoot, changeName, meta });
+  if (already) {
+    result.ok = true;
+    result.alreadyApplied = true;
+    result.alreadyAppliedReason = already.reason;
+    result.appliedAt = already.appliedAt;
+    result.alreadyAppliedFiles = already.files;
+    result.changedFiles = [];
+    return result;
+  }
+
+  // FR-03：manifest.branchTip（且为分支祖先）作「已 apply 点」——交付集合基线与 patch 锚点都
+  // 优先取它，只算 apply 后增量；显式 --base baseline 仍尊重旧语义。既避免重复计入 apply 前
+  // 历史交付，也避免 merge-base 失败回退 baseline 把主仓并行提交算进面。
+  const branchName = branch || `sillyspec/${changeName}`;
+  const appliedTip = (appliedManifest && appliedManifest.branchTip
+    && gitQuiet(projectRoot, ['merge-base', '--is-ancestor', appliedManifest.branchTip, branchName]) !== null)
+    ? appliedManifest.branchTip
+    : null;
+  const deliverableBase = (base === 'baseline' ? baseDeliverable : (appliedTip || baseDeliverable));
 
   // 改动点 6：patch 锚点（生成 patch preimage，默认 merge-base 消除占位文件假冲突）
   let patchBase;
   if (base === 'baseline') {
     // 显式回退旧行为
     patchBase = deliverableBase;
+  } else if (appliedTip) {
+    patchBase = appliedTip;
   } else {
     // 默认 merge-base：在 projectRoot 计算 merge-base <baseBranch> <branchTip>
     const baseBranch = meta.baseBranch || 'master'; // meta.baseBranch 优先，否则默认 master
-    const branchTip = branch || `sillyspec/${changeName}`; // meta.branch 优先，否则按命名约定
     try {
-      patchBase = gitQuiet(projectRoot, ['merge-base', baseBranch, branchTip]);
+      patchBase = gitQuiet(projectRoot, ['merge-base', baseBranch, branchName]);
       if (!patchBase) {
         console.warn(`⚠️  merge-base 计算失败（分支可能已删除），回退到 baseline 锚点`);
         patchBase = deliverableBase;
@@ -2061,7 +2137,7 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
           try {
             const mf = writeApplyManifest({
               projectRoot, specBase: allowSpecBase, changeName,
-              baseHash: deliverableBase, files: emptyPatchManifestFace,
+              baseHash: deliverableBase, files: emptyPatchManifestFace, branch,
             });
             if (mf && mf.written) result.applyManifest = mf.file;
           } catch (e) {
@@ -2152,7 +2228,7 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
         // 盲区 + agent 按 pathspec 提交漏文件）
         const mf = writeApplyManifest({
           projectRoot, specBase: allowSpecBase, changeName,
-          baseHash: deliverableBase, files: manifestFace,
+          baseHash: deliverableBase, files: manifestFace, branch,
         });
         if (mf && mf.written) result.applyManifest = mf.file;
       } catch (e) {
@@ -2845,6 +2921,7 @@ export function applyByMerge(result, changeName, projectRoot, wm, opts = {}) {
     const mf = writeApplyManifest({
       projectRoot, specBase, changeName,
       baseHash: meta.baselineCommit || meta.baseHash, files: manifestFace,
+      branch: meta.branch || `sillyspec/${changeName}`,
     });
     if (mf && mf.written) result.applyManifest = mf.file;
   } catch (e) {

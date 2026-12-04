@@ -599,6 +599,13 @@ console.log('\n=== 5. task-review 回归（复用常量不破坏现有 v1 校验
     `文档型 review（无 base/head）不走 code-task schema（两套证据形态隔离）`)
 }
 
+// ── 6. register-stage-review --refresh-hash 无既有 review 报错文案（FR-06）──
+{
+  const src = readFileSync(new URL('../src/stage-review.js', import.meta.url), 'utf8')
+  assert(/refresh-hash 找不到[\s\S]{0,260}--from <review\.json>/.test(src),
+    `--refresh-hash 无既有 review 的报错文案含 --from <review.json> 解法`)
+}
+
 // ── 清理 ──
 for (const d of tmpRoots) { try { rmSync(d, { recursive: true, force: true }) } catch {} }
 

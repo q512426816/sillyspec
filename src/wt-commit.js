@@ -20,7 +20,7 @@
 import { join, resolve, relative, sep, basename, dirname } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { withFileLock } from './quicklog.js'
-import { safeGit } from './git-helper.js'
+import { safeGit, gitCapture } from './git-helper.js'
 import { WorktreeManager } from './worktree.js'
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
@@ -39,6 +39,37 @@ async function gitWithLockRetry(cwd, args, label, { retries = 6, waitMs = 1000 }
       continue
     }
     throw new Error(`${label} 失败：${msg.split('\n')[0].trim()}`)
+  }
+}
+
+/**
+ * 从 stderr 提取真实错误行：优先首个 `fatal:`/`error:` 行，否则首个非空行。
+ * FR-04：LF→CRLF 之类 warning 走 stderr 但 exit 0，不得被当作失败原因。
+ */
+function firstErrorLine(stderr, fallback) {
+  const lines = String(stderr || '').split('\n').map(l => l.trim()).filter(Boolean)
+  const fatal = lines.find(l => /^(fatal|error):/i.test(l))
+  return fatal || lines[0] || fallback
+}
+
+/**
+ * git commit 专用执行（2026-12-04-cli-defect-fixes / FR-04）。
+ *
+ * 判定 = 子进程 exit code：exit 0 即成功（stderr 仅有 `warning: … LF will be replaced by CRLF …`
+ * 之类不影响——用户实证 issue：旧实现把 warning 当失败导致大量二次重试/手动提交）；exit ≠0 时
+ * 取 stderr 首个 fatal/error 行作真实原因，锁冲突仍退避重试。stdout 的提交结果行
+ * `[<branch> <hash>]` 可作正向确认，但不作为成功必要条件（root-commit / nothing-to-commit 形态）。
+ */
+async function commitWithRetry(cwd, args, label, { retries = 6, waitMs = 1000 } = {}) {
+  for (let i = 0; ; i++) {
+    const cap = gitCapture(cwd, args, { timeout: 30000 })
+    if (cap.ok) return cap.stdout
+    const msg = firstErrorLine(cap.stderr, cap.stdout || 'git commit 失败')
+    if (/index\.lock|HEAD\.lock|cannot lock ref/i.test(msg) && i < retries) {
+      await sleep(waitMs)
+      continue
+    }
+    throw new Error(`${label} 失败：${msg}`)
   }
 }
 
@@ -184,7 +215,7 @@ export async function runWtCommit({ changeName, message, pathspecs = [], pathspe
     if (!staged.trim()) {
       return { ok: true, skipped: true, head: headBefore }
     }
-    await gitWithLockRetry(target, ['commit', '-m', message, '--', ...files], 'git commit')
+    await commitWithRetry(target, ['commit', '-m', message, '--', ...files], 'git commit')
     const head = safeGit(target, ['rev-parse', 'HEAD'], { timeout: 10000 }).value || headBefore
     return { ok: true, skipped: false, head }
   }, {

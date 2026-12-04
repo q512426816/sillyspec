@@ -8,7 +8,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
-import { writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs'
+import { writeFileSync, mkdirSync, rmSync, existsSync, chmodSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runWtCommit } from '../src/wt-commit.js'
@@ -35,6 +35,15 @@ describe('runWtCommit（worktree 串行化提交）', () => {
     try { execSync('git worktree prune', { cwd: repo, stdio: 'ignore' }) } catch {}
     try { rmSync(repo, { recursive: true, force: true }) } catch {}
   })
+
+  // 写一个 pre-commit hook（Windows 走 git for Windows 内置 sh；chmod 失败不致命）。
+  function writeHook(body) {
+    const dir = join(repo, '.git', 'hooks')
+    mkdirSync(dir, { recursive: true })
+    const p = join(dir, 'pre-commit')
+    writeFileSync(p, body)
+    try { chmodSync(p, 0o755) } catch { /* Windows 权限位不生效时由 git sh 兜底 */ }
+  }
 
   const headOf = () => execSync('git rev-parse HEAD', { cwd: wt, encoding: 'utf8' }).trim()
   const filesIn = (rev) => execSync(`git show --name-only --format= ${rev}`, { cwd: wt, encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean)
@@ -99,5 +108,32 @@ describe('runWtCommit（worktree 串行化提交）', () => {
 
     assert.equal(r.ok, true)
     assert.deepEqual(filesIn(r.head).sort(), ['f1.txt', 'f2.txt'])
+  })
+
+  it('exit0 + stderr warning（LF→CRLF 形态）→ 一次提交成功（FR-04）', async () => {
+    // 模拟 git 在 autocrlf 下向 stderr 打 warning 但退出码 0——旧实现会把它当失败。
+    writeHook('#!/bin/sh\necho "warning: LF will be replaced by CRLF in warn.txt" >&2\nexit 0\n')
+    writeFileSync(join(wt, 'warn.txt'), 'w\n', 'utf8')
+    const before = headOf()
+
+    const r = await runWtCommit({ changeName: CHANGE, message: 'task-warn', pathspecs: ['warn.txt'], cwd: repo })
+
+    assert.equal(r.ok, true)
+    assert.equal(r.skipped, false, '不应因 warning 跳过')
+    assert.notEqual(r.head, before, 'HEAD 应推进')
+    assert.deepEqual(filesIn(r.head), ['warn.txt'])
+  })
+
+  it('hook 非零退出 → 抛真实错误行（不以 warning 冒名）（FR-04）', async () => {
+    writeHook('#!/bin/sh\necho "error: secret scanner blocked commit" >&2\nexit 1\n')
+    writeFileSync(join(wt, 'bad.txt'), 'b\n', 'utf8')
+
+    await assert.rejects(
+      () => runWtCommit({ changeName: CHANGE, message: 'task-bad', pathspecs: ['bad.txt'], cwd: repo }),
+      (e) => {
+        assert.match(String(e.message), /secret scanner blocked commit/, e.message)
+        return true
+      }
+    )
   })
 })

@@ -12,6 +12,8 @@ import { writeAtomicSync } from './fs-atomic.js';
 import { basename, dirname, extname, join, resolve, isAbsolute, sep, relative } from 'path';
 import { safeGit, git, gitQuiet } from './git-helper.js';
 import { getVersion } from './version.js';
+// 主入口错误归类（2026-12-04-cli-defect-fixes / FR-01）：纯 node 内置依赖，静态 import 不增重路径。
+import { describeFatalError } from './cli-error.js';
 
 // E22（性能#2）：progress.js（拖 db.js→node:sqlite 链 ~48ms）与 run/shared.js（拖 stages 全家
 // ~30ms）原先为顶层静态 import——最轻命令（--version/help）白付 ~78ms 启动税。两条链无模块级
@@ -3629,6 +3631,13 @@ SillySpec worktree — git worktree 隔离管理
             process.exit(1);
           }
 
+          if (result.alreadyApplied) {
+            // FR-03：apply-manifest 判定已 apply（分支已删/tip 未前进）——幂等输出「无待 apply 面」。
+            const why = result.alreadyAppliedReason === 'branch-deleted' ? '，分支已清理' : '';
+            console.log(`📭 无待 apply 面（已 apply 于 ${result.appliedAt || '此前'}${why}）`);
+            break;
+          }
+
           if (result.changedFiles.length === 0) {
             console.log('📭 无变更需要应用');
             break;
@@ -3665,14 +3674,17 @@ SillySpec worktree — git worktree 隔离管理
             console.log(`   ℹ️  注：.sillyspec/changes、.sillyspec/.runtime、.sillyspec/quicklog 下的文件按规则不自动 apply（模块文档 .sillyspec/docs/ 会自动 apply），如需请手动从 worktree 分支或 dangling commit 取（git show sillyspec/${wtName}:<path>）。`);
             // 提交复用 pathspec（坑 apply-commit-pathspec-sweep）：主仓无关未提交文件易被目录级
             // git add 误扫——给精确清单，勿用 git add <目录>/ 全扫
-            if (Array.isArray(result.commitPathspec) && result.commitPathspec.length > 0 && result.pathspecFile) {
-              console.log(`\n📌 提交时用本变更精确 pathspec（勿目录级 add 误扫无关文件）：`);
-              if (result.commitPathspec.length <= 30) {
-                console.log(`   git add -- ${result.commitPathspec.join(' ')}`);
-              } else {
-                console.log(`   git add --pathspec-from-file="${result.pathspecFile}"`);
+            if (Array.isArray(result.commitPathspec) && result.commitPathspec.length > 0) {
+              // 2026-12-04-cli-defect-fixes / FR-02：只给逐文件级命令——代提交通道（D-002）不收
+              // --pathspec-from-file，目录级 pathspec 会误卷并行会话文件。完整清单文件仅供核对。
+              const { renderExplicitCommitCommands } = await import('./commit-hint.js');
+              const hint = renderExplicitCommitCommands(result.commitPathspec);
+              console.log(`\n📌 提交时用本变更精确 pathspec（逐文件，勿目录级 add 误扫无关文件）：`);
+              for (const line of hint.addLines) console.log(`   ${line}`);
+              console.log(`   ${hint.commitLine}`);
+              if (result.pathspecFile) {
+                console.log(`   （完整清单 ${result.commitPathspec.length} 个文件已存 ${result.pathspecFile}，仅供核对；代提交通道不收 --pathspec-from-file）`);
               }
-              console.log(`   （完整清单 ${result.commitPathspec.length} 个文件已存 ${result.pathspecFile}，可 --pathspec-from-file 复用）`);
               // 他者暂存差集（坑 same-main-staging-pollution）：暂存区已有非本变更文件时，
               // 普通 git commit 会把它们一并扫入——提交前亮出来。pathspec 级 commit
               // （git commit -m <msg> -- <paths>）只提交指定路径、不动他者暂存，双出口都给。
@@ -3683,7 +3695,7 @@ SillySpec worktree — git worktree 隔离管理
                   console.warn(`\n⚠️  暂存区已有 ${stagedNow.foreign.length} 个非本变更文件（很可能为他者并行会话暂存，普通 git commit 会扫入）：`);
                   for (const f of stagedNow.foreign.slice(0, 10)) console.warn(`   - ${f}`);
                   if (stagedNow.foreign.length > 10) console.warn(`   … 共 ${stagedNow.foreign.length} 个`);
-                  console.warn(`   推荐用 pathspec 级 commit（不动他者暂存）：git commit -m "<msg>" --pathspec-from-file="${result.pathspecFile}"`);
+                  console.warn(`   推荐用 pathspec 级 commit（不动他者暂存）：${hint.commitLine}`);
                   console.warn(`   或先剔除：git restore --staged -- <文件>（工作区内容不丢，对方可重新 add）`);
                 }
               } catch { /* 暂存区快照失败不影响 apply 结果展示 */ }
@@ -5733,8 +5745,11 @@ main().catch((err) => {
   // message 提首行（Agent 可直接解析 stderr 首行判断成败），堆栈降级为附件；
   // 用 exitCode 而非 exit(1) 让事件循环自然 drain，缓解 Windows libuv teardown
   // 把退出码污染成 127（与 shell "command not found" 撞码）的问题。
-  console.error(`❌ SillySpec 发生错误：${err?.message || err}`);
-  if (err?.stack) console.error(err.stack);
+  // 2026-12-04-cli-defect-fixes / FR-01：加载类错误（SyntaxError / 模块解析）归为「模块加载失败」
+  // 并附入口/包根诊断，不再以「发生错误」+ ESM 栈伪装业务错误；业务错误输出逐字保持既有形态。
+  const fatal = describeFatalError(err);
+  console.error(fatal.headline);
+  for (const line of fatal.detailLines) console.error(line);
   // 2026-11-30-cli-rejection-matrix：用法错误（assertSafeChangeName 等标记 usage）统一 exit 2，
   // 与显式用法错站点同码；其余运行错保持 1。
   process.exitCode = err?.usage ? 2 : 1;
