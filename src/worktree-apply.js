@@ -786,7 +786,7 @@ function resolveManifestSpecBase(projectRoot, specBase) {
  * 读本变更的 apply-manifest.json（active 或归档目录）。
  * @returns {object|null} 缺失/解析失败 → null
  */
-export function readApplyManifest({ projectRoot, changeName, specBase }) {
+function readApplyManifest({ projectRoot, changeName, specBase }) {
   try {
     const base = resolveManifestSpecBase(projectRoot, specBase);
     const changeDir = resolveActiveOrArchiveChangeDir(base, changeName);
@@ -803,7 +803,7 @@ export function readApplyManifest({ projectRoot, changeName, specBase }) {
  * 命中 → { alreadyApplied:true, reason, appliedAt, files, branchTip }；否则 null（走原路径）。
  * manifest 缺失（无 apply 历史 / 旧变更）→ null，零行为变化；据此把误判面限制在「确实 apply 过」。
  */
-export function detectAlreadyApplied({ projectRoot, changeName, meta, specBase }) {
+function detectAlreadyApplied({ projectRoot, changeName, meta, specBase }) {
   const m = readApplyManifest({ projectRoot, changeName, specBase });
   if (!m) return null;
   const branch = (meta && meta.branch) || m.branch || `sillyspec/${changeName}`;
