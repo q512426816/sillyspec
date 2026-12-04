@@ -97,3 +97,4 @@
 | 2026-12-02 | 2026-12-02-knowledge-graph-cache-no-ttl | 知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA… |
 | 2026-12-03 | 2026-12-03-knowledge-layering | 知识库三层分层CLI支持与本地检索叠加 |
 | 2026-12-04 | 2026-12-04-review-speed-transparency | S2 审查提速与增量覆盖面显性化 |
+| 2026-12-04 | 2026-12-04-s3-dual-lens-review | S3 评审改双视角并联与分歧复核 |

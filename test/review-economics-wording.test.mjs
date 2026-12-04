@@ -73,6 +73,29 @@ console.log('\n=== 审查经济学文案（brainstorm.js + plan.js 两处同口�
     'stage-review: 契约含 reviewScope 说明与完整示例行')
 }
 
+// ── S3 双视角并联（2026-12-04-s3-dual-lens-review FR-01/02/03/05）──
+{
+  for (const [name, src] of [['brainstorm', brainstorm], ['plan', plan]]) {
+    assert(src.includes('双视角'), `${name}: S3 含「双视角」`)
+    assert(src.includes('A 视角') && src.includes('B 视角'), `${name}: A/B 视角命名在案`)
+    assert(src.includes('review-A.json') && src.includes('review-B.json'), `${name}: 含 review-A/B.json 中间件`)
+    assert(src.includes('lens'), `${name}: 含 lens 标注`)
+    assert(src.includes('分歧'), `${name}: 二轮只复核分歧`)
+  }
+  assert(!brainstorm.includes('两轮独立评审（第二轮聚焦首轮未决项）'), 'brainstorm: 旧串行表述已移除')
+  assert(!plan.includes('S3=两轮独立评审（视角互补，第二轮聚焦首轮未决项）'), 'plan: 旧串行表述已移除')
+
+  // B 视角对账清单四类（FR-02）
+  assert(brainstorm.includes('B 视角对账清单'), 'brainstorm: 含 B 视角对账清单小节')
+  for (const kw of ['数据模型完整性', 'FR↔决策↔任务覆盖', '计数与路径跨文档一致', '文档自洽']) {
+    assert(brainstorm.includes(kw), `brainstorm B 视角清单含「${kw}」`)
+  }
+  // plan B 视角对账点（FR-03）
+  for (const kw of ['FR↔任务覆盖', 'allowed_paths', '测试绑定↔任务验收', '依赖无环']) {
+    assert(plan.includes(kw), `plan B 视角对账点含「${kw}」`)
+  }
+}
+
 console.log(`\n${'='.repeat(50)}`)
 console.log(`✅ 通过: ${total - failed}  ❌ 失败: ${failed}`)
 console.log('='.repeat(50))

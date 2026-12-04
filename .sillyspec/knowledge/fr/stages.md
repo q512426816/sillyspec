@@ -706,3 +706,98 @@ created_at: 2026-09-20T15:18:10.810Z
   confirmed_at: null
   source_change: 2026-12-04-review-speed-transparency
   status: active
+
+## FR-stages-042 brainstorm.js S3 档位文案统一为「双视角并联 + 合并 + 二轮只复核分歧」，明确 A/B 视角定义、并行派发、review-A/B.json 中间件、合并规则、lens 标注
+变更：2026-12-04-s3-dual-lens-review
+状态：active
+摘要：S3 派发段
+全文：.sillyspec/changes/archive/2026-12-04-s3-dual-lens-review/requirements.md#FR-01
+最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-s3-dual-lens-review:flow:测试绑定FR-01
+  tests: test/review-economics-wording.test.mjs「S3 双视角并联文案：A/B 视角、中间件、合并、分歧复核在场且旧串行表述移除」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-s3-dual-lens-review
+  status: active
+
+## FR-stages-043 brainstorm.js 新增「B 视角对账清单」：数据模型完整性（表/列/约束/外键）、FR↔决策↔任务覆盖、计数与路径跨文档一致、文档自洽（冲突条款）
+变更：2026-12-04-s3-dual-lens-review
+状态：active
+摘要：B 视角清单在场
+全文：.sillyspec/changes/archive/2026-12-04-s3-dual-lens-review/requirements.md#FR-02
+最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-s3-dual-lens-review:flow:测试绑定FR-02
+  tests: test/review-economics-wording.test.mjs「B 视角对账清单四类检查点在场」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-s3-dual-lens-review
+  status: active
+
+## FR-stages-044 plan.js S3 文案同款双视角并联（A=计划可执行性，B=计划与四件套对账），并给出 B 视角对账点
+变更：2026-12-04-s3-dual-lens-review
+状态：active
+摘要：plan S3 文案
+全文：.sillyspec/changes/archive/2026-12-04-s3-dual-lens-review/requirements.md#FR-03
+最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-s3-dual-lens-review:flow:测试绑定FR-03
+  tests: test/review-economics-wording.test.mjs「plan S3 双视角文案与 B 视角对账点」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-s3-dual-lens-review
+  status: active
+
+## FR-stages-045 stage-review.js 契约 checklist 项新增可选 lens（A|B）说明与示例；validateStageReviewSchema 对 lens 可选校验（存在时 ∈{A,B}），缺省零回归；有红先绿测试
+变更：2026-12-04-s3-dual-lens-review
+状态：active
+摘要：lens 可选校验
+全文：.sillyspec/changes/archive/2026-12-04-s3-dual-lens-review/requirements.md#FR-04
+最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-s3-dual-lens-review:flow:测试绑定FR-04
+  tests: test/stage-review.test.mjs「checklist lens 可选校验：A/B/缺省过，越界拒，旧产物零回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-s3-dual-lens-review
+  status: active
+
+## FR-stages-046 新增文案回归测试断言两阶段 S3 含「双视角」「A 视角」「B 视角」「review-A/review-B」「lens」，且旧串行表述不再出现
+变更：2026-12-04-s3-dual-lens-review
+状态：active
+摘要：文案回归
+全文：.sillyspec/changes/archive/2026-12-04-s3-dual-lens-review/requirements.md#FR-05
+最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-s3-dual-lens-review:flow:测试绑定FR-05
+  tests: test/review-economics-wording.test.mjs「两阶段 S3 关键词命中与旧串行表述零命中」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-s3-dual-lens-review
+  status: active

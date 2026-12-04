@@ -220,3 +220,12 @@ supersedes：D-001@v1 的「落点 validateCrossTaskContracts 预检」条目；
 文件：docs/prompt/_extracted.json, docs/prompt/brainstorm.md, docs/prompt/plan.md, src/stage-review.js, src/stages/brainstorm.js, src/stages/plan.js, test/review-economics-wording.test.mjs, test/stage-review.test.mjs
 最近确认：19a73e91ecc54962a5dd684fb2aabafe3c6a104a
 理由：四处收敛（全部在 prompt 契约与 schema 校验层，零运行时状态变更）：①把 brainstorm Grill 步与 plan 审查步的「请求预算硬钳」（12/10 次单请求计数）改为「取证动作 ≤10 次 + 批量取证指引」——实证依据：平台仓 2026-12-03-knowledge-layering 的 S2 首轮逐个 Read 19 文件耗 29 分钟，对照裸审 33 次 bash 批量取证（sed 多段/grep 批量/多文件串联）10 分 41 秒覆盖 20+ 文件，差距根源在取证密度而非模型能力；②Grill 派发指引与输出格式节强制三档平铺（阻断项/实现者追问/非阻断 gap）——实证：该次 S2 实际发现 24 条只展开 9 条，非阻断面被折叠进 review.json 造成「发现少」错觉；③review.json 契约新增可选字段 reviewScope（mode=full/incremental + coveredItems + fullReReview），schema 校验可选校验，增量 pass 出「仅覆盖首轮 N 条」警示 warnings 并经 validateStageReview 现有 warnings 通道透出——实证：增量复审 9/9 pass 被主代理与用户读成整体通过，且 docHash 占位 TODO 合法放行导致复审对象版本无法锚定；④两处派发指引各加一行子代理 model 轻快档建议。同步面：docs/prompt/ 镜像经 `node docs/prompt/_extract.mjs` 再生。
+
+## D-stages-012@v1 2026-12-04-s3-dual-lens-review——把 S3 从「两轮独立评审」的串行表述改成「双视角并联 + 合并 + 分歧复核」。
+状态：implemented
+变更：2026-12-04-s3-dual-lens-review
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-04-s3-dual-lens-review/design.md
+文件：docs/prompt/_extracted.json, docs/prompt/brainstorm.md, docs/prompt/plan.md, src/stage-review.js, src/stages/brainstorm.js, src/stages/plan.js, test/review-economics-wording.test.mjs, test/stage-review.test.mjs
+最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
+理由：把 S3 从「两轮独立评审」的串行表述改成「双视角并联 + 合并 + 分歧复核」。两路视角按需分工：A 视角沿用现行交叉审查模型（设计机制×现有代码），B 视角新增四件套横向对账（数据模型完整性/FR↔决策↔任务覆盖/计数与路径一致/文档自洽）——2026-12-03-knowledge-layering 实证：S2 的 9 条与外部裸审的 5 条 P0 几乎零重叠，说明单一视角存在结构性盲区。执行形态：两路子代理 `run_in_background: true` 并行派发，各写 `review-A.json` / `review-B.json` 中间件（Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json，checklist 项加可选 `lens:"A"|"B"`，verdict 取严（任一 fail → fail），分歧项在 reviewerNotes 标出并进入第二轮定向复核；第二轮只验分歧与首轮未决项，不重开全文。schema 侧只加可选 lens 校验，旧产物零回归。

@@ -553,7 +553,7 @@ design.md 文件路径 + 自审结果
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 - tier=self（ceremony 档 S0/S1）：当前 agent 按「仪式档位菜单」执行对应档轻仪交叉审查（S0=CLI 清单核验 / S1=CLI 清单核验+定向探针抽查）——轻仪是风险定价的正常形态而非降级，清单机械项一条不省
 {{include: review-unsupervised-exempt}}
-- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动一个独立的设计审查子代理（独立上下文，不共享你的分析与倾向），子代理按下方"交叉审查模型"审查 design.md 并输出 review.json——S2=独立评审×1；S3=两轮独立评审（两轮独立子代理交叉，第二轮聚焦首轮未决项与新增面）。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值）:
+- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动独立的设计审查子代理（独立上下文，不共享你的分析与倾向），子代理按下方交叉审查模型审查 design.md 并输出 review.json——S2=独立评审×1；**S3=双视角并联评审**：A 视角（设计机制×现有代码，按下方「交叉审查模型」与「交叉点抽取」）+ B 视角（四件套横向对账，按下方「B 视角对账清单」）两路子代理 **run_in_background: true 并行派发**，各自写 review-A.json / review-B.json 中间件（同 stage-reviews 目录；Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json——checklist 项加 lens:"A"|"B" 标注来源视角，verdict 取严（任一路 fail → fail），A/B 结论冲突项在 reviewerNotes 标「双视角分歧」；第二轮只复核分歧项与首轮未决项，不重开全文。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值）:
 {PRIOR_REVIEW_FACTS}
 {REVIEW_JSON_CONTRACT}
   子代理只产出 review + Unresolved Blockers，**是否调用 sillyspec run brainstorm --wait 仍由你（主 agent）根据其 verdict 决定**（子代理不直接操作 CLI 状态机）。
@@ -573,7 +573,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 - S0：CLI 清单核验——按下方交叉审查模型/交叉点清单机械逐项核对（零 token 发散），结论逐条附证据锚点，无需独立子代理
 - S1：CLI 清单核验 + 定向探针抽查——机械项全查之外，对最高风险的 1-2 个交叉点做定向源码探针（读相关实现验证设计假设），无需独立子代理
 - S2：独立评审×1——一个独立审查子代理完整执行下方交叉审查模型并产出 review.json
-- S3：两轮独立评审 + Grill 深查——两个独立审查子代理分别审查（视角互补：一个查结构性矛盾/一致性，一个查可行性与外部约束），首轮未决项进第二轮复核；对 P0 歧义逐一压力测试（Grill 深查）
+- S3：双视角并联评审 + Grill 深查——A 视角查设计机制与现有代码的结构性矛盾/一致性，B 视角查四件套横向对账（数据模型完整性/FR↔决策↔任务覆盖/计数与路径一致/文档自洽）；两路并行、合并后标 lens，仅分歧项与首轮未决项进第二轮复核；对 P0 歧义逐一压力测试（Grill 深查）
 当前档以注入的 ceremony_tier 行为准（run.js 注入 {REVIEW_TIER} 时随附菜单并标注）；档位由 blast/span/friction 三轴客观计算，agent 自报只可升不可降——按当前档如实执行，不自行升仪或降仪。S2/S3 评审通道全不可用时按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）；S0/S1 的 self 是档位定价的正常形态，不是降级。
 
 ### 默认行为
@@ -611,6 +611,13 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 - **三方对齐**：spec 文本、design、实现三者的取舍矛盾必须二选一对齐——不许"实现跟 design、spec 跟 design"各说各话（增量 vs 全量、有上限 vs 无上限是归档审计翻出的主型）；design 拒绝备选方案的理由不得同样适用于自选方案（自我论证矛盾）
 - **清单外开放发现**：清单逐条作答之外，独立回答三问并给证据锚点——(a) 是否已有被现有模块/知识库覆盖的方案（查模块文档或知识检索，点名锚点）；(b) 是否存在显著更简单的实现路径（重复造轮子/过度设计）；(c) 清单之外本设计最大的风险面是什么？三问各答「有/无 + 依据」，有发现进 Unresolved Blockers 或推荐修正
 其中「涉及角色/权限/字典类数据时…」与「涉及新页面/前端路由时…」两条为命中条件注入项：变更涉及对应面时必查。
+
+### B 视角对账清单（S3 第二路专用——四件套横向对账）
+S3 的 B 视角子代理按下列四类逐项对账，产出 checklist（lens="B"）：
+1. **数据模型完整性**：表/列/约束/外键是否齐全；禁止用可变的展示名或字符串当关联键；可空列参与唯一约束时须声明 NULLS NOT DISTINCT 或改 NOT NULL。
+2. **FR↔决策↔任务覆盖**：每条 FR 至少一条决策与一个 task 承接；决策覆盖矩阵与 design 决策追踪表的编号一致（无系统性错位）。
+3. **计数与路径跨文档一致**：端点/任务/测试槽/决策条数在 requirements/design/tasks 间一致；候选/落盘路径（如 proposed/）在生命周期契约、FR、文件清单中形态一致。
+4. **文档自洽**：同一行为在不同 FR/章节的相反结论必须显式裁决；downgrade 与 forward 的关联键/口径对称。
 
 ### 问答处理
 1. 先自动交叉审查，不要一上来问用户。

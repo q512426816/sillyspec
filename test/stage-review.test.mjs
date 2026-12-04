@@ -344,6 +344,20 @@ function validReview(overrides = {}) {
     }
   }
 
+  // checklist[].lens 可选校验（2026-12-04-s3-dual-lens-review FR-04）
+  {
+    const withA = validReview({ checklist: [{ item: 'x', result: 'pass', lens: 'A' }] })
+    assert(validateStageReviewSchema(withA).ok, 'checklist lens=A → ok')
+    const withB = validReview({ checklist: [{ item: 'x', result: 'pass', lens: 'B' }] })
+    assert(validateStageReviewSchema(withB).ok, 'checklist lens=B → ok')
+    const noLens = validReview({ checklist: [{ item: 'x', result: 'pass' }] })
+    assert(validateStageReviewSchema(noLens).ok, 'checklist 无 lens（旧产物）→ ok 零回归')
+    const badLens = validReview({ checklist: [{ item: 'x', result: 'pass', lens: 'C' }] })
+    const bad = validateStageReviewSchema(badLens)
+    assert(!bad.ok, 'checklist lens=C → fail')
+    assert(bad.errors.some(e => e.includes('lens') && e.includes('A/B')), `lens 错误文案含 A/B（实际：${bad.errors.join(' | ')}）`)
+  }
+
   assert(!validateStageReviewSchema(validReview({ reviewedFiles: [] })).ok, `空 reviewedFiles → fail`)
   assert(!validateStageReviewSchema(validReview({ reviewedFiles: undefined })).ok, `缺 reviewedFiles → fail`)
   assert(!validateStageReviewSchema(validReview({ docHash: undefined })).ok, `缺 docHash → fail`)

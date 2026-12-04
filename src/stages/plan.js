@@ -383,7 +383,7 @@ plan.md 审查通过后、进入 execute 前，若 plan_level=full（跨模块/�
 ### 当前审查分级（CLI 按 ceremony_tier 风险定价，占位符由 run.js 注入）
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 - tier=self（ceremony 档 S0/S1）：当前 agent 直接执行下方审查清单——S0=CLI 清单核验；S1=CLI 清单核验+定向探针抽查（对最高风险条目定向读源码验证）。轻仪是风险定价的正常形态而非偷懒豁免，清单机械项一条不省
-- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动独立的计划审查子代理（独立上下文，不共享你生成 plan 时的分析与倾向），由子代理执行下方审查清单并输出 review.json——S2=单轮；S3=两轮独立评审（视角互补，第二轮聚焦首轮未决项）
+- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动独立的计划审查子代理（独立上下文，不共享你生成 plan 时的分析与倾向），由子代理执行下方审查清单并输出 review.json——S2=单轮；**S3=双视角并联评审**：A 视角（计划可执行性：任务拆分/依赖/契约/规模映射，按下方审查清单）+ B 视角（计划与四件套对账：FR↔任务覆盖、design 文件清单↔allowed_paths、测试绑定↔任务验收、任务计数与依赖无环）两路子代理 run_in_background: true 并行，各写 review-A.json / review-B.json 中间件，主代理合并为单一 review.json（checklist 加 lens:"A"|"B"，verdict 取严）；第二轮只复核 A/B 分歧与首轮未决项，不重开全文
 - 仪式按 risk 计价，plan_level 仅编排：agent 自报 plan_level=full 而 CLI 判档 S0/S1 时，CLI 强制轻仪执行并在注入文案留审计痕（强制轻仪说明行随 tier 注入）——不因「计划写得完整」进入 independent×2，勿自行升仪对抗定价
 
 ### 审查清单（读取 plan.md 的 plan_level，逐条核对）

@@ -151,7 +151,7 @@ export function renderReviewJsonContract({ stage, changeDir, reviewRunId, tier, 
     '- `reviewedFiles`: 非空数组,[0] = 主审查文档 = `' + mainDocRel + '`',
     '- `docHash`: reviewedFiles[0] 文件内容的 sha256(hex,见下方算法)',
     '- `requiredEvidence`: 非空数组(specVerdict 或 qualityVerdict = cannot_verify 时必填,反逃逸)',
-    '- `checklist`(可选): 扁平数组 —— 每项 { item: string, result: ∈ { ' + CHECKLIST_RESULTS.join(' / ') + ' }, note?: string }。注意是**扁平数组**,不是按层(定义/一致/可行性)嵌套对象',
+    '- `checklist`(可选): 扁平数组 —— 每项 { item: string, result: ∈ { ' + CHECKLIST_RESULTS.join(' / ') + ' }, note?: string, lens?: "A"|"B" }。注意是**扁平数组**,不是按层(定义/一致/可行性)嵌套对象。`lens` 可选:S3 双视角合并时标注该条来自 A(设计机制×现有代码)还是 B(四件套横向对账);非 S3/不标注时缺省即可',
     '- `reviewScope`(可选,覆盖面声明——增量复审语义显性化): { "mode": "full" | "incremental", "coveredItems"?: string[], "fullReReview"?: boolean } —— 全文审查填 mode=full;**增量复审改判 pass 时必须填 mode=incremental 且 coveredItems=首轮阻断项清单(非空字符串数组)**,gate 校验将对 pass+incremental 输出「增量通过:仅覆盖首轮 N 条,未全文复审」警示行——防止增量 pass 被读成整体通过。缺省=按 full 语义读(旧产物兼容,不校验不出警示)。',
     '- `reviewer`(可选,审计字段): { "channel": "agent-tool|platform|host-mcp|self", "missionId"?: string, "model"?: string } —— 审查执行通道落款(见上方「审查执行通道」段)',
     '- `reviewerNotes`: 说明(verdict=fail 时写明阻断项;宿主环境无 Agent tool 降级自审时**首行**记「降级：环境无子代理可用」——gate 放行但留 ⚠️ 审计行,勿伪装子代理审查)',
@@ -178,7 +178,7 @@ export function renderReviewJsonContract({ stage, changeDir, reviewRunId, tier, 
     '  "reviewedFiles": ["' + mainDocRel + '"],',
     '  "docHash": "<上面算出的 sha256 hex>",',
     '  "checklist": [',
-    '    { "item": "<审查项>", "result": "pass", "note": "<证据/说明>" }',
+    '    { "item": "<审查项>", "result": "pass", "note": "<证据/说明>", "lens": "A" }',
     '  ],',
     '  "reviewScope": { "mode": "full", "fullReReview": true },',
     '  "reviewer": { "channel": "<agent-tool|platform|host-mcp|self>", "missionId": null, "model": null },',
@@ -279,6 +279,10 @@ export function validateStageReviewSchema(review, stage = null) {
         }
         if (item.result !== undefined && !CHECKLIST_RESULTS.includes(item.result)) {
           errors.push(`checklist[${i}].result 无效：${item.result}（应为 ${CHECKLIST_RESULTS.join('/')}）`)
+        }
+        // S3 双视角合并标记（2026-12-04-s3-dual-lens-review）：可选，存在时必须是 A/B。
+        if (item.lens !== undefined && !['A', 'B'].includes(item.lens)) {
+          errors.push(`checklist[${i}].lens 无效：${item.lens}（应为 A/B）`)
         }
       }
     }
