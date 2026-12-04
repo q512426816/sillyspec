@@ -164,12 +164,12 @@ describe('2026-12-03-knowledge-layering', () => {
     assert.doesNotThrow(() => assertNotSharedGlobalTarget(join(root, '.sillyspec', 'knowledge')))
   })
 
-  it('FR-05: .layers 本地词面检索叠加与 flow start always 通用→项目→本仓注入链', async () => {
+  it('FR-05: shared 本地词面检索叠加与 flow start always 通用→项目→本仓注入链', async () => {
     const root = makeTmp()
     const specBase = join(root, '.sillyspec')
     const localK = join(specBase, 'knowledge')
-    const globalK = join(specBase, '.layers', 'global', 'knowledge')
-    const projectK = join(specBase, '.layers', 'project', 'knowledge')
+    const globalK = join(specBase, 'shared', 'global', 'knowledge')
+    const projectK = join(specBase, 'shared', 'project', 'knowledge')
 
     mkdirSync(localK, { recursive: true })
     mkdirSync(globalK, { recursive: true })
@@ -189,7 +189,7 @@ describe('2026-12-03-knowledge-layering', () => {
     assert.deepEqual(chain.map((e) => e.layer), ['global', 'project', 'workspace'])
     assert.deepEqual(chain.map((e) => e.heading), ['通用规约', '项目规约', '本仓规约'])
 
-    // 2. knowledge search 叠加 .layers 词面命中
+    // 2. knowledge search 叠加 shared 词面命中
     const searchOut = await captureConsole(() => cmdSearch(root, ['--query', 'layerhit'], { specDir: specBase }))
     const searchJson = JSON.parse(searchOut)
     assert.equal(searchJson.ok, true)
@@ -197,12 +197,12 @@ describe('2026-12-03-knowledge-layering', () => {
     assert.ok(layersFound.includes('global'))
     assert.ok(layersFound.includes('project'))
 
-    // 3. .layers 缺席时零回归
-    const rootNoLayers = makeTmp()
-    const specNoLayers = join(rootNoLayers, '.sillyspec')
-    mkdirSync(join(specNoLayers, 'knowledge'), { recursive: true })
-    writeFileSync(join(specNoLayers, 'knowledge', 'local.md'), '## 仅本仓\n<!-- scope: always -->\n本仓。\n', 'utf8')
-    const chainOnlyLocal = collectLayeredAlwaysKnowledge(specNoLayers)
+    // 3. shared 缺席时零回归
+    const rootNoShared = makeTmp()
+    const specNoShared = join(rootNoShared, '.sillyspec')
+    mkdirSync(join(specNoShared, 'knowledge'), { recursive: true })
+    writeFileSync(join(specNoShared, 'knowledge', 'local.md'), '## 仅本仓\n<!-- scope: always -->\n本仓。\n', 'utf8')
+    const chainOnlyLocal = collectLayeredAlwaysKnowledge(specNoShared)
     assert.deepEqual(chainOnlyLocal.map((e) => e.layer), ['workspace'])
   })
 })

@@ -6626,3 +6626,97 @@
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-03-closeout-guidance-polish/requirements.md#FR-05
 最近确认：26a1d5a17222abaaf073a13906eeffd04664089b
+
+## FR-core-engine-348 sillyspec knowledge search 从 shared 子树的 global 与 project 层 knowledge 目录读取词面命中并带 layer 标注
+变更：2026-12-04-knowledge-layer-root-shared
+状态：active
+摘要：shared 子树在场时叠加命中；shared 子树缺席时不叠加
+场景正文：
+- 场景：shared 子树在场时叠加命中 — Given spec 根下存在 `shared/global/knowledge` 与 `shared/project/knowledge` 且有条目命中查询词；When 执行 `sillyspec knowledge search --query <词>`；Then 返回结果中同时包含带 `layer=global` 与 `layer=project` 的命中项
+- 场景：shared 子树缺席时不叠加 — Given spec 根下不存在 `shared` 目录；When 执行 `sillyspec knowledge search`；Then 仅返回本仓 `knowledge/` 结果，不报错
+全文：.sillyspec/changes/archive/2026-12-04-knowledge-layer-root-shared/requirements.md#FR-01
+最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-knowledge-layer-root-shared:flow:测试绑定FR-01
+  tests: test/knowledge-layering.test.mjs「FR-05: shared 本地词面检索叠加与 flow start always 通用→项目→本仓注入链」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-knowledge-layer-root-shared
+  status: active
+
+## FR-core-engine-349 flow start 的 always 注入链从 shared 子树读取通用层、项目层条目并按通用到项目到本仓排序
+变更：2026-12-04-knowledge-layer-root-shared
+状态：active
+摘要：三层 always 按序拼接
+场景正文：
+- 场景：三层 always 按序拼接 — Given `shared/global/knowledge`、`shared/project/knowledge`、`knowledge` 均存在 always 作用域条；When flow start 组装注入链；Then 条目 layer 顺序为 `global` → `project` → `workspace`
+全文：.sillyspec/changes/archive/2026-12-04-knowledge-layer-root-shared/requirements.md#FR-02
+最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-knowledge-layer-root-shared:flow:测试绑定FR-02
+  tests: test/knowledge-layering.test.mjs「FR-05: shared 本地词面检索叠加与 flow start always 通用→项目→本仓注入链」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-knowledge-layer-root-shared
+  status: active
+
+## FR-core-engine-350 shared 子树缺席时静默跳过，不报错、零回归
+变更：2026-12-04-knowledge-layer-root-shared
+状态：active
+摘要：仅本仓 knowledge 时零回归
+场景正文：
+- 场景：仅本仓 knowledge 时零回归 — Given spec 根下只有 `knowledge/`、没有 `shared/`；When 执行注入链组装与知识搜索；Then 结果与改动前一致，无异常输出
+全文：.sillyspec/changes/archive/2026-12-04-knowledge-layer-root-shared/requirements.md#FR-03
+最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-knowledge-layer-root-shared:flow:测试绑定FR-03
+  tests: test/knowledge-layering.test.mjs「FR-05: shared 本地词面检索叠加与 flow start always 通用→项目→本仓注入链」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-knowledge-layer-root-shared
+  status: active
+
+## FR-core-engine-351 既有分层测试口径同步为 shared，新增共享根在场与缺席两态用例
+变更：2026-12-04-knowledge-layer-root-shared
+状态：active
+摘要：测试口径与实现一致
+场景正文：
+- 场景：测试口径与实现一致 — Given 测试夹具按 `shared/{global,project}/knowledge` 建目录；When 跑 `test/knowledge-layering.test.mjs`；Then 全部用例通过，无 `.layers` 残留期望
+全文：.sillyspec/changes/archive/2026-12-04-knowledge-layer-root-shared/requirements.md#FR-04
+最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-knowledge-layer-root-shared:flow:测试绑定FR-04
+  tests: test/knowledge-layering.test.mjs「FR-05: shared 本地词面检索叠加与 flow start always 通用→项目→本仓注入链」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-knowledge-layer-root-shared
+  status: active
+
+## FR-core-engine-352 相关测试全绿
+变更：2026-12-04-knowledge-layer-root-shared
+状态：active
+摘要：回归面全绿
+场景正文：
+- 场景：回归面全绿 — Given 改动落盘；When 跑相关测试文件；Then 全部通过
+全文：.sillyspec/changes/archive/2026-12-04-knowledge-layer-root-shared/requirements.md#FR-05
+最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0

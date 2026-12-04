@@ -81,13 +81,14 @@ export function collectScopedKnowledge(knowledgeRoot) {
 
 /**
  * 按「通用 → 项目 → 本仓」顺序收集 always 作用域条目（2026-12-03-knowledge-layering FR-05）。
- * .layers/{global,project}/knowledge 目录缺席时静默跳过，零回归。
+ * shared/{global,project}/knowledge 目录缺席时静默跳过，零回归（层根对齐平台契约，
+ * 2026-12-04-knowledge-layer-root-shared；原 .layers 骨架从未有真实数据）。
  * @param {string} specBase .sillyspec 根目录
  * @param {{ layersRoot?: string }} [opts]
  * @returns {Array<{ id: string, file: string, heading: string, summary: string, scope: string, layer: 'global'|'project'|'workspace' }>}
  */
 export function collectLayeredAlwaysKnowledge(specBase, opts = {}) {
-  const layersRoot = opts.layersRoot || join(specBase, '.layers')
+  const layersRoot = opts.layersRoot || join(specBase, 'shared')
   const sources = [
     { layer: 'global', dir: join(layersRoot, 'global', 'knowledge') },
     { layer: 'project', dir: join(layersRoot, 'project', 'knowledge') },

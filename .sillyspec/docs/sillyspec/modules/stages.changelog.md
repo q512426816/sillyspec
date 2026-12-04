@@ -98,3 +98,4 @@
 | 2026-12-03 | 2026-12-03-knowledge-layering | 知识库三层分层CLI支持与本地检索叠加 |
 | 2026-12-04 | 2026-12-04-review-speed-transparency | S2 审查提速与增量覆盖面显性化 |
 | 2026-12-04 | 2026-12-04-s3-dual-lens-review | S3 评审改双视角并联与分歧复核 |
+| 2026-12-04 | 2026-12-04-knowledge-layer-root-shared | 知识分层 CLI 读取根对齐 shared 子树 |

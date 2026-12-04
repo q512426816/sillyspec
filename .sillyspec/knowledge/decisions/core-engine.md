@@ -992,3 +992,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：.claude/skills/sillyspec-config/SKILL.md, src/decision-distill.js, src/flow.js, src/knowledge-scope.js, src/knowledge-vector.js, src/stages/knowledge.js, test/knowledge-layering.test.mjs, test/knowledge-scope-cmd.test.mjs
 最近确认：a4f992e618ec5a5cb0779566ef611c69a020e056
 理由：为对接平台侧知识库三层分层（workspace / project / global），在 sillyspec CLI 侧做五处收敛改动： 1. 在 `src/stages/knowledge.js` 中增加显式 `--spec-dir` 存在性校验 `validateExplicitSpecDir`（悬空即 fail-loud 返回 `spec_dir_missing`，禁止 `cmdPropose` 静默 `mkdir` 孤儿目录），在 `scanMdFiles` 中排除 `eval/` 子目录，并确保 `propose / validate / refresh / digest / scope` 均走同一 `--spec-dir` 解析与校验。 2. 在 `src/knowledge-vector.js` 的 `buildResultFromPlatform` 中放宽前缀过滤：无 `layer` 或 `layer === 'workspace'` 且非 `shared/` 路径走原有本地解析链（零回归）；带 `layer`（`project | global`）或 `shared/<层>/knowledge/...` 形态的跨层候选直接构造带 `layer` 标注的条目与 `decisionHits`，并在 `src/stages/knowledge.js` 的 `buildSearchMatches` 透出 `layer` 与来源层标签（`[通用层]` / `[项目层]`）。 3. 同步更新 `src/knowledge-scope.js` 注释、`src/stages/knowledge.js` 的 `scope` 自查文案与 `.claude/skills/sillyspec-config/SKILL.md` 中的 `repo`/`always` 语义定义。 4. 在 `src/decision-distill.js` 中新增并导出 `assertNotSharedGlobalTarget(knowledgeRoot)`，在 `distillIntoKnowledge` 入口处拦截任何指向 `shared/global` 的自动写入。 5. 新增 `.layers/{global,project}/knowledge` 容错叠加：在 `src/stages/knowledge.js`（`cmdSearch`）与 `src/flow.js`（`always` 注入链）中分别实现缺席跳过、在场按「通用 → 项目 → 本仓」拼接的轻量骨架。
+
+## D-core-engine-082@v1 2026-12-04-knowledge-layer-root-shared——平台契约已定稿：知识项目层与通用层的语料根是贡献仓 spec 根下 `shared/<层>/knowledge/`（`backend/app/modules/k
+状态：implemented
+变更：2026-12-04-knowledge-layer-root-shared
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-04-knowledge-layer-root-shared/design.md
+文件：src/knowledge-scope.js, src/stages/knowledge.js, test/knowledge-layering.test.mjs
+最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
+理由：平台契约已定稿：知识项目层与通用层的语料根是贡献仓 spec 根下 `shared/<层>/knowledge/`（`backend/app/modules/knowledge/sources.py` 实装）。CLI 侧仍按平台契约定稿前的临时骨架读 `join(specBase, '.layers')`，该目录从未有真实数据，导致本地词面检索与 flow start always 注入完全搜不到上层知识（设计 R-07 登记待联调）。 本变更只改层根默认值：`cmdSearch` 与 `collectLayeredAlwaysKnowledge` 从 `join(specBase, '.layers')` 改为 `join(specBase, 'shared')`，层内结构 `<层>/knowledge` 保持不变，`layersRoot` 显式覆写参数继续优先。同时同步注释与测试夹具口径。平台后端零改动。

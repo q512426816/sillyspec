@@ -130,10 +130,11 @@ export async function cmdSearch(dir, args, opts = {}) {
   // 复用 knowledge-match 引擎（三层 hybrid：路由→平台向量→本地词片，2026-09-29-knowledge-vector-recall）
   const result = await matchKnowledgeHybrid(knowledgeDir, query, { cwd: dir, includeResolved })
 
-  // 本地词面叠加 .layers/{global,project}/knowledge（2026-12-03-knowledge-layering FR-05）：
+  // 本地词面叠加 shared/{global,project}/knowledge（2026-12-03-knowledge-layering FR-05；
+  // 2026-12-04 层根对齐平台契约 shared/<层>/knowledge，原 .layers 骨架从未有真实数据）：
   // 目录缺席即跳过，零回归；在场时将层词面命中附带 layer 标注追加到结果。
   const specBase = opts.specDir || join(dir, '.sillyspec')
-  const layersRoot = join(specBase, '.layers')
+  const layersRoot = join(specBase, 'shared')
   const layeredExtraEntries = []
   for (const layerName of ['global', 'project']) {
     const layerKDir = join(layersRoot, layerName, 'knowledge')
