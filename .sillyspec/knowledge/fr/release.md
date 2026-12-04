@@ -543,3 +543,62 @@ created_at: 2026-10-15T01:33:02.911Z
 摘要：发布核验
 全文：.sillyspec/changes/archive/2026-11-25-release-3411/requirements.md#FR-04
 最近确认：c38bf2c50d889ec02f40b302f6ffba0f7d6c44d3
+
+## FR-release-024 package.json 与 package-lock.json 版本升至 4.0.0
+变更：2026-12-01-release-4000
+状态：active
+摘要：版本面升级
+全文：.sillyspec/changes/archive/2026-12-01-release-4000/requirements.md#FR-01
+最近确认：40abcf92406e5352a56d546fc9446e1272984c60
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-release-4000:flow:测试绑定FR-01
+  tests: test/quick-retired.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-release-4000
+  status: active
+
+## FR-release-025 新增 CHANGELOG.md 记录 4.0.0 发布内容
+变更：2026-12-01-release-4000
+状态：active
+摘要：发布记录生成
+全文：.sillyspec/changes/archive/2026-12-01-release-4000/requirements.md#FR-02
+最近确认：40abcf92406e5352a56d546fc9446e1272984c60
+
+## FR-release-026 R5 版本锚同步 4.0.0、lint 绿、npm pack --dry-run 正常
+变更：2026-12-01-release-4000
+状态：active
+摘要：锚点与发布门
+全文：.sillyspec/changes/archive/2026-12-01-release-4000/requirements.md#FR-03
+最近确认：40abcf92406e5352a56d546fc9446e1272984c60
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-01-release-4000:flow:测试绑定FR-03
+  tests: test/quick-retired.test.mjs「全量」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-01-release-4000
+  status: active
+
+## FR-release-027 变更文件提交并经 sillyspec push 推至 origin/main
+变更：2026-12-01-release-4000
+状态：active
+摘要：提交推送
+全文：.sillyspec/changes/archive/2026-12-01-release-4000/requirements.md#FR-04
+最近确认：40abcf92406e5352a56d546fc9446e1272984c60
+
+## FR-release-028 npm publish 4.0.0 被 registry 接收并留回执
+变更：2026-12-01-release-4000
+状态：active
+摘要：发布核验；认证失效
+全文：.sillyspec/changes/archive/2026-12-01-release-4000/requirements.md#FR-05
+最近确认：40abcf92406e5352a56d546fc9446e1272984c60

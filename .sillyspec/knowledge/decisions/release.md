@@ -28,3 +28,12 @@
 文件：package-lock.json, package.json, test/quick-retired.test.mjs
 最近确认：c38bf2c50d889ec02f40b302f6ffba0f7d6c44d3
 理由：发版单只做版本面与发布，不改业务逻辑：用 `npm version patch --no-git-tag-version` 将 `package.json` 与 `package-lock.json` 从 3.34.10 升到 3.34.11（patch 最小升级，不产生 git tag，标签与历史由 `sillyspec push` 后的流程管理）；同步 `test/quick-retired.test.mjs` 的 R5 版本锚；跑 quick-retired 测试与 lint；提交并推送后 `npm publish`。
+
+## D-release-004@v1 2026-12-01-release-4000——发版单只做版本面、发布记录与发布，不改业务逻辑。
+状态：implemented
+变更：2026-12-01-release-4000
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-01-release-4000/design.md
+文件：CHANGELOG.md, package-lock.json, package.json, test/quick-retired.test.mjs
+最近确认：40abcf92406e5352a56d546fc9446e1272984c60
+理由：发版单只做版本面、发布记录与发布，不改业务逻辑。沿用 D-release-003 既定做法并扩展一步发布记录：用 `npm version 4.0.0 --no-git-tag-version` 将 `package.json` 与 `package-lock.json` 从 3.34.11 升到 4.0.0（用户指定 major 号——3.34.11 以来含 verify 阶段退役 `feat(flow)!` 等 breaking change，major 合规；不产生 git tag）；同步 `test/quick-retired.test.mjs` 的 R5 版本锚；新增仓根 `CHANGELOG.md` 首条目 4.0.0，内容以 `git log 5416ef71..HEAD` 为唯一源整理（feat/fix/perf 按 Breaking / Added / Fixed / Performance / Docs 分组，排除 chore(archive)/chore(spec)/sillyspec-cp 等流程留痕提交）；跑 quick-retired 测试、lint、`npm pack --dry-run`；显式 pathspec 提交并 `sillyspec push`；最后 `npm publish`。 CHANGELOG 放仓根而非 `docs/`：`.npmignore` 排除 `docs/` 与 `.sillyspec/`，放仓根才能进 npm 包供安装者阅读。
