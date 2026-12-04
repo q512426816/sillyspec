@@ -15,3 +15,4 @@ ql-20260911-030-bad4 | guard 白名单收口：git branch 整类只读放行改�
 | 2026-11-30 | 2026-11-30-file-guard-write-rebaseline | 写入后重记 file-guard 基线 |
 | 2026-11-30 | 2026-11-30-thin-passthrough-parallel-execute | thin 放行不被并行 execute 遮蔽 |
 | 2026-12-03 | 2026-12-03-file-guard-write-only | 乐观锁写前校验收窄到 Write 整文件覆盖；动机：dogfood 实证并行 Edit 同一文件连环… |
+| 2026-12-04 | 2026-12-04-pitfall-fixes-hook-lock | 收编两处已落盘坑修复（倒推 B 模式）：brainstorm 期 docs/ 树下数据产物被 wor… |

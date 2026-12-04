@@ -271,3 +271,67 @@ created_at: 2026-09-29T07:47:04.323Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-03-file-guard-write-only/requirements.md#FR-04
 最近确认：b6e34f4ee39c41dbabcdabd05e3a7a7fa4e49832
+
+## FR-hooks-017 worktree-guard 对 docs/ 目录段下的 .csv/.tsv/.xlsx/.json/.geojson 放行，代码树同名扩展仍走阶段门
+变更：2026-12-04-pitfall-fixes-hook-lock
+状态：active
+摘要：brainstorm 期写分析产物；代码树同名扩展不放开
+全文：.sillyspec/changes/archive/2026-12-04-pitfall-fixes-hook-lock/requirements.md#FR-01
+最近确认：970380f08ff2be8df72d58d4356fd8ea98979b06
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-pitfall-fixes-hook-lock:flow:测试绑定FR-01
+  tests: test/worktree-guard.test.mjs「brainstorm-stage docs/analysis/*.csv write allowed (data product, not prototype)」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-pitfall-fixes-hook-lock
+  status: active
+
+## FR-hooks-018 withFileLock 可解析 JSON 或 pid-hex 锁内容，持有进程已退出时立即偷锁不等 staleMs，超时文案带 pid/session/存活态
+变更：2026-12-04-pitfall-fixes-hook-lock
+状态：active
+摘要：崩溃残留锁立即被偷；活锁超时给诊断信息
+全文：.sillyspec/changes/archive/2026-12-04-pitfall-fixes-hook-lock/requirements.md#FR-02
+最近确认：970380f08ff2be8df72d58d4356fd8ea98979b06
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-pitfall-fixes-hook-lock:flow:测试绑定FR-02
+  tests: test/quicklog-cli-managed.test.mjs「持有者 pid 已退出的锁立即被偷（不等 staleMs）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-pitfall-fixes-hook-lock
+  status: active
+
+## FR-hooks-019 test/worktree-guard.test.mjs 与 test/quicklog-cli-managed.test.mjs 全绿
+变更：2026-12-04-pitfall-fixes-hook-lock
+状态：active
+摘要：收口实测
+全文：.sillyspec/changes/archive/2026-12-04-pitfall-fixes-hook-lock/requirements.md#FR-03
+最近确认：970380f08ff2be8df72d58d4356fd8ea98979b06
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-pitfall-fixes-hook-lock:flow:测试绑定FR-03
+  tests: test/quicklog-cli-managed.test.mjs | test/worktree-guard.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-pitfall-fixes-hook-lock
+  status: active
+
+## FR-hooks-020 变更提交推送 origin/main 并随 4.0.0 发布
+变更：2026-12-04-pitfall-fixes-hook-lock
+状态：active
+摘要：随版发布
+全文：.sillyspec/changes/archive/2026-12-04-pitfall-fixes-hook-lock/requirements.md#FR-04
+最近确认：970380f08ff2be8df72d58d4356fd8ea98979b06

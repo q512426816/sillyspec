@@ -25,3 +25,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-10-16 | 2026-10-16-title-range-gate | 变更标题强制 10 到 30 字命名 |
 | 2026-11-28 | 2026-11-28-design-file-list-h1-heading | design 文件清单节兼容任意标题层级 |
 | 2026-12-01 | 2026-12-02-land-two-pitfall-fixes | 落库两处坑修与漏交回归测试 |
+| 2026-12-04 | 2026-12-04-pitfall-fixes-hook-lock | 收编两处已落盘坑修复（倒推 B 模式）：brainstorm 期 docs/ 树下数据产物被 wor… |

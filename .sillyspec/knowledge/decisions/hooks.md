@@ -76,3 +76,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/file-guard.js, src/hooks/claude-pre-tool-use.cjs, test/file-guard-write-only.test.mjs
 最近确认：b6e34f4ee39c41dbabcdabd05e3a7a7fa4e49832
 理由：乐观锁的设计初衷（file-guard.js 头注释）是防「Write 整文件覆盖旧快照」——Claude 内置 stale-read 校验只覆盖 Edit，不覆盖 Write；Codex 等引擎连 Edit 校验也没有。但 hook 入口 `claude-pre-tool-use.cjs` 的写前校验面写成了 Write/Edit/MultiEdit 三者全查，与初衷不符：Edit/MultiEdit 的 `old_string` 必须在**当前盘面**唯一匹配才生效，文件变了工具自身就报错，天然自带「快照旧即失败」语义，不需要乐观锁再拦一道。 dogfood 实证的误拦形态：一条消息并行多个 Edit 同一文件时，Post(Edit₁) hook 进程落基线前 Pre(Edit₂) 已跑，按旧基线判 stale-read → exit 2，agent 被迫重读整文件再写；多节文档（design 五节）连续编辑被割裂成 7 次来回。 改法只动 hook 入口一处：写前校验面收窄到 `Write`；Edit/MultiEdit 写前直接放行（零 file-guard 调用），写后 PostToolUse 仍 `recordWrite` 推进基线（Edit 落盘后紧接同文件 Write 基线已是写后内容，不误拦）。库函数 `checkBeforeWrite` 本身是纯函数、不感知工具名，保持不变——「对谁校验」是调用方（hook）的口径。 放弃的方案：① 库函数层按 old_string 内容匹配放行——hook 要读全文做匹配，与工具自身校验重复且引入新失败面；② Pre 阶段对「基线时间戳很新」放行——时间窗判定不安全，真冲突也会被放过。 文件变更清单：`src/hooks/claude-pre-tool-use.cjs`（校验面收窄 + MultiEdit filePaths 回落）、`src/file-guard.js`（仅注释口径）、`test/file-guard-write-only.test.mjs`（新建）、`.sillyspec/docs/sillyspec/modules/hooks.md`（补写入层乐观锁小节——此前模块文档未记载 file-guard 与 post hook）。
+
+## D-hooks-008@v1 2026-12-04-pitfall-fixes-hook-lock——倒推 B 模式收编两处已落盘坑修复，零新增设计： 1. **worktree-guard**（`src/hooks/worktree-guard.js`）：新增
+状态：implemented
+变更：2026-12-04-pitfall-fixes-hook-lock
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-04-pitfall-fixes-hook-lock/design.md
+文件：src/hooks/worktree-guard.js, src/quicklog.js, test/quicklog-cli-managed.test.mjs, test/worktree-guard.test.mjs
+最近确认：970380f08ff2be8df72d58d4356fd8ea98979b06
+理由：倒推 B 模式收编两处已落盘坑修复，零新增设计： 1. **worktree-guard**（`src/hooks/worktree-guard.js`）：新增 `DOCS_DATA_EXTS` 常量，`matchFileWhitelist` 在 `.md` 放行之后追加一条——扩展名命中且路径按 `\`/`/` 切分后包含 `docs` 目录段即放行。只按目录段判定、不看绝对路径前缀，保证跨平台与任意仓根可用。出处坑 `2026-12-03-brainstorm-hook-blocks-csv-write`。 2. **quicklog 文件锁**（`src/quicklog.js`）：新增 `parseLockHolder` / `isPidAlive` 两个模块内辅助，`withFileLock` 在 `EEXIST` 分支解析持有者；偷锁条件从「mtime 超过 staleMs」扩为「或持有者 pid 已退出」；超时错误由内联字符串改为 `timeoutErr()` 工厂，带持有者信息与存活态。探测异常按存活处理（fail-safe），pid 复用撞车退回 mtime 年龄兜底。出处坑 `2026-11-24-sillyspec-push-zero-diagnosis` CLI 锁面余项。
