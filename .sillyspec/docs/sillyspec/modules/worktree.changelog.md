@@ -40,3 +40,4 @@ ql-20260911-030-bad4 | hasUnappliedChanges 无 meta 改保守 true（对齐 dir 
 | 2026-11-30 | 2026-11-30-git-read-failclosed | 门禁读侧 git 失败改不可判定不放行；审计遗留：gitQuiet() // '' 把 git 失败… |
 | 2026-11-30 | 2026-11-30-apply-batch-git | apply 链逐文件 git 调用改批量；审计遗留性能项：worktree-apply.js 六处逐… |
 | 2026-12-03 | 2026-12-03-closeout-guidance-polish | 收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp… |
+| 2026-12-04 | 2026-12-04-cli-defect-fixes | 修复 CLI 四缺陷：错误呈现、提交与归档 |

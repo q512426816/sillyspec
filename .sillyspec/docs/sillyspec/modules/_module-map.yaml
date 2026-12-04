@@ -52,6 +52,7 @@ modules:
     paths:
       - src/handoff.js
       - src/index.js
+      - src/cli-error.js
       - src/command-registry.js
       - src/push.js
       - src/ui-visual.js
@@ -192,6 +193,7 @@ modules:
     paths:
       - src/worktree.js
       - src/worktree-apply.js
+      - src/commit-hint.js
       - src/patch-reanchor.js
       - src/worktree-deps.js
       - src/worktree-policy.js

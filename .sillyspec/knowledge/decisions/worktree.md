@@ -235,3 +235,12 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/git-helper.js, src/worktree-apply.js, test/batch-git-paths.test.mjs
 最近确认：beda31805c89bb3e17d01da7295f54e137509781
 理由：审计遗留性能项：worktree-apply.js 六处逐文件 git（Windows 单 spawn 100-150ms 税）。方案：①三方合并的 base/HEAD 版本读取 → git-helper 新增 `batchCatFileContent`（`cat-file --batch`，stdin 喂 `<ref>:<path>` 列表，按序配对，二进制 Buffer 安全；解析骨架与既有 batchStageBlobSha256 同构）；②manifest 指纹 → 直接换用既有 `batchStageBlobSha256`；③rollback/align 的 checkout → chunkPaths 分块批量 + 整块失败回退逐文件（保 per-file 容错与 error 聚合）；④align (d) 循环的逐文件 status/diff → 循环前批量取 dirty set / diff set，循环内改集合查询。派单列四组；实勘补两处同族（:2586 逐文件 diff 与 :2584 同循环、:682 有现成批量先例）。产出等价是硬约束——每处批量形态都与逐文件版做等价性论证并落测试。
+
+## D-worktree-015@v1 2026-12-04-cli-defect-fixes——四个缺陷各自局部修复，不改架构、不新增运行时状态机。
+状态：implemented
+变更：2026-12-04-cli-defect-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-04-cli-defect-fixes/design.md
+文件：src/cli-error.js, src/commit-hint.js, src/index.js, src/stage-review.js, src/worktree-apply.js, src/wt-commit.js, test/cli-error-format.test.mjs, test/commit-hint.test.mjs, test/stage-review.test.mjs, test/worktree-apply-already-applied.test.mjs, test/wt-commit.test.mjs
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+理由：四个缺陷各自局部修复，不改架构、不新增运行时状态机。①**错误呈现**：把主入口 `main().catch` 的错误格式化抽为可测纯函数 `describeFatalError`（新模块 `src/cli-error.js`），按 `SyntaxError`/模块解析类 `code` 归类为「模块加载失败」并附入口 realpath 与模块包根诊断，业务错误原样输出；`--step` 断言本身不动。②**提交指引**：把「大文件数 → `--pathspec-from-file`」改为逐文件级命令（分块 `git add --` + 同清单 pathspec 级 `git commit`），渲染逻辑抽为 `src/commit-hint.js` 可测。③**归档假阳性**：`apply-manifest.json` 增记 `branch`/`branchTip`；`applyWorktree` 在 meta 有效后先查 manifest——分支已删或 tip 与 manifest 相等即 `alreadyApplied=true, changedFiles=[]` 早退，分支 tip 前进时 patchBase 取 manifest.branchTip（其为祖先时）。④**提交判定**：wt-commit 的 `git commit` 改用 `gitCapture`，成功判定 = exit 0（stderr 纯 warning 不影响），失败取 stderr 的 fatal/error 行。附：⑤`register-stage-review --refresh-hash` 报错文案补 `--from <review.json>` 解法。 **缺陷①根因判定（如实）**：npm shim `/c/nvm4w/nodejs/sillyspec` 是 shell 脚本，`exec node "$basedir_win/node_modules/sillyspec/bin/sillyspec.js"`；`readlink -f` 确认该目录为指向本源码仓的链接，Node 版本两路一致（v24.15.0）。当前同一不匹配命令经两入口实测输出一致（同被 ownership 门拦截），`node --check` 确认 execute/brainstorm 等文件语法正常。因此差异不来自 shim 通道或参数编码，而是两次运行时**被加载的模块内容不同**——高概率是多 agent 并发的写入/编辑竞态（或加载了非当前源码的旧副本），动态 `import` 解析到半写/坏版本抛 `SyntaxError`，而该错误被 `main().catch` 用 `❌ SillySpec 发生错误：` + 原始 ESM loader 栈原样打印，使 agent 误以为 `--step` 业务错误被「伪造」。本轮修的是呈现与诊断面（业务错误不再可能被加载错误冒名、加载错误给出可操作诊断），不改变断言逻辑本身；同一份完好代码下两入口一致性由既有实现保证并加测试锁死。

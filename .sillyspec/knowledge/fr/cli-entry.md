@@ -13924,3 +13924,117 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-12-04-review-pipeline-tiers
   status: active
+
+## FR-cli-entry-743 主入口错误处理区分「模块加载类错误」与「业务错误」，前者友好归类为「模块加载失败」并附入口诊断，后者原样输出
+变更：2026-12-04-cli-defect-fixes
+状态：active
+摘要：模块加载类错误；业务错误不被误归类；入口副本诊断
+全文：.sillyspec/changes/archive/2026-12-04-cli-defect-fixes/requirements.md#FR-01
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-cli-defect-fixes:flow:测试绑定FR-01
+  tests: test/cli-error-format.test.mjs「模块加载类错误归为模块加载失败且业务错误原样输出」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-cli-defect-fixes
+  status: active
+
+## FR-cli-entry-744 worktree apply 成功输出只给逐文件级提交命令，禁止 pathspec-from-file 与目录级 pathspec
+变更：2026-12-04-cli-defect-fixes
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-cli-defect-fixes/requirements.md#FR-02
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-cli-defect-fixes:flow:测试绑定FR-02
+  tests: test/commit-hint.test.mjs「apply 提交指引只含逐文件命令，不含 pathspec-from-file/目录级」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-cli-defect-fixes
+  status: active
+
+## FR-cli-entry-745 apply 写持久 manifest（含 branchTip）；分支已删时二次 apply 与归档未交付面检查判定「无待 apply 面」
+变更：2026-12-04-cli-defect-fixes
+状态：active
+摘要：分支已删；apply 后有新提交
+全文：.sillyspec/changes/archive/2026-12-04-cli-defect-fixes/requirements.md#FR-03
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-cli-defect-fixes:flow:测试绑定FR-03
+  tests: test/worktree-apply-already-applied.test.mjs「manifest 记 branchTip；分支删后 checkOnly/二次 apply 返回空面且 alreadyApplied」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-cli-defect-fixes
+  status: active
+
+## FR-cli-entry-746 wt-commit 以 exit code 判定提交成败，忽略纯 warning stderr，真实失败保留错误
+变更：2026-12-04-cli-defect-fixes
+状态：active
+摘要：warning + exit 0；真实失败
+全文：.sillyspec/changes/archive/2026-12-04-cli-defect-fixes/requirements.md#FR-04
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-cli-defect-fixes:flow:测试绑定FR-04
+  tests: test/wt-commit.test.mjs「exit0+stderr warning 提交成功；非零退出报真实错误」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-cli-defect-fixes
+  status: active
+
+## FR-cli-entry-747 相关新增与既有测试全绿（只跑相关面，不跑全量）
+变更：2026-12-04-cli-defect-fixes
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-04-cli-defect-fixes/requirements.md#FR-05
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-cli-defect-fixes:flow:测试绑定FR-05
+  tests: test/cli-error-format.test.mjs | test/commit-hint.test.mjs | test/stage-review.test.mjs「相关面全绿」 | test/worktree-apply-already-applied.test.mjs | test/wt-commit.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-cli-defect-fixes
+  status: active
+
+## FR-cli-entry-748 register-stage-review --refresh-hash 无既有 review 报错文案给出 --from 正确解法
+变更：2026-12-04-cli-defect-fixes
+状态：active
+摘要：review.json 存在但 marker 无 run
+全文：.sillyspec/changes/archive/2026-12-04-cli-defect-fixes/requirements.md#FR-06
+最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-04-cli-defect-fixes:flow:测试绑定FR-06
+  tests: test/stage-review.test.mjs「refresh-hash 无既有 review 报错文案含 --from 指引」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-04-cli-defect-fixes
+  status: active
