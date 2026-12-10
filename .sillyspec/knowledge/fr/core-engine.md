@@ -6720,3 +6720,55 @@
 - 场景：回归面全绿 — Given 改动落盘；When 跑相关测试文件；Then 全部通过
 全文：.sillyspec/changes/archive/2026-12-04-knowledge-layer-root-shared/requirements.md#FR-05
 最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
+
+## FR-core-engine-353 detectDeclaredOverlaps 枚举跳过 archive 目录下已有正本的变更目录
+变更：2026-12-10-archived-residual-overlap-false-positive
+状态：active
+摘要：归档残留不再报重叠；真活跃变更仍判重叠
+全文：.sillyspec/changes/archive/2026-12-10-archived-residual-overlap-false-positive/requirements.md#FR-01
+最近确认：191a18143c8d842d75703f2576ac733131e72ea8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-archived-residual-overlap-false-positive:flow:测试绑定FR-01
+  tests: test/overlap-detect.test.mjs「归档残留目录不进重叠反查表」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-archived-residual-overlap-false-positive
+  status: active
+
+## FR-core-engine-354 collectForeignDeclaredFiles 的变更清单枚举同样跳过已归档残留
+变更：2026-12-10-archived-residual-overlap-false-positive
+状态：active
+摘要：归档残留不再抢文件；mtime 时效对其余变更照常生效
+全文：.sillyspec/changes/archive/2026-12-10-archived-residual-overlap-false-positive/requirements.md#FR-02
+最近确认：191a18143c8d842d75703f2576ac733131e72ea8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-archived-residual-overlap-false-positive:flow:测试绑定FR-02
+  tests: test/foreign-declared-stale-liveness.test.mjs「归档残留目录不抢文件」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-archived-residual-overlap-false-positive
+  status: active
+
+## FR-core-engine-355 两处判定各有单测覆盖
+变更：2026-12-10-archived-residual-overlap-false-positive
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-10-archived-residual-overlap-false-positive/requirements.md#FR-03
+最近确认：191a18143c8d842d75703f2576ac733131e72ea8
+
+## FR-core-engine-356 既有 overlap-detect 与 foreign-declared 测试不回归
+变更：2026-12-10-archived-residual-overlap-false-positive
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-10-archived-residual-overlap-false-positive/requirements.md#FR-04
+最近确认：191a18143c8d842d75703f2576ac733131e72ea8

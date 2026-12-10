@@ -1001,3 +1001,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/knowledge-scope.js, src/stages/knowledge.js, test/knowledge-layering.test.mjs
 最近确认：6ee8aa2894e758ad79e140ffd67f9ff1fa7f8af0
 理由：平台契约已定稿：知识项目层与通用层的语料根是贡献仓 spec 根下 `shared/<层>/knowledge/`（`backend/app/modules/knowledge/sources.py` 实装）。CLI 侧仍按平台契约定稿前的临时骨架读 `join(specBase, '.layers')`，该目录从未有真实数据，导致本地词面检索与 flow start always 注入完全搜不到上层知识（设计 R-07 登记待联调）。 本变更只改层根默认值：`cmdSearch` 与 `collectLayeredAlwaysKnowledge` 从 `join(specBase, '.layers')` 改为 `join(specBase, 'shared')`，层内结构 `<层>/knowledge` 保持不变，`layersRoot` 显式覆写参数继续优先。同时同步注释与测试夹具口径。平台后端零改动。
+
+## D-core-engine-083@v1 2026-12-10-archived-residual-overlap-false-positive——归档流程的实际形态是「产物复制到 `changes/archive/<名>/`，原目录留作归档前快照」 （且被 git 跟踪），而 overlap-detect
+状态：implemented
+变更：2026-12-10-archived-residual-overlap-false-positive
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-10-archived-residual-overlap-false-positive/design.md
+文件：src/foreign-declared.js, src/overlap-detect.js, test/foreign-declared-stale-liveness.test.mjs, test/overlap-detect.test.mjs
+最近确认：191a18143c8d842d75703f2576ac733131e72ea8
+理由：归档流程的实际形态是「产物复制到 `changes/archive/<名>/`，原目录留作归档前快照」 （且被 git 跟踪），而 overlap-detect.js 头注释的设计假设是「归档=目录移入 archive， 天然退出反查表」——假设与实现脱节，两个枚举面把残留目录当活跃变更： - `overlap-detect.js detectDeclaredOverlaps`：只排除 `archive` 目录本身，逐变更名 不查 archive 正本 → verify-drafts「重叠路由」与 `sillyspec overlap` 对刚归档变更 误报； - `foreign-declared.js collectForeignDeclaredFiles` ② 段：「目录在即视为在途变更」 + 7 天 mtime 时效——刚归档的变更残留 mtime 新鲜逃过时效 → hunk 归属门「跨变更 竞争」误报（2026-12-10 实证：multi-agent-platform 仓 5 个已归档变更的残留目录 全部误报，逐 hunk 核对纯空转）。 修法：两处枚举各加一道「archive 正本在场即跳过」判断（`existsSync(join(changesDir, 'archive', <名>))`），真·活跃变更判定完全不变。选这个方案因为判据与「归档」的 语义单源（archive 目录在场=已收口），比修 mtime 时效（时效是活性信号不是终态 信号，调参治标）更准；不做「归档时顺手删原目录」（动归档流程影响面大，且残留 目录是既有审计形态，另属独立改进）。

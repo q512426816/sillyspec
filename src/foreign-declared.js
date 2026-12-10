@@ -140,6 +140,11 @@ export function collectForeignDeclaredFiles(cwd, currentChangeName, opts = {}) {
     try { changeDirs = readdirSync(changesDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name) } catch {}
     for (const cn of changeDirs) {
       if (cn === currentChangeName || cn === 'archive') continue
+      // 2026-12-10-archived-residual-overlap-false-positive：归档残留退出判定——
+      // 归档流程是「复制到 archive 而非移走原目录」，残留目录的声明 mtime 新鲜
+      // 逃过下方 7 天时效，被当活跃变更抢文件（2026-12-10 实证：5 个已归档变更
+      // 全误报「跨变更竞争」）。archive/<名>/ 正本在场 = 已收口，先于时效跳过。
+      if (existsSync(join(changesDir, 'archive', cn))) continue
       const designPath = join(changesDir, cn, 'design.md')
       if (!existsSync(designPath)) continue
       // 时效：变更目录内最新文件 mtime 超 7 天 → 陈旧（目录 mtime 在 POSIX 上只反映子项增删

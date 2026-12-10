@@ -13,7 +13,7 @@
  *
  * 消费面：sillyspec overlap 仓级查询动词；flow verify-drafts 通过分支的路由 advisory。
  */
-import { readdirSync } from 'fs'
+import { existsSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { loadOwnDeclaredSet } from './foreign-declared.js'
 
@@ -31,6 +31,11 @@ export function detectDeclaredOverlaps({ cwd, specBase } = {}) {
     names = readdirSync(join(base, 'changes'), { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name !== 'archive')
       .map((e) => e.name)
+      // 2026-12-10-archived-residual-overlap-false-positive：归档流程是「复制到
+      // archive 而非移走原目录」——残留目录在场不等于活跃，archive/<名>/ 正本
+      // 在场即已收口，退出反查表（头注释「归档天然退出」的假设按实际流程修正；
+      // 2026-12-10 实证 5 个已归档变更的残留被误报「重叠路由」）。
+      .filter((name) => !existsSync(join(base, 'changes', 'archive', name)))
   } catch {
     return [] // 无 changes/ 目录：零活跃变更
   }

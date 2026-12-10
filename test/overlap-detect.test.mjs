@@ -67,6 +67,21 @@ const { detectDeclaredOverlaps, overlapAdvisoryFor } = await import('../src/over
   const r2 = detectDeclaredOverlaps({ cwd: root })
   assert(r2.length === 0, `重叠方归档后退出判定（实际 ${JSON.stringify(r2)}）`)
 
+  // ── FR-02b 归档退出·复制形态（2026-12-10-archived-residual-overlap-false-positive）──
+  // 归档流程实际是「复制到 archive 而非移走原目录」：残留目录在场 + archive 正本
+  // 在场 = 已归档，必须退出判定（2026-12-10 实证：multi-agent-platform 仓 5 个
+  // 已归档变更的残留目录被 verify-drafts / overlap 误报「重叠路由」）。
+  const E = '2026-12-10-ovl-residual', F = '2026-12-10-ovl-live'
+  seedChange(specBase, E, ['src/main.js']) // 残留目录（归档前快照，声明仍在）
+  seedChange(specBase, F, ['src/main.js']) // 真活跃变更
+  mkdirSync(join(specBase, 'changes', 'archive', E), { recursive: true }) // archive 正本（目录在场即已收口）
+  const r2b = detectDeclaredOverlaps({ cwd: root })
+  const residHit = r2b.some((o) => o.changes.includes(E))
+  assert(!residHit, `归档残留目录（复制形态）不进重叠反查表（实际 ${JSON.stringify(r2b)}）`)
+  // 对照：真活跃变更 F 与 A 的同文件声明照常判重叠（残留排除不误伤活人）。
+  const liveHit = r2b.some((o) => o.file === 'src/main.js' && o.changes.includes(F) && o.changes.includes(A))
+  assert(liveHit, `真活跃变更重叠照常检出（实际 ${JSON.stringify(r2b)}）`)
+
   // ── FR-03 动词：有重叠 ──
   const B2 = '2026-10-28-ovl-b2'
   seedChange(specBase, B2, ['src/main.js'])

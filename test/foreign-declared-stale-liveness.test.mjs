@@ -123,6 +123,25 @@ console.log('=== foreign-declared 活性收敛（坑 foreign-declared-stale-nois
   writeFileSync(join(d, 'src', 'a.js'), 'v2 dirty\n')
   assert(!collectForeignDeclaredFiles(d, 'quick-self').has('src/a.js'), '自身会话声明本就不进 foreign（回归）')
 }
+// 9. 归档残留退出判定（2026-12-10-archived-residual-overlap-false-positive）
+// 归档流程是「复制到 archive 而非移走原目录」——残留目录声明 mtime 新鲜逃过 7 天
+// 时效，被当活跃变更抢文件（2026-12-10 实证：5 个已归档变更全误报「跨变更竞争」）。
+// archive 正本在场 = 已收口，枚举即跳过；无正本的变更照常参与（两层过滤叠加）。
+{
+  const d = makeRepo()
+  // 残留变更：声明 src/a.js（mtime 新鲜）+ archive 正本在场 → 应被排除
+  writeChangeWithDesign(d, '2026-12-10-archived-residual', ['src/a.js'])
+  mkdirSync(join(d, '.sillyspec', 'changes', 'archive', '2026-12-10-archived-residual'), { recursive: true })
+  // 对照变更：声明 src/b.js、无 archive 正本 → 照常进 foreign（dirty 保活）
+  writeChangeWithDesign(d, '2026-12-10-live-change', ['src/b.js'])
+  writeFileSync(join(d, 'src', 'a.js'), 'v2 dirty\n')
+  writeFileSync(join(d, 'src', 'b.js'), 'v2 dirty\n')
+  const m = collectForeignDeclaredFiles(d, 'my-change')
+  assert(!m.get('src/a.js')?.includes('2026-12-10-archived-residual'),
+    '归档残留目录（archive 正本在场）不抢文件——fresh mtime 也跳过')
+  assert(m.get('src/b.js')?.includes('2026-12-10-live-change'),
+    '无 archive 正本的活跃变更声明照常保留（排除不误伤）')
+}
 
 for (const d of tmpRoots) { try { rmSync(d, { recursive: true, force: true }) } catch {} }
 console.log(`\n${'='.repeat(50)}`)
