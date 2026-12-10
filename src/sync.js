@@ -20,7 +20,7 @@ import { shouldKeepLocal, readBaseHashes, KEEP_REASON_LABEL } from './spec-sync-
 import { openDatabase } from './db-engine.js';
 import { PLATFORM_MANAGED_FILENAME, QUICK_SID_RE } from './run/shared.js';
 import { syncSpecTree } from './spec-sync.js';
-import { lookupDeletedLedger } from './deleted-ledger.js';
+import { lookupDeletedLedger, appendDeletedLedger } from './deleted-ledger.js';
 import { bindSyncNoiseFromCwd, syncConnectionWarn, isConnectionClassStatus, noteSyncSuccess, syncChangeDeletedLog, syncChangeDeletedWarn, noteChangeDeletedResolved, syncSelfHealWarn } from './sync-noise.js';
 
 // sync 是 best-effort（网络失败只 warn）：平台指针失效时不抛，跳过平台、回退本地。
@@ -794,10 +794,28 @@ export class SyncManager {
         // _apply_cli_tombstone 收敛 location。台账无此名（从未存在，如 --change 打错字）
         // 不发——误发会把平台同名真变更软删。quick 会话豁免（与 tombstoneDue 同口径）。
         if (!QUICK_SID_RE.test(changeName)) {
-          const ledger = lookupDeletedLedger(safePlatformSpecDir(this.cwd) || join(this.cwd, '.sillyspec'), changeName);
+          const ledgerSpecDir = safePlatformSpecDir(this.cwd) || join(this.cwd, '.sillyspec');
+          const ledger = lookupDeletedLedger(ledgerSpecDir, changeName);
           if (ledger && (ledger.status === 'deleted' || ledger.status === 'archived')) {
             const pushed = await this._pushLedgerTombstone(changeName, ledger, { signal: opts.signal });
             return { synced: 0, errors: [], ledgerTombstone: pushed ? 'pushed' : 'best-effort-failed' };
+          }
+          // 归档目录兜底（2026-12-10-archive-dir-tombstone-fallback）：台账未命中时，归档目录
+          // 在场即「已归档」的本地事实——推断 archived 终态补推并补写台账（下次直接命中台账
+          // 分支，不重复推断）。目录不在则维持原错误：从未存在/打错字的变更不被误发墓碑
+          // （与台账分支同护栏）。平台评审流程产生、未走本机 unregisterChange 的变更由此覆盖。
+          const archivedDir = join(specBase, 'changes', 'archive', changeName);
+          if (existsSync(archivedDir)) {
+            let at;
+            try {
+              const st = statSync(archivedDir);
+              const bt = st.birthtime && st.birthtime.getTime() > 0 ? st.birthtime : st.mtime;
+              at = bt.toISOString();
+            } catch { at = new Date().toISOString(); }
+            appendDeletedLedger(ledgerSpecDir, changeName, 'archived', at);
+            console.log(`[sync] 台账无记录但归档目录在场，按目录推断 archived 终态补推: ${changeName}`);
+            const pushed = await this._pushLedgerTombstone(changeName, { name: changeName, status: 'archived', at }, { signal: opts.signal });
+            return { synced: 0, errors: [], ledgerTombstone: pushed ? 'pushed' : 'best-effort-failed', inferredFromArchiveDir: true };
           }
         }
         console.warn(`[sync] 变更无进度数据 (无活跃进度): ${changeName}`);

@@ -172,6 +172,46 @@ test('FR-02: archived 终态行清除后补推 archived 墓碑', async (t) => {
   assert.equal(posts[0].body.changes[0].status, 'archived', '载荷携带 archived 终态')
 })
 
+test('FR-01/FR-02: 台账缺失但归档目录在场时按目录补推 archived 墓碑', async (t) => {
+  const cwd = makePlatformCwd('fr2-dir')
+  t.after(() => cleanupProject(cwd))
+  const CN = '2026-12-10-ghost-archived-dir'
+  // 只造归档目录：无 DB 行、无台账记录（平台评审流程产生、未走本机 unregisterChange 的形态）
+  const archivedDir = join(cwd, '.sillyspec', 'changes', 'archive', CN)
+  mkdirSync(archivedDir, { recursive: true })
+  writeFileSync(join(archivedDir, 'design.md'), '# design\n', 'utf8')
+
+  posts.length = 0
+  const sm = new SyncManager(cwd)
+  const r = await sm.sync(CN, { manual: true })
+  assert.deepEqual(r.errors, [], '目录推断分支返回零 errors')
+  assert.equal(r.ledgerTombstone, 'pushed', '墓碑已推送')
+  assert.equal(r.inferredFromArchiveDir, true, '返回目录推断标记')
+  assert.equal(posts.length, 1, '恰一笔 progress POST')
+  assert.equal(posts[0].body.changes[0].status, 'archived', '载荷携带 archived 终态')
+  assert.equal(posts[0].body.changes[0].current_stage, 'archive', '合成载荷 current_stage=archive')
+  const hit = lookupDeletedLedger(join(cwd, '.sillyspec'), CN)
+  assert.equal(hit && hit.status, 'archived', '目录推断后补写 archived 台账行（防重复推断）')
+
+  // 第二次调用：台账已补写 → 走台账分支，不再返回目录推断标记
+  posts.length = 0
+  const r2 = await sm.sync(CN, { manual: true })
+  assert.deepEqual(r2.errors, [])
+  assert.equal(r2.inferredFromArchiveDir, undefined, '台账命中后不再走目录推断')
+  assert.equal(posts.length, 1, '第二次仍恰一笔 POST（幂等）')
+})
+
+test('FR-02: 目录与台账均缺失时不推断、不发墓碑', async (t) => {
+  const cwd = makePlatformCwd('fr2-absent')
+  t.after(() => cleanupProject(cwd))
+  posts.length = 0
+  const sm = new SyncManager(cwd)
+  const r = await sm.sync('2026-12-10-never-archived-dir', { manual: true })
+  assert.ok(r.errors.length > 0, '无任何存档证据返回 errors（非假成功）')
+  assert.match(r.errors[0], /变更无进度数据/, '错误信息可见')
+  assert.equal(posts.length, 0, '未发起墓碑 POST')
+})
+
 test('FR-02/FR-04: never-existed 无台账不发墓碑；quick-* 豁免', async (t) => {
   const cwd = makePlatformCwd('fr2-never')
   t.after(() => cleanupProject(cwd))

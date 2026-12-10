@@ -1479,3 +1479,79 @@ created_at: 2026-09-22T09:42:59.537Z
 - 场景：主路径 — Given post-apply 形态、`sillyspec/<change>` 分支与审计 tag 均不可解析、`runtimeRoot` 为空；When reconci
 全文：.sillyspec/changes/archive/2026-11-30-failsoft-undef-fixes/requirements.md#FR-05
 最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
+
+## FR-sync-085 DB 无行且台账无记录、归档目录在场时，platform sync --change 合成 archived 终态补推成功并输出目录推断提示，退出码 0
+变更：2026-12-10-archive-dir-tombstone-fallback
+状态：active
+摘要：归档目录在场兜底补推；quick 会话豁免
+全文：.sillyspec/changes/archive/2026-12-10-archive-dir-tombstone-fallback/requirements.md#FR-01
+最近确认：3c025461318656f87b4930809fa8064cda8b5382
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-archive-dir-tombstone-fallback:flow:测试绑定FR-01
+  tests: test/deleted-ledger.test.mjs「FR-01/FR-02: 台账缺失但归档目录在场时按目录补推 archived 墓碑」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-archive-dir-tombstone-fallback
+  status: active
+
+## FR-sync-086 DB 无行、台账无记录、归档目录也不在场时，维持「变更无进度数据」错误，不发墓碑
+变更：2026-12-10-archive-dir-tombstone-fallback
+状态：active
+摘要：无任何存档证据
+全文：.sillyspec/changes/archive/2026-12-10-archive-dir-tombstone-fallback/requirements.md#FR-02
+最近确认：3c025461318656f87b4930809fa8064cda8b5382
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-archive-dir-tombstone-fallback:flow:测试绑定FR-02
+  tests: test/deleted-ledger.test.mjs「FR-02: 目录与台账均缺失时不推断、不发墓碑」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-archive-dir-tombstone-fallback
+  status: active
+
+## FR-sync-087 新增测试覆盖两条分支（目录在场补推 / 目录缺席不补推），变更测试面全绿
+变更：2026-12-10-archive-dir-tombstone-fallback
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-10-archive-dir-tombstone-fallback/requirements.md#FR-03
+最近确认：3c025461318656f87b4930809fa8064cda8b5382
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-archive-dir-tombstone-fallback:flow:测试绑定FR-03
+  tests: test/deleted-ledger.test.mjs「FR-01/FR-02: 台账缺失但归档目录在场时按目录补推 archived 墓碑」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-archive-dir-tombstone-fallback
+  status: active
+
+## FR-sync-088 现有 deleted-ledger / rename-ledger 墓碑测试不回归
+变更：2026-12-10-archive-dir-tombstone-fallback
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-10-archive-dir-tombstone-fallback/requirements.md#FR-04
+最近确认：3c025461318656f87b4930809fa8064cda8b5382
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-archive-dir-tombstone-fallback:flow:测试绑定FR-04
+  tests: test/deleted-ledger.test.mjs「FR-02: 行被外部清除后 sync 补推 deleted 墓碑（合成载荷）」 | test/rename-ledger-tombstone.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-archive-dir-tombstone-fallback
+  status: active

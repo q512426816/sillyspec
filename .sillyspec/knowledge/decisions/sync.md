@@ -100,3 +100,12 @@
 文件：src/commit-guard.js, src/index.js, src/run/command.js, src/run/complete-handlers.js, src/sync-noise.js, src/verify-postcheck.js, test/auto-done-no-output.test.mjs, test/sync-noise-bind-root.test.mjs
 最近确认：aa1ebadbc69e9de91797350136d6e41f4a6be645
 理由：2026-11-30 全仓审计（ESLint 机械扫描 + 主控逐条读码核验）确认 6 处同族缺陷：1 处 `const` 回归（`65a0dd05` 修 `--output --done` 污染时把 `outputText` 改成 const，未同步下方 `:2236` 的合成分支赋值 → `run auto --done` 省略 `--output` 必抛 TypeError）；4 处未声明标识符被 fail-soft catch 吞成静默降级/死功能（`appendFileSync`/`existsSync`/`sb`/`cwd`）；1 处 `commit-guard.js` stdio 键重复残留（无功能影响）。全部按最小修法：const→let、导入补齐、标识符改为函数签名内正确变量（`specBase`/`dir`）、删重复行。不改任何门禁语义、不改 catch 结构——修的是「不该进 catch 的 ReferenceError」，不是「catch 太宽」。
+
+## D-sync-012@v1 2026-12-10-archive-dir-tombstone-fallback——在 `src/sync.js` 的 `SyncManager.sync()` 中，`progressData === null`（DB 行缺失）分支现有逻辑是：
+状态：implemented
+变更：2026-12-10-archive-dir-tombstone-fallback
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-10-archive-dir-tombstone-fallback/design.md
+文件：src/sync.js, test/deleted-ledger.test.mjs
+最近确认：3c025461318656f87b4930809fa8064cda8b5382
+理由：在 `src/sync.js` 的 `SyncManager.sync()` 中，`progressData === null`（DB 行缺失）分支现有逻辑是：先查删除台账，命中终态则 `_pushLedgerTombstone` 补推；未命中即报「变更无进度数据」。本变更在台账未命中与报错之间插入一层兜底：检查 `<specBase>/changes/archive/<名>/` 目录是否在场（quick 会话沿用既有豁免），在场则用目录 birthtime/mtime 构造 `{name, status:'archived', at}` 推断记录，补写删除台账后复用 `_pushLedgerTombstone` 推送。补写台账使后续调用直接命中台账分支，避免重复推断。选此方案是因为目录存在性是本地最可靠的归档事实信号，且复用既有墓碑推送路径，零新增端点契约。
