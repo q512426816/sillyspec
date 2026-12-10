@@ -602,3 +602,62 @@ created_at: 2026-10-15T01:33:02.911Z
 摘要：发布核验；认证失效
 全文：.sillyspec/changes/archive/2026-12-01-release-4000/requirements.md#FR-05
 最近确认：40abcf92406e5352a56d546fc9446e1272984c60
+
+## FR-release-029 package.json 与 package-lock.json 版本 4.0.0 → 4.0.1，R5 锚同步
+变更：2026-12-10-release-401
+状态：active
+摘要：版本面升级
+全文：.sillyspec/changes/archive/2026-12-10-release-401/requirements.md#FR-01
+最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-release-401:flow:测试绑定FR-01
+  tests: test/quick-retired.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-release-401
+  status: active
+
+## FR-release-030 CHANGELOG.md 新增 4.0.1 条目，覆盖 4.0.0 发版后的功能类变更
+变更：2026-12-10-release-401
+状态：active
+摘要：发布记录补录
+全文：.sillyspec/changes/archive/2026-12-10-release-401/requirements.md#FR-02
+最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
+
+## FR-release-031 quick-retired 测试绿、lint 绿、npm pack --dry-run 正常
+变更：2026-12-10-release-401
+状态：active
+摘要：发布门
+全文：.sillyspec/changes/archive/2026-12-10-release-401/requirements.md#FR-03
+最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-10-release-401:flow:测试绑定FR-03
+  tests: test/quick-retired.test.mjs「全量」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-10-release-401
+  status: active
+
+## FR-release-032 提交并经 sillyspec push 推送 origin/main
+变更：2026-12-10-release-401
+状态：active
+摘要：提交推送
+全文：.sillyspec/changes/archive/2026-12-10-release-401/requirements.md#FR-04
+最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
+
+## FR-release-033 npm publish 4.0.1 被 registry 接收并留回执
+变更：2026-12-10-release-401
+状态：active
+摘要：发布核验
+全文：.sillyspec/changes/archive/2026-12-10-release-401/requirements.md#FR-05
+最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
