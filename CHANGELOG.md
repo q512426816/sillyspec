@@ -2,6 +2,42 @@
 
 本文件记录 sillyspec 各发布版本的变更内容。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。条目源自各已归档变更的提交（Conventional Commits），括号内为来源变更名（`.sillyspec/changes/archive/` 下同名目录）或提交短哈希，可逐条对账。
 
+## [4.0.1] - 2026-12-10
+
+> 上一发布 [4.0.0]（2026-12-01）。本版累积 41 个提交（功能类约 24 条），以缺陷修复与评审/知识库能力增强为主。
+
+### Added
+
+- **评审双视角与三档化**：S3 评审改双视角并联与分歧复核（A 视角=设计机制×现有代码，B 视角=四件套横向对账），两路各写 `review-A/B.json`、合并标 `lens`、verdict 取严（`2026-12-04-s3-dual-lens-review`）；轻量评审 L0/L1/L2 三档化与误报收敛（`2026-12-04-review-pipeline-tiers`）；review.json 契约新增 `reviewScope` 覆盖面字段与增量通过警示（`2026-12-04-review-speed-transparency`）
+- **知识库三层分层**：CLI 支持 `--spec-dir` 共享子树与悬空拦截、向量跨层 `layer` 标注、蒸馏 shared/global 守卫（`2026-12-03-knowledge-layering`）
+- **收口与勾选面指引防错收敛**：蒸馏落库指引追加核对与释义、task tick 自动填候选交付面、checkpoint git 调用超时重试、验收清单行为类契约折叠（`2026-12-03-closeout-guidance-polish`）
+- **flow done 终态行按归档落库实态渲染**：repo 未落库显示「已归档（半态）」不再假成功（`2026-12-01-flow-done-archive-landing-semantics`）
+- **flow reject 补平台终态上行**：rejected 目录态补推，平台镜像不再滞留旧阶段（`2026-12-01-flow-reject-platform-sync`）
+
+### Fixed
+
+- **sync：归档目录在场时推断 archived 终态补推**——台账缺失的已归档变更平台状态可补传（`2026-12-10-archive-dir-tombstone-fallback`）
+- **overlap：已归档残留目录退出重叠与竞争判定**——两处枚举跳过 archive 正本在场的变更（`2026-12-10-archived-residual-overlap-false-positive`）
+- **knowledge：层词面检索与 always 注入根对齐 shared 子树**——去除 `.layers` 临时骨架，目录缺席仍静默跳过（`2026-12-04-knowledge-layer-root-shared`）
+- **hooks / quicklog 两坑**：`docs/` 树下数据产物 `.csv/.xlsx/.json` 等放行（代码树仍走阶段门）；文件锁持有者 pid 探测——死锁即时回收、超时文案带 `pid/session/存活态`（`2026-12-04-pitfall-fixes-hook-lock`）
+- **CLI 四缺陷**：错误呈现归类、apply 提交指引逐文件化、归档已 apply 判定、wt-commit exit-code 判定（`2026-12-04-cli-defect-fixes`）
+- **hooks 乐观锁写前校验收窄到 Write**：Edit/MultiEdit 不再被并行会话的 stale-read 连环误拦，MultiEdit 真实 payload 下 worktree-guard 误拦同修（`2026-12-03-file-guard-write-only`）
+- **archive 收尾提示按 doc_tracking 实态分支**：platform/never 改不入库说明，repo 按暂存实态分措辞（`2026-12-01-archive-epilogue-doctracking`）
+- contract-reconcile `@path` 捕获遇全角标点截断，不再吞整段误报文件不存在（`4a5d2191`）；change-list design 文件清单自查改 `keepSillyspecDocs`，纯模块文档变更不再恒空集（`1427d54c`）
+
+### Performance
+
+- knowledge-graph 图谱缓存去 TTL，改指纹+版本两闸并在归档后 detached 预构建（`2026-12-02-knowledge-graph-cache-no-ttl`）
+
+### Docs & Chore
+
+- 补平台 git 包装层「工作区状态采集失败」坑档（`4aa0852e`）；module-map 补录 `src/knowledge-graph-warm.js`（`655ada92`）
+- 清理本仓知识库跨仓污染（P0 止血）——删平台项目登记/文档/知识文件，graph project 8→1（`2026-12-01-knowledge-decontam`）
+
+### Tests
+
+- closeout 夹具 Windows EPERM 竞态修复（`26a1d5a1`）；design-coverage 用例注册修复（`cf38e755`）；autocheck 回归测试补入库（`d9a9c774`）；land-leftover 入库前置（`2026-12-01-land-leftover-archive-hint-adapt`）
+
 ## [4.0.0] - 2026-12-01
 
 > 上一发布 [3.34.11]（2026-11-25）。本版累积 103 个功能类变更（54 fix / 15 perf / 8 feat / 7 test / 6 docs / 12 chore / 1 refactor）。
@@ -107,5 +143,6 @@
 
 - 版本面最小升级（3.34.10→3.34.11），无功能变更（`2026-11-25-release-3411`）。
 
+[4.0.1]: https://www.npmjs.com/package/sillyspec/v/4.0.1
 [4.0.0]: https://www.npmjs.com/package/sillyspec/v/4.0.0
 [3.34.11]: https://www.npmjs.com/package/sillyspec/v/3.34.11
