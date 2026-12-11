@@ -148,3 +148,4 @@
 | 2026-12-03 | 2026-12-03-knowledge-layering | 知识库三层分层CLI支持与本地检索叠加 |
 | 2026-12-04 | 2026-12-04-review-pipeline-tiers | 轻量评审三档化与误报收敛 |
 | 2026-12-04 | 2026-12-04-cli-defect-fixes | 修复 CLI 四缺陷：错误呈现、提交与归档 |
+| 2026-12-11 | 2026-12-11-cross-repo-probe-attribution | 跨仓探测只点名可归属本变更的仓。 |

@@ -160,3 +160,5 @@
 | 2026-12-04 | 2026-12-04-cli-defect-fixes | 修复 CLI 四缺陷：错误呈现、提交与归档 |
 | 2026-12-04 | 2026-12-04-knowledge-layer-root-shared | 知识分层 CLI 读取根对齐 shared 子树 |
 | 2026-12-10 | 2026-12-10-archived-residual-overlap-false-positive | 已归档残留目录退出重叠与竞争误报判定（两处枚举跳过 archive 正本在场的变更） |
+| 2026-12-11 | 2026-12-11-checkpoint-tracked-ignored | 影子存档兼容被忽略目录下已跟踪文件。 |
+| 2026-12-11 | 2026-12-11-cross-repo-probe-attribution | 跨仓探测只点名可归属本变更的仓。 |
