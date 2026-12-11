@@ -356,6 +356,28 @@ test('无清单段 + 注册跨仓有交付 → 窗口探测点名（advisory 不
   }
 })
 
+test('注册跨仓仅外来未提交脏改动 → 探测零输出（attribution 过滤，2026-12-11）', () => {
+  const cwd = makeRepo({ repos: true })
+  const lib = FIXTURE_REPOS.get(cwd)
+  const change = '2026-12-11-tefc-probe-foreign-only'
+  const specBase = join(cwd, '.sillyspec')
+  try {
+    assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', '外来脏改动探测零输出\n成功标准：\n- 不点名无关仓', '--autopilot']).status, 0)
+    // 他侧未提交脏文件：无带变更名提交（零 token 命中）——不构成交付证据
+    writeFileSync(join(lib, 'foreign-dirty.txt'), 'foreign\n')
+    fillDocs(specBase, change) // 刻意不写文件变更清单
+    tickTasks(specBase, cwd, change)
+    writeReviewFixture(specBase, cwd, change)
+    const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
+    assert.equal(s2.status, 0, `探测不阻断: ${s2.stdout}\n${s2.stderr}`)
+    assert.doesNotMatch(`${s2.stdout}\n${s2.stderr}`, /注册跨仓窗口内有交付改动/, '外来脏改动不点名')
+  } finally {
+    const lib2 = FIXTURE_REPOS.get(cwd)
+    if (lib2) rmSync(lib2, { recursive: true, force: true })
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
 test('无清单段 + 注册跨仓零改动 → 探测零输出', () => {
   const cwd = makeRepo({ repos: true })
   const change = '2026-10-19-tefc-probe-quiet'

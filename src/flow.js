@@ -2609,6 +2609,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
                   crossBaselines: (st && st.cross_baselines && typeof st.cross_baselines === 'object') ? st.cross_baselines : null,
                 })
                 if (!actual || actual.degradedReason) continue
+                // 2026-12-11-cross-repo-probe-attribution：探测只点名可归属本变更的仓——零 token
+                // 命中的全窗口回退（他侧未提交脏文件）不构成交付证据，消噪（verify 侧对账不受影响）。
+                if (actual.attributed === false) continue
                 const files = filterDeliverableFiles(actual.files || [])
                   .filter((f) => !isToolGovernancePath(f))
                 if (files.length > 0) probeHits.push({ key: repoKey, count: files.length })

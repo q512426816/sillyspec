@@ -6836,3 +6836,86 @@
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-11-checkpoint-tracked-ignored/requirements.md#FR-04
 最近确认：988b22d0ef0fb3c186a24d4a3befe515c141520d
+
+## FR-core-engine-361 collectRepoActual 返回值新增 attributed 布尔字段，各锚点档按上述语义取值
+变更：2026-12-11-cross-repo-probe-attribution
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-cross-repo-probe-attribution/requirements.md#FR-01
+最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-cross-repo-probe-attribution:flow:测试绑定FR-01
+  tests: test/thin-empty-face-crosscheck.test.mjs「注册跨仓仅外来未提交改动 → 探测零输出（attribution 过滤）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-cross-repo-probe-attribution
+  status: active
+
+## FR-core-engine-362 flow done 未标注跨仓探测跳过 attributed=false 的仓，外来未提交脏文件不再告警
+变更：2026-12-11-cross-repo-probe-attribution
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-cross-repo-probe-attribution/requirements.md#FR-02
+最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-cross-repo-probe-attribution:flow:测试绑定FR-02
+  tests: test/thin-empty-face-crosscheck.test.mjs「注册跨仓仅外来未提交改动 → 探测零输出（attribution 过滤）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-cross-repo-probe-attribution
+  status: active
+
+## FR-core-engine-363 带变更名 token 的跨仓交付仍照常点名（2026-10-19-undeclared-cross-repo-probe 行为不回归）
+变更：2026-12-11-cross-repo-probe-attribution
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-cross-repo-probe-attribution/requirements.md#FR-03
+最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-cross-repo-probe-attribution:flow:测试绑定FR-03
+  tests: test/thin-empty-face-crosscheck.test.mjs「无清单段 + 注册跨仓有交付 → 窗口探测点名（advisory 不阻断）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-cross-repo-probe-attribution
+  status: active
+
+## FR-core-engine-364 新增回归用例覆盖「仅外来脏改动零告警」与「token 交付仍点名」，相关 node:test 全绿
+变更：2026-12-11-cross-repo-probe-attribution
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-cross-repo-probe-attribution/requirements.md#FR-04
+最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-cross-repo-probe-attribution:flow:测试绑定FR-04
+  tests: test/cross-repo-baseline-anchor.test.mjs「全部用例」 | test/thin-empty-face-crosscheck.test.mjs「全部用例」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-cross-repo-probe-attribution
+  status: active
+
+## FR-core-engine-365 只改 cross-repo-reconcile.js、flow.js 与测试
+变更：2026-12-11-cross-repo-probe-attribution
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-cross-repo-probe-attribution/requirements.md#FR-05
+最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2

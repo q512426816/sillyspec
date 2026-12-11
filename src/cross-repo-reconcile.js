@@ -192,7 +192,7 @@ function collectStatusInto(repoPath, union) {
  * @returns {{ repo: string, repoPath: string|null,
  *   anchor: { source: 'reviews-range'|'head~1-window'|'head-uncommitted-window'|'degraded',
  *             base: string|null, head: string|null, label: string },
- *   files: string[], degradedReason: string|null }}
+ *   files: string[], degradedReason: string|null, attributed: boolean }}
  *   degradedReason 非空时 anchor.source='degraded'、files=[]；files 为原始集（**不做**
  *   filterDeliverableFiles 过滤——过滤归调用方，verify 侧现行过滤保持在 reconcile 内）。
  *   纯读 fail-soft：任何异常 → degraded 形态返回（degradedReason=`内核采集异常: <msg首行>`），
@@ -208,7 +208,7 @@ export function collectRepoActual({ repoKey, specBase, cwd, runtimeRoot = null, 
     } catch { /* local.yaml 不可读 → 空注册表 → 落「未注册」degraded */ }
     const rawPath = registry.get(repoKey)
     if (!rawPath) {
-      return { repo: repoKey, repoPath: null, anchor: degradedAnchor(), files: [],
+      return { repo: repoKey, repoPath: null, anchor: degradedAnchor(), files: [], attributed: false,
         degradedReason: `repo key「${repoKey}」未在 local.yaml repos 注册——跨仓对账不可达，请人工到对应仓核对` }
     }
 
@@ -218,7 +218,7 @@ export function collectRepoActual({ repoKey, specBase, cwd, runtimeRoot = null, 
       // degradedReason 不嵌绝对路径（2026-10-19-cross-repo-face-tool-filter，平台评审 P2）：
       // 该文案会随 change-patch.json 冻结并透出到平台资产卡，本机布局属环境信息不外泄；
       // repoPath 仍留在返回值供本机诊断使用。
-      return { repo: repoKey, repoPath, anchor: degradedAnchor(), files: [],
+      return { repo: repoKey, repoPath, anchor: degradedAnchor(), files: [], attributed: false,
         degradedReason: `注册路径不可达（local.yaml repos.${repoKey} 的注册值在本机不存在）——请人工到对应仓核对` }
     }
 
@@ -228,7 +228,7 @@ export function collectRepoActual({ repoKey, specBase, cwd, runtimeRoot = null, 
       if (range) {
         const union = new Set(range.files)
         collectStatusInto(repoPath, union) // 未提交尾巴并入；status 失败不降级（A 档由锡点区间确立）
-        return { repo: repoKey, repoPath, anchor: range.anchor, files: [...union].sort(), degradedReason: null }
+        return { repo: repoKey, repoPath, anchor: range.anchor, files: [...union].sort(), degradedReason: null, attributed: true }
       }
     }
 
@@ -261,7 +261,7 @@ export function collectRepoActual({ repoKey, specBase, cwd, runtimeRoot = null, 
             collectStatusInto(repoPath, union2)
             return { repo: repoKey, repoPath,
               anchor: { source: 'worktree-baseline-window', base, head: null, label: `跨仓 worktree baseline 窗口（base=${base.slice(0, 8)}…HEAD+工作树；多笔提交全覆盖）` },
-              files: [...union2].sort(), degradedReason: null }
+              files: [...union2].sort(), degradedReason: null, attributed: true }
           }
         }
       }
@@ -316,7 +316,10 @@ export function collectRepoActual({ repoKey, specBase, cwd, runtimeRoot = null, 
         return { repo: repoKey, repoPath,
           anchor: { source: 'flow-start-baseline', base: _blSha, head: null,
             label: `flow-start 跨仓基线窗口（base=${_blSha.slice(0, 8)}…HEAD+工作树${_tokenHit ? '；token 归因命中（窗口内含变更名提交为主面）' : '；零 token 命中回退全窗口（并行噪音可见）'}）` },
-          files: [...union3].sort(), degradedReason: null }
+          files: [...union3].sort(), degradedReason: null,
+          // 2026-12-11-cross-repo-probe-attribution：零 token 命中的全窗口回退是「并行噪音可见」
+          // 语义（verify 侧仍消费 files），但归因不确定——探测侧据此消噪。
+          attributed: _tokenHit }
       }
     }
 
@@ -331,19 +334,19 @@ export function collectRepoActual({ repoKey, specBase, cwd, runtimeRoot = null, 
       collectStatusInto(repoPath, union)
       return { repo: repoKey, repoPath,
         anchor: { source: 'head~1-window', base: null, head: null, label: 'HEAD~1..HEAD 最近提交窗口（降级——无可用 reviews）' },
-        files: [...union].sort(), degradedReason: null }
+        files: [...union].sort(), degradedReason: null, attributed: false }
     }
     if (collectStatusInto(repoPath, union)) {
       return { repo: repoKey, repoPath,
         anchor: { source: 'head-uncommitted-window', base: null, head: null, label: 'HEAD 未提交窗口（降级——无可用 diff 锚）' },
-        files: [...union].sort(), degradedReason: null }
+        files: [...union].sort(), degradedReason: null, attributed: false }
     }
 
     // 5) degraded：diff 与 status 双源失败合并判定（不拆「非 git 仓」——形态不可区分，G4）
-    return { repo: repoKey, repoPath, anchor: degradedAnchor(), files: [],
+    return { repo: repoKey, repoPath, anchor: degradedAnchor(), files: [], attributed: false,
       degradedReason: '该仓 git 不可用/非仓库（diff 与 status 双失败）' }
   } catch (e) {
-    return { repo: repoKey, repoPath: null, anchor: degradedAnchor(), files: [],
+    return { repo: repoKey, repoPath: null, anchor: degradedAnchor(), files: [], attributed: false,
       degradedReason: `内核采集异常: ${String((e && e.message) || e).split('\n')[0]}` }
   }
 }

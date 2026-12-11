@@ -1019,3 +1019,12 @@ supersedes：无（L3 从未落地，无可取代物）
 文件：src/checkpoint.js, test/checkpoint-tick-scope.test.mjs
 最近确认：988b22d0ef0fb3c186a24d4a3befe515c141520d
 理由：根因：`collectSnapshotPaths` 用 `git check-ignore` 过滤路径，但 check-ignore 默认查 index——已跟踪文件即使命中 .gitignore 规则也不上报，于是「已跟踪且位于忽略目录下」的路径留在候选面；随后 `git add -A -- <路径>` 被 git 以 "paths are ignored" 拒绝，异常被 fail-open 吞成 `git-error`，影子存档整体跳过。 修复：给 `createCheckpoint` 的分块 add 加 `-f`。安全性论证：候选面在 add 前已由 `diff HEAD ∪ ls-files --others --exclude-standard` 收集并经 check-ignore 过滤——未跟踪且被忽略的文件根本不在列表里；`-f` 只影响列表内路径，即只放行「已跟踪」文件（含忽略目录下的已跟踪修改），不扩大实际入快照面。硬排除清单（node_modules / .env* / .sillyspec/.runtime 等）的 reset 步骤保持不变，仍是第二道防线。
+
+## D-core-engine-085@v1 2026-12-11-cross-repo-probe-attribution——问题：`flow done` 的「未标注跨仓交付窗口探测」对每张注册仓调用 `collectRepoActual`，而 `flow-start-baseline
+状态：implemented
+变更：2026-12-11-cross-repo-probe-attribution
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-11-cross-repo-probe-attribution/design.md
+文件：src/cross-repo-reconcile.js, src/flow.js, test/thin-empty-face-crosscheck.test.mjs
+最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2
+理由：问题：`flow done` 的「未标注跨仓交付窗口探测」对每张注册仓调用 `collectRepoActual`，而 `flow-start-baseline` 档在「零 token 命中」时按既有设计回退全窗口（含未提交脏文件）——并行会话留在注册仓的无关改动被当成交付面点名（2026-12-11 实证：sillyspec 工具仓 3 个他侧脏文件）。 做法：在 `collectRepoActual` 返回值新增机器可读的 `attributed` 布尔标记（reviews-range / worktree-baseline-window 天然属于本变更 → true；flow-start-baseline 取 token 命中 `_tokenHit`；B/C 档与 degraded 无归属证据 → false），既有字段与各档采集行为零变化；`flow.js` 的探测消费侧跳过 `attributed === false` 的仓。这样只收窄「advisory 探测」的噪音面，verify 侧对账（仍消费未过滤的 files）语义不变。
