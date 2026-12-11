@@ -50,3 +50,20 @@ test('C2 显式 pathspec 快照：改+未跟踪入快照、ignored 排除、源�
   assert.ok(!src.includes("['add', '-A'],"), '裸 add -A 已移除')
   assert.ok(src.includes('collectSnapshotPaths'), '显式路径收集器')
 })
+
+test('C3 tracked-under-ignored：忽略目录下已跟踪文件的修改入快照（add -f，不再 git-error 跳过）', async () => {
+  const d = repo()
+  // 先以 -f 把文件提交进 ignored-dir（模拟 .zcode 等「命中 gitignore 但已跟踪」形态）
+  mkdirSync(join(d, 'ignored-dir'), { recursive: true })
+  writeFileSync(join(d, 'ignored-dir', 'tracked.txt'), 'v1\n')
+  execFileSync('git', ['add', '-f', 'ignored-dir/tracked.txt'], { cwd: d })
+  execFileSync('git', ['commit', '-qm', 'track tracked under ignored dir'], { cwd: d })
+  // 修改它，并放一个未跟踪 ignored 文件（应仍不入快照）
+  writeFileSync(join(d, 'ignored-dir', 'tracked.txt'), 'v2\n')
+  writeFileSync(join(d, 'ignored-dir', 'untracked.txt'), 'ignored\n')
+  const r = await createCheckpoint({ repoRoot: d, changeName: '2026-12-11-cp3', session: 's3', taskId: 'task-03' })
+  assert.equal(r.kind, 'created', `应创建（实际 ${JSON.stringify(r)}）`)
+  const changed = execFileSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', r.sha], { cwd: d, encoding: 'utf8' })
+  assert.ok(changed.includes('ignored-dir/tracked.txt'), '已跟踪修改入快照')
+  assert.ok(!changed.includes('ignored-dir/untracked.txt'), '未跟踪 ignored 不入快照')
+})

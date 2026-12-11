@@ -6772,3 +6772,67 @@
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-10-archived-residual-overlap-false-positive/requirements.md#FR-04
 最近确认：191a18143c8d842d75703f2576ac733131e72ea8
+
+## FR-core-engine-357 被忽略目录下已跟踪文件的修改能进入影子快照，task tick 不再因 git-error 跳过
+变更：2026-12-11-checkpoint-tracked-ignored
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-checkpoint-tracked-ignored/requirements.md#FR-01
+最近确认：988b22d0ef0fb3c186a24d4a3befe515c141520d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-checkpoint-tracked-ignored:flow:测试绑定FR-01
+  tests: test/checkpoint-tick-scope.test.mjs「C3 tracked-under-ignored：已跟踪文件修改入快照」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-checkpoint-tracked-ignored
+  status: active
+
+## FR-core-engine-358 未跟踪且被忽略的文件仍不入快照（既有 C2 行为不回归）
+变更：2026-12-11-checkpoint-tracked-ignored
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-checkpoint-tracked-ignored/requirements.md#FR-02
+最近确认：988b22d0ef0fb3c186a24d4a3befe515c141520d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-checkpoint-tracked-ignored:flow:测试绑定FR-02
+  tests: test/checkpoint-tick-scope.test.mjs「C2 显式 pathspec 快照：改+未跟踪入快照、ignored 排除」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-checkpoint-tracked-ignored
+  status: active
+
+## FR-core-engine-359 新增 tracked-under-ignored 回归用例，相关 node:test 全绿
+变更：2026-12-11-checkpoint-tracked-ignored
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-checkpoint-tracked-ignored/requirements.md#FR-03
+最近确认：988b22d0ef0fb3c186a24d4a3befe515c141520d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-11-checkpoint-tracked-ignored:flow:测试绑定FR-03
+  tests: test/checkpoint-tick-scope.test.mjs「全部用例」 | test/shadow-checkpoint.test.mjs「全部用例」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-11-checkpoint-tracked-ignored
+  status: active
+
+## FR-core-engine-360 只改 checkpoint.js 与其测试，不动其它模块
+变更：2026-12-11-checkpoint-tracked-ignored
+状态：active
+摘要：主路径
+全文：.sillyspec/changes/archive/2026-12-11-checkpoint-tracked-ignored/requirements.md#FR-04
+最近确认：988b22d0ef0fb3c186a24d4a3befe515c141520d
