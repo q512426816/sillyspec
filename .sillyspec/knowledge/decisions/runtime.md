@@ -571,3 +571,11 @@ supersedes：D-004@v1
 文件：docs/sillyspec/file-lifecycle.md, src/run/complete-handlers.js, test/archive-commit-hint-doctracking.test.mjs
 最近确认：79f2ba4b2a101b58a3be33000afb5fbc7fb479f8
 理由：把 `runArchiveChain` 尾部那段内联的归档提交提示（`src/run/complete-handlers.js` 约 1316–1355 行）抽成一个纯函数 `renderArchiveCommitHint`，按 `changes.doc_tracking` 分支渲染，消除「平台态硬编码 A/R + 🚨」与「untracked 归档目录直接进 pathspec 却无前置 git add」两处缺陷。 - `platform`/`never`：不再走 `resolveArchiveCommitPathspecs` 的归档面输出，直接复用既有 `renderDocTrackingEpilogue`（📁 变更文档不入库 + 蒸馏面落库指引），不产归档 commit 命令、无 🚨。 - `repo`：复用 `resolveArchiveCommitPathspecs` + `archiveLandedInHeadTree`。落库判定失败时（`landed=false`）按实态分两种措辞：`git diff --cached` 含归档路径 → 断言「已进暂存区（A/R）」；只有 untracked 磁盘目录 → 说明「归档目录在工作区（未暂存）」并输出 `git add -- .sillyspec/changes/archive/<name>/ && git commit ...`（与 `computeArchiveLanding` 同口径的前置 add），照抄不 fatal。 - 纯函数接收 git 读数（staged 面/HEAD 树/existsFn/untracked 共享面）由调用方喂入，单测零 git 依赖；`runArchiveChain` 尾部改为调用它并逐条输出。
+
+## D-cli-entry-043@v1 恢复刷新不改交付基线
+状态：implemented
+变更：2026-12-14-runtime-capability-facts
+原编号：D-003@v1
+锚点：src/flow.js:1110
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+理由：我的判断：基线描述变更开始时点，恢复使用当前配置另行只读核验。时间信息进动态片段，不写入静态指引。

@@ -229,3 +229,11 @@ supersedes：D-001@v1 的「落点 validateCrossTaskContracts 预检」条目；
 文件：docs/prompt/_extracted.json, docs/prompt/brainstorm.md, docs/prompt/plan.md, src/stage-review.js, src/stages/brainstorm.js, src/stages/plan.js, test/review-economics-wording.test.mjs, test/stage-review.test.mjs
 最近确认：e5adc87f1ab12deef576e8a316b78a6c49ebed02
 理由：把 S3 从「两轮独立评审」的串行表述改成「双视角并联 + 合并 + 分歧复核」。两路视角按需分工：A 视角沿用现行交叉审查模型（设计机制×现有代码），B 视角新增四件套横向对账（数据模型完整性/FR↔决策↔任务覆盖/计数与路径一致/文档自洽）——2026-12-03-knowledge-layering 实证：S2 的 9 条与外部裸审的 5 条 P0 几乎零重叠，说明单一视角存在结构性盲区。执行形态：两路子代理 `run_in_background: true` 并行派发，各写 `review-A.json` / `review-B.json` 中间件（Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json，checklist 项加可选 `lens:"A"|"B"`，verdict 取严（任一 fail → fail），分歧项在 reviewerNotes 标出并进入第二轮定向复核；第二轮只验分歧与首轮未决项，不重开全文。schema 侧只加可选 lens 校验，旧产物零回归。
+
+## D-stages-013@v1 空结果不能证明没有能力
+状态：implemented
+变更：2026-12-14-runtime-capability-facts
+原编号：D-002@v1
+锚点：src/stages/plan-postcheck.js:268
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+理由：我的判断：分开保留文件可读性、解析结果和路径核验。只有确认配置有效且没有条目时才报告无关联注册，其他情况说明未知或部分核验。

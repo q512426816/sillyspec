@@ -741,6 +741,29 @@ function resetThinStageRowOnUpgrade(cwd, change, specBase = null) {
   } catch { /* 行值重置 best-effort，不阻断升厚 */ }
 }
 
+/**
+ * flow start 三分支（adopt / resume / fresh）共用的运行时能力事实只读采集助手
+ * （2026-12-14-runtime-capability-facts，子包 A / FR-03；亦作后续子包 B 在 flow 入口的单一编排锚）。
+ * 绝不写入 flow-state 或修改 cross_baselines；读取异常降级为受控未知行，绝不阻断 flow start，
+ * 也不与 knowledge digest 共享 try 块（知识库异常不得吞掉能力事实）。
+ */
+async function collectFlowCapabilityFacts({ cwd, specBase }) {
+  try {
+    const { readFacts, renderFacts, summarizeRegisteredRepos } = await import('./runtime-capability-facts.js')
+    const facts = readFacts(cwd, { cwd, specBase })
+    const summary = summarizeRegisteredRepos(facts)
+    const rendered = renderFacts(facts)
+    return { facts, summary, lines: rendered ? rendered.split('\n') : [] }
+  } catch {
+    const fallback = '🔎 运行时能力事实（只读观察失败）：当前能力与项目配置观察状态未知，不据此推断工具不支持跨仓。'
+    return {
+      facts: [],
+      summary: { state: 'unknown', verifiedKeys: [], anomalousKeys: [], specOnlyKeys: [] },
+      lines: [fallback],
+    }
+  }
+}
+
 export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false }) {
   // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
@@ -842,11 +865,14 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         // 知识注入（2026-09-25-thin-fr-inject-parity）：adopt 路径域路由走 design.md 交付清单
         let digestLines = []
         try { digestLines = (await flowKnowledgeDigest({ specBase, change, changeDir, input: null })).lines } catch { /* 注入 best-effort */ }
+        // 运行时能力事实（2026-12-14-runtime-capability-facts FR-03）：独立采集，知识异常不吞事实
+        const adoptCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
         console.log([
           `🧲 头脑风暴产物已收编进轻量跑道: ${change}（adopted_from=brainstorm，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
           // 极速指引行（2026-10-14-thin-turbo-mode FR-01）：--turbo 在场才输出，缺省路径逐字不变
           ...(turbo ? [`⚡ 极速模式（用户显式触发）：只产 spec+代码，收口自动跳过实测与重仪式门（必留面照常）；本次收口不含测试客观核验`] : []),
           `══════════════════════════════════════`,
+          ...adoptCapFacts.lines,
           `📖 必读（头脑风暴产出——方案的承诺锚，先读完再动手）：`,
           ...artifacts.map((p) => `   - ${p}`),
           prototypePaths.length > 0
@@ -979,7 +1005,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     try {
       resumeTitle = new ProgressManager({ specDir: specBase }).getChangeTitle(cwd, change)
     } catch { /* 标题 best-effort */ }
-    printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines: resumeDigest.lines, title: resumeTitle })
+    // 运行时能力事实（A 包 FR-03）：恢复当次只读重读，绝不改动 cross_baselines 或 flow-state
+    const resumeCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
+    printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines: resumeDigest.lines, title: resumeTitle, factsLines: resumeCapFacts.lines })
     return { recovery: true }
     }
   }
@@ -1185,19 +1213,18 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   try {
     digest = await flowKnowledgeDigest({ specBase, change, changeDir, input, filesOverride: await extractRoutingInputPaths(cwd, specBase, input) })
   } catch { /* 注入 best-effort 不阻断 start */ }
-  // 跨仓清单写法提示（2026-10-13-thin-empty-face-crosscheck）：注册仓非空时提示段头契约——
-  // thin 通道此前零跨仓指引（fire-ledger-form-strict 实证：契约只活在厚流程模板里，裸写仓目录
-  // 前缀撞空面即静默丢对账）。注册为空 → 零新增输出（横幅逐字节不变）。
-  let crossRepoHintLines = []
-  try {
-    const { loadRegisteredRepoKeys } = await import('./scope-audit.js')
-    const _repoKeys = loadRegisteredRepoKeys(specBase)
-    if (_repoKeys && _repoKeys.length > 0) crossRepoHintLines = [
-      `🌐 跨仓交付：清单跨仓文件另用段头「## <注册key> 仓变更」段内写仓根相对路径（或子段「### <注册key>」/条目前缀 cross-repo:<注册key>:）——key 以 local.yaml repos 注册为准（本仓注册 ${_repoKeys.length} 个）；`,
-      `   裸写「仓目录名/路径」前缀不触发跨仓对账与冻结（收口空面门将点名阻断）。`,
-      ``,
-    ]
-  } catch { /* 注册仓读取失败 → 零提示（与无注册仓同形态） */ }
+  // 运行时能力事实（2026-12-14-runtime-capability-facts FR-03）：与 adopt/resume 共用同一只读读取器；
+  // 独立于知识摘要（知识异常不吞事实）。下方跨仓清单写法提示的仓数与来源取同次事实，不再另读
+  // specBase 冒充项目侧注册数（design §3）。
+  const freshCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
+  // 跨仓清单写法提示（2026-10-13-thin-empty-face-crosscheck；2026-12-14-runtime-capability-facts 对齐同源事实）：
+  // 仅当项目侧已核验注册仓非空时输出段头写法提示（仅规范侧可见/异常键不计入项目侧已注册仓数）。
+  const _verifiedRepoCount = freshCapFacts.summary.verifiedKeys.length
+  const crossRepoHintLines = _verifiedRepoCount > 0 ? [
+    `🌐 跨仓交付：清单跨仓文件另用段头「## <注册key> 仓变更」段内写仓根相对路径（或子段「### <注册key>」/条目前缀 cross-repo:<注册key>:）——key 以项目侧 .sillyspec/local.yaml repos 注册为准（本仓注册 ${_verifiedRepoCount} 个）；`,
+    `   裸写「仓目录名/路径」前缀不触发跨仓对账与冻结（收口空面门将点名阻断）。`,
+    ``,
+  ] : []
   // FR 域预判（2026-10-13-batchtick-evidence-domain-hint）：--input 提及路径 × 模块图（discoverModuleIndex
   // 读 docs/<project>/modules/_module-map.yaml——与 distill 域路由同一匹配面）。第一次知道「路径未登记」
   // 不该是收口模块门（最贵时点）。纯提示不设门：input 路径可能不全，路由真相以实际交付文件为准；
@@ -1244,6 +1271,8 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     ...(turbo && !thick ? [`⚡ 极速模式（用户显式触发）：只产 spec+代码，收口自动跳过实测与重仪式门（必留面照常）；本次收口不含测试客观核验`]
       : turbo && thick ? [`⚡ 极速留痕已记（--turbo），但 --thick 厚档起步——收口走全量仪式，实测与仪式门照跑不跳过（升厚即失效）`] : []),
     ...(hindsightHint ? [hindsightHint, ''] : []),
+    ...freshCapFacts.lines,
+    ...(freshCapFacts.lines.length > 0 ? [''] : []),
     `🔎 选道自检——对本需求，你还有没有必须问用户才能动手的问题？`,
     `   有 → sillyspec run brainstorm --change ${change}（它就是结构化问询协议，产物随后 flow start 自动收编续跑）；`,
     `   无 → 继续轻量跑道。纯提示不阻断——不设声明 flag、不拦流程（选错了还有事后闭环指标兜底）。`,
@@ -1341,8 +1370,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
 }
 
 /** 恢复简报：盘面状态（checkbox/提交/账本/dirty files）→ 做到哪、剩什么、下一步。
- * title（2026-10-06-resume-title）：进度库登记的变更标题（string|null）——仅非空时在头两行后渲染。 */
-function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines = [], title = null }) {
+ * title（2026-10-06-resume-title）：进度库登记的变更标题（string|null）——仅非空时在头两行后渲染。
+ * factsLines（2026-12-14-runtime-capability-facts FR-03）：当次运行时能力事实（只读刷新），先于「下一步」渲染。 */
+function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines = [], title = null, factsLines = [] }) {
   const done = []
   const left = []
   for (const k of SUBSTEPS) (st.substeps?.[k] === 'done' ? done : left).push(k)
@@ -1370,6 +1400,9 @@ function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, 
     // task-NN token 形态随简报补位，断点续跑生命周期内规则不丢。
     `- 红线重申：design 四问文本/FR 标题锚逐字钉死勿改写（改写即拒收）；勾选证据提交消息逐个带 task-NN 或 /、，连写（「task-01..task-05」区间写法不认）。`,
     `- 剩什么：${left.length === 0 && dirty === 0 ? '活已干完' : dirty > 0 ? '活未干完（继续改代码）' : '收尾待裁决'}`,
+    // 运行时能力事实（A 包 FR-03）：恢复入口当次重读当前配置（旧事实不当当前证据），只读不改
+    // cross_baselines/审批/任务；置于「下一步」之前——范围/选道判断先看事实。
+    ...(factsLines.length > 0 ? factsLines : []),
     `- 下一步：${left.length === 0 ? `sillyspec flow done --change ${change}` : !st.spec_approved && !st.autopilot ? `未批准先补批（用 AskUserQuestion 呈请批准 → sillyspec flow approve --change ${change}）；随后继续干活，干完跑 flow done（断点续）` : `继续干活；干完跑 flow done（断点续）`}`,
     ...(digestLines.length > 0 ? ['', ...digestLines] : []),
     // 尾部原型锚（2026-10-14-guide-anchor-adopt-proto）：收编/含原型变更重入时原型指针不隐身

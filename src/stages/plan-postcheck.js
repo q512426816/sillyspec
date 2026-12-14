@@ -270,6 +270,25 @@ export function parseRepoRegistry(yamlText) {
 }
 
 /**
+ * 同源解析 repos: 段并附带诊断（2026-12-14-runtime-capability-facts FR-01 / D-004@v1）。
+ * 与 parseRepoRegistry 复用同一解析循环（_parseRepoEntriesCore），绝不维护第二套 YAML 规则，
+ * 不改变 registry 的条目、顺序或重复键优先级。诊断仅记录逻辑位置（1-based line）、可用仓键与
+ * 原因码，不带原始行文本或路径值。
+ *
+ * section 取值：
+ *   - 'present'    ：识别到标准顶层 `repos:` 段头
+ *   - 'empty'      ：未识别到有效条目但为显式空段（通过 diagnostics 中的 section-empty 区分；
+ *                    对外保持 section='present' + diagnostics 含 section-empty，或段头在场）
+ *   - 'missing'    ：文本为空或全篇未发现 repos 段头（且无可疑段头）
+ *   - 'suspicious' ：未命中标准顶层 `repos:`，但存在 `repos :` / `repos: {...}` / 缩进 repos 等可疑段头
+ * @param {string} yamlText
+ * @returns {{ registry: Map<string, string>, diagnostics: Array<{ line: number|null, key: string|null, reason: string }>, section: 'present'|'missing'|'suspicious' }}
+ */
+export function parseRepoRegistryWithDiagnostics(yamlText) {
+  return _parseRepoEntriesCore(yamlText, 'path', true)
+}
+
+/**
  * repos 段条目的 worktree 子键 → Map<repoKey, 落位根目录>（坑 cross-wt-toolchain-split 配置
  * 简化，2026-10-10 用户反馈：独立 worktree.crossPlacement 段与仓注册分居两处形态重——落位
  * 直接内联在注册条目上）。
@@ -294,8 +313,25 @@ export function parseRepoWorktreePlacements(yamlText) {
  * @returns {Map<string, string>}
  */
 function _parseRepoEntries(yamlText, subkey) {
+  return _parseRepoEntriesCore(yamlText, subkey, false).registry
+}
+
+/**
+ * 同源解析内核（collectDiag=false 零诊断开销；true 时在同一循环内同步记录诊断，不改 reg 写入语义）。
+ * @param {string} yamlText
+ * @param {'path'|'worktree'} subkey
+ * @param {boolean} collectDiag
+ */
+function _parseRepoEntriesCore(yamlText, subkey, collectDiag) {
   const reg = new Map()
-  if (!yamlText) return reg
+  const diagnostics = []
+  const record = (line, key, reason) => {
+    if (collectDiag) diagnostics.push({ line, key, reason })
+  }
+  if (!yamlText) {
+    record(null, null, 'section-missing')
+    return { registry: reg, diagnostics, section: 'missing' }
+  }
   // CRLF 归一（坑 register-repo-crlf-idempotent-loop，2026-08-23 实证：Windows 下 agent Write
   // 工具/编辑器写出的 local.yaml 带 \r——条目正则 `(.*)$` 的 `.` 不匹配 \r、`$` 又要求真串尾，
   // 行尾残留 \r 时整条失配 → 空 Map → MultiRepoContext fail-closed 报「未注册」→ register-repo
@@ -304,35 +340,95 @@ function _parseRepoEntries(yamlText, subkey) {
   const lines = String(yamlText).replace(/\r\n?/g, '\n').split('\n')
   const cleanVal = (v) => String(v || '').replace(/\s+#.*$/, '').trim().replace(/^['"]|['"]$/g, '')
   let startIdx = -1
+  let explicitEmptyLine = null
+  let suspiciousHeaderLine = null
   for (let i = 0; i < lines.length; i++) {
-    if (/^repos:\s*(?:#.*)?$/.test(lines[i])) { startIdx = i; break }
+    const ln = lines[i]
+    if (/^repos:\s*(?:#.*)?$/.test(ln)) { startIdx = i; break }
+    if (collectDiag && explicitEmptyLine === null && /^repos:\s*\{\s*\}\s*(?:#.*)?$/.test(ln)) {
+      explicitEmptyLine = i + 1
+      continue
+    }
+    if (collectDiag && suspiciousHeaderLine === null && /^\s*repos\s*:/.test(ln)) {
+      suspiciousHeaderLine = i + 1
+    }
   }
-  if (startIdx === -1) return reg
+  if (startIdx === -1) {
+    if (explicitEmptyLine !== null && suspiciousHeaderLine === null) {
+      record(explicitEmptyLine, null, 'section-empty')
+      return { registry: reg, diagnostics, section: 'present' }
+    }
+    if (suspiciousHeaderLine !== null) {
+      record(suspiciousHeaderLine, null, 'section-suspicious-header')
+      return { registry: reg, diagnostics, section: 'suspicious' }
+    }
+    record(null, null, 'section-missing')
+    return { registry: reg, diagnostics, section: 'missing' }
+  }
+  const seenKeys = collectDiag ? new Set() : null
+  let sawEntryOrNoise = false
   for (let i = startIdx + 1; i < lines.length; i++) {
     const line = lines[i]
     // 遇到新的顶层 key（行首非空格且非注释）→ repos 段结束
     if (line.length > 0 && !line.startsWith(' ') && !line.startsWith('\t') && !line.startsWith('#') && line.trim() !== '') break
+    const trimmed = line.trim()
+    if (trimmed === '' || trimmed.startsWith('#')) continue
     // 条目格式：  <key>: <value>（key 限 [A-Za-z0-9_.\-]，与 parseLocalYamlModules 对齐）
     const entry = line.match(/^\s+([A-Za-z0-9_.\-]+):\s*(.*)$/)
-    if (!entry) continue
+    if (!entry) {
+      sawEntryOrNoise = true
+      record(i + 1, null, 'entry-unparsed-line')
+      continue
+    }
+    sawEntryOrNoise = true
     const key = entry[1]
     const indent = line.length - line.trimStart().length
     const rawValue = (entry[2] || '').trim()
+    if (collectDiag) {
+      if (seenKeys.has(key)) record(i + 1, key, 'entry-duplicate-key')
+      else seenKeys.add(key)
+    }
 
     if (rawValue !== '' && !rawValue.startsWith('#')) {
       if (rawValue.startsWith('{') && rawValue.endsWith('}')) {
         // inline flow 对象：拆逗号取目标子键（值内逗号不支持——路径含逗号请用块式）
         let hit = null
-        for (const part of rawValue.slice(1, -1).split(',')) {
-          const idx = part.indexOf(':')
-          if (idx === -1) continue
-          if (part.slice(0, idx).trim() === subkey) { hit = cleanVal(part.slice(idx + 1)); break }
+        let sawValidPair = false
+        let sawBadPair = false
+        const inner = rawValue.slice(1, -1).trim()
+        if (inner !== '') {
+          for (const part of inner.split(',')) {
+            const idx = part.indexOf(':')
+            if (idx === -1) { sawBadPair = true; continue }
+            sawValidPair = true
+            if (part.slice(0, idx).trim() === subkey) {
+              const v = cleanVal(part.slice(idx + 1))
+              if (hit === null) hit = v
+            }
+          }
         }
         if (hit) reg.set(key, hit)
+        if (collectDiag && subkey === 'path') {
+          if (sawBadPair || (inner !== '' && !sawValidPair)) record(i + 1, key, 'entry-value-unsupported')
+          else if (!hit) record(i + 1, key, 'entry-missing-path')
+        }
       } else if (subkey === 'path') {
         // 字符串条目：值即 path（worktree 子键语义不适用于字符串形态）
         const cleaned = cleanVal(rawValue)
         if (cleaned !== '') reg.set(key, cleaned)
+        if (collectDiag) {
+          // 标量值以未闭合花括号/方括号/YAML 特殊复合起头时按不支持的值诊断，同时不改 reg 原写入
+          const stripComment = rawValue.replace(/\s+#.*$/, '').trim()
+          const isUnquoted = !(
+            (stripComment.startsWith('"') && stripComment.endsWith('"')) ||
+            (stripComment.startsWith("'") && stripComment.endsWith("'"))
+          )
+          if (isUnquoted && (/^[{[]/.test(stripComment) || /^[|>]/.test(stripComment))) {
+            record(i + 1, key, 'entry-value-unsupported')
+          } else if (cleaned === '') {
+            record(i + 1, key, 'entry-missing-path')
+          }
+        }
       }
       continue
     }
@@ -341,20 +437,43 @@ function _parseRepoEntries(yamlText, subkey) {
     // 整块消费防子键行（path:/worktree:）被外层循环误当条目再匹配（'path'/'worktree' 混进
     // registry 污染 Map）
     let j = i + 1
+    let expectedSubIndent = null
+    let blockHitPath = false
+    let blockNestedSuspicious = false
+    let blockUnparsed = false
     for (; j < lines.length; j++) {
       const l = lines[j]
       if (l.trim() === '' || l.trim().startsWith('#')) continue
       const subIndent = l.length - l.trimStart().length
       if (subIndent <= indent) break // 离开本条目块（下一条目或段结束）
-      const sub = l.match(/^\s+([A-Za-z0-9_.\-]+):\s*(.*)$/)
-      if (sub && sub[1] === subkey && !reg.has(key)) {
-        const cleaned = cleanVal(sub[2])
-        if (cleaned !== '' && !cleaned.startsWith('#')) reg.set(key, cleaned)
+      if (collectDiag) {
+        if (expectedSubIndent === null) expectedSubIndent = subIndent
+        else if (subIndent > expectedSubIndent) blockNestedSuspicious = true
       }
+      const sub = l.match(/^\s+([A-Za-z0-9_.\-]+):\s*(.*)$/)
+      if (!sub) {
+        if (collectDiag) blockUnparsed = true
+        continue
+      }
+      if (sub[1] === subkey) {
+        const cleaned = cleanVal(sub[2])
+        if (cleaned !== '' && !cleaned.startsWith('#')) {
+          if (!reg.has(key)) reg.set(key, cleaned)
+          blockHitPath = true
+        }
+      }
+    }
+    if (collectDiag && subkey === 'path') {
+      if (blockNestedSuspicious) record(i + 1, key, 'entry-nested-suspicious')
+      if (blockUnparsed) record(i + 1, key, 'entry-unparsed-line')
+      if (!blockHitPath) record(i + 1, key, 'entry-missing-path')
     }
     i = j - 1 // 整块已消费；外层 ++ 落在块尾后第一行（下一条目或段边界）
   }
-  return reg
+  if (collectDiag && !sawEntryOrNoise) {
+    record(startIdx + 1, null, 'section-empty')
+  }
+  return { registry: reg, diagnostics, section: 'present' }
 }
 
 /**

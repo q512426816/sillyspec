@@ -25,6 +25,7 @@ import { resolveSpecDir, resolveChangeDir, resolveRuntimeRoot, resolveQuickSessi
 import { computeScanProfile, applyScanProfileSteps, executeScanPreflight, executeScanPostcheck, executeScanDetectProjects, executeScanResumeCheck, executeScanFinalize } from './scan-profile.js'
 import { executeProgressConfirm } from './progress-confirm.js'
 import { outputStep, collectStageWaitHistory } from './prompt.js'
+import { createFactsContext } from '../runtime-capability-facts.js'
 import { checkTransition } from '../stage-contract.js'
 import { AUXILIARY_STAGES } from '../constants.js'
 import { completeStageGates } from './gates.js'
@@ -698,6 +699,9 @@ async function finalizeStageAllStepsDone({ stageName, cwd, changeName, platformO
  * runStage 上方拉回 pending；尾随 stale 步的完成侧拉回归 completeStepBurst 轮首，D-003@v2）。
  */
 async function renderStageBurst({ stageName, defSteps, cwd, changeName, platformOpts, progress, pm, specBase, scanProfile, stageData }) {
+  // 本次合并渲染共享惰性观察上下文（2026-12-14-runtime-capability-facts FR-03）：同一项目只读一次，
+  // 本函数退出即释放，绝不跨独立调用共享；浅拷贝 platformOpts 防污染调用方原对象。
+  const burstPlatformOpts = { ...(platformOpts || {}), _factsContext: createFactsContext() }
   let lastNoAiIdx = -1
   for (let i = 0; i < defSteps.length; i++) {
     const st = stageData.steps[i]
@@ -716,7 +720,7 @@ async function renderStageBurst({ stageName, defSteps, cwd, changeName, platform
       lastNoAiIdx = i
       continue
     }
-    await outputStep(stageName, i, defSteps, cwd, changeName, progress.project || null, platformOpts, null, collectStageWaitHistory(progress, stageName))
+    await outputStep(stageName, i, defSteps, cwd, changeName, progress.project || null, burstPlatformOpts, null, collectStageWaitHistory(progress, stageName))
   }
   const remainingIdx = stageData.steps.findIndex(s => s && s.status !== 'completed' && s.status !== 'skipped')
   if (remainingIdx === -1) {

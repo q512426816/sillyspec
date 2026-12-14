@@ -68,7 +68,7 @@ import { renderSemanticGuardBlock, readSemanticGuardEnabled } from '../semantic-
 // （漏登会令指纹误变——退化后果只是多一次全量重印，不产生错误指引；多登同理只多印）。
 const VOLATILE_PLACEHOLDER_RES = [
   /<now-datetime>/g, /<now-timestamp>/g, /<now-date>/g, /<now-iso-datetime>/g, /<git-head-short>/g, /<quicklog-id>/g,
-  /{SCAN_STALENESS}/g, /{SCAN_FACTS}/g, /{QUICK_CONTEXT_DIGEST}/g, /{DECISION_HITS}/g, /{UI_VISUAL_GUIDANCE}/g,
+  /{SCAN_STALENESS}/g, /{SCAN_FACTS}/g, /{CAPABILITY_FACTS}/g, /{QUICK_CONTEXT_DIGEST}/g, /{DECISION_HITS}/g, /{UI_VISUAL_GUIDANCE}/g,
   /{KNOWLEDGE_HIT_REPORT}/g, /{DOCS_DEBT}/g, /{MODULE_RESOLVE_TABLE}/g, /{REVIEW_MATERIALS}/g,
   /{REVIEW_TIER}/g, /{REVIEW_TIER_REASON}/g, /{REVIEW_JSON_CONTRACT}/g,
   /{EXECUTE_RUN_ID}/g, /{STAGE_REVIEW_RUN_ID}/g, /{PROGRESS_SNAPSHOT}/g, /{TASK_COMPLETION_REPORT}/g,
@@ -1296,6 +1296,28 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       }
     } catch { /* fail-soft：读取失败空注入，不阻断 prompt 输出 */ }
     substitute(/\{SCAN_FACTS\}/g, factsInjected)
+  }
+
+  // 运行时能力事实注入（2026-12-14-runtime-capability-facts，子包 A / FR-03）：brainstorm 早期判断
+  // 与恢复后续步骤共用同一动态片段。走 substitute() 进 dynSegments——命中 step-guide 静态缓存复入
+  // 时永不缓存、照常刷新，且 {CAPABILITY_FACTS} 已入 VOLATILE_PLACEHOLDER_RES 不污染静态指纹。
+  // 合并渲染（renderStageBurst）经 platformOpts._factsContext 共享同次惰性观察上下文（同一项目
+  // 只读一次，退出即释放）。全链 fail-soft：异常只产出受控未知提示，不暴露底层路径/错误、不阻断渲染。
+  if (stageName === 'brainstorm' && promptText.includes('{CAPABILITY_FACTS}')) {
+    let capFactsText = ''
+    try {
+      const { readFacts, renderFacts } = await import('../runtime-capability-facts.js')
+      const capSpecBase = resolvePromptSpecBase(platformOpts, cwd)
+      const facts = readFacts(cwd, {
+        cwd,
+        specBase: capSpecBase,
+        factsContext: platformOpts?._factsContext || null,
+      })
+      capFactsText = renderFacts(facts)
+    } catch {
+      capFactsText = '🔎 运行时能力事实（只读观察失败）：当前能力与项目配置观察状态未知，不据此推断工具不支持跨仓。'
+    }
+    substitute(/\{CAPABILITY_FACTS\}/g, capFactsText)
   }
 
   // ── 机械事实注入三件（2026-09-07 注入缺口批次）：{LOCAL_COMMANDS} / {GIT_DIRTY} / {TASKS_CHECKBOX} ──

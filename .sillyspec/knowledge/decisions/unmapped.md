@@ -349,3 +349,32 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 理由：用户未选方案 B。
 否决理由：违背 v2 轨「零机器态 Markup、文档即正文」设计初衷（ledger 为源 + 只读视图是走回头路）；agent 多学 flow entry add / flow accept 两条命令；ledger schema 膨胀；改动面约方案 A 的 1.6 倍；只读视图存在「agent 手改被下次渲染覆盖」的丢内容面。
 复潮条件：管道表解析误拒收率实证过高（如 >5% 变更因表格写歪被拒且文案修复无效），或 draft ledger 已有同类结构化字段可零成本复用使改动面反转。
+
+## D-unmapped-526@v1 A 只交付运行时能力事实
+状态：implemented
+变更：2026-12-14-runtime-capability-facts
+原编号：D-001@v1
+锚点：未记录
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+理由：沿用总体事实 v1，不做拆分判断、授权或建包。本轮止于 brainstorm。
+
+## D-unmapped-527@v1 共用解析过程，增加诊断结果
+状态：implemented
+变更：2026-12-14-runtime-capability-facts
+原编号：D-004@v1
+锚点：未记录
+文件：src/flow.js, src/run/prompt.js, src/stages/plan-postcheck.js
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+理由：用户答「复用解析过程，增加诊断，保持原接口兼容」，选方案一。沿用 src/stages/plan-postcheck.js:268 对外返回 Map 的接口，在同一解析路径提供未识别项及原因。共享只读模块交由 src/run/prompt.js 与 src/flow.js 消费。
+故障面：中等，回归现有解析调用方。能定位丢失条目，须防止改动 Map 旧行为。
+退役判据：若解析器无法保持兼容，或项目已有权威且与注册逻辑一致的完整校验结果，再评估外部校验。
+
+## D-unmapped-528@v1 从外部校验配置，再对照现有解析结果
+状态：rejected
+变更：2026-12-14-runtime-capability-facts
+原编号：D-005@v1
+锚点：未记录
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+理由：按用户选择，方案二未采用。
+否决理由：初期隔离性好，成本中等。两种解析语义不一致会频繁给出未知，后续需要维护对照规则。
+复潮条件：若解析器无法保持兼容，或项目已有权威且与注册逻辑一致的完整校验结果，再评估外部校验。

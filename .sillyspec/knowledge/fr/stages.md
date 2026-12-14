@@ -801,3 +801,73 @@ created_at: 2026-09-20T15:18:10.810Z
   confirmed_at: null
   source_change: 2026-12-04-s3-dual-lens-review
   status: active
+
+## FR-stages-047 保留原解析接口并提供同源诊断
+变更：2026-12-14-runtime-capability-facts
+状态：active
+摘要：兼容原调用；空配置和局部异常
+依据决策：D-001@v1、D-002@v1、D-004@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：兼容原调用 — Given 原有标量、对象、工作树子键、引号、注释、不同换行和重复键样本；When 老调用方使用 parseRepoRegistry，新调用方请求诊断；Then 原 Map 类型、键值、顺序和重复键行为必须保持一致。诊断必须复用同一解析过程，禁止维护另一套配置解释规则。
+- 场景：空配置和局部异常 — Given 文件为空、没有注册段、显式空表、无法解释的登记或有效与异常条目并存；When 读取诊断；Then 只有可确认的空结果才可报告未发现注册。可疑段头、重复键、缺路径、异常嵌套或不支持的值必须标记未知或局部异常，保留无歧义有效项，不将异常键报告为可用。
+全文：.sillyspec/changes/archive/2026-12-14-runtime-capability-facts/requirements.md#FR-01
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-14-runtime-capability-facts:flow:测试绑定FR-01
+  tests: test/parse-repo.test.mjs「同源解析诊断与原 Map/worktree 兼容、空配置及局部异常混合输入」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-14-runtime-capability-facts
+  status: active
+
+## FR-stages-048 区分能力、注册来源及运行条件
+变更：2026-12-14-runtime-capability-facts
+状态：active
+摘要：尚无计划；配置来源分离；安全展示
+依据决策：D-001@v1、D-002@v1、D-003@v1、D-004@v1、D-006@v1
+场景正文：
+- 场景：尚无计划 — Given 没有 plan.md 且存在关联仓登记；When 生成当次事实；Then 必须独立呈现工具支持、项目侧注册来源、观察时间及未知条件。只读区分目录可见、缺失、非目录和权限未知。禁止试写或将可见等同可执行、可写或已授权。
+- 场景：配置来源分离 — Given 项目侧和平台规范侧配置不同、项目文件不可读、仅规范侧有注册或两侧均缺失；When 检查当前执行侧配置；Then 必须分别报告项目侧结果、未知、仅规范侧可见且执行侧未确认、未配置。禁止把规范侧路径当作已注册的执行目标，禁止据此宣称工具不支持跨仓。
+- 场景：安全展示 — Given 键中有控制字符、原始错误含路径或登记数量过多；When 展示摘要并向 B 提供事实；Then 必须隐藏绝对路径、原始值、控制字符及底层错误，稳定摘要注明省略数量和来源。禁止截断 B 所需的有效事实。
+全文：.sillyspec/changes/archive/2026-12-14-runtime-capability-facts/requirements.md#FR-02
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-14-runtime-capability-facts:flow:测试绑定FR-02
+  tests: test/runtime-capability-facts.test.mjs「无计划事实 v1、双根来源分离、只读目录状态、脱敏防泄露与长列表摘要」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-14-runtime-capability-facts
+  status: active
+
+## FR-stages-049 首次、收编与恢复展示当次事实
+变更：2026-12-14-runtime-capability-facts
+状态：active
+摘要：早期入口；跨调用恢复
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-006@v1
+场景正文：
+- 场景：早期入口 — Given 首次 brainstorm、合并渲染或 flow start 首次与收编；When 输出范围或选道建议；Then 必须在判断之前展示同口径事实。知识摘要不可用时仍保留事实或明确未知，禁止据此自动选道、拆分和批准。
+- 场景：跨调用恢复 — Given 变更已有跨仓基线，随后配置变化、路径失效或读取失败；When 通过任一入口恢复并命中静态指引缓存；Then 必须重读当前事实，禁止沿用过期可用性、覆盖 cross_baselines、污染静态指纹或改变既有失败语义。
+全文：.sillyspec/changes/archive/2026-12-14-runtime-capability-facts/requirements.md#FR-03
+最近确认：5d6001ff4037744c47219754a51c146174bb7738
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-14-runtime-capability-facts:flow:测试绑定FR-03
+  tests: test/capability-facts-entry.test.mjs「真实 CLI brainstorm（首访/恢复/缓存重入/burst）与 flow start（fresh/adopt/resume）注入及 cross_baselines 隔离」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-14-runtime-capability-facts
+  status: active
