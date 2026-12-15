@@ -262,3 +262,52 @@ test('⑥ fail-soft 与归属集合运算：缺席/非法零注入、FR 表与�
     assert.equal(big.truncated, true, '超限截断')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+// ── 交付边界原始需求直采（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2、D-010@v1）──
+test('extractFlowOriginalInput：flow-state.input 原文；独立于 assembleReviewPack 空包返回 null；缺源显式 reason', async () => {
+  const { extractFlowOriginalInput } = await import('../src/flow-review-pack.js')
+  const root = mkdtempSync(join(tmpdir(), 'frpack-orig-'))
+  try {
+    const changeDir = join(root, 'changes', 'c-orig')
+    mkdirSync(changeDir, { recursive: true })
+    // 无 flow-state.yaml（且无 requirements/patch → assembleReviewPack 返回 null）
+    assert.equal(assembleReviewPack({ changeDir, patchText: null }), null, '空包返回 null')
+    const miss = extractFlowOriginalInput(changeDir)
+    assert.equal(miss.available, false); assert.ok(miss.text === '' && /无 input 原文/.test(miss.reason), '缺源 available:false + reason')
+    // 写 flow-state.yaml input（多行完整块）
+    const rawInput = '交付边界原始需求第一行：动机\n成功标准：\n- 多目标须主动提拆分\n- 缺源须显式告警'
+    writeFileSync(join(changeDir, 'flow-state.yaml'), `change: c-orig\ninput: |\n${rawInput.split('\n').map((l) => '  ' + l).join('\n')}\n`)
+    const got = extractFlowOriginalInput(changeDir)
+    assert.equal(got.available, true, '有 input 原文 → available:true（不被 assembleReviewPack 的 null 丢弃）')
+    assert.ok(got.text.includes('多目标须主动提拆分') && got.text.includes('缺源须显式告警'), '多行原文完整保留（非仅首行）')
+    assert.ok(/来源通道未核验/.test(got.reason), '来源通道未核验标注（D-010 ③）')
+    // 空 input → 缺源
+    writeFileSync(join(changeDir, 'flow-state.yaml'), 'change: c-orig\ninput: ""\n')
+    assert.equal(extractFlowOriginalInput(changeDir).available, false, '空 input → 缺源')
+    assert.equal(extractFlowOriginalInput(null).available, false, 'changeDir 缺失 → 缺源')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('L1/L2 任务书渲染用户原始需求输入段与交付范围完整性必查项；缺源显式告警禁止假装通过', async () => {
+  const { renderQuickReviewTaskbook } = await import('../src/flow-review.js')
+  const root = mkdtempSync(join(tmpdir(), 'frpack-tb-'))
+  try {
+    const changeDir = join(root, 'changes', 'c-tb'); mkdirSync(changeDir, { recursive: true })
+    const orig = { available: true, text: '用户的原始需求全文：要做 A 和 B 两个独立目标', reason: 'flow-state.input（来源通道未核验）' }
+    const l2 = renderReviewerTaskbook({ change: 'c-tb', changeDir, originalInput: orig })
+    assert.ok(l2.includes('【用户原始需求输入') && l2.includes('用户的原始需求全文：要做 A 和 B 两个独立目标'), 'L2 任务书含原始需求原文')
+    assert.ok(l2.includes('交付范围完整性') && l2.includes('gap/cannot_verify'), 'L2 含交付范围完整性必查项')
+    const l1 = renderQuickReviewTaskbook({ change: 'c-tb', changeDir, originalInput: orig })
+    assert.ok(l1.includes('【用户原始需求输入') && l1.includes('用户的原始需求全文'), 'L1 任务书含原始需求原文')
+    assert.ok(l1.includes('交付范围完整性') && l1.includes('cannot_verify'), 'L1 含交付范围完整性必查项')
+    // 缺源：显式告警（两种任务书都含，且不被吞）
+    const miss = { available: false, text: '', reason: 'flow-state.yaml 无 input 原文' }
+    const l2m = renderReviewerTaskbook({ change: 'c-tb', changeDir, originalInput: miss })
+    const l1m = renderQuickReviewTaskbook({ change: 'c-tb', changeDir, originalInput: miss })
+    assert.ok(l2m.includes('⚠️ 原始来源缺失') && l2m.includes('禁止假装通过') && l2m.includes('cannot_verify'), 'L2 缺源显式告警')
+    assert.ok(l1m.includes('⚠️ 原始来源缺失') && l1m.includes('禁止假装通过') && l1m.includes('cannot_verify'), 'L1 缺源显式告警')
+    // 未传 originalInput（既有调用方）→ 也按缺源显式告警（默认不放行）
+    const l2d = renderReviewerTaskbook({ change: 'c-tb', changeDir })
+    assert.ok(l2d.includes('⚠️ 原始来源缺失'), '未传入参默认缺源告警')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

@@ -1291,6 +1291,15 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
   if (settledCount === total && total > 0) {
     const _gateEarlyReturn = await runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx })
     if (_gateEarlyReturn) return _gateEarlyReturn
+    // ② B 交付边界阶段门（2026-12-14-delivery-boundary-review task-04 / FR-04 / D-007@v1、D-008@v2）——固定序：
+    //    ① 原规范与审查门（上方 runStageCompletionGates，内含 validateDeliveryBoundarySync 纯同步结构校验）
+    //    → ② B 异步对账/迁移（reconcileHandoffWithMaster / tryMigratePendingHandoff，本函数；不在持锁回调内 _persist）
+    //    → ③ C 自动建包预留位（runMasterApplyOnCompletion：C 落地后由 C task-04 在此增量接入，B 不替 C 建包）
+    //    → ④ 落盘 completed（调用方 completeStep）。失败沿用 rollbackCompletionAndReturn（不提交假完成）。
+    const _boundaryEarlyReturn = await runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx })
+    if (_boundaryEarlyReturn) return _boundaryEarlyReturn
+    // ③ C 自动建包预留位（C 物理在场性已由 runBoundaryStageGate 的 loadMasterContract 探测：损坏即 fail-closed；
+    //    建包动作归 C task-04 在此增量接入 `runMasterApplyOnCompletion`，本卡只钉位置与顺序）
   } else if (settledCount < total) {
     console.log(`\n⚠️ 阶段校验跳过：${total} 步中仅 ${settledCount} 步标记为已结案（completed‖skipped），可能存在状态不同步。如确认阶段已完成，请运行 --status 确认。`)
   }
@@ -1305,6 +1314,126 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
   return null
 }
 
+
+
+// ============ B 交付边界阶段门（2026-12-14-delivery-boundary-review task-04 / FR-04） ============
+
+/** 收固定序第 ② 步的阶段（主流程三阶段；辅助阶段不涉交付边界） */
+const BOUNDARY_GATE_STAGES = ['brainstorm', 'plan', 'execute']
+
+/**
+ * 阶段收口固定序第 ② 步：B 异步迁移 / 对账（结构硬校验已在 runValidators 的 validateDeliveryBoundarySync 完成）。
+ *  - handoff=pending_c_apply：经 tryMigratePendingHandoff 重算 project/digest 幂等迁移（C 物理缺席 → 保持 pending 明示待处理）；
+ *    迁移失配/冲突 → 再经 reconcileHandoffWithMaster 对账（C 侧 pending/active 吻合且账本可安全推进则回填 baseline——步骤 ③ CAS 失配自愈）；
+ *    对账仍冲突（ledger_ahead_conflict / revision_conflict / manifest_unavailable / approval_evidence_missing 等保守停止码）→ 硬阻断收口要求人工核实/重新确认；
+ *  - C 模块物理在场但损坏/缺导出 → master_contract_broken/incompatible fail-closed（loadMasterContract 探测，不静默降级）；
+ *  - ③ C 自动建包预留位：C 在场且 submitted_to_master 时只提示——建包动作归 C task-04 在此增量接入 runMasterApplyOnCompletion（B 不替 C 建包）。
+ * 无账本 → null（普通单目标零税）。全程不在持锁回调内调用 _persist/process.exit；失败统一 rollbackCompletionAndReturn。
+ * @param {object} p 参见 completeStageGates 同名参数；masterSubmitter/moduleUrl 仅供测试注入（生产走 loadMasterContract 默认装配）
+ * @returns {Promise<object|null>} 阻断时返回 rollbackCompletionAndReturn 的「未完成」对象；放行返回 null
+ */
+export async function runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, masterSubmitter = undefined, moduleUrl = undefined }) {
+  if (!changeName || !BOUNDARY_GATE_STAGES.includes(stageName)) return null
+  const changeDir = join(specBase, 'changes', changeName)
+  if (!existsSync(join(changeDir, 'delivery-boundary.json'))) return null
+  const db = await import('../delivery-boundary.js')
+  let ledger
+  try { ledger = db.readBoundaryLedger(changeDir) } catch (e) {
+    console.error(`\n❌ 交付边界账本损坏（${e.code || e.message}）——阶段收口 fail-closed：`)
+    console.error('   请从备份恢复 delivery-boundary.json 或人工核实后重试（账本为 CLI 独占写入，手改即阻断）。')
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-corrupted' })
+  }
+  let contract = null
+  try { contract = await db.loadMasterContract({ masterSubmitter: masterSubmitter ?? null, moduleUrl }) } catch (e) {
+    console.error(`\n❌ 子包 C 模块在场但不可用（${e.code || e.message}）——交付边界阶段门 fail-closed，不得静默降级：`)
+    console.error('   修复 ./src/master-manifest.js（语法/依赖/三契约导出 submitApprovedPending / cancelPendingRevision / inspectMasterRevision）后重跑 --done。')
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-contract-broken' })
+  }
+  const fail = async (detail, lines) => {
+    console.error(`\n❌ 交付边界阶段门阻断（${detail}）：阶段不得收口——`)
+    for (const l of lines) console.error('   ' + l)
+    console.error('   出路：按上方错误码处置（重新专属确认 / 人工核实账本 / 修正提案）后重跑 --done；不得手改账本绕过。')
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-' + detail })
+  }
+  const inject = { masterSubmitter: masterSubmitter ?? null, moduleUrl }
+  // D-015@v1：阶段门同样前置状态一致性核验（问题类型 × 合法裁决 × 既有批准基线 × 复评冻结态）
+  const stateIssues = db.deliveryStateIssues(ledger)
+  if (stateIssues.length > 0) {
+    return await fail('boundary-state-inconsistent', [
+      ...stateIssues,
+      '账本问题/草案/复评冻结态不自洽（fail-closed）——请人工核实账本或重跑 --wait 重建对应确认问题后重试。',
+    ])
+  }
+  // D-014@v1：项目身份独立解析与一致性核验——禁止把 ledger.project 当作当前运行环境身份的证明（历史账本可被复制到其他项目目录）。
+  // 核对当前项目 === 账本 project === handoff.pendingManifest.project === 批准证据 project（revision/digest 吻合）。
+  let currentProject = null
+  try { currentProject = (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase }) } catch (e) {
+    return await fail('project-identity-unresolved', [`无法解析当前项目规范化身份：${e.code || e.message}——fail-closed，阶段不得收口。`])
+  }
+  const identityIssues = []
+  if (ledger.project !== currentProject) identityIssues.push(`账本 project=${ledger.project} ≠ 当前项目 ${currentProject}`)
+  const pmProject = ledger.handoff?.pendingManifest?.project
+  if (pmProject != null && pmProject !== currentProject) identityIssues.push(`pendingManifest.project=${pmProject} ≠ 当前项目 ${currentProject}`)
+  const approvedDecision = [...(ledger.decisions ?? [])].reverse().find((d) => d.outcome === 'approved' && !d.superseded) || null
+  const pendingApproval = ledger.handoff?.pendingApproval ?? null
+  const evidenceProject = pendingApproval?.project ?? approvedDecision?.approval?.project ?? null
+  if (evidenceProject != null && evidenceProject !== currentProject) identityIssues.push(`批准证据 project=${evidenceProject} ≠ 当前项目 ${currentProject}`)
+  if (pendingApproval && pendingApproval.parentId !== changeName) identityIssues.push(`handoff.pendingApproval.parentId=${String(pendingApproval.parentId)} 缺失或 ≠ 当前变更 ${changeName}`)
+  if (approvedDecision?.approval && approvedDecision.approval.parentId !== changeName) identityIssues.push(`approved 决策批准证据 parentId=${String(approvedDecision.approval.parentId)} 缺失或 ≠ 当前变更 ${changeName}`)
+  if (pendingApproval && (pendingApproval.revision !== ledger.handoff.revision || pendingApproval.digest !== ledger.handoff.digest)) identityIssues.push('handoff.pendingApproval 的 revision/digest 与 handoff 不吻合')
+  if (identityIssues.length > 0) {
+    return await fail('project-identity-mismatch', [
+      ...identityIssues,
+      '历史账本不得充当当前运行环境身份证明；请在原项目目录操作或人工核实账本/提案归属后重试。',
+    ])
+  }
+  // ① pending_c_apply → 迁移；仅并发 CAS 冲突（revision_conflict）允许 reconcile；其余失配硬阻断（D-014@v1）
+  if (ledger.handoff?.status === 'pending_c_apply') {
+    const h = ledger.handoff
+    const m = await db.tryMigratePendingHandoff({ changeDir, cwd, specBase, changeId: changeName, parentId: changeName, project: currentProject, ...inject })
+    if (m.ok && m.migrated) {
+      // 迁移成功后重读最新账本，避免 C 建包预留位消费旧快照；重读失败 fail-closed（不得带旧快照放行）
+      try { ledger = db.readBoundaryLedger(changeDir) } catch (e) {
+        return await fail('handoff-reread-corrupted', [`迁移成功但重读账本失败（${e.code || e.message}）——fail-closed，禁止带旧快照进入 C 建包预留位；请人工核实 delivery-boundary.json。`])
+      }
+      console.log(`✅ 交付边界迁移：pending_c_apply r${h.revision} → submitted_to_master（C 侧 ${m.status}${m.approvalRef ? `，approvalRef=${m.approvalRef}` : ''}）`)
+    } else if (m.ok && m.reason === 'master_absent') {
+      console.warn(`⚠️ 交付边界：修订 r${h.revision} 已批准但待 C 应用（handoff=pending_c_apply）——子包 C 物理缺席，未建包、未生效；接入 C 后本门自动迁移。`)
+    } else {
+      // 允许的恢复形态：① 并发 CAS 冲突（revision_conflict）；② 账本已有更高修订的并发草案（activeDraft.revision > h.revision）
+      // 且提案在场——reconcile 自身前置核验（身份/pendingManifest/批准证据/并发草案摘要匹配）兜底，失配仍阻断。
+      const recoverable = (m.errors || []).includes('revision_conflict')
+        || ((m.errors || []).includes('digest_or_project_mismatch')
+          && existsSync(join(changeDir, 'delivery-proposal.json'))
+          && ledger.activeDraft && Number(ledger.activeDraft.revision) > Number(h.revision))
+      let r = null
+      if (recoverable && contract.present) {
+        r = await db.reconcileHandoffWithMaster({ changeDir, cwd, specBase, changeId: changeName, parentId: changeName, revision: h.revision, digest: h.digest, project: currentProject, ...inject })
+        if (r && r.ok) {
+          // 对账成功后重读最新账本；重读失败 fail-closed（不得带旧快照进入 C 建包预留位）
+          try { ledger = db.readBoundaryLedger(changeDir) } catch (e) {
+            return await fail('handoff-reread-corrupted', [`对账成功但重读账本失败（${e.code || e.message}）——fail-closed，禁止带旧快照进入 C 建包预留位；请人工核实 delivery-boundary.json。`])
+          }
+          console.log(`✅ 交付边界对账：pending_c_apply r${h.revision} 经 reconcile 回填 baseline（C 侧 ${r.state}/${r.status ?? ''}）——步骤 ③ CAS 失配自愈。`)
+        }
+      }
+      if (!r || !r.ok) {
+        return await fail(recoverable ? 'handoff-reconcile-blocked' : 'handoff-migrate-blocked', [
+          `迁移 pending_c_apply r${h.revision} 失败：${(m.errors || []).join('、')}${m.detail ? `——${m.detail}` : ''}`,
+          recoverable
+            ? (r ? `对账亦未成功：${(r.errors || []).join('、')}${r.detail ? `——${r.detail}` : ''}` : '子包 C 缺席，无可对账。')
+            : '该失配属身份/摘要/证据/契约类（非并发 CAS 冲突）——禁止经旧回执 reconcile 放行。',
+          '账本保持 pending_c_apply（现场保留）；请修正提案/账本或人工核实后重试。',
+        ])
+      }
+    }
+  }
+  // ③ C 自动建包预留位：C 在场时由 C task-04 在此接入 runMasterApplyOnCompletion（B 不替 C 建包）
+  if (contract.present && ledger.handoff?.status === 'submitted_to_master') {
+    console.log('ℹ️ 交付边界：修订已 submitted_to_master——C 自动建包步骤归子包 C 增量接入（本次未执行建包）。')
+  }
+  return null
+}
 
 /**
  * 归因提示②（生成产物旧基线覆盖）的重叠集过滤（坑 verify-attr2-foreign-wip-misdirection）。

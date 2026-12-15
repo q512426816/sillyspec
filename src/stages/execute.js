@@ -483,6 +483,10 @@ worktree 路径 + 分支名 + 模式
 欠账处理：Wave 收尾时顺手同步对应模块卡，不必为此停下。变更索引类条目追加到卡同目录 \`<module>.changelog.md\` sidecar（无则创建；可先跑 \`sillyspec modules split-changelog\` 迁出历史段）——勿把历史条目堆回模块卡正文（卡是子代理的读取税）。
 ⚠️ **铁律：模块卡 / sidecar 一律写主仓绝对路径 \`{SPEC_ROOT}/docs/<project>/modules/\`（CLI 已替换为绝对路径）**——在 worktree 内执行时**绝不**写 worktree checkout 出来的 \`.sillyspec\` 副本（该副本随 worktree cleanup 整目录蒸发，主仓永远读不到；2026-09-10 实证 task-13 子代理写副本、归档阶段被迫 checkout 补救）。
 
+### 交付边界（变更目录在场 delivery-proposal.json / delivery-boundary.json 时，2026-12-14-delivery-boundary-review / FR-04）
+- 执行期只改实现文件 → 零触发（CLI 不以散文正则猜范围）；若需改交付承诺（增删/转移交付项、改验收、改依赖边或作用阶段、改跨包契约或版本）→ 先更新 \`{SPEC_ROOT}/changes/<变更名>/delivery-proposal.json\` → CLI 判承诺级变动置 \`reassessment=pending_review\`（只冻结 affectedChildIds 内子包与总体关闭，无关子包与已完成证据放行）→ \`--wait\` 挂起复评专属确认 → 用户受控裁决（approve token / 「确认修订」/「拒绝修订」）；普通「继续/确认」不授权。批准后由 C 增量应用（C 缺席保持 \`pending_c_apply\` 明示待处理，不谎报生效）；「拒绝修订」保留旧版基线与证据，旧批准不得用于新版。
+- 每个 Wave 收尾核对账本：\`handoff=pending_c_apply\` 明示待 C 应用；\`reassessment=pending_review\` / 待确认问题未裁决 → 阶段收口被 gate 阻断（不得跳过、不得手改账本）。
+
 ### 歧义裁决权限（非破坏性自行裁决+记录，破坏性停人）
 执行中撞到 plan/design 歧义或冲突（任务描述与代码现实不符、两任务契约打架、design 未覆盖的边界情况）时按破坏性分级处理，不要一律停下等用户、也不要静默猜测（外部实测：可控歧义一律停人导致执行会话停摆 9 小时）：
 - **非破坏性歧义**（可逆、局部、不改既有 D-xxx 决策语义、不越 allowed_paths 边界、不删不改他人模块）：自行裁决继续干。裁决落盘 \`{SPEC_ROOT}/changes/<变更名>/decisions.md\` 新条目（接续既有最大编号，格式 \`## D-xxx@v1: <短标题>\`，正文含歧义描述/选择/理由/影响 task），并在该 Wave 完成输出中披露「执行期裁决 N 条：D-xxx…」——review/verify 据此对账。⚠️ decisions.md 一律写**主仓** \`{SPEC_ROOT}\` 绝对路径（CLI 已替换），勿写 worktree checkout 的 \`.sillyspec\` 副本（随 cleanup 蒸发，同模块卡铁律）。
@@ -514,6 +518,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 
   **审查范围（Task Review 层已退役 2026-09-26——task 粒度不再有前置 review.json 可分层）**：QA 子代理对照 design×实际 diff 逐 task 核验实现一致性（含改动文件与 allowed_paths 对照），以下三项始终必查（task 粒度无前置评审兜底，全靠本层）：
 ${REVIEW_CHECKLISTS.execute.map((item, index) => '  ' + (index + 1) + '. ' + item).join('\n')}
+  **交付边界对账（变更目录在场 \`delivery-proposal.json\` / \`delivery-boundary.json\` 时必查，2026-12-14-delivery-boundary-review / FR-04）**：实际交付是否覆盖提案全部 items（split-child 子包归属正确、无静默缩减）；执行期提案若发生承诺级变动，核对是否经 CLI 复评专属确认（\`reassessment\` 不得停在 \`pending_review\`）；\`handoff=pending_c_apply\` 只能写成「待 C 应用」，不得写成已生效。
   **反例测试核对**（R5 接线，2026-09-26 起随 Task Review 退役自 task 级评审铁律移驻本层）：本次变更新增守卫/门控/校验分支时，核对配套反例测试——「守卫不该生效的场景确实不生效」断言（如：特性关闭时零写盘/无 spec 根零目录创建）。坑实证（R5 batch2 W1）：写盘分支守卫写成死赋值，三轮污染实证才修对——有反例一轮抓死。
   **变异造红自证**（mattpocock diagnosing-bugs Phase 5 同款纪律）：通过临时改代码/fixture 强制造红验证测试灵敏度时，必须 diff 干净副本确认变异真实生效后再信该红——变异未落盘/未生效时红来自别处，属假灵敏度，一轮骗过。
 

@@ -68,7 +68,7 @@ import { renderSemanticGuardBlock, readSemanticGuardEnabled } from '../semantic-
 // （漏登会令指纹误变——退化后果只是多一次全量重印，不产生错误指引；多登同理只多印）。
 const VOLATILE_PLACEHOLDER_RES = [
   /<now-datetime>/g, /<now-timestamp>/g, /<now-date>/g, /<now-iso-datetime>/g, /<git-head-short>/g, /<quicklog-id>/g,
-  /{SCAN_STALENESS}/g, /{SCAN_FACTS}/g, /{CAPABILITY_FACTS}/g, /{QUICK_CONTEXT_DIGEST}/g, /{DECISION_HITS}/g, /{UI_VISUAL_GUIDANCE}/g,
+  /{SCAN_STALENESS}/g, /{SCAN_FACTS}/g, /{CAPABILITY_FACTS}/g, /{DELIVERY_BOUNDARY}/g, /{QUICK_CONTEXT_DIGEST}/g, /{DECISION_HITS}/g, /{UI_VISUAL_GUIDANCE}/g,
   /{KNOWLEDGE_HIT_REPORT}/g, /{DOCS_DEBT}/g, /{MODULE_RESOLVE_TABLE}/g, /{REVIEW_MATERIALS}/g,
   /{REVIEW_TIER}/g, /{REVIEW_TIER_REASON}/g, /{REVIEW_JSON_CONTRACT}/g,
   /{EXECUTE_RUN_ID}/g, /{STAGE_REVIEW_RUN_ID}/g, /{PROGRESS_SNAPSHOT}/g, /{TASK_COMPLETION_REPORT}/g,
@@ -706,6 +706,40 @@ export function collectStageWaitHistory(progress, stageName) {
  * 输出当前步骤的 prompt
  */
 /**
+ * 交付边界只读快照（2026-12-14-delivery-boundary-review task-03 / FR-02）：提案在场摘要、账本态、pendingQuestion
+ * 摘要与受控选项、提案实时摘要与挂起摘要失配提示——**严格只读零写盘**（挂起/消费只在 complete.js 回答路径）。
+ * 无提案且无账本 → ''（普通单目标零输出）。账本/提案损坏 → 抛错（调用方渲染显式阻断提示）。
+ * @returns {Promise<{text: string, boundHere: boolean}>} boundHere＝pendingQuestion 绑定当前 (stageName, stepName)
+ */
+async function renderDeliveryBoundaryBlock({ changeName, cwd, platformOpts = {}, stageName = null, stepName = null }) {
+  if (!changeName) return { text: '', boundHere: false }
+  const dSpecBase = resolvePromptSpecBase(platformOpts, cwd)
+  const changeDir = join(dSpecBase, 'changes', changeName)
+  const db = await import('../delivery-boundary.js')
+  const { computeManifestDigest } = await import('../delivery-canonical.js')
+  const proposal = db.readProposal(changeDir)
+  const ledger = db.readBoundaryLedger(changeDir)
+  if (!proposal && !ledger) return { text: '', boundHere: false }
+  const lines = ['🔎 交付边界（CLI 只读快照——渲染零写盘；挂起与裁决消费只在回答路径）']
+  if (proposal) lines.push(`- 提案在场：mode=${proposal.mode ?? '未标'}，items ${proposal.items.length} 项 → children ${proposal.children.length} 个子包，dependencies ${proposal.dependencies.length}，contracts ${proposal.contracts.length}`)
+  if (ledger) lines.push(`- 账本：mode=${ledger.mode}，currentRevision=${ledger.currentRevision}，maxSeenRevision=${ledger.maxSeenRevision}，baseline=${ledger.baseline ? `r${ledger.baseline.revision}` : '无'}，handoff=${ledger.handoff?.status ?? 'none'}`)
+  const pq = ledger?.pendingQuestion ?? null
+  if (pq) {
+    const live = proposal ? computeManifestDigest({ project: ledger.project, parentId: pq.parentId, revision: pq.revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] }) : null
+    const { deliveryControlledOptions } = await import('./complete.js')
+    lines.push(`- ⏳ 待确认问题 ${pq.questionId}（${pq.kind}）r${pq.revision} 摘要 ${String(pq.digest).slice(0, 8)}，绑定 ${pq.stageName}: ${pq.stepName ?? '?'}`)
+    lines.push(`- 受控选项：${deliveryControlledOptions(pq).join(' ｜ ')}（整段精确匹配；否定/疑问/条件/引用 token/含混回答均不授权；${pq.kind === 'delivery-split' ? '首次拆分：token 或「确认拆分」；拒绝拆分「不拆」' : '承诺级修订复评：token 或「确认修订」；拒绝修订「拒绝修订」'}）`)
+    if (live !== pq.digest) lines.push(`- ⚠️ 提案在挂起后已被修改（实时摘要 ${live ? live.slice(0, 8) : '提案已删除'}）：旧回答失效，下次回答时 pendingQuestion 刷新——请对照最新提案重新确认`)
+    if (stageName && (pq.stageName !== stageName || (stepName && pq.stepName !== stepName))) lines.push(`- （该问题绑定 ${pq.stageName}: ${pq.stepName ?? '?'}——本步回答不消费它，须在绑定步骤回答）`)
+  } else if (proposal && !ledger?.baseline && ledger?.mode !== 'single-change-rejected-split') {
+    lines.push('- 提案尚未经专属确认：含拆分/取舍（split-child/deferred/cancelled）时禁止早退转单包 flow 与收口——用 --wait 挂起受控确认（CLI 打印 approve token）→ 用户回答经 --continue/--answer 裁决消费；用户「不拆」记 single-change-rejected-split。')
+    lines.push('- MASTER 防误触发：拆分默认关闭，仅用户明确要求或同时满足三条件（多个独立价值可分别验收的交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓机制无法合理满足）时可建议，并须说明保持单变更的具体问题与拆分收益；多验收标准/多需求/多模块可单变更完整承接，不得以规模/复杂度/工作量/角色数/页面数/并行开发为由拆分。')
+  }
+  const boundHere = !!pq && !!stageName && pq.stageName === stageName && (!stepName || pq.stepName === stepName)
+  return { text: lines.join('\n'), boundHere }
+}
+
+/**
  * requiresUser —— auto driver 元数据（change: 2026-09-08-auto-driver，D-002@v1）的四源判定纯函数：
  * step.requiresWait / conditionalWait / requiresConfirm 三键（step 定义权威信号）+ WAIT_MARKER_RE 正文扫描
  * （execute/verify 的 step 定义无三键，纯三源会漏真 wait 步）。全缺兜底 **false**——auto 默认语义是
@@ -1320,6 +1354,24 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     substitute(/\{CAPABILITY_FACTS\}/g, capFactsText)
   }
 
+  // 交付边界动态注入（2026-12-14-delivery-boundary-review task-03 / FR-02 / D-002@v2）：pendingQuestion 摘要与受控选项
+  // ——渲染/恢复路径**严格只读零写盘**（挂起与消费只在 complete.js 回答路径）；{DELIVERY_BOUNDARY} 已入
+  // VOLATILE_PLACEHOLDER_RES 不污染静态指纹，走 substitute() 进 dynSegments（step-guide 复入时照常刷新）。
+  // 账本/提案损坏 → 渲染显式阻断提示（推进命令由 complete.js fail-closed），不静默、不崩渲染。
+  if (['brainstorm', 'plan', 'execute'].includes(stageName) && changeName) {
+    // a) 模板含 {DELIVERY_BOUNDARY}（Step 2/3）→ 原位替换；b) 模板无占位符但 pendingQuestion 绑定本步 → 尾部追加
+    //（绑定步骤的渲染/恢复必见受控选项，与 --wait 挂起输出同口径——不要求每个步骤模板都放占位符）
+    let deliveryText = '', boundHere = false
+    try {
+      const r = await renderDeliveryBoundaryBlock({ changeName, cwd, platformOpts, stageName, stepName: step?.name })
+      deliveryText = r.text; boundHere = r.boundHere
+    } catch {
+      deliveryText = '⚠️ 交付边界状态读取失败（账本/提案损坏或不可读）——推进命令将 fail-closed 阻断；请人工核实 delivery-boundary.json / delivery-proposal.json。'
+    }
+    if (promptText.includes('{DELIVERY_BOUNDARY}')) substitute(/\{DELIVERY_BOUNDARY\}/g, deliveryText)
+    else if (boundHere && deliveryText) substitute(/\s*$/, `\n\n${deliveryText}\n`)
+  }
+
   // ── 机械事实注入三件（2026-09-07 注入缺口批次）：{LOCAL_COMMANDS} / {GIT_DIRTY} / {TASKS_CHECKBOX} ──
   // CLI 渲染 prompt 时已能确定性拿到的机械事实，替代 agent 各自跑一趟 cat local.yaml /
   // git status / 手数勾选（全流程 7+ 处步骤的高频机械读）。全部 fail-soft：异常注入单行
@@ -1731,7 +1783,10 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
         try {
           const { assembleStageReviewMaterials } = await import('../review-material-pack.js')
           const matStage = stageName === 'brainstorm' ? 'grill-first' : stageName === 'plan' ? 'plan-review' : 'execute-qa'
-          reviewMaterialsMd = await assembleStageReviewMaterials({ stage: matStage, cwd, changeName, specBase: tierSpecBase })
+          // 原始用户来源直采（2026-12-14-delivery-boundary-review task-03 / D-010@v1）：grill-first 材料包追加
+          // 「用户原始需求来源」段——user-inputs.md 走 runtimeRoot 口径（与 complete.js 落盘同根），
+          // waitAnswers 走 collectStageWaitHistory 投影（进度库真实持久字段，非内存 waitHistory）。
+          reviewMaterialsMd = await assembleStageReviewMaterials({ stage: matStage, cwd, changeName, specBase: tierSpecBase, runtimeRoot: resolveRuntimeRoot(platformOpts, tierSpecBase), waitHistory })
         } catch { /* 组装 best-effort：失败零注入 */ }
       }
       // 全部走 substituteRaw（收集进 dynSegments——复入附录含评审六值；2026-10-16-step-guide-dyn-completeness）

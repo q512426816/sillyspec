@@ -62,6 +62,13 @@ const SNAPSHOT_BRAINSTORM_CROSS_POINTS = [
   // 【快照随 2026-11-30-review-open-finding 同步更新】交叉点自 10 条扩 11 条：新增「清单外开放发现」
   // （EGM 零上下文评审的发散视角——更简单做法/既有覆盖/清单外风险，补清单式评审「清单外无激励」盲区）。
   '**清单外开放发现**：清单逐条作答之外，独立回答三问并给证据锚点——(a) 是否已有被现有模块/知识库覆盖的方案（查模块文档或知识检索，点名锚点）；(b) 是否存在显著更简单的实现路径（重复造轮子/过度设计）；(c) 清单之外本设计最大的风险面是什么？三问各答「有/无 + 依据」，有发现进 Unresolved Blockers 或推荐修正',
+  // 【快照随 2026-12-14-delivery-boundary-review task-03 同步更新】交叉点自 11 条扩 12 条：新增「交付范围完整性」
+  // （独立语义审查层——对照 review-material-pack 直采的真实用户原始来源核查多独立目标/隐式缩减/口头拆分未提案；
+  //   缺源或仅确认类回答 → gap/cannot_verify，禁止假装通过。D-010@v1 / FR-04）。
+  '**交付范围完整性**：对照上方「用户原始需求来源」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；原始来源缺失或仅采集到确认类回答时必须标 gap/cannot_verify，禁止假装通过',
+  // 【快照随 D-016@v1 同步更新】交叉点自 12 条扩 13 条：新增「MASTER 防误触发」——拆分默认关闭，
+  // 仅用户明确要求或同时满足三条件并说明保持单变更的具体问题与拆分收益；多验收标准/多需求/多模块可单变更完整承接。
+  '**MASTER 防误触发**：拆分提案/建议是否仅在用户明确要求或同时满足三条件（存在多个具有独立价值且可分别验收的交付结果；存在分别交付、验收、发布、归档、回滚或独立治理的真实需要；单变更 + Wave/批量/跨仓机制无法合理满足交付治理需要）时提出，并说明保持单变更会产生的具体问题与拆分获得的实际收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分应标 gap；多验收标准/多项需求/多个实现模块可单变更完整承接，范围保全、范围取舍、规模判断与 MASTER 拆分不得混为一谈；普通单变更不得新增必填长表/必调命令/额外确认轮次或要求用户主动声明「不拆分」',
 ]
 // plan =「审查清单（读取 plan.md 的 plan_level，逐条核对）」下方条目（渲染为「- [ ] 」checkbox 行）
 const SNAPSHOT_PLAN = [
@@ -110,7 +117,7 @@ console.log('\n=== 内嵌迁移前快照逐条比对（钉死「迁移=逐字」
   assertDeepEqual(
     REVIEW_CHECKLISTS.brainstorm,
     [...SNAPSHOT_BRAINSTORM_LAYERS, ...SNAPSHOT_BRAINSTORM_CROSS_POINTS],
-    'brainstorm: 常量 == 迁移前三层检查(3) + 交叉点(11) 快照（逐字；task-06/FR-11 两条 + R16 减负批次两条 + 2026-11-30 开放发现一条同步在册）'
+    'brainstorm: 常量 == 迁移前三层检查(3) + 交叉点(13) 快照（逐字；task-06/FR-11 两条 + R16 减负批次两条 + 2026-11-30 开放发现一条 + 2026-12-14 交付范围完整性一条 + D-016 MASTER 防误触发一条同步在册）'
   )
   // FR-11 两条新条目字面钉住（角色/字典→生产查询口径；新页面→菜单/注册 DML 对账）
   assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('以生产查询口径可解析到目标结果') && it.includes('enname+tenant')),
@@ -125,6 +132,17 @@ console.log('\n=== 内嵌迁移前快照逐条比对（钉死「迁移=逐字」
   // open-finding（2026-11-30-review-open-finding）：清单外开放发现条目字面钉住（EGM 发散视角）
   assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('清单外开放发现') && it.includes('显著更简单的实现路径') && it.includes('有/无 + 依据')),
     'open-finding: 清单含「清单外开放发现」条目（既有覆盖/更简单路径/清单外风险三问，有/无+依据）')
+  // 交付范围完整性（2026-12-14-delivery-boundary-review task-03 / D-010@v1）：独立语义审查层条目字面钉住，
+  // 且位于 slice(3)「交叉点抽取」段（末条）——核对 brainstorm.js 渲染无前 3 条索引切分遗漏
+  assert(REVIEW_CHECKLISTS.brainstorm.length === 16 && REVIEW_CHECKLISTS.brainstorm[14].startsWith('**交付范围完整性**'),
+    'delivery-scope: 清单第 15 条 =「交付范围完整性」')
+  assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('交付范围完整性') && it.includes('口头建议拆分但未落盘 delivery-proposal.json') && it.includes('gap/cannot_verify') && it.includes('禁止假装通过')),
+    'delivery-scope: 条目含多独立目标/隐式缩减/口头拆分未提案四查 + 缺源 gap/cannot_verify 禁假装通过')
+  // MASTER 防误触发（D-016@v1）：交叉点抽取末条；拆分默认关闭 + 三条件 + 具体问题/收益说明 + 禁止规模等理由
+  assert(REVIEW_CHECKLISTS.brainstorm.length === 16 && REVIEW_CHECKLISTS.brainstorm[15].startsWith('**MASTER 防误触发**'),
+    'anti-over-trigger: 清单第 16 条（交叉点抽取末条）=「MASTER 防误触发」')
+  assert(REVIEW_CHECKLISTS.brainstorm[15].includes('同时满足三条件') && REVIEW_CHECKLISTS.brainstorm[15].includes('拆分获得的实际收益') && REVIEW_CHECKLISTS.brainstorm[15].includes('不得新增必填长表'),
+    'anti-over-trigger: 条目含三条件/收益说明/单变更零额外负担')
   assertDeepEqual(REVIEW_CHECKLISTS.plan, SNAPSHOT_PLAN, 'plan: 常量 == 迁移前审查清单(10 条) 快照（逐字）')
   assertDeepEqual(REVIEW_CHECKLISTS.execute, SNAPSHOT_EXECUTE, 'execute: 常量 == 迁移前三项必查(3 条) 快照（逐字）')
   // FR-07（task-06）：verify 键新增形态——快照逐字照 design §6 四段，首条内嵌命中条件

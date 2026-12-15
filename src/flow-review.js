@@ -131,6 +131,22 @@ export const REVIEW_RULESETS = [
 ]
 
 /** 预算行（effort / max_tokens / timeout）——未配置返回 null（零注入）。 */
+/**
+ * 「用户原始需求输入」段（L1/L2 共用，task-05 / FR-04 / D-010@v1）：originalInput = extractFlowOriginalInput(changeDir)。
+ * 在场 → 原文整块（多行完整，D-010 ①）+ 四分口径（只有 (a) 类可作判据）；缺源 → 显式「无法核验、禁止假装通过」告警。
+ */
+function originalInputLines(originalInput, changeDir) {
+  const head = '【用户原始需求输入（CLI 直采 flow-state.input——交付范围完整性的唯一判据；来源四分：只有本段原文可作「原始需求」，(b) Agent 转述/(c) 确认类回答/(d) Agent 输出不得冒充）】'
+  if (!originalInput || originalInput.available !== true) {
+    return ['', head, `⚠️ 原始来源缺失：${originalInput && originalInput.reason ? originalInput.reason : 'flow-state.yaml 无 input 原文'}——无法核验交付范围完整性，禁止假装通过：「交付范围完整性」项必须标 gap/cannot_verify。`]
+  }
+  const text = String(originalInput.text)
+  const body = text.length > 2400 ? [text.slice(0, 2400), `…（原文超 2400 字符截断——需全文时 Read ${join(changeDir, 'flow-state.yaml')}）`] : text.split('\n').map((l) => '  ' + l)
+  return ['', head, '  （来源通道未核验：用户亲手输入 vs agent 代传 --input 未知——按原文对照，不默认等同完整原话）', ...body]
+}
+const SCOPE_ITEM_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；同时核查 MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过。'
+const SCOPE_ITEM_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；同时核查 MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；原始来源缺失标 cannot_verify，禁止假装通过。'
+
 function budgetLine(budget) {
   if (!budget) return null
   const parts = []
@@ -224,11 +240,21 @@ function stripV2QuestionLines(text) {
  * 危险证据定档。@returns {{required: boolean, reasons: string[], exemptEvidence: string[], sampled: boolean}}
  */
 export function classifyReviewNeed({ changeDir, input = '', patchText = null, editRatio = null, reviewForce = null, change = '' }) {
-  // 声明通道一票优先；档位：--review 要完整评审（L2），--no-review 直接 L0 退出。
+  // 交付边界结构信号（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2）：纯文件存在性——
+  // 变更目录在场 delivery-boundary.json 或 delivery-proposal.json 时强制最低进 L1（不落 L0 跳过、不被
+  // --no-review 一票豁免）：已出现结构载体＝交付范围有取舍/拆分/复评，独立审查必须对照原始来源复核。
+  // 不用关键词或散文正则（D-unmapped-300@v1）；普通零文件单目标保持 L0 1/4 抽查与 --turbo 既有语义。
+  let boundarySignal = null
+  try {
+    if (existsSync(join(changeDir, 'delivery-boundary.json'))) boundarySignal = '交付边界账本在场（delivery-boundary.json）'
+    else if (existsSync(join(changeDir, 'delivery-proposal.json'))) boundarySignal = '交付提案在场（delivery-proposal.json）'
+  } catch { /* changeDir 不可判定 → 无信号（与无文件同态） */ }
+  // 声明通道一票优先；档位：--review 要完整评审（L2），--no-review 直接 L0 退出（交付边界载体在场时不豁免）。
   if (reviewForce === true) return { required: true, reasons: ['显式 --review 声明（一票）'], exemptEvidence: [], sampled: false, lane: 'L2' }
-  if (reviewForce === false) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false, lane: 'L0' }
+  if (reviewForce === false && !boundarySignal) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false, lane: 'L0' }
   const reasons = []
   const exemptEvidence = []
+  if (boundarySignal) reasons.push(`${boundarySignal}——强制最低 L1（交付范围完整性须对照原始来源核查）`)
   // 不可逆面优先（L2）：迁移/DDL/权限/删除/加密/跨仓冻结。
   const irreversible = detectIrreversibleSignals(patchText, changeDir)
   if (irreversible.length > 0) reasons.push(...irreversible)
@@ -291,7 +317,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
   }
 
   const lane = irreversible.length > 0 ? 'L2' : reasons.length > 0 ? 'L1' : 'L0'
-  if (reasons.length > 0) return { required: true, reasons, exemptEvidence, sampled: false, lane }
+  if (reasons.length > 0) return { required: true, reasons, exemptEvidence, sampled: false, lane, ...(boundarySignal ? { boundarySignal } : {}) }
   if (sampleBucket(change)) return { required: true, reasons: ['豁免抽查采样（1/4 定额）'], exemptEvidence, sampled: true, lane: 'L1' }
   return { required: false, reasons, exemptEvidence, sampled: false, lane: 'L0' }
 }
@@ -303,7 +329,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
  * 印出完整 sha 并要求 review.json 的 reviewedAgainst 照抄；漂移重冻结据此区分「对着旧冻结面的
  * 过期评审」与「对着当前 HEAD 的刚完成评审」（实测竞态：复审 PASS 落盘 26 秒后被误隔离）。
  */
-export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null, budget = null }) {
+export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null, budget = null, originalInput = null }) {
   const headFull = String(head || '').trim()
   // 前轮 findings 注入（2026-10-07-wave-auto-adopt-review-dedup task-02）：复审场景（前轮 FAIL/
   // 评审隔离重评）下任务书带上前轮清单——已报项只验修复与回归，重点找新增问题，勿整轮重报
@@ -377,6 +403,7 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     ...(Array.isArray(packLines) && packLines.length > 0 ? ['', ...packLines] : []),
     ...(budgetLine(budget) ? ['', budgetLine(budget)] : []),
     ...(priorFindingsMd ? priorFindingsMd.split('\n') : []),
+    ...originalInputLines(originalInput, changeDir),
     ``,
     `【检查单（逐条作答，P1=承诺被违反或有数据正确性风险）】`,
     `  1. FR↔实现↔测试三方一致：每条 FR 的实现兑现承诺？绑定作答声称的测试真存在且断言该行为？`,
@@ -395,6 +422,9 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     // 发散视角（更简单做法/既有覆盖），补清单式评审「清单外无激励」的盲区。基于已读材料作答，
     // 不新增必读材料与请求预算。
     `  7. 开放发现（清单之外的独立判断，必答不许「无」式敷衍）：基于已读材料回答三问并给依据——(a) diff 是否存在显著更简单的实现路径（重复造轮子/过度设计）？(b) 仓内是否已有可复用的实现被绕过（点名锚点）？(c) 清单之外最高风险面是什么？各项「有/无 + 一句依据」；有发现按严重度进 findings（无数据正确性风险按 P2/P3）。`,
+    // 交付范围完整性（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-010@v1）：独立语义审查层——对照 CLI 直采的
+    // 真实用户原始来源核查多独立目标/隐式缩减/口头拆分未提案；缺源 gap/cannot_verify，禁止假装通过。
+    `  8. ${SCOPE_ITEM_L2}`,
     // 项目评审探针（2026-10-12-review-probe-injection）：local.yaml review_probes 数据驱动注入——
     // 检查单生产权收归 CLI 的项目特有面（dogfood 实证：主代理手写清单没想到的面无人查）。
     // 未配置零注入——本段缺省时任务书与历史形态逐字一致（零回归）。
@@ -578,14 +608,14 @@ function groupFilesByRuleset(codeFiles) {
  * L1 快评任务书（2026-12-04-review-pipeline-tiers）：只查 3 条 P1 + 按目录规则集 +
  * fact-check 纪律 + 预算行。走完整任务书同一 review.json schema。
  */
-export function renderQuickReviewTaskbook({ change, changeDir, head = null, codeFiles = [], budget = null } = {}) {
+export function renderQuickReviewTaskbook({ change, changeDir, head = null, codeFiles = [], budget = null, originalInput = null } = {}) {
   const headFull = String(head || '').trim()
   const groups = groupFilesByRuleset(codeFiles)
   const L = [
     `⚖️ 轻量快评任务书（L1）— ${change}`,
     `══════════════════════════════════════`,
     `（派发纪律：本任务书原样复制给干净上下文子代理——检查单/材料生产权在 CLI，勿自行改写、增删或缩编）`,
-    `【角色】你是独立快评员（干净上下文，未参与实现）——只查 3 条 P1 承诺面，零误报标准。`,
+    `【角色】你是独立快评员（干净上下文，未参与实现）——只查 4 条 P1 承诺面（第 4 条为交付范围完整性），零误报标准。`,
     ...(headFull
       ? [`【评审对象】工作区实态 + git HEAD（${headFull}）——review.json 的 reviewedAgainst 照抄该 sha。`]
       : [`【评审对象】工作区实态 + git HEAD——review.json 的 reviewedAgainst 填 git rev-parse HEAD 的完整 sha。`]),
@@ -599,11 +629,13 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
         ...groups.map((g) => `  - ${g.rs.name}：${g.files.slice(0, 12).join('、')}${g.files.length > 12 ? ` 等 ${g.files.length} 个` : ''}`)]
       : []),
     ...(budgetLine(budget) ? ['', budgetLine(budget)] : []),
+    ...originalInputLines(originalInput, changeDir),
     ``,
-    `【检查单（只查 3 条 P1，逐条作答：pass 给证据锚点 / fail 给违诺实证 / 不足以作答写 cannot_verify）】`,
+    `【检查单（只查 4 条 P1，逐条作答：pass 给证据锚点 / fail 给违诺实证 / 不足以作答写 cannot_verify）】`,
     `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
     `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
     `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+    `  4. ${SCOPE_ITEM_L1}`,
     ...(groups.length > 0
       ? ['', `【按目录规则集（命中组逐条对照）】`,
         ...groups.flatMap((g) => [`  - ${g.rs.name}：`, ...g.rs.rules.map((r) => `    · ${r}`)])]

@@ -47,6 +47,11 @@ import { runHunkAttributionGate, readHunkGate, renderHunkAttributionLines } from
 // 依赖链——评审 P3 勘误：非静态循环依赖，本文件 import 闭包实测不达 progress.js）；
 // re-export 保持 `import('../flow.js')`（run/command.js 既有动态引用）导出面不变。
 import { FLOW_STATE_FILE, readFlowState } from './flow-state.js'
+// 交付边界（2026-12-14-delivery-boundary-review task-05 / FR-01、FR-04）：消费 task-01/02 共享底座——均为 fs/path 叶子方向，
+// 静态 import 不引入环；本文件不长出第二套裁决解析（拆分确认统一经完整道 complete.js 的 parseDeliveryDecision）。
+import { readProposal, readBoundaryLedger, detectLegacyMasterConflict, diffDelivery } from './delivery-boundary.js'
+import { validateDeliveryStructure, computeManifestDigest, resolveCanonicalProjectIdentity, readBoundaryFreezeState } from './delivery-canonical.js'
+import { withStrictLock } from './delivery-lock.js'
 export { FLOW_STATE_FILE, readFlowState }
 
 const SUBSTEPS = ['artifacts', 'ledger', 'patch', 'review', 'probes', 'distill', 'archive', 'events']
@@ -764,6 +769,138 @@ async function collectFlowCapabilityFacts({ cwd, specBase }) {
   }
 }
 
+// ══ 交付边界·轻量道接线（2026-12-14-delivery-boundary-review task-05 / FR-01、FR-04 / D-003@v1、D-007@v1）══
+// 轻量道不承载拆分审批（不造第二套拆分审批流）：三分支只读自检（纯提示）、adopt 拒收拆分态、
+// computeSpecFaceChecks（verify-drafts/approve 同源）与 flow done 前置复核硬拦拆分态并引导 --upgrade-thick，
+// 单变更取舍/拒拆在 flow approve 通过后随 spec_approved 同批记入账本（轻量道唯一写账本点）。普通单目标零文件零拦截。
+
+/** 只读检视在场提案/账本（损坏抛错由调用方 fail-closed）；零文件 → state 'none'。 */
+async function flowBoundaryInspect({ changeDir }) {
+  const hasProposal = existsSync(join(changeDir, 'delivery-proposal.json'))
+  const hasLedger = existsSync(join(changeDir, 'delivery-boundary.json'))
+  if (!hasProposal && !hasLedger) return { state: 'none', proposal: null, ledger: null, splitState: false, pending: false, describe: '无交付边界结构载体' }
+  const proposal = hasProposal ? readProposal(changeDir) : null
+  const ledger = hasLedger ? readBoundaryLedger(changeDir) : null
+  if (proposal && detectLegacyMasterConflict(changeDir, proposal)) throw Object.assign(new Error('历史 MASTER.md（无 master_schema: v1 头）与新 delivery-proposal.json 并存——历史 MASTER 只读不自动迁移'), { code: 'legacy_master_conflict' })
+  const ledgerMode = ledger?.mode ?? null
+  const itemsSplit = (proposal?.items ?? []).some((i) => i.disposition === 'split-child') || (proposal?.children ?? []).length > 0 || proposal?.mode === 'split-proposal'
+  const splitState = itemsSplit || ledgerMode === 'split-proposal' || ledgerMode === 'split-approved' || !!ledger?.baseline?.manifest?.children?.length
+  const triage = (proposal?.items ?? []).some((i) => ['deferred', 'cancelled', 'tbd'].includes(i.disposition))
+  const pending = !!ledger?.pendingQuestion || ledger?.reassessment?.status === 'pending_review'
+  const state = splitState ? 'split' : ledgerMode === 'single-change-rejected-split' ? 'rejected-split' : triage ? 'triage' : proposal ? 'proposal' : 'ledger'
+  return { state, proposal, ledger, splitState, pending, triage, describe: `mode=${ledgerMode ?? proposal?.mode ?? '未标'}，items ${proposal?.items?.length ?? 0}，children ${proposal?.children?.length ?? 0}` }
+}
+
+/** 结构硬校验（纯同步只读；复用 task-01 validateDeliveryStructure）→ { violations, advisories } */
+function flowBoundaryStructureCheck({ changeDir, change, inspect }) {
+  const violations = [], advisories = []
+  const { proposal, ledger } = inspect
+  const project = ledger?.project ?? 'project:unresolved'
+  if (proposal) {
+    const revision = ledger?.pendingQuestion?.revision ?? (ledger?.baseline ? ledger.baseline.revision + 1 : 1)
+    const manifest = { project, parentId: change, revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] }
+    const struct = validateDeliveryStructure(manifest, proposal.sourceRefs)
+    for (const e of struct.errors) violations.push(`交付提案结构非法（proposal_invalid）：${e}`)
+    // 承诺级变动判定复用 task-02 diffDelivery（同一四类口径，禁第二套 stringify 判定）；拒修例外与 stage-contract 校验器同口径：
+    // 盘上提案仍是那版被拒绝的草案（最新 rejected_revision 决策摘要 === 实时摘要）→ 已记 pendingRequests 不阻断；拒后再变 → 阻断。
+    if (ledger?.baseline && !ledger.pendingQuestion && ledger.reassessment?.status !== 'pending_review') {
+      let rejectedDraft = false
+      if (ledger.reassessment?.status === 'rejected') {
+        const lastReject = [...(ledger.decisions ?? [])].reverse().find((x) => x.outcome === 'rejected_revision') || null
+        rejectedDraft = !!(lastReject?.digest && Number.isInteger(lastReject.revision) && computeManifestDigest({ project, parentId: change, revision: lastReject.revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] }) === lastReject.digest)
+      }
+      if (!rejectedDraft) {
+        const d = diffDelivery(ledger.baseline.manifest, manifest)
+        if (d.hasCommitmentChange) {
+          const changed = [...d.addedItems, ...d.removedItems, ...d.movedItems, ...d.changedAcceptance, ...d.changedItemFields, ...d.changedDependencies, ...d.changedContracts, ...d.changedChildren].join('、') || '清单变化'
+          violations.push(`交付提案在批准基线 r${ledger.baseline.revision} 后发生承诺级变动（${changed}）——旧批准不得用于新版，须回完整道经复评专属确认（--upgrade-thick）`)
+        }
+      }
+    }
+  }
+  if (ledger?.baseline?.manifest && computeManifestDigest(ledger.baseline.manifest) !== ledger.baseline.digest) violations.push('交付边界账本基线摘要与清单不一致（手改或损坏）——fail-closed，请人工核实')
+  return { violations, advisories }
+}
+
+/** 项目身份独立核验（D-014@v1）：账本自述 project 不得充当当前运行环境身份证明（历史账本可被复制到其他项目目录）。 */
+function flowBoundaryIdentityIssue({ changeDir, cwd, specBase }) {
+  let ledger = null
+  try { ledger = readBoundaryLedger(changeDir) } catch { return null /* 损坏由既有结构校验路径报错 */ }
+  if (!ledger) return null
+  let current = null
+  try { current = resolveCanonicalProjectIdentity({ cwd: cwd || specBase, specBase }) } catch { return '无法解析当前项目规范化身份（fail-closed）' /* 账本在场时解析失败不得放行 */ }
+  if (ledger.project !== current) return `账本 project=${ledger.project} ≠ 当前项目 ${current}`
+  const h = ledger.handoff
+  if (h?.pendingManifest?.project && h.pendingManifest.project !== current) return `pendingManifest.project=${h.pendingManifest.project} ≠ 当前项目 ${current}`
+  const ev = h?.pendingApproval ?? [...(ledger.decisions ?? [])].reverse().find((d) => d.outcome === 'approved' && !d.superseded)?.approval ?? null
+  if (ev?.project && ev.project !== current) return `批准证据 project=${ev.project} ≠ 当前项目 ${current}`
+  return null
+}
+
+/** 三分支只读自检行（纯提示不设门；普通单目标零输出） */
+async function flowBoundarySelfCheckLines({ changeDir, cwd = null, specBase = null }) {
+  try {
+    const b = await flowBoundaryInspect({ changeDir })
+    if (b.state === 'none') return []
+    const idIssue = flowBoundaryIdentityIssue({ changeDir, cwd, specBase })
+    if (idIssue) return [`⛔ 交付边界自检：项目身份失配（${idIssue}）——历史账本不得充当当前运行环境身份证明；verify-drafts/approve/done 将硬拦，请在原项目目录操作或人工核实账本归属`]
+    if (b.splitState || b.pending) return [`⛔ 交付边界自检：检测到拆分态/待确认问题（${b.describe}）——轻量道不承载拆分审批：verify-drafts/approve/done 将硬拦；请继续完整流程或经用户显式 --upgrade-thick 转完整 brainstorm（用户「不拆」记拒拆后可按单变更继续）`]
+    if (b.state === 'rejected-split') return [`✅ 交付边界自检：用户已明确不拆（single-change-rejected-split）——按单变更继续，评审最低进 L1 复核全量承诺`]
+    if (b.state === 'triage') return [`⚠️ 交付边界自检：提案含延期/取消/待定取舍（${b.describe}）——tbd 不得冒充已覆盖（verify-drafts 硬拦）；flow approve 批准后取舍随 spec_approved 记入 delivery-boundary.json，评审最低进 L1`]
+    return [`ℹ️ 交付边界自检：提案在场（${b.describe}，单目标无取舍）——结构校验归 verify-drafts/approve；评审最低进 L1`]
+  } catch (e) {
+    return [`⛔ 交付边界自检：账本/提案损坏或历史 MASTER 冲突（${e.code || e.message}）——verify-drafts/approve/done 将 fail-closed 阻断，请人工核实`]
+  }
+}
+
+/** verify-drafts / approve / done 共用的交付边界门判定（严格只读零写盘；无载体零输出） */
+async function flowBoundaryGateCheck({ changeDir, change, cwd = null, specBase = null }) {
+  try {
+    const inspect = await flowBoundaryInspect({ changeDir })
+    if (inspect.state === 'none') return { violations: [], advisories: [] }
+    const idIssue = flowBoundaryIdentityIssue({ changeDir, cwd, specBase })
+    if (idIssue) return { violations: [`project_identity_mismatch：${idIssue}——历史账本不得充当当前运行环境身份证明，请在原项目目录操作或人工核实账本/提案归属`], advisories: [] }
+    const r = flowBoundaryStructureCheck({ changeDir, change, inspect })
+    if (inspect.splitState) r.violations.push(`交付边界拆分态（${inspect.describe}）：轻量道不承载拆分审批——须经完整 brainstorm 的 CLI 专属确认/拒拆，或由用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+    if (inspect.pending) r.violations.push(`交付边界待确认/复评未裁决（pendingQuestion=${inspect.ledger?.pendingQuestion?.questionId ?? '无'}，reassessment=${inspect.ledger?.reassessment?.status ?? 'none'}）——轻量道不消费拆分/修订确认，回完整道受控裁决或 --upgrade-thick`)
+    if (inspect.state === 'triage') r.advisories.push('交付取舍（deferred/cancelled）随 flow approve 批准记入 delivery-boundary.json（single-change-with-triage）')
+    if (inspect.state === 'rejected-split') r.advisories.push('用户已明确不拆（single-change-rejected-split）——按单变更继续，评审最低进 L1')
+    if (inspect.ledger?.handoff?.status === 'pending_c_apply') r.advisories.push(`修订 r${inspect.ledger.handoff.revision} 已批准但待 C 应用（pending_c_apply）——未建包未生效，轻量道不迁移（归完整道阶段门）`)
+    return r
+  } catch (e) {
+    return { violations: [`交付边界核对失败（${e.code || e.message}）——fail-closed：账本/提案损坏或历史 MASTER 冲突，请人工核实`], advisories: [] }
+  }
+}
+
+/**
+ * 轻量道唯一写账本点（task-05 / design §2）：flow approve 通过后随 spec_approved 同批——在场提案为单变更取舍
+ * （single-change-with-triage）或账本已记拒拆时，把取舍映射固化为账本基线（CLI 独占写入：严格短锁 + writeAtomicSync）。
+ * 拆分态永远到不了这里（approve 前门已硬拦）。无提案 → 零写盘。
+ */
+async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, approvedBy, channel, cwd = null }) {
+  const inspect = await flowBoundaryInspect({ changeDir })
+  if (!inspect.proposal || inspect.splitState || inspect.pending) return null
+  if (inspect.ledger?.baseline) return null // 已有基线（拒拆/既有取舍）——不重复写
+  const struct = flowBoundaryStructureCheck({ changeDir, change, inspect })
+  if (struct.violations.length > 0) return null // 前门已拦；此处不写半成品
+  const project = inspect.ledger?.project ?? resolveCanonicalProjectIdentity({ cwd: cwd || specBase, specBase }) // 与 complete.js 同 cwd 口径（跨仓/非 git specBase 不漂移）
+  const revision = 1
+  const manifest = { project, parentId: change, revision, items: inspect.proposal.items ?? [], children: inspect.proposal.children ?? [], dependencies: inspect.proposal.dependencies ?? [], contracts: inspect.proposal.contracts ?? [] }
+  const digest = computeManifestDigest(manifest)
+  const nowStr = new Date().toISOString()
+  const mode = inspect.ledger?.mode === 'single-change-rejected-split' ? 'single-change-rejected-split' : 'single-change-with-triage'
+  return withStrictLock({ kind: 'boundary', project, key: change, specBase, purpose: 'delivery-boundary' }, () => {
+    const cur = readBoundaryLedger(changeDir) || { schemaVersion: 1, project, changeId: change, mode, sourceRefs: [], currentRevision: 0, maxSeenRevision: 0, baseline: null, activeDraft: null, pendingQuestion: null, reassessment: { status: 'none', baseRevision: null, targetRevision: null, digest: null, affectedIds: [], affectedChildIds: [], affectedContracts: [], pendingQuestionId: null, recordedAt: null }, pendingRequests: [], handoff: { status: 'none', revision: null, digest: null, approvalRef: null }, revisions: [], decisions: [] }
+    if (cur.baseline) return { skipped: true, reason: 'baseline_exists' }
+    const next = { ...cur, project, mode, sourceRefs: inspect.proposal.sourceRefs ?? [], activeDraft: null, pendingQuestion: null,
+      baseline: { manifest, digest, revision }, currentRevision: Math.max(cur.currentRevision, revision), maxSeenRevision: Math.max(cur.maxSeenRevision, revision),
+      revisions: [...(cur.revisions ?? []), { revision, digest, approvedAt: nowStr, answerRef: `flow approve（channel=${channel}）` }],
+      decisions: [...(cur.decisions ?? []), { questionId: null, revision, digest, outcome: 'thin_approved', answerRef: 'flow approve', reason: `轻量道 spec 批准随批固化单变更取舍映射（by=${approvedBy}，channel=${channel}）`, recordedAt: nowStr }] }
+    writeAtomicSync(join(changeDir, 'delivery-boundary.json'), JSON.stringify(next, null, 2) + '\n')
+    return { skipped: false, mode, revision }
+  })
+}
+
 export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false }) {
   // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
@@ -799,6 +936,21 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       // 保留，机器只补缺件与绑定面。无产物 = 真 legacy 既有变更，维持原拒收。
       const hasBsArtifacts = existsSync(join(changeDir, 'proposal.md')) || existsSync(join(changeDir, 'design.md'))
       if (hasBsArtifacts) {
+        // 交付边界 adopt 拒收拆分态（task-05 / FR-01 / D-003@v1）：头脑风暴产物含 split-proposal / 已批拆分账本 /
+        // 待确认拆分问题时，轻量道不得收编为单变更（拆分审批只在完整道）——只读检测零写盘
+        {
+          const _idIssue = flowBoundaryIdentityIssue({ changeDir, cwd, specBase })
+          if (_idIssue) {
+            console.error(`❌ 头脑风暴产物的交付边界账本身份失配（${_idIssue}）——历史账本不得充当当前运行环境身份证明，拒绝收编：请在原项目目录操作或人工核实账本归属。`)
+            process.exit(2)
+          }
+          const _bb = await flowBoundaryInspect({ changeDir })
+          if (_bb.splitState || _bb.pending) {
+            console.error(`❌ 头脑风暴产物含交付拆分态/待确认问题（${_bb.describe}）——轻量道不承载拆分审批，拒绝收编为单变更：`)
+            console.error(`   出路：① 回完整流程（sillyspec run brainstorm --change ${change}）经 CLI 专属确认（approve token / 「不拆」/「拒绝修订」）后，拆分态按完整四阶段走、拒拆态再 flow start 收编；② 确需转厚由用户显式决定：sillyspec flow start --change ${change} --upgrade-thick。`)
+            process.exit(2)
+          }
+        }
         // 防归档残留误收编（2026-11-29-flow-robustness）：同名变更已归档（changes/archive/<name>
         // 在场=归档物理真相，与 DB status=archived 同步产生）时，changes/<name> 的残留目录不应
         // 重入 brainstorm 收编——否则静默覆盖 baseline_commit（写当前 HEAD）与标题（本仓 2026-11-29
@@ -873,6 +1025,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           ...(turbo ? [`⚡ 极速模式（用户显式触发）：只产 spec+代码，收口自动跳过实测与重仪式门（必留面照常）；本次收口不含测试客观核验`] : []),
           `══════════════════════════════════════`,
           ...adoptCapFacts.lines,
+          ...(await flowBoundarySelfCheckLines({ changeDir, cwd, specBase })),
           `📖 必读（头脑风暴产出——方案的承诺锚，先读完再动手）：`,
           ...artifacts.map((p) => `   - ${p}`),
           prototypePaths.length > 0
@@ -1007,7 +1160,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     } catch { /* 标题 best-effort */ }
     // 运行时能力事实（A 包 FR-03）：恢复当次只读重读，绝不改动 cross_baselines 或 flow-state
     const resumeCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
-    printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines: resumeDigest.lines, title: resumeTitle, factsLines: resumeCapFacts.lines })
+    printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines: resumeDigest.lines, title: resumeTitle, factsLines: [...resumeCapFacts.lines, ...(await flowBoundarySelfCheckLines({ changeDir, cwd, specBase }))] })
     return { recovery: true }
     }
   }
@@ -1259,6 +1412,10 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       }
     }
   } catch { /* 域预判 best-effort：图/路径读取失败零输出 */ }
+  // 交付范围提示（task-05 / D-003@v1、D-010@v1）：复用 flow-draft extractSuccessCriteria 回显成功标准机械计数 +
+  // 多目标/取舍出路指引（纯文本，不注入 Markup；fail-soft 零输出不阻断 start）
+  let freshScopeLines = []
+  try { const { draftScopeGuidanceLines } = await import('./flow-draft.js'); freshScopeLines = draftScopeGuidanceLines({ input: typeof input === 'string' ? input : null }) } catch { /* 指引 fail-soft */ }
   const lines = [
     `🏃 flow start（${thick ? 'thick 厚档（--thick 显式声明，人声明不做启发式）' : 'thin 轻量跑道'}）: ${change}`,
     // 变更身份行（2026-11-15-change-key-visibility）：key+名称嵌行内 + 必须转述指令——
@@ -1273,6 +1430,8 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     ...(hindsightHint ? [hindsightHint, ''] : []),
     ...freshCapFacts.lines,
     ...(freshCapFacts.lines.length > 0 ? [''] : []),
+    ...(await flowBoundarySelfCheckLines({ changeDir, cwd, specBase })),
+    ...freshScopeLines,
     `🔎 选道自检——对本需求，你还有没有必须问用户才能动手的问题？`,
     `   有 → sillyspec run brainstorm --change ${change}（它就是结构化问询协议，产物随后 flow start 自动收编续跑）；`,
     `   无 → 继续轻量跑道。纯提示不阻断——不设声明 flag、不拦流程（选错了还有事后闭环指标兜底）。`,
@@ -1657,6 +1816,21 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   const reportMidFail = (failed) => {
     console.error(`❌ flow done 中断于子步「${failed}」。已完成：${doneList.length ? doneList.join('、') : '（无）'}；待办：${remainingSubstepsAtFail({ snapshotSubsteps: st.substeps, doneList, failed }).join('、') || '（无）'}`)
     console.error('   重入：修复后重跑同一条命令——已完成子步幂等跳过，从断点续（半态可重入不可假绿：归档子步未完成前 change 仍 active）')
+  }
+
+  // ⓪ 交付边界独立只读复核（task-05 / FR-01 / D-003@v1）：每次 flow done 必执行——前置于 substeps.artifacts==='done'
+  //    判定，不受断点续跑 / v1 非 v2 轨 / --autopilot 绕过。普通单目标零文件直接跳过；存在提案/账本时核对：
+  //    无拆分态（轻量道不承载，引导 --upgrade-thick）、无待确认/复评、结构合法、批准基线后无承诺级漂移。严格零写盘。
+  {
+    const _bg = await flowBoundaryGateCheck({ changeDir, change, cwd, specBase })
+    if (_bg.violations.length > 0) {
+      console.error(`❌ 交付边界复核拒收（flow done 前置，独立于续跑/autopilot/v1 轨；${_bg.violations.length} 处）：`)
+      for (const v of _bg.violations) console.error(`   - ${v}`)
+      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）或用户显式 --upgrade-thick；结构非法修 delivery-proposal.json；账本损坏人工核实（勿手改绕过）。`)
+      reportMidFail('boundary')
+      process.exit(1)
+    }
+    for (const a of _bg.advisories) console.warn(`⚠️ [交付边界] ${a}`)
   }
 
   // ① artifacts：工件校验（双轨：v2 纯 markdown=文档↔锚对比+spec 断点机器门；v1 指纹=三态拒收）
@@ -3077,15 +3251,22 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const _pack = assembleReviewPack({ changeDir, patchText, attribution: _attribution, testReceipt: _receipt })
         if (_pack && Array.isArray(_pack.lines) && _pack.lines.length > 0) _packLines = _pack.lines
       } catch { /* 材料包面 fail-soft：装配失败零注入 */ }
-      // 档位选任务书（2026-12-04-review-pipeline-tiers）：L1 快评（3 条 P1 + 目录规则集），
-      // L2 完整（现有 7 条检查单）；预算键有配置时注入。
+      // 交付边界原始需求直采（task-05 / FR-04 / D-010@v1）：flow-state.input 原文独立于材料包空包丢弃逻辑——
+      // 独立 try 保证缺源结果（available:false + reason）照常进任务书显式告警，不被上方 fail-soft catch 吞掉
+      let _originalInput = null
+      try {
+        const { extractFlowOriginalInput } = await import('./flow-review-pack.js')
+        _originalInput = extractFlowOriginalInput(changeDir)
+      } catch (e) { _originalInput = { available: false, text: '', reason: `flow-state.yaml 读取失败（${(e && e.message) || e}）` } }
+      // 档位选任务书（2026-12-04-review-pipeline-tiers）：L1 快评（P1 + 目录规则集 + 交付范围完整性），
+      // L2 完整（检查单 + 交付范围完整性）；预算键有配置时注入。两档均透传 originalInput（D-008@v2）。
       const taskbookText = lane === 'L1'
         ? renderQuickReviewTaskbook({
           change, changeDir, head: taskbookHead,
           codeFiles: filterReviewableFiles(patchText).codeFiles,
-          budget: reviewBudget,
+          budget: reviewBudget, originalInput: _originalInput,
         })
-        : renderReviewerTaskbook({ change, changeDir, head: taskbookHead, probeLines: _probeLines, packLines: _packLines, budget: reviewBudget })
+        : renderReviewerTaskbook({ change, changeDir, head: taskbookHead, probeLines: _probeLines, packLines: _packLines, budget: reviewBudget, originalInput: _originalInput })
       let inlineWritten = false
       if (inlineWaitSec > 0) {
         try {
@@ -3441,7 +3622,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
  * 纯计算零打印：调用方各自渲染（approve 文案钉死既有形态，verify-drafts 按新面渲染）。
  * 返回 { applicable, schema, violations, advisories, skipDesign, degraded, v1EmptySlots }。
  */
-async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt = null }) {
+async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt = null, cwd = null }) {
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
   const { verifyFlowDrafts, verifyDesignRecordFilled, draftLedgerPath } = await import('./flow-draft.js')
   const st = readFlowState(changeDir) || {}
@@ -3450,7 +3631,7 @@ async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootO
   const out = {
     applicable: r.applicable === true, schema: r.schema || null,
     violations: r.violations || [], advisories: r.advisories || [],
-    skipDesign: adoptedDesign, degraded: false, v1EmptySlots: [],
+    skipDesign: adoptedDesign, degraded: false, v1EmptySlots: [], boundaryViolations: [],
     // 低确定性待裁决行（2026-11-29-flow-entry-table-acceptance D-007@v1）：approve 渲染待裁决问题块用
     pendingEntries: [],
   }
@@ -3493,6 +3674,13 @@ async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootO
       if (dr.applicable) out.v1EmptySlots = dr.emptySlots
     }
   }
+  // 交付边界结构硬校验（task-05 / FR-01 / D-003@v1）：严格只读零写盘；普通单目标零文件零拦截（v2 advisory 语义保留）。
+  // 拆分态/待确认/结构非法/批准后漂移 → violation（verify-drafts 与 approve 同判定）；独立字段 boundaryViolations
+  // 供 approve 在 draft-ledger 降级（!applicable）时仍硬拦——交付边界门不受 spec 面降级影响。
+  const boundary = await flowBoundaryGateCheck({ changeDir, change, cwd, specBase })
+  out.boundaryViolations = boundary.violations
+  out.violations.push(...boundary.violations)
+  out.advisories.push(...boundary.advisories)
   return out
 }
 
@@ -3510,15 +3698,16 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
     else console.error(msg)
     process.exit(2)
   }
-  const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt })
+  const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd })
   const hasViolations = r.applicable && r.violations.length > 0
+  const hasBoundaryViolations = Array.isArray(r.boundaryViolations) && r.boundaryViolations.length > 0
   const hasEmptySlots = r.degraded && r.v1EmptySlots.length > 0
-  const passed = !hasViolations && !hasEmptySlots
+  const passed = !hasViolations && !hasBoundaryViolations && !hasEmptySlots
   if (json) {
     console.log(JSON.stringify({
       change, passed, applicable: r.applicable, schema: r.schema,
       violations: r.violations, advisories: r.advisories,
-      skipDesign: r.skipDesign, degraded: r.degraded, v1EmptySlots: r.v1EmptySlots,
+      skipDesign: r.skipDesign, degraded: r.degraded, v1EmptySlots: r.v1EmptySlots, boundaryViolations: r.boundaryViolations || [],
     }))
     if (!passed) process.exit(1) // 与人类渲染同退出码（json 不分叉）
   } else if (passed) {
@@ -3537,6 +3726,10 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
     if (hasViolations) {
       console.error(`❌ spec 面自查未通过——${r.violations.length} 处违规（与 flow approve 批准门同判定；一次全列，修复后重跑本命令）：`)
       for (const v of r.violations) console.error(`   - ${v}`)
+    }
+    if (hasBoundaryViolations && !(r.applicable && r.violations.length > 0)) {
+      console.error(`❌ spec 面自查未通过——交付边界 ${r.boundaryViolations.length} 处阻断（独立于 spec 面降级；与 flow approve 批准门同判定）：`)
+      for (const v of r.boundaryViolations) console.error(`   - ${v}`)
     }
     if (hasEmptySlots) {
       console.error(`❌ spec 面自查未通过——design.md 有 ${r.v1EmptySlots.length} 个空 AGENT 槽（${r.v1EmptySlots.join('、')}）：每节至少一行（「不适用：<理由>」也算答）`)
@@ -3586,8 +3779,15 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   // approve 面的渲染与退出，文案与退出码逐字保持（既有测试零改动作回归锚）。
   {
     // 2026-11-30-runtime-root-passthrough：approve 与 start 的 ledger 落点同源（否则降级放行）
-    const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt })
+    const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd })
     for (const a of r.advisories || []) console.warn(`⚠️ [门柱漂移 advisory] ${a}（不阻断批准）`)
+    // 交付边界拆分态/待确认/结构非法：独立于 spec 面降级硬拦（轻量道不承载拆分审批，引导 --upgrade-thick）
+    if (Array.isArray(r.boundaryViolations) && r.boundaryViolations.length > 0 && !(r.applicable && r.violations.length > 0)) {
+      console.error(`❌ spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）：`)
+      for (const v of r.boundaryViolations) console.error(`   - ${v}`)
+      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）经专属确认/拒拆；或用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+      process.exit(1)
+    }
     if (r.applicable && r.violations.length > 0) {
       console.error(`❌ spec 断点未批准——文档未齐（批准是动码前置，先答 spec 面再批）：`)
       for (const v of r.violations) console.error(`   - ${v}`)
@@ -3632,6 +3832,14 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   else patch.spec_attested_by = null // 评审 P3① 清偿：无通道再批准清除旧声明者，防 unattested 态残留陈旧 attest
   if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
   writeFlowState(changeDir, patch)
+  // 交付边界：单变更取舍/拒拆随 spec_approved 同批固化账本基线（轻量道唯一写账本点；拆分态前门已拦；无提案零写盘）
+  try {
+    const _tb = await recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, approvedBy, channel, cwd })
+    if (_tb && !_tb.skipped) console.log(`📋 交付边界：单变更取舍/拒拆映射已随批准记入 delivery-boundary.json（mode=${_tb.mode}，r${_tb.revision}）`)
+  } catch (e) {
+    console.error(`❌ 交付边界账本写入失败（${e.code || e.message}）——批准留痕已写但取舍映射未固化：重跑 flow approve 幂等补写；账本损坏请人工核实`)
+    process.exit(1)
+  }
   console.log(`✅ spec 断点已批准（change=${change}）`)
   const chLabel = channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
     : channelFlag === 'self-approved' ? 'agent-self（agent 自批如实声明）' : 'unattested（未声明通道）'

@@ -22,6 +22,10 @@ import { parseAllowedPaths } from './stages/plan-postcheck.js'
 import { parseChangeRequirements, resolveTouchedDomains, readActiveFrDigest, frTitleOverlap, FR_TITLE_OVERLAP_THRESHOLD } from './fr-index.js'
 import { discoverModuleIndex } from './decision-distill.js'
 import { appendKnowledgeHit } from './knowledge-hits.js'
+// 交付边界结构硬校验（2026-12-14-delivery-boundary-review task-04 / FR-04）：三模块均为 fs/path 叶子方向（delivery-lock 仅 node 内建），
+// 静态 import 不引入环；校验器严格纯同步只读（零 await/零锁/零写盘）。
+import { readProposal, readBoundaryLedger, detectLegacyMasterConflict, diffDelivery, deliveryStateIssues, isRejectedDraft } from './delivery-boundary.js'
+import { readBoundaryFreezeState, validateDeliveryStructure, computeManifestDigest, resolveCanonicalProjectIdentity } from './delivery-canonical.js'
 // design.md 文件清单解析（2026-09-17-pass-cap-semantics task-02 事实③）：change-list 是纯 fs
 // 叶子模块（design-facts / scope-audit / verify-probes 等同款直连惯例），静态引入无环。
 
@@ -736,6 +740,120 @@ function validateExecuteOutputs(cwd, changeName, context = {}) {
   return { ok: errors.length === 0, errors, warnings }
 }
 
+
+// ============ 交付边界结构硬校验（2026-12-14-delivery-boundary-review task-04 / FR-04） ============
+
+/** 主流程阶段序（复评冻结的「受影响阶段」判定：绑定阶段及其后阶段收口受阻） */
+const BOUNDARY_MAIN_FLOW = ['brainstorm', 'plan', 'execute']
+function boundaryStageIndex(stage) { const i = BOUNDARY_MAIN_FLOW.indexOf(String(stage || '')); return i }
+
+/**
+ * 独立交付边界校验器——注册进 contracts.{brainstorm,plan,execute}.validators（runValidators 逐个执行，
+ * 不被 validateExecuteOutputs 的「无 plan.md / 无 task-NN」提前返回绕过）。
+ * **严格纯同步只读**：零 await、零持锁、零写盘（渲染/gate 零写盘纪律；异步对账/迁移归 gates.js runBoundaryStageGate）。
+ * 查出：提案结构非法（原始项丢失 / tbd 冒充 / deferred-cancelled 缺依据 / 悬空引用 / 成环）、历史无头 MASTER 并存
+ * 新提案（legacy_master_conflict）、账本基线摘要不自洽（手改/损坏）、pendingQuestion 未裁决、reassessment=pending_review
+ * 阻断受影响阶段收口、批准后提案承诺级变动未复评（旧批准不得复用于新版）、handoff=pending_c_apply 明示待处理（warning）。
+ * 查不出：Agent 只改代码不更新提案的沉默范围漂移（归 execute QA 与 FR-06 盲测，不以散文正则硬猜）。
+ * 无提案且无账本 → ok 零输出（普通单目标零税）。
+ */
+export function validateDeliveryBoundarySync(cwd, changeName, context = {}) {
+  const errors = []
+  const warnings = []
+  const changeDir = resolveChangeDir(cwd, changeName, context.specRoot)
+  if (!changeDir) return { ok: true, errors, warnings }
+  const proposalPath = join(changeDir, 'delivery-proposal.json')
+  const hasLedger = existsSync(join(changeDir, 'delivery-boundary.json'))
+  if (!existsSync(proposalPath) && !hasLedger) return { ok: true, errors, warnings }
+  // 损坏即抛（proposal_file_corrupted / boundary_file_corrupted）→ runValidators 捕获为错误，fail-closed
+  const ledger = hasLedger ? readBoundaryLedger(changeDir) : null
+  const proposal = existsSync(proposalPath) ? readProposal(changeDir) : null
+  readBoundaryFreezeState(changeDir) // 同步只读冻结态（字段非法即抛 boundary_file_corrupted）
+  const stageName = context.stageName || null
+  const stageIdx = boundaryStageIndex(stageName)
+  // D-014@v1：项目身份独立解析——同步校验器同样不得以账本自述 project 充当当前运行环境证明。
+  let currentProject = null
+  try { currentProject = resolveCanonicalProjectIdentity({ cwd, specBase: context.specRoot || join(cwd, '.sillyspec') }) } catch { currentProject = null }
+  if (ledger && !currentProject) errors.push('project_identity_unresolved：无法解析当前项目规范化身份——fail-closed，不得以账本自述 project 兜底')
+  const project = currentProject ?? ledger?.project ?? 'project:unresolved'
+  const parentId = changeName
+  const pq = ledger?.pendingQuestion ?? null
+  const revision = pq?.revision ?? (ledger?.baseline ? ledger.baseline.revision + 1 : 1)
+  const manifestOf = (rev) => ({ project, parentId, revision: rev, items: proposal?.items ?? [], children: proposal?.children ?? [], dependencies: proposal?.dependencies ?? [], contracts: proposal?.contracts ?? [] })
+  if (proposal && detectLegacyMasterConflict(changeDir, proposal)) {
+    errors.push('legacy_master_conflict：历史 MASTER.md（无 master_schema: v1 头）与新 delivery-proposal.json 并存——历史 MASTER 只读不自动迁移，请移出提案或单立迁移方案交用户决定')
+  }
+  if (proposal) {
+    const struct = validateDeliveryStructure(manifestOf(revision), proposal.sourceRefs, proposal.mode)
+    for (const e of struct.errors) errors.push(`proposal_invalid：${e}`)
+  }
+  if (ledger) {
+    if (currentProject && ledger.project !== currentProject) {
+      errors.push(`project_identity_mismatch：账本 project=${ledger.project} ≠ 当前项目 ${currentProject}——历史账本不得充当当前运行环境身份证明，请在原项目目录操作或人工核实账本归属`)
+    }
+    // D-015@v1：状态一致性断言——问题类型 × 合法裁决 × 既有批准基线 × 复评冻结态必须自洽（孤儿 pending_review 等一律硬错误）
+    for (const it of deliveryStateIssues(ledger)) {
+      errors.push(`delivery_state_inconsistent：${it}——fail-closed，请人工核实账本或重跑 --wait 重建对应确认问题`)
+    }
+    if (ledger.baseline?.manifest && computeManifestDigest(ledger.baseline.manifest) !== ledger.baseline.digest) {
+      errors.push('boundary_baseline_mismatch：账本基线摘要与清单不一致（账本被手改或损坏）——fail-closed，请从备份恢复或人工核实')
+    }
+    // 待确认问题：绑定阶段及其后阶段收口受阻（brainstorm 早退另有 complete.js 守卫，此处是 gate 通道兜底）
+    if (pq && stageIdx !== -1 && stageIdx >= boundaryStageIndex(pq.stageName)) {
+      errors.push(`delivery_question_pending：待确认问题 ${pq.questionId}（${pq.kind} r${pq.revision}）绑定 ${pq.stageName}: ${pq.stepName ?? '?'} 尚未裁决——本阶段不得收口（出路：在绑定步骤 --continue/--answer 受控裁决，或 --wait 重新挂起）`)
+    }
+    // 复评冻结：pending_review 期间受影响阶段（绑定阶段及其后）收口受阻；无关子包放行由 C 经 readBoundaryFreezeState 消费 affectedChildIds
+    if (ledger.reassessment?.status === 'pending_review' && stageIdx !== -1) {
+      const fromIdx = pq ? boundaryStageIndex(pq.stageName) : 1
+      if (stageIdx >= Math.max(fromIdx, 1)) {
+        errors.push(`delivery_reassessment_pending：承诺级修订待复评确认（reassessment=pending_review，targetRevision=${ledger.reassessment.targetRevision ?? pq?.revision ?? '?'}，受影响子包 ${JSON.stringify(ledger.reassessment.affectedChildIds ?? [])}）——用户受控裁决（approve / 拒绝修订）前本阶段不得收口；无关子包与已完成证据放行`)
+      }
+    }
+    if (ledger.handoff?.status === 'pending_c_apply') {
+      // D-014@v1：pending_c_apply 现场载荷核验——提案缺失/实时摘要失配/身份或批准证据失配属硬错误，不得仅 warning 放行。
+      const h = ledger.handoff
+      const payloadIssues = []
+      const hProj = h.pendingManifest?.project ?? null
+      if (hProj != null && hProj !== project) payloadIssues.push(`pendingManifest.project=${hProj} ≠ 当前项目 ${project}`)
+      if (!h.pendingManifest) payloadIssues.push('handoff.pendingManifest 缺失')
+      else if (computeManifestDigest(h.pendingManifest) !== h.digest) payloadIssues.push(`pendingManifest 摘要 ${computeManifestDigest(h.pendingManifest).slice(0, 8)} ≠ handoff.digest ${String(h.digest).slice(0, 8)}（账本清单载体被手改/损坏）`)
+      if (!proposal) payloadIssues.push('delivery-proposal.json 缺失（无法重算实时摘要）')
+      else {
+        const live = computeManifestDigest({ project, parentId, revision: h.revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] })
+        if (live !== h.digest) {
+          // D-015@v1：合法并发草案（当前提案恰为 activeDraft 登记的更高修订且问题绑定一致）不是载荷损坏——
+          // 旧批准 r<h> 由 pendingManifest/证据按原摘要恢复，新草案仍需用户确认；阶段门仍由 pending 问题硬阻断（未放宽）。
+          const draft = ledger.activeDraft ?? null
+          const draftLive = draft ? computeManifestDigest({ project, parentId, revision: draft.revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] }) : null
+          const concurrentDraft = !!draft && Number(draft.revision) > Number(h.revision) && draftLive === draft.digest
+            && pq && pq.kind === 'delivery-reassessment' && pq.revision === draft.revision && pq.digest === draft.digest
+          const rejectedDraft = isRejectedDraft(ledger, proposal, { project, parentId })
+          if (concurrentDraft) warnings.push(`delivery_handoff_pending_recovery：旧批准 r${h.revision} 待恢复（pendingManifest/批准证据载荷自洽）；当前提案为并发草案 r${draft.revision} 待确认——须先恢复旧批准（其生效后再确认新修订），不得以旧批准授权新版`)
+          else if (rejectedDraft) warnings.push(`delivery_handoff_pending_recovery：旧批准 r${h.revision} 待恢复；当前提案为已拒绝修订的草案（旧基线继续有效，不重复挂起重评）——待阶段门迁移旧批准`)
+          else payloadIssues.push(`提案实时摘要 ${live.slice(0, 8)} ≠ handoff.digest ${String(h.digest).slice(0, 8)}（提案已被修改且无匹配的并发草案/已拒草案载体）`)
+        }
+      }
+      const ev = h.pendingApproval ?? [...(ledger.decisions ?? [])].reverse().find((d) => d.outcome === 'approved' && d.revision === h.revision && d.digest === h.digest && !d.superseded)?.approval ?? null
+      if (!ev) payloadIssues.push('账本无与 handoff 吻合的原始批准证据')
+      else if (ev.project !== project || ev.parentId !== parentId || ev.revision !== h.revision || ev.digest !== h.digest) payloadIssues.push('批准证据 project/parentId/revision/digest 与 handoff 不吻合')
+      if (payloadIssues.length > 0) errors.push(`delivery_handoff_payload_mismatch：pending_c_apply r${h.revision} 载荷失配——${payloadIssues.join('；')}（旧回执/旧批准不得放行，账本保持 pending_c_apply 待人工核实或重新确认）`)
+      else if (!warnings.some((w) => w.startsWith('delivery_handoff_pending_recovery'))) warnings.push(`delivery_handoff_pending：修订 r${h.revision} 已批准但待 C 应用（handoff=pending_c_apply）——未建包、未生效；接入 C 后由阶段门 tryMigratePendingHandoff 迁移或经 reconcileHandoffWithMaster 对账`)
+    }
+    // 批准后提案承诺级变动（同 revision 比 diff）：旧批准不得复用于新版——须先经复评专属确认。
+    // 例外：用户已「拒绝修订」且盘上提案仍是那版被拒绝的草案（最新 rejected_revision 决策摘要 === 实时摘要）→
+    // 该差异已记 pendingRequests、旧 baseline 继续有效，不阻断；拒绝后提案再变 → 摘要不符 → 仍阻断（新变化须再确认）
+    const rejectedDraft = proposal ? isRejectedDraft(ledger, proposal, { project, parentId }) : false
+    if (ledger.baseline?.manifest && proposal && !pq && ledger.reassessment?.status !== 'pending_review' && !rejectedDraft) {
+      const d = diffDelivery(ledger.baseline.manifest, manifestOf(ledger.baseline.revision))
+      if (d.hasCommitmentChange) {
+        const changed = [...d.addedItems, ...d.removedItems, ...d.movedItems, ...d.changedAcceptance, ...d.changedItemFields, ...d.changedDependencies, ...d.changedContracts, ...d.changedChildren].join('、') || '清单变化'
+        errors.push(`delivery_commitment_changed：已批准基线 r${ledger.baseline.revision} 后 delivery-proposal.json 发生承诺级变动（${changed}）——旧批准不得用于新版，须先更新提案并经复评专属确认（--wait 挂起 → 受控裁决）`)
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors, warnings }
+}
+
 // ============ Contract Registry ============
 
 /**
@@ -756,21 +874,21 @@ const contracts = {
     description: '需求分析与设计',
     allowedFrom: [],           // 任何变更的起始阶段
     allowedTo: ['plan'],
-    validators: [validateBrainstormOutputs],
+    validators: [validateBrainstormOutputs, validateDeliveryBoundarySync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
   },
   plan: {
     stage: 'plan',
     description: '任务拆解与规划',
     allowedFrom: ['brainstorm'],
     allowedTo: ['execute'],
-    validators: [validatePlanOutputs],
+    validators: [validatePlanOutputs, validateDeliveryBoundarySync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
   },
   execute: {
     stage: 'execute',
     description: '代码实现',
     allowedFrom: ['plan'],
     allowedTo: ['archive'],   // verify 已退役（2026-11-26-verify-stage-retire）
-    validators: [validateExecuteOutputs],
+    validators: [validateExecuteOutputs, validateDeliveryBoundarySync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
   },
   archive: {
     stage: 'archive',
@@ -925,6 +1043,8 @@ export function runValidators(stageName, cwd, changeName, context = {}) {
   if (!contract || contract.validators.length === 0) {
     return { ok: true, errors: [], warnings: [] }
   }
+  // 阶段名注入上下文（交付边界校验器按「绑定阶段及其后」判定收口受阻；既有校验器不读该键零影响）
+  if (context && context.stageName == null) context = { ...context, stageName }
 
   const allErrors = []
   const allWarnings = []

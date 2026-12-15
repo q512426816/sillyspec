@@ -513,3 +513,37 @@ test('FR-05 预算键注入与未配置零差异', () => {
   assert.ok(withBudget.includes('effort=medium') && withBudget.includes('max_tokens=8000') && withBudget.includes('timeout=60'), '完整任务书注入预算行')
   assert.ok(withBudget.length > base.length, '预算行确实新增')
 })
+
+// ── 交付边界结构信号（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2）──
+test('classifyReviewNeed：交付边界载体在场强制最低 L1（不被 --no-review 豁免；纯结构信号）；普通单目标零影响', () => {
+  const bucket = (name) => name // 在桶外名（L0 1/4 抽查不确定性用）
+  // 普通单目标：无载体 + --no-review → 不要求（L0）零变化
+  {
+    const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n普通单目标\n')
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'no-signal-x', reviewForce: false })
+    assert.equal(t.required, false, '无交付边界载体：--no-review 仍直接 L0')
+    rmSync(root, { recursive: true, force: true })
+  }
+  // 仅 delivery-boundary.json 在场：--no-review 不豁免，最低 L1
+  {
+    const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n普通\n')
+    writeFileSync(join(changeDir, 'delivery-boundary.json'), JSON.stringify({ schemaVersion: 1, mode: 'single-change-with-triage', handoff: { status: 'none' }, reassessment: { status: 'none' } }))
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'with-ledger-x', reviewForce: false })
+    assert.equal(t.required, true, 'delivery-boundary.json 在场 → 强制 required（--no-review 不豁免）')
+    assert.equal(t.lane, 'L1', '最低 L1')
+    assert.ok(t.reasons.some((r) => /delivery-boundary\.json/.test(r)), `理由点名结构载体: ${t.reasons}`)
+    assert.ok(t.boundarySignal, 'boundarySignal 标记在场')
+    rmSync(root, { recursive: true, force: true })
+  }
+  // 仅 delivery-proposal.json 在场：同样强制最低 L1；--review 仍 L2（一票优先）
+  {
+    const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n普通\n')
+    writeFileSync(join(changeDir, 'delivery-proposal.json'), JSON.stringify({ mode: 'single-change-with-triage', sourceRefs: [], items: [], children: [], dependencies: [], contracts: [] }))
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'with-proposal-x', reviewForce: false })
+    assert.equal(t.required, true); assert.equal(t.lane, 'L1')
+    assert.ok(t.reasons.some((r) => /delivery-proposal\.json/.test(r)), 'proposal 理由点名')
+    const t2 = classifyReviewNeed({ changeDir, patchText: '', change: 'with-proposal-x', reviewForce: true })
+    assert.equal(t2.lane, 'L2', '--review 一票优先 L2 不变')
+    rmSync(root, { recursive: true, force: true })
+  }
+})

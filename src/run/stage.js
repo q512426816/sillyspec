@@ -18,7 +18,7 @@
  */
 import { join, dirname, basename } from 'node:path'
 import { runtimeStatePath } from '../runtime-paths.js'
-import { existsSync, readdirSync, readFileSync, mkdirSync, rmSync, unlinkSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, mkdirSync, rmSync, unlinkSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { writeAtomicSync } from '../fs-atomic.js'
 import { resolveSpecDir, resolveChangeDir, resolveRuntimeRoot, resolveQuickSessionsDir, triggerSync, safeGit, formatWaitOptions, checkApproval, getStageSteps, warnApprovalUnknown, predictProtectedQuickFiles, mergeQuickBoundaryFiles, readStageBurst, STAGE_BURST_STAGES, readStageWall, STAGE_WALL_STAGES } from './shared.js'
@@ -29,6 +29,25 @@ import { createFactsContext } from '../runtime-capability-facts.js'
 import { checkTransition } from '../stage-contract.js'
 import { AUXILIARY_STAGES } from '../constants.js'
 import { completeStageGates } from './gates.js'
+
+/**
+ * `run <stage> --input` 原话落 user-inputs.md「- 输入：」行（task-03 / D-010@v1）。
+ * 条目头与 complete.js --done 落盘同形态（`## <ts> | <change> | <stage>: <step>`），review-material-pack
+ * 按条目头切块采集；同变更同文已存在则跳过（续跑/恢复带同一 --input 不重复追加）。
+ * @returns {{ recorded: boolean, path: string }}
+ */
+export function recordRunInputToUserInputs({ stageName, changeName, inputText, platformOpts = {}, specBase }) {
+  const runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
+  const inputsPath = join(runtimeRoot, 'user-inputs.md')
+  const text = String(inputText ?? '')
+  let existing = ''
+  try { existing = readFileSync(inputsPath, 'utf8') } catch { /* 首次落盘 */ }
+  if (existing.includes(`| ${changeName} |`) && existing.includes('- 输入：' + text.split('\n')[0])) return { recorded: false, path: inputsPath }
+  mkdirSync(runtimeRoot, { recursive: true })
+  const entry = `\n## ${new Date().toLocaleString('zh-CN', { hour12: false })} | ${changeName} | ${stageName}: --input（run 启动）\n- 输入：${text}\n`
+  appendFileSync(inputsPath, entry)
+  return { recorded: true, path: inputsPath }
+}
 
 export async function runStage(pm, progress, stageName, cwd, changeName, skipApproval = false, platformOpts = {}, quickOpts = {}) {
   const specBase = platformOpts.specRoot || join(cwd, '.sillyspec')
@@ -583,6 +602,13 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
         console.log()
       }
     }
+  }
+
+  // ── `run <stage> --input` 原话落盘（2026-12-14-delivery-boundary-review task-03 / D-010@v1）──
+  // 首次启动/续跑带 --input 时把原文落 user-inputs.md「- 输入：」行（完整多行块；与 complete.js --done --input
+  // 落盘同根同形态）——独立审查直采真实用户原始来源的数据源；同文去重防续跑重复追加；无 --input 零写盘。
+  if (quickOpts && quickOpts.taskDescription && changeName) {
+    try { recordRunInputToUserInputs({ stageName, changeName, inputText: String(quickOpts.taskDescription), platformOpts, specBase }) } catch { /* best-effort：采集源落盘失败不阻断渲染 */ }
   }
 
   const defSteps = await getStageSteps(stageName, cwd, progress, platformOpts?.specRoot || null)

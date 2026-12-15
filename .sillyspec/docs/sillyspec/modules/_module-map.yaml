@@ -159,6 +159,10 @@ modules:
       - src/endpoint-baseline.js
       - src/taskcard.js
       - src/taskcard-placeholders.js
+      - src/change-name-guard.js
+      - src/delivery-canonical.js
+      - src/delivery-lock.js
+      - src/delivery-boundary.js
 
   docs-consistency:
     status: active

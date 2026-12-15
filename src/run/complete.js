@@ -126,6 +126,317 @@ export function resolveWaitingStepWithAnswer(steps, doneAnswer, nowStr) {
   return waitIdx
 }
 
+// ══ 交付边界专属确认：4 条回答消费路径统一拦截（2026-12-14-delivery-boundary-review task-03 / FR-02 / D-002@v2、D-007@v1）════
+// pendingQuestion 零 SQLite schema：绑定关系只存 CLI 独占维护的 delivery-boundary.json（stageName/stepName 精确匹配，
+// 不误伤无关普通 wait 步）。挂起时机＝完整道 --wait / --done --answer / --continue 首次检测到需确认的提案（本模块
+// ensureDeliveryPendingQuestion，持边界短锁写盘）；消费时机＝本文件 4 条路径（resolveWaitingStepWithAnswer 调用点 /
+// requiresWait+--answer 强制 priorConfirmed=false / continueStep / completeStepBurst 经 completeStep）统一经
+// interceptDeliveryConfirmation 做 parseDeliveryDecision 确定性裁决——普通「继续/好/选实现方式/含条件修改」归 revise 不授权，
+// approve/reject_split/reject_revision 才落账本。渲染（prompt.js {DELIVERY_BOUNDARY}）严格只读零写盘。
+
+const DELIVERY_STAGES = new Set(['brainstorm', 'plan', 'execute'])
+
+/** 与 delivery-boundary.js manifestOf 同口径的 7 字段白名单投影（project/parentId/revision 由账本权威给定，不信提案自述）。 */
+function deliveryManifestOf(proposal, project, parentId, revision) {
+  return { project, parentId, revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] }
+}
+
+/** 受控选项（与 parseDeliveryDecision 的 approve token 同口径；D-015@v1 按问题类型只渲染合法裁决，整段精确匹配）。 */
+export function deliveryControlledOptions(question) {
+  if (!question || typeof question !== 'object') {
+    throw new Error('deliveryControlledOptions 需要 pendingQuestion 对象（状态一致性强校验：空/非对象 fail-closed）')
+  }
+  const kind = question.kind
+  const digest8 = String(question.digest || '').slice(0, 8)
+  if (!question.questionId || !Number.isInteger(question.revision) || !digest8) {
+    throw new Error(`deliveryControlledOptions 待确认问题字段不全（questionId/revision/digest）：${JSON.stringify({ questionId: question.questionId, revision: question.revision, digest: question.digest })}`)
+  }
+  if (kind === 'delivery-split') return [`approve:${question.questionId}:${question.revision}:${digest8}`, '不拆']
+  if (kind === 'delivery-reassessment') return [`approve:${question.questionId}:${question.revision}:${digest8}`, '拒绝修订']
+  throw new Error(`deliveryControlledOptions 未知问题类型 ${String(kind)}——合法的受控选项不存在（fail-closed）`)
+}
+
+/** 孤儿 pending_review 的识别（仅此一类可经 ensure 重算提案差异重建对应问题；其余状态问题 fail-closed）。 */
+function issuesOnlyOrphanReassessment(issues) {
+  return issues.length === 1 && /孤儿待复评/.test(issues[0])
+}
+
+/**
+ * 首次检测到需确认的交付提案 → 挂起 pendingQuestion（绑定 stageName/stepName）；已挂起则原样返回。
+ * 零提案 / 单目标无取舍 → question:null 且零写盘（普通单目标零税）；提案结构非法或 legacy_master_conflict → 抛错（调用方 fail-closed）。
+ * @returns {Promise<{question: object|null, created: boolean, assessment: object|null}|null>} 无提案 → null
+ */
+export async function ensureDeliveryPendingQuestion({ stageName, stepName, changeName, specBase, cwd, factsContext = null, project: projectArg = null }) {
+  if (!changeName || !specBase || !DELIVERY_STAGES.has(stageName)) return null
+  const changeDir = join(specBase, 'changes', changeName)
+  const db = await import('../delivery-boundary.js')
+  const proposal = db.readProposal(changeDir)
+  if (!proposal) return null
+  if (db.detectLegacyMasterConflict(changeDir, proposal)) {
+    throw new db.BoundaryError('legacy_master_conflict', `历史 MASTER.md（无 master_schema: v1 头）与新 delivery-proposal.json 并存于 ${changeDir}——历史 MASTER 只读不自动迁移；请移出提案或单立迁移方案交用户决定`)
+  }
+  const ledger = db.readBoundaryLedger(changeDir)
+  // D-014@v1：项目身份独立解析——账本自述 project 不得充当当前运行环境证明（历史账本可被复制到其他项目目录）。
+  const project = projectArg ?? (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase })
+  if (ledger && ledger.project !== project) {
+    throw new db.BoundaryError('project_identity_mismatch', `账本 project=${ledger.project} ≠ 当前项目 ${project}（${changeDir}）——历史账本不得充当当前运行环境身份证明；请在原项目目录操作或人工核实账本归属`)
+  }
+  // D-015@v1：状态一致性断言——孤儿 pending_review（有基线但无对应问题/草案）可由本次 ensure 重算提案差异重建问题；其余不一致 fail-closed。
+  const stateIssues = ledger ? db.deliveryStateIssues(ledger) : []
+  const recoverableOrphan = stateIssues.length > 0 && issuesOnlyOrphanReassessment(stateIssues) && ledger?.baseline && !ledger?.pendingQuestion && !ledger?.activeDraft
+  if (stateIssues.length > 0 && !recoverableOrphan) {
+    throw new db.BoundaryError('boundary_state_inconsistent', `交付边界账本状态不一致（${changeDir}）：${stateIssues.join('；')}——fail-closed，请人工核实账本或重跑 --wait 重建确认问题`)
+  }
+  if (ledger?.pendingQuestion) return { question: ledger.pendingQuestion, created: false, assessment: null }
+  const parentId = changeName // 拆分父包＝本变更（MASTER.md 所在变更目录；C 的 master.json 落父变更目录）
+  // 能力事实只在「有提案」时读取（A/B 参数纪律：readFacts(cwd, { cwd, specBase, factsContext })，单目标零读盘）
+  const facts = (await import('../runtime-capability-facts.js')).readFacts(cwd, { cwd, specBase, factsContext })
+  const assessment = db.assessDelivery(proposal.sourceRefs, ledger?.baseline ?? null, facts, proposal, { project, parentId })
+  // 提案在场即须结构合法（FR-01 硬校验：原始项丢失 / tbd 冒充 / deferred-cancelled 缺依据 / 悬空引用一律 fail-closed），
+  // 不因 requiresUserConfirmation 为假而放行——无效提案不得被当成「单目标零税」静默通过
+  if (!assessment.valid) {
+    throw new db.BoundaryError('proposal_invalid', `delivery-proposal.json 结构校验失败：${(assessment.issues || []).join('；')}`, { issues: assessment.issues })
+  }
+  // 已有批准基线：仅承诺级变动才需复评确认（普通实现文件增减/非清单字段变化零触发——diffDelivery 四类之外恒 false）。
+  // 承诺级变动即使新提案已无 split-child/deferred/cancelled（requiresUserConfirmation 为假，例如 deferred→in-scope）也须挂起
+  // 复评问题（delivery-reassessment）——旧批准不得复用于新版（盲测 s08 暴露：无挂起点则 --wait 不生成 pendingQuestion、修改无从确认）
+  if (ledger?.baseline) {
+    // 基线后无承诺级变动 → 旧批准仍有效，零触发（即便提案含 split-child 形态项）
+    if (!assessment.diff.hasCommitmentChange) {
+      if (recoverableOrphan) {
+        throw new db.BoundaryError('boundary_state_inconsistent', `账本 reassessment=pending_review 但无对应 pendingQuestion，且当前提案相对基线无承诺级变动可重建（${changeDir}）——fail-closed，请人工核实账本`)
+      }
+      return { question: null, created: false, assessment }
+    }
+  } else if (recoverableOrphan) {
+    throw new db.BoundaryError('boundary_state_inconsistent', `账本 reassessment=pending_review 但无已批准基线可重建对应问题（${changeDir}）——fail-closed，请人工核实账本`)
+  } else if (!assessment.requiresUserConfirmation) {
+    return { question: null, created: false, assessment }
+  }
+  // D-015@v1：盘上提案仍是用户已拒绝修订的那版草案 → 旧基线继续有效，不重复挂起复评问题（与 validator/gates 同源）
+  if (ledger?.baseline && db.isRejectedDraft(ledger, proposal, { project, parentId })) {
+    return { question: null, created: false, assessment }
+  }
+  const question = {
+    questionId: `dq-r${assessment.revision}-${String(assessment.digest).slice(0, 8)}`, kind: assessment.questionPayload.kind,
+    stageName, stepName, parentId, revision: assessment.revision, digest: assessment.digest, manifest: assessment.questionPayload.manifest,
+    sourceRefs: proposal.sourceRefs, affectedIds: assessment.diff.affectedIds, affectedChildIds: assessment.diff.affectedChildIds, affectedContracts: assessment.diff.affectedContracts,
+  }
+  await db.upsertPendingQuestion({ changeDir, specBase, project, changeId: changeName, question })
+  return { question, created: true, assessment }
+}
+
+/**
+ * 专属确认裁决消费（4 条路径共用）。未命中（无账本/无 pendingQuestion/绑定步骤不匹配）→ null 不干预；
+ * 命中 → 实时重算 digest（提案补改 → 刷新 pendingQuestion 使旧回答失效并阻断）→ parseDeliveryDecision 分派：
+ * approve → approveDelivery（无嵌套锁序交接 C / 无 C 诚实 pending_c_apply）；reject_split → recordRejectedSplit；
+ * reject_revision → recordRejectedRevision；revise → 阻断不授权。返回 { blocked, decisionKind, reason, result?, question }。
+ */
+export async function interceptDeliveryConfirmation({ stageName, stepName, changeName, specBase, cwd, answer, masterSubmitter = undefined, moduleUrl = undefined, project: projectArg = null }) {
+  if (!changeName || !specBase || !answer || !DELIVERY_STAGES.has(stageName)) return null
+  const changeDir = join(specBase, 'changes', changeName)
+  const db = await import('../delivery-boundary.js')
+  const ledger = db.readBoundaryLedger(changeDir)
+  const pq = ledger?.pendingQuestion
+  if (!pq || pq.stageName !== stageName || pq.stepName !== stepName) return null
+  // D-014@v1：项目身份独立解析（禁止 ledger.project 自证）——账本/提案复制到身份不同项目目录时回答不得放行
+  const project = projectArg ?? (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase })
+  if (ledger.project !== project) {
+    console.error(`❌ 交付边界项目身份失配：账本 project=${ledger.project} ≠ 当前项目 ${project}——历史账本不得充当当前运行环境身份证明，回答不消费、账本不推进。`)
+    return { blocked: true, decisionKind: 'revise', reason: 'project_identity_mismatch', question: pq }
+  }
+  // D-015@v1：消费前状态一致性断言——账本问题/草案/复评冻结态必须自洽；不一致拒绝消费（零写盘）。
+  const stateIssues = db.deliveryStateIssues(ledger)
+  if (stateIssues.length > 0) {
+    console.error(`❌ 交付边界账本状态不一致（${stateIssues.join('；')}）——fail-closed 拒绝消费回答、不推进账本；请人工核实或重跑 --wait 重建确认问题。`)
+    return { blocked: true, decisionKind: 'revise', reason: 'boundary_state_inconsistent', question: pq }
+  }
+  const proposal = db.readProposal(changeDir)
+  const { computeManifestDigest } = await import('../delivery-canonical.js')
+  const live = proposal ? computeManifestDigest(deliveryManifestOf(proposal, project, pq.parentId, pq.revision)) : null
+  if (live !== pq.digest) {
+    // 提案在确认期间被补改（目录名/清单/承诺）：刷新 pendingQuestion 绑定新摘要——旧回答按 digest 变化失效
+    if (live) {
+      await db.upsertPendingQuestion({ changeDir, specBase, project, changeId: changeName, question: { ...pq, digest: live, manifest: deliveryManifestOf(proposal, project, pq.parentId, pq.revision), sourceRefs: proposal.sourceRefs } })
+    }
+    console.error(`❌ 交付提案在确认期间已被修改（摘要 ${String(pq.digest).slice(0, 8)} → ${live ? live.slice(0, 8) : '提案已删除'}）：旧回答失效，pendingQuestion 已刷新——请对照最新提案重新确认。`)
+    if (live) console.error(`   最新受控选项：${deliveryControlledOptions({ ...pq, digest: live }).join(' ｜ ')}`)
+    return { blocked: true, decisionKind: 'revise', reason: 'digest_changed', question: pq }
+  }
+  const decision = db.parseDeliveryDecision(answer, pq)
+  if (decision.decisionKind === 'revise') {
+    if (decision.reason === 'decision_kind_mismatch') {
+      console.error(`❌ 回答「${String(answer ?? '').trim()}」与当前问题类型（${pq.kind}）不匹配——跨类型回答不构成裁决，不修改 mode/revision/既有批准。`)
+    } else {
+      console.error(`❌ 回答未构成对交付边界专属确认的明确裁决（归 revise，不授权）：否定/疑问/条件/引用 token/矛盾含混回答、普通「继续/好/可以」、含条件修改（如「同意但延期」）均不得替代本版拆分/修订批准。`)
+    }
+    console.error(`   待确认问题 ${pq.questionId}（${pq.kind}）r${pq.revision} 摘要 ${String(pq.digest).slice(0, 8)}，绑定 ${pq.stageName}: ${pq.stepName}`)
+    const opts = deliveryControlledOptions(pq)
+    console.error(`   受控选项（整段精确匹配；${pq.kind === 'delivery-split' ? '首次拆分 → token 或「确认拆分」；拒绝拆分 → 「不拆」' : '承诺级修订复评 → token 或「确认修订」；拒绝修订 → 「拒绝修订」'}）：${opts.map((x) => `--answer "${x}"`).join(' ｜ ')}；先修改 delivery-proposal.json 再重新确认会令旧回答自动失效。`)
+    return { blocked: true, decisionKind: 'revise', reason: decision.reason || 'not_a_decision', question: pq }
+  }
+  // 防御性类型合法性双保险（parseDeliveryDecision 已限制；禁止跨类型切换 mode/推进 revision/清空问题/覆盖批准）
+  if ((decision.decisionKind === 'reject_split' && pq.kind !== 'delivery-split') || (decision.decisionKind === 'reject_revision' && pq.kind !== 'delivery-reassessment')) {
+    console.error(`❌ 裁决类型 ${decision.decisionKind} 与当前问题类型 ${pq.kind} 不匹配——不落盘、不推进。`)
+    return { blocked: true, decisionKind: 'revise', reason: 'decision_kind_mismatch', question: pq }
+  }
+  const ctx = { changeDir, specBase, cwd, changeId: changeName, project, ...(masterSubmitter !== undefined ? { masterSubmitter } : {}), ...(moduleUrl !== undefined ? { moduleUrl } : {}) }
+  if (decision.decisionKind === 'approve') {
+    // D-015@v1 旧批准恢复必须先于新修订确认：旧 handoff（更早 revision）仍在 pending_c_apply 时，
+    // 先用账本内旧批准载荷/证据/版本恢复到 C（旧批准不得授权新版）；旧版仍 pending 时保留新草案与问题，待 active 后再确认。
+    const inFlight = ledger.handoff?.status === 'pending_c_apply' ? ledger.handoff : null
+    if (inFlight && Number(inFlight.revision) < Number(pq.revision)) {
+      let m
+      try {
+        m = await db.tryMigratePendingHandoff({ changeDir, cwd, specBase, changeId: changeName, parentId: pq.parentId ?? changeName, project, ...(masterSubmitter !== undefined ? { masterSubmitter } : {}), ...(moduleUrl !== undefined ? { moduleUrl } : {}) })
+      } catch (e) {
+        console.error(`❌ 旧批准 r${inFlight.revision} 恢复异常（${e.code || e.message}）——fail-closed 不批准新修订；r${pq.revision} 草案与待确认问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: e.code || 'recovery_failed', question: pq }
+      }
+      if (m.ok && m.reason === 'master_absent') {
+        console.error(`❌ 旧批准 r${inFlight.revision} 仍待 C 应用（pending_c_apply）且子包 C 缺席——先接入 C 完成旧批准恢复，再确认 r${pq.revision}；草案与待确认问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: 'pending_handoff_in_flight', question: pq }
+      }
+      if (!m.ok) {
+        console.error(`❌ 旧批准 r${inFlight.revision} 恢复失败（${(m.errors || []).join('、')}${m.detail ? `——${m.detail}` : ''}）——不得以旧批准授权新版，r${pq.revision} 不批准、问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: (m.errors || [])[0] || 'old_revision_recovery_failed', recovery: m, question: pq }
+      }
+      if (m.migrated) {
+        console.log(`🔄 旧批准恢复：pending_c_apply r${inFlight.revision} → submitted_to_master（C 侧 ${m.state}/${m.status}，approvalRef=${m.approvalRef}）${m.oldRevisionActive ? '；旧版已在 C active' : '；旧版仍在 C pending（尚未 active）'}`)
+        if (!m.oldRevisionActive) {
+          console.error(`❌ 旧批准 r${inFlight.revision} 已恢复到子包 C（pending，尚未 active）——新修订 r${pq.revision} 须待旧版 active 后再确认（C 契约同一时刻仅允许一个 pending）；r${pq.revision} 草案与待确认问题保留，不吞需求、不自动批准，也可回答「拒绝修订」放弃本轮草案。`)
+          return { blocked: true, decisionKind: 'approve', reason: 'old_revision_pending_activation', recovery: m, question: pq }
+        }
+      }
+    }
+    // D-015@v1：旧修订已交接（submitted_to_master）但仍小于当前修订时，同样先核对 C 侧旧版形态——
+    // 旧版仍 pending 时不得尝试提交新修订（C 契约 pending_already_exists），保留问题与草案待旧版 active；
+    // 旧版已 active 且回执在场才继续确认新修订（不产生新批准证据前先在本地短路）。
+    const handedOld = ledger.handoff?.status === 'submitted_to_master' && Number(ledger.handoff.revision) < Number(pq.revision) ? ledger.handoff : null
+    if (handedOld) {
+      let st
+      try {
+        st = await db.inspectHandoffRevision({ project, parentId: pq.parentId ?? changeName, revision: handedOld.revision, digest: handedOld.digest, specBase, ...(masterSubmitter !== undefined ? { masterSubmitter } : {}), ...(moduleUrl !== undefined ? { moduleUrl } : {}) })
+      } catch (e) {
+        console.error(`❌ 旧修订 r${handedOld.revision} 状态查询异常（${e.code || e.message}）——fail-closed 不批准新修订；r${pq.revision} 草案与待确认问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: e.code || 'old_revision_inspect_failed', question: pq }
+      }
+      if (st.present && st.ok === false) {
+        console.error(`❌ 旧修订 r${handedOld.revision} 状态查询失败（${(st.errors || []).join('、')}）——fail-closed 不批准新修订；r${pq.revision} 草案与待确认问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: (st.errors || [])[0] || 'old_revision_inspect_failed', question: pq }
+      }
+      if (!st.present) {
+        console.error(`❌ 旧修订 r${handedOld.revision} 已交接但子包 C 物理缺席，无法核验旧版是否生效——fail-closed 不批准新修订；r${pq.revision} 草案与待确认问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: 'master_absent_old_revision_unverified', question: pq }
+      }
+      if (st.state === 'pending_match') {
+        console.error(`❌ 旧修订 r${handedOld.revision} 仍在子包 C pending（尚未 active）——新修订 r${pq.revision} 须待旧版 active 后再确认；r${pq.revision} 草案与待确认问题保留，不吞需求、不自动批准，也可回答「拒绝修订」放弃本轮草案。`)
+        return { blocked: true, decisionKind: 'approve', reason: 'old_revision_pending_activation', question: pq }
+      }
+      if (st.state === 'active_match' && !st.approvalRef) {
+        console.error(`❌ 旧修订 r${handedOld.revision} 已在 C active 但缺批准回执（approval_receipt_missing）——按损坏停止，不批准新修订。`)
+        return { blocked: true, decisionKind: 'approve', reason: 'approval_receipt_missing', question: pq }
+      }
+      if (st.state !== 'active_match') {
+        console.error(`❌ 旧修订 r${handedOld.revision} 在 C 侧状态异常（${st.state}）——fail-closed 不批准新修订；r${pq.revision} 问题保留。`)
+        return { blocked: true, decisionKind: 'approve', reason: st.state || 'old_revision_state_conflict', question: pq }
+      }
+    }
+    let r
+    try { r = await db.approveDelivery(pq.parentId, pq.questionId, pq.revision, pq.digest, answer, ctx) } catch (e) {
+      console.error(`❌ 交付边界批准交接异常（${e.code || e.message}）——fail-closed 未授权推进；锁层保守停止类请按提示人工核实后重试。`)
+      return { blocked: true, decisionKind: 'approve', reason: e.code || 'approve_failed', question: pq }
+    }
+    if (!r.ok) {
+      console.error(`❌ 交付边界批准未通过（${(r.errors || []).join('、')}）——未授权推进。`)
+      if ((r.errors || []).includes('digest_mismatch')) console.error('   提案与待确认问题摘要失配：pendingQuestion 已刷新，请对照最新提案重新确认。')
+      if ((r.errors || []).includes('pending_handoff_in_flight')) console.error(`   另一修订仍待 C 应用（pending_c_apply r${r.inFlight?.revision}）：先迁移（gates 自动/重跑）或撤销后再批准新修订。`)
+      if (r.handoffStatus === 'pending_c_apply') console.error('   账本保持 pending_c_apply（锁层/缺件类保守停止）：保留现场，按上方错误码处置后重跑迁移。')
+      return { blocked: true, decisionKind: 'approve', reason: (r.errors || [])[0], result: r, question: pq }
+    }
+    console.log(`✅ 交付边界已批准：r${pq.revision} → handoff=${r.handoffStatus}${r.approvalRef ? `（approvalRef=${r.approvalRef}，C 真实回执）` : '（待 C 应用——未建包、未谎报生效）'}；maxSeenRevision=${r.maxSeenRevision}`)
+    return { blocked: false, decisionKind: 'approve', result: r, question: pq }
+  }
+  const manifest = deliveryManifestOf(proposal ?? { items: pq.manifest?.items ?? [], children: pq.manifest?.children ?? [], dependencies: pq.manifest?.dependencies ?? [], contracts: pq.manifest?.contracts ?? [] }, project, pq.parentId, pq.revision)
+  if (decision.decisionKind === 'reject_split') {
+    try {
+      const next = await db.recordRejectedSplit({ changeDir, specBase, project, changeId: changeName, sourceRefs: ledger.sourceRefs?.length ? ledger.sourceRefs : (proposal?.sourceRefs ?? []), manifest, answerRef: answer })
+      console.log(`✅ 已记录拒拆：保留单变更（mode=single-change-rejected-split，r${next.currentRevision}）——零触碰 master.json 与 approvals/。`)
+      return { blocked: false, decisionKind: 'reject_split', question: pq }
+    } catch (e) {
+      console.error(`❌ 拒拆未记录（${e.code || e.message}）——账本未改写、待确认问题与既有批准保持原样。`)
+      return { blocked: true, decisionKind: 'reject_split', reason: e.code || 'reject_split_failed', question: pq }
+    }
+  }
+  try {
+    await db.recordRejectedRevision({ changeDir, specBase, project, changeId: changeName, reason: answer, answerRef: answer })
+    console.log('✅ 已记录拒绝修订：保留旧版基线、旧交付状态与已完成证据（reassessment=rejected，旧批准不用于新版）。')
+    return { blocked: false, decisionKind: 'reject_revision', question: pq }
+  } catch (e) {
+    console.error(`❌ 拒绝修订未记录（${e.code || e.message}）——账本未改写、待确认问题与既有批准保持原样。`)
+    return { blocked: true, decisionKind: 'reject_revision', reason: e.code || 'reject_revision_failed', question: pq }
+  }
+}
+
+/** 4 条路径共用：首次检测（ensure）→ 裁决消费（intercept）。抛错（legacy_master_conflict/proposal_invalid/账本损坏）由调用方 fail-closed。 */
+export async function consumeDeliveryAnswer({ stageName, stepName, changeName, specBase, cwd, answer, factsContext = null, masterSubmitter = undefined, moduleUrl = undefined, project = null }) {
+  await ensureDeliveryPendingQuestion({ stageName, stepName, changeName, specBase, cwd, factsContext, project })
+  return interceptDeliveryConfirmation({ stageName, stepName, changeName, specBase, cwd, answer, masterSubmitter, moduleUrl, project })
+}
+
+/**
+ * brainstorm 收口/早退守卫（FR-01 / D-003@v1）：存在需确认的拆分/取舍提案且账本既无已批基线也非拒拆态 → 禁止 --done 推进
+ * （含 Step 2 早退转单包 flow 与 Step 8 收编轻量道）。无提案 → null 零干预；legacy_master_conflict/结构非法 → 抛错。
+ */
+export async function checkBrainstormDeliveryUnresolved({ changeName, specBase, cwd, factsContext = null }) {
+  if (!changeName || !specBase) return null
+  const changeDir = join(specBase, 'changes', changeName)
+  const db = await import('../delivery-boundary.js')
+  const proposal = db.readProposal(changeDir)
+  if (!proposal) return null
+  if (db.detectLegacyMasterConflict(changeDir, proposal)) {
+    throw new db.BoundaryError('legacy_master_conflict', `历史 MASTER.md（无 master_schema: v1 头）与新 delivery-proposal.json 并存于 ${changeDir}——历史 MASTER 只读不自动迁移；请移出提案或单立迁移方案交用户决定`)
+  }
+  const ledger = db.readBoundaryLedger(changeDir)
+  // D-014@v1：brainstorm 收口/早退守卫同样独立解析项目身份（拒拆态也不得以账本自述放行）
+  const project = (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase })
+  if (ledger && ledger.project !== project) {
+    throw new db.BoundaryError('project_identity_mismatch', `账本 project=${ledger.project} ≠ 当前项目 ${project}（${changeDir}）——历史账本不得充当当前运行环境身份证明；请在原项目目录操作或人工核实账本归属`)
+  }
+  if (ledger?.mode === 'single-change-rejected-split' && !ledger?.pendingQuestion) return null
+  const facts = (await import('../runtime-capability-facts.js')).readFacts(cwd, { cwd, specBase, factsContext })
+  const assessment = db.assessDelivery(proposal.sourceRefs, ledger?.baseline ?? null, facts, proposal, { project, parentId: changeName })
+  if (!assessment.valid) {
+    throw new db.BoundaryError('proposal_invalid', `delivery-proposal.json 结构校验失败：${(assessment.issues || []).join('；')}`, { issues: assessment.issues })
+  }
+  const pq = ledger?.pendingQuestion
+  // 已有批准基线：盘上提案等于已拒草案或未发生承诺级变动 → 放行（旧批准有效、不重复挂起）；
+  // 发生承诺级变动 → 旧批准不得复用于新版，须复评确认。
+  if (ledger?.baseline) {
+    if (!pq) {
+      if (db.isRejectedDraft(ledger, proposal, { project, parentId: changeName })) return null
+      if (!assessment.diff.hasCommitmentChange) return null
+      return { kind: 'commitment_changed', message: `❌ 已批准基线 r${ledger.baseline.revision} 后 delivery-proposal.json 发生承诺级变动（${[...assessment.diff.addedItems, ...assessment.diff.removedItems, ...assessment.diff.movedItems, ...assessment.diff.changedAcceptance, ...assessment.diff.changedItemFields, ...assessment.diff.changedDependencies, ...assessment.diff.changedContracts, ...assessment.diff.changedChildren].join('、') || '清单变化'}）——旧批准不得用于新版，brainstorm 不得推进。\n   出路：sillyspec run brainstorm --wait --reason "确认交付修订" --change ${changeName}（CLI 挂起复评确认 pendingQuestion 并打印受控选项）→ 用户回答经 --continue/--answer 裁决；或「拒绝修订」保留旧版基线。` }
+    }
+  } else if (!pq && !assessment.requiresUserConfirmation) {
+    return null
+  }
+  return {
+    kind: pq ? 'pending_question' : 'unresolved_proposal',
+    message: pq
+      ? `❌ 存在待确认的交付边界问题 ${pq.questionId}（${pq.kind} r${pq.revision}，绑定 ${pq.stageName}: ${pq.stepName}）且尚未裁决——brainstorm 不得推进/早退。\n   出路：sillyspec run brainstorm --done --answer "<裁决>" --change ${changeName}（受控选项：${deliveryControlledOptions(pq).join(' ｜ ')}；问题类型对应合法裁决见受控选项）`
+      : `❌ 存在未确认的交付拆分/取舍提案（${proposal.mode ?? assessment.mode}：${proposal.items.length} 项 → ${proposal.children.length} 个子包）——禁止早退转单包 flow 或收编轻量道（口头建议拆分未形成专属批准即沉默缩减的漏触发防线）。\n   出路：① 向用户提出专属确认：sillyspec run brainstorm --wait --reason "确认交付拆分" --change ${changeName}（CLI 挂起 pendingQuestion 并打印受控选项）→ 用户回答经 --continue/--answer 消费；② 用户明确不拆 → 记录拒拆后继续；③ 提案确属误写 → 在对话中向用户说明后移除 delivery-proposal.json。`,
+  }
+}
+
+/** fail-closed 统一出口：交付边界核对异常（损坏/结构非法/历史 MASTER 冲突）→ 打印并 exit 1，不推进。 */
+function failClosedDelivery(e, what) {
+  const code = e?.code || 'boundary_check_failed'
+  console.error(`❌ ${what}失败（${code}）：${e?.message || e}`)
+  console.error('   fail-closed 不推进——账本/提案为 CLI 独占维护的结构载体，损坏即阻断；请人工核实后重试。')
+  process.exit(1)
+}
+
 /**
  * 事实性步骤摘要合成（P0-2，noai-ir-roadmap §3）：--output 省略时由 CLI 按既有事实合成
  * ——步骤名 + 变更窗口（git porcelain 计数与前几个路径）+ 门禁以 CLI 校验输出为准。
@@ -268,6 +579,18 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       process.exit(1)
     }
   }
+  // ── 交付边界专属确认拦截（路径①：--done --answer 解 waiting 步；task-03 / D-002@v2）──
+  // 命中 pendingQuestion(stageName, stepName) 的 waiting 步不得直接填 doneAnswer 放行——先经确定性裁决
+  //（approve/reject_* 落账本后才继续；普通「继续」/含条件修改归 revise 阻断）。无账本/未绑定 → 不干预。
+  if (_doneAnswer && DELIVERY_STAGES.has(stageName)) {
+    const _wIdx = steps.findIndex(s => s && s.status === 'waiting')
+    if (_wIdx !== -1) {
+      try {
+        const _hit = await consumeDeliveryAnswer({ stageName, stepName: steps[_wIdx].name, changeName: _casChange, specBase, cwd, answer: _doneAnswer, factsContext: platformOpts?._factsContext || null })
+        if (_hit && _hit.blocked) process.exit(1)
+      } catch (e) { failClosedDelivery(e, '交付边界专属确认') }
+    }
+  }
   const _resolvedWaitIdx = resolveWaitingStepWithAnswer(steps, _doneAnswer, new Date().toLocaleString('zh-CN', { hour12: false }))
   if (_resolvedWaitIdx !== -1) {
     currentIdx = _resolvedWaitIdx
@@ -405,11 +728,26 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   if (currentStepDef.requiresWait === true && !currentStep.waitAnswer) {
     // 检查 --done 是否带了 --answer：如果是，自动补全 waitAnswer 状态，一步完成
     const doneAnswer = typeof options !== 'undefined' && options.doneAnswer ? options.doneAnswer : null
+    // ── 交付边界专属确认（路径②；task-03 / D-002@v2）：本步绑定 pendingQuestion → 强制 priorConfirmed=false ──
+    // 堵死「前置步骤已对同一问题确认」的重复 wait 自动跳过把专属确认旁路掉；回答经确定性裁决后才补 waitAnswer。
+    let _deliveryBound = false
+    if (DELIVERY_STAGES.has(stageName) && _casChange) {
+      try {
+        const _dq = await ensureDeliveryPendingQuestion({ stageName, stepName: currentStep.name, changeName: _casChange, specBase, cwd, factsContext: platformOpts?._factsContext || null })
+        _deliveryBound = !!(_dq && _dq.question && _dq.question.stageName === stageName && _dq.question.stepName === currentStep.name)
+      } catch (e) { failClosedDelivery(e, '交付边界专属确认挂起') }
+    }
+    if (_deliveryBound && doneAnswer) {
+      try {
+        const _hit = await interceptDeliveryConfirmation({ stageName, stepName: currentStep.name, changeName: _casChange, specBase, cwd, answer: doneAnswer })
+        if (_hit && _hit.blocked) process.exit(1)
+      } catch (e) { failClosedDelivery(e, '交付边界专属确认') }
+    }
     // B4: 前置 step 已对同一问题确认则自动跳过重复 wait。
     // 归一化去掉「最终/再次/重复」等修饰词，避免 step N「确认 X」与 step M「最终确认 X」重复打断。
     const normalizeReason = (r) => (r || '').replace(/(最终|再次|重复|最后|首|初次|首次)/g, '').trim()
     const currentReason = normalizeReason(currentStepDef.waitReason)
-    const priorConfirmed = currentReason && steps.slice(0, currentIdx).some(s =>
+    const priorConfirmed = !_deliveryBound && currentReason && steps.slice(0, currentIdx).some(s =>
       s.waitAnswer && s.status === 'completed' && normalizeReason(s.waitReason) === currentReason
     )
     if (priorConfirmed) {
@@ -421,10 +759,11 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       currentStep.status = 'waiting'
       currentStep.waitAnswer = doneAnswer
       currentStep.waitReason = currentStepDef.waitReason || '等待用户输入'
-      console.log(`⚠️  Step "${currentStep.name}" 需要 wait，但 --done 带了 --answer，自动补全 wait 状态。`)
+      console.log(`⚠️  Step "${currentStep.name}" 需要 wait，但 --done 带了 --answer，自动补全 wait 状态。${_deliveryBound ? '（交付边界专属确认：回答已经 CLI 确定性裁决）' : ''}`)
     } else {
       console.error(`❌ Step "${currentStep.name}" 必须先等待用户输入，不能直接 --done。`)
       console.error(`   原因：${currentStepDef.waitReason || '该步骤需要人工确认/回答'}`)
+      if (_deliveryBound) console.error(`   ⚠️ 本步绑定交付边界专属确认（普通「确认/继续」不授权）：须带 --answer "<受控裁决>"——不拆 / 拒绝修订 / approve token（见 --wait 输出或 run ${stageName} 渲染的「交付边界」块）`)
       if (currentStepDef.waitOptions) {
         console.error(`   选项：${currentStepDef.waitOptions.join(', ')}`)
       }
@@ -433,6 +772,16 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       console.error(`   或使用 --done --answer "用户回答" 一步完成 wait + done`)
       process.exit(1)
     }
+  }
+
+  // ── brainstorm 收口/早退守卫（task-03 / FR-01 / D-003@v1）：存在未裁决的拆分/取舍提案 → 禁止推进 ──
+  // 覆盖 Step 2 早退转单包 flow 与 Step 8 收编轻量道：口头建议拆分却未形成专属批准/拒拆即沉默缩减的漏触发防线（结构硬校验层）。
+  // 无提案/已批准（baseline）/拒拆态 → 零干预；legacy_master_conflict/结构非法/账本损坏 → fail-closed。
+  if (stageName === 'brainstorm' && _casChange) {
+    try {
+      const _unresolved = await checkBrainstormDeliveryUnresolved({ changeName: _casChange, specBase, cwd, factsContext: platformOpts?._factsContext || null })
+      if (_unresolved) { console.error(_unresolved.message); process.exit(1) }
+    } catch (e) { failClosedDelivery(e, 'brainstorm 交付边界核对') }
   }
 
   // ── execute deps 验证硬门（change 2026-06-28-worktree-deps-provision）──
@@ -836,10 +1185,10 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     // persist（_write + triggerSync）移到 completeStageGates 成功之后（task-01 / review-2026-08-09 #2）：
     // gate 任一段异常/失败 → rollbackCompletionAndReturn 回 in-progress 并落盘；此处未到 _write，DB 不留假 completed。
 
-    // Append to user-inputs.md
-    if (outputText) {
+    // Append to user-inputs.md（task-03 / D-010@v1：--input 原话无 --output 也落「- 输入：」行——独立审查原始需求采集源）
+    if (outputText || inputText) {
       const inputsPath = join(runtimeRoot, 'user-inputs.md')
-      const entry = `\n## ${new Date().toLocaleString('zh-CN',{hour12:false})} | ${changeName || '?'} | ${stageName}: ${steps[currentIdx].name}\n${inputText ? "- 输入：" + inputText + "\n" : ""}- 输出：${outputText}\n`
+      const entry = `\n## ${new Date().toLocaleString('zh-CN',{hour12:false})} | ${changeName || '?'} | ${stageName}: ${steps[currentIdx].name}\n${inputText ? "- 输入：" + inputText + "\n" : ""}${outputText ? "- 输出：" + outputText + "\n" : ""}\n`
       try {
         appendFileSync(inputsPath, entry)
       } catch (e) {
@@ -1032,10 +1381,10 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // changes.title 反映中文描述，不等阶段收尾（机制见 refreshChangeTitleFromArtifacts）。
   refreshChangeTitleFromArtifacts(pm, cwd, specBase, changeName)
 
-  // Append to user-inputs.md
-  if (outputText) {
+  // Append to user-inputs.md（task-03 / D-010@v1：--input 原话无 --output 也落「- 输入：」行——独立审查原始需求采集源）
+  if (outputText || inputText) {
     const inputsPath = join(runtimeRoot, 'user-inputs.md')
-    const entry = `\n## ${new Date().toLocaleString('zh-CN',{hour12:false})} | ${changeName || '?'} | ${stageName}: ${steps[currentIdx].name}\n${inputText ? "- 输入：" + inputText + "\n" : ""}- 输出：${outputText}\n`
+    const entry = `\n## ${new Date().toLocaleString('zh-CN',{hour12:false})} | ${changeName || '?'} | ${stageName}: ${steps[currentIdx].name}\n${inputText ? "- 输入：" + inputText + "\n" : ""}${outputText ? "- 输出：" + outputText + "\n" : ""}\n`
     try {
       appendFileSync(inputsPath, entry)
     } catch (e) {
@@ -1998,6 +2347,28 @@ export async function waitStep(pm, progress, stageName, cwd, outputText, waitRea
     process.exit(2)
   }
 
+  // ── 交付边界专属确认挂起（task-03 / FR-02 / D-002@v2）：首次检测到需确认的拆分/取舍提案 → ──
+  // 持边界短锁写 pendingQuestion(stageName, stepName) 并把等待原因/选项换成受控确认形态（approve token 绑定
+  // questionId/revision/digest8）；无提案/单目标 → 零写盘零干预。legacy_master_conflict/结构非法 → fail-closed。
+  let deliveryQuestion = null, deliveryAssessment = null
+  if (DELIVERY_STAGES.has(stageName) && changeName) {
+    try {
+      const _dqSpecBase = platformOpts?.specRoot || platformOpts?.specDriftAnchor || specBase // 账本/提案在主仓 changes/（worktree 漂移锚定口径）
+      const _dq = await ensureDeliveryPendingQuestion({ stageName, stepName: currentStep.name, changeName, specBase: _dqSpecBase, cwd, factsContext: platformOpts?._factsContext || null })
+      deliveryAssessment = _dq && _dq.assessment
+      deliveryQuestion = _dq && _dq.question && _dq.question.stageName === stageName && _dq.question.stepName === currentStep.name ? _dq.question : null
+    } catch (e) { failClosedDelivery(e, '交付边界专属确认挂起') }
+  }
+  if (deliveryQuestion) {
+    const cls = deliveryAssessment ? `；能力事实：可用仓 ${deliveryAssessment.availableRepos.length}、受阻仓 ${deliveryAssessment.blockedRegisteredRepos.length}、未知 ${deliveryAssessment.unknownFacts.length}（未知不等于工具不支持）` : ''
+    waitReason = `交付边界专属确认（${deliveryQuestion.kind} r${deliveryQuestion.revision}，摘要 ${String(deliveryQuestion.digest).slice(0, 8)}）${waitReason ? '——' + waitReason : ''}`
+    const _opts = deliveryControlledOptions(deliveryQuestion)
+    waitOptions = JSON.stringify(_opts) // waitStep 既有形态：JSON 数组文本或逗号串
+    console.log(`📋 交付边界专属确认已挂起：${deliveryQuestion.questionId}（${deliveryQuestion.kind}）r${deliveryQuestion.revision}${cls}`)
+    console.log(`   受控选项（普通「继续/确认」不授权）：${_opts.join(' ｜ ')}`)
+    console.log(`   消费：sillyspec run ${stageName} --continue --answer "<裁决>"${changeName ? ` --change ${changeName}` : ''}`)
+  }
+
   const now = new Date().toLocaleString('zh-CN', { hour12: false })
   stageData.steps[currentIdx].status = 'waiting'
   stageData.steps[currentIdx].waitedAt = now
@@ -2245,6 +2616,16 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
   const defSteps = await getStageStepsAutoAware(stageName, cwd, progress, platformOpts?.specRoot || null, changeName)
   const currentStepDef = defSteps?.[currentIdx] || {}
   const currentStep = stageData.steps[currentIdx]
+  // ── 交付边界专属确认拦截（路径③：--continue --answer；task-03 / D-002@v2）──
+  // 首次检测到需确认提案 → 挂起 pendingQuestion 绑定本 waiting 步；命中绑定的回答经确定性裁决——
+  // revise（普通「继续」/含条件修改）阻断不落盘答案；approve/reject_* 落账本后才继续写 waitAnswer。
+  if (DELIVERY_STAGES.has(stageName) && answer && changeName) {
+    try {
+      const _dqSpecBase = platformOpts?.specRoot || platformOpts?.specDriftAnchor || specBase // 账本/提案在主仓 changes/（worktree 漂移锚定口径）
+      const _hit = await consumeDeliveryAnswer({ stageName, stepName: currentStep.name, changeName, specBase: _dqSpecBase, cwd, answer, factsContext: platformOpts?._factsContext || null })
+      if (_hit && _hit.blocked) process.exit(1)
+    } catch (e) { failClosedDelivery(e, '交付边界专属确认') }
+  }
   const isRepeatableWait = currentStepDef.repeatableWait === true || currentStep.repeatableWait === true
   const requiresWait = currentStepDef.requiresWait === true || currentStep.requiresWait === true
   // conditionalWait 并入「回当前步」（坑 continue-conditionalwait-premature-complete，2026-09-01

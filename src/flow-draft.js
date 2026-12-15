@@ -172,6 +172,20 @@ export function clipTaskText(s) {
   return cut.replace(/[,，、;；\s]+$/, '') + '…'
 }
 
+/**
+ * 轻量起草范围指引（2026-12-14-delivery-boundary-review task-05 / FR-01 / D-003@v1、D-010@v1）：复用
+ * extractSuccessCriteria 只回显 --input 原文的成功标准**机械计数**（不作规模判断、不用关键词/散文正则），
+ * 附多独立目标/取舍的出路指引——轻量道不承载拆分审批，须回头脑风暴预段落 delivery-proposal.json 经 CLI
+ * 专属确认；单一验收目标（含跨仓单目标）直接继续。纯文本行，不往 Markdown 注入机器态 Markup（D-unmapped-525@v1）。
+ * @returns {string[]} 指引行（无 --input 时计数为 0，仍输出出路行）
+ */
+export function draftScopeGuidanceLines({ input }) {
+  const crit = input ? extractSuccessCriteria(input) : []
+  return [
+    `📦 交付范围提示：--input 原文含 ${crit.length} 条成功标准（机械计数，非规模判断）——多个可独立验收/独立交付的目标、或需延期/取消/待定的取舍，轻量道不承载：先走头脑风暴预段（sillyspec run brainstorm --change <名>）落 delivery-proposal.json 经 CLI 专属确认（拆分按完整流程、拒拆/取舍再收编轻量道）；单一验收目标（含跨仓单目标）直接继续，零新文件零新命令。`,
+  ]
+}
+
 export function extractSuccessCriteria(input, opts = {}) {
   if (!input) return []
   const NL = /\r\n|\r|\n/
@@ -1261,4 +1275,4 @@ export function ensureBindingSlots({ changeDir }) {
   return { appended: true, slots: list.length }
 }
 
-export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2 }
+export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, draftScopeGuidanceLines }

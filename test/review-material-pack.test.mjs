@@ -163,5 +163,95 @@ function assert(name, cond, detail = '') {
   cleanupTmp(tmp)
 }
 
+// ── 组五：用户原始需求来源直采（2026-12-14-delivery-boundary-review task-03 / FR-04 / D-010@v1）──
+// 四分标注：仅 (a) 类（user-inputs「- 输入：」块 / flow-state.input / 实质 wait 回答）可作原始需求判据；
+// 「- 输出：」自述剔除只计数；确认类回答归 (c)；多行块完整采集（禁截首行）；缺源/仅确认走正常返回路径显式告警。
+{
+  const { assembleStageReviewMaterials, splitUserInputEntries, extractUserInputBlocks, countAgentOutputs, classifyWaitAnswers, extractFlowStateInput, collectOriginalUserInputs, renderOriginalInputSection } = await import('../src/review-material-pack.js')
+  const CN = '2026-12-14-demo-change'
+  const multiLineInput = '给交付边界加早退核对；动机：AI 沉默缩减范围\n\n成功标准：\n- 早退前回放全量来源\n- 多目标禁止早退\n- 单目标零拦截'
+  const md = [
+    '# 用户输入记录',
+    '',
+    `## 2026/12/14 10:00:00 | ${CN} | brainstorm: 加载项目上下文`,
+    `- 输入：${multiLineInput}`,
+    `- 输出：Agent 自述摘要——这段是 (d) 类，禁止出现在材料包`,
+    '',
+    `## 2026/12/14 10:05:00 | ${CN} | brainstorm: 对话式探索与需求澄清 [CONTINUED]`,
+    `- 回答：继续`,
+    '',
+    `## 2026/12/14 10:06:00 | 2026-12-13-other-change | brainstorm: 加载项目上下文`,
+    `- 输入：他变更的需求原话（不应被采入 ${CN}）`,
+    `- 输出：他变更摘要`,
+  ].join('\n')
+
+  const entries = splitUserInputEntries(md)
+  assert('组五：条目头切分——3 条目、变更名与步骤引用解析正确', entries.length === 3 && entries[0].change === CN && entries[0].stepRef === 'brainstorm: 加载项目上下文' && entries[1].continued === true)
+  const blocks = extractUserInputBlocks(md, CN)
+  assert('组五：「- 输入：」多行块完整采集（含空行与后续成功标准行，不截首行）', blocks.length === 1 && blocks[0].text === multiLineInput && blocks[0].text.includes('- 单目标零拦截'))
+  assert('组五：按 changeName 过滤——他变更的输入块不采入', !blocks.some((b) => b.text.includes('他变更')))
+  assert('组五：「- 输出：」块计数（本变更 1 条；他变更不计）', countAgentOutputs(md, CN) === 1 && countAgentOutputs(md, '2026-12-13-other-change') === 1)
+  assert('组五：输入块文本不含 Agent 输出内容', !blocks.some((b) => b.text.includes('Agent 自述摘要')))
+
+  const waRaw = [{ stepName: '对话式探索与需求澄清', rounds: [{ round: 1, answer: '继续' }, { round: 2, answer: 'A0～D1 四项都要做，不接受只做平台侧' }] }, { stepName: '分段展示设计', rounds: [{ round: 1, answer: '确认' }] }]
+  const wa = classifyWaitAnswers(waRaw)
+  assert('组五：waitAnswers 四分——确认类归 (c)、实质回答原话归 (a)', wa.filter((x) => x.cls === 'c').length === 2 && wa.filter((x) => x.cls === 'a').length === 1 && wa.find((x) => x.cls === 'a').text.startsWith('A0～D1'))
+
+  const tmp = mkdtempSync(join(tmpdir(), 'rmp-orig-'))
+  try {
+    const changeDir = join(tmp, 'changes', CN)
+    mkdirSync(changeDir, { recursive: true })
+    writeFileSync(join(changeDir, 'flow-state.yaml'), `change: ${CN}\ninput: |\n  轻量道原始需求第一行\n  第二行：成功标准\n`)
+    const fsIn = extractFlowStateInput(changeDir)
+    assert('组五：flow-state.input 原文采集（多行块标量）', !!fsIn && fsIn.kind === 'flow-state-input' && fsIn.text.includes('第二行：成功标准'))
+    assert('组五：flow-state 缺 input 字段 → null', extractFlowStateInput(join(tmp, 'changes', 'nope')) === null)
+
+    // 真实读盘：runtimeRoot 下 user-inputs.md
+    const runtimeRoot = join(tmp, '.runtime')
+    mkdirSync(runtimeRoot, { recursive: true })
+    writeFileSync(join(runtimeRoot, 'user-inputs.md'), md)
+    const full = collectOriginalUserInputs({ changeName: CN, runtimeRoot, waitHistory: waRaw, changeDir })
+    assert('组五：三源齐全——(a) 含 user-input 块 + 实质回答 + flow-state（3 条），(c) 2 条，(d) 计数 1', full.a.length === 3 && full.c.length === 2 && full.agentOutputCount === 1 && !full.restricted && !full.onlyConfirm)
+    assert('组五：来源状态三源 ok', full.sources.userInputs === 'ok' && full.sources.waitAnswers === 'ok' && full.sources.flowState === 'ok')
+    const sec = renderOriginalInputSection(full)
+    assert('组五：渲染含四分口径与 (a)(c)(d) 三段', sec.includes('(a) 用户原始输入 3 条') && sec.includes('(c) 历史确认回答 2 条') && sec.includes('(d) Agent 输出已剔除：1 条') && sec.includes('来源通道未核验'))
+    assert('组五：渲染不含 Agent 输出内容', !sec.includes('Agent 自述摘要'))
+    assert('组五：齐全态无受限告警', !sec.includes('无法核验交付范围完整性'))
+
+    // 缺源：三源全缺 → restricted + 显式告警（正常返回路径）
+    const none = collectOriginalUserInputs({ changeName: CN, runtimeRoot: join(tmp, 'no-runtime'), waitHistory: null, changeDir: join(tmp, 'changes', 'nope') })
+    const secNone = renderOriginalInputSection(none)
+    assert('组五：三源全缺 → restricted 且显式「无法核验…禁止假装通过」告警', none.restricted && secNone.includes('⚠️ 原始用户来源缺失') && secNone.includes('gap/cannot_verify'))
+
+    // 仅确认回答 → onlyConfirm 告警
+    const onlyConfirm = collectOriginalUserInputs({ changeName: CN, runtimeRoot: join(tmp, 'no-runtime'), waitHistory: [{ stepName: 's', rounds: [{ round: 1, answer: '确认' }] }], changeDir: join(tmp, 'changes', 'nope') })
+    assert('组五：仅确认类回答 → onlyConfirm 且禁止据此宣称完整', onlyConfirm.onlyConfirm && renderOriginalInputSection(onlyConfirm).includes('仅采集到确认类回答，原始需求完整性无法核验'))
+
+    // 仅有 --output 自述 → 显式 warning（不得冒充原话）
+    const outOnly = collectOriginalUserInputs({ changeName: CN, userInputsMd: `## t | ${CN} | brainstorm: x\n- 输出：只有自述\n`, waitHistory: null, flowStateInput: null })
+    assert('组五：仅 Agent --output 记录 → (a) 空 + 显式「不得冒充用户原话」告警', outOnly.a.length === 0 && outOnly.agentOutputCount === 1 && outOnly.warnings.some((w) => w.includes('不得冒充用户原话')))
+
+    // 端到端：assembleStageReviewMaterials('grill-first') 材料包含该段，且缺源告警出现在最终 prompt 文本中（不被外层 catch 吞）
+    const designMd = `---\nauthor: t\n---\n# 设计文档（Design）— demo\n\n## 背景\nBG\n\n## 设计目标\nG1\n\n## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n|---|---|---|\n| 修改 | src/a.js | x |\n`
+    writeFileSync(join(changeDir, 'design.md'), designMd)
+    const g = await assembleStageReviewMaterials({ stage: 'grill-first', cwd: tmp, changeName: CN, specBase: tmp, runtimeRoot, waitHistory: waRaw })
+    assert('组五：grill-first 材料包含「用户原始需求来源」段与 (a) 原文', g.includes('### 用户原始需求来源') && g.includes('A0～D1 四项都要做') && g.includes('轻量道原始需求第一行'))
+    assert('组五：grill-first 材料包含「交付范围完整性」必查项可对照的四分口径', g.includes('D-010@v1') && g.includes('(b) Agent 转述＝不采集'))
+    // 三源全缺：另建仅有 design.md 的变更（无 flow-state.yaml、无 user-inputs、无 waitAnswers）
+    const CN2 = '2026-12-14-no-source-change'
+    mkdirSync(join(tmp, 'changes', CN2), { recursive: true })
+    writeFileSync(join(tmp, 'changes', CN2, 'design.md'), designMd)
+    const gNone = await assembleStageReviewMaterials({ stage: 'grill-first', cwd: tmp, changeName: CN2, specBase: tmp, runtimeRoot: join(tmp, 'no-runtime'), waitHistory: null })
+    assert('组五：三源全缺时 grill-first 正常返回并含显式缺源告警（未被 catch 吞、非空串）', gNone.length > 0 && gNone.includes('⚠️ 原始用户来源缺失') && gNone.includes('禁止假装通过') && !gNone.includes('A0～D1'))
+    // 仅确认类回答：waitHistory 只有「确认」→ onlyConfirm 告警（禁止据此宣称完整）
+    const gConfirmOnly = await assembleStageReviewMaterials({ stage: 'grill-first', cwd: tmp, changeName: CN2, specBase: tmp, runtimeRoot: join(tmp, 'no-runtime'), waitHistory: [{ stepName: 's', rounds: [{ round: 1, answer: '确认' }] }] })
+    assert('组五：仅确认回答时 grill-first 含「仅采集到确认类回答…无法核验」告警', gConfirmOnly.includes('仅采集到确认类回答，原始需求完整性无法核验'))
+    const gOutOnly = await assembleStageReviewMaterials({ stage: 'grill-first', cwd: tmp, changeName: CN, specBase: tmp, runtimeRoot: null, waitHistory: null })
+    assert('组五：runtimeRoot=null → userInputs 源 unavailable 显式标注', gOutOnly.includes('user-inputs.md=unavailable'))
+  } finally {
+    cleanupTmp(tmp)
+  }
+}
+
 console.log(`\n✅ 通过: ${passed}  ❌ 失败: ${failed}`)
 if (failed > 0) process.exit(1)

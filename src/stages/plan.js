@@ -68,6 +68,7 @@ const stepClassify = {
 6. 构建命令（CLI 自 local.yaml 注入，勿再读文件）：
 {LOCAL_COMMANDS}
 7. 读取 \`{SPEC_ROOT}/docs/<project>/modules/_module-map.yaml\`（不存在则跳过）
+8. **交付边界复评核对（变更目录在场 \`delivery-proposal.json\` / \`delivery-boundary.json\` 时，2026-12-14-delivery-boundary-review / FR-04）**：读取两文件（\`sillyspec gate plan --change <变更名>\` 可见 CLI 结构校验结果）——plan 的任务分解必须覆盖提案全部 items（disposition 全映射，split-child 对应子包计划），不得在 plan 层缩减交付范围；若计划期需改交付承诺（增删/转移交付项、改验收、改依赖边或作用阶段、改跨包契约或版本）→ 先更新 \`delivery-proposal.json\`（CLI 仅对这四类承诺级变动判需复评，普通实现文件增减零触发）→ 在本阶段 \`--wait\` 让 CLI 挂起复评专属确认（\`delivery-reassessment\`）→ 用户受控裁决（approve token / 「确认修订」/「拒绝修订」）后才继续；\`reassessment=pending_review\` 或待确认问题未裁决时 plan 收口被 gate 阻断；「拒绝修订」保留旧版基线与已完成证据，旧批准不得用于新版
    - 根据 design.md 的文件变更清单匹配模块
    - 读取匹配到的模块文档
    - 利用模块依赖关系辅助分析（depends_on / used_by）
@@ -379,6 +380,7 @@ plan.md 审查通过后、进入 execute 前，若 plan_level=full（跨模块/�
 - 展示：Wave 分组 + task 总数 + 关键 allowed_paths 边界 + 依赖说明（一两屏内，不贴全文）
 - 调用：\`sillyspec run plan --wait --reason "等待用户确认计划" --options "确认，进入执行,需要调整" --output "计划摘要"\`
 - 用户确认后再 --done；plan_level=none/light（小变更）无需等待，正常完成即可
+- 变更目录在场 \`delivery-proposal.json\` / \`delivery-boundary.json\` 时，审查清单追加「交付范围对账」：plan 任务是否覆盖提案全部 items（含 split-child 子包归属）、Wave 划分与 children/dependencies 是否一致、\`reassessment=pending_review\` 或待确认问题未裁决时不得确认进入执行（先经 CLI 受控裁决；用户「确认，进入执行」不替代复评批准）
 
 ### 当前审查分级（CLI 按 ceremony_tier 风险定价，占位符由 run.js 注入）
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）

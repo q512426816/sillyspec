@@ -13,6 +13,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { readFlowState } from './flow-state.js'
 
 /** 材料包整体体积帽（对齐 review-material-pack.js PACK_MAX_CHARS 先例——包不能成为新的全量面）。 */
 export const PACK_MAX_CHARS = 12000
@@ -180,6 +181,25 @@ function testReceiptLines(r) {
  * @param {{ changeDir: string, patchText: string|null, attribution?: object|null, testReceipt?: object|null }} args
  * @returns {{ lines: string[], truncated: boolean } | null}
  */
+/**
+ * 轻量道原始需求直采（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2、D-010@v1）：
+ * 读取 flow-state.yaml 的 `input` 原文（flow start --input 落盘）→ { available, text, reason }。
+ * 独立导出于 assembleReviewPack 的「FR 行 0 ∧ 摘要 0 → null」丢弃逻辑——原始来源不得随材料包空包被丢弃；
+ * 缺源（无 input / 读失败）返回 available:false + reason，由任务书渲染显式「无法核验、禁止假装通过」告警。
+ * 来源通道未核验（D-010 ③）：CLI 无法区分用户亲手输入与 agent 代传 --input。
+ */
+export function extractFlowOriginalInput(changeDir) {
+  if (!changeDir) return { available: false, text: '', reason: 'changeDir 缺失' }
+  try {
+    const st = readFlowState(changeDir)
+    const v = st ? st.input : null
+    if (typeof v !== 'string' || v.trim() === '') return { available: false, text: '', reason: 'flow-state.yaml 无 input 原文（仅有确认类回答或 agent 代写时，原始需求完整性无法核验）' }
+    return { available: true, text: v, reason: 'flow-state.input（来源通道未核验：用户亲手输入 vs agent 代传 --input 未知）' }
+  } catch (e) {
+    return { available: false, text: '', reason: `flow-state.yaml 读取失败（${(e && e.message) || e}）` }
+  }
+}
+
 export function assembleReviewPack({ changeDir, patchText, attribution = null, testReceipt = null }) {
   let frRows = []
   try {

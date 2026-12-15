@@ -26,6 +26,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { REVIEW_CHECKLISTS } from './stage-review-checklist.js'
+import { readFlowState } from './flow-state.js'
 
 /** 材料包渲染上限（防病态体量：包本身不能成为新的全量扫读面） */
 const PACK_MAX_CHARS = 12000
@@ -225,13 +226,184 @@ function extractDecisionConstraints(decisionsContent) {
   return out
 }
 
+// ══ 用户原始需求来源直采（2026-12-14-delivery-boundary-review task-03 / FR-04 / D-010@v1）════════
+// 独立语义审查「交付范围完整性」的唯一判据是真实用户原话——Agent 的 --output 自述/代转摘要不得冒充。
+// 来源四分（D-010 ②）：(a) user-original 可验证的用户原始输入＝唯一可作「原始需求」判据；
+// (b) agent-paraphrase Agent 转述＝不采集（材料包其他段即 design 摘录，属此类仅供对照）；
+// (c) confirm-answer 历史确认回答＝「确认/继续」类 wait 回答，仅供对照、禁止据此宣称需求完整；
+// (d) agent-output Agent 输出＝--output 自述，彻底剔除只计数。
+// 采集边界（D-010 ①）：以「条目头 → 下一条目头」切块、「- 输入：」→ 下一标签行为完整多行块（禁截首行）。
+// 缺源（D-010 ④⑤）：三源全缺或仅 (c) 类 → 调用方在**正常返回路径**渲染显式受限告警（不入外层 fail-soft catch）。
+// --input 来源通道（D-010 ③）：CLI 无法区分用户亲手输入与 agent 代传——一律标「来源通道未核验」。
+
+const ORIGINAL_SECTION_MAX_CHARS = 4000
+const ORIGINAL_BLOCK_MAX_CHARS = 1200
+/** user-inputs.md 条目头：`## <时间> | <变更名> | <阶段>: <步骤>[ [CONTINUED]]`（complete.js 落盘形态） */
+const USER_INPUT_HEADER_RE = /^## (.+?) \| (.+?) \| (.+?)(?: \[CONTINUED\])?\s*$/
+/** 块标签行：`- 输入：` / `- 输出：` / `- 回答：`（全角冒号，complete.js 同款） */
+const LABELED_LINE_RE = /^- (输入|输出|回答)：/
+/** 确认类回答（(c) 类启发式——短且仅确认语义；与 parseDeliveryDecision「普通确认不授权」同口径，不涉需求规模判断） */
+const CONFIRM_ANSWER_RE = /^(?:确认|继续|好|好的|可以|是的?|对|同意|按推荐|ok|嗯+|行|通过|批准|没问题|go|next)[。！!.\s]*$/i
+
+/** user-inputs.md → 条目数组（条目头到下一条目头为一块；无头文本归入 null 头被丢弃）。 */
+export function splitUserInputEntries(mdText) {
+  const out = []
+  let cur = null
+  for (const raw of String(mdText || '').split(/\r?\n/)) {
+    const m = raw.match(USER_INPUT_HEADER_RE)
+    if (m) {
+      if (cur) out.push(cur)
+      cur = { header: raw, at: m[1], change: m[2], stepRef: m[3], continued: /\[CONTINUED\]\s*$/.test(raw), lines: [] }
+      continue
+    }
+    if (cur) cur.lines.push(raw)
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
+/** 条目体内「- <label>：」块（首行标签后文本 + 无标签续行，至下一标签行止）——多行完整块。 */
+function labeledBlocks(lines, label) {
+  const blocks = []
+  let cur = null
+  for (const l of lines) {
+    const m = l.match(LABELED_LINE_RE)
+    if (m) {
+      if (cur) { blocks.push(cur.join('\n').trim()); cur = null }
+      if (m[1] === label) cur = [l.slice(m[0].length).trimStart()]
+      continue
+    }
+    if (cur) cur.push(l)
+  }
+  if (cur) blocks.push(cur.join('\n').trim())
+  return blocks.filter((t) => t !== '')
+}
+
+/** 变更过滤后的「- 输入：」块（(a) 类候选；来源通道未核验）。 */
+export function extractUserInputBlocks(userInputsMd, changeName) {
+  const out = []
+  for (const e of splitUserInputEntries(userInputsMd)) {
+    if (changeName && e.change !== changeName) continue
+    for (const text of labeledBlocks(e.lines, '输入')) out.push({ kind: 'user-input', at: e.at, stepRef: e.stepRef, text })
+  }
+  return out
+}
+
+/** 变更过滤后的「- 输出：」块计数（(d) 类只计数不呈现）。 */
+export function countAgentOutputs(userInputsMd, changeName) {
+  let n = 0
+  for (const e of splitUserInputEntries(userInputsMd)) {
+    if (changeName && e.change !== changeName) continue
+    n += labeledBlocks(e.lines, '输出').length
+  }
+  return n
+}
+
+/** 进度库 waitAnswers（collectStageWaitHistory 投影）四分：确认类 → (c)，实质回答原话 → (a)。 */
+export function classifyWaitAnswers(waitHistory) {
+  const out = []
+  for (const e of Array.isArray(waitHistory) ? waitHistory : []) {
+    for (const r of (e && Array.isArray(e.rounds) ? e.rounds : [])) {
+      const t = String((r && r.answer) ?? '').trim()
+      if (!t) continue
+      const confirm = t.length <= 12 && CONFIRM_ANSWER_RE.test(t)
+      out.push({ kind: 'wait-answer', cls: confirm ? 'c' : 'a', stepName: e.stepName, round: r.round, text: t })
+    }
+  }
+  return out
+}
+
+/** flow-state.yaml 的 input 原文（轻量变更来源；缺文件/缺字段 → null）。 */
+export function extractFlowStateInput(changeDir) {
+  try {
+    const obj = readFlowState(changeDir)
+    const v = obj ? obj.input : null
+    if (typeof v !== 'string' || v.trim() === '') return null
+    return { kind: 'flow-state-input', text: v }
+  } catch { return null }
+}
+
+/**
+ * 三源机械采集 + 四分归类（纯函数；每源独立容错，不抛错）。
+ * @param {object} p
+ * @param {string} p.changeName
+ * @param {string|null} [p.runtimeRoot]  运行期产物根（user-inputs.md 所在）；null → 该源 unavailable
+ * @param {Array|null} [p.waitHistory]   collectStageWaitHistory 投影（进度库持久字段，非内存 waitHistory）
+ * @param {string|null} [p.changeDir]    变更目录（flow-state.yaml 所在）；null → 该源 unavailable
+ * @param {string|null|undefined} [p.userInputsMd]    测试注入：user-inputs.md 全文（undefined = 读盘）
+ * @param {object|null|undefined} [p.flowStateInput]  测试注入：flow-state input（undefined = 读盘）
+ * @returns {{a: Array, c: Array, agentOutputCount: number, sources: {userInputs:string, waitAnswers:string, flowState:string}, warnings: string[], restricted: boolean, onlyConfirm: boolean}}
+ */
+export function collectOriginalUserInputs({ changeName, runtimeRoot = null, waitHistory = null, changeDir = null, userInputsMd = undefined, flowStateInput = undefined } = {}) {
+  const res = { a: [], c: [], agentOutputCount: 0, sources: { userInputs: 'missing', waitAnswers: 'missing', flowState: 'missing' }, warnings: [], restricted: false, onlyConfirm: false }
+  // ① user-inputs.md（按 changeName 过滤；仅「- 输入：」块；「- 输出：」只计数）
+  let md = userInputsMd
+  if (md === undefined) {
+    if (!runtimeRoot) res.sources.userInputs = 'unavailable'
+    else { try { md = readFileSync(join(runtimeRoot, 'user-inputs.md'), 'utf8') } catch { md = null } }
+  }
+  if (md !== null && md !== undefined) {
+    res.sources.userInputs = 'ok'
+    const blocks = extractUserInputBlocks(md, changeName)
+    res.a.push(...blocks)
+    res.agentOutputCount = countAgentOutputs(md, changeName)
+    if (blocks.length === 0 && res.agentOutputCount > 0) {
+      res.warnings.push(`user-inputs.md 中变更 ${changeName} 仅有 Agent --output 自述 ${res.agentOutputCount} 条、无「- 输入：」原话——(d) 类已剔除，不得冒充用户原话`)
+    }
+  }
+  // ② 进度库 waitAnswers（真实持久字段投影）
+  const wa = classifyWaitAnswers(waitHistory)
+  if (wa.length > 0) {
+    res.sources.waitAnswers = 'ok'
+    for (const x of wa) (x.cls === 'c' ? res.c : res.a).push(x)
+  }
+  // ③ flow-state.yaml input 原文
+  let fsIn = flowStateInput
+  if (fsIn === undefined) fsIn = changeDir ? extractFlowStateInput(changeDir) : null
+  if (changeDir || flowStateInput !== undefined) res.sources.flowState = fsIn ? 'ok' : 'missing'
+  if (fsIn) res.a.push(fsIn)
+  res.restricted = res.a.length === 0
+  res.onlyConfirm = res.a.length === 0 && res.c.length > 0
+  return res
+}
+
+/** 渲染「用户原始需求来源」段（四分标注逐段显式；(a) 为空/仅确认 → 显式受限告警）。 */
+export function renderOriginalInputSection(c) {
+  const lines = [
+    '### 用户原始需求来源（CLI 直采——禁止仅凭 Agent 摘要判定范围完整；来源四分标注 D-010@v1）',
+    '- 分类口径：(a) 可验证的用户原始输入＝唯一可作「原始需求」判据；(b) Agent 转述＝不采集（上方 design 要点/文件清单属此类，仅供对照）；(c) 历史确认回答＝「确认/继续」类 wait 回答，仅供对照、禁止据此宣称需求完整；(d) Agent 输出＝--output 自述，已剔除只计数。',
+    `- 来源状态：user-inputs.md=${c.sources.userInputs}；进度库 waitAnswers=${c.sources.waitAnswers}；flow-state.input=${c.sources.flowState}`,
+    `- (a) 用户原始输入 ${c.a.length} 条（来源通道未核验：用户亲手输入 vs agent 代传 --input 未知——按原文对照，不默认等同完整原话）：`,
+  ]
+  if (c.a.length === 0) lines.push('  - （无）')
+  for (const x of c.a.slice(0, 12)) {
+    const tag = [x.kind, x.stepRef ? `步骤 ${x.stepRef}` : null, x.round ? `round ${x.round}` : null].filter(Boolean).join(' · ')
+    lines.push(`  - [${tag}]（来源通道未核验）`)
+    lines.push('    ```')
+    lines.push(clamp(x.text, ORIGINAL_BLOCK_MAX_CHARS, '原始输入块').split('\n').map((l) => '    ' + l).join('\n'))
+    lines.push('    ```')
+  }
+  lines.push(`- (c) 历史确认回答 ${c.c.length} 条（仅供对照，不是需求内容）：`)
+  if (c.c.length === 0) lines.push('  - （无）')
+  for (const x of c.c.slice(0, 8)) lines.push(`  - [${x.stepName} · round ${x.round}] ${clamp(x.text, 120, '确认回答')}`)
+  lines.push(`- (d) Agent 输出已剔除：${c.agentOutputCount} 条 --output 自述未呈现（禁止作为用户原话）。`)
+  if (c.onlyConfirm) lines.push('⚠️ 仅采集到确认类回答，原始需求完整性无法核验——审查员禁止假装通过，必须在「交付范围完整性」项标 gap/cannot_verify。')
+  else if (c.restricted) lines.push('⚠️ 原始用户来源缺失（(a) 类为空），无法核验交付范围完整性——审查员禁止假装通过，必须在「交付范围完整性」项标 gap/cannot_verify。')
+  for (const w of c.warnings) lines.push(`⚠️ ${w}`)
+  return clamp(lines.join('\n'), ORIGINAL_SECTION_MAX_CHARS, '原始需求来源段')
+}
+
 /**
  * CLI 半边素材装配（详见文件首注释块）。cwd 仅作 grill 阶段 extractSnippets 的 repoRoot
  * 传递（交叉点留位时不触达）；diff 解序单点在 extractDiffSummary→resolveVerifyChangedFiles。
+ * grill-first 追加「用户原始需求来源」段（D-010@v1）：三源直采在**正常返回路径**渲染——缺源显式告警，
+ * 采集自身异常也只降级为显式受限声明（绝不静默吞掉、绝不留占位）。
  * @param {'grill-first'|'plan-review'|'execute-qa'} stage
+ * @param {string|null} [runtimeRoot]  运行期产物根（prompt.js 传 resolveRuntimeRoot 口径）
+ * @param {Array|null} [waitHistory]   collectStageWaitHistory 投影（进度库真实持久字段）
  * @returns {Promise<string>} 注入文本；素材全缺/未知 stage/参数缺失 → ''。
  */
-export async function assembleStageReviewMaterials({ stage, cwd, changeName, specBase }) {
+export async function assembleStageReviewMaterials({ stage, cwd, changeName, specBase, runtimeRoot = null, waitHistory = null }) {
   try {
     if (!stage || !changeName || !specBase) return ''
     const changeDir = join(specBase, 'changes', changeName)
@@ -245,12 +417,20 @@ export async function assembleStageReviewMaterials({ stage, cwd, changeName, spe
         idx.length ? '章节行号索引（需要其余章节时按行号定向读并列明，禁全量扫读）：\n' + idx.join('\n') : '',
         digestBody,
       ].filter(Boolean).join('\n\n') || '（design 无背景/设计目标/章节可抽取——按章节索引定向读 design.md 对应节并列明）'
-      return buildReviewMaterialPack('grill-first', {
+      const pack = buildReviewMaterialPack('grill-first', {
         designDigest,
         fileList: extractDesignFileList(designContent),
         crossPoints: [],
         repoRoot: cwd,
       })
+      // 用户原始需求来源段（正常返回路径；采集异常降级为显式受限声明——禁入外层 catch 静默）
+      let originalSection
+      try {
+        originalSection = renderOriginalInputSection(collectOriginalUserInputs({ changeName, runtimeRoot, waitHistory, changeDir }))
+      } catch {
+        originalSection = '### 用户原始需求来源（CLI 直采）\n⚠️ 原始用户来源采集失败，无法核验交付范围完整性——审查员禁止假装通过，必须在「交付范围完整性」项标 gap/cannot_verify。'
+      }
+      return pack + '\n\n' + originalSection
     }
     if (stage === 'plan-review') {
       let hardConstraints = extractHardConstraints(designContent)
