@@ -442,3 +442,11 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 锚点：src/task-tick.js
 最近确认：513222002ac176733cc5848517c0a02a7be4c145
 理由：复用 task tick 命令的生产解析器 tickTasksMd（围栏感知、] task-NN: 紧邻精确、行内只动 checkbox 字符、CRLF 保留、幂等 already）——删除「行内任意位置含 task-NN」正则。替代（各写一个 checkbox 紧邻 id 正则）是双写必漂移，否决。
+
+## D-unmapped-537@v1 右边界字符类与左边界对称（A-Za-z0-9_-），不纳入 '.'——task-01.md 文件引用形态待用户裁决
+状态：implemented
+变更：2026-12-15-autotick-token-right-boundary
+原编号：D-001@v1
+锚点：src/foreign-declared.js
+最近确认：e331e2406df2fc204495af714289dfcad6c5eba8
+理由：与左边界同字符类 A-Za-z0-9_-（字母/数字/下划线/连字符），单一源常量 TASK_TOKEN_BOUNDARY_CLASS 两边派生。用户复验报告的 task-01-extra/_test/a 三类全覆盖。'.' 不纳入：保持对称且用户未报告；代价是 task-01.md（文件引用）仍识别为 task-01——纳入则英文句末 task-01. 漏识别（安全方向）。本轮不擅自扩，汇报提请裁决。判集行锚同步加冒号紧邻（与 task-tick TASK_ROW_RE 同口径）。

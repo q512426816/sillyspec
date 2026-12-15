@@ -16,23 +16,27 @@
  */
 import { join, dirname, basename } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
-import { PAREN_SEGMENT_RE, extractChangeNames, touchedChangeDirs, commitHasTaskToken, TASK_TOKEN_LEFT_BOUNDARY } from './foreign-declared.js';
+import { PAREN_SEGMENT_RE, extractChangeNames, touchedChangeDirs, commitHasTaskToken, TASK_TOKEN_LEFT_BOUNDARY, TASK_TOKEN_RIGHT_BOUNDARY } from './foreign-declared.js';
 
-/** 判集行锚：`- [x] task-01: …`（id 行才是可验证主张；无 id 勾选行不入判——不可验证不拒收）。 */
-const CHECKED_TASK_LINE_RE = /^[-*] \[( |x|X)\] (task-\d+)/;
+/**
+ * 判集行锚：`- [x] task-01: …`（id 行才是可验证主张；无 id 勾选行不入判——不可验证不拒收）。
+ * 2026-12-15-autotick-token-right-boundary FR-03：要求 `] task-NN:` 冒号紧邻（与 task-tick.js
+ * TASK_ROW_RE 同口径）——此前 `] task-\d+` 无右边界，非正典行 `task-01-extra:` 被当作 task-01 的主张。
+ */
+const CHECKED_TASK_LINE_RE = /^[-*] \[( |x|X)\] (task-\d+)(?=:)/;
 
 /**
  * task id 完整 token 边界匹配（2026-11-30-sentinel-evidence-scope）：左右都要边界——
- * 左边界排除 `subtask-01`/`x-task-01`（此前只有负向前瞻，subtask-01 会命中 task-01）。
- * 2026-12-15-autotick-task-identity-hardening：左边界改引 TASK_TOKEN_LEFT_BOUNDARY 单一源——
- * 配对扫描/连写展开与本函数同口径，防新旧解析器再漂移。
+ * 左边界排除 `subtask-01`/`x-task-01`（此前只有负向前瞻，subtask-01 会命中 task-01）；
+ * 右边界（2026-12-15-autotick-token-right-boundary）排除 `task-01-extra`/`task-01_test`/`task-01a`
+ * （此前只排数字）。两边均引单一源常量——配对扫描/连写展开/提交级判定与本函数同口径。
  */
 function taskTokenRe(id) {
-  return new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}${id}(?!\\d)`);
+  return new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}${id}${TASK_TOKEN_RIGHT_BOUNDARY}`);
 }
 
-/** task token 扫描（配对用；连写组先经 expandTaskShorthand 展开）。左边界单一源（捕获组=第 1 组，数字为 m[2]）+ 负向前瞻防 task-010 切成 task-01。 */
-const TASK_TOKEN_SCAN_RE = new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-(\\d{1,2})(?!\\d)`, 'gi');
+/** task token 扫描（配对用；连写组先经 expandTaskShorthand 展开）。左右边界单一源（捕获组=第 1 组，数字为 m[2]）。 */
+const TASK_TOKEN_SCAN_RE = new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-(\\d{1,2})${TASK_TOKEN_RIGHT_BOUNDARY}`, 'gi');
 
 /** 哨兵 commits 入参归一：string | {message} | {subject} | {subject,body,files} → 结构化三字段。 */
 function normalizeCommitInput(c) {
@@ -48,8 +52,8 @@ function normalizeCommitInput(c) {
 
 /** 协议分隔符：空白与连写符（task tick 模板 `<变更名> <task-NN>` 与 `task-01/02/03` 连写的全部合法连接）。 */
 const TOKEN_SEP = String.raw`[\s/、，,；;]+`;
-/** 单个合法 token（完整右边界）。 */
-const TOKEN_UNIT = String.raw`task-\d{1,2}(?!\d)`;
+/** 单个合法 token（完整右边界，单一源常量）。 */
+const TOKEN_UNIT = String.raw`task-\d{1,2}` + TASK_TOKEN_RIGHT_BOUNDARY;
 /** 有名段协议：段首（空白 + 可选 thin 前缀）变更名 + ≥1 个「分隔符⁺ token」单元；列表遇非 token 字符即终止。 */
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** 无名段协议：整段仅 token 列表（首尾皆 token/分隔符，不含任何自然语言）。 */
@@ -116,11 +120,13 @@ export function pairTaskTokensToChange(commit, changeName, changesDirPrefix) {
  * 2026-12-15-autotick-task-identity-hardening：首 token 须满足左边界（TASK_TOKEN_LEFT_BOUNDARY）
  * 且替换保留前导字符——此前 `subtask-01/02` 会被当成 `task-01/02` 展开成 `sub task-01 task-02`，
  * 制造出带边界的假 token（独立复验实证）。
+ * 2026-12-15-autotick-token-right-boundary：组内数字接右边界——`task-01/02a` 此前被切成
+ * `task-01 task-02 a`（数字 02 后跟字母仍计入）；现整体回溯不展开。
  */
 export function expandTaskShorthand(messages) {
   return (Array.isArray(messages) ? messages : []).map((msg) =>
     String(msg ?? '').replace(
-      new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-(\\d{1,2})((?:\\s*[\\/、，,；;]\\s*\\d{1,2}(?!\\d))+)`, 'gi'),
+      new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-(\\d{1,2})((?:\\s*[\\/、，,；;]\\s*\\d{1,2}${TASK_TOKEN_RIGHT_BOUNDARY})+)`, 'gi'),
       (full, lead, first, rest) =>
         lead + ' ' + [first, ...(rest.match(/\d{1,2}/g) || [])]
           .map((n) => `task-${String(Number(n)).padStart(2, '0')}`)

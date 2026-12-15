@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: runtime
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-15T10:40:00+08:00
+updated_at: 2026-12-15T10:50:00+08:00
 ---
 # runtime
 
@@ -151,3 +151,5 @@ runCommand 有独立于 `resolvePlatformSpecDir` 的平台参数恢复链（`com
 ## 任务身份识别加固（2026-12-15-autotick-task-identity-hardening）
 
 上轮独立复验实证两处同根因身份漏洞 + 一处持久化缺陷：① token 扫描 `TASK_TOKEN_SCAN_RE` 无左边界——`(<变更名> subtask-01)`/`x-task-01` 被配成 task-01，而同模块哨兵 `taskTokenRe` 早有左边界，两套口径漂移；连写展开会把 `subtask-01/02` 展开成 `sub task-01 task-02` 制造带边界的假 token。② 段内**全部** token 都配给变更名——`(<变更名> task-02 后续 task-01 待实现)` 两枚全收。③ 上轮 `stages.reopen_head` 加列未 bump `DB_SCHEMA_VERSION`——`init()` 按 `.schema-version` 戳跳过 `_createSchema`，本仓主库至今无列（临时测试库 `_freshCreate` 必跑 schema 故上轮全绿未暴露）；bump 8→9 补修。修法：左边界抽成单一源 `foreign-declared.TASK_TOKEN_LEFT_BOUNDARY`（**捕获组**形态——展开替换须回写前导字符，拼进正则后数字索引为 m[2]），配对扫描/连写展开/哨兵 `taskTokenRe`/提交级 `TASK_TOKEN_RE`（`isOwnByFacts`·`commitHasTaskToken`）四处共用；配对改**结构化交付协议匹配**——有名段只认「段首变更名（允许空白/thin 前缀）紧随的 token 列表」`<变更名><sep⁺>task-NN(<sep⁺>task-MM)*`（sep=空白或 `/、，,；;`），列表遇非 token 字符即终止（靠结构不靠否定关键词）；无名段须整段为 token 列表且单目录触及；`(task-01 <变更名>)`（名不在段首）自本轮不计（D-001@v1 协议收紧）。代勾任务行定位复用 `task-tick.js tickTasksMd`（`] task-NN:` 紧邻精确、围栏感知、只动 checkbox 字符、CRLF 保留、幂等 already）——此前「行内任意位置含 task-NN」正则把描述引用其他任务的行勾错（`- [ ] task-01: see task-02: followup` 被 task-02 证据勾成 task-01）。锁点 test/autotick-task-identity.test.mjs（直调 12 例，修复前 10 红）/ autotick-task-identity-cli.test.mjs（execute --done + flow done 真实入口）。
+
+**右边界对称（2026-12-15-autotick-token-right-boundary）**：上轮右边界仍只排数字 `(?!\d)`——`task-01-extra` / `task-01_test` / `task-01a` 被识别为 task-01（配对、哨兵 `taskTokenRe`、提交级 `TASK_TOKEN_RE` 三处同病）；连写组内数字无右边界把 `task-01/02a` 切成 `task-01 task-02 a`；哨兵判集行锚 `CHECKED_TASK_LINE_RE` 对 `] task-\d+` 无右边界，非正典行 `task-01-extra:` 被当作 task-01 的主张。修法：字符类 `A-Za-z0-9_-` 抽模块内常量 `TASK_TOKEN_BOUNDARY_CLASS`，左/右边界 `TASK_TOKEN_LEFT_BOUNDARY` / `TASK_TOKEN_RIGHT_BOUNDARY`（新导出 `(?![A-Za-z0-9_-])`）由它派生，配对扫描 / 连写展开（含组内数字）/ `taskTokenRe` / `TASK_TOKEN_RE` 四处接同一常量；`CHECKED_TASK_LINE_RE` 加 `(?=:)` 与 `TASK_ROW_RE` 同口径。`.` 不纳入字符类（D-001@v1：保持对称；`task-01.md` 文件引用形态待裁决）。锁点 test/autotick-token-right-boundary.test.mjs（直调 6 例，修复前 5 红）。

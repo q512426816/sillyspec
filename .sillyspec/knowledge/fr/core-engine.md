@@ -7185,3 +7185,79 @@
   confirmed_at: null
   source_change: 2026-12-15-autotick-task-identity-hardening
   status: active
+
+## FR-core-engine-380 token 右边界与左边界字符类对称——task-01-extra / task-01_test / task-01a 不得识别为 task-01
+变更：2026-12-15-autotick-token-right-boundary
+状态：active
+摘要：右边界缺失误匹配（修复前实证）；合法尾随保持
+全文：.sillyspec/changes/archive/2026-12-15-autotick-token-right-boundary/requirements.md#FR-01
+最近确认：e331e2406df2fc204495af714289dfcad6c5eba8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-token-right-boundary:flow:测试绑定FR-01
+  tests: test/autotick-token-right-boundary.test.mjs「哨兵与配对同右边界（extra 提交不背书）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-token-right-boundary
+  status: active
+
+## FR-core-engine-381 四处 token 正则共用同一右边界常量；连写组内数字同边界，不造假 token
+变更：2026-12-15-autotick-token-right-boundary
+状态：active
+摘要：连写组内数字边界；提交级判定同边界
+全文：.sillyspec/changes/archive/2026-12-15-autotick-token-right-boundary/requirements.md#FR-02
+最近确认：e331e2406df2fc204495af714289dfcad6c5eba8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-token-right-boundary:flow:测试绑定FR-02
+  tests: test/autotick-token-right-boundary.test.mjs「连写组内数字边界：task-01/02a 不展开、task-01/02 照常；提交级判定同边界」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-token-right-boundary
+  status: active
+
+## FR-core-engine-382 哨兵判集行锚只认正典任务行 `] task-NN:`（冒号紧邻）
+变更：2026-12-15-autotick-token-right-boundary
+状态：active
+摘要：非正典行不入判集
+全文：.sillyspec/changes/archive/2026-12-15-autotick-token-right-boundary/requirements.md#FR-03
+最近确认：e331e2406df2fc204495af714289dfcad6c5eba8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-token-right-boundary:flow:测试绑定FR-03
+  tests: test/autotick-token-right-boundary.test.mjs「判集行锚：task-01-extra: 不入判集，正典行照常」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-token-right-boundary
+  status: active
+
+## FR-core-engine-383 先红后绿；上轮两变更全部回归与 lint 全绿
+变更：2026-12-15-autotick-token-right-boundary
+状态：active
+摘要：先红后绿
+全文：.sillyspec/changes/archive/2026-12-15-autotick-token-right-boundary/requirements.md#FR-04
+最近确认：e331e2406df2fc204495af714289dfcad6c5eba8
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-token-right-boundary:flow:测试绑定FR-04
+  tests: test/autotick-execute-done-attribution.test.mjs | test/autotick-flow-done-attribution.test.mjs「上轮 CLI 回归」 | test/autotick-task-identity-cli.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-token-right-boundary
+  status: active

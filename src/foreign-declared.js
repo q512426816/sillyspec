@@ -253,20 +253,28 @@ export function parseChangeNamesFromSubject(subject) {
 }
 
 /**
- * 任务 token 左边界单一源（2026-12-15-autotick-task-identity-hardening FR-01）：`^` 或非
- * `[A-Za-z0-9_-]` 字符——`subtask-01`（字母 b）、`x-task-01`（连字符）都不是 task-01。右边界由各
- * 使用处的 `(?!\d)` 负向前瞻承担（task-010 不切 task-01）。消费：本模块 TASK_TOKEN_RE（提交级
- * token 判定）+ sentinel-assertions 的 TASK_TOKEN_SCAN_RE（配对扫描）/ expandTaskShorthand（连写
- * 展开）/ taskTokenRe（哨兵判集）——此前配对扫描无左边界、哨兵有，两套口径漂移（独立复验实证
- * `(变更名 subtask-01)` 被配成 task-01 而哨兵 taskTokenRe 不会）。 sentinel 单向依赖本模块，常量
- * 落此处无环。**捕获组形态**（展开替换须回写前导字符）：拼进正则后它是第 1 个捕获组——后续捕获
- * 组索引从 2 起（TASK_TOKEN_SCAN_RE 的数字为 m[2]）；`.test()` 语义不受影响。左边界消耗一个前导
- * 字符（`^` 零宽）。
+ * 任务 token 边界字符类单一源（2026-12-15-autotick-task-identity-hardening FR-01 左边界；
+ * 2026-12-15-autotick-token-right-boundary FR-01 右边界对称）：`A-Za-z0-9_-`——左边界要求 token 前
+ * 不是这些字符（`subtask-01`/`x-task-01` 不是 task-01），右边界要求 token 后不是这些字符
+ * （`task-01-extra`/`task-01_test`/`task-01a` 不是 task-01；此前右边界只排数字 `(?!\d)`，独立复验
+ * 实证三类误识别）。`.` 不纳入（D-001@v1：与左边界对称，`task-01.md` 文件引用形态待裁决）。
+ * 消费：本模块 TASK_TOKEN_RE（提交级 token 判定）+ sentinel-assertions 的 TASK_TOKEN_SCAN_RE（配对
+ * 扫描）/ expandTaskShorthand（连写展开，含组内数字）/ taskTokenRe（哨兵判集）。sentinel 单向依赖
+ * 本模块，常量落此处无环。
  */
-export const TASK_TOKEN_LEFT_BOUNDARY = '(^|[^A-Za-z0-9_-])'
+const TASK_TOKEN_BOUNDARY_CLASS = 'A-Za-z0-9_-' // 模块内常量（只派生下方两个导出边界；导出会触发 lint 死码门零引用）
 
-/** 提交标题∪正文的 task token（完整边界；交付协议证据，thin-tasks-v3 起勾选证据=task token 提交）。 */
-const TASK_TOKEN_RE = new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-\\d+(?!\\d)`, 'i')
+/**
+ * 左边界（捕获组形态——展开替换须回写前导字符）：拼进正则后它是第 1 个捕获组，后续捕获组索引从 2
+ * 起（TASK_TOKEN_SCAN_RE 的数字为 m[2]）；`.test()` 语义不受影响。消耗一个前导字符（`^` 零宽）。
+ */
+export const TASK_TOKEN_LEFT_BOUNDARY = `(^|[^${TASK_TOKEN_BOUNDARY_CLASS}])`
+
+/** 右边界（负向前瞻，零宽）：token 后不得紧跟边界字符类内字符。 */
+export const TASK_TOKEN_RIGHT_BOUNDARY = `(?![${TASK_TOKEN_BOUNDARY_CLASS}])`
+
+/** 提交标题∪正文的 task token（完整左右边界；交付协议证据，thin-tasks-v3 起勾选证据=task token 提交）。 */
+const TASK_TOKEN_RE = new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-\\d+${TASK_TOKEN_RIGHT_BOUNDARY}`, 'i')
 
 /**
  * 提交（parseCommitLog 产物）标题∪正文是否带 task token——归属诊断只点名带 token 的提交
