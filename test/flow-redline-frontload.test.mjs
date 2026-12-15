@@ -85,7 +85,9 @@ test('③ 哨兵假完成拒收文案：写明 token 合法形态且门语义不
   const flowSrc = readFileSync(join(ROOT, 'src', 'flow.js'), 'utf8')
   assert.match(flowSrc, /区间写法不认/, '哨兵拒收文案写明区间写法不认')
   assert.match(flowSrc, /逐个列出或\s*\/、，连写/, '哨兵拒收文案写明逐个/连写合法形态')
-  assert.match(flowSrc, /baseline\.\.HEAD 提交标题与正文均无 token/, '「区间提交」歧义消除（baseline..HEAD 提交）')
+  // 2026-12-15-autotick-change-attribution 依法修订锚点（FR-06/D-005@v1）：拒收文案改为「归属本变更
+  // 的提交无配对交付标记」——「区间提交」歧义消除意图不变（仍点名 baseline..HEAD 提交）
+  assert.match(flowSrc, /baseline\.\.HEAD 内\*\*归属本变更\*\*的提交无配对交付标记/, '「区间提交」歧义消除（baseline..HEAD 归属本变更的提交）')
   // 门语义不放宽：'..' 区间写法零展开——端点 token（01/05）本就字面在场，防的是中间任务
   // （02/03/04）被区间展开成完成证据
   const [rangedMsg] = expandTaskShorthand(['fix: task-01..task-05 完成'])
@@ -106,5 +108,8 @@ test('④ 三处文案回归同文件钉住（源码锚点防漂移）', () => {
   const flowSrc = readFileSync(join(ROOT, 'src', 'flow.js'), 'utf8')
   assert.match(flowSrc, /🚫 收口拒收红线/, '横幅红线块源码锚点')
   assert.match(flowSrc, /红线重申/, '恢复简报红线重申源码锚点')
-  assert.match(flowSrc, /补证据（提交标题或正文带 task-NN/, '哨兵补证据文案源码锚点')
+  // 2026-12-15-autotick-change-attribution：补证据文案升级为结构化交付标记 `(<变更名> task-NN)`
+  // （散文句中的 task-NN 不再是证据），并附 review.json / task tick --evidence 恢复路径
+  assert.match(flowSrc, /补证据（提交标题或正文带结构化交付标记 \(<变更名> task-NN\)/, '哨兵补证据文案源码锚点（配对交付标记形态）')
+  assert.match(flowSrc, /散文句中的 task-NN 不算证据/, '散文 token 不计的文案锚点')
 })

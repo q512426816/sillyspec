@@ -16,6 +16,7 @@
  */
 import { join, dirname, basename } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
+import { PAREN_SEGMENT_RE, extractChangeNames, touchedChangeDirs, commitHasTaskToken } from './foreign-declared.js';
 
 /** 判集行锚：`- [x] task-01: …`（id 行才是可验证主张；无 id 勾选行不入判——不可验证不拒收）。 */
 const CHECKED_TASK_LINE_RE = /^[-*] \[( |x|X)\] (task-\d+)/;
@@ -28,21 +29,61 @@ function taskTokenRe(id) {
   return new RegExp(`(?:^|[^A-Za-z0-9_-])${id}(?!\\d)`);
 }
 
-/** 提交消息中显式点名的日期式变更名（YYYY-MM-DD-xxx，含中文尾）。 */
-const DATED_CHANGE_NAME_RE = /\d{4}-\d{2}-\d{2}-[\w一-鿿.-]+/g;
+/** task token 扫描（配对用；连写组先经 expandTaskShorthand 展开，负向前瞻防 task-010 切成 task-01）。 */
+const TASK_TOKEN_SCAN_RE = /task-(\d{1,2})(?!\d)/gi;
+
+/** 哨兵 commits 入参归一：string | {message} | {subject} | {subject,body,files} → 结构化三字段。 */
+function normalizeCommitInput(c) {
+  if (c && typeof c === 'object') {
+    return {
+      subject: String(c.message ?? c.subject ?? ''),
+      body: String(c.body ?? ''),
+      files: Array.isArray(c.files) ? c.files : [],
+    };
+  }
+  return { subject: String(c ?? ''), body: '', files: [] };
+}
 
 /**
- * 提交归属判定（2026-11-30-sentinel-evidence-scope）：消息显式点名了变更名时须命中本变更
- * （排除他变更提交）；未点名任何变更名的旧式提交保持兼容（横幅既有契约：token 即可）。
- * changeName 非日期形态（quick 会话 / legacy）不做点名比对。
- * @param {string} msg 提交消息
- * @param {string|null} changeName 本变更名
- * @returns {boolean}
+ * 任务级归属配对（2026-12-15-autotick-change-attribution，用户约束 2/4 / D-002@v1）：
+ * 提交级归属（isOwnByFacts）为 true ≠ 其全部 task token 都归当前变更——token 归属由**配对**判定。
+ * 证据口径 = 结构化交付标记，标题∪正文先经 expandTaskShorthand 展开连写组，再扫括号段：
+ *   - 段内恰有一个变更名且精确等于当前变更（数组元素精确比对，无前缀碰撞）∧ 段内 token → 计入；
+ *   - 段内有变更名但非当前变更 / 多个变更名（无法可靠配对）→ 不计；
+ *   - 段内无变更名 → 仅当该提交触及且仅触及当前变更目录（task tick 指引把 tasks.md/侧车随交付
+ *     同提交入库的 CLI 结构化形态）→ 计入；多目录同时触及 → 不计；
+ *   - 段外（散文句中）token 一律不计（「后续 task-02 待实现」）——不枚举否定关键词猜语义。
+ * 无日期式变更名（quick/legacy/未注入）→ 退化旧语义：全文 token 全计（无法归属则不做归属判定）。
+ * 纯函数，供哨兵判定 / execute autoTick / flow autopilot 代勾三处共用，防证据口径漂移。
+ * @param {{subject?: string, body?: string, files?: string[]}} commit
+ * @param {string|null} changeName
+ * @param {string} [changesDirPrefix]
+ * @returns {Set<string>} 归属当前变更的 task id 集（task-NN 两位补零）
  */
-function commitAttributableTo(msg, changeName) {
-  if (!changeName || !/^\d{4}-\d{2}-\d{2}-/.test(String(changeName))) return true;
-  const named = String(msg).match(DATED_CHANGE_NAME_RE) || [];
-  return named.length === 0 || named.includes(String(changeName));
+export function pairTaskTokensToChange(commit, changeName, changesDirPrefix) {
+  const { subject, body, files } = normalizeCommitInput(commit);
+  const text = body ? `${subject}\n${body}` : subject;
+  const expanded = expandTaskShorthand([text])[0];
+  const out = new Set();
+  const dated = typeof changeName === 'string' && /^\d{4}-\d{2}-\d{2}-/.test(changeName);
+  if (!dated) {
+    for (const m of expanded.matchAll(TASK_TOKEN_SCAN_RE)) out.add(`task-${String(Number(m[1])).padStart(2, '0')}`);
+    return out;
+  }
+  let dirTouched = null;
+  for (const seg of expanded.matchAll(PAREN_SEGMENT_RE)) {
+    const inner = seg[1] || '';
+    const toks = [...inner.matchAll(TASK_TOKEN_SCAN_RE)].map((m) => `task-${String(Number(m[1])).padStart(2, '0')}`);
+    if (toks.length === 0) continue;
+    const names = extractChangeNames(inner);
+    if (names.length > 0) {
+      if (names.length === 1 && names[0] === changeName) for (const t of toks) out.add(t);
+      continue;
+    }
+    if (dirTouched === null) dirTouched = touchedChangeDirs(files, changesDirPrefix);
+    if (dirTouched.size === 1 && dirTouched.has(changeName)) for (const t of toks) out.add(t);
+  }
+  return out;
 }
 
 /**
@@ -131,12 +172,18 @@ function readChangeReviewText(changeDir) {
  * @param {string|null} args.changeDir 变更目录（推导 specBase 定位 execute-runs；null/探测
  *   失败按无 review 证据，commit 证据照判）
  * @param {string|null} args.tasksMd tasks.md 全文（判集=行首 checkbox+task-NN id 行）
- * @param {Array<string|{message:string}|{subject:string}>} args.commits 提交组（消息含
- *   task-NN 即该任务证据）
- * @param {{listReviewsImpl?: Function}} [args.opts] 注入面（测试替身）
- * @returns {{status:'complete'|'fake'|'none', claimTotal:number, checked:number, missing:string[]}}
+ * @param {Array<string|{message:string}|{subject:string}|{subject:string,body?:string,files?:string[]}>} args.commits
+ *   提交组。有日期式变更名时（changeDir 目录名或 opts.changeName）只认**结构化配对交付标记**
+ *   （pairTaskTokensToChange：括号段内变更名精确等于本变更 ∧ token，或无名段且 files 触及且仅
+ *   触及本变更目录）；归属不明 / 散文段外 token 不单独作证（2026-12-15-autotick-change-attribution
+ *   D-002/D-005@v1，用户约束 3/4）。调用方（flow.js）已按 partitionCommitsByOwnership 只传 own 组。
+ *   无变更名（quick/legacy/未注入 changeDir）保持旧语义：消息含 task-NN 即证据。
+ * @param {{listReviewsImpl?: Function, changeName?: string|null, changesDirPrefix?: string}} [args.opts]
+ *   注入面（测试替身）+ 变更名覆盖 + 变更根前缀（无名段目录归属用）
+ * @returns {{status:'complete'|'fake'|'none', claimTotal:number, checked:number, missing:string[], unattributed?:string[]}}
  *   none=无完成主张（判集空或未全勾）；complete=全勾且零 missing；fake=全勾且有零证据
- *   任务（missing 列其 id，收口侧拒收依据）
+ *   任务（missing 列其 id，收口侧拒收依据）；unattributed=带 token 但未配对到本变更的提交标题
+ *   （仅日期式变更名路径；拒收时点名「归属不明/未配对」用）
  */
 export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = {} } = {}) {
   const entries = [];
@@ -146,8 +193,8 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
   }
   const claimTotal = entries.length;
   const checked = entries.filter((e) => e.checked).length;
-  const messages = (Array.isArray(commits) ? commits : [])
-    .map((c) => (typeof c === 'string' ? c : String((c && (c.message ?? c.subject)) || '')));
+  const normalized = (Array.isArray(commits) ? commits : []).map(normalizeCommitInput);
+  const messages = normalized.map((o) => (o.body ? `${o.subject}\n${o.body}` : o.subject));
   if (claimTotal === 0 || checked < claimTotal) {
     return { status: 'none', claimTotal, checked, missing: [] };
   }
@@ -159,20 +206,32 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
   const changeReviewText = readChangeReviewText(changeDir);
   // 连写组先展开（坑 flow-done-sentinel-token-split）：task-01/02/03 → 独立 token 再字面判
   const expanded = expandTaskShorthand(messages);
+  // 提交 token 证据（2026-12-15-autotick-change-attribution）：有日期式变更名 → 配对判据
+  // （pairTaskTokensToChange，与代勾面同口径）；review.json 两通道维持为独立证据补足——归属不明
+  // 提交不再单独为已勾任务背书（D-005@v1）。无变更名 → 旧语义字面判。
+  const dated = typeof changeName === 'string' && /^\d{4}-\d{2}-\d{2}-/.test(changeName);
+  const tokenEvidence = new Set();
+  const unattributed = [];
+  if (dated) {
+    for (const o of normalized) {
+      const toks = pairTaskTokensToChange(o, changeName, opts.changesDirPrefix);
+      if (toks.size === 0) { if (commitHasTaskToken(o)) unattributed.push(o.subject); continue; }
+      for (const t of toks) tokenEvidence.add(t);
+    }
+  }
   const missing = entries
     .filter((e) => {
       if (!e.checked) return false;
       const re = taskTokenRe(e.id);
-      // 提交证据（2026-11-30-sentinel-evidence-scope）：全仓 baseline..HEAD 会混入他变更提交，
-      // task-NN 是变更内局部号。规则：token 带左右边界；消息显式点名了变更名（带日期的
-      // YYYY-MM-DD-xxx 形态）时，名单必须包含本变更；未点名任何变更名的旧式提交保持兼容。
-      const byCommit = expanded.some((msg) => re.test(msg) && commitAttributableTo(String(msg), changeName));
+      const byCommit = dated ? tokenEvidence.has(e.id) : expanded.some((msg) => re.test(msg));
       const byReview = reviews.some((p) => p.includes(`/tasks/${e.id}/`))
         || (changeReviewText !== null && re.test(changeReviewText));
       return !(byCommit || byReview);
     })
     .map((e) => e.id);
-  return { status: missing.length === 0 ? 'complete' : 'fake', claimTotal, checked, missing };
+  const result = { status: missing.length === 0 ? 'complete' : 'fake', claimTotal, checked, missing };
+  if (dated && unattributed.length > 0) result.unattributed = unattributed;
+  return result;
 }
 
 /**

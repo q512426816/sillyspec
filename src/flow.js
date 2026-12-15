@@ -1815,24 +1815,46 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 证据面=整条提交消息（2026-09-25-thin-done-gate-calibration 坑2：%s 只取标题行，正文里的
     // token 被判零证据，与文案「提交带 task-NN」口径漂移）——%B%x1e 按提交切记录，advisory 的
     // 提交计数不因多行正文失真。
+    // 归属与配对核验（2026-12-15-autotick-change-attribution，delivery-boundary-review D-013@v1）：
+    // 全仓 baseline..HEAD 混入他变更提交，原「全文任意 task-(\d{1,2}) token 即代勾/即背书」把 A 包
+    // 同号 task 提交算成 B 包证据。现共用一次 COMMIT_LOG_ARGS git log（parseCommitLog 带 sha/标题/
+    // 正文/文件）：提交级归属 partitionCommitsByOwnership 只认 own（括号内变更名精确等于本变更，
+    // 或无名 task 提交触及本变更目录）；任务级配对 pairTaskTokensToChange（括号段内「变更名 ∧ token」，
+    // 无名段须单目录触及；散文段外 token 不计）。代勾只认 own × 配对；哨兵提交证据同口径（review.json
+    // 两通道独立补足）。foreign/ambiguous 带 token 提交 advisory 点名（解锁写法）。
+    let _ownCommits = []        // own 组（对象形态 {subject, body, files}），哨兵复用
+    let _changesDirPrefix = ''  // 变更根前缀，哨兵无名段目录归属用
     try {
+      // 共用 git log（代勾 + 哨兵一次采集）：COMMIT_LOG_ARGS 带 sha/作者/标题/正文/文件；baseline
+      // 缺失 / git 不可用 → null（哨兵 fail-open 跳过，与旧 %B 口径一致）
+      const { COMMIT_LOG_ARGS } = await import('./foreign-declared.js')
+      const _tickLogRaw = st.baseline_commit ? gitQuiet(cwd, [...COMMIT_LOG_ARGS, `${st.baseline_commit}..HEAD`]) : null
       // 自动勾选（governance-autopilot）：哨兵检查前，解析区间提交的 task-NN token，
       // 自动勾选 tasks.md 中尚未勾选但有证据的条目——agent 零手工编辑 tasks.md。
       const _tasksMdPath = join(changeDir, 'tasks.md')
       if (existsSync(_tasksMdPath)) {
-        const _tickLog = gitQuiet(cwd, ['log', '--format=%B%x1e', `${st.baseline_commit}..HEAD`])
-        if (_tickLog) {
-          const _commitTexts = String(_tickLog).split('\x1e').map(x => x.trim()).filter(Boolean).join('\n')
+        if (_tickLogRaw) {
+          const { parseCommitLog, partitionCommitsByOwnership, changesDirPrefixFor, commitHasTaskToken, formatCommitForDiag } = await import('./foreign-declared.js')
+          const { pairTaskTokensToChange } = await import('./sentinel-assertions.js')
+          _changesDirPrefix = changesDirPrefixFor(cwd, specBase)
+          const _commits = parseCommitLog(_tickLogRaw)
+          const { own, foreign, ambiguous } = partitionCommitsByOwnership(_commits, change, _changesDirPrefix)
+          _ownCommits = own
+          // 他变更 / 归属不明的带 token 提交点名（advisory，不阻断——只是不计入证据；保留尾部变更名段）
+          const _fmt = formatCommitForDiag
+          const _foreignTok = foreign.filter(commitHasTaskToken)
+          const _ambiguousTok = ambiguous.filter(commitHasTaskToken)
+          if (_foreignTok.length > 0) console.log(`ℹ️ [自动勾选] ${_foreignTok.length} 笔带 task token 的提交归属其他变更，不计入证据：${_foreignTok.map(_fmt).join('；')}`)
+          if (_ambiguousTok.length > 0) console.log(`ℹ️ [自动勾选] ${_ambiguousTok.length} 笔带 task token 的提交归属不明（未写变更名且未触及变更目录），不代勾——解锁：提交标题带变更名 (<${change} task-NN>)：${_ambiguousTok.map(_fmt).join('；')}`)
           const _evidencedTasks = new Set()
-          // 连写组展开（坑 flow-done-sentinel-token-split）：task-01/02/03 的 02/03 缩写不带
-          // task- 前缀、裸正则提取不到——与哨兵判定同口径先展开再提。
-          const { expandTaskShorthand } = await import('./sentinel-assertions.js')
-          for (const m of expandTaskShorthand([_commitTexts])[0].matchAll(/task-(\d{1,2})/gi)) _evidencedTasks.add(String(Number(m[1])).padStart(2, '0'))
+          // 配对前连写组已由 pairTaskTokensToChange 内部 expandTaskShorthand 展开（坑
+          // flow-done-sentinel-token-split：task-01/02/03 缩写不带 task- 前缀）
+          for (const c of own) for (const t of pairTaskTokensToChange(c, change, _changesDirPrefix)) _evidencedTasks.add(t)
           if (_evidencedTasks.size > 0) {
             let _tasksMd = readFileSync(_tasksMdPath, 'utf8')
             let _autoTicked = 0
-            for (const nn of _evidencedTasks) {
-              const re = new RegExp(`^- \\[ \\](.*task-${nn}:)`, 'm')
+            for (const id of _evidencedTasks) {
+              const re = new RegExp(`^- \\[ \\](.*${id}:)`, 'm')
               if (re.test(_tasksMd)) {
                 _tasksMd = _tasksMd.replace(re, `- [x]$1`)
                 _autoTicked++
@@ -1853,20 +1875,24 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const { detectFakeCheckCompletion } = await import('./sentinel-assertions.js')
       const tasksPath = join(changeDir, 'tasks.md')
       if (existsSync(tasksPath)) {
-        const _logRaw = gitQuiet(cwd, ['log', '--format=%B%x1e', `${st.baseline_commit}..HEAD`])
-        if (_logRaw === null || _logRaw === undefined) {
+        if (_tickLogRaw === null || _tickLogRaw === undefined) {
           console.log('ℹ️ 哨兵：git log 不可用，跳过（fail-open——空提交组照判会假拦）')
         } else { // 空串=区间零提交（哨兵照跑：零提交不豁免——角度 A 空转收口实证）
-        const commitMessages = String(_logRaw).split('\x1e').map((x) => x.trim()).filter(Boolean)
+        // 提交证据=own 组对象形态（2026-12-15-autotick-change-attribution：哨兵内按配对判据取
+        // token——他变更 / 归属不明提交不再为已勾任务背书；review.json 两通道独立补足）
+        const commitMessages = _ownCommits
         // 证据判据统一（2026-10-07-thin-tasks-v3，镜像豁免/收口代勾退役）：tasks.md 是 agent
         // 工作分解队列，每格勾选一律按 per-task 证据判（提交 token / review.json）——不再读
         // 机器稿基线做镜像豁免（route-hindsight 基线快照仍供改写比指标，与哨兵解耦）。
-        const sent = detectFakeCheckCompletion({ changeDir, tasksMd: readFileSync(tasksPath, 'utf8'), commits: commitMessages })
+        const sent = detectFakeCheckCompletion({ changeDir, tasksMd: readFileSync(tasksPath, 'utf8'), commits: commitMessages, opts: { changesDirPrefix: _changesDirPrefix } })
         if (sent.status === 'fake') {
-          console.error(`🚫 哨兵断言拒收：tasks.md 全勾（${sent.checked}/${sent.claimTotal}）但 ${sent.missing.length} 个任务零完成证据（baseline..HEAD 提交标题与正文均无 token、无 review.json）：${sent.missing.join('、')}`)
+          console.error(`🚫 哨兵断言拒收：tasks.md 全勾（${sent.checked}/${sent.claimTotal}）但 ${sent.missing.length} 个任务零完成证据（baseline..HEAD 内**归属本变更**的提交无配对交付标记、无 review.json）：${sent.missing.join('、')}`)
+          if (Array.isArray(sent.unattributed) && sent.unattributed.length > 0) {
+            console.error(`   其中 ${sent.unattributed.length} 笔本变更提交带 task token 但未与变更名配对（段外散文/多名段），不计入证据：${sent.unattributed.map((s) => { const t = String(s); return t.length > 72 ? `${t.slice(0, 30)}…${t.slice(-40)}` : t }).join('；')}`)
+          }
           // token 合法形态写明（2026-10-11-flow-start-redline-frontload）：实证「task-01..task-05」
           // 区间写法被判零证据时才知道格式约束——拒收文案自释，减少一轮试错。
-          console.error('   补证据（提交标题或正文带 task-NN——逐个列出或 /、，连写（如 task-01/02/03），「task-01..task-05」区间写法不认；或产 review.json）或取消勾选后重跑——假完成主张不许过门')
+          console.error('   补证据（提交标题或正文带结构化交付标记 (<变更名> task-NN)——逐个列出或 /、，连写（如 task-01/02/03），「task-01..task-05」区间写法不认；散文句中的 task-NN 不算证据；或产 review.json / sillyspec task tick --evidence 补录）或取消勾选后重跑——假完成主张不许过门')
           // 扫描面透明化（2026-10-12-cli-friction-signal，dogfood 实证：跨仓交付的 agent 靠猜
           // 证据该落在哪）——声明哨兵只扫工作区仓与变更目录，跨仓仓提交天然不在面内。
           console.error(`   证据扫描面：工作区仓 git log ${st.baseline_commit ? String(st.baseline_commit).slice(0, 10) : 'baseline'}..HEAD 的提交消息（标题+正文）+ 变更目录内 review.json；`)

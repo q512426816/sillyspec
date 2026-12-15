@@ -217,16 +217,68 @@ export function loadOwnDeclaredSet(specBase, runtimeRoot, currentChangeName) {
  * `（thin <名>；…）`，旧正则只认半角 → drift 归因静默失灵）：开/闭括号半全角任意组合，
  * 括号内允许 `thin ` 前缀与名字后附注文本；变更名本体模式（日期前缀 + 白名单字符）不放宽。
  */
+/**
+ * 括号段扫描（2026-12-15-autotick-change-attribution）：半/全角开闭任意组合，段内不吃括号
+ * （嵌套时外层失败、内层独立成段——`((B task-02))` 仍能取到内层）。变更名提取与任务 token
+ * 配对（sentinel-assertions.js pairTaskTokensToChange）共用本段切分，防两处段口径漂移。
+ * 带 g 标志——只经 matchAll 使用（每次克隆，无 lastIndex 串扰）。
+ */
+export const PAREN_SEGMENT_RE = /[（(]([^()（）]*)[)）]/g
+
+/** 变更名本体（与下方 parseChangeNamesFromSubject 捕获组同字符类）：日期前缀 + 白名单字符。 */
+const CHANGE_NAME_BODY_RE = /(?:thin\s+)?(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+)/g
+
+/**
+ * 任意文本内的变更名提取（不要求括号段首；`thin ` 前缀可选）。供括号段内「变更名 × task token」
+ * 配对（pairTaskTokensToChange）用——段内 token 在前、名字在后（`(task-01 2026-12-14-x)`）
+ * 也能配对。提交级归属仍走 parseChangeNamesFromSubject（段首名字，口径更严——两者方向一致：
+ * own 判定严于配对，配对到的提交必先过 own）。
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function extractChangeNames(text) {
+  const out = []
+  for (const m of String(text || '').matchAll(CHANGE_NAME_BODY_RE)) out.push(m[1])
+  return out
+}
+
 export function parseChangeNamesFromSubject(subject) {
   const out = []
-  const re = /[（(]\s*(?:thin\s+)?(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+)[^()（）]*[)）]/g
-  let m
-  while ((m = re.exec(String(subject || '')))) out.push(m[1])
+  for (const seg of String(subject || '').matchAll(PAREN_SEGMENT_RE)) {
+    // 段首名字（原单正则语义保留：`\s*(thin )?名字<附注>`——名字须在段首）
+    const m = /^\s*(?:thin\s+)?(\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+)/.exec(seg[1] || '')
+    if (m) out.push(m[1])
+  }
   return out
 }
 
 /** 提交标题的 task token（交付协议证据，thin-tasks-v3 起勾选证据=task token 提交）。 */
 const TASK_TOKEN_RE = /task-\d+/i
+
+/**
+ * 提交（parseCommitLog 产物）标题∪正文是否带 task token——归属诊断只点名带 token 的提交
+ * （纯裸提交进 foreign 组是分类事实，不是「被拒的任务证据」，不该出现在诊断里）。
+ * @param {{subject?: string, body?: string}} c
+ * @returns {boolean}
+ */
+export function commitHasTaskToken(c) {
+  const text = c && c.body ? `${String(c.subject || '')}\n${String(c.body)}` : String((c && c.subject) || '')
+  return TASK_TOKEN_RE.test(text)
+}
+
+/**
+ * 归属诊断用的提交一行格式（2026-12-15-autotick-change-attribution）：`<短 sha> <标题>`，标题超长时
+ * **保留尾部**（`(<变更名> task-NN)` 归属标记按提交惯例在尾部——整段截 60 会把变更名截掉，诊断
+ * 失去可解释性：实证 `…(2026-12-14-runtim`）。执行侧 autoTick 与 flow 代勾/哨兵 advisory 共用。
+ * @param {{sha?: string, subject?: string}} c
+ * @returns {string}
+ */
+export function formatCommitForDiag(c) {
+  const s = String((c && c.subject) || '')
+  const sha = String((c && c.sha) || '').slice(0, 8)
+  if (s.length <= 72) return `${sha} ${s}`
+  return `${sha} ${s.slice(0, 30)}…${s.slice(-40)}`
+}
 
 /**
  * 提交触及的变更目录名集合（2026-11-24-token-commit-change-dir-attribution）。
@@ -369,6 +421,30 @@ export function isOwnCommitForChange({ subject, body, files, author }, changeNam
   if (facts !== null) return facts
   if (ownAuthors && ownAuthors.size > 0 && author && !ownAuthors.has(author)) return false
   return true
+}
+
+/**
+ * 提交清单按归属三值切分（2026-12-15-autotick-change-attribution）：own=isOwnByFacts true，
+ * foreign=false（明确他变更 / 纯裸 / 无名 token 只触及他变更目录），ambiguous=null（分不清）。
+ * 机器代勾面（execute autoTick / flow governance-autopilot）只认 own——与 isOwnCommitForChange
+ * 的「分不清保守 own」相反：冻结面多算一个文件只是补丁变大，代勾面错勾一格是假完成
+ * （D-001@v1）。不做作者补判（共用 git 身份下无区分力）。哨兵放行面取 own 组、review 通道补足
+ * （D-005@v1）。
+ * @param {Array<{subject:string, body?:string, files:string[]}>} commits parseCommitLog 产物
+ * @param {string} changeName
+ * @param {string} [changesDirPrefix]
+ * @returns {{own: Array, foreign: Array, ambiguous: Array}}
+ */
+export function partitionCommitsByOwnership(commits, changeName, changesDirPrefix) {
+  const out = { own: [], foreign: [], ambiguous: [] }
+  for (const c of Array.isArray(commits) ? commits : []) {
+    if (!c || !String(c.subject || '').trim()) continue
+    const v = isOwnByFacts(c, changeName, changesDirPrefix)
+    if (v === true) out.own.push(c)
+    else if (v === false) out.foreign.push(c)
+    else out.ambiguous.push(c)
+  }
+  return out
 }
 
 /**

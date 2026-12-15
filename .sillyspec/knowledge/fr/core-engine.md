@@ -6919,3 +6919,174 @@
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-11-cross-repo-probe-attribution/requirements.md#FR-05
 最近确认：7973023d61cdb224ac27da4a9c7bac4315d475c2
+
+## FR-core-engine-366 他变更提交与本变更 taskId 相同、提交文件与本变更任务卡 allowed_paths 全量或部分交叠时，execute --done 与 flow done 均不代勾本变更任务
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：跨变更同号 task 文件全量交叠；跨变更同号 task 文件部分交叠
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-01
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-01
+  tests: test/autotick-flow-done-attribution.test.mjs「flow done：A 提交不代勾 B 任务（CLI）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-367 变更名存在前缀包含关系时，他变更提交不代勾本变更任务
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：前缀包含两方向
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-02
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-02
+  tests: test/autotick-change-attribution.test.mjs「变更名前缀包含两方向不勾」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-368 本变更提交（结构化交付标记、task token、触及文件与 allowed_paths 交叠）仍正常代勾
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：本变更正确提交；本变更 subject token 在场但文件不匹配；无名 token 提交触及且仅触及本变更目录（task tick 指引形态）
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-03
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-03
+  tests: test/pitfall-autotick-anchor.test.mjs「FR-08 实现事实锚（配对标记修订版）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-369 提交归属不明或无窗口锚时不代勾，并输出含被拒提交 sha/subject 与解锁写法的诊断
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：归属不明；无窗口锚
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-04
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-04
+  tests: test/autotick-change-attribution.test.mjs「归属不明不勾有诊断 / 无窗口锚不扫不勾有诊断」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-370 已勾任务不被自动取消；reopen 轮次锚跨进程持久化，旧轮次提交不代勾新轮次任务
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：已勾不取消；reopen 轮次隔离（跨进程）；已 reopen 但轮次锚失效
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-05
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-05
+  tests: test/autotick-execute-done-attribution.test.mjs「跨进程 reopen → 退出 → execute --done 轮次隔离（CLI）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-371 flow done 哨兵的提交证据面同步做归属与配对核验：归属不明提交不单独为已勾任务背书，独立证据可补足
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：他变更提交不背书；归属不明不单独背书、review 补足
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-06
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-06
+  tests: test/sentinel-evidence-scope.test.mjs「哨兵归属与配对判据（修订版）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-372 回归测试用真实临时 git 仓复现 A/B 跨变更案例并覆盖 execute --done CLI 收口路径，相关既有测试全绿
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：A/B 案例复现
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-07
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-07
+  tests: test/run-complete-step-execute-batch.test.mjs「execute 批量完成既有回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-373 提交归属与任务归属分别核验——token 必须与变更名配对，且证据要素基于同一笔提交
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：多变更联合提交；标题与正文分别出现不同变更身份；多变更目录同时触及的无名 token 提交；跨提交拼凑禁止
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-08
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-08
+  tests: test/autotick-change-attribution.test.mjs「联合提交配对 / 标题正文异变更 / 多目录触及不配对 / 跨提交拼凑禁止」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active
+
+## FR-core-engine-374 全文 token 提取区分结构化交付标记与散文提及
+变更：2026-12-15-autotick-change-attribution
+状态：active
+摘要：正文散文提及不勾；正文结构化配对标记计入；标题段外 token 不计
+全文：.sillyspec/changes/archive/2026-12-15-autotick-change-attribution/requirements.md#FR-09
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-change-attribution:flow:测试绑定FR-09
+  tests: test/sentinel-unified-evidence.test.mjs「哨兵证据面：散文 token 不计（修订版）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-change-attribution
+  status: active

@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: runtime
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-03T10:30:00+08:00
+updated_at: 2026-12-15T10:05:00+08:00
 ---
 # runtime
 
@@ -143,3 +143,7 @@ outputStep「完成后执行」段（prompt.js）requiresWait 与 mayNeedWait（
 ## runCommand 恢复链跨仓守卫接线（2026-12-01-knowledge-backflow-guard）
 
 runCommand 有独立于 `resolvePlatformSpecDir` 的平台参数恢复链（`command.js`：pointer → `<specRoot>/.runtime/platform-scan.json` 主文件回填 → `writePlatformPointer` 三写），此前只有自指 / temp 两道拦截无跨仓守卫——2026-12-01 真实错绑实证：11-04 事故窗口 daemon 写进本仓的 `platform-scan.json`（specRoot=平台仓 workspace）在 pointer 被删后由本链恢复并三写重建 pointer 与 `-managed` 声明，`status` 直接解析进平台仓 spec 根。现于回填成功后、三写前调 `guardCrossRepoSpecRoot`（progress 卡同源函数，默认 fail-closed / env 逃生阀 / 函数内自 realpath）；进入该块的前提已是「命令行未传平台参数」（显式 `--spec-dir/--spec-root` 天然豁免）。恢复链通用 catch 加 `PointerUnreachableError` 穿透——守卫抛错以 exit 1 状态保护阻断渲染，不被误包装为「平台模式参数文件读取失败」exit 2。**运维教训**：错绑持久源是三件套（`.sillyspec-platform.json` / `.sillyspec-platform-managed` / `.runtime/platform-scan.json`），单删指针会被恢复链重建，须一并删；根因在 daemon `sweepSpecJunctionsAfterWorktreeRemoval`（multi-agent-platform 仓 `sillyhub-daemon/src/host-fs/misc-ops.ts`，分身清理后 junction 一律还原到 `<workdir>/.sillyspec` 不校验 workspace 主仓）——CLI 守卫拒写不拒绑，根因另开变更。
+
+## 自动勾选提交归属与任务配对核验（2026-12-15-autotick-change-attribution）
+
+缺陷（delivery-boundary-review D-013@v1）：execute `autoTickTasksFromCommitSubjects`（`run/complete.js`）扫最近 20 笔、只凭 subject task-NN × allowed_paths 交叠代勾，flow done governance-autopilot 代勾按 baseline..HEAD 全文提 token——均不核验提交属于哪个变更、token 属于哪个变更；共享仓并行下 A 包提交（72e75804/5d6001ff）因同号 task × 文件交叠误勾 B 包 task-02/03；execute 侧还把多笔提交文件集合并后与卡面交叠（跨提交拼凑）。现三层核验缺一不勾：① 窗口锚 `resolveAutoTickWindowAnchor`（reopen 轮次锚 `stages.reopen_head` > worktree meta baselineCommit||baseHash > flow-state baseline_commit；已 reopen 锚失效停止不降级；无锚不扫；禁止「最近 N 笔」）；② 提交级归属 `foreign-declared.partitionCommitsByOwnership`（`isOwnByFacts` 三值，代勾只认 own——与 patch 冻结面「分不清保守 own」方向相反：代勾是进度推进，错勾一格即假完成，D-001@v1）；③ 任务级配对 `sentinel-assertions.pairTaskTokensToChange`（括号段内变更名精确等于本变更 ∧ token；无名段须单目录触及；段外散文不计，D-002@v1）× **同一笔提交**文件与 allowed_paths 交叠。哨兵 `detectFakeCheckCompletion` 提交证据同配对口径（归属不明不单独背书、review.json 两通道补足、无变更名调用保持旧语义）；flow done 代勾与哨兵共用一次 `COMMIT_LOG_ARGS` git log。诊断 `formatCommitForDiag` 保留标题尾部变更名段（整段截 60 会把归属信息截掉）。锁点 test/autotick-change-attribution.test.mjs（直调 22 例）/ autotick-execute-done-attribution（CLI 收口 + 跨进程 reopen）/ autotick-flow-done-attribution（CLI 4 例）/ autotick-repro-ab（修复前真实复现）。

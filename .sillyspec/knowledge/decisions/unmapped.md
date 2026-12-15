@@ -378,3 +378,43 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 理由：按用户选择，方案二未采用。
 否决理由：初期隔离性好，成本中等。两种解析语义不一致会频繁给出未知，后续需要维护对照规则。
 复潮条件：若解析器无法保持兼容，或项目已有权威且与注册逻辑一致的完整校验结果，再评估外部校验。
+
+## D-unmapped-529@v1 代勾面 fail-closed：归属分不清（null）不勾，与 patch 冻结面保守 own 方向相反
+状态：implemented
+变更：2026-12-15-autotick-change-attribution
+原编号：D-001@v1
+锚点：src/foreign-declared.js
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+理由：不勾并诊断。冻结面多算一个文件只是补丁变大；代勾面错勾一格是假完成。foreign-declared.js 作者补判（ownAuthors）不引入代勾面：本仓多会话共用同一 git 身份，作者集无区分力且其保守 own 方向与代勾相反。
+
+## D-unmapped-530@v1 证据口径统一为结构化配对标记 (<变更名> task-NN)，散文段外 token 不计
+状态：implemented
+变更：2026-12-15-autotick-change-attribution
+原编号：D-002@v1
+锚点：src/foreign-declared.js
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+理由：括号段内「变更名精确等于当前变更 ∧ token」共现，或无名段且该提交触及且仅触及当前变更目录；段外 token（「后续 task-02 待实现」）一律不计，不枚举否定关键词猜语义。修订 FR-skills-docs-008（subject 行收敛）与 flow 2026-09-25 全文校准为「配对段」。哨兵无 changeName 的调用保持旧语义（无法归属不做归属判定）。用户约束 4（2026-12-15 批准卡）。
+
+## D-unmapped-531@v1 reopen 轮次锚走 stages 表 reopen_head 列（schema 迁移），不进平台同步载荷
+状态：implemented
+变更：2026-12-15-autotick-change-attribution
+原编号：D-003@v1
+锚点：src/db.js
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+理由：stages 表固定列（progress.js SELECT/UPSERT 显式列清单），stageData 加属性不落库。db.js _migrateAddColumn 幂等迁移 reopen_head TEXT，read 映射 + _write UPSERT 读写。serializeForSync 不带该列（平台 pydantic 未知字段风险）→ pull import 重建后已 reopen 变更锚丢失 → 停止代勾 + 诊断（不降级）。用户约束 1（2026-12-15 批准卡）。
+
+## D-unmapped-532@v1 已 reopen 但轮次锚失效 → 停止自动勾选，禁止降级到更早基线
+状态：implemented
+变更：2026-12-15-autotick-change-attribution
+原编号：D-004@v1
+锚点：src/run/complete.js
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+理由：不扫不勾 + 诊断指向人工 task tick。降级到 meta/flow-state 基线会让旧轮次提交重新进入窗口、复勾新轮次任务——正是要防的假完成。未 reopen（revision=0）才走基线锚。用户约束 1。
+
+## D-unmapped-533@v1 哨兵：归属不明提交不得单独为已勾任务背书，review 通道补足
+状态：implemented
+变更：2026-12-15-autotick-change-attribution
+原编号：D-005@v1
+锚点：src/sentinel-assertions.js
+最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
+理由：不计入提交 token 证据（退役 commitAttributableTo 的「未点名变更名兼容放行」）；execute-runs per-task review.json 与变更目录 review.json 文本通道维持为独立证据可补足；缺证据拒收并点名归属不明提交 + 恢复路径（带变更名重提交 / task tick --evidence / review write）。存量兼容：无 changeName 调用旧语义不变。用户约束 3。

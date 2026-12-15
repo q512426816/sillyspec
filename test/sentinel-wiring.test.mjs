@@ -66,7 +66,8 @@ test('① flow done 哨兵：全勾零证据拒收（种子/覆写同判）/ 全
     assert.equal(f.status, 1, '覆写全勾零证据应拒')
     assert.doesNotMatch(f.stdout + f.stderr, /指纹失配/, '坑1：正常勾选不再触发指纹门（拒在哨兵不在指纹）')
     assert.match(f.stdout + f.stderr, /哨兵断言拒收/, '哨兵文案')
-    rmSync(cwd, { recursive: true, force: true })
+    // 清理 fail-open：flow done 后台 spec-sync 句柄释放延迟时 rmSync EPERM（Windows），不得把契约断言的结果淹没
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* 留给系统临时目录回收 */ }
   }
   // 形态 A2：机器种子行全勾零证据 → 同样拒收（2026-10-07-thin-tasks-v3：镜像豁免退役——
   // 种子行勾选同样是完成主张；出口=补 token 提交或 --allow-batch-tick 类显式旁路）
@@ -83,9 +84,13 @@ test('① flow done 哨兵：全勾零证据拒收（种子/覆写同判）/ 全
     const f = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(f.status, 1, `种子行全勾零证据应拒收（豁免已退役）: ${f.stdout}\n${f.stderr}`)
     assert.match(f.stdout + f.stderr, /哨兵断言拒收/, '统一判据拒收文案')
-    rmSync(cwd, { recursive: true, force: true })
+    // 清理 fail-open：flow done 后台 spec-sync 句柄释放延迟时 rmSync EPERM（Windows），不得把契约断言的结果淹没
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* 留给系统临时目录回收 */ }
   }
-  // 形态 B：全勾 + 提交标题带 token → 过（哨兵绿行，收口继续）
+  // 形态 B：全勾 + 提交标题带配对交付标记 → 过（哨兵绿行，收口继续）
+  // 2026-12-15-autotick-change-attribution 依法修订（用户约束 3/4）：原提交 `feat: task-01 行为 X`
+  // 是段外匿名 token——归属不明不得单独背书；改为 task tick 模板的配对形态 `(<变更名> task-NN)`，
+  // 断言结构不变（全勾+证据放行）。
   {
     const { cwd, cli } = makeRepo()
     const change = '2026-09-01-sw-real'
@@ -96,14 +101,16 @@ test('① flow done 哨兵：全勾零证据拒收（种子/覆写同判）/ 全
     writeFileSync(join(cd, 'tasks.md'), readFileSync(join(cd, 'tasks.md'), 'utf8').replace(/- \[ \]/g, '- [x]'))
     writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
     execFileSync('git', ['add', 'work.js'], { cwd, stdio: 'pipe' })
-    execFileSync('git', ['commit', '-q', '-m', 'feat: task-01 行为 X'], { cwd, stdio: 'pipe' })
+    execFileSync('git', ['commit', '-q', '-m', `feat: 行为 X (${change} task-01)`], { cwd, stdio: 'pipe' })
     const ok = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(ok.status, 0, `全勾+token 应放行收口: ${ok.stdout}\n${ok.stderr}`)
     assert.match(ok.stdout, /哨兵：全勾/, '哨兵绿行在场')
     assert.doesNotMatch(ok.stdout + ok.stderr, /指纹失配/, '坑1：勾选直改过指纹门')
-    rmSync(cwd, { recursive: true, force: true })
+    // 清理 fail-open：flow done 后台 spec-sync 句柄释放延迟时 rmSync EPERM（Windows），不得把契约断言的结果淹没
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* 留给系统临时目录回收 */ }
   }
-  // 形态 B2：全勾 + token 只在提交正文（标题无 token）→ 过（坑2：证据面=整条提交消息）
+  // 形态 B2：全勾 + 配对标记只在提交正文（标题无 token）→ 过（坑2：证据面=整条提交消息中的
+  // 结构化配对段；2026-12-15 起正文散文 token 不计，正文括号段配对标记照常计）
   {
     const { cwd, cli } = makeRepo()
     const change = '2026-09-01-sw-body-token'
@@ -113,11 +120,12 @@ test('① flow done 哨兵：全勾零证据拒收（种子/覆写同判）/ 全
     writeFileSync(join(cd, 'tasks.md'), readFileSync(join(cd, 'tasks.md'), 'utf8').replace(/- \[ \]/g, '- [x]'))
     writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
     execFileSync('git', ['add', 'work.js'], { cwd, stdio: 'pipe' })
-    execFileSync('git', ['commit', '-q', '-m', 'feat: 行为 X 落地（token 在正文）\n\n任务证据（哨兵 token）：task-01'], { cwd, stdio: 'pipe' })
+    execFileSync('git', ['commit', '-q', '-m', `feat: 行为 X 落地（标记在正文）\n\n交付：(${change} task-01)`], { cwd, stdio: 'pipe' })
     const ok = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.equal(ok.status, 0, `正文 token 应过哨兵放行收口: ${ok.stdout}\n${ok.stderr}`)
     assert.match(ok.stdout, /哨兵：全勾/, '哨兵绿行在场（正文 token 计证据）')
-    rmSync(cwd, { recursive: true, force: true })
+    // 清理 fail-open：flow done 后台 spec-sync 句柄释放延迟时 rmSync EPERM（Windows），不得把契约断言的结果淹没
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* 留给系统临时目录回收 */ }
   }
   // 形态 C：非全勾（默认未勾）→ 拒收（2026-10-07-allticked-gate：tasks.md 是完成状态机，
   // openspec all_done 对齐——旧 advisory 放行退役）
@@ -133,7 +141,8 @@ test('① flow done 哨兵：全勾零证据拒收（种子/覆写同判）/ 全
     assert.equal(f.status, 1, '未全勾应拒收')
     assert.match(f.stdout + f.stderr, /任务未全勾/, '全勾硬门文案')
     assert.match(f.stdout + f.stderr, /task tick/, '出口指引含 tick 动词')
-    rmSync(cwd, { recursive: true, force: true })
+    // 清理 fail-open：flow done 后台 spec-sync 句柄释放延迟时 rmSync EPERM（Windows），不得把契约断言的结果淹没
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* 留给系统临时目录回收 */ }
   }
 })
 

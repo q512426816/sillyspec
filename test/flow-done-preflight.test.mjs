@@ -60,10 +60,12 @@ function setupThinChange(cwd, cn, { leaveDirty = false } = {}) {
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   writeFileSync(join(cwd, 'ev.txt'), 'tick evidence\n')
   run(['add', 'ev.txt'])
-  run(['commit', '-q', '-m', 'chore: task tick evidence (task-01)'])
+  // 勾选证据提交=task tick 回显模板的配对交付标记 `(<变更名> task-NN)`（2026-12-15-autotick-change-
+  // attribution：无变更名的 (task-01) 与「变更名单独成段、token 段外」均不再是哨兵证据）
+  run(['commit', '-q', '-m', `chore: task tick evidence (${cn} task-01)`])
   if (!leaveDirty) {
     run(['add', 'src/work.js'])
-    run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
+    run(['commit', '-q', '-m', `work (${cn} task-01)`])
   }
   return { run, env, base }
 }

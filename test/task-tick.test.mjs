@@ -340,7 +340,9 @@ test('⑤b 部分勾选（认领面勾一半）→ 同样拒收；补齐 token �
   fillSlots(cwd, change)
   writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
   execFileSync('git', ['add', 'work.js'], { cwd, stdio: 'pipe' })
-  execFileSync('git', ['commit', '-q', '-m', 'feat: 行为甲 (task-01)'], { cwd, stdio: 'pipe' })
+  // 提交形态=task tick 回显模板的配对交付标记 `(<变更名> task-NN)`（2026-12-15-autotick-change-
+  // attribution：无变更名的 (task-01) 不再是哨兵证据——本用例 ① 已断言该模板，补证据照模板走）
+  execFileSync('git', ['commit', '-q', '-m', `feat: 行为甲 (${change} task-01)`], { cwd, stdio: 'pipe' })
   const t1 = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
   assert.equal(t1.status, 0, 'tick task-01（有 token 证据）')
   const d = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
@@ -349,7 +351,7 @@ test('⑤b 部分勾选（认领面勾一半）→ 同样拒收；补齐 token �
   // 出口走通：补第二格的 token 提交 → tick → 放行
   writeFileSync(join(cwd, 'work2.js'), 'export const b = 2\n')
   execFileSync('git', ['add', 'work2.js'], { cwd, stdio: 'pipe' })
-  execFileSync('git', ['commit', '-q', '-m', 'feat: 行为乙 (task-02)'], { cwd, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-q', '-m', `feat: 行为乙 (${change} task-02)`], { cwd, stdio: 'pipe' })
   assert.equal(cli(['task', 'tick', '--change', change, '--task', 'task-02']).status, 0)
   const ok = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(ok.status, 0, `补齐后放行: ${ok.stdout}\n${ok.stderr}`)

@@ -748,8 +748,10 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // detectExecuteBatchFinish 内 checkExecuteCodeEvidence 代码证据核验 + verify 测试对账承担。
   if (stageName === 'execute' && changeName) {
     // 自动勾选（full-autopilot-parity，R21 thin 实证迁移）：代勾判据/实现见
-    // autoTickTasksFromCommitSubjects（subject token × allowed_paths 实现事实锚）。
-    await autoTickTasksFromCommitSubjects({ changeName, cwd, specBase, platformOpts })
+    // autoTickTasksFromCommitSubjects（2026-12-15-autotick-change-attribution 起三层核验：窗口锚 →
+    // 提交级归属只认 own → 任务级配对 × 同笔提交 allowed_paths 交叠）。progress 透传供 reopen
+    // 轮次锚（stageData.revision/reopenHead）。
+    await autoTickTasksFromCommitSubjects({ changeName, cwd, specBase, platformOpts, progress })
     const _bf = await detectExecuteBatchFinish({ pm, stageName, changeName, cwd, specBase, platformOpts, steps })
     if (_bf.batched && _bf.aligned > 0) {
       console.log(`\n🚀 execute 批量完成：plan 全勾 + 代码核验通过，一次性补完 ${_bf.aligned} 个剩余 step → 进入阶段完成分支`)
@@ -1549,83 +1551,144 @@ export function shouldAutoCheckTask(r, endToEnd, ctx = null, changeName = '') {
   return true
 }
 /**
+ * 自动代勾窗口锚解析（2026-12-15-autotick-change-attribution D-003/D-004@v1，用户约束 1）。
+ * 优先级：reopen 轮次锚 reopenHead > worktree meta baselineCommit||baseHash > flow-state baseline_commit。
+ * 已 reopen（progress.stages.execute.revision>0）时必用轮次锚——缺失/不可解析/非 HEAD 祖先 → fail
+ * （不降级到更早基线：旧轮次提交会重新进窗口、复勾新轮次任务，正是要防的假完成）。
+ * 禁止「最近 N 笔」窗口（无基线语义，跨变更污染源）。基线不可解析 → 视为无锚。
+ * @returns {Promise<{status:'ok',base:string,kind:string}|{status:'fail',reason:string}>}
+ */
+async function resolveAutoTickWindowAnchor({ cwd, changeName, specBase, progress }) {
+  const _rev = Number(progress?.stages?.execute?.revision || 0)
+  if (_rev > 0) {
+    const _head = String(progress?.stages?.execute?.reopenHead || '').trim()
+    if (!_head) return { status: 'fail', reason: `reopen 轮次锚缺失（execute revision=${_rev} 但 reopen_head 未落库——平台 pull 重建 stages 或旧版本库迁移前已 reopen），按修订纪律不降级到更早基线` }
+    const _resolved = gitQuiet(cwd, ['rev-parse', '--verify', '-q', `${_head}^{commit}`])
+    if (!_resolved) return { status: 'fail', reason: `reopen 轮次锚不可解析（reopen_head=${_head.slice(0, 12)}），不降级到更早基线` }
+    const _rh = String(_resolved).trim()
+    // merge-base --is-ancestor：exit 0 无输出（''）= 祖先；exit 1 → gitQuiet null
+    if (gitQuiet(cwd, ['merge-base', '--is-ancestor', _rh, 'HEAD']) === null) {
+      return { status: 'fail', reason: `reopen 轮次锚 ${_rh.slice(0, 8)} 不再是 HEAD 祖先（历史被改写），不降级到更早基线` }
+    }
+    return { status: 'ok', base: _rh, kind: 'reopenHead' }
+  }
+  try {
+    const { WorktreeManager } = await import('../worktree.js')
+    const _meta = new WorktreeManager({ cwd }).getMeta(changeName)
+    const _base = String(_meta?.baselineCommit || _meta?.baseHash || '').trim()
+    if (_base && gitQuiet(cwd, ['rev-parse', '--verify', '-q', `${_base}^{commit}`])) return { status: 'ok', base: _base, kind: 'worktree-meta' }
+  } catch { /* meta 不可读 → 退 flow-state */ }
+  try {
+    const _st = readFileSync(join(specBase, 'changes', changeName, 'flow-state.yaml'), 'utf8')
+    const _m = /^baseline_commit:\s*(\S+)/m.exec(_st)
+    if (_m && gitQuiet(cwd, ['rev-parse', '--verify', '-q', `${_m[1]}^{commit}`])) return { status: 'ok', base: _m[1], kind: 'flow-state' }
+  } catch { /* 无 flow-state → 无锚 */ }
+  return { status: 'fail', reason: '无窗口锚（无 worktree meta 基线、无 flow-state baseline_commit）' }
+}
+
+/**
  * execute --done 的 full-autopilot 代勾（独立函数供测试直驱；completeStep execute 分支调用）。
  *
  * 实现事实锚（坑 wt-commit-auto-tick-unimplemented-tasks，2026-10-15 消费仓两次实证：原按
  * %B 提交全文提 token——task-01 提交正文提及 task-02/03/04 即全被误勾，批量完成判定与续跑
- * 跳过双失真）：证据源收敛为提交 subject 行（%s）的 task-NN token，且任务卡 allowed_paths
- * 在场时要求「提及该 task 的提交触及面 × allowed_paths」交叠（parseAllowedPaths +
- * pathMatches，与草稿归属同口径）；无卡面/无 allowed_paths 退化为仅 subject token。无锚不勾。
+ * 跳过双失真）。
+ *
+ * 归属与配对核验（2026-12-15-autotick-change-attribution，delivery-boundary-review D-013@v1：
+ * A 包提交 72e75804/5d6001ff 因同号 task × allowed_paths 交叠误勾 B 包 task-02/03）。原实现扫
+ * 最近 20 笔、只凭 subject token × 文件交叠——不核验提交属于哪个变更、token 属于哪个变更，且把
+ * 多笔提交的文件集合并后与卡面交叠（跨提交拼凑）。现三层核验，缺一不勾：
+ *   ① 窗口锚（resolveAutoTickWindowAnchor）：基线锚 base..HEAD，已 reopen 锚失效停止不降级；
+ *   ② 提交级归属（partitionCommitsByOwnership）：只认 own——括号内变更名精确等于本变更，或无名
+ *      task 提交触及本变更目录；foreign/ambiguous 不计并点名（代勾面 fail-closed，D-001@v1）；
+ *   ③ 任务级配对 × 实现事实锚（pairTaskTokensToChange，同一笔提交）：括号段内「变更名 ∧ token」
+ *      配对（无名段须单目录触及；散文段外 token 不计，D-002@v1）× 该笔提交触及文件与卡面
+ *      allowed_paths 交叠（无卡面退化仅配对 token）。不跨提交拼凑。
  * fail-soft（异常零行为）。
- * @param {{ changeName: string, cwd: string, specBase: string, platformOpts?: object }} opts
+ * @param {{ changeName: string, cwd: string, specBase: string, platformOpts?: object, progress?: object|null }} opts
+ *   progress：进度库对象（读 execute stageData 的 revision/reopenHead）；缺省按未 reopen 处理。
+ * @returns {Promise<{ticked:number, skippedNoAnchor:number, skippedForeign:number, skippedAmbiguous:number, skippedUnpaired:number, noWindowAnchor:boolean, windowBase:string|null}>}
  */
-export async function autoTickTasksFromCommitSubjects({ changeName, cwd, specBase, platformOpts = {} }) {
+export async function autoTickTasksFromCommitSubjects({ changeName, cwd, specBase, platformOpts = {}, progress = null }) {
+  const _empty = { ticked: 0, skippedNoAnchor: 0, skippedForeign: 0, skippedAmbiguous: 0, skippedUnpaired: 0, noWindowAnchor: false, windowBase: null }
   try {
     const _tasksMdPath = join(specBase, 'changes', changeName, 'tasks.md')
-    if (!existsSync(_tasksMdPath)) return { ticked: 0, skippedNoAnchor: 0 }
-    const _runIdFile = runtimeStatePath(resolveRuntimeRoot(platformOpts, specBase), `current-execute-run-id-${changeName}`)
-    let _tickLog = ''
+    if (!existsSync(_tasksMdPath)) return _empty
+    // ① 窗口锚
+    const _anchor = await resolveAutoTickWindowAnchor({ cwd, changeName, specBase, progress })
+    if (_anchor.status !== 'ok') {
+      console.log(`ℹ️ [自动勾选] ${_anchor.reason}——不扫描提交、不代勾；完成时请人工核对勾选（sillyspec task tick --change ${changeName} --task <task-NN>）`)
+      return { ..._empty, noWindowAnchor: true }
+    }
+    const { COMMIT_LOG_ARGS, parseCommitLog, partitionCommitsByOwnership, changesDirPrefixFor, commitHasTaskToken, formatCommitForDiag } = await import('../foreign-declared.js')
+    const { pairTaskTokensToChange } = await import('../sentinel-assertions.js')
+    const _log = gitQuiet(cwd, [...COMMIT_LOG_ARGS, `${_anchor.base}..HEAD`], { trim: false })
+    if (!_log) return { ..._empty, windowBase: _anchor.base } // 窗口零提交 / git 不可用
+    const _commits = parseCommitLog(_log)
+    if (_commits.length === 0) return { ..._empty, windowBase: _anchor.base }
+    // ② 提交级归属：只认 own；他变更 / 归属不明点名留痕（formatCommitForDiag 保留尾部变更名段）
+    const _prefix = changesDirPrefixFor(cwd, specBase)
+    const { own, foreign, ambiguous } = partitionCommitsByOwnership(_commits, changeName, _prefix)
+    const _fmt = formatCommitForDiag
+    const _foreignTok = foreign.filter(commitHasTaskToken)
+    const _ambiguousTok = ambiguous.filter(commitHasTaskToken)
+    if (_foreignTok.length > 0) console.log(`ℹ️ [自动勾选] ${_foreignTok.length} 笔带 task token 的提交归属其他变更，不计入证据：${_foreignTok.map(_fmt).join('；')}`)
+    if (_ambiguousTok.length > 0) console.log(`ℹ️ [自动勾选] ${_ambiguousTok.length} 笔带 task token 的提交归属不明（未写变更名且未触及变更目录），不代勾——解锁：提交标题带变更名 (<${changeName} task-NN>)：${_ambiguousTok.map(_fmt).join('；')}`)
+    const _result = { ..._empty, skippedForeign: _foreignTok.length, skippedAmbiguous: _ambiguousTok.length, windowBase: _anchor.base }
+    if (own.length === 0) return _result
+    // ③ 任务级配对 + 实现事实锚（同一笔提交判定，禁止跨提交拼凑文件集）
+    // 任务卡 allowed_paths 索引（卡面读取失败 → 无卡面口径：仅配对 token）
+    const _allowedByTask = new Map()
+    let _pathMatches = null
     try {
-      if (existsSync(_runIdFile)) {
-        _tickLog = gitQuiet(cwd, ['log', '--name-only', '--format=%x1e%s', 'HEAD~20..HEAD'], { trim: false }) || ''
-      }
-    } catch {}
-    if (!_tickLog) _tickLog = gitQuiet(cwd, ['log', '--name-only', '--format=%x1e%s', '-20'], { trim: false }) || ''
-    if (_tickLog) {
-      // 逐提交解析：首行 = subject（token 证据面——正文散文提及不是实现证据），其余行 = 该提交触及文件
-      const _evidenced = new Map()
-      for (const _chunk of String(_tickLog).split('\x1e')) {
-        const _lines = String(_chunk || '').split('\n').map(x => x.trim()).filter(Boolean)
-        if (_lines.length === 0) continue
-        for (const m of _lines[0].matchAll(/task-(\d{1,2})/gi)) {
-          const nn = String(Number(m[1])).padStart(2, '0')
-          if (!_evidenced.has(nn)) _evidenced.set(nn, new Set())
-          for (const f of _lines.slice(1)) _evidenced.get(nn).add(f)
-        }
-      }
-      if (_evidenced.size > 0) {
-        // 任务卡 allowed_paths 索引（卡面读取失败 → 无卡面口径：仅 subject token）
-        const _allowedByTask = new Map()
-        let _pathMatches = null
-        try {
-          const { parseAllowedPaths } = await import('../stages/plan-postcheck.js')
-          ;({ pathMatches: _pathMatches } = await import('../change-list.js'))
-          const _tasksDir = join(specBase, 'changes', changeName, 'tasks')
-          for (const nn of _evidenced.keys()) {
-            const _cardPath = join(_tasksDir, `task-${nn}.md`)
-            if (existsSync(_cardPath)) {
-              const _paths = parseAllowedPaths(readFileSync(_cardPath, 'utf8'))
-                .map(p => String(p).replace(/^NEW:\s*/, '').trim()).filter(Boolean)
-              if (_paths.length > 0) _allowedByTask.set(nn, _paths)
-            }
+      const { parseAllowedPaths } = await import('../stages/plan-postcheck.js')
+      ;({ pathMatches: _pathMatches } = await import('../change-list.js'))
+      const _tasksDir = join(specBase, 'changes', changeName, 'tasks')
+      const _seen = new Set()
+      for (const c of own) {
+        for (const nn of pairTaskTokensToChange(c, changeName, _prefix)) {
+          if (_seen.has(nn)) continue
+          _seen.add(nn)
+          const _cardPath = join(_tasksDir, `${nn}.md`)
+          if (existsSync(_cardPath)) {
+            const _paths = parseAllowedPaths(readFileSync(_cardPath, 'utf8'))
+              .map(p => String(p).replace(/^NEW:\s*/, '').trim()).filter(Boolean)
+            if (_paths.length > 0) _allowedByTask.set(nn, _paths)
           }
-        } catch { /* 卡面读取失败 → 无锚退化为仅 subject token（与无卡面同口径） */ }
-        let _md = readFileSync(_tasksMdPath, 'utf8')
-        let _ticked = 0
-        let _skippedNoAnchor = 0
-        for (const [nn, _files] of _evidenced) {
-          const _allowed = _allowedByTask.get(nn)
-          if (_allowed && _pathMatches && ![..._files].some(f => _allowed.some(p => _pathMatches(f, p)))) {
-            _skippedNoAnchor++
-            continue // subject 提及但触及面与声明面零交叠——无实现事实锚不勾
-          }
-          const re = new RegExp(`^- \\[ \\](.*task-${nn}[:\\s])`, 'm')
-          if (re.test(_md)) { _md = _md.replace(re, `- [x]$1`); _ticked++ }
         }
-        if (_ticked > 0) {
-          const { writeAtomicSync } = await import('../fs-atomic.js')
-          writeAtomicSync(_tasksMdPath, _md)
-          console.log(`✅ [自动勾选] ${_ticked} 个任务有实现证据（提交 subject token${_allowedByTask.size > 0 ? ' × allowed_paths 交叠' : ''}）但未勾——已机器代勾（full-autopilot-parity）`)
-        }
-        if (_skippedNoAnchor > 0) {
-          console.log(`ℹ️ [自动勾选] ${_skippedNoAnchor} 个 task 号有 subject token 但触及面与 allowed_paths 零交叠——不代勾（无实现事实锚），完成时请人工核对勾选`)
-        }
-        return { ticked: _ticked, skippedNoAnchor: _skippedNoAnchor }
+      }
+    } catch { /* 卡面读取失败 → 无锚退化为仅配对 token（与无卡面同口径） */ }
+    const _tickable = new Map() // nn → 首笔满足者短 sha
+    const _noAnchor = new Set()
+    let _unpaired = 0
+    for (const c of own) {
+      const _toks = pairTaskTokensToChange(c, changeName, _prefix)
+      if (_toks.size === 0) { if (commitHasTaskToken(c)) _unpaired++; continue }
+      for (const nn of _toks) {
+        if (_tickable.has(nn)) continue
+        const _allowed = _allowedByTask.get(nn)
+        if (_allowed && _pathMatches && !c.files.some(f => _allowed.some(p => _pathMatches(f, p)))) { _noAnchor.add(nn); continue }
+        _tickable.set(nn, String(c.sha || '').slice(0, 8))
+        _noAnchor.delete(nn)
       }
     }
-    return { ticked: 0, skippedNoAnchor: 0 }
+    let _md = readFileSync(_tasksMdPath, 'utf8')
+    let _ticked = 0
+    for (const nn of _tickable.keys()) {
+      // nn 为完整 task id（task-NN，pairTaskTokensToChange 口径）
+      const re = new RegExp(`^- \\[ \\](.*${nn}[:\\s])`, 'm')
+      if (re.test(_md)) { _md = _md.replace(re, `- [x]$1`); _ticked++ }
+    }
+    if (_ticked > 0) {
+      const { writeAtomicSync } = await import('../fs-atomic.js')
+      writeAtomicSync(_tasksMdPath, _md)
+      const _shas = [...new Set(_tickable.values())].slice(0, 3).join('/')
+      console.log(`✅ [自动勾选] ${_ticked} 个任务有实现证据（本变更配对提交 ${_shas}${_allowedByTask.size > 0 ? ' × allowed_paths 交叠' : ''}）但未勾——已机器代勾（full-autopilot-parity）`)
+    }
+    if (_noAnchor.size > 0) console.log(`ℹ️ [自动勾选] ${_noAnchor.size} 个 task 号有本变更配对提交但触及面与 allowed_paths 零交叠——不代勾（无实现事实锚），完成时请人工核对勾选：${[..._noAnchor].join('、')}`)
+    if (_unpaired > 0) console.log(`ℹ️ [自动勾选] ${_unpaired} 笔本变更提交带 task token 但未与变更名配对（段外/多名段）——不代勾；解锁：提交标题带变更名 (<${changeName} task-NN>)`)
+    return { ..._result, ticked: _ticked, skippedNoAnchor: _noAnchor.size, skippedUnpaired: _unpaired }
   } catch { /* auto-tick fail-soft */ }
-  return { ticked: 0, skippedNoAnchor: 0 }
+  return _empty
 }
 
 export async function autoCheckPlanFromReviews({ stageName, changeName, cwd, platformOpts }) {

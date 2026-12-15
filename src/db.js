@@ -378,6 +378,11 @@ export class DB {
     this._migrateAddColumn('stages', 'reopened_from_step', 'TEXT');
     this._migrateAddColumn('stages', 'reopened_at', 'TEXT');
     this._migrateAddColumn('stages', 'stale_reason', 'TEXT');
+    // Reopen 轮次锚（2026-12-15-autotick-change-attribution D-003@v1）：reopen 时点 HEAD——execute 自动
+    // 代勾以 reopen_head..HEAD 为窗口，旧轮次提交不进新轮次。stages 表为固定列，stageData 加属性
+    // 不落库，故走显式列；不进 serializeForSync 平台载荷（pull import 重建后已 reopen 变更锚丢失 →
+    // 代勾 fail-closed 停止 + 诊断，不降级）。
+    this._migrateAddColumn('stages', 'reopen_head', 'TEXT');
 
     // Platform sync support（2026-08-10-platform-progress-sync §8 / D-012）：
     // changes 表加 base_ts（last_synced_platform_ts）与本地脏度（last_local_modified_ts）两列，

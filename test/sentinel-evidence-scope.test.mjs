@@ -3,6 +3,10 @@
  *
  * 旧判据把全仓 baseline..HEAD 提交与他变更 execute-runs 的 review.json 都算本变更有证据，
  * task-01 这类变更内局部号在并行仓被跨变更误认（唯一假完成拒收点系统性 fail-open）。
+ *
+ * 2026-12-15-autotick-change-attribution 依法修订 E2（用户约束 3 / D-005@v1）：匿名提交（未点名
+ * 变更名、未触及变更目录）不再「兼容放行」——归属不明的 token 不得单独为已勾任务背书，须
+ * review.json 等独立证据补足；点名本变更的**配对交付标记**才算提交证据。E1/E3/E4/E5 零改动。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -42,14 +46,15 @@ test('E1 他变更 run 的 review 不计入（review 证据按 change 戳过滤�
   assert.equal(r.status, 'fake', `他变更 run 不得构成本变更证据（实际 ${r.status}，missing=${r.missing}）`)
 })
 
-test('E2 显式点名他变更的提交不算证据；匿名旧式提交保持兼容', () => {
+test('E2 显式点名他变更的提交不算证据；匿名提交不单独作证（2026-12-15 收紧）', () => {
   const { changeDir } = fixture('- [x] task-01: a\n')
-  // 旧式匿名提交（未点名任何变更名）保持兼容——横幅既有契约「消息带 task-NN」不失效
+  // 匿名提交（未点名变更名、无目录事实）不再兼容放行——归属不明不得单独为已勾任务背书（D-005@v1）
   const bare = detectFakeCheckCompletion({ changeDir, tasksMd: '- [x] task-01: a\n', commits: ['fix: done (task-01)'] })
-  assert.equal(bare.status, 'complete', '匿名旧式提交兼容')
-  // 点名本变更 → 证据
+  assert.equal(bare.status, 'fake', '匿名提交不单独作证')
+  assert.deepEqual(bare.unattributed, ['fix: done (task-01)'], '拒收点名归属不明提交')
+  // 点名本变更（配对交付标记）→ 证据
   const named = detectFakeCheckCompletion({ changeDir, tasksMd: '- [x] task-01: a\n', commits: [`fix: done (${CHANGE} task-01)`] })
-  assert.equal(named.status, 'complete', '含本变更名算证据')
+  assert.equal(named.status, 'complete', '含本变更名的配对标记算证据')
   // 点名他变更 → 排除（跨变更误认靶面）
   const other = detectFakeCheckCompletion({ changeDir, tasksMd: '- [x] task-01: a\n', commits: ['fix: other (2026-11-30-b task-01)'] })
   assert.equal(other.status, 'fake', '点名他变更的提交不得算证据')

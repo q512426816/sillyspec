@@ -6,6 +6,7 @@
 import { mkdirSync, existsSync, readdirSync, readFileSync } from 'fs';
 import { join, resolve, basename } from 'path';
 import { writeAtomicSync } from '../fs-atomic.js';
+import { gitQuiet } from '../git-helper.js';
 import { timeAgo } from '../datetime.js';
 import { runValidators } from '../stage-contract.js';
 import { QUICK_SID_RE } from '../run/shared.js';
@@ -754,6 +755,12 @@ export class StageMachine {
     stageData.revision = newRevision;
     stageData.reopenedFromStep = `${fromIdx + 1}: ${fromStepName}`; // 存 "index: name" 格式
     stageData.reopenedAt = now;
+    // Reopen 轮次锚（2026-12-15-autotick-change-attribution D-003@v1 / 用户约束 1）：reopen 时点 HEAD
+    // 落 stages.reopen_head 列（progress.js read 映射 + UPSERT 读写——stages 表固定列，只给 stageData
+    // 加属性不落库）。execute 自动代勾以 reopen_head..HEAD 为窗口，旧轮次提交不进新轮次；非 git 仓 /
+    // git 失败 → null（已 reopen 变更锚缺失 → 代勾 fail-closed 停止 + 诊断，不降级到更早基线）。
+    const _reopenHead = gitQuiet(cwd, ['rev-parse', 'HEAD']);
+    stageData.reopenHead = (_reopenHead && String(_reopenHead).trim()) || null;
     stageData.steps = steps;
 
     data.lastActive = now;

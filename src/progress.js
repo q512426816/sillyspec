@@ -551,16 +551,17 @@ export class ProgressManager {
     const { id: changeId, name: cName, current_stage: currentStage, no_worktree: noWorktree, last_active: lastActive } = changeRow;
 
     // 2. 从 stages 表获取所有阶段（含 revision 列）
-    const stageRows = sqlDb.prepare(`SELECT id, stage, status, started_at, completed_at, revision, reopened_from_step, reopened_at, stale_reason FROM stages WHERE change_id = ? AND (authority = 'cli' OR authority IS NULL) ORDER BY id`).all(changeId);
+    const stageRows = sqlDb.prepare(`SELECT id, stage, status, started_at, completed_at, revision, reopened_from_step, reopened_at, stale_reason, reopen_head FROM stages WHERE change_id = ? AND (authority = 'cli' OR authority IS NULL) ORDER BY id`).all(changeId);
     const stageMap = {};
     const stageIds = [];
     for (const row of stageRows) {
-      const { id: sId, stage, status, started_at: startedAt, completed_at: completedAt, revision, reopened_from_step: reopenedFromStep, reopened_at: reopenedAt, stale_reason: staleReason } = row;
+      const { id: sId, stage, status, started_at: startedAt, completed_at: completedAt, revision, reopened_from_step: reopenedFromStep, reopened_at: reopenedAt, stale_reason: staleReason, reopen_head: reopenHead } = row;
       stageMap[stage] = { _dbId: sId, status, startedAt, completedAt,
         ...(revision != null ? { revision } : {}),
         ...(reopenedFromStep ? { reopenedFromStep } : {}),
         ...(reopenedAt ? { reopenedAt } : {}),
         ...(staleReason ? { staleReason } : {}),
+        ...(reopenHead ? { reopenHead } : {}),
       };
       stageIds.push(sId);
     }
@@ -636,6 +637,8 @@ export class ProgressManager {
         ...(info.reopenedFromStep ? { reopenedFromStep: info.reopenedFromStep } : {}),
         ...(info.reopenedAt ? { reopenedAt: info.reopenedAt } : {}),
         ...(info.staleReason ? { staleReason: info.staleReason } : {}),
+        // Reopen 轮次锚（2026-12-15-autotick-change-attribution D-003@v1）：stages.reopen_head 列
+        ...(info.reopenHead ? { reopenHead: info.reopenHead } : {}),
       };
     }
 
@@ -1137,10 +1140,11 @@ export class ProgressManager {
       // 3. 遍历 stages，UPSERT stages 表和 steps 表
       if (data.stages && typeof data.stages === 'object') {
         for (const [stageName, stageData] of Object.entries(data.stages)) {
-          // UPSERT stages 行（含 revision 列）
+          // UPSERT stages 行（含 revision / reopen_head 列——后者 2026-12-15-autotick-change-attribution
+          // D-003@v1：reopen 轮次锚跨进程持久化；直接覆盖写，reset 整体替换 stageData 时随之清空）
           sqlDb.prepare(
-            `INSERT INTO stages (change_id, stage, status, started_at, completed_at, revision, reopened_from_step, reopened_at, stale_reason, authority)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cli')
+            `INSERT INTO stages (change_id, stage, status, started_at, completed_at, revision, reopened_from_step, reopened_at, stale_reason, authority, reopen_head)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cli', ?)
              ON CONFLICT(change_id, stage) DO UPDATE SET
                status = excluded.status,
                started_at = excluded.started_at,
@@ -1149,9 +1153,11 @@ export class ProgressManager {
                reopened_from_step = excluded.reopened_from_step,
                reopened_at = excluded.reopened_at,
                stale_reason = excluded.stale_reason,
-               authority = 'cli'`
+               authority = 'cli',
+               reopen_head = excluded.reopen_head`
           ).run(changeId, stageName, stageData.status || 'pending', stageData.startedAt || null, stageData.completedAt || null,
-             stageData.revision || 0, stageData.reopenedFromStep || null, stageData.reopenedAt || null, stageData.staleReason || null);
+             stageData.revision || 0, stageData.reopenedFromStep || null, stageData.reopenedAt || null, stageData.staleReason || null,
+             stageData.reopenHead || null);
 
           // 获取 stage_id
           const stageRow = sqlDb.prepare('SELECT id FROM stages WHERE change_id = ? AND stage = ?').get(changeId, stageName);

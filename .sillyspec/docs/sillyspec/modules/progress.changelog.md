@@ -26,3 +26,4 @@ ql-20260911-030-bad4 | updateStep stepId 查找收进 UPDATE 同一事务+阶段
 | 2026-11-29 | 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段 |
 | 2026-11-30 | 2026-11-30-complete-write-cas | 长门写回加版本 CAS 防覆盖 |
 | 2026-12-01 | 2026-12-01-knowledge-backflow-guard | 查堵知识库跨仓污染回潮通道；2026-12-01-knowledge-decontam 已清 .si… |
+| 2026-12-15 | 2026-12-15-autotick-change-attribution | 修复自动勾选跨变更提交归属误勾缺陷；动机：execute --done 的 autoTickTask… |
