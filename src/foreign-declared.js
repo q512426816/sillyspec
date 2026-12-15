@@ -252,8 +252,21 @@ export function parseChangeNamesFromSubject(subject) {
   return out
 }
 
-/** 提交标题的 task token（交付协议证据，thin-tasks-v3 起勾选证据=task token 提交）。 */
-const TASK_TOKEN_RE = /task-\d+/i
+/**
+ * 任务 token 左边界单一源（2026-12-15-autotick-task-identity-hardening FR-01）：`^` 或非
+ * `[A-Za-z0-9_-]` 字符——`subtask-01`（字母 b）、`x-task-01`（连字符）都不是 task-01。右边界由各
+ * 使用处的 `(?!\d)` 负向前瞻承担（task-010 不切 task-01）。消费：本模块 TASK_TOKEN_RE（提交级
+ * token 判定）+ sentinel-assertions 的 TASK_TOKEN_SCAN_RE（配对扫描）/ expandTaskShorthand（连写
+ * 展开）/ taskTokenRe（哨兵判集）——此前配对扫描无左边界、哨兵有，两套口径漂移（独立复验实证
+ * `(变更名 subtask-01)` 被配成 task-01 而哨兵 taskTokenRe 不会）。 sentinel 单向依赖本模块，常量
+ * 落此处无环。**捕获组形态**（展开替换须回写前导字符）：拼进正则后它是第 1 个捕获组——后续捕获
+ * 组索引从 2 起（TASK_TOKEN_SCAN_RE 的数字为 m[2]）；`.test()` 语义不受影响。左边界消耗一个前导
+ * 字符（`^` 零宽）。
+ */
+export const TASK_TOKEN_LEFT_BOUNDARY = '(^|[^A-Za-z0-9_-])'
+
+/** 提交标题∪正文的 task token（完整边界；交付协议证据，thin-tasks-v3 起勾选证据=task token 提交）。 */
+const TASK_TOKEN_RE = new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-\\d+(?!\\d)`, 'i')
 
 /**
  * 提交（parseCommitLog 产物）标题∪正文是否带 task token——归属诊断只点名带 token 的提交

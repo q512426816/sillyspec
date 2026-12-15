@@ -1851,14 +1851,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           // flow-done-sentinel-token-split：task-01/02/03 缩写不带 task- 前缀）
           for (const c of own) for (const t of pairTaskTokensToChange(c, change, _changesDirPrefix)) _evidencedTasks.add(t)
           if (_evidencedTasks.size > 0) {
+            // 翻格复用 task tick 命令的生产解析器 tickTasksMd（2026-12-15-autotick-task-identity-hardening
+            // FR-03）：只按 checkbox 后紧邻的正式任务 ID 定位（`] task-NN:` 精确、围栏感知、行内只动
+            // checkbox 字符、已勾幂等 already）——与 execute autoTick 同源；此前「行内任意位置含 task-NN」
+            // 正则会把描述引用其他任务的行勾错。
             let _tasksMd = readFileSync(_tasksMdPath, 'utf8')
             let _autoTicked = 0
+            const { tickTasksMd } = await import('./task-tick.js')
             for (const id of _evidencedTasks) {
-              const re = new RegExp(`^- \\[ \\](.*${id}:)`, 'm')
-              if (re.test(_tasksMd)) {
-                _tasksMd = _tasksMd.replace(re, `- [x]$1`)
-                _autoTicked++
-              }
+              const _r = tickTasksMd({ tasksMd: _tasksMd, taskId: id })
+              if (_r.kind === 'ticked') { _tasksMd = _r.tasksMd; _autoTicked++ }
             }
             if (_autoTicked > 0) {
               const { writeAtomicSync } = await import('./fs-atomic.js')

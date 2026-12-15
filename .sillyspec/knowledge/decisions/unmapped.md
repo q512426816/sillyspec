@@ -418,3 +418,27 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 锚点：src/sentinel-assertions.js
 最近确认：9dfc03d31cdd612ae59a034fb9868cbe2066d989
 理由：不计入提交 token 证据（退役 commitAttributableTo 的「未点名变更名兼容放行」）；execute-runs per-task review.json 与变更目录 review.json 文本通道维持为独立证据可补足；缺证据拒收并点名归属不明提交 + 恢复路径（带变更名重提交 / task tick --evidence / review write）。存量兼容：无 changeName 调用旧语义不变。用户约束 3。
+
+## D-unmapped-534@v1 配对协议=段首变更名紧随 token 列表；(task-01 变更名) 不在协议内不计
+状态：implemented
+变更：2026-12-15-autotick-task-identity-hardening
+原编号：D-001@v1
+锚点：src/sentinel-assertions.js
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+理由：只有「段首变更名（允许空白/thin 前缀）紧随的 token 列表」：<变更名><分隔符⁺>task-NN(<分隔符⁺>task-MM)*，分隔符仅空白与连写符，列表遇非 token 字符即终止。段内其余自然语言提及（「后续 task-01 待实现」）不计——靠结构不靠否定关键词。token 在前名字在后 (task-01 变更名) 不在 task tick 模板与提交规范内，自本轮起不计（上轮曾宽松接受，依法收紧）。用户约束 3/4/7（2026-12-15 派单）。
+
+## D-unmapped-535@v1 上轮 reopen_head 迁移漏 bump schema 戳——存量库从未加列；本轮 8→9 补修并先解锁后立项
+状态：implemented
+变更：2026-12-15-autotick-task-identity-hardening
+原编号：D-002@v1
+锚点：src/db.js
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+理由：db.js init() 按 .schema-version 戳决定是否跑 _createSchema（含 _migrateAddColumn），上轮加列未 bump DB_SCHEMA_VERSION → 戳匹配跳过 → 本仓主库至今无列（PRAGMA 实证）；临时测试库走 _freshCreate 必跑 schema 所以上轮全绿未暴露。按 db.js 头注约定 bump 8→9 为正解。该修复是流程前置阻塞，先最小解锁（一行 bump）再立项，纳入本变更范围登记并补 PRAGMA 用例。教训：加列必 bump，且测试面须含存量库迁移场景。
+
+## D-unmapped-536@v1 代勾任务行定位复用 task-tick.js tickTasksMd，不在 complete/flow 各写正则
+状态：implemented
+变更：2026-12-15-autotick-task-identity-hardening
+原编号：D-003@v1
+锚点：src/task-tick.js
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+理由：复用 task tick 命令的生产解析器 tickTasksMd（围栏感知、] task-NN: 紧邻精确、行内只动 checkbox 字符、CRLF 保留、幂等 already）——删除「行内任意位置含 task-NN」正则。替代（各写一个 checkbox 紧邻 id 正则）是双写必漂移，否决。

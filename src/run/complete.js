@@ -1671,12 +1671,16 @@ export async function autoTickTasksFromCommitSubjects({ changeName, cwd, specBas
         _noAnchor.delete(nn)
       }
     }
+    // 翻格复用 task tick 命令的生产解析器 tickTasksMd（2026-12-15-autotick-task-identity-hardening FR-03）：
+    // 只按 checkbox 后紧邻的正式任务 ID 定位（`] task-NN:` 精确、围栏感知、行内只动 checkbox 字符、CRLF
+    // 保留、已勾幂等 already）——此前「行内任意位置含 task-NN」正则会把描述引用其他任务的行勾错
+    // （实证：`- [ ] task-01: see task-02: followup` 被 task-02 的证据勾成 task-01）。两入口同源不再各维护正则。
     let _md = readFileSync(_tasksMdPath, 'utf8')
     let _ticked = 0
+    const { tickTasksMd } = await import('../task-tick.js')
     for (const nn of _tickable.keys()) {
-      // nn 为完整 task id（task-NN，pairTaskTokensToChange 口径）
-      const re = new RegExp(`^- \\[ \\](.*${nn}[:\\s])`, 'm')
-      if (re.test(_md)) { _md = _md.replace(re, `- [x]$1`); _ticked++ }
+      const _r = tickTasksMd({ tasksMd: _md, taskId: nn })
+      if (_r.kind === 'ticked') { _md = _r.tasksMd; _ticked++ }
     }
     if (_ticked > 0) {
       const { writeAtomicSync } = await import('../fs-atomic.js')

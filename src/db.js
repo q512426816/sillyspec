@@ -8,7 +8,7 @@ import { dirname } from 'path';
 // 每次 new ProgressManager 都过 init，靠版本戳跳过建表省开销）。
 // node:sqlite（DatabaseSync）是原生 SQLite 引擎，打开即持久化（不像 sql.js 纯内存需整库 export 落盘），
 // _createSchema 内 DDL 直接落盘，无需额外 _save。
-const DB_SCHEMA_VERSION = 8;
+const DB_SCHEMA_VERSION = 9; // 9：stages.reopen_head（2026-12-15-autotick-change-attribution 加列迁移但漏 bump——存量库戳匹配跳过 _createSchema，列从未落库；临时测试库走 _freshCreate 必跑 schema 故未暴露。2026-12-15-autotick-task-identity-hardening 补 bump）
 
 // SQLITE_BUSY 应用层有限重试（R-08 / NFR-03）：WAL 单写者模型，并发写第二者在
 // busy_timeout=5000（init PRAGMA）后抛 SQLITE_BUSY。busy_timeout 已在引擎层处理大部分等待；

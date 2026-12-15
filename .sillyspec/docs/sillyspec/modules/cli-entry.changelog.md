@@ -151,3 +151,4 @@
 | 2026-12-11 | 2026-12-11-cross-repo-probe-attribution | 跨仓探测只点名可归属本变更的仓。 |
 | 2026-12-14 | 2026-12-14-runtime-capability-facts | 2026-12-14-runtime-capability-facts |
 | 2026-12-15 | 2026-12-15-autotick-change-attribution | 修复自动勾选跨变更提交归属误勾缺陷；动机：execute --done 的 autoTickTask… |
+| 2026-12-15 | 2026-12-15-autotick-task-identity-hardening | 加固自动勾选的任务身份识别与行定位；动机：独立复验实证上轮修复仍有两处同根因身份漏洞——token … |

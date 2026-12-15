@@ -136,7 +136,9 @@ test('FR-09 pairTaskTokensToChange：散文段外 token 不计；正文结构化
   assert.deepEqual([...pairTaskTokensToChange({ subject: `f (${prefixA} task-01)`, body: '', files: [] }, prefixB, PREFIX)], [], '前缀包含：foo 提交不计入 foo-bar')
   assert.deepEqual([...pairTaskTokensToChange({ subject: `f (${prefixB} task-01)`, body: '', files: [] }, prefixB, PREFIX)], ['task-01'], '精确匹配正常计入')
   const tokFirst = { subject: `f (task-01 ${B})`, body: '', files: [] }
-  assert.deepEqual([...pairTaskTokensToChange(tokFirst, B, PREFIX)], ['task-01'], 'token 在前名字在后仍配对')
+  // 2026-12-15-autotick-task-identity-hardening FR-02/D-001 依法收紧：token 在前名字在后不在
+  // task tick 模板 `(<变更名> task-NN)` 协议内，不再计入（上轮曾宽松接受）
+  assert.deepEqual([...pairTaskTokensToChange(tokFirst, B, PREFIX)], [], 'token 在前名字在后不在协议内，不计')
   const thin = { subject: `f (thin ${B} task-01)`, body: '', files: [] }
   assert.deepEqual([...pairTaskTokensToChange(thin, B, PREFIX)], ['task-01'], 'thin 前缀兼容')
   const big = { subject: `f (${B} task-010)`, body: '', files: [] }

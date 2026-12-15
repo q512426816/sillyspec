@@ -7090,3 +7090,98 @@
   confirmed_at: null
   source_change: 2026-12-15-autotick-change-attribution
   status: active
+
+## FR-core-engine-375 任务 token 具备完整左右边界——subtask-01 / x-task-01 / task-010 不得识别为 task-01，三处扫描共用同一边界口径
+变更：2026-12-15-autotick-task-identity-hardening
+状态：active
+摘要：左边界缺失误匹配（修复前实证）；右边界（既有负向前瞻保持）；连写展开不得制造假 token
+全文：.sillyspec/changes/archive/2026-12-15-autotick-task-identity-hardening/requirements.md#FR-01
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-task-identity-hardening:flow:测试绑定FR-01
+  tests: test/autotick-task-identity.test.mjs「哨兵与配对边界同口径（subtask 提交不背书）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-task-identity-hardening
+  status: active
+
+## FR-core-engine-376 括号段内有变更名时仅结构化交付协议标记计入，段内自然语言提及不计
+变更：2026-12-15-autotick-task-identity-hardening
+状态：active
+摘要：段内自然语言提及不计；变更名后的非 token 词阻断列表；无名段整段为 token 列表才计；已确认行为保持
+全文：.sillyspec/changes/archive/2026-12-15-autotick-task-identity-hardening/requirements.md#FR-02
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-task-identity-hardening:flow:测试绑定FR-02
+  tests: test/autotick-task-identity.test.mjs「段内自然语言提及不计 / 名后非 token 词阻断 / 无名段整段协议 / 已确认行为保持」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-task-identity-hardening
+  status: active
+
+## FR-core-engine-377 代勾只按 checkbox 后紧邻的正式任务 ID 定位任务行，复用 tickTasksMd
+变更：2026-12-15-autotick-task-identity-hardening
+状态：active
+摘要：描述引用其他任务勾错行（修复前实证）；同号前缀与无关 checklist；已勾行原样
+全文：.sillyspec/changes/archive/2026-12-15-autotick-task-identity-hardening/requirements.md#FR-03
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-task-identity-hardening:flow:测试绑定FR-03
+  tests: test/autotick-task-identity-cli.test.mjs「flow done 代勾行定位（CLI）+ execute --done 行定位（CLI）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-task-identity-hardening
+  status: active
+
+## FR-core-engine-378 存量进度库 stages 表补齐 reopen_head 列（schema 版本戳 bump）
+变更：2026-12-15-autotick-task-identity-hardening
+状态：active
+摘要：存量库迁移
+全文：.sillyspec/changes/archive/2026-12-15-autotick-task-identity-hardening/requirements.md#FR-04
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-task-identity-hardening:flow:测试绑定FR-04
+  tests: test/autotick-task-identity.test.mjs「存量库 schema 戳 8→9 迁移补 reopen_head 列」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-task-identity-hardening
+  status: active
+
+## FR-core-engine-379 真实临时 git 仓复现修复前错误并验证修复后行为；上轮回归与相关既有测试全绿，lint 通过
+变更：2026-12-15-autotick-task-identity-hardening
+状态：active
+摘要：先红后绿
+全文：.sillyspec/changes/archive/2026-12-15-autotick-task-identity-hardening/requirements.md#FR-05
+最近确认：513222002ac176733cc5848517c0a02a7be4c145
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-15-autotick-task-identity-hardening:flow:测试绑定FR-05
+  tests: test/autotick-repro-ab.test.mjs「上轮 A/B 真实复现回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-15-autotick-task-identity-hardening
+  status: active

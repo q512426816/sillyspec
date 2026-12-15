@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: runtime
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-15T10:05:00+08:00
+updated_at: 2026-12-15T10:40:00+08:00
 ---
 # runtime
 
@@ -147,3 +147,7 @@ runCommand 有独立于 `resolvePlatformSpecDir` 的平台参数恢复链（`com
 ## 自动勾选提交归属与任务配对核验（2026-12-15-autotick-change-attribution）
 
 缺陷（delivery-boundary-review D-013@v1）：execute `autoTickTasksFromCommitSubjects`（`run/complete.js`）扫最近 20 笔、只凭 subject task-NN × allowed_paths 交叠代勾，flow done governance-autopilot 代勾按 baseline..HEAD 全文提 token——均不核验提交属于哪个变更、token 属于哪个变更；共享仓并行下 A 包提交（72e75804/5d6001ff）因同号 task × 文件交叠误勾 B 包 task-02/03；execute 侧还把多笔提交文件集合并后与卡面交叠（跨提交拼凑）。现三层核验缺一不勾：① 窗口锚 `resolveAutoTickWindowAnchor`（reopen 轮次锚 `stages.reopen_head` > worktree meta baselineCommit||baseHash > flow-state baseline_commit；已 reopen 锚失效停止不降级；无锚不扫；禁止「最近 N 笔」）；② 提交级归属 `foreign-declared.partitionCommitsByOwnership`（`isOwnByFacts` 三值，代勾只认 own——与 patch 冻结面「分不清保守 own」方向相反：代勾是进度推进，错勾一格即假完成，D-001@v1）；③ 任务级配对 `sentinel-assertions.pairTaskTokensToChange`（括号段内变更名精确等于本变更 ∧ token；无名段须单目录触及；段外散文不计，D-002@v1）× **同一笔提交**文件与 allowed_paths 交叠。哨兵 `detectFakeCheckCompletion` 提交证据同配对口径（归属不明不单独背书、review.json 两通道补足、无变更名调用保持旧语义）；flow done 代勾与哨兵共用一次 `COMMIT_LOG_ARGS` git log。诊断 `formatCommitForDiag` 保留标题尾部变更名段（整段截 60 会把归属信息截掉）。锁点 test/autotick-change-attribution.test.mjs（直调 22 例）/ autotick-execute-done-attribution（CLI 收口 + 跨进程 reopen）/ autotick-flow-done-attribution（CLI 4 例）/ autotick-repro-ab（修复前真实复现）。
+
+## 任务身份识别加固（2026-12-15-autotick-task-identity-hardening）
+
+上轮独立复验实证两处同根因身份漏洞 + 一处持久化缺陷：① token 扫描 `TASK_TOKEN_SCAN_RE` 无左边界——`(<变更名> subtask-01)`/`x-task-01` 被配成 task-01，而同模块哨兵 `taskTokenRe` 早有左边界，两套口径漂移；连写展开会把 `subtask-01/02` 展开成 `sub task-01 task-02` 制造带边界的假 token。② 段内**全部** token 都配给变更名——`(<变更名> task-02 后续 task-01 待实现)` 两枚全收。③ 上轮 `stages.reopen_head` 加列未 bump `DB_SCHEMA_VERSION`——`init()` 按 `.schema-version` 戳跳过 `_createSchema`，本仓主库至今无列（临时测试库 `_freshCreate` 必跑 schema 故上轮全绿未暴露）；bump 8→9 补修。修法：左边界抽成单一源 `foreign-declared.TASK_TOKEN_LEFT_BOUNDARY`（**捕获组**形态——展开替换须回写前导字符，拼进正则后数字索引为 m[2]），配对扫描/连写展开/哨兵 `taskTokenRe`/提交级 `TASK_TOKEN_RE`（`isOwnByFacts`·`commitHasTaskToken`）四处共用；配对改**结构化交付协议匹配**——有名段只认「段首变更名（允许空白/thin 前缀）紧随的 token 列表」`<变更名><sep⁺>task-NN(<sep⁺>task-MM)*`（sep=空白或 `/、，,；;`），列表遇非 token 字符即终止（靠结构不靠否定关键词）；无名段须整段为 token 列表且单目录触及；`(task-01 <变更名>)`（名不在段首）自本轮不计（D-001@v1 协议收紧）。代勾任务行定位复用 `task-tick.js tickTasksMd`（`] task-NN:` 紧邻精确、围栏感知、只动 checkbox 字符、CRLF 保留、幂等 already）——此前「行内任意位置含 task-NN」正则把描述引用其他任务的行勾错（`- [ ] task-01: see task-02: followup` 被 task-02 证据勾成 task-01）。锁点 test/autotick-task-identity.test.mjs（直调 12 例，修复前 10 红）/ autotick-task-identity-cli.test.mjs（execute --done + flow done 真实入口）。

@@ -16,7 +16,7 @@
  */
 import { join, dirname, basename } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
-import { PAREN_SEGMENT_RE, extractChangeNames, touchedChangeDirs, commitHasTaskToken } from './foreign-declared.js';
+import { PAREN_SEGMENT_RE, extractChangeNames, touchedChangeDirs, commitHasTaskToken, TASK_TOKEN_LEFT_BOUNDARY } from './foreign-declared.js';
 
 /** 判集行锚：`- [x] task-01: …`（id 行才是可验证主张；无 id 勾选行不入判——不可验证不拒收）。 */
 const CHECKED_TASK_LINE_RE = /^[-*] \[( |x|X)\] (task-\d+)/;
@@ -24,13 +24,15 @@ const CHECKED_TASK_LINE_RE = /^[-*] \[( |x|X)\] (task-\d+)/;
 /**
  * task id 完整 token 边界匹配（2026-11-30-sentinel-evidence-scope）：左右都要边界——
  * 左边界排除 `subtask-01`/`x-task-01`（此前只有负向前瞻，subtask-01 会命中 task-01）。
+ * 2026-12-15-autotick-task-identity-hardening：左边界改引 TASK_TOKEN_LEFT_BOUNDARY 单一源——
+ * 配对扫描/连写展开与本函数同口径，防新旧解析器再漂移。
  */
 function taskTokenRe(id) {
-  return new RegExp(`(?:^|[^A-Za-z0-9_-])${id}(?!\\d)`);
+  return new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}${id}(?!\\d)`);
 }
 
-/** task token 扫描（配对用；连写组先经 expandTaskShorthand 展开，负向前瞻防 task-010 切成 task-01）。 */
-const TASK_TOKEN_SCAN_RE = /task-(\d{1,2})(?!\d)/gi;
+/** task token 扫描（配对用；连写组先经 expandTaskShorthand 展开）。左边界单一源（捕获组=第 1 组，数字为 m[2]）+ 负向前瞻防 task-010 切成 task-01。 */
+const TASK_TOKEN_SCAN_RE = new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-(\\d{1,2})(?!\\d)`, 'gi');
 
 /** 哨兵 commits 入参归一：string | {message} | {subject} | {subject,body,files} → 结构化三字段。 */
 function normalizeCommitInput(c) {
@@ -44,16 +46,29 @@ function normalizeCommitInput(c) {
   return { subject: String(c ?? ''), body: '', files: [] };
 }
 
+/** 协议分隔符：空白与连写符（task tick 模板 `<变更名> <task-NN>` 与 `task-01/02/03` 连写的全部合法连接）。 */
+const TOKEN_SEP = String.raw`[\s/、，,；;]+`;
+/** 单个合法 token（完整右边界）。 */
+const TOKEN_UNIT = String.raw`task-\d{1,2}(?!\d)`;
+/** 有名段协议：段首（空白 + 可选 thin 前缀）变更名 + ≥1 个「分隔符⁺ token」单元；列表遇非 token 字符即终止。 */
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** 无名段协议：整段仅 token 列表（首尾皆 token/分隔符，不含任何自然语言）。 */
+const BARE_TOKEN_LIST_RE = new RegExp(String.raw`^[\s/、，,；;]*${TOKEN_UNIT}(?:${TOKEN_SEP}${TOKEN_UNIT})*[\s/、，,；;]*$`, 'i')
+
 /**
- * 任务级归属配对（2026-12-15-autotick-change-attribution，用户约束 2/4 / D-002@v1）：
+ * 任务级归属配对（2026-12-15-autotick-change-attribution 用户约束 2/4 / D-002@v1；
+ * 2026-12-15-autotick-task-identity-hardening FR-01/02 协议化）：
  * 提交级归属（isOwnByFacts）为 true ≠ 其全部 task token 都归当前变更——token 归属由**配对**判定。
- * 证据口径 = 结构化交付标记，标题∪正文先经 expandTaskShorthand 展开连写组，再扫括号段：
- *   - 段内恰有一个变更名且精确等于当前变更（数组元素精确比对，无前缀碰撞）∧ 段内 token → 计入；
- *   - 段内有变更名但非当前变更 / 多个变更名（无法可靠配对）→ 不计；
- *   - 段内无变更名 → 仅当该提交触及且仅触及当前变更目录（task tick 指引把 tasks.md/侧车随交付
- *     同提交入库的 CLI 结构化形态）→ 计入；多目录同时触及 → 不计；
- *   - 段外（散文句中）token 一律不计（「后续 task-02 待实现」）——不枚举否定关键词猜语义。
- * 无日期式变更名（quick/legacy/未注入）→ 退化旧语义：全文 token 全计（无法归属则不做归属判定）。
+ * 证据口径 = **结构化交付协议标记**（task tick 回显模板 `(<变更名> task-NN)` 与本仓提交规范），
+ * 标题∪正文先经 expandTaskShorthand 展开连写，再扫括号段：
+ *   - 有名段：段内恰有一个变更名且精确等于当前变更，且该名在段首（允许空白/thin 前缀）并**紧随
+ *     token 列表** `<变更名><sep⁺>task-NN(<sep⁺>task-MM)*`——只计该列表；段内其余 token 是自然语言
+ *     提及（`<变更名> task-02 后续 task-01 待实现` 只计 task-02；`<变更名> 后续 task-01` 零计；
+ *     `(task-01 <变更名>)` 名不在段首零计）。靠结构不靠否定关键词。多名段无法可靠配对 → 不计。
+ *   - 无名段：整段必须是 token 列表（`(task-01 待实现 task-02)` 含自然语言 → 不计），且该提交触及
+ *     且仅触及当前变更目录（task tick 指引把 tasks.md/侧车随交付同提交入库的 CLI 结构化形态）。
+ *   - 段外 token 一律不计。token 须完整左右边界（subtask-01/x-task-01/task-010 不是 task-01）。
+ * 无日期式变更名（quick/legacy/未注入）→ 退化旧语义：全文 token 全计（边界化扫描）。
  * 纯函数，供哨兵判定 / execute autoTick / flow autopilot 代勾三处共用，防证据口径漂移。
  * @param {{subject?: string, body?: string, files?: string[]}} commit
  * @param {string|null} changeName
@@ -67,21 +82,28 @@ export function pairTaskTokensToChange(commit, changeName, changesDirPrefix) {
   const out = new Set();
   const dated = typeof changeName === 'string' && /^\d{4}-\d{2}-\d{2}-/.test(changeName);
   if (!dated) {
-    for (const m of expanded.matchAll(TASK_TOKEN_SCAN_RE)) out.add(`task-${String(Number(m[1])).padStart(2, '0')}`);
+    for (const m of expanded.matchAll(TASK_TOKEN_SCAN_RE)) out.add(`task-${String(Number(m[2])).padStart(2, '0')}`);
     return out;
   }
+  const nameListRe = new RegExp(String.raw`^\s*(?:thin\s+)?${escapeRe(changeName)}(${TOKEN_SEP}${TOKEN_UNIT}(?:${TOKEN_SEP}${TOKEN_UNIT})*)`, 'i');
   let dirTouched = null;
   for (const seg of expanded.matchAll(PAREN_SEGMENT_RE)) {
     const inner = seg[1] || '';
-    const toks = [...inner.matchAll(TASK_TOKEN_SCAN_RE)].map((m) => `task-${String(Number(m[1])).padStart(2, '0')}`);
-    if (toks.length === 0) continue;
     const names = extractChangeNames(inner);
     if (names.length > 0) {
-      if (names.length === 1 && names[0] === changeName) for (const t of toks) out.add(t);
+      // 有名段：唯一名字且精确等于本变更（防前缀碰撞/多名段）→ 段首名紧随的 token 列表才计
+      if (names.length !== 1 || names[0] !== changeName) continue;
+      const m = nameListRe.exec(inner);
+      if (!m) continue;
+      for (const t of m[1].matchAll(TASK_TOKEN_SCAN_RE)) out.add(`task-${String(Number(t[2])).padStart(2, '0')}`);
       continue;
     }
+    // 无名段：整段 token 列表 + 提交触及且仅触及本变更目录
+    if (!BARE_TOKEN_LIST_RE.test(inner)) continue;
     if (dirTouched === null) dirTouched = touchedChangeDirs(files, changesDirPrefix);
-    if (dirTouched.size === 1 && dirTouched.has(changeName)) for (const t of toks) out.add(t);
+    if (dirTouched.size === 1 && dirTouched.has(changeName)) {
+      for (const t of inner.matchAll(TASK_TOKEN_SCAN_RE)) out.add(`task-${String(Number(t[2])).padStart(2, '0')}`);
+    }
   }
   return out;
 }
@@ -91,13 +113,16 @@ export function pairTaskTokensToChange(commit, changeName, changesDirPrefix) {
  * `task-01/02/03`、`task-1、2，03` 等自然语言连写组只含首个完整 token——字面匹配判
  * 其余为零完成证据误拒收。展开为独立规范 token（补零到两位，与判集行锚同形）后再判；
  * 尾数不跟数字（防 task-013 版本串误切）。纯函数，供哨兵判定与 autopilot 勾选提取共用。
+ * 2026-12-15-autotick-task-identity-hardening：首 token 须满足左边界（TASK_TOKEN_LEFT_BOUNDARY）
+ * 且替换保留前导字符——此前 `subtask-01/02` 会被当成 `task-01/02` 展开成 `sub task-01 task-02`，
+ * 制造出带边界的假 token（独立复验实证）。
  */
 export function expandTaskShorthand(messages) {
   return (Array.isArray(messages) ? messages : []).map((msg) =>
     String(msg ?? '').replace(
-      /task-(\d{1,2})((?:\s*[\/、，,；;]\s*\d{1,2}(?!\d))+)/gi,
-      (full, first, rest) =>
-        ' ' + [first, ...(rest.match(/\d{1,2}/g) || [])]
+      new RegExp(`${TASK_TOKEN_LEFT_BOUNDARY}task-(\\d{1,2})((?:\\s*[\\/、，,；;]\\s*\\d{1,2}(?!\\d))+)`, 'gi'),
+      (full, lead, first, rest) =>
+        lead + ' ' + [first, ...(rest.match(/\d{1,2}/g) || [])]
           .map((n) => `task-${String(Number(n)).padStart(2, '0')}`)
           .join(' ') + ' '
     )
