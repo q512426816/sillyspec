@@ -507,3 +507,57 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 理由：按用户选择，方案二未采用。
 否决理由：高，多一个文件和写入时序，回执与标记不一致需修复。好处是可独立于回执保留周期识别父包。
 复潮条件：若批准凭据必须提前清除或不能随父包恢复，重议专用标记。
+
+## D-unmapped-544@v1 本轮停在总体拆分确认
+状态：implemented
+变更：2026-12-14-capability-trigger-master-governance
+原编号：D-001@v1
+锚点：src/stages/brainstorm.js:217
+最近确认：51c94b18
+理由：按完整流程先做 brainstorm，评估需求自身是否适用 MASTER。若需拆分，先提供总纲和子变更方案供用户确认，不进入 plan。
+
+## D-unmapped-545@v1 区分工具支持、项目配置与当次可执行性
+状态：implemented
+变更：2026-12-14-capability-trigger-master-governance
+原编号：D-002@v1
+锚点：src/stages/plan-postcheck.js:268
+最近确认：51c94b18
+理由：我的判断：不能。注册信息可以早读，执行上下文依赖后续计划。执行前提未核验时须报告未知，避免用猜测缩减需求。
+
+## D-unmapped-546@v1 交付判断与规模路由分开
+状态：implemented
+变更：2026-12-14-capability-trigger-master-governance
+原编号：D-003@v1
+锚点：src/stages/brainstorm.js:125
+最近确认：51c94b18
+理由：承接用户选定的上一轮方案。先核对原始交付承诺及去向，再确定本次范围。AI 负责语义判断，CLI 按可证伪的结构矛盾进行校验。跨仓、Wave、批量和 MASTER 可以组合。
+
+## D-unmapped-547@v1 当前变更承载总体，按独立交付边界拆成三包
+状态：implemented
+变更：2026-12-14-capability-trigger-master-governance
+原编号：D-004@v1
+锚点：未记录
+最近确认：51c94b18
+理由：用户答「确认」。A 提供运行时能力事实，B 管交付边界判断及复评，C 管 MASTER 生命周期。各包贡献真实场景回归，总体联合验收。
+故障面：跨包版本不同步可能使旧确认误用于新清单。
+退役判据：若独立交付和恢复不再需要，经范围复评后重新决策。
+
+## D-unmapped-548@v1 由流程在批准版本上自动建包
+状态：implemented
+变更：2026-12-14-capability-trigger-master-governance
+原编号：D-005@v1
+锚点：未记录
+最近确认：51c94b18
+理由：用户选择方案一。按所选方案，brainstorm 末步核对批准的清单版本后自动建包，避免依赖 Agent 额外调用。中断时重试同一步只补缺。复评经批准后复用相同逻辑。
+故障面：文件写入后、步骤提交前可能中断，重试须核验归属与版本。
+退役判据：若建包需要脱离原流程的独立授权或执行环境，重新评估应用入口。
+
+## D-unmapped-549@v1 不要求 Agent 单独调用建包命令
+状态：rejected
+变更：2026-12-14-capability-trigger-master-governance
+原编号：D-006@v1
+锚点：未记录
+最近确认：51c94b18
+理由：用户选择方案一，方案二落选。以下取舍依据 options.md 的比较。
+否决理由：每次拆分多一次调用，漏调时必须拦截再补调，还要处理跨命令版本和恢复问题。
+复潮条件：若建包必须由独立权限主体异步执行，或原流程无法承载可恢复写入，再评估独立入口。

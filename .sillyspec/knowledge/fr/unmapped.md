@@ -89,3 +89,68 @@ author: sillyspec-fr-index
   confirmed_at: null
   source_change: 2026-11-04-deploy-skill
   status: active
+
+## FR-unmapped-739 能力事实可追溯
+变更：2026-12-14-capability-trigger-master-governance
+状态：active
+摘要：执行上下文尚不存在；配置变化
+依据决策：D-002@v1、D-004@v1、D-007@v1
+场景正文：
+- 场景：执行上下文尚不存在 — Given 注册仓有效但无实施计划；When 在完整或轻量入口加载项目；Then 必须分别展示工具支持、注册来源及未核验的条件，禁止因缺计划声称不支持跨仓。
+- 场景：配置变化 — Given 恢复时已无法读取配置；When 重新判断；Then 必须标记未知及原因，禁止用历史配置证明当前可用。
+全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-01
+最近确认：51c94b18
+
+## FR-unmapped-740 先核对原始承诺，再决定本次范围
+变更：2026-12-14-capability-trigger-master-governance
+状态：active
+摘要：单目标跨仓；普通复杂大型需求防过度触发（D-008@v1）；只先做平台侧
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1、D-007@v1、D-008@v1
+场景正文：
+- 场景：单目标跨仓 — Given 多仓共同完成同一个验收目标；When 直接进入 flow 或 brainstorm 提前退出；Then 必须保留简短判断，禁止单因跨仓强拆或自动升厚。
+- 场景：普通复杂大型需求防过度触发（D-008@v1） — Given 需求未明确要求 MASTER，仅表现为复杂、大型、多模块、多角色、多阶段、任务多或需并行；When AI 在 brainstorm/flow/Design Grill/审查清单/交付边界提示词中判断是否拆分；Then MASTER 默认关闭自动拆分倾向，优先保持单变更完整交付（由 scale: large、Wave、TaskCard、上下文分片、跨仓任务、批量机制承载）；AI
+- 场景：只先做平台侧 — Given A0～D1 全案已确认；When 建议只交付平台侧；Then 必须展示余项的承接、延期或取消依据，待决项必须保留，禁止用缩减清单覆盖原清单。用户拒拆时仍必须逐项说明验收。
+全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-02
+最近确认：51c94b18
+
+## FR-unmapped-741 批准后末步自动建包
+变更：2026-12-14-capability-trigger-master-governance
+状态：active
+摘要：批准前及只读操作；实际应用；冲突和中断
+依据决策：D-001@v1、D-004@v1、D-005@v1、D-006@v1、D-007@v1
+场景正文：
+- 场景：批准前及只读操作 — Given 只有普通回答或旧版本确认；When 渲染、预检或尝试收口；Then 禁止创建子包，缺有效确认必须阻断拆分生效。
+- 场景：实际应用 — Given 同一父变更的有效确认与完整无环清单；When 逐步、合并或恢复收口；Then 必须自动创建每包的四件套骨架和归属回链，并复核完整性，禁止依赖额外建包命令。
+- 场景：冲突和中断 — Given 已有无关同名目录、循环依赖、悬空引用或不安全路径 首包落盘后进程中断；When 检查清单 同版重试；Then 必须在写入前拒绝并指明问题，禁止覆盖。 必须只补可证明归属的缺项，人工改动或不明目录必须保留并报告。
+全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-03
+最近确认：51c94b18
+
+## FR-unmapped-742 交付变动按版本复评
+变更：2026-12-14-capability-trigger-master-governance
+状态：active
+摘要：默认场景
+依据决策：D-003@v1、D-004@v1、D-005@v1、D-007@v1
+场景正文：
+- 场景：默认场景 — Given plan 或 execute 中改变承接、验收、契约或目录；When 用户核对差异；Then 必须只暂停受影响的推进并保留旧证据，旧批准禁止用于新版。拒绝修订时原版必须可恢复。普通不改变承诺的编辑不应触发重新批准。
+全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-04
+最近确认：51c94b18
+
+## FR-unmapped-743 总体恢复与联合验收
+变更：2026-12-14-capability-trigger-master-governance
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-005@v1、D-007@v1
+场景正文：
+- 场景：默认场景 — Given 轻量与完整子包并存且部分已归档 所有必需子包已完成；When 从另一会话读取总体 尝试总体归档；Then 必须核对实际状态、依赖和归档证据，冲突必须标记待核实，禁止从目录排序或副本推定进度。 必须有当前版本有效联合验收记录，缺失或过期必须阻断。
+全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-05
+最近确认：51c94b18
+
+## FR-unmapped-744 真实入口联合回归
+变更：2026-12-14-capability-trigger-master-governance
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v1
+场景正文：
+- 场景：默认场景 — Given 未提示使用 MASTER 的多目标样本和单目标对照；When 完成跨入口、拒拆、漏项、改版、恢复与验收回放；Then 必须保留输入、环境、判断理由、实际产物、结论与失败分类，分别报告误触发、漏触发和缺失产物，禁止将一次通过外推为总体准确率。防误触发盲测至少覆盖：50 文件底层重
+全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-06
+最近确认：51c94b18
