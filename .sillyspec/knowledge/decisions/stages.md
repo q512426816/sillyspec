@@ -295,3 +295,30 @@ supersedes：D-008@v1
 理由：(1) **严格授权协议（不靠否定词黑名单）**：`parseDeliveryDecision` 仅两种批准来源——受控 token `approve:<questionId>:<revision>:<digest8>` **整段精确等于** trim 后回答（禁止 `includes` 子串授权）或与问题类型匹配的完整确认短语整段精确相等（delivery-split：`确认拆分`/`确认按此清单拆分`；delivery-reassessment：`确认修订`）；否定、疑问、条件、引用 token、矛盾/含混回答一律不匹配归 revise；任何非批准回答不得写 approved 证据、不得调 C submit、不得产生新批准回执。拒拆仅 delivery-split 合法（整段精确：不拆/拒绝拆分/不要拆/保持单变更/拒绝拆分，保留单变更）；拒修仅 delivery-reassessment 合法（拒绝修订/保持旧版/不改范围/拒绝变更）；跨类型回答归 revise（reason=decision_kind_mismatch）。受控选项按问题类型渲染（split=[token,不拆]；reassessment=[token,拒绝修订]），未知类型/字段不全 fail-closed。
 故障面：自然语言含确认词+子串 token 即可授权并可向 C 提交；跨类型裁决可把复评切为拒拆并产生孤儿 pending_review；旧 handoff pending 与新修订并发时同步 validator 误报载荷失配且无恢复入口导致双阻断死锁。
 退役判据：若未来用户确认改由平台结构化 UI/事件流直接携带问题 ID、revision、digest 与确认类型（非自由文本），可收缩自然语言完整短语通道保留 token 协议。
+
+## D-core-engine-097@v1 两条完成路径复用相同准入判断
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-002@v1
+锚点：src/run/gates.js:1183
+最近确认：e4564e5d
+理由：我的判断：不能。普通完成、恢复完成和直接进入阶段均需核对当前关系。按总体独立交付约定，完整子包以正式 execute 完成且证据有效为最早交付时点，轻量须 flow done 全部收尾且证据有效。直接补盖和强制完成不能代替交付。查询只读，子包骨架和正式关系只在获准收口和修订生效时写入。
+
+## D-core-engine-099@v2 跨包联合审查与 S3 审查闭环——同步/异步统一短锁、完整数据模型、真实写入入口与对账契约
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-007@v2
+锚点：src/run/complete-handlers.js:1143
+最近确认：e4564e5d
+理由：在 D-007@v1 基础上完成六项源码级闭环：(1) 唯一复用 B 交付的三个共享底座——src/change-name-guard.js、src/delivery-canonical.js（含纯同步无锁只读 readBoundaryFreezeState，损坏抛 boundary_file_corrupted，彻底解决 step-store.js:117 / stage-machine.js:79,690 同步方法无法 await 异步加载的冲突）、src/delivery-lock.js（独立实现严格 O_EXCL 短锁，同时导出 withStrictLock 异步与 withStrictLockSync 同步版，禁止盲偷未知/异机锁）；(2) 抽离独立无副作用骨架模块 NEW:src/change-scaffold.js 供 src/index.js 与 src/master-apply.js 共用，禁止 master-apply.js 反向导入 CLI 入口 src/index.js；(3) 在 src/master-manifest.js 冻结三项 B→C 契约并逐字对齐全部错误码与 maxSeenRevision 返回：submitApprovedPending（首版 expectedRevision=0、支持 already_submitted 与 already_applied、10 项错误码）、cancelPendingRevision（支持 already_applied / pending_digest_conflict、保 maxSeenRevision 防 ABA）、inspectMasterRevision（供 B reconcileHandoffWithMaster 跨锁无冲突对账，覆及 pending 与 active 两态）；明确独立批准回执唯一路径 approvals/r<N>.json，区分 pending（含 submittedAt 无 publishedAt）与 active（含 publishedAt）；(4) 闭合子包归属记录唯一路径 master-ownership.json（schemaVersion:1、project、parentId、childId、publishedRevision、单调 roundSeq、deliveryRoundId='r<roundSeq>-<8hex>'、roundState:'pending'|'delivered'|'invalidated'），明确全生命周期三处 C 域写点（建包初始化 / execute --done 与 flow done 达标签发新轮 / reopenStage 同步持 withStrictLockSync 置 invalidated，轻量子包归档后只读）；(5) 闭合 joint-acceptance.json 增补 acceptanceReportRefs:[{path,sha256}] 绑定父包联验报告；父包 execute --done 的 completeStageGates 若当次刚增量应用了新修订 active，必须判定旧联验失效并阻断当次 collectAndAcceptJoint 要求重验（防把 r1 QA 误签为 r2）；(6) 校准归档终写重验真实锚点：runArchiveChain 定义于 src/run/complete-handlers.js:1143，src/flow.js 归档子步调用之并透传轻量子包核验上下文；当前历史父包只读不接管、禁伪造批准或测试手造最终状态 JSON 假闭环。
+supersedes：D-007@v1
+故障面：父包 execute --done 若同次恰好应用新修订将被阻断并要求按新版重新联验，防止版本错签。
+退役判据：若未来 ProgressManager 全面异步化，可合并同步/异步两套短锁接口为单一 async 形态。
+
+## D-core-engine-107@v1 依赖阶段协议唯一来源——工具生命周期枚举、提案校验严格、消费侧保守生效不静默失效
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-016@v1
+锚点：src/delivery-canonical.js
+最近确认：e4564e5d
+理由：外部核查平台仓真实已批准 MASTER（active r1）：dependencies 四条均为 `phase: "build"`，T1/P1/P2/P3 均未交付时 `runMasterAdmission` 对 P2 child-deliver@execute 放行（P3 同理）。根因（C 实现 + B/C 契约 + 提案生成规范三处共同缺陷）：① 提案提示词只写 `dependencies[]`（`from`/`to`/`phase`）不约束取值，Agent 按自然语言写 `build`；② B 结构校验 `validateDeliveryStructure` 对 phase 缺失仅 warning、任意值不校验（合法 JSON 即通过并进入摘要与批准）；③ C 消费 `phaseMatches` 用 `ctx.phase === phase || action.includes(phase)` 字符串匹配——`build` 永不匹配即静默失效，`step`/`child`/`archive` 等值经 includes 前后缀碰撞造成误拦/漏拦（`step` 拦探索却放行交付、`child` 拦全部）；调用方漏传 phase 时同样静默放行；`next.js` 把全部依赖目标一律标「受阻」且不核验上游真实交付、并把受阻子包推荐为下一步。

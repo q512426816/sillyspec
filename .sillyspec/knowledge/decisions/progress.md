@@ -44,3 +44,38 @@
 文件：src/progress.js, src/run/command.js, test/junction-guard-rename-content.test.mjs
 最近确认：3e92b574cf5e08fa451080235bb5e8428e1a7f6a
 理由：**通道定位（FR-01 证据留痕）**：流入通道不是 spec-sync 配置，而是 daemon 侧 spec 根 junction 错绑。机制：`multi-agent-platform` 仓 `sillyhub-daemon/src/host-fs/misc-ops.ts:385-448` 的 `sweepSpecJunctionsAfterWorktreeRemoval`——dispatch_worker 分身在 worktree 内首跑 sillyspec 时 `pullSpecBundle` repo-native 分支把共享 `~/.sillyhub/daemon/specs/<wsId>` 重指到分身 worktree 的 `.sillyspec`；worktree 清理后该函数对 specs/ 下目标命中被删 sibling 的每个联接，**一律还原到 `<workdir>/.sillyspec`（分身任务主仓）**，不校验该 wsId 的 workspace 真正主仓。平台 workspace `b97f8231`（multi-agent-platform）跨仓在 sillyspec 开分身 → 清理后 `specs/b97f8231` 被还原到 `sillyspec/.sillyspec` → 此后平台仓所有 sillyspec 写面（flow start / task tick / 归档蒸馏）经 daemon 以错绑 specRoot 落进本仓。 **证据三证**：① `~/.sillyhub/daemon/specs/b97f8231.wrong-junction-backup-20261104` 联接 mtime **2026-11-02 13:14:35**（错绑建立时刻，11-04 修复时改名备份），目标 = `sillyspec/.sillyspec/`；② 4 个流入平台变更文件 mtime 全在窗口内：distill-entry-quality 11-03 11:33～11:57、turn-activity-watchdog 11-04 00:20～01:13、model-provider-cascade 11-04 09:50～10:46（change-events-r11 9-24 14:37 疑为同机制更早一次）；③ 正确联接 `b97f8231` 11-10 09:56 重建指向 `multi-agent-platform/.sillyspec/`。进度库 `doctor --cleanup-ghosts` dry-run 恰好列出同 4 个名字（status「本地无目录」）。本仓 `src/progress.js:174` 已有 11-04 加的跨仓错绑告警，但 warn 级——事故形态下跑命令的是平台仓的 agent 会话，agent 不会对 warn 停下裁决。 **方案（FR-02/03）**：CLI 侧把 `warnIfCrossRepoSpecRoot` 升级为默认 fail-closed 守卫（跨仓不等 → 抛 `CrossRepoSpecRootError`，继承 `PointerUnreachableError` 复用顶层 catch 的 exit 1 + 修复引导渲染），`SILLYSPEC_ALLOW_CROSS_REPO_SPEC_ROOT=1` 降回 warn 作逃生阀；根因在 daemon 代码（跨仓）本变更不改，如实报告另开变更。清残留：doctor 归档 4 条 ghost、删 archive 下 4 个流入目录、删残留错误联接 + 错绑持久三件套（用户确认）。选「抛错子类化」而非「新错误类 + 新渲染分支」：`PlatformManagedError` 先例证明不覆写 name 可零改动复用 fail-closed 渲染；选「env 逃生阀」而非「local.yaml 键」：local.yaml 要先解析 cwd 的 .sillyspec（与被守卫的解析同源，循环依赖风险）且临时跨仓操作是会话级诉求，env 更贴切。 **执行期两项实证补项（D-004）**：① 守卫首版只接 `resolvePlatformSpecDir`，真实错绑状态下 `node src/index.js status` 照常解析进平台仓 spec 根——runCommand 有独立恢复链（`command.js:477-552`：pointer → `platform-scan.json` 主文件回填 → `writePlatformPointer` 三写）不经 progress.js，且该链只有自指/temp 拦截无跨仓守卫；补接后 E2E 发现传入的是 daemon junction 路径，`gitRootOf` 沿其向上不穿透 junction 恒 null → 守卫静默放行——改为 guard 函数内自 realpath；再 E2E 发现 throw 落在恢复链通用 catch 被包装成「文件读取失败」exit 2——加 `PointerUnreachableError` 穿透。② 删自指指针后旧版 CLI 立即从 `.sillyspec/.runtime/platform-scan.json`（savedAt 11-04 02:54Z，specRoot=b97f8231）恢复并三写重建 pointer 与 `-managed` 声明——三件套是 11-04 错绑窗口 daemon 写进本仓的持久源，必须连带删除，否则删指针等于触发重绑。
+
+## D-core-engine-097@v1 两条完成路径复用相同准入判断
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-002@v1
+锚点：src/run/gates.js:1183
+最近确认：e4564e5d
+理由：我的判断：不能。普通完成、恢复完成和直接进入阶段均需核对当前关系。按总体独立交付约定，完整子包以正式 execute 完成且证据有效为最早交付时点，轻量须 flow done 全部收尾且证据有效。直接补盖和强制完成不能代替交付。查询只读，子包骨架和正式关系只在获准收口和修订生效时写入。
+
+## D-core-engine-099@v2 跨包联合审查与 S3 审查闭环——同步/异步统一短锁、完整数据模型、真实写入入口与对账契约
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-007@v2
+锚点：src/run/complete-handlers.js:1143
+最近确认：e4564e5d
+理由：在 D-007@v1 基础上完成六项源码级闭环：(1) 唯一复用 B 交付的三个共享底座——src/change-name-guard.js、src/delivery-canonical.js（含纯同步无锁只读 readBoundaryFreezeState，损坏抛 boundary_file_corrupted，彻底解决 step-store.js:117 / stage-machine.js:79,690 同步方法无法 await 异步加载的冲突）、src/delivery-lock.js（独立实现严格 O_EXCL 短锁，同时导出 withStrictLock 异步与 withStrictLockSync 同步版，禁止盲偷未知/异机锁）；(2) 抽离独立无副作用骨架模块 NEW:src/change-scaffold.js 供 src/index.js 与 src/master-apply.js 共用，禁止 master-apply.js 反向导入 CLI 入口 src/index.js；(3) 在 src/master-manifest.js 冻结三项 B→C 契约并逐字对齐全部错误码与 maxSeenRevision 返回：submitApprovedPending（首版 expectedRevision=0、支持 already_submitted 与 already_applied、10 项错误码）、cancelPendingRevision（支持 already_applied / pending_digest_conflict、保 maxSeenRevision 防 ABA）、inspectMasterRevision（供 B reconcileHandoffWithMaster 跨锁无冲突对账，覆及 pending 与 active 两态）；明确独立批准回执唯一路径 approvals/r<N>.json，区分 pending（含 submittedAt 无 publishedAt）与 active（含 publishedAt）；(4) 闭合子包归属记录唯一路径 master-ownership.json（schemaVersion:1、project、parentId、childId、publishedRevision、单调 roundSeq、deliveryRoundId='r<roundSeq>-<8hex>'、roundState:'pending'|'delivered'|'invalidated'），明确全生命周期三处 C 域写点（建包初始化 / execute --done 与 flow done 达标签发新轮 / reopenStage 同步持 withStrictLockSync 置 invalidated，轻量子包归档后只读）；(5) 闭合 joint-acceptance.json 增补 acceptanceReportRefs:[{path,sha256}] 绑定父包联验报告；父包 execute --done 的 completeStageGates 若当次刚增量应用了新修订 active，必须判定旧联验失效并阻断当次 collectAndAcceptJoint 要求重验（防把 r1 QA 误签为 r2）；(6) 校准归档终写重验真实锚点：runArchiveChain 定义于 src/run/complete-handlers.js:1143，src/flow.js 归档子步调用之并透传轻量子包核验上下文；当前历史父包只读不接管、禁伪造批准或测试手造最终状态 JSON 假闭环。
+supersedes：D-007@v1
+故障面：父包 execute --done 若同次恰好应用新修订将被阻断并要求按新版重新联验，防止版本错签。
+退役判据：若未来 ProgressManager 全面异步化，可合并同步/异步两套短锁接口为单一 async 形态。
+
+## D-core-engine-106@v1 父包归档后子包交付终态保护——已纳入正式联合结论的子包冻结重开/重签发，后续需求另立变更
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-014@v1
+锚点：src/master-status.js
+最近确认：e4564e5d
+理由：新增唯一来源 childDeliveryTerminalGuard(specBase, changeName)（src/master-status.js）：父包仅在 changes/archive/<parent>/ 在场（resolveParentDir archived）且其 joint-acceptance.json current.childDeliveries 收录本子包（按 childDir / childId 身份，与当前 ownership 轮次状态无关——轮次已被改写恰是要拦的事实）→ 冻结 child_delivery_frozen_parent_archived；归档父包 joint 损坏 / 不可读 → 同样 fail-closed（parent_joint_unreadable）；父包活动在场或未收录（如可选子包未纳入结论）→ 不冻结。冻结子包的以下入口同源阻断并给恢复指引「保留历史交付（轮次已纳入父包归档联合结论）；后续需求另立新变更或经父包修订版新建子包」：reopenStage（经 invalidateReopenedRound，含级联 stale 到 execute 的任意阶段重开）、invalidateChildDeliveryRound、issueChildDeliveryRound 新轮次签发、progress update-step / complete-stage（含 --force）对 brainstorm/plan/execute 阶段、flow start/approve/reject 收编写入；子包 archive 阶段推进与 run archive 照常兼容（父归档后子包继续正常归档）。与既有决策的差异：§7.7 残余 (c) 由「登记不阻断」改为「阻断」；父包活动时的重开语义不变（子包重开失效旧轮次、父包须重验）。
+
+## D-runtime-044@v1 next 目标归属/阶段推荐同源与受管骨架子包阶段准入（总体联验 F-1/F-1b 返修）
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-017@v1
+锚点：src/run/next.js
+最近确认：e4564e5d
+理由：父包总体联合验收（master-acceptance.md §5）发现 F-1（P1）next 顶层下一步取字典序最前活跃变更的通用文件推断——MASTER 子包目录名排在父包之前时骨架子包被推荐 `run plan`（与同次输出父包明细行矛盾），`next --change` 被忽略；F-1b（P1）受管骨架子包 `run plan --change` 经出生未入门态 `fromBirthUntouched` 放行并写 `currentStage=plan`，随后 `run brainstorm` 被阶段转换拒绝；`next --apply` 直接正则切分含中文解释的展示串；骨架子包未经 brainstorm 仍可经 execute/archive/auto/progress/burst/恢复旁路推进。

@@ -1137,3 +1137,102 @@ supersedes：D-008@v1
 理由：(1) **严格授权协议（不靠否定词黑名单）**：`parseDeliveryDecision` 仅两种批准来源——受控 token `approve:<questionId>:<revision>:<digest8>` **整段精确等于** trim 后回答（禁止 `includes` 子串授权）或与问题类型匹配的完整确认短语整段精确相等（delivery-split：`确认拆分`/`确认按此清单拆分`；delivery-reassessment：`确认修订`）；否定、疑问、条件、引用 token、矛盾/含混回答一律不匹配归 revise；任何非批准回答不得写 approved 证据、不得调 C submit、不得产生新批准回执。拒拆仅 delivery-split 合法（整段精确：不拆/拒绝拆分/不要拆/保持单变更/拒绝拆分，保留单变更）；拒修仅 delivery-reassessment 合法（拒绝修订/保持旧版/不改范围/拒绝变更）；跨类型回答归 revise（reason=decision_kind_mismatch）。受控选项按问题类型渲染（split=[token,不拆]；reassessment=[token,拒绝修订]），未知类型/字段不全 fail-closed。
 故障面：自然语言含确认词+子串 token 即可授权并可向 C 提交；跨类型裁决可把复评切为拒拆并产生孤儿 pending_review；旧 handoff pending 与新修订并发时同步 validator 误报载荷失配且无恢复入口导致双阻断死锁。
 退役判据：若未来用户确认改由平台结构化 UI/事件流直接携带问题 ID、revision、digest 与确认类型（非自由文本），可收缩自然语言完整短语通道保留 token 协议。
+
+## D-core-engine-097@v1 两条完成路径复用相同准入判断
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-002@v1
+锚点：src/run/gates.js:1183
+最近确认：e4564e5d
+理由：我的判断：不能。普通完成、恢复完成和直接进入阶段均需核对当前关系。按总体独立交付约定，完整子包以正式 execute 完成且证据有效为最早交付时点，轻量须 flow done 全部收尾且证据有效。直接补盖和强制完成不能代替交付。查询只读，子包骨架和正式关系只在获准收口和修订生效时写入。
+
+## D-core-engine-098@v1 关系写入竞争时停止
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-003@v1
+锚点：src/fs-atomic.js:104
+最近确认：e4564e5d
+理由：我的判断：不能。锁超时继续执行会破坏父清单版本互斥，须在无法取得写权时停止并重读。子目录还要独占创建，防不同父变更争用。
+
+## D-core-engine-099@v2 跨包联合审查与 S3 审查闭环——同步/异步统一短锁、完整数据模型、真实写入入口与对账契约
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-007@v2
+锚点：src/run/complete-handlers.js:1143
+最近确认：e4564e5d
+理由：在 D-007@v1 基础上完成六项源码级闭环：(1) 唯一复用 B 交付的三个共享底座——src/change-name-guard.js、src/delivery-canonical.js（含纯同步无锁只读 readBoundaryFreezeState，损坏抛 boundary_file_corrupted，彻底解决 step-store.js:117 / stage-machine.js:79,690 同步方法无法 await 异步加载的冲突）、src/delivery-lock.js（独立实现严格 O_EXCL 短锁，同时导出 withStrictLock 异步与 withStrictLockSync 同步版，禁止盲偷未知/异机锁）；(2) 抽离独立无副作用骨架模块 NEW:src/change-scaffold.js 供 src/index.js 与 src/master-apply.js 共用，禁止 master-apply.js 反向导入 CLI 入口 src/index.js；(3) 在 src/master-manifest.js 冻结三项 B→C 契约并逐字对齐全部错误码与 maxSeenRevision 返回：submitApprovedPending（首版 expectedRevision=0、支持 already_submitted 与 already_applied、10 项错误码）、cancelPendingRevision（支持 already_applied / pending_digest_conflict、保 maxSeenRevision 防 ABA）、inspectMasterRevision（供 B reconcileHandoffWithMaster 跨锁无冲突对账，覆及 pending 与 active 两态）；明确独立批准回执唯一路径 approvals/r<N>.json，区分 pending（含 submittedAt 无 publishedAt）与 active（含 publishedAt）；(4) 闭合子包归属记录唯一路径 master-ownership.json（schemaVersion:1、project、parentId、childId、publishedRevision、单调 roundSeq、deliveryRoundId='r<roundSeq>-<8hex>'、roundState:'pending'|'delivered'|'invalidated'），明确全生命周期三处 C 域写点（建包初始化 / execute --done 与 flow done 达标签发新轮 / reopenStage 同步持 withStrictLockSync 置 invalidated，轻量子包归档后只读）；(5) 闭合 joint-acceptance.json 增补 acceptanceReportRefs:[{path,sha256}] 绑定父包联验报告；父包 execute --done 的 completeStageGates 若当次刚增量应用了新修订 active，必须判定旧联验失效并阻断当次 collectAndAcceptJoint 要求重验（防把 r1 QA 误签为 r2）；(6) 校准归档终写重验真实锚点：runArchiveChain 定义于 src/run/complete-handlers.js:1143，src/flow.js 归档子步调用之并透传轻量子包核验上下文；当前历史父包只读不接管、禁伪造批准或测试手造最终状态 JSON 假闭环。
+supersedes：D-007@v1
+故障面：父包 execute --done 若同次恰好应用新修订将被阻断并要求按新版重新联验，防止版本错签。
+退役判据：若未来 ProgressManager 全面异步化，可合并同步/异步两套短锁接口为单一 async 形态。
+
+## D-core-engine-100@v1 B→C 契约口径同步——expectedRevision=activeRevision、inspect 三版本字段、回执补写核验与回收守卫（对齐 B D-011@v1/D-012@v1）
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-008@v1
+锚点：src/master-manifest.js
+最近确认：e4564e5d
+理由：与 B 修订逐字对齐：(1) submitApprovedPending 调用方口径：expectedRevision＝inspectMasterRevision().activeRevision（无 active 为 0），禁以 maxSeenRevision 或 B 侧 baseline.revision 代替；幂等分支先于守卫判定且幂等路径同样校验 expectedRevision；already_applied 须核验回执真实在场否则 master_corrupted；窗口 1 补写须核对入参 approval 与 pending 四字段吻合（不吻合 invalid_payload；吻合校验仅防错发不防伪证，真实性归 B 账本证据链）并记 history receipt_backfilled；masterRevision＝本次落定修订号。(2) inspectMasterRevision 返回恒含 activeRevision/pendingRevision（无则 null），approvalRef 仅回执存在且吻合时非空；active_match 缺回执由 C 返 approvalRef:null、B 判损坏。(3) 锁回收守卫口径复用 B delivery-lock.js 不重写第二套；保守停止码 reclaim_guard_stuck/lock_recover_conflict 并入持锁契约错误码集合（10 扩 12），禁折叠进 lock_timeout。(4) applyApproved 的 expectedRevision 与 submit 同口径，禁以 maxSeenRevision 代传。
+
+## D-core-engine-101@v1 受管关系识别单一来源——三源证据、三态区分、归档子包归属与指纹缓存
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-009@v1
+锚点：src/master-manifest.js
+最近确认：e4564e5d
+理由：新增 src/master-manifest.js:identifyManagedRelation 作为唯一识别源，底层 src/master-relations.js 提供活动 changes/*/ 与 changes/archive/*/ 子包归属扫描及目录名指纹缓存（.runtime/state）：三源证据各自三态——master.json（missing/corrupted/unreadable/present）、approvals/r<N>.json 独立回执（missing/present/unreadable）、子包归属 ownership（missing/corrupted/unreadable）；分类：回执在场而清单缺失 → approval_without_master；清单与回执双灭失而任一子包归属指向本父包 → parent_relation_lost；三者皆缺失 → not_managed；读取异常与损坏分别留 reason 并一律 fail-closed。各入口（classifyDefect/inspectMaster/runMasterAdmission/runMasterApplyOnCompletion/collectJointOnExecuteDone/validateMasterSync/崩溃补盖/归档三入口含自愈#1/#2 与 runArchiveChain 快路径判定）只消费该函数，不再自判；识别只阻断不写盘，禁止从目录反向重建批准关系；指纹不变不重扫，普通变更不全量扫描历史归档。
+
+## D-core-engine-102@v1 子包归属身份独立核验——ownership 不自证、活动/归档不拼接、四入口同源
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-010@v1
+锚点：src/master-status.js
+最近确认：e4564e5d
+理由：src/master-status.js 新增 verifyChildOwnershipIdentity：以当前规范化项目身份（ctx.project / master.project）、父包 active 清单条目（id/dir）与目录位置为独立依据核对 ownership.project/parentId/childId、publishedRevision（须为 1 ≤ publishedRevision ≤ active.revision，保留合法增量修订中旧子包 publishedRevision 早于当前 active 的兼容）、roundSeq 与 deliveryRoundId（须匹配 r<roundSeq>-<8hex> 内部一致）；活动目录与归档目录并存 → identity_conflict:dir_duplicated 冲突且证据不拼接（活动目录独占证据来源，缺席才用归档目录；活动在场但缺归属 → 冲突不回落归档）；指向本父包却不在 active 清单的归属 → orphan_child_ownership。任一冲突 → identityOk=false、delivered=false、blockers 列 identity_conflict:<字段>，不计有效交付、不生成联验、不放行归档。inspectMaster 一次核验并随 summary 下发；checkAdmission/computeJointVerdict/acceptJoint/verifyJointBeforeArchive 与 complete-handlers 归档锁内重验统一消费 inspectMaster 结果（锁内不再自写子包判定）。
+
+## D-core-engine-103@v1 子包交付路径由真实完成事实判定——flow/run 路径与 thin/thick 治理强度解耦
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-011@v1
+锚点：src/master-status.js
+最近确认：e4564e5d
+理由：inspectChild 的 lane 不再看 tier：flow-state.yaml 子步全 done → lightweight（flow 路径真实完成，tier 无关）；否则 execute completed / execute QA 在场或进度库已有 plan/execute 阶段记录 → full（主动转完整流程）；否则 flow-state 在场 → lightweight 进行中（含自动升厚未完成，blockers 列子步未齐）；否则 undecided。自动升厚（upgrade_reason 在场、仍 flow 路径）与主动转完整流程（run 路径事实）在子包摘要 path/governance 字段区分；交付证据按路径取（flow：归档目录 + close-receipt.md + change-patch.json + 子步全 done；full：execute completed + QA pass）。
+
+## D-core-engine-104@v1 联合验收报告结构化准入——frontmatter 绑定当前 active 与子包轮次，四件套不作联验依据
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-012@v1
+锚点：src/master-status.js
+最近确认：e4564e5d
+理由：联验报告契约：父包变更目录（或父 QA reviewedFiles 指向）的 .md 须带 YAML frontmatter kind: joint-acceptance-report、schemaVersion: 1、parentId、revision、digest、children: [{childId, deliveryRoundId}]（覆盖全部必需子包且与当前轮次一致）、verdict: accepted|rejected（.json 同键对象等效）。collectAndAcceptJoint / acceptJoint 锁内重验 / verifyJointBeforeArchive / 归档锁内重验只认结构化绑定且与当前 active revision/digest、各子包当前 deliveryRoundId 吻合的报告为 acceptanceReportRefs；design/requirements/tasks/plan 与文件名关键词不作联验依据（四件套另记 designBasisRefs 供追溯）；无合格报告 → joint_acceptance_report_missing / _stale / _mismatch / _rejected 阻断 accepted 并打印绑定模板；不猜散文关键词、不硬编码业务/项目/框架。
+
+## D-core-engine-105@v1 当前有效父 QA 登记同源核验——登记三件自洽、当前登记优先、证据集合派生匹配
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-013@v1
+锚点：src/master-status.js
+最近确认：e4564e5d
+理由：src/master-status.js 新增唯一来源 resolveCurrentExecuteQa(specBase, changeName)：当前登记 = marker `current-stage-review-run-id-execute-<change>` ↔ run 目录 ↔ review.json 三者自洽。marker 在场即权威——内容须 review- 前缀、run 目录与 review.json 须在场且可解析、reviewType 须 acceptance、reviewedFiles[0] 须为 changes/<change>/design.md（审查身份归属本变更）；指向错误 / 目录丢失 / 不可解析分别 parent_qa_registration_invalid / parent_qa_registration_lost / parent_qa_corrupted 一律 fail-closed 且不回退目录扫描；marker 缺席才按目录扫描取最新且归属本变更的评审（与 Stage Review Gate 读侧同源），全无 → parent_qa_review_missing。verifyParentQaCurrent 以当前登记为准核对 joint.current（全部命中项一并列出）：当前 QA 非 pass → parent_qa_not_pass；当前登记路径 ≠ joint.parentQaRef → parent_qa_superseded（存在更新登记，旧联合结论失效须重验——即使新登记亦 pass）；同路径 SHA ≠ joint.parentQaSha256 → parent_qa_evidence_replaced。四入口同源消费：collectAndAcceptJoint（采集，改以 resolveCurrentExecuteQa 取当前登记）、verifyJointBeforeArchive（归档预检，含 archive 阶段入口准入）、verifyJointArchiveEvidence（终写锁内重验，含自愈#1/#2 恢复补注销）、acceptJoint（锁内重验）；inspectMaster 汇总下发 parentQa 与 jointQaReasons 供 checkAdmission 父级动作同判。子包证据集合派生匹配：acceptJoint 锁内 / verifyJointBeforeArchive / verifyJointArchiveEvidence 以 buildChildDeliveryEvidence 按子包真实交付身份 / 轮次 / 路径重新派生应有证据集合（轻量：归档目录 flow-state / close-receipt / change-patch / requirements / design；完整：四件套 + execute QA 评审引用或留档副本），joint 记录 childDeliveries[].evidenceRefs 逐条解析（含归档重映射与留档副本回退）后须与派生集合路径与 SHA 一一对应——缺 → child_evidence_incomplete、多出或替换 → child_evidence_unexpected；parentQaRef 须等于当前登记路径。失效与重验语义：联验后追加任何新登记（pass 或 fail）→ 旧联合结论一律失效并阻断归档，须经父包 run execute --reopen --from-step 完成确认 → --done 以当前登记重新采集落盘（history 保留旧结论）。合法归档后的子包 QA 留档副本与归档重映射按既有留档契约核验（不影响历史归档）；父 QA 当前登记核验作用于父包归档前（含手工搬目录的自愈#2——runtime 未回收，登记须在场）。不针对本地管理员任意篡改全部可信数据建立额外安全系统（marker 与评审目录可同时手造者超出威胁模型）。
+
+## D-core-engine-106@v1 父包归档后子包交付终态保护——已纳入正式联合结论的子包冻结重开/重签发，后续需求另立变更
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-014@v1
+锚点：src/master-status.js
+最近确认：e4564e5d
+理由：新增唯一来源 childDeliveryTerminalGuard(specBase, changeName)（src/master-status.js）：父包仅在 changes/archive/<parent>/ 在场（resolveParentDir archived）且其 joint-acceptance.json current.childDeliveries 收录本子包（按 childDir / childId 身份，与当前 ownership 轮次状态无关——轮次已被改写恰是要拦的事实）→ 冻结 child_delivery_frozen_parent_archived；归档父包 joint 损坏 / 不可读 → 同样 fail-closed（parent_joint_unreadable）；父包活动在场或未收录（如可选子包未纳入结论）→ 不冻结。冻结子包的以下入口同源阻断并给恢复指引「保留历史交付（轮次已纳入父包归档联合结论）；后续需求另立新变更或经父包修订版新建子包」：reopenStage（经 invalidateReopenedRound，含级联 stale 到 execute 的任意阶段重开）、invalidateChildDeliveryRound、issueChildDeliveryRound 新轮次签发、progress update-step / complete-stage（含 --force）对 brainstorm/plan/execute 阶段、flow start/approve/reject 收编写入；子包 archive 阶段推进与 run archive 照常兼容（父归档后子包继续正常归档）。与既有决策的差异：§7.7 残余 (c) 由「登记不阻断」改为「阻断」；父包活动时的重开语义不变（子包重开失效旧轮次、父包须重验）。
+
+## D-cli-entry-044@v1 已交付子包流程归属保护——flow 收编写状态前核对受管关系、真实流程身份与交付终态
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-015@v1
+锚点：src/flow.js
+最近确认：e4564e5d
+理由：新增 childFlowLaneAdmission(specBase, changeName, { cwd })（src/master-status.js，唯一来源）：identifyManagedRelation not_managed → 非受管放行（普通变更行为不变）；mixed_role / 归属损坏不可读 / 父清单不可用 / 未列入父 active → fail-closed；kind child 且 ownership roundState=delivered（含有效 deliveryRoundId）→ child_delivered_lane_frozen；进度库 execute 阶段 completed（完整流程已正式完成）→ child_run_path_completed；未交付骨架 / 在途（pending、invalidated 且 execute 未完成）→ 放行（合法未交付骨架仍可独立选择轻量或完整流程）。消费：flow start 的 adopt / 新建分支在写 flow-state 前按全部条件核验；resume 分支（flow-state 已在场）只核受管关系与身份（已交付轻量子包的重入恢复简报为既定恢复面，照常放行，其字段写入不改变交付身份）；flow approve / flow reject 在无 flow-state 时写入前同核。阻断文案给指引「已正式交付的子包不得收编改写流程归属；后续需求另立变更」。flow start 既有内联归属守卫改由该函数替代（单一来源）。
+
+## D-core-engine-107@v1 依赖阶段协议唯一来源——工具生命周期枚举、提案校验严格、消费侧保守生效不静默失效
+状态：implemented
+变更：2026-12-14-master-lifecycle
+原编号：D-016@v1
+锚点：src/delivery-canonical.js
+最近确认：e4564e5d
+理由：外部核查平台仓真实已批准 MASTER（active r1）：dependencies 四条均为 `phase: "build"`，T1/P1/P2/P3 均未交付时 `runMasterAdmission` 对 P2 child-deliver@execute 放行（P3 同理）。根因（C 实现 + B/C 契约 + 提案生成规范三处共同缺陷）：① 提案提示词只写 `dependencies[]`（`from`/`to`/`phase`）不约束取值，Agent 按自然语言写 `build`；② B 结构校验 `validateDeliveryStructure` 对 phase 缺失仅 warning、任意值不校验（合法 JSON 即通过并进入摘要与批准）；③ C 消费 `phaseMatches` 用 `ctx.phase === phase || action.includes(phase)` 字符串匹配——`build` 永不匹配即静默失效，`step`/`child`/`archive` 等值经 includes 前后缀碰撞造成误拦/漏拦（`step` 拦探索却放行交付、`child` 拦全部）；调用方漏传 phase 时同样静默放行；`next.js` 把全部依赖目标一律标「受阻」且不核验上游真实交付、并把受阻子包推荐为下一步。

@@ -7302,3 +7302,55 @@
 - 场景：B 步骤 3 CAS 失配的跨文件幂等对账 — Given C `submitApprovedPending` 成功（甚至 `pending` 已升 `active`），但 B 重取边界锁时 `expectedRevis；When 并发会话在步骤 1～3 间修改了 B 账本；Then B MUST 报 `revision_conflict` fail-closed 停止且 MUST NOT 静默覆盖；经 `reconcileHandoffWi
 全文：.sillyspec/changes/archive/2026-12-14-delivery-boundary-review/requirements.md#FR-03
 最近确认：c313d473
+
+## FR-core-engine-387 对批准的清单自动建包
+变更：2026-12-14-master-lifecycle
+状态：active
+摘要：确认并应用首版；不具备写入条件；单一写者与独立骨架复用
+依据决策：D-001@v1、D-002@v1、D-003@v1、D-004@v1、D-006@v1、D-008@v1、D-007@v2
+场景正文：
+- 场景：确认并应用首版 — Given B 已取得对应项目、父 ID、问题、修订号、摘要的明确拆分确认；When 登记待应用申请并独立保存匹配批准回执后，父包首次通过 brainstorm 末步原有门禁；Then CLI MUST 先校验全案去向、依赖、契约和目录，再为新子包生成含父引用的四件套，全部复核后发布正式关系，成功前 MUST NOT 标记阶段完成；brains
+- 场景：不具备写入条件 — Given 只有「继续」、批准对象不符、依赖成环、引用缺失、跨根、目录重名或归属冲突；When 预检或正式收口；Then CLI MUST 列出缺件或冲突，MUST NOT 创建子包、替换正式关系或靠跳过审批参数绕过核验；仅查看或预检 MUST NOT 建包。
+- 场景：单一写者与独立骨架复用 — Given master.json 的全部写操作与子包四件套骨架生成；When C 执行登记 pending、记录 intent、发布 active、撤回或建包；Then master.json MUST 由 src/master-manifest.js 唯一写（含 recordApplyIntent/publishApprove
+全文：.sillyspec/changes/archive/2026-12-14-master-lifecycle/requirements.md#FR-01
+最近确认：e4564e5d
+
+## FR-core-engine-388 父子变更阶段衔接
+变更：2026-12-14-master-lifecycle
+状态：active
+摘要：总体计划完成，子包只有骨架；独立选道和局部依赖；依赖阶段协议与静默失效防护（D-016@v1，外部核查 P0：平台仓已批准清单 phase=build）；真实入口与建议一致；补盖、进度命令及骨架收编
+依据决策：D-001@v1、D-002@v1、D-004@v1、D-005@v1、D-006@v1、D-008@v1、D-009@v1、D-010@v1、D-011@v1、D-013@v1、D-014@v1、D-015@v1、D-016@v1、D-007@v2
+场景正文：
+- 场景：总体计划完成，子包只有骨架 — Given 父包已正式关联清单，子包尚未开始；When 完成父包计划或跨会话查看；Then CLI MUST 列可启动子包、受阻步骤、原因及恢复位置，提示从子包 brainstorm 开始；MUST NOT 自动进入父包 execute、代用户启动子包
+- 场景：独立选道和局部依赖 — Given 子包可以走轻量或完整流程，部分依赖仅约束联验；When 开始设计、实施、交付或独立归档；Then CLI MUST 按声明的作用阶段核验前提，仅阻止受影响步骤；MUST NOT 强制全部子包走完整流程或等待父包先执行、归档。
+- 场景：依赖阶段协议与静默失效防护（D-016@v1，外部核查 P0：平台仓已批准清单 phase=build） — Given 已批准 master.json 的 dependencies[].phase 取值为工具生命周期阶段（brainstorm|plan|execute|archi；When 提案确认拆分与结构校验（新承诺面），或子包经完成门（brainstorm/plan/execute --done）、archive 入口、auto/burst/；Then 新提案与修订再提交 MUST 对 phase 缺失/非法值结构校验 error（MUST NOT 以合法 JSON 放行；提示词 MUST 写明取值与语义）；消
+- 场景：真实入口与建议一致 — Given 任一必需交付缺失、失败、重开、身份存疑或有影响该操作的待决差异；When 查询、显式启动、自动推进、合并步骤或恢复总体执行；Then CLI MUST 列明需补交的子包和证据，阻断尚不具备条件的联验；只读查询 MUST NOT 改阶段，全部必需交付有效且依赖满足才 MAY 在原有权限下进入总体
+- 场景：补盖、进度命令及骨架收编 — Given 关联变更缺少正式收尾，或子包尚在创建中；When 恢复补盖、自动选阶段、强制完成阶段、更新最后一步或轻量收编；Then CLI MUST 在写入前核验关系与准入，MUST NOT 强制误标完成或启动未发布子包；受管子包与关联父包的 execute MUST NOT 经 progr
+全文：.sillyspec/changes/archive/2026-12-14-master-lifecycle/requirements.md#FR-02
+最近确认：e4564e5d
+
+## FR-core-engine-389 并发保护与断点恢复
+变更：2026-12-14-master-lifecycle
+状态：active
+摘要：并发与写入中断；版本、ABA 与跨包契约；批准与清单不一致
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1、D-006@v1、D-008@v1、D-009@v1、D-007@v2
+场景正文：
+- 场景：并发与写入中断 — Given 同父并发申请、不同父争用同名子目录或应用中途失败；When 获取独占写权或同版重试；Then CLI MUST 重读版本，仅补归属和内容可证明的缺项；无法独占、版本变化、归属不明或在建骨架被修改时 MUST 停止并保留现场；已发布后恢复 MUST NOT
+- 场景：版本、ABA 与跨包契约 — Given 首次提交、首版 pending 被撤销后再提、已有 active 的修订提交、并发修订或 B 步骤 3 CAS 失配；When 调用 submitApprovedPending、cancelPendingRevision、inspectMasterRevision；Then 三项契约 MUST 与子包 B 逐字段、逐错误码一致：首次提交（maxSeenRevision === 0）要求 expectedRevision = 0, r
+- 场景：批准与清单不一致 — Given 已有独立批准回执但 master.json 丢失或损坏，或已生效清单失去批准依据；When 收口、恢复、推进或归档；Then CLI MUST 提示父 ID、可知版本和缺件，阻断相关写入并要求恢复匹配证据后复核，MUST NOT 当成首次申请、普通变更或从目录倒推关系。
+全文：.sillyspec/changes/archive/2026-12-14-master-lifecycle/requirements.md#FR-03
+最近确认：e4564e5d
+
+## FR-core-engine-390 联合证据与修订
+变更：2026-12-14-master-lifecycle
+状态：active
+摘要：当前有效父 QA 登记与证据集合派生匹配（D-013@v1，外部核查 P0）；联合验收真实 CLI 写入与归档；联合验收报告引用准入（D-012@v1，外部核查 P1-2）；修订获批增量应用与防误签；重复交付、重开和归档中断
+依据决策：D-001@v1、D-002@v1、D-004@v1、D-006@v1、D-009@v1、D-010@v1、D-012@v1、D-013@v1、D-007@v2
+场景正文：
+- 场景：当前有效父 QA 登记与证据集合派生匹配（D-013@v1，外部核查 P0） — Given 父包 execute QA pass 且联合验收已 accepted，之后经 register-stage-review 追加新的 execute QA 登记（；When 联验采集（collectAndAcceptJoint）、归档预检（verifyJointBeforeArchive 含 archive 阶段入口与崩溃补盖）、终；Then CLI MUST 以当前有效登记（marker ↔ run 目录 ↔ review.json 三件自洽，marker 在场即权威不回退目录扫描，审查身份 rev
+- 场景：联合验收真实 CLI 写入与归档 — Given 已正式关联父包执行 run execute --done 且 QA 与实测门通过；When 进入 completeStageGates；Then CLI MUST 自动调用 collectAndAcceptJoint 采集当前 master.json.active、全部必需子包真实终态与证据原字节 SHA
+- 场景：联合验收报告引用准入（D-012@v1，外部核查 P1-2） — Given 父包 execute QA 已 pass，父变更目录可能只有四件套（design/requirements/tasks/plan）而无独立联验报告，或存在带 f；When collectAndAcceptJoint / acceptJoint 锁内重验 / verifyJointBeforeArchive / 归档锁内重验；Then CLI MUST 只把带结构化 frontmatter（kind: joint-acceptance-report、schemaVersion、parentId
+- 场景：修订获批增量应用与防误签 — Given plan/execute 期间范围复评获批产生新 pending；When 审批当步完成或阶段收口兜底；Then CLI MUST 即时调用 applyApproved 增量应用（仅建新增子包、更新 active、保留旧证据、按依赖传播失效受影响联验）并在传入 comple
+- 场景：重复交付、重开和归档中断 — Given 同路径证据变更、重开后重新完成，或移动目录后中断；When 联验或恢复注销；Then CLI MUST 重新核验交付轮次、证据内容摘要及版本，旧结论失效时 MUST NOT 补注销；子包重开（含级联置 execute stale）MUST 同步将
+全文：.sillyspec/changes/archive/2026-12-14-master-lifecycle/requirements.md#FR-04
+最近确认：e4564e5d
