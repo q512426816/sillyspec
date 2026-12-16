@@ -43,3 +43,9 @@ Wave 10 外部复核真实 CLI 复现：`inferParentChange` 只看子包交付�
 
 ## 测试 harness 代跑外部命令禁止「catch 吞异常 + 固定写成功标记」——证据必须反映真实退出码，且嵌套 runner 的环境变量会让输出静默为空
 Wave 10 外部复核：e2e harness 冒烟 `execFileSync(node --test)` 被 `catch {}` 吞掉后固定写 `exit=0` 作为 `--acceptance agent --evidence` 证据——冒烟失败/零测试/spawn 异常仍生成"成功证据"并继续 flow done，实测门被证据伪造绕过。深挖：harness 自身在 `node --test` 内运行时继承 `NODE_TEST_CONTEXT=child-v8`，子进程 stdout 为空（走内部序列化通道），任何「解析输出计数」的断言都会静默失效——原实现的 catch 正因此从未暴露。另：Node 把「文件成功加载」本身计为 1 个 pass，runner 的 `tests` 计数单边不可信，零用例文件要靠源码注册判定（且先剥离注释）。规避：证据生成函数 fail-closed（exit≠0 / 零用例 / 解析不到计数 / 不可读 / 异常一律 throw 不写成功证据）；代跑子进程时从 env 副本剔除 `NODE_TEST_CONTEXT`；测试未执行/失败/异常时禁止生成成功证据。（来源：2026-12-14-master-lifecycle task-28）
+
+## 验收文档引用的每个数字都要有可独立复核的落盘证据——口头观测、错位文件名、无命令回显都会被独立 QA 抓出
+Wave 5 父包最终复验的独立 QA 一次报 3 条同根因 P2：①「git status 前后 25→25」只存在于主会话命令输出未落日志，QA 复核时已是 26（他会话持续改动）无法独立复验；②「54 行逐字一致」的证据文件名给错（QA 比对到错位截取文件得出 54 vs 44）；③「13 文件 139/139」日志只有汇总行无命令与文件清单回显。同根因：验收时把「我看到了」当「可复核」。规避：每个引用数字旁写明证据文件名，命令回显/清单补落盘（如 `<名>-mod-files.txt`），前后计数类观测当场写入日志或文档并注明观测时点与「他会话持续改动相容」；给独立审查的材料包路径逐个 `ls` 核对存在再派单。（来源：2026-12-14-capability-trigger-master-governance task-05）
+
+## 真实 Agent 采样的派单边界要区分「Agent 产物面」与「CLI 写者面」——把提案文件也禁掉会把正例采成部分样本
+w4pos 正例首轮 429 中断，Wave 5 补采时派单写「不要手写任何 delivery-*.json / master*.json / MASTER.md」——`delivery-proposal.json` 按 B 设计是 Agent 合法产物面，被禁后 Agent 只能 `--wait` 口头建议拆分，CLI 因无提案不挂起专属确认，第一段只成部分样本。同根因：边界表述按文件名通配而非按写者归属。规避：派单明确「Agent 可写 delivery-proposal.json 与四件套/联验报告等产物面；delivery-boundary.json / master*.json / MASTER.md / 子包目录是 CLI 写者面禁止」；正例完整触发段=识别三条件 → 提案落盘 → CLI 挂起 pendingQuestion 打印受控 approve token → 批准前零子包，四段缺一即部分样本。（来源：2026-12-14-capability-trigger-master-governance task-05）
