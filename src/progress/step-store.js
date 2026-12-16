@@ -61,7 +61,7 @@ export function assertProgressAdmission({ cwd, specBase: sbArg = null, changeNam
   }
   const summary = inspectMaster(parentId, null, { specBase, cwd, project });
   const action = childId ? (stageName === 'execute' ? 'child-deliver' : 'child-step') : 'parent-step';
-  const adm = checkAdmission(summary, action, { changeDir: summary.changeDir, childId, phase: stageName });
+  const adm = checkAdmission(summary, action, { changeDir: summary.changeDir, childId, phase: stageName, enforceSkeletonGate: true });
   if (!adm.allowed) return { managed: true, allowed: false, reasons: adm.reasons, next: adm.next };
   return { managed: true, allowed: true, reasons: [], next: '' };
 }

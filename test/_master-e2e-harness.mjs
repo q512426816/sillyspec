@@ -183,6 +183,61 @@ export async function driveRunStage(repo, pm, cn, stage, { maxIter = 30 } = {}) 
   return { ok: false, reason: 'max-iter', out: r.out }
 }
 
+/**
+ * 真实跑子包测试并写冒烟证据（Wave 10 / D-019@v1）：证据文件记录真实退出码、`tests/pass/fail` 解析值与 stdout/stderr 尾部；
+ * exit≠0 / 零测试 / 解析不到测试计数 / spawn 异常一律 throw——不生成成功证据、不继续 flow done（不跳过、不削弱既有实测门）。
+ * 返回证据文件路径（仅通过时）。
+ */
+export function runSmokeEvidence(repo, { testFile, child, cwd = repo.cwd }) {
+  const smoke = join(tmpdir(), `smoke-${child}-${process.pid}.log`)
+  let exitCode = 0
+  let stdout = ''
+  let stderr = ''
+  let spawnError = null
+  // 嵌套 node --test（本 harness 自身在测试 runner 内运行）时继承的 NODE_TEST_CONTEXT=child-v8 会让子进程 stdout 为空
+  //（走内部序列化通道）——原实现 catch 后固定 exit=0 正因此从未暴露输出缺失；剔除后子进程按 spec/TAP reporter 正常输出汇总行
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  try {
+    stdout = String(execFileSync(process.execPath, ['--test', testFile], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env }) || '')
+  } catch (e) {
+    exitCode = typeof e.status === 'number' ? e.status : (typeof e.code === 'number' ? e.code : 1)
+    stdout = String(e.stdout || '')
+    stderr = String(e.stderr || '')
+    spawnError = e.message || String(e)
+  }
+  // node --test 汇总行：spec reporter「ℹ tests N」/ TAP「# tests N」两种形态兼容
+  const num = (re) => { const m = re.exec(stdout) || re.exec(stderr); return m ? Number(m[1]) : null }
+  const tests = num(/(?:ℹ|#)\s*tests\s+(\d+)/)
+  const pass = num(/(?:ℹ|#)\s*pass\s+(\d+)/)
+  const fail = num(/(?:ℹ|#)\s*fail\s+(\d+)/)
+  // 零用例静态判定：Node 把「文件成功加载」本身计为 1 个 pass（reporter 层区分不了文件级与用例级），
+  // 源码未注册任何 test/it/describe 用例即视为测试未执行——不信 runner 的 tests 计数单边。
+  // 先剥离块注释/行注释再判定（Stage Review P2-4：注释里的 `test(` 不得冒充用例注册）
+  let srcRegistered = null
+  try {
+    const src = readFileSync(join(cwd, testFile), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    srcRegistered = /\b(?:test|it|describe)\s*\(/.test(src)
+  } catch { srcRegistered = null }
+  const ok = exitCode === 0 && srcRegistered === true && tests !== null && tests > 0 && fail === 0
+  writeFileSync(smoke, [
+    `node --test ${testFile}`,
+    `exit=${exitCode}`,
+    `tests=${tests ?? 'unknown'} pass=${pass ?? 'unknown'} fail=${fail ?? 'unknown'}`,
+    `source_registers_cases=${srcRegistered === null ? 'unreadable' : srcRegistered}`,
+    `verdict=${ok ? 'PASS' : 'FAIL'}`,
+    '',
+    stdout.slice(-4000),
+    stderr ? `\n[stderr]\n${stderr.slice(-2000)}` : '',
+    spawnError ? `\n[error]\n${spawnError}` : '',
+  ].join('\n'))
+  if (!ok) {
+    const why = srcRegistered === false ? '测试文件未注册任何 test/it/describe 用例（零测试，测试未执行）' : srcRegistered === null ? '测试文件不可读' : `exit=${exitCode} tests=${tests} fail=${fail}`
+    throw new Error(`子包冒烟测试未通过（${why}）——测试未执行/失败/异常时禁止生成成功证据并继续 flow done：${testFile}\n证据：${smoke}\n${(stdout + stderr).slice(-1200)}`)
+  }
+  return smoke
+}
+
 /** 子包走 run 完整路径交付：brainstorm → plan → execute --done（CLI 签发 deliveryRoundId）。 */
 export async function deliverChildFull(repo, pm, child, { fn = 'sub', testFile = 'test/sub.test.mjs', expr = 'a - b', expected = -1, fr = { title: 'sub 导出', then: '必须返回差值', testName: 'sub 返回差值' } } = {}) {
   fillChildBrainstormSpec(repo, child, { fn, testFile, fr })
@@ -244,9 +299,7 @@ export async function deliverChildLightweight(repo, child, { fn = 'multiply', te
   } else {
     writeChildCode(repo, { fn, testFile, expr, expected, testName: fr.testName, change: child })
   }
-  const smoke = join(tmpdir(), `smoke-${child}-${process.pid}.log`)
-  try { execFileSync(process.execPath, ['--test', testFile], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) } catch { /* 记录用 */ }
-  writeFileSync(smoke, `node --test ${testFile}\nexit=0\n`)
+  const smoke = runSmokeEvidence(repo, { testFile, child })
   r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke])
   if (r.status === 0) return JSON.parse(readFileSync(join(specBase, 'changes', 'archive', child, 'master-ownership.json'), 'utf8'))
   if (!/review\.json/.test(r.out)) throw new Error('flow done 阻断于非评审子步：' + r.out.split('\n').filter((l) => /❌|⛔/.test(l)).slice(0, 6).join(' | '))

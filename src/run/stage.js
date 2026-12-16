@@ -59,7 +59,11 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
   if (!transition.allowed) {
     console.error(`❌ 阶段转换不允许: ${prevStage || '(起始)'} → ${stageName}`)
     console.error(`   原因: ${transition.reason}`)
-    console.error(`   提示: 使用 --skip-approval 绕过（需明确意图）`)
+    if (stageName === 'brainstorm' && ['plan', 'execute', 'archive'].includes(prevStage)) {
+      console.error(`   提示：若为受管骨架子包误入 ${prevStage}，运行 sillyspec run brainstorm --change ${changeName || '<变更名>'} 将自动安全回退误入阶段（无需手动 reset 真实变更）`)
+    } else {
+      console.error(`   提示: 使用 --skip-approval 绕过（需明确意图）`)
+    }
     if (!skipApproval) {
       process.exit(1)
     }

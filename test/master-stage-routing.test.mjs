@@ -21,7 +21,7 @@ import {
 } from '../src/run/gates.js'
 import { validateMasterSync } from '../src/stage-contract.js'
 import { detectNextStep } from '../src/run/next.js'
-import { writeJointReport } from './_master-test-helpers.mjs'
+import { writeJointReport, seedChildBrainstormCompleted } from './_master-test-helpers.mjs'
 
 let seq = 0
 function tmpSpec() { return mkdtempSync(join(tmpdir(), `master-rt-${randomBytes(4).toString('hex')}-`)) }
@@ -228,6 +228,11 @@ test('C-R4 runMasterAdmission 识别父子/冻结与普通零干预', async () =
     await setupActive(specBase, parentId, project, [dir])
     const parentAdm = await runMasterAdmission({ cwd: specBase, changeName: parentId, specBase, action: 'parent-step', phase: 'plan' })
     assert.equal(parentAdm.managed, true); assert.equal(parentAdm.allowed, true, JSON.stringify(parentAdm))
+    // Wave 9 / D-017@v1：受管骨架子包未完成 brainstorm → run 入口准入写前同源阻断
+    const childAdm0 = await runMasterAdmission({ cwd: specBase, changeName: dir, specBase, action: 'child-step', phase: 'execute' })
+    assert.equal(childAdm0.managed, true); assert.equal(childAdm0.allowed, false)
+    assert.ok(childAdm0.reasons.includes(`child_brainstorm_incomplete:${dir}`), JSON.stringify(childAdm0.reasons))
+    await seedChildBrainstormCompleted(specBase, dir)
     const childAdm = await runMasterAdmission({ cwd: specBase, changeName: dir, specBase, action: 'child-step', phase: 'execute' })
     assert.equal(childAdm.managed, true); assert.equal(childAdm.allowed, true, JSON.stringify(childAdm))
     // 冻结命中子包 c-1

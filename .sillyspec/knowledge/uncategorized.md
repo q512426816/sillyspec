@@ -17,6 +17,7 @@ MASTER 自动建包写出的子包 design.md 是 brainstorm 风格占位（`gene
 
 ## 父包身份识别分散多入口必被快路径绕过——受管关系识别要单源并覆盖"证据在别处"
 归档链外层快路径只看本目录 master.json/approvals/ownership，子包全部归档后归属证据只剩 `changes/archive/*/master-ownership.json`，父包清单被移走即被当普通变更归档（外部核查 P0-1 真实复现）。规避：唯一识别源按三源三态（清单 / 独立回执 / 活动+归档子包归属）分类，外层快路径与内层守卫、自愈、崩溃补盖、progress 旁路全部同源消费；归档扫描用目录名集合指纹缓存避免普通变更全量扫历史；识别只阻断不写盘、禁止从目录反向重建批准关系。（来源：2026-12-14-master-lifecycle task-09）
+变体复潮（Wave 9 / task-23、task-26）：`next` 自写「目录字典序 + 文件存在性」代替真实归属与阶段——子包目录名排在父包前即劫持顶层推荐、骨架子包被「有 tasks.md 缺 plan.md → run plan」；ownership 损坏/缺失时回落普通变更推断。规避同根因：目标分类走 `identifyManagedRelation` + 活跃父包 active.children 成员扫描唯一来源，归属异常一律 fail-closed 无 `nextCommand`，阶段取进度库真实状态。（来源：2026-12-14-master-lifecycle task-26）
 
 ## 「无 X 诚实降级」契约测试在 X 物理落地后必然陈旧——真实 CLI 子进程看得见新模块
 B 侧测试以「无 C 时 handoff=pending_c_apply」为断言，但用真实 CLI 子进程驱动时 C（master-manifest.js）已在仓内，阶段门迁移直接走 submitted_to_master。同类：注释锚点被真实调用替换、文案被新决策改写。校准模式：接受两形态并按形态断言各自证据（submitted 时必有 C 真实回执且 approvalRef 来自 C；pending_c_apply 时零建包），"缺席"形态改经 moduleUrl 隔离的进程内用例覆盖；源码文本级锚点断言指向真实调用而非注释。（来源：2026-12-14-master-lifecycle task-12/13）
@@ -29,9 +30,16 @@ task-07 把归档守卫统一到 archiveChangeDirectory/runArchiveChain/flow 归
 
 ## worktree overlay 会把并行会话的共享文件脏面留在 worktree 工作区——文件级 pathspec 提交必然夹带
 `sillyspec worktree create` 的 baseline checkpoint 只收录非本变更声明文件；本变更声明的共享文件（如 src/flow.js）的他会话脏面被原样留在 worktree 工作区「待本变更提交」——`wt-commit -- src/flow.js` 按文件提交时整段夹带（Wave 7 task-16 实证：cmdFlowDone 区 17 行并行 hunk 入了本包提交）。规避：共享文件提交前 `git -C <wt> diff <基线> -- <file>` 逐 hunk 核对归属；已夹带的用「还原基线 + 只应用本包 hunk 补丁 + 新提交纠正」而非 amend。
+二次复潮（Wave 9 / task-23→task-26 审查 P2-1）：`src/index.js` 的 `worktree meta --set-base` 两个 hunk（坑 2026-11-23 他会话在途改动）随 task-23 提交 9851ffab 整段夹带进本包分支，直到 Stage Review 独立审查才抓出——「提交前逐 hunk 核对」靠人记不住。规避补强：本变更声明文件在 worktree 内提交前，固定跑 `git -C <wt> diff <基线> -- <file> | grep '^@@'` 数 hunk 与本任务声明面对账，多出的 hunk 一律先判归属；已夹带且分支已有下游提交时不改写历史，改为落地时按 hunk 归属分离（本包 hunk 入 main、他人 hunk 留在工作区脏面）。（来源：2026-12-14-master-lifecycle task-26）
 
 ## 「结构上接受、运行时不消费」的契约字段必静默失效——自由标量字段必须要么有取值协议、要么消费侧 fail-closed
 MASTER 依赖 `dependencies[].phase` 提案提示词只写字段名、B 结构校验对缺失仅 warning 且不校验取值，C 消费用 `ctx.phase === phase || action.includes(phase)` 字符串匹配——平台仓真实已批准清单写 `build`（Agent 按自然语义写业务阶段词）执行期永不匹配，上游未交付时下游实施阶段直接放行；`step`/`child` 等值经 includes 碰撞误拦/漏拦；漏传 phase 放行；next 把全部依赖目标标受阻且推荐受阻子包。规避：工具自有协议字段用冻结枚举（DEPENDENCY_PHASES = 工具生命周期阶段，不枚举业务词/同义词表），提案校验缺失/非法一律 error，消费侧单一来源（dependencyAppliesToStage）对缺失/非法按全阶段保守生效并留诊断码与重提案指引，调用方漏传参数亦 fail-closed；既有批准不改写（摘要零变化），收窄语义走重提案+修订批准。
 
 ## 归档入口/消费入口清单要按「谁会消费这个字段/谁会移动目录」盘点而不是按命令名
 Wave 7 自查发现 quick 轻归档通道 liteArchiveChange 绕过统一归档守卫；Wave 8 外部核查发现 next.js 自写一套依赖受阻判定（不核上游交付）。同根因：新增入口时按「主流程命令名」盘点漏掉旁路通道（quick/flow/auto/progress/next）。规避：改契约字段时 grep 全部读写点（`phase`/`dependencies`/`renameSync.*archive`），每个消费点要么改走单一来源函数、要么显式声明不消费并留注释。
+
+## 编排器「下一步」推荐不能只看被编排对象——父包自身阶段优先于子包推荐
+Wave 10 外部复核真实 CLI 复现：`inferParentChange` 只看子包交付状态、不读父包自身进度——父包 brainstorm 自动建包后 plan=pending 时 `next --change <父包>` 直接推荐子包 brainstorm，`--apply` 真把子包启动了（父包计划未写就转入子包）；execute 已 completed 还在推荐联验；可选子包未交付阻塞父包联验推荐。同根因：推荐器的输入面只有「被编排对象的状态」，缺「编排器自身在流程中的位置」。规避：推荐前先读自身真实进度库阶段（brainstorm 重开态/plan 未完成→推荐自身、execute completed→推荐归档），再按 required 子集判被编排对象；显式指定被编排对象的入口不受约束（保留提前探索能力，不加全局串行）；无进度行的历史形态保持既有行为。（来源：2026-12-14-master-lifecycle task-27）
+
+## 测试 harness 代跑外部命令禁止「catch 吞异常 + 固定写成功标记」——证据必须反映真实退出码，且嵌套 runner 的环境变量会让输出静默为空
+Wave 10 外部复核：e2e harness 冒烟 `execFileSync(node --test)` 被 `catch {}` 吞掉后固定写 `exit=0` 作为 `--acceptance agent --evidence` 证据——冒烟失败/零测试/spawn 异常仍生成"成功证据"并继续 flow done，实测门被证据伪造绕过。深挖：harness 自身在 `node --test` 内运行时继承 `NODE_TEST_CONTEXT=child-v8`，子进程 stdout 为空（走内部序列化通道），任何「解析输出计数」的断言都会静默失效——原实现的 catch 正因此从未暴露。另：Node 把「文件成功加载」本身计为 1 个 pass，runner 的 `tests` 计数单边不可信，零用例文件要靠源码注册判定（且先剥离注释）。规避：证据生成函数 fail-closed（exit≠0 / 零用例 / 解析不到计数 / 不可读 / 异常一律 throw 不写成功证据）；代跑子进程时从 env 副本剔除 `NODE_TEST_CONTEXT`；测试未执行/失败/异常时禁止生成成功证据。（来源：2026-12-14-master-lifecycle task-28）

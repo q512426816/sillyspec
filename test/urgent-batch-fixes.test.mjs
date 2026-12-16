@@ -155,14 +155,16 @@ console.log('\n=== ⑤ modules resolve --json 走顶层 json 变量 ===')
 }
 
 console.log('\n=== ⑥ ESM 路径：next --apply 与 binSelf ===')
-console.log('--- ⑥a next --apply 不再 __dirname 崩溃 ---')
+console.log('--- ⑥a next --apply 空仓目标不明确 → 拒绝代跑且不再 __dirname 崩溃（Wave 9 / D-017@v1） ---')
 {
   const d = mkdtempSync(join(tmpdir(), 'ub-next-apply-'))
   try {
     execSync('git init -q', { cwd: d, stdio: 'pipe' })
     const r = runCLI(['--dir', d, 'next', '--apply'], { cwd: d })
     assert(!r.combined.includes('__dirname'), `无 __dirname ReferenceError（输出 ${JSON.stringify(r.combined.slice(0, 120))}）`)
-    assert(r.combined.includes('代跑'), '进入子进程代跑分支')
+    // Wave 9：空仓无结构化 nextCommand（init/scan 展示串含中文且目标不明确）——不得切分展示串代跑
+    assert(r.status !== 0 && r.combined.includes('拒绝代跑') && /ambiguous|目标不明确/.test(r.combined), `目标不明确必须拒绝代跑（输出 ${JSON.stringify(r.combined.slice(0, 160))}）`)
+    assert(!r.combined.includes('代跑：sillyspec'), '不得从含中文展示串切分后 spawn')
   } finally { rmSync(d, { recursive: true, force: true }) }
 }
 console.log('--- ⑥b binSelf 指向真实存在的 CLI 入口 ---')

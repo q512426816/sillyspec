@@ -1583,6 +1583,8 @@ export async function runMasterAdmission({ cwd, changeName, specBase: specBaseAr
     childId: childId || (ctx && ctx.childId) || null,
     phase: phase || (ctx && ctx.phase) || null,
     project,
+    // Wave 9 / D-017@v1：真实入口统一启用受管骨架阶段准入（checkAdmission 同源判定）
+    enforceSkeletonGate: true,
   })
   return { managed: true, parentId, childId, action: act, summary, ...adm }
 }

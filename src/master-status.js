@@ -344,7 +344,8 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
   const flowState = baseDir ? readFlowState(baseDir) : null
   const progress = readProgressFacts(specBase, dir)
   const tasks = readTasksFacts(baseDir)
-  const own = readOwnershipFrom(baseDir)
+  // Wave 9 / D-017@v1：活动/归档目录均缺失（目录缺失子包）时不得对 null 调 path.join 抛错——fail-closed 仍按缺归属处理
+  const own = baseDir ? readOwnershipFrom(baseDir) : { exists: false, record: null, reason: 'missing' }
   const ownership = own.record
   const ownershipIssue = own.exists && !own.record ? `master-ownership.json 损坏（${own.reason}）` : (!own.exists ? '缺 master-ownership.json' : null)
   // execute QA：活动子包以当前有效登记为准（Wave 7 对抗审查 P2-E：与终写守卫同源——marker 回拨/指向他人评审/类型错误在入口即不计 pass，
@@ -519,6 +520,53 @@ function effectiveStageOf(action, ctx) {
   return ACTION_IMPLIED_STAGE[String(action)] ?? null
 }
 
+/**
+ * Wave 9 / D-017@v1：受管骨架子包（未完成 brainstorm）判定唯一来源。
+ * 未交付、无 flow-state（合法轻量收编保留）且进度库 brainstorm 阶段非 completed（无进度行亦为 true）。
+ * 消费：checkAdmission（child-step@plan / child-deliver@execute / child-archive@archive）、next 与 run 入口同源。
+ */
+export function isChildBrainstormIncomplete(child) {
+  if (!child || child.delivered) return false
+  // 已签发 delivered 轮次（合法格式 + 归属身份未冲突）不属骨架（C-E11 手工签发轮次夹具兼容）
+  if (child.roundState === 'delivered' && typeof child.deliveryRoundId === 'string' && /^r\d+-[0-9a-f]{8}$/.test(child.deliveryRoundId) && child.identityOk !== false) return false
+  if (child.flowStatePresent) return false
+  const sts = child.progress && Array.isArray(child.progress.stages) ? child.progress.stages : []
+  const bs = sts.find((s) => s && s.stage === 'brainstorm')
+  return !(bs && bs.status === 'completed')
+}
+
+/**
+ * Wave 9 / D-017@v1：扫描活跃父包 master.json active.children，判断目录是否被列为其受管子包（只读）。
+ * 用于 ownership 缺失/损坏时仍识别「受管子包」身份（fail-closed，不因缺归属文件误当普通变更）。
+ */
+/** 受管骨架特征（变更目录 design.md 含 CLI 生成标记）——ownership 缺失且父包不可读时用于 fail-closed 识别，避免误当普通变更。 */
+export function isManagedSkeletonScaffold(changeDir) {
+  try {
+    const p = join(changeDir, 'design.md')
+    if (!existsSync(p)) return false
+    const t = readFileSync(p, 'utf8').slice(0, 4000)
+    return /generated_by:\s*sillyspec-master-apply/.test(t) || /<!--SKELETON:TODO/.test(t)
+  } catch { return false }
+}
+
+export function findActiveParentChildEntry(specBase, childDirName) {
+  const changesRoot = join(specBase, 'changes')
+  if (!existsSync(changesRoot)) return null
+  let entries = []
+  try { entries = readdirSync(changesRoot, { withFileTypes: true }) } catch { return null }
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name === 'archive') continue
+    const mp = join(changesRoot, e.name, 'master.json')
+    if (!existsSync(mp)) continue
+    try {
+      const m = JSON.parse(readFileSync(mp, 'utf8'))
+      const ch = (Array.isArray(m && m.active && m.active.children) ? m.active.children : []).find((c) => String(c && c.dir) === String(childDirName))
+      if (ch) return { parentId: e.name, childId: String(ch.id ?? '') }
+    } catch { /* skip corrupt parent */ }
+  }
+  return null
+}
+
 /** 依赖阶段诊断（随 inspectMaster 下发，供 next/展示同源）：缺失与非法值按全阶段保守生效并留码；上游不可归属到子包（父包自身交付项）留 dependency_owner_unresolved（无交付判定源，不静默）。 */
 function dependencyDiagnosticsOf(active) {
   const out = []
@@ -634,13 +682,22 @@ export function checkAdmission(summary, action, ctx = {}) {
     const targetKey = ctx.childId || ctx.childDir || ctx.changeName || null
     if (active && targetKey) {
       const child = (summary.children || []).find((c) => c.childId === String(targetKey) || c.dir === String(targetKey))
-      if (!child && act === 'child-archive') {
-        // 终轮审查 P2-1：归属指向父包却不在 active 清单（orphan）的子包归档入口即阻断，零副作用（不等终写守卫）
+      if (!child) {
+        // 归属指向父包却不在 active 清单（orphan/错位归属）——全部 child-* 动作（含 plan/execute 入口）fail-closed 阻断
         const orphan = (summary.relationConflicts || []).find((r) => r.includes(String(ctx.changeName || targetKey)))
         reasons.push(orphan || `child_not_in_active:${String(targetKey)}`)
-        nextParts.push(`子包 ${String(targetKey)} 的归属指向父包 ${summary.parentId} 但不在其 active 清单（orphan/错位归属）——禁止归档，先核实父包关系账本`)
+        nextParts.push(`子包 ${String(targetKey)} 的归属指向父包 ${summary.parentId} 但不在其 active 清单（orphan/错位归属）——禁止${act === 'child-archive' ? '归档' : '推进'}，先核实父包关系账本`)
       }
       if (child) {
+        const effStage = effectiveStageOf(act, ctx)
+        // Wave 9 / D-017@v1：受管骨架子包（未完成 brainstorm）禁止直接进入 plan/execute/archive（同源判定；
+        // child-start/flow 收编与 brainstorm 阶段不受限；flowStatePresent 轻量子包合法收编保留）。
+        // 仅真实入口（runMasterAdmission / next / step-store / 完成门）传 ctx.enforceSkeletonGate:true；
+        // 内部逻辑级调用保持原有语义以免影响既有依赖/冻结单测（新规则由真实入口与新增用例覆盖）。
+        if (ctx && ctx.enforceSkeletonGate === true && ['child-step', 'child-deliver', 'child-archive'].includes(act) && ['plan', 'execute', 'archive'].includes(effStage) && isChildBrainstormIncomplete(child)) {
+          reasons.push(`child_brainstorm_incomplete:${child.dir}`)
+          nextParts.push(`子包 ${child.dir} 仍是受管骨架（尚未完成 brainstorm，进度库无 completed 的 brainstorm 阶段）——禁止直接进入 ${effStage}；请先运行 sillyspec run brainstorm --change ${child.dir}（若曾误入 plan 且该阶段无已完成步骤，该命令会自动回退误入阶段，无需手动 reset）`)
+        }
         // 受管子包归档入口前置核验（对抗审查 P2-1）：须已签发有效 delivered 轮次，避免实测门/决策蒸馏在终写守卫前产生副作用
         if (act === 'child-archive' && (child.roundState !== 'delivered' || !child.deliveryRoundId || child.identityOk === false)) {
           reasons.push(`child_round_not_delivered:${child.dir}`)
@@ -653,7 +710,6 @@ export function checkAdmission(summary, action, ctx = {}) {
           nextParts.push(`完整子包 ${child.dir} 当前 execute QA 登记无效或未 pass：${(child.blockers || []).filter((b) => /QA/.test(b)).join('；') || '缺 execute QA review.json'}——禁止归档，先经 register-stage-review 核实当前登记`)
         }
         const targetChildId = child.childId
-        const effStage = effectiveStageOf(act, ctx)
         for (const d of active.dependencies || []) {
           if (!dependencyAppliesToStage(d, effStage)) continue
           const toOwner = childOwnerOfNode(active, d.to)

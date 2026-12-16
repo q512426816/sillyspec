@@ -1394,28 +1394,50 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
     case 'next': {
       // 项目状态探测（2026-08-21 审计第二批 G7/G8）：吸收 continue/resume 两个 skill 的
       // 手工探测表（文件存在性状态机），一条命令输出「状态 + 下一步命令 + 依据」。
-      // 纯 fs 零 token；活跃进度的权威状态仍归 progress show，本命令管无活跃进度时反推。
-      // --apply（P2，noai-ir-roadmap §5）：建议是本 CLI 命令形态时直接代跑（恢复链 noAI——
-      // 只建议不执行让 agent 当转述员）；非 CLI 命令形态的建议（自由文本）不代跑。
+      // Wave 9 / D-017@v1：--change 精准定位指定变更；结构化 nextCommand.argv 与展示文本分离；
+      // --apply 仅按结构化参数代跑（禁止切分含中文解释的展示串），目标不明确/不存在/准入未满足时拒绝代跑。
+      const nxEqArg = args.find((a) => typeof a === 'string' && a.startsWith('--change='));
+      const nxCi = args.indexOf('--change');
+      const nxChangeRaw = nxEqArg
+        ? String(nxEqArg.slice('--change='.length)).trim() || null
+        : (nxCi >= 0 && args[nxCi + 1] && !String(args[nxCi + 1]).startsWith('--') ? String(args[nxCi + 1]).trim() : null);
+      if ((nxCi >= 0 || nxEqArg) && !nxChangeRaw) {
+        console.error('用法: sillyspec next [--change <变更名>] [--apply] [--json]');
+        process.exit(2);
+      }
+      if (nxChangeRaw) assertSafeChangeName(nxChangeRaw, '--change 变更名');
       const { detectNextStep } = await import('./run/next.js');
-      const nxResult = detectNextStep({ cwd: dir, specDir });
+      const nxResult = detectNextStep({ cwd: dir, specDir, change: nxChangeRaw });
       if (args.includes('--apply')) {
-        const m = String(nxResult.next || '').match(/^sillyspec\s+(.+)$/);
-        if (!m) {
-          console.error(`❌ next --apply：建议不是可代跑的 CLI 命令形态（实得「${nxResult.next}」）——按建议手动执行`);
+        if (nxResult.targetMissing) {
+          console.error(`❌ next --apply 拒绝代跑：${nxResult.state}——不自动执行任意变更`);
           process.exit(2);
         }
-        const childArgs = m[1].trim().split(/\s+/);
-        console.log(`🤖 next --apply 代跑：sillyspec ${childArgs.join(' ')}\n`);
+        if (nxResult.ambiguous) {
+          console.error(`❌ next --apply 拒绝代跑：${nxResult.state}——${nxResult.next}`);
+          process.exit(2);
+        }
+        const nxArgv = nxResult.nextCommand && Array.isArray(nxResult.nextCommand.argv) ? nxResult.nextCommand.argv : null;
+        if (!nxArgv || nxArgv.length === 0) {
+          console.error(`❌ next --apply 拒绝代跑（${nxResult.applyBlockedReason || 'no_structured_command'}）：${nxResult.next}`);
+          process.exit(2);
+        }
+        console.log(`🤖 next --apply 代跑：sillyspec ${nxArgv.join(' ')}\n`);
         const { spawnSync } = await import('node:child_process');
         const { fileURLToPath } = await import('node:url');
         // ESM 无 __dirname（ql-20260911-029：此处曾直接引用，--apply 常态路径必 ReferenceError）
-        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/sillyspec.js', import.meta.url)), '--dir', dir, ...childArgs], { stdio: 'inherit', windowsHide: true });
+        const r = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/sillyspec.js', import.meta.url)), '--dir', dir, ...nxArgv], { stdio: 'inherit', windowsHide: true });
         process.exit(r.status === null ? 1 : r.status);
       }
       if (json) {
         console.log(JSON.stringify({ command: 'next', ...nxResult }, null, 2));
+        if (nxResult.targetMissing) process.exit(2);
         break;
+      }
+      if (nxResult.targetMissing) {
+        console.error(`❌ ${nxResult.state}`);
+        console.error(`   ${nxResult.next}`);
+        process.exit(2);
       }
       console.log('🤖 SillySpec 状态探测');
       console.log(`   状态：${nxResult.state}`);

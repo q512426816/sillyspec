@@ -24,3 +24,29 @@ export function writeJointReport(specBase, parentId, { cwd = specBase, project =
   writeFileSync(p, jointReportMd(parentId, master.active.revision, master.active.digest, children, verdict))
   return p
 }
+
+/** Wave 9 / D-017@v1 测试助手：为受管子包种入真实进度库某阶段状态（默认 in-progress；completed 用 true）。 */
+export async function seedChildStageCompleted(specBase, dirName, stageName, status = 'completed') {
+  const { ProgressManager } = await import('../src/progress.js')
+  const pm = new ProgressManager({ specDir: specBase })
+  let prog = pm.read(specBase, dirName)
+  if (!prog) prog = await pm.initChange(specBase, dirName)
+  prog.stages = prog.stages || {}
+  for (const s of (Array.isArray(stageName) ? stageName : [stageName])) {
+    prog.stages[s] = { status, startedAt: '2026-09-01 00:00:00', completedAt: status === 'completed' ? '2026-09-01 00:01:00' : null, steps: [] }
+  }
+  pm._write(specBase, prog, dirName)
+  // Windows 句柄纪律：关闭并移出模块级 DB 池，避免临时目录 teardown rmSync EPERM（仅测试夹具）
+  try {
+    const dbPath = pm._runtimePath(specBase, 'sillyspec.db')
+    try { pm._ensureDB(specBase).close() } catch { /* ignore */ }
+    ProgressManager._dbPool.delete(dbPath)
+  } catch { /* ignore */ }
+  return prog
+}
+
+/** Wave 9 / D-017@v1 测试助手：为受管子包种入真实进度库 brainstorm=completed（不依赖文件存在性）。 */
+export async function seedChildBrainstormCompleted(specBase, dirName) {
+  return seedChildStageCompleted(specBase, dirName, 'brainstorm', 'completed')
+}
+

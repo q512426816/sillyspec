@@ -1185,6 +1185,39 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     }
   }
 
+  // Wave 9 / D-017@v1：受管骨架子包阶段准入写前拦截（同源 checkAdmission / identifyManagedRelation）——
+  // plan/execute/archive（非只读 --status）在任何 initChange / 进度写入 / worktree 副作用之前判定：
+  // managed && !allowed 一律 fail-closed 阻断（含骨架闸/归属损坏/冻结/依赖等），父包清单列名而缺 ownership 亦阻断。
+  if (['plan', 'execute', 'archive'].includes(stageName) && !isStatus) {
+    const skeletonTarget = changeName || (() => { try { return resolveChangeNameAuto(cwd, specRoot) } catch { return null } })()
+    if (skeletonTarget) {
+      try {
+        const { runMasterAdmission } = await import('./gates.js')
+        const { findActiveParentChildEntry } = await import('../master-status.js')
+        const { isManagedSkeletonScaffold } = await import('../master-status.js')
+        const adm = await runMasterAdmission({ cwd, changeName: skeletonTarget, specBase: specRoot, action: stageName === 'execute' ? 'child-deliver' : 'child-step', phase: stageName })
+        const member = adm.managed ? null : findActiveParentChildEntry(specRoot, skeletonTarget)
+        const parentArchivedMaster = Boolean(adm.parentId && existsSync(join(specRoot, 'changes', 'archive', String(adm.parentId), 'master.json')))
+        // 入口只拦骨架闸与归属/关系异常（dependency/freeze/轮次等既有门在阶段完成或后续专属守卫给精确原因与恢复语义）；
+        // parent_relation_lost 仅在父包归档正本在场（terminal freeze guard 会给精确冻结码）时让行，否则同样 fail-closed。
+        const isEntryBlockReason = (r) => r.startsWith('child_brainstorm_incomplete:') || r.startsWith('ownership_') || r.startsWith('child_ownership_') || r === 'master_defect:mixed_role' || r.startsWith('child_not_in_active:') || r.startsWith('orphan_child_ownership:') || (r.startsWith('master_defect:') && !(r === 'master_defect:parent_relation_lost' && parentArchivedMaster))
+        const admReasons = adm.managed && !adm.allowed ? (adm.reasons || []) : []
+        const entryBlockReasons = admReasons.filter(isEntryBlockReason)
+        const scaffoldNoOwner = !adm.managed && !member && isManagedSkeletonScaffold(join(specRoot, 'changes', skeletonTarget))
+        if (entryBlockReasons.length > 0 || member || scaffoldNoOwner) {
+          const reasons = entryBlockReasons.length > 0 ? entryBlockReasons : [`child_ownership_missing:${skeletonTarget}`]
+          console.error(`❌ 受管子包阶段准入未满足（${reasons.join('、')}）`)
+          console.error(`   ${entryBlockReasons.length > 0 ? (adm.next || '受管子包准入未满足') : (member ? `子包「${skeletonTarget}」在父包 ${member.parentId} active 清单中但缺 master-ownership.json——归属异常，禁止推进` : `目录「${skeletonTarget}」为受管骨架（design.md 含 CLI 生成标记）但缺 master-ownership.json 且父包不可归属——归属异常，禁止推进`)}`)
+          console.error(`   零状态写入（未创建进度行/未改阶段/未建 worktree）；请先运行：sillyspec run brainstorm --change ${skeletonTarget}（或核实归属凭据后重试）`)
+          process.exit(1)
+        }
+      } catch (e) {
+        console.error(`❌ 受管子包阶段准入核验异常（${(e && (e.code || e.message)) || 'error'}）：${(e && e.message) || e}——fail-closed 停止`)
+        process.exit(1)
+      }
+    }
+  }
+
   // 只读辅助阶段的写意图 flag 清单（下方两处只读短路共用：库不在场前置门 + read 后短路）
   const READONLY_WRITE_ACTIONS = ['--cleanup-remnant', '--align-execute-progress', '--done', '--skip', '--reset', '--reopen', '--wait', '--continue']
 
@@ -1472,6 +1505,34 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
   const effectiveChange = NO_CHANGE_AUXILIARY_STAGES.has(stageName)
     ? null
     : (changeName || progress.currentChange || resolveChangeName(cwd, progress, specRoot))
+
+  // Wave 9 / D-017@v1：已误入空 plan/execute/archive 的受管子包经 run brainstorm 安全恢复（不要求用户手动 reset）
+  if (stageName === 'brainstorm' && effectiveChange && !isDone && !isSkip && !isReset && !isReopen && !isStatus && !isWait && !isContinue) {
+    try {
+      const { identifyManagedRelation } = await import('../master-manifest.js')
+      const rel = identifyManagedRelation({ specBase: specRoot, parentId: effectiveChange })
+      if (rel.kind === 'child' && rel.childOwnership && rel.childOwnership.record) {
+        const prev0 = progress.currentStage || ''
+        const sd0 = progress.stages && progress.stages[prev0]
+        if (['plan', 'execute', 'archive'].includes(prev0) && sd0 && sd0.status !== 'completed') {
+          const steps0 = Array.isArray(sd0.steps) ? sd0.steps : []
+          const anyCompleted = steps0.some((s) => s && !['pending', 'in-progress'].includes(String(s.status)))
+          const bsDone = progress.stages?.brainstorm?.status === 'completed'
+          if (!bsDone && !anyCompleted) {
+            progress.stages[prev0] = { status: 'pending', steps: [] }
+            progress.currentStage = 'brainstorm'
+            pm._write(cwd, progress, effectiveChange)
+            console.log(`♻️ 受管子包 ${effectiveChange} 尚未完成 brainstorm 却误入 ${prev0} 阶段（该阶段无已完成步骤）——已自动回退误入阶段并继续 brainstorm（无需手动 reset 真实变更）`)
+          } else if (!bsDone && anyCompleted) {
+            console.error(`❌ 受管子包 ${effectiveChange} 尚未完成 brainstorm，但 ${prev0} 阶段已有已完成步骤——不自动清除；请核实该阶段产出后决定保留或按既有修订流程回退（不要求直接 reset 真实变更）`)
+            process.exit(1)
+          }
+        }
+      }
+    } catch (e) {
+      console.warn(`⚠️ 误入阶段安全恢复检测异常（不阻断 brainstorm 正常路径）: ${e && e.message ? e.message : e}`)
+    }
+  }
 
   // ── Q7：quick --done 不带 --change 时 fallback 读 current-quick-run-id 可能命中他者会话 ──
   // 并发两 quick 会话：B 后启动覆盖 A 的 id（last-writer-wins），A 的 --done 不带 --change → 读到 B 的 sessionId
@@ -1892,7 +1953,11 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     if (!transition.allowed) {
       console.error(`❌ 阶段转换不允许: ${prevStage || '(起始)'} → ${stageName}`)
       console.error(`   原因: ${transition.reason}`)
-      console.error(`   提示: 使用 --skip-approval 绕过（需明确意图）`)
+      if (stageName === 'brainstorm' && ['plan', 'execute', 'archive'].includes(prevStage)) {
+        console.error(`   提示：若为受管骨架子包误入 ${prevStage}，运行 sillyspec run brainstorm --change ${effectiveChange || '<变更名>'} 将自动安全回退误入阶段（无需手动 reset 真实变更）`)
+      } else {
+        console.error(`   提示: 使用 --skip-approval 绕过（需明确意图）`)
+      }
       if (!isSkipApproval) {
         process.exit(1)
       }

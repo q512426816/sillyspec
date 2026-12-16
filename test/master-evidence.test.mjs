@@ -21,7 +21,7 @@ import { runtimeStatePath } from '../src/runtime-paths.js'
 import { assertProgressAdmission } from '../src/progress/step-store.js'
 import { invalidateReopenedRound } from '../src/progress/stage-machine.js'
 import { verifyAndExecuteProtectedArchive, ArchiveGuardError } from '../src/run/complete-handlers.js'
-import { jointReportMd, writeJointReport } from './_master-test-helpers.mjs'
+import { jointReportMd, writeJointReport, seedChildBrainstormCompleted, seedChildStageCompleted } from './_master-test-helpers.mjs'
 
 const P = 'project:test-status'
 const PARENT = '2026-12-14-status-parent'
@@ -29,7 +29,10 @@ let parentSeq = 0
 function nextParent() { parentSeq++; return `2026-12-14-status-parent-${parentSeq}` }
 function tmpSpec() { return mkdtempSync(join(tmpdir(), `master-ev-${randomBytes(4).toString('hex')}-`)) }
 function manifestWithChildren(project, parentId, revision, dirs, extra = {}) {
-  const children = dirs.map((d, i) => ({ id: `c-${i + 1}`, dir: d, required: true, responsibility: `子包 ${i + 1}`, acceptanceRefs: [`i-${i + 1}`] }))
+  // Wave 10 / D-018@v1：dirs 元素支持 { dir, required } 对象以覆盖可选子包（required:false）形态；字符串路径行为不变
+  const dirOf = (d) => (typeof d === 'string' ? d : d.dir)
+  const reqOf = (d) => (typeof d === 'string' ? true : d.required !== false)
+  const children = dirs.map((d, i) => ({ id: `c-${i + 1}`, dir: dirOf(d), required: reqOf(d), responsibility: `子包 ${i + 1}`, acceptanceRefs: [`i-${i + 1}`] }))
   const items = dirs.map((_, i) => ({ id: `i-${i + 1}`, sourceRef: `S-${i + 1}`, acceptance: `验收 ${i + 1}`, disposition: 'split-child', targetChildId: `c-${i + 1}` }))
   return { project, parentId, revision, items, children, dependencies: [], contracts: [], ...extra }
 }
@@ -2022,10 +2025,13 @@ test('C-E23 next 与准入一致（D-016@v1）：受阻判定与 checkAdmission 
     const lineP2 = (r1.detailLines || []).find((l) => l.includes('child-p2'))
     assert.ok(lineP2 && /受阻/.test(lineP2) && /c-1|c-2|T1|P1/.test(lineP2), JSON.stringify(r1.detailLines))
     assert.ok(/全阶段保守生效/.test((r1.detailLines || []).join('\n')), '诊断提示可见')
-    // T1、P1、P0 推进后（已启动）→ 仅 P2 待启动且受阻 → next 给交付指引而非推荐 P2
-    for (const d of ['2026-12-15-child-t1', '2026-12-15-child-p1', '2026-12-15-child-p0']) { const dd = join(specBase, 'changes', d); const dt = readFileSync(join(dd, 'design.md'), 'utf8').replace(/<!--SKELETON:TODO[\s\S]*?-->\r?\n/, ''); writeFileSync(join(dd, 'design.md'), dt); writeFileSync(join(dd, 'plan.md'), '# plan\n') }
+    // Wave 9 / D-017@v1：以进度库真实阶段判定（不再以文件存在性代替）：T1/P1/P0 brainstorm 完成 → 推荐 plan；P2 仍受阻不得推荐
+    for (const d of ['2026-12-15-child-t1', '2026-12-15-child-p1', '2026-12-15-child-p0']) await seedChildBrainstormCompleted(specBase, d)
     const r2 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
-    assert.ok(/先推进上游交付/.test(r2.next) && !/run brainstorm --change 2026-12-15-child-p2\b/.test(r2.next), '全部受阻时给交付指引：' + r2.next)
+    assert.ok(/run plan --change 2026-12-15-child-t1\b/.test(r2.next), '已完成 brainstorm 的子包按真实进度推荐 plan：' + r2.next)
+    assert.ok(!/run (brainstorm|plan|execute) --change 2026-12-15-child-p2\b/.test(r2.next), '受阻子包不得作为下一步：' + r2.next)
+    const lineP2b = (r2.detailLines || []).find((l) => l.includes('child-p2'))
+    assert.ok(lineP2b && /受阻/.test(lineP2b), '受阻状态仍可见：' + JSON.stringify(r2.detailLines))
     // 上游全部有效交付 → P2 解除受阻并被推荐
     makeDeliveredLightweightChild(specBase, p, '2026-12-15-child-t1', 'c-1')
     makeDeliveredLightweightChild(specBase, p, '2026-12-15-child-p1', 'c-2')
@@ -2127,4 +2133,484 @@ test('C-E25 Wave 8 复核返修：next owner_unresolved 诊断只追加到 to �
     const g3 = MS3.childFlowLaneAdmission(specBase, '2026-12-15-child-b', { cwd: specBase })
     assert.equal(g3.allowed, false, JSON.stringify(g3)); assert.ok(g3.reasons.includes('dependency_unmet:c-1'), 'approve 时点可据此拦截：' + JSON.stringify(g3.reasons))
   } finally { rmSync(specBase, { recursive: true, force: true }) }
+})
+
+test('C-E26 Wave 9 next 目标归属/阶段推荐/nextCommand（D-017@v1）：父/子目录排序两向均走 MASTER 分支、真实进度推荐（不靠文件存在）、多根歧义不选任一方、--change 精准定位、依赖阻断与解除、缺失子包不推荐', async () => {
+  const NEXT = await import('../src/run/next.js')
+  // ① 父包目录排序在子包之后 / 之前 两向 —— 顶层下一步均来自父包 MASTER 分支（不再被骨架子包 run plan 劫持）
+  for (const [tag, parentId, dirs] of [
+    ['child-before-parent', '2026-12-16-z-parent-a', ['2026-12-16-a-child-a', '2026-12-16-a-child-b']],
+    ['parent-before-child', '2026-12-16-a-parent-b', ['2026-12-16-z-child-a', '2026-12-16-z-child-b']],
+  ]) {
+    const specBase = tmpSpec()
+    try {
+      await setupActiveParent(specBase, dirs, parentId)
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.match(r.state, /MASTER 父包/, tag + ': ' + r.state)
+      assert.ok(new RegExp(`sillyspec run brainstorm --change ${dirs[0]}\\b`).test(r.next), `${tag} 推荐 brainstorm：${r.next}`)
+      assert.ok(!/run plan --change/.test(r.next), `${tag} 不得推荐 plan：${r.next}`)
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]])
+      // --change 父包精准定位；--change 子包走子包分支（真实阶段：未 brainstorm → brainstorm）
+      const rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: parentId })
+      assert.match(rp.state, /MASTER 父包/)
+      assert.deepEqual(rp.nextCommand && rp.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]])
+      const rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[0] })
+      assert.ok(rc.state.includes('受管子包') && rc.state.includes(parentId), rc.state)
+      assert.deepEqual(rc.nextCommand && rc.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]])
+      // 不存在变更 → targetMissing + nextCommand null
+      const rm = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: '2026-12-16-no-such-change' })
+      assert.equal(rm.targetMissing, true); assert.equal(rm.nextCommand, null); assert.match(rm.state, /未找到变更/)
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ② 真实进度判断：子包 brainstorm 完成后推荐 plan（不依赖文件存在性），未完成者仍 brainstorm
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-real-stage-parent'
+      const dirs = ['2026-12-16-real-child-a', '2026-12-16-real-child-b']
+      await setupActiveParent(specBase, dirs, p)
+      await seedChildBrainstormCompleted(specBase, dirs[0])
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.ok(new RegExp(`sillyspec run plan --change ${dirs[0]}\\b`).test(r.next), r.next)
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'plan', '--change', dirs[0]])
+      const rc0 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[0] })
+      assert.ok(new RegExp(`sillyspec run plan --change ${dirs[0]}\\b`).test(rc0.next), rc0.next)
+      assert.equal(rc0.nextCommand && rc0.nextCommand.argv[1], 'plan')
+      const rc1 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[1] })
+      assert.ok(new RegExp(`sillyspec run brainstorm --change ${dirs[1]}\\b`).test(rc1.next), rc1.next)
+      assert.equal(rc1.nextCommand && rc1.nextCommand.argv[1], 'brainstorm')
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ③ 多无关活跃根并集：无 --change → ambiguous 且无 nextCommand（不得自动选任一）；指定后精准定位
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-ambig-parent'
+      const dirs = ['2026-12-16-ambig-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      const plain = '2026-12-16-plain-other'
+      const pdir = join(specBase, 'changes', plain); mkdirSync(pdir, { recursive: true })
+      writeFileSync(join(pdir, 'proposal.md'), '# p\n'); writeFileSync(join(pdir, 'design.md'), '# d\n'); writeFileSync(join(pdir, 'tasks.md'), '- [ ] task-01: x\n')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.equal(r.ambiguous, true); assert.equal(r.nextCommand, null); assert.match(r.next, /目标不明确/)
+      const rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.match(rp.state, /MASTER 父包/)
+      assert.deepEqual(rp.nextCommand && rp.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]])
+      const ro = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: plain })
+      assert.ok(new RegExp(`sillyspec run plan --change ${plain}\\b`).test(ro.next), ro.next)
+      assert.deepEqual(ro.nextCommand && ro.nextCommand.argv, ['run', 'plan', '--change', plain])
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ④ 依赖阻断与解除：execute 阶段依赖拦 c-2 的 execute 但不拦 c-1 brainstorm；c-1 有效交付后 c-2 恢复推荐
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-dep-parent'
+      const dirs = ['2026-12-16-dep-child-a', '2026-12-16-dep-child-b']
+      await setupActiveParent(specBase, dirs, p, { dependencies: [{ from: 'c-1', to: 'c-2', phase: 'execute' }] })
+      await seedChildStageCompleted(specBase, dirs[1], ['brainstorm', 'plan'], 'completed')
+      let rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[1] })
+      assert.equal(rc.nextCommand, null); assert.equal(rc.applyBlockedReason, 'admission_blocked'); assert.match(rc.next, /c-1/)
+      let rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.ok(new RegExp(`sillyspec run brainstorm --change ${dirs[0]}\\b`).test(rp.next), rp.next)
+      const lineB = (rp.detailLines || []).find((l) => l.includes(dirs[1]))
+      assert.ok(lineB && /受阻/.test(lineB) && /c-1/.test(lineB), lineB)
+      makeDeliveredLightweightChild(specBase, p, dirs[0], 'c-1')
+      rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[1] })
+      assert.ok(new RegExp(`sillyspec run execute --change ${dirs[1]}\\b`).test(rc.next), rc.next)
+      assert.deepEqual(rc.nextCommand && rc.nextCommand.argv, ['run', 'execute', '--change', dirs[1]])
+      rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.ok(new RegExp(`sillyspec run execute --change ${dirs[1]}\\b`).test(rp.next), rp.next)
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑤ 目录缺失/归属异常子包不得被推荐
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-missing-parent'
+      const dirs = ['2026-12-16-missing-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      rmSync(join(specBase, 'changes', dirs[0]), { recursive: true, force: true })
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.equal(r.nextCommand, null)
+      assert.ok(!new RegExp(`run brainstorm --change ${dirs[0]}`).test(r.next), r.next)
+      assert.ok(/受阻|归属|缺/.test((r.detailLines || []).join('\n')), JSON.stringify(r.detailLines))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑦ 归属异常 fail-closed（D-017@v1 审查 P1）：ownership 损坏 / 缺失（仍在父 active 清单）/ mixed_role 不得回落普通变更推荐
+  {
+    // 7a ownership 损坏 → next --change 与无 --change 均不推荐
+    {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-corrupt-own-parent'
+      const dirs = ['2026-12-16-corrupt-own-child']
+      await setupActiveParent(specBase, dirs, p)
+      writeFileSync(join(specBase, 'changes', dirs[0], 'master-ownership.json'), '{bad-json')
+      const rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[0] })
+      assert.equal(rc.nextCommand, null, '损坏 ownership 不得给出可执行下一步：' + rc.next)
+      assert.ok(!/run (plan|brainstorm) --change/.test(rc.next), rc.next)
+      assert.ok(/受管关系异常|归属|ownership/i.test(rc.state + rc.next), rc.state + ' | ' + rc.next)
+      const rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.equal(rp.ambiguous, undefined)
+      assert.equal(rp.nextCommand, null, '父包侧遇损坏归属子包不得推荐：' + rp.next)
+      assert.ok(!/run (plan|brainstorm) --change/.test(rp.next), rp.next)
+      assert.ok(/受阻|归属|ownership/i.test((rp.detailLines || []).join('\n')), JSON.stringify(rp.detailLines))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+    // 7b ownership 缺失（仍在父 active 清单）→ 不得回落普通变更文件推断推荐 plan
+    {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-missing-own-parent'
+      const dirs = ['2026-12-16-missing-own-child']
+      await setupActiveParent(specBase, dirs, p)
+      rmSync(join(specBase, 'changes', dirs[0], 'master-ownership.json'), { force: true })
+      const rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[0] })
+      assert.equal(rc.nextCommand, null, '缺 ownership 的受管子包不得被推荐：' + rc.next)
+      assert.equal(rc.applyBlockedReason, 'ownership_missing', JSON.stringify(rc))
+      assert.ok(!/run plan --change/.test(rc.next), rc.next)
+      const rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.equal(rp.nextCommand, null, rp.next)
+      assert.ok(!/run (plan|brainstorm) --change/.test(rp.next), rp.next)
+      assert.ok(/受阻|归属|master-ownership/i.test((rp.detailLines || []).join('\n')), JSON.stringify(rp.detailLines))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+    // 7c mixed_role（同目录同时持父亲证据与子包 ownership）→ fail-closed
+    {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-mixed-parent'
+      const dirs = ['2026-12-16-mixed-child']
+      await setupActiveParent(specBase, dirs, p)
+      writeFileSync(join(specBase, 'changes', p, 'master-ownership.json'), readFileSync(join(specBase, 'changes', dirs[0], 'master-ownership.json')))
+      const rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.equal(rp.nextCommand, null, 'mixed_role 不得给下一步：' + rp.next)
+      assert.ok(/mixed_role|受管关系异常/.test(rp.state + rp.next), rp.state + ' | ' + rp.next)
+      assert.ok(!/run plan --change/.test(rp.next), rp.next)
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+    // 7e 错位孤儿子包（ownership 指向活跃父包但不在 active.children）→ 不得推荐
+    {
+      const specBase = tmpSpec()
+      try {
+        const p = '2026-12-16-orphan-own-parent'
+        const dirs = ['2026-12-16-orphan-own-child']
+        await setupActiveParent(specBase, dirs, p)
+        const orphan = '2026-12-16-orphan-misplaced'
+        mkdirSync(join(specBase, 'changes', orphan), { recursive: true })
+        const own = JSON.parse(readFileSync(join(specBase, 'changes', dirs[0], 'master-ownership.json'), 'utf8'))
+        writeFileSync(join(specBase, 'changes', orphan, 'master-ownership.json'), JSON.stringify({ ...own, childId: 'c-orphan' }))
+        writeFileSync(join(specBase, 'changes', orphan, 'design.md'), '# d\n')
+        const rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: orphan })
+        assert.equal(rc.nextCommand, null, '错位孤儿子包不得给下一步：' + rc.next)
+        assert.ok(/归属异常|child_not_in_active|未列入/.test(rc.state + rc.next), rc.state + ' | ' + rc.next)
+      } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+    // 7f 无 ownership 的受管骨架（design 含 CLI 生成标记）且无活跃父包成员 → fail-closed 不回落普通变更
+    {
+      const specBase = tmpSpec()
+      try {
+        const orphan = '2026-12-16-orphan-skeleton'
+        const od = join(specBase, 'changes', orphan); mkdirSync(od, { recursive: true })
+        writeFileSync(join(od, 'design.md'), '---\nauthor: t\ngenerated_by: sillyspec-master-apply\n---\n<!--SKELETON:TODO-->\n')
+        writeFileSync(join(od, 'tasks.md'), '- [ ] task-01: x\n')
+        const rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: orphan })
+        assert.equal(rc.nextCommand, null, '无归属受管骨架不得推荐：' + rc.next)
+        assert.equal(rc.applyBlockedReason, 'ownership_missing', JSON.stringify(rc))
+        assert.ok(!/run (plan|brainstorm) --change/.test(rc.next), rc.next)
+      } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+    // 7g 损坏 ownership 的孤儿子包 + 普通活跃变更并存 → 目标不明确（不得静默选普通变更代跑）
+    {
+      const specBase = tmpSpec()
+      try {
+        const corrupt = '2026-12-16-corrupt-orphan'
+        const cd = join(specBase, 'changes', corrupt); mkdirSync(cd, { recursive: true })
+        writeFileSync(join(cd, 'master-ownership.json'), '{bad-json')
+        writeFileSync(join(cd, 'design.md'), '# d\n')
+        const plain = '2026-12-16-normal-other'
+        const pd = join(specBase, 'changes', plain); mkdirSync(pd, { recursive: true })
+        writeFileSync(join(pd, 'proposal.md'), '# p\n'); writeFileSync(join(pd, 'design.md'), '# d\n'); writeFileSync(join(pd, 'tasks.md'), '- [ ] task-01: x\n')
+        const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+        assert.equal(r.ambiguous, true, '应判目标不明确：' + JSON.stringify({ state: r.state, next: r.next }))
+        assert.equal(r.nextCommand, null)
+        // Stage Review P2-4（task-26）：ambiguous 分支 activeChanges 条目须带 state（与其余路径 {name,checked,total,state} 形态一致）
+        assert.ok(r.activeChanges.length === 2 && r.activeChanges.every((x) => typeof x.state === 'string' && x.state.length > 0), 'activeChanges 条目须带 state：' + JSON.stringify(r.activeChanges))
+      } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+    // 7d 未交付子包仅归档目录在场 → 不得推荐在其上 run brainstorm/plan
+    {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-archonly-parent'
+      const dirs = ['2026-12-16-archonly-child']
+      await setupActiveParent(specBase, dirs, p)
+      const arch = join(specBase, 'changes', 'archive'); mkdirSync(arch, { recursive: true })
+      renameSync(join(specBase, 'changes', dirs[0]), join(arch, dirs[0]))
+      const rp = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.equal(rp.nextCommand, null, '仅归档未交付子包不得推荐：' + rp.next)
+      assert.ok(!new RegExp(`run (brainstorm|plan) --change ${dirs[0]}`).test(rp.next), rp.next)
+      assert.ok(/受阻|活动目录缺失/.test((rp.detailLines || []).join('\n')), JSON.stringify(rp.detailLines))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+    }
+  }
+  // ⑥ 全部必需子包交付后父包下一步为联验（parent-execute 准入同源）
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-alldone-parent'
+      const dirs = ['2026-12-16-alldone-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      makeDeliveredLightweightChild(specBase, p, dirs[0], 'c-1')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.ok(new RegExp(`sillyspec run execute --change ${p}\\b`).test(r.next), r.next)
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'execute', '--change', p])
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+})
+
+test('C-E27 Wave 9 受管骨架子包阶段准入同源（D-017@v1）：isChildBrainstormIncomplete 唯一判定 / checkAdmission enforceSkeletonGate / brainstorm 阶段与 child-start 放行 / flowStatePresent 轻量收编豁免 / 已交付轮次非骨架', async () => {
+  const MS = await import('../src/master-status.js')
+  const specBase = tmpSpec()
+  try {
+    const p = nextParent()
+    const dirs = ['2026-12-16-sk-child-a']
+    await setupActiveParent(specBase, dirs, p)
+    let s = MS.inspectMaster(p, null, { specBase, cwd: specBase, project: P })
+    let c = s.children[0]
+    assert.equal(MS.isChildBrainstormIncomplete(c), true)
+    for (const [act, phase] of [['child-step', 'plan'], ['child-deliver', 'execute'], ['child-archive', 'archive']]) {
+      const r = MS.checkAdmission(s, act, { childId: 'c-1', phase, enforceSkeletonGate: true })
+      assert.equal(r.allowed, false, `${act}@${phase}`)
+      assert.ok(r.reasons.includes(`child_brainstorm_incomplete:${dirs[0]}`), JSON.stringify(r.reasons))
+    }
+    assert.equal(MS.checkAdmission(s, 'child-step', { childId: 'c-1', phase: 'brainstorm', enforceSkeletonGate: true }).allowed, true)
+    assert.equal(MS.checkAdmission(s, 'child-start', { childId: 'c-1', phase: 'plan', enforceSkeletonGate: true }).allowed, true)
+    assert.equal(MS.checkAdmission(s, 'child-step', { childId: 'c-1', phase: 'plan' }).allowed, true, '未启用 enforce 的内部调用语义保持不变')
+    // flowStatePresent（合法轻量收编）不受骨架闸限制
+    writeFileSync(join(specBase, 'changes', dirs[0], 'flow-state.yaml'), 'tier: thin\nsubsteps:\n  artifacts: pending\n')
+    s = MS.inspectMaster(p, null, { specBase, cwd: specBase, project: P })
+    c = s.children[0]
+    assert.equal(c.flowStatePresent, true)
+    assert.equal(MS.isChildBrainstormIncomplete(c), false)
+    assert.equal(MS.checkAdmission(s, 'child-deliver', { childId: 'c-1', phase: 'execute', enforceSkeletonGate: true }).allowed, true)
+    // 进度库 brainstorm completed → 非骨架、plan 放行
+    rmSync(join(specBase, 'changes', dirs[0], 'flow-state.yaml'), { force: true })
+    await seedChildBrainstormCompleted(specBase, dirs[0])
+    s = MS.inspectMaster(p, null, { specBase, cwd: specBase, project: P })
+    c = s.children[0]
+    assert.equal(MS.isChildBrainstormIncomplete(c), false)
+    assert.equal(MS.checkAdmission(s, 'child-step', { childId: 'c-1', phase: 'plan', enforceSkeletonGate: true }).allowed, true)
+    // 已签发 delivered 轮次 → 非骨架
+    const round = MS.issueChildDeliveryRound({ childDir: join(specBase, 'changes', dirs[0]), specBase, project: P, parentId: p, childId: 'c-1' })
+    assert.equal(round.roundState, 'delivered')
+    s = MS.inspectMaster(p, null, { specBase, cwd: specBase, project: P })
+    assert.equal(MS.isChildBrainstormIncomplete(s.children[0]), false)
+    // 伪造 delivered 轮次（格式非法/身份冲突）不得豁免骨架闸
+    assert.equal(MS.isChildBrainstormIncomplete({ delivered: false, roundState: 'delivered', deliveryRoundId: 'fake', identityOk: true, flowStatePresent: false, progress: null }), true, '非法 roundId 不豁免')
+    assert.equal(MS.isChildBrainstormIncomplete({ delivered: false, roundState: 'delivered', deliveryRoundId: 'r1-00aabbcc', identityOk: false, flowStatePresent: false, progress: null }), true, 'identityOk=false 不豁免')
+    assert.equal(MS.isChildBrainstormIncomplete({ delivered: false, roundState: 'delivered', deliveryRoundId: 'r1-00aabbcc', identityOk: true, flowStatePresent: false, progress: null }), false, '合法 delivered 轮次非骨架')
+    // 普通非受管 summary：无 children / 无 master → 不受影响
+    const plain = MS.checkAdmission({ children: [], active: null, master: null, defect: { code: 'not_found' } }, 'child-step', { childId: 'x', phase: 'plan', enforceSkeletonGate: true })
+    assert.equal(plain.allowed, true, JSON.stringify(plain))
+  } finally { try { rmSync(specBase, { recursive: true, force: true }) } catch { /* Windows 句柄已关闭 */ } }
+})
+
+test('C-E28 Wave 10 父包自身阶段优先于子包推荐（D-018@v1）：plan pending/in-progress/reopen→推荐父包 plan 不转入子包、plan completed→子包推荐回归、必需全交付→联验、execute completed→归档不重复联验、可选子包未交付不阻塞、可启动优先必需、显式子包能力保留、无进度行兼容', async () => {
+  const NEXT = await import('../src/run/next.js')
+  const parentPlan = (r, p, childDirs, tag) => {
+    assert.ok(new RegExp(`sillyspec run plan --change ${p}\\b`).test(r.next), `${tag} 应推荐父包 plan：${r.next}`)
+    assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'plan', '--change', p], tag)
+    for (const c of childDirs) assert.ok(!r.next.includes(`--change ${c}`), `${tag} 父包 plan 未完成不得转入子包 ${c}：${r.next}`)
+    assert.equal(r.applyBlockedReason, undefined, tag)
+  }
+  // ① 父包 brainstorm completed + plan=pending（自动建包后真实初态）→ 推荐父包 plan；--change 与顶层同源
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-pending-parent'
+      const dirs = ['2026-12-16-w10-pending-child-a', '2026-12-16-w10-pending-child-b']
+      await setupActiveParent(specBase, dirs, p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'pending')
+      const rc = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.match(rc.state, /自身计划未完成|plan=pending/, rc.state)
+      parentPlan(rc, p, dirs, '① --change')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      parentPlan(r, p, dirs, '① 顶层')
+      // ⑦ 显式指定子包：父包 plan 未完成时仍按子包真实阶段推荐 brainstorm（合法提前探索能力保留）
+      const ra = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: dirs[0] })
+      assert.deepEqual(ra.nextCommand && ra.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]], '⑦ 显式子包：' + ra.next)
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ② plan=in-progress（计划写到一半被打断）→ 推荐继续父包 plan
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-inprog-parent'
+      const dirs = ['2026-12-16-w10-inprog-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'in-progress')
+      parentPlan(NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p }), p, dirs, '② in-progress')
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ③ plan completed（execute 仍 pending）→ 恢复 Wave 9 子包推荐（manifest 顺序、真实阶段）
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-planok-parent'
+      const dirs = ['2026-12-16-w10-planok-child-a', '2026-12-16-w10-planok-child-b']
+      await setupActiveParent(specBase, dirs, p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'completed')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.ok(!/run plan --change/.test(r.next), '③ plan 已完成不得再推荐父包 plan：' + r.next)
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]], '③ 子包推荐回归：' + r.next)
+      // ④ reopen：plan 完成后重开修订（in-progress）→ 回到推荐父包 plan；子包状态不变不干扰
+      await seedChildStageCompleted(specBase, p, 'plan', 'in-progress')
+      parentPlan(NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p }), p, dirs, '④ reopen 修订')
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑤ 全部必需子包交付：execute pending → 推荐联验（回归）；execute completed → 推荐归档，不重复推荐 execute
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-alldone-parent'
+      const dirs = ['2026-12-16-w10-alldone-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'completed')
+      makeDeliveredLightweightChild(specBase, p, dirs[0], 'c-1')
+      const r1 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.deepEqual(r1.nextCommand && r1.nextCommand.argv, ['run', 'execute', '--change', p], '⑤ execute pending 推荐联验：' + r1.next)
+      await seedChildStageCompleted(specBase, p, 'execute', 'completed')
+      const r2 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.ok(new RegExp(`sillyspec run archive --change ${p}\\b`).test(r2.next), '⑤ execute completed 应推荐归档：' + r2.next)
+      assert.deepEqual(r2.nextCommand && r2.nextCommand.argv, ['run', 'archive', '--change', p], '⑤ argv')
+      assert.ok(!/run execute --change/.test(r2.next), '⑤ execute 已完成不得重复推荐联验：' + r2.next)
+      const r3 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
+      assert.deepEqual(r3.nextCommand && r3.nextCommand.argv, ['run', 'archive', '--change', p], '⑤ 顶层同源')
+      // archive 阶段进行中（归档被打断）→ 仍推荐继续归档
+      await seedChildStageCompleted(specBase, p, 'archive', 'in-progress')
+      const r4 = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.deepEqual(r4.nextCommand && r4.nextCommand.argv, ['run', 'archive', '--change', p], '⑤ archive in-progress')
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑥ 可选子包（required:false）未交付：必需子包交付后不阻塞父包联验推荐；明细标注可选未交付
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-optional-parent'
+      const a = '2026-12-16-w10-optional-child-a', b = '2026-12-16-w10-optional-child-b'
+      await setupActiveParent(specBase, [{ dir: a, required: true }, { dir: b, required: false }], p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'completed')
+      makeDeliveredLightweightChild(specBase, p, a, 'c-1')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'execute', '--change', p], '⑥ 可选子包未交付不得阻塞联验推荐：' + r.next)
+      assert.ok(!new RegExp(`run brainstorm --change ${b}\\b`).test(r.next), '⑥ 不得把可选子包当作父包下一步：' + r.next)
+      assert.ok(/可选/.test((r.detailLines || []).join('\n')), '⑥ 明细应标注可选未交付：' + JSON.stringify(r.detailLines))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑥b 可选子包排在 manifest 前位且可启动、必需子包未交付 → 推荐优先必需子包
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-optfirst-parent'
+      const b = '2026-12-16-w10-optfirst-child-b', a = '2026-12-16-w10-optfirst-child-a'
+      await setupActiveParent(specBase, [{ dir: b, required: false }, { dir: a, required: true }], p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'completed')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'brainstorm', '--change', a], '⑥b 可启动子包优先必需：' + r.next)
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑧ 无进度行（历史父包/手工建包兼容）→ 保持 Wave 9 既有子包推荐，不因缺进度行 fail-closed
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-norow-parent'
+      const dirs = ['2026-12-16-w10-norow-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'brainstorm', '--change', dirs[0]], '⑧ 无进度行兼容：' + r.next)
+      // （Stage Review P2-2 口径核实：pm.initChange 总是初始化全部阶段行，「有 change 行但无 plan 行」在真实进度库不会出现，
+      //   代码注释保留同口径说明；一旦 seed 进度行即 plan=pending → 推荐 plan，与 ① 同形态，不另列）
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑨ 父包 brainstorm 重开修订（Stage Review P2-1）：brainstorm 非 completed → 推荐 run brainstorm（不越过它去 plan/子包）
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-breopen-parent'
+      const dirs = ['2026-12-16-w10-breopen-child-a']
+      await setupActiveParent(specBase, dirs, p)
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'in-progress')
+      await seedChildStageCompleted(specBase, p, 'plan', 'stale')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.ok(new RegExp(`sillyspec run brainstorm --change ${p}\\b`).test(r.next), '⑨ brainstorm 重开应推荐父包 brainstorm：' + r.next)
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'brainstorm', '--change', p], '⑨ argv')
+      assert.ok(!r.next.includes(`--change ${dirs[0]}`) && !/run plan --change/.test(r.next), '⑨ 不得越过修订转入 plan/子包：' + r.next)
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+  // ⑪ 必需子包受阻（上游为未交付的可选子包）、仅可选可启动 → 回落推荐可选子包，state 如实标注必需受阻（Stage Review P2-5）
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = '2026-12-16-w10-optup-parent'
+      const z = '2026-12-16-w10-optup-child-z', y = '2026-12-16-w10-optup-child-y'
+      await setupActiveParent(specBase, [{ dir: z, required: false }, { dir: y, required: true }], p, { dependencies: [{ from: 'c-1', to: 'c-2', phase: 'brainstorm' }] })
+      await seedChildStageCompleted(specBase, p, 'brainstorm', 'completed')
+      await seedChildStageCompleted(specBase, p, 'plan', 'completed')
+      const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase, change: p })
+      assert.deepEqual(r.nextCommand && r.nextCommand.argv, ['run', 'brainstorm', '--change', z], '⑪ 必需全受阻回落推荐可选上游：' + r.next)
+      assert.match(r.state, /受阻/, '⑪ state 须标注必需受阻：' + r.state)
+      assert.ok(/受阻/.test((r.detailLines || []).join('\n')), '⑪ 明细须列出必需受阻原因：' + JSON.stringify(r.detailLines))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+})
+
+test('C-E29 Wave 10 冒烟证据真实性（D-019@v1）：runSmokeEvidence 记录真实 exit 与 tests/pass/fail——通过写 PASS 证据；失败/零测试/文件缺失 throw 且不生成成功证据', async () => {
+  const H = await import('./_master-e2e-harness.mjs')
+  const repo = H.makeTempRepo('smoke-ev-')
+  try {
+    mkdirSync(join(repo.cwd, 'test'), { recursive: true })
+    const readEv = (p) => readFileSync(p, 'utf8')
+    // ① 通过：exit=0 + tests 解析 + verdict=PASS
+    writeFileSync(join(repo.cwd, 'test', 'ok.test.mjs'), "import test from 'node:test'\nimport assert from 'node:assert/strict'\ntest('ok', () => { assert.equal(1 + 1, 2) })\n")
+    const okPath = H.runSmokeEvidence(repo, { testFile: 'test/ok.test.mjs', child: 'smoke-ok' })
+    const ok = readEv(okPath)
+    assert.match(ok, /^exit=0$/m, ok); assert.match(ok, /^tests=1 /m, ok); assert.match(ok, /^verdict=PASS$/m, ok)
+    assert.match(ok, /ok\.test\.mjs/, ok)
+    // ② 失败：throw 不生成成功证据；证据文件 exit≠0 + verdict=FAIL + 失败输出尾部
+    writeFileSync(join(repo.cwd, 'test', 'fail.test.mjs'), "import test from 'node:test'\nimport assert from 'node:assert/strict'\ntest('boom', () => { assert.equal(1 + 1, 3, 'SENTINEL-FAIL-MARK') })\n")
+    let failErr = null, failPath = null
+    try { failPath = H.runSmokeEvidence(repo, { testFile: 'test/fail.test.mjs', child: 'smoke-fail' }) } catch (e) { failErr = e }
+    assert.ok(failErr, '② 冒烟失败必须 throw')
+    assert.match(failErr.message, /禁止生成成功证据/, failErr.message)
+    const mEv = /证据：(\S+)/.exec(failErr.message)
+    assert.ok(mEv, '② 错误信息应给出证据文件路径：' + failErr.message)
+    const bad = readEv(mEv[1])
+    assert.match(bad, /^exit=[1-9]\d*$/m, bad); assert.match(bad, /^verdict=FAIL$/m, bad); assert.match(bad, /SENTINEL-FAIL-MARK/, '② 应记录失败输出尾部：' + bad.slice(0, 300))
+    assert.equal(failPath, null, '② 失败不得返回证据路径')
+    // ③ 零测试（文件在场但无 test 用例）→ throw（测试未执行禁止生成成功证据）
+    writeFileSync(join(repo.cwd, 'test', 'empty.test.mjs'), "// no tests here\n")
+    let zeroErr = null
+    try { H.runSmokeEvidence(repo, { testFile: 'test/empty.test.mjs', child: 'smoke-empty' }) } catch (e) { zeroErr = e }
+    assert.ok(zeroErr, '③ 零测试必须 throw')
+    assert.match(zeroErr.message, /tests=0|零测试|未执行/, zeroErr.message)
+    // ③b 注释里的 test( 不得冒充用例注册（Stage Review P2-4）：块注释/行注释剥离后仍零用例 → throw
+    writeFileSync(join(repo.cwd, 'test', 'commented.test.mjs'), "/* test('ghost', () => {}) */\n// it('ghost2', () => {})\n/* describe('ghost3', () => {}) */\n")
+    let cmtErr = null
+    try { H.runSmokeEvidence(repo, { testFile: 'test/commented.test.mjs', child: 'smoke-commented' }) } catch (e) { cmtErr = e }
+    assert.ok(cmtErr, '③b 注释内 test( 不得计为用例注册')
+    assert.match(cmtErr.message, /未注册任何/, cmtErr.message)
+    // ④ 测试文件缺失（spawn 非零）→ throw
+    let missErr = null
+    try { H.runSmokeEvidence(repo, { testFile: 'test/not-exist.test.mjs', child: 'smoke-missing' }) } catch (e) { missErr = e }
+    assert.ok(missErr, '④ 文件缺失必须 throw')
+    assert.match(missErr.message, /不可读|exit=[1-9]/, missErr.message)
+  } finally { H.cleanupRepo(repo) }
 })

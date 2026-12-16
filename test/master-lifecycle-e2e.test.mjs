@@ -11,11 +11,11 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   makeTempRepo, cli, buildParentViaRealCli, deliverChildFull, deliverChildLightweight,
   writeJointReport, seedParentExecute, seedParentExecuteCompleted, parentExecuteDone, driveArchive, cleanupRepo,
-  readStage, registerStageReview, openPm, seedStage, parentArtifacts, parentProposal, simulateLegacyPhase, driveRunStage, writeChildCode, git,
+  readStage, registerStageReview, openPm, seedStage, parentArtifacts, parentProposal, simulateLegacyPhase, driveRunStage, writeChildCode, git, fillChildBrainstormSpec, CLI_SELF, commitAll,
 } from './_master-e2e-harness.mjs'
 
 test('E2E-1 完整生命周期真实 CLI：批准拆分→自动建包→子包独立选道（flow 自动升厚 / run 完整）→交付→父 execute --done 自动联验→归档重验→归档成功（含 E2E-4/6/7/8/9 负例）', async () => {
@@ -592,4 +592,380 @@ test('E2E-16 真实 CLI（D-016@v1 审查返修）：轻量跑道对 archive 阶
       assert.equal(existsSync(join(repo.specBase, 'changes', B, 'flow-state.yaml')), false, '零写盘')
     } finally { cleanupRepo(repo) }
   }
+})
+
+test('E2E-17 Wave 9 真实 CLI：next 目标归属/阶段推荐/--change/--apply 与目录排序无关、多活跃歧义拒绝代跑、依赖/轻量回归（D-017@v1；Wave 10 / D-018@v1 校准：父包 plan=pending 时推荐父包自身 plan 而非子包）', async () => {
+  for (const [tag, parent, prefix] of [
+    ['子包字典序在父包前', '2026-12-16-w9z-e2e17-parent', '2026-12-16-w9a'],
+    ['父包字典序在子包前', '2026-12-16-w9a-e2e17-parent', '2026-12-16-w9z'],
+  ]) {
+    const repo = makeTempRepo('master-e2e-w9next-')
+    try {
+      let ini = cli(repo.cwd, ['init', '--tool', 'claude'])
+      assert.equal(ini.status, 0, 'init 失败：' + ini.out.slice(-300))
+      ini = cli(repo.cwd, ['local', 'detect'])
+      assert.equal(ini.status, 0, 'local detect 失败：' + ini.out.slice(-300))
+      const built = await buildParentViaRealCli(repo, { parent, prefix, twoChildren: true })
+      const pm = built.pm
+      const [A, B] = built.childDirs
+      // 无 --change：顶层下一步来自父包 MASTER 分支。Wave 10 / D-018@v1 校准：父包经 brainstorm 真实建包后 plan=pending，
+      // 父包自身阶段优先——推荐继续父包 plan，不转入子包（子包推荐在 plan 完成后恢复，见 E2E-20 ④；骨架子包推荐 brainstorm 的
+      // 覆盖保留在 C-E26 ① 无进度行兼容路径与 E2E-20 ④）
+      let r = cli(repo.cwd, ['next'])
+      assert.equal(r.status, 0, tag + ': ' + r.out.slice(-300))
+      assert.match(r.out, /MASTER 父包/, tag + ': ' + r.out.slice(0, 400))
+      assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), tag + ' 父包 plan=pending 推荐父包 plan：' + r.out.slice(0, 500))
+      assert.ok(!new RegExp(`run (brainstorm|execute) --change ${A}\\b`).test(r.out), tag + ' 父包 plan 未完成不得转入子包：' + r.out.slice(0, 500))
+      // 显式 --change 父包 / 子包 / 不存在
+      r = cli(repo.cwd, ['next', '--change', parent])
+      assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out) && /MASTER 父包/.test(r.out), tag + ' --change 父包推荐自身 plan：' + r.out.slice(0, 400))
+      r = cli(repo.cwd, ['next', '--change', A])
+      assert.ok(new RegExp(`run brainstorm --change ${A}\\b`).test(r.out) && r.out.includes('受管子包'), tag + ' --change 子包显式提前探索保留：' + r.out.slice(0, 400))
+      r = cli(repo.cwd, ['next', '--change', '2026-12-16-no-such-e2e17'])
+      assert.equal(r.status, 2, tag + ' 不存在变更 exit 2：' + r.out.slice(0, 200))
+      assert.ok(/未找到变更/.test(r.out), tag + ' 不存在变更报错：' + r.out.slice(0, 200))
+      r = cli(repo.cwd, ['next', '--change', '2026-12-16-no-such-e2e17', '--json'])
+      assert.equal(r.status, 2, tag + ' --json 不存在变更仍 exit 2：' + r.out.slice(0, 200))
+      let jm = null; try { jm = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1)) } catch { /* ignore */ }
+      assert.ok(jm && jm.targetMissing === true && jm.nextCommand === null, tag + ' --json targetMissing 结构：' + r.out.slice(0, 300))
+      r = cli(repo.cwd, ['next', `--change=${parent}`])
+      assert.equal(r.status, 0, tag + ' --change=<名> 形态：' + r.out.slice(0, 300))
+      assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), tag + ' --change=<名> 精准定位：' + r.out.slice(0, 300))
+      // --json 暴露结构化 nextCommand（与展示文本分离）
+      r = cli(repo.cwd, ['next', '--json'])
+      let j = null; try { j = JSON.parse(r.out) } catch { /* fallthrough */ }
+      assert.ok(j && j.nextCommand && Array.isArray(j.nextCommand.argv), tag + ' --json 含 nextCommand')
+      assert.deepEqual(j.nextCommand.argv, ['run', 'plan', '--change', parent])
+      // 多无关活跃并存（普通轻量变更）→ 无 --change 判目标不明确；--apply 拒绝且不推进任何变更
+      const plain = '2026-12-16-w9plain-e2e17'
+      r = cli(repo.cwd, ['flow', 'start', '--change', plain, '--no-prestage', '--input', '给 app.js 增加注释说明\n\n动机：验证多活跃并存。\n\n成功标准：\n- 文件含注释'])
+      assert.equal(r.status, 0, '普通轻量变更 flow start 零回归：' + r.out.slice(-400))
+      assert.equal(existsSync(join(repo.specBase, 'changes', plain, 'delivery-proposal.json')), false, '轻量变更无交付边界文件')
+      r = cli(repo.cwd, ['next'])
+      assert.match(r.out, /目标不明确/, tag + ' 多活跃歧义：' + r.out.slice(0, 300))
+      r = cli(repo.cwd, ['next', '--apply'])
+      assert.notEqual(r.status, 0, tag + ' 歧义时 --apply 必须拒绝')
+      assert.ok(/拒绝代跑/.test(r.out), tag + ' 拒绝文案：' + r.out.slice(0, 300))
+      assert.equal(await readStage(pm, repo.cwd, A, 'brainstorm'), null, tag + ' 拒绝代跑后不得推进任一变更（A 无进度）')
+      assert.equal(await readStage(pm, repo.cwd, B, 'brainstorm'), null, tag + ' 拒绝代跑后不得推进任一变更（B 无进度）')
+      // 显式父包 --apply：按结构化 argv 代跑（不切分含中文展示串）——Wave 10 / D-018@v1：代跑的是父包 plan（非子包），子包零进度行
+      r = cli(repo.cwd, ['next', '--change', parent, '--apply'])
+      assert.equal(r.status, 0, tag + ' 指定父包 --apply：' + r.out.slice(-400))
+      assert.ok(new RegExp(`代跑：sillyspec run plan --change ${parent}\\b`).test(r.out), tag + ' 代跑命令=父包 plan，不含中文展示串：' + r.out.slice(0, 300))
+      assert.ok(!/代跑：sillyspec run brainstorm/.test(r.out), tag + ' 不得代跑子包：' + r.out.slice(0, 300))
+      assert.ok(/Step 1\/|进度确认|复杂度分类/.test(r.out), tag + ' 真实进入父包 plan 渲染：' + r.out.slice(-300))
+      assert.equal(await readStage(pm, repo.cwd, A, 'brainstorm'), null, tag + ' 父包 plan 未完成：--apply 不得推进子包 A')
+      assert.equal(await readStage(pm, repo.cwd, B, 'brainstorm'), null, tag + ' 父包 plan 未完成：--apply 不得推进子包 B')
+      // 父包 plan in-progress（代跑渲染后）仍推荐继续父包 plan，不转入子包
+      r = cli(repo.cwd, ['next', '--change', parent])
+      assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), tag + ' plan in-progress 仍推荐父包 plan：' + r.out.slice(0, 400))
+      assert.ok(!new RegExp(`run brainstorm --change ${A}\\b`).test(r.out), tag + ' plan in-progress 不得转入子包：' + r.out.slice(0, 400))
+    } finally { cleanupRepo(repo) }
+  }
+})
+
+test('E2E-18 Wave 9 真实 CLI：受管骨架子包阶段准入写前拦截（plan/execute/archive/progress 旁路）与误入 plan 安全恢复、正常 brainstorm→plan、轻量收编合法（D-017@v1）', async () => {
+  const repo = makeTempRepo('master-e2e-w9skel-')
+  const parent = '2026-12-16-w9-skel-parent'
+  const prefix = '2026-12-16-w9skel'
+  try {
+    const built = await buildParentViaRealCli(repo, { parent, prefix, threeChildren: true })
+    const pm = built.pm
+    const [A, B, C] = built.childDirs
+    // ① 骨架子包 run plan / execute / archive 写前阻断：exit≠0、含 child_brainstorm_incomplete、零 DB 新行、零 plan 产物
+    let r = cli(repo.cwd, ['run', 'plan', '--change', A])
+    assert.notEqual(r.status, 0, '骨架子包 run plan 必须阻断（修复前 exit 0 并写 currentStage=plan）')
+    assert.ok(r.out.includes(`child_brainstorm_incomplete:${A}`) && r.out.includes(`run brainstorm --change ${A}`), r.out.slice(-500))
+    assert.equal(existsSync(join(repo.specBase, 'changes', A, 'plan.md')), false)
+    assert.equal(await pm.read(repo.cwd, A), null, '拦截发生在写库前：不新建进度行')
+    r = cli(repo.cwd, ['run', 'execute', '--change', A])
+    assert.notEqual(r.status, 0, '骨架子包 run execute 必须阻断')
+    assert.ok(r.out.includes(`child_brainstorm_incomplete:${A}`), r.out.slice(-400))
+    assert.equal(await pm.read(repo.cwd, A), null)
+    r = cli(repo.cwd, ['run', 'archive', '--change', A])
+    assert.notEqual(r.status, 0, '骨架子包 run archive 必须阻断')
+    assert.ok(r.out.includes(`child_brainstorm_incomplete:${A}`), r.out.slice(-400))
+    assert.equal(await pm.read(repo.cwd, A), null)
+    // ② progress 旁路同源拒绝（update-step / complete-stage --force）
+    r = cli(repo.cwd, ['progress', 'update-step', 'plan', 's1', '--status', 'completed', '--change', A])
+    assert.notEqual(r.status, 0, 'progress update-step 旁路必须拒绝')
+    assert.ok(r.out.includes(`child_brainstorm_incomplete:${A}`), r.out.slice(-400))
+    r = cli(repo.cwd, ['progress', 'complete-stage', 'plan', '--force', '--change', A])
+    assert.notEqual(r.status, 0, 'progress complete-stage --force 旁路必须拒绝')
+    assert.ok(r.out.includes(`child_brainstorm_incomplete:${A}`), r.out.slice(-400))
+    // 恢复/重开/重置/完成/burst 入口同源拦截
+    for (const args of [
+      ['run', 'plan', '--done', '--change', A],
+      ['run', 'plan', '--reopen', '--from-step', '1', '--change', A],
+      ['run', 'plan', '--reset', '--change', A],
+      ['run', 'plan', '--continue', '--answer', 'x', '--change', A],
+    ]) {
+      r = cli(repo.cwd, args)
+      assert.notEqual(r.status, 0, `骨架子包 ${args.join(' ')} 必须阻断：` + r.out.slice(-300))
+      assert.ok(r.out.includes(`child_brainstorm_incomplete:${A}`), `${args.join(' ')} 原因：` + r.out.slice(-300))
+    }
+    const br = spawnSync(process.execPath, [CLI_SELF, '--dir', repo.cwd, 'run', 'plan', '--done', '--change', A], { cwd: repo.cwd, encoding: 'utf8', env: { ...process.env, SILLYSPEC_SESSION_ID: 'master-e2e', SILLYSPEC_STAGE_BURST: '1' } })
+    const brOut = (br.stdout || '') + (br.stderr || '')
+    assert.notEqual(br.status, 0, 'burst 入口骨架子包 run plan 必须阻断')
+    assert.ok(brOut.includes(`child_brainstorm_incomplete:${A}`), brOut.slice(-300))
+    assert.equal(await pm.read(repo.cwd, A), null, '旁路拒绝后仍零进度行')
+    // auto 入口：骨架子包 auto 以 brainstorm 开始，不得跳过 brainstorm 进入 plan
+    r = cli(repo.cwd, ['run', 'auto', '--change', A])
+    assert.equal(r.status, 0, 'run auto 骨架子包应从 brainstorm 开始：' + r.out.slice(-500))
+    assert.ok(/stage: brainstorm|Step 1\/8/.test(r.out), 'auto 首阶段为 brainstorm：' + r.out.slice(-500))
+    assert.ok(!/stage: plan/.test(r.out), 'auto 不得直接进入 plan：' + r.out.slice(-500))
+    // ③ run brainstorm 正常放行（骨架子包合法第一步）
+    r = cli(repo.cwd, ['run', 'brainstorm', '--change', A])
+    assert.equal(r.status, 0, '骨架子包 run brainstorm 放行：' + r.out.slice(-400))
+    assert.ok(/Step 1\/8/.test(r.out), '渲染 brainstorm 首步：' + r.out.slice(-300))
+    // ④ 误入 plan 安全恢复：模拟旧行为产生的空 plan 误入（currentStage=plan、plan 无已完成步骤）→ run brainstorm 自动回退
+    let progA = await pm.read(repo.cwd, A)
+    progA.currentStage = 'plan'
+    progA.stages = progA.stages || {}
+    progA.stages.brainstorm = { status: 'pending', steps: [] }
+    progA.stages.plan = { status: 'in-progress', startedAt: '2026/12/16 00:00:00', completedAt: null, steps: [{ name: '复杂度分类与上下文加载', status: 'pending' }] }
+    await pm._write(repo.cwd, progA, A)
+    r = cli(repo.cwd, ['run', 'brainstorm', '--change', A])
+    assert.equal(r.status, 0, '误入空 plan 后 run brainstorm 自动安全恢复：' + r.out.slice(-400))
+    assert.ok(r.out.includes('自动回退误入阶段') && r.out.includes('无需手动 reset 真实变更'), '恢复文案：' + r.out.slice(-400))
+    progA = await pm.read(repo.cwd, A)
+    assert.equal(progA.currentStage, 'brainstorm'); assert.equal(progA.stages.plan.status, 'pending')
+    // ⑤ 误入阶段已有已完成步骤 → 不自动清除，输出核实指引（不得要求直接 reset 真实变更）
+    progA.currentStage = 'plan'
+    progA.stages.plan = { status: 'in-progress', startedAt: '2026/12/16 00:00:00', completedAt: null, steps: [{ name: '复杂度分类与上下文加载', status: 'completed' }] }
+    await pm._write(repo.cwd, progA, A)
+    r = cli(repo.cwd, ['run', 'brainstorm', '--change', A])
+    assert.notEqual(r.status, 0, '误入阶段已有已完成步骤时不自动回退')
+    assert.ok(r.out.includes('不自动清除') && !/--reset/.test(r.out), '核实指引且不要求直接 reset：' + r.out.slice(-400))
+    progA = await pm.read(repo.cwd, A)
+    assert.equal(progA.stages.plan.steps[0].status, 'completed', '已有已完成步骤不被自动清除')
+    // ⑥ 合法轻量收编保留：骨架子包 flow start 正常
+    r = cli(repo.cwd, ['flow', 'start', '--change', B, '--no-prestage'])
+    assert.equal(r.status, 0, '骨架子包合法轻量收编 flow start 放行：' + r.out.slice(-300))
+    assert.equal(existsSync(join(repo.specBase, 'changes', B, 'flow-state.yaml')), true)
+    // ⑦ 正常 brainstorm 完成后进入 plan：C 真实 CLI 完成 brainstorm → run plan 渲染放行
+    fillChildBrainstormSpec(repo, C, { fn: 'cplan', testFile: 'test/cplan.test.mjs', fr: { title: 'cplan 导出', then: '必须返回 cplan 值', testName: 'cplan 返回固定值' } })
+    const d = await driveRunStage(repo, pm, C, 'brainstorm')
+    assert.equal(d.ok, true, 'C brainstorm 真实 CLI 完成：' + String(d.reason || '') + ' | ' + String(d.out || '').slice(-500))
+    r = cli(repo.cwd, ['run', 'plan', '--change', C])
+    assert.equal(r.status, 0, 'brainstorm 完成后 run plan 放行：' + r.out.slice(-400))
+    assert.ok(/复杂度分类与上下文加载|Step 1\/5/.test(r.out), '渲染 plan 首步：' + r.out.slice(-300))
+    assert.ok(!r.out.includes('child_brainstorm_incomplete'), '不得再命中骨架闸')
+    // ⑧ 归属异常写前 fail-closed：C ownership 损坏 / 缺失 → run plan 入口阻断（非 admin 篡改防线，仅归属凭据自洽）
+    rmSync(join(repo.specBase, 'changes', C, 'master-ownership.json'), { force: true })
+    r = cli(repo.cwd, ['run', 'plan', '--change', C])
+    assert.notEqual(r.status, 0, '缺 ownership 的受管子包 run plan 必须 fail-closed 阻断')
+    assert.ok(/child_ownership_missing/.test(r.out), r.out.slice(-400))
+    writeFileSync(join(repo.specBase, 'changes', C, 'master-ownership.json'), '{bad-json')
+    r = cli(repo.cwd, ['run', 'plan', '--change', C])
+    assert.notEqual(r.status, 0, '损坏 ownership 的受管子包 run plan 必须 fail-closed 阻断')
+    assert.ok(/ownership_corrupted|受管子包阶段准入/.test(r.out), r.out.slice(-400))
+    // ⑨ 无 ownership 的受管骨架（design 含 CLI 生成标记）run plan → 写前 fail-closed，不回落普通变更
+    const orphan = '2026-12-16-w9-orphan-skel'
+    const od = join(repo.specBase, 'changes', orphan); mkdirSync(od, { recursive: true })
+    writeFileSync(join(od, 'design.md'), '---\nauthor: t\ngenerated_by: sillyspec-master-apply\n---\n<!--SKELETON:TODO-->\n')
+    writeFileSync(join(od, 'tasks.md'), '- [ ] task-01: x\n')
+    r = cli(repo.cwd, ['run', 'plan', '--change', orphan])
+    assert.notEqual(r.status, 0, '无归属受管骨架 run plan 必须 fail-closed 阻断')
+    assert.ok(/child_ownership_missing|受管子包阶段准入/.test(r.out), r.out.slice(-400))
+    assert.equal(await pm.read(repo.cwd, orphan), null, '无归属受管骨架阻断零进度行')
+  } finally { cleanupRepo(repo) }
+})
+
+test('E2E-19 Wave 9 真实 CLI：平台 r2 五子包形态隔离副本（子包字典序在父包前、四条 execute 依赖）——PL-7b / PL-8 转为真实可失败断言（D-017@v1；Wave 10 / D-018@v1 校准：父包 plan=pending 推荐父包 plan，plan 完成后恢复子包推荐）', async () => {
+  const repo = makeTempRepo('master-e2e-w9plat-')
+  const parent = '2026-12-16-w9z-master-orchestration'
+  const prefix = '2026-12-16-w9a' // 五子包目录 2026-12-16-w9a-* < 父包 2026-12-16-w9z-*（真实案例排序形态）
+  const ids = ['t1', 'p1', 't2', 'p2', 'p3']
+  const dirs = ids.map((id) => `${prefix}-${id}`)
+  const proposal = {
+    schemaVersion: 1, mode: 'split-proposal',
+    sourceRefs: ids.map((id) => ({ id: `S-${id}`, text: `原始目标 ${id}` })),
+    items: ids.map((id) => ({ id: `i-${id}`, sourceRef: `S-${id}`, acceptance: `${id} 独立验收`, disposition: 'split-child', targetChildId: `c-${id}` })),
+    children: ids.map((id, i) => ({ id: `c-${id}`, dir: dirs[i], required: true, responsibility: `交付 ${id}`, acceptanceRefs: [`i-${id}`] })),
+    dependencies: [
+      { from: 'c-t1', to: 'c-p2', phase: 'execute' },
+      { from: 'c-p1', to: 'c-p2', phase: 'execute' },
+      { from: 'c-t2', to: 'c-p3', phase: 'execute' },
+      { from: 'c-p2', to: 'c-p3', phase: 'execute' },
+    ],
+    contracts: [],
+  }
+  try {
+    const built = await buildParentViaRealCli(repo, { parent, prefix, proposal })
+    const pm = built.pm
+    // canonicalizeManifest 按 id 排序 children：manifest 顺序 c-p1,c-p2,c-p3,c-t1,c-t2（顺序不取目录字典序）
+    const dirById = Object.fromEntries(built.master.active.children.map((c) => [c.id, c.dir]))
+    const dT1 = dirById['c-t1'], dP1 = dirById['c-p1'], dT2 = dirById['c-t2'], dP2 = dirById['c-p2'], dP3 = dirById['c-p3']
+    // PL-7b 真实断言（修复前 FAIL）：父包目录排序在子包之后时，顶层 next 不得被字典序最前骨架子包劫持为 run plan
+    // Wave 10 / D-018@v1 校准：父包经真实建包后 plan=pending，父包自身阶段优先——推荐父包 plan（子包推荐在 plan 完成后恢复，见下方 seed plan 后断言）
+    let r = cli(repo.cwd, ['next'])
+    assert.equal(r.status, 0, r.out.slice(-300))
+    assert.match(r.out, /MASTER 父包/, r.out.slice(0, 400))
+    assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), '顶层下一步应为父包自身 plan（plan=pending）：' + r.out.split('\n').slice(0, 12).join(' | '))
+    for (const d of [dP1, dP2, dP3, dT1, dT2]) assert.ok(!new RegExp(`run (plan|brainstorm|execute) --change ${d}\\b`).test(r.out), `顶层不得被骨架子包 ${d} 劫持：` + r.out.split('\n').slice(0, 12).join(' | '))
+    // phase=execute 的依赖不阻断子包提前 brainstorm/plan（Wave 8 合法并行），故五子包启动期均不标受阻（明细行在 plan 分支同样下发）
+    for (const [label, dir] of [['T1', dT1], ['P1', dP1], ['T2', dT2], ['P2', dP2], ['P3', dP3]]) {
+      const line = r.out.split('\n').find((l) => l.includes(`${dir}（子包`)) || ''
+      assert.ok(line.length > 0, `明细行覆盖 ${label}/${dir}`)
+      assert.ok(!/受阻/.test(line), `${label} 启动期不应受阻（execute 阶段依赖不拦 brainstorm）：${line}`)
+    }
+    // next --change 父包 / 子包 精准定位：父包推荐自身 plan；显式子包仍按真实阶段推荐 brainstorm（提前探索能力保留）
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out) && /MASTER 父包/.test(r.out), r.out.slice(0, 400))
+    r = cli(repo.cwd, ['next', '--change', dP1])
+    assert.ok(new RegExp(`run brainstorm --change ${dP1}\\b`).test(r.out) && r.out.includes('受管子包'), r.out.slice(0, 400))
+    // PL-8 真实断言（修复前 FAIL）：骨架子包 run plan 必须写前阻断（exit≠0、含 child_brainstorm_incomplete、零进度行）→ run brainstorm 放行
+    r = cli(repo.cwd, ['run', 'plan', '--change', dP1])
+    assert.notEqual(r.status, 0, 'PL-8：骨架子包 run plan 必须被阻断（不可固定 true）')
+    assert.ok(r.out.includes(`child_brainstorm_incomplete:${dP1}`), r.out.slice(-400))
+    assert.equal(await pm.read(repo.cwd, dP1), null, 'PL-8：零进度行写入')
+    r = cli(repo.cwd, ['run', 'brainstorm', '--change', dP1])
+    assert.equal(r.status, 0, '骨架子包 run brainstorm 放行：' + r.out.slice(-300))
+    // 实施依赖阻断：P2 真实 CLI 推进 brainstorm/plan 后 execute 被 T1/P1 依赖阻断（修前无阶段消费）；next 同源不推荐
+    let p2Err = null
+    try { await deliverChildFull(repo, pm, dP2, { fn: 'fnP2', testFile: 'test/fnp2.test.mjs', expr: 'a - b', expected: -1, fr: { title: 'fnP2 导出', then: '必须返回 -1', testName: 'fnP2 返回 -1' } }) } catch (e) { p2Err = e.message }
+    assert.ok(p2Err && /execute 驱动失败/.test(p2Err) && /dependency_unmet:c-t1/.test(p2Err) && /dependency_unmet:c-p1/.test(p2Err), 'P2 execute 必须被 T1/P1 依赖阻断：' + String(p2Err).slice(0, 400))
+    r = cli(repo.cwd, ['next', '--change', dP2])
+    assert.equal(r.status, 0, r.out.slice(-200))
+    assert.ok(/受阻/.test(r.out) && /c-t1/.test(r.out) && /c-p1/.test(r.out), 'next --change P2：' + r.out.slice(0, 500))
+    assert.ok(!new RegExp(`run execute --change ${dP2}\\b`).test(r.out), 'next 不得推荐受阻子包 execute：' + r.out.slice(0, 500))
+    r = cli(repo.cwd, ['next', '--change', dP2, '--apply'])
+    assert.notEqual(r.status, 0, '受阻子包 next --apply 必须拒绝代跑')
+    assert.ok(/拒绝代跑/.test(r.out), '受阻 --apply 文案：' + r.out.slice(0, 300))
+    assert.equal(existsSync(join(repo.specBase, 'changes', dP2, 'plan.md')), true, '拒绝代跑不得推进任何阶段产物')
+    // 依赖解除：T1/P1/T2 真实轻量交付（各自独立 fn）→ P2 execute 解除并进入推荐
+    const fns = [
+      [dT1, 'fnT1', 'test/fnt1.test.mjs', 'a + b', 5, 'fnT1 导出'],
+      [dP1, 'fnP1', 'test/fnp1.test.mjs', 'a - b', -1, 'fnP1 导出'],
+      [dT2, 'fnT2', 'test/fnt2.test.mjs', 'a * b', 6, 'fnT2 导出'],
+    ]
+    for (const [dir, fn, testFile, expr, expected, title] of fns) {
+      await deliverChildLightweight(repo, dir, { fn, testFile, expr, expected, fr: { title, then: `必须返回 ${expected}`, testName: `${fn} 返回 ${expected}` } })
+    }
+    r = cli(repo.cwd, ['next', '--change', dP2])
+    assert.ok(new RegExp(`run execute --change ${dP2}\\b`).test(r.out), '上游（T1/P1）交付后 P2 execute 解除受阻并被推荐：' + r.out.slice(0, 500))
+    // Wave 10 / D-018@v1：父包 plan 完成后才恢复子包推荐——真实渲染 plan + 写 plan.md + 种入 completed（与 seedParentExecute 同款夹具）
+    {
+      const pd = join(repo.specBase, 'changes', parent)
+      r = cli(repo.cwd, ['run', 'plan', '--change', parent]); assert.equal(r.status, 0, '父包 plan 渲染：' + r.out.slice(-300))
+      writeFileSync(join(pd, 'plan.md'), '---\nauthor: t\ncreated_at: 2026-12-15 00:00:00\nplan_level: light\n---\n# 实现计划（Plan）— 测试父包\n\n## 任务总表\n\n| 编号 | 任务 | Wave | 优先级 | 依赖 | 覆盖 FR/D | 说明 |\n|---|---|---|---|---|---|---|\n| task-01 | 父包自身任务 | W1 | P1 | — | FR-01 | 无代码 |\n')
+      const planSteps = (await readStage(pm, repo.cwd, parent, 'plan')).steps.map((s) => s.name)
+      await seedStage(pm, repo.cwd, parent, 'plan', planSteps.map((n) => ({ name: n, status: 'completed', completedAt: '2026/12/15 00:00:00' })), 'completed')
+    }
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`run execute --change ${dP2}\\b`).test(r.out), '父包 plan 完成后按 manifest 顺序推荐解除受阻的 P2 execute：' + r.out.split('\n').slice(0, 14).join(' | '))
+    // 错位孤儿子包（ownership 指向父包但不在 active.children）→ next/run 均 fail-closed
+    const orphan = '2026-12-16-w9a-orphan'
+    const od = join(repo.specBase, 'changes', orphan); mkdirSync(od, { recursive: true })
+    const ownSrc = JSON.parse(readFileSync(join(repo.specBase, 'changes', dP3, 'master-ownership.json'), 'utf8'))
+    writeFileSync(join(od, 'master-ownership.json'), JSON.stringify({ ...ownSrc, childId: 'c-orphan' }))
+    writeFileSync(join(od, 'design.md'), '# d\n')
+    r = cli(repo.cwd, ['next', '--change', orphan])
+    assert.equal(r.status, 0, r.out.slice(-200))
+    assert.ok(/归属异常|child_not_in_active|未列入/.test(r.out) && !/run (plan|brainstorm) --change/.test(r.out), '错位孤儿子包 next：' + r.out.slice(0, 400))
+    r = cli(repo.cwd, ['run', 'plan', '--change', orphan])
+    assert.notEqual(r.status, 0, '错位孤儿子包 run plan 必须阻断')
+    assert.ok(/child_not_in_active|orphan_child_ownership/.test(r.out), r.out.slice(-400))
+    assert.equal(await pm.read(repo.cwd, orphan), null, '错位孤儿阻断零进度行')
+    // 父包 master.json+approvals 双灭失（C-E6 形态）→ 受管骨架子包 run plan 不得放行（写前 fail-closed）
+    const untouched = '2026-12-16-w9a-untouched'
+    const ud = join(repo.specBase, 'changes', untouched); mkdirSync(ud, { recursive: true })
+    const ownU = JSON.parse(readFileSync(join(repo.specBase, 'changes', dP3, 'master-ownership.json'), 'utf8'))
+    writeFileSync(join(ud, 'master-ownership.json'), JSON.stringify({ ...ownU, childId: 'c-untouched' }))
+    writeFileSync(join(ud, 'design.md'), '# d\n')
+    rmSync(join(repo.specBase, 'changes', parent, 'master.json'), { force: true })
+    rmSync(join(repo.specBase, 'changes', parent, 'approvals'), { recursive: true, force: true })
+    r = cli(repo.cwd, ['run', 'plan', '--change', untouched])
+    assert.notEqual(r.status, 0, '父包清单/回执双灭失时子包 run plan 必须 fail-closed 阻断')
+    assert.ok(/parent_relation_lost|child_not_in_active|受管子包阶段准入/.test(r.out), r.out.slice(-400))
+    assert.equal(await pm.read(repo.cwd, untouched), null, '父清单双灭失阻断零进度行')
+  } finally { cleanupRepo(repo) }
+})
+
+test('E2E-20 Wave 10 真实 CLI：父包自身阶段优先——brainstorm 真实建包后 plan=pending 时 next --change 父包推荐父包 plan（--apply 启动父包 plan 零子包进度）、plan 完成后子包推荐回归、plan reopen 回到父包 plan、必需子包全交付推荐联验、execute 完成推荐归档、显式子包提前探索保留（D-018@v1）', async () => {
+  const repo = makeTempRepo('master-e2e-w10parent-')
+  const parent = '2026-12-16-w10-e2e20-parent', prefix = '2026-12-16-w10p'
+  try {
+    let ini = cli(repo.cwd, ['init', '--tool', 'claude'])
+    assert.equal(ini.status, 0, 'init 失败：' + ini.out.slice(-300))
+    ini = cli(repo.cwd, ['local', 'detect'])
+    assert.equal(ini.status, 0, 'local detect 失败：' + ini.out.slice(-300))
+    // init 产物（.gitignore / AGENTS.md / CLAUDE.md / .claude）视同真实项目的初始提交——否则子包 flow done 的 dirty-gap 门
+    // 会把工具治理产物列为「未入冻结面的交付缺口」阻断（与 E2E-13/19 不走 init 的 fixture 差异，非本测试对象）
+    commitAll(repo.cwd, 'init: sillyspec 脚手架', ['.gitignore', 'AGENTS.md', 'CLAUDE.md', '.claude'])
+    const built = await buildParentViaRealCli(repo, { parent, prefix, twoChildren: true })
+    const pm = built.pm
+    const [A, B] = built.childDirs
+    // 真实初态：brainstorm completed（自动建包）→ plan=pending
+    let prog = await pm.read(repo.cwd, parent)
+    assert.equal(prog.stages.plan.status, 'pending', '前置：父包 plan 应为 pending（自动建包后真实初态）：' + JSON.stringify(prog.stages.plan).slice(0, 120))
+    // ① next --change 父包 / 顶层 / --json：推荐继续父包 plan，不转入子包
+    let r = cli(repo.cwd, ['next', '--change', parent])
+    assert.equal(r.status, 0, r.out.slice(-300))
+    assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), '① plan=pending 应推荐父包 plan：' + r.out.slice(0, 500))
+    assert.ok(!/run (brainstorm|execute) --change/.test(r.out), '① 不得转入子包/联验：' + r.out.slice(0, 500))
+    r = cli(repo.cwd, ['next'])
+    assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), '① 顶层同源：' + r.out.slice(0, 400))
+    r = cli(repo.cwd, ['next', '--change', parent, '--json'])
+    let j = null; try { j = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1)) } catch { /* ignore */ }
+    assert.ok(j && Array.isArray(j.nextCommand?.argv), '① --json 结构化 nextCommand：' + r.out.slice(0, 300))
+    assert.deepEqual(j.nextCommand.argv, ['run', 'plan', '--change', parent], '① --json argv')
+    // ③ 显式子包提前探索能力保留：next --change <子包> 仍按子包真实阶段推荐 brainstorm
+    r = cli(repo.cwd, ['next', '--change', A])
+    assert.ok(new RegExp(`sillyspec run brainstorm --change ${A}\\b`).test(r.out), '③ 显式子包仍推荐 brainstorm：' + r.out.slice(0, 400))
+    // ② next --change 父包 --apply：代跑的是父包 plan（与展示同源），子包零进度行
+    r = cli(repo.cwd, ['next', '--change', parent, '--apply'])
+    assert.equal(r.status, 0, '② --apply：' + r.out.slice(-400))
+    assert.ok(new RegExp(`代跑：sillyspec run plan --change ${parent}\\b`).test(r.out), '② 代跑命令=父包 plan：' + r.out.slice(0, 300))
+    assert.ok(!/代跑：sillyspec run brainstorm/.test(r.out), '② 不得代跑子包：' + r.out.slice(0, 300))
+    prog = await pm.read(repo.cwd, parent)
+    assert.equal(prog.stages.plan.status, 'in-progress', '② 父包 plan 已真实进入 in-progress：' + prog.stages.plan.status)
+    assert.equal(await pm.read(repo.cwd, A), null, '② 子包 A 零进度行（未被 --apply 推进）')
+    assert.equal(await pm.read(repo.cwd, B), null, '② 子包 B 零进度行')
+    // plan in-progress 中途：仍推荐继续父包 plan
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), '② in-progress 仍推荐父包 plan：' + r.out.slice(0, 400))
+    // ④ plan 完成 → 恢复子包推荐（manifest 顺序 A）；父包 execute in-progress 不影响
+    const pd = join(repo.specBase, 'changes', parent)
+    writeFileSync(join(pd, 'plan.md'), '---\nauthor: t\ncreated_at: 2026-12-15 00:00:00\nplan_level: light\n---\n# 实现计划（Plan）— 测试父包\n\n## 任务总表\n\n| 编号 | 任务 | Wave | 优先级 | 依赖 | 覆盖 FR/D | 说明 |\n|---|---|---|---|---|---|---|---|\n| task-01 | 父包自身任务 | W1 | P1 | — | FR-01 | 无代码 |\n')
+    const planSteps = (await readStage(pm, repo.cwd, parent, 'plan')).steps.map((s) => s.name)
+    await seedStage(pm, repo.cwd, parent, 'plan', planSteps.map((n) => ({ name: n, status: 'completed', completedAt: '2026/12/15 00:00:00' })), 'completed')
+    r = cli(repo.cwd, ['run', 'execute', '--change', parent])
+    assert.equal(r.status, 0, '④ execute 渲染：' + r.out.slice(-300))
+    const exSteps = (await readStage(pm, repo.cwd, parent, 'execute')).steps.map((s) => s.name)
+    await seedStage(pm, repo.cwd, parent, 'execute', exSteps.map((n, i) => i < exSteps.length - 1 ? { name: n, status: 'completed', completedAt: '2026/12/15 00:00:00' } : { name: n, status: 'pending' }))
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(!/run plan --change/.test(r.out), '④ plan 已完成不得再推荐父包 plan：' + r.out.slice(0, 400))
+    assert.ok(new RegExp(`sillyspec run brainstorm --change ${A}\\b`).test(r.out), '④ 子包推荐回归：' + r.out.slice(0, 500))
+    r = cli(repo.cwd, ['next', '--change', parent, '--json'])
+    try { j = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1)) } catch { /* ignore */ }
+    assert.deepEqual(j?.nextCommand?.argv, ['run', 'brainstorm', '--change', A], '④ argv=子包 A')
+    // ⑤ plan reopen 修订（真实 CLI）→ 回到推荐父包 plan；再次完成后恢复子包推荐
+    r = cli(repo.cwd, ['run', 'plan', '--reopen', '--from-step', '1', '--change', parent])
+    assert.equal(r.status, 0, '⑤ reopen plan：' + r.out.slice(-400))
+    prog = await pm.read(repo.cwd, parent)
+    assert.notEqual(prog.stages.plan.status, 'completed', '⑤ reopen 后 plan 非 completed：' + prog.stages.plan.status)
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`sillyspec run plan --change ${parent}\\b`).test(r.out), '⑤ reopen 后推荐父包 plan：' + r.out.slice(0, 400))
+    assert.ok(!/run brainstorm --change/.test(r.out), '⑤ reopen 后不得转入子包：' + r.out.slice(0, 400))
+    const planSteps2 = (await readStage(pm, repo.cwd, parent, 'plan')).steps.map((s) => s.name)
+    await seedStage(pm, repo.cwd, parent, 'plan', planSteps2.map((n) => ({ name: n, status: 'completed', completedAt: '2026/12/15 00:00:00' })), 'completed')
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`sillyspec run brainstorm --change ${A}\\b`).test(r.out), '⑤ 再次完成后子包推荐恢复：' + r.out.slice(0, 400))
+    // ⑥ 全部必需子包真实交付（flow 轻量收编 + 冒烟证据）→ 推荐父包联验；execute 完成 → 推荐归档不重复联验
+    await deliverChildLightweight(repo, A, { logDir: repo.cwd })
+    await deliverChildLightweight(repo, B, { fn: 'sub', testFile: 'test/sub.test.mjs', expr: 'a - b', expected: -1, fr: { title: 'sub 导出', then: '必须返回差值', testName: 'sub 返回差值' } })
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`sillyspec run execute --change ${parent}\\b`).test(r.out), '⑥ 必需子包全交付推荐联验：' + r.out.slice(0, 500))
+    assert.ok(!/run (brainstorm|plan) --change/.test(r.out), '⑥ 不得再推荐子包：' + r.out.slice(0, 400))
+    const st = await readStage(pm, repo.cwd, parent, 'execute')
+    await seedStage(pm, repo.cwd, parent, 'execute', (st?.steps || []).map((s) => ({ name: s.name, status: 'completed', completedAt: '2026/12/15 00:00:00' })), 'completed')
+    r = cli(repo.cwd, ['next', '--change', parent])
+    assert.ok(new RegExp(`sillyspec run archive --change ${parent}\\b`).test(r.out), '⑥ execute 完成推荐归档：' + r.out.slice(0, 500))
+    assert.ok(!/run execute --change/.test(r.out), '⑥ 不得重复推荐联验：' + r.out.slice(0, 400))
+    r = cli(repo.cwd, ['next', '--change', parent, '--json'])
+    try { j = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1)) } catch { /* ignore */ }
+    assert.deepEqual(j?.nextCommand?.argv, ['run', 'archive', '--change', parent], '⑥ argv=归档')
+  } finally { cleanupRepo(repo) }
 })
