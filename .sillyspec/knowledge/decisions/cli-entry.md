@@ -537,3 +537,60 @@ supersedes：D-009@v1
 锚点：src/flow.js:1110
 最近确认：5d6001ff4037744c47219754a51c146174bb7738
 理由：我的判断：基线描述变更开始时点，恢复使用当前配置另行只读核验。时间信息进动态片段，不写入静态指引。
+
+## D-core-engine-089@v2 拆分确认严绑问题、版本与白名单规范化摘要，由 C 单点写入并屏蔽重复 wait 自动跳过
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-002@v2
+锚点：src/run/complete.js:408
+最近确认：c313d473
+理由：我的判断：不能复用，且写者按 D-004@v1 严格收敛。在 D-002@v1 基础上补充三项源码级闭环：(1) B 禁止直接手写 master.json 与独立批准回执，approveDelivery 核验通过后委托 C 单点受锁写入口 submitApprovedPending 按「先 pending、再回执」顺序提交（无 C 时仅在 delivery-boundary.json 记 handoff.status='pending_c_apply'）；(2) src/run/complete.js:408-419 的 priorConfirmed 重复 wait 自动跳过在交付边界专属确认步强制关闭（priorConfirmed=false），步骤级绑定直接收口至 CLI 独占维护的 delivery-boundary.json pendingQuestion（记录 stageName 与 stepName，零 SQLite schema 变更、避免 src/progress.js:947 关系型 steps 表丢自定义属性），覆盖 completeStep、completeStepBurst 与 continueStep（src/run/complete.js:2066）三条路径；(3) canonicalizeManifest 改用 7 顶层语义字段严格白名单投影（替代黑名单剔除）及统一 project 根身份解析算法，确保 B/C 跨包 SHA-256 逐字节一致。
+supersedes：D-002@v1
+
+## D-stages-014@v1 轻量入口复用现有校验与批准门，单目标免额外问卷且不新增必调命令
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-003@v1
+锚点：src/flow.js:3400
+最近确认：c313d473
+理由：我的判断：复用既有门禁通道并按需激活。src/stages/brainstorm.js:58 的早期规模筛查前先展示事实并核对原始完整范围，防止未见全貌即早退缩减；轻量入口沿用 src/flow.js:990 清晰度门与 src/flow.js:3400 的 computeSpecFaceChecks（flow verify-drafts 与 flow approve 同源校验），单目标仅复用 proposal.md 成功标准与一句边界结论、零额外文件与长表，多目标或存在延期/取消/待定/拒拆映射时核对结构化清单。需改走完整流程时仅提示并等待用户显式 --upgrade-thick 同意门，不新增必调命令也不自动升厚。
+
+## D-core-engine-090@v1 提案输入与 CLI 权威账本分离、严格短锁互斥及全入口闭环
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-007@v1
+锚点：src/flow.js:1632
+最近确认：c313d473
+理由：我的判断：拆分为「Agent 可写提案输入 + CLI 独占权威账本」并补全四处控制流闭环。(1) Agent 按需编辑非权威提案文件 `delivery-proposal.json`（单目标零落盘），CLI 在既有命令（brainstorm/plan/execute/flow）门禁与完成路径读取提案、计算规范化摘要与专属 questionId，并在规范根共享锁目录 `<specBase>/.locks/` 的严格 O_EXCL 短锁下按 expectedRevision 原子写入 `delivery-boundary.json`（禁用 src/fs-atomic.js:104 超时 fail-open 宽松锁）；(2) 轻量道 flow 抽出单处编排覆盖 adopt（844）/resume（971）/fresh（1186），adopt 拒收未确认或拆分提案，cmdFlowDone 交付边界核对前置于 substeps.artifacts==='done' 之前（不受续跑/v1/--autopilot 绕过），凡需正式拆分在轻量道一律拦截并引导 --upgrade-thick 转完整 brainstorm 走 approveDelivery；(3) 明确 B→C 跨包契约 submitApprovedPending / cancelPendingRevision 与 pending_c_apply 升级重提迁移路径、双崩溃窗口幂等自愈与无嵌套锁序；(4) 在 delivery-boundary.json 落地 reassessment（含 affectedIds/affectedChildIds/affectedContracts）并导出只读 readBoundaryFreezeState 供 C checkAdmission 执行父子局部冻结，单变更 execute 校验注册为独立 custom validator 规避 src/stage-contract.js:721 提前返回。
+故障面：若 Agent 同时手改 delivery-boundary.json，CLI 读侧重算摘要与自洽核验将立即报错阻断，防止伪造状态流转。
+退役判据：若未来所有入口统一通过结构化交互协议提交提案且不再需要磁盘提案文件，可合并 delivery-proposal.json 输入层。
+
+## D-core-engine-091@v2 跨包联合审查闭环——独立严格同步/异步短锁、真原始来源直采、全消费路径防绕过与只读对账契约
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-008@v2
+锚点：src/run/complete.js:271
+最近确认：c313d473
+理由：在 D-008@v1 基础上完成五项源码级闭环：(1) NEW:src/delivery-lock.js 不再薄封装 src/quicklog.js:69（其 parseLockHolder 不识 host 且 staleMs 会盲偷未知/异机活锁），改为独立实现唯一共享严格 O_EXCL 短锁循环并同时导出异步 withStrictLock 与同步 withStrictLockSync（Atomics.wait 退避，兼容 C 同步进度方法 updateStep/completeStage/reopenStage），每次 EEXIST 强制核验 host/pid/nonce，未知或异机锁直接 fail-closed，仅同机死 pid 用 renameSync 原子回收，禁用 staleMs 盲偷；(2) NEW:src/delivery-canonical.js 同时承载纯同步无锁只读 readBoundaryFreezeState(changeDir)（文件不存在返 present:false，损坏抛 boundary_file_corrupted），使 C 同步进度方法与 master-status.js 零 await 零环安全消费；NEW:src/change-name-guard.js 抽离命名纯叶子（src/run/shared.js re-export）彻底断绝 stages/ 环；(3) 轻量道 flow-review-pack.js 独立提供 extractFlowOriginalInput（不因 frRows=0 返回 null 丢弃），flow-review.js 的 L1 renderQuickReviewTaskbook 与 L2 renderReviewerTaskbook 均接入 flow-state.input 原文与「交付范围完整性」必查项，classifyReviewNeed 对存在 delivery-boundary.json 的变更强制最低进 L1，同时如实声明零文件单目标 L0 抽查与 --turbo 豁免边界（不虚假承诺）；(4) 完整道 review-material-pack.js 严格仅抽取 user-inputs.md 的「- 输入：」行（剔除 Agent「- 输出：」防自述污染）及真实持久字段 step.waitAnswers/waitAnswer（非内存 waitHistory），三源全空经正常返回路径显式标无法核验禁假装通过；(5) src/run/complete.js 统一覆盖 resolveWaitingStepWithAnswer、L405 priorConfirmed=false、continueStep、completeStepBurst 四条消费路径，确定性解析裁决避免普通回答或含条件修改误授权；stage-contract.js 校验器严格纯同步只读；B/C 冻结 C 侧只读对账接口 inspectMasterRevision（覆及 pending 与 active 两态并返回 maxSeenRevision），approveDelivery 返回扁平 handoffStatus 与 maxSeenRevision，消除 B 裸读 C 私有文件与双份 maxSeenRevision 失步；B 调 A 固定传 readFacts(cwd, ...) 且结合 summarizeRegisteredRepos 与 Fact.pathState==='visible' 区分可用与受阻注册仓；历史无头 MASTER.md 与新 delivery-proposal.json 并存直接报 legacy_master_conflict 阻断。
+supersedes：D-008@v1
+故障面：异机残留锁因禁用 staleMs 盲偷需人工核实后清理，避免跨机活锁被误偷破坏数据。
+退役判据：若未来平台提供统一分布式协调锁与不可变原始用户输入流，可替换本地 O_EXCL 短锁与多源输入采集。
+
+## D-stages-015@v1 原始需求采集完整性——多行输入块、来源四分与盲测样本扩展
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-010@v1
+锚点：src/run/complete.js:838
+最近确认：c313d473
+理由：用户本轮指令（第五部分 7 项）：本项目的原始目标是让 AI 正确判断并触发 MASTER，不能只追求结构校验通过。实施约束如下，作为 task-03（完整道直采）、task-05（轻量道直采）与 task-06（盲测矩阵）的硬性验收口径：
+故障面：采集器若把多行块的后续行当作新条目丢弃，会重现「截断首行」缺陷——task-03/05 须以多行块 fixture 单测锁定边界；来源四分若标注文案含混，审查员仍可能把 (b) 类误当 (a) 类——标注措辞须在材料包中逐段显式。
+退役判据：若未来平台通过不可变会话事件流直接提供结构化「用户原话 vs Agent 转写」标记，可替换四分标注的启发式采集。
+
+## D-runtime-043@v1 CLI 缺陷登记：execute 自动勾选不核验提交归属——他变更提交按 task-NN×allowed_paths 交叠误勾本变更任务
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-013@v1
+锚点：src/run/complete.js
+最近确认：c313d473
+理由：根因在 src/run/complete.js:autoTickTasksFromCommitSubjects（2026-12-15 行号约 1562-1629）：扫描最近 20 笔提交（有 execute run-id 时 HEAD~20..HEAD，否则 -20）的 subject task-NN token，仅与**当前变更**任务卡的 allowed_paths 做交叠核验，不校验提交 subject 括号内所属变更名是否等于 changeName，也不要求提交在当前 execute run 之后。隔离复现（临时 specBase 放 B 真实任务卡副本，cwd 指向主仓只读 git log）：全未勾起点一次运行误勾 task-02、task-03；已完成 task-01/02 起点再次误勾 task-03；来源为 A 包提交 72e75804（runtime-capability-facts task-02，触及 _module-map.yaml 与 B task-02 卡交叠）与 5d6001ff（task-03，触及 prompt.js/stage.js/brainstorm.js 与 B task-03 卡交叠）。归属判定：工具通用执行进度归属缺陷，非外部 Agent 行为。处置边界：按用户裁定优先独立变更治理（建议变更名 2026-12-15-auto-tick-cross-change-attribution），不得混入 B 业务提交；修复前每次 Wave 收口前后核对 tasks.md，禁止依据无当前变更提交证据的自动勾选跳过任务。修复方向候选：(a) subject 括号内变更名必须等于 changeName 才计入证据；(b) 仅计入当前 execute run-id 落盘之后的提交；(c) 两条件同时满足。
+复潮条件：独立变更修复 autoTickTasksFromCommitSubjects 跨变更归属核验并合入后复核本条

@@ -62,6 +62,16 @@ core-engine 是 SillySpec 的基础设施层，由三个层次组成：持久化
 消费方（scope-audit 命令 / execute--done / verify--done / archive--confirm / quick--done 四注入）只 import 本三导出（computeChangeScopeAudit/renderScopeAuditTable/collectNumstatByPath），禁止自研采集（D-003）；getFileDiff 为 scope-audit 命令 --file 出口专用（index.js 动态 import）。跨仓 actual 采集唯一源 = collectRepoActual 共享内核（`src/cross-repo-reconcile.js:200`，见上方契约/评审族条目）。
 冻结重放/双 map 仓消歧走 scope-audit 模块内 `pickModuleMapProject`（`src/scope-audit.js:603`，内部 helper 非导出）：按样本文件对候选 _module-map.yaml 归属得分唯一最高选项目，零归属样本平分 → degraded（与 computeGateProfile.unmappedFiles 同款归属口径）。
 
+### src/delivery-boundary.js / src/delivery-canonical.js / src/delivery-lock.js / src/change-name-guard.js — 交付边界共享底座（2026-12-14-delivery-boundary-review 新增；归档期补登 module-impact pending 行）
+| 函数/常量 | 说明 | 参数 |
+|-----------|------|------|
+| `src/delivery-boundary.js` | 交付边界权威账本：`assess/diff/approve`、`parseDeliveryDecision` 唯一导出（严格授权整段精确匹配——否定/疑问/条件/引用 token/跨类型不授权，D-015@v1）、`loadMasterContract` 严格动态装配、CAS 对账自愈；D-011@v1/D-012@v1：expectedRevision=C activeRevision、回执缺失合法恢复、禁拼接 approvalRef、跨锁身份核验与版本不回退、单槽 handoff、superseded 证据；账本状态一致性断言与 `pending_c_apply` 并发草案四形态旧批准恢复（D-016@v1） | `{specBase, changeName, ...}` |
+| `src/delivery-canonical.js` | B/C 同源 7 字段白名单规范化 + SHA-256 摘要 + 跨平台 project 身份；纯同步无锁 `readBoundaryFreezeState`（损坏抛 `boundary_file_corrupted`）；`DEPENDENCY_PHASES = brainstorm\|plan\|execute\|archive` 冻结枚举与 `resolveDependencyPhase/dependencyAppliesToStage/dependencyPhaseIssue`（依赖阶段协议唯一权威解释来源，2026-12-14-master-lifecycle D-016@v1）；`validateDeliveryStructure` 仅硬校验可证伪结构（空壳子包/无 split-child 指向/phase 缺失非法），不枚举行业/语言/框架 | 见左 |
+| `src/delivery-lock.js` | 独立严格 `O_EXCL` 同步/异步短锁、`acquireDirClaim`、持有者 JSON、锁序校验（取锁后复核）；D-011@v1：`reclaim_guard_stuck`/`lock_recover_conflict` 保守停止、空锁瞬态等待 | `{lockKey, ...}` |
+| `src/change-name-guard.js` | 变更名校验零依赖纯叶子：`assertSafeChangeName`/`assertDatedChangeName`/`DATED_CHANGE_NAME_RE`（定义自 `run/shared.js` 迁入，shared 侧 re-export 零破坏） | `name` |
+
+消费方：B 侧 `run/complete.js`/`stages/brainstorm.js`/`flow.js`/`stage-contract.js`，C 侧 `master-manifest.js`/`master-apply.js`/`master-status.js`（唯一复用 B 共享底座，禁反向导入 CLI 入口）。锁序与唯一写者边界见 `docs/sillyspec/file-lifecycle.md`「MASTER 父子治理运行时产物与锁」节。
+
 ### src/review-material-pack.js — 评审材料包组装（2026-09-19-review-material-pack 新增 / 2026-09-19-review-material-cli-wiring 接线）
 | 函数/常量 | 说明 | 参数 |
 |-----------|------|------|

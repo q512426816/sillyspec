@@ -450,3 +450,32 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 锚点：src/foreign-declared.js
 最近确认：e331e2406df2fc204495af714289dfcad6c5eba8
 理由：与左边界同字符类 A-Za-z0-9_-（字母/数字/下划线/连字符），单一源常量 TASK_TOKEN_BOUNDARY_CLASS 两边派生。用户复验报告的 task-01-extra/_test/a 三类全覆盖。'.' 不纳入：保持对称且用户未报告；代价是 task-01.md（文件引用）仍识别为 task-01——纳入则英文句末 task-01. 漏识别（安全方向）。本轮不擅自扩，汇报提请裁决。判集行锚同步加冒号紧邻（与 task-tick TASK_ROW_RE 同口径）。
+
+## D-unmapped-538@v1 B 承担交付边界评估、专属确认绑定与动态复评
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-001@v1
+锚点：未记录
+最近确认：c313d473
+理由：承接总体方案一、总体计划及本轮用户指示。消费 A 的事实 v1，管理原始交付清单、逐项去向、单包或拆分建议、专属确认绑定及 plan/execute 动态复评；严格对齐 C 的 approveDelivery、独立批准回执字段与规范化 SHA-256 摘要规则。不创建子包、不维护进度、不代用户批准、不擅自升厚。本轮止于 brainstorm。
+
+## D-unmapped-539@v1 独立交付账本与 B/C 单一写者隔离，重点覆盖两类漏触发场景
+状态：implemented
+变更：2026-12-14-delivery-boundary-review
+原编号：D-004@v1
+锚点：NEW:src/delivery-canonical.js
+文件：src/delivery-canonical.js
+最近确认：c313d473
+理由：用户确认方案一并补充四项约束：单目标按需零落盘；多目标/取舍/拒拆全量映射/动态复评落独立 `delivery-boundary.json`（B 唯一写者）；新增 `NEW:src/delivery-canonical.js` 作为 B 与 C 同源规范化校验及 SHA-256 摘要内核；`master.json` 仅承载已批准待应用（pending）与正式生效（active）父子关系并由 C 契约单点受锁写入，独立批准回执仅作授权凭据，确保未批准草案、拒拆映射与正式生效关系严格物理隔离；重点覆盖「AI 口头建议拆分却未形成提案」和「直接缩减原始交付范围」两类漏触发场景（结构可证伪面硬拦 + 纯语义面由回放与真实 Agent 回归矩阵覆盖）。
+故障面：中等。确认拆分提交点跨 `delivery-boundary.json` 与 C 契约 `master.json` `pending`/批准回执存在写中断窗口，须严格按「先登记 pending、再落独立回执、全成才报已批」并按回执与 `pending` 摘要核对恢复，无 C 接入时明确保持 `pending_c_apply` 不谎报建包。
+退役判据：若未来 C 不再以 `master.json` 存在性及缺损分类作为父包门禁且拒拆单变更无需结构化留档，再重评单文件收敛。
+
+## D-unmapped-540@v1 将 B 的交付基线与复评草案并入 master.json 扩展段
+状态：rejected
+变更：2026-12-14-delivery-boundary-review
+原编号：D-005@v1
+锚点：未记录
+最近确认：c313d473
+理由：按用户选择，方案二未采用。
+否决理由：强耦合 C 的核心文件 `master.json` 及其关联写锁与缺损分类；未批准草案与拒拆单变更提前生成 `master.json` 会扩大分支复杂度并引入草案写异常波及已生效 `active` 关系的风险，破坏 B/C 独立开发与独立回退边界。
+复潮条件：若未来 C 改用独立关系索引且不再依赖 `master.json` 存在性做父包缺损阻断，同时 B/C 合并为单一生命周期模块时，可重新评估单文件收敛。

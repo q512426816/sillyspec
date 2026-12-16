@@ -7261,3 +7261,44 @@
   confirmed_at: null
   source_change: 2026-12-15-autotick-token-right-boundary
   status: active
+
+## FR-core-engine-384 A/B 对齐、原始交付保全、单目标零税与双入口漏触发防线
+变更：2026-12-14-delivery-boundary-review
+状态：active
+摘要：以已归档 A 真实接口为准消费能力事实；普通单目标与跨仓单目标零税放行；先看事实与全量来源，防止直接缩减原始范围；防止口头建议拆分未形成提案与轻量道拆分拦截
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v2、D-010@v1、D-015@v1、D-016@v1
+场景正文：
+- 场景：以已归档 A 真实接口为准消费能力事实 — Given 已归档子包 A 的 `src/runtime-capability-facts.js` 与 `src/flow.js:collectFlowCapability；When B 在 `assessDelivery` 或 `src/flow.js` 三分支（`adopt`/`resume`/`fresh`）消费能力事实；Then CLI MUST 固定调用 `readFacts(cwd, { cwd, specBase, factsContext })`（第 1 参为执行侧项目根路径），
+- 场景：普通单目标与跨仓单目标零税放行 — Given 用户需求仅含单一验收目标（无论单仓或跨仓），且无范围裁剪、延期、取消或拆分意图；When 进入 `brainstorm` 早期筛查或 `flow start`（`adopt`/`resume`/`fresh`）、`flow verify-drafts；Then CLI MUST 保持原有协议零新增必调命令、零新增文件与零多轮问答，MUST NOT 自动生成 `delivery-proposal.json` 或 `del
+- 场景：先看事实与全量来源，防止直接缩减原始范围 — Given 需求含多独立验收目标（如 A0～D1），或存在子包 A 提供的能力事实（含 `unknowns` 或仅规范侧可见条目）；When `brainstorm` 到达早期规模筛查前，或轻量 `flow` 三分支读取在场 `delivery-proposal.json` / `delivery-b；Then 系统 MUST 在讨论缩减或早退前展示能力事实并要求先完整回放原始来源与验收目标；CLI MUST 机械对账原始 `sourceRefs` 全集与 `items
+- 场景：防止口头建议拆分未形成提案与轻量道拆分拦截 — Given 变更出现结构载体（在场 `delivery-proposal.json` 含 `split-proposal`/`split-child`、`delivery-；When 执行 `brainstorm` 收口或 `flow`（`adopt`/`verify-drafts`/`approve`/`done`，含断点续跑与 `--au；Then CLI MUST 拦截缺失合法 `delivery-boundary.json` 或缺匹配专属批准的推进；轻量道遇拆分态 MUST 硬拦并提示经既有 `--up
+全文：.sillyspec/changes/archive/2026-12-14-delivery-boundary-review/requirements.md#FR-01
+最近确认：c313d473
+
+## FR-core-engine-385 共享底座单源、三态物理隔离、同源白名单摘要与专属确认绑定
+变更：2026-12-14-delivery-boundary-review
+状态：active
+摘要：B/C 唯一共享底座与 ESM 无环；严格 O_EXCL 短锁同步/异步双形态与防盲偷；跨平台 project 身份与 7 字段白名单规范化 SHA-256 摘要；项目身份独立解析与一致性核验（历史账本不得充当当前环境证明）；三态物理隔离与拒拆保留单变更
+依据决策：D-001@v1、D-002@v2、D-003@v1、D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v2、D-011@v1、D-012@v1、D-014@v1、D-015@v1
+场景正文：
+- 场景：B/C 唯一共享底座与 ESM 无环 — Given 子包 C 与本包共用命名校验、规范化摘要、局部冻结只读与严格短锁；When 任何一方执行目录校验、摘要计算、冻结查询或互斥写
+- 场景：严格 O_EXCL 短锁同步/异步双形态与防盲偷 — Given B/C 需要跨进程互斥写（B 边界账本、C 主清单/子包/占用凭据），且 C 存在同步进度方法；When 任一方取锁遇已存在锁文件；Then `delivery-lock.js` MUST 同时导出异步 `withStrictLock`、同步 `withStrictLockSync`（`Atomics
+- 场景：跨平台 project 身份与 7 字段白名单规范化 SHA-256 摘要 — Given 同一规范语义清单在不同操作系统、主仓与 git worktree、多项目工作区、键序不同、CRLF/LF 不同、或含额外展示时间戳与省略可选字段时；When B 或 C 调用 `resolveCanonicalProjectIdentity`、`canonicalizeManifest`、`computeManife；Then MUST 产出逐字节一致的 SHA-256 小写 hex（7 顶层语义字段严格白名单投影、可选空值归一 `null`、缺失数组归一 `[]`、对象键与无序集合按
+- 场景：项目身份独立解析与一致性核验（历史账本不得充当当前环境证明） — Given 变更目录内的 `delivery-proposal.json` / `delivery-boundary.json` 被复制到规范化身份不同的另一项目目录（或主；When `runBoundaryStageGate`、`ensureDeliveryPendingQuestion` / `interceptDeliveryConfi
+- 场景：三态物理隔离与拒拆保留单变更 — Given 用户针对多目标提案选择明确拒绝拆分，或草案尚未获得专属确认；When CLI 处理提案或记录拒拆裁决（完整道 `--wait`/`--done`/`--continue` 或轻量 `flow approve`——渲染、`gate`；Then 提案输入 MUST 仅落 `delivery-proposal.json`（忽略其中手填的任何 `digest`/`approval`/`handoff`/`b
+全文：.sillyspec/changes/archive/2026-12-14-delivery-boundary-review/requirements.md#FR-02
+最近确认：c313d473
+
+## FR-core-engine-386 B→C 单点受锁交接、只读对账、崩溃自愈与无 C 诚实降级
+变更：2026-12-14-delivery-boundary-review
+状态：active
+摘要：严格动态装配与异常不静默降级；有 C 在场时的无嵌套锁序单点提交、ABA 防护与双崩溃窗口自愈；回执缺失的合法恢复与跨锁交接身份核验；迁移失配与对账恢复的分类边界（旧回执不得放行身份/摘要失配）；B 步骤 3 CAS 失配的跨文件幂等对账
+依据决策：D-001@v1、D-002@v2、D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v2、D-009@v1、D-012@v1、D-014@v1、D-015@v1
+场景正文：
+- 场景：严格动态装配与异常不静默降级 — Given `src/delivery-boundary.js` 通过 `loadMasterContract` 函数内动态加载 `./master-manifest.js；When 目标模块物理不存在，或文件存在但加载报错、次级依赖缺失、缺少 `submitApprovedPending`/`cancelPendingRevision`/`；Then 仅当 `err.code === 'ERR_MODULE_NOT_FOUND'` 且 `!existsSync(new URL('./master-manife
+- 场景：有 C 在场时的无嵌套锁序单点提交、ABA 防护与双崩溃窗口自愈 — Given C 的 `submitApprovedPending` 在场且 `approveDelivery` 核验通过；When 执行拆分或修订确认交接；Then B MUST 按「持 B 边界锁核验 → 放锁 → 委托 C 在 `master` 锁内先写 `master.json` `pending` 再写 `appro
+- 场景：回执缺失的合法恢复与跨锁交接身份核验 — Given `inspectMasterRevision` 返回 `pending_match` 但 `approvalRef === null`（`pending` 已写；When B 继续交接、迁移或对账回写；Then `pending_match` 缺回执时 B MUST 仅在持有原始有效批准证据（`handoff.pendingApproval` 或 `decisions[
+- 场景：迁移失配与对账恢复的分类边界（旧回执不得放行身份/摘要失配） — Given `handoff.status='pending_c_apply'`，C 侧留有同版旧回执，而当前 `delivery-proposal.json` 已被删除、；When 阶段门 `runBoundaryStageGate` 先 `tryMigratePendingHandoff` 失败；Then 仅迁移返回 `revision_conflict`（并发 CAS 冲突）或并发草案形态（`activeDraft.revision > handoff.revi
+- 场景：B 步骤 3 CAS 失配的跨文件幂等对账 — Given C `submitApprovedPending` 成功（甚至 `pending` 已升 `active`），但 B 重取边界锁时 `expectedRevis；When 并发会话在步骤 1～3 间修改了 B 账本；Then B MUST 报 `revision_conflict` fail-closed 停止且 MUST NOT 静默覆盖；经 `reconcileHandoffWi
+全文：.sillyspec/changes/archive/2026-12-14-delivery-boundary-review/requirements.md#FR-03
+最近确认：c313d473
