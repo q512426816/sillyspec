@@ -65,6 +65,38 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
     }
   }
 
+  // archive 阶段入口准入（task-12 / D-009@v1）：受管父/子包在首步渲染前即按 checkAdmission('archive') 核验
+  // （缺有效联验/子包未交付/身份冲突/清单异常一律阻断），避免「收口实测门/决策蒸馏」等前置子步
+  // 在终写守卫之前产生副作用；非受管普通单变更零干预（移动前的终写守卫仍为最后一道硬门）。
+  if (stageName === 'archive' && changeName) {
+    try {
+      const { runMasterAdmission } = await import('./gates.js')
+      // 受管子包归档走 child 动作（子包可先于父独立归档，不要求父 joint）；父包走 'archive'（须有效联验）；
+      // 角色以唯一识别源为准（归属在场但混有父包证据 → mixed_role 阻断，不得按子包放行——对抗审查 P0-A）
+      const { identifyManagedRelation } = await import('../master-manifest.js')
+      const _rel = identifyManagedRelation({ specBase, parentId: changeName })
+      const _isChild = _rel.kind === 'child'
+      const _adm = await runMasterAdmission({ cwd, changeName, specBase, action: _isChild ? 'child-archive' : 'archive', phase: 'archive' })
+      if (_adm.managed && !_adm.allowed) {
+        console.error(`❌ 归档准入未满足（${(_adm.reasons || []).join('、')}）：${_adm.next || '请先补齐缺件'}`)
+        console.error('   停下并保留现场；补齐联合验收/子包交付或核实关系账本后重试 sillyspec run archive --change ' + changeName)
+        process.exit(1)
+      }
+      if (!_isChild && _adm.managed && _adm.summary?.jointCurrentValid) {
+        // 父包联验记录在场：入口即做全量证据重验（原字节 SHA-256/报告绑定/子包轮次），避免实测门与决策蒸馏在终写守卫前产生副作用
+        const { verifyJointBeforeArchive } = await import('../master-status.js')
+        const _vj = verifyJointBeforeArchive({ specBase, parentId: changeName, changeDir: join(specBase, 'changes', changeName) })
+        if (!_vj.ok) {
+          console.error(`❌ 归档前联合证据重验未通过（${_vj.reasons.join('、')}）：保留现场，修复证据/重跑父包 execute --done 刷新联验后重试`)
+          process.exit(1)
+        }
+      }
+    } catch (e) {
+      console.error(`❌ 归档准入核验异常（${e.code || e.message}）：${e.message || e}——fail-closed 停止`)
+      process.exit(1)
+    }
+  }
+
   // ── 阶段墙 hard 门（R16 减负批次 A 相位，2026-09-24；R16-b 实证修正 2026-09-25）──
   // 拦「前驱刚收口、未执行 handoff 切割、目标阶段首次进入」的硬续形态。三个放行口：
   // ①sillyspec handoff 已在前驱收口后执行（ledger.handoffAt > ledger.at——handoff 协议要求
@@ -478,7 +510,79 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
     // 旧逻辑无条件清空 steps 为 pending 会丢掉已完成的进度且不可恢复。改为走正式
     // completeStage：产物齐则补盖完成戳，不齐则给出 actionable 提示，永不静默清空步骤。
     console.log(`\nℹ️  ${stageName} 所有步骤已完成，但阶段未标记完成（上次可能中断）。尝试补盖完成戳…`)
-    pm.completeStage(cwd, stageName, changeName)
+    // 关联变更（父 master 或子 master-ownership）崩溃补盖守卫：缺正式应用/联验/轮次依据时保持未完成并指回原阶段 --done
+    let _masterBackfill = { allowed: true, message: '' }
+    try {
+      const _changeDirM = changeName ? join(specBase, 'changes', changeName) : null
+      if (_changeDirM) {
+        const { readMaster, classifyDefect, identifyManagedRelation } = await import('../master-manifest.js')
+        let master = null
+        let masterErr = null
+        try { master = readMaster({ specBase, parentId: changeName }) } catch (e) { masterErr = e }
+        if (masterErr) {
+          _masterBackfill = { allowed: false, message: `master.json 损坏（${masterErr.code || masterErr.message}）——fail-closed 禁止崩溃补盖` }
+        } else if (master) {
+          const defect = classifyDefect({ specBase, parentId: changeName })
+          if (['corrupted', 'approval_without_master', 'root_mismatch', 'version_regression', 'active_without_approval', 'digest_mismatch', 'parent_relation_lost', 'mixed_role'].includes(defect.code)) {
+            _masterBackfill = { allowed: false, message: `父包关联清单异常（${defect.code}）：${defect.message || ''}` }
+          } else if (master.pending) {
+            _masterBackfill = { allowed: false, message: `存在未应用获批 pending r${master.pending.revision}——须走完成门固定序自动应用后才能补盖` }
+          } else if (stageName === 'execute') {
+            const jointPath = join(_changeDirM, 'joint-acceptance.json')
+            let jointOk = false
+            let jointWhy = ''
+            if (existsSync(jointPath) && master.active) {
+              // 与归档前重验同口径（对抗审查 P2-3）：结构严格校验 + 证据 SHA + 报告绑定 + 子包轮次，不再只比 revision/digest
+              try {
+                const { verifyJointBeforeArchive } = await import('../master-status.js')
+                const _vj = verifyJointBeforeArchive({ specBase, parentId: changeName, changeDir: _changeDirM })
+                jointOk = _vj.ok
+                if (!_vj.ok) jointWhy = `（${_vj.reasons.slice(0, 4).join('、')}）`
+              } catch (e) { jointOk = false; jointWhy = `（${e && e.code ? e.code : e.message}）` }
+            }
+            if (!jointOk) _masterBackfill = { allowed: false, message: `缺当前 active r${master.active?.revision ?? '?'} 的有效联合验收（joint-acceptance.json 缺失/过期/损坏/证据或报告绑定失配）${jointWhy}` }
+          }
+        } else {
+          const ownPath = join(_changeDirM, 'master-ownership.json')
+          if (existsSync(ownPath)) {
+            let own = null
+            try { own = JSON.parse(readFileSync(ownPath, 'utf8')) } catch (e) {
+              _masterBackfill = { allowed: false, message: `子包归属凭据损坏（${e.code || e.message}）` }
+            }
+            if (own) {
+              // child branch (existing)
+
+              let pMaster = null
+              try { pMaster = readMaster({ specBase, parentId: own.parentId, allowArchivedParent: true }) } catch (e) {
+                _masterBackfill = { allowed: false, message: `父包 master.json 损坏（${e.code || e.message}）` }
+              }
+              if (_masterBackfill.allowed) {
+                const inActive = Boolean(pMaster && pMaster.active && (pMaster.active.children || []).some((c) => String(c.id) === String(own.childId) && String(c.dir) === String(changeName)))
+                if (!inActive) _masterBackfill = { allowed: false, message: `父包 ${own.parentId} 无有效 active 清单或未包含本子包（${own.childId}/${changeName}）` }
+                else if (stageName === 'execute' && (own.roundState !== 'delivered' || !own.deliveryRoundId)) {
+                  _masterBackfill = { allowed: false, message: `子包 execute 尚未签发 deliveryRoundId（roundState=${own.roundState}）` }
+                }
+              }
+            }
+          } else {
+            // task-09 / D-009@v1：无清单也无本目录归属时，仍须由唯一识别源判定——仅有回执 / 联验记录在场 /
+            // 清单与回执双灭失但活动或归档子包归属仍在，一律禁止崩溃补盖
+            const rel = identifyManagedRelation({ specBase, parentId: changeName })
+            if (rel.code !== 'not_managed' && !rel.code.startsWith('child_ownership')) {
+              _masterBackfill = { allowed: false, message: `父包 ${changeName} 关系账本异常（${rel.code}）：${rel.message || ''}——禁止崩溃补盖` }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      _masterBackfill = { allowed: false, message: `关联状态核验异常（${e && e.message ? e.message : e}）` }
+    }
+    if (!_masterBackfill.allowed) {
+      console.error(`\n❌ 崩溃补盖被拒绝（关联变更须核实正式收口依据）：${_masterBackfill.message}`)
+      console.error(`   阶段保持未完成；请重跑 sillyspec run ${stageName} --done${changeName ? ` --change ${changeName}` : ''} 走正式完成门。`)
+      process.exit(1)
+    }
+    pm.completeStage(cwd, stageName, changeName, { masterVerified: true })
     const after = pm.read(cwd, changeName)
     if (after?.stages?.[stageName]?.status === 'completed') {
       console.log(`   ✅ 已补盖完成戳。下一步: sillyspec run <下一阶段>，或 sillyspec run ${stageName} --status 查看。`)
@@ -488,6 +592,7 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
     console.error(`\n   ⚠️ 已保留步骤进度（未清空）。修复产物后重跑，或：`)
     console.error(`   - 重新开始: sillyspec run ${stageName} --reset`)
     console.error(`   - 强制补盖: sillyspec progress complete-stage ${stageName}${changeName ? ` --change ${changeName}` : ''} --force`)
+    if (stageName === 'archive') console.error(`     （受管 MASTER 父/子包的 archive 阶段不可经 progress 旁路标记完成——目录移动/注销/联合证据重验只走 sillyspec run archive${changeName ? ` --change ${changeName}` : ''}）`)
     process.exit(1)
   }
 

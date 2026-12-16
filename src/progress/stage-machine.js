@@ -14,6 +14,40 @@ import { QUICK_SID_RE } from '../run/shared.js';
 // 2026-10-13-thin-sync-stage 同款 import 先例，零新依赖链。
 import { readFlowState } from '../flow-state.js';
 import { VALID_STAGES, STAGE_LABELS, STAGE_ORDER, MAIN_FLOW_ORDER, SPEC_DIR_NAME, CURRENT_VERSION, STALL_WARN_DAYS, emptyStage } from './shared.js';
+import { assertProgressAdmission } from './step-store.js';
+import { invalidateChildDeliveryRound, childDeliveryTerminalGuard } from '../master-status.js';
+import { identifyManagedRelation } from '../master-manifest.js';
+
+/**
+ * 重开时同步失效子包交付轮次（task-05 / D-007@v2）：仅在 execute 自身被重开或重开上游级联把
+ * 已完成 execute 置 stale，且 master-ownership.json 处于 roundState==='delivered' 时置 invalidated；
+ * pending（未交付）重开零写。调用方须确保在 db.transaction 之外（withStrictLockSync 锁内）。
+ */
+export function invalidateReopenedRound({ cwd, specBase: sbArg = null, changeName, reopenStageName, executeCompletedBefore = false, downstreamStages = [] } = {}) {
+  const specBase = sbArg || join(cwd || process.cwd(), '.sillyspec')
+  if (!changeName) return { changed: false, reason: 'no_change' }
+  const childDir = join(specBase, 'changes', changeName)
+  const ownPath = join(childDir, 'master-ownership.json')
+  if (!existsSync(ownPath)) return { changed: false, reason: 'not_managed' }
+  let own
+  try { own = JSON.parse(readFileSync(ownPath, 'utf8')) } catch (e) {
+    throw Object.assign(new Error(`master-ownership.json 无法解析：${e.message}`), { code: 'ownership_corrupted' })
+  }
+  if (!own || typeof own !== 'object' || !own.parentId || !own.childId) {
+    throw Object.assign(new Error('master-ownership.json 字段不全（缺 parentId/childId）'), { code: 'ownership_invalid' })
+  }
+  const willInvalidate = reopenStageName === 'execute' || (Array.isArray(downstreamStages) && downstreamStages.includes('execute') && executeCompletedBefore === true)
+  if (!willInvalidate) return { changed: false, reason: 'no_execute_reopen' }
+  // Wave 7 / D-014@v1：父包归档且本子包已纳入其正式联合结论 → 冻结：任何触及 execute 的重开一律拒绝（与当前 roundState 无关——
+  // 轮次已被改写恰是要拦的事实），reopenStage 零状态写入返回错误并指引另立变更
+  {
+    const g = childDeliveryTerminalGuard(specBase, changeName)
+    if (g.frozen) throw Object.assign(new Error(g.message), { code: g.code })
+  }
+  if (own.roundState !== 'delivered') return { changed: false, reason: `roundState=${own.roundState}` }
+  const res = invalidateChildDeliveryRound({ childDir, specBase, project: own.project, parentId: own.parentId, childId: own.childId })
+  return { changed: Boolean(res.changed), ownership: res.ownership }
+}
 
 // quick 会话行（quick-<8hex>）按设计无实体 changes/ 目录（progress.js initChange 跳过建目录），
 // 「DB active + changes/ 无同名目录」的 ghost 判定对它是类别错误——进行中的 quick 从写库那
@@ -78,7 +112,7 @@ export class StageMachine {
   }
 
   completeStage(cwd, stage, changeName = null, opts = {}) {
-    const { force = false } = opts;
+    const { force = false, masterVerified = false } = opts;
     if (!VALID_STAGES.includes(stage)) {
       console.log(`❌ 未知阶段: ${stage}`);
       return;
@@ -93,6 +127,28 @@ export class StageMachine {
       const changes = this.pm.listChanges(cwd);
       if (changes.length === 1) cn = changes[0];
       if (!cn) { console.log('❌ 无法确定当前变更，请指定 --change <name>'); return; }
+    }
+
+    // 统一进度准入（纯同步只读；--force 不豁免受管 execute 旁路拒绝；事务之外）
+    {
+      let _sb = null;
+      try { _sb = typeof this.pm._getSpecDir === 'function' ? this.pm._getSpecDir(cwd) : join(cwd, '.sillyspec'); } catch { _sb = join(cwd, '.sillyspec'); }
+      const _adm = assertProgressAdmission({ cwd, specBase: _sb, changeName: cn, stageName: stage, attemptComplete: true, masterVerified });
+      if (!_adm.allowed) {
+        console.error(`❌ progress complete-stage 被拒绝（${(_adm.reasons || []).join('、')}）：${_adm.next || '关联准入未满足'}`);
+        return;
+      }
+      // Wave 7 对抗审查 P2-5：受管父/子包的 archive 阶段禁止经 progress complete-stage（含 --force）旁路标记完成——
+      // 那只改 DB 不移目录/不注销/不经终写守卫与联验重验（DB-only 假终态）；目录移动与注销只走 run archive 终写守卫（内部崩溃补盖 masterVerified 照常）
+      if (stage === 'archive' && !masterVerified) {
+        let rel = null;
+        try { rel = identifyManagedRelation({ specBase: _sb, parentId: cn }); } catch { rel = null; }
+        if (!rel || rel.code !== 'not_managed') {
+          console.error(`❌ progress complete-stage 被拒绝：受管${rel && rel.kind === 'child' ? '子包' : '父包'}「${cn}」的 archive 阶段禁止经旁路标记完成（含 --force）——目录移动/注销/联合证据重验只走 sillyspec run archive --change ${cn}`);
+          process.exitCode = 1;
+          return;
+        }
+      }
     }
 
     // ── stale 拒绝门（W1 改动点 2）：complete-stage 不再静默回填 stale 步骤 ──
@@ -731,6 +787,27 @@ export class StageMachine {
     }
 
     // 执行重开操作
+    // 重开轮次同步失效（task-05）：execute 自身重开或级联把已完成 execute 置 stale 时，先持 master 锁
+    // 将子包 master-ownership.json 置 invalidated（事务外同步调用；写失败 fail-closed 保持原进度）。
+    {
+      let _cnReopen = changeName;
+      if (!_cnReopen) {
+        try { const _cs = this.pm.listChanges(cwd); if (_cs.length === 1) _cnReopen = _cs[0]; } catch { _cnReopen = null; }
+      }
+      if (_cnReopen) {
+        const _downstreamForReopen = this._getDownstreamStages(stage);
+        const _execWasCompleted = data.stages?.execute?.status === 'completed';
+        try {
+          let _sb = null;
+          try { _sb = typeof this.pm._getSpecDir === 'function' ? this.pm._getSpecDir(cwd) : join(cwd, '.sillyspec'); } catch { _sb = join(cwd, '.sillyspec'); }
+          const _inv = invalidateReopenedRound({ cwd, specBase: _sb, changeName: _cnReopen, reopenStageName: stage, executeCompletedBefore: _execWasCompleted, downstreamStages: _downstreamForReopen });
+          if (_inv.changed) console.log(`🔁 子包重开：master-ownership.json 轮次已置 invalidated（旧 deliveryRoundId 失效，重达标签发新轮次）`);
+        } catch (e) {
+          console.error(`❌ reopen 轮次失效写入失败（${e.code || e.message}）：${e.message || e}——fail-closed 保持原进度，请修复后重试`);
+          return { ok: false, error: `master_round_invalidate_failed:${e.code || e.message}` };
+        }
+      }
+    }
     const newRevision = (stageData.revision || 0) + 1;
     const fromStepName = steps[fromIdx].name;
     // ISO（落库字段）：toLocaleString('zh-CN') 的 '/' 在字符串 MAX 中恒大于 ISO 的 '-'，污染
@@ -799,6 +876,17 @@ export class StageMachine {
   }
 
   reset(cwd, stage, changeName = null) {
+    // Wave 7 对抗审查 P2-1：冻结子包（父归档且已纳入正式联合结论）禁止经 progress reset 重置非 archive 阶段或整体进度——零状态写入
+    {
+      let _cnRz = changeName;
+      if (!_cnRz) { try { const _cs = this.pm.listChanges(cwd); if (_cs.length === 1) _cnRz = _cs[0]; } catch { _cnRz = null; } }
+      if (_cnRz && stage !== 'archive') {
+        let _sbRz = null;
+        try { _sbRz = typeof this.pm._getSpecDir === 'function' ? this.pm._getSpecDir(cwd) : join(cwd, '.sillyspec'); } catch { _sbRz = join(cwd, '.sillyspec'); }
+        const g = childDeliveryTerminalGuard(_sbRz, _cnRz);
+        if (g.frozen) { console.error(`❌ progress reset 被拒绝（${g.code}）：${g.message}`); process.exitCode = 1; return; }
+      }
+    }
     if (stage) {
       const data = this.pm.read(cwd, changeName);
       if (!data) { console.log('❌ 无法读取进度数据'); return; }

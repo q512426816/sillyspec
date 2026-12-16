@@ -1298,8 +1298,30 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
     //    → ④ 落盘 completed（调用方 completeStep）。失败沿用 rollbackCompletionAndReturn（不提交假完成）。
     const _boundaryEarlyReturn = await runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx })
     if (_boundaryEarlyReturn) return _boundaryEarlyReturn
-    // ③ C 自动建包预留位（C 物理在场性已由 runBoundaryStageGate 的 loadMasterContract 探测：损坏即 fail-closed；
-    //    建包动作归 C task-04 在此增量接入 `runMasterApplyOnCompletion`，本卡只钉位置与顺序）
+    // ③④ C 自动应用与 execute 收口（固定序：原规范/审查门 → B 校验迁移 → C 自动建包/增量应用 → execute 联验/轮次 → 落盘 completed）
+    const _ownPathForGate = changeName ? join(specBase, 'changes', changeName, 'master-ownership.json') : null
+    if (_ownPathForGate && existsSync(_ownPathForGate)) {
+      const _admChild = await runMasterAdmission({ cwd, changeName, specBase, action: stageName === 'execute' ? 'child-deliver' : 'child-step', phase: stageName, ctx })
+      if (_admChild.managed && !_admChild.allowed) {
+        console.error(`\n❌ 子包阶段准入阻断（master-admission）：${(_admChild.reasons || []).join('；')}`)
+        console.error(`   ${_admChild.next || '请先满足父子关系/冻结/依赖条件后重跑 --done'}`)
+        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-admission' })
+      }
+    }
+    const _masterApplyRes = await runMasterApplyOnCompletion({ stageName, cwd, changeName, specBase, ctx })
+    if (_masterApplyRes && _masterApplyRes.ok === false) {
+      console.error(`\n❌ C 自动建包/增量应用阻断（${_masterApplyRes.errorCode || 'master-apply-failed'}）：${_masterApplyRes.message || ''}`)
+      console.error('   完成门固定序要求 C 自动应用成功后才允许阶段完成；请按上方错误码处置后重跑 --done。')
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-apply-' + (_masterApplyRes.errorCode || 'failed') })
+    }
+    const _masterAppliedNewRevision = Boolean(ctx && ctx.masterAppliedNewRevision) || Boolean(_masterApplyRes && _masterApplyRes.appliedNewRevision)
+    if (_masterApplyRes && _masterApplyRes.appliedNewRevision) {
+      console.log(`✅ C 自动应用：获批 pending r${_masterApplyRes.revision} 已发布 active（created=${(_masterApplyRes.created || []).length} reused=${(_masterApplyRes.reused || []).length}）`)
+    }
+    if (stageName === 'execute') {
+      const _execPost = await runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appliedNewRevision: _masterAppliedNewRevision, platformOpts, progress, pm, stageData, steps, currentIdx })
+      if (_execPost) return _execPost
+    }
   } else if (settledCount < total) {
     console.log(`\n⚠️ 阶段校验跳过：${total} 步中仅 ${settledCount} 步标记为已结案（completed‖skipped），可能存在状态不同步。如确认阶段已完成，请运行 --status 确认。`)
   }
@@ -1507,4 +1529,215 @@ export async function buildArchiveReadinessReport({ cwd, changeName, progress, s
     } catch { /* git 失败不提示 */ }
   } catch { /* 整体 fail-open → 全空 */ }
   return out
+}
+
+// ============ C 父子治理完成门接入（2026-12-14-master-lifecycle task-04 / D-007@v2） ============
+
+/**
+ * 统一准入查询（纯读，供 gates / flow / command / next 复用）：识别父包（master.json/approvals）
+ * 与受管子包（master-ownership.json），委托 master-status inspectMaster/checkAdmission。
+ * 错误账本/归属凭据 fail-closed；普通单变更返回 managed:false allowed:true。
+ */
+export async function runMasterAdmission({ cwd, changeName, specBase: specBaseArg, action = null, phase = null, ctx = null } = {}) {
+  const specBase = specBaseArg || join(cwd || process.cwd(), '.sillyspec')
+  if (!changeName) return { managed: false, allowed: true, reasons: [], next: '' }
+  const changeDir = join(specBase, 'changes', changeName)
+  const ownPath = join(changeDir, 'master-ownership.json')
+  let own = null
+  let managed = false
+  // task-09 / D-009@v1：受管关系识别唯一来源（master.json / approvals 独立回执 / 活动+归档子包归属 三源三态）；
+  // 角色混用（父包证据 + 本目录归属并存）一律 fail-closed，不得因归属在场走子包分支（对抗审查 P0-A）
+  let rel = null
+  try {
+    const { identifyManagedRelation } = await import('../master-manifest.js')
+    rel = identifyManagedRelation({ specBase, parentId: changeName })
+  } catch (e) {
+    return { managed: true, allowed: false, reasons: [`master_defect:${(e && e.code) || 'corrupted'}`], next: `受管关系识别异常（${e && e.message ? e.message : e}）——fail-closed` }
+  }
+  if (rel.code === 'not_managed') return { managed: false, allowed: true, reasons: [], next: '' }
+  if (rel.code === 'mixed_role') return { managed: true, allowed: false, reasons: ['master_defect:mixed_role'], next: rel.message }
+  managed = true
+  if (rel.kind === 'child') {
+    const ownRec = rel.childOwnership
+    if (!ownRec.record || typeof ownRec.record !== 'object' || !ownRec.record.parentId || !ownRec.record.childId) {
+      if (ownRec.state !== 'missing') {
+        const why = ownRec.state === 'unreadable' ? 'ownership_unreadable' : (/invalid_json|invalid_schema/.test(String(ownRec.reason)) ? 'ownership_corrupted' : 'ownership_invalid')
+        return { managed: true, allowed: false, reasons: [why], next: `子包归属凭据字段不全/损坏（${ownRec.reason || ''}）：${ownPath}` }
+      }
+    } else {
+      own = ownRec.record
+    }
+  }
+  const { inspectMaster, checkAdmission } = await import('../master-status.js')
+  let project = own?.project || ctx?.project || null
+  if (!project) {
+    try { project = (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase }) } catch { project = null }
+  }
+  const parentId = own?.parentId || changeName
+  const childId = own?.childId || null
+  const summary = inspectMaster(parentId, null, { specBase, cwd, project })
+  const act = action || (childId ? ((phase || 'execute') === 'execute' ? 'child-deliver' : 'child-step') : 'parent-step')
+  const adm = checkAdmission(summary, act, {
+    ...(ctx || {}),
+    changeDir: (ctx && ctx.changeDir) || summary.changeDir,
+    childId: childId || (ctx && ctx.childId) || null,
+    phase: phase || (ctx && ctx.phase) || null,
+    project,
+  })
+  return { managed: true, parentId, childId, action: act, summary, ...adm }
+}
+
+/**
+ * 完成门固定序第 ③ 步：检出父包已获批 pending + 匹配 approvals/r<N>.json 后调 applyApproved
+ * （B 校验迁移之后；brainstorm/plan/execute 三主阶段共用；返回 appliedNewRevision 供 execute 防误签）。
+ */
+export async function runMasterApplyOnCompletion({ stageName, cwd, changeName, specBase: specBaseArg, ctx = null } = {}) {
+  const specBase = specBaseArg || join(cwd || process.cwd(), '.sillyspec')
+  if (!changeName || !BOUNDARY_GATE_STAGES.includes(stageName)) return { ok: true, applied: false, appliedNewRevision: false, skipped: true }
+  const changeDir = join(specBase, 'changes', changeName)
+  // task-09 / D-009@v1：无清单时的分类统一由唯一识别源给出（仅有回执 / 清单与回执双灭失但子包归属仍在 / 损坏不可读）
+  let rel
+  try {
+    const { identifyManagedRelation } = await import('../master-manifest.js')
+    rel = identifyManagedRelation({ specBase, parentId: changeName })
+  } catch (e) {
+    return { ok: false, errorCode: (e && e.code) || 'master_corrupted', message: e && e.message ? e.message : String(e) }
+  }
+  if (rel.code === 'not_managed' || rel.code.startsWith('child_ownership')) return { ok: true, applied: false, appliedNewRevision: false, skipped: true }
+  if (rel.master.state !== 'present') return { ok: false, errorCode: rel.code, message: rel.message || rel.code }
+  try {
+    const { readMaster, readApprovalRecord, classifyDefect } = await import('../master-manifest.js')
+    const project = (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase })
+    const defect = classifyDefect({ specBase, parentId: changeName, project })
+    const serious = ['corrupted', 'approval_without_master', 'root_mismatch', 'version_regression', 'active_without_approval', 'digest_mismatch', 'pending_without_approval', 'parent_relation_lost', 'mixed_role']
+    if (serious.includes(defect.code)) return { ok: false, errorCode: defect.code, message: defect.message || defect.code }
+    let master
+    try { master = readMaster({ specBase, parentId: changeName }) } catch (e) { return { ok: false, errorCode: e.code || 'master_corrupted', message: e.message } }
+    if (!master) return { ok: true, applied: false, appliedNewRevision: false, skipped: true }
+    if (!master.pending) return { ok: true, applied: false, appliedNewRevision: false }
+    if (master.project !== project) return { ok: false, errorCode: 'root_mismatch', message: `master.project=${master.project} ≠ 当前项目 ${project}` }
+    const p = master.pending
+    let receipt
+    try { receipt = readApprovalRecord({ specBase, parentId: changeName, revision: p.revision }) } catch (e) { return { ok: false, errorCode: e.code || 'master_corrupted', message: e.message } }
+    if (!receipt) return { ok: false, errorCode: 'approval_receipt_missing', message: `pending r${p.revision} 缺匹配批准回执 approvals/r${p.revision}.json` }
+    const manifest = { project: p.project, parentId: p.parentId, revision: p.revision, items: p.items, children: p.children, dependencies: p.dependencies, contracts: p.contracts }
+    const expectedRevision = master.active?.revision ?? 0
+    const { applyApproved } = await import('../master-apply.js')
+    const res = await applyApproved(manifest, receipt, expectedRevision, { specBase, cwd, project })
+    if (!res.ok) return { ok: false, errorCode: res.errorCode || 'master_apply_failed', message: (res.conflicts || []).map((c) => c.message).join('；') || res.errorCode, conflicts: res.conflicts }
+    const appliedNewRevision = res.status !== 'already_applied'
+    return { ok: true, applied: true, appliedNewRevision, status: res.status, revision: manifest.revision, created: res.created, reused: res.reused }
+  } catch (e) {
+    return { ok: false, errorCode: e && e.code ? e.code : 'master_apply_failed', message: e && e.message ? e.message : String(e) }
+  }
+}
+
+/**
+ * 完成门固定序第 ④ 步（execute）：父包自动 collectAndAcceptJoint 并落盘 joint-acceptance.json；
+ * 双保险防 r1 联验误签 r2：同调用刚升版 active 标记 或 父 QA 时间早于 active.publishedAt/显式绑定 revision 失配。
+ */
+export async function collectJointOnExecuteDone({ cwd, changeName, specBase: specBaseArg, changeDir: changeDirArg, appliedNewRevision = false, ctx = null } = {}) {
+  const specBase = specBaseArg || join(cwd || process.cwd(), '.sillyspec')
+  const cd = changeDirArg || join(specBase, 'changes', changeName)
+  // task-09 / D-009@v1：无清单时不得跳过——仅有回执 / 清单与回执双灭失但子包归属仍在（含归档子包）一律 fail-closed
+  {
+    let rel
+    try {
+      const { identifyManagedRelation } = await import('../master-manifest.js')
+      rel = identifyManagedRelation({ specBase, parentId: changeName, changeDir: cd })
+    } catch (e) {
+      return { ok: false, errorCode: (e && e.code) || 'master_corrupted', message: e && e.message ? e.message : String(e) }
+    }
+    if (rel.code === 'not_managed' || rel.code.startsWith('child_ownership')) return { ok: true, skipped: true }
+    if (rel.master.state !== 'present') return { ok: false, errorCode: rel.code, message: rel.message || rel.code }
+  }
+  if (ctx && ctx.masterAppliedNewRevision === true) {
+    return { ok: false, errorCode: 'master_applied_new_revision', message: '本次调用刚升版 active（ctx.masterAppliedNewRevision）——禁止以旧版 QA 联验盖章，请基于新 active 重新验收后重跑 execute --done' }
+  }
+  if (appliedNewRevision === true) {
+    return { ok: false, errorCode: 'master_applied_new_revision', message: '完成门固定序第③步刚升版 active——禁止当次用旧版 QA 联验盖章，请基于新 active 重新验收后重跑 execute --done' }
+  }
+  try {
+    const { readMaster } = await import('../master-manifest.js')
+    const project = (await import('../delivery-canonical.js')).resolveCanonicalProjectIdentity({ cwd, specBase })
+    let master
+    try { master = readMaster({ specBase, parentId: changeName }) } catch (e) { return { ok: false, errorCode: e.code || 'master_corrupted', message: e.message } }
+    if (!master) return { ok: false, errorCode: 'master_missing', message: 'master.json 缺失' }
+    if (master.project !== project) return { ok: false, errorCode: 'root_mismatch', message: `master.project=${master.project} ≠ 当前项目 ${project}` }
+    if (!master.active) return { ok: false, errorCode: 'master_not_active', message: '父包尚无 active 清单' }
+    if (master.pending) return { ok: false, errorCode: 'pending_revision_unconfirmed', message: '存在未应用 pending 修订，禁止联合验收' }
+    // Wave 7 / D-013@v1：父 QA 以当前有效登记为准（marker ↔ run 目录 ↔ review.json 三件自洽；旧文件在场不算有效）
+    const { resolveCurrentExecuteQa } = await import('../master-status.js')
+    const curQa = resolveCurrentExecuteQa(specBase, changeName)
+    if (curQa.state !== 'ok') return { ok: false, errorCode: curQa.reasons[0] || 'parent_qa_review_missing', message: `父包 execute QA 当前登记无效（${curQa.reasons.join('；')}）——请经 register-stage-review 重新登记有效评审后重跑 execute --done`, reasons: curQa.reasons }
+    const qa = curQa.qa
+    if (!qa.pass) return { ok: false, errorCode: 'parent_qa_not_pass', message: `父包 execute QA review 未 pass（spec=${qa.specVerdict} quality=${qa.qualityVerdict}；当前登记 ${qa.relPath}）` }
+    const r = qa.review || {}
+    if (r.masterRevision != null && Number(r.masterRevision) !== master.active.revision) {
+      return { ok: false, errorCode: 'review_binds_other_revision', message: `父 QA 显式绑定 revision=${r.masterRevision} ≠ active r${master.active.revision}` }
+    }
+    const activeMs = Date.parse(master.active.publishedAt || '')
+    const tsText = r.generatedAt || r.reviewedAt || r.updatedAt || r.createdAt || null
+    let qaMs = tsText ? Date.parse(tsText) : NaN
+    if (!Number.isFinite(qaMs)) { try { qaMs = statSync(qa.path).mtimeMs } catch { qaMs = NaN } }
+    if (Number.isFinite(activeMs) && Number.isFinite(qaMs)) {
+      if (qaMs < activeMs) {
+        return { ok: false, errorCode: 'parent_qa_older_than_active', message: `父包 QA 产出时间早于 active r${master.active.revision} 发布（${master.active.publishedAt}）——禁止旧版联验误签新版，请重新验收后重跑 --done` }
+      }
+      const sameSecondUnbound = (qaMs === activeMs || (!tsText && Math.floor(qaMs / 1000) === Math.floor(activeMs / 1000))) && r.masterRevision == null
+      if (sameSecondUnbound) {
+        return { ok: false, errorCode: 'parent_qa_same_second_unbound', message: '父包 QA 与 active 发布时间同秒且无显式 masterRevision 绑定——无法证明先后，严格拒签；请显式绑定 revision 或重验后重跑 --done' }
+      }
+    }
+    const { collectAndAcceptJoint } = await import('../master-status.js')
+    const res = await collectAndAcceptJoint({ cwd, specBase, parentId: changeName, changeDir: cd, project })
+    if (!res.ok) return { ok: false, errorCode: (res.reasons && res.reasons[0]) || 'joint_blocked', message: res.message || (res.reasons || []).join('；'), reasons: res.reasons }
+    return res
+  } catch (e) {
+    return { ok: false, errorCode: e && e.code ? e.code : 'joint_failed', message: e && e.message ? e.message : String(e) }
+  }
+}
+
+/** execute 收尾内部：完整子包签发 deliveryRoundId；父包自动联合验收（失败统一回滚）。 */
+async function runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appliedNewRevision, platformOpts, progress, pm, stageData, steps, currentIdx }) {
+  const changeDir = join(specBase, 'changes', changeName)
+  const ownPath = join(changeDir, 'master-ownership.json')
+  if (existsSync(ownPath)) {
+    let own
+    try { own = JSON.parse(readFileSync(ownPath, 'utf8')) } catch (e) {
+      console.error(`\n❌ 子包归属凭据损坏（${e.code || e.message}）：${ownPath}`)
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-ownership-corrupted' })
+    }
+    try {
+      const { issueChildDeliveryRound } = await import('../master-status.js')
+      const round = issueChildDeliveryRound({ childDir: changeDir, specBase, project: own.project, parentId: own.parentId, childId: own.childId })
+      console.log(`✅ 子包交付轮次签发：${own.childId} ${round.deliveryRoundId}（roundSeq=${round.roundSeq}${round.reused ? ' 滞留重试复用' : ''}）`)
+    } catch (e) {
+      console.error(`\n❌ 子包交付轮次签发失败（${e.code || e.message}）：${e.message || e}`)
+      console.error('   execute 完成不得带未签发 deliveryRoundId 推进；请修复后重跑 sillyspec run execute --done。')
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-issue-round' })
+    }
+    return null
+  }
+  let _isParentWithRelation = existsSync(join(changeDir, 'master.json'))
+  if (!_isParentWithRelation) {
+    // task-09：父包身份以唯一识别源为准（ approvals-only / 双灭失但活动或归档子包归属仍在 均为父包证据）
+    try {
+      const { identifyManagedRelation } = await import('../master-manifest.js')
+      _isParentWithRelation = identifyManagedRelation({ specBase, parentId: changeName }).kind === 'parent'
+    } catch { _isParentWithRelation = true } // 识别异常 fail-closed：按父包处理，交 collectJointOnExecuteDone 报错而非静默跳过
+  }
+  if (_isParentWithRelation) {
+    const joint = await collectJointOnExecuteDone({ cwd, changeName, specBase, changeDir, appliedNewRevision, ctx })
+    if (joint.skipped) return null
+    if (!joint.ok) {
+      console.error(`\n❌ 父包联合验收未通过（${joint.errorCode || 'joint_blocked'}）：${joint.message || ''}`)
+      if (Array.isArray(joint.reasons) && joint.reasons.length > 0) console.error(`   原因：${joint.reasons.join('；')}`)
+      console.error('   联合证据未落盘前阶段不得完成；请补齐子包交付/证据或重跑 execute --done。')
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-joint-' + (joint.errorCode || 'blocked') })
+    }
+    console.log(`✅ 联合验收已落盘：joint-acceptance.json（父包 ${changeName} active r${joint.current?.revision}）`)
+    return null
+  }
+  return null
 }

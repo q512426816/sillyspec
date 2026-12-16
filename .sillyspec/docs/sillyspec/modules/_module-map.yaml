@@ -163,6 +163,11 @@ modules:
       - src/delivery-canonical.js
       - src/delivery-lock.js
       - src/delivery-boundary.js
+      - src/master-manifest.js
+      - src/master-apply.js
+      - src/master-status.js
+      - src/master-relations.js
+      - src/change-scaffold.js
 
   docs-consistency:
     status: active

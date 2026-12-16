@@ -29,6 +29,40 @@ import { assertDatedChangeName, assertSafeChangeName } from './change-name-guard
 
 export const DELIVERY_DISPOSITIONS = Object.freeze(['in-scope', 'split-child', 'deferred', 'cancelled', 'tbd'])
 export const BOUNDARY_MODES = Object.freeze(['single-change-with-triage', 'single-change-rejected-split', 'split-proposal', 'split-approved'])
+/**
+ * 依赖作用阶段协议（D-016@v1，2026-12-16 外部核查：平台仓已批准清单 phase=build 在执行期永不匹配而静默失效）——B/C 契约锚、唯一权威解释来源。
+ * 取值 = 工具自有生命周期阶段（brainstorm|plan|execute|archive），不枚举业务阶段词（AGENTS.md 规则 00）：
+ *   - 新承诺面（提案校验 / 修订再提交 / 阶段 validator）：缺失与非法值一律结构错误；
+ *   - 消费面（准入 / next / flow / 归档）：缺失（历史清单）与非法值按 `all` 全阶段保守生效——上游未有效交付即阻断，绝不因阶段词不匹配或
+ *     调用方漏传阶段而静默放行；收窄为合法阶段属承诺级变更（diffDelivery 既有判据），须重提案 + 修订批准。
+ */
+export const DEPENDENCY_PHASES = Object.freeze(['brainstorm', 'plan', 'execute', 'archive'])
+
+/** 依赖阶段解析：stage（合法精确阶段）/ all:missing（缺失，历史兼容）/ all:unknown（非法值，保守生效并留诊断）。 */
+export function resolveDependencyPhase(phase) {
+  const p = normScalar(phase)
+  if (p === null) return { kind: 'all', reason: 'missing', raw: null }
+  // 非字符串形态（数组/对象/数值/布尔）一律非法（审查 P2-3：['execute'] 不得经 String() 强转冒充合法阶段）
+  if (typeof p !== 'string') return { kind: 'all', reason: 'unknown', raw: Array.isArray(p) ? 'array' : typeof p }
+  if (DEPENDENCY_PHASES.includes(p)) return { kind: 'stage', stage: p }
+  return { kind: 'all', reason: 'unknown', raw: p }
+}
+
+/** 依赖是否在给定阶段生效：合法阶段精确匹配；all 两形态生效；stage 缺席/非法亦生效（调用方漏传 fail-closed）。 */
+export function dependencyAppliesToStage(dep, stage) {
+  const r = resolveDependencyPhase(dep?.phase)
+  if (r.kind === 'stage') return typeof stage === 'string' && DEPENDENCY_PHASES.includes(stage) ? r.stage === stage : true
+  return true
+}
+
+/** 结构校验用：缺失/非法阶段的错误文案（合法返回 null）。 */
+export function dependencyPhaseIssue(dep) {
+  const r = resolveDependencyPhase(dep?.phase)
+  const from = normScalar(dep?.from), to = normScalar(dep?.to)
+  if (r.kind === 'all' && r.reason === 'missing') return `依赖 ${from}→${to} 未声明作用阶段（phase 须为 ${DEPENDENCY_PHASES.join('|')}：下游在该阶段的推进须等上游有效交付；实施依赖写 execute）`
+  if (r.kind === 'all' && r.reason === 'unknown') return `依赖 ${from}→${to} 作用阶段非法：「${r.raw}」（phase 须为 ${DEPENDENCY_PHASES.join('|')}，不写 build/impl 等业务阶段词——执行期无法匹配）`
+  return null
+}
 
 /** 规范化 JSON 字符串：CRLF/CR → LF，修剪首尾空白；空白串归 null；非字符串原样（数组/对象/数字）。 */
 function normScalar(v) {
@@ -255,12 +289,22 @@ export function validateDeliveryStructure(manifest, sourceRefs = [], mode = null
   }
 
   const nodeIds = new Set([...itemIds, ...childIds])
+  // 依赖下游须可归属到子包（审查 P2-2）：to 指向无 targetChildId 的 in-scope/deferred 等父包自身交付项时无消费语义——结构校验拦；
+  // from 为父包自身交付项（B 既有允许形态，如「依赖父包 in-scope 工作」）在消费面无「父包项交付」判定源——登记 dependency_owner_unresolved 诊断（不静默）
+  const ownerNodeIds = new Set([...childIds, ...items.filter((it) => normScalar(it?.targetChildId)).map((it) => String(it?.id ?? ''))])
   const edges = []
+  const seenEdges = new Set()
   for (const d of normArray(m.dependencies)) {
     const from = normScalar(d?.from), to = normScalar(d?.to)
     if (!from || !nodeIds.has(String(from))) { errors.push(`依赖悬空：from「${String(from)}」不是交付项或子包`); continue }
     if (!to || !nodeIds.has(String(to))) { errors.push(`依赖悬空：to「${String(to)}」不是交付项或子包`); continue }
-    if (!normScalar(d?.phase)) warnings.push(`依赖 ${from}→${to} 未声明作用阶段（phase）`)
+    if (!ownerNodeIds.has(String(to))) errors.push(`依赖 to「${String(to)}」不可归属到子包（非子包 id 亦非 split-child 交付项）——依赖下游须为子包或 split-child 交付项`)
+    const edgeKey = `${from}→${to}`
+    if (seenEdges.has(edgeKey)) errors.push(`依赖重复：${edgeKey} 存在多条边（阶段不同亦不允许，须合并为一条声明——复评 diff 按边比对，重复边会漏判承诺级变动）`)
+    seenEdges.add(edgeKey)
+    // Wave 8 / D-016@v1：作用阶段缺失或非法值均为结构错误（原缺失仅 warning、取值不校验——「结构上接受、运行时不消费」的根因之一）
+    const phaseIssue = dependencyPhaseIssue(d)
+    if (phaseIssue) errors.push(phaseIssue)
     edges.push({ from: String(from), to: String(to) })
   }
   if (edges.length > 0 && detectCycle([...nodeIds], edges)) errors.push('dependencies 存在循环依赖')

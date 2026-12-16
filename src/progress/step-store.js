@@ -3,6 +3,68 @@
 // pm.listChanges / pm._validateStageArtifacts / pm._appendAuditLog / pm.read（persistence-core
 // + 其他组 delegate 留 facade）。纯 SQL + 常量，无 fs/path 依赖。
 import { VALID_STAGES, STAGE_LABELS } from './shared.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inspectMaster, checkAdmission, childDeliveryTerminalGuard } from '../master-status.js';
+import { identifyManagedRelation } from '../master-manifest.js';
+
+/**
+ * 纯同步只读统一进度准入（task-05 / D-002@v1）：识别受管子包（master-ownership.json）与
+ * 关联父包（master.json/approvals），调用 master-status inspectMaster/checkAdmission。
+ * 受管子包与关联父包的 execute 禁止经 progress update-step / complete-stage 旁路标完成
+ * （--force 不豁免；内部崩溃补盖走 masterVerified 显式核验通道）；普通单变更零回归。
+ * 无 await、无写盘、不持锁；严禁在 db.transaction 内调用（调用点均在事务外）。
+ */
+export function assertProgressAdmission({ cwd, specBase: sbArg = null, changeName, stageName, attemptComplete = false, masterVerified = false } = {}) {
+  const specBase = sbArg || join(cwd || process.cwd(), '.sillyspec');
+  if (!changeName) return { managed: false, allowed: true, reasons: [], next: '' };
+  const changeDir = join(specBase, 'changes', changeName);
+  const ownPath = join(changeDir, 'master-ownership.json');
+  let managed = false;
+  let own = null;
+  let parentId = changeName;
+  let childId = null;
+  let project = null;
+  // task-09 / D-009@v1：受管关系识别唯一来源；角色混用（父包证据 + 本目录归属并存）fail-closed，不得因归属在场走子包分支（对抗审查 P0-A）
+  let rel;
+  try { rel = identifyManagedRelation({ specBase, parentId: changeName, changeDir }); } catch (e) {
+    return { managed: true, allowed: false, reasons: [`master_defect:${(e && e.code) || 'corrupted'}`], next: `受管关系识别异常（${e && e.message ? e.message : e}）——fail-closed` };
+  }
+  if (rel.code === 'not_managed') return { managed: false, allowed: true, reasons: [], next: '' };
+  if (rel.code === 'mixed_role') return { managed: true, allowed: false, reasons: ['master_defect:mixed_role'], next: rel.message };
+  managed = true;
+  if (rel.kind === 'child') {
+    const rec = rel.childOwnership.record;
+    if (!rec || typeof rec !== 'object' || !rec.parentId || !rec.childId) {
+      const why = rel.childOwnership.state === 'unreadable' ? 'ownership_unreadable' : (/invalid_json|invalid_schema/.test(String(rel.childOwnership.reason)) ? 'ownership_corrupted' : 'ownership_invalid');
+      return { managed: true, allowed: false, reasons: [why], next: `子包归属凭据字段不全/损坏（${rel.childOwnership.reason || ''}）：${ownPath}——fail-closed` };
+    }
+    own = rec;
+    parentId = own.parentId;
+    childId = own.childId;
+    project = own.project || null;
+    // Wave 7 / D-014@v1：父包归档且本子包已纳入其正式联合结论 → 交付终态冻结：brainstorm/plan/execute 的 update-step / complete-stage
+    // （含 --force）与崩溃补盖一律拒绝（零状态写入）；archive 阶段照常放行（父归档后子包继续正常归档）
+    if (stageName !== 'archive') {
+      const g = childDeliveryTerminalGuard(specBase, changeName);
+      if (g.frozen) return { managed: true, allowed: false, reasons: [g.code], next: g.message };
+    }
+  }
+  if (masterVerified) return { managed: true, allowed: true, reasons: [], next: '内部崩溃补盖已核验正式收口依据', verified: true };
+  if (stageName === 'execute' && attemptComplete) {
+    const who = childId ? `受管子包「${changeName}」` : `关联父包「${changeName}」`;
+    return {
+      managed: true, allowed: false,
+      reasons: ['managed_execute_bypass_denied'],
+      next: `${who}的 execute 阶段禁止经 progress update-step / complete-stage 旁路标记完成（--force 不豁免）——请回 sillyspec run execute --done 走正式门禁${childId ? '与 deliveryRoundId 签发' : '与 acceptJoint 联合验收'}`,
+    };
+  }
+  const summary = inspectMaster(parentId, null, { specBase, cwd, project });
+  const action = childId ? (stageName === 'execute' ? 'child-deliver' : 'child-step') : 'parent-step';
+  const adm = checkAdmission(summary, action, { changeDir: summary.changeDir, childId, phase: stageName });
+  if (!adm.allowed) return { managed: true, allowed: false, reasons: adm.reasons, next: adm.next };
+  return { managed: true, allowed: true, reasons: [], next: '' };
+}
 
 // step 状态白名单（仅 updateStep 用，本地化）
 const VALID_STATUSES = ['pending', 'in-progress', 'completed', 'failed', 'blocked', 'waiting', 'stale'];
@@ -134,6 +196,17 @@ export class StepStore {
       return;
     }
 
+    // 统一进度准入（纯同步只读，db.transaction 之外；--force 不豁免受管 execute 旁路拒绝）
+    {
+      let _sb = null;
+      try { _sb = typeof this.pm._getSpecDir === 'function' ? this.pm._getSpecDir(cwd) : join(cwd, '.sillyspec'); } catch { _sb = join(cwd, '.sillyspec'); }
+      const _adm = assertProgressAdmission({ cwd, specBase: _sb, changeName: cn, stageName: stage, attemptComplete: status === 'completed' });
+      if (!_adm.allowed) {
+        console.error(`❌ progress update-step 被拒绝（${(_adm.reasons || []).join('、')}）：${_adm.next || '关联准入未满足'}`);
+        return;
+      }
+    }
+
     // UPDATE steps（id 查找收进同一事务：事务外查询拿到的 id，可能在 UPDATE 前被他进程 _write 的
     // steps DELETE+重插换成新自增 id——UPDATE 命中 0 行静默丢写且照常打印成功，2026-09-11 审查 P1）
     let stageCompletionCandidateId = null;
@@ -182,6 +255,19 @@ export class StepStore {
     }
 
     if (stageCompletionCandidateId !== null) {
+      // Wave 7 对抗审查 P2-C（P2-5 同类旁路）：受管父/子包的 archive 阶段禁止经 update-step 全步完成旁路自动标 completed（DB-only 假终态）——
+      // 真实 run archive 链在标记前已移目录并注销（此时 changes/<name>/ 已不在、识别为 not_managed 放行）；目录仍在即旁路，fail-closed
+      if (stage === 'archive') {
+        let _sbAc = null;
+        try { _sbAc = typeof this.pm._getSpecDir === 'function' ? this.pm._getSpecDir(cwd) : join(cwd, '.sillyspec'); } catch { _sbAc = join(cwd, '.sillyspec'); }
+        let _relAc = null;
+        try { _relAc = identifyManagedRelation({ specBase: _sbAc, parentId: cn }); } catch { _relAc = null; }
+        if (!_relAc || _relAc.code !== 'not_managed') {
+          console.error(`❌ 阶段 ${stage} 不标记 completed：受管${_relAc && _relAc.kind === 'child' ? '子包' : '父包'}「${cn}」的 archive 阶段禁止经 progress update-step 旁路标记完成——目录移动/注销/联合证据重验只走 sillyspec run archive --change ${cn}`);
+          process.exitCode = 1;
+          return;
+        }
+      }
       const { force = false } = options;
       const validation = this.pm._validateStageArtifacts(cwd, stage, cn);
       if (!validation.ok && !force) {

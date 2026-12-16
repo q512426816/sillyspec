@@ -661,13 +661,29 @@ async function main() {
             if (args[ai] === '--output' && args[ai + 1]) { updOutput = args[ai + 1]; ai++; }
           }
           const updForce = args.includes('--force');
-          pm.updateStep(dir, updStepStage, updStepName, { status: updStatus, output: updOutput, force: updForce }, progChangeName);
+          {
+            const { assertProgressAdmission } = await import('./progress/step-store.js');
+            let _admChange = progChangeName;
+            if (!_admChange) { try { const _cs = pm.listChanges(progDir); if (_cs.length === 1) _admChange = _cs[0]; } catch { /* 沿用 null */ } }
+            const _admSb = resolvePlatformSpecDir(dir, specDir) || join(progDir, '.sillyspec');
+            const _adm = assertProgressAdmission({ cwd: progDir, specBase: _admSb, changeName: _admChange, stageName: updStepStage, attemptComplete: updStatus === 'completed' });
+            if (!_adm.allowed) { console.error(`❌ progress update-step 被拒绝（${(_adm.reasons || []).join('、')}）：${_adm.next || '关联准入未满足'}`); process.exit(1); }
+          }
+          pm.updateStep(progDir, updStepStage, updStepName, { status: updStatus, output: updOutput, force: updForce }, progChangeName);
           break;
         }
         case 'complete-stage': {
           const compStageName = filteredArgs[2];
           if (!compStageName) { console.log('❌ 用法: sillyspec progress complete-stage <stage> [--force]'); process.exit(2); }
-          pm.completeStage(dir, compStageName, progChangeName, { force: args.includes('--force') });
+          {
+            const { assertProgressAdmission } = await import('./progress/step-store.js');
+            let _admChange = progChangeName;
+            if (!_admChange) { try { const _cs = pm.listChanges(progDir); if (_cs.length === 1) _admChange = _cs[0]; } catch { /* 沿用 null */ } }
+            const _admSb = resolvePlatformSpecDir(dir, specDir) || join(progDir, '.sillyspec');
+            const _adm = assertProgressAdmission({ cwd: progDir, specBase: _admSb, changeName: _admChange, stageName: compStageName, attemptComplete: true });
+            if (!_adm.allowed) { console.error(`❌ progress complete-stage 被拒绝（${(_adm.reasons || []).join('、')}）：${_adm.next || '关联准入未满足'}`); process.exit(1); }
+          }
+          pm.completeStage(progDir, compStageName, progChangeName, { force: args.includes('--force') });
           break;
         }
         case 'batch': {
@@ -1409,6 +1425,9 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
         }
       }
       console.log(`   👉 下一步：${nxResult.next}`);
+      if (Array.isArray(nxResult.detailLines) && nxResult.detailLines.length > 0) {
+        for (const l of nxResult.detailLines) console.log(`   ${l}`);
+      }
       if (nxResult.evidence.length > 0) {
         console.log(`   依据：${nxResult.evidence.join('、')}`);
       }
@@ -2103,66 +2122,9 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
         generated.push(fname);
         console.log(`✅ 已生成 ${fname} 骨架: ${p}`);
       };
-      mk('proposal.md', `---
-author: qinyi
-created_at: ${fpStamp}
-generated_by: sillyspec-fourpiece-init
----
-# 提案书（Proposal）
-
-## 动机
-<!--TODO: 为什么做、解决什么核心问题-->
-
-## 关键问题
-<!--TODO: 为什么现有方案不够（2-3 个痛点）-->
-
-## 变更范围
-<!--TODO: 本次做什么-->
-
-## 不在范围内（显式清单）
-- <!--TODO: 不做 X-->
-
-## 成功标准（可验证）
-- <!--TODO: 可验证条目-->
-`);
-      mk('requirements.md', `---
-author: qinyi
-created_at: ${fpStamp}
-generated_by: sillyspec-fourpiece-init
----
-# 需求规格（Requirements）
-
-## 角色
-| 角色 | 说明 |
-|---|---|
-| <!--TODO--> | <!--TODO--> |
-
-## 功能需求
-
-### FR-01: <!--TODO-->
-Given <!--TODO-->
-When <!--TODO-->
-Then <!--TODO-->
-
-## 非功能需求
-- 兼容性：<!--TODO-->
-
-## 决策覆盖矩阵（如存在 decisions.md）
-| 决策 ID | 覆盖的 FR | 说明 |
-|---|---|---|
-`);
-      mk('decisions.md', `---
-author: qinyi
-created_at: ${fpStamp}
-generated_by: sillyspec-fourpiece-init
-change: ${fpChange}
----
-
-# 决策记录（Decisions）
-
-<!-- 增量落盘：每解决一个有实现影响的问题当场追加一条（格式见 brainstorm Step 3 模板）；幂等按 D-xxx@vN 判重 -->
-<!-- 引用规范：evidence 等处的源码位置写仓根相对全路径+行号（形如 src/foo.js:<行号>——行号写实际数字）——裸文件名在 docs-check 层1 靠 basename 全仓扫描找候选，找不到候选或关键词窗口不匹配即失效，到 pre-push 才拦（2026-09-19 实证 64 处返工） -->
-`);
+      const { fourpieceSkeletons } = await import('./change-scaffold.js');
+      const fourSkeletons = fourpieceSkeletons({ change: fpChange, stamp: fpStamp });
+      for (const [fname, body] of Object.entries(fourSkeletons)) mk(fname, body);
       if (json) {
         console.log(JSON.stringify({ command: 'fourpiece-init', change: fpChange, generated }, null, 2));
       } else if (generated.length > 0) {

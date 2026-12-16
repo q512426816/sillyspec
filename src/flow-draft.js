@@ -182,7 +182,7 @@ export function clipTaskText(s) {
 export function draftScopeGuidanceLines({ input }) {
   const crit = input ? extractSuccessCriteria(input) : []
   return [
-    `📦 交付范围提示：--input 原文含 ${crit.length} 条成功标准（机械计数，非规模判断）——多个可独立验收/独立交付的目标、或需延期/取消/待定的取舍，轻量道不承载：先走头脑风暴预段（sillyspec run brainstorm --change <名>）落 delivery-proposal.json 经 CLI 专属确认（拆分按完整流程、拒拆/取舍再收编轻量道）；单一验收目标（含跨仓单目标）直接继续，零新文件零新命令。`,
+    `📦 交付范围提示：--input 原文含 ${crit.length} 条成功标准（机械计数，非规模判断）——多条验收标准/多需求/多模块可单变更完整承接，不因数量/复杂度/文件数/模块数/角色数/页面数被要求拆分或强制进 MASTER；仅当存在延期/取消/待定等范围取舍，或同时满足三条拆分条件（多个独立价值可分别验收的交付结果＋确需分别交付/验收/发布/归档/回滚/独立治理＋单变更与 Wave/批量/跨仓机制无法合理满足），或用户明确要求 MASTER 时，才先走头脑风暴预段（sillyspec run brainstorm --change <名>）落 delivery-proposal.json 经 CLI 专属确认；否则直接继续，零新文件零新命令。`,
   ]
 }
 
@@ -1238,13 +1238,36 @@ export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot 
       ]
   const drafted = []
   const criteriaForAnchor = crit || []
+  // 已发布 MASTER 子骨架的 design.md 是「待子包独立完善」占位（非真实设计承诺）：轻量收编时视为缺件，
+  // 补起草 Design Record 让 agent 在机器槽位作答（否则 flow done 的设计记录门无槽可答，骨架子包无法走轻量交付；
+  // 2026-12-14-master-lifecycle task-12 真实 CLI e2e 实证）。父包回链从骨架 frontmatter 回提到记录抬头。
+  const masterSkeletonDesign = (p) => {
+    try {
+      const t = readText(p)
+      const head = t.slice(0, Math.max(0, t.indexOf('-->', 3) + 3))
+      if (!/generated_by:\s*sillyspec-master-apply/.test(head) || !/<!--SKELETON:TODO/.test(t)) return null
+      const parent = (head.match(/^parent_change:\s*(\S+)\s*$/m) || [])[1] || null
+      const childId = (head.match(/^master_child_id:\s*(\S+)\s*$/m) || [])[1] || null
+      return { parent, childId }
+    } catch { return null }
+  }
   for (const { file, make } of drafts) {
-    if (existsSync(join(changeDir, file))) continue
+    let skeletonPtr = null
+    if (existsSync(join(changeDir, file))) {
+      if (file !== 'design.md') continue
+      skeletonPtr = masterSkeletonDesign(join(changeDir, file))
+      if (!skeletonPtr) continue
+    }
     const d = make()
-    writeAtomicSync(join(changeDir, file), d.text)
+    let text = d.text
+    if (skeletonPtr) {
+      const ptrLine = `> 父包：${skeletonPtr.parent ?? '（未知）'}（MASTER 子包 ${skeletonPtr.childId ?? ''}；批准清单与关系权威在父包 master.json，本记录由子包独立作答）`
+      text = text.replace(/^(# [^\n]*\n)/m, `$1\n${ptrLine}\n`)
+    }
+    writeAtomicSync(join(changeDir, file), text)
     drafted.push(file)
     if (!ledger) ledger = { schemaVersion: DRAFT_SCHEMA_V2, change, generatedAt: new Date().toISOString(), anchor: { criteria: criteriaForAnchor, designQuestions: DESIGN_QUESTIONS }, files: {}, amendments: [] }
-    ledger.files[file] = legacy ? d.sections : { text: d.text }
+    ledger.files[file] = legacy ? d.sections : { text }
   }
   if (drafted.length > 0) writeAtomicSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n')
   return { drafted }

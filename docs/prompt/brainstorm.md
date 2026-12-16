@@ -68,7 +68,7 @@
 2. **判定交付形态**（单目标零税：单一验收目标〔含跨仓单目标〕且无裁剪/延期/取消/待定 → 不落任何提案文件，继续下方规模筛查；跨仓不是拆分依据）：
    - **多个验收标准、多项需求、多个实现模块均允许在一个变更内完整承接**（由 `scale: large` / Wave / TaskCard / 上下文分片 / 跨仓任务 / 批量机制承载）。**MASTER 默认关闭自动拆分倾向，优先保持单变更完整交付**；范围保全（原始承诺一项不丢）、范围取舍（defer/cancel 须用户依据）、规模判断（small/large）与 MASTER 拆分是四个独立判断，禁止混为一谈。
    - **AI 主动建议拆分须同时满足以下三条件（缺一不可）**：① 存在多个具有独立价值且可分别验收的交付结果；② 存在分别交付、验收、发布、归档、回滚或独立治理的真实需要；③ 单变更 + Wave/批量/跨仓机制无法合理满足交付治理需要。**仅因工作量、复杂度、文件数、模块数、角色数、页面数、上下文压力或并行开发需要，不得建议 MASTER**。用户明确要求 MASTER 时按用户决定走提案与专属确认。提出拆分建议时必须同时说明「保持单变更会产生的具体问题」与「拆分获得的实际收益」，最终由用户决定。
-   - 存在延期/取消/待定/范围裁剪，或同时满足上述三条件并拟拆分 → **禁止早退转单包 flow**，须落 `{SPEC_ROOT}/changes/<change-name>/delivery-proposal.json`（Agent 可写的非权威业务提案，CLI 读侧忽略其中任何 digest/approval/baseline 字段并实时重算）：`schemaVersion: 1`、`mode`（`split-proposal` / `single-change-with-triage`）、`sourceRefs[]`（原始目标全量引用，如 `{ id: 'A0', text: '…' }`）、`items[]`（每项 `id` / `sourceRef`（须指向某条 sourceRefs 或某交付项）/ `acceptance` / `disposition ∈ in-scope | split-child | deferred | cancelled | tbd`；split-child 须带 `targetChildId` 指向 children[].id；deferred 须带 `deferTargetOrReviewCondition`；cancelled 须带 `cancelEvidence`（用户依据））、`children[]`（`id` / `dir`（`YYYY-MM-DD-<简短描述>`，本变更目录下的子包目录名）/ `required` / `acceptanceRefs`）、`dependencies[]`（`from` / `to`（交付项或子包 id，禁成环）/ `phase`）、`contracts[]`（`id` / `provider` / `consumer` / `version`）——原始项一个都不能丢（每个 sourceRefs.id 必须在 items 有去向），`tbd` 不得冒充已覆盖（结构校验直接拦）。
+   - 存在延期/取消/待定/范围裁剪，或同时满足上述三条件并拟拆分 → **禁止早退转单包 flow**，须落 `{SPEC_ROOT}/changes/<change-name>/delivery-proposal.json`（Agent 可写的非权威业务提案，CLI 读侧忽略其中任何 digest/approval/baseline 字段并实时重算）：`schemaVersion: 1`、`mode`（`split-proposal` / `single-change-with-triage`）、`sourceRefs[]`（原始目标全量引用，如 `{ id: 'A0', text: '…' }`）、`items[]`（每项 `id` / `sourceRef`（须指向某条 sourceRefs 或某交付项）/ `acceptance` / `disposition ∈ in-scope | split-child | deferred | cancelled | tbd`；split-child 须带 `targetChildId` 指向 children[].id；deferred 须带 `deferTargetOrReviewCondition`；cancelled 须带 `cancelEvidence`（用户依据））、`children[]`（`id` / `dir`（`YYYY-MM-DD-<简短描述>`，本变更目录下的子包目录名）/ `required` / `acceptanceRefs`）、`dependencies[]`（`from` / `to`（交付项或子包 id，禁成环）/ `phase` **必填且只能取 `brainstorm` | `plan` | `execute` | `archive`**——依赖生效的生命周期阶段：下游子包在该阶段的推进须等上游有效交付；实施/交付依赖写 `execute`（下游可提前 brainstorm/plan），设计依赖写 `plan`，归档顺序依赖写 `archive`（完整跑道在 run archive 入口核、轻量跑道在 flow done 归档子步核）；**不要写 build/impl/design 等业务阶段词**——结构校验直接拦，历史清单中的非法值按全阶段保守生效）、`contracts[]`（`id` / `provider` / `consumer` / `version`）——原始项一个都不能丢（每个 sourceRefs.id 必须在 items 有去向），`tbd` 不得冒充已覆盖（结构校验直接拦）。
    - **口头建议拆分而未落盘提案＝漏触发**：只要你在对话里建议过拆分/分期/砍范围，就必须形成提案并经 CLI 专属确认（下一次 `--wait` 时 CLI 挂起 pendingQuestion 并打印受控选项 → 用户回答经 `--continue/--answer` 裁决消费），不得口头带过、不得静默按单包推进。
 3. 提案落盘后，本阶段任何 `--done`（含早退收尾与末步收编轻量道）在提案未获专属批准/用户明确拒拆前都会被 CLI 阻断（普通「确认/继续」不授权）；下方只读快照可见当前提案/待确认问题与受控选项：
 {DELIVERY_BOUNDARY}
@@ -95,7 +95,7 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 - <可验证标准>"
 ```
 
-（2 调用协议收口）。用户同意则本阶段可在此收尾（`--done` 并提示转轻量变更），不必继续走完整设计流程。**前提：上方「交付边界前置核对」判定为单一验收目标且零裁剪、无未决 delivery-proposal.json**——存在多独立目标/延期/取消/裁剪而未落提案、或提案未获专属批准时，`--done` 会被 CLI 阻断（禁止口头拆分带过或沉默缩减后早退）。
+（2 调用协议收口）。用户同意则本阶段可在此收尾（`--done` 并提示转轻量变更），不必继续走完整设计流程。**前提：上方「交付边界前置核对」无未落盘的遗留项——仅存在需延期/取消/待定范围取舍、同时满足三条拆分条件（多独立价值可分别验收＋确需分别交付/验收/发布/归档/回滚/独立治理＋单变更与 Wave/批量/跨仓无法合理满足）或用户明确要求 MASTER 而未落 delivery-proposal.json、或提案未获专属批准时，`--done` 会被 CLI 阻断（禁止口头拆分带过或沉默缩减后早退）；多条验收标准/多需求/多模块可单变更完整承接，不因数量/复杂度/文件数/模块数/角色数/页面数被迫拆分或强制走完整流程。**
 - **明显 large**（需要 Wave 并行编排/上下文分片/多阶段治理，或用户显式要求完整流程）→ 不要提示轻量变更，继续进入下一步「对话式探索与需求澄清」。
 - **拿不准 → 继续探索**（这正是头脑风暴的职责；澄清完成后 Step 8 按同轴精判——注意：经过头脑风暴澄清的需求通常已可单上下文吞吐，出口默认收编轻量道）。
 - 这是**粗判**，只为让明显的纯执行小变更免走设计流程；后续「生成规范文件」步骤做精判兜底（方案在澄清中缩水后按定稿重判，本步印象不作数）。
@@ -788,21 +788,16 @@ proposal.md / requirements.md / tasks.md / decisions.md 四份产物的完整格
 写作纪律（防重复 FR——L1 索引实验的承接数据源）：改写/取代上列已有行为 → 对应新 FR 块**必须加承接行**引用全局 id（如 `承接: FR-core-engine-003`，多个逗号分隔）；全新行为 → 新 FR 块不加承接。承接行在归档时由 CLI 翻旧条目 superseded 并建取代链。
 
 ### 后续变更包处理
-**MASTER.md 头部铁律**：本步新建/改写的 MASTER.md **必须在 frontmatter 写 `master_schema: v1`**（无此头的 MASTER.md 被视为历史件只读不接管；历史目录并存新 delivery-proposal.json 会报 `legacy_master_conflict` 阻断）。**拆分子包目录只能在本变更的 delivery-boundary.json 已记录专属批准（CLI 挂起的 pendingQuestion 已经用户受控裁决）之后创建**——存在未决/未批提案时本步 `--done` 会被 CLI 阻断（含 scale=small 收编轻量道）；用户明确「不拆」则不建子包目录、按单变更继续。
+**MASTER.md 头部铁律**：本步新建/改写的 MASTER.md **必须在 frontmatter 写 `master_schema: v1`**（无此头的 MASTER.md 被视为历史件只读不接管；历史目录并存新 delivery-proposal.json 会报 `legacy_master_conflict` 阻断）。**拆分必须经 CLI 专属确认（pendingQuestion 受控裁决）后才生效；获批后由 CLI 在完成门固定序自动建包**——存在未决/未批提案时本步 `--done` 会被 CLI 阻断（含 scale=small 收编轻量道）；用户明确「不拆」则不建子包目录、按单变更继续。
 
-如果 MASTER.md 中规划了后续变更包（拆分后的子阶段），**必须同时为每个后续包创建独立变更目录**：
-1. 读取 MASTER.md 中的变更包列表（包名 + 边界描述）——包名与边界须与已批准提案的 children[].dir / acceptanceRefs 一致（后补目录会改摘要，须重新专属确认）
-2. 为每个后续包创建目录：`mkdir -p {SPEC_ROOT}/changes/<后续包名>`
-3. 每个目录生成骨架文件：
-   - `proposal.md`：从 MASTER.md 中提取该包的动机和边界
-   - `design.md`：从 MASTER.md 中提取该包的职责描述（标记为「待设计 - 本包 design 在该包进入 brainstorm 时完善」）
-   - `requirements.md`：从 MASTER.md 中提取该包的需求范围（标记为「待完善」）
-   - `tasks.md`：创建空任务列表，标记为「待 plan 阶段展开」
-4. `git add {SPEC_ROOT}/changes/<本步骤创建的各变更包名>/` — 逐个暂存本步骤新建的变更包（勿用 .sillyspec/ 整目录——会裹挟其他活跃变更；不要 commit，由用户通过统一提交工具处理）。**平台模式跳过 git add**（specRoot 不在 sourceRoot 的 git repo 内）
-5. 后续变更包的骨架文件同样必须包含 `author: <git-user>` 和 `created_at: <now-datetime>`
+如果 MASTER.md 中规划了后续变更包（拆分后的子阶段）：
+1. **不要手工 mkdir 建子包目录或手写四件套骨架**（会与 CLI 自动应用双写/改摘要）：由 CLI 在 B 校验迁移之后自动执行 `applyApproved` 生成子包目录、四件套骨架、父回链与独立 `master-ownership.json` 并发布 active；失败保留现场补缺。
+2. 纯骨架不豁免设计四节与批准门：子包目录出现后仍须各自进入 `brainstorm`（或独立选轻量）补齐 design 四节/需求/测试绑定并完成批准，不得凭文件存在直接执行或计入交付。
+3. 父包 plan 完成后下一步指向可启动子包的 `brainstorm`（列出可启动子包、受阻原因、缺件与恢复位置），**不得自动进入父包 execute**，也不代用户启动子包或把目录存在视作交付。
+4. 子包可独立选择 small/large 与轻量/完整流程，不因父包是 MASTER 强制所有子包走完整流程；等待/交付时点以真实阶段完成、QA 证据与 `deliveryRoundId` 为准。
 
 ### 输出
-所有规范文件路径（含后续变更包目录列表）
+所有规范文件路径（含后续变更包目录列表；未获批拆分时明确写「无子包创建——待专属确认/由 CLI 自动建包」）
 
 ### 注意
 - 本步不再等待用户确认，生成完成后直接 --done；用户事后提出修改/推翻时，修改对应文件或用 --reopen 回退重做

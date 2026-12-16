@@ -928,14 +928,53 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
 
   let proceedFreshEmptyDir = false
+  let _flowOwn = null
   if (existsSync(changeDir)) {
-    const st = readFlowState(changeDir)
+    // 受管子包恢复/收编前置核验（task-06 + Wave 7 / D-015@v1 唯一来源 childFlowLaneAdmission）：写任何 flow-state 前核对受管关系
+    // （identifyManagedRelation：未发布骨架/归属损坏/mixed_role fail-closed）、父包 active 收录、真实流程身份（进度库 execute completed）
+    // 与交付终态（roundState delivered）——已正式交付的完整子包不得被收编改写流程归属；未交付骨架仍可独立选道。
+    const _flowOwnPath = join(changeDir, 'master-ownership.json')
+    if (existsSync(_flowOwnPath)) { try { _flowOwn = JSON.parse(readFileSync(_flowOwnPath, 'utf8')) } catch { _flowOwn = null } }
+    const _stExisting = readFlowState(changeDir)
+    {
+      const { childFlowLaneAdmission } = await import('./master-status.js')
+      const _lane = childFlowLaneAdmission(specBase, change, { cwd })
+      if (_lane.managed && !_lane.allowed) {
+        // resume（flow-state 已在场）为已交付轻量子包的既定恢复面：只核受管关系与身份，交付终态类原因不拦重入简报
+        const _blocking = _stExisting ? _lane.reasons.filter((r) => !['child_delivered_lane_frozen', 'child_run_path_completed'].includes(r)) : _lane.reasons
+        if (_blocking.length) {
+          console.error(`❌ 子包「${change}」轻量启动/收编被拒（${_blocking.join('、')}）：${_lane.next || '请先核实父子关系账本'}`)
+          process.exit(2)
+        }
+      }
+    }
+    if (!existsSync(_flowOwnPath) && existsSync(join(changeDir, 'design.md')) && /<!--SKELETON:TODO/.test(readFileSync(join(changeDir, 'design.md'), 'utf8'))) {
+      console.error(`❌ 子包「${change}」为未发布骨架（缺 master-ownership.json 归属凭据）——禁止启动/收编，请回父包完成门自动建包后再启动。`)
+      process.exit(2)
+    }
+    const st = _stExisting
     if (!st) {
       // adopt 收编（2026-09-25-thin-brainstorm-prestage）：头脑风暴预段产物（proposal/design 在场、
       // 无 flow-state）收编进轻量变更——brainstorm 是 run 族预段，先跑后到不触发混跑守卫；产物原样
       // 保留，机器只补缺件与绑定面。无产物 = 真 legacy 既有变更，维持原拒收。
       const hasBsArtifacts = existsSync(join(changeDir, 'proposal.md')) || existsSync(join(changeDir, 'design.md'))
       if (hasBsArtifacts) {
+        // task-06：已关联轻量子包恢复/收编豁免区分——纯骨架不豁免设计四节+批准门；只有真实本子包
+        // brainstorm 完成记录且产物一致（非骨架标记）才走原收编豁免。文件存在或旧收编字段单独不足。
+        let _isMasterSkeleton = false
+        try {
+          const _dText = existsSync(join(changeDir, 'design.md')) ? readFileSync(join(changeDir, 'design.md'), 'utf8') : ''
+          _isMasterSkeleton = /<!--SKELETON:TODO/.test(_dText)
+          if (!_isMasterSkeleton && _flowOwn) {
+            let _progF = null
+            try { _progF = pm.read(cwd, change) } catch { _progF = null }
+            const _bsDone = _progF?.stages?.brainstorm?.status === 'completed'
+            if (!_bsDone) _isMasterSkeleton = true
+          }
+        } catch { _isMasterSkeleton = Boolean(_flowOwn) }
+        if (_isMasterSkeleton) {
+          console.log(`🪜 已发布子骨架收编：${change}（骨架不豁免设计四节+批准门——须补齐输入、design 四/五节并 flow approve 后才动码；建议先 sillyspec run brainstorm --change ${change} 补齐设计）`)
+        }
         // 交付边界 adopt 拒收拆分态（task-05 / FR-01 / D-003@v1）：头脑风暴产物含 split-proposal / 已批拆分账本 /
         // 待确认拆分问题时，轻量道不得收编为单变更（拆分审批只在完整道）——只读检测零写盘
         {
@@ -967,7 +1006,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         } catch { /* 消费 best-effort */ }
         const head = gitQuiet(cwd, ['rev-parse', 'HEAD'])
         const baseline = typeof head === 'string' && head.trim() ? head.trim() : null
-        writeFlowState(changeDir, { tier: 'thin', born_face: 'thin', adopted_from: 'brainstorm', review_force: reviewForce, baseline_commit: baseline, substeps: {},
+        writeFlowState(changeDir, { tier: 'thin', born_face: 'thin', adopted_from: _isMasterSkeleton ? 'master-skeleton' : 'brainstorm', review_force: reviewForce, baseline_commit: baseline, substeps: {},
           // 极速模式留痕（2026-10-14-thin-turbo-mode D-005）：--turbo 用户显式触发声明性落盘；
           // flow done 读态以 turbo && tier!=='thick' 判定（D-007 升厚即失效）
           ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}) })
@@ -1020,7 +1059,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         // 运行时能力事实（2026-12-14-runtime-capability-facts FR-03）：独立采集，知识异常不吞事实
         const adoptCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
         console.log([
-          `🧲 头脑风暴产物已收编进轻量跑道: ${change}（adopted_from=brainstorm，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
+          `🧲 头脑风暴产物已收编进轻量跑道: ${change}（adopted_from=${_isMasterSkeleton ? 'master-skeleton' : 'brainstorm'}，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
           // 极速指引行（2026-10-14-thin-turbo-mode FR-01）：--turbo 在场才输出，缺省路径逐字不变
           ...(turbo ? [`⚡ 极速模式（用户显式触发）：只产 spec+代码，收口自动跳过实测与重仪式门（必留面照常）；本次收口不含测试客观核验`] : []),
           `══════════════════════════════════════`,
@@ -1032,7 +1071,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
             ? `🖼️ 原型在场（${prototypePaths.length} 个 HTML）：实现前必看，界面/交互/流程按原型对齐；有出入以 design.md 承诺为准并在回复中说明。`
             : null,
           `【你要做的】① spec 阶段先定稿任务面：把 tasks.md 改写为工作分解（每行=可独立完成并当场验证的一步：做什么+怎么验证；全 \`- [ ]\`——代码开动前工作队列先存在）；`,
-          `🛑 断点①（机器门）：spec 面（任务面+测试绑定槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。design 四节槽收编豁免（以 brainstorm design 为准）。`,
+          `🛑 断点①（机器门）：spec 面（任务面+测试绑定槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
           `② 执行走任务循环：对 tasks.md 每个 pending 行——展示「Working on task N/M: <任务>」→ 做 → 测试绿后当场勾一格（\`- [ ]\`→\`- [x]\`：sillyspec task tick --change ${change} --task task-NN 或直接 Edit）→ 下一行；全勾后 flow done（收口硬门拒单拍多格勾选）。design/decisions 是本变更的承诺锚（flow done 豁免 design 四节槽，以其为准）。`,
           `requirements 测试绑定槽（收编追加）每条 FR 至少一行作答；写码前作答（动码前，与任务面定稿同批）。`,
           `✅ 任务面归你（工作分解契约）：tasks.md 是你的工作队列（机器种子可增删改，保持 \`- [ ] task-NN:\` 行形态）——CLI 以 checkbox 为进度状态机（task tick/flow status 实时读它），TodoWrite 类工具不替代；`,
@@ -1218,6 +1257,13 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // R16 实证碰迁移的变更轻量变更带评审最优收口，预判反诱发误升厚（臂 A 129M）与误报打断。选道只留
   // 形态信号：清晰度门管「需求说不清楚」（预段收编），升厚只留用户决策（--upgrade-thick 同意门）
   // 与运行时证据（实测失败升档/edit_ratio/评审——风险面在收口时点按承诺词/diff 原语/盲维判定）。
+
+  // 归档同名守卫（Wave 7 对抗审查 P1-1）：全新/预建空目录路径同样不得复活已归档变更名——与上方 adopt 分支同口径；
+  // 已归档父包名被 flow start 复活会在 changes/<parent>/ 写入 flow-state 并使子包侧父包归档判定失真（冻结旁路触发器）。零写盘 exit 2。
+  if (existsSync(join(changesDir, 'archive', change))) {
+    console.error(`❌ 变更「${change}」已归档（changes/archive/${change} 在场）——不得以同名重新立项/收编（会复活已归档身份并污染父子关系判定），请换一个新变更名。`)
+    process.exit(2)
+  }
 
   // 变更标题硬区间门（2026-10-16-title-range-gate：10-30 字必须、建议 ~20、强制 agent 命名；
   // 提炼口径见 2026-10-16-short-change-title）：--title 显式 > --input 首行提炼 > 变更名兜底。
@@ -1711,6 +1757,36 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   if (st.legacy_fallback) {
     console.error('❌ 本 change 已混跑回退 legacy（跑过 run <stage>）——剩余流程按厚档走 run <stage>，flow done 不再裁决')
     process.exit(2)
+  }
+  // Wave 8 / D-016@v1：受管子包 flow done 入口 fail-fast 核依赖准入——按 flow 跑道覆盖的三阶段并核：
+  // child-deliver@execute（实施依赖）、child-archive@archive（归档子步是 flow 跑道唯一的 archive 时点——审查 P1-1 返修）、
+  // child-start@plan（修订追加的 plan 依赖对已入跑道子包仍生效——审查 P2-1）；任一未满足即在任何子步（实测门/契约/补起草等副作用）
+  // 之前阻断；归档子步既有核验保留为双保险（同源 checkAdmission）
+  if (existsSync(join(changeDir, 'master-ownership.json'))) {
+    try {
+      const { runMasterAdmission } = await import('./run/gates.js')
+      const entryBlocks = []
+      for (const [action, phase] of [['child-deliver', 'execute'], ['child-archive', 'archive'], ['child-start', 'plan']]) {
+        const admEntry = await runMasterAdmission({ cwd, changeName: change, specBase, action, phase })
+        // child-deliver：任一准入未满足即入口阻断（身份/缺陷/依赖同 fail-fast）；
+        // child-archive/child-start 自带轮次/阶段前置核验（未签发轮次、未入阶段必拦）——入口只取依赖/冻结类原因，其余留给归档子步签发后核验
+        const entryReasons = action === 'child-deliver'
+          ? (admEntry.reasons || [])
+          : (admEntry.reasons || []).filter((r) => r.startsWith('dependency_unmet:') || r.startsWith('dependency_freeze:') || r.startsWith('delivery_freeze:'))
+        if (admEntry.managed && !admEntry.allowed && entryReasons.length) entryBlocks.push({ phase, reasons: entryReasons, next: admEntry.next })
+      }
+      if (entryBlocks.length) {
+        const all = [...new Set(entryBlocks.flatMap((b) => b.reasons))]
+        // 复核 P2-B：文案只取依赖/冻结类原因对应的说明段（checkAdmission.next 含被过滤的轮次类段落，会误导「先经 flow done」）
+        const depHints = [...new Set(entryBlocks.flatMap((b) => String(b.next || '').split('；').filter((seg) => /依赖未满足|受待决复评冻结|复评待确认|请先处理/.test(seg)).map((seg) => seg.replace(/^请先处理：/, ''))))]
+        console.error(`❌ flow done 入口准入阻断（${all.join('、')}）：${depHints.join('；') || '依赖/冻结条件未满足'}`)
+        console.error('   零副作用停止（未执行任何收口子步）；先补齐上游交付或核实父子关系账本后重跑。')
+        process.exit(1)
+      }
+    } catch (e) {
+      console.error(`❌ flow done 入口准入核验异常（${e.code || e.message}）：${e.message || e}——fail-closed 中止`)
+      process.exit(1)
+    }
   }
   // 极速模式读态（2026-10-14-thin-turbo-mode FR-02/D-007）：turbo && tier!=='thick' 双条件——
   // 升厚（distill 异态/verify 失败/--thick 起步）后 turbo 残留不短路厚档仪式，重入即恢复全量校验
@@ -3522,6 +3598,56 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const date = new Date().toISOString().slice(0, 10)
     const destName = archiveDestDirName(date, change)
     const destDir = join(specBase, 'changes', 'archive', destName)
+    // 轻量子包归档子步内签发 deliveryRoundId（task-06：不受 --turbo/--autopilot 跳过，
+    // runArchiveChain 之前；签发失败必须中止归档，不得带未签发归属文件移入 archive/）。
+    let _archiveCtx = null
+    {
+      const _ownPathDone = join(changeDir, 'master-ownership.json')
+      if (existsSync(_ownPathDone)) {
+        let _ownDone = null
+        try { _ownDone = JSON.parse(readFileSync(_ownPathDone, 'utf8')) } catch (e) {
+          console.error(`❌ 轻量子包归属凭据损坏（${e.code || e.message}）：${_ownPathDone}——中止归档`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+        if (!_ownDone || typeof _ownDone !== 'object' || !_ownDone.parentId || !_ownDone.childId) {
+          console.error(`❌ 轻量子包归属凭据字段不全：${_ownPathDone}——中止归档`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+        try {
+          const { runMasterAdmission } = await import('./run/gates.js')
+          const adm = await runMasterAdmission({ cwd, changeName: change, specBase, action: 'child-deliver', phase: 'execute' })
+          if (adm.managed && !adm.allowed) {
+            console.error(`❌ 轻量子包收口准入阻断（${(adm.reasons || []).join('、')}）：${adm.next || '请先满足父子关系/冻结/依赖条件'}`)
+            reportMidFail('archive')
+            process.exit(1)
+          }
+          // Wave 8 / D-016@v1（审查 P1-1 返修）：归档子步是 flow 跑道唯一的 archive 时点——按 archive 阶段核依赖（轮次此刻尚未签发，只取依赖/冻结类原因）
+          const admArch = await runMasterAdmission({ cwd, changeName: change, specBase, action: 'child-archive', phase: 'archive' })
+          const archDep = (admArch.reasons || []).filter((r) => r.startsWith('dependency_unmet:') || r.startsWith('dependency_freeze:') || r.startsWith('delivery_freeze:'))
+          if (admArch.managed && !admArch.allowed && archDep.length) {
+            console.error(`❌ 轻量子包归档准入阻断（${archDep.join('、')}）：${admArch.next || '归档阶段依赖未满足'}`)
+            reportMidFail('archive')
+            process.exit(1)
+          }
+        } catch (e) {
+          console.error(`❌ 轻量子包收口准入核验异常（${e.code || e.message}）：${e.message || e}——中止归档`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+        try {
+          const { issueChildDeliveryRound } = await import('./master-status.js')
+          const round = issueChildDeliveryRound({ childDir: changeDir, specBase, project: _ownDone.project, parentId: _ownDone.parentId, childId: _ownDone.childId })
+          _archiveCtx = { parentId: _ownDone.parentId, childId: _ownDone.childId, project: _ownDone.project, deliveryRoundId: round.deliveryRoundId, roundSeq: round.roundSeq, lane: 'lightweight', reused: Boolean(round.reused) }
+          console.log(`✅ 轻量子包交付轮次签发：${_ownDone.childId} ${round.deliveryRoundId}（roundSeq=${round.roundSeq}${round.reused ? ' 滞留重试复用' : ''}）`)
+        } catch (e) {
+          console.error(`❌ 轻量子包交付轮次签发失败（${e.code || e.message}）：${e.message || e}——签发失败中止归档，不得带未签发归属文件移入 archive/`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+      }
+    }
     await runArchiveChain({
       pm, cwd, specBase, changeName: change,
       srcDir: changeDir,
@@ -3529,6 +3655,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       skipPlanCheck: (st.born_face ?? st.tier) === 'thin',
       // 二档回写文件随归档窄化精确入暂存（文件级 pathspec；空数组传 null 走既有零行为）
       extraDocs: changelogAppended.length > 0 ? changelogAppended.map((p) => join(specBase, p)) : null,
+      archiveCtx: _archiveCtx,
     })
     // 归档后 changeDir 已搬走——后续子步标记随归档目录走（flow-state 随变更包留存审计）
     markDir = destDir
@@ -3762,6 +3889,21 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     console.error(`❌ 变更不存在：${change}（flow approve 在 flow start 之后运行）`)
     process.exit(2)
   }
+  // Wave 7 / D-015@v1：无 flow-state 时本命令会创建它——写前核受管关系/真实流程身份/交付终态（已交付完整子包不得经旁路写入 flow-state）；
+  // Wave 8 复核 P2-A：flow-state 在场时同样核 brainstorm+plan 阶段依赖与冻结（修订追加的依赖在 approve 时点生效）——
+  // 已交付轻量子包的滞留重批不受交付终态类原因阻断，只取依赖/冻结/身份类原因
+  {
+    const { childFlowLaneAdmission } = await import('./master-status.js')
+    const g = childFlowLaneAdmission(specBase, change, { cwd })
+    const hasState = existsSync(join(changeDir, FLOW_STATE_FILE))
+    const blocking = hasState
+      ? g.reasons.filter((r) => r.startsWith('dependency_unmet:') || r.startsWith('dependency_freeze:') || r.startsWith('delivery_freeze:') || r === 'master_defect:mixed_role' || r.startsWith('ownership_') || r.startsWith('parent_master_unavailable') || r.startsWith('child_not_in_active'))
+      : g.reasons
+    if (g.managed && !g.allowed && blocking.length) {
+      console.error(`❌ 子包「${change}」flow approve 被拒（${blocking.join('、')}）：${g.next || '请先核实父子关系账本'}`)
+      process.exit(2)
+    }
+  }
   const st = readFlowState(changeDir) || {}
   if (st.spec_rejected && !st.spec_rejected_superseded_at && !channelFlag) {
     console.error(`❌ 本变更存在未翻越的拒绝记录（spec_rejected，reason=${String(st.spec_rejected_reason || '?').slice(0, 80)}）——拒绝后的批准必须显式声明通道：`)
@@ -3865,6 +4007,15 @@ async function cmdFlowReject({ change, cwd, specBase, reason }) {
   if (!existsSync(changeDir)) {
     console.error(`❌ 变更不存在：${change}（flow reject 在 flow start 之后运行）`)
     process.exit(2)
+  }
+  // Wave 7 / D-015@v1：无 flow-state 时本命令会创建它——写前核受管关系/真实流程身份/交付终态
+  if (!existsSync(join(changeDir, FLOW_STATE_FILE))) {
+    const { childFlowLaneAdmission } = await import('./master-status.js')
+    const g = childFlowLaneAdmission(specBase, change, { cwd })
+    if (g.managed && !g.allowed) {
+      console.error(`❌ 子包「${change}」flow reject 被拒（${g.reasons.join('、')}）：${g.next || '请先核实父子关系账本'}`)
+      process.exit(2)
+    }
   }
   const reasonText = String(reason || '').trim()
   if (!reasonText) {

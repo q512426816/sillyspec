@@ -158,7 +158,10 @@ test('R3-2. P0-1 生产消费路径：恶意回答不写 approved 证据、不�
       const rOk = await run(R.cwd, ['--continue', '--answer', '确认拆分', '--change', R.cn])
       assert.equal(rOk.status, 0, `路径③：合法完整确认「确认拆分」放行：${rOk.combined.slice(-300)}`)
       const L = readLedger({ changeDir: R.changeDir }); assert.equal(L.baseline.revision, 1); assert.equal(L.pendingQuestion, null)
-      assert.equal(L.handoff.status, 'pending_c_apply', '无 C 诚实降级')
+      // C（master-manifest）落地后真实 CLI 子进程可见三契约：合法确认 → submitted_to_master + C 真实回执（approvalRef 只来自 C）；
+      // 无 C 诚实降级（pending_c_apply）形态由 moduleUrl 隔离用例覆盖（2026-12-14-master-lifecycle 落地后校准）
+      assert.ok(['pending_c_apply', 'submitted_to_master'].includes(L.handoff.status), `handoff 状态：${L.handoff.status}`)
+      if (L.handoff.status === 'submitted_to_master') { assert.equal(L.handoff.approvalRef, 'approvals/r1.json'); assert.equal(existsSync(join(R.changeDir, 'approvals', 'r1.json')), true) }
     } finally { rm(R.cwd) }
   }
   {

@@ -26,6 +26,8 @@ import { appendKnowledgeHit } from './knowledge-hits.js'
 // 静态 import 不引入环；校验器严格纯同步只读（零 await/零锁/零写盘）。
 import { readProposal, readBoundaryLedger, detectLegacyMasterConflict, diffDelivery, deliveryStateIssues, isRejectedDraft } from './delivery-boundary.js'
 import { readBoundaryFreezeState, validateDeliveryStructure, computeManifestDigest, resolveCanonicalProjectIdentity } from './delivery-canonical.js'
+// C 父子关联只读结构/准入校验（2026-12-14-master-lifecycle task-04）：纯同步只读、零锁零 await。
+import { readMaster, readApprovalRecord, classifyDefect, identifyManagedRelation } from './master-manifest.js'
 // design.md 文件清单解析（2026-09-17-pass-cap-semantics task-02 事实③）：change-list 是纯 fs
 // 叶子模块（design-facts / scope-audit / verify-probes 等同款直连惯例），静态引入无环。
 
@@ -854,6 +856,123 @@ export function validateDeliveryBoundarySync(cwd, changeName, context = {}) {
   return { ok: errors.length === 0, errors, warnings }
 }
 
+// ============ C 父子关联只读校验（2026-12-14-master-lifecycle task-04） ============
+
+/**
+ * 纯同步只读 master 结构/准入校验（禁异步/禁持锁；不引入进度层或锁）：
+ *   - 申请前条件：有 pending 须有匹配 approvals/r<N>.json；
+ *   - 写后条件：active 须有匹配回执引用；
+ *   - 子包归属：master-ownership.json 合法且父包 active 清单包含该子包；
+ *   - 账本损坏/缺件/根或版本异常 fail-closed。
+ */
+export function validateMasterSync(cwd, changeName, context = {}) {
+  const errors = []
+  const warnings = []
+  const specBase = context.specRoot || join(cwd, '.sillyspec')
+  const changeDir = resolveChangeDir(cwd, changeName, context.specRoot)
+  if (!changeDir || !changeName) return { ok: true, errors, warnings }
+  const hasMaster = existsSync(join(changeDir, 'master.json'))
+  const hasApprovals = existsSync(join(changeDir, 'approvals'))
+  const ownPath = join(changeDir, 'master-ownership.json')
+  const hasOwnership = existsSync(ownPath)
+  if (!hasMaster && !hasApprovals && !hasOwnership) {
+    // task-09 / D-009@v1：识别统一走唯一识别源（仅有回执 / 联验记录在场 / 活动或归档子包归属指向本父包）
+    try {
+      const rel = identifyManagedRelation({ specBase, parentId: changeName, changeDir })
+      if (rel.code !== 'not_managed' && !rel.code.startsWith('child_ownership')) {
+        errors.push(`master_defect_${rel.code === 'joint_without_master' ? 'approval_without_master' : rel.code}：${rel.message || rel.code}`)
+        return { ok: false, errors, warnings }
+      }
+    } catch (e) {
+      errors.push(`master_defect_corrupted：受管关系识别异常（${e && e.code ? e.code : e.message}）——fail-closed`)
+      return { ok: false, errors, warnings }
+    }
+    return { ok: true, errors, warnings }
+  }
+  let project = null
+  try { project = resolveCanonicalProjectIdentity({ cwd, specBase }) } catch { project = null }
+  if (!project) errors.push('master_identity_unresolved：无法解析当前项目规范化身份——fail-closed')
+  if (hasMaster || hasApprovals) {
+    try {
+      const defect = classifyDefect({ specBase, parentId: changeName, project })
+      const hard = ['corrupted', 'approval_without_master', 'root_mismatch', 'version_regression', 'active_without_approval', 'digest_mismatch', 'pending_without_approval', 'parent_relation_lost', 'mixed_role']
+      if (hard.includes(defect.code)) errors.push(`master_defect_${defect.code}：${defect.message || defect.code}`)
+      else if (defect.code === 'apply_interrupted') warnings.push(`master_apply_interrupted：${defect.message || '残留 apply intent 待同版续建补缺'}`)
+    } catch (e) {
+      errors.push(`master_defect_corrupted：父包关联清单核验异常（${e && e.code ? e.code : e.message}）`)
+    }
+    let master = null
+    let masterReadFailed = false
+    try { master = readMaster({ specBase, parentId: changeName }) } catch (e) {
+      masterReadFailed = true
+      errors.push(`master_corrupted：${e && e.message ? e.message : e}`)
+    }
+    if (!masterReadFailed && master) {
+      if (project && master.project !== project) errors.push(`master_root_mismatch：master.project=${master.project} ≠ 当前项目 ${project}`)
+      if (master.pending) {
+        const p = master.pending
+        try {
+          const rec = readApprovalRecord({ specBase, parentId: changeName, revision: p.revision })
+          if (!rec) errors.push(`master_pending_without_approval：pending r${p.revision} 缺匹配批准回执（申请前条件）`)
+          else if (rec.project !== master.project || rec.parentId !== changeName || rec.revision !== p.revision || rec.digest !== p.digest) {
+            errors.push(`master_pending_receipt_mismatch：pending r${p.revision} 与 approvals/r${p.revision}.json 不吻合`)
+          }
+        } catch (e) {
+          errors.push(`master_pending_receipt_corrupted：${e && e.message ? e.message : e}`)
+        }
+      }
+      if (master.active) {
+        const a = master.active
+        try {
+          const rec = readApprovalRecord({ specBase, parentId: changeName, revision: a.revision })
+          if (!rec) errors.push(`master_active_without_approval：active r${a.revision} 缺批准回执引用（写后条件）`)
+          else if (rec.project !== master.project || rec.parentId !== changeName || rec.revision !== a.revision || rec.digest !== a.digest) {
+            errors.push(`master_active_receipt_mismatch：active r${a.revision} 与 approvals/r${a.revision}.json 不吻合`)
+          }
+        } catch (e) {
+          errors.push(`master_active_receipt_corrupted：${e && e.message ? e.message : e}`)
+        }
+      }
+    }
+  }
+  if (hasOwnership) {
+    try {
+      const own = JSON.parse(readFileSync(ownPath, 'utf8'))
+      if (!own || typeof own !== 'object' || Array.isArray(own) || own.schemaVersion !== 1) {
+        errors.push('master_ownership_invalid：master-ownership.json 结构非法（schemaVersion 须为 1）')
+      } else {
+        for (const k of ['project', 'parentId', 'childId']) {
+          if (typeof own[k] !== 'string' || !own[k]) errors.push(`master_ownership_missing_${k}：master-ownership.json 缺 ${k}`)
+        }
+        if (project && own.project && own.project !== project) errors.push(`master_ownership_root_mismatch：归属 project=${own.project} ≠ 当前项目 ${project}`)
+        if (own.parentId) {
+          let pMaster = null
+          let pReadFailed = false
+          try { pMaster = readMaster({ specBase, parentId: own.parentId, allowArchivedParent: true }) } catch (e) {
+            pReadFailed = true
+            errors.push(`master_parent_corrupted：父包 ${own.parentId} master.json 损坏（${e && e.message ? e.message : e}）`)
+          }
+          if (!pReadFailed) {
+            if (!pMaster) errors.push(`master_parent_missing：子包归属指向的父包 ${own.parentId} 缺 master.json——禁止自动接管`)
+            else {
+              if (project && pMaster.project !== project) errors.push(`master_parent_root_mismatch：父包 ${own.parentId} project=${pMaster.project} ≠ 当前项目 ${project}`)
+              const inActive = Boolean(pMaster.active && (pMaster.active.children || []).some((c) => String(c.id) === String(own.childId) && String(c.dir) === String(changeName)))
+              if (!inActive) errors.push(`master_child_not_in_active：父包 ${own.parentId} active 清单未包含本子包（${String(own.childId)}/${changeName}）`)
+              else if (typeof pMaster.active?.publishedAt === 'string' && own.publishedRevision > pMaster.active.revision) {
+                errors.push(`master_child_revision_ahead：子包归属 publishedRevision=${own.publishedRevision} 超前父包 active r${pMaster.active.revision}`)
+              }
+              if (pMaster.pending) warnings.push(`master_parent_pending：父包存在待应用 pending r${pMaster.pending.revision}（只需关注受影响子包/总体关闭）`)
+            }
+          }
+        }
+      }
+    } catch (e) {
+      errors.push(`master_ownership_corrupted：master-ownership.json 解析失败（${e && e.message ? e.message : e}）`)
+    }
+  }
+  return { ok: errors.length === 0, errors, warnings }
+}
+
 // ============ Contract Registry ============
 
 /**
@@ -874,21 +993,21 @@ const contracts = {
     description: '需求分析与设计',
     allowedFrom: [],           // 任何变更的起始阶段
     allowedTo: ['plan'],
-    validators: [validateBrainstormOutputs, validateDeliveryBoundarySync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
+    validators: [validateBrainstormOutputs, validateDeliveryBoundarySync, validateMasterSync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
   },
   plan: {
     stage: 'plan',
     description: '任务拆解与规划',
     allowedFrom: ['brainstorm'],
     allowedTo: ['execute'],
-    validators: [validatePlanOutputs, validateDeliveryBoundarySync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
+    validators: [validatePlanOutputs, validateDeliveryBoundarySync, validateMasterSync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
   },
   execute: {
     stage: 'execute',
     description: '代码实现',
     allowedFrom: ['plan'],
     allowedTo: ['archive'],   // verify 已退役（2026-11-26-verify-stage-retire）
-    validators: [validateExecuteOutputs, validateDeliveryBoundarySync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
+    validators: [validateExecuteOutputs, validateDeliveryBoundarySync, validateMasterSync], // 交付边界独立校验器（task-04）：不受 validateExecuteOutputs 提前返回影响
   },
   archive: {
     stage: 'archive',

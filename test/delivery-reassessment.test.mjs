@@ -194,12 +194,15 @@ test('5. gates.js 固定序：runBoundaryStageGate 在原门之后、C 预留位
   const gatesSrc = readFileSync(join(HERE, '..', 'src', 'run', 'gates.js'), 'utf8')
   const iOrig = gatesSrc.indexOf('const _gateEarlyReturn = await runStageCompletionGates(')
   const iBoundary = gatesSrc.indexOf('const _boundaryEarlyReturn = await runBoundaryStageGate(')
-  const iReserve = gatesSrc.indexOf('// ③ C 自动建包预留位（C 物理在场性')
+  // ③ C 自动建包：原 B 预留位注释已由 C task-04 落地为真实调用 runMasterApplyOnCompletion（2026-12-14-master-lifecycle），锚点改为该调用
+  const iReserve = gatesSrc.indexOf('const _masterApplyRes = await runMasterApplyOnCompletion(')
   const iCleanup = gatesSrc.indexOf('await handleExecuteWorktreeCleanup({ stageName, changeName, cwd })')
   assert.ok(iOrig > 0 && iBoundary > iOrig && iReserve > iBoundary && iCleanup > iReserve, '固定序：① 原门 → ② B 门 → ③ C 预留位 → ④ 落盘/收尾')
   assert.ok(gatesSrc.includes('export async function runBoundaryStageGate'), 'runBoundaryStageGate 导出（C task-04 增量接入点）')
   const callSites = gatesSrc.replace(/\/\/[^\n]*runMasterApplyOnCompletion[^\n]*/g, '').replace(/runMasterApplyOnCompletion：/g, '')
-  assert.ok(!/runMasterApplyOnCompletion\(/.test(callSites), 'B 不替 C 建包（无实际调用，仅预留注释位）')
+  // C 落地后（2026-12-14-master-lifecycle task-04）：③ 号位由 C 自己的 runMasterApplyOnCompletion 真实接入（B 门之后、落盘/收尾之前）；
+  // B 门（runBoundaryStageGate）仍不触发建包——口径从「仅预留注释位」校准为「③ 号位为 C 入口」
+  assert.ok(/const _masterApplyRes = await runMasterApplyOnCompletion\(/.test(callSites), '③ C 自动建包经 runMasterApplyOnCompletion 接入（B 门之后）')
 
   const fakePm = () => { const calls = []; return { calls, _write: (cwd, progress, changeName) => { calls.push(['_write', changeName]) }, readChangeModifiedTs: () => null } }
   const gateArgs = (ctx, pm, extra = {}, stageName = 'execute') => ({ stageName, cwd: ctx.cwd, changeName: ctx.changeId, platformOpts: {}, specBase: ctx.specBase, progress: { stages: {}, currentChange: ctx.changeId }, pm, stageData: { status: 'in-progress', steps: [{ name: 'x', status: 'completed' }] }, steps: [{ name: 'x', status: 'completed' }], currentIdx: 0, ...extra })
@@ -210,7 +213,8 @@ test('5. gates.js 固定序：runBoundaryStageGate 在原门之后、C 预留位
     await silence(async () => db.approveDelivery(ctx.changeId, question.questionId, question.revision, question.digest, '确认拆分', { ...ctxNoP, moduleUrl: pathToFileURL(join(d, 'absent-master.js')) }))
     return question
   }
-  // (a) C 缺席：pending_c_apply 保持并明示（放行、零回滚写）
+  // (a) approve 时 C 缺席（moduleUrl 隔离）→ pending_c_apply；阶段门迁移时 C 物理在场（2026-12-14-master-lifecycle 落地后）
+  //     → 真实提交 submitted_to_master + C 真实回执；若 C 不可用则保持 pending_c_apply 放行（两形态均不谎报生效、零回滚写）
   {
     const d = mk(); const ctx = ctxFor(d)
     try {
@@ -218,8 +222,13 @@ test('5. gates.js 固定序：runBoundaryStageGate 在原门之后、C 预留位
       assert.equal(readLedger(ctx).handoff.status, 'pending_c_apply')
       const pm = fakePm()
       const r = await silence(async () => runBoundaryStageGate(gateArgs(ctx, pm)))
-      assert.equal(r, null, 'C 缺席：保持 pending_c_apply 放行（不谎报生效）'); assert.equal(pm.calls.length, 0, '未触发回滚写')
-      assert.equal(readLedger(ctx).handoff.status, 'pending_c_apply')
+      assert.equal(r, null, '迁移放行（不谎报生效）'); assert.equal(pm.calls.length, 0, '未触发回滚写')
+      const L = readLedger(ctx)
+      assert.ok(['pending_c_apply', 'submitted_to_master'].includes(L.handoff.status), `handoff：${L.handoff.status}`)
+      if (L.handoff.status === 'submitted_to_master') {
+        assert.equal(L.handoff.approvalRef, 'approvals/r1.json', 'approvalRef 只来自 C 真实回执')
+        assert.equal(existsSync(join(ctx.changeDir, 'approvals', 'r1.json')), true, 'C 独立回执在场')
+      }
     } finally { rm(d) }
   }
   // (b) C 在场（测试注入契约样本）：pending_c_apply 幂等迁移 → submitted_to_master（真实 approvalRef）

@@ -31,7 +31,7 @@
  */
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path'
 import { runtimeStatePath, runtimeStateFileNames } from '../runtime-paths.js'
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, rmSync, renameSync, appendFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, rmSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { renameSyncRetry, writeAtomicSync } from '../fs-atomic.js'
 import { gitQuiet } from '../git-helper.js'
@@ -55,6 +55,10 @@ import { resolveSessionIdentity } from '../progress.js'
 import { chunkPaths, checkDbScriptDeclarationGate } from '../worktree-apply.js'
 import { parseModulePathsSubset } from '../decision-distill.js'
 import { parseUncategorizedEntries } from '../knowledge-classify.js'
+import { withStrictLock } from '../delivery-lock.js'
+import { readBoundaryFreezeState } from '../delivery-canonical.js'
+import { identifyManagedRelation, readMaster } from '../master-manifest.js'
+import { inspectChildren, collectRelationConflicts, checkJointReportRefs, preservedQaPathFor, validateJointRecord, verifyParentQaCurrent, childEvidenceCoverage, resolveCurrentExecuteQa } from '../master-status.js'
 
 /**
  * 清洗项目名：只保留 ASCII 字母/数字/横线/下划线/点，过滤中文和特殊字符。
@@ -1128,6 +1132,252 @@ export function renderArchiveCommitHint({ docTracking, changeName, stagedNameSta
   return { lines }
 }
 
+// ============ C 统一归档终写重验（2026-12-14-master-lifecycle task-07 / D-004@v1、D-007@v2） ============
+
+export class ArchiveGuardError extends Error {
+  constructor(reasons, message) {
+    const arr = Array.isArray(reasons) && reasons.length > 0 ? reasons : [String(reasons || 'archive_guard_blocked')]
+    super(message || arr.join('；'))
+    this.name = 'ArchiveGuardError'
+    this.code = arr[0] || 'archive_guard_blocked'
+    this.reasons = arr
+  }
+}
+
+function _sha256Bytes(p) { return createHash('sha256').update(readFileSync(p)).digest('hex') }
+
+function _resolveArchiveEvidence(specBase, refPath, parentId, destName) {
+  if (!refPath || typeof refPath !== 'string') return null
+  let rp = refPath
+  if (destName && rp.startsWith(`changes/${parentId}/`)) rp = `changes/archive/${destName}/` + rp.slice(`changes/${parentId}/`.length)
+  if (isAbsolute(rp) && existsSync(rp)) return rp
+  let p = join(specBase, rp)
+  if (existsSync(p)) return p
+  // 联合验收记录后子包再独立归档：证据路径由 changes/<child>/ 迁到 changes/archive/<child>/，
+  // 若原路径不在场则按归档真实路径解析（sha256 仍按原字节校验）。
+  const m = /^changes\/([^/]+)\/(.+)$/.exec(rp)
+  if (m && m[1] !== 'archive') {
+    const alt = join(specBase, 'changes', 'archive', m[1], m[2])
+    if (existsSync(alt)) return alt
+  }
+  return p
+}
+
+function verifyJointArchiveEvidence({ specBase, parentId, baseDir, destName = null }) {
+  const reasons = []
+  let master = null
+  let joint = null
+  try { master = JSON.parse(readFileSync(join(baseDir, 'master.json'), 'utf8')) } catch { return { ok: false, reasons: ['master_corrupted'] } }
+  if (!master || typeof master !== 'object' || !master.active) return { ok: false, reasons: ['master_not_active'] }
+  if (master.pending) reasons.push('pending_revision_unconfirmed')
+  if (master.intent) reasons.push('apply_interrupted')
+  try { joint = JSON.parse(readFileSync(join(baseDir, 'joint-acceptance.json'), 'utf8')) } catch { return { ok: false, reasons: ['joint_acceptance_missing_or_corrupted'] } }
+  if (!joint || typeof joint !== 'object' || joint.schemaVersion !== 1 || !joint.current) return { ok: false, reasons: ['joint_acceptance_corrupted'] }
+  const cur = joint.current
+  if (cur.revision !== master.active.revision || cur.digest !== master.active.digest) reasons.push('joint_acceptance_stale')
+  // 记录结构严格校验（对抗审查 P1-A）：手造/残缺 joint（project/parentId 错、无 verdict、lane 不符、计数不齐）不得通过终写重验
+  {
+    const inspectedForRecord = inspectChildren(specBase, parentId, master, { project: master.project })
+    const summaryLike = { master, requiredChildren: inspectedForRecord.filter((c) => c.required !== false) }
+    for (const r of validateJointRecord(joint, summaryLike, { parentId })) reasons.push(r)
+  }
+  try {
+    const fr = readBoundaryFreezeState(baseDir)
+    if (fr.present && fr.hasPendingReassessment) reasons.push(`delivery_reassessment_pending:${fr.targetRevision ?? '?'}`)
+    if (fr.present && fr.handoffStatus === 'pending_c_apply') reasons.push('delivery_handoff_pending_c_apply')
+  } catch (e) { reasons.push(e && e.code ? e.code : 'boundary_file_corrupted') }
+  const checkRef = (r, childDir = null) => {
+    if (!r || typeof r.path !== 'string' || typeof r.sha256 !== 'string') { reasons.push('evidence_ref_invalid'); return }
+    let p = _resolveArchiveEvidence(specBase, r.path, parentId, destName)
+    // 子包 QA 评审引用：子包先于父归档后 .runtime/stage-reviews 取证已回收 → 回退归档目录内留档副本（原字节 SHA-256 仍须一致）
+    if ((!p || !existsSync(p)) && childDir && /^\.runtime\/stage-reviews\//.test(String(r.path).replace(/\\/g, '/'))) {
+      const alt = preservedQaPathFor(join(specBase, 'changes', 'archive', String(childDir)))
+      if (existsSync(alt)) p = alt
+    }
+    if (!p || !existsSync(p)) { reasons.push(`evidence_missing:${r.path}`); return }
+    let actual
+    try { actual = _sha256Bytes(p) } catch { reasons.push(`evidence_unreadable:${r.path}`); return }
+    if (actual !== r.sha256) reasons.push(`evidence_sha_mismatch:${r.path}`)
+  }
+  if (cur.parentQaRef) checkRef({ path: cur.parentQaRef, sha256: cur.parentQaSha256 })
+  else reasons.push('parent_qa_missing')
+  // Wave 7 / D-013@v1：当前有效父 QA 登记核验（终写锁内，含自愈#1/#2 恢复补注销）——旧 QA 文件在场且 SHA 一致不算有效；
+  // 新登记（pass/fail）/登记丢失/指向错误/同路径内容替换一律阻断；父包归档前 runtime 登记须在场（手工搬目录不回收 runtime）
+  for (const r of verifyParentQaCurrent(specBase, parentId, cur)) reasons.push(r)
+  const reports = Array.isArray(cur.acceptanceReportRefs) ? cur.acceptanceReportRefs : []
+  if (reports.length === 0) reasons.push('acceptance_report_refs_empty')
+  for (const r of reports) checkRef(r)
+  // task-11 / D-012@v1：锁内重解析报告绑定（子包重开/轮次变化后旧报告即过期）；证据路径按归档重映射解析
+  {
+    const inspectedForReports = inspectChildren(specBase, parentId, master, { project: master.project })
+    const summaryLike = { parentId, active: master.active, requiredChildren: inspectedForReports.filter((c) => c.required !== false) }
+    for (const rr of checkJointReportRefs(specBase, reports, summaryLike, { resolveRef: (p) => _resolveArchiveEvidence(specBase, p, parentId, destName) })) reasons.push(rr)
+  }
+  // task-10 / D-010@v1：子包身份核验/交付/轮次判定统一消费 master-status（inspectChildren + orphan 检测），
+  // 与 inspectMaster/checkAdmission/acceptJoint/verifyJointBeforeArchive 同源；证据路径仍按归档重映射解析
+  const required = (master.active.children || []).filter((c) => c.required !== false)
+  const cds = Array.isArray(cur.childDeliveries) ? cur.childDeliveries : []
+  for (const rc of collectRelationConflicts(specBase, parentId, master.active)) reasons.push(rc)
+  const inspected = inspectChildren(specBase, parentId, master, { project: master.project })
+  for (const ch of required) {
+    const dir = String(ch.dir)
+    const id = String(ch.id)
+    const cIns = inspected.find((c) => c.childId === id && c.dir === dir)
+    if (!cIns) { reasons.push(`child_missing:${dir}`); continue }
+    if (cIns.identityOk === false) { reasons.push(`child_identity_conflict:${dir}`); continue }
+    if (!cIns.delivered) {
+      reasons.push(`child_not_delivered:${dir}`)
+      for (const b of cIns.blockers || []) reasons.push(`${dir}:${b}`)
+      continue
+    }
+    const cd = cds.find((x) => x && x.childId === id && x.childDir === dir) || cds.find((x) => x && (x.childId === id || x.childDir === dir))
+    if (!cd) { reasons.push(`child_evidence_missing:${dir}`); continue }
+    if (cd.deliveryRoundId !== cIns.deliveryRoundId) reasons.push(`child_round_mismatch:${dir}`)
+    const evs = Array.isArray(cd.evidenceRefs) ? cd.evidenceRefs : []
+    if (evs.length === 0) reasons.push(`child_evidence_refs_empty:${dir}`)
+    for (const r of evs) checkRef(r, dir)
+    // Wave 7 / D-013@v1：子包证据集合须与派生集合一一对应（证据路径按归档重映射与留档副本回退解析；自造自洽引用不算）
+    for (const r of childEvidenceCoverage(specBase, cIns, master.active, cd, { resolveRef: (p) => _resolveArchiveEvidence(specBase, p, parentId, destName) })) reasons.push(r)
+  }
+  return { ok: reasons.length === 0, reasons, project: master.project }
+}
+
+/**
+ * 统一归档终写重验守卫（三入口共用）：非受管普通单变更零加锁快路径；父包持 master 锁重验
+ * master.json/joint-acceptance.json/冻结/证据原字节 SHA-256；受管子包持 child 锁校验归属与
+ * deliveryRoundId（子包可先于父独立归档，不要求父 joint）。锁域仅包「重验→rename→注销」，
+ * 锁回调内失败一律 throw 经 finally 放锁，锁内不调用 process.exit。
+ */
+export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archivedDir = null, selfHeal = false, archiveCtx = null } = {}) {
+  const baseDir = selfHeal ? (archivedDir || destDir) : srcDir
+  const doUnregister = () => pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+  // task-09 / D-009@v1：受管关系唯一识别源——外层快路径与内层守卫同一判定（三源三态：master.json / approvals 独立回执 /
+  // 活动+归档子包归属；另计 joint-acceptance.json 在场）。仅在 not_managed 时走普通单变更零加锁快路径；
+  // 仅有回执（approval_without_master）、清单与回执双灭失但子包归属仍在（parent_relation_lost，含全部子包已归档形态）、
+  // 损坏/不可读一律 fail-closed 阻断，不移动、不注销（含自愈#1/#2 补注销入口）。
+  const rel = identifyManagedRelation({ specBase, parentId: changeName, changeDir: baseDir })
+  if (rel.code === 'not_managed') {
+    // 非受管普通单变更：零加锁快路径
+    if (selfHeal) { doUnregister(); return { protected: false, moved: false, healed: true } }
+    mkdirSync(dirname(destDir), { recursive: true })
+    try { renameSyncRetry(srcDir, destDir) } catch (e) {
+      throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`)
+    }
+    if (!existsSync(destDir) || existsSync(srcDir)) throw new ArchiveGuardError(['archive_move_verify_failed'], '移动操作异常')
+    doUnregister()
+    return { protected: false, moved: true }
+  }
+  // 角色混用（对抗审查 P0-A）：父包证据与本目录归属并存 → 不得走子包分支跳过父包联验重验，一律阻断
+  if (rel.code === 'mixed_role' || (rel.childOwnership.state !== 'missing' && rel.kind !== 'child')) {
+    throw new ArchiveGuardError(['mixed_role'], `目录 ${changeName} 同时持有父包证据与 master-ownership.json——父包与子包身份不可并存（疑似植入/错位），禁止归档：${rel.message || ''}`)
+  }
+  // approvals/ 不可读而清单在场（QA 审查 gap 4b）：回执无法核验 → 终写守卫独立阻断（入口门 classifyDefect 之外的第二道）
+  if (rel.approvals.state === 'unreadable' && rel.kind !== 'child') {
+    throw new ArchiveGuardError(['approvals_unreadable'], `父包 ${changeName} 的 approvals/ 目录不可读（${rel.approvals.reason}）——批准回执无法核验，禁止归档`)
+  }
+  if (rel.childOwnership.state !== 'missing') {
+    const own = rel.childOwnership.record
+    if (!own || typeof own !== 'object' || !own.parentId || !own.childId) {
+      throw new ArchiveGuardError([rel.childOwnership.state === 'unreadable' ? 'ownership_unreadable' : 'ownership_corrupted'], `master-ownership.json ${rel.childOwnership.state === 'unreadable' ? '不可读' : '损坏'}（${rel.childOwnership.reason}）`)
+    }
+    const ownPath = join(baseDir, 'master-ownership.json')
+    try {
+      return await withStrictLock({ kind: 'child', project: own.project, key: own.childId, specBase, purpose: 'archive-guard-child' }, () => {
+        const curOwn = JSON.parse(readFileSync(ownPath, 'utf8'))
+        if (curOwn.project !== own.project || curOwn.parentId !== own.parentId || curOwn.childId !== own.childId) throw new ArchiveGuardError(['ownership_mismatch'], '子包归属记录与锁前身份不一致')
+        // 父包侧独立核验（终轮审查 P1-1 洗白变体）：归属自述不作自证——父包 master.json（活动或已归档）须真实在场且
+        // active 清单包含本 childId/dir、project 一致；指向不存在/未收录的父包一律 fail-closed，禁止把植入归属的目录当子包归档
+        let pMasterVerified = null
+        try {
+          const pMaster = readMaster({ specBase, parentId: curOwn.parentId, allowArchivedParent: true })
+          if (!pMaster || !pMaster.active) throw new ArchiveGuardError(['ownership_parent_unverified'], `父包 ${curOwn.parentId} 无有效 master.json（活动或归档）——子包归属无法独立核验，禁止归档`)
+          if (pMaster.project !== curOwn.project) throw new ArchiveGuardError(['ownership_parent_unverified'], `父包 project=${pMaster.project} ≠ 归属 project=${curOwn.project}——禁止归档`)
+          const entry = (pMaster.active.children || []).find((c) => String(c.id) === String(curOwn.childId) && String(c.dir) === String(changeName))
+          if (!entry) throw new ArchiveGuardError(['ownership_parent_unverified'], `父包 ${curOwn.parentId} active 清单未包含子包 ${curOwn.childId}/${changeName}（orphan/错位归属）——禁止归档`)
+          pMasterVerified = pMaster
+        } catch (e) {
+          if (e instanceof ArchiveGuardError) throw e
+          throw new ArchiveGuardError(['ownership_parent_unverified'], `父包侧核验异常（${e && e.code ? e.code : e.message}）——fail-closed 禁止归档`)
+        }
+        if (curOwn.roundState !== 'delivered' || !curOwn.deliveryRoundId) throw new ArchiveGuardError(['child_round_not_delivered'], `子包 ${own.childId} 尚未签发有效 deliveryRoundId（roundState=${curOwn.roundState}）——禁止归档`)
+        if (archiveCtx && archiveCtx.deliveryRoundId && archiveCtx.deliveryRoundId !== curOwn.deliveryRoundId) throw new ArchiveGuardError(['child_round_mismatch'], `归档上下文 deliveryRoundId=${archiveCtx.deliveryRoundId} ≠ 归属记录 ${curOwn.deliveryRoundId}`)
+        if (archiveCtx && archiveCtx.parentId && archiveCtx.parentId !== curOwn.parentId) throw new ArchiveGuardError(['ownership_mismatch'], '归档上下文 parentId 与归属记录不一致')
+        // 路径身份按真实完成事实（Wave 7 对抗审查 P2-D：与 inspectChild 同源——flow-state 残留不改 run 路径身份，终写守卫不得按「flow-state 在场」放行完整子包）；
+        // 父包侧无法派生时回退 flow-state 启发式
+        const laneFull = (() => {
+          try {
+            const kids = pMasterVerified ? inspectChildren(specBase, curOwn.parentId, pMasterVerified, { project: curOwn.project }) : []
+            const me = kids.find((c) => c.childId === String(curOwn.childId) && c.dir === String(changeName))
+            return me ? me.lane === 'full' : !existsSync(join(baseDir, 'flow-state.yaml'))
+          } catch { return !existsSync(join(baseDir, 'flow-state.yaml')) }
+        })()
+        // 交付证据核验：轻量须 close-receipt.md + change-patch.json；完整须四件套 + execute QA review 依据
+        const evIssues = []
+        if (!laneFull) {
+          if (!existsSync(join(baseDir, 'flow-state.yaml'))) evIssues.push('child_evidence_missing:flow-state.yaml')
+          if (!existsSync(join(baseDir, 'close-receipt.md'))) evIssues.push('child_evidence_missing:close-receipt.md')
+          if (!existsSync(join(baseDir, 'change-patch.json'))) evIssues.push('child_evidence_missing:change-patch.json')
+        } else {
+          for (const f of ['design.md', 'requirements.md', 'tasks.md']) if (!existsSync(join(baseDir, f))) evIssues.push(`child_evidence_missing:${f}`)
+          const qaMarker = join(specBase, '.runtime', 'state', `current-stage-review-run-id-execute-${changeName}`)
+          if (!existsSync(qaMarker)) evIssues.push('child_qa_review_missing')
+        }
+        if (evIssues.length > 0) throw new ArchiveGuardError(evIssues, `子包交付证据核验失败：${evIssues.join('；')}`)
+        // 完整子包：execute QA 评审留档副本随目录归档（.runtime/stage-reviews 取证归档后回收；父包联验/归档重验改读留档副本——task-12）；
+        // 以 runtime 评审为权威原字节覆盖写入（预植/伪造副本不得留存——对抗审查 P2-4）
+        // Wave 7 对抗审查 P2-3：当前登记须三件自洽且 pass 才移动/写副本——marker 指向丢失目录或新登记 fail 时 fail-closed 不移动、不删除既有副本
+        if (laneFull && !selfHeal) {
+          const curQa = resolveCurrentExecuteQa(specBase, changeName)
+          if (curQa.state !== 'ok') throw new ArchiveGuardError([`child_qa_${curQa.state}`], `子包 execute QA 当前登记无效（${curQa.reasons.join('；')}）——禁止归档，先经 register-stage-review 核实/重新登记有效评审`)
+          if (!curQa.qa.pass) throw new ArchiveGuardError(['child_qa_not_pass'], `子包 execute QA 当前登记未 pass（spec=${curQa.qa.specVerdict} quality=${curQa.qa.qualityVerdict}）——不得以失真留档封存，禁止归档`)
+          const qaCopy = preservedQaPathFor(baseDir)
+          const qa = curQa.qa
+          if (qa?.path && existsSync(qa.path)) {
+            try { writeFileSync(qaCopy, readFileSync(qa.path)) } catch (e) { throw new ArchiveGuardError(['child_qa_preserve_failed'], `execute QA 留档副本写入失败：${e.message}`) }
+          } else {
+            // 无 runtime 评审可留档：既有副本来源不可证，移除防止预植件随包留存（终写守卫的 qa marker 校验已在上方拦截无评审形态）
+            try { if (existsSync(qaCopy)) unlinkSync(qaCopy) } catch { /* ignore */ }
+          }
+        }
+        if (!selfHeal) {
+          mkdirSync(dirname(destDir), { recursive: true })
+          try { renameSyncRetry(srcDir, destDir) } catch (e) { throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`) }
+          if (!existsSync(destDir) || existsSync(srcDir)) throw new ArchiveGuardError(['archive_move_verify_failed'], '移动操作异常')
+        }
+        doUnregister()
+        return { protected: true, moved: !selfHeal, healed: selfHeal, lane: 'child', deliveryRoundId: curOwn.deliveryRoundId }
+      })
+    } catch (e) {
+      if (e instanceof ArchiveGuardError) throw e
+      throw new ArchiveGuardError([e && e.code ? e.code : 'archive_guard_failed'], e && e.message ? e.message : String(e))
+    }
+  }
+  // 父包（master/joint）：master 锁内重验联合证据 → rename → 注销
+  // task-09：清单缺失/损坏/不可读（含仅有回执、清单与回执双灭失但子包归属仍在、仅联验记录在场）在此统一 fail-closed，
+  // 不再从 master-ownership.json 反推项目身份进入父包锁（禁止从目录反向重建批准关系）
+  if (rel.master.state !== 'present') {
+    throw new ArchiveGuardError([rel.code], `父包 ${changeName} 关系账本异常（${rel.code}）：${rel.message || ''}——禁止归档，请核实恢复`)
+  }
+  const project = rel.master.record.project
+  try {
+    return await withStrictLock({ kind: 'master', project, key: changeName, specBase, purpose: 'archive-guard-parent' }, () => {
+      const destName = selfHeal ? basename(baseDir) : null
+      const v = verifyJointArchiveEvidence({ specBase, parentId: changeName, baseDir, destName })
+      if (!v.ok) throw new ArchiveGuardError(v.reasons.map((r) => `archive_guard:${r}`), `归档前联合验收终写重验未通过：${v.reasons.join('；')}`)
+      if (!selfHeal) {
+        mkdirSync(dirname(destDir), { recursive: true })
+        try { renameSyncRetry(srcDir, destDir) } catch (e) { throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`) }
+        if (!existsSync(destDir) || existsSync(srcDir)) throw new ArchiveGuardError(['archive_move_verify_failed'], '移动操作异常')
+      }
+      doUnregister()
+      return { protected: true, moved: !selfHeal, healed: selfHeal, lane: 'parent' }
+    })
+  } catch (e) {
+    if (e instanceof ArchiveGuardError) throw e
+    throw new ArchiveGuardError([e && e.code ? e.code : 'archive_guard_failed'], e && e.message ? e.message : String(e))
+  }
+}
+
 /**
  * runArchiveChain —— 归档执行链（R7 切片二 task-02 从 archiveChangeDirectory 抽出，纯搬运）。
  *
@@ -1140,7 +1390,7 @@ export function renderArchiveCommitHint({ docTracking, changeName, stagedNameSta
  *
  * @returns {Promise<void>} 失败面沿链内既有 process.exit 语义（纯搬运不改）。
  */
-export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, destDir, skipApply = false, skipPlanCheck = false, deliverableFiles = null, docsIncrement = null, extraDocs = null, graphWarmImpl = null } = {}) {
+export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, destDir, skipApply = false, skipPlanCheck = false, deliverableFiles = null, docsIncrement = null, extraDocs = null, graphWarmImpl = null, archiveCtx = null } = {}) {
   const archiveDir = dirname(destDir) // 抽取补：原闭包变量（changes/archive），从 destDir 推导等价
   // ── 模块文档认领 advisory（资产三小件③，2026-09-23）──
   // flow done/burst 收口不产生模块文档增量（旧流程挂在 execute/verify 步骤）——交付面 ×
@@ -1242,7 +1492,14 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
     if (_archivedComplete) {
       const _dn = basename(destDir)
       console.log(`ℹ️ 归档目录已存在且 flow-state 子步全 done（${_dn}）——判定上次归档实际已完成（外层超时中断形态），自愈收口`)
-      pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+      try {
+        await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archivedDir: destDir, selfHeal: true, archiveCtx })
+      } catch (e) {
+        console.error(`❌ 归档自愈终写重验未通过（${e.code || e.message}）：${e.message || e}`)
+        if (Array.isArray(e.reasons)) for (const r of e.reasons) console.error(`   - ${r}`)
+        console.error('   禁止补注销；请核对归档件/证据或搬回 changes/ 补齐联合验收后重试。')
+        process.exit(1)
+      }
       await archiveWorktreeCleanup(cwd, changeName, specBase, {})
       if (existsSync(srcDir)) {
         console.warn(`   源目录残留 ${srcDir}（上次中断后的未跟踪件）——核对后可手工清理；残留件可能比归档件新，勿直接覆盖归档目录`)
@@ -1254,24 +1511,45 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
     console.error(`   且其 flow-state 子步未全 done（不完整归档/同名冲突）——核对 destName 与归档件完整性；确认作废可整目录移走后重跑`)
     process.exit(1)
   }
-  mkdirSync(archiveDir, { recursive: true })
+  // task-09 / D-009@v1：快路径判定与内层守卫同源——唯一识别源判 not_managed 才走零加锁快路径；
+  // 仅有回执 / 清单与回执双灭失但（活动或归档）子包归属仍在 / 仅联验记录在场 / 损坏不可读 一律进受管守卫 fail-closed
+  let _protectedArchive = true
   try {
-    renameSyncRetry(srcDir, destDir)
-  } catch (e) {
-    console.error(`❌ 归档失败：移动变更目录时出错（${e.message}）`)
-    console.error(`   常见原因：变更目录内文件被 IDE / 杀毒 / 索引占用，已重试 5 次仍失败。请关闭相关程序后重试。`)
-    process.exit(1)
+    _protectedArchive = identifyManagedRelation({ specBase, parentId: changeName, changeDir: srcDir }).code !== 'not_managed'
+  } catch {
+    _protectedArchive = true // 识别异常 fail-closed：交给受管守卫报错
   }
-
-  if (!existsSync(destDir) || existsSync(srcDir)) {
-    console.error('❌ 归档校验失败：移动操作异常')
-    process.exit(1)
+  let _archiveGuarded = false
+  if (_protectedArchive) {
+    try {
+      await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archiveCtx })
+      _archiveGuarded = true
+    } catch (e) {
+      console.error(`❌ 归档终写重验/移动失败（${e.code || e.message}）：${e.message || e}`)
+      if (Array.isArray(e.reasons)) for (const r of e.reasons) console.error(`   - ${r}`)
+      console.error('   保留现场；修复联合证据或在 changes/ 补齐联验后重试（禁止少验/手造 JSON 绕过）。')
+      process.exit(1)
+    }
+  } else {
+    // 非受管普通单变更：零加锁快路径（原行为等价）
+    mkdirSync(archiveDir, { recursive: true })
+    try {
+      renameSyncRetry(srcDir, destDir)
+    } catch (e) {
+      console.error(`❌ 归档失败：移动变更目录时出错（${e.message}）`)
+      console.error(`   常见原因：变更目录内文件被 IDE / 杀毒 / 索引占用，已重试 5 次仍失败。请关闭相关程序后重试。`)
+      process.exit(1)
+    }
+    if (!existsSync(destDir) || existsSync(srcDir)) {
+      console.error('❌ 归档校验失败：移动操作异常')
+      process.exit(1)
+    }
   }
 
   // ── 时间线烤制（2026-09-28-archive-timeline-bake）──事件流机本位（.runtime gitignore），
   // 归档时把合成时间线 + 原始事件副本烤进归档目录（跨机进 git）；fail-open：跳过/失败一行
   // 注记不阻断归档。位于 rename 之后（目录归本链独占、destName 文件面完整）、窄化 git add
-  // 之前（烤制文件随 archiveNarrowedGitAdd 确定性进暂存）。
+  // 之前（烤制文件随 archiveNarrowedGitAdd 确定性进暂存）。受管路径已在终写锁内完成注销（最小锁域）。
   try {
     const baked = await bakeArchiveTimeline({ cwd, specBase, changeName, destDir })
     if (baked.skipped) console.log(`⏭️ 时间线烤制跳过：${baked.reason}`)
@@ -1282,8 +1560,11 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
   }
 
   // 正常路径同样走终态一致化（坑 manual-archive-desync-status-only）：标准 --done --confirm 流程
-  // 中 completeStep 随后也会逐项完成，此处先收尾是幂等写同值——保证任何走出本函数的归档终态一致
-  pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+  // 中 completeStep 随后也会逐项完成，此处先收尾是幂等写同值——保证任何走出本函数的归档终态一致。
+  // 受管路径已在终写锁内注销，此处不重复调用。
+  if (!_archiveGuarded) {
+    pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+  }
 
   // CLI 下沉 git add（坑4，FR-04）：确定性暂存归档目录 + 模块文档，不靠 step5 prompt 驱动。
   // step5 prompt 的 git add 保留作幂等兜底；POSIX 路径跨平台（git 接受正斜杠）。
@@ -1468,8 +1749,16 @@ export async function archiveChangeDirectory(pm, cwd, progress, specBase, platfo
       console.log(`ℹ️  源目录不存在但变更已在 archive/（${basename(alreadyArchivedDir)}），判定已归档，自愈进度 DB`)
       // 终态一致化（坑 manual-archive-desync-status-only）：手动搬目录绕过标准归档后，本自愈路径
       // 不能只翻 status——同时收尾 archive 阶段（steps/stages/current_stage），否则推送平台的终态
-      // 是「已归档 + 归档 0/5 + 停在 execute」的矛盾体，详情页渲染成「进度丢失」
-      pm.unregisterChange(cwd, archiveChangeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+      // 是「已归档 + 归档 0/5 + 停在 execute」的矛盾体，详情页渲染成「进度丢失」。
+      // task-07：自愈#2 也必须从 archive/<name>/ 全量终写重验（受管父/子）后方可补注销。
+      try {
+        await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName: archiveChangeName, srcDir, destDir, archivedDir: alreadyArchivedDir, selfHeal: true, archiveCtx: gateOpts.archiveCtx || null })
+      } catch (e) {
+        console.error(`❌ 归档自愈终写重验未通过（${e.code || e.message}）：${e.message || e}`)
+        if (Array.isArray(e.reasons)) for (const r of e.reasons) console.error(`   - ${r}`)
+        console.error('   禁止补注销；请从 archive 目录核对证据，或将目录搬回 changes/ 补齐联合验收后重试。')
+        process.exit(1)
+      }
       await archiveWorktreeCleanup(cwd, archiveChangeName, specBase, platformOpts)
       console.log(`📦 已自愈归档：${archiveChangeName} → archive/${basename(alreadyArchivedDir)}/`)
       return alreadyArchivedDir
@@ -1496,7 +1785,7 @@ export async function archiveChangeDirectory(pm, cwd, progress, specBase, platfo
     if (check.action !== 'self') pm.setChangeOwner(cwd, archiveChangeName, session)
   }
   // ── 归档执行链（task-02 抽取：链体在 runArchiveChain，行为等价纯搬运）──
-  await runArchiveChain({ pm, cwd, specBase, changeName: archiveChangeName, srcDir, destDir, skipApply: Boolean(gateOpts.skipApply), skipPlanCheck: false })
+  await runArchiveChain({ pm, cwd, specBase, changeName: archiveChangeName, srcDir, destDir, skipApply: Boolean(gateOpts.skipApply), skipPlanCheck: false, archiveCtx: gateOpts.archiveCtx || null })
 
   // 归档时清理可能残留的 worktree（自愈路径也复用，见上方 srcDir 缺失分支）。
   await archiveWorktreeCleanup(cwd, archiveChangeName, specBase, platformOpts)
@@ -3649,7 +3938,8 @@ export async function liteArchiveChange({ pm, cwd, specBase, changeName, platfor
       } catch { return null }
     })()
     if (already) {
-      pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+      // Wave 7（跨入口旁路收口）：受管父/子包的自愈补注销须经统一终写守卫重验（与 archiveChangeDirectory 自愈#2 同源）；非受管普通变更零加锁补注销
+      await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir: already, archivedDir: already, selfHeal: true, archiveCtx: platformOpts.archiveCtx || null })
       console.log(`📦 lite 自愈归档：${changeName} 已在 archive/（${basename(already)}），补注销 DB 行`)
       return { archivedTo: already }
     }
@@ -3658,8 +3948,9 @@ export async function liteArchiveChange({ pm, cwd, specBase, changeName, platfor
   const destName = archiveDestDirName(new Date().toISOString().slice(0, 10), changeName)
   const destDir = join(archiveDir, destName)
   mkdirSync(archiveDir, { recursive: true })
-  renameSync(srcDir, destDir) // 先 rename 后 unregister：失败时 change 留 active 可重试（D-004 顺序保证）
-  pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+  // Wave 7（跨入口旁路收口）：受管父/子包须经统一归档终写守卫（联验/当前 QA 登记/轮次/身份重验；守卫失败 throw → 调用方 fail-open 留痕但目录不动）；
+  // 非受管普通变更由守卫走零加锁快路径（先 rename 后 unregister，与原 lite 行为等价，D-004 顺序保证）
+  await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archiveCtx: platformOpts.archiveCtx || null })
   console.log(`📦 lite 归档：${changeName} → archive/${destName}/（轻量通道轻收口：蒸馏已先行，module-impact/ROADMAP 豁免）`)
   return { archivedTo: destDir }
 }

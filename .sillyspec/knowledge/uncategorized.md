@@ -8,3 +8,30 @@
 
 ## PowerShell .ps1 包装 CLI 会吞掉 `--` 分隔符——带 pathspec 的命令在 PowerShell 下必失败
 npm 全局 CLI 在 Windows 经 nvm4w 的 .ps1 shim 调用时，PowerShell 解析器会把 `--`（参数分隔符）当特殊 token 消费、不透传给脚本——`sillyspec wt-commit ... -- src/a.js` 这类「-- 后跟精确 pathspec」的命令在 PowerShell 下报「缺少提交路径」，同命令在 Git Bash 下正常。规避：带 `--` 的 CLI 调用一律走 Bash 通道；或 CLI 侧提供 --pathspec-from-file 兜底。（来源：2026-11-14-scan-incremental task-01 实证）
+
+## 归档取证回收会抽走跨变更证据——依赖 `.runtime/stage-reviews` 的下游判定要在归档前留档副本
+`pruneArchivedChangeRuntime` 在变更归档后按 change 回收 `.runtime/stage-reviews/<dir>/`（review.json reviewedFiles 首段归属）并注销进度库行。父包联合验收/归档重验对**完整子包**的 execute QA 判定若只读 runtime 评审与 DB execute 行，子包先于父独立归档后立即丢证据（QA 缺失 + execute 行注销 → 误判未交付 → 父包永远无法归档）。规避：子包归档守卫在移动前把 QA review.json 原字节复制进变更目录随归档留档；下游对 runtime 引用按原字节 SHA-256 回退留档副本，execute 完成事实以 CLI 签发的 delivered 轮次推定。同理适用于任何"证据在 .runtime、读者跨变更"的链路。（来源：2026-12-14-master-lifecycle task-12 真实 CLI e2e 实证）
+
+## 机器骨架占位文件会堵死下游补起草——「存在即跳过」的 redraft 要识别占位形态
+MASTER 自动建包写出的子包 design.md 是 brainstorm 风格占位（`generated_by: sillyspec-master-apply` + `<!--SKELETON:TODO`）；轻量 `flow start` 收编时 `redraftMissingArtifacts` 以「文件存在即跳过」不补起草 Design Record，而 `flow done` 的设计记录门按 AGENT 槽/ledger 校验 → 零槽可答、子包无法走轻量交付。规避：redraft 对「机器占位骨架」视同缺件（按 frontmatter generated_by + SKELETON 标记判定）补起草并保留父包回链；一般规则：占位/待完善文件在"缺哪补哪"逻辑里应按形态而非存在性判定。（来源：2026-12-14-master-lifecycle task-12）
+
+## 父包身份识别分散多入口必被快路径绕过——受管关系识别要单源并覆盖"证据在别处"
+归档链外层快路径只看本目录 master.json/approvals/ownership，子包全部归档后归属证据只剩 `changes/archive/*/master-ownership.json`，父包清单被移走即被当普通变更归档（外部核查 P0-1 真实复现）。规避：唯一识别源按三源三态（清单 / 独立回执 / 活动+归档子包归属）分类，外层快路径与内层守卫、自愈、崩溃补盖、progress 旁路全部同源消费；归档扫描用目录名集合指纹缓存避免普通变更全量扫历史；识别只阻断不写盘、禁止从目录反向重建批准关系。（来源：2026-12-14-master-lifecycle task-09）
+
+## 「无 X 诚实降级」契约测试在 X 物理落地后必然陈旧——真实 CLI 子进程看得见新模块
+B 侧测试以「无 C 时 handoff=pending_c_apply」为断言，但用真实 CLI 子进程驱动时 C（master-manifest.js）已在仓内，阶段门迁移直接走 submitted_to_master。同类：注释锚点被真实调用替换、文案被新决策改写。校准模式：接受两形态并按形态断言各自证据（submitted 时必有 C 真实回执且 approvalRef 来自 C；pending_c_apply 时零建包），"缺席"形态改经 moduleUrl 隔离的进程内用例覆盖；源码文本级锚点断言指向真实调用而非注释。（来源：2026-12-14-master-lifecycle task-12/13）
+
+## 「旧证据文件在场」≠「当前登记有效」——登记类证据要以当前登记为权威，marker 在场不回退扫描
+父包 execute QA pass → 联验 accepted 后再登记一次 QA fail：新登记落在新 run 目录，旧 review.json 仍在场且 SHA 不变，归档预检/终写重验只核「joint 引用的文件在场 + 原字节 SHA」即放行（外部核查 P0 真实 CLI 复现）。根因是把「引用文件自洽」当成「当前有效」。规避：登记 = marker ↔ run 目录 ↔ review.json 三件自洽且 marker 在场即权威（指向他人评审/目录丢失一律 fail-closed 不回退目录扫描，防历史 pass 回退）；旧联合结论在任一新登记后失效（superseded / not_pass）并须经 reopen 重验重新采集。同族：joint 的 parentQaRef/childDeliveries.evidenceRefs 须与当前登记及派生集合一一对应，自洽手造引用不算。
+
+## 归档入口清单要按「谁会移动目录」盘点而不是按命令名——quick 轻归档通道曾绕过统一终写守卫
+task-07 把归档守卫统一到 archiveChangeDirectory/runArchiveChain/flow 归档子步三入口，但 quick --done 的 linked 变更 lite 归档（liteArchiveChange）直接 rename + unregister，受管父/子包可经此通道不经联验/轮次重验被归档（Wave 7 自查发现）。规避：任何移动 changes/<name>/ → archive/ 的新入口都必须经 verifyAndExecuteProtectedArchive（非受管走零加锁快路径等价）；盘点口径=「grep renameSync 到 archive 目录」而非命令名。
+
+## worktree overlay 会把并行会话的共享文件脏面留在 worktree 工作区——文件级 pathspec 提交必然夹带
+`sillyspec worktree create` 的 baseline checkpoint 只收录非本变更声明文件；本变更声明的共享文件（如 src/flow.js）的他会话脏面被原样留在 worktree 工作区「待本变更提交」——`wt-commit -- src/flow.js` 按文件提交时整段夹带（Wave 7 task-16 实证：cmdFlowDone 区 17 行并行 hunk 入了本包提交）。规避：共享文件提交前 `git -C <wt> diff <基线> -- <file>` 逐 hunk 核对归属；已夹带的用「还原基线 + 只应用本包 hunk 补丁 + 新提交纠正」而非 amend。
+
+## 「结构上接受、运行时不消费」的契约字段必静默失效——自由标量字段必须要么有取值协议、要么消费侧 fail-closed
+MASTER 依赖 `dependencies[].phase` 提案提示词只写字段名、B 结构校验对缺失仅 warning 且不校验取值，C 消费用 `ctx.phase === phase || action.includes(phase)` 字符串匹配——平台仓真实已批准清单写 `build`（Agent 按自然语义写业务阶段词）执行期永不匹配，上游未交付时下游实施阶段直接放行；`step`/`child` 等值经 includes 碰撞误拦/漏拦；漏传 phase 放行；next 把全部依赖目标标受阻且推荐受阻子包。规避：工具自有协议字段用冻结枚举（DEPENDENCY_PHASES = 工具生命周期阶段，不枚举业务词/同义词表），提案校验缺失/非法一律 error，消费侧单一来源（dependencyAppliesToStage）对缺失/非法按全阶段保守生效并留诊断码与重提案指引，调用方漏传参数亦 fail-closed；既有批准不改写（摘要零变化），收窄语义走重提案+修订批准。
+
+## 归档入口/消费入口清单要按「谁会消费这个字段/谁会移动目录」盘点而不是按命令名
+Wave 7 自查发现 quick 轻归档通道 liteArchiveChange 绕过统一归档守卫；Wave 8 外部核查发现 next.js 自写一套依赖受阻判定（不核上游交付）。同根因：新增入口时按「主流程命令名」盘点漏掉旁路通道（quick/flow/auto/progress/next）。规避：改契约字段时 grep 全部读写点（`phase`/`dependencies`/`renameSync.*archive`），每个消费点要么改走单一来源函数、要么显式声明不消费并留注释。

@@ -385,6 +385,69 @@ export async function consumeDeliveryAnswer({ stageName, stepName, changeName, s
 }
 
 /**
+ * C 侧即时应用接线（task-04 / D-007@v2 / D-015@v1）：
+ *   - B approveDelivery 返回 submitted_to_master 后，plan/execute 审批当步立即 applyApproved 增量应用；
+ *   - B 返回 old_revision_pending_activation（旧批准已恢复到 C pending）时，立即把旧 pending 发布 active，
+ *     保留 r2 草案与待确认问题，不自动批准新版（回答仍按 blocked 退出，用户随后重新回答新版）。
+ * 失败不吞：返回 blocked 交调用方 fail-closed（保留现场，gates 兜底可再试）。
+ */
+async function activatePendingMasterRevision({ changeName, specBase, cwd, project = null }) {
+  try {
+    const { readMaster, readApprovalRecord } = await import('../master-manifest.js')
+    const { applyApproved } = await import('../master-apply.js')
+    let master
+    try { master = readMaster({ specBase, parentId: changeName }) } catch (e) {
+      return { ok: false, errorCode: e.code || 'master_corrupted', message: e.message }
+    }
+    if (!master) return { ok: true, applied: false, reason: 'master_missing' }
+    if (!master.pending) return { ok: true, applied: false, reason: 'no_pending' }
+    if (project && master.project !== project) return { ok: false, errorCode: 'root_mismatch', message: `master.project=${master.project} ≠ 当前项目 ${project}` }
+    const p = master.pending
+    let receipt
+    try { receipt = readApprovalRecord({ specBase, parentId: changeName, revision: p.revision }) } catch (e) {
+      return { ok: false, errorCode: e.code || 'master_corrupted', message: e.message }
+    }
+    if (!receipt) return { ok: false, errorCode: 'approval_receipt_missing', message: `缺批准回执 approvals/r${p.revision}.json` }
+    const manifest = { project: p.project, parentId: p.parentId, revision: p.revision, items: p.items, children: p.children, dependencies: p.dependencies, contracts: p.contracts }
+    const expectedRevision = master.active?.revision ?? 0
+    const res = await applyApproved(manifest, receipt, expectedRevision, { specBase, cwd, project: p.project })
+    if (!res.ok) {
+      return { ok: false, errorCode: res.errorCode || 'apply_failed', message: (res.conflicts || []).map((c) => c.message).join('；') || res.errorCode }
+    }
+    return { ok: true, applied: res.status !== 'already_applied', revision: p.revision, status: res.status, created: res.created, reused: res.reused }
+  } catch (e) {
+    return { ok: false, errorCode: e && e.code ? e.code : 'apply_failed', message: e && e.message ? e.message : String(e) }
+  }
+}
+
+/** 回答消费后 C 侧动作统一封装（4 条生产路径共用；不改变 B 裁决语义）。 */
+async function handleMasterAfterAnswer({ stageName, hit, changeName, specBase, cwd }) {
+  if (!hit || !changeName || !specBase) return { hit, masterAppliedNewRevision: false }
+  if (hit.blocked && hit.reason === 'old_revision_pending_activation') {
+    const act = await activatePendingMasterRevision({ changeName, specBase, cwd })
+    if (act.ok && act.applied) {
+      console.log(`✅ 旧批准恢复生效：C master pending r${act.revision} 已自动发布 active（新修订草案与待确认问题保留，不自动批准新版；请重新回答新修订）。`)
+    } else if (!act.ok) {
+      console.error(`❌ 旧批准在 C 侧发布 active 失败（${act.errorCode}）：${act.message || ''}——新修订草案与待确认问题保留，旧版仍待恢复。`)
+    } else if (act.reason === 'no_pending' || act.reason === 'master_missing') {
+      console.error('❌ 旧批准待恢复但 C 侧未找到 pending（或 master 未登记）——保留现场，请按迁移门/人工核实处理。')
+    }
+    return { hit, masterAppliedNewRevision: false }
+  }
+  if (!hit.blocked && hit.decisionKind === 'approve' && hit.result?.handoffStatus === 'submitted_to_master' && (stageName === 'plan' || stageName === 'execute')) {
+    const act = await activatePendingMasterRevision({ changeName, specBase, cwd })
+    if (!act.ok) {
+      console.error(`❌ 修订批准已交接但 C 即时增量应用失败（${act.errorCode}）：${act.message || ''}——保留现场，修复后重跑 --done 由完成门兜底应用。`)
+      return { hit: { ...hit, blocked: true, reason: act.errorCode || 'master_apply_failed' }, masterAppliedNewRevision: false }
+    }
+    if (act.applied) console.log(`✅ 修订 r${act.revision} 已即时增量应用（active 已更新；旧子包与证据保留，联验需基于新版重验）`)
+    else if (act.reason === 'no_pending') console.error('❌ 修订已交接但 C master 无 pending——保留现场，请人工核实 master.json。')
+    return { hit, masterAppliedNewRevision: Boolean(act.applied) }
+  }
+  return { hit, masterAppliedNewRevision: false }
+}
+
+/**
  * brainstorm 收口/早退守卫（FR-01 / D-003@v1）：存在需确认的拆分/取舍提案且账本既无已批基线也非拒拆态 → 禁止 --done 推进
  * （含 Step 2 早退转单包 flow 与 Step 8 收编轻量道）。无提案 → null 零干预；legacy_master_conflict/结构非法 → 抛错。
  */
@@ -564,6 +627,8 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // 修复：带 doneAnswer 且存在 waiting 步骤时，把首个 waiting 拉回 pending + 补 waitAnswer，主流程
   // requiresWait 门控见 waitAnswer 已置→不阻断→正常 completed。仅 --answer 触发，普通 --done 零变化。
   const _doneAnswer = options && options.doneAnswer
+  // C 即时增量应用标记（仅标志本次调用刚升版 active；传给 completeStageGates 的 per-call 包装 ctx）
+  let _masterAppliedNewRevision = false
   // ── 多 waiting 歧义守卫（对齐 continueStep 742-751 的同名保护）──
   // resolveWaitingStepWithAnswer 只 findIndex 解「第一个」waiting；阶段内 ≥2 个 waiting 时
   // --done --answer 会静默把 answer 填给第一个，可能答错对象。与 --continue 对齐：多 waiting 时报错列出。
@@ -586,8 +651,10 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     const _wIdx = steps.findIndex(s => s && s.status === 'waiting')
     if (_wIdx !== -1) {
       try {
-        const _hit = await consumeDeliveryAnswer({ stageName, stepName: steps[_wIdx].name, changeName: _casChange, specBase, cwd, answer: _doneAnswer, factsContext: platformOpts?._factsContext || null })
-        if (_hit && _hit.blocked) process.exit(1)
+        const _hitRaw = await consumeDeliveryAnswer({ stageName, stepName: steps[_wIdx].name, changeName: _casChange, specBase, cwd, answer: _doneAnswer, factsContext: platformOpts?._factsContext || null })
+        const _hRes = await handleMasterAfterAnswer({ stageName, hit: _hitRaw, changeName: _casChange, specBase, cwd })
+        if (_hRes.masterAppliedNewRevision) _masterAppliedNewRevision = true
+        if (_hRes.hit && _hRes.hit.blocked) process.exit(1)
       } catch (e) { failClosedDelivery(e, '交付边界专属确认') }
     }
   }
@@ -739,8 +806,10 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     }
     if (_deliveryBound && doneAnswer) {
       try {
-        const _hit = await interceptDeliveryConfirmation({ stageName, stepName: currentStep.name, changeName: _casChange, specBase, cwd, answer: doneAnswer })
-        if (_hit && _hit.blocked) process.exit(1)
+        const _hitRaw = await interceptDeliveryConfirmation({ stageName, stepName: currentStep.name, changeName: _casChange, specBase, cwd, answer: doneAnswer })
+        const _hRes = await handleMasterAfterAnswer({ stageName, hit: _hitRaw, changeName: _casChange, specBase, cwd })
+        if (_hRes.masterAppliedNewRevision) _masterAppliedNewRevision = true
+        if (_hRes.hit && _hRes.hit.blocked) process.exit(1)
       } catch (e) { failClosedDelivery(e, '交付边界专属确认') }
     }
     // B4: 前置 step 已对同一问题确认则自动跳过重复 wait。
@@ -1212,7 +1281,8 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     // 长门 CAS 只覆盖 gates 窗口内的外部推进（gates 内部写经 onPersist 续锚）。
     if (typeof pm.readChangeModifiedTs === 'function') _writeTsAnchor = pm.readChangeModifiedTs(cwd, changeName)
     // 2026-11-30-knowledge-write-atomic：gates 内部的合法写走同一乐观锚（防长门 CAS 自伤）
-    const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx: _completeCtx, onPersist: () => _persist() })
+    const _gateCtx = _masterAppliedNewRevision ? { ...(_completeCtx || {}), masterAppliedNewRevision: true } : _completeCtx
+    const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx: _gateCtx, onPersist: () => _persist() })
     // task-04 / A5：gate 失败（stageCompleted===false）设进程退出码 1，对齐 quick 审计 blocked→exit 1 惯例。
     // 用 process.exitCode 而非 process.exit(1)：让回滚 pm._write + triggerSync 落盘完成后自然退出，保留失败现场。
     if (_stageGatesResult?.stageCompleted === false) process.exitCode = 1
@@ -2504,6 +2574,7 @@ function parseAnswersSpec(spec) {
 export async function continueStep(pm, progress, stageName, cwd, answer, options = {}) {
   const { changeName, platformOpts = {}, fromStep, answersSpec = null } = options
   const specBase = platformOpts.specRoot || join(cwd, '.sillyspec')
+  let _masterAppliedNewRevision = false
   // 2026-11-30-runtime-root-passthrough：同 _completeStepInner 口径
   const runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
   const stageData = progress.stages[stageName]
@@ -2622,8 +2693,10 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
   if (DELIVERY_STAGES.has(stageName) && answer && changeName) {
     try {
       const _dqSpecBase = platformOpts?.specRoot || platformOpts?.specDriftAnchor || specBase // 账本/提案在主仓 changes/（worktree 漂移锚定口径）
-      const _hit = await consumeDeliveryAnswer({ stageName, stepName: currentStep.name, changeName, specBase: _dqSpecBase, cwd, answer, factsContext: platformOpts?._factsContext || null })
-      if (_hit && _hit.blocked) process.exit(1)
+      const _hitRaw = await consumeDeliveryAnswer({ stageName, stepName: currentStep.name, changeName, specBase: _dqSpecBase, cwd, answer, factsContext: platformOpts?._factsContext || null })
+      const _hRes = await handleMasterAfterAnswer({ stageName, hit: _hitRaw, changeName, specBase: _dqSpecBase, cwd })
+      if (_hRes.masterAppliedNewRevision) _masterAppliedNewRevision = true
+      if (_hRes.hit && _hRes.hit.blocked) process.exit(1)
     } catch (e) { failClosedDelivery(e, '交付边界专属确认') }
   }
   const isRepeatableWait = currentStepDef.repeatableWait === true || currentStep.repeatableWait === true
@@ -2736,7 +2809,8 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
     } catch (e) {
       console.warn('⚠️ 阶段完成 ctx 构造失败，降级单仓 gate（' + (e && e.message ? e.message : e) + '）')
     }
-    const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps: stageData.steps, currentIdx, outputText: null, ctx: _contCtx })
+    const _gateCtx = _masterAppliedNewRevision ? { ...(_contCtx || {}), masterAppliedNewRevision: true } : _contCtx
+    const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps: stageData.steps, currentIdx, outputText: null, ctx: _gateCtx })
     // task-04 / A5：gate 失败（stageCompleted===false）设进程退出码 1（与 completeStep 完成分支同语义）。
     if (_stageGatesResult?.stageCompleted === false) process.exitCode = 1
     if (_stageGatesResult) return _stageGatesResult

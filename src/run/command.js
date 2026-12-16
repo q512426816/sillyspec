@@ -1592,6 +1592,17 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     }
   }
 
+  // 交付终态冻结前置守卫（Wave 7 对抗审查 P2-1/P2-2）：父包归档且本子包已纳入正式联合结论 → 非 archive 阶段的 --reset / --reopen
+  // 在任何进度写入前拒绝（--reopen 会先按 plan.md 重解析 steps 写库再进 reopenStage；--reset 经 resetStage 不经准入）——零状态写入
+  if ((isReset || isReopen) && effectiveChange && stageName !== 'archive') {
+    const { childDeliveryTerminalGuard } = await import('../master-status.js')
+    const g = childDeliveryTerminalGuard(specRoot || join(cwd, '.sillyspec'), effectiveChange)
+    if (g.frozen) {
+      console.error(`\n❌ ${isReset ? '--reset' : '--reopen'} 被拒绝（${g.code}）：${g.message}`)
+      process.exit(1)
+    }
+  }
+
   // --reset
   if (isReset) {
     return await resetStage(pm, progress, stageName, cwd, effectiveChange, platformOpts)
@@ -2084,6 +2095,28 @@ async function runAutoMode(pm, progress, cwd, flags, changeName, platformOpts = 
   const waitInteractive = autoFlagValue('--wait-interactive') === 'true'
   globalThis.__ssWaitInteractive = waitInteractive  // maybeWaitInteractive 消费（同进程直通）
   const specBase = platformOpts?.specRoot || join(cwd, '.sillyspec')
+  // 自动初选与跨阶段切换写库前统一准入（task-06 / D-002@v1）：受管子包/关联父包未满足准入时
+  // 停下并给缺件；父包 plan 后不得自动进入 execute（必需子包交付准入由 checkAdmission 拦截）。
+  const checkAutoMasterAdmission = async (stage) => {
+    if (!changeName) return true
+    try {
+      const { runMasterAdmission } = await import('./gates.js')
+      const own = existsSync(join(specBase, 'changes', changeName, 'master-ownership.json'))
+      const action = stage === 'execute' ? (own ? 'child-deliver' : 'parent-execute') : (own ? 'child-step' : 'parent-step')
+      const adm = await runMasterAdmission({ cwd, changeName, specBase, action, phase: stage })
+      if (adm.managed && !adm.allowed) {
+        console.error(`❌ auto 准入未满足（${(adm.reasons || []).join('、')}）：${adm.next || '请先补齐缺件'}`)
+        console.error(`   停下并保留现场；修复后重试 sillyspec run auto${
+          stage === 'execute' && !own ? '（父包须待全部必需子包交付，走 run execute --done 正式联验）' : ''
+        }`)
+        return false
+      }
+    } catch (e) {
+      console.error(`❌ auto 准入核验异常（${e.code || e.message}）：${e.message || e}——fail-closed 停止`)
+      return false
+    }
+    return true
+  }
 
   // 单活跃自动选中为既有行为（入口 pm.read(cwd,null)）——此处仅回显（D-003@v1；
   // 零活跃建变更已上移入口守卫层，多活跃 exit 2 由入口守卫处理）。
@@ -2175,6 +2208,7 @@ async function runAutoMode(pm, progress, cwd, flags, changeName, platformOpts = 
     console.log(`⚠️  当前阶段 ${currentStage} 不在 auto 流程中，自动跳转到 ${openStage}`)
     currentStage = openStage
   }
+  if (!(await checkAutoMasterAdmission(currentStage))) return
   await ensureAutoStage(currentStage)
 
   if (!isDone) {
@@ -2323,6 +2357,8 @@ async function runAutoMode(pm, progress, cwd, flags, changeName, platformOpts = 
     }
   }
 
+  // 跨阶段切换写库前统一准入（含父包 plan→execute 拦截：必需子包未交付时停在此处给缺件）
+  if (!(await checkAutoMasterAdmission(next))) return
   progress.currentStage = next
   if (!progress.stages[next]) {
     progress.stages[next] = { status: 'pending', steps: [], startedAt: null, completedAt: null }

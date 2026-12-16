@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const mod = await import(pathToFileURL(join(HERE, '..', 'src', 'delivery-canonical.js')).href)
-const { DELIVERY_DISPOSITIONS, BOUNDARY_MODES, resolveCanonicalProjectIdentity, resolveCanonicalRoot, canonicalizeManifest, computeManifestDigest, validateDeliveryStructure, readBoundaryFreezeState } = mod
+const { DELIVERY_DISPOSITIONS, BOUNDARY_MODES, DEPENDENCY_PHASES, resolveDependencyPhase, dependencyAppliesToStage, dependencyPhaseIssue, resolveCanonicalProjectIdentity, resolveCanonicalRoot, canonicalizeManifest, computeManifestDigest, validateDeliveryStructure, readBoundaryFreezeState } = mod
 
 function mkDir(prefix) { return mkdtempSync(join(tmpdir(), prefix)) }
 function rm(d) { try { rmSync(d, { recursive: true, force: true }) } catch { /* ignore */ } }
@@ -156,10 +156,60 @@ test('6. 结构校验：合法清单 ok；逐类矛盾均被拦截；五态去�
     assert.equal(res.ok, false, `${name}：应不通过`)
     assert.match(res.errors.join('\n'), re, `${name}：错误信息应命中`)
   }
-  // 依赖缺 phase 为 warning 不阻断
+  // Wave 8 / D-016@v1（2026-12-16 外部核查：平台仓已批准清单 phase=build 在执行期永不匹配而静默失效）：
+  // 依赖缺 phase 与非法值均为结构错误（原缺失仅 warning、取值不校验——「结构上接受、运行时不消费」的根因之一）
   const w = baseManifest(); w.dependencies[0].phase = ''
   const wr = validateDeliveryStructure(w, refs)
-  assert.equal(wr.ok, true); assert.equal(wr.warnings.length, 1)
+  assert.equal(wr.ok, false); assert.match(wr.errors.join('\n'), /未声明作用阶段/)
+  for (const bad of ['build', 'impl', 'Step', 'EXECUTE', 'step', 'child', 'deliver', 'design', 'test', 'execute2', 1, true, {}, []]) {
+    const m = baseManifest(); m.dependencies[0].phase = bad
+    const r = validateDeliveryStructure(m, refs)
+    assert.equal(r.ok, false, `phase=${JSON.stringify(bad)} 应不通过`)
+    assert.match(r.errors.join('\n'), /作用阶段/, `phase=${JSON.stringify(bad)}：错误信息应命中`)
+  }
+  for (const okv of ['brainstorm', 'plan', 'execute', 'archive']) {
+    const m = baseManifest(); m.dependencies[0].phase = okv
+    assert.equal(validateDeliveryStructure(m, refs).ok, true, `phase=${okv} 应通过`)
+  }
+  // 既有悬空/成环错误不受 phase 影响（先判悬空后判阶段）
+  const dg = baseManifest(); dg.dependencies.push({ from: 'ghost', to: 'i-a', phase: 'build' })
+  const dgr = validateDeliveryStructure(dg, refs)
+  assert.equal(dgr.ok, false); assert.match(dgr.errors.join('\n'), /依赖悬空/)
+})
+
+test('6b. 依赖阶段协议（D-016@v1）：DEPENDENCY_PHASES 冻结枚举；resolveDependencyPhase 四合法值/缺失/非法；dependencyAppliesToStage 精确匹配与 all 全阶段（stage 缺席亦全阶段）；摘要对 phase 原值不变', () => {
+  assert.deepEqual([...DEPENDENCY_PHASES], ['brainstorm', 'plan', 'execute', 'archive'])
+  assert.equal(Object.isFrozen(DEPENDENCY_PHASES), true)
+  for (const p of DEPENDENCY_PHASES) assert.deepEqual(resolveDependencyPhase(p), { kind: 'stage', stage: p })
+  for (const p of DEPENDENCY_PHASES) assert.deepEqual(resolveDependencyPhase(' ' + p + ' '), { kind: 'stage', stage: p }, '首尾空白归一（与 canonicalizeManifest normScalar 同口径）')
+  for (const m of [undefined, null, '', '   ']) {
+    const r = resolveDependencyPhase(m)
+    assert.equal(r.kind, 'all', `missing ${JSON.stringify(m)}`); assert.equal(r.reason, 'missing')
+  }
+  for (const u of ['build', 'impl', 'Step', 'step', 'child', 'execute2', 'design']) {
+    const r = resolveDependencyPhase(u)
+    assert.equal(r.kind, 'all', u); assert.equal(r.reason, 'unknown', u); assert.equal(r.raw, u)
+  }
+  const dep = (phase) => ({ from: 'i-a', to: 'i-b', phase })
+  assert.equal(dependencyAppliesToStage(dep('execute'), 'execute'), true)
+  assert.equal(dependencyAppliesToStage(dep('execute'), 'plan'), false)
+  assert.equal(dependencyAppliesToStage(dep('plan'), 'brainstorm'), false)
+  assert.equal(dependencyAppliesToStage(dep('archive'), 'archive'), true)
+  assert.equal(dependencyAppliesToStage(dep('build'), 'brainstorm'), true, '非法值全阶段保守生效（修复前永不匹配）')
+  assert.equal(dependencyAppliesToStage(dep(''), 'plan'), true, '缺失全阶段（历史兼容，与修复前「匹配一切」一致）')
+  assert.equal(dependencyAppliesToStage(dep('execute'), undefined), true, '调用方漏传 stage → 全阶段 fail-closed')
+  assert.equal(dependencyAppliesToStage(dep('execute'), 'build'), true, '非法 stage 入参 → 全阶段 fail-closed')
+  assert.equal(dependencyAppliesToStage({ from: 'i-a', to: 'i-b' }, 'plan'), true, '无 phase 字段 → all')
+  assert.equal(dependencyAppliesToStage(dep('step'), 'plan'), true, '碰撞值 step 不再经 includes 误匹配（按 all 全阶段）')
+  assert.match(dependencyPhaseIssue(dep('')), /未声明作用阶段/)
+  assert.match(dependencyPhaseIssue(dep('build')), /作用阶段非法.*build/)
+  assert.equal(dependencyPhaseIssue(dep('execute')), null)
+  // 摘要稳定：phase 原值参与规范化（既有批准清单摘要不变——本协议不改 canonicalizeManifest）
+  const a = baseManifest(); a.dependencies[0].phase = 'build'
+  const b = structuredClone(a); b.dependencies[0].phase = 'build'
+  assert.equal(computeManifestDigest(a), computeManifestDigest(b))
+  const c = structuredClone(a); c.dependencies[0].phase = 'execute'
+  assert.notEqual(computeManifestDigest(a), computeManifestDigest(c), 'phase 值变化 → 摘要变化（收窄非法值须经修订批准，不可静默改写）')
 })
 
 test('7. readBoundaryFreezeState：缺失 present:false；正常返回完整冻结集合；损坏/非法 fail-closed；同步无锁', () => {

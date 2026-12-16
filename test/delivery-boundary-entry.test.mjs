@@ -752,8 +752,16 @@ test('18. 路径③ --continue --answer：绑定步骤「继续」被拦（不�
     const r2 = await run(R.cwd, ['--continue', '--answer', tok, '--change', R.cn])
     assert.equal(r2.status, 0, `受控 token 放行：${r2.combined.slice(-400)}`)
     p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].waitAnswer, tok, 'waitAnswer=受控 token')
-    const led2 = readBoundaryLedger(R.changeDir); assert.equal(led2.baseline.revision, 1); assert.equal(led2.handoff.status, 'pending_c_apply', '无 C 诚实降级：未建包未谎报生效')
-    assert.equal(existsSync(join(R.changeDir, 'master.json')), false)
+    const led2 = readBoundaryLedger(R.changeDir); assert.equal(led2.baseline.revision, 1)
+    // C（master-manifest）落地后真实 CLI 子进程可见三契约：handoff=submitted_to_master 且 C 真实回执在场；
+    // 无 C 诚实降级（pending_c_apply 零建包）形态由 16/17 等用例经 moduleUrl 隔离覆盖（2026-12-14-master-lifecycle 落地后校准）
+    assert.ok(['pending_c_apply', 'submitted_to_master'].includes(led2.handoff.status), `handoff 三步交接状态：${led2.handoff.status}`)
+    if (led2.handoff.status === 'submitted_to_master') {
+      assert.equal(led2.handoff.approvalRef, 'approvals/r1.json', 'approvalRef 只来自 C 真实回执')
+      assert.equal(existsSync(join(R.changeDir, 'approvals', 'r1.json')), true, '独立批准回执由 CLI 写出')
+    } else {
+      assert.equal(existsSync(join(R.changeDir, 'master.json')), false)
+    }
     // 不误伤：新问题绑定步骤 4（pending，经 --wait 挂起）；步骤 3 处于普通 waiting → 回答步骤 3 不被拦截
     await seedStage(R.pm, R.cwd, R.cn, 'brainstorm', [{ name: R.names[0], status: 'completed' }, { name: R.names[1], status: 'completed' }, { name: R.names[2], status: 'completed' }, { name: R.names[3], status: 'pending' }])
     const rr = await run(R.cwd, ['--wait', '--reason', '请选择方案', '--change', R.cn])
@@ -920,7 +928,7 @@ test('20. flow start fresh：交付范围提示输出 + 普通单目标零交付
     const r = R.cli(['flow', 'start', '--change', '2026-12-14-t5-fresh', '--input', FLOW_INPUT])
     assert.equal(r.status, 0, `flow start 成功：${(r.stdout + r.stderr).slice(-400)}`)
     assert.match(r.stdout, /📦 交付范围提示：--input 原文含 2 条成功标准/, '复用 extractSuccessCriteria 机械计数输出')
-    assert.match(r.stdout, /多个可独立验收\/独立交付的目标/, '多目标/取舍出路指引在场')
+    assert.match(r.stdout, /多条验收标准\/多需求\/多模块可单变更完整承接/, '多目标/取舍出路指引在场（D-016@v1 口径：多条验收/多模块可单变更，仅取舍或三条件才预段）')
     assert.ok(!r.stdout.includes('交付边界自检'), '无结构载体 → 自检行零输出（普通单目标零税）')
     const dir = join(R.specBase, 'changes', '2026-12-14-t5-fresh')
     assert.equal(existsSync(join(dir, 'delivery-proposal.json')), false, '单目标零 proposal')
