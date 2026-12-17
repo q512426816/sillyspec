@@ -653,3 +653,12 @@ supersedes：D-007@v1
 锚点：src/run/next.js
 最近确认：e4564e5d
 理由：父包自身阶段优先——plan 非 completed → 推荐 `run plan --change <父包>`（不自动转入子包）；execute completed / archive in-progress → 推荐 `run archive`（不重复联验）；plan completed → Wave 9 既有子包推荐（可启动者优先必需）；「全部必需子包已交付」以 `required !== false` 子集判定（与 checkAdmission parent-execute 的 required_child_not_delivered 契约同源），可选未交付明细标注不阻塞；无进度行（历史父包/手工建包）保持既有行为；显式 `next --change <子包>` 不受父包阶段约束（保留提前探索能力，不新增全局串行）；`next` 与 `--apply` 继续仅经结构化 nextCommand.argv 同源。
+
+## D-cli-entry-045@v1 2026-12-17-contract-rename-bare-type-manual——`src/contract-reconcile.js` 的「改签名」对账对符号名做全仓 `git grep` 旧形态残留检查。
+状态：implemented
+变更：2026-12-17-contract-rename-bare-type-manual
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-17-contract-rename-bare-type-manual/design.md
+文件：src/contract-reconcile.js, test/contract-reconcile.test.mjs
+最近确认：50d179c9ff22d564e7b66a2d2e34739b7a43a581
+理由：`src/contract-reconcile.js` 的「改签名」对账对符号名做全仓 `git grep` 旧形态残留检查。 当 design 契约行写裸类型名（如 `- 改签名 \`SubagentTaskSnapshotInfo\` @...`，语义实为同名类型 扩可选字段）时，旧名与新名相同、定义与引用本身必然命中，恒判 drift 阻断收口（坑 2026-12-15-contract-check-rename-type-false-positive）。本修复在「改签名」分支识别 无参数签名的裸符号名（不含 `(` / `)`），不再做旧形态 grep，直接归 manual 并附 「裸类型名」说明交人判；带参数签名的改签名仍走原旧形态 grep 判定。

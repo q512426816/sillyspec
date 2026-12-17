@@ -14038,3 +14038,66 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-12-04-cli-defect-fixes
   status: active
+
+## FR-cli-entry-749 改签名行遇到无参数签名的裸类型名时转为 manual 并附裸类型名说明，不再按旧形态 grep 误报 drift
+变更：2026-12-17-contract-rename-bare-type-manual
+状态：active
+摘要：同名类型扩字段
+场景正文：
+- 场景：同名类型扩字段 — Given design 接口契约节写 `- 改签名 \`SubagentTaskSnapshotInfo\` @types.ts` 且仓内该类型名在定义与引用处必然命中／
+全文：.sillyspec/changes/archive/2026-12-17-contract-rename-bare-type-manual/requirements.md#FR-01
+最近确认：50d179c9ff22d564e7b66a2d2e34739b7a43a581
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-contract-rename-bare-type-manual:flow:测试绑定FR-01
+  tests: test/contract-reconcile.test.mjs「改签名裸类型名：转 manual 不做旧形态 grep（2026-12-15 坑）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-contract-rename-bare-type-manual
+  status: active
+
+## FR-cli-entry-750 带参数签名的改签名判定与既有 0 命中 drift / .md manual 逻辑不变
+变更：2026-12-17-contract-rename-bare-type-manual
+状态：active
+摘要：带参数改签名残留
+场景正文：
+- 场景：带参数改签名残留 — Given 契约行 `- 改签名 \`ensureSessionPanel(api, sessionId)\` → \`ensureSessionPanel(api, se
+全文：.sillyspec/changes/archive/2026-12-17-contract-rename-bare-type-manual/requirements.md#FR-02
+最近确认：50d179c9ff22d564e7b66a2d2e34739b7a43a581
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-contract-rename-bare-type-manual:flow:测试绑定FR-02
+  tests: test/contract-reconcile.test.mjs「改签名判定：旧形态残留 → drift」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-contract-rename-bare-type-manual
+  status: active
+
+## FR-cli-entry-751 contract-reconcile 新增用例与既有回归全绿
+变更：2026-12-17-contract-rename-bare-type-manual
+状态：active
+摘要：测试套件
+场景正文：
+- 场景：测试套件 — Given 修改完成后运行 `node --test test/contract-reconcile.test.mjs`／When 执行／Then 全部用例通过、退出码 0
+全文：.sillyspec/changes/archive/2026-12-17-contract-rename-bare-type-manual/requirements.md#FR-03
+最近确认：50d179c9ff22d564e7b66a2d2e34739b7a43a581
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-contract-rename-bare-type-manual:flow:测试绑定FR-03
+  tests: test/contract-reconcile.test.mjs「全套通过」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-contract-rename-bare-type-manual
+  status: active
