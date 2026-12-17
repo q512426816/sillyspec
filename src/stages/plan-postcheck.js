@@ -139,10 +139,18 @@ export function parseTargetFiles(content) {
   }
   if (raws === null || raws.length === 0) return { entries: [], missing: true }
 
+  // 剥 YAML 合法的首尾对称包裹引号（坑 2026-12-15-execute-dispatch-frictions ②）：
+  // 本解析器是正则提取保原文，而脚本化生成的卡片（js-yaml dump 等）把 'NEW:src/x.ts'
+  // 写成带引号标量——YAML 层等价，旧严格口径整批误拦。只剥首尾对称 ' / " 包裹；
+  // 反引号（非 YAML 标量引用形态）、内部/不对称引号仍走严格口径拦（对账字面保护不变）。
+  const stripWrappingQuotes = (s) => (s.length >= 2 && (s[0] === "'" || s[0] === '"') && s[s.length - 1] === s[0]
+    ? s.slice(1, -1).trim()
+    : s)
+
   const entries = raws.map(raw => {
-    let path = raw
+    let path = stripWrappingQuotes(raw)
     let isNew = false
-    if (path.startsWith('NEW:')) { isNew = true; path = path.slice('NEW:'.length).trim() }
+    if (path.startsWith('NEW:')) { isNew = true; path = stripWrappingQuotes(path.slice('NEW:'.length).trim()) }
     // 路径归一正斜杠（design 数据流标注）——UNC `\\srv\x` 归一后 `//srv/x` 恰落入下方绝对路径判定
     path = path.replace(/\\/g, '/')
     // 剥 ./ 前缀（P1 修复，2026-09-07）：声明 `./src/a.js` vs actual `src/a.js` 曾字面失配落②类假红

@@ -3,15 +3,16 @@
  *
  * 锁定前三任务的行为（commit f332976/c84cacf/b591a80/db13068/95490ba）：
  *   - parseTargetFiles（task-03，src/stages/plan-postcheck.js）：严格解析——inline [] 与块列表
- *     双形态、NEW: 前缀剥离、glob/目录前缀/引号/绝对路径记 invalid、CRLF 入口归一、反斜杠归一。
+ *     双形态、NEW: 前缀剥离、glob/目录前缀/绝对路径/内部或不对称引号记 invalid（首尾对称
+ *     ' / " 包裹剥除放行，2026-12-15-execute-dispatch-frictions ②）、CRLF 入口归一、反斜杠归一。
  *   - validateTargetFiles（task-03，同文件）：幻觉路径/格式非法 ERROR；缺失汇总单条 WARNING、
  *     已存在带 NEW / 流程产物 / allowed_paths 白名单外 / design 清单外 / 跨仓卡剔除 WARNING。
  *   - reconcileTargetFiles（task-04，src/verify-postcheck.js）：三源 actual（形态 A = meta.json 在
  *     → resolveVerifyChangedFiles ctx=null + includeWorkingTree；形态 B = merge-base 分支 diff ∪
  *     status porcelain untracked ∪ apply-pathspec-<change>.txt）+ 三类差集 {matched, missing,
  *     undeclared}；存量无声明 skipped / git 不可用 degraded 不产差集。
- *   - gates 接线（task-05，src/run/gates.js）：missing_declared → 阻断（printReconcileTargetFilesCheck
- *     返回 true 走 rollback）；undeclared/skipped/degraded → 放行（返回 false）。
+ *   - gates 接线（task-05，src/run/gates.js）已随 verify 阶段退役（2026-11-26-verify-stage-retire）
+ *     删除（envelope/print/writeReconcileRunResult 导出收口），对应 D 段冒烟一并移除。
  *
  * 两形态×三模式矩阵说明：三模式（git worktree / native / in-place）在单测里以形态 A/B 覆盖为准——
  * in-place 无独立 diff 路径（meta.mode='in-place-fallback' 时 gitDir 即主仓 cwd，与形态 A fixture
@@ -23,7 +24,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseTargetFiles, validateTargetFiles } from '../src/stages/plan-postcheck.js'
 import { reconcileTargetFiles } from '../src/verify-postcheck.js'
-import { buildReconcileTargetFilesEnvelope, printReconcileTargetFilesCheck, writeReconcileRunResult } from '../src/run/gates.js'
 
 let total = 0, failed = 0
 function assert(cond, msg) {
@@ -69,21 +69,6 @@ function writeMeta(cwd, change, meta) {
   const metaDir = join(cwd, '.sillyspec', '.runtime', 'worktrees', change)
   mkdirSync(metaDir, { recursive: true })
   writeFileSync(join(metaDir, 'meta.json'), JSON.stringify(meta))
-}
-
-/** 捕获 console 输出（gates print 层冒烟用，避免污染测试输出且可断言文案） */
-function captureConsole(fn) {
-  const out = []
-  const orig = { log: console.log, warn: console.warn, error: console.error }
-  console.log = (...a) => out.push(a.map(String).join(' '))
-  console.warn = (...a) => out.push(a.map(String).join(' '))
-  console.error = (...a) => out.push(a.map(String).join(' '))
-  try {
-    const ret = fn()
-    return { ret, out: out.join('\n') }
-  } finally {
-    console.log = orig.log; console.warn = orig.warn; console.error = orig.error
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -134,11 +119,23 @@ console.log('=== A. parseTargetFiles 严格解析 ===\n')
     `目录前缀记 invalid（实际: ${r.entries[0].invalid}）`)
 }
 
-// ── A6. 引号（双引号/单引号/反引号）→ invalid（严格口径不剥引号，与 parseAllowedPaths 反向）──
+// ── A6. 引号（坑 2026-12-15-execute-dispatch-frictions ②语义更新）：YAML 合法的首尾对称
+// 包裹引号（' / "）剥除后按裸路径放行——脚本化生成卡片（js-yaml dump）写带引号标量是
+// YAML 等价形态，旧「一律 invalid」整批误拦；反引号（非 YAML 标量引用形态）/内部引号/
+// 不对称引号仍 invalid（对账字面保护不变）。──
 {
-  const r = parseTargetFiles(fm('id: task-01\ntarget_files:\n- "src/a.js"\n- \'src/b.js\'\n- `src/c.js`'))
-  assert(r.entries.every(e => e.invalid && e.invalid.includes('引号')),
-    `三种引号形态全记 invalid（实际: ${JSON.stringify(r.entries.map(e => e.invalid))}）`)
+  const r = parseTargetFiles(fm('id: task-01\ntarget_files:\n- "src/a.js"\n- \'src/b.js\'\n- `src/c.js`\n- src/"x.js"'))
+  assert(r.entries[0].invalid === null && r.entries[0].path === 'src/a.js',
+    `双引号包裹剥除放行（实际: ${JSON.stringify(r.entries[0])}）`)
+  assert(r.entries[1].invalid === null && r.entries[1].path === 'src/b.js',
+    `单引号包裹剥除放行（实际: ${JSON.stringify(r.entries[1])}）`)
+  assert(r.entries[2].invalid && r.entries[2].invalid.includes('引号'),
+    `反引号仍 invalid（实际: ${r.entries[2].invalid}）`)
+  assert(r.entries[3].invalid && r.entries[3].invalid.includes('引号'),
+    `内部引号仍 invalid（实际: ${r.entries[3].invalid}）`)
+  const r2 = parseTargetFiles(fm("id: task-01\ntarget_files: ['NEW:src/new.ts']"))
+  assert(r2.entries[0].invalid === null && r2.entries[0].isNew === true && r2.entries[0].path === 'src/new.ts',
+    `NEW: 前缀 + 引号包裹组合放行（实际: ${JSON.stringify(r2.entries[0])}）`)
 }
 
 // ── A7. 绝对路径（/ 前缀、盘符、UNC 反斜杠）→ invalid ──
@@ -199,13 +196,15 @@ console.log('\n=== B. validateTargetFiles 声明核验 ===\n')
   assert(r.warnings.length === 0, `无 design/allowed_paths 上下文时不产附加警告（实际: ${JSON.stringify(r.warnings)}）`)
 }
 
-// ── B2. 格式非法 ERROR（glob / 目录前缀 / 引号 / 绝对路径各一条）──
+// ── B2. 格式非法 ERROR（glob / 目录前缀 / 内部引号 / 绝对路径各一条）──
+// 注：首尾对称的 YAML 引号包裹（"src/q.js" / 'src/q.js'）按 2026-12-15 新语义剥除放行（A6），
+// 此处用路径内部引号（非对称包裹）保持「引号仍非法」的严格口径冒烟。
 {
   const changeDir = mkDir('tf-val-2-')
   const repoRoot = mkDir('tf-val-2-root-')
   mkdirSync(join(changeDir, 'tasks'), { recursive: true })
   writeFileSync(join(changeDir, 'tasks', 'task-01.md'),
-    fm('id: task-01\ntarget_files: [src/*.js, src/dir/, "src/q.js", /abs/a.js]'))
+    fm('id: task-01\ntarget_files: [src/*.js, src/dir/, src/"q.js", /abs/a.js]'))
   const r = validateTargetFiles(changeDir, repoRoot)
   assert(r.ok === false, '四种非法形态 → ok=false')
   assert(r.errors.length === 4, `每条非法各一个 error（实际 ${r.errors.length} 条: ${JSON.stringify(r.errors)}）`)
@@ -491,165 +490,6 @@ console.log('\n=== C. reconcileTargetFiles 对账（git fixture）===\n')
     assert(r.skipReason && r.skipReason.includes('降级'), `skipReason 带降级原因（实际: ${r.skipReason}）`)
     assert(r.missing.length === 0 && r.undeclared.length === 0, 'degraded 不产差集（宁跳过不假红）')
     assert(r.form === 'post-apply', '形态判定仍产出（诊断可见性）')
-  } finally { rmSync(dir, { recursive: true, force: true }) }
-}
-
-// ═══════════════════════════════════════════════════════════════
-// D. gates 阻断冒烟（buildReconcileTargetFilesEnvelope / printReconcileTargetFilesCheck）
-// ═══════════════════════════════════════════════════════════════
-console.log('\n=== D. gates 接线阻断冒烟 ===\n')
-
-// ── D1. 五状态 × print 返回值 = gates 分支判定契约（gates.js:684 `if (print(...)) rollback`）──
-{
-  const mkResult = status => ({
-    status,
-    matched: status === 'ok' ? ['src/a.js'] : [],
-    missing: status === 'missing_declared' ? [{ task: 'task-01', path: 'src/b.js', isNew: true }] : [],
-    undeclared: status === 'undeclared' ? [{ path: 'src/extra.js' }] : [],
-    skipReason: status === 'skipped' || status === 'degraded' ? '原因' : null,
-    notes: [], form: 'post-apply', sources: ['main:status-porcelain(untracked-all)'],
-  })
-  for (const [st, expectBlock] of [
-    ['missing_declared', true],   // ②类 ERROR 阻断
-    ['undeclared', false],        // ③类 WARNING 放行
-    ['skipped', false],           // 存量跳过放行
-    ['degraded', false],          // git 不可用降级放行
-    ['ok', false],                // 全落地放行
-  ]) {
-    const r = mkResult(st)
-    const { ret, out } = captureConsole(() => printReconcileTargetFilesCheck(r))
-    assert(ret === expectBlock, `${st}: print 返回 ${expectBlock}（与 gates 阻断分支一致）（实际: ${ret}）`)
-    if (expectBlock) assert(out.includes('src/b.js') && out.includes('❌'), `${st}: 阻断输出含 ❌ + 逐条 path`)
-    if (st === 'undeclared') assert(out.includes('src/extra.js') && out.includes('⚠️'), `${st}: WARNING 输出含 ③类路径`)
-    if (st === 'skipped' || st === 'degraded') assert(out.includes('原因'), `${st}: 输出含 skipReason`)
-  }
-}
-
-// ── D1b. ③类 >20 条按目录聚合（坑 reconcile-undeclared-noise，2026-09-15 wp EHS 实证 58 条刷屏）──
-{
-  // 25 条、3 个目录（skills/ ×15、attachments/ ×8、src/ ×2）→ 聚合输出：目录计数行 + 样例 + 落盘指引
-  const many = [
-    ...Array.from({ length: 15 }, (_, i) => ({ path: `skills/env-file-${i}.md`, suspectTask: null })),
-    ...Array.from({ length: 8 }, (_, i) => ({ path: `attachments/doc-${i}.bin` })),
-    ...Array.from({ length: 2 }, (_, i) => ({ path: `src/extra-${i}.js` })),
-  ]
-  const rMany = {
-    status: 'undeclared', matched: [], missing: [], undeclared: many,
-    skipReason: null, notes: [], form: 'post-apply', sources: ['main:status-porcelain(untracked-all)'],
-  }
-  const { ret, out } = captureConsole(() => printReconcileTargetFilesCheck(rMany))
-  assert(ret === false, '>20 ③类仍放行（WARNING 不阻断）')
-  assert(out.includes('skills/ ×15') && out.includes('attachments/ ×8') && out.includes('src/ ×2'),
-    '聚合输出含各目录计数')
-  assert(out.includes('共 25 条') && out.includes('reconcile-result.json'), '聚合输出含总数与落盘指引')
-  assert(!out.includes('skills/env-file-14.md'), '第 3+ 逐条路径不再刷屏（样例上限 2）')
-  assert((out.match(/样例：/g) || []).length === 3, '每个目录恰 1 行样例（3 目录 3 行）')
-
-  // ≤20 条：维持逐条清单（含 suspectTask 归因）
-  const few = Array.from({ length: 3 }, (_, i) => ({ path: `src/x-${i}.js`, suspectTask: i === 0 ? 'task-02' : null }))
-  const { out: outFew } = captureConsole(() => printReconcileTargetFilesCheck({
-    status: 'undeclared', matched: [], missing: [], undeclared: few,
-    skipReason: null, notes: [], form: 'post-apply', sources: [],
-  }))
-  assert(outFew.includes('src/x-0.js') && outFew.includes('疑似 task-02') && !outFew.includes('按目录聚合'),
-    '≤20 条逐条输出 + 归因，不聚合')
-}
-
-// ── D2. 信封字段契约：severity 分级 / evidence 计数 / supportedFixes 可路由 ──
-{
-  const err = buildReconcileTargetFilesEnvelope({
-    status: 'missing_declared', matched: ['a.js'], missing: [{ task: 'task-01', path: 'b.js' }],
-    undeclared: [], skipReason: null, notes: [], form: 'worktree', sources: ['x'],
-  })
-  assert(err.name === 'target_files_reconcile', '信封 name 固定')
-  assert(err.severity === 'error', `②类 severity=error（实际: ${err.severity}）`)
-  assert(err.evidence.matched_count === 1 && err.evidence.missing_declared_count === 1 && err.evidence.undeclared_count === 0,
-    'evidence 三类计数与结果一致')
-  assert(err.evidence.form === 'worktree' && JSON.stringify(err.evidence.sources) === JSON.stringify(['x']), 'evidence 带形态与源明细')
-  assert(err.supportedFixes.length === 2, `②类给 2 条修复指引（实际: ${err.supportedFixes.length}）`)
-
-  const warn = buildReconcileTargetFilesEnvelope({
-    status: 'undeclared', matched: [], missing: [], undeclared: [{ path: 'x.js' }],
-    skipReason: null, notes: [], form: 'post-apply', sources: [],
-  })
-  assert(warn.severity === 'warning' && warn.supportedFixes.length === 2, '③类 severity=warning + 2 条指引')
-
-  const info = buildReconcileTargetFilesEnvelope({
-    status: 'ok', matched: ['a.js'], missing: [], undeclared: [], skipReason: null, notes: [], form: 'worktree', sources: [],
-  })
-  assert(info.severity === 'info' && info.supportedFixes.length === 0, 'ok severity=info 无指引')
-
-  for (const st of ['skipped', 'degraded']) {
-    const env = buildReconcileTargetFilesEnvelope({
-      status: st, matched: [], missing: [], undeclared: [], skipReason: 'r', notes: [], form: null, sources: [],
-    })
-    assert(env.severity === 'warning' && env.supportedFixes.length === 1, `${st}: severity=warning + 补声明指引`)
-    assert(env.detail.includes(`status=${st}`) && env.detail.includes('（r）'), `${st}: detail 带状态与 skipReason`)
-  }
-}
-
-// ── D3. 真实 reconcile 结果过 gates 打印层（端到端冒烟：C1 阻断 / C3 放行）──
-{
-  const dir = mkRepo('tf-gates-3-')
-  try {
-    mkdirSync(join(dir, 'src'), { recursive: true })
-    writeFileSync(join(dir, 'src', 'b.js'), 'base')
-    commitAll(dir, 'base')
-    const change = 'tf-gates-3'
-    writeCard(dir, change, 'task-01.md', fm('id: task-01\ntarget_files:\n- src/b.js')) // 声明未做 → ②类
-    const r = reconcileTargetFiles({ cwd: dir, changeName: change })
-    const env = buildReconcileTargetFilesEnvelope(r)
-    assert(env.severity === 'error', `真实②类结果 → 信封 error（实际: ${env.severity}）`)
-    const { ret, out } = captureConsole(() => printReconcileTargetFilesCheck(r, env))
-    assert(ret === true, '真实②类结果 → print 阻断（gates 将走 rollbackCompletionAndReturn）')
-    assert(out.includes('task-01') && out.includes('src/b.js') && out.includes('修复'), '阻断输出含 task/path/修复指引')
-  } finally { rmSync(dir, { recursive: true, force: true }) }
-}
-
-// ── D4. 审查 gap 回流：envelope code 命名 + verify-runs 落盘（task-05 fix）──
-{
-  // code 映射契约：五状态 → 四 code（skipped/degraded 同 code——对消费方同为「本次无对账结论」）
-  const codeOf = st => buildReconcileTargetFilesEnvelope({
-    status: st, matched: [], missing: [], undeclared: [],
-    skipReason: ['skipped', 'degraded'].includes(st) ? 'r' : null, notes: [], form: null, sources: [],
-  }).code
-  assert(codeOf('missing_declared') === 'reconcile_missing_declared', `②类 code=reconcile_missing_declared（实际: ${codeOf('missing_declared')}）`)
-  assert(codeOf('undeclared') === 'reconcile_undeclared_file', `③类 code=reconcile_undeclared_file（实际: ${codeOf('undeclared')}）`)
-  assert(codeOf('skipped') === 'reconcile_skipped' && codeOf('degraded') === 'reconcile_skipped', `skipped/degraded 同 code=reconcile_skipped（实际: ${codeOf('skipped')}/${codeOf('degraded')}）`)
-  assert(codeOf('ok') === 'reconcile_ok', `ok code=reconcile_ok（实际: ${codeOf('ok')}）`)
-
-  // 真实 missing_declared 场景直调（fixture 与 D3 同构）→ envelope.code 命中
-  const dir = mkRepo('tf-gates-4-')
-  try {
-    mkdirSync(join(dir, 'src'), { recursive: true })
-    writeFileSync(join(dir, 'src', 'b.js'), 'base')
-    commitAll(dir, 'base')
-    const change = 'tf-gates-4'
-    writeCard(dir, change, 'task-01.md', fm('id: task-01\ntarget_files:\n- src/b.js')) // 声明未做 → ②类
-    const r = reconcileTargetFiles({ cwd: dir, changeName: change })
-    assert(r.status === 'missing_declared', `直调场景 status=missing_declared（实际: ${r.status}）`)
-    const env = buildReconcileTargetFilesEnvelope(r)
-    assert(env.code === 'reconcile_missing_declared', `envelope.code==='reconcile_missing_declared'（实际: ${env.code}）`)
-
-    // 落盘：writeReconcileRunResult 存在且实写 verify-runs/<ts>/reconcile-result.json
-    assert(typeof writeReconcileRunResult === 'function', 'verify-runs 写入函数存在且已导出')
-    const runtimeRoot = join(dir, '.sillyspec', '.runtime')
-    const { out } = captureConsole(() => writeReconcileRunResult({ runtimeRoot, changeName: change, envelope: env, result: r }))
-    const runsDir = join(runtimeRoot, 'verify-runs')
-    const runDirs = existsSync(runsDir) ? readdirSync(runsDir) : []
-    assert(runDirs.length === 1 && /^\d{14}$/.test(runDirs[0]), `目录组织对齐 writeRunResult 先例 verify-runs/<ts>（实际: ${runDirs.join(',')}）`)
-    const persisted = JSON.parse(readFileSync(join(runsDir, runDirs[0], 'reconcile-result.json'), 'utf8'))
-    assert(persisted.code === 'reconcile_missing_declared' && persisted.change === change, `落盘 JSON 含 code/change（实际: ${persisted.code}/${persisted.change}）`)
-    assert(Array.isArray(persisted.missing) && persisted.missing[0]?.task === 'task-01' && persisted.missing[0]?.path === 'src/b.js', '落盘 JSON 含②类逐条清单')
-    assert(Array.isArray(persisted.supported_fixes) && persisted.supported_fixes.length === 2, '落盘 JSON 含 supported_fixes（snake_case 机器口径）')
-    assert(out.includes('reconcile-result.json'), '落盘成功打印路径回执')
-
-    // fail-soft：runtimeRoot 被同名文件占位 → mkdir 抛 → 不冒泡、返回 null、error 留痕
-    const blocker = join(dir, 'blocker')
-    writeFileSync(blocker, 'x')
-    const { ret: softRet, out: softOut } = captureConsole(() =>
-      writeReconcileRunResult({ runtimeRoot: join(blocker, 'sub'), changeName: change, envelope: env, result: r }))
-    assert(softRet === null && softOut.includes('落盘失败'), `写失败 fail-soft：返回 null + 留痕不阻断（实际: ${softRet}）`)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
