@@ -2401,3 +2401,67 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-12-17-docs-gate-ignored-head-reader
   status: active
+
+## FR-docs-consistency-113 auditModuleImpactAgainstDiff 只扫「## 模块影响矩阵」节表格文件列，tsx/jsx 等扩展名与裸路径单元格均识别
+变更：2026-12-17-archive-impact-audit-tsx-paths
+状态：active
+摘要：tsx 矩阵行；漏列仍报告
+场景正文：
+- 场景：tsx 矩阵行 — Given 真实 diff 含 `frontend/src/Page.tsx` 且矩阵节文件列写反引号路径或裸路径／When auditModuleImpactAgains
+- 场景：漏列仍报告 — Given 真实 diff 含 `.tsx` 文件且矩阵文件列未列它／When auditModuleImpactAgainstDiff／Then mismatches 点
+全文：.sillyspec/changes/archive/2026-12-17-archive-impact-audit-tsx-paths/requirements.md#FR-01
+最近确认：2a5b5642cea9ad6f15b4cd807a0d355cd521f55b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-archive-impact-audit-tsx-paths:flow:测试绑定FR-01
+  tests: test/archive-closeout-mech.test.mjs「矩阵 .tsx 文件漏列仍能正确报告 diff 有而未列」 | test/archive-closeout-mech.test.mjs「矩阵 .tsx 行 / 裸路径单元格 / 说明段反引号：路径收集只取矩阵文件列」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-archive-impact-audit-tsx-paths
+  status: active
+
+## FR-docs-consistency-114 说明段反引号路径（如 _module-map.yaml）不再计入矩阵文件面，漏列仍正确报告
+变更：2026-12-17-archive-impact-audit-tsx-paths
+状态：active
+摘要：说明段反引号
+场景正文：
+- 场景：说明段反引号 — Given module-impact.md 在矩阵节前写「参考 `_module-map.yaml`」及 `src/ghost.js`／When auditModuleI
+全文：.sillyspec/changes/archive/2026-12-17-archive-impact-audit-tsx-paths/requirements.md#FR-02
+最近确认：2a5b5642cea9ad6f15b4cd807a0d355cd521f55b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-archive-impact-audit-tsx-paths:flow:测试绑定FR-02
+  tests: test/archive-closeout-mech.test.mjs「矩阵 .tsx 行 / 裸路径单元格 / 说明段反引号：路径收集只取矩阵文件列」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-archive-impact-audit-tsx-paths
+  status: active
+
+## FR-docs-consistency-115 archive-closeout-mech 新增用例与 audit-fixes-batch 回归全绿
+变更：2026-12-17-archive-impact-audit-tsx-paths
+状态：active
+摘要：相关测试套件
+场景正文：
+- 场景：相关测试套件 — Given 修改完成后运行两个测试文件／When 执行 node --test／Then 全部用例通过、退出码 0。
+全文：.sillyspec/changes/archive/2026-12-17-archive-impact-audit-tsx-paths/requirements.md#FR-03
+最近确认：2a5b5642cea9ad6f15b4cd807a0d355cd521f55b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-archive-impact-audit-tsx-paths:flow:测试绑定FR-03
+  tests: test/archive-closeout-mech.test.mjs | test/audit-fixes-batch.test.mjs「全套 8/8 通过」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-archive-impact-audit-tsx-paths
+  status: active

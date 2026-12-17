@@ -272,3 +272,12 @@ supersedes：D-003@v1
 文件：src/docs-check.js, test/docs-check-against-head.test.mjs
 最近确认：8dd84de613f1a2096545d9ffc55d929034e2de07
 理由：`src/docs-check.js` 的 `createHeadReader` 现用 `git status --porcelain` 判未跟踪，但 gitignore 的 目录不会出现在普通 status 中，其下文档被误当「干净：磁盘即 HEAD」读盘校验（坑 2026-12-17-docs-gate-gitignored-changes-dir-counted：`.sillyspec/changes/` 等忽略文档使本地 docs gate --against HEAD 失效数虚高、pre-push 恒拦）。改为给 status 命令加 `--ignored`，把 `!!` 未跟踪忽略条目单独收集（目录记前缀、单文件记精确路径），在 `st === undefined`（普通 status 无记录）时按 HEAD 无此文件处理（readText 返回 null、existsAt 返回 false）。 已跟踪文件即使位于忽略目录内，普通 status 仍会出现 M/D/R 条目，走原分支不受影响；非 git 仓 回退与未跟踪 `??` 目录前缀逻辑保持不变。
+
+## D-docs-consistency-023@v1 2026-12-17-archive-impact-audit-tsx-paths——`src/archive-delta.js` 的 `auditModuleImpactAgainstDiff` 原来用全文反引号正则收集矩阵文件路径： 扩展名枚
+状态：implemented
+变更：2026-12-17-archive-impact-audit-tsx-paths
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-17-archive-impact-audit-tsx-paths/design.md
+文件：src/archive-delta.js, test/archive-closeout-mech.test.mjs
+最近确认：2a5b5642cea9ad6f15b4cd807a0d355cd521f55b
+理由：`src/archive-delta.js` 的 `auditModuleImpactAgainstDiff` 原来用全文反引号正则收集矩阵文件路径： 扩展名枚举只有 `js|mjs|ts|py|java|md|yaml`（缺 `tsx/jsx/mts/cts/json/sql/sh`），且只认反引号包裹的 单元格——矩阵 `.tsx` 行与裸路径单元格恒漏识别，说明段反引号路径（如 `_module-map.yaml`）反被计入。 改为 `collectModuleImpactFiles`：只扫描 `## 模块影响矩阵` 节内的表格；按表头「文件/路径/file/path」 列定位文件列（找不到时全表单元格兜底）；单元格内反引号路径与裸路径同等识别，按扩展名通配 `\.[A-Za-z0-9]+$` 收集（覆盖 tsx/jsx 等），过滤 `...` 截断路径与说明段文本。第三重模块归属 审计保持原实现不变。

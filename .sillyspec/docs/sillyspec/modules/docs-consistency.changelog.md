@@ -50,3 +50,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-30 | 2026-11-30-misc-loose-ends-sweep | 零散项巡检留痕与文档重锚 |
 | 2026-12-03 | 2026-12-03-knowledge-layering | 知识库三层分层CLI支持与本地检索叠加 |
 | 2026-12-17 | 2026-12-17-docs-gate-ignored-head-reader | docs gate 跳过 gitignore 目录文档 |
+| 2026-12-17 | 2026-12-17-archive-impact-audit-tsx-paths | module-impact 矩阵路径识别补 tsx 与裸路径 |
