@@ -152,3 +152,34 @@ test('⑤ 干净树两模式结果一致（无漂移时零行为差异）', () =
   assert.equal(wt.invalid.length, hd.invalid.length, '干净树两模式失效数一致')
   assert.equal(hd.invalid.length, 0, '内容对齐时均 0 失效')
 })
+
+test('⑦ gitignore 未跟踪目录/单文件：HEAD 模式按不存在处理，不校验其中文档', () => {
+  const dir = makeRepo()
+  initRepo(dir)
+  mkdirSync(join(dir, 'docs'), { recursive: true })
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  writeFileSync(join(dir, '.gitignore'), '.sillyspec/changes/\nignored-doc.md\n', 'utf8')
+  writeFileSync(join(dir, 'src', 'app.js'), 'function ok() {\n  return 1\n}\n', 'utf8')
+  writeFileSync(join(dir, 'docs', 'arch.md'), '# 架构\n见 `src/app.js:1`（ok）。\n', 'utf8')
+  git(dir, ['add', '.'])
+  git(dir, ['commit', '-q', '-m', 'init'])
+  // 被 gitignore 的目录（changes.doc_tracking=platform 形态）与单文件（均不在普通 status 中）
+  mkdirSync(join(dir, '.sillyspec', 'changes', 'wip'), { recursive: true })
+  const ignoredDirDoc = join(dir, '.sillyspec', 'changes', 'wip', 'design.md')
+  const ignoredFileDoc = join(dir, 'ignored-doc.md')
+  writeFileSync(ignoredDirDoc, '# 设计\n见 `src/ghost.js:99`（ghost）。\n', 'utf8')
+  writeFileSync(ignoredFileDoc, '# 忽略\n见 `src/ghost.js:99`（ghost）。\n', 'utf8')
+
+  const wt = runDocsCheck({ projectRoot: dir, paths: ['.sillyspec/changes/**/*.md', 'ignored-doc.md'] })
+  assert.ok(wt.invalid.some(i => i.doc === '.sillyspec/changes/wip/design.md'), '工作区模式仍校验忽略目录文档（现状语义）')
+  assert.ok(wt.invalid.some(i => i.doc === 'ignored-doc.md'), '工作区模式仍校验忽略单文件（现状语义）')
+
+  const hd = runDocsCheck({ projectRoot: dir, paths: ['.sillyspec/changes/**/*.md', 'ignored-doc.md'], against: 'HEAD' })
+  assert.equal(hd.invalid.length, 0, `HEAD 模式跳过忽略目录/单文件文档（实际 invalid=${JSON.stringify(hd.invalid.map(i => i.doc))}）`)
+
+  const reader = createHeadReader(dir)
+  assert.equal(reader.existsAt(ignoredDirDoc), false, '忽略目录内文件 existsAt=false')
+  assert.equal(reader.readText(ignoredDirDoc), null, '忽略目录内文件 readText=null')
+  assert.equal(reader.existsAt(ignoredFileDoc), false, '忽略单文件 existsAt=false')
+  assert.equal(reader.readText(ignoredFileDoc), null, '忽略单文件 readText=null')
+})

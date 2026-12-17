@@ -63,6 +63,13 @@ function _rdExists(absPath) {
  * 磁盘即 HEAD」分支——pre-push docs gate 因此把进行中变更目录的在途文档失效计入
  * 计数，共享仓推送到处误拦（--against HEAD 形同虚设）。故先收集未跟踪目录前缀，
  * 其下任意文件按「HEAD 无此文件」处理。
+ *
+ * gitignore 条目（2026-12-17-docs-gate-gitignored-changes-dir-counted）：被忽略的
+ * 未跟踪文件/目录不会出现在普通 `git status --porcelain` 中，只有 `--ignored` 才以
+ * `!!` 列出（porcelain 目录条目带尾斜杠）——不采集时会被误走「干净：磁盘即 HEAD」
+ * 分支而把 `.sillyspec/changes/**` 等忽略文档计入失效。故同批采集 `!!` 条目（目录
+ * 记前缀、单文件记精确路径），在普通 status 无记录时按「HEAD 无此文件」处理；已被
+ * 跟踪且在忽略目录内的文件仍由普通 status 的 M/D/R 条目覆盖（原判定不变）。
  */
 export function createHeadReader(projectRoot, ref = 'HEAD') {
   const root = pathResolve(projectRoot)
@@ -73,13 +80,20 @@ export function createHeadReader(projectRoot, ref = 'HEAD') {
   try { toplevel = git(['rev-parse', '--show-toplevel']).trim() } catch { return null }
   if (toplevel.split(/[\\/]/).join('/') !== root.split(/[\\/]/).join('/')) return null
   const status = new Map() // rel(正斜杠) → 'M' | 'D' | 'U'
+  const ignoredPaths = new Set() // gitignore 未跟踪单文件（精确路径）
+  const ignoredDirPrefixes = [] // gitignore 未跟踪目录（porcelain 条目带尾斜杠）
   try {
-    for (const line of git(['status', '--porcelain', '--', '.']).split(/\r?\n/)) {
+    for (const line of git(['status', '--porcelain', '--ignored', '--', '.']).split(/\r?\n/)) {
       if (!line) continue
       const code = line.slice(0, 2)
       let p = line.slice(3)
       if (code.includes('R')) p = p.split(' -> ').pop() // 重命名记新路径
       p = p.replace(/^"|"$/g, '')
+      if (code === '!!') {
+        if (p.endsWith('/')) ignoredDirPrefixes.push(p)
+        else ignoredPaths.add(p)
+        continue
+      }
       const st = code.includes('?') ? 'U' : code.includes('D') ? 'D' : 'M'
       status.set(p, st)
     }
@@ -87,6 +101,7 @@ export function createHeadReader(projectRoot, ref = 'HEAD') {
   // 未跟踪目录前缀（porcelain 目录条目带尾斜杠）：其下任意文件 HEAD 均无。
   const untrackedDirPrefixes = [...status.keys()].filter((k) => k.endsWith('/') && status.get(k) === 'U')
   const isUnderUntrackedDir = (rel) => untrackedDirPrefixes.some((d) => rel.startsWith(d))
+  const isIgnored = (rel) => ignoredPaths.has(rel) || ignoredDirPrefixes.some((d) => rel.startsWith(d))
   const showCache = new Map()
   const relOf = (abs) => pathRelative(root, pathResolve(abs)).split(pathSep).join('/')
   return {
@@ -94,6 +109,7 @@ export function createHeadReader(projectRoot, ref = 'HEAD') {
     readText(absPath) {
       const rel = relOf(absPath)
       const st = status.get(rel)
+      if (st === undefined && isIgnored(rel)) return null // gitignore 未跟踪：HEAD 无此文件
       if (st === undefined && isUnderUntrackedDir(rel)) return null // 未跟踪目录内：HEAD 无此文件
       if (st === undefined) {
         try { return readFileSync(absPath, 'utf8') } catch { return null } // 干净：磁盘即 HEAD
@@ -108,6 +124,7 @@ export function createHeadReader(projectRoot, ref = 'HEAD') {
     existsAt(absPath) {
       const rel = relOf(absPath)
       const st = status.get(rel)
+      if (st === undefined && isIgnored(rel)) return false // gitignore 未跟踪 → HEAD 不存在
       if (st === undefined && isUnderUntrackedDir(rel)) return false // 未跟踪目录内 → HEAD 不存在
       if (st === 'U') return false // 未跟踪 → HEAD 不存在
       if (st === 'D' || st === 'M') return true // 工作区删/改 → HEAD 仍在
