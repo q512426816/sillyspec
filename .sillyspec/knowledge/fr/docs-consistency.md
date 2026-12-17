@@ -2336,3 +2336,68 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-11-30-docs-refs-linear
   status: active
+
+## FR-docs-consistency-110 HEAD reader 把 gitignore 的未跟踪文件/目录视作 HEAD 不存在（existsAt=false/readText=null），docs gate --against HEAD 不把 .sillyspec/changes 等忽略文档计入失效
+变更：2026-12-17-docs-gate-ignored-head-reader
+状态：active
+摘要：忽略目录内文档；忽略单文件
+场景正文：
+- 场景：忽略目录内文档 — Given 仓库 `.gitignore` 含 `.sillyspec/changes/` 且工作区存在被忽略的 `.sillyspec/changes/wip/desig
+- 场景：忽略单文件 — Given `.gitignore` 忽略单个文件 `docs/draft.md`／When HEAD 模式扫描该路径／Then reader.existsAt=false
+全文：.sillyspec/changes/archive/2026-12-17-docs-gate-ignored-head-reader/requirements.md#FR-01
+最近确认：8dd84de613f1a2096545d9ffc55d929034e2de07
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-docs-gate-ignored-head-reader:flow:测试绑定FR-01
+  tests: test/docs-check-against-head.test.mjs「⑦ gitignore 目录/单文件在 HEAD 模式不作候选、不校验」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-docs-gate-ignored-head-reader
+  status: active
+
+## FR-docs-consistency-111 已跟踪文件（含忽略目录下已跟踪文件）仍按 status/git show 正常判定，非 git 仓回退与既有 ①-⑥ 用例不变
+变更：2026-12-17-docs-gate-ignored-head-reader
+状态：active
+摘要：已跟踪文件脏改；非 git 目录
+场景正文：
+- 场景：已跟踪文件脏改 — Given 仓库内已跟踪文件在提交后有未提交修改（含忽略目录内被跟踪文件）／When HEAD 模式读取／Then 仍取 `git show HEAD:<rel>` 版本做
+- 场景：非 git 目录 — Given 非 git 目录／When `createHeadReader(dir)`／Then 返回 null，docs gate 回退磁盘模式并附 warning。
+全文：.sillyspec/changes/archive/2026-12-17-docs-gate-ignored-head-reader/requirements.md#FR-02
+最近确认：8dd84de613f1a2096545d9ffc55d929034e2de07
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-docs-gate-ignored-head-reader:flow:测试绑定FR-02
+  tests: test/docs-check-against-head.test.mjs「①-⑥ 回归（脏文件 git show、未跟踪、非 git 回退、干净树两模式一致）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-docs-gate-ignored-head-reader
+  status: active
+
+## FR-docs-consistency-112 新增测试覆盖 gitignore 目录与单文件忽略形态，docs-check-against-head 测试全绿
+变更：2026-12-17-docs-gate-ignored-head-reader
+状态：active
+摘要：新增用例执行
+场景正文：
+- 场景：新增用例执行 — Given 修改完成后运行 `node --test test/docs-check-against-head.test.mjs`／When 全部测试执行／Then 新增忽
+全文：.sillyspec/changes/archive/2026-12-17-docs-gate-ignored-head-reader/requirements.md#FR-03
+最近确认：8dd84de613f1a2096545d9ffc55d929034e2de07
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-docs-gate-ignored-head-reader:flow:测试绑定FR-03
+  tests: test/docs-check-against-head.test.mjs「全套含新增 ⑦ 用例全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-docs-gate-ignored-head-reader
+  status: active

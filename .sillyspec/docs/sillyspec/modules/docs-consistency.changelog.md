@@ -49,3 +49,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-30 | 2026-11-30-docs-refs-linear | 引用提取改按行token线性化 |
 | 2026-11-30 | 2026-11-30-misc-loose-ends-sweep | 零散项巡检留痕与文档重锚 |
 | 2026-12-03 | 2026-12-03-knowledge-layering | 知识库三层分层CLI支持与本地检索叠加 |
+| 2026-12-17 | 2026-12-17-docs-gate-ignored-head-reader | docs gate 跳过 gitignore 目录文档 |

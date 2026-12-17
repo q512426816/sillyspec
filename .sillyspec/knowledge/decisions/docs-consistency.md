@@ -263,3 +263,12 @@ supersedes：D-003@v1
 文件：docs/sillyspec/platform-interface-map.md, src/decision-distill.js, src/docs-check.js, src/fr-index.js, test/decisions-lifecycle.test.mjs, test/knowledge-write-atomic.test.mjs, test/misc-loose-ends-sweep.test.mjs
 最近确认：71e3815752a2073bb846b22bd9cfa8afbecb252a
 理由：巡检结论：runDecisionRules 零生产调用（仅测试），在 JSDoc 显式标注未接线与接线热点；knowledge-vector 已有 AbortSignal.timeout 与 fail-soft，无越界缺陷；docs-check applyFix 多引用按行内降序替换（无偏移错位）。修复前批锁落点回归：.distill.lock/.fr-index.lock 改置 knowledgeRoot 根，避免零输出路径凭空创建 decisions//fr/ 子目录（幂等测试钉）。
+
+## D-docs-consistency-022@v1 2026-12-17-docs-gate-ignored-head-reader——`src/docs-check.js` 的 `createHeadReader` 现用 `git status --porcelain` 判未跟踪，但 giti
+状态：implemented
+变更：2026-12-17-docs-gate-ignored-head-reader
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-17-docs-gate-ignored-head-reader/design.md
+文件：src/docs-check.js, test/docs-check-against-head.test.mjs
+最近确认：8dd84de613f1a2096545d9ffc55d929034e2de07
+理由：`src/docs-check.js` 的 `createHeadReader` 现用 `git status --porcelain` 判未跟踪，但 gitignore 的 目录不会出现在普通 status 中，其下文档被误当「干净：磁盘即 HEAD」读盘校验（坑 2026-12-17-docs-gate-gitignored-changes-dir-counted：`.sillyspec/changes/` 等忽略文档使本地 docs gate --against HEAD 失效数虚高、pre-push 恒拦）。改为给 status 命令加 `--ignored`，把 `!!` 未跟踪忽略条目单独收集（目录记前缀、单文件记精确路径），在 `st === undefined`（普通 status 无记录）时按 HEAD 无此文件处理（readText 返回 null、existsAt 返回 false）。 已跟踪文件即使位于忽略目录内，普通 status 仍会出现 M/D/R 条目，走原分支不受影响；非 git 仓 回退与未跟踪 `??` 目录前缀逻辑保持不变。
