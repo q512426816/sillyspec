@@ -747,8 +747,11 @@ export class WorktreeManager {
    * @returns {{ branch: string, worktreePath: string, baseHash: string }}
    * @throws {Error} worktree 已存在、git 不可用、changeName 为空、worktree add 失败且未显式同意降级
    */
-  create(changeName, { base, adoptBranch = false, allowInPlace = false } = {}) {
+  create(changeName, { base, adoptBranch = false, allowInPlace = false, cleanBaseline = false } = {}) {
     const name = validateChangeName(changeName);
+    if (cleanBaseline && adoptBranch) {
+      throw new Error('--clean-baseline 与 --adopt-branch 互斥：clean baseline 不携带既有分支存量内容，不能收编既有分支');
+    }
     const worktreePath = this.getWorktreePath(name);
     const branch = BRANCH_PREFIX + name;
 
@@ -838,18 +841,22 @@ export class WorktreeManager {
     let adoptedBranch = false;
     let adoptViaPolicy = false;
     if (branchExists && !adoptBranch) {
-      const policy = readWorktreePolicy(this.cwd);
-      if (policy.adoptBranch) {
+      // cleanBaseline（D-010@v1）：clean 路径屏蔽 worktree.policy.adopt_branch——不自动收编既有分支
+      const policy = cleanBaseline ? null : readWorktreePolicy(this.cwd);
+      if (policy && policy.adoptBranch) {
         adoptBranch = true;
         adoptViaPolicy = true;
         console.log(`📌 worktree.policy.adopt_branch=true：分支 ${branch} 已存在，自动收编（等效 --adopt-branch，local.yaml 选择记忆）`);
       } else {
+        const adoptHint = cleanBaseline
+          ? `  ② clean baseline 不可 --adopt-branch（二者互斥）；确认遗留分支作废后 git branch -D ${branch} 再重跑；\n`
+          : `  ② 该分支是你有意让本变更在其上做的（用户指定分支）：sillyspec run execute --change ${name} --adopt-branch\n` +
+            `     —— 收编为 worktree 工作分支，分支既有内容计入 baseline（仅后续新改动算交付 diff）；\n` +
+            `     （每次都选②可在 local.yaml 配 worktree.policy.adopt_branch: true 记忆该选择）\n`;
         throw new Error(
           `分支已存在：${branch}（worktree create 需新建同名分支，直接冲突）。按实际情况三选一：\n` +
           `  ① 本变更的遗留分支（上次 execute 残留、内容已落地或作废）：确认后 git branch -D ${branch} 再重跑；\n` +
-          `  ② 该分支是你有意让本变更在其上做的（用户指定分支）：sillyspec run execute --change ${name} --adopt-branch\n` +
-          `     —— 收编为 worktree 工作分支，分支既有内容计入 baseline（仅后续新改动算交付 diff）；\n` +
-          `     （每次都选②可在 local.yaml 配 worktree.policy.adopt_branch: true 记忆该选择）\n` +
+          adoptHint +
           `  ③ 换变更名重跑。`
         );
       }
@@ -989,7 +996,10 @@ export class WorktreeManager {
 
     // 5.6 Dirty baseline overlay：将主工作区未提交变更同步到 worktree
     // （传变更名启用并行会话声明隔离——他者在途文件不进本变更 baseline，D-001@v1）
-    const baselineResult = this._overlayBaseline(this.cwd, worktreePath, name);
+    // cleanBaseline（D-010@v1）：跳过 overlay——baselineCommit=null / baselineFiles=[] / baselineHash=null
+    const baselineResult = cleanBaseline
+      ? { files: [], ownDeclaredFiles: [], baselineHash: null }
+      : this._overlayBaseline(this.cwd, worktreePath, name);
     const ownDeclaredFiles = baselineResult.ownDeclaredFiles || [];
     // meta/提交信息里的 baselineFiles = 主仓并行在途清单（本变更声明文件不混入，见 _overlayBaseline 尾注）
     const baselineFiles = baselineResult.files.filter((f) => !ownDeclaredFiles.includes(f));

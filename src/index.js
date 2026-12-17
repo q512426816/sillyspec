@@ -93,6 +93,12 @@ SillySpec CLI — 规范驱动开发工具包
         --legacy-complete-verify [--change <名>] [--confirm]  verify 阶段已退役（四阶段流转）——为停在 verify 的存量变更一次性盖完成戳（dry-run 默认）
         --prune-cross-worktrees [--confirm]  清跨仓仓幽灵 worktree 注册（目录已删注册残留——dry-run 预览，--confirm 执行 prune；locked 条目只提示）
 
+  sillyspec master <status|branch create|start-child>   MASTER 编排命令（业务在独立模块 src/master-cli.js）
+    status [--change <父包>] [--json] [--push]           MASTER 感知快照（两门同源 + lifecycle + codeAvailable）
+    branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>]
+                                                         创建/复用集成分支 sillyspec/master/<parentId>（写 base/baseBindings）
+    start-child <child> [--json]                          子包启动准入 + 任务书（绑定 active 版本）+ clean baseline 建树
+
   sillyspec patch-reanchor --change <名>   归档收口留痕锚点回写主仓（worktree 收口后 apply 重放致 baseline/head 悬空的修复；幂等，doctor 检出时指路至此）
 
   sillyspec local detect [--dir <path>]   生成本地配置 local.yaml（纯 fs 嗅探，零 token、不跑 scan）
@@ -3438,6 +3444,18 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
     // quicklog CLI 子命令已下线（2026-11-03-quicklog-business-retire）：
     // quicklog 业务面（QUICKLOG 日志系统）用户已停用；工具函数（withFileLock/标题推导等）
     // 保留在 quicklog.js 供其他模块消费。knowledge-quicklog.js 解析层同批删除。
+    case 'master': {
+      // T1（D-006@v1）：业务在独立模块 src/master-cli.js，index.js 只做参数透传与退出码映射，不内联业务逻辑。
+      const masterCli = await import('./master-cli.js');
+      const code = await masterCli.runMasterCli({
+        args: filteredArgs.slice(1),
+        dir,
+        specDir,
+        json,
+      });
+      if (typeof code === 'number' && code !== 0) process.exitCode = code;
+      break;
+    }
     case 'worktree': {
       const { WorktreeManager } = await import('./worktree.js');
       const { ProgressManager, resolveSessionIdentity } = await import('./progress.js');
@@ -3497,7 +3515,7 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
 SillySpec worktree — git worktree 隔离管理
 
 用法:
-  sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch]   创建隔离 worktree（--adopt-branch：收编既有同名分支为工作分支，分支现状作 baseline）
+  sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch] [--clean-baseline]   创建隔离 worktree（--adopt-branch：收编既有同名分支为工作分支，分支现状作 baseline；--clean-baseline：跳过 dirty overlay、baselineCommit=null、屏蔽 policy adopt、与 --adopt-branch 互斥）
   sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover]   校验并应用变更到主工作区（--stash-dirty：主仓在途改动自动 stash→apply→恢复，SHA 兜底可审计；--force：越过活跃 quick 会话 guard 相交预检，overlapForced 留痕；--takeover：越过所有权护栏显式强制接管，owner 重写留痕）
   sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）
   sillyspec worktree diff <change-name> [--base <commit>]      查看 worktree 相对 base 的变更
@@ -3508,6 +3526,9 @@ SillySpec worktree — git worktree 隔离管理
 
 选项:
   --base <branch>       create: 指定基础分支（默认当前 HEAD）
+  --clean-baseline      create: 严格 clean baseline（跳过 dirty overlay；baselineCommit=null/baselineFiles=[]/baselineHash=null；屏蔽 worktree.policy.adopt_branch；与 --adopt-branch 互斥）
+  --adopt-branch        create: 收编既有同名分支为工作分支（与 --clean-baseline 互斥）
+  （create 严格参数解析：未知 --xxx flag 直接报错，不再静默忽略）
   --check-only          apply: 只输出检查结果，不实际 apply
   --takeover            apply/cleanup: 所有权护栏拒绝时的显式强制接管口（owner 他人且活跃时解锁，重写 owner 留痕）
   --session <id>        显式会话标识（所有权三级解析最高优先级；缺省 env SILLYSPEC_SESSION_ID，再缺省 anon@<host> 机器级降级——同机并行不设防）
@@ -3517,18 +3538,52 @@ SillySpec worktree — git worktree 隔离管理
 
       switch (wtSubCmd) {
         case 'create': {
-          if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch]');
+          // 严格参数解析（D-010@v1）：未知 --xxx flag / 缺值 / 多余位置参数直接报错（此前未知 flag 被静默忽略）。
+          // 基于 filteredArgs（全局 flag 已由 main 过滤）解析，允许的 flag 仅下方集合。
+          const tokens = filteredArgs.slice(2);
+          const valueFlags = new Set(['--base', '--session', '--workspace-id', '--runtime-root']);
+          const boolFlags = new Set(['--adopt-branch', '--clean-baseline', '--non-interactive', '--save']);
+          let nameArg = null;
+          let base;
+          let adoptBranch = false;
+          let cleanBaseline = false;
+          let parseError = null;
+          for (let i = 0; i < tokens.length; i++) {
+            const tk = tokens[i];
+            if (tk.startsWith('-')) {
+              if (boolFlags.has(tk)) {
+                if (tk === '--adopt-branch') adoptBranch = true;
+                if (tk === '--clean-baseline') cleanBaseline = true;
+                continue;
+              }
+              if (valueFlags.has(tk)) {
+                const v = tokens[i + 1];
+                if (!v || v.startsWith('-')) { parseError = `${tk} 缺少值`; break; }
+                if (tk === '--base') base = v;
+                i++;
+                continue;
+              }
+              parseError = `未知参数 ${tk}`;
+              break;
+            }
+            if (nameArg === null) { nameArg = tk; continue; }
+            parseError = `多余的位置参数 ${tk}`;
+            break;
+          }
+          if (parseError) {
+            console.error(`❌ worktree create 参数错误：${parseError}`);
+            console.error('   用法: sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch] [--clean-baseline]');
+            process.exit(1);
+          }
+          if (!nameArg) {
+            console.error('❌ 用法: sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch] [--clean-baseline]');
             process.exit(1);
           }
           // F6 路径穿越消毒：worktree 名用于分支名 + worktree 目录，含 ../ 会逃出 .sillyspec/worktrees/。
-          try { assertSafeChangeName(wtName, 'worktree 变更名'); }
+          try { assertSafeChangeName(nameArg, 'worktree 变更名'); }
           catch (e) { console.error(`❌ ${e.message}`); process.exit(2); }
-          const baseIdx = args.indexOf('--base');
-          const base = baseIdx >= 0 && args[baseIdx + 1] && !String(args[baseIdx + 1]).startsWith("--") ? args[baseIdx + 1] : undefined;
-          const adoptBranch = args.includes('--adopt-branch'); // 收编既有同名分支为工作分支（坑 worktree-user-branch-conflict）
           try {
-            const info = wm.create(wtName, { base, adoptBranch });
+            const info = wm.create(nameArg, { base, adoptBranch, cleanBaseline });
             console.log(`✅ worktree 已创建`);
             console.log(`   分支: ${info.branch}`);
             console.log(`   路径: ${info.worktreePath}`);
@@ -3537,11 +3592,11 @@ SillySpec worktree — git worktree 隔离管理
               console.log(`   模式: ${info.mode}`);
             }
             // 写入 isolation 信息到 sillyspec.db（_writeIsolationToDB）
-            await _writeIsolationToDB(dir, wtName, info);
+            await _writeIsolationToDB(dir, nameArg, info);
           } catch (e) {
             console.error(`❌ ${e.message}`);
             // 写入 blocked 状态到 sillyspec.db（_writeIsolationToDB）
-            await _writeIsolationToDB(dir, wtName, { blocked: true, reason: e.message });
+            await _writeIsolationToDB(dir, nameArg, { blocked: true, reason: e.message });
             process.exit(1);
           }
           break;
@@ -5705,7 +5760,7 @@ SillySpec pull — 拉取服务器 spec 快照到本地（X2 / FR-07）
       break;
     }
     default: {
-      const topCommands = ['init', 'setup', 'run', 'progress', 'worktree', 'dispatch', 'agent-log', 'local', 'workflow', 'gate', 'derive', 'backfill-reviews', 'register-stage-review', 'modules', 'change-rename', 'change-delete', 'checkpoint', 'overlap', 'knowledge', 'platform', 'pull', 'scan', 'brainstorm', 'plan', 'execute', 'archive', 'quick', 'explore', 'status', 'doctor', 'auto', 'runtime', 'watcher', 'commit', 'push'];
+      const topCommands = ['init', 'setup', 'run', 'progress', 'worktree', 'master', 'dispatch', 'agent-log', 'local', 'workflow', 'gate', 'derive', 'backfill-reviews', 'register-stage-review', 'modules', 'change-rename', 'change-delete', 'checkpoint', 'overlap', 'knowledge', 'platform', 'pull', 'scan', 'brainstorm', 'plan', 'execute', 'archive', 'quick', 'explore', 'status', 'doctor', 'auto', 'runtime', 'watcher', 'commit', 'push'];
       const suggestion = didYouMean(command, topCommands);
       console.error(`❌ 未知命令: ${command}`);
       if (command === '--status') {

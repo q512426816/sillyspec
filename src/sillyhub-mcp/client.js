@@ -672,6 +672,26 @@ export class SillyHubMcpClient {
   }
 
   /**
+   * 推送 MASTER 状态快照（best-effort RPC `sillyspec_master_status_push`；D-005@v1 / FR-05）。
+   * 仅由 `master status --push` 显式调用：未配置/未连接/调用失败一律不抛，resolve { ok:false, error }。
+   * 载荷 = snapshot（含 project/parentId/revision）；平台侧落库与消费归 P2。
+   * @param {object} snapshot
+   * @returns {Promise<{ok: boolean, error?: string}>}
+   */
+  async pushMasterSnapshot(snapshot) {
+    if (!this._configured) return { ok: false, error: 'not_configured' };
+    try {
+      const payload = snapshot && typeof snapshot === 'object' ? snapshot : {};
+      const result = await this._callTool('sillyspec_master_status_push', payload, { quiet: true });
+      if (result === null) return { ok: false, error: 'rpc_failed' };
+      if (result.isError) return { ok: false, error: 'tool_error' };
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  /**
    * 终止 worker lease 防双写（UB-6 超时 fallback 用）。
    *
    * 注：SillyHub 当前 8 个 tool 无显式 kill，路径A 未落地；best-effort 实现——

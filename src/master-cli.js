@@ -1,0 +1,1418 @@
+/**
+ * master-cli.js — MASTER 编排 CLI（`sillyspec master <status|branch create|start-child>`）。
+ *
+ * 来源：2026-12-16-sillyspec-master-status-and-start（T1；父包 2026-12-16-master-subchange-orchestration）。
+ * 结构：D-006@v1 独立模块；index.js 只做 `case 'master'` 分发（不内联业务逻辑）。
+ * 复用不重写：两门经真实入口 `runMasterAdmission`（src/run/gates.js）；依赖阶段协议/诊断沿用
+ * `delivery-canonical.js` / `inspectMaster`；准入/轮次语义沿用 `master-status.js`。
+ *
+ * task-02：status（本文件当前实现）
+ * task-03：branch create（证据三要素 + 存活核验 + --rebind + --attest-child）
+ * task-04：start-child（master-repos 归属权威 + 任务书绑定 active + clean baseline）
+ */
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve, dirname, isAbsolute } from 'node:path'
+import { createHash } from 'node:crypto'
+import { git, gitQuiet } from './git-helper.js'
+import { resolveSpecDir, assertSafeChangeName } from './run/shared.js'
+import { runMasterAdmission } from './run/gates.js'
+import { inspectMaster, isChildBrainstormIncomplete, childDeliveryTerminalGuard } from './master-status.js'
+import { dependencyAppliesToStage, resolveCanonicalProjectIdentity } from './delivery-canonical.js'
+import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
+import { withMainRepoLock } from './worktree-apply.js'
+import { WorktreeManager } from './worktree.js'
+import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
+
+/** 集成分支物理名命名空间（D-002@v3；供 T2 复用）。 */
+export const MASTER_INTEGRATION_PREFIX = 'sillyspec/master/'
+
+/** 集成分支物理名 `sillyspec/master/<parentId>`（D-002@v3）。 */
+export function integrationBranchName(parentId) {
+  return `${MASTER_INTEGRATION_PREFIX}${parentId}`
+}
+
+const ROUND_ID_RE = /^r(\d+)-[0-9a-f]{8}$/
+
+function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v) }
+
+function readJsonSafe(p) {
+  try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null }
+}
+
+function gitOut(cwd, args) {
+  try { return String(gitQuiet(cwd, args) ?? '').trim() } catch { return '' }
+}
+
+function isAncestor(repoRoot, ancestor, descendant) {
+  if (!repoRoot || !ancestor || !descendant) return false
+  try { git(repoRoot, ['merge-base', '--is-ancestor', String(ancestor), String(descendant)]); return true } catch { return false }
+}
+
+/** git 对象（blob/commit）id：`<rev>:<path>` 对象存在时返回其 hash，否则 null。内容指纹对比同源（blob id 等价于内容）。 */
+function blobId(repoRoot, rev, path) {
+  if (!repoRoot || !rev || !path) return null
+  const out = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${rev}:${path}`])
+  return out || null
+}
+
+/**
+ * 默认分支解析（D-002@v3 / design §2）：`git symbolic-ref --short refs/remotes/origin/HEAD` → main → master。
+ * 解析不到返回 null（调用方 fail-closed，不猜 trunk/develop）。
+ */
+function resolveDefaultBranch(repoRoot) {
+  const sym = gitOut(repoRoot, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  if (sym) {
+    const m = sym.replace(/^origin\//, '').trim()
+    if (m) return m
+  }
+  for (const b of ['main', 'master']) {
+    if (gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`])) return b
+  }
+  return null
+}
+
+function childOwnerOfNode(active, nodeId) {
+  const id = String(nodeId ?? '')
+  if (!id) return null
+  const ids = new Set((active?.children || []).map((c) => String(c.id)))
+  if (ids.has(id)) return id
+  const it = (active?.items || []).find((i) => String(i.id) === id)
+  return it && it.targetChildId ? String(it.targetChildId) : null
+}
+
+/** 父包解析：--change 显式优先；缺省时在 .sillyspec/changes/（排除 archive）中找到恰有一个含 master.json 的父包。 */
+function resolveParentId({ explicit = null, specBase } = {}) {
+  if (explicit) {
+    assertSafeChangeName(explicit, '父包名')
+    return explicit
+  }
+  const changesDir = join(specBase, 'changes')
+  let entries = []
+  try { entries = readdirSync(changesDir, { withFileTypes: true }) } catch { entries = [] }
+  const cands = []
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name === 'archive') continue
+    if (existsSync(join(changesDir, e.name, 'master.json'))) cands.push(e.name)
+  }
+  if (cands.length === 1) return cands[0]
+  if (cands.length === 0) throw new Error('未找到含 master.json 的父包（可显式 --change <父包>）')
+  throw new Error(`发现多个含 master.json 的父包（${cands.join('、')}）——请显式 --change <父包>`)
+}
+
+/** 读 master-repos.json（T1 读侧校验；D-003@v3 / D-031@v1）。返回 { valid, data, issue }。 */
+function readMasterReposFile(parentDir) {
+  const p = join(parentDir, 'master-repos.json')
+  if (!existsSync(p)) return { valid: false, data: null, path: p, issue: 'missing' }
+  const j = readJsonSafe(p)
+  if (!isPlainObject(j) || j.schemaVersion !== 1 || !isPlainObject(j.childRepos)) {
+    return { valid: false, data: null, path: p, issue: 'invalid' }
+  }
+  return { valid: true, data: j, path: p, issue: null }
+}
+
+/** 读 master-branch.json（T1 读侧；缺失/损坏返回 null）。 */
+function readMasterBranchFile(parentDir) {
+  const p = join(parentDir, 'master-branch.json')
+  if (!existsSync(p)) return null
+  const j = readJsonSafe(p)
+  if (!isPlainObject(j) || !Array.isArray(j.branches)) return null
+  return j
+}
+
+/** 仓根注册表：main → cwd；local.yaml repos: 注册仓 → 绝对路径。 */
+async function loadRepoRoots({ specBase, cwd }) {
+  const roots = { main: resolve(cwd) }
+  const keys = ['main']
+  let yamlText = ''
+  try { yamlText = readFileSync(join(specBase, 'local.yaml'), 'utf8') } catch { yamlText = '' }
+  if (yamlText) {
+    try {
+      const { parseRepoRegistry } = await import('./stages/plan-postcheck.js')
+      const reg = parseRepoRegistry(yamlText)
+      if (reg && typeof reg.forEach === 'function') {
+        for (const [key, p] of reg.entries()) {
+          if (!key || typeof p !== 'string' || !p) continue
+          keys.push(key)
+          roots[key] = isAbsolute(p) ? resolve(p) : resolve(dirname(specBase), p)
+        }
+      }
+    } catch { /* local.yaml 解析失败按无注册仓（fail-soft） */ }
+  }
+  return { roots, registered: keys }
+}
+
+/** 校验 master-repos.json 与 active children / 仓注册表（读侧 fail-closed → childRepos=null + warning）。 */
+function validateMasterRepos({ reposFile, children, registered }) {
+  if (!reposFile.valid) return null
+  const d = reposFile.data
+  const childRepos = d.childRepos
+  for (const c of children) {
+    const rs = childRepos[c.childId]
+    if (!Array.isArray(rs) || rs.length === 0) return null
+    for (const r of rs) {
+      if (!registered.includes(r)) return null
+    }
+  }
+  const bd = Array.isArray(d.bootstrapDirect) ? d.bootstrapDirect : null
+  if (!bd) return null
+  const ids = new Set(children.map((c) => c.childId))
+  for (const id of bd) if (!ids.has(id)) return null
+  return childRepos
+}
+
+/** 交付证据读取（D-011@v3 证据边界）：完整流程 apply-manifest.json 优先；thin change-patch.json 兜底。 */
+function readDeliveryEvidence(specBase, childDir, repoRoot = null) {
+  const activeDir = join(specBase, 'changes', childDir)
+  const archivedDir = join(specBase, 'changes', 'archive', childDir)
+  const changeDir = existsSync(activeDir) ? activeDir : (existsSync(archivedDir) ? archivedDir : null)
+  if (!changeDir) return { kind: null, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
+  const manifestPath = join(changeDir, 'apply-manifest.json')
+  if (existsSync(manifestPath)) {
+    const m = readJsonSafe(manifestPath)
+    if (!isPlainObject(m)) return { kind: 'apply-manifest', corrupted: true, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
+    const files = (Array.isArray(m.files) ? m.files : [])
+      .map((e) => (typeof e === 'string' ? e : e?.path))
+      .filter((x) => typeof x === 'string' && x)
+    const deleted = (Array.isArray(m.deleted) ? m.deleted : [])
+      .map((e) => (typeof e === 'string' ? e : e?.path))
+      .filter((x) => typeof x === 'string' && x)
+    return {
+      kind: 'apply-manifest',
+      files,
+      deleted,
+      baseCommit: typeof m.baseHash === 'string' && m.baseHash ? m.baseHash : null,
+      deleteFaceKnown: Array.isArray(m.deleted),
+      roundBound: typeof m.deliveryRoundId === 'string' ? m.deliveryRoundId : null,
+      meta: m,
+    }
+  }
+  const patchPath = join(changeDir, 'change-patch.json')
+  if (existsSync(patchPath)) {
+    const p = readJsonSafe(patchPath)
+    if (!isPlainObject(p)) return { kind: 'change-patch', corrupted: true, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
+    const files = (Array.isArray(p.files) ? p.files : [])
+      .map((e) => (typeof e === 'string' ? e : e?.path))
+      .filter((x) => typeof x === 'string' && x)
+    const baseCommit = typeof p.baseline === 'string' && p.baseline ? p.baseline : null
+    const head = typeof p.head === 'string' && p.head ? p.head : null
+    let deleted = []
+    if (baseCommit && head) {
+      const out = gitOut(repoRoot || join(specBase, '..'), ['diff', '--diff-filter=D', '--name-only', `${baseCommit}..${head}`])
+      deleted = out ? out.split(/\r?\n/).filter(Boolean) : []
+    }
+    return { kind: 'change-patch', files, deleted, baseCommit, deleteFaceKnown: true, head, roundBound: p.deliveryRoundId ?? null, meta: p }
+  }
+  return { kind: null, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
+}
+
+/**
+ * 交付面存活核验（D-011@v3 / D-033@v3）：只比 HEAD / M / base 三个 tree（不遍历历史、不按 revert 计数）。
+ * 返回 { ok, reason, warnings }：任一 fail-closed → ok=false + reason（delivery_deleted:<f> 等）。
+ */
+function evaluateLiveness({ specBase, childDir, evidenceCommit, repoRoot, defHead, baseCommitHint = null, evidence = null }) {
+  const ev = evidence || readDeliveryEvidence(specBase, childDir, repoRoot)
+  const warnings = []
+  if (ev.corrupted) return { ok: false, reason: 'manifest_missing', warnings }
+  if (ev.kind === null) return { ok: false, reason: 'manifest_missing', warnings }
+  if (ev.files.length === 0 && ev.deleted.length === 0) return { ok: false, reason: 'empty_face', warnings }
+  if (ev.kind === 'apply-manifest' && !ev.deleteFaceKnown) warnings.push('liveness_delete_face_unknown')
+  const baseCommit = baseCommitHint || ev.baseCommit || null
+  const M = evidenceCommit
+  if (!M) return { ok: false, reason: 'binding_evidence_unresolved', warnings }
+  for (const f of ev.files) {
+    const h = blobId(repoRoot, defHead, f)
+    const mb = blobId(repoRoot, M, f)
+    if (h === null) {
+      if (mb !== null) return { ok: false, reason: `delivery_deleted:${f}`, warnings }
+      // M 亦无该 blob（证据不一致）→ fail-closed
+      return { ok: false, reason: `delivery_deleted:${f}`, warnings }
+    }
+    if (mb !== null && h === mb) continue // 存活
+    // h ≠ M
+    if (baseCommit) {
+      const bb = blobId(repoRoot, baseCommit, f)
+      if (bb !== null && h === bb) return { ok: false, reason: `delivery_reverted:${f}`, warnings }
+      if (bb === null) warnings.push('liveness_base_unknown')
+    } else {
+      warnings.push('liveness_base_unknown')
+    }
+    // 演进放行
+  }
+  for (const f of ev.deleted) {
+    if (blobId(repoRoot, defHead, f) !== null) return { ok: false, reason: `delivery_delete_undone:${f}`, warnings }
+  }
+  return { ok: true, reason: null, warnings: [...new Set(warnings)] }
+}
+
+/** 子包 C 树基线（worktree meta actualBaseHash 回退 baseHash；C 无树 → 建树仓集成分支 tip）。 */
+function resolveChildTreeBaseline({ child, repoKey, repoMap, branchEntries, cwdRoot }) {
+  const repoRoot = repoMap[repoKey]
+  if (!repoRoot) return null
+  try {
+    const wm = new WorktreeManager({ cwd: repoRoot })
+    const meta = wm.getMeta(child.dir)
+    if (meta) {
+      if (typeof meta.actualBaseHash === 'string' && meta.actualBaseHash) return meta.actualBaseHash
+      if (typeof meta.baseHash === 'string' && meta.baseHash) return meta.baseHash
+    }
+  } catch { /* 无 meta */ }
+  const entry = branchEntries.find((b) => b && b.repo === repoKey)
+  if (entry) {
+    const tip = gitOut(repoRoot, ['rev-parse', '--verify', 'refs/heads/' + entry.name]) || entry.tip || null
+    return tip || null
+  }
+  return null
+}
+
+/**
+ * 单上游依赖的证据校验（integrated → by-base / cross-repo-base；D-001@v3 / D-009@v1 / D-011@v3）。
+ * @returns {{ check: {upstream, repo, mode, ok, reason?}, warnings: string[] }}
+ */
+function checkUpstreamAvailability({ up, upRepo, cRepo, mode, entry, repoRoots, specBase, cTreeBaseline, branchEntries, bootstrapDirect }) {
+  const warnings = []
+  const repoRoot = repoRoots[upRepo]
+  if (!repoRoot) return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'repo_unavailable' }, warnings }
+  const defBranch = resolveDefaultBranch(repoRoot)
+  const defHead = defBranch ? gitOut(repoRoot, ['rev-parse', '--verify', 'refs/heads/' + defBranch]) || gitOut(repoRoot, ['rev-parse', defBranch]) : null
+
+  // ① integrated（同仓）：master-branch.json branches[C 仓].integrated[] 匹配轮次 ∧ commit ⊆ C 树基线
+  if (cRepo && upRepo === cRepo) {
+    const cEntry = branchEntries.find((b) => b && b.repo === cRepo)
+    const rec = (Array.isArray(cEntry?.integrated) ? cEntry.integrated : []).find(
+      (i) => i && i.childId === up.childId && i.deliveryRoundId === up.deliveryRoundId && i.commit
+    )
+    if (rec) {
+      const ok = cTreeBaseline ? isAncestor(repoRoot, rec.commit, cTreeBaseline) : false
+      if (ok) return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: true }, warnings }
+      return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: false, reason: 'integrated_commit_not_in_baseline' }, warnings }
+    }
+  }
+
+  // ② by-base / cross-repo-base（仅 bootstrapDirect 自举子包）
+  if (!bootstrapDirect.includes(up.childId)) {
+    return { check: { upstream: up.childId, repo: upRepo, mode: null, ok: false, reason: 'no_integrated_record' }, warnings }
+  }
+  if (!entry) {
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'integration_branch_metadata_missing' }, warnings }
+  }
+  const binding = (Array.isArray(entry.baseBindings) ? entry.baseBindings : []).find(
+    (b) => b && b.childId === up.childId && b.deliveryRoundId === up.deliveryRoundId
+  )
+  if (!binding || !binding.evidence || !binding.evidence.commit) {
+    warnings.push(`binding_evidence_unresolved:${up.childId}`)
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'binding_evidence_unresolved' }, warnings }
+  }
+  if (!defHead) {
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'default_branch_unresolved' }, warnings }
+  }
+  if (!isAncestor(repoRoot, binding.evidence.commit, defHead)) {
+    warnings.push('upstream_main_rewritten')
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'upstream_main_rewritten' }, warnings }
+  }
+  // 交付面存活核验（HEAD/M/base 三点内容比对）
+  const live = evaluateLiveness({
+    specBase,
+    childDir: up.dir,
+    evidenceCommit: binding.evidence.commit,
+    repoRoot,
+    defHead,
+  })
+  for (const w of live.warnings || []) warnings.push(w)
+  if (!live.ok) {
+    warnings.push(live.reason)
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: live.reason }, warnings }
+  }
+  // is-ancestor(base, tip)
+  const tip = gitOut(repoRoot, ['rev-parse', '--verify', 'refs/heads/' + entry.name]) || entry.tip || null
+  if (!entry.base || !tip || !isAncestor(repoRoot, entry.base, tip)) {
+    warnings.push('integration_base_orphaned')
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'integration_base_orphaned' }, warnings }
+  }
+  if (mode === 'by-base') {
+    if (!cTreeBaseline || !isAncestor(repoRoot, entry.base, cTreeBaseline)) {
+      return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'base_not_ancestor_of_tree' }, warnings }
+    }
+  } else {
+    // cross-repo-base：is-ancestor(branches[R′].base, R′ 默认分支当前 HEAD)（禁止比较两仓 commit）
+    if (!isAncestor(repoRoot, entry.base, defHead)) {
+      warnings.push('upstream_main_rewritten')
+      return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'upstream_main_rewritten' }, warnings }
+    }
+  }
+  return { check: { upstream: up.childId, repo: upRepo, mode, ok: true }, warnings }
+}
+
+/** 某子包 C 的 codeAvailable 判定（design §1）。 */
+function evaluateCodeAvailability({ child, childrenById, active, specBase, repoRoots, branchEntries, childRepos, bootstrapDirect }) {
+  const detail = { by: null, checks: [], diagnostics: [] }
+  const warnings = []
+  // C 当前轮次有效（delivered → 有效轮次；未交付 → 非骨架且未失效）
+  const selfValid = child.roundState === 'delivered'
+    ? (ROUND_ID_RE.test(String(child.deliveryRoundId ?? '')) && child.identityOk !== false)
+    : (child.roundState !== 'invalidated' && !isChildBrainstormIncomplete(child))
+  if (!selfValid) {
+    detail.diagnostics.push(`self_round_invalid:${child.roundState ?? 'none'}`)
+    return { codeAvailable: false, detail, warnings }
+  }
+  const deps = Array.isArray(active?.dependencies) ? active.dependencies : []
+  const upIds = []
+  for (const d of deps) {
+    if (!dependencyAppliesToStage(d, 'execute')) continue
+    const toOwner = childOwnerOfNode(active, d.to)
+    if (toOwner !== child.childId) continue
+    const fromOwner = childOwnerOfNode(active, d.from)
+    if (!fromOwner || fromOwner === child.childId) continue
+    if (!upIds.includes(fromOwner)) upIds.push(fromOwner)
+  }
+  if (upIds.length === 0) {
+    // 无 execute 阶段上游依赖 → 仅看自身轮次有效
+    return { codeAvailable: true, detail, warnings }
+  }
+  if (!childRepos) {
+    detail.checks.push({ upstream: null, repo: null, mode: null, ok: false, reason: 'child_repos_unregistered' })
+    return { codeAvailable: false, detail, warnings }
+  }
+  const cRepos = Array.isArray(childRepos[child.childId]) ? childRepos[child.childId] : []
+  const cRepo = cRepos[0] || null
+  let allOk = true
+  for (const upId of upIds) {
+    const up = childrenById.get(upId)
+    if (!up) {
+      detail.checks.push({ upstream: upId, repo: null, mode: null, ok: false, reason: 'upstream_missing' })
+      allOk = false
+      continue
+    }
+    if (up.roundState !== 'delivered') {
+      detail.checks.push({ upstream: upId, repo: null, mode: null, ok: false, reason: 'upstream_not_delivered' })
+      allOk = false
+      continue
+    }
+    const upRepos = Array.isArray(childRepos[upId]) ? childRepos[upId] : []
+    if (upRepos.length === 0) {
+      detail.checks.push({ upstream: upId, repo: null, mode: null, ok: false, reason: 'child_repos_unregistered' })
+      allOk = false
+      continue
+    }
+    const upRepo = upRepos[0]
+    const mode = upRepo === cRepo ? 'by-base' : 'cross-repo-base'
+    const entry = branchEntries.find((b) => b && b.repo === upRepo) || null
+    const cTreeBaseline = cRepo ? resolveChildTreeBaseline({ child, repoKey: cRepo, repoMap: repoRoots, branchEntries, cwdRoot: null }) : null
+    const res = checkUpstreamAvailability({ up, upRepo, cRepo, mode, entry, repoRoots, specBase, cTreeBaseline, branchEntries, bootstrapDirect })
+    detail.checks.push(res.check)
+    for (const w of res.warnings) warnings.push(w)
+    if (res.check.ok) {
+      if (!detail.by) detail.by = res.check.mode
+    } else {
+      allOk = false
+    }
+  }
+  return { codeAvailable: allOk, detail: allOk ? detail : { ...detail, by: null }, warnings }
+}
+
+/** 构建 `master status --json` 快照（契约 master-status-json v1；只读、无副作用）。 */
+export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {}) {
+  if (!cwd || !specBase) throw new Error('buildMasterSnapshot 需要 cwd/specBase')
+  const parent = resolveParentId({ explicit: parentId, specBase })
+  const summary = inspectMaster(parent, null, { specBase, cwd, project: null })
+  const master = summary.master
+  if (!master) {
+    const code = summary.defect?.code || 'not_found'
+    const err = new Error(`父包 ${parent} 不可用（${code}）：${summary.defect?.message || 'master.json 缺失'}`)
+    err.code = code
+    throw err
+  }
+  const parentDir = summary.changeDir
+  const active = summary.active
+  const warnings = new Set()
+  for (const d of summary.dependencyDiagnostics || []) {
+    if (d && typeof d.code === 'string') warnings.add(d.code)
+  }
+  const hasPhaseDiag = [...warnings].some((w) => w === 'dependency_phase_missing' || w.startsWith('dependency_phase_unknown:'))
+  if (hasPhaseDiag) warnings.add('dependency_phase_invalid')
+  if (master.pending && Number.isInteger(master.pending.revision)) warnings.add('pending_revision_pending_apply')
+
+  const { roots: repoRoots, registered } = await loadRepoRoots({ specBase, cwd })
+  const reposFile = readMasterReposFile(parentDir)
+  const childRepos = validateMasterRepos({ reposFile, children: summary.children, registered })
+  if (!childRepos) warnings.add('child_repos_unregistered')
+  const bootstrapDirect = childRepos && Array.isArray(reposFile.data.bootstrapDirect) ? [...reposFile.data.bootstrapDirect] : []
+
+  const mbFile = readMasterBranchFile(parentDir)
+  const branchEntries = Array.isArray(mbFile?.branches) ? mbFile.branches : []
+  if (!mbFile) warnings.add('integration_branch_metadata_missing')
+  for (const b of branchEntries) {
+    for (const bd of (Array.isArray(b?.baseBindings) ? b.baseBindings : [])) {
+      if (bd && bd.evidence && (bd.evidence.by === 'user-attest' || bd.evidence.source === 'attest')) warnings.add('binding_evidence_by_attest')
+    }
+  }
+
+  // integrationBranches（live 投影）
+  const integrationBranches = []
+  for (const b of branchEntries) {
+    if (!b || typeof b !== 'object' || !b.repo) continue
+    const rr = repoRoots[b.repo] || null
+    const name = typeof b.name === 'string' && b.name ? b.name : integrationBranchName(parent)
+    const liveTip = rr ? gitOut(rr, ['rev-parse', '--verify', 'refs/heads/' + name]) : ''
+    const tip = liveTip || (typeof b.tip === 'string' ? b.tip : null)
+    const ownerCfg = rr ? gitOut(rr, ['config', '--get', `branch.${name}.sillyspec-master-parent`]) : ''
+    const owned = Boolean(rr) && ownerCfg === parent
+    if (!owned) warnings.add('integration_branch_unowned')
+    let behindMain = null
+    let diverged = null
+    const defBranch = rr ? resolveDefaultBranch(rr) : null
+    if (rr && defBranch && tip) {
+      const behind = Number(gitOut(rr, ['rev-list', '--count', `${name}..${defBranch}`]))
+      const ahead = Number(gitOut(rr, ['rev-list', '--count', `${defBranch}..${name}`]))
+      if (Number.isFinite(behind) && gitOut(rr, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + defBranch])) behindMain = behind
+      if (behindMain !== null && Number.isFinite(ahead)) diverged = behind > 0 && ahead > 0
+    }
+    const baseOrphaned = Boolean(rr && b.base && tip && !isAncestor(rr, b.base, tip))
+    if (baseOrphaned) warnings.add('integration_base_orphaned')
+    integrationBranches.push({
+      repo: b.repo,
+      name,
+      base: b.base ?? null,
+      tip,
+      createdAt: b.createdAt ?? null,
+      owned,
+      baseOrphaned,
+      behindMain,
+      diverged,
+      integrated: Array.isArray(b.integrated) ? b.integrated : [],
+      baseBindings: Array.isArray(b.baseBindings) ? b.baseBindings : [],
+      lastMerge: b.lastMerge ?? null,
+    })
+  }
+
+  const childrenById = new Map(summary.children.map((c) => [c.childId, c]))
+  const children = []
+  const ready = []
+  const readyForExecute = []
+  const blocked = []
+
+  for (const c of summary.children) {
+    const bGate = await runMasterAdmission({ cwd, specBase, changeName: c.dir, action: 'child-start', phase: 'brainstorm' })
+    const eGate = await runMasterAdmission({ cwd, specBase, changeName: c.dir, action: 'child-deliver', phase: 'execute' })
+    const bReasons = Array.isArray(bGate.reasons) ? [...bGate.reasons] : []
+    const eReasons = Array.isArray(eGate.reasons) ? [...eGate.reasons] : []
+    // lifecycle（互斥；顺序 archived > frozen > invalidated > delivered > skeleton > in_progress）
+    const guard = childDeliveryTerminalGuard(specBase, c.dir)
+    let lifecycle
+    if ((c.archivedExists && !c.activeExists) || (guard.frozen && guard.code === 'child_delivery_frozen_parent_archived')) {
+      lifecycle = 'archived'
+    } else if ((guard.frozen && ['parent_unresolved', 'parent_joint_unreadable'].includes(guard.code)) || bReasons.some((r) => String(r).startsWith('delivery_freeze:'))) {
+      lifecycle = 'frozen'
+    } else if (c.roundState === 'invalidated') {
+      lifecycle = 'invalidated'
+    } else if (c.roundState === 'delivered' && ROUND_ID_RE.test(String(c.deliveryRoundId ?? '')) && c.identityOk !== false) {
+      lifecycle = 'delivered'
+    } else if (isChildBrainstormIncomplete(c)) {
+      lifecycle = 'skeleton'
+    } else {
+      lifecycle = 'in_progress'
+    }
+    // codeAvailable
+    const ca = evaluateCodeAvailability({ child: c, childrenById, active, specBase, repoRoots, branchEntries: branchEntries, childRepos, bootstrapDirect })
+    for (const w of ca.warnings) warnings.add(w)
+    // gates
+    const bAllowed = bGate.allowed === true
+    const eAllowed = eGate.allowed === true
+    const canReady = (lifecycle === 'skeleton' || lifecycle === 'in_progress') && bAllowed
+    const canReadyForExecute = lifecycle === 'in_progress' && eAllowed && ca.codeAvailable === true
+    if (canReady) ready.push(c.childId)
+    if (canReadyForExecute) readyForExecute.push(c.childId)
+    const union = [...new Set([...bReasons, ...eReasons])]
+    const lifecycleNote = `lifecycle:${lifecycle}`
+    const blockedReasons = [...union]
+    if (lifecycle !== 'skeleton' && lifecycle !== 'in_progress') blockedReasons.push(lifecycleNote)
+    else if (!canReady && !union.includes(lifecycleNote)) blockedReasons.push(lifecycleNote)
+    if (blockedReasons.length > 0) {
+      blocked.push({ id: c.childId, reasons: blockedReasons, gates: { brainstorm: bReasons, execute: eReasons } })
+    }
+    const dependsOn = (Array.isArray(active?.dependencies) ? active.dependencies : [])
+      .filter((d) => childOwnerOfNode(active, d.to) === c.childId)
+      .map((d) => childOwnerOfNode(active, d.from) || String(d.from ?? ''))
+    children.push({
+      id: c.childId,
+      dir: c.dir,
+      lane: c.lane,
+      lifecycle,
+      stage: c.progress ? c.progress.currentStage : null,
+      progress: c.progress ? { currentStage: c.progress.currentStage, stages: c.progress.stages } : null,
+      delivered: Boolean(c.delivered),
+      deliveryRoundId: c.deliveryRoundId ?? null,
+      codeAvailable: Boolean(ca.codeAvailable),
+      codeAvailableDetail: ca.detail,
+      blockers: Array.isArray(c.blockers) ? c.blockers : [],
+      dependsOn,
+    })
+  }
+
+  // joint（只读 present / validity）
+  const jointRaw = summary.joint
+  let joint
+  if (!jointRaw || !jointRaw.exists) joint = { valid: false, reason: 'missing' }
+  else if (jointRaw.corrupted) joint = { valid: false, reason: 'corrupted' }
+  else if (!jointRaw.current) joint = { valid: false, reason: 'missing' }
+  else if (!summary.jointCurrentValid) joint = { valid: false, reason: 'stale' }
+  else joint = { valid: true }
+
+  return {
+    project: master.project ?? summary.project ?? null,
+    parentId: parent,
+    revision: active?.revision ?? 0,
+    digest: active?.digest ?? null,
+    pendingRevision: master.pending?.revision ?? null,
+    children,
+    ready,
+    readyForExecute,
+    blocked,
+    warnings: [...warnings],
+    integrationBranches,
+    repos: {
+      registered,
+      childRepos,
+    },
+    joint,
+  }
+}
+
+// ── branch create（task-03：D-002@v3 / D-009@v1 / D-011@v3 / D-012@v1）─────────────────────────
+
+function codedError(code, message) {
+  const e = new Error(message || code)
+  e.code = code
+  return e
+}
+
+function masterBranchPath(parentDir) { return join(parentDir, 'master-branch.json') }
+
+function loadMasterBranch(parentDir, parentId) {
+  const p = masterBranchPath(parentDir)
+  if (!existsSync(p)) return { schemaVersion: 1, parent: parentId, branches: [], lastJoint: null }
+  const j = readJsonSafe(p)
+  if (!isPlainObject(j) || !Array.isArray(j.branches)) throw codedError('master_branch_corrupted', `master-branch.json 损坏：${p}`)
+  if (!j.parent) j.parent = parentId
+  return j
+}
+
+function writeMasterBranch(parentDir, data) {
+  writeFileSync(masterBranchPath(parentDir), JSON.stringify(data, null, 2) + '\n')
+}
+
+function sha256OfBuf(buf) { return createHash('sha256').update(buf).digest('hex') }
+
+function blobSha256At(repoRoot, commit, path) {
+  if (!repoRoot || !commit || !path) return null
+  try {
+    const buf = git(repoRoot, ['show', `${commit}:${path}`], { encoding: 'buffer' })
+    return sha256OfBuf(Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf)))
+  } catch { return null }
+}
+
+function findCandidateCommits(repoRoot, defBranch, { sinceIso = null, grepText = null, max = 200 } = {}) {
+  const build = (extra) => {
+    const out = gitOut(repoRoot, ['log', '--format=%H', ...extra, defBranch])
+    return out ? out.split(/\r?\n/).filter(Boolean) : []
+  }
+  let list = []
+  if (sinceIso || grepText) {
+    const extra = []
+    if (sinceIso) extra.push(`--since=${sinceIso}`)
+    if (grepText) extra.push('--fixed-strings', `--grep=${String(grepText)}`)
+    list = build(extra)
+  }
+  if (list.length === 0) list = build(['-n', String(max)])
+  return [...new Set(list)]
+}
+
+/** 内容指纹定位默认分支历史中的 M（manifest.files 全匹配；squash 后 M′ 亦命中）。 */
+function findManifestCommit({ repoRoot, defBranch, manifest, sinceHint = null }) {
+  const files = (Array.isArray(manifest?.files) ? manifest.files : [])
+    .filter((e) => e && typeof e === 'object' && typeof e.path === 'string' && typeof e.sha256 === 'string')
+  if (files.length === 0) return { ok: false, reason: 'manifest_missing' }
+  const tryList = (cands) => {
+    for (const c of cands) {
+      let all = true
+      for (const f of files) {
+        const got = blobSha256At(repoRoot, c, f.path)
+        if (got === null || got !== f.sha256) { all = false; break }
+      }
+      if (all) return c
+    }
+    return null
+  }
+  let hit = tryList(findCandidateCommits(repoRoot, defBranch, { sinceIso: sinceHint, grepText: manifest.change || null }))
+  if (!hit) hit = tryList(findCandidateCommits(repoRoot, defBranch, {}))
+  if (hit) return { ok: true, commit: hit }
+  return { ok: false, reason: 'content_not_in_default_branch' }
+}
+
+/** 证据三要素（a 轮次绑定 / b 内容指纹定位 / c ancestry）+ 交付面存活核验（D-011@v3）。 */
+function evaluateBindingEvidence({ specBase, up, repoRoot, defBranch, defHead }) {
+  if (!up || up.roundState !== 'delivered') return { ok: false, reason: 'round_unbound' }
+  const ev = readDeliveryEvidence(specBase, up.dir, repoRoot)
+  if (ev.corrupted) return { ok: false, reason: 'manifest_missing' }
+  if (ev.kind === null) return { ok: false, reason: 'manifest_missing' }
+  if (ev.kind === 'apply-manifest') {
+    if (ev.roundBound !== up.deliveryRoundId) return { ok: false, reason: 'round_unbound' }
+    const appliedAt = typeof ev.meta?.appliedAt === 'string' ? Date.parse(ev.meta.appliedAt) : NaN
+    const sinceHint = Number.isFinite(appliedAt) ? new Date(appliedAt - 24 * 3600 * 1000).toISOString() : null
+    const located = findManifestCommit({ repoRoot, defBranch, manifest: ev.meta, sinceHint })
+    if (!located.ok) return { ok: false, reason: located.reason }
+    const M = located.commit
+    if (!isAncestor(repoRoot, M, defHead)) return { ok: false, reason: 'content_not_in_default_branch' }
+    const live = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: M, repoRoot, defHead, evidence: ev })
+    if (!live.ok) return { ok: false, reason: live.reason, warnings: live.warnings }
+    return {
+      ok: true,
+      binding: { childId: up.childId, deliveryRoundId: up.deliveryRoundId, evidence: { commit: M, by: 'manifest+content', source: 'apply-manifest', verifiedAt: new Date().toISOString() } },
+      warnings: live.warnings || [],
+    }
+  }
+  // thin change-patch：无逐文件指纹 → evidence.commit = head（不扫历史）
+  if (ev.roundBound !== up.deliveryRoundId) return { ok: false, reason: 'round_unbound' }
+  if (!Array.isArray(ev.files) || ev.files.length === 0) return { ok: false, reason: 'manifest_missing' }
+  const M = ev.head
+  if (!M || !isAncestor(repoRoot, M, defHead)) return { ok: false, reason: 'content_not_in_default_branch' }
+  const live = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: M, repoRoot, defHead, evidence: ev })
+  if (!live.ok) return { ok: false, reason: live.reason, warnings: live.warnings }
+  return {
+    ok: true,
+    binding: { childId: up.childId, deliveryRoundId: up.deliveryRoundId, evidence: { commit: M, by: 'change-patch-head', source: 'change-patch', verifiedAt: new Date().toISOString() } },
+    warnings: live.warnings || [],
+  }
+}
+
+/** 既有绑定轻量重验：ancestry → 失败时 squash 后未演进子集重扫 M′（命中重绑）。 */
+function revalidateExistingBinding({ specBase, up, repoRoot, defBranch, defHead, binding }) {
+  const M = binding?.evidence?.commit
+  if (!M || !up) return { ok: false, reason: 'manifest_missing' }
+  if (isAncestor(repoRoot, M, defHead)) {
+    const live = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: M, repoRoot, defHead })
+    if (!live.ok) return { ok: false, reason: live.reason }
+    return { ok: true, binding }
+  }
+  // squash 失祖 → 未演进子集（HEAD:f == M:f）重扫默认分支一次
+  const ev = readDeliveryEvidence(specBase, up.dir, repoRoot)
+  if (ev.kind !== 'apply-manifest' || !Array.isArray(ev.meta?.files)) return { ok: false, reason: 'content_not_in_default_branch' }
+  const unEvolved = ev.meta.files.filter((f) => {
+    if (!f || !f.path || !f.sha256) return false
+    const h = blobId(repoRoot, defHead, f.path)
+    const m = blobId(repoRoot, M, f.path)
+    return h !== null && m !== null && h === m
+  })
+  if (unEvolved.length === 0) return { ok: false, reason: 'content_not_in_default_branch' }
+  const located = findManifestCommit({ repoRoot, defBranch, manifest: { files: unEvolved, change: ev.meta.change }, sinceHint: null })
+  if (!located.ok) return { ok: false, reason: 'content_not_in_default_branch' }
+  const M2 = located.commit
+  if (!isAncestor(repoRoot, M2, defHead)) return { ok: false, reason: 'content_not_in_default_branch' }
+  const live = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: M2, repoRoot, defHead, evidence: ev })
+  if (!live.ok) return { ok: false, reason: live.reason }
+  return { ok: true, rescanned: true, binding: { ...binding, evidence: { ...binding.evidence, commit: M2, verifiedAt: new Date().toISOString() } } }
+}
+
+function computeCandidateBindings({ specBase, summary, repoKey, childRepos, bootstrapDirect, defBranch, defHead, repoRoot }) {
+  const out = { bindings: [], unresolved: [], warnings: [] }
+  const childrenById = new Map(summary.children.map((c) => [c.childId, c]))
+  for (const childId of bootstrapDirect) {
+    const up = childrenById.get(childId)
+    if (!up) continue
+    const upRepos = Array.isArray(childRepos?.[childId]) ? childRepos[childId] : []
+    if (!upRepos.includes(repoKey)) continue
+    if (up.roundState !== 'delivered') continue
+    const r = evaluateBindingEvidence({ specBase, up, repoRoot, defBranch, defHead })
+    for (const w of r.warnings || []) out.warnings.push(w)
+    if (r.ok && r.binding) out.bindings.push(r.binding)
+    else out.unresolved.push({ childId, reason: r.reason || 'binding_evidence_unresolved' })
+  }
+  return out
+}
+
+/** 受控确认 token：`approve:delivery-attest:<childId>:<digest8>`（D-012@v1：无 token 不写）。 */
+function attestTokenFor(childId, evidenceDigest) {
+  return `approve:delivery-attest:${childId}:${String(evidenceDigest || '').slice(0, 8)}`
+}
+
+/** `--attest-child` 证明材料与绑定（Agent 定位候选 + 存活核验 + 受控确认；只替代 (a)）。 */
+function computeAttestFlow({ specBase, parentId, project, summary, repoRoots, childRepos, bootstrapDirect, childId, attestAnswer = null }) {
+  const out = { childId, candidates: [], evidenceDigest: null, wait: 'delivery-attest' }
+  const childrenById = new Map(summary.children.map((c) => [c.childId, c]))
+  const up = childrenById.get(childId)
+  if (!up) { out.error = 'attest_unknown_child'; return out }
+  if (!bootstrapDirect.includes(childId)) { out.error = 'attest_not_bootstrap_child'; return out }
+  if (up.roundState !== 'delivered' || !up.deliveryRoundId) { out.error = 'attest_round_unbound'; return out }
+  const repoKey = Array.isArray(childRepos?.[childId]) && childRepos[childId][0] ? childRepos[childId][0] : null
+  if (!repoKey) { out.error = 'child_repos_unregistered'; return out }
+  const repoRoot = repoRoots[repoKey]
+  if (!repoRoot) { out.error = 'repo_unavailable'; return out }
+  const defBranch = resolveDefaultBranch(repoRoot)
+  const defHead = defBranch ? gitOut(repoRoot, ['rev-parse', defBranch]) : null
+  if (!defHead) { out.error = 'default_branch_unresolved'; return out }
+  const deliveredMs = Date.parse(up.ownership?.deliveredAt || '')
+  const sinceDate = Number.isFinite(deliveredMs) ? new Date(deliveredMs - 24 * 3600 * 1000).toISOString() : null
+  const candSet = new Set()
+  for (const c of findCandidateCommits(repoRoot, defBranch, { sinceIso: sinceDate, grepText: up.dir })) candSet.add(c)
+  const ev = readDeliveryEvidence(specBase, up.dir, repoRoot)
+  if (ev.kind === 'apply-manifest' && Array.isArray(ev.meta?.files) && ev.meta.files.length > 0) {
+    const files = ev.meta.files.filter((f) => f && f.path && f.sha256)
+    if (files.length > 0) {
+      for (const c of findCandidateCommits(repoRoot, defBranch, {})) {
+        if (files.every((f) => blobSha256At(repoRoot, c, f.path) === f.sha256)) { candSet.add(c); break }
+      }
+    }
+  } else if (ev.kind === 'change-patch' && ev.head) {
+    candSet.add(ev.head)
+  }
+  if (candSet.size === 0) {
+    out.candidates = []
+    out.windowCommits = findCandidateCommits(repoRoot, defBranch, { sinceIso: sinceDate, grepText: null, max: 20 })
+    out.error = 'attest_candidate_not_found'
+    out.wait = 'delivery-attest'
+    return out
+  }
+  const candidates = []
+  for (const c of candSet) {
+    let live
+    if (!isAncestor(repoRoot, c, defHead)) live = { ok: false, issues: ['not_in_default_branch'] }
+    else {
+      const lv = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: c, repoRoot, defHead })
+      live = { ok: lv.ok, issues: lv.ok ? [] : [lv.reason] }
+    }
+    candidates.push({
+      commit: c,
+      subject: gitOut(repoRoot, ['show', '-s', '--format=%s', c]),
+      author: gitOut(repoRoot, ['show', '-s', '--format=%an', c]),
+      committedAt: gitOut(repoRoot, ['show', '-s', '--format=%cI', c]),
+      liveness: live,
+    })
+  }
+  candidates.sort((a, b) => String(a.committedAt || '').localeCompare(String(b.committedAt || '')))
+  out.candidates = candidates
+  const digest = createHash('sha256').update(JSON.stringify({
+    project, parentId, childId, repo: repoKey, deliveryRoundId: up.deliveryRoundId,
+    candidates: candidates.map((c) => c.commit),
+  })).digest('hex')
+  out.evidenceDigest = digest
+  out.repo = repoKey
+  const expectedToken = attestTokenFor(childId, digest)
+  if (!attestAnswer) { out.wait = 'delivery-attest'; return out }
+  if (attestAnswer !== expectedToken) {
+    out.wait = 'delivery-attest'
+    out.invalidToken = true
+    out.error = 'attest_token_invalid'
+    return out
+  }
+  const chosen = candidates.find((c) => c.liveness.ok)
+  if (!chosen) { out.wait = 'delivery-attest'; out.error = 'attest_candidate_not_live'; return out }
+  out.wait = null
+  out.binding = {
+    childId,
+    deliveryRoundId: up.deliveryRoundId,
+    evidence: { commit: chosen.commit, by: 'user-attest', source: 'attest', evidenceDigest: digest, approvedAt: new Date().toISOString() },
+  }
+  return out
+}
+
+/** 单仓 branch create / reuse / rebind 处理（锁内；纯同步）。返回 { info?, record?, changed, errors, warnings, events }。 */
+function handleRepoBranch({ specBase, repoKey, repoRoot, parentId, summary, childRepos, bootstrapDirect, existingRecord, rebind }) {
+  const errors = []
+  const warnings = []
+  const events = []
+  if (!repoRoot) { errors.push({ repo: repoKey, code: 'repo_unavailable', message: '仓根不可用' }); return { errors, warnings, events } }
+  const name = integrationBranchName(parentId)
+  const defBranch = resolveDefaultBranch(repoRoot)
+  if (!defBranch) { errors.push({ repo: repoKey, code: 'default_branch_unresolved', message: '默认分支无法解析（symbolic-ref → main → master 均失败）' }); return { errors, warnings, events } }
+  const defHead = gitOut(repoRoot, ['rev-parse', defBranch])
+  if (!defHead) { errors.push({ repo: repoKey, code: 'default_branch_unresolved', message: `默认分支 ${defBranch} 无法解析 HEAD` }); return { errors, warnings, events } }
+  // ① 命名空间占用检测
+  const ns1 = `refs/heads/${MASTER_INTEGRATION_PREFIX.replace(/\/$/, '')}` // refs/heads/sillyspec
+  const ns2 = `refs/heads/${MASTER_INTEGRATION_PREFIX.replace(/\/$/, '')}/master` // refs/heads/sillyspec/master
+  if (gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', ns1]) || gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', ns2])) {
+    errors.push({ repo: repoKey, code: 'integration_branch_namespace_conflict', message: `命名空间占用（${ns1} 或 ${ns2} 已存在）` })
+    return { errors, warnings, events }
+  }
+  const branchRef = `refs/heads/${name}`
+  const branchExists = Boolean(gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', branchRef]))
+  if (branchExists) {
+    const ownerCfg = gitOut(repoRoot, ['config', '--get', `branch.${name}.sillyspec-master-parent`])
+    if (ownerCfg !== parentId || !existingRecord) {
+      errors.push({ repo: repoKey, code: 'integration_branch_unowned_conflict', message: `同名分支 ${name} 无归属标记或归属不匹配 / 无账本记录——拒绝收编（不自动删除/不重建）` })
+      return { errors, warnings, events }
+    }
+  } else if (existingRecord) {
+    errors.push({ repo: repoKey, code: 'integration_branch_missing', message: `账本有记录但分支 ${name} 不存在——不自动重建（丢弃/重建需用户审批）` })
+    return { errors, warnings, events }
+  }
+  const reused = branchExists
+  const now = new Date().toISOString()
+  const record = existingRecord
+    ? JSON.parse(JSON.stringify(existingRecord))
+    : {
+        repo: repoKey, name, base: defHead, tip: defHead, createdAt: now,
+        ownershipConfigKey: `branch.${name}.sillyspec-master-parent`,
+        baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [], lastMerge: null,
+      }
+  if (!reused) {
+    try {
+      git(repoRoot, ['branch', name, defHead])
+      git(repoRoot, ['config', `branch.${name}.sillyspec-master-parent`, parentId])
+      git(repoRoot, ['config', `branch.${name}.description`, `SillySpec MASTER integration branch for ${parentId}`])
+    } catch (e) {
+      errors.push({ repo: repoKey, code: 'branch_create_failed', message: e.message })
+      return { errors, warnings, events }
+    }
+  }
+  const tip = gitOut(repoRoot, ['rev-parse', branchRef]) || defHead
+  record.name = name
+  record.tip = tip
+  if (!Array.isArray(record.baseBindings)) record.baseBindings = []
+  if (!Array.isArray(record.baseHistory)) record.baseHistory = []
+  if (!record.base) record.base = defHead
+
+  const childrenById = new Map(summary.children.map((c) => [c.childId, c]))
+  let rebindMode = null
+  let unresolvedOut = []
+  const cand = computeCandidateBindings({ specBase,summary, repoKey, childRepos, bootstrapDirect, defBranch, defHead, repoRoot })
+  for (const w of cand.warnings) warnings.push(w)
+
+  if (!rebind) {
+    if (!reused) {
+      record.createdAt = now
+      record.base = defHead
+      record.baseBindings = cand.bindings
+      unresolvedOut = cand.unresolved
+    } else {
+      // 复用：不改写 base / 不新增绑定；对既有绑定做轻量重验（失祖 → 子集重扫；不成立 → 移除并 warning）
+      const kept = []
+      for (const b of record.baseBindings) {
+        const up = childrenById.get(b.childId)
+        if (!up || up.roundState !== 'delivered') { warnings.push(`binding_evidence_unresolved:${b.childId}`); continue }
+        const rv = revalidateExistingBinding({ specBase,up, repoRoot, defBranch, defHead, binding: b })
+        if (rv.ok) kept.push(rv.binding)
+        else warnings.push(`binding_evidence_unresolved:${rv.reason || 'stale'}`)
+      }
+      record.baseBindings = kept
+    }
+  } else {
+    // --rebind：前置 sync-main（默认分支当前 HEAD ⊆ tip）
+    if (!isAncestor(repoRoot, defHead, tip)) {
+      errors.push({ repo: repoKey, code: 'rebind_requires_sync_main', message: `--rebind 前置不满足：默认分支 HEAD ${defHead.slice(0, 8)} 不是集成分支 tip ${String(tip).slice(0, 8)} 的祖先——先执行 sync-main（T2）后重试` })
+      return { errors, warnings, events }
+    }
+    const boundIds = new Set((record.baseBindings || []).filter((b) => b && typeof b.childId === 'string').map((b) => b.childId))
+    const newly = cand.bindings.filter((b) => !boundIds.has(b.childId))
+    const stillUnresolved = cand.unresolved
+    unresolvedOut = stillUnresolved
+    if (defHead === record.base) {
+      if (newly.length === 0 && stillUnresolved.length === 0) {
+        rebindMode = 'noop'
+        // noop 仍对既有绑定做存活核验
+        const kept = []
+        for (const b of record.baseBindings) {
+          const up = childrenById.get(b.childId)
+          if (!up || up.roundState !== 'delivered') { kept.push(b); continue }
+          const rv = revalidateExistingBinding({ specBase, up, repoRoot, defBranch, defHead, binding: b })
+          if (rv.ok) kept.push(rv.binding)
+          else { kept.push(b); warnings.push(`binding_evidence_unresolved:${rv.reason || 'stale'}`) }
+        }
+        record.baseBindings = kept
+      } else {
+        rebindMode = 'reverify'
+        // 同 base 补绑：对候选重跑三要素 + 存活核验补绑（不改 base；禁止仅换轮次 ID）
+        const byChild = new Map(record.baseBindings.map((b) => [b.childId, b]))
+        for (const nb of newly) byChild.set(nb.childId, nb)
+        record.baseBindings = [...byChild.values()]
+        record.baseHistory.push({ reason: 'reverify', at: now, bound: newly.map((b) => b.childId), unresolved: stillUnresolved })
+      }
+    } else {
+      rebindMode = 'applied'
+      record.baseHistory.push({ fromBase: record.base, toBase: defHead, at: now, reason: 'rebind', unresolved: cand.unresolved })
+      record.base = defHead
+      record.baseBindings = cand.bindings
+      if (Array.isArray(record.integrated)) {
+        for (const int of record.integrated) {
+          if (!int || typeof int !== 'object') continue
+          if (int.commit && !isAncestor(repoRoot, int.commit, defHead)) int.stale = true
+        }
+      }
+    }
+  }
+  record.baseOrphaned = Boolean(record.base && tip && !isAncestor(repoRoot, record.base, tip))
+  if (record.baseOrphaned) warnings.push('integration_base_orphaned')
+
+  const info = {
+    repo: repoKey,
+    name,
+    base: record.base,
+    tip,
+    createdAt: record.createdAt || now,
+    reused,
+    owned: true,
+    baseOrphaned: record.baseOrphaned,
+    baseBindings: record.baseBindings,
+    ...(record.baseHistory.length ? { baseHistory: record.baseHistory } : {}),
+    ...(rebind ? { rebind: rebindMode } : {}),
+    ...(unresolvedOut.length ? { unresolved: unresolvedOut } : {}),
+    ...(rebind ? { liveness: { ok: !warnings.some((w) => /^delivery_|^liveness_/.test(w)), issues: warnings.filter((w) => /^delivery_/.test(w)).map((code) => ({ code })) } } : {}),
+  }
+  events.push({ type: reused ? 'integration_branch_reused' : 'integration_branch_created', repo: repoKey, reason: rebindMode ? `rebind:${rebindMode}` : undefined })
+  return { info, record, changed: true, errors, warnings, events }
+}
+
+async function branchCreateCommand(args, ctx, opts = {}) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master branch create 参数错误：${e}`)
+    return 1
+  }
+  const specBase = ctx.specBase
+  let parentId
+  try { parentId = parsed.change || resolveParentId({ explicit: null, specBase }) } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  const summary = inspectMaster(parentId, null, { specBase, cwd: ctx.dir, project: null })
+  const master = summary.master
+  if (!master) { console.error(`❌ 父包 ${parentId} 不可用：${summary.defect?.message || 'master.json 缺失'}`); return 1 }
+  const parentDir = summary.changeDir
+  const project = master.project || summary.project
+  const { roots: repoRoots, registered } = await loadRepoRoots({ specBase, cwd: ctx.dir })
+  const reposFile = readMasterReposFile(parentDir)
+  let childRepos = null
+  let bootstrapDirect = []
+  if (reposFile.valid) {
+    const rawCr = reposFile.data.childRepos
+    let valid = true
+    for (const [, arr] of Object.entries(rawCr)) {
+      if (!Array.isArray(arr)) { valid = false; break }
+      for (const r of arr) {
+        if (!registered.includes(r)) {
+          console.error(`❌ master-repos.json 含未注册仓 key：${r}（child_repos_unregistered）`)
+          return 1
+        }
+      }
+    }
+    if (valid) {
+      childRepos = rawCr
+      bootstrapDirect = Array.isArray(reposFile.data.bootstrapDirect) ? [...reposFile.data.bootstrapDirect] : []
+    }
+  }
+  let targetRepos
+  if (parsed.flags.repo) {
+    if (!registered.includes(parsed.flags.repo)) { console.error(`❌ --repo ${parsed.flags.repo} 未在 local.yaml repos: 注册`); return 1 }
+    targetRepos = [parsed.flags.repo]
+  } else {
+    targetRepos = [...registered]
+  }
+  // --attest-child：保证其仓在目标集合内
+  if (parsed.flags.attestChild && childRepos) {
+    const ar = Array.isArray(childRepos[parsed.flags.attestChild]) ? childRepos[parsed.flags.attestChild][0] : null
+    if (ar && !targetRepos.includes(ar)) targetRepos.push(ar)
+  }
+
+  const result = { ok: true, branches: [], errors: [] }
+  const warnings = []
+  const events = []
+  let attestOut = null
+  await withMainRepoLock(ctx.dir, parentId, 'master-branch-create', async () => {
+      const mb = loadMasterBranch(parentDir, parentId)
+      let changed = false
+      for (const repoKey of targetRepos) {
+        const existingRecord = mb.branches.find((b) => b && b.repo === repoKey) || null
+        let out
+        try {
+          out = handleRepoBranch({ specBase, repoKey, repoRoot: repoRoots[repoKey], parentId, summary, childRepos, bootstrapDirect, existingRecord, rebind: Boolean(parsed.flags.rebind) })
+        } catch (e) {
+          out = { errors: [{ repo: repoKey, code: e.code || 'branch_error', message: e.message }], warnings: [], events: [] }
+        }
+        for (const e of out.errors || []) result.errors.push(e)
+        for (const w of out.warnings || []) warnings.push(w)
+        for (const ev of out.events || []) events.push(ev)
+        if (out.errors && out.errors.length && !out.record) {
+          // 拒绝类事件（仅一次）
+          if (out.errors.some((e) => e.code !== 'rebind_requires_sync_main')) events.push({ type: 'integration_branch_rejected', repo: repoKey, reason: out.errors[0].code })
+          continue
+        }
+        if (out.info && out.record) {
+          const idx = mb.branches.findIndex((b) => b && b.repo === repoKey)
+          if (idx >= 0) mb.branches[idx] = out.record
+          else mb.branches.push(out.record)
+          result.branches.push(out.info)
+          changed = true
+        }
+      }
+      // --attest-child 受控确认流程（D-012@v1）
+      if (parsed.flags.attestChild) {
+        attestOut = computeAttestFlow({
+          specBase, parentId, project, summary, repoRoots, childRepos, bootstrapDirect,
+          childId: parsed.flags.attestChild, attestAnswer: parsed.flags.attestAnswer || null,
+        })
+        if (attestOut.binding) {
+          const repoKey = attestOut.repo
+          const idx = mb.branches.findIndex((b) => b && b.repo === repoKey)
+          if (idx >= 0) {
+            const rec = mb.branches[idx]
+            const others = (Array.isArray(rec.baseBindings) ? rec.baseBindings : []).filter((b) => b && b.childId !== attestOut.binding.childId)
+            rec.baseBindings = [...others, attestOut.binding]
+            changed = true
+            // 同步刷新 result.branches 对应条目的 baseBindings
+            const binfo = result.branches.find((b) => b.repo === repoKey)
+            if (binfo) binfo.baseBindings = rec.baseBindings
+          }
+          events.push({
+            type: 'binding_attested', childId: attestOut.childId, repo: repoKey,
+            reason: `commit=${attestOut.binding.evidence.commit.slice(0, 12)} digest=${String(attestOut.evidenceDigest || '').slice(0, 8)}`,
+          })
+        }
+      }
+      if (changed) writeMasterBranch(parentDir, mb)
+    })
+  // 主仓锁释放后再追加 master.json.history 事件（锁序：withMainRepoLock ⊃ master 锁，禁止嵌套）
+  for (const ev of events) {
+    const event = { type: ev.type }
+    if (ev.childId) event.childId = ev.childId
+    if (ev.repo) event.repo = ev.repo
+    if (ev.reason) event.reason = String(ev.reason)
+    try { await appendMasterHistoryEvent({ project, parentId, specBase, event }) }
+    catch (e) { warnings.push(`history_event_failed:${e.code || e.message}`) }
+  }
+  result.ok = result.errors.length === 0
+  if (!result.ok) process.exitCode = 1
+  if (attestOut) result.attest = attestOut
+  if (warnings.length) result.warnings = [...new Set(warnings)]
+  if (!opts.silent) {
+    const asJson = parsed.json || ctx.json === true
+    if (asJson) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+    else {
+      for (const b of result.branches) {
+        console.log(`${b.reused ? '♻️  复用' : '✅ 创建'} ${b.repo}: ${b.name} base=${String(b.base).slice(0, 8)} tip=${String(b.tip).slice(0, 8)} bindings=${(b.baseBindings || []).length}${b.rebind ? ` rebind=${b.rebind}` : ''}`)
+      }
+      if (attestOut) {
+        if (attestOut.binding) console.log(`🔐 attest 绑定：${attestOut.childId} → ${attestOut.binding.evidence.commit.slice(0, 12)}`)
+        else if (attestOut.error) console.log(`⏸️  attest 待确认（${attestOut.error}）: child=${attestOut.childId} digest=${String(attestOut.evidenceDigest || '').slice(0, 8)} 候选=${attestOut.candidates.length}`)
+      }
+      for (const e of result.errors) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+      for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
+    }
+  }
+  return result.errors.length > 0 ? 1 : 0
+}
+
+// ── start-child（task-04：D-003@v3 / D-008@v1 / D-010@v1 / D-004@v2）────────────────────────────
+
+/** 纯 JSON 输出到 stdout（不受 console.log 重定向影响）。 */
+function printJsonOut(obj) { process.stdout.write(JSON.stringify(obj, null, 2) + '\n') }
+
+function sha256File(p) {
+  try { return createHash('sha256').update(readFileSync(p)).digest('hex') } catch { return null }
+}
+
+function extractSectionText(mdText, headingRe) {
+  const lines = String(mdText || '').split(/\r?\n/)
+  const start = lines.findIndex((l) => headingRe.test(l))
+  if (start < 0) return null
+  const out = []
+  for (let i = start; i < lines.length; i++) {
+    if (i > start && /^##\s+/.test(lines[i])) break
+    out.push(lines[i])
+  }
+  return out.join('\n').slice(0, 4000)
+}
+
+function readChildDeclaredRepo(changeDir) {
+  try {
+    const t = readFileSync(join(changeDir, 'design.md'), 'utf8')
+    const fm = t.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+    if (!fm) return null
+    const m = fm[1].match(/^repo:\s*['"]?([^'"\r\n]+?)['"]?\s*$/m)
+    return m ? m[1].trim() : null
+  } catch { return null }
+}
+
+async function startChildCommand(args, ctx) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master start-child 参数错误：${e}`)
+    return 1
+  }
+  const childDirName = parsed.positionals[0]
+  if (!childDirName) { console.error('❌ 用法: sillyspec master start-child <child> [--json]'); return 1 }
+  try { assertSafeChangeName(childDirName, '子包目录名') } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  // stdout 只输出任务书 JSON：内部过程日志（集成分支创建 / worktree 建树）改道 stderr
+  const origLog = console.log
+  console.log = (...a) => { console.error(...a) }
+  try {
+    return await startChildCore(parsed, childDirName, ctx)
+  } finally {
+    console.log = origLog
+  }
+}
+
+async function startChildCore(parsed, childDirName, ctx) {
+  const specBase = ctx.specBase
+  const changeDir = join(specBase, 'changes', childDirName)
+  const own = readJsonSafe(join(changeDir, 'master-ownership.json'))
+  if (!isPlainObject(own) || !own.parentId || !own.childId) {
+    printJsonOut({ ok: false, admitted: false, error: { code: 'not_managed_child', message: `${childDirName} 不是 MASTER 受管子包（缺 master-ownership.json）` } })
+    return 1
+  }
+  const parentId = own.parentId
+  const childId = own.childId
+  const project = own.project || null
+  const warnings = []
+  const emitEvent = async (event) => {
+    try { await appendMasterHistoryEvent({ project, parentId, specBase, event: { childId, ...event } }) }
+    catch (e) { warnings.push(`history_event_failed:${e.code || e.message}`) }
+  }
+  await emitEvent({ type: 'child_start_requested' })
+  const summary = inspectMaster(parentId, null, { specBase, cwd: ctx.dir, project: null })
+  const master = summary.master
+  if (!master) {
+    await emitEvent({ type: 'child_start_rejected', reason: 'parent_unavailable' })
+    printJsonOut({ ok: false, admitted: false, child: { id: childId, dir: childDirName, parentId }, error: { code: 'parent_unavailable', message: `父包 ${parentId} master.json 不可用` } })
+    return 1
+  }
+  const parentDir = summary.changeDir
+  const reject = async (code, message, extra = {}) => {
+    await emitEvent({ type: 'child_start_rejected', reason: code })
+    const out = { ok: false, admitted: false, child: { id: childId, dir: childDirName, parentId }, error: { code, message }, ...extra, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) }
+    printJsonOut(out)
+    return 1
+  }
+  // 仓库归属（D-003@v3）：master-repos.json 为权威
+  const { roots: repoRoots, registered } = await loadRepoRoots({ specBase, cwd: ctx.dir })
+  const reposFile = readMasterReposFile(parentDir)
+  if (!reposFile.valid) {
+    return await reject('child_repos_unregistered', `父包 master-repos.json 缺失/不完整——请补登记（模板：{"schemaVersion":1,"project":"…","parentId":"${parentId}","bootstrapDirect":[],"childRepos":{"${childId}":["main"]}}）`)
+  }
+  const childReposMap = reposFile.data.childRepos
+  const repos = childReposMap[childId]
+  if (!Array.isArray(repos) || repos.length === 0) {
+    return await reject('child_repos_unregistered', `子包 ${childId} 未在 master-repos.json.childRepos 登记（模板：{"${childId}":["main"]}）`)
+  }
+  if (repos.length > 1) {
+    return await reject('multi_repo_child_unsupported', `子包 ${childId} 登记了多仓（${repos.join('、')}）——v1 不支持一子变更跨多仓（归 T2/后续）`)
+  }
+  const repoKey = repos[0]
+  if (repoKey !== 'main' && !registered.includes(repoKey)) {
+    return await reject('child_repos_unregistered', `子包 ${childId} 的仓 key ${repoKey} 未在 local.yaml repos: 注册`)
+  }
+  const declared = readChildDeclaredRepo(changeDir)
+  if (declared && declared !== repoKey) {
+    return await reject('repo_declaration_conflict', `子包 design.md frontmatter repo: ${declared} 与 master-repos.json 登记 ${repoKey} 不一致`)
+  }
+  if (repoKey !== 'main') {
+    return await reject('cross_repo_child_unsupported', '跨仓子包建树/apply 由 T2 worktree-target-branch 承接（v1 不建树）')
+  }
+  // 准入：runMasterAdmission child-start 同源
+  const adm = await runMasterAdmission({ cwd: ctx.dir, specBase, changeName: childDirName, action: 'child-start', phase: 'brainstorm' })
+  if (!adm.managed || !adm.allowed) {
+    return await reject('admission_rejected', adm.next || 'child-start 准入未通过', { reasons: adm.reasons || [], next: adm.next || '' })
+  }
+  // 懒创建集成分支（复用 master branch create 全流程，静默输出）
+  const bcExit = await branchCreateCommand(['--change', parentId], ctx, { silent: true })
+  if (bcExit !== 0) {
+    return await reject('integration_branch_create_failed', `集成分支创建失败（master branch create exit=${bcExit}）`)
+  }
+  const mb = loadMasterBranch(parentDir, parentId)
+  const branchRec = mb.branches.find((b) => b && b.repo === repoKey)
+  if (!branchRec || !branchRec.name) return await reject('integration_branch_missing', `集成分支记录缺失（repo=${repoKey}）`)
+  const branchName = branchRec.name
+  const tip = gitOut(repoRoots[repoKey], ['rev-parse', '--verify', `refs/heads/${branchName}`]) || branchRec.tip || null
+  if (!tip) return await reject('integration_branch_missing', `集成分支 ${branchName} 不存在`)
+  // 任务书绑定 master.json.active（D-008@v1）
+  if (summary.defect?.code !== 'ok') {
+    return await reject('parent_defect', `父包清单状态非 ok：${summary.defect?.code}（${summary.defect?.message || ''}）`)
+  }
+  const active = summary.active
+  if (!active) return await reject('parent_not_active', '父包尚无 active 批准清单')
+  const binding = {
+    project: active.project || master.project || project,
+    parentId,
+    revision: active.revision,
+    digest: active.digest,
+    approvalRef: active.approvalRef || `approvals/r${active.revision}.json`,
+  }
+  if (master.pending && Number.isInteger(master.pending.revision)) {
+    binding.pendingRevision = master.pending.revision
+    warnings.push('pending_revision_pending_apply')
+  }
+  const designPathAbs = join(parentDir, 'design.md')
+  const decisionsPathAbs = join(parentDir, 'decisions.md')
+  const masterMdPathAbs = join(parentDir, 'MASTER.md')
+  const designText = existsSync(designPathAbs) ? readFileSync(designPathAbs, 'utf8') : ''
+  const decisionsText = existsSync(decisionsPathAbs) ? readFileSync(decisionsPathAbs, 'utf8') : ''
+  const injection = {
+    contracts: Array.isArray(active.contracts) ? active.contracts : [],
+    design: { path: `changes/${parentId}/design.md`, sha256: sha256File(designPathAbs), summary: designText ? designText.slice(0, 300) : null },
+    decisions: { path: `changes/${parentId}/decisions.md`, sha256: sha256File(decisionsPathAbs), summary: decisionsText ? decisionsText.slice(0, 300) : null },
+  }
+  if (existsSync(masterMdPathAbs)) {
+    const mdText = readFileSync(masterMdPathAbs, 'utf8')
+    injection.authorizationBoundary = {
+      path: `changes/${parentId}/MASTER.md`,
+      sha256: sha256File(masterMdPathAbs),
+      section: extractSectionText(mdText, /^##\s*7([\s.、:*]|$)|^##\s*.*授权边界/),
+    }
+  }
+  const constraints = ['不得重新推断需求', '不得重复询问已批准项', 'CLI 等待态不得用 AskUserQuestion 重复转呈', '契约以 binding 所指 active 版本为准']
+  // TOCTOU：任务书内容全部由 active 快照派生；输出前重读比对
+  const fresh = readMaster({ specBase, parentId, allowArchivedParent: true })
+  if (!fresh || !fresh.active || fresh.active.revision !== active.revision || fresh.active.digest !== active.digest) {
+    return await reject('revision_changed_during_generation', '任务书生成期间 active revision/digest 发生变化——作废重提（不建树）')
+  }
+  // 建树：clean baseline（D-010@v1）
+  const wm = new WorktreeManager({ cwd: ctx.dir })
+  const existingMeta = wm.getMeta(childDirName)
+  let worktreeInfo
+  if (existingMeta) {
+    const okBase = existingMeta.baseBranch === branchName && existingMeta.baselineCommit === null && isAncestor(ctx.dir, existingMeta.baseHash, tip)
+    if (!okBase) {
+      return await reject('existing_tree_not_clean', '现有树不是 clean baseline 或基线已漂移，请重建（不静默复用）')
+    }
+    worktreeInfo = { path: existingMeta.worktreePath, branch: existingMeta.branch, base: branchName, baselineCommit: null, reused: true }
+  } else {
+    const leftover = gitOut(ctx.dir, ['rev-parse', '--verify', '--quiet', `refs/heads/sillyspec/${childDirName}`])
+    if (leftover) {
+      return await reject('leftover_branch_conflict', `遗留同名分支 sillyspec/${childDirName} 存在而树不存在——fail-closed：确认作废后 git branch -D，或显式走 adopt 路径`)
+    }
+    try {
+      wm.create(childDirName, { base: branchName, cleanBaseline: true })
+    } catch (e) {
+      return await reject('worktree_create_failed', e.message)
+    }
+    const meta = wm.getMeta(childDirName)
+    if (!meta || meta.baselineCommit !== null || !Array.isArray(meta.baselineFiles) || meta.baselineFiles.length !== 0 || meta.baseHash !== tip) {
+      return await reject('clean_baseline_selfcheck_failed', `clean baseline 自检失败：${JSON.stringify({ baselineCommit: meta && meta.baselineCommit, baselineFiles: meta && meta.baselineFiles, baseHash: meta && meta.baseHash })}`)
+    }
+    worktreeInfo = { path: meta.worktreePath, branch: meta.branch, base: branchName, baselineCommit: null, reused: false }
+  }
+  const ci = summary.children.find((c) => c.dir === childDirName)
+  let lifecycle = 'in_progress'
+  if (ci) {
+    if (ci.roundState === 'invalidated') lifecycle = 'invalidated'
+    else if (ci.roundState === 'delivered') lifecycle = 'delivered'
+    else if (isChildBrainstormIncomplete(ci)) lifecycle = 'skeleton'
+  }
+  await emitEvent({ type: 'child_start_admitted', repo: repoKey })
+  const out = {
+    ok: true,
+    admitted: true,
+    child: { id: childId, dir: childDirName, parentId },
+    lifecycle,
+    integrationBranch: { repo: repoKey, name: branchName, tip },
+    binding,
+    injection,
+    constraints,
+    taskPrompt: `sillyspec run brainstorm --change ${childDirName}`,
+    worktree: worktreeInfo,
+    ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}),
+  }
+  printJsonOut(out)
+  return 0
+}
+
+function parseMasterArgs(args) {
+  const out = { change: null, json: false, push: false, positionals: [], errors: [], flags: {} }
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--change') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--change 缺少值'); break }
+      out.change = v; i++; continue
+    }
+    if (a.startsWith('--change=')) { out.change = a.slice('--change='.length); continue }
+    if (a === '--json') { out.json = true; continue }
+    if (a === '--push') { out.push = true; continue }
+    if (a === '--attest-child') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--attest-child 缺少值'); break }
+      out.flags.attestChild = v; i++; continue
+    }
+    if (a === '--rebind') { out.flags.rebind = true; continue }
+    if (a === '--repo') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--repo 缺少值'); break }
+      out.flags.repo = v; i++; continue
+    }
+    if (a === '--attest-answer') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--attest-answer 缺少值'); break }
+      out.flags.attestAnswer = v; i++; continue
+    }
+    if (a.startsWith('-')) { out.errors.push(`未知参数 ${a}`); break }
+    out.positionals.push(a)
+  }
+  return out
+}
+
+async function runStatusCommand(args, ctx) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master status 参数错误：${e}`)
+    return 1
+  }
+  const specBase = ctx.specBase
+  let snapshot
+  try {
+    snapshot = await buildMasterSnapshot({ cwd: ctx.dir, specBase, parentId: parsed.change })
+  } catch (e) {
+    console.error(`❌ ${e.message}`)
+    return 1
+  }
+  if (parsed.push) {
+    try {
+      const client = new SillyHubMcpClient({ cwd: ctx.dir })
+      const r = await client.pushMasterSnapshot(snapshot)
+      if (!r || r.ok !== true) {
+        const why = r && r.error ? r.error : 'unknown'
+        snapshot.warnings = [...(snapshot.warnings || []), `push_failed:${why}`]
+      }
+    } catch (e) {
+      snapshot.warnings = [...(snapshot.warnings || []), `push_failed:${e && e.message ? e.message : String(e)}`]
+    }
+  }
+  const asJson = parsed.json || ctx.json === true
+  if (asJson) {
+    process.stdout.write(JSON.stringify(snapshot, null, 2) + '\n')
+    return 0
+  }
+  console.log(`MASTER ${snapshot.parentId}（r${snapshot.revision}${snapshot.pendingRevision ? ` / pending r${snapshot.pendingRevision}` : ''}，digest ${String(snapshot.digest || '').slice(0, 8)}）`)
+  for (const c of snapshot.children) {
+    console.log(`  - ${c.id} ${c.dir} [${c.lifecycle}] ready=${snapshot.ready.includes(c.id)} readyForExecute=${snapshot.readyForExecute.includes(c.id)} codeAvailable=${c.codeAvailable}`)
+  }
+  if (snapshot.warnings.length) console.log(`  warnings: ${snapshot.warnings.join(', ')}`)
+  return 0
+}
+
+/**
+ * `sillyspec master ...` 入口（由 src/index.js `case 'master'` 调用）。
+ * @param {{ args?: string[], dir?: string, specDir?: string|null, json?: boolean }} opts
+ * @returns {Promise<number>} exit code
+ */
+export async function runMasterCli({ args = [], dir, specDir = null, json = false } = {}) {
+  const sub = args[0]
+  const cwd = dir || process.cwd()
+  const specBase = resolveSpecDir(cwd, { specDir })
+  const ctx = { dir: cwd, specDir, specBase, json: Boolean(json) }
+  if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
+    console.log('用法: sillyspec master <status|branch create|start-child> [options]')
+    console.log('  master status [--change <父包>] [--json] [--push]')
+    console.log('  master branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>]')
+    console.log('  master start-child <child> [--json]')
+    return 0
+  }
+  if (sub === 'status') {
+    return await runStatusCommand(args.slice(1), ctx)
+  }
+  if (sub === 'branch') {
+    if (args[1] !== 'create') {
+      console.error('❌ 用法: sillyspec master branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--json]')
+      return 1
+    }
+    return await branchCreateCommand(args.slice(2), ctx)
+  }
+  if (sub === 'start-child') {
+    return await startChildCommand(args.slice(1), ctx)
+  }
+  console.error(`❌ 未知 master 子命令：${sub}`)
+  return 1
+}

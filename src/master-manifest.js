@@ -691,3 +691,63 @@ export function publishApproved(payload, { lockedContext } = {}) {
   writeAtomicSync(masterPathFor(entry.specBase, entry.parentId), JSON.stringify(next, null, 2) + '\n')
   return activeEntry
 }
+
+// ── 父子联动事件追加（T1/master-cli 用：start-child / branch create 审计留痕，不改 active/pending/digest）──
+
+/** 事件 type 白名单（父包 D-004@v2 / design §4；binding_attested 承接 D-012@v1 --attest-child 审计）。 */
+const HISTORY_EVENT_TYPES = Object.freeze([
+  'child_start_requested',
+  'child_start_admitted',
+  'child_start_rejected',
+  'integration_branch_created',
+  'integration_branch_reused',
+  'integration_branch_rejected',
+  'binding_attested',
+])
+
+/**
+ * 追加 master.json.history 事件（T1；master-cli 在 branch create / start-child 成功或拒绝后调用）。
+ * - master 锁（withStrictLock kind='master'）内：读账本 → 校验 project/parentId 与事件白名单 →
+ *   追加 history → writeAtomicSync；MUST NOT 改 active/pending/intent/maxSeenRevision/digest。
+ * - 事件只存摘要字段（type/childId/repo/reason/at），MUST NOT 携带 revision/digest 改写。
+ * - 调用方须在主仓锁（withMainRepoLock）释放之后调用（锁序 withMainRepoLock ⊃ master，禁止嵌套）。
+ *
+ * @param {{ project: string, parentId: string, specBase: string, event: { type: string, childId?: string, repo?: string, reason?: string } }} args
+ * @returns {Promise<{ ok: true, event: { type: string, childId?: string, repo?: string, reason?: string, at: string } }>}
+ * @throws {MasterError} invalid_payload（参数/事件非法）| master_corrupted（账本缺失/归属不符）| LockError（锁超时等）
+ */
+export async function appendMasterHistoryEvent({ project, parentId, specBase, event } = {}) {
+  if (!project || typeof project !== 'string') throw new MasterError('invalid_payload', 'appendMasterHistoryEvent 需要 project')
+  if (!parentId || typeof parentId !== 'string') throw new MasterError('invalid_payload', 'appendMasterHistoryEvent 需要 parentId')
+  if (!specBase || typeof specBase !== 'string') throw new MasterError('invalid_payload', 'appendMasterHistoryEvent 需要 specBase')
+  assertSafeChangeName(parentId, 'parentId')
+  if (!isPlainObject(event) || typeof event.type !== 'string' || !HISTORY_EVENT_TYPES.includes(event.type)) {
+    throw new MasterError('invalid_payload', `appendMasterHistoryEvent 事件类型不在白名单：${event && event.type}`)
+  }
+  if (Object.prototype.hasOwnProperty.call(event, 'revision') || Object.prototype.hasOwnProperty.call(event, 'digest')) {
+    throw new MasterError('invalid_payload', 'appendMasterHistoryEvent 事件不得携带 revision/digest 字段')
+  }
+  const normalized = { type: event.type }
+  for (const k of ['childId', 'repo', 'reason']) {
+    if (event[k] !== undefined && event[k] !== null) {
+      if (typeof event[k] !== 'string') throw new MasterError('invalid_payload', `appendMasterHistoryEvent 事件字段 ${k} 须为字符串`)
+      normalized[k] = event[k]
+    }
+  }
+  normalized.at = now()
+  return await withStrictLock(lockSpec(specBase, project, parentId, 'master-history-append'), async () => {
+    let master
+    try {
+      master = readMasterRaw(specBase, parentId, { retry: false })
+    } catch (e) {
+      throw new MasterError(e.code || 'master_corrupted', e.message)
+    }
+    if (!master) throw new MasterError('master_corrupted', 'appendMasterHistoryEvent：master.json 缺失')
+    if (master.project !== project || master.parentId !== parentId) {
+      throw new MasterError('master_corrupted', 'appendMasterHistoryEvent：master.json 归属与入参不一致')
+    }
+    const next = { ...master, history: [...master.history, normalized] }
+    writeAtomicSync(masterPathFor(specBase, parentId), JSON.stringify(next, null, 2) + '\n')
+    return { ok: true, event: normalized }
+  })
+}

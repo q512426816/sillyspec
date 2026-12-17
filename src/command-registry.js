@@ -32,6 +32,7 @@ export const COMMAND_CHANGE_ARGS = {
   'endpoints': { flag: true },
   'derive': { flag: true },
   'gate': { flag: true },
+  'master': { flag: true, positional: [2] }, // master status / branch create 走 --change；master start-child <child> 的位置参数在 idx2
   'worktree': { positional: [2] }, // worktree <sub> <name>；list/meta/doctor 的 idx2 非变更名时不存在/以 - 开头则跳过
 }
 
