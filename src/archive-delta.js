@@ -462,6 +462,63 @@ export function writeLastDeltaSidecar(runtimeRoot, summary) {
     return { ok: false, reason: e && e.message ? e.message : String(e) }
   }
 }
+/** module-impact 表行切格（非表格/分隔行返回 null）。 */
+function splitImpactTableRow(line) {
+  const t = String(line || '').trim()
+  if (!t.startsWith('|')) return null
+  if (/^\|[\s:|-]+\|$/.test(t)) return null
+  return t.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+}
+
+/**
+ * 从 module-impact.md 的「## 模块影响矩阵」节表格收集文件列路径
+ * （2026-12-17-archive-module-impact-audit-regex-misses-tsx）：旧实现是全文反引号正则，
+ * 扩展名枚举不含 tsx/jsx 等且只认反引号包裹——矩阵 `.tsx` 行与裸路径单元格恒漏识别，
+ * 说明段反引号路径反被计入。改为：只扫矩阵节；按表头「文件/路径/file/path」列取格
+ * （找不到表头文件列时全表单元格兜底）；单元格内反引号路径与裸路径同等识别。
+ */
+function collectModuleImpactFiles(impactText) {
+  const lines = String(impactText || '').replace(/\r\n/g, '\n').split('\n')
+  const start = lines.findIndex((l) => /^##\s*模块影响矩阵/.test(l.trim()))
+  let scope = lines
+  if (start !== -1) {
+    const end = lines.findIndex((l, i) => i > start && /^##\s/.test(l))
+    scope = lines.slice(start + 1, end === -1 ? lines.length : end)
+  }
+  const files = new Set()
+  const pushCell = (cell) => {
+    const candidates = [...String(cell || '').matchAll(/`([^`]+)`/g)].map((m) => m[1])
+    if (candidates.length === 0) candidates.push(String(cell || ''))
+    for (const raw of candidates) {
+      for (const token of raw.split(/[、+;；,，]/).map((s) => s.trim()).filter(Boolean)) {
+        const p = token.replace(/\\/g, '/').replace(/^`|`$/g, '').trim()
+        if (p.includes('...')) continue // 文档省略截断路径不可对账
+        if (!/^[A-Za-z0-9_.@()/-]+\.[A-Za-z0-9]+$/.test(p)) continue
+        files.add(p)
+      }
+    }
+  }
+  let i = 0
+  while (i < scope.length) {
+    const headerCells = splitImpactTableRow(scope[i])
+    if (!headerCells) { i++; continue }
+    const fileCols = headerCells.map((c, idx) => (/文件|路径|file|path/i.test(c) ? idx : -1)).filter((idx) => idx >= 0)
+    i++
+    while (i < scope.length) {
+      const raw = scope[i]
+      const t = raw.trim()
+      if (!t.startsWith('|')) break
+      if (/^\|[\s:|-]+\|$/.test(t)) { i++; continue } // 表头分隔行
+      const cells = splitImpactTableRow(raw)
+      if (!cells) { i++; continue }
+      const targets = fileCols.length > 0 ? fileCols.map((idx) => cells[idx] || '') : cells
+      for (const cell of targets) pushCell(cell)
+      i++
+    }
+  }
+  return [...files]
+}
+
 /**
  * archive 三重核对（2026-09-09 ql-20260909-004，轮次经济学 §3.1 archive 收口机械化）：
  * module-impact.md 矩阵记录 vs 真实变更文件 vs module-map 归属——机械比对 CLI 代算，
@@ -480,8 +537,8 @@ export function auditModuleImpactAgainstDiff({ cwd, changeName, specDir = null }
   if (!impactText) {
     return { ok: false, mismatches: ['module-impact.md 不存在（走 --init 降级路径）'], impactFiles: [], actualFiles, summary: `真实变更 ${actualFiles.length} 文件；无 module-impact 可核` }
   }
-  // 矩阵反引号路径收集（启发式——advisory 注入用，非硬门真相源：无反引号表格格会漏，外部审核 P3-3）
-  const impactFiles = [...impactText.matchAll(/`([^`]+[.](?:js|mjs|ts|py|java|md|yaml))`/g)].map(m => m[1].split(String.fromCharCode(92)).join('/'))
+  // 矩阵文件路径收集：只扫「## 模块影响矩阵」节表格文件列（支持 tsx/jsx 等任意扩展名与裸路径）
+  const impactFiles = collectModuleImpactFiles(impactText)
   const impactSet = new Set(impactFiles)
   const actualSet = new Set(actualFiles)
   const inDiffNotDoc = [...actualSet].filter(f => !impactSet.has(f))
