@@ -2279,6 +2279,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
             console.error(`   ④ 已知残渣固定忽略：.sillyspec/local.yaml 加 dirty_gate_ignore: <目录前缀>（单行逗号分隔，同 module_gate_ignore）`)
             console.error(`   ${f.files.slice(0, 3).join('、')}${f.files.length > 3 ? ' 等' : ''}`)
+            // 坑 2026-12-10-flow-done-first-run-double-gate：③ 出路附现成提交命令——pathspec=
+            // 缺口全集（含空格路径引号包裹，task tick 回显同款交互面），把「拼命令」换成
+            // 「核对即抄」。超 20 个退回文字指引（超长命令抄写易错，核对责任归 agent）。
+            if (f.files.length > 0 && f.files.length <= 20) {
+              const quotePathspec = (p) => (/\s/.test(p) ? `"${p}"` : p)
+              const list = f.files.map(quotePathspec).join(' ')
+              console.error(`   📋 ③ 现成命令（pathspec=上述缺口文件全集，复制即用；消息请自拟）：`)
+              console.error(`      git add -- ${list}`)
+              console.error(`      git commit -m "<交付概括> (${change})" -- ${list}`)
+            }
           } else if (f.id === 'orphan-face') {
             // 逐字复用 patch 子步权威门文案（防两路口径漂移——文案即契约面）
             console.error(`   ▸ 会话专属 worktree 冻结面外交付改动——三选一：`)
@@ -2299,6 +2309,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`   ② agent：用户选「让 agent 冒烟」→ agent 真跑链路并把日志/截图落盘 → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
             console.error(`   ③ skip：用户选跳过 → flow done --change ${change} --acceptance skip（留痕 flow-state.acceptance 可审计）`)
           }
+        }
+        // 坑 2026-12-10-flow-done-first-run-double-gate：双阻断合并处置序列——两门处置动作
+        // 在 flow done 之前完全可预知，一次给全「先 dirty 后验收」正典顺序（先提交交付面
+        // 再问验收：--freeze-dirty 在共享主仓会卷并行会话脏文件，顺序不能倒），首跑即终跑。
+        const _ids = new Set(pre.findings.map((x) => x.id))
+        if (_ids.has('dirty-gap') && _ids.has('acceptance')) {
+          console.error(`   💡 双阻断处置序列（处置后一次重跑即终跑）：① 先按上方现成命令提交交付面（或 dirty 三选一）→ ② 用 AskUserQuestion 呈验收清单三选一 → ③ flow done --change ${change} --acceptance <self|agent|skip> 重跑`)
         }
         reportMidFail('patch')
         process.exit(1)

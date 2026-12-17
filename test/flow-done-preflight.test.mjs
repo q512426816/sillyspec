@@ -86,6 +86,11 @@ test('① dirty 命中：实测未启动 + 一次报全 + 零子步新增标记'
     assert.match(out, /--accept-dirty-gap/, '三选一处置出路在场')
     assert.match(out, /src\/work\.js/, '缺口文件点名')
     assert.match(out, /快速通道/, '快速通道指引在场')
+    // 坑 2026-12-10-flow-done-first-run-double-gate：③ 出路附现成命令（pathspec=缺口全集）
+    assert.match(out, /📋 ③ 现成命令/, '现成提交命令指引在场')
+    assert.match(out, /git add -- src\/work\.js/, 'add 与 commit 同清单')
+    assert.match(out, new RegExp(`git commit -m "<交付概括> \\(${cn}\\)" -- src/work\\.js`), '现成命令 pathspec=缺口全集、消息尾缀带变更名')
+    assert.ok(!out.includes('双阻断处置序列'), '单阻断（本用例带 --acceptance skip）无合并序列行')
     assert.ok(!/开始 test\+lint 实测/.test(out), '实测未启动（无实测开始行）')
     assert.ok(!/实测面对账/.test(out), '实测未启动（无实测对账行）')
     assert.match(out, /中断于子步「patch」/, '断点续语义（reportMidFail）')

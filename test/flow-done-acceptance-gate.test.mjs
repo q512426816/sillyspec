@@ -39,7 +39,7 @@ function rmFixture(p) {
  * contractLines：接口契约节追加的动词前缀行数组。
  * opts.turbo：flow start 带 --turbo。leaveUntracked：追加未 add 的 src/extra.js（--untracked 用例）。
  */
-function setupThinWithContract(cwd, cn, contractLines, { turbo = false, leaveUntracked = false } = {}) {
+function setupThinWithContract(cwd, cn, contractLines, { turbo = false, leaveUntracked = false, leaveDirty = false } = {}) {
   const run = gitRepo(cwd)
   mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
   writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node exit0.js"\n  lint: "node exit0.js"\nflow:\n  mode: thin\n')
@@ -68,7 +68,7 @@ function setupThinWithContract(cwd, cn, contractLines, { turbo = false, leaveUnt
   run(['add', join('.sillyspec', 'changes', cn, 'tasks.md'), 'ev.txt'])
   run(['commit', '-q', '-m', `docs: 勾选与证据 (${cn}) (task-01)`])
   run(['add', 'src/work.js'])
-  run(['commit', '-q', '-m', `feat: 交付 work (${cn}) (task-01)`])
+  if (!leaveDirty) run(['commit', '-q', '-m', `feat: 交付 work (${cn}) (task-01)`])
   if (leaveUntracked) writeFileSync(join(cwd, 'src', 'extra.js'), 'export function freshSym() { return 1 }\n')
   return { cwd, cli, base, run, env }
 }
@@ -299,5 +299,25 @@ test('⑧d 存量代别 status 不渲染验收块', () => {
   const s = cli(['flow', 'status', '--change', cn])
   const o = s.stdout + s.stderr
   assert.ok(!o.includes('验收：'), `存量不渲染（输出：${o.slice(0, 400)}）`)
+  rmFixture(cwd)
+})
+
+// ── ⑦e（2026-12-10-flow-done-first-run-double-gate）：双阻断合并处置序列 + 现成提交命令 ──
+// 首跑 flow done 固定被「验收清单 + 交付缺口」一起拦（fail-together），但处置素材此前
+// 只有文字出路——修复后预检一次给全：dirty-gap 附 pathspec=缺口全集的现成 git add/commit
+// 命令（核对即抄），双阻断附「先提交交付面 → 再验收三选一 → 带 flag 重跑」合并序列。
+test('⑦e 双阻断：现成提交命令 + 合并处置序列一次给全（首跑即终跑素材）', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'accept-gate-'))
+  const cn = '2026-12-10-acc-double-gate'
+  const { cli } = setupThinWithContract(cwd, cn, ['- 新增 `a` @src/work.js'], { leaveDirty: true })
+  const r1 = cli(['flow', 'done', '--change', cn])
+  const out1 = r1.stdout + r1.stderr
+  assert.notEqual(r1.status, 0, '双阻断必须拦')
+  assert.ok(out1.includes('验收清单（入口 × 预期行为）'), '验收清单渲染在场')
+  assert.ok(out1.includes('未提交交付文件未入冻结面'), 'dirty 缺口条件在场')
+  assert.ok(out1.includes('📋 ③ 现成命令'), '现成提交命令指引在场')
+  assert.match(out1, new RegExp(`git commit -m "<交付概括> \\(${cn}\\)" -- src/work\\.js`), '现成命令 pathspec=缺口全集、消息尾缀带变更名')
+  assert.ok(out1.includes('双阻断处置序列'), '合并处置序列在场')
+  assert.ok(out1.includes('--acceptance <self|agent|skip>'), '序列含验收三态重跑')
   rmFixture(cwd)
 })
