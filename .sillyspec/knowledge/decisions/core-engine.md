@@ -1236,3 +1236,12 @@ supersedes：D-007@v1
 锚点：src/delivery-canonical.js
 最近确认：e4564e5d
 理由：外部核查平台仓真实已批准 MASTER（active r1）：dependencies 四条均为 `phase: "build"`，T1/P1/P2/P3 均未交付时 `runMasterAdmission` 对 P2 child-deliver@execute 放行（P3 同理）。根因（C 实现 + B/C 契约 + 提案生成规范三处共同缺陷）：① 提案提示词只写 `dependencies[]`（`from`/`to`/`phase`）不约束取值，Agent 按自然语言写 `build`；② B 结构校验 `validateDeliveryStructure` 对 phase 缺失仅 warning、任意值不校验（合法 JSON 即通过并进入摘要与批准）；③ C 消费 `phaseMatches` 用 `ctx.phase === phase || action.includes(phase)` 字符串匹配——`build` 永不匹配即静默失效，`step`/`child`/`archive` 等值经 includes 前后缀碰撞造成误拦/漏拦（`step` 拦探索却放行交付、`child` 拦全部）；调用方漏传 phase 时同样静默放行；`next.js` 把全部依赖目标一律标「受阻」且不核验上游真实交付、并把受阻子包推荐为下一步。
+
+## D-core-engine-108@v1 2026-12-17-worktree-pitfall-closeout——倒推 B 模式收编工作区四组已落盘、验证绿但未提交的修复，核对归属后分组提交收口： 1. **worktree 基线锚点显式改写**：`WorktreeMana
+状态：implemented
+变更：2026-12-17-worktree-pitfall-closeout
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-17-worktree-pitfall-closeout/design.md
+文件：src/checkpoint.js, src/flow.js, src/index.js, src/stages/plan-postcheck.js, src/verify-postcheck.js, src/worktree.js, test/flow-done-acceptance-gate.test.mjs, test/flow-done-preflight.test.mjs, test/plan-target-files.test.mjs, test/worktree-meta-set-base.test.mjs
+最近确认：4f3b24e863e49c8e144303f9c63f79eab1c815e1
+理由：倒推 B 模式收编工作区四组已落盘、验证绿但未提交的修复，核对归属后分组提交收口： 1. **worktree 基线锚点显式改写**：`WorktreeManager.setBase`（src/worktree.js）+ `sillyspec worktree meta <change-name> --set-base <rev>`（src/index.js）——code-first 场景 baseHash 记成 execute 启动时刻导致 evidence 假阴性，官方命令替代手改 meta.json；写前 `.bak-set-base-<ts>` 备份、原子写、祖先护栏 fail-closed。 2. **flow done 首跑双阻断现成命令与合并处置序列**：src/flow.js 的 dirty-gap 出路附 `pathspec=缺口全集` 的 git add / git commit 命令（≤20 文件；>20 退回文字指引），dirty-gap 与 acceptance 同现时追加「先提交交付面 → 验收三选一 → 带 flag 重跑」序列。 3. **verify 跳过回执未实测警示 + checkpoint NUL 文本化**：src/verify-postcheck.js 把「⚠️ 未实测…测试未跑≠测试通过」并入 skipped / evidence-auto 的 reason 首句（flow.js 回执只取首句）；src/checkpoint.js 4 处真实 NUL 分隔符字节改为 `'\u0000'` 转义文本（字符串值不变，git 恢复按文本处理）。 4. **TaskCard target_files 引号剥除与测试修复**：src/stages/plan-postcheck.js 的 `parseTargetFiles` 剥除 YAML 合法首尾对称 `'` / `"` 包裹后按裸路径判定（反引号/内部/不对称引号仍 invalid）；test/plan-target-files.test.mjs 移除 verify 退役后失效的 gates 导入与 D 段、B2 改为内部引号非法样例，文件恢复可加载且 75/75 通过。 不触碰：CLAUDE.md 的版本横幅修改与 `.claude/commands` / `.codex` / `.opencode` 未跟踪目录（非本轮修复面，留待属主/他侧会话处理）。

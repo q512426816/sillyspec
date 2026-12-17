@@ -7354,3 +7354,91 @@
 - 场景：重复交付、重开和归档中断 — Given 同路径证据变更、重开后重新完成，或移动目录后中断；When 联验或恢复注销；Then CLI MUST 重新核验交付轮次、证据内容摘要及版本，旧结论失效时 MUST NOT 补注销；子包重开（含级联置 execute stale）MUST 同步将
 全文：.sillyspec/changes/archive/2026-12-14-master-lifecycle/requirements.md#FR-04
 最近确认：e4564e5d
+
+## FR-core-engine-391 sillyspec worktree meta <change> --set-base <rev> 落地并同步改写 baseHash/actualBaseHash，非祖先 rev fail-closed 拒改，测试绿
+变更：2026-12-17-worktree-pitfall-closeout
+状态：active
+摘要：code-first 回退主路径；祖先护栏与非法输入
+场景正文：
+- 场景：code-first 回退主路径 — Given code-first worktree 的 baseHash 记在 execute 启动时刻、实现提交全部在其后／When 执行 `sillyspec work
+- 场景：祖先护栏与非法输入 — Given 传入 rev 不是 worktree 分支 HEAD 祖先／When 执行 --set-base／Then 拒绝改写并报错；空 rev / 不可解析 rev /
+全文：.sillyspec/changes/archive/2026-12-17-worktree-pitfall-closeout/requirements.md#FR-01
+最近确认：4f3b24e863e49c8e144303f9c63f79eab1c815e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-worktree-pitfall-closeout:flow:测试绑定FR-01
+  tests: test/worktree-meta-set-base.test.mjs「set-base 三段 14 断言（code-first 回退主路径 / 祖先护栏拒改+等值放行 / 无 meta·非法 rev·空 rev 拒绝）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-worktree-pitfall-closeout
+  status: active
+
+## FR-core-engine-392 flow done dirty-gap 输出缺口全集现成 git add/commit 命令（≤20 条），双阻断时追加合并处置序列，测试绿
+变更：2026-12-17-worktree-pitfall-closeout
+状态：active
+摘要：双阻断首跑；单阻断负例
+场景正文：
+- 场景：双阻断首跑 — Given 共享主仓工作区有未提交交付文件且验收清单未记录／When 首次执行 flow done／Then 输出验收清单与缺口清单、现成提交命令（含变更名消息尾缀）与双阻
+- 场景：单阻断负例 — Given 仅 dirty-gap 阻断且已带 --acceptance／When 执行 flow done／Then 输出缺口现成命令但不输出双阻断合并序列行。
+全文：.sillyspec/changes/archive/2026-12-17-worktree-pitfall-closeout/requirements.md#FR-02
+最近确认：4f3b24e863e49c8e144303f9c63f79eab1c815e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-worktree-pitfall-closeout:flow:测试绑定FR-02
+  tests: test/flow-done-acceptance-gate.test.mjs「⑦e 双阻断：现成提交命令 + 合并处置序列一次给全（首跑即终跑素材）」 | test/flow-done-preflight.test.mjs「① dirty 命中：实测未启动 + 一次报全 + 零子步新增标记」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-worktree-pitfall-closeout
+  status: active
+
+## FR-core-engine-393 verify-postcheck skipped 原因首句含未实测警示，checkpoint.js 无真实 NUL 字节按文本处理，测试绿
+变更：2026-12-17-worktree-pitfall-closeout
+状态：active
+摘要：收口回执跳过行；checkpoint 影子存档
+场景正文：
+- 场景：收口回执跳过行 — Given 本仓 test_strategy 触发 skipped 或 evidence-auto 跳过／When flow done 渲染回执的 test: skippe
+- 场景：checkpoint 影子存档 — Given 工作区变动触发 task tick 影子存档／When 读取 src/checkpoint.js 并执行快照／Then 文件为纯文本（无 NUL 字节）、行为与
+全文：.sillyspec/changes/archive/2026-12-17-worktree-pitfall-closeout/requirements.md#FR-03
+最近确认：4f3b24e863e49c8e144303f9c63f79eab1c815e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-worktree-pitfall-closeout:flow:测试绑定FR-03
+  tests: test/checkpoint-tick-scope.test.mjs「C3 tracked-under-ignored：忽略目录下已跟踪文件的修改入快照（add -f，不再 git-error 跳过）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-worktree-pitfall-closeout
+  status: active
+
+## FR-core-engine-394 target_files 首尾对称引号剥除放行、反引号/内部引号仍 invalid，plan-target-files 测试可加载且 75/75 通过，改动不夹带并行会话脏面
+变更：2026-12-17-worktree-pitfall-closeout
+状态：active
+摘要：脚本化卡片引号形态；严格口径保留与测试可加载
+场景正文：
+- 场景：脚本化卡片引号形态 — Given 脚本化生成的 task 卡以 `'NEW:src/x.ts'`、双引号包裹或 `NEW:` 后带引号形态书写 target_files／When plan 解析
+- 场景：严格口径保留与测试可加载 — Given target_files 含反引号、内部引号或不对称引号／When parseTargetFiles／Then 仍记 invalid；Given 既有失效导入已
+全文：.sillyspec/changes/archive/2026-12-17-worktree-pitfall-closeout/requirements.md#FR-04
+最近确认：4f3b24e863e49c8e144303f9c63f79eab1c815e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-17-worktree-pitfall-closeout:flow:测试绑定FR-04
+  tests: test/plan-target-files.test.mjs「A6 引号新语义 + B2 内部引号非法样例 + 全套 75/75 通过」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-17-worktree-pitfall-closeout
+  status: active
