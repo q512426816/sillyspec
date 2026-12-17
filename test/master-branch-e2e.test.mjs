@@ -175,6 +175,7 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     assert.equal(r.json.ok, true, JSON.stringify(r.json.errors || r.json))
     const b = r.json.branches[0]
     assert.ok(b.behindMain >= 1); assert.ok(b.diverged)
+    assert.ok(Array.isArray(b.replayed) && b.replayed.length >= 1, 'sync-main 输出 replayed 在场')
     assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', BR]), '', '重放后仍无 merge commit')
     assert.equal(gitStrict(repo.cwd, ['merge-base', '--is-ancestor', mHead, b.tip]) === '', true)
     const mb2 = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
@@ -294,6 +295,7 @@ test('E2E-C（master 默认分支全链路）：branch create → apply --target
     assert.equal(r.json.ok, true, JSON.stringify(r.json.errors || r.json))
     const b = r.json.branches[0]
     assert.ok(b.behindMain >= 1)
+    assert.ok(Array.isArray(b.replayed) && b.replayed.length >= 1, 'sync-main 输出 replayed 在场')
     assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', BR]), '', '重放后无 merge commit')
     assert.equal(gitStrict(repo.cwd, ['merge-base', '--is-ancestor', mHead, b.tip]) === '', true)
     jointJson(repo, { mainHead: mHead, tip: b.tip })
