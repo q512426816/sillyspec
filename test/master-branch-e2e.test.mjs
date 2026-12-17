@@ -123,8 +123,12 @@ function jointJson(repo, { mainHead, tip, extraRepoSha = null, mainHeadSilly = n
 test('E2E-A（main 默认分支）：branch create → apply --target-branch（主仓零触碰）→ sync-base → sync-main → merge-to-main 四元组 → drop --force', () => {
   const repo = initRepo('t2-e2e-main-')
   try {
-    writeParent(repo)
+    writeParent(repo, [C1, C2], [{ from: C1.id, to: C2.id, phase: 'execute' }])
     writeChild(repo, C1)
+    writeChild(repo, C2)
+    writeFileSync(join(repo.specBase, 'changes', PARENT, 'master-repos.json'), JSON.stringify({
+      schemaVersion: 1, project: PROJECT, parentId: PARENT, bootstrapDirect: [], childRepos: { [C1.id]: ['main'], [C2.id]: ['main'] },
+    }, null, 2))
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -182,6 +186,17 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     assert.equal(r.status, 0, r.stdout + r.stderr)
     const cSnap = r.json.children.find((c) => c.id === C1.id)
     assert.equal(cSnap.codeAvailable, true, 'status 可读 + codeAvailable')
+    // T18 信号：sync-main 重映射后，未再 sync-base 的下游树（U）基线不含新 integrated commit → codeAvailable=false
+    const uSnap = r.json.children.find((c) => c.id === C2.id)
+    assert.equal(uSnap.codeAvailable, false, '未 sync-base 旧树 codeAvailable=false（T18 信号）')
+    // 下游树 sync-base 到新 tip 后 → codeAvailable=true（integrated 路径）
+    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.merged, true)
+    r = runCli(repo, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const uSnap2 = r.json.children.find((c) => c.id === C2.id)
+    assert.equal(uSnap2.codeAvailable, true, 'sync-base 后下游 codeAvailable=true（integrated 路径）')
     // 旧 joint 缺四元组 → merge-to-main fail-closed
     jointJson(repo, { dropFourTuple: true })
     r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
@@ -248,4 +263,51 @@ test('E2E-B（master 默认分支 + 多仓）：branch create → main 推进会
     r = runCli(repo, ['overlap'])
     assert.equal(r.status, 0); assert.match(r.stdout, /无 target-file 声明重叠|个文件被多个活跃变更声明/)
   } finally { cleanup(repo); cleanup(cross) }
+})
+
+test('E2E-C（master 默认分支全链路）：branch create → apply --target-branch → sync-base → sync-main → merge-to-main → drop', () => {
+  const repo = initRepo('t2-e2e-master-full-', 'master')
+  try {
+    writeParent(repo)
+    writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.branches[0].name, BR)
+    const wt1 = makeChildWorktree(repo, C1, base)
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true)
+    const applyCommit = r.json.commit
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', `${BR}^`]), base, '集成分支单父提交')
+    assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', BR]), '', '集成分支无 merge commit')
+    const wt2 = makeChildWorktree(repo, C2, base, { edit: null })
+    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.merged, true); assert.equal(r.json.codeAvailable, true)
+    assert.equal(r.json.syncedFrom.tip, applyCommit)
+    // master（默认分支）推进 → sync-main 线性重放
+    writeFileSync(join(repo.cwd, 'advance.txt'), 'adv\n'); gitStrict(repo.cwd, ['add', 'advance.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'advance master'])
+    const mHead = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true, JSON.stringify(r.json.errors || r.json))
+    const b = r.json.branches[0]
+    assert.ok(b.behindMain >= 1)
+    assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', BR]), '', '重放后无 merge commit')
+    assert.equal(gitStrict(repo.cwd, ['merge-base', '--is-ancestor', mHead, b.tip]) === '', true)
+    jointJson(repo, { mainHead: mHead, tip: b.tip })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true); assert.equal(r.json.merged[0].status, 'merged')
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', '--abbrev-ref', 'HEAD']), 'master')
+    assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', 'master']), '', 'master 无 merge commit')
+    assert.equal(gitStrict(repo.cwd, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 2, '单父提交')
+    assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered')
+    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--force', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.json.dropped[0].tag, /^sillyspec-drop-.*-main-\d{8}T\d{6}Z$/)
+    assert.equal(gitExec(repo.cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR}`]), '', '分支已删')
+    void wt1; void wt2
+  } finally { cleanup(repo) }
 })

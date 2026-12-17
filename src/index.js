@@ -3927,7 +3927,7 @@ SillySpec worktree — git worktree 隔离管理
         }
         case 'meta': {
           if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree meta <change-name>');
+            console.error('❌ 用法: sillyspec worktree meta <change-name> [--set-base <rev>]');
             process.exit(1);
           }
           // --set-base <rev>：显式改写基线锚点（坑 2026-11-23-worktree-basehash-codefirst 建议③）
