@@ -132,6 +132,14 @@ export function reconcileContract({ designText, anchor, cwd }) {
 
     // 删除 / 改签名：排除面全仓 grep（改签名试两种形态：原样与去空白——调用方书写带不带空格都能命中）
     if (kind === '改签名') {
+      // 坑 2026-12-15-contract-check-rename-type-false-positive：无参数签名的裸类型名
+      // （单符号、无 `()`、无 `old → new` 新旧对）多为同名类型扩可选字段——旧形态 grep
+      // 必命中定义/引用本身而恒保 drift 阻断收口；转 manual 交人判，不再按旧形态 grep。
+      const _bareTypeOnly = !syms.newSymbol && !/[()]/.test(String(syms.symbol || ''))
+      if (_bareTypeOnly) {
+        items.push(manualItem(kind, rest, '裸类型名改签名（无参数签名且无新旧符号对）不做旧形态 grep 判定——同名类型扩字段等请人工确认'))
+        continue
+      }
       const variants = [...new Set([syms.symbol, syms.symbol.replace(/\s+/g, '')])]
       const results = variants.map((v) => gitGrep(cwd, v, GREP_EXCLUDES))
       const failed = results.find((g) => !g.ok)

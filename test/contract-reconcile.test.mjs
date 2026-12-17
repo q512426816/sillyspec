@@ -116,6 +116,21 @@ test('改签名判定：旧形态残留 → drift', () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('改签名裸类型名：无参数签名单符号转 manual 不做旧形态 grep（2026-12-15 坑）', () => {
+  const { dir, git } = mkRepo()
+  writeFileSync(join(dir, 'types.ts'),
+    'export interface SubagentTaskSnapshotInfo { startedAt: number | null }\nexport const x: SubagentTaskSnapshotInfo = { startedAt: null }\n')
+  git(['add', '.'])
+  const r = reconcileContract({
+    designText: designWith('- 改签名 `SubagentTaskSnapshotInfo` @types.ts（新增 startedAt: number | null）'),
+    anchor: ANCHOR_NEW,
+    cwd: dir,
+  })
+  assert.equal(r.items[0].verdict, 'manual')
+  assert.ok(r.items[0].note.includes('裸类型名'), `note 标明裸类型名（实际: ${r.items[0].note}）`)
+  rmSync(dir, { recursive: true, force: true })
+})
+
 test('行为行 → manual 并入验收清单', () => {
   const { dir } = mkRepo()
   const r = reconcileContract({ designText: designWith('- 行为：注册组宿主 sessionId=null 不清空树'), anchor: ANCHOR_NEW, cwd: dir })
