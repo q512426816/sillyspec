@@ -2578,9 +2578,13 @@ export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = nul
     // 此前配置 skip 实际仍跑全量，本版本起真跳过）。
     // evidence-auto→skip：测试不在推荐组合内（module-impact.md 无行为类影响），
     // reason 附推荐依据与否决路径。
+    // 未实测警示前置首句（坑 2026-12-11-sillyspec-flow-tool-feedback 第 3 项）：收口回执的
+    // skipped 行只取 reason 首句（flow.js fmt split('。')[0]）——旧版「不含测试客观核验」在
+    // 第二句被截掉，回执只见「配置跳过」字样，审计面易误读为测试已验证。警示并入首句后
+    // 「test: skipped — 跳过原因：…⚠️ 未实测…」直达可见。
     const reason = rawStrategy === 'skip'
-      ? '测试已按 test_strategy=skip 配置跳过（D-005@v2 兑现声明语义：不回退全量 commands.test）。⚠️ 行为变化提示（R-07）：此前配置 skip 实际仍跑全量，本版本起真跳过——本次 verify 结论不含测试客观核验；如需恢复实测，把 local.yaml 的 test_strategy 改回 full。'
-      : `测试已按 test_strategy=evidence-auto 推荐跳过：${evidenceAuto && evidenceAuto.summary ? evidenceAuto.summary : 'module-impact.md 判定无行为类影响'}。本次 verify 结论不含测试客观核验。`
+      ? '测试已按 test_strategy=skip 配置跳过——⚠️ 未实测（配置跳过）：本次收口不含测试客观核验，测试未跑≠测试通过（D-005@v2 兑现声明语义：不回退全量 commands.test）。⚠️ 行为变化提示（R-07）：此前配置 skip 实际仍跑全量，本版本起真跳过；如需恢复实测，把 local.yaml 的 test_strategy 改回 full。'
+      : `测试已按 test_strategy=evidence-auto 推荐跳过：${evidenceAuto && evidenceAuto.summary ? evidenceAuto.summary : 'module-impact.md 判定无行为类影响'}——⚠️ 未实测：本次收口不含测试客观核验，测试未跑≠测试通过。`
     mainResult = {
       status: 'skipped',
       command: null,
