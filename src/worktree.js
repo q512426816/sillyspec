@@ -722,6 +722,52 @@ export class WorktreeManager {
   }
 
   /**
+   * 显式改写 worktree 基线锚点（坑 2026-11-23-worktree-basehash-codefirst-evidence-false-negative
+   * 建议③）。code-first 场景（实现先落 main 再启动 run execute）baseHash 记的是「execute 启动
+   * 时刻」而非「变更起点」——gate execute 的 evidence 检查假阴性（base..head 零差异被拦）。
+   * 本方法把 baseHash 与 actualBaseHash 一起改到指定提交，替代手改 meta.json 的规避
+   * （写前留 .bak-set-base-<ts> 备份，原子写防并发读半截）。
+   * 护栏：rev 须可解析为 commit 且是 worktree 分支 HEAD 的祖先或相等（base=起点的语义；
+   * 非祖先会把 diff/gate/derive 全链窗口反过来，拒改 fail-closed）。
+   * @param {string} changeName
+   * @param {string} rev 待设基线（commit-ish，建议=首个实现提交的父提交）
+   * @returns {{ baseHash: string, previousBaseHash: string, backupPath: string }}
+   * @throws {Error} meta 不存在 / rev 不可解析 / 非 worktree 分支 HEAD 祖先
+   */
+  setBase(changeName, rev) {
+    const name = validateChangeName(changeName);
+    const meta = this.getMeta(name);
+    if (!meta) throw new Error(`未找到 worktree meta: ${name}（可能未创建或已被清理）`);
+    const target = String(rev || '').trim();
+    if (!target) throw new Error('--set-base 缺参数：sillyspec worktree meta <change> --set-base <rev>');
+    const sha = gitQuiet(this.cwd, ['rev-parse', '--verify', `${target}^{commit}`]);
+    if (!sha || !/^[0-9a-f]{40}$/i.test(sha.trim())) {
+      throw new Error(`--set-base 不可解析为提交：${target}（在主仓 ${this.cwd}）`);
+    }
+    const newBase = sha.trim();
+    if (meta.branch) {
+      const tip = gitQuiet(this.cwd, ['rev-parse', '--verify', `${meta.branch}`]);
+      const branchTip = tip ? tip.trim() : '';
+      if (branchTip && newBase !== branchTip) {
+        let isAncestor = false;
+        try { git(this.cwd, ['merge-base', '--is-ancestor', newBase, branchTip], { timeout: 30000 }); isAncestor = true } catch { isAncestor = false }
+        if (!isAncestor) {
+          throw new Error(`--set-base ${target}（${newBase.slice(0, 10)}）不是 worktree 分支 ${meta.branch} HEAD 的祖先——基线=变更起点必须先于分支内容（code-first 回退到首个实现提交的父提交）`);
+        }
+      }
+    }
+    const metaPath = join(this.getWorktreePath(name), META_FILE);
+    const backupPath = `${metaPath}.bak-set-base-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    copyFileSync(metaPath, backupPath);
+    const previousBaseHash = String(meta.baseHash || '');
+    meta.baseHash = newBase;
+    meta.actualBaseHash = newBase;
+    meta.baseHashRewrittenAt = new Date().toISOString();
+    writeMetaAtomic(metaPath, meta);
+    return { baseHash: newBase, previousBaseHash, backupPath };
+  }
+
+  /**
    * 确保 worktree 存在（幂等入口，2026-10-21-brainstorm-proto-worktree）
    * 头脑风暴原型协议的复用语义收敛点：变更 key 已出后可先 create（或 native 复用），
    * 后续 run execute 再走本入口——meta 已登记即复用，不重建不重新 overlay。

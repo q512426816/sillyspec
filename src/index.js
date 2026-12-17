@@ -3520,7 +3520,7 @@ SillySpec worktree — git worktree 隔离管理
   sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）
   sillyspec worktree diff <change-name> [--base <commit>]      查看 worktree 相对 base 的变更
   sillyspec worktree list                                      列出所有活跃 worktree
-  sillyspec worktree meta <change-name>                        读取 worktree meta.json
+  sillyspec worktree meta <change-name> [--set-base <rev>]     读取 worktree meta.json / 显式改写基线锚点（code-first 起点回退）
   sillyspec worktree cleanup <change-name> [--force] [--takeover]   强制清理 worktree（受所有权护栏约束：他人活跃 change 拒绝，--takeover 显式接管）
   sillyspec worktree doctor [--fix] [--stale-hours N] [--change <name>]   健康检查 + 修复（--change 仅扫指定 change）
 
@@ -3839,8 +3839,27 @@ SillySpec worktree — git worktree 隔离管理
         }
         case 'meta': {
           if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree meta <change-name>');
+            console.error('❌ 用法: sillyspec worktree meta <change-name> [--set-base <rev>]');
             process.exit(1);
+          }
+          // --set-base <rev>：显式改写基线锚点（坑 2026-11-23-worktree-basehash-codefirst 建议③）
+          const sbIdx = filteredArgs.indexOf('--set-base');
+          if (sbIdx !== -1) {
+            const sbRev = filteredArgs[sbIdx + 1];
+            if (!sbRev || sbRev.startsWith('-')) {
+              console.error('❌ 用法: sillyspec worktree meta <change-name> --set-base <rev>（rev 建议=首个实现提交的父提交）');
+              process.exit(1);
+            }
+            try {
+              const r = wm.setBase(wtName, sbRev);
+              console.log(`✅ 基线已改写: ${String(r.previousBaseHash).slice(0, 10) || '(空)'} → ${r.baseHash.slice(0, 10)}`);
+              console.log(`   备份: ${r.backupPath}`);
+              console.log(`   baseHash 与 actualBaseHash 已同步更新；evidence/diff/gate 窗口自此以新基线计算`);
+            } catch (e) {
+              console.error(`❌ --set-base 失败：${e.message}`);
+              process.exit(1);
+            }
+            break;
           }
           const meta = wm.getMeta(wtName);
           if (!meta) {
