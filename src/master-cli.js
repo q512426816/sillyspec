@@ -22,6 +22,7 @@ import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
 import { withMainRepoLock } from './worktree-apply.js'
 import { WorktreeManager } from './worktree.js'
 import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
+import { masterBranchPath, loadMasterBranch, writeMasterBranch, syncMain, mergeToMain, dropBranch, syncChildrenBases } from './master-branch-ops.js'
 
 /** 集成分支物理名命名空间（D-002@v3；供 T2 复用）。 */
 export const MASTER_INTEGRATION_PREFIX = 'sillyspec/master/'
@@ -585,20 +586,9 @@ function codedError(code, message) {
   return e
 }
 
-function masterBranchPath(parentDir) { return join(parentDir, 'master-branch.json') }
-
-function loadMasterBranch(parentDir, parentId) {
-  const p = masterBranchPath(parentDir)
-  if (!existsSync(p)) return { schemaVersion: 1, parent: parentId, branches: [], lastJoint: null }
-  const j = readJsonSafe(p)
-  if (!isPlainObject(j) || !Array.isArray(j.branches)) throw codedError('master_branch_corrupted', `master-branch.json 损坏：${p}`)
-  if (!j.parent) j.parent = parentId
-  return j
-}
-
-function writeMasterBranch(parentDir, data) {
-  writeFileSync(masterBranchPath(parentDir), JSON.stringify(data, null, 2) + '\n')
-}
+// 账本 helpers（masterBranchPath / loadMasterBranch / writeMasterBranch）自本文件迁出至
+// master-branch-ops.js 共享（T2 2026-12-16-sillyspec-worktree-target-branch task-01，D-003@v1 字段分工：
+// T1 写 base/baseBindings/归属，T2 写 integrated[]/lastMerge/lastJoint；schema 不变）。
 
 function sha256OfBuf(buf) { return createHash('sha256').update(buf).digest('hex') }
 
@@ -951,6 +941,8 @@ function handleRepoBranch({ specBase, repoKey, repoRoot, parentId, summary, chil
     owned: true,
     baseOrphaned: record.baseOrphaned,
     baseBindings: record.baseBindings,
+    // T2 task-04（R10-g-T2 / D-014@v1）：branch create 输出集成分支相对默认分支的 behindMain/diverged
+    ...(defHead ? (() => { const behind = Number(gitOut(repoRoot, ['rev-list', '--count', `${name}..${defBranch}`]) || 0); const ahead = Number(gitOut(repoRoot, ['rev-list', '--count', `${defBranch}..${name}`]) || 0); return { behindMain: behind, diverged: behind > 0 && ahead > 0 } })() : {}),
     ...(record.baseHistory.length ? { baseHistory: record.baseHistory } : {}),
     ...(rebind ? { rebind: rebindMode } : {}),
     ...(unresolvedOut.length ? { unresolved: unresolvedOut } : {}),
@@ -1199,9 +1191,8 @@ async function startChildCore(parsed, childDirName, ctx) {
   if (declared && declared !== repoKey) {
     return await reject('repo_declaration_conflict', `子包 design.md frontmatter repo: ${declared} 与 master-repos.json 登记 ${repoKey} 不一致`)
   }
-  if (repoKey !== 'main') {
-    return await reject('cross_repo_child_unsupported', '跨仓子包建树/apply 由 T2 worktree-target-branch 承接（v1 不建树）')
-  }
+  // T2 task-04（R10-c-T2）：跨仓子包（repoKey ≠ main）不再拒绝——建树仓 = 目标仓 R′，以 R′ 集成分支 tip
+  // 为基线在 R′ 建 `<child>--<repoKey>` 树（clean baseline）；进度/任务书仍在本仓 MASTER 账本。
   // 准入：runMasterAdmission child-start 同源
   const adm = await runMasterAdmission({ cwd: ctx.dir, specBase, changeName: childDirName, action: 'child-start', phase: 'brainstorm' })
   if (!adm.managed || !adm.allowed) {
@@ -1259,31 +1250,33 @@ async function startChildCore(parsed, childDirName, ctx) {
   if (!fresh || !fresh.active || fresh.active.revision !== active.revision || fresh.active.digest !== active.digest) {
     return await reject('revision_changed_during_generation', '任务书生成期间 active revision/digest 发生变化——作废重提（不建树）')
   }
-  // 建树：clean baseline（D-010@v1）
-  const wm = new WorktreeManager({ cwd: ctx.dir })
-  const existingMeta = wm.getMeta(childDirName)
+  // 建树：clean baseline（D-010@v1）——跨仓子包在建树仓 R′ 建 `<child>--<repoKey>` 树（R10-c-T2 / D-014@v1）
+  const wmCwd = repoRoots[repoKey] || ctx.dir
+  const wmName = repoKey === 'main' ? childDirName : `${childDirName}--${repoKey}`
+  const wm = new WorktreeManager({ cwd: wmCwd })
+  const existingMeta = wm.getMeta(wmName)
   let worktreeInfo
   if (existingMeta) {
-    const okBase = existingMeta.baseBranch === branchName && existingMeta.baselineCommit === null && isAncestor(ctx.dir, existingMeta.baseHash, tip)
+    const okBase = existingMeta.baseBranch === branchName && existingMeta.baselineCommit === null && isAncestor(wmCwd, existingMeta.baseHash, tip)
     if (!okBase) {
       return await reject('existing_tree_not_clean', '现有树不是 clean baseline 或基线已漂移，请重建（不静默复用）')
     }
-    worktreeInfo = { path: existingMeta.worktreePath, branch: existingMeta.branch, base: branchName, baselineCommit: null, reused: true }
+    worktreeInfo = { path: existingMeta.worktreePath, branch: existingMeta.branch, base: branchName, baselineCommit: null, reused: true, ...(repoKey !== 'main' ? { repo: repoKey } : {}) }
   } else {
-    const leftover = gitOut(ctx.dir, ['rev-parse', '--verify', '--quiet', `refs/heads/sillyspec/${childDirName}`])
+    const leftover = gitOut(wmCwd, ['rev-parse', '--verify', '--quiet', `refs/heads/sillyspec/${wmName}`])
     if (leftover) {
-      return await reject('leftover_branch_conflict', `遗留同名分支 sillyspec/${childDirName} 存在而树不存在——fail-closed：确认作废后 git branch -D，或显式走 adopt 路径`)
+      return await reject('leftover_branch_conflict', `遗留同名分支 sillyspec/${wmName} 存在而树不存在——fail-closed：确认作废后 git branch -D，或显式走 adopt 路径`)
     }
     try {
-      wm.create(childDirName, { base: branchName, cleanBaseline: true })
+      wm.create(wmName, { base: branchName, cleanBaseline: true })
     } catch (e) {
       return await reject('worktree_create_failed', e.message)
     }
-    const meta = wm.getMeta(childDirName)
+    const meta = wm.getMeta(wmName)
     if (!meta || meta.baselineCommit !== null || !Array.isArray(meta.baselineFiles) || meta.baselineFiles.length !== 0 || meta.baseHash !== tip) {
       return await reject('clean_baseline_selfcheck_failed', `clean baseline 自检失败：${JSON.stringify({ baselineCommit: meta && meta.baselineCommit, baselineFiles: meta && meta.baselineFiles, baseHash: meta && meta.baseHash })}`)
     }
-    worktreeInfo = { path: meta.worktreePath, branch: meta.branch, base: branchName, baselineCommit: null, reused: false }
+    worktreeInfo = { path: meta.worktreePath, branch: meta.branch, base: branchName, baselineCommit: null, reused: false, ...(repoKey !== 'main' ? { repo: repoKey } : {}) }
   }
   const ci = summary.children.find((c) => c.dir === childDirName)
   let lifecycle = 'in_progress'
@@ -1338,6 +1331,13 @@ function parseMasterArgs(args) {
       if (!v || v.startsWith('-')) { out.errors.push('--attest-answer 缺少值'); break }
       out.flags.attestAnswer = v; i++; continue
     }
+    if (a === '--force') { out.flags.force = true; continue }
+    if (a === '--child') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--child 缺少值'); break }
+      if (!Array.isArray(out.flags.children)) out.flags.children = []
+      out.flags.children.push(v); i++; continue
+    }
     if (a.startsWith('-')) { out.errors.push(`未知参数 ${a}`); break }
     out.positionals.push(a)
   }
@@ -1383,6 +1383,71 @@ async function runStatusCommand(args, ctx) {
   return 0
 }
 
+// ── T2 task-04：branch sync-main|merge-to-main|drop 与 sync-children-bases 分发 ─────────────
+
+async function branchOpsCommand(sub, args, ctx) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master branch ${sub} 参数错误：${e}`)
+    return 1
+  }
+  const specBase = ctx.specBase
+  let parentId
+  try { parentId = parsed.change || resolveParentId({ explicit: null, specBase }) } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  let result
+  try {
+    if (sub === 'sync-main') result = await syncMain({ cwd: ctx.dir, specBase, parentId, repoKey: parsed.flags.repo || null })
+    else if (sub === 'merge-to-main') result = await mergeToMain({ cwd: ctx.dir, specBase, parentId, repoKey: parsed.flags.repo || null })
+    else if (sub === 'drop') result = await dropBranch({ cwd: ctx.dir, specBase, parentId, repoKey: parsed.flags.repo || null, force: Boolean(parsed.flags.force) })
+    else { console.error(`❌ 未知 master branch 子命令：${sub}`); return 1 }
+  } catch (e) {
+    console.error(`❌ master branch ${sub} 失败：${e && e.message ? e.message : e}`)
+    return 1
+  }
+  const asJson = parsed.json || ctx.json === true
+  if (asJson) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  } else if (sub === 'sync-main') {
+    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${b.noop ? ' noop' : ''}${b.fastForward ? ' fastForward' : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
+    for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+    for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
+  } else if (sub === 'merge-to-main') {
+    for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}`)
+    for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+    if (result.mergeBaseDrifted) console.log('⚠️  mergeBaseDrifted: main HEAD 已推进（相对 joint-acceptance 记录）——须重 sync-main + 重跑联验（T17）')
+    for (const p of result.partialMerge || []) console.log(`   partialMerge ${p.repo}: ${p.status}`)
+    for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
+  } else if (sub === 'drop') {
+    for (const d of result.dropped || []) console.log(`✅ dropped ${d.repo}${d.tag ? ` (tag ${d.tag})` : ''}`)
+    for (const r of result.refused || []) console.error(`🚫 refused ${r.repo}: ${r.reason}`)
+    for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+    for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
+  }
+  return result.ok ? 0 : 1
+}
+
+async function syncChildrenBasesCommand(args, ctx) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master sync-children-bases 参数错误：${e}`)
+    return 1
+  }
+  const specBase = ctx.specBase
+  let parentId
+  try { parentId = parsed.change || resolveParentId({ explicit: null, specBase }) } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  const result = await syncChildrenBases({ cwd: ctx.dir, specBase, parentId, childIds: Array.isArray(parsed.flags.children) ? parsed.flags.children : null })
+  const asJson = parsed.json || ctx.json === true
+  if (asJson) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  } else {
+    for (const c of result.children || []) {
+      console.log(`${c.childId || c.childDir}: ${c.merged ? `merged syncedFrom=${String(c.syncedFrom?.tip || '').slice(0, 8)}` : `failed${Array.isArray(c.conflicts) && c.conflicts.length ? ` conflicts=${c.conflicts.join(',')}` : ''}${c.error ? ` ${c.error}` : ''}`}`)
+    }
+    for (const e of result.errors || []) console.error(`❌ ${e.childId || ''} [${e.code}] ${e.message}`)
+  }
+  return result.ok ? 0 : 1
+}
+
 /**
  * `sillyspec master ...` 入口（由 src/index.js `case 'master'` 调用）。
  * @param {{ args?: string[], dir?: string, specDir?: string|null, json?: boolean }} opts
@@ -1394,9 +1459,11 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
   const specBase = resolveSpecDir(cwd, { specDir })
   const ctx = { dir: cwd, specDir, specBase, json: Boolean(json) }
   if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
-    console.log('用法: sillyspec master <status|branch create|start-child> [options]')
+    console.log('用法: sillyspec master <status|branch|start-child|sync-children-bases> [options]')
     console.log('  master status [--change <父包>] [--json] [--push]')
     console.log('  master branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>]')
+    console.log('  master branch sync-main|merge-to-main|drop --change <父包> [--repo <key>] [--force] [--json]')
+    console.log('  master sync-children-bases --change <父包> [--child <id>…] [--json]')
     console.log('  master start-child <child> [--json]')
     return 0
   }
@@ -1404,11 +1471,14 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
     return await runStatusCommand(args.slice(1), ctx)
   }
   if (sub === 'branch') {
-    if (args[1] !== 'create') {
-      console.error('❌ 用法: sillyspec master branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--json]')
-      return 1
-    }
-    return await branchCreateCommand(args.slice(2), ctx)
+    const bsub = args[1]
+    if (bsub === 'create') return await branchCreateCommand(args.slice(2), ctx)
+    if (bsub === 'sync-main' || bsub === 'merge-to-main' || bsub === 'drop') return await branchOpsCommand(bsub, args.slice(2), ctx)
+    console.error('❌ 用法: sillyspec master branch <create|sync-main|merge-to-main|drop> --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--force] [--json]')
+    return 1
+  }
+  if (sub === 'sync-children-bases') {
+    return await syncChildrenBasesCommand(args.slice(1), ctx)
   }
   if (sub === 'start-child') {
     return await startChildCommand(args.slice(1), ctx)

@@ -1048,6 +1048,25 @@ export async function acceptJoint(parentId, revision, digest, evidenceRefs = {},
         if (old.current) history = [...history, old.current]
       }
       const acceptedAt = now()
+      // T2 2026-12-16-sillyspec-worktree-target-branch D-012@v1（父包 D-028@v1）：四元组——merge-to-main 互斥重验的锚点。
+      // mainHeadAtJoint / integrationTipAtJoint 多仓按 repo 分桶（来源 evidenceRefs.branchAnchors，缺省空对象兼容旧调用）；
+      // childDeliveryRounds 由 normalizedChildren 派生；evidenceRefs = QA + 报告 + 设计依据 + 子包证据按 path 聚合去重。
+      const anchors = Array.isArray(evidenceRefs.branchAnchors) ? evidenceRefs.branchAnchors.filter((a) => a && typeof a.repo === 'string' && a.repo) : []
+      const mainHeadAtJoint = {}
+      const integrationTipAtJoint = {}
+      for (const a of anchors) {
+        if (typeof a.mainHead === 'string' && a.mainHead) mainHeadAtJoint[a.repo] = a.mainHead
+        if (typeof a.integrationTip === 'string' && a.integrationTip) integrationTipAtJoint[a.repo] = a.integrationTip
+      }
+      const evidenceRefsAll = []
+      const pushRef = (r) => {
+        if (!r || typeof r.path !== 'string' || !r.path) return
+        if (!evidenceRefsAll.some((x) => x.path === r.path)) evidenceRefsAll.push({ path: r.path, sha256: r.sha256 })
+      }
+      pushRef({ path: qaCheck.path, sha256: qaCheck.sha256 })
+      for (const r of reportChecks) pushRef(r)
+      for (const r of basisChecks) pushRef(r)
+      for (const cd of normalizedChildren) for (const r of cd.evidenceRefs) pushRef(r)
       const current = {
         revision, digest, acceptedAt,
         parentQaRef: qaCheck.path, parentQaSha256: qaCheck.sha256,
@@ -1055,6 +1074,10 @@ export async function acceptJoint(parentId, revision, digest, evidenceRefs = {},
         ...(basisChecks.length ? { designBasisRefs: basisChecks } : {}),
         childDeliveries: normalizedChildren,
         verdict: { ok: true, status: 'accepted', requiredChildren: required.length, deliveredChildren: normalizedChildren.length, checkedAt: acceptedAt },
+        // T2 D-012@v1 四元组（向后兼容：schemaVersion 仍 1；读侧缺失即 fail-closed）
+        mainHeadAtJoint, integrationTipAtJoint,
+        childDeliveryRounds: normalizedChildren.map((c) => ({ childId: c.childId, deliveryRoundId: c.deliveryRoundId })),
+        evidenceRefs: evidenceRefsAll,
       }
       const next = { schemaVersion: 1, project, parentId, current, history }
       writeAtomicSync(jointPath, JSON.stringify(next, null, 2) + '\n')
@@ -1172,7 +1195,63 @@ export async function collectAndAcceptJoint({ cwd, specBase, parentId, changeDir
     childDeliveries.push(buildChildDeliveryEvidence(sb, c, summary.active))
   }
   const ev = { project: masterProject, parentQaRef, parentQaSha256, acceptanceReportRefs: disc.reports.map(({ path, sha256 }) => ({ path, sha256 })), designBasisRefs: disc.designBasisRefs, childDeliveries }
-  return await acceptJoint(parentId, summary.active.revision, summary.active.digest, ev, ctx)
+  // T2 D-012@v1：采集四元组锚（master-branch.json 各仓集成分支 tip + 各仓默认分支 HEAD）；无账本/仓不可达 → 空锚（merge-to-main 读侧 fail-closed）
+  ev.branchAnchors = await collectBranchAnchors({ cwd: ctx.cwd, specBase: sb, parentId, changeDir: pDir })
+  const accepted = await acceptJoint(parentId, summary.active.revision, summary.active.digest, ev, ctx)
+  if (accepted.ok) await writeLastJointAfterAccept({ cwd: ctx.cwd, specBase: sb, parentId, changeDir: pDir, anchors: ev.branchAnchors, acceptedAt: accepted.current?.acceptedAt })
+  return accepted
+}
+
+/**
+ * T2 D-012@v1：按 master-branch.json 已登记仓集合采集四元组锚——每仓 { repo, branch, mainHead（默认分支 HEAD）, integrationTip }。
+ * 仓根解析与 master-cli.js loadRepoRoots 同口径（main=cwd；其余按 local.yaml repos 注册表，相对路径以 specBase 为基）。
+ * 无 master-branch.json / 仓不可达 → 返回 []（不抛；merge-to-main 读侧对缺仓键 fail-closed）。
+ */
+async function collectBranchAnchors({ cwd, specBase, parentId, changeDir }) {
+  const anchors = []
+  try {
+    const { loadMasterBranch, gitOut, resolveDefaultBranch } = await import('./master-branch-ops.js')
+    const pDir = changeDir || join(specBase, 'changes', parentId)
+    const mb = loadMasterBranch(pDir, parentId)
+    if (!Array.isArray(mb.branches) || mb.branches.length === 0) return anchors
+    const roots = { main: resolve(cwd || dirname(specBase)) }
+    try {
+      const { parseRepoRegistry } = await import('./stages/plan-postcheck.js')
+      const reg = parseRepoRegistry(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
+      if (reg && typeof reg.forEach === 'function') {
+        for (const [key, p] of reg.entries()) {
+          if (!key || typeof p !== 'string' || !p) continue
+          roots[key] = isAbsolute(p) ? resolve(p) : resolve(dirname(specBase), p)
+        }
+      }
+    } catch { /* local.yaml 解析失败按无注册仓（fail-soft；该仓锚缺席由读侧 fail-closed） */ }
+    for (const b of mb.branches) {
+      if (!b || typeof b.repo !== 'string') continue
+      const root = roots[b.repo]
+      if (!root) continue
+      const defBranch = resolveDefaultBranch(root)
+      const mainHead = defBranch ? gitOut(root, ['rev-parse', '--verify', `refs/heads/${defBranch}`]) : null
+      const integrationTip = b.name ? gitOut(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${b.name}`]) : null
+      anchors.push({ repo: b.repo, branch: b.name || null, mainHead: mainHead || null, integrationTip: integrationTip || null })
+    }
+  } catch { /* 无账本/读账本失败 → 空锚（不阻断联验落盘） */ }
+  return anchors
+}
+
+/**
+ * T2 D-012@v1：acceptJoint 成功返回（master 锁已释放）后在主仓锁内写 master-branch.json.lastJoint
+ * = { tip: {[repo]: 集成分支 tip}, acceptedAt }（锁不嵌套；只写 lastJoint，D-003@v1）。失败只 warn 不回滚联验。
+ */
+async function writeLastJointAfterAccept({ cwd, specBase, parentId, changeDir, anchors, acceptedAt }) {
+  try {
+    const pDir = changeDir || join(specBase, 'changes', parentId)
+    const [{ withMainRepoLock }, { loadMasterBranch, writeMasterBranch }] = await Promise.all([import('./worktree-apply.js'), import('./master-branch-ops.js')])
+    await withMainRepoLock(cwd || dirname(specBase), parentId, 'master-last-joint', () => {
+      const mb = loadMasterBranch(pDir, parentId)
+      mb.lastJoint = { tip: Object.fromEntries((anchors || []).filter((a) => a.integrationTip).map((a) => [a.repo, a.integrationTip])), acceptedAt: acceptedAt || now() }
+      writeMasterBranch(pDir, mb)
+    })
+  } catch { /* lastJoint 写失败不阻断联验落盘（merge-to-main 以 joint-acceptance 四元组为准） */ }
 }
 
 function assertOwnershipUsable(own, { project, parentId, childId }) {
@@ -1359,6 +1438,26 @@ export function validateJointRecord(j, summary, { parentId = null } = {}) {
   if (parentId && j.parentId !== parentId) reasons.push(`joint_acceptance_parent_mismatch:${j.parentId ?? '缺'}`)
   const cur = j.current
   if (!cur || typeof cur !== 'object') { reasons.push('joint_acceptance_current_missing'); return reasons }
+  // T2 D-012@v1：四元组字段「存在时校验形态、缺失时容忍」（旧记录兼容）——merge-to-main 读侧对缺失 fail-closed
+  for (const key of ['mainHeadAtJoint', 'integrationTipAtJoint']) {
+    if (cur[key] === undefined) continue
+    if (!cur[key] || typeof cur[key] !== 'object' || Array.isArray(cur[key])) reasons.push(`joint_four_tuple_invalid:${key}`)
+    else for (const [repo, sha] of Object.entries(cur[key])) {
+      if (!/^[a-f0-9]{40}$/.test(String(sha))) reasons.push(`joint_four_tuple_invalid:${key}:${repo}`)
+    }
+  }
+  if (cur.childDeliveryRounds !== undefined) {
+    if (!Array.isArray(cur.childDeliveryRounds)) reasons.push('joint_four_tuple_invalid:childDeliveryRounds')
+    else for (const r of cur.childDeliveryRounds) {
+      if (!r || typeof r.childId !== 'string' || typeof r.deliveryRoundId !== 'string') reasons.push('joint_four_tuple_invalid:childDeliveryRounds:entry')
+    }
+  }
+  if (cur.evidenceRefs !== undefined) {
+    if (!Array.isArray(cur.evidenceRefs)) reasons.push('joint_four_tuple_invalid:evidenceRefs')
+    else for (const r of cur.evidenceRefs) {
+      if (!r || typeof r.path !== 'string' || !/^[a-f0-9]{64}$/.test(String(r.sha256 || ''))) reasons.push('joint_four_tuple_invalid:evidenceRefs:entry')
+    }
+  }
   const v = cur.verdict
   if (!v || typeof v !== 'object' || v.ok !== true || v.status !== 'accepted') reasons.push('joint_acceptance_verdict_invalid')
   const required = (summary?.requiredChildren || []).filter((c) => c.required !== false)

@@ -42,7 +42,16 @@ const rq = (repoRoot, args) => { const r = gitRead(repoRoot, args, { retryOnTime
  * 根级与嵌套 packages/x/node_modules 一并排除，2026-10-28-cp-review-debt FR-01）；
  * .env* 与 .sillyspec/.runtime 维持根级语义。 */
 const EXCLUDE_DIRS = ['node_modules', 'dist', 'build', 'target', '.venv', 'venv', '__pycache__', '.next', '.cache', 'coverage']
-const RESET_SPECS = [...EXCLUDE_DIRS.map((d) => `:(glob)**/${d}/**`), '.env', '.env.*', '.sillyspec/.runtime']
+const RESET_SPECS = [...EXCLUDE_DIRS.map((d) => `:(glob)**/${d}/**`), '.env', '.env.*', '.sillyspec/.runtime', ':(glob).claude/**', ':(glob)docs/**', 'CLAUDE.md', 'AGENTS.md']
+
+/** T2 task-06（R10-j-T2）：他人在途改动剔除面补齐——根级 .claude/、docs/、CLAUDE.md、AGENTS.md（与 worktree.js
+ *  的 dirty-exclude 口径一致：多操作者 agent 指引/文档 churn 不进本变更 checkpoint 基线）。 */
+const OTHER_INFLIGHT_EXCLUDE_PREFIXES = ['.claude/', 'docs/']
+const OTHER_INFLIGHT_EXCLUDE_FILES = ['CLAUDE.md', 'AGENTS.md']
+function isOtherInflightExcluded(p) {
+  if (OTHER_INFLIGHT_EXCLUDE_FILES.includes(p)) return true
+  return OTHER_INFLIGHT_EXCLUDE_PREFIXES.some((pre) => p.startsWith(pre))
+}
 
 /** 与 EXCLUDE_SPECS 同口径的 JS 判定（体积护栏用——只计真会进快照的文件）。 */
 function isHardExcluded(p) {
@@ -51,6 +60,7 @@ function isHardExcluded(p) {
   const root = segs[0]
   if (root === '.env' || /^\.env\..+$/.test(root)) return true
   if (p === '.sillyspec/.runtime' || p.startsWith('.sillyspec/.runtime/')) return true
+  if (isOtherInflightExcluded(p)) return true
   return false
 }
 
@@ -171,8 +181,14 @@ export async function createCheckpoint({ repoRoot, changeName, session, taskId }
     // git add 以 "paths are ignored" 整体拒绝 → 存档 skipped(git-error)。列表内未跟踪 ignored
     // 已被 check-ignore 过滤，故 -f 只放行已跟踪文件，不扩大入快照面（checkpoint-tick-scope C3 钉住）。
     const snapPaths = collectSnapshotPaths(repoRoot)
-    for (let i = 0; i < snapPaths.length; i += 200) {
-      git(repoRoot, ['add', '-A', '-f', '--', ...snapPaths.slice(i, i + 200)], { env: idxEnv, timeout: NOOP_GUARD_TREE_TIMEOUT_MS, retryOnTimeout: true })
+    // T2 task-06（R10-j-T2）：他人在途改动剔除面补齐 .claude/、docs/、CLAUDE.md、AGENTS.md + advisory 清单
+    const otherInflightExcluded = snapPaths.filter((p) => isOtherInflightExcluded(p))
+    const snapshotPaths = snapPaths.filter((p) => !isOtherInflightExcluded(p))
+    if (otherInflightExcluded.length > 0) {
+      console.warn(`⚠️  [checkpoint] advisory：${otherInflightExcluded.length} 个他人在途改动按剔除面不进快照（.claude/、docs/、CLAUDE.md、AGENTS.md）：${otherInflightExcluded.slice(0, 10).join(', ')}${otherInflightExcluded.length > 10 ? ' …' : ''}`)
+    }
+    for (let i = 0; i < snapshotPaths.length; i += 200) {
+      git(repoRoot, ['add', '-A', '-f', '--', ...snapshotPaths.slice(i, i + 200)], { env: idxEnv, timeout: NOOP_GUARD_TREE_TIMEOUT_MS, retryOnTimeout: true })
     }
     git(repoRoot, ['reset', '-q', '--', ...RESET_SPECS], { env: idxEnv, ...CP_W })
     const treeSha = git(repoRoot, ['write-tree'], { env: idxEnv, ...CP_W })
@@ -201,7 +217,7 @@ export async function createCheckpoint({ repoRoot, changeName, session, taskId }
     let files = 0
     const changed = rq(repoRoot, ['diff-tree', '--no-commit-id', '--name-only', '-r', sha])
     if (changed) files = changed.split('\n').filter(Boolean).length
-    return { kind: 'created', sha, treeSha, parent, files }
+    return { kind: 'created', sha, treeSha, parent, files, ...(otherInflightExcluded.length ? { advisoryExcluded: otherInflightExcluded } : {}) }
   } catch (e) {
     return { kind: 'skipped', reason: 'git-error', detail: e && e.message ? e.message : String(e) }
   } finally {

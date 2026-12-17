@@ -3657,6 +3657,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const { issueChildDeliveryRound } = await import('./master-status.js')
           const round = issueChildDeliveryRound({ childDir: changeDir, specBase, project: _ownDone.project, parentId: _ownDone.parentId, childId: _ownDone.childId })
           _archiveCtx = { parentId: _ownDone.parentId, childId: _ownDone.childId, project: _ownDone.project, deliveryRoundId: round.deliveryRoundId, roundSeq: round.roundSeq, lane: 'lightweight', reused: Boolean(round.reused) }
+          // T2 2026-12-16-sillyspec-worktree-target-branch D-015@v1：close-trace（change-patch.json）写入早于本签发——
+          // 签发后回填 deliveryRoundId（长期证据机制 D-034③ 的 thin 半边；失败只 warn，不阻断签发/归档）
+          try {
+            const { backfillChangePatchRound } = await import('./flow-parity.js')
+            if (!backfillChangePatchRound(changeDir, round.deliveryRoundId)) console.warn(`   ⚠️ change-patch.json.deliveryRoundId 回填未生效（文件缺失/损坏）——apply --target-branch 的 thin 证据将判 round_unbound`)
+          } catch (e) { console.warn(`   ⚠️ change-patch.json.deliveryRoundId 回填异常：${e.message || e}`) }
           console.log(`✅ 轻量子包交付轮次签发：${_ownDone.childId} ${round.deliveryRoundId}（roundSeq=${round.roundSeq}${round.reused ? ' 滞留重试复用' : ''}）`)
         } catch (e) {
           console.error(`❌ 轻量子包交付轮次签发失败（${e.code || e.message}）：${e.message || e}——签发失败中止归档，不得带未签发归属文件移入 archive/`)

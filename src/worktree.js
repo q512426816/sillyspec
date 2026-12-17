@@ -444,6 +444,30 @@ function printSyncReport(diag, baseHash, changeName) {
   }
 }
 
+/**
+ * 集成分支基线漂移只读探测（T2 task-06 / R10-g-T2 / D-014@v1）：
+ * `worktree create --base sillyspec/master/<parentId>` 时报告集成分支相对默认分支的 behindMain/diverged。
+ * @returns {{ branch:string, defaultBranch:string, behindMain:number, ahead:number, diverged:boolean, tip:string, defaultHead:string }|null}
+ */
+export function describeIntegrationBranchDrift(cwd, branchName) {
+  const tip = gitQuiet(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branchName}`]);
+  if (!tip) return null;
+  let defBranch = null;
+  for (const cand of ['main', 'master']) {
+    if (gitQuiet(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${cand}`])) { defBranch = cand; break; }
+  }
+  if (!defBranch) {
+    const sym = gitQuiet(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+    if (sym) defBranch = String(sym).replace(/^origin\//, '');
+  }
+  if (!defBranch) return null;
+  const defaultHead = gitQuiet(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${defBranch}`]) || gitQuiet(cwd, ['rev-parse', '--verify', '--quiet', defBranch]);
+  if (!defaultHead) return null;
+  const behindMain = Number(gitQuiet(cwd, ['rev-list', '--count', `${branchName}..${defBranch}`]) || 0);
+  const ahead = Number(gitQuiet(cwd, ['rev-list', '--count', `${defBranch}..${branchName}`]) || 0);
+  return { branch: branchName, defaultBranch: defBranch, behindMain, ahead, diverged: behindMain > 0 && ahead > 0, tip, defaultHead };
+}
+
 function parseJSON(raw) {
   // BOM 容错（2026-09-08 用户反馈：meta.json 带 UTF-8 BOM 被当损坏 → apply 报
   // 「meta.json 不存在或已损坏」、幽灵判定误清）：Windows 编辑器（记事本/部分 PowerShell
@@ -768,6 +792,65 @@ export class WorktreeManager {
   }
 
   /**
+   * sync-base（T2 2026-12-16-sillyspec-worktree-target-branch task-05 / D-006@v1 / 父包 D-026@v1 / D-017@v1）：
+   * 把集成分支增量 merge 进下游子包树并刷新基线。
+   * 前置：① meta.baselineCommit === null（clean baseline；非 null 拒绝并提示重建树，D-026@v1）；
+   *       ② from 以 sillyspec/master/ 开头并命中父包 master-branch.json 的 branches[].name 记录。
+   * 树内 git merge <from> → 冲突 fail-closed 保留现场（不自动 abort）返回 conflicts[]；
+   * 成功 → 更新 meta baseBranch/baseHash/actualBaseHash 为集成分支 tip、写 syncedFrom{branch,tip,at}（每次覆盖最新）、
+   * 返回 { merged: true, conflicts: [], syncedFrom, codeAvailable: true }（code-available 事实）。
+   * @param {string} changeName
+   * @param {{ from: string, specBase?: string }} opts
+   * @returns {{ merged: boolean, conflicts: string[], syncedFrom?: {branch:string,tip:string,at:string}, codeAvailable?: boolean, error?: string }}
+   */
+  syncBase(changeName, { from, specBase = null } = {}) {
+    const err = (code, message) => { const e = new Error(message); e.code = code; return e; };
+    const name = validateChangeName(changeName);
+    if (!from || typeof from !== 'string' || !from.startsWith('sillyspec/master/')) {
+      throw err('sync_base_from_invalid', `sync-base 需要 --from <集成分支>（必须以 sillyspec/master/ 开头）：${from ?? '(缺失)'}`);
+    }
+    const meta = this.getMeta(name);
+    if (!meta) throw err('sync_base_meta_missing', `未找到 worktree meta: ${name}（可能未创建或已被清理）`);
+    if (meta.baselineCommit !== null) {
+      throw err('sync_base_not_clean_baseline', `sync-base 前置不满足：meta.baselineCommit 须为 null（clean baseline，D-026@v1），当前=${meta.baselineCommit ?? '(缺省)'}——请重建树（worktree cleanup 后重新建树）`);
+    }
+    const mainRoot = this._resolveMainRepoRoot();
+    const sb = specBase || join(mainRoot, '.sillyspec');
+    const parentId = from.slice('sillyspec/master/'.length).split('/')[0];
+    const ledgerPath = join(sb, 'changes', parentId, 'master-branch.json');
+    let ledger = null;
+    try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')); } catch { ledger = null; }
+    const rec = ledger && Array.isArray(ledger.branches) ? ledger.branches.find((b) => b && b.name === from) : null;
+    if (!rec) {
+      throw err('sync_base_from_not_in_ledger', `sync-base --from 未命中账本：${ledgerPath} 的 branches[] 无 name=${from} 记录（先 master branch create --change ${parentId}）`);
+    }
+    const wtPath = meta.worktreePath || this.getWorktreePath(name);
+    if (!wtPath || !existsSync(wtPath)) throw err('sync_base_worktree_missing', `worktree 目录不存在：${wtPath || '(未设置)'}（可能已被清理）`);
+    let tip = gitQuiet(mainRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${from}`]);
+    if (!tip) throw err('sync_base_branch_missing', `集成分支不存在：${from}（账本有记录但分支缺失——不自动重建）`);
+    // 树内 merge（冲突 fail-closed 保留现场：不自动 abort、不吞错）
+    let mergeFailed = null;
+    try {
+      execFileSync('git', ['-C', wtPath, 'merge', '--no-edit', from], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      mergeFailed = e;
+    }
+    const unmergedRaw = gitQuiet(wtPath, ['diff', '--name-only', '--diff-filter=U']) || '';
+    const conflicts = [...new Set(unmergedRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
+    if (conflicts.length > 0 || mergeFailed) {
+      const msg = mergeFailed ? ((mergeFailed.stderr ? String(mergeFailed.stderr) : '') || mergeFailed.message || 'git merge 失败').trim().slice(0, 2000) : '';
+      return { merged: false, conflicts, ...(msg ? { error: msg } : {}) };
+    }
+    // 成功：基线推进到集成分支 tip + 记 syncedFrom（每次覆盖最新）
+    const newHead = gitQuiet(wtPath, ['rev-parse', 'HEAD']) || tip;
+    const syncedFrom = { branch: from, tip, at: new Date().toISOString() };
+    const metaPath = join(wtPath, META_FILE);
+    const next = { ...meta, baseBranch: from, baseHash: tip, actualBaseHash: newHead, syncedFrom };
+    writeMetaAtomic(metaPath, next);
+    return { merged: true, conflicts: [], syncedFrom, codeAvailable: true };
+  }
+
+  /**
    * 确保 worktree 存在（幂等入口，2026-10-21-brainstorm-proto-worktree）
    * 头脑风暴原型协议的复用语义收敛点：变更 key 已出后可先 create（或 native 复用），
    * 后续 run execute 再走本入口——meta 已登记即复用，不重建不重新 overlay。
@@ -1039,6 +1122,15 @@ export class WorktreeManager {
     // 不阻断 create，对齐 origin 的动作留给用户/agent。
     const syncDiagnostic = computeBaseSync(this.cwd, baseHash);
     printSyncReport(syncDiagnostic, baseHash, name);
+    // T2 task-06（R10-g-T2）：集成分支基线漂移提示（只读，不自动 ff）
+    if (typeof baseBranch === 'string' && baseBranch.startsWith('sillyspec/master/')) {
+      const drift = describeIntegrationBranchDrift(this.cwd, baseBranch);
+      if (drift && (drift.behindMain > 0 || drift.diverged)) {
+        console.warn(`⚠️  集成分支基线漂移：${drift.branch} 落后 ${drift.defaultBranch} ${drift.behindMain} 个 commit${drift.diverged ? '（已分叉）' : ''}——由编排层/主会话执行 sillyspec master branch sync-main --change <父包> 后再 sync-base（只读提示，不自动 ff）`);
+      } else if (drift) {
+        console.log(`ℹ️  集成分支基线：${drift.branch} 与 ${drift.defaultBranch} 同步（behindMain=0 diverged=false）`);
+      }
+    }
 
     // 5.6 Dirty baseline overlay：将主工作区未提交变更同步到 worktree
     // （传变更名启用并行会话声明隔离——他者在途文件不进本变更 baseline，D-001@v1）

@@ -201,7 +201,7 @@ test('start-child 归属拒绝：未登记 / 多仓 / 声明冲突 / 跨仓', ()
       assert.equal(r.json.error.code, 'repo_declaration_conflict', r.stdout)
     } finally { cleanup(repo) }
   }
-  // 跨仓登记（repoKey ≠ main）
+  // 跨仓登记（repoKey ≠ main）：T2 task-04 / R10-c-T2 —— 以 R′ 集成分支 tip 为基线在 R′ 建 <child>--<repoKey> 树（clean baseline）
   {
     const { repo, child, pdir } = setup()
     try {
@@ -210,8 +210,23 @@ test('start-child 归属拒绝：未登记 / 多仓 / 声明冲突 / 跨仓', ()
         writeFileSync(join(repo.specBase, 'local.yaml'), 'project: test-proj\nrepos:\n  sillyspec: ' + cross.cwd.replace(/\\/g, '/') + '\n')
         writeMasterRepos(pdir, { 'c-a': ['sillyspec'] }, [])
         const r = runCli(repo, ['master', 'start-child', child.dir, '--json'])
-        assert.equal(r.status, 1)
-        assert.equal(r.json.error.code, 'cross_repo_child_unsupported', r.stdout)
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+        assert.equal(r.json.ok, true)
+        assert.equal(r.json.admitted, true)
+        assert.equal(r.json.integrationBranch.repo, 'sillyspec')
+        // 集成分支在 R′ 建（T1 branch create 逐仓）
+        const branchName = `sillyspec/master/${PARENT}`
+        assert.equal(r.json.integrationBranch.name, branchName)
+        assert.ok(gitExec(cross.cwd, ['rev-parse', '--verify', `refs/heads/${branchName}`]))
+        // R′ worktree：<child>--sillyspec 树，base=集成分支 tip，clean baseline 自检通过
+        const wtPath = r.json.worktree.path
+        assert.ok(wtPath.includes(`${child.dir}--sillyspec`), wtPath)
+        const meta = JSON.parse(readFileSync(join(wtPath, 'meta.json'), 'utf8'))
+        assert.equal(meta.baseBranch, branchName)
+        assert.equal(meta.baselineCommit, null)
+        assert.deepEqual(meta.baselineFiles, [])
+        assert.equal(meta.baseHash, r.json.integrationBranch.tip)
+        assert.equal(existsSync(join(repo.cwd, '.sillyspec', '.runtime', 'worktrees', child.dir, 'meta.json')), false, '主仓不建树（跨仓子包树在 R′）')
       } finally { cleanup(cross) }
     } finally { cleanup(repo) }
   }

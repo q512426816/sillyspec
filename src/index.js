@@ -93,10 +93,13 @@ SillySpec CLI — 规范驱动开发工具包
         --legacy-complete-verify [--change <名>] [--confirm]  verify 阶段已退役（四阶段流转）——为停在 verify 的存量变更一次性盖完成戳（dry-run 默认）
         --prune-cross-worktrees [--confirm]  清跨仓仓幽灵 worktree 注册（目录已删注册残留——dry-run 预览，--confirm 执行 prune；locked 条目只提示）
 
-  sillyspec master <status|branch create|start-child>   MASTER 编排命令（业务在独立模块 src/master-cli.js）
+  sillyspec master <status|branch|start-child|sync-children-bases>   MASTER 编排命令（业务在独立模块 src/master-cli.js / src/master-branch-ops.js）
     status [--change <父包>] [--json] [--push]           MASTER 感知快照（两门同源 + lifecycle + codeAvailable）
     branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>]
                                                          创建/复用集成分支 sillyspec/master/<parentId>（写 base/baseBindings）
+    branch sync-main|merge-to-main|drop --change <父包> [--repo <key>] [--force]
+                                                         集成分支生命周期：并入 main 增量（线性重放）/ 四元组重验后线性合入 main / 丢弃（--force 打 tag 锚）
+    sync-children-bases --change <父包> [--child <id>…]  批量刷新下游子包树基线（sync-base 同路径）
     start-child <child> [--json]                          子包启动准入 + 任务书（绑定 active 版本）+ clean baseline 建树
 
   sillyspec patch-reanchor --change <名>   归档收口留痕锚点回写主仓（worktree 收口后 apply 重放致 baseline/head 悬空的修复；幂等，doctor 检出时指路至此）
@@ -3516,7 +3519,8 @@ SillySpec worktree — git worktree 隔离管理
 
 用法:
   sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch] [--clean-baseline]   创建隔离 worktree（--adopt-branch：收编既有同名分支为工作分支，分支现状作 baseline；--clean-baseline：跳过 dirty overlay、baselineCommit=null、屏蔽 policy adopt、与 --adopt-branch 互斥）
-  sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover]   校验并应用变更到主工作区（--stash-dirty：主仓在途改动自动 stash→apply→恢复，SHA 兜底可审计；--force：越过活跃 quick 会话 guard 相交预检，overlapForced 留痕；--takeover：越过所有权护栏显式强制接管，owner 重写留痕）
+  sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover] [--target-branch <branch>]   校验并应用变更到主工作区（--stash-dirty：主仓在途改动自动 stash→apply→恢复，SHA 兜底可审计；--force：越过活跃 quick 会话 guard 相交预检，overlapForced 留痕；--takeover：越过所有权护栏显式强制接管，owner 重写留痕；--target-branch：把交付以 plumbing 落到集成分支 sillyspec/master/<parentId>，不切主仓 checkout、不写主仓 index/工作区）
+  sillyspec worktree sync-base <change-name> --from <branch>  把集成分支增量 merge 进下游子包树并刷新基线（前置 baselineCommit=null；冲突保留现场非零退出；成功记 syncedFrom）
   sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）
   sillyspec worktree diff <change-name> [--base <commit>]      查看 worktree 相对 base 的变更
   sillyspec worktree list                                      列出所有活跃 worktree
@@ -3530,6 +3534,8 @@ SillySpec worktree — git worktree 隔离管理
   --adopt-branch        create: 收编既有同名分支为工作分支（与 --clean-baseline 互斥）
   （create 严格参数解析：未知 --xxx flag 直接报错，不再静默忽略）
   --check-only          apply: 只输出检查结果，不实际 apply
+  --target-branch <b>   apply: 交付落集成分支（plumbing，不切主仓 checkout；L1 单子包集成，写 integrated[]）
+  --from <branch>       sync-base: 集成分支名（须 sillyspec/master/<parentId> 命名空间并命中账本）
   --takeover            apply/cleanup: 所有权护栏拒绝时的显式强制接管口（owner 他人且活跃时解锁，重写 owner 留痕）
   --session <id>        显式会话标识（所有权三级解析最高优先级；缺省 env SILLYSPEC_SESSION_ID，再缺省 anon@<host> 机器级降级——同机并行不设防）
 `);
@@ -3603,7 +3609,7 @@ SillySpec worktree — git worktree 隔离管理
         }
         case 'apply': {
           if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover]');
+            console.error('❌ 用法: sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover] [--target-branch <branch>]');
             process.exit(1);
           }
           const checkOnly = args.includes('--check-only');
@@ -3612,6 +3618,19 @@ SillySpec worktree — git worktree 隔离管理
           const stashDirty = args.includes('--stash-dirty');
           const force = args.includes('--force'); // guard 相交预检显式解锁（task-02 / FR-03；人工 flag，自动路径永不带）
           const takeover = args.includes('--takeover'); // 所有权护栏显式强制接管（2026-09-14-change-ownership-guards task-02 / FR-01；人工 flag，自动路径永不带）
+          // --target-branch（T2 2026-12-16-sillyspec-worktree-target-branch task-01 接线 / task-03 落地）：
+          // 交付以 plumbing 落到集成分支 tip 之上（不切主仓 checkout、不写主仓 index/工作区）。
+          // 接线中间态：applyWorktree.supportsTargetBranch 由 task-03 置 true；未落地前调用报错而非静默走主仓路径。
+          let targetBranch = null;
+          const tbIdx = args.indexOf('--target-branch');
+          if (tbIdx !== -1) {
+            const tbVal = args[tbIdx + 1];
+            if (!tbVal || tbVal.startsWith('--')) {
+              console.error('❌ --target-branch 参数缺失（应为 sillyspec/master/<parentId> 形态的分支名）');
+              process.exit(1);
+            }
+            targetBranch = tbVal;
+          }
 
           // 解析 --base 参数（默认 merge-base）
           let base = 'merge-base';
@@ -3626,6 +3645,10 @@ SillySpec worktree — git worktree 隔离管理
           }
 
           const { applyWorktree, withMainRepoLock } = await import('./worktree-apply.js');
+          if (targetBranch && applyWorktree.supportsTargetBranch !== true) {
+            console.error('❌ --target-branch 路径尚未落地（applyWorktree 未声明 supportsTargetBranch）——拒绝静默走主仓 apply 路径');
+            process.exit(1);
+          }
           // W3 task-09：apply 链路构造 ctx（D-013），让 task-05 applyWorktree 按 ctx 区分主仓 A5 / 跨仓 no-op。
           // 跨仓 apply=no-op（G1 D-009）：校验 review.head 是跨仓真实 commit + 跳过 wm.cleanup。
           // ctx 构造 fail-closed（约束②）——跨仓配置错时 apply 必须阻断（走错仓=数据所有权事故），不降级。
@@ -3644,12 +3667,17 @@ SillySpec worktree — git worktree 隔离管理
           // 拒绝时结构化错误已在护栏内打印，经哨兵返回值带出锁外统一 exit 1（不进结果展示分支）。
           let result;
           try {
-            result = checkOnly
-              ? applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force })
-              : await withMainRepoLock(dir, wtName, 'apply', () => {
-                if (!_guardChangeOwnership(wtName, { forced: takeover }).allowed) return { __ownershipDenied: true };
-                return applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force });
-              });
+            // target-branch 路径：锁与归属校验由 worktree-target-apply.js 在 applyWorktree 内自理（不在此套主仓 apply 锁/所有权护栏）
+            if (targetBranch) {
+              result = await applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force, targetBranch });
+            } else {
+              result = checkOnly
+                ? applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force })
+                : await withMainRepoLock(dir, wtName, 'apply', () => {
+                  if (!_guardChangeOwnership(wtName, { forced: takeover }).allowed) return { __ownershipDenied: true };
+                  return applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force });
+                });
+            }
           } catch (lockErr) {
             console.error(`❌ ${lockErr.message}`);
             process.exit(1);
@@ -3668,6 +3696,28 @@ SillySpec worktree — git worktree 隔离管理
               for (const w of result.rescueCommands.warnings) console.error(`   ⚠️  ${w}`);
             }
             process.exit(1);
+          }
+
+          // target-branch 结果面（T2 task-03，契约 worktree-target-branch v1）：输出 integrated/commit/overlaps/conflicts，退出码按 ok
+          if (targetBranch) {
+            for (const w of result.warnings || []) console.warn(`⚠️  ${w}`);
+            if ((result.overlaps || []).length > 0) {
+              console.log(`⚠️  overlap --against ${targetBranch}：${result.overlaps.length} 个文件与集成分支已交付面重叠（兄弟冲突地带）：`);
+              for (const o of result.overlaps) console.log(`   ${o.path} ← ${(o.children || []).join('、')}`);
+            }
+            if (json) {
+              const { warnings, ...rest } = result;
+              console.log(JSON.stringify({ ...rest, warnings }, null, 2));
+            } else if (checkOnly) {
+              if (result.ok) console.log(`✅ 检查通过（${(result.changedFiles || []).length} 个文件可落到 ${targetBranch}，未写盘）：`);
+              for (const f of result.changedFiles || []) console.log(`   ${f}`);
+            } else if (result.ok) {
+              console.log(`✅ 已把 ${wtName} 交付落到集成分支 ${targetBranch}（commit ${String(result.commit).slice(0, 8)}；${(result.changedFiles || []).length} 个文件；integrated 轮次 ${result.integrated?.deliveryRoundId}）：`);
+              for (const f of result.changedFiles || []) console.log(`   ${f}`);
+              for (const f of result.deletedFiles || []) console.log(`   ${f}（删除）`);
+              console.log(`   ℹ️  主仓工作区/暂存区零触碰；apply-manifest.json 已记 deliveryRoundId/deleted[]；master-branch.json integrated[] 已更新。worktree 保留（不清理）。`);
+            }
+            process.exit(result.ok ? 0 : 1);
           }
 
           if (result.alreadyApplied) {
@@ -3837,9 +3887,47 @@ SillySpec worktree — git worktree 隔离管理
           }
           break;
         }
+        case 'sync-base': {
+          // T2 2026-12-16-sillyspec-worktree-target-branch task-01 接线 / task-05 落地（D-006@v1 / 父包 D-026@v1）：
+          // 下游子包树内 merge 集成分支 → 冲突 fail-closed 保留现场 → 成功 set-base + syncedFrom（codeAvailable 事实）。
+          // 接线中间态：WorktreeManager.syncBase 由 task-05 落地；未落地前调用报错（不计缺陷）。
+          if (!wtName) {
+            console.error('❌ 用法: sillyspec worktree sync-base <change-name> --from sillyspec/master/<parentId>');
+            process.exit(1);
+          }
+          const fromIdx = filteredArgs.indexOf('--from');
+          const fromBranch = fromIdx !== -1 ? filteredArgs[fromIdx + 1] : null;
+          if (!fromBranch || String(fromBranch).startsWith('--')) {
+            console.error('❌ --from <branch> 必填（集成分支 sillyspec/master/<parentId>）');
+            process.exit(1);
+          }
+          if (typeof wm.syncBase !== 'function') {
+            console.error('❌ sync-base 尚未落地（WorktreeManager.syncBase 不可用）');
+            process.exit(1);
+          }
+          let syncRes;
+          try {
+            const _sbSync = (await import('./progress.js')).resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec');
+            syncRes = wm.syncBase(wtName, { from: fromBranch, specBase: _sbSync });
+          } catch (e) {
+            console.error(`❌ sync-base 失败：${e.message}`);
+            process.exit(1);
+          }
+          if (json) {
+            console.log(JSON.stringify(syncRes, null, 2));
+          } else if (syncRes.merged) {
+            console.log(`✅ ${wtName} 基线已刷新：${fromBranch} → ${String(syncRes.syncedFrom?.tip || '').slice(0, 8)}（codeAvailable=${syncRes.codeAvailable === true}）`);
+          } else {
+            console.error('❌ sync-base 冲突，现场已保留（未自动 abort）：');
+            for (const c of syncRes.conflicts || []) console.error(`   ${c}`);
+            console.error('   处置：进 worktree 手动解决后 git add + git commit，或 git merge --abort 回到同步前');
+          }
+          process.exit(syncRes.merged ? 0 : 1);
+          break;
+        }
         case 'meta': {
           if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree meta <change-name> [--set-base <rev>]');
+            console.error('❌ 用法: sillyspec worktree meta <change-name>');
             process.exit(1);
           }
           // --set-base <rev>：显式改写基线锚点（坑 2026-11-23-worktree-basehash-codefirst 建议③）
@@ -4026,6 +4114,8 @@ SillySpec worktree — git worktree 隔离管理
               console.log(`\n💡 运行 sillyspec worktree doctor --fix 自动修复`);
             }
           }
+          // T2 task-06（R10-i-T2）：--fix 非交互退出码稳定——0=修复成功/无问题，非 0=存在未修复问题（编排层可判定）
+          if (fixFlag && Array.isArray(diag.unfixable) && diag.unfixable.length > 0) process.exitCode = 1;
           break;
         }
         case 'deps': {
@@ -5002,6 +5092,41 @@ checkbox 行；depends_on 自动反填行内注解 "(depends_on: task-01,02)"；
       // 2026-10-28-overlap-route：target-file 声明重叠仓级查询（advisory 恒 exit 0）——
       // 事前路由信号：检出重叠附 worktree 分流与落地序列指引（不是禁止是分流）。
       const { detectDeclaredOverlaps } = await import('./overlap-detect.js');
+      const _specBaseOverlap = resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec');
+      // T2 2026-12-16-sillyspec-worktree-target-branch task-01 接线 / task-05 落地（R10-e-T2 / D-014@v1）：
+      // --against <branch> = 活跃受管子包 design 清单 × 集成分支已交付面（git diff --name-only <base>..<branch>）求交。
+      const againstIdx = filteredArgs.indexOf('--against');
+      if (againstIdx !== -1) {
+        const against = filteredArgs[againstIdx + 1];
+        if (!against || String(against).startsWith('--')) {
+          console.error('❌ --against <branch> 参数缺失（应为 sillyspec/master/<parentId> 形态的分支名）');
+          process.exit(1);
+        }
+        const mod = await import('./overlap-detect.js');
+        if (typeof mod.detectOverlapsAgainstBranch !== 'function') {
+          console.error('❌ overlap --against 尚未落地（overlap-detect.js 未导出 detectOverlapsAgainstBranch）');
+          process.exit(1);
+        }
+        let againstRes;
+        try {
+          againstRes = mod.detectOverlapsAgainstBranch({ cwd: dir, specBase: _specBaseOverlap, branch: against });
+        } catch (e) {
+          console.error(`❌ overlap --against 失败：${e.message}`);
+          process.exit(1);
+        }
+        const overlaps = Array.isArray(againstRes?.overlaps) ? againstRes.overlaps : [];
+        if (json) {
+          console.log(JSON.stringify({ overlaps, warnings: againstRes?.warnings || [] }, null, 2));
+        } else if (!overlaps.length) {
+          console.log(`✅ 活跃子包 design 清单与 ${against} 已交付面无重叠`);
+        } else {
+          console.log(`⚠️  ${overlaps.length} 个文件既在活跃子包 design 清单、又在 ${against} 已交付面：`);
+          for (const o of overlaps) console.log(`   ${o.path} ← ${(o.children || []).join('、')}`);
+          console.log('\n分流建议：按依赖顺序排队 apply --target-branch，或先 overlap 裁决后再 apply；apply --check-only --target-branch 会复用同一检测。');
+        }
+        for (const w of againstRes?.warnings || []) console.warn(`⚠️  ${w}`);
+        break;
+      }
       let overlaps = [];
       try { overlaps = detectDeclaredOverlaps({ cwd: dir, specBase: resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec') }); }
       catch (e) { console.log(`ℹ️  重叠检测不可用（advisory 面静默退化）：${e && e.message ? e.message : e}`); break; }

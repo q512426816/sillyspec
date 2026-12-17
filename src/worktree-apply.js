@@ -13,6 +13,7 @@
  */
 
 import { existsSync, unlinkSync, writeFileSync, mkdtempSync, rmSync, readdirSync, readFileSync, mkdirSync } from 'fs';
+import { writeAtomicSync } from './fs-atomic.js';
 import { runtimeStatePath } from './runtime-paths.js'
 import { join, resolve } from 'path';
 import { tmpdir } from 'os';
@@ -733,11 +734,22 @@ function _silentPointerSpecRoot(projectRoot) {
  *   baseHash 记 apply 锚点（deliverableBase 语义：baselineCommit || baseHash）
  * @returns {{ written: boolean, file?: string, files: Array<{path:string, sha256:string, approx?:true}>, skipped?: string }}
  */
-function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files, branch = null }) {
+function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files, branch = null, deletedFiles = null, deliveryRoundId = undefined, repo = null }) {
   const face = [...new Set((Array.isArray(files) ? files : []).filter(Boolean))];
-  if (face.length === 0) return { written: false, files: [], skipped: 'empty-files' };
+  const deletedFace = [...new Set((Array.isArray(deletedFiles) ? deletedFiles : []).filter(Boolean))];
+  // T2 2026-12-16-sillyspec-worktree-target-branch（D-005@v1 / 父包 D-034@v1③）：删除面 deleted[] 是证据
+  // 边界的一半——纯删除交付（face 空、deletedFace 非空）也必须写 manifest，不能按 empty-files 跳过。
+  if (face.length === 0 && deletedFace.length === 0) return { written: false, files: [], skipped: 'empty-files' };
   const base = specBase || _silentPointerSpecRoot(projectRoot) || join(projectRoot, '.sillyspec');
   const changeDir = resolveActiveOrArchiveChangeDir(base, changeName);
+  // deliveryRoundId：调用方显式传入优先；否则读子包 master-ownership.json（非受管/缺失 → null，向后兼容）
+  let roundId = deliveryRoundId === undefined ? null : deliveryRoundId;
+  if (deliveryRoundId === undefined) {
+    try {
+      const own = JSON.parse(readFileSync(join(changeDir, 'master-ownership.json'), 'utf8'));
+      roundId = own && typeof own.deliveryRoundId === 'string' && own.deliveryRoundId ? own.deliveryRoundId : null;
+    } catch { /* 非受管/不可读 → null */ }
+  }
   const entries = [];
   // staged 指纹批量（2026-11-30-apply-batch-git FR-02）：单次 cat-file --batch 替代逐文件
   // `git show :<f>`（git-helper 既有 batchStageBlobSha256，与 staged blob 同基）；查表 miss
@@ -770,12 +782,20 @@ function writeApplyManifest({ projectRoot, specBase, changeName, baseHash, files
     branch: branchName,
     branchTip,
     files: entries,
+    // T2 D-005@v1 / D-034@v1③ 长期证据字段（向后兼容：旧读侧缺字段按旧行为）
+    deliveryRoundId: roundId,
+    deleted: deletedFace,
+    ...(repo ? { repo } : {}),
   };
   mkdirSync(changeDir, { recursive: true });
   const manifestPath = join(changeDir, 'apply-manifest.json');
-  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  return { written: true, file: manifestPath, files: entries };
+  writeAtomicSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  return { written: true, file: manifestPath, files: entries, deleted: deletedFace, deliveryRoundId: roundId };
 }
+
+// T2 task-03（G7）：worktree-target-apply.js 单向 import 本 helper（applyWorktree 命中 targetBranch 时在函数内
+// 动态 import 委托，无模块级环）。
+export { writeApplyManifest }
 
 /** specBase 解析链与 writeApplyManifest 同源（指针 specRoot > 本地 .sillyspec）。 */
 function resolveManifestSpecBase(projectRoot, specBase) {
@@ -1362,8 +1382,16 @@ function applyCrossRepoWorktrees(changeName, projectRoot, ctx, { checkOnly = fal
   return out;
 }
 
-export function applyWorktree(changeName, { cwd, checkOnly = false, merge = false, base = 'merge-base', ctx = null, skipOverlap = false, stashDirty = false, force = false, autoApply = false } = {}) {
+export function applyWorktree(changeName, { cwd, checkOnly = false, merge = false, base = 'merge-base', ctx = null, skipOverlap = false, stashDirty = false, force = false, autoApply = false, targetBranch = null } = {}) {
   const projectRoot = cwd || process.cwd();
+  // T2 2026-12-16-sillyspec-worktree-target-branch task-03（D-004@v1 / D-009@v1 / 父包 D-029@v2）：
+  // --target-branch 路由——交付以 plumbing 落到集成分支 tip 之上（不切主仓 checkout、不写主仓 index/工作区），
+  // 锁与归属校验由 worktree-target-apply.js 自理；函数内动态 import 单向依赖（无模块级环，G7）。
+  if (targetBranch) {
+    return import('./worktree-target-apply.js').then((m) => m.applyToTargetBranch(changeName, {
+      cwd: projectRoot, checkOnly, merge, base, ctx, skipOverlap, stashDirty, force, autoApply, targetBranch,
+    }))
+  }
   // ── worktree.policy 选择记忆（R16 减负批次，2026-09-24）──
   // 显式 flag > policy > fail-closed 缺省；policy 触发的 force/skip 走同一条留痕路径
   //（overlapForced/overlapSkipped），不开新权限面——只消「同一冲突每次重拦重问」的摩擦轮。
@@ -2138,6 +2166,7 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
             const mf = writeApplyManifest({
               projectRoot, specBase: allowSpecBase, changeName,
               baseHash: deliverableBase, files: emptyPatchManifestFace, branch,
+              deletedFiles: result.deletedFiles || [],
             });
             if (mf && mf.written) result.applyManifest = mf.file;
           } catch (e) {
@@ -2229,6 +2258,7 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
         const mf = writeApplyManifest({
           projectRoot, specBase: allowSpecBase, changeName,
           baseHash: deliverableBase, files: manifestFace, branch,
+          deletedFiles: result.deletedFiles || [],
         });
         if (mf && mf.written) result.applyManifest = mf.file;
       } catch (e) {
@@ -2347,6 +2377,9 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
     }
   }
 }
+
+// T2 task-03：声明 --target-branch 路由能力（index.js 接线门：未落地前拒绝静默走主仓 apply 路径）
+applyWorktree.supportsTargetBranch = true;
 
 /** git 冲突标记行首三形态（FR-02 / dsh z2 实证：stash 恢复留 `<<<<<<< Updated upstream` 类标记静默落地，主仓 tsc 才暴露）。
  *  行首锚定 + `<{7} `/`>{7} ` 带标签（git 冲突标签恒随标记出现）、`={7}` 独占行——文档正文中的

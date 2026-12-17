@@ -861,12 +861,42 @@ export function writeCloseTraceArtifacts({ changeDir, change, baseline, head, fi
       ? metaTotals
       : { files: fileList.length, additions: 0, deletions: 0 },
     savedAt,
+    // T2 2026-12-16-sillyspec-worktree-target-branch D-015@v1 / 父包 D-034@v1③：交付轮次绑定——
+    // execute 路径轮次签发（run/gates.js issueChildDeliveryRound）早于本写入，直接命中；
+    // thin 路径签发晚于本写入，由 flow.js 签发后 backfillChangePatchRound 回填。非受管/不可读 → null（向后兼容）。
+    deliveryRoundId: readOwnershipDeliveryRoundId(changeDir),
     ...meta,
     scopeAudit: { ...snapObj },
     ...(patchSha256 ? { patchSha256 } : {}),
     patchStatus: status,
   }, null, 2) + '\n')
   return { patchStatus: status, patchSha256 }
+}
+
+/** 读子包 master-ownership.json 的当前 deliveryRoundId（非受管/缺失/损坏 → null）。 */
+function readOwnershipDeliveryRoundId(changeDir) {
+  try {
+    const own = JSON.parse(readFileSync(join(changeDir, 'master-ownership.json'), 'utf8'))
+    return own && typeof own.deliveryRoundId === 'string' && own.deliveryRoundId ? own.deliveryRoundId : null
+  } catch { return null }
+}
+
+/**
+ * thin 路径回填（T2 D-015@v1）：flow done 的 close-trace 写入早于轻量子包轮次签发，
+ * 签发后把 deliveryRoundId 回填进 change-patch.json（幂等；文件缺失/损坏 → false 不抛）。
+ * @returns {boolean} 是否回填成功
+ */
+export function backfillChangePatchRound(changeDir, deliveryRoundId) {
+  if (!changeDir || !deliveryRoundId) return false
+  const p = join(changeDir, 'change-patch.json')
+  try {
+    const j = JSON.parse(readFileSync(p, 'utf8'))
+    if (!j || typeof j !== 'object') return false
+    if (j.deliveryRoundId === deliveryRoundId) return true
+    j.deliveryRoundId = deliveryRoundId
+    writeFileSync(p, JSON.stringify(j, null, 2) + '\n')
+    return true
+  } catch { return false }
 }
 
 /**

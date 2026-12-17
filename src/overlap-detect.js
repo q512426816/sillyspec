@@ -13,9 +13,10 @@
  *
  * 消费面：sillyspec overlap 仓级查询动词；flow verify-drafts 通过分支的路由 advisory。
  */
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { loadOwnDeclaredSet } from './foreign-declared.js'
+import { gitQuiet } from './git-helper.js'
 
 /**
  * 检测活跃变更间的 target-file 声明重叠。
@@ -70,4 +71,78 @@ export function overlapAdvisoryFor(changeName, { cwd, specBase } = {}) {
   return `⚠️ [重叠路由] 本变更与活跃变更 ${others} 声明了相同文件（${files}）——并行改同一文件是冲突地带，建议其一转 worktree 形态（sillyspec worktree apply <名>）；落地序列：先落地干净进、后落地 apply --3way 三方合并（并发由 main-repo.lock 串行）。详见 sillyspec overlap`
 }
 
-export default { detectDeclaredOverlaps, overlapAdvisoryFor }
+/**
+ * 兄弟子包对集成分支已交付面的重叠检测（T2 2026-12-16-sillyspec-worktree-target-branch task-05，
+ * R10-e-T2 / D-008@v1 / D-014@v1）：
+ *   已交付面 = git diff --name-only <branches[repo].base>..<branch>（沙加：branch 相对账本 base 的 diff 面）；
+ *   声明面   = 活跃受管子包（有 master-ownership.json，未归档）design 文件清单/声明（loadOwnDeclaredSet）。
+ * 输出 { overlaps: [{ path, children: [childId...] }], warnings: [] }。读取失败 fail-open（warnings 留痕）。
+ * @param {{cwd?: string, specBase?: string, branch?: string}} opts
+ */
+export function detectOverlapsAgainstBranch({ cwd, specBase, branch } = {}) {
+  const root = cwd || process.cwd()
+  const base = specBase || join(root, '.sillyspec')
+  const runtimeRoot = join(base, '.runtime')
+  const warnings = []
+  const empty = { overlaps: [], warnings }
+  if (!branch || typeof branch !== 'string') {
+    throw new Error('overlap --against 需要 branch 参数（sillyspec/master/<parentId> 形态）')
+  }
+  // 账本 base 锚（master-branch.json：优先从 branch 名字解析 parentId，找不到则扫 changes/ 下的账本）
+  let ledgerBase = null
+  const m = /^sillyspec\/master\/(.+)$/.exec(branch)
+  const candidates = []
+  if (m) candidates.push(join(base, 'changes', m[1].split('/')[0], 'master-branch.json'))
+  try {
+    for (const e of readdirSync(join(base, 'changes'), { withFileTypes: true })) {
+      if (e.isDirectory() && e.name !== 'archive') candidates.push(join(base, 'changes', e.name, 'master-branch.json'))
+    }
+  } catch { /* 无 changes/ → 继续 */ }
+  for (const p of candidates) {
+    if (!existsSync(p)) continue
+    try {
+      const j = JSON.parse(readFileSync(p, 'utf8'))
+      const rec = Array.isArray(j?.branches) ? j.branches.find((b) => b && b.name === branch) : null
+      if (rec && typeof rec.base === 'string' && rec.base) { ledgerBase = rec.base; break }
+    } catch { /* 跳过损坏账本 */ }
+  }
+  let baseRef = ledgerBase
+  if (!baseRef) {
+    baseRef = gitQuiet(root, ['merge-base', 'HEAD', branch])
+    if (baseRef) warnings.push(`账本未记录 ${branch} 的 base——回退用 merge-base(${baseRef.slice(0, 8)}) 作已交付面锚`)
+  }
+  if (!baseRef) { warnings.push(`无法解析 ${branch} 的已交付面锚（分支不存在或账本缺失）`); return empty }
+  const diffRaw = gitQuiet(root, ['diff', '--name-only', `${baseRef}..${branch}`])
+  if (diffRaw === null) { warnings.push(`git diff ${baseRef.slice(0, 8)}..${branch} 失败（分支/commit 不可达）`); return empty }
+  const delivered = new Set(String(diffRaw).split(/\r?\n/).map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean))
+  if (delivered.size === 0) return empty
+  // 活跃受管子包：changes/ 下非 archive 且无 archive/<name> 正本（复制形态归档退出），须有 master-ownership.json
+  let names = []
+  try {
+    names = readdirSync(join(base, 'changes'), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== 'archive')
+      .map((e) => e.name)
+      .filter((name) => !existsSync(join(base, 'changes', 'archive', name)))
+  } catch { return empty }
+  const byFile = new Map()
+  for (const name of names) {
+    const ownMeta = join(base, 'changes', name, 'master-ownership.json')
+    if (!existsSync(ownMeta)) continue
+    let childId = name
+    try { const o = JSON.parse(readFileSync(ownMeta, 'utf8')); if (o && typeof o.childId === 'string' && o.childId) childId = o.childId } catch { /* 归属文件损坏 → 用目录名兜底 */ }
+    const own = loadOwnDeclaredSet(base, runtimeRoot, name)
+    if (!own || own.size === 0) continue
+    for (const f of own) {
+      const norm = String(f).replace(/\\/g, '/')
+      if (!delivered.has(norm)) continue
+      if (!byFile.has(norm)) byFile.set(norm, new Set())
+      byFile.get(norm).add(childId)
+    }
+  }
+  const overlaps = [...byFile.entries()]
+    .map(([path, set]) => ({ path, children: [...set].sort() }))
+    .sort((a, b) => a.path.localeCompare(b.path))
+  return { overlaps, warnings }
+}
+
+export default { detectDeclaredOverlaps, overlapAdvisoryFor, detectOverlapsAgainstBranch }
