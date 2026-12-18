@@ -793,3 +793,93 @@ test('task-19 worktree-ff 残余窗口：beforeWrite 检出树切其他分支 �
     assert.equal(out(f.R, ['rev-parse', 'HEAD']), next, '检出树保留现场（不自动 reset/checkout）')
   } finally { f.cleanup() }
 })
+
+test('r4 task-24 writeState 三态：写前失败 none（dirty/拓扑变化/CAS）/ 残余窗口 default_branch / worktree-ff 切其他分支 other_ref；mergeToMain errors[] 透传', async () => {
+  // none：写前 dirty 拒（零写）
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      writeFileSync(join(f.R, 'n.txt'), 'dirty\n') // 被 ff 触及的文件有本地改动 → 写前 dirty 拒
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next })
+      assert.equal(r.ok, false); assert.equal(r.code, 'default_branch_worktree_dirty')
+      assert.equal(r.writeState, 'none'); assert.equal(r.refAdvanced, undefined)
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base, '零写')
+    } finally { f.cleanup() }
+  }
+  // none：写前拓扑变化（afterResolve 出现 checkout）
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      git(f.R, ['checkout', '-q', '-b', 'other', f.base])
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { afterResolve: () => git(f.R, ['checkout', '-q', 'main']) } })
+      assert.equal(r.ok, false); assert.equal(r.code, 'default_branch_head_mismatch')
+      assert.equal(r.topologyChanged, true); assert.equal(r.writeState, 'none')
+    } finally { f.cleanup() }
+  }
+  // none：CAS 失败（无检出路径 update-ref 旧值不符）
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      git(f.R, ['checkout', '-q', '-b', 'other', f.base]) // main 无检出 → update-ref 路径
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: '0'.repeat(40), newCommit: next })
+      assert.equal(r.ok, false); assert.equal(r.code, 'merge_cas_failed', JSON.stringify(r)); assert.equal(r.writeState, 'none')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base, '零写')
+    } finally { f.cleanup() }
+  }
+  // default_branch：残余窗口写后 status 变化 → refAdvanced:true
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { afterWrite: () => writeFileSync(join(f.R, 'n.txt'), 'tampered\n') } })
+      assert.equal(r.ok, false); assert.equal(r.refAdvanced, true); assert.equal(r.writeState, 'default_branch')
+    } finally { f.cleanup() }
+  }
+  // other_ref：worktree-ff 残余窗口检出树切其他分支 → 默认分支未推进但其他分支被推进
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      git(f.R, ['branch', 'other', f.base])
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { beforeWrite: () => git(f.R, ['checkout', '-q', 'other']) } })
+      assert.equal(r.ok, false); assert.equal(r.refAdvanced, false)
+      assert.ok(Array.isArray(r.unexpectedAdvances) && r.unexpectedAdvances.length > 0, JSON.stringify(r))
+      assert.equal(r.writeState, 'other_ref')
+    } finally { f.cleanup() }
+  }
+  // mergeToMain errors[] 透传 writeState（写后异常 → default_branch；账本不覆写）
+  {
+    const f = cmdFixture()
+    try {
+      const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+      f.writeJoint()
+      const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], hooks: { afterWrite: () => writeFileSync(join(f.R, 'mfile.txt'), 'tampered\n') } })
+      assert.equal(m.ok, false, JSON.stringify(m.errors))
+      assert.equal(m.errors[0].refAdvanced, true); assert.equal(m.errors[0].writeState, 'default_branch')
+      assert.equal(f.mb().branches[0].lastMerge, null, 'refAdvanced 不覆写账本')
+    } finally { f.cleanup() }
+  }
+  // mergeToMain other_ref（审查 P3-6）：worktree-ff 残余窗口切其他分支 → 默认分支未推进、refAdvanced:false，
+  // 账本按既有例外记 lastMerge=failed 并附 writeState/unexpectedAdvances（崩溃丢回执后 P3 重读账本仍可区分）
+  {
+    const f = cmdFixture()
+    try {
+      const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+      f.writeJoint()
+      git(f.R, ['branch', 'other', out(f.R, ['rev-parse', 'HEAD'])])
+      const mainBefore = out(f.R, ['rev-parse', 'refs/heads/main'])
+      const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], hooks: { beforeWrite: () => git(f.R, ['checkout', '-q', 'other']) } })
+      assert.equal(m.ok, false, JSON.stringify(m.errors))
+      assert.equal(m.errors[0].writeState, 'other_ref'); assert.notEqual(m.errors[0].refAdvanced, true, '默认分支未推进（errors[] 省略 refAdvanced）')
+      const lm = f.mb().branches[0].lastMerge
+      assert.equal(lm.status, 'failed'); assert.equal(lm.writeState, 'other_ref', JSON.stringify(lm))
+      assert.ok(Array.isArray(lm.unexpectedAdvances) && lm.unexpectedAdvances.length > 0, '账本附 unexpectedAdvances')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), mainBefore, '默认分支未推进（不自动回滚/重置其他分支）')
+    } finally { f.cleanup() }
+  }
+})

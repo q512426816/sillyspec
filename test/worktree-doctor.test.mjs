@@ -12,8 +12,8 @@
  * 隔离：每个用例独立 tmp git 仓 + 独立 wt 目录；不依赖真实 sillyspec.db / 真实 worktree 注册。
  * Windows junction 清理前先解链，防 rmSync 跟随误删主仓 node_modules（与 cleanup 722-743 同源坑）。
  */
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, lstatSync } from 'fs';
-import { join } from 'path';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, lstatSync, readFileSync } from 'fs';
+import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { execSync, spawnSync } from 'child_process';
 import { createHash } from 'crypto';
@@ -287,6 +287,8 @@ console.log('\n--- 6. stale-dirty / stale-delivered-unapplied / doctor --json --
     changeName: 'dirtyA', worktreePath: dirtyWt, mode: 'worktree', branch: 'sillyspec/dirtyA',
     baseHash: 'deadbeef', createdAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
   });
+  const { ProgressManager } = await import('../src/progress.js');
+  await new ProgressManager({ specDir: join(root, '.sillyspec') }).init(root); // r4：库在场且变更非活跃，才会走到 stale-dirty 判定（无库 → stale-unknown-active）
   const diag = await wm.doctor({ staleHours: 24, changeName: 'dirtyA' });
   const dirtyIssue = diag.issues.find((i) => i.name === 'dirtyA' && i.type === 'stale-dirty');
   assert(!!dirtyIssue && dirtyIssue.fixable === false, `交付面脏 → stale-dirty fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
@@ -305,6 +307,8 @@ console.log('\n--- 6. stale-dirty / stale-delivered-unapplied / doctor --json --
   const pdir = join(root, '.sillyspec', 'changes', 'p1');
   mkdirSync(pdir, { recursive: true });
   writeFileSync(join(pdir, 'master-branch.json'), JSON.stringify({ schemaVersion: 1, parent: 'p1', branches: [{ repo: 'main', name: 'sillyspec/master/p1', integrated: [] }] }));
+  const { ProgressManager } = await import('../src/progress.js');
+  await new ProgressManager({ specDir: join(root, '.sillyspec') }).init(root); // r4：库在场且变更非活跃（无库 → stale-unknown-active）
   const diag = await wm.doctor({ staleHours: 24, changeName: 'delA' });
   const issue = diag.issues.find((i) => i.name === 'delA' && i.type === 'stale-delivered-unapplied');
   assert(!!issue && issue.fixable === false, `delivered 未集成 → stale-delivered-unapplied fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
@@ -348,11 +352,178 @@ console.log('\n--- 7. stale-active / 可 fix stale cleaned / delivered 未 apply
     baseHash: execSync('git rev-parse HEAD', { cwd: root, encoding: 'utf8' }).trim(),
     createdAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
   });
+  // r4 D-022@v1：进度库须在场且变更非活跃（未注册）才是可清理的普通 stale——无库 → stale-unknown-active 保守不清理
+  const { ProgressManager } = await import('../src/progress.js');
+  await new ProgressManager({ specDir: join(root, '.sillyspec') }).init(root);
   const diag = await wm.doctor({ staleHours: 24, changeName: 'cleanA' });
   const staleIssue = diag.issues.find((i) => i.name === 'cleanA' && i.type === 'stale' && i.fixable === true);
-  assert(!!staleIssue, `全 negatives → stale fixable=true（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
+  assert(!!staleIssue, `全 negatives（库在场、变更未注册活跃）→ stale fixable=true（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
   const fixedDiag = await wm.doctor({ fix: true, staleHours: 24, changeName: 'cleanA' });
   assert(fixedDiag.fixed.some((x) => String(x).includes('cleaned stale: cleanA')), `stale --fix → cleaned（fixed: ${fixedDiag.fixed.join(',')}；unfixable: ${fixedDiag.unfixable.join(',')}）`);
+}
+
+// ── 8. r4 task-22（D-022@v1）活跃态全量矩阵 + 进度库不可读 + 他人所有权 + 已提交未落仓 + 清理前现场复核 ──
+console.log('\n--- 8. r4 活跃态全量：revising/waiting/pending/blocked/failed 不清理；无库/他人所有权/未落仓提交不清理；现场复核 ---');
+/** 真实 git worktree + 100h meta + 进度库（可选）；返回 { root, wm, pm, wtDir, name } */
+async function mkStaleWt(prefix, { withDb = true, register = true, stageStatus = 'revising' } = {}) {
+  const root = mkRepo();
+  const wm = new WorktreeManager({ cwd: root });
+  const name = prefix;
+  const wtDir = join(wm.worktreeBase, name);
+  mkdirSync(join(root, '.sillyspec', '.runtime', 'worktrees'), { recursive: true });
+  execSync(`git worktree add -q -b sillyspec/${name} "${wtDir}"`, { cwd: root, stdio: 'ignore' });
+  writeMeta(wm, name, {
+    changeName: name, worktreePath: wtDir, mode: 'worktree', branch: `sillyspec/${name}`,
+    baseHash: execSync('git rev-parse HEAD', { cwd: root, encoding: 'utf8' }).trim(),
+    createdAt: new Date(Date.now() - 100 * 3600 * 1000).toISOString(),
+  });
+  let pm = null;
+  if (withDb) {
+    const { ProgressManager } = await import('../src/progress.js');
+    pm = new ProgressManager({ specDir: join(root, '.sillyspec') });
+    await pm.init(root);
+    if (register) {
+      await pm.initChange(root, name);
+      const prog = await pm.read(root, name);
+      prog.currentChange = name;
+      prog.stages = { execute: { status: 'in-progress', startedAt: 'x', completedAt: null, steps: [] } };
+      await pm._write(root, prog, name);
+      pm._ensureDB(root).getDb().prepare("UPDATE stages SET status = ? WHERE change_id = (SELECT id FROM changes WHERE name = ?)").run(stageStatus, name);
+    }
+  }
+  return { root, wm, pm, wtDir, name };
+}
+for (const status of ['revising', 'waiting', 'pending', 'blocked', 'failed', 'stale']) {
+  const { root, wm, wtDir, name } = await mkStaleWt('r4st-' + status, { stageStatus: status });
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  const issue = diag.issues.find((i) => i.name === name && i.type.startsWith('stale'));
+  assert(!!issue && issue.type === 'stale-active' && issue.fixable === false, `阶段=${status} → stale-active fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type+':'+i.fixable).join(',')}）`);
+  assert(!!issue && issue.detail.includes(`execute=${status}`), `detail 列出阶段=状态（${issue?.detail}）`);
+  assert(!diag.fixed.some((x) => String(x).includes('cleaned stale')), `阶段=${status}：--fix 不清理`);
+  assert(existsSync(wtDir), `阶段=${status}：工作树仍在`);
+  assert(!diag.unfixable.some((x) => String(x).includes('cleanup blocked')), `阶段=${status}：不进入 cleanup（无 blocked 痕迹）`);
+  safeRm(root);
+}
+{ // 无进度库 → stale-unknown-active（此前降级为 stale fixable 被清理）
+  const { root, wm, wtDir, name } = await mkStaleWt('r4nodb', { withDb: false });
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  const issue = diag.issues.find((i) => i.name === name && i.type.startsWith('stale'));
+  assert(!!issue && issue.type === 'stale-unknown-active' && issue.fixable === false, `无进度库 → stale-unknown-active fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type+':'+i.fixable).join(',')}）`);
+  assert(existsSync(wtDir), '无进度库：--fix 不清理');
+  safeRm(root);
+}
+{ // 他人活跃所有权 → stale-owned-by-other（变更全阶段 completed，但 owner 他人且心跳窗内）
+  const { root, wm, pm, wtDir, name } = await mkStaleWt('r4owned', { stageStatus: 'completed' });
+  pm.setChangeOwner(root, name, 'other-session-r4');
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  const issue = diag.issues.find((i) => i.name === name && i.type.startsWith('stale'));
+  assert(!!issue && issue.type === 'stale-owned-by-other' && issue.fixable === false, `他人活跃所有权 → stale-owned-by-other fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type+':'+i.fixable).join(',')}）`);
+  assert(existsSync(wtDir), '他人所有权：--fix 不清理');
+  safeRm(root);
+}
+{ // 本人所有权 + 全阶段 completed + 干净 → 普通 stale 可清理（零回归）
+  const { root, wm, pm, wtDir, name } = await mkStaleWt('r4selfok', { stageStatus: 'completed' });
+  process.env.SILLYSPEC_SESSION_ID = 'doctor-self-r4';
+  pm.setChangeOwner(root, name, 'doctor-self-r4');
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  const issue = diag.issues.find((i) => i.name === name && i.type.startsWith('stale'));
+  assert(!!issue && issue.type === 'stale' && issue.fixable === true, `本人所有权 + completed + 干净 → stale fixable=true（issues: ${diag.issues.map(i=>i.name+':'+i.type+':'+i.fixable).join(',')}）`);
+  assert(diag.fixed.some((x) => String(x).includes(`cleaned stale: ${name}`)), `--fix cleaned（fixed: ${diag.fixed.join(',')}；unfixable: ${diag.unfixable.join(',')}）`);
+  assert(!existsSync(wtDir), '清理后目录消失');
+  safeRm(root);
+}
+{ // 已提交未落仓 → stale-unapplied-commits（分支有 main 没有的提交）
+  const { root, wm, wtDir, name } = await mkStaleWt('r4unapplied', { stageStatus: 'completed' });
+  writeFileSync(join(wtDir, 'src-wip.txt'), 'committed but not applied\n');
+  execSync('git add src-wip.txt && git commit -qm wip', { cwd: wtDir, stdio: 'ignore' });
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  const issue = diag.issues.find((i) => i.name === name && i.type.startsWith('stale'));
+  assert(!!issue && issue.type === 'stale-unapplied-commits' && issue.fixable === false, `已提交未落仓 → stale-unapplied-commits fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type+':'+i.fixable).join(',')}）`);
+  assert(existsSync(wtDir), '已提交未落仓：--fix 不清理');
+  safeRm(root);
+}
+{ // 未提交改动 → stale-dirty（既有）仍优先于普通 stale
+  const { root, wm, wtDir, name } = await mkStaleWt('r4dirty', { stageStatus: 'completed' });
+  writeFileSync(join(wtDir, 'dirty-wip.txt'), 'dirty\n');
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  const issue = diag.issues.find((i) => i.name === name && i.type.startsWith('stale'));
+  assert(!!issue && issue.type === 'stale-dirty' && issue.fixable === false, `未提交改动 → stale-dirty fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type+':'+i.fixable).join(',')}）`);
+  assert(existsSync(wtDir), '脏树：--fix 不清理');
+  safeRm(root);
+}
+{ // 清理前现场复核：分类后、清理前阶段变为 revising → 放弃清理并留痕
+  const { root, wm, pm, wtDir, name } = await mkStaleWt('r4recheck', { stageStatus: 'completed' });
+  const orig = wm._classifyStaleWorktree.bind(wm);
+  let calls = 0;
+  wm._classifyStaleWorktree = (n, meta, ctx) => {
+    calls++;
+    const r = orig(n, meta, ctx);
+    if (calls === 1) {
+      // 首次分类（issues 报告）完成后、清理前复核读库之前，现场已变化：另一会话 reopen 了 execute
+      pm._ensureDB(root).getDb().prepare("UPDATE stages SET status = 'revising' WHERE change_id = (SELECT id FROM changes WHERE name = ?)").run(name);
+    }
+    return r;
+  };
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  assert(calls >= 2, `分类函数被调用 ≥2 次（分类 + 清理前复核；实际 ${calls}）`);
+  assert(!diag.fixed.some((x) => String(x).includes('cleaned stale')), '现场变化 → 不清理');
+  assert(diag.unfixable.some((x) => String(x).includes('stale recheck')), `留痕 cleanup skipped (stale recheck)（unfixable: ${diag.unfixable.join(' | ')}）`);
+  assert(existsSync(wtDir), '工作树仍在');
+  safeRm(root);
+}
+{ // 清理前现场复核：目录在复核前被他人删除 → 不崩、不记 cleaned
+  const { root, wm, wtDir, name } = await mkStaleWt('r4gone', { stageStatus: 'completed' });
+  const orig = wm._classifyStaleWorktree.bind(wm);
+  let calls = 0;
+  wm._classifyStaleWorktree = (n, meta, ctx) => {
+    calls++;
+    const r = orig(n, meta, ctx);
+    if (calls === 1) { try { execSync(`git worktree remove --force "${wtDir}"`, { cwd: root, stdio: 'ignore' }) } catch { /* ignore */ } }
+    return r;
+  };
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  assert(!diag.fixed.some((x) => String(x).includes('cleaned stale')), '目录消失 → 不记 cleaned');
+  safeRm(root);
+}
+{ // 清理前现场复核（审查 P2-1）：分类后他人 cleanup+create 重建同名新树（createdAt=now）→ 不得按旧快照清理
+  const { root, wm, wtDir, name } = await mkStaleWt('r4recreated', { stageStatus: 'completed' });
+  const orig = wm._classifyStaleWorktree.bind(wm);
+  let calls = 0;
+  wm._classifyStaleWorktree = (n, meta, ctx) => {
+    calls++;
+    const r = orig(n, meta, ctx);
+    if (calls === 1) {
+      const metaNow = JSON.parse(readFileSync(join(dirname(wtDir), name, 'meta.json'), 'utf8'));
+      metaNow.createdAt = new Date().toISOString(); // 新建工作树
+      writeFileSync(join(dirname(wtDir), name, 'meta.json'), JSON.stringify(metaNow, null, 2));
+    }
+    return r;
+  };
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  assert(!diag.fixed.some((x) => String(x).includes('cleaned stale')), '重建的新树 → 不清理');
+  assert(diag.unfixable.some((x) => String(x).includes('stale recheck') && String(x).includes('创建时间已变化')), `留痕创建时间已变化（unfixable: ${diag.unfixable.join(' | ')}）`);
+  assert(existsSync(wtDir), '工作树仍在');
+  safeRm(root);
+}
+{ // 清理前现场复核：复核时进度库文件被删除 → fail-closed 不清理（审查 P3-1；Windows 打开句柄下删不掉则跳过）
+  const { root, wm, wtDir, name } = await mkStaleWt('r4dbgone', { stageStatus: 'completed' });
+  const orig = wm._classifyStaleWorktree.bind(wm);
+  let calls = 0; let dbRemoved = false;
+  wm._classifyStaleWorktree = (n, meta, ctx) => {
+    calls++;
+    const r = orig(n, meta, ctx);
+    if (calls === 1) { try { rmSync(join(root, '.sillyspec', '.runtime', 'sillyspec.db'), { force: true }); dbRemoved = !existsSync(join(root, '.sillyspec', '.runtime', 'sillyspec.db')) } catch { dbRemoved = false } }
+    return r;
+  };
+  const diag = await wm.doctor({ fix: true, staleHours: 72, changeName: name });
+  if (dbRemoved) {
+    assert(!diag.fixed.some((x) => String(x).includes('cleaned stale')), '进度库消失 → 不清理');
+    assert(diag.unfixable.some((x) => String(x).includes('stale-unknown-active')), `留痕现场变化为 stale-unknown-active（unfixable: ${diag.unfixable.join(' | ')}）`);
+    assert(existsSync(wtDir), '工作树仍在');
+  } else {
+    console.log('  ⏭️ SKIP: 进度库删除形态（Windows 打开句柄不可删）');
+  }
+  safeRm(root);
 }
 
 cleanup();

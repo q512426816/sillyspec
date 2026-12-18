@@ -675,3 +675,79 @@ test('task-17 sync-base 后返修 / 崩溃恢复交付集合 / priorRounds 回�
     } finally { f.cleanup() }
   }
 })
+
+test('r4 task-21 零交付证据矩阵：声明交付（表格/列表/前缀/特殊路径/模块文档）一律拒绝，显式无/纯规范交付放行，缺失/空白/无法解析拒绝', async () => {
+  const cases = [
+    // ── 拒绝：声明了交付路径（外部复现形态）──
+    { name: '表格声明 src/app.js（外部复现）', reason: 'declares_changes', design: ['# d', '', '## 文件变更清单', '', '| 操作 | 文件路径 | 说明 |', '| --- | --- | --- |', '| 修改 | src/app.js | 零 diff 误判探针 |', '', '## 接口定义', '', '无', ''].join('\n'), path: 'src/app.js' },
+    { name: '列表 - 声明', reason: 'declares_changes', design: '## 文件变更清单\n\n- src/a.js\n- `src/b.js`（新增）\n', path: 'src/a.js' },
+    { name: '列表 * 声明', reason: 'declares_changes', design: '## 文件变更清单\n\n* src/star.js\n', path: 'src/star.js' },
+    { name: 'NEW/MOD/DEL/REN 前缀', reason: 'declares_changes', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 新增 | NEW:src/new.js | a |\n| 修改 | MOD:src/mod.js | b |\n| 删除 | DEL:src/del.js | c |\n| 重命名 | REN:src/ren.js | d |\n', path: 'src/new.js' },
+    { name: '特殊路径（空格/中文/括号注记/反引号）', reason: 'declares_changes', design: '## 文件变更清单\n\n- `src/my file.js`\n- src/中文目录/入口.js\n- src/note.js（说明文字）\n', path: 'src/my file.js' },
+    { name: '多行表格含空行', reason: 'declares_changes', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n\n\n| 修改 | src/x.js | a |\n\n| 新增 | src/y.js | b |\n', path: 'src/x.js' },
+    { name: '模块文档 .sillyspec/docs 声明', reason: 'declares_changes', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | .sillyspec/docs/sillyspec/modules/worktree.md | x |\n', path: '.sillyspec/docs/sillyspec/modules/worktree.md' },
+    { name: '分类列表子段声明', reason: 'declares_changes', design: '## 文件变更清单\n\n### 修改文件\n\n- src/sub.js\n', path: 'src/sub.js' },
+    // ── 拒绝：独立审查 B-1/P1-2 补充（表格数据行被丢弃但其他列含路径样 token / exclude 泄漏 / 多节）──
+    { name: '路径落操作列（漏写操作格）', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| src/util.js | — | 漏写操作列 |\n', path: 'src/util.js' },
+    { name: '路径格留空、说明列含路径', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 |  | 见 src/app.js |\n', path: 'src/app.js' },
+    { name: '路径格占位无、说明列含路径', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | 无 | 另改 src/app.js（顺带） |\n', path: 'src/app.js' },
+    { name: '设施路径行、说明列含交付路径', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | .sillyspec/changes/x/design.md | 同时改 src/app.js |\n', path: 'src/app.js' },
+    { name: '列错位（操作词落路径列）', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | 新增 | src/app.js |\n', path: 'src/app.js' },
+    { name: '数据行多一列序号（整体右移）', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 1 | 修改 | src/app.js |\n', path: 'src/app.js' },
+    { name: '排除子段后紧接真实变更表（exclude 泄漏）', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n### 不修改文件\n\n- src/keep.js\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | src/app.js | 本轮实际修改 |\n', path: 'src/app.js' },
+    { name: '多个「文件变更清单」节', reason: 'change_list_unparseable', design: '# d' + '\n' + '\n## 文件变更清单\n\n无\n\n## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | src/app.js | x |\n' },
+    { name: '「无论」开头不是显式无', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n无论本轮如何，都改 src/app.js\n', path: 'src/app.js' },
+    // ── 放行：显式无的散文形态（独立审查 P2-2）──
+    { name: '显式无 + 仅设施路径', ok: true, design: '## 文件变更清单\n\n无（本轮仅同步 .sillyspec/changes/x/design.md，无代码交付）\n' },
+    { name: '显式无 + 目录样 token', ok: true, design: '## 文件变更清单\n\n无代码改动（src/ 目录本轮不动）\n' },
+    { name: '模板注释示例行 + 无', ok: true, design: '## 文件变更清单\n\n<!-- 示例行（替换为实际清单后删除本注释）：| 新增 | NEW:src/xxx/NewFile.java | 说明 | -->\n\n无\n' },
+    { name: '无代码改动 + 引用证据文件', ok: true, design: '## 文件变更清单\n\n本轮无代码改动，详见 close-receipt.md\n' },
+    // ── 拒绝：无法确定交付面 ──
+    { name: '无表头表格', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n| 修改 | src/app.js | 说明 |\n| 新增 | src/b.js | y |\n' },
+    { name: '编号列表', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n1. src/num.js\n2. src/num2.js\n' },
+    { name: '散文行含路径', reason: 'change_list_unparseable', design: '## 文件变更清单\n\n本轮涉及 src/prose.js（见上文）\n' },
+    { name: '节空白', reason: 'change_list_empty', design: '# d\n\n## 文件变更清单\n\n\n\n## 接口定义\n\n无\n' },
+    { name: '节缺失', reason: 'change_list_missing', design: '# d\n\n## 背景与目标\n\n无\n' },
+    { name: 'design 缺失', reason: 'design_missing', design: null },
+    // ── 放行：显式无 / 占位 / 纯规范交付 ──
+    { name: '显式「无」', ok: true, design: '# design\n\n## 文件变更清单\n\n无\n' },
+    { name: '占位行表格', ok: true, design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| — | — | 本轮零交付 |\n' },
+    { name: '纯规范交付（仅 .sillyspec/changes 路径）', ok: true, design: '## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | .sillyspec/changes/2026-12-16-t2-child/design.md | 规范修订 |\n' },
+    { name: '排除子段 + 显式无', ok: true, design: '## 文件变更清单\n\n### 不修改文件\n\n- src/keep.js\n\n### 其他\n\n无\n' },
+  ]
+  for (const c of cases) {
+    const f = fixture({ noDeliver: true })
+    try {
+      if (c.design !== null) writeFileSync(join(f.childDir, 'design.md'), c.design)
+      writeFileSync(join(f.childDir, 'change-patch.json'), '{}')
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      const mb = readMbF(f)
+      if (c.ok) {
+        assert.equal(r.ok, true, `[${c.name}] 应放行：${(r.errors || []).join('|')}`)
+        assert.equal(r.noop, 'empty_delivery', `[${c.name}] noop`)
+        assert.equal(mb.branches[0].integrated.length, 1, `[${c.name}] integrated 写入 empty`)
+        assert.equal(mb.branches[0].integrated[0].empty, true, `[${c.name}] empty:true`)
+      } else {
+        assert.equal(r.ok, false, `[${c.name}] 应拒绝`)
+        assert.equal(r.error, 'zero_diff_no_evidence', `[${c.name}] error`)
+        assert.ok(r.errors[0].includes(c.reason), `[${c.name}] 回执含 reason ${c.reason}（实际 ${r.errors[0]}）`)
+        if (c.path) assert.ok(r.errors[0].includes(c.path), `[${c.name}] 回执含声明路径样本 ${c.path}（实际 ${r.errors[0]}）`)
+        assert.equal(mb.branches[0].integrated.length, 0, `[${c.name}] integrated 零写`)
+        assert.equal(out(f.R, ['rev-parse', BR]), f.base, `[${c.name}] 分支零写`)
+        assert.equal(existsSync(join(f.childDir, 'apply-manifest.json')), false, `[${c.name}] manifest 不写`)
+        // --check-only 同口径（P3 预检与真实 apply 分类一致）
+        const rc = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx, checkOnly: true })
+        assert.equal(rc.ok, false, `[${c.name}] check-only 同拒`)
+        assert.equal(rc.error, 'zero_diff_no_evidence', `[${c.name}] check-only error`)
+      }
+    } finally { f.cleanup() }
+  }
+  // 证据缺失：显式无但无 close-receipt/change-patch → evidence_missing
+  const f = fixture({ noDeliver: true })
+  try {
+    writeFileSync(join(f.childDir, 'design.md'), '## 文件变更清单\n\n无\n')
+    const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r.ok, false); assert.equal(r.error, 'zero_diff_no_evidence'); assert.ok(r.errors[0].includes('evidence_missing'), r.errors[0])
+    assert.equal(readMbF(f).branches[0].integrated.length, 0)
+  } finally { f.cleanup() }
+})

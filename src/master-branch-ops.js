@@ -362,8 +362,24 @@ function revOf(cwd, ref) { return gitOut(cwd, ['rev-parse', '--verify', '--quiet
 /**
  * 推进默认分支（D-017@v2）：写前核验实际检出分支身份与真实 def ref，写后复核真实 ref/工作树/暂存区。
  * helper 自身不写账本；失败返回 code/message（写后复核失败附 refAdvanced:true，调用方不得回滚或写成功账本）。
+ *
+ * 对外出口（r4 D-023@v1）：所有失败回执附显式 `writeState` 三态，供 P3 以决策表消费、不再从
+ * refAdvanced/unexpectedAdvances 组合推断（契约 §7 第 8 条旧表述「refAdvanced 缺省/false 即零写可重试」
+ * 与 §9.3「refAdvanced:false + unexpectedAdvances 表示其他分支已被意外推进」矛盾）：
+ *   - 'none'           写前零写（拓扑变化/身份不符/dirty/CAS 失败/写前快照失败）→ 可修正后重试
+ *   - 'default_branch' refAdvanced:true，默认分支已推进 → 禁止盲重试/自动覆盖，needs_user 按恢复序列处理
+ *   - 'other_ref'      默认分支未推进但 unexpectedAdvances 非空（其他分支/HEAD 被意外推进）→ 同上
  */
-function advanceDefaultBranch({ repoRoot, defBranch, defHead, newCommit, casFailedCode = 'merge_cas_failed', hooks = null } = {}) {
+function advanceDefaultBranch(opts) {
+  const r = advanceDefaultBranchInner(opts)
+  if (r.ok) return r
+  const writeState = r.refAdvanced === true
+    ? 'default_branch'
+    : (Array.isArray(r.unexpectedAdvances) && r.unexpectedAdvances.length > 0 ? 'other_ref' : 'none')
+  return { ...r, writeState }
+}
+
+function advanceDefaultBranchInner({ repoRoot, defBranch, defHead, newCommit, casFailedCode = 'merge_cas_failed', hooks = null } = {}) {
   if (!repoRoot || !defBranch || !defHead || !newCommit) return { ok: false, code: casFailedCode, message: 'advanceDefaultBranch 缺参数' }
   const fail = (code, message, extra = {}) => ({ ok: false, code: code || casFailedCode, message: message || code, ...extra })
   const hook = (name, payload) => { try { if (hooks && typeof hooks[name] === 'function') hooks[name](payload) } catch { /* 测试钩子异常不吞主流程判定 */ } }
@@ -378,7 +394,7 @@ function advanceDefaultBranch({ repoRoot, defBranch, defHead, newCommit, casFail
       action: 'manual_reconcile', ref: newCommit, expectedOldHead: defHead,
       ...(wp ? { worktreePath: wp } : {}),
       ...extra,
-      note: '写前拓扑变化且 refAdvanced 为 false 时可安全重试；refAdvanced=true 时禁止盲重试/自动回滚，必须保留其他会话改动后按确定性恢复核对',
+      note: 'writeState=none（写前零写）可修正后安全重试；writeState=default_branch/other_ref（默认分支或其他分支/HEAD 已被推进，无论 refAdvanced 取值）禁止盲重试/自动回滚，必须保留其他会话改动后按确定性恢复核对',
     }
   }
   const parseHeadsSnapshot = (txt) => {
@@ -736,10 +752,12 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
             ...(adv.actualBranch !== undefined ? { actualBranch: adv.actualBranch } : {}),
             ...(Array.isArray(adv.unexpectedAdvances) ? { unexpectedAdvances: adv.unexpectedAdvances } : {}),
             ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+            ...(adv.writeState ? { writeState: adv.writeState } : {}),
             ...(adv.recovery ? { recovery: adv.recovery } : {}),
           })
           // 既有 merge-to-main 语义：写前失败记 lastMerge failed（显式例外）；写后复核失败 ref 已推进时不得覆写账本
-          if (!adv.refAdvanced) { rec.lastMerge = { status: 'failed', error: adv.code || 'merge_cas_failed', at: nowIso() }; changed = true }
+          // r4 独立审查 P3-6：other_ref（默认分支未推进但其他分支被误推进）账本同样标注 writeState/unexpectedAdvances，崩溃丢回执后 P3 重读账本仍可区分 none/other_ref
+          if (!adv.refAdvanced) { rec.lastMerge = { status: 'failed', error: adv.code || 'merge_cas_failed', at: nowIso(), ...(adv.writeState && adv.writeState !== 'none' ? { writeState: adv.writeState, ...(Array.isArray(adv.unexpectedAdvances) ? { unexpectedAdvances: adv.unexpectedAdvances } : {}) } : {}) }; changed = true }
           else out.warnings.push(`default_branch_postcheck_failed:${rec.repo}:${adv.code || 'unknown'}`)
           continue
         }

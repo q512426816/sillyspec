@@ -2090,22 +2090,31 @@ export class WorktreeManager {
     // Set = 进度库可读（空集=无活跃变更，非活跃孤儿仍可删）。
     let activeChanges = null;
     let dbMissing = false;
-    const inProgressChanges = new Set();
+    // r4 D-022@v1：阶段状态按变更聚合（name → [[stage, status], ...]）供 stale 活跃态全量判定——
+    // 此前只认 in-progress，execute --reopen 返修态（revising）/等待/阻塞/失败/待启动一律漏判为可清理；
+    // 进度库缺失/不可读 → stale 判定 fail-closed（stale-unknown-active），不再降级为「无 in-progress」。
+    let stageRowsByChange = null;
+    let progressPm = null;
     const specBaseOfWt = dirname(dirname(this.worktreeBase)); // <specBase>（.runtime/worktrees 上两级）
     try {
       if (existsSync(join(specBaseOfWt, '.runtime', 'sillyspec.db'))) {
         const dbPath = join(specBaseOfWt, '.runtime', 'sillyspec.db');
         const { ProgressManager } = await import('./progress.js');
-        activeChanges = new Set(new ProgressManager({ specDir: specBaseOfWt }).listChanges(this.cwd));
+        progressPm = new ProgressManager({ specDir: specBaseOfWt });
+        activeChanges = new Set(progressPm.listChanges(this.cwd));
         try {
           const db = openDatabase(dbPath, { readOnly: true });
           try {
-            const rows = db.prepare('SELECT c.name AS name, s.status AS status FROM changes c LEFT JOIN stages s ON s.change_id = c.id').all();
+            const rows = db.prepare('SELECT c.name AS name, s.stage AS stage, s.status AS status FROM changes c LEFT JOIN stages s ON s.change_id = c.id').all();
+            stageRowsByChange = new Map();
             for (const row of rows) {
-              if (row && row.name && /^in[-_]?progress$/i.test(String(row.status || ''))) inProgressChanges.add(String(row.name));
+              if (row && row.name) {
+                if (!stageRowsByChange.has(String(row.name))) stageRowsByChange.set(String(row.name), []);
+                stageRowsByChange.get(String(row.name)).push([String(row.stage || '?'), String(row.status || '')]);
+              }
             }
           } finally { try { db.close() } catch { /* ignore */ } }
-        } catch { /* 阶段心跳不可读 → 按无 in-progress（仍受 delivered/dirty 保护） */ }
+        } catch { /* 阶段行不可读 → 活跃变更一律按活跃处理（fail-closed，见 _classifyStaleWorktree） */ }
       } else {
         activeChanges = null;
         dbMissing = true;
@@ -2113,6 +2122,34 @@ export class WorktreeManager {
     } catch (e) {
       console.warn(`⚠️ doctor 进度库读取失败，孤儿分支的活跃态交叉核对不可用（保守不自动删）: ${e.message}`);
       activeChanges = null;
+    }
+    /** 活跃态/所有权/交付面快照读取器（分类与清理前复核共用；每次调用重新读库，不信缓存）。 */
+    const readStaleContext = async () => {
+      // 清理前复核须重读进度库（分类后现场可能变化）：DB 文件在场才打开，不建库
+      let active = activeChanges; let stageRows = stageRowsByChange; let pm = progressPm; let missing = dbMissing; let selfSession = null
+      try {
+        if (existsSync(join(specBaseOfWt, '.runtime', 'sillyspec.db'))) {
+          const { ProgressManager, resolveSessionIdentity } = await import('./progress.js')
+          pm = pm || new ProgressManager({ specDir: specBaseOfWt })
+          try { selfSession = resolveSessionIdentity({ cwd: this.cwd, warn: false }).session } catch { selfSession = null }
+          active = new Set(pm.listChanges(this.cwd))
+          const db = openDatabase(join(specBaseOfWt, '.runtime', 'sillyspec.db'), { readOnly: true });
+          try {
+            const rows = db.prepare('SELECT c.name AS name, s.stage AS stage, s.status AS status FROM changes c LEFT JOIN stages s ON s.change_id = c.id').all();
+            stageRows = new Map();
+            for (const row of rows) {
+              if (row && row.name) {
+                if (!stageRows.has(String(row.name))) stageRows.set(String(row.name), []);
+                stageRows.get(String(row.name)).push([String(row.stage || '?'), String(row.status || '')]);
+              }
+            }
+          } finally { try { db.close() } catch { /* ignore */ } }
+          missing = false
+        }
+      } catch { /* 重读失败 → 沿用首次快照（首次也不可用时 active=null → fail-closed） */ }
+      // r4 独立审查 P3-1：复核时进度库文件已消失 → 无法再证非活跃，显式 fail-closed（stale-unknown-active），不沿用首次快照
+      if (!existsSync(join(specBaseOfWt, '.runtime', 'sillyspec.db'))) return { active: null, stageRows: null, pm: null, missing: true, selfSession: null }
+      return { active, stageRows, pm, missing, selfSession }
     }
 
     // 1. 列出 git worktree list 中的条目
@@ -2266,59 +2303,44 @@ export class WorktreeManager {
           }
         }
 
-        // 检查过期 worktree（活跃度四类判定：stale-active / stale-delivered-unapplied / stale-dirty / stale）
+        // 检查过期 worktree（活跃度判定，r4 D-022@v1 全量：stale-active / stale-unknown-active /
+        // stale-owned-by-other / stale-delivered-unapplied / stale-dirty / stale-unapplied-commits / stale）
         if (meta && meta.createdAt) {
           const ageMs = Date.now() - new Date(meta.createdAt).getTime();
           const ageHours = ageMs / (1000 * 60 * 60);
-          const staleFixableBase = meta.mode !== 'native-worktree';
           if (ageHours > staleHours) {
-            let issueType = 'stale';
-            let fixable = staleFixableBase;
-            let detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值）${staleFixableBase ? '' : '（native-worktree 外部环境，不可自动清理）'}`;
-            if (inProgressChanges.has(name)) {
-              issueType = 'stale-active';
-              fixable = false;
-              detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值），但变更 ${name} 在进度库处于 in-progress 阶段，判定活跃不自动清理`;
-            } else {
-              let deliveredUnapplied = false;
+            const ctx0 = await readStaleContext();
+            const cls = this._classifyStaleWorktree(name, meta, { ...ctx0, staleHours, ageHours, specBase: specBaseOfWt });
+            issues.push({ type: cls.type, name, detail: cls.detail, fixable: cls.fixable });
+            if (fix && cls.fixable) {
+              // 清理前现场复核（r4 D-022@v1）：禁止只依赖创建时间——重新读 meta（含 createdAt 重算阈值、
+              // worktreePath/mode/branch 与首次一致性）/目录/git worktree 注册/进度库活跃态/所有权/交付面，
+              // 任一变化即放弃清理并留痕；cleanup() 内建 hasUnappliedChanges 护栏为第二道闸。
+              // r4 独立审查 P2-1：复核须用 metaNow.createdAt 重算 ageHours（分类后他人 cleanup+create 重建的
+              // 同名新树不得被旧快照的创建时间带走）；P3-2：git 注册条目须仍在。
+              const metaNow = this.getMeta(name);
+              const dirNow = metaNow && metaNow.worktreePath ? existsSync(metaNow.worktreePath) : false;
+              let registeredNow = false;
               try {
-                const ownPath = join(specBaseOfWt, 'changes', name, 'master-ownership.json');
-                if (existsSync(ownPath)) {
-                  const own = JSON.parse(String(readFileSync(ownPath, 'utf8')).replace(/^﻿/, ''));
-                  if (own && own.roundState === 'delivered') {
-                    const mbPath = join(specBaseOfWt, 'changes', String(own.parentId || ''), 'master-branch.json');
-                    let integrated = false;
-                    if (existsSync(mbPath)) {
-                      const mbj = JSON.parse(String(readFileSync(mbPath, 'utf8')).replace(/^﻿/, ''));
-                      integrated = (Array.isArray(mbj?.branches) ? mbj.branches : []).some((b) => Array.isArray(b?.integrated) && b.integrated.some((i) => i && i.childId === own.childId && i.deliveryRoundId === own.deliveryRoundId));
-                    }
-                    if (!integrated) deliveredUnapplied = true;
-                  }
-                }
-              } catch { /* 归属/账本不可读 → 继续后续脏面检测（保守） */ }
-              if (deliveredUnapplied) {
-                issueType = 'stale-delivered-unapplied';
-                fixable = false;
-                detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值），且受管子包 ${name} 已 delivered 但父账本无同轮次 integrated 记录（未 apply），不可自动清理`;
+                // gitHelper 默认 trim：末条目的 branch 行无尾随换行，按行锚定正则匹配（不依赖 \n）
+                const listed = String(gitQuiet(this.cwd, ['worktree', 'list', '--porcelain'], { timeout: 30000 }) || '')
+                const branchNeedle = String(metaNow.branch || `sillyspec/${name}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                registeredNow = new RegExp(`^branch refs/heads/${branchNeedle}$`, 'm').test(listed)
+              } catch { registeredNow = false }
+              const ageHoursNow = metaNow && metaNow.createdAt ? (Date.now() - new Date(metaNow.createdAt).getTime()) / (1000 * 60 * 60) : NaN;
+              const sameIdentity = !!metaNow && !!meta && metaNow.worktreePath === meta.worktreePath && metaNow.mode === meta.mode && metaNow.branch === meta.branch;
+              const ctx1 = await readStaleContext();
+              const recheck = (!metaNow || !dirNow) ? { type: 'gone', fixable: false } : this._classifyStaleWorktree(name, metaNow, { ...ctx1, staleHours, ageHours: Number.isFinite(ageHoursNow) ? ageHoursNow : ageHours, specBase: specBaseOfWt });
+              let why = null;
+              if (!metaNow) why = 'meta 已消失';
+              else if (!dirNow) why = 'worktree 目录已消失';
+              else if (metaNow.mode !== 'in-place-fallback' && !registeredNow) why = 'git worktree 注册条目已不在';
+              else if (!sameIdentity) why = 'meta 身份变化（worktreePath/mode/branch）';
+              else if (!(ageHoursNow > staleHours)) why = `创建时间已变化（${Number.isFinite(ageHoursNow) ? Math.round(ageHoursNow) : '?'}h ≤ ${staleHours}h）`;
+              else if (recheck.type !== 'stale' || !recheck.fixable) why = `现场变化为 ${recheck.type}`;
+              if (why) {
+                unfixable.push(`cleanup skipped (stale recheck): ${name}（${why}）`);
               } else {
-                let dirty = false;
-                try {
-                  const wtStatus = gitQuiet(meta.worktreePath, ['status', '--porcelain'], { timeout: 30000 });
-                  if (typeof wtStatus === 'string') {
-                    dirty = wtStatus.split('\n').filter(Boolean)
-                      .map((l) => l.slice(3).split(' -> ').pop())
-                      .some((f) => f && !f.startsWith('.sillyspec/') && f !== 'meta.json');
-                  }
-                } catch { /* status 失败 → 不判脏（保留原 stale 行为） */ }
-                if (dirty) {
-                  issueType = 'stale-dirty';
-                  fixable = false;
-                  detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值），且工作区含未提交交付面改动，不可自动清理`;
-                }
-              }
-            }
-            issues.push({ type: issueType, name, detail, fixable });
-            if (fix && fixable) {
               try {
                 const result = this.cleanup(name);
                 if (result.result === 'cleaned' || result.result === 'force-cleaned') {
@@ -2330,6 +2352,7 @@ export class WorktreeManager {
                   unfixable.push(`cleanup skipped: ${name}`);
                 }
               } catch { unfixable.push(`cleanup failed: ${name}`); }
+              }
             }
           }
         }
@@ -2380,6 +2403,93 @@ export class WorktreeManager {
     } catch {}
 
     return { issues, fixed, unfixable };
+  }
+
+  /**
+   * 过期 worktree 活跃度分类（r4 D-022@v1，2026-12-18 P3 联调返修；doctor 的 issues 报告与 --fix
+   * 清理前复核共用同一函数，每次调用按传入 ctx 重新读进度库/所有权/交付面，不信创建时间）。
+   *
+   * 判定序（命中即返回，fixable 一律 false 除末位普通 stale）：
+   *   1. native-worktree            → stale（外部环境，不可自动清理）
+   *   2. ctx.active === null        → stale-unknown-active（进度库缺失/不可读：无法区分孤儿与在用，
+   *                                   与孤儿分支保守口径一致；此前降级为「无 in-progress」仍可清理）
+   *   3. 变更 ∈ 活跃注册表 且 任一阶段状态 ∉ {completed}（或阶段行不可读）→ stale-active
+   *                                   （in-progress/revising/waiting/pending/blocked/failed/stale 全量；
+   *                                   此前只认 in-progress，execute --reopen 返修树被 --fix 误删）
+   *   4. 他人活跃所有权（assertChangeOwnership → blocked-active-owner）→ stale-owned-by-other
+   *   5. delivered 且父账本无同轮次 integrated → stale-delivered-unapplied
+   *   6. 工作区含未提交交付面改动   → stale-dirty
+   *   7. hasUnappliedChanges.hasChanges（已提交未落仓 / 判定失败保守）→ stale-unapplied-commits
+   *   8. 其余                        → stale（fixable:true，仍受清理前现场复核与 cleanup 护栏约束）
+   * @param {string} name 变更名
+   * @param {object} meta worktree meta
+   * @param {{ active: Set<string>|null, stageRows: Map<string, string[][]>|null, pm: object|null, missing: boolean, staleHours: number, ageHours: number, specBase: string }} ctx
+   * @returns {{ type: string, fixable: boolean, detail: string }}
+   */
+  _classifyStaleWorktree(name, meta, ctx) {
+    const age = `worktree 已存在 ${Math.round(ctx.ageHours)} 小时（超过 ${ctx.staleHours}h 阈值）`;
+    if (meta.mode === 'native-worktree') {
+      return { type: 'stale', fixable: false, detail: `${age}（native-worktree 外部环境，不可自动清理）` };
+    }
+    if (ctx.active === null || ctx.missing) {
+      return { type: 'stale-unknown-active', fixable: false, detail: `${age}，且进度库缺失/不可读——无法区分孤儿与在用，保守不自动清理（人工确认后 sillyspec worktree cleanup ${name}）` };
+    }
+    if (ctx.active.has(name)) {
+      const rows = Array.isArray(ctx.stageRows?.get(name)) ? ctx.stageRows.get(name) : null;
+      if (!rows || rows.length === 0) {
+        return { type: 'stale-active', fixable: false, detail: `${age}，但变更 ${name} 在进度库活跃且阶段状态不可读，判定活跃不自动清理` };
+      }
+      const live = rows.filter(([, st]) => String(st || '').toLowerCase() !== 'completed');
+      if (live.length > 0) {
+        return { type: 'stale-active', fixable: false, detail: `${age}，但变更 ${name} 在进度库处于活跃阶段（${live.map(([s, st]) => `${s}=${st}`).join('，')}），判定活跃不自动清理` };
+      }
+    }
+    if (ctx.pm && typeof ctx.pm.assertChangeOwnership === 'function') {
+      try {
+        const own = ctx.pm.assertChangeOwnership(this.cwd, name, { selfSession: ctx.selfSession || null, nowMs: Date.now() });
+        if (!own.allowed && own.action === 'blocked-active-owner') {
+          return { type: 'stale-owned-by-other', fixable: false, detail: `${age}，但变更 ${name} 被其他会话持有（owner: ${own.owner}，最后活跃: ${own.lastActive || '未知'}，活跃窗口 ${Math.round(own.heartbeatMs / 60000)} 分钟），不自动清理` };
+        }
+      } catch { /* 所有权判定不可用 → 不因判定失败放行清理，继续后续交付面判定（由未落仓/脏面兜底） */ }
+    }
+    try {
+      const ownPath = join(ctx.specBase, 'changes', name, 'master-ownership.json');
+      if (existsSync(ownPath)) {
+        const own = JSON.parse(String(readFileSync(ownPath, 'utf8')).replace(/^﻿/, ''));
+        if (own && own.roundState === 'delivered') {
+          const mbPath = join(ctx.specBase, 'changes', String(own.parentId || ''), 'master-branch.json');
+          let integrated = false;
+          if (existsSync(mbPath)) {
+            const mbj = JSON.parse(String(readFileSync(mbPath, 'utf8')).replace(/^﻿/, ''));
+            integrated = (Array.isArray(mbj?.branches) ? mbj.branches : []).some((b) => Array.isArray(b?.integrated) && b.integrated.some((i) => i && i.childId === own.childId && i.deliveryRoundId === own.deliveryRoundId));
+          }
+          if (!integrated) {
+            return { type: 'stale-delivered-unapplied', fixable: false, detail: `${age}，且受管子包 ${name} 已 delivered 但父账本无同轮次 integrated 记录（未 apply），不可自动清理` };
+          }
+        }
+      }
+    } catch { /* 归属/账本不可读 → 继续后续脏面检测（保守） */ }
+    let dirty = false;
+    let wtStatus = null;
+    try {
+      wtStatus = gitQuiet(meta.worktreePath, ['status', '--porcelain'], { timeout: 30000 });
+      if (typeof wtStatus === 'string') {
+        dirty = wtStatus.split('\n').filter(Boolean)
+          .map((l) => l.slice(3).split(' -> ').pop())
+          .some((f) => f && !f.startsWith('.sillyspec/') && f !== 'meta.json');
+      }
+    } catch { dirty = true; /* status 失败 → 不判干净（r4：此前不判脏=放行，现保守视为有改动） */ }
+    if (typeof wtStatus !== 'string') dirty = true; // gitQuiet 失败返回 null 不抛：状态不可读同样保守视为有改动（r4 独立审查 P3-8）
+    if (dirty) {
+      return { type: 'stale-dirty', fixable: false, detail: `${age}，且工作区含未提交交付面改动（或状态不可读），不可自动清理` };
+    }
+    try {
+      const unapplied = this.hasUnappliedChanges(name);
+      if (unapplied.hasChanges) {
+        return { type: 'stale-unapplied-commits', fixable: false, detail: `${age}，且分支含未落主仓/集成分支的提交（${unapplied.reason || 'hasUnappliedChanges'}），不可自动清理` };
+      }
+    } catch { return { type: 'stale-unapplied-commits', fixable: false, detail: `${age}，且未落仓判定失败（保守视为有未落仓提交），不可自动清理` }; }
+    return { type: 'stale', fixable: true, detail: age };
   }
 
   /**

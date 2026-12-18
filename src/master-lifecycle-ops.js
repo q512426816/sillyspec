@@ -461,6 +461,7 @@ async function revertMerge({ cwd = process.cwd(), specBase, parentId, repoKey, c
             ...(adv.actualBranch !== undefined ? { actualBranch: adv.actualBranch } : {}),
             ...(Array.isArray(adv.unexpectedAdvances) ? { unexpectedAdvances: adv.unexpectedAdvances } : {}),
             ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+            ...(adv.writeState ? { writeState: adv.writeState } : {}),
             ...(adv.recovery ? { recovery: adv.recovery } : {}),
           }
         }

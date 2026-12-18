@@ -575,3 +575,41 @@ test('task-18 多条 legacy integrated 记录：默认拒绝零写；显式唯�
     assert.equal(readMb(f2).branches[0].integrated.length, 1)
   } finally { f2.cleanup() }
 })
+
+test('r4 task-24 revert-merge 顶层 writeState 透传：写后异常 default_branch / 写前 dirty 拒 none', () => {
+  // 写后异常（post-merge 钩子）→ refAdvanced:true + writeState:default_branch
+  {
+    const f = fixture()
+    try {
+      writeFileSync(join(f.cwd, 'merge-file.txt'), 'merged\n')
+      g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'merge feat'])
+      const mergeCommit = out(f.cwd, ['rev-parse', 'HEAD'])
+      const hooksDir = join(f.cwd, '.git', 'hooks')
+      mkdirSync(hooksDir, { recursive: true })
+      writeFileSync(join(hooksDir, 'post-merge'), '#!/bin/sh\nprintf "other-session-dirty\n" > merge-file.txt\n')
+      try { chmodSync(join(hooksDir, 'post-merge'), 0o755) } catch { /* Windows */ }
+      const mb = readMb(f); mb.branches[0].lastMerge = { status: 'merged', commit: mergeCommit, at: 't' }; writeMb(f, mb)
+      const r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.equal(r.json.refAdvanced, true); assert.equal(r.json.writeState, 'default_branch', JSON.stringify(r.json))
+      assert.equal(readMb(f).branches[0].lastMerge.status, 'merged', '零账本写')
+    } finally { f.cleanup() }
+  }
+  // 写前 dirty 拒 → writeState:none（零写可修正后重试）
+  {
+    const f = fixture()
+    try {
+      writeFileSync(join(f.cwd, 'merge-file.txt'), 'merged\n')
+      g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'merge feat'])
+      const mergeCommit = out(f.cwd, ['rev-parse', 'HEAD'])
+      const mb = readMb(f); mb.branches[0].lastMerge = { status: 'merged', commit: mergeCommit, at: 't' }; writeMb(f, mb)
+      writeFileSync(join(f.cwd, 'merge-file.txt'), 'other session local edit\n') // 被 revert 触及的文件有本地改动 → 写前 dirty 拒
+      const r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.equal(r.json.code, 'default_branch_worktree_dirty', JSON.stringify(r.json))
+      assert.equal(r.json.writeState, 'none'); assert.equal(r.json.refAdvanced, undefined)
+      assert.equal(out(f.cwd, ['rev-parse', 'refs/heads/main']), mergeCommit, '零写')
+      assert.equal(readMb(f).branches[0].lastMerge.status, 'merged')
+    } finally { f.cleanup() }
+  }
+})

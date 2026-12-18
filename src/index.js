@@ -3492,7 +3492,7 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
         ];
         if (soft) { for (const l of lines) console.warn(`⚠️  ${l}`); }
         else { for (const l of lines) console.error(`🚫 ${l}`); }
-        return { allowed: false, action: check.action };
+        return { allowed: false, action: check.action, owner: check.owner ?? null, lastActive: check.lastActive ?? null, heartbeatMs: check.heartbeatMs ?? null }; // r4：结构化字段供 apply --json 回执
       }
 
       // isolation 写入 DB 的辅助函数
@@ -3608,7 +3608,35 @@ SillySpec worktree — git worktree 隔离管理
           break;
         }
         case 'apply': {
+          // r4 D-023@v1（2026-12-18 P3 联调返修）：--json 全路径单一结构化回执——成功/失败同一出口
+          // （参数错误 invalid_argument / ctx 构造失败 multi_repo_context_failed / 锁失败 apply_lock_failed /
+          // 所有权拒绝 change_ownership_denied / 结果面 ok:false+error 机器码 / 未捕获异常 apply_exception），
+          // stdout 在 --json 模式只含一个 JSON 文档（内部 console.log 改道 stderr），退出码语义不变（失败 1/成功 0）。
+          // 此前 errors 非空在 JSON 输出前 process.exit(1)，平台只能靠中文 stderr 正则识别业务错误。
+          const emitApplyJson = (payload, code) => { process.stdout.write(JSON.stringify(payload, null, 2) + '\n'); process.exit(code); }
+          const applyJsonBase = () => ({ ok: false, error: null, errors: [], warnings: [], conflicts: [], overlaps: [], changedFiles: [], deletedFiles: [], changeName: wtName || null, targetBranch: null, checkOnly: args.includes('--check-only') })
+          /** 仅 --json 模式输出结构化失败并退出；非 --json 走调用处既有文本+exit 1（零变化）。契约：失败回执 errors[] 至少一条（命令级失败由 message 合成 `<error>：<message>`）。 */
+          const applyJsonFail = (error, extra = {}) => {
+            if (!json) return
+            const errors = Array.isArray(extra.errors) && extra.errors.length > 0 ? extra.errors : [`${error}${extra.message ? `：${extra.message}` : ''}`]
+            emitApplyJson({ ...applyJsonBase(), ...extra, errors, ok: false, error }, 1)
+          }
+          /** 结果面 → 回执 payload：result.error 优先，缺省从 errors[0] 的 `<code>：` 前缀派生（applyToTargetBranch 全路径已显式写 error，此处兜底）。 */
+          const applyResultPayload = (result, extra = {}) => {
+            const first = Array.isArray(result.errors) && result.errors[0] ? String(result.errors[0]) : ''
+            const derived = /^[a-z_]+(?=[：:])/.exec(first)?.[0] || null
+            const { warnings, ...rest } = result
+            return { ...applyJsonBase(), ...rest, warnings: warnings || [], ok: !!result.ok, error: result.error || derived || (result.ok ? undefined : 'apply_failed'), ...extra }
+          }
+          /** --json 模式下把 apply 期间内部 console.log 进度输出改道 stderr（stdout 纯 JSON）。 */
+          const withJsonStdoutGuard = async (fn) => {
+            if (!json) return fn()
+            const origLog = console.log
+            console.log = (...a) => console.error(...a)
+            try { return await fn() } finally { console.log = origLog }
+          }
           if (!wtName) {
+            applyJsonFail('invalid_argument', { flag: '<change-name>', message: '缺少 change-name' });
             console.error('❌ 用法: sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover] [--target-branch <branch>]');
             process.exit(1);
           }
@@ -3626,6 +3654,7 @@ SillySpec worktree — git worktree 隔离管理
           if (tbIdx !== -1) {
             const tbVal = args[tbIdx + 1];
             if (!tbVal || tbVal.startsWith('--')) {
+              applyJsonFail('invalid_argument', { flag: '--target-branch', message: '--target-branch 参数缺失（应为 sillyspec/master/<parentId> 形态的分支名）' });
               console.error('❌ --target-branch 参数缺失（应为 sillyspec/master/<parentId> 形态的分支名）');
               process.exit(1);
             }
@@ -3637,23 +3666,23 @@ SillySpec worktree — git worktree 隔离管理
           const repoIdx = args.indexOf('--repo');
           if (repoIdx !== -1) {
             const rv = args[repoIdx + 1];
-            if (!rv || rv.startsWith('--')) { console.error('❌ --repo 缺少值'); process.exit(1); }
+            if (!rv || rv.startsWith('--')) { applyJsonFail('invalid_argument', { flag: '--repo', targetBranch, message: '--repo 缺少值' }); console.error('❌ --repo 缺少值'); process.exit(1); }
             repoKey = rv;
           }
           let expectTip = null;
           const etIdx = args.indexOf('--expect-tip');
           if (etIdx !== -1) {
             const ev = args[etIdx + 1];
-            if (!ev || ev.startsWith('--')) { console.error('❌ --expect-tip 缺少值'); process.exit(1); }
-            if (!/^[0-9a-f]{7,40}$/.test(String(ev))) { console.error(`❌ --expect-tip 形态非法（期望 7-40 位小写十六进制 SHA）：${ev}`); process.exit(1); }
+            if (!ev || ev.startsWith('--')) { applyJsonFail('invalid_argument', { flag: '--expect-tip', targetBranch, message: '--expect-tip 缺少值' }); console.error('❌ --expect-tip 缺少值'); process.exit(1); }
+            if (!/^[0-9a-f]{7,40}$/.test(String(ev))) { applyJsonFail('invalid_argument', { flag: '--expect-tip', targetBranch, message: `--expect-tip 形态非法（期望 7-40 位小写十六进制 SHA）：${ev}`, actual: String(ev) }); console.error(`❌ --expect-tip 形态非法（期望 7-40 位小写十六进制 SHA）：${ev}`); process.exit(1); }
             expectTip = ev;
           }
           let expectRound = null;
           const erIdx = args.indexOf('--expect-round');
           if (erIdx !== -1) {
             const ev = args[erIdx + 1];
-            if (!ev || ev.startsWith('--')) { console.error('❌ --expect-round 缺少值'); process.exit(1); }
-            if (!/^r([1-9]\d*)-[a-f0-9]{8}$/.test(String(ev))) { console.error(`❌ --expect-round 形态非法（期望 rN-xxxxxxxx）：${ev}`); process.exit(1); }
+            if (!ev || ev.startsWith('--')) { applyJsonFail('invalid_argument', { flag: '--expect-round', targetBranch, message: '--expect-round 缺少值' }); console.error('❌ --expect-round 缺少值'); process.exit(1); }
+            if (!/^r([1-9]\d*)-[a-f0-9]{8}$/.test(String(ev))) { applyJsonFail('invalid_argument', { flag: '--expect-round', targetBranch, message: `--expect-round 形态非法（期望 rN-xxxxxxxx）：${ev}`, actual: String(ev) }); console.error(`❌ --expect-round 形态非法（期望 rN-xxxxxxxx）：${ev}`); process.exit(1); }
             expectRound = ev;
           }
 
@@ -3663,6 +3692,7 @@ SillySpec worktree — git worktree 隔离管理
           if (baseIdx !== -1) {
             const baseVal = args[baseIdx + 1];
             if (!baseVal || (!['merge-base', 'baseline'].includes(baseVal))) {
+              applyJsonFail('invalid_argument', { flag: '--base', targetBranch, message: '--base 参数值非法，必须是 merge-base 或 baseline', actual: baseVal || null });
               console.error('❌ --base 参数值非法，必须是 merge-base 或 baseline');
               process.exit(1);
             }
@@ -3671,6 +3701,7 @@ SillySpec worktree — git worktree 隔离管理
 
           const { applyWorktree, withMainRepoLock } = await import('./worktree-apply.js');
           if (targetBranch && applyWorktree.supportsTargetBranch !== true) {
+            applyJsonFail('target_branch_path_unavailable', { targetBranch, message: '--target-branch 路径尚未落地（applyWorktree 未声明 supportsTargetBranch）' });
             console.error('❌ --target-branch 路径尚未落地（applyWorktree 未声明 supportsTargetBranch）——拒绝静默走主仓 apply 路径');
             process.exit(1);
           }
@@ -3682,6 +3713,7 @@ SillySpec worktree — git worktree 隔离管理
             const { getOrCreateMultiRepoContext } = await import('./run/shared.js');
             _applyCtx = await getOrCreateMultiRepoContext({ cwd: dir, changeName: wtName, platformOpts: { specRoot: resolvePlatformSpecDir(dir, specDir) } });
           } catch (e) {
+            applyJsonFail('multi_repo_context_failed', { targetBranch, message: `跨仓 MultiRepoContext 构造失败：${e.message}` });
             console.error(`❌ apply 失败：跨仓 MultiRepoContext 构造失败（${e.message}）`);
             process.exit(1);
           }
@@ -3693,23 +3725,41 @@ SillySpec worktree — git worktree 隔离管理
           let result;
           try {
             // target-branch 路径：锁与归属校验由 worktree-target-apply.js 在 applyWorktree 内自理（不在此套主仓 apply 锁/所有权护栏）
+            await withJsonStdoutGuard(async () => {
             if (targetBranch) {
               result = await applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force, targetBranch, repoKey, expectTip, expectRound });
             } else {
               result = checkOnly
                 ? applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force })
                 : await withMainRepoLock(dir, wtName, 'apply', () => {
-                  if (!_guardChangeOwnership(wtName, { forced: takeover }).allowed) return { __ownershipDenied: true };
+                  const _own = _guardChangeOwnership(wtName, { forced: takeover });
+                  if (!_own.allowed) return { __ownershipDenied: true, __ownership: _own };
                   return applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force });
                 });
             }
+            });
           } catch (lockErr) {
+            // 锁类失败按 LockError.code 精确枚举（r4 独立审查 P3-4：编程错误 invalid_lock_spec 归 apply_exception 呈用户，不让 P3 空转重试）
+            const lockCode = String(lockErr && lockErr.code || '')
+            const isLock = /^(lock_timeout|lock_acquire_failed|remote_lock_active|lock_recover_conflict|unknown_lock_holder|reclaim_guard_[a-z_]+)$/.test(lockCode)
+            applyJsonFail(isLock ? 'apply_lock_failed' : 'apply_exception', { targetBranch, ...(lockCode ? { code: lockCode } : {}), message: lockErr && lockErr.message ? lockErr.message : String(lockErr) });
             console.error(`❌ ${lockErr.message}`);
             process.exit(1);
           }
-          if (result && result.__ownershipDenied) process.exit(1);
+          if (result && result.__ownershipDenied) {
+            const o = result.__ownership || {};
+            applyJsonFail('change_ownership_denied', { owner: o.owner || null, lastActive: o.lastActive || null, heartbeatMs: o.heartbeatMs ?? null, action: o.action || 'blocked-active-owner', message: `变更 ${wtName} 正被其他会话持有（owner: ${o.owner || '未知'}，最后活跃: ${o.lastActive || '未知'}）` });
+            process.exit(1);
+          }
 
           if (result.errors.length > 0) {
+            // r4：--json 模式先输出结构化失败回执（error 机器码 + expected/actual/mismatches + conflicts + warnings + commit 等）再 exit 1
+            applyJsonFail(result.error || /^[a-z_]+(?=[：:])/.exec(String(result.errors[0] || ''))?.[0] || 'apply_failed', {
+              targetBranch, errors: result.errors, expected: result.expected, actual: result.actual, mismatches: result.mismatches,
+              conflicts: result.conflicts || [], overlaps: result.overlaps || [], warnings: result.warnings || [], changedFiles: result.changedFiles || [],
+              deletedFiles: result.deletedFiles || [], commit: result.commit, integrated: result.integrated ?? null, noop: result.noop, hint: result.hint,
+              rescueCommands: result.rescueCommands ?? null,
+            });
             console.error(`❌ 校验失败:`);
             for (const err of result.errors) {
               console.error(`   ${err}`);
@@ -3726,13 +3776,13 @@ SillySpec worktree — git worktree 隔离管理
           // target-branch 结果面（T2 task-03，契约 worktree-target-branch v1）：输出 integrated/commit/overlaps/conflicts，退出码按 ok
           if (targetBranch) {
             for (const w of result.warnings || []) console.warn(`⚠️  ${w}`);
-            if ((result.overlaps || []).length > 0) {
+            // r4 独立审查 P1-1：--json 模式 overlap 文本不得进 stdout（契约：stdout 单一 JSON；overlaps 已在 JSON 内）
+            if (!json && (result.overlaps || []).length > 0) {
               console.log(`⚠️  overlap --against ${targetBranch}：${result.overlaps.length} 个文件与集成分支已交付面重叠（兄弟冲突地带）：`);
               for (const o of result.overlaps) console.log(`   ${o.path} ← ${(o.children || []).join('、')}`);
             }
             if (json) {
-              const { warnings, ...rest } = result;
-              console.log(JSON.stringify({ ...rest, warnings }, null, 2));
+              emitApplyJson(applyResultPayload(result, { targetBranch }), result.ok ? 0 : 1);
             } else if (checkOnly) {
               if (result.ok) console.log(`✅ 检查通过（${(result.changedFiles || []).length} 个文件可落到 ${targetBranch}，未写盘）：`);
               for (const f of result.changedFiles || []) console.log(`   ${f}`);
@@ -3745,6 +3795,7 @@ SillySpec worktree — git worktree 隔离管理
             process.exit(result.ok ? 0 : 1);
           }
 
+          if (json) emitApplyJson(applyResultPayload(result), result.ok ? 0 : 1); // r4：主仓路径 --json 成功/幂等回执
           if (result.alreadyApplied) {
             // FR-03：apply-manifest 判定已 apply（分支已删/tip 未前进）——幂等输出「无待 apply 面」。
             const why = result.alreadyAppliedReason === 'branch-deleted' ? '，分支已清理' : '';

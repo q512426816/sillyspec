@@ -696,3 +696,138 @@ test('E2E-R3 merge-to-main CLI：post-merge 钩子制造写后异常 → errors[
     assert.equal(readFileSync(join(repo.cwd, 'README.md'), 'utf8').trim(), 'other-session-dirty', 'CLI 不自动覆盖/重置他者改动')
   } finally { cleanup(repo) }
 })
+
+test('E2E-R4 apply --json 全路径回执：参数错误/前置条件/非受管/未签发/冲突/所有权拒绝 stdout 单一 JSON + exit 1；成功与幂等 JSON 不变', async () => {
+  const repo = initRepo('t2-e2e-r4-json-')
+  try {
+    writeParent(repo, [C1]); writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+    makeChildWorktree(repo, C1, base)
+    const applyArgs = ['worktree', 'apply', C1.dir, '--target-branch', BR]
+    const expectJsonFailure = (r, code, label, tb = BR) => {
+      assert.equal(r.status, 1, `${label}: exit 1（stdout=${r.stdout.slice(0, 200)} stderr=${r.stderr.slice(0, 200)}）`)
+      assert.ok(r.json && typeof r.json === 'object' && !Array.isArray(r.json), `${label}: stdout 为单一可解析 JSON（实际：${r.stdout.slice(0, 200)}）`)
+      assert.equal(r.json.ok, false, `${label}: ok=false`)
+      assert.equal(r.json.error, code, `${label}: error=${code}（实际 ${r.json.error}；errors=${JSON.stringify(r.json.errors)}）`)
+      assert.ok(Array.isArray(r.json.errors) && r.json.errors.length > 0, `${label}: errors[] 非空`)
+      assert.equal(r.json.changeName, C1.dir, `${label}: changeName`)
+      assert.equal(r.json.targetBranch, tb, `${label}: targetBranch`)
+    }
+    // ① 参数错误：--expect-round 形态非法（外部复现形态：此前 stdout 为空）
+    r = runCli(repo, [...applyArgs, '--expect-round', 'bad', '--json'])
+    expectJsonFailure(r, 'invalid_argument', 'expect-round bad'); assert.equal(r.json.flag, '--expect-round')
+    // ② 参数错误：--target-branch 缺值
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', '--json'])
+    expectJsonFailure(r, 'invalid_argument', 'target-branch 缺值', null); assert.equal(r.json.flag, '--target-branch')
+    // ③ 前置条件：轮次不匹配（外部复现形态：此前 stdout 为空）
+    r = runCli(repo, [...applyArgs, '--expect-round', 'r2-abcdef13', '--json'])
+    expectJsonFailure(r, 'precondition_round_mismatch', 'round mismatch')
+    assert.equal(r.json.expected, 'r2-abcdef13'); assert.equal(r.json.actual, ROUND)
+    assert.equal(r.json.mismatches[0].which, 'round'); assert.equal(r.json.mismatches[0].expected, 'r2-abcdef13')
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), base, '前置条件拒绝零写')
+    // ④ 非受管：ownership 缺失
+    const ownPath = join(repo.specBase, 'changes', C1.dir, 'master-ownership.json')
+    const ownBackup = readFileSync(ownPath, 'utf8')
+    rmSync(ownPath)
+    r = runCli(repo, [...applyArgs, '--json']); expectJsonFailure(r, 'not_managed_child', 'not managed')
+    writeFileSync(ownPath, ownBackup)
+    // ⑤ 未签发：roundState=pending
+    writeChild(repo, C1, { delivered: false })
+    r = runCli(repo, [...applyArgs, '--json']); expectJsonFailure(r, 'child_not_delivered', 'not delivered')
+    writeChild(repo, C1)
+    // ⑥ 冲突：集成分支已改同文件 → conflicts[] 随 JSON 透传
+    gitStrict(repo.cwd, ['checkout', '-q', BR])
+    writeFileSync(join(repo.cwd, 'deliver.txt'), 'branch edit\n')
+    gitStrict(repo.cwd, ['add', 'deliver.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'branch edit'])
+    gitStrict(repo.cwd, ['checkout', '-q', repo.defaultBranch])
+    const conflictedTip = gitStrict(repo.cwd, ['rev-parse', BR])
+    r = runCli(repo, [...applyArgs, '--json'])
+    expectJsonFailure(r, 'target_branch_apply_conflict', 'conflict')
+    assert.deepEqual(r.json.conflicts, ['deliver.txt'], JSON.stringify(r.json.conflicts))
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), conflictedTip, '冲突零写')
+    gitStrict(repo.cwd, ['branch', '-f', BR, base])
+    // ⑦ 所有权拒绝（主仓 apply 路径）：他人会话持有且心跳窗内 → 结构化 change_ownership_denied
+    const { ProgressManager } = await import('../src/progress.js')
+    const pm = new ProgressManager({ specDir: repo.specBase })
+    await pm.init(repo.cwd)
+    pm.setChangeOwner(repo.cwd, C1.dir, 'other-session-r4')
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--json'])
+    expectJsonFailure(r, 'change_ownership_denied', 'ownership denied', null)
+    assert.equal(r.json.owner, 'other-session-r4'); assert.ok(r.json.lastActive); assert.ok(r.json.heartbeatMs > 0)
+        // ⑧ 成功路径 JSON 不变（本会话接管窗口外/无主后恢复）——改回本会话 owner
+    pm.setChangeOwner(repo.cwd, C1.dir, 't2-e2e-test')
+    r = runCli(repo, [...applyArgs, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true); assert.equal(r.json.integrated.deliveryRoundId, ROUND); assert.ok(r.json.commit)
+    assert.ok(r.json.changedFiles.includes('deliver.txt'))
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]), 'delivered')
+    // ⑨ 幂等：同轮次再 apply → ok + noop already_integrated（JSON）
+    r = runCli(repo, [...applyArgs, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true); assert.equal(r.json.noop, 'already_integrated')
+    // ⑩ --json 模式 stdout 纯净：仅一个 JSON 文档（无文本行混入）
+    assert.equal(r.stdout.trim().startsWith('{'), true, r.stdout.slice(0, 80))
+    assert.equal(r.stdout.trim().endsWith('}'), true, r.stdout.slice(-80))
+  } finally { cleanup(repo) }
+})
+
+test('E2E-R4 零交付 + 声明交付 → --json 回执 zero_diff_no_evidence（declares_changes）；显式「无」→ empty_delivery JSON', () => {
+  const repo = initRepo('t2-e2e-r4-zero-')
+  try {
+    writeParent(repo, [C1]); writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+    makeChildWorktree(repo, C1, base, { edit: null }) // 零交付
+    const childDir = join(repo.specBase, 'changes', C1.dir)
+    writeFileSync(join(childDir, 'change-patch.json'), '{}')
+    writeFileSync(join(childDir, 'design.md'), '# d\n\n## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | src/app.js | 声明了交付却零 diff |\n')
+    const applyArgs = ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json']
+    r = runCli(repo, applyArgs)
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok(r.json, `stdout 单一 JSON（实际：${r.stdout.slice(0, 200)}）`)
+    assert.equal(r.json.ok, false); assert.equal(r.json.error, 'zero_diff_no_evidence')
+    assert.ok(r.json.errors[0].includes('declares_changes') && r.json.errors[0].includes('src/app.js'), r.json.errors[0])
+    const mb = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+    assert.equal(mb.branches[0].integrated.length, 0, '声明交付零 diff：integrated 零写')
+    // --check-only 同口径
+    r = runCli(repo, [...applyArgs, '--check-only'])
+    assert.equal(r.status, 1); assert.equal(r.json.error, 'zero_diff_no_evidence')
+    // 显式「无」→ 合法空交付 JSON
+    writeFileSync(join(childDir, 'design.md'), '# d\n\n## 文件变更清单\n\n无\n')
+    r = runCli(repo, applyArgs)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true); assert.equal(r.json.noop, 'empty_delivery'); assert.equal(r.json.integrated.empty, true)
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), base, '空交付零 git')
+  } finally { cleanup(repo) }
+})
+
+test('E2E-R4（审查 P1-1）overlap 非空且 apply 成功：--json stdout 仍为单一 JSON（overlap 文本不混入）', () => {
+  const repo = initRepo('t2-e2e-r4-overlap-')
+  try {
+    writeParent(repo, [C1, C2]); writeChild(repo, C1); writeChild(repo, C2)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+    // 兄弟 U 已向集成分支交付 src/app.js
+    gitStrict(repo.cwd, ['checkout', '-q', BR])
+    mkdirSync(join(repo.cwd, 'src')); writeFileSync(join(repo.cwd, 'src', 'app.js'), 'by U\n')
+    gitStrict(repo.cwd, ['add', 'src/app.js']); gitStrict(repo.cwd, ['commit', '-qm', `feat(master): ${C2.id} L1 integrate → ${BR}（deliveryRoundId ${ROUND}；change ${C2.dir}）`])
+    gitStrict(repo.cwd, ['checkout', '-q', repo.defaultBranch])
+    // C1 声明 src/app.js + src/lib.js，但本轮只交付 src/lib.js → 与已交付面重叠（advisory）
+    const wt = makeChildWorktree(repo, C1, base, { edit: null })
+    mkdirSync(join(wt, 'src')); writeFileSync(join(wt, 'src', 'lib.js'), 'lib\n')
+    gitStrict(wt, ['add', 'src/lib.js']); gitStrict(wt, ['commit', '-qm', 'deliver lib'])
+    writeFileSync(join(repo.specBase, 'changes', C1.dir, 'design.md'), '# d\n\n## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | src/app.js | 兄弟已交付 |\n| 新增 | src/lib.js | 本轮 |\n')
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(r.json, `stdout 必须是单一 JSON（实际：${r.stdout.slice(0, 160)}）`)
+    assert.equal(r.json.ok, true)
+    assert.ok(Array.isArray(r.json.overlaps) && r.json.overlaps.some((o) => o.path === 'src/app.js'), `overlaps 在 JSON 内（${JSON.stringify(r.json.overlaps)}）`)
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:src/lib.js`]), 'lib')
+    // 非 --json 文本模式 overlap 行仍在 stdout（零变化）
+    writeChild(repo, C1, { round: 'r2-abcdef13' })
+    writeFileSync(join(wt, 'src', 'lib.js'), 'lib v2\n'); gitStrict(wt, ['commit', '-qam', 'deliver lib v2'])
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(r.stdout.includes('overlap --against'), '文本模式 overlap 行保留在 stdout')
+  } finally { cleanup(repo) }
+})

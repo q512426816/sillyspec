@@ -32,6 +32,7 @@ import {
 import { loadMasterBranch, writeMasterBranch, plumbingApplyToRef, readJsonSafe, gitOut, isAncestor } from './master-branch-ops.js'
 import { withStrictLock } from './delivery-lock.js'
 import { ROUND_ID_RE } from './master-status.js'
+import { parseFileChangeListDetailed, readFileListSection } from './change-list.js'
 
 function sha256Buf(buf) { return createHash('sha256').update(buf).digest('hex') }
 
@@ -151,36 +152,31 @@ function blobOidAtCommit(repoRoot, commit, filePath) {
   } catch { return null }
 }
 
-/** 零交付合法空交付证据：design 文件变更清单可读且无交付路径 + close-receipt/change-patch 证据在场。 */
-function inspectZeroDeliveryEvidence(changeDir) {
+/**
+ * 零交付合法空交付证据（D-004@v1 四分类；2026-12-18 r4 D-021@v1 重写）：
+ * 复用 change-list 权威解析器（readFileListSection 节边界 + parseFileChangeListDetailed keepSillyspecDocs）
+ * 与 apply 同款 filterDeliverableFiles，无法确定交付面时 fail-closed——解析失败 ≠ 合法空交付。
+ * 判定序：design 缺失/不可读 → 节缺失 → 节体空白 → 解析器丢弃但含路径样 token（audit.unparsed）
+ * → 声明交付路径非空 → 证据缺 → 允许。此前自写 `/m` 正则配合行尾 `$` 使节体在首行即截断，
+ * 表格数据行从未解析（外部在 fa389e4f 复现：表格声明 src/app.js 仍写 empty integrated）。
+ */
+function inspectZeroDeliveryEvidence(changeDir, { repoKeys = null } = {}) {
   const dp = join(changeDir, 'design.md')
   if (!existsSync(dp)) return { ok: false, reason: 'design_missing' }
-  let text
-  try { text = readFileSync(dp, 'utf8') } catch { return { ok: false, reason: 'design_unreadable' } }
-  const m = /^##\s*文件变更清单[^\n]*\n([\s\S]*?)(?=^##\s+|$)/m.exec(text)
-  if (!m) return { ok: false, reason: 'change_list_missing' }
-  const paths = []
-  for (const line of m[1].split(/\r?\n/)) {
-    const t = line.trim()
-    if (!t) continue
-    if (/^\|/.test(t)) {
-      const cells = t.split('|').map((s) => s.trim()).filter(Boolean)
-      for (const cell of cells) {
-        if (/^(操作|文件路径|说明|路径)$/.test(cell) || /^[-:]+$/.test(cell)) continue
-        if (/^(新增|修改|删除|重命名)$/.test(cell) || /^(无|none|N\/A)$/i.test(cell)) continue
-        for (const tok of cell.split(/[\s、,，]+/).filter(Boolean)) {
-          if (tok === '-' || tok === '—' || tok === '无') continue
-          if (/^(NEW|MOD|DEL|REN):/.test(tok) || /[\/]|\.\w+$/.test(tok)) paths.push(tok.replace(/^(NEW|MOD|DEL|REN):/, ''))
-        }
-      }
-    } else if (/^[-*]\s+/.test(t)) {
-      const body = t.replace(/^[-*]\s+/, '').trim()
-      if (/^(无|none|N\/A)$/i.test(body)) continue
-      const tok = body.split(/[\s、,，:：]/)[0]
-      if (tok) paths.push(tok.replace(/^(NEW|MOD|DEL|REN):/, ''))
-    }
+  let section
+  try { section = readFileListSection(dp) } catch { return { ok: false, reason: 'design_unreadable' } }
+  if (!section) return { ok: false, reason: 'change_list_missing' }
+  if (!section.lines.some((l) => l.trim())) return { ok: false, reason: 'change_list_empty' }
+  // r4 独立审查 P1-2：多个「文件变更清单」节时解析器只读首个——首个「无」节会掩盖后续表格节的交付声明，fail-closed
+  if (Number(section.sectionCount) > 1) return { ok: false, reason: 'change_list_unparseable', paths: [`多个「文件变更清单」节（${section.sectionCount}）`] }
+  const audit = { unparsed: [] }
+  let detailed
+  try { detailed = parseFileChangeListDetailed(dp, { keepSillyspecDocs: true, audit, repoKeys }) } catch { return { ok: false, reason: 'design_unreadable' } }
+  if (audit.unparsed.length > 0) {
+    return { ok: false, reason: 'change_list_unparseable', paths: audit.unparsed.slice(0, 3).flatMap((u) => u.tokens).slice(0, 5) }
   }
-  const declared = paths.filter((p) => p && !p.startsWith('.sillyspec/') && p !== 'meta.json')
+  // 声明路径剥 NEW:/MOD:/DEL:/REN: 前缀后按 apply 回放同口径过滤（.sillyspec/changes|.runtime|quicklog、meta.json、platform 设施不计交付面）
+  const declared = filterDeliverableFiles(detailed.map((e) => String(e.path || '').replace(/^(NEW|MOD|DEL|REN):/i, '')))
   if (declared.length > 0) return { ok: false, reason: 'declares_changes', paths: declared }
   const hasClose = existsSync(join(changeDir, 'close-receipt.md'))
   const hasPatch = existsSync(join(changeDir, 'change-patch.json'))
@@ -349,6 +345,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
   const changeDir = join(specBase, 'changes', changeName)
   const own = readJsonSafe(join(changeDir, 'master-ownership.json'))
   if (!own || typeof own !== 'object' || !own.parentId || !own.childId) {
+    result.error = 'not_managed_child'
     result.errors.push(`not_managed_child：${changeName} 不是受管子包（缺 master-ownership.json 或 parent/child 缺失）——apply --target-branch 只对 MASTER 子包写 integrated[]；普通变更请走不带 --target-branch 的 apply`)
     return result
   }
@@ -379,6 +376,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
   }
   const entry = matches[0]
   if (!entry) {
+    result.error = 'target_branch_not_in_ledger'
     result.errors.push(`target_branch_not_in_ledger：${parentDir}/master-branch.json 无 branches[].name=${branchName}${requestedRepo ? ` repo=${requestedRepo}` : ''} 记录——先 sillyspec master branch create --change ${parentId}`)
     return result
   }
@@ -386,20 +384,22 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
   const roots = await loadRepoRoots({ specBase, cwd: projectRoot })
   const repoRoot = roots[repoKey]
   if (!repoRoot || !existsSync(repoRoot)) {
+    result.error = 'repo_unavailable'
     result.errors.push(`repo_unavailable：仓 ${repoKey} 不可达（main=主仓；其余须在 local.yaml repos 注册）`)
     return result
   }
   // 归属互证（T1 口径）：分支在场 ∧ git config 归属 = parentId
   const tip = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branchName}`])
-  if (!tip) { result.errors.push(`integration_branch_missing：仓 ${repoKey} 无分支 ${branchName}（账本有记录但分支缺失——不自动重建）`); return result }
+  if (!tip) { result.error = 'integration_branch_missing'; result.errors.push(`integration_branch_missing：仓 ${repoKey} 无分支 ${branchName}（账本有记录但分支缺失——不自动重建）`); return result }
   const ownerCfg = gitOut(repoRoot, ['config', '--get', `branch.${branchName}.sillyspec-master-parent`])
-  if (ownerCfg !== parentId) { result.errors.push(`target_branch_unowned：分支 ${branchName} 归属标记=${ownerCfg || '无'} ≠ ${parentId}——拒绝把交付落到无归属分支`); return result }
+  if (ownerCfg !== parentId) { result.error = 'target_branch_unowned'; result.errors.push(`target_branch_unowned：分支 ${branchName} 归属标记=${ownerCfg || '无'} ≠ ${parentId}——拒绝把交付落到无归属分支`); return result }
   // 交付面来源：主仓 worktree 或跨仓 worktree（按 repoKey）
   let worktreePath = null; let deliverableBase = null
   if (repoKey === 'main') {
     const wm = new WorktreeManager({ cwd: projectRoot })
     const meta = wm.getMeta(changeName)
     if (!meta || !meta.worktreePath || !existsSync(meta.worktreePath)) {
+      result.error = 'worktree_missing'
       result.errors.push(`worktree_missing：子包 ${changeName} 的主仓 worktree 不在场（已 apply/cleanup？）——apply --target-branch 须在 worktree 清理前执行`)
       return result
     }
@@ -408,6 +408,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
   } else {
     const cm = getCrossWorktreeMeta(specBase, changeName, repoKey)
     if (!cm || !cm.isCross || !cm.worktreePath || !existsSync(cm.worktreePath)) {
+      result.error = 'worktree_missing'
       result.errors.push(`worktree_missing：子包 ${changeName} 的跨仓 worktree（${repoKey}）不在场——apply --target-branch 须在 worktree 清理前执行`)
       return result
     }
@@ -417,7 +418,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
       result.warnings.push(`跨仓 worktree 记录的仓根 ${cm.crossRepoRoot} 与注册仓根 ${repoRoot} 不一致——按注册仓根执行`)
     }
   }
-  if (!deliverableBase) { result.errors.push('base_anchor_missing：worktree meta 缺 baselineCommit/actualBaseHash/baseHash，无法生成交付 patch'); return result }
+  if (!deliverableBase) { result.error = 'base_anchor_missing'; result.errors.push('base_anchor_missing：worktree meta 缺 baselineCommit/actualBaseHash/baseHash，无法生成交付 patch'); return result }
   // 多轮 apply 单一基线（D-018@v1）：changedFiles/deletedFiles/patchBase/patchFiles/交付集合同源；
   // 外层 checkOnly 与锁内实际路径都重新计算（锁内重算额外关闭 TOCTOU）。
   const allowMap = resolveApplyAllowSet(projectRoot, changeName, { specBase })
@@ -448,14 +449,25 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
     let computed
     try { computed = computeDeliveryNow(entry) } catch (e) {
       if (e && e.code) result.error = e.code
+      if (!result.error) result.error = 'delivery_compute_failed'
       result.errors.push(`获取交付文件列表失败（${worktreePath}）: ${e.message}`)
       return result
     }
     pushDeliveryWarnings(computed)
     const allowed = resolveAllowedPatch(computed)
-    if (!allowed.ok) { result.errors.push(...allowed.errors); return result }
+    if (!allowed.ok) { result.error = 'allow_list_violation'; result.errors.push(...allowed.errors); return result }
     result.changedFiles = allowed.patchFiles.filter((p) => !computed.deletedFiles.includes(p))
     result.deletedFiles = computed.deletedFiles.filter((f) => allowed.patchFiles.includes(f))
+    // 零交付证据与锁内真实路径同口径（r4 D-021@v1）：预检不能对「声明了交付却零 diff」放行
+    if (computed.deliveryPaths.length === 0) {
+      const ev = inspectZeroDeliveryEvidence(changeDir, { repoKeys: Object.keys(roots) })
+      if (!ev.ok) {
+        result.ok = false
+        result.error = 'zero_diff_no_evidence'
+        result.errors.push(`zero_diff_no_evidence：零交付但证据不足（${ev.reason}${Array.isArray(ev.paths) && ev.paths.length ? `；样本=${ev.paths.slice(0, 5).join(', ')}` : ''}）`)
+        return result
+      }
+    }
     const { patchPath, tmpDir } = buildPatch({ worktreePath, deliverableBase: computed.patchBase, patchFiles: allowed.patchFiles })
     try {
       if (!patchPath) { result.warnings.push('交付 patch 为空（仅删除面或二进制不可 diff？）'); result.ok = true; return result }
@@ -536,12 +548,13 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
       try { computed = computeDeliveryNow(rec, ownNow.deliveryRoundId ?? null) } catch (e) {
         result.ok = false
         if (e && e.code) result.error = e.code
+        if (!result.error) result.error = 'delivery_compute_failed'
         result.errors.push(`获取交付文件列表失败（${worktreePath}）: ${e.message}`)
         return result
       }
       pushDeliveryWarnings(computed)
       const allowed = resolveAllowedPatch(computed)
-      if (!allowed.ok) { result.ok = false; result.errors.push(...allowed.errors); return result }
+      if (!allowed.ok) { result.ok = false; result.error = 'allow_list_violation'; result.errors.push(...allowed.errors); return result }
       const patchFiles = allowed.patchFiles
       const patchBase = computed.patchBase
       result.changedFiles = patchFiles.filter((p) => !computed.deletedFiles.includes(p))
@@ -549,7 +562,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
       const recoveryPaths = computed.deliveryPaths.filter((p) => patchFiles.includes(p))
       // 零交付四分类（D-004@v1）：仅在锁内且已完成 tombstone / 同轮次幂等判定后分类
       if (computed.deliveryPaths.length === 0) {
-        const ev = inspectZeroDeliveryEvidence(changeDir)
+        const ev = inspectZeroDeliveryEvidence(changeDir, { repoKeys: Object.keys(roots) })
         if (!ev.ok) {
           result.ok = false
           result.error = 'zero_diff_no_evidence'
