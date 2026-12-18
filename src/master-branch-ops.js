@@ -367,38 +367,115 @@ function advanceDefaultBranch({ repoRoot, defBranch, defHead, newCommit, casFail
   if (!repoRoot || !defBranch || !defHead || !newCommit) return { ok: false, code: casFailedCode, message: 'advanceDefaultBranch 缺参数' }
   const fail = (code, message, extra = {}) => ({ ok: false, code: code || casFailedCode, message: message || code, ...extra })
   const hook = (name, payload) => { try { if (hooks && typeof hooks[name] === 'function') hooks[name](payload) } catch { /* 测试钩子异常不吞主流程判定 */ } }
-  const listed = listWorktrees(repoRoot)
-  if (!listed.ok) return fail('default_branch_head_mismatch', listed.error || 'worktree list 失败')
-  const candidates = listed.worktrees.filter((w) => w.branch === `refs/heads/${defBranch}`)
-  hook('afterResolve', { repoRoot, defBranch, defHead, newCommit, candidates: candidates.map((w) => w.path), worktrees: listed.worktrees })
-  if (candidates.length > 1) return fail('default_branch_head_mismatch', `多个工作树检出默认分支 ${defBranch}：${candidates.map((c) => c.path).join(', ')}`)
-  if (candidates.length === 0) {
-    const refsBefore = headsSnapshot(repoRoot, defBranch)
-    const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${defBranch}`, newCommit, defHead])
-    if (ur.status !== 0) return fail(casFailedCode, `默认分支 update-ref CAS 失败：${(ur.stderr || '').trim().slice(0, 300)}`)
-    hook('afterWrite', { mode: 'update-ref', repoRoot, defBranch, defHead, newCommit })
-    if (revOf(repoRoot, `refs/heads/${defBranch}`) !== newCommit) return fail('default_branch_head_mismatch', '写后真实默认分支 ref 与 newCommit 不符', { mode: 'update-ref', refAdvanced: true })
-    const afterList = listWorktrees(repoRoot)
-    if (afterList.ok && afterList.worktrees.some((w) => w.branch === `refs/heads/${defBranch}`)) {
-      return fail('default_branch_head_mismatch', `默认分支 ${defBranch} 在 update-ref 后被工作树检出，存在 ref/工作区分离风险`, { mode: 'update-ref', refAdvanced: true })
+  const normWorktreePath = (p) => (p ? resolve(p) : null)
+  const commonFields = (mode, worktreePath = null) => {
+    const wp = normWorktreePath(worktreePath)
+    return { mode, defBranch, defHead, newCommit, ...(wp ? { worktreePath: wp } : {}) }
+  }
+  const recoveryFor = (worktreePath = null, extra = {}) => {
+    const wp = normWorktreePath(worktreePath)
+    return {
+      action: 'manual_reconcile', ref: newCommit, expectedOldHead: defHead,
+      ...(wp ? { worktreePath: wp } : {}),
+      ...extra,
+      note: '写前拓扑变化且 refAdvanced 为 false 时可安全重试；refAdvanced=true 时禁止盲重试/自动回滚，必须保留其他会话改动后按确定性恢复核对',
     }
-    if (refsBefore !== null) {
-      const refsAfter = headsSnapshot(repoRoot, defBranch)
-      if (refsAfter !== null && refsAfter !== refsBefore) return fail('default_branch_head_mismatch', '写后其他分支 refs 被推进', { mode: 'update-ref', refAdvanced: true })
+  }
+  const parseHeadsSnapshot = (txt) => {
+    const m = new Map()
+    for (const line of String(txt || '').split(/\r?\n/).filter(Boolean)) {
+      const i = line.indexOf(' ')
+      if (i > 0) m.set(line.slice(0, i), line.slice(i + 1))
+    }
+    return m
+  }
+  const diffHeadsSnapshots = (beforeTxt, afterTxt) => {
+    const before = parseHeadsSnapshot(beforeTxt); const after = parseHeadsSnapshot(afterTxt)
+    const out = []
+    for (const [ref, to] of after.entries()) {
+      const from = before.get(ref)
+      if (from !== to) out.push({ ref, from: from ?? null, to })
+    }
+    return out
+  }
+  const resolveCandidates = () => {
+    const listed = listWorktrees(repoRoot)
+    if (!listed.ok) return { ok: false, error: listed.error || 'worktree list 失败' }
+    const candidates = listed.worktrees.filter((w) => w.branch === `refs/heads/${defBranch}`)
+    return { ok: true, worktrees: listed.worktrees, candidates }
+  }
+  const candidateSig = (cands) => cands.map((w) => `${w.path}\0${w.branch || ''}`).sort().join('\n')
+  const initial = resolveCandidates()
+  if (!initial.ok) return fail('default_branch_head_mismatch', initial.error)
+  hook('afterResolve', { repoRoot, defBranch, defHead, newCommit, candidates: initial.candidates.map((w) => w.path), worktrees: initial.worktrees })
+  // 写前拓扑重解析（D-020@v1）：afterResolve 后重新 listWorktrees 并比对候选签名（路径+分支）。
+  // 初始无检出→出现 checkout、初始检出→切走/detached/消失/多候选/路径变化 均须写前零写拒绝。
+  const rechecked = resolveCandidates()
+  if (!rechecked.ok) return fail('default_branch_head_mismatch', rechecked.error)
+  if (candidateSig(initial.candidates) !== candidateSig(rechecked.candidates)) {
+    return fail('default_branch_head_mismatch',
+      `默认分支检出拓扑在定位后发生变化（候选: [${initial.candidates.map((c) => c.path).join(', ')}] → [${rechecked.candidates.map((c) => c.path).join(', ')}]）——写前零写拒绝，请重试`,
+      { ...commonFields(initial.candidates.length > 0 ? 'worktree-ff' : 'update-ref', rechecked.candidates[0]?.path || null), topologyChanged: true, expectedCandidates: initial.candidates.map((c) => c.path), actualCandidates: rechecked.candidates.map((c) => c.path), recovery: recoveryFor(rechecked.candidates[0]?.path || null) })
+  }
+  const candidates = rechecked.candidates
+  if (candidates.length > 1) return fail('default_branch_head_mismatch', `多个工作树检出默认分支 ${defBranch}：${candidates.map((c) => c.path).join(', ')}`, commonFields('worktree-ff', candidates[0].path))
+  if (candidates.length === 0) {
+    // 写前最后一次拓扑断言：update-ref 前仍无默认分支检出且候选签名与重解析一致（残余窗口仍可能存在，写后复核 + refAdvanced 兜底）
+    const preListed = resolveCandidates()
+    if (!preListed.ok) return fail('default_branch_head_mismatch', preListed.error, commonFields('update-ref'))
+    if (preListed.candidates.length > 0 || candidateSig(preListed.candidates) !== candidateSig(rechecked.candidates)) {
+      return fail('default_branch_head_mismatch', `默认分支 ${defBranch} 写前最后检查时检出拓扑发生变化——零写拒绝，请重试`, {
+        ...commonFields('update-ref', preListed.candidates[0]?.path || null), topologyChanged: true,
+        expectedCandidates: rechecked.candidates.map((c) => c.path), actualCandidates: preListed.candidates.map((c) => c.path),
+        recovery: recoveryFor(preListed.candidates[0]?.path || null),
+      })
+    }
+    const refsBefore = headsSnapshot(repoRoot, defBranch)
+    if (refsBefore === null) return fail('default_branch_head_mismatch', '无法读取其他分支 refs 写前快照', commonFields('update-ref'))
+    hook('beforeWrite', { mode: 'update-ref', repoRoot, defBranch, defHead, newCommit })
+    const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${defBranch}`, newCommit, defHead])
+    if (ur.status !== 0) return fail(casFailedCode, `默认分支 update-ref CAS 失败：${(ur.stderr || '').trim().slice(0, 300)}`, commonFields('update-ref'))
+    hook('afterWrite', { mode: 'update-ref', repoRoot, defBranch, defHead, newCommit })
+    if (revOf(repoRoot, `refs/heads/${defBranch}`) !== newCommit) {
+      return fail('default_branch_head_mismatch', '写后真实默认分支 ref 与 newCommit 不符', { ...commonFields('update-ref'), refAdvanced: true, recovery: recoveryFor() })
+    }
+    const afterList = listWorktrees(repoRoot)
+    if (!afterList.ok) {
+      return fail('default_branch_head_mismatch', `写后工作树拓扑复核失败（不得按成功放行）：${afterList.error || 'worktree list 失败'}`, { ...commonFields('update-ref'), refAdvanced: true, recovery: recoveryFor() })
+    }
+    if (afterList.worktrees.some((w) => w.branch === `refs/heads/${defBranch}`)) {
+      const raced = afterList.worktrees.find((w) => w.branch === `refs/heads/${defBranch}`)
+      return fail('default_branch_head_mismatch',
+        `默认分支 ${defBranch} 在 update-ref 后被工作树检出，存在 ref/工作区分离风险（不自动回滚 ref/不自动 reset 检出树；请保留其他会话改动后人工核对恢复）`,
+        { ...commonFields('update-ref', raced?.path || null), refAdvanced: true, recovery: recoveryFor(raced?.path || null) })
+    }
+    const refsAfter = headsSnapshot(repoRoot, defBranch)
+    if (refsAfter === null) {
+      return fail('default_branch_head_mismatch', '写后其他分支 refs 快照读取失败（不得按成功放行）', { ...commonFields('update-ref'), refAdvanced: true, recovery: recoveryFor() })
+    }
+    if (refsAfter !== refsBefore) {
+      const unexpectedAdvances = diffHeadsSnapshots(refsBefore, refsAfter)
+      return fail('default_branch_head_mismatch', '写后其他分支 refs 被推进', { ...commonFields('update-ref'), refAdvanced: true, unexpectedAdvances, recovery: recoveryFor(null, { unexpectedAdvances }) })
     }
     return { ok: true, mode: 'update-ref' }
   }
   const wt = candidates[0]
   const actualBranch = currentSymbolicRef(wt.path)
   if (actualBranch !== `refs/heads/${defBranch}`) {
-    return fail('default_branch_head_mismatch', `检出树实际分支身份不符：期望 refs/heads/${defBranch}，实际 ${actualBranch || 'detached/无法解析'}`)
+    return fail('default_branch_head_mismatch', `检出树实际分支身份不符：期望 refs/heads/${defBranch}，实际 ${actualBranch || 'detached/无法解析'}`, commonFields('worktree-ff', wt.path))
   }
-  if (revOf(wt.path, 'HEAD') !== defHead) return fail('default_branch_head_mismatch', '检出树 HEAD 与 defHead 不符')
-  if (revOf(repoRoot, `refs/heads/${defBranch}`) !== defHead) return fail('default_branch_head_mismatch', '默认分支真实 ref 与 defHead 不符')
+  if (revOf(wt.path, 'HEAD') !== defHead) return fail('default_branch_head_mismatch', '检出树 HEAD 与 defHead 不符', commonFields('worktree-ff', wt.path))
+  if (revOf(repoRoot, `refs/heads/${defBranch}`) !== defHead) return fail('default_branch_head_mismatch', '默认分支真实 ref 与 defHead 不符', commonFields('worktree-ff', wt.path))
   const statusBefore = statusSnapshot(wt.path)
-  if (statusBefore === null) return fail('default_branch_worktree_dirty', '无法读取默认分支检出树 status')
+  if (statusBefore === null) return fail('default_branch_worktree_dirty', '无法读取默认分支检出树 status', commonFields('worktree-ff', wt.path))
   const refsBefore = headsSnapshot(repoRoot, defBranch)
-  if (refsBefore === null) return fail('default_branch_head_mismatch', '无法读取其他分支 refs 快照')
+  if (refsBefore === null) return fail('default_branch_head_mismatch', '无法读取其他分支 refs 快照', commonFields('worktree-ff', wt.path))
+  // 写前最后拓扑复核（防 afterResolve 后候选变化；残余窗口仍由 beforeWrite 钩子/写后复核覆盖）
+  const preListed = resolveCandidates()
+  if (!preListed.ok || preListed.candidates.length !== 1 || preListed.candidates[0].path !== wt.path) {
+    return fail('default_branch_head_mismatch', '默认分支检出候选在写前复核时发生变化——零写拒绝，请重试', { ...commonFields('worktree-ff', wt.path), topologyChanged: true, recovery: recoveryFor(wt.path) })
+  }
+  hook('beforeWrite', { mode: 'worktree-ff', repoRoot, defBranch, defHead, newCommit, worktreePath: wt.path })
   const mr = runGitRaw(wt.path, ['merge', '--ff-only', newCommit])
   if (mr.status !== 0) {
     const detail = (mr.stderr || mr.stdout || '').trim().slice(0, 300)
@@ -406,17 +483,41 @@ function advanceDefaultBranch({ repoRoot, defBranch, defHead, newCommit, casFail
     const nonFf = /not possible to fast-forward|diverging branches|not a fast-forward/.test(low)
     return fail(nonFf ? casFailedCode : 'default_branch_worktree_dirty',
       nonFf ? `非 fast-forward：${detail}` : `检出树存在阻挡快进的本地改动或合并冲突：${detail}`,
-      { mode: 'worktree-ff', worktreePath: wt.path })
+      commonFields('worktree-ff', wt.path))
   }
   hook('afterWrite', { mode: 'worktree-ff', repoRoot, defBranch, defHead, newCommit, worktreePath: wt.path })
-  if (revOf(repoRoot, `refs/heads/${defBranch}`) !== newCommit) return fail('default_branch_head_mismatch', '写后真实默认分支 ref 与 newCommit 不符', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
-  if (revOf(wt.path, 'HEAD') !== newCommit) return fail('default_branch_head_mismatch', '写后检出树 HEAD 与 newCommit 不符', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
-  if (currentSymbolicRef(wt.path) !== `refs/heads/${defBranch}`) return fail('default_branch_head_mismatch', '写后检出树实际分支身份已变化', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  // 残余窗口归因：merge 前若检出树被外部切到其他分支/detached，git merge --ff-only 实际推进的是当前符号分支
+  // 而非默认分支。须先核对实际符号引用与 refs 差异，避免误报 refAdvanced:true 暗示默认分支已推进。
+  const symAfterMerge = currentSymbolicRef(wt.path)
+  if (symAfterMerge !== `refs/heads/${defBranch}`) {
+    const refsNowTxt = headsSnapshot(repoRoot, defBranch)
+    const unexpectedAdvances = refsNowTxt !== null ? diffHeadsSnapshots(refsBefore, refsNowTxt) : []
+    if (symAfterMerge && !unexpectedAdvances.some((x) => x.ref === symAfterMerge)) {
+      const to = revOf(repoRoot, symAfterMerge)
+      if (to) unexpectedAdvances.push({ ref: symAfterMerge, from: defHead, to })
+    }
+    const defaultAdvanced = revOf(repoRoot, `refs/heads/${defBranch}`) === newCommit
+    return fail('default_branch_head_mismatch',
+      `写后检出树实际分支身份已变为 ${symAfterMerge || 'detached/无法解析'}（期望 refs/heads/${defBranch}）——默认分支${defaultAdvanced ? '可能' : '未'}推进，可能误推进其他分支；不自动回滚/重置，请人工核对`,
+      {
+        ...commonFields('worktree-ff', wt.path), refAdvanced: defaultAdvanced,
+        actualBranch: symAfterMerge, unexpectedAdvances,
+        recovery: recoveryFor(wt.path, { actualBranch: symAfterMerge, unexpectedAdvances, defaultRefAdvanced: defaultAdvanced }),
+      })
+  }
+  if (revOf(repoRoot, `refs/heads/${defBranch}`) !== newCommit) {
+    return fail('default_branch_head_mismatch', '写后真实默认分支 ref 与 newCommit 不符', { ...commonFields('worktree-ff', wt.path), refAdvanced: true, recovery: recoveryFor(wt.path) })
+  }
+  if (revOf(wt.path, 'HEAD') !== newCommit) return fail('default_branch_head_mismatch', '写后检出树 HEAD 与 newCommit 不符', { ...commonFields('worktree-ff', wt.path), refAdvanced: true, recovery: recoveryFor(wt.path) })
   const statusAfter = statusSnapshot(wt.path)
-  if (statusAfter !== statusBefore) return fail('default_branch_worktree_dirty', '写后工作树/暂存区 status 快照变化', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  if (statusAfter !== statusBefore) return fail('default_branch_worktree_dirty', '写后工作树/暂存区 status 快照变化', { ...commonFields('worktree-ff', wt.path), refAdvanced: true, recovery: recoveryFor(wt.path) })
   const refsAfter = headsSnapshot(repoRoot, defBranch)
-  if (refsAfter !== refsBefore) return fail('default_branch_head_mismatch', '写后其他分支 refs 被推进', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
-  return { ok: true, mode: 'worktree-ff', worktreePath: wt.path }
+  if (refsAfter === null) return fail('default_branch_head_mismatch', '写后其他分支 refs 快照读取失败（不得按成功放行）', { ...commonFields('worktree-ff', wt.path), refAdvanced: true, recovery: recoveryFor(wt.path) })
+  if (refsAfter !== refsBefore) {
+    const unexpectedAdvances = diffHeadsSnapshots(refsBefore, refsAfter)
+    return fail('default_branch_head_mismatch', '写后其他分支 refs 被推进', { ...commonFields('worktree-ff', wt.path), refAdvanced: true, unexpectedAdvances, recovery: recoveryFor(wt.path, { unexpectedAdvances }) })
+  }
+  return { ok: true, mode: 'worktree-ff', worktreePath: resolve(wt.path) }
 }
 
 // ── 命令层（task-04：syncMain / mergeToMain / dropBranch / syncChildrenBases）──────────────────
@@ -543,7 +644,7 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
  * update-ref CAS（main 侧线性、无 merge commit）；逐仓 lastMerge{status,commit,at}；部分失败 partialMerge[] 不自动回滚（T16）。
  * @returns {Promise<{ok:boolean, merged:Array<object>, partialMerge:Array<object>, mergeBaseDrifted:boolean, mismatches:Array<object>, errors:Array<object>, warnings:string[]}>}
  */
-export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip = null, expectMainHead = null }) {
+export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip = null, expectMainHead = null, hooks = null }) {
   const out = { ok: true, merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], errors: [], warnings: [], repos: [] }
   const keys = Array.isArray(repoKeys) ? [...new Set(repoKeys.filter((k) => typeof k === 'string' && k))] : []
   if (keys.length === 0) {
@@ -620,11 +721,22 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
           changed = true
           continue
         }
-        const adv = advanceDefaultBranch({ repoRoot: rr, defBranch: ft.defBranch, defHead: ft.defHead, newCommit, casFailedCode: 'merge_cas_failed' })
+        const adv = advanceDefaultBranch({ repoRoot: rr, defBranch: ft.defBranch, defHead: ft.defHead, newCommit, casFailedCode: 'merge_cas_failed', hooks })
         if (!adv.ok) {
           out.errors.push({
             repo: rec.repo, code: adv.code || 'merge_cas_failed', message: adv.message || adv.code || '默认分支推进失败',
-            ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}), ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+            ...(adv.mode ? { mode: adv.mode } : {}),
+            ...(adv.defBranch ? { defBranch: adv.defBranch } : {}),
+            ...(adv.defHead ? { defHead: adv.defHead } : {}),
+            ...(adv.newCommit ? { commit: adv.newCommit } : {}),
+            ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}),
+            ...(adv.topologyChanged ? { topologyChanged: true } : {}),
+            ...(adv.expectedCandidates ? { expectedCandidates: adv.expectedCandidates } : {}),
+            ...(adv.actualCandidates ? { actualCandidates: adv.actualCandidates } : {}),
+            ...(adv.actualBranch !== undefined ? { actualBranch: adv.actualBranch } : {}),
+            ...(Array.isArray(adv.unexpectedAdvances) ? { unexpectedAdvances: adv.unexpectedAdvances } : {}),
+            ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+            ...(adv.recovery ? { recovery: adv.recovery } : {}),
           })
           // 既有 merge-to-main 语义：写前失败记 lastMerge failed（显式例外）；写后复核失败 ref 已推进时不得覆写账本
           if (!adv.refAdvanced) { rec.lastMerge = { status: 'failed', error: adv.code || 'merge_cas_failed', at: nowIso() }; changed = true }

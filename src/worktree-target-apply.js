@@ -64,6 +64,80 @@ function parseNameStatusZ(raw) {
   return out
 }
 
+/** 解析 `git ls-files -z --others --exclude-standard` 输出为路径数组（NUL 分隔，兼容空格/换行）。 */
+function untrackedPaths(worktreePath) {
+  const raw = gitQuiet(worktreePath, ['ls-files', '-z', '--others', '--exclude-standard']) || ''
+  return String(raw).split('\0').filter(Boolean)
+}
+
+/**
+ * 多轮 apply 单一基线计算（D-018@v1）：
+ * 同一基线同时产出 patchBase / 候选路径 / changedFiles / deletedFiles / 交付集合。
+ * patchBase 取 [当前 integrated 条目, ...priorRounds] 中最新非空且非 replayEmpty 的真实 commit；
+ * sync-base 后 deliverableBase 已包含该旧轮次内容（isAncestor）时改用 deliverableBase。
+ * 候选路径只包含当前 worktree 相对 deliverableBase 的变更 + 历史 integrated/priorRounds commit
+ * 触及的路径 + 当前未跟踪文件，禁止对整工作树/整 patchBase 做无路径限制 diff（避免误撤兄弟代码）。
+ */
+function computeApplyDelivery({ repoRoot, worktreePath, deliverableBase, rec, childId, currentRound = null }) {
+  const entries = (Array.isArray(rec?.integrated) ? rec.integrated : []).filter((i) => i && i.childId === childId)
+  let entry = null
+  if (entries.length === 1) entry = entries[0]
+  else if (entries.length > 1) {
+    const exact = entries.filter((i) => String(i.deliveryRoundId ?? '') === String(currentRound ?? ''))
+    if (exact.length === 1) entry = exact[0]
+    else {
+      throw Object.assign(new Error(`integrated[] 同 childId ${childId} 存在多条且无法唯一匹配当前轮次 ${currentRound ?? '无'}（轮次 ${[...new Set(entries.map((i) => i.deliveryRoundId ?? null))].join(', ')}）`), { code: 'integrated_history_ambiguous' })
+    }
+  }
+  const elements = entry ? [entry, ...(Array.isArray(entry.priorRounds) ? entry.priorRounds : [])] : []
+  const realElements = elements.filter((el) => el && el.commit && !el.empty && !el.replayEmpty)
+  const untracked = new Set(untrackedPaths(worktreePath))
+  const currentRaw = new Set()
+  const statusRaw = git(worktreePath, ['diff', '--name-status', '--no-renames', '-z', deliverableBase], { encoding: 'utf8', trim: false, timeout: 60000 })
+  for (const e of parseNameStatusZ(statusRaw)) currentRaw.add(e.path)
+  for (const p of untracked) currentRaw.add(p)
+  const owned = new Set()
+  for (const el of realElements) {
+    const c = String(el.commit)
+    try {
+      const raw = git(repoRoot, ['diff', '--name-status', '--no-renames', '-z', `${c}^`, c], { encoding: 'utf8', trim: false, timeout: 60000 })
+      for (const e of parseNameStatusZ(raw)) owned.add(e.path)
+    } catch (e) {
+      throw Object.assign(new Error(`历史 integrated/priorRounds commit ${c} 路径读取失败（不猜索引，fail-closed）：${e && e.message ? e.message : e}`), { code: 'integrated_history_unreadable' })
+    }
+  }
+  const allCandidates = filterDeliverableFiles([...new Set([...currentRaw, ...owned])])
+  const candidateSet = new Set(allCandidates)
+  const dropped = [...currentRaw].filter((f) => !candidateSet.has(f))
+  const prevRealCommit = realElements.length > 0 ? String(realElements[0].commit) : null
+  let patchBase = deliverableBase
+  if (prevRealCommit) {
+    let baseContainsPrev = false
+    try { baseContainsPrev = isAncestor(repoRoot, prevRealCommit, deliverableBase) } catch { baseContainsPrev = false }
+    patchBase = baseContainsPrev ? deliverableBase : prevRealCommit
+  }
+  const changed = new Set()
+  const deleted = new Set()
+  if (allCandidates.length > 0) {
+    for (const batch of chunkPaths(allCandidates)) {
+      const raw = git(worktreePath, ['diff', '--name-status', '--no-renames', '-z', patchBase, '--', ...batch], { encoding: 'utf8', trim: false, timeout: 60000 })
+      for (const e of parseNameStatusZ(raw)) {
+        if (e.status === 'D') deleted.add(e.path)
+        else changed.add(e.path)
+      }
+    }
+  }
+  // 未跟踪文件相对 patchBase 作为新增/替换面（git diff <commit> -- <untracked> 不输出）
+  for (const p of untracked) {
+    if (!candidateSet.has(p)) continue
+    if (existsSync(join(worktreePath, p))) changed.add(p)
+  }
+  const changedFiles = [...changed].sort()
+  const deletedFiles = [...deleted].sort()
+  const deliveryPaths = [...new Set([...changedFiles, ...deletedFiles])].sort()
+  return { patchBase, changedFiles, deletedFiles, deliveryPaths, dropped, prevRealCommit }
+}
+
 /** 候选 commit 中某路径的 blob OID（ls-tree -z 精确路径；不存在或非 blob 返回 null）。 */
 function blobOidAtCommit(repoRoot, commit, filePath) {
   try {
@@ -344,45 +418,45 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
     }
   }
   if (!deliverableBase) { result.errors.push('base_anchor_missing：worktree meta 缺 baselineCommit/actualBaseHash/baseHash，无法生成交付 patch'); return result }
-  // 交付集合（--no-renames -z 归一 rename=D+A；untracked 经 ls-files 补入，过滤基础设施文件）
-  let changedFiles = []; const deletedFiles = []
-  try {
-    const statusRaw = git(worktreePath, ['diff', '--name-status', '--no-renames', '-z', deliverableBase], { encoding: 'utf8', trim: false, timeout: 60000 })
-    const statusFiles = new Set()
-    for (const e of parseNameStatusZ(statusRaw)) {
-      statusFiles.add(e.path)
-      if (e.status === 'D') deletedFiles.push(e.path)
-    }
-    const untrackedRaw = gitQuiet(worktreePath, ['ls-files', '--others', '--exclude-standard']) || ''
-    const allFiles = [...new Set([...statusFiles, ...untrackedRaw.split('\n').filter(Boolean)])]
-    changedFiles = filterDeliverableFiles(allFiles)
-    const dropped = allFiles.filter((f) => !changedFiles.includes(f))
-    if (dropped.length > 0) result.warnings.push(`${dropped.length} 个工具/平台设施文件未纳入 apply（${dropped.slice(0, 5).join(', ')}${dropped.length > 5 ? ' 等' : ''}）——非交付物不回放`)
-  } catch (e) {
-    result.errors.push(`获取交付文件列表失败（${worktreePath}）: ${e.message}`)
-    return result
-  }
-  // 零交付分类移入锁内（task-09）：先锁内判 tombstone / 同轮次幂等，再判 empty_delivery / no_evidence
-  // 清单校验（per-repo 切片 allow 面；越界 fail-closed）
+  // 多轮 apply 单一基线（D-018@v1）：changedFiles/deletedFiles/patchBase/patchFiles/交付集合同源；
+  // 外层 checkOnly 与锁内实际路径都重新计算（锁内重算额外关闭 TOCTOU）。
   const allowMap = resolveApplyAllowSet(projectRoot, changeName, { specBase })
   const allowSet = allowMap.get(repoKey) || new Set()
-  let patchFiles = changedFiles
-  if (allowSet.size > 0) {
-    const violations = classifyAllowListViolations(changedFiles, allowSet)
+  const computeDeliveryNow = (recForDelivery, roundForDelivery = own.deliveryRoundId ?? null) => computeApplyDelivery({
+    repoRoot, worktreePath, deliverableBase, rec: recForDelivery, childId: own.childId, currentRound: roundForDelivery,
+  })
+  const resolveAllowedPatch = (computed) => {
+    const allPaths = computed.deliveryPaths
+    if (allowSet.size === 0) return { ok: true, patchFiles: allPaths }
+    const violations = classifyAllowListViolations(allPaths, allowSet)
     if (violations.length > 0) {
-      result.errors.push(`allow_list_violation：${violations.length} 个交付文件不在声明面（design 清单/任务卡 allowed_paths）：${violations.slice(0, 10).join(', ')}${violations.length > 10 ? ' 等' : ''}`)
-      return result
+      return {
+        ok: false,
+        errors: [`allow_list_violation：${violations.length} 个交付文件不在声明面（design 清单/任务卡 allowed_paths）：${violations.slice(0, 10).join(', ')}${violations.length > 10 ? ' 等' : ''}`],
+      }
     }
-    patchFiles = resolvePatchFiles(changedFiles, allowSet, true)
+    return { ok: true, patchFiles: resolvePatchFiles(allPaths, allowSet, true) }
   }
-  result.changedFiles = patchFiles; result.deletedFiles = deletedFiles.filter((f) => patchFiles.includes(f) || changedFiles.includes(f))
-  const deliveryBefore = [...new Set([...result.changedFiles, ...result.deletedFiles])]
+  const pushDeliveryWarnings = (computed) => {
+    if (computed.dropped.length > 0) result.warnings.push(`${computed.dropped.length} 个工具/平台设施文件未纳入 apply（${computed.dropped.slice(0, 5).join(', ')}${computed.dropped.length > 5 ? ' 等' : ''}）——非交付物不回放`)
+  }
   // overlap --against（advisory）
   const ov = await detectOverlaps({ cwd: repoRoot, specBase, branch: branchName })
   result.overlaps = ov.overlaps; result.warnings.push(...ov.warnings)
   // checkOnly 只读探针：临时 index read-tree tip + git apply --cached --check（不写任何 ref/账本）
   if (checkOnly) {
-    const { patchPath, tmpDir } = buildPatch({ worktreePath, deliverableBase, patchFiles })
+    let computed
+    try { computed = computeDeliveryNow(entry) } catch (e) {
+      if (e && e.code) result.error = e.code
+      result.errors.push(`获取交付文件列表失败（${worktreePath}）: ${e.message}`)
+      return result
+    }
+    pushDeliveryWarnings(computed)
+    const allowed = resolveAllowedPatch(computed)
+    if (!allowed.ok) { result.errors.push(...allowed.errors); return result }
+    result.changedFiles = allowed.patchFiles.filter((p) => !computed.deletedFiles.includes(p))
+    result.deletedFiles = computed.deletedFiles.filter((f) => allowed.patchFiles.includes(f))
+    const { patchPath, tmpDir } = buildPatch({ worktreePath, deliverableBase: computed.patchBase, patchFiles: allowed.patchFiles })
     try {
       if (!patchPath) { result.warnings.push('交付 patch 为空（仅删除面或二进制不可 diff？）'); result.ok = true; return result }
       const tmpIndex = join(mkdtempSync(join(tmpdir(), 'sillyspec-tb-check-')), 'idx')
@@ -457,8 +531,24 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
         if (existing.commit) result.commit = existing.commit
         return result
       }
+      // 锁内重算多轮交付集合（同源 patchBase/路径/交付集合；allow-set 锁内重验；D-018@v1）
+      let computed
+      try { computed = computeDeliveryNow(rec, ownNow.deliveryRoundId ?? null) } catch (e) {
+        result.ok = false
+        if (e && e.code) result.error = e.code
+        result.errors.push(`获取交付文件列表失败（${worktreePath}）: ${e.message}`)
+        return result
+      }
+      pushDeliveryWarnings(computed)
+      const allowed = resolveAllowedPatch(computed)
+      if (!allowed.ok) { result.ok = false; result.errors.push(...allowed.errors); return result }
+      const patchFiles = allowed.patchFiles
+      const patchBase = computed.patchBase
+      result.changedFiles = patchFiles.filter((p) => !computed.deletedFiles.includes(p))
+      result.deletedFiles = computed.deletedFiles.filter((f) => patchFiles.includes(f))
+      const recoveryPaths = computed.deliveryPaths.filter((p) => patchFiles.includes(p))
       // 零交付四分类（D-004@v1）：仅在锁内且已完成 tombstone / 同轮次幂等判定后分类
-      if (changedFiles.length === 0) {
+      if (computed.deliveryPaths.length === 0) {
         const ev = inspectZeroDeliveryEvidence(changeDir)
         if (!ev.ok) {
           result.ok = false
@@ -485,16 +575,6 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
         result.noop = 'empty_delivery'
         return result
       }
-      const prevRound = (Array.isArray(rec.integrated) ? rec.integrated : []).find((i) => i && i.childId === own.childId)
-      const patchBase = prevRound && prevRound.commit ? prevRound.commit : deliverableBase
-      let recoveryPaths = deliveryBefore
-      try {
-        const diffVsBase = git(worktreePath, ['diff', '--name-status', '--no-renames', '-z', patchBase], { encoding: 'utf8', trim: false, timeout: 60000 })
-        const changedNow = new Set(parseNameStatusZ(diffVsBase).map((e) => e.path))
-        const untrackedNow = gitQuiet(worktreePath, ['ls-files', '--others', '--exclude-standard']) || ''
-        for (const p of untrackedNow.split('\n').filter(Boolean)) changedNow.add(p)
-        recoveryPaths = filterDeliverableFiles([...changedNow]).filter((p) => patchFiles.includes(p))
-      } catch { recoveryPaths = deliveryBefore }
       const recoverFromHistory = (tipCandidate) => {
         const recRes = resolveCrashRecoveryCandidate({
           repoRoot, branchName, tip: tipCandidate || tipNow || tip,
@@ -524,7 +604,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
         if (!patchPath) {
           result.ok = false
           result.error = 'empty_patch_anomaly'
-          result.errors.push(`empty_patch_anomaly：changedFiles=${changedFiles.length} 非空但交付 patch 为空（仅删除面/二进制不可 diff 或异常）`)
+          result.errors.push(`empty_patch_anomaly：changedFiles=${computed.deliveryPaths.length} 非空但交付 patch 为空（仅删除面/二进制不可 diff 或异常）`)
           return result
         }
         const r = plumbingApplyToRef({

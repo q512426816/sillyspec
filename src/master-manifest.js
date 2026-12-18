@@ -732,7 +732,7 @@ export async function appendMasterHistoryEvent({ project, parentId, specBase, ev
     throw new MasterError('invalid_payload', 'appendMasterHistoryEvent 事件不得携带 revision/digest 字段')
   }
   const normalized = { type: event.type }
-  for (const k of ['childId', 'repo', 'reason', 'deliveryRoundId']) {
+  for (const k of ['childId', 'repo', 'reason', 'deliveryRoundId', 'currentRoundId', 'approvalRoundId']) {
     if (event[k] !== undefined && event[k] !== null) {
       if (typeof event[k] !== 'string') throw new MasterError('invalid_payload', `appendMasterHistoryEvent 事件字段 ${k} 须为字符串`)
       normalized[k] = event[k]

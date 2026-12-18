@@ -1,5 +1,5 @@
 ---
-updated_at: 2026-12-18T16:30:00+08:00
+updated_at: 2026-12-18T18:00:00+08:00
 author: qinyi
 created_at: 2026-06-01T09:05:00
 ---
@@ -78,6 +78,7 @@ core-engine 是 SillySpec 的基础设施层，由三个层次组成：持久化
 | `src/master-branch-ops.js` 新导出 `verifyPreconditions` / `advanceDefaultBranch`；`syncMain/mergeToMain/dropBranch` 改 `repoKeys: string[]` | `verifyPreconditions` 返回 `mismatches[{which,expected,actual}]`；`advanceDefaultBranch` 写前 `symbolic-ref` 实际检出分支身份与真实 def ref、写后真实 ref/工作树/暂存区 `status -z` 与其他分支 refs 复核（同 SHA 其他分支/detached 拒 `default_branch_head_mismatch` 零写；写后失败 `refAdvanced:true` 不回滚；可选测试钩子 `afterResolve/afterWrite`）；`repoKeys` 空数组拒 `repo_scope_required`；`syncMain` 重映射覆盖 `priorRounds` 与空映射 `replayEmpty`；`mergeToMain` 写前失败保留 `lastMerge=failed` 例外、写后 `refAdvanced` 不覆写；`dropBranch` 对 merged/reverted 标 `cleanupOnly`；`plumbingApplyToRef` 空树返回 `noop:true` | 见左 |
 | `src/master-manifest.js` / `src/master-cli.js` | history 事件白名单新增 `child-cancelled`/`child-reverted`/`merge-reverted`/`child-reinstated` 且允许可选 `deliveryRoundId`；`master status --json` 增量 `children[].required/reverted/revertedAt`、`integrationBranches[].revertedChild[]`，lifecycle `cancelled`，joint `stale_round` | 见左 |
 | `src/worktree-target-apply.js` | `applyToTargetBranch` 支持 `repoKey/expectTip/expectRound`、二元组歧义 `repo_ambiguous_for_branch`、锁嵌套与零交付四分类、同轮次幂等早退、tombstone 拒、崩溃恢复双锚+Git blob OID（autocrlf/.gitattributes/二进制/删除/重命名/篡改，禁原始字节 sha256）、账本优先写序、`priorRounds` 累积 | 见左 |
+| r3 返修增量（2026-12-18 外部核查；D-018@v1 / D-019@v1 / D-020@v1） | **apply 多轮单一基线**：锁内同一 `computeApplyDelivery` 产出 `patchBase`/候选路径/`changedFiles`/`deletedFiles`/`patchFiles`/交付集合；`patchBase` 取最新非空非 replayEmpty 的真实 integrated/priorRounds commit（sync-base 后 `deliverableBase` 已含该 commit 时用 `deliverableBase`），候选路径限当前相对 deliverableBase 改动 ∪ 历史 owned 路径 ∪ 未跟踪，禁止全树无界 diff；覆盖撤销新增/恢复删除/恢复修改/纯撤销/兄弟同文件/sync-base/崩溃恢复/priorRounds 回退。**轮次错位**：`revertChild` 默认当前 ownership 轮 ≠ integrated 实际轮 → `revert_child_round_mismatch` 零写；新增 `--integrated-round` 显式旧轮授权（回执 `deliveryRoundId/currentRound/integratedRound/approvalRound/suppressedRound`），错位追加 `suppressionOnly:true` 当前轮抑制 tombstone；history `deliveryRoundId`=实际回退轮、reason 含 actual/current/approval，可选 `currentRoundId/approvalRoundId`；`cancelChildDeliveryRound` 旧轮 integrated → `cancel_child_integrated_round_mismatch` 零写；`--expect-round` 仍对照 ownership 当前轮。**默认分支**：`advanceDefaultBranch` `afterResolve` 后重解析并比对候选签名（两交错拓扑变化零写）、`hooks.beforeWrite` 测试注入、写后失败带 `refAdvanced/mode/defBranch/defHead/newCommit/worktreePath/recovery` 不自动回滚/重置；`mergeToMain`/`revertMerge` 透传同组字段，`refAdvanced:true` 时 mergeToMain 不覆写 `lastMerge=failed`、revertMerge 零账本写；不宣称绝对原子性 | 见左 |
 
 消费方：B 侧 `run/complete.js`/`stages/brainstorm.js`/`flow.js`/`stage-contract.js`，C 侧 `master-manifest.js`/`master-apply.js`/`master-status.js`（唯一复用 B 共享底座，禁反向导入 CLI 入口）。锁序与唯一写者边界见 `docs/sillyspec/file-lifecycle.md`「MASTER 父子治理运行时产物与锁」节。
 

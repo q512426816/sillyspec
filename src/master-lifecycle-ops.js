@@ -115,8 +115,11 @@ async function cancelChild({ cwd = process.cwd(), specBase, parentId, childDir =
       ok: false, code: r.code, error: r.error || r.code, expected: r.expected, actual: r.actual,
       childId: actualChildId, deliveryRoundId: r.ownership?.deliveryRoundId ?? own?.deliveryRoundId ?? null,
       roundState: r.ownership?.roundState ?? own?.roundState ?? null,
-      integrated: r.code === 'cancel_child_integrated', downstreamBlocked,
+      integrated: r.code === 'cancel_child_integrated' || r.code === 'cancel_child_integrated_round_mismatch', downstreamBlocked,
       ...(r.repo ? { repo: r.repo } : {}), ...(r.branch ? { branch: r.branch } : {}),
+      ...(r.integratedRound !== undefined ? { integratedRound: r.integratedRound } : {}),
+      ...(Array.isArray(r.integratedRounds) ? { integratedRounds: r.integratedRounds } : {}),
+      ...(r.currentRound !== undefined ? { currentRound: r.currentRound } : {}),
     }
   }
   const next = r?.ownership || own || {}
@@ -141,9 +144,9 @@ async function cancelChild({ cwd = process.cwd(), specBase, parentId, childDir =
 
 /**
  * 回退已集成子包在集成分支上的全部轮次（对象库链式反向合并；保留兄弟交付；冲突 fail-closed）。
- * @param {{ cwd?: string, specBase: string, parentId: string, childId: string, repoKey: string, expectTip?: string|null, expectRound?: string|null }} opts
+ * @param {{ cwd?: string, specBase: string, parentId: string, childId: string, repoKey: string, expectTip?: string|null, expectRound?: string|null, integratedRound?: string|null }} opts
  */
-async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, repoKey, expectTip = null, expectRound = null } = {}) {
+async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, repoKey, expectTip = null, expectRound = null, integratedRound = null } = {}) {
   const emptyAdvisory = { downstreamIntegrated: [] }
   if (!specBase || !parentId || !childId) return { ok: false, code: 'invalid_payload', error: 'revertChild 需要 specBase/parentId/childId', repo: repoKey || null, conflicts: [], advisory: emptyAdvisory }
   if (!repoKey) return { ok: false, code: 'repo_scope_required', error: 'revert-child 需 --repo <key>', conflicts: [], advisory: emptyAdvisory }
@@ -176,8 +179,55 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
         if (rec.lastMerge && rec.lastMerge.status === 'merged') {
           return { ok: false, code: 'revert_child_requires_revert_merge', error: '该子包已合入默认分支（lastMerge=merged）——先执行 master branch revert-merge 回退 main，再回退集成分支', repo: repoKey, conflicts: [], advisory: emptyAdvisory }
         }
-        const entry = (rec.integrated || []).find((i) => i && i.childId === actualChildId)
-        if (!entry) return { ok: false, code: 'revert_child_not_integrated', error: `集成分支 ${rec.name} integrated[] 无子包 ${actualChildId} 记录`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
+        const entries = (rec.integrated || []).filter((i) => i && i.childId === actualChildId)
+        if (entries.length === 0) return { ok: false, code: 'revert_child_not_integrated', error: `集成分支 ${rec.name} integrated[] 无子包 ${actualChildId} 记录`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
+        const providedIntegratedRound = integratedRound !== null && integratedRound !== undefined ? String(integratedRound) : null
+        let entry = null
+        if (entries.length === 1) entry = entries[0]
+        else if (providedIntegratedRound !== null) {
+          const matched = entries.filter((i) => String(i.deliveryRoundId ?? '') === providedIntegratedRound)
+          if (matched.length === 1) entry = matched[0]
+        }
+        if (!entry) {
+          const integratedRounds = [...new Set(entries.map((i) => i.deliveryRoundId ?? null))]
+          return {
+            ok: false, code: 'revert_child_round_mismatch',
+            error: `revert-child 轮次错位/多集成条目不唯一：子包 ${actualChildId} 当前轮次 ${ownNow.deliveryRoundId ?? '无'}，integrated[] 同 childId 存在 ${entries.length} 条（轮次 ${integratedRounds.join(', ')}）——必须先显式传 --integrated-round <唯一实际集成轮次>，禁止一次清空全部条目`,
+            currentRound: ownNow.deliveryRoundId ?? null, integratedRound: null, integratedRounds,
+            expectRound: expectRound ?? null, repo: repoKey, conflicts: [], advisory: emptyAdvisory,
+            expected: ownNow.deliveryRoundId ?? null, actual: integratedRounds,
+            mismatches: [{ which: 'integratedRound', expected: ownNow.deliveryRoundId ?? null, actual: integratedRounds }],
+          }
+        }
+        const currentRound = ownNow.deliveryRoundId ?? null
+        const integratedRoundActual = entry.deliveryRoundId ?? null
+        if (integratedRoundActual === null && currentRound !== null) {
+          return {
+            ok: false, code: 'revert_child_round_mismatch',
+            error: `revert-child 拒绝含混回退：integrated[] 记录缺少 deliveryRoundId（无法确定实际集成轮次），当前 ownership 轮次 ${currentRound}——请人工核对账本后修复记录`,
+            currentRound, integratedRound: null, expectRound: expectRound ?? null,
+            ...(providedIntegratedRound !== null ? { providedIntegratedRound } : {}),
+            expected: currentRound, actual: null,
+            mismatches: [{ which: 'integratedRound', expected: currentRound, actual: null }],
+            repo: repoKey, conflicts: [], advisory: emptyAdvisory,
+          }
+        }
+        const roundMismatch = (which, expected, actual, msg) => ({
+          ok: false, code: 'revert_child_round_mismatch', error: msg,
+          currentRound, integratedRound: integratedRoundActual, expectRound: expectRound ?? null,
+          ...(providedIntegratedRound !== null ? { providedIntegratedRound } : {}),
+          expected, actual,
+          mismatches: [{ which, expected, actual }],
+          repo: repoKey, conflicts: [], advisory: emptyAdvisory,
+        })
+        if (providedIntegratedRound !== null && providedIntegratedRound !== String(integratedRoundActual ?? '')) {
+          return roundMismatch('integratedRound', providedIntegratedRound, integratedRoundActual,
+            `revert-child 显式 --integrated-round ${providedIntegratedRound} ≠ 实际集成轮次 ${integratedRoundActual ?? '无'}——拒绝撤销非目标轮次（零写）`)
+        }
+        if (providedIntegratedRound === null && String(currentRound ?? '') !== String(integratedRoundActual ?? '')) {
+          return roundMismatch('round', integratedRoundActual, currentRound,
+            `revert-child 轮次错位：当前 ownership 轮次 ${currentRound ?? '无'} ≠ integrated[] 实际集成轮次 ${integratedRoundActual ?? '无'}——默认禁止含混回退（零写）；确认回退旧集成轮次请显式传 --integrated-round ${integratedRoundActual ?? '<实际轮次>'}`)
+        }
         const elements = [entry, ...(Array.isArray(entry.priorRounds) ? entry.priorRounds : [])]
         if (elements.some((el) => el && el.replayEmpty === true)) {
           return { ok: false, code: 'revert_child_replay_empty', error: '回退链含 replayEmpty 重放空映射条目（不承载该子包内容），拒绝反向撤销，请人工核对', repo: repoKey, conflicts: [], advisory: emptyAdvisory }
@@ -216,7 +266,7 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
         let newCommit = null
         if (revertedRounds > 0) {
           try {
-            const msg = `revert(master): child ${actualChildId} round ${ownNow.deliveryRoundId}`
+            const msg = `revert(master): child ${actualChildId} round ${integratedRoundActual ?? ownNow.deliveryRoundId}`
             const created = String(git(repoRoot, ['commit-tree', finalTree, '-p', tip], { input: msg }) || '').trim()
             if (!created) return { ok: false, code: 'revert_child_conflict', error: 'commit-tree 生成反向提交失败', conflicts: [], repo: repoKey, advisory: emptyAdvisory }
             const ur = gitCapture(repoRoot, ['update-ref', `refs/heads/${rec.name}`, created, tip])
@@ -227,25 +277,43 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
           }
         }
         const at = new Date().toISOString()
-        const revertRoundId = entry.deliveryRoundId ?? ownNow.deliveryRoundId
+        const revertRoundId = integratedRoundActual ?? ownNow.deliveryRoundId
+        const roundMismatched = String(currentRound ?? '') !== String(integratedRoundActual ?? '')
         const revertRec = {
           childId: actualChildId, deliveryRoundId: revertRoundId,
           from: entry.commit ?? null, priorRounds: Array.isArray(entry.priorRounds) ? entry.priorRounds : [],
           to: newCommit, revertedRounds, ...(entry.empty ? { empty: true } : {}), at,
         }
-        rec.integrated = (rec.integrated || []).filter((i) => !(i && i.childId === actualChildId))
+        // 只移除本次实际选中的 integrated 条目；多条 legacy 记录中未回退条目保留可见、不得静默清空
+        rec.integrated = (rec.integrated || []).filter((i) => i !== entry)
         if (!Array.isArray(rec.revertedChild)) rec.revertedChild = []
         rec.revertedChild.push(revertRec)
+        if (roundMismatched && currentRound) {
+          rec.revertedChild.push({
+            childId: actualChildId, deliveryRoundId: currentRound,
+            from: null, priorRounds: [], to: newCommit, revertedRounds: 0,
+            suppressionOnly: true, actualRevertedRound: integratedRoundActual, at,
+          })
+        }
         if (newCommit) rec.tip = newCommit
         writeMasterBranch(parentDir, mb)
         const advisory = { downstreamIntegrated: downstreamIntegratedFor(childInfo.active, actualChildId, mb) }
+        const approvalRound = expectRound ?? null
         return {
           ok: true, repo: repoKey, commit: newCommit, reverted: entry.commit ?? null, revertedRounds,
           tip: newCommit || tip, conflicts: [], advisory,
+          deliveryRoundId: revertRoundId, currentRound, integratedRound: integratedRoundActual,
+          approvalRound, suppressedRound: roundMismatched ? currentRound : null,
           ...(revertedRounds === 0 ? { noop: 'empty_delivery' } : {}),
           __history: {
             project, parentId, specBase,
-            event: { type: 'child-reverted', childId: actualChildId, repo: repoKey, reason: `round=${ownNow.deliveryRoundId} revertedRounds=${revertedRounds} commit=${newCommit || 'empty'}` },
+            event: {
+              type: 'child-reverted', childId: actualChildId, repo: repoKey,
+              deliveryRoundId: revertRoundId,
+              ...(currentRound ? { currentRoundId: currentRound } : {}),
+              ...(approvalRound ? { approvalRoundId: approvalRound } : {}),
+              reason: `round=${revertRoundId} currentRound=${currentRound ?? 'none'} approvalRound=${approvalRound ?? 'none'} revertedRounds=${revertedRounds} commit=${newCommit || 'empty'}`,
+            },
           },
         }
       }, { timeoutMs: 30000 }))
@@ -326,7 +394,7 @@ async function reinstateChild({ cwd = process.cwd(), specBase, parentId, childId
  * 回退已合入默认分支的本工具 merge commit（对象库反向提交，保留后续提交；经 advanceDefaultBranch 保护检出树）。
  * @param {{ cwd?: string, specBase: string, parentId: string, repoKey: string, commit: string, expectMainHead?: string|null }} opts
  */
-async function revertMerge({ cwd = process.cwd(), specBase, parentId, repoKey, commit, expectMainHead = null } = {}) {
+async function revertMerge({ cwd = process.cwd(), specBase, parentId, repoKey, commit, expectMainHead = null, hooks = null } = {}) {
   if (!specBase || !parentId || !repoKey || !commit) return { ok: false, code: 'invalid_payload', error: 'revertMerge 需要 specBase/parentId/repoKey/commit', repo: repoKey || null, conflicts: [] }
   const parentDir = join(specBase, 'changes', parentId)
   const master = readJsonSafe(join(parentDir, 'master.json'))
@@ -376,12 +444,24 @@ async function revertMerge({ cwd = process.cwd(), specBase, parentId, repoKey, c
           return { ok: false, code: 'revert_merge_conflict', error: `commit-tree 失败：${e && e.message ? e.message : e}`, conflicts: [], repo: repoKey }
         }
         if (!created) return { ok: false, code: 'revert_merge_conflict', error: '反向提交生成失败', conflicts: [], repo: repoKey }
-        const adv = advanceDefaultBranch({ repoRoot, defBranch, defHead: defHeadNow, newCommit: created, casFailedCode: 'merge_cas_failed' })
+        const adv = advanceDefaultBranch({ repoRoot, defBranch, defHead: defHeadNow, newCommit: created, casFailedCode: 'merge_cas_failed', hooks })
         if (!adv.ok) {
           return {
             ok: false, code: adv.code || 'merge_cas_failed', error: adv.message || adv.code || '默认分支推进失败',
             message: adv.message, conflicts: [], repo: repoKey,
-            ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}), ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+            ...(adv.mode ? { mode: adv.mode } : {}),
+            defBranch: adv.defBranch ?? defBranch,
+            defHead: adv.defHead ?? defHeadNow,
+            commit: adv.newCommit ?? created,
+            reverted: mergeCommit,
+            ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}),
+            ...(adv.topologyChanged ? { topologyChanged: true } : {}),
+            ...(adv.expectedCandidates ? { expectedCandidates: adv.expectedCandidates } : {}),
+            ...(adv.actualCandidates ? { actualCandidates: adv.actualCandidates } : {}),
+            ...(adv.actualBranch !== undefined ? { actualBranch: adv.actualBranch } : {}),
+            ...(Array.isArray(adv.unexpectedAdvances) ? { unexpectedAdvances: adv.unexpectedAdvances } : {}),
+            ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+            ...(adv.recovery ? { recovery: adv.recovery } : {}),
           }
         }
         rec.lastMerge = { status: 'reverted', commit: created, reverted: mergeCommit, at: new Date().toISOString() }

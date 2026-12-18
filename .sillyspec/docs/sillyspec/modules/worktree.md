@@ -1,6 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-06-01T09:05:00
+updated_at: 2026-12-18T18:00:00+08:00
 ---
 
 # worktree
@@ -37,6 +38,7 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 | `WorktreeManager.cleanup(changeName, { force? })` | 清理 worktree — 删除分支和工作目录；**fail-closed 保护（D-001@v1）：有未落主仓交付变更时返回 `result:'blocked'` 拒绝清理，需显式 `force:true` 绕过**（apply 后自动 cleanup 与 execute reset 内部自动传 force；用户显式清理遇 blocked 按提示先 apply 或 `--force`） | `changeName, { force? }` |
 | `WorktreeManager.doctor({ fix?, staleHours?, changeName? })` | 健康检查（含 deps-missing/stale/failed/**deps-main-drift** + stale 活跃度四类 `stale-active`/`stale-delivered-unapplied`/`stale-dirty` 不可自动清理、全 negatives 才 `stale`）+ 可选修复；`changeName` 非空时仅扫该变更（对齐 `enforceDepsGate` 的 `--change` 提示）；CLI `sillyspec worktree doctor --json` 输出 `{issues,fixed,unfixable}`（退出码走进程码，文档不含 exitCode） | `{ fix?, staleHours?, changeName? }` |
 | `WorktreeManager.syncBase(changeName, { from, specBase?, repoKey?, expectTip? })` | 树内 merge 集成分支并刷新基线/syncedFrom；`(name, repo)` 二元组查找（同名多仓无 `--repo` → `repo_ambiguous_for_branch`）；`expectTip` 锁内前置不符抛 `precondition_tip_mismatch`（带 expected/actual）；CLI `worktree sync-base --repo/--expect-tip` 在主仓锁内调用 | `changeName, { from, specBase?, repoKey?, expectTip? }` |
+| `apply --target-branch` 多轮次交付（src/worktree-target-apply.js；2026-12-18 r3 D-018@v1） | 与 `applyToTargetBranch` 同源：锁内 `computeApplyDelivery` 统一 `patchBase`/候选路径/`changedFiles`/`deletedFiles`/`patchFiles`/交付集合；`patchBase` 取最新真实 integrated/priorRounds commit（sync-base 后 deliverableBase 已含旧轮次时用 deliverableBase）；候选路径仅当前改动 ∪ 历史 owned 路径 ∪ 未跟踪（禁止全树无界 diff）；覆盖撤销新增/恢复删除/恢复修改/纯撤销/兄弟同文件/sync-base/崩溃恢复/priorRounds 回退；交付集合 plumbing 前保存并与崩溃恢复 A/D/M 集合按 Git blob OID 核验 | 见 core-engine 卡 |
 | `WorktreeManager.hasUnappliedChanges(changeName)` | 交付是否尚未落主仓；受管子包 `roundState=delivered` 且父账本 `integrated[]` 有同轮次记录 → 短路 `{hasChanges:false, reason:'integrated to <branch>'}`（已 apply 树可回收）；未 apply delivered 树仍保守保留 | `changeName` |
 | `findMissingDeliverables({ worktreePath, branch, changedFiles })` | execute 阶段级核验（防空跑谎报，D-002@v1）：逐个核验交付文件存在于 worktree 分支 tree（`rev-parse --verify --quiet <branch>:<file>`）或 worktree 工作区，两处皆无 → `missing`；worktree 目录/分支不存在 → `checked:false`（调用方保守提示人工确认）；宽松非阻断，只返回结果由调用方决策 | `{ worktreePath, branch, changedFiles }` |
 

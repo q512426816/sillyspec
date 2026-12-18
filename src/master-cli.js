@@ -1367,6 +1367,12 @@ function parseMasterArgs(args) {
       if (!ROUND_ID_RE.test(String(v))) { out.errors.push(`--expect-round 形态非法（期望 rN-xxxxxxxx）：${v}`); break }
       out.flags.expectRound = v; i++; continue
     }
+    if (a === '--integrated-round') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--integrated-round 缺少值'); break }
+      if (!ROUND_ID_RE.test(String(v))) { out.errors.push(`--integrated-round 形态非法（期望 rN-xxxxxxxx）：${v}`); break }
+      out.flags.integratedRound = v; i++; continue
+    }
     if (a === '--reason') {
       const v = args[i + 1]
       if (!v || v.startsWith('-')) { out.errors.push('--reason 缺少值'); break }
@@ -1554,7 +1560,7 @@ async function branchLifecycleCommand(bsub, args, ctx) {
   try {
     if (bsub === 'revert-child') {
       if (!childId) { console.error('❌ revert-child 需 --child <childId>'); return 1 }
-      result = await revertChild({ cwd: ctx.dir, specBase, parentId, childId, repoKey: flags.repo, expectTip: flags.expectTip || null, expectRound: flags.expectRound || null })
+      result = await revertChild({ cwd: ctx.dir, specBase, parentId, childId, repoKey: flags.repo, expectTip: flags.expectTip || null, expectRound: flags.expectRound || null, integratedRound: flags.integratedRound || null })
     } else if (bsub === 'reinstate-child') {
       if (!childId) { console.error('❌ reinstate-child 需 --child <childId>'); return 1 }
       result = await reinstateChild({ cwd: ctx.dir, specBase, parentId, childId, repoKey: flags.repo, expectTip: flags.expectTip || null, expectRound: flags.expectRound || null, reason: flags.reason || null })
@@ -1618,7 +1624,7 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
     console.log('  master branch sync-main --change <父包> (--repo <key> | --all-repos) [--expect-tip <sha>] [--json]')
     console.log('  master branch merge-to-main --change <父包> --repo <key> [--expect-tip <sha>] [--expect-main-head <sha>] [--json]')
     console.log('  master branch drop --change <父包> --repo <key> [--force] [--expect-tip <sha>] [--json]')
-    console.log('  master branch revert-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--json]')
+    console.log('  master branch revert-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--integrated-round <r>] [--json]')
     console.log('  master branch reinstate-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--reason <文本>] [--json]')
     console.log('  master branch revert-merge --change <父包> --repo <key> --commit <sha> [--expect-main-head <sha>] [--json]')
     console.log('  master sync-children-bases --change <父包> [--child <id>…] [--json]')

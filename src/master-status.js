@@ -1412,15 +1412,32 @@ function cancelChildDeliveryRound({ childDir, specBase, project, parentId, child
         return { changed: false, code: 'master_branch_corrupted', error: `master-branch.json 损坏：${mbPath}（${e && e.message ? e.message : e}）` }
       }
       if (mb && Array.isArray(mb.branches)) {
+        const currentRound = rec.deliveryRoundId ?? null
+        const mismatched = []
         for (const b of mb.branches) {
           if (!b || !Array.isArray(b.integrated)) continue
-          const hit = b.integrated.find((i) => i && i.childId === childId && (i.deliveryRoundId ?? null) === (rec.deliveryRoundId ?? null))
-          if (hit) {
-            return {
-              changed: false, code: 'cancel_child_integrated',
-              error: `子包 ${childId} 轮次 ${rec.deliveryRoundId ?? '无'} 已集成到 ${b.name || '集成分支'}（repo=${b.repo || 'main'}）——先执行 master branch revert-child 回退，或整支 drop`,
-              repo: b.repo ?? null, branch: b.name ?? null,
+          for (const i of b.integrated) {
+            if (!i || i.childId !== childId) continue
+            const intRound = i.deliveryRoundId ?? null
+            if (intRound === currentRound) {
+              return {
+                changed: false, code: 'cancel_child_integrated',
+                error: `子包 ${childId} 轮次 ${rec.deliveryRoundId ?? '无'} 已集成到 ${b.name || '集成分支'}（repo=${b.repo || 'main'}）——先执行 master branch revert-child 回退，或整支 drop`,
+                repo: b.repo ?? null, branch: b.name ?? null,
+                integratedRound: intRound, currentRound,
+              }
             }
+            mismatched.push({ repo: b.repo ?? null, branch: b.name ?? null, integratedRound: intRound, currentRound })
+          }
+        }
+        if (mismatched.length > 0) {
+          const first = mismatched[0]
+          const integratedRounds = [...new Set(mismatched.map((m) => m.integratedRound))]
+          return {
+            changed: false, code: 'cancel_child_integrated_round_mismatch',
+            error: `子包 ${childId} 当前轮次 ${currentRound ?? '无'} 未集成，但父账本存在旧轮次集成记录（integratedRound=${integratedRounds.join(', ')}，repo=${first.repo ?? 'main'}，branch=${first.branch ?? '集成分支'}）——不得静默取消并隐瞒旧轮次残留代码；请先显式执行 master branch revert-child --expect-round ${currentRound ?? '<当前轮>'} --integrated-round <实际集成轮次> 回退旧轮次，再取消当前轮`,
+            repo: first.repo, branch: first.branch,
+            integratedRound: first.integratedRound, integratedRounds, currentRound,
           }
         }
       }

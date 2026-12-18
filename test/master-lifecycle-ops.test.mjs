@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -378,4 +378,200 @@ test('revert-merge command 级：默认分支处于其他同 SHA 分支或 detac
       if (mode === 'other') assert.equal(out(f.cwd, ['rev-parse', 'refs/heads/other']), mergeCommit)
     } finally { f.cleanup() }
   }
+})
+
+test('task-18 revert-child 轮次错位严格拒绝 + --integrated-round 显式旧轮授权 + 抑制 tombstone/history/回执', () => {
+  const f = fixture({ roundId: ROUND2 })
+  try {
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply r1', f.base)
+    const mb = readMb(f)
+    mb.branches[0].tip = c1
+    mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't1' }]
+    writeMb(f, mb)
+    const histBefore = readHistory(f).length
+    // --expect-round 仍对照 ownership 当前轮次：r1 仍被拒
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND1, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'precondition_round_mismatch')
+    assert.equal(r.json.actual, ROUND2)
+    // 默认严格拒绝：r2 审批目标 ≠ integrated r1，零写零 git
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.json.code, 'revert_child_round_mismatch')
+    assert.equal(r.json.currentRound, ROUND2)
+    assert.equal(r.json.integratedRound, ROUND1)
+    assert.equal(r.json.expectRound, ROUND2)
+    assert.equal(out(f.cwd, ['rev-parse', BR]), c1, '拒绝零 git')
+    assert.equal(readMb(f).branches[0].integrated.length, 1, '拒绝不动 integrated')
+    assert.equal(readMb(f).branches[0].revertedChild.length, 0, '拒绝不写 tombstone')
+    assert.equal(readHistory(f).length, histBefore, '拒绝不写 history')
+    // 显式 --integrated-round 不匹配仍拒
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--integrated-round', ROUND2, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'revert_child_round_mismatch')
+    assert.equal(out(f.cwd, ['rev-parse', BR]), c1)
+    // 显式 --integrated-round r1 授权回退旧轮
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--integrated-round', ROUND1, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.ok, true)
+    assert.equal(r.json.revertedRounds, 1)
+    assert.equal(r.json.deliveryRoundId, ROUND1)
+    assert.equal(r.json.integratedRound, ROUND1)
+    assert.equal(r.json.currentRound, ROUND2)
+    assert.equal(r.json.approvalRound, ROUND2)
+    assert.equal(r.json.suppressedRound, ROUND2)
+    const mb2 = readMb(f)
+    assert.equal(mb2.branches[0].integrated.length, 0)
+    const actualTomb = mb2.branches[0].revertedChild.find((x) => x.deliveryRoundId === ROUND1)
+    assert.ok(actualTomb && !actualTomb.suppressionOnly, JSON.stringify(mb2.branches[0].revertedChild))
+    assert.equal(actualTomb.to, r.json.commit)
+    const supTomb = mb2.branches[0].revertedChild.find((x) => x.deliveryRoundId === ROUND2)
+    assert.ok(supTomb, JSON.stringify(mb2.branches[0].revertedChild))
+    assert.equal(supTomb.suppressionOnly, true)
+    assert.equal(supTomb.actualRevertedRound, ROUND1)
+    assert.equal(supTomb.revertedRounds, 0)
+    const hist = readHistory(f)
+    const ev = hist[hist.length - 1]
+    assert.equal(ev.type, 'child-reverted')
+    assert.equal(ev.deliveryRoundId, ROUND1, 'history deliveryRoundId=实际回退轮次')
+    assert.ok(ev.reason.includes(`round=${ROUND1}`), ev.reason)
+    assert.ok(ev.reason.includes(`currentRound=${ROUND2}`), ev.reason)
+    assert.ok(ev.reason.includes(`approvalRound=${ROUND2}`), ev.reason)
+    // 快照 children[].reverted 由当前轮抑制 tombstone 驱动
+    const snap = cli(f, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(snap.status, 0, snap.stderr + snap.stdout)
+    assert.equal(snap.json.children.find((c) => c.id === CHILD).reverted, true)
+    assert.ok(snap.json.integrationBranches[0].revertedChild.some((x) => x.suppressionOnly === true))
+    // reinstate-child 解除当前轮抑制
+    r = cli(f, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--reason', '重新启用', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.deliveryRoundId, ROUND2)
+    const mb3 = readMb(f)
+    assert.equal(mb3.branches[0].revertedChild.find((x) => x.deliveryRoundId === ROUND2).reinstatedAt ? true : false, true)
+    const snap2 = cli(f, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(snap2.json.children.find((c) => c.id === CHILD).reverted, false, 'reinstate 后放行当前轮')
+  } finally { f.cleanup() }
+})
+
+test('task-18 cancel-child 旧轮次残留：cancel_child_integrated_round_mismatch 零写；显式回退旧轮后可取消', () => {
+  const f = fixture({ roundId: ROUND2 })
+  try {
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply r1', f.base)
+    const mb = readMb(f)
+    mb.branches[0].tip = c1
+    mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't1' }]
+    writeMb(f, mb)
+    const histBefore = readHistory(f).length
+    let r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '取消 r2', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.json.code, 'cancel_child_integrated_round_mismatch')
+    assert.equal(r.json.integratedRound, ROUND1)
+    assert.equal(r.json.currentRound, ROUND2)
+    assert.equal(readOwn(f).roundState, 'delivered', '旧轮集成在场零写不置 cancelled')
+    assert.equal(readMb(f).branches[0].integrated.length, 1)
+    assert.equal(readHistory(f).length, histBefore)
+    // 显式回退旧轮 r1（写当前 r2 抑制 tombstone）
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--integrated-round', ROUND1, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    // 回退后取消当前轮 r2 成功（不再隐瞒旧代码）
+    r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '取消 r2', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.roundState, 'cancelled')
+    assert.equal(r.json.deliveryRoundId, ROUND2)
+    assert.equal(readOwn(f).roundState, 'cancelled')
+    const hist = readHistory(f)
+    assert.ok(hist.some((e) => e.type === 'child-cancelled' && e.deliveryRoundId === ROUND2))
+    assert.equal(readMb(f).branches[0].integrated.length, 0, '取消后无旧轮集成残留')
+  } finally { f.cleanup() }
+})
+
+test('task-18 CLI --integrated-round 参数解析校验与用语法提示', () => {
+  const f = fixture()
+  try {
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND1, '--integrated-round', 'r01-abcdef12', '--json'])
+    assert.equal(r.status, 1)
+    assert.ok(r.stdout.includes('--integrated-round') || r.stderr.includes('--integrated-round'), r.stderr + r.stdout)
+    const help = cli(f, ['master', '--help'])
+    assert.equal(help.status, 0)
+    assert.ok(help.stdout.includes('--integrated-round'))
+  } finally { f.cleanup() }
+})
+
+test('task-19 CLI revert-merge 命令级：post-merge 钩子制造写后异常 → refAdvanced/recovery 透传 + 账本保持 + 不覆盖他者改动', () => {
+  const f = fixture()
+  try {
+    writeFileSync(join(f.cwd, 'merge-file.txt'), 'merged\n')
+    g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'merge feat'])
+    const mergeCommit = out(f.cwd, ['rev-parse', 'HEAD'])
+    const hooksDir = join(f.cwd, '.git', 'hooks')
+    mkdirSync(hooksDir, { recursive: true })
+    const hook = join(hooksDir, 'post-merge')
+    writeFileSync(hook, '#!/bin/sh\nprintf "other-session-dirty\\n" > merge-file.txt\n')
+    try { chmodSync(hook, 0o755) } catch { /* Windows 无 exec 位，Git 仍按 shebang 执行 */ }
+    const mb = readMb(f); mb.branches[0].lastMerge = { status: 'merged', commit: mergeCommit, at: 't' }; writeMb(f, mb)
+    const r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.json.code, 'default_branch_worktree_dirty', r.stdout + r.stderr)
+    assert.equal(r.json.refAdvanced, true)
+    assert.equal(r.json.mode, 'worktree-ff')
+    assert.equal(r.json.defBranch, 'main')
+    assert.equal(r.json.defHead, mergeCommit)
+    assert.ok(r.json.commit, '顶层回执透传实际推进 commit')
+    assert.equal(r.json.reverted, mergeCommit)
+    assert.equal(r.json.worktreePath, f.cwd)
+    assert.equal(r.json.recovery && r.json.recovery.action, 'manual_reconcile', JSON.stringify(r.json))
+    assert.equal(r.json.recovery.ref, r.json.commit)
+    assert.equal(readMb(f).branches[0].lastMerge.status, 'merged', 'revert-merge helper 失败零账本写')
+    assert.equal(out(f.cwd, ['rev-parse', 'refs/heads/main']), r.json.commit, 'ref 已推进不自动回滚')
+    assert.equal(existsSync(join(f.cwd, 'merge-file.txt')), true, '不自动丢弃/重置他人改动')
+    assert.equal(readFileSync(join(f.cwd, 'merge-file.txt'), 'utf8').trim(), 'other-session-dirty')
+  } finally { f.cleanup() }
+})
+
+test('task-18 多条 legacy integrated 记录：默认拒绝零写；显式唯一轮次仅移除所选条目（其余保留）；缺 deliveryRoundId fail-closed', () => {
+  const f = fixture({ roundId: ROUND2 })
+  try {
+    const c0 = commitOnRef(f.cwd, BR, { 'child.txt': 'v0\n' }, 'r0', f.base)
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'r1', c0)
+    const mb = readMb(f)
+    mb.branches[0].tip = c1
+    mb.branches[0].integrated = [
+      { childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't1' },
+      { childId: CHILD, deliveryRoundId: 'r0-abcdef11', repo: 'main', commit: c0, at: 't0' },
+    ]
+    writeMb(f, mb)
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'revert_child_round_mismatch')
+    assert.deepEqual([...r.json.integratedRounds].sort(), ['r0-abcdef11', ROUND1].sort())
+    assert.equal(out(f.cwd, ['rev-parse', BR]), c1, '默认拒绝零写')
+    assert.equal(readMb(f).branches[0].integrated.length, 2)
+    // 显式 --integrated-round r1：仅移除所选条目，另一条 r0 保留可见
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--integrated-round', ROUND1, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    const mb2 = readMb(f)
+    assert.equal(mb2.branches[0].integrated.length, 1, '未回退旧条目不静默丢失')
+    assert.equal(mb2.branches[0].integrated[0].deliveryRoundId, 'r0-abcdef11')
+    assert.ok(mb2.branches[0].revertedChild.some((x) => x.deliveryRoundId === ROUND1 && !x.suppressionOnly))
+    assert.ok(mb2.branches[0].revertedChild.some((x) => x.deliveryRoundId === ROUND2 && x.suppressionOnly))
+    // cancel 仍见旧轮 r0 残留，拒绝并报告 integratedRound
+    r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '取消', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'cancel_child_integrated_round_mismatch')
+    assert.equal(r.json.integratedRound, 'r0-abcdef11')
+  } finally { f.cleanup() }
+  // 旧记录缺 deliveryRoundId：无法确定实际集成轮次，默认/显式均 fail-closed 零写
+  const f2 = fixture({ roundId: ROUND2 })
+  try {
+    const x = commitOnRef(f2.cwd, BR, { 'child.txt': 'v1\n' }, 'legacy', f2.base)
+    const m = readMb(f2)
+    m.branches[0].tip = x
+    m.branches[0].integrated = [{ childId: CHILD, repo: 'main', commit: x, at: 't' }]
+    writeMb(f2, m)
+    let r = cli(f2, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--integrated-round', ROUND1, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'revert_child_round_mismatch')
+    assert.equal(out(f2.cwd, ['rev-parse', BR]), x)
+    assert.equal(readMb(f2).branches[0].integrated.length, 1)
+  } finally { f2.cleanup() }
 })
