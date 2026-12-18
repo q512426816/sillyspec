@@ -883,3 +883,468 @@ test('r4 task-24 writeState 三态：写前失败 none（dirty/拓扑变化/CAS�
     } finally { f.cleanup() }
   }
 })
+
+// ── r5（2026-12-19 外部复现返修，D-024@v1 / D-025@v1 / FR-12）：sync-main 不重复重放已进入默认分支历史的公共提交 ──
+
+/** 双父提交（merge commit）构造：以 parents[0] 树为底叠加文件后 commit-tree -p p1 -p p2，推进 br。 */
+function mergeCommitOnRef(R, br, parents, files, message) {
+  const tmpIndex = join(tmpdir(), `t2-r5-midx-${process.pid}-${Math.random().toString(16).slice(2)}`)
+  const env = { GIT_INDEX_FILE: tmpIndex }
+  try {
+    git(R, ['read-tree', parents[0]], { env })
+    for (const [p, content] of Object.entries(files)) {
+      const blob = git(R, ['hash-object', '-w', '--stdin'], { extra: { input: content } }).stdout.trim()
+      git(R, ['update-index', '--add', '--cacheinfo', `100644,${blob},${p}`], { env })
+    }
+    const tree = out(R, ['write-tree'], { env })
+    const c = git(R, ['commit-tree', tree, '-p', parents[0], '-p', parents[1]], { extra: { input: message } }).stdout.trim()
+    const existing = git(R, ['rev-parse', '--verify', '--quiet', `refs/heads/${br}`], { allowFail: true }).stdout.trim()
+    if (existing) git(R, ['update-ref', `refs/heads/${br}`, c, existing]); else git(R, ['update-ref', `refs/heads/${br}`, c])
+    return c
+  } finally { try { rmSync(tmpIndex, { force: true }) } catch { /* ignore */ } }
+}
+const treeOf = (R, c) => out(R, ['rev-parse', `${c}^{tree}`])
+
+test('r5 task-25 linearReplayOnto：公共提交（同 SHA 已入 main）不重放且列 skipped、mapping 仅独有提交、树与 merge-base 重放一致；真冲突仍 fail-closed', () => {
+  const f = fixture()
+  try {
+    const C1 = commitOnRef(f.R, 'main', { 'pub.txt': 'c1\n' }, 'C1 public on main')
+    git(f.R, ['update-ref', `refs/heads/${BR}`, C1, f.base]) // 集成分支吸收公共提交（同 SHA）
+    const I1 = commitOnRef(f.R, BR, { 'b.txt': 'b1\n' }, 'I1 integrate child-1')
+    const I2 = commitOnRef(f.R, BR, { 'c.txt': 'c2\n' }, 'I2 integrate child-2')
+    const D = commitOnRef(f.R, 'main', { 'pub.txt': 'c2\n' }, 'D public on main again') // 改 C1 触及区域 → 伪冲突触发条件
+    const mainHead = out(f.R, ['rev-parse', 'main'])
+    const mb = out(f.R, ['merge-base', 'main', BR])
+    const tipBefore = out(f.R, ['rev-parse', BR])
+    // 对照：以 merge-base 为锚（外部复现口径）
+    const rMb = linearReplayOnto({ repoRoot: f.R, branch: BR, base: mb, onto: mainHead })
+    assert.equal(rMb.ok, true, JSON.stringify(rMb))
+    git(f.R, ['update-ref', `refs/heads/${BR}`, tipBefore, rMb.newTip]) // 还原后测账本 base
+    const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: mainHead })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.deepEqual(r.mapping.map((m) => m.from), [I1, I2], 'mapping 仅集成分支独有提交')
+    assert.equal(r.replayed.length, 2)
+    assert.deepEqual(r.skipped, [{ commit: C1, reason: 'already_in_default_branch' }], '公共提交列入 skipped 不静默')
+    assert.equal(treeOf(f.R, r.newTip), treeOf(f.R, rMb.newTip), '树与 merge-base 锚重放一致')
+    assert.equal(out(f.R, ['show', `${r.newTip}:pub.txt`]), 'c2'); assert.equal(out(f.R, ['show', `${r.newTip}:b.txt`]), 'b1'); assert.equal(out(f.R, ['show', `${r.newTip}:c.txt`]), 'c2')
+    assert.equal(out(f.R, ['log', '--merges', '--oneline', `${mainHead}..${r.newTip}`]), '', '线性无 merge')
+    assert.equal(isAncestor(f.R, mainHead, r.newTip), true)
+    assert.equal(r.oldTip, I2); assert.equal(out(f.R, ['rev-parse', BR]), r.newTip)
+    // 真冲突：独有提交与 main 公共提交改同文件同区域 → fail-closed 不改 ref
+    const f2 = fixture()
+    try {
+      const c1 = commitOnRef(f2.R, 'main', { 'f.txt': 'c1\n' }, 'C1')
+      git(f2.R, ['update-ref', `refs/heads/${BR}`, c1, f2.base])
+      commitOnRef(f2.R, BR, { 'f.txt': 'branch\n' }, 'I1 conflict')
+      commitOnRef(f2.R, 'main', { 'f.txt': 'main-d\n' }, 'D')
+      const before = out(f2.R, ['rev-parse', BR])
+      const rc = linearReplayOnto({ repoRoot: f2.R, branch: BR, base: f2.base, onto: out(f2.R, ['rev-parse', 'main']) })
+      assert.equal(rc.ok, false); assert.equal(rc.code, 'sync_main_conflict'); assert.deepEqual(rc.conflicts, ['f.txt'])
+      assert.equal(out(f2.R, ['rev-parse', BR]), before, '冲突零写')
+    } finally { f2.cleanup() }
+  } finally { f.cleanup() }
+})
+
+test('r5 task-25 base 双门：base 非 onto 祖先既有 orphaned；base 非 tip 祖先（分支重建/改写）sync_main_branch_rewritten 零写；mergedThrough 与锚失配', () => {
+  {
+    const f = fixture()
+    try {
+      // rewritten：集成分支被重建到不含 base 的孤儿链
+      const orphanTree = (() => { const tmp = join(f.T, 'o.idx'); const env = { GIT_INDEX_FILE: tmp }; git(f.R, ['read-tree', '--empty'], { env }); return out(f.R, ['write-tree'], { env }) })()
+      const orphan = git(f.R, ['commit-tree', orphanTree, '-m', 'rebuilt'], { extra: { input: 'rebuilt' } }).stdout.trim()
+      git(f.R, ['update-ref', `refs/heads/${BR}`, orphan, f.base])
+      const rw = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: out(f.R, ['rev-parse', 'main']) })
+      assert.equal(rw.ok, false); assert.equal(rw.code, 'sync_main_branch_rewritten')
+      assert.equal(out(f.R, ['rev-parse', BR]), orphan, '零写')
+      // 既有 orphaned 门不变：base 不是 onto 祖先
+      git(f.R, ['update-ref', `refs/heads/${BR}`, f.base, orphan])
+      const ro = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: orphan })
+      assert.equal(ro.ok, false); assert.equal(ro.code, 'sync_main_base_orphaned')
+    } finally { f.cleanup() }
+  }
+  // mergedThrough：squash 合入（单父 commit-tree）后再 sync——≤ 锚跳过只重放新提交；锚不在链 → 常规重放（冲突 fail-closed）
+  {
+    const f = fixture()
+    try {
+      const C1 = commitOnRef(f.R, 'main', { 'pub.txt': 'c1\n' }, 'C1')
+      commitOnRef(f.R, BR, { 'b.txt': 'b1\n' }, 'I1')
+      commitOnRef(f.R, BR, { 'b.txt': 'b2\n', 'c.txt': 'c2\n' }, 'I2')
+      const s1 = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: C1 })
+      const I1p = s1.mapping[0].to, I2p = s1.mapping[1].to
+      const S = git(f.R, ['commit-tree', treeOf(f.R, I2p), '-p', C1], { extra: { input: 'feat(master): merge（squash）' } }).stdout.trim()
+      git(f.R, ['update-ref', 'refs/heads/main', S, C1])
+      const D = commitOnRef(f.R, 'main', { 'pub.txt': 'd\n' }, 'D after squash')
+      commitOnRef(f.R, BR, { 'd.txt': 'd3\n' }, 'I3 new round')
+      // 锚失配（传入不在重放链上的真实提交 base）→ 视为无锚 → I1' 重放伪冲突（b1 vs b2）fail-closed
+      const before = out(f.R, ['rev-parse', BR])
+      const rNo = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: D, mergedThrough: f.base })
+      assert.equal(rNo.ok, false); assert.equal(rNo.code, 'sync_main_conflict'); assert.equal(out(f.R, ['rev-parse', BR]), before)
+      const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: D, mergedThrough: I2p })
+      assert.equal(r.ok, true, JSON.stringify(r))
+      assert.equal(r.replayed.length, 1, '只重放 I3')
+      assert.deepEqual(r.skipped, [{ commit: C1, reason: 'already_in_default_branch' }, { commit: I1p, reason: 'squash_merged' }, { commit: I2p, reason: 'squash_merged' }])
+      assert.equal(out(f.R, ['rev-parse', `${r.newTip}^`]), D, '新 tip 父 = main HEAD')
+      assert.equal(out(f.R, ['show', `${r.newTip}:b.txt`]), 'b2'); assert.equal(out(f.R, ['show', `${r.newTip}:d.txt`]), 'd3'); assert.equal(out(f.R, ['show', `${r.newTip}:pub.txt`]), 'd')
+    } finally { f.cleanup() }
+  }
+})
+
+test('r5 task-25 边界：第二父链公共提交排除、criss-cross 下 merge-base 单值不足而可达排除正确、非线性 merge commit 压扁口径不变', () => {
+  // 第二父链：main 含 merge(P1,P2)，集成分支自 P2 分叉——P2 不在 main 第一父链但经第二父可达
+  {
+    const f = fixture()
+    try {
+      const P1 = commitOnRef(f.R, 'main', { 'f.txt': 'p1\n' }, 'P1')
+      const P2 = commitOnRef(f.R, 'side', { 'g.txt': 'p2\n' }, 'P2', f.base)
+      const M = mergeCommitOnRef(f.R, 'main', [P1, P2], { 'f.txt': 'p1\n', 'g.txt': 'p2\n' }, 'M merge side')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, P2, f.base])
+      const I = commitOnRef(f.R, BR, { 'h.txt': 'h\n' }, 'I')
+      const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: M })
+      assert.equal(r.ok, true, JSON.stringify(r))
+      assert.deepEqual(r.mapping.map((m) => m.from), [I], 'P2 不重放')
+      assert.deepEqual(r.skipped, [{ commit: P2, reason: 'already_in_default_branch' }])
+      assert.equal(out(f.R, ['show', `${r.newTip}:f.txt`]), 'p1'); assert.equal(out(f.R, ['show', `${r.newTip}:h.txt`]), 'h')
+    } finally { f.cleanup() }
+  }
+  // criss-cross：共同祖先 A、Bc 互不为祖先；以 A 为下界的 A..BR 仍含 main 祖先 Bc，生产函数不含
+  {
+    const f = fixture()
+    try {
+      const A = commitOnRef(f.R, 'main', { 'a.txt': 'a1\n' }, 'A')
+      const Bc = commitOnRef(f.R, 'side', { 'b.txt': 'b1\n' }, 'Bc', f.base)
+      mergeCommitOnRef(f.R, 'main', [A, Bc], { 'a.txt': 'a1\n', 'b.txt': 'b1\n' }, 'MA')
+      const MB = mergeCommitOnRef(f.R, 'side', [Bc, A], { 'a.txt': 'a1\n', 'b.txt': 'b1\n' }, 'MB')
+      const D = commitOnRef(f.R, 'main', { 'k2.txt': 'k\n' }, 'D no a.txt change')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, MB, f.base])
+      const I2 = commitOnRef(f.R, BR, { 'c.txt': 'c2\n' }, 'I2')
+      const mbs = out(f.R, ['merge-base', '--all', 'main', BR]).split('\n')
+      assert.equal(mbs.length, 2, 'criss-cross 两共同祖先')
+      const asLower = out(f.R, ['rev-list', '--reverse', '--first-parent', `${A}..${BR}`]).split('\n')
+      assert.ok(asLower.includes(Bc) && isAncestor(f.R, Bc, D), '对照：以共同祖先 A 为下界仍把 main 祖先 Bc 列入重放集')
+      const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: D })
+      assert.equal(r.ok, true, JSON.stringify(r))
+      for (const m of r.mapping) assert.equal(isAncestor(f.R, m.from, D), false, `重放集不含 main 祖先：${m.from}`)
+      assert.deepEqual(r.skipped, [{ commit: Bc, reason: 'already_in_default_branch' }])
+      assert.equal(r.mapping.length, 2); assert.equal(r.mapping[0].from, MB); assert.equal(r.mapping[0].empty, true, 'MB 内容已在 main → 空映射')
+      assert.equal(r.mapping[1].from, I2); assert.equal(out(f.R, ['show', `${r.newTip}:c.txt`]), 'c2')
+    } finally { f.cleanup() }
+  }
+  // 非线性：集成分支第一父链含 merge commit（第二父为独有 side 提交）→ 仍按 c^ 压扁单父重放，skipped 空
+  {
+    const f = fixture()
+    try {
+      const I1 = commitOnRef(f.R, BR, { 'b.txt': 'b1\n' }, 'I1')
+      const S1 = commitOnRef(f.R, 'sub', { 's.txt': 's1\n' }, 'S1', f.base)
+      const M = mergeCommitOnRef(f.R, BR, [I1, S1], { 'b.txt': 'b1\n', 's.txt': 's1\n' }, 'M integrate side')
+      const I2 = commitOnRef(f.R, BR, { 'c.txt': 'c2\n' }, 'I2')
+      const M1 = commitOnRef(f.R, 'main', { 'm.txt': 'm\n' }, 'M1')
+      const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: M1 })
+      assert.equal(r.ok, true, JSON.stringify(r))
+      assert.deepEqual(r.mapping.map((m) => m.from), [I1, M, I2]); assert.deepEqual(r.skipped, [])
+      assert.equal(out(f.R, ['log', '--merges', '--oneline', `${M1}..${r.newTip}`]), '', '新链无 merge commit')
+      assert.equal(out(f.R, ['show', `${r.newTip}:s.txt`]), 's1', '第二父内容经压扁带入')
+    } finally { f.cleanup() }
+  }
+})
+
+test('r5 task-26 syncMain：两轮 sync 之间 main 再推进——公共提交不伪冲突、integrated rebasedFrom 累计、skipped 回执、重复 sync 幂等', async () => {
+  const f = cmdFixture()
+  try {
+    const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+    const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+    const c1 = f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1 public')
+    const r1 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(r1.ok, true, JSON.stringify(r1.errors)); assert.equal(r1.branches[0].replayed.length, 1); assert.deepEqual(r1.branches[0].skipped, [])
+    const int1 = f.mb().branches[0].integrated[0]
+    assert.notEqual(int1.commit, i1); assert.deepEqual(int1.rebasedFrom, [i1]); assert.equal(int1.replayEmpty, undefined)
+    const c2 = f.commitTo('main', { 'pub.txt': 'c2\n' }, 'C2 public again') // 改 C1 触及文件 → 旧 onto 成为已入 main 的公共提交
+    const tipBefore = f.mb().branches[0].tip
+    const r2 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(r2.ok, true, JSON.stringify(r2.errors))
+    const b2 = r2.branches[0]
+    assert.equal(b2.replayed.length, 1, '只重放独有提交')
+    assert.deepEqual(b2.skipped, [{ commit: c1, reason: 'already_in_default_branch' }])
+    assert.deepEqual(r2.warnings, [], '无 *_anchor_not_in_replay 误报')
+    const int2 = f.mb().branches[0].integrated[0]
+    assert.notEqual(int2.commit, int1.commit); assert.deepEqual(int2.rebasedFrom, [i1, int1.commit], 'rebasedFrom 累计两轮')
+    assert.equal(out(f.R, ['rev-parse', `${b2.tip}^`]), c2, '新 tip 父 = main HEAD')
+    assert.equal(out(f.R, ['show', `${b2.tip}:pub.txt`]), 'c2'); assert.equal(out(f.R, ['show', `${b2.tip}:mfile.txt`]), 'i1')
+    assert.equal(f.mb().branches[0].base, f.base, '账本 base 身份不变')
+    // 幂等：main 不动再 sync → defHead 已是 tip 祖先早退，ref/账本零写
+    const r3 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(r3.ok, true); assert.equal(r3.branches[0].replayed.length, 0); assert.deepEqual(r3.branches[0].skipped, [])
+    assert.equal(f.mb().branches[0].tip, b2.tip); assert.equal(out(f.R, ['rev-parse', BR2]), b2.tip)
+    assert.notEqual(tipBefore, b2.tip)
+  } finally { f.cleanup() }
+})
+
+test('r5 task-26 syncMain：已入 main 的 integrated/priorRounds 锚静默（不改写/不打 replayEmpty/不警告）+ 兄弟子包重叠各自映射 + 多仓逐仓 skipped', async () => {
+  // 已入 main 锚静默：apply 提交 i1 以同 SHA ff 进入 main，之后集成分支续有 i2、main 续推进
+  {
+    const f = cmdFixture()
+    try {
+      const i0 = f.commitTo(BR2, { 'mfile.txt': 'i0\n' }, 'I0 prior round')
+      const i1 = f.commitTo(BR2, { 'mfile.txt': 'i0\ni1\n' }, 'I1')
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x', priorRounds: [{ deliveryRoundId: 'r0-aaaaaaaa', commit: i0, at: 'y' }] }); j.branches[0].tip = i1; f.writeMb(j)
+      git(f.R, ['update-ref', 'refs/heads/main', i1, f.base]) // 同 SHA 进入 main（ff 形态）
+      const i2 = f.commitTo(BR2, { 'mfile.txt': 'i0\ni1\ni2\n' }, 'I2')
+      const d = f.commitTo('main', { 'pub.txt': 'd\n' }, 'D')
+      const j2 = f.mb(); j2.branches[0].tip = i2; f.writeMb(j2)
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r.ok, true, JSON.stringify(r.errors))
+      assert.equal(r.branches[0].replayed.length, 1)
+      assert.deepEqual(r.branches[0].skipped, [{ commit: i0, reason: 'already_in_default_branch' }, { commit: i1, reason: 'already_in_default_branch' }], '链上已入 main 的公共提交逐条留痕')
+      assert.deepEqual(r.warnings, [], '已入 main 的锚静默：不警告')
+      const rec = f.mb().branches[0]
+      assert.equal(rec.integrated[0].commit, i1, '已入 main 锚不改写'); assert.equal(rec.integrated[0].replayEmpty, undefined, '不打 replayEmpty')
+      assert.equal(rec.integrated[0].rebasedFrom, undefined)
+      assert.equal(rec.integrated[0].priorRounds[0].commit, i0, 'priorRounds 已入 main 锚不改写'); assert.equal(rec.integrated[0].priorRounds[0].replayEmpty, undefined)
+      assert.equal(out(f.R, ['rev-parse', `${rec.tip}^`]), d)
+    } finally { f.cleanup() }
+  }
+  // 兄弟子包重叠：两子包改同文件不同区域各自 apply → sync 后两锚各自映射
+  {
+    const f = cmdFixture()
+    try {
+      const iC = commitOnRef(f.R, BR2, { 'f.txt': 'v0\nC-tail\n' }, 'C integrate')
+      const iD = commitOnRef(f.R, BR2, { 'f.txt': 'D-head\nv0\nC-tail\n', 'd.txt': 'd\n' }, 'D integrate')
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: iC, at: 'x' }, { childId: 'D', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: iD, at: 'x' }); j.branches[0].tip = iD; f.writeMb(j)
+      f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1')
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r.ok, true, JSON.stringify(r.errors)); assert.equal(r.branches[0].replayed.length, 2)
+      const [c, d] = f.mb().branches[0].integrated
+      assert.notEqual(c.commit, iC); assert.deepEqual(c.rebasedFrom, [iC]); assert.notEqual(d.commit, iD); assert.deepEqual(d.rebasedFrom, [iD])
+      assert.equal(out(f.R, ['show', `${d.commit}:f.txt`]), 'D-head\nv0\nC-tail', '兄弟同文件不同区域均保留')
+    } finally { f.cleanup() }
+  }
+  // 多仓逐仓独立：main 仓有公共提交 → skipped 非空；other 仓无 → skipped 空
+  {
+    const f = cmdFixture()
+    const T2 = mkdtempSync(join(tmpdir(), 't2-ops-r5-other-')); const R2 = join(T2, 'repo')
+    try {
+      spawnSync('git', ['init', '-q', '-b', 'main', R2], { encoding: 'utf8' })
+      git(R2, ['config', 'user.email', 't@t']); git(R2, ['config', 'user.name', 't']); git(R2, ['config', 'core.autocrlf', 'false'])
+      writeFileSync(join(R2, 'f.txt'), 'v0\n'); git(R2, ['add', '.']); git(R2, ['commit', '-qm', 'base'])
+      const base2 = out(R2, ['rev-parse', 'HEAD'])
+      const idx = join(T2, 'i.idx'); const env = { GIT_INDEX_FILE: idx }
+      git(R2, ['read-tree', base2], { env }); const blob = git(R2, ['hash-object', '-w', '--stdin'], { extra: { input: 'o1\n' } }).stdout.trim(); git(R2, ['update-index', '--add', '--cacheinfo', `100644,${blob},ofile.txt`], { env })
+      const iO = git(R2, ['commit-tree', out(R2, ['write-tree'], { env }), '-p', base2], { extra: { input: 'O1' } }).stdout.trim()
+      git(R2, ['update-ref', `refs/heads/${BR2}`, iO])
+      // other 仓 main 推进一个公共提交（触及独有文件）→ other 仓走重放但第一父链无公共提交 → skipped 空
+      git(R2, ['read-tree', base2], { env }); const pb = git(R2, ['hash-object', '-w', '--stdin'], { extra: { input: 'p\n' } }).stdout.trim(); git(R2, ['update-index', '--add', '--cacheinfo', `100644,${pb},pub.txt`], { env })
+      const pO = git(R2, ['commit-tree', out(R2, ['write-tree'], { env }), '-p', base2], { extra: { input: 'P1 public' } }).stdout.trim()
+      git(R2, ['update-ref', 'refs/heads/main', pO, base2])
+      writeFileSync(join(f.specBase, 'local.yaml'), `project: p\nrepos:\n  other: ${R2.replace(/\\/g, '/')}\n`)
+      const c1 = f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1')
+      git(f.R, ['update-ref', `refs/heads/${BR2}`, c1, f.base]) // main 仓集成分支吸收公共提交（同 SHA）
+      const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+      const j = f.mb(); j.branches[0].tip = i1; j.branches.push({ ...j.branches[0], repo: 'other', base: base2, tip: iO, integrated: [] }); f.writeMb(j)
+      f.commitTo('main', { 'pub.txt': 'c2\n' }, 'C2')
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main', 'other'] })
+      assert.equal(r.ok, true, JSON.stringify(r.errors)); assert.equal(r.branches.length, 2)
+      const bm = r.branches.find((b) => b.repo === 'main'), bo = r.branches.find((b) => b.repo === 'other')
+      assert.deepEqual(bm.skipped, [{ commit: c1, reason: 'already_in_default_branch' }]); assert.deepEqual(bo.skipped, [])
+      assert.equal(bo.replayed.length, 1); assert.equal(out(R2, ['rev-parse', `${bo.tip}^`]), pO, 'other 仓新 tip 父 = 其 main HEAD')
+    } finally { try { rmSync(T2, { recursive: true, force: true }) } catch { /* ignore */ } f.cleanup() }
+  }
+})
+
+test('r5 task-26 syncMain：squash 合入锚三态——tip 已完整合入 noop alreadyMerged / 有新提交只重放新提交 / 锚失配常规重放冲突带 warning；reverted 不设锚', async () => {
+  const squash = async (f) => {
+    const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+    const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+    const c1 = f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1')
+    await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    git(f.R, ['checkout', '-q', 'main']); git(f.R, ['reset', '-q', '--hard', c1]) // 同步检出树以便 worktree-ff
+    f.writeJoint()
+    const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m.ok, true, JSON.stringify(m.errors)); assert.equal(m.merged[0].status, 'merged')
+    return { i1, c1, S: m.merged[0].commit }
+  }
+  // (a) tip 内容已完整合入 → noop alreadyMerged，ref/账本不变
+  {
+    const f = cmdFixture()
+    try {
+      const { S, c1 } = await squash(f)
+      const tipBefore = f.mb().branches[0].tip
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r.ok, true, JSON.stringify(r.errors))
+      assert.equal(r.branches[0].noop, true); assert.equal(r.branches[0].alreadyMerged, true); assert.deepEqual(r.branches[0].skipped, [])
+      assert.equal(f.mb().branches[0].tip, tipBefore, '不改 ref/账本'); assert.equal(out(f.R, ['rev-parse', BR2]), tipBefore)
+      assert.equal(f.mb().branches[0].lastMerge.commit, S)
+      // (b) 新一轮交付 I2 → 只重放 I2；I1'（squash 载体）列 skipped squash_merged 且 integrated 锚静默
+      const i1p = tipBefore
+      const i2 = f.commitTo(BR2, { 'mfile.txt': 'i1\ni2\n' }, 'I2')
+      const d = f.commitTo('main', { 'pub.txt': 'd\n' }, 'D')
+      const j = f.mb(); j.branches[0].tip = i2; f.writeMb(j)
+      const r2 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r2.ok, true, JSON.stringify(r2.errors))
+      assert.equal(r2.branches[0].replayed.length, 1, '只重放 I2')
+      assert.deepEqual(r2.branches[0].skipped, [{ commit: c1, reason: 'already_in_default_branch' }, { commit: i1p, reason: 'squash_merged' }])
+      assert.deepEqual(r2.warnings, [], 'squash 跳过的锚静默')
+      assert.equal(f.mb().branches[0].integrated[0].commit, i1p, 'squash 载体锚不改写'); assert.equal(f.mb().branches[0].integrated[0].replayEmpty, undefined)
+      assert.equal(out(f.R, ['rev-parse', `${r2.branches[0].tip}^`]), d); assert.equal(out(f.R, ['show', `${r2.branches[0].tip}:mfile.txt`]), 'i1\ni2')
+    } finally { f.cleanup() }
+  }
+  // (c) 锚失配：squash 后集成分支被重建到另一条链（树 ≠ S 树、链上无 S 树）→ 常规重放，冲突 + warning
+  {
+    const f = cmdFixture()
+    try {
+      await squash(f)
+      // 重建集成分支到另一条链（父=base，不含 I1'；树 ≠ S 树、链上无 S 树）
+      const tmpBr = `sillyspec/master/r5-tmp-${process.pid}`
+      git(f.R, ['branch', tmpBr, f.base])
+      const n1 = f.commitTo(tmpBr, { 'mfile.txt': 'n1\n' }, 'N1 rebuilt', f.base)
+      git(f.R, ['update-ref', `refs/heads/${BR2}`, n1, out(f.R, ['rev-parse', BR2])]); git(f.R, ['update-ref', '-d', `refs/heads/${tmpBr}`])
+      const before = out(f.R, ['rev-parse', BR2])
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'sync_main_conflict')
+      assert.ok(r.warnings.includes('branch_already_squash_merged:main'), JSON.stringify(r.warnings))
+      assert.equal(out(f.R, ['rev-parse', BR2]), n1, '冲突零写'); assert.equal(out(f.R, ['rev-parse', BR2]), before)
+    } finally { f.cleanup() }
+  }
+  // (d) lastMerge=reverted → 不设锚，常规重放（内容已被反向撤销）
+  {
+    const f = cmdFixture()
+    try {
+      const { S, i1 } = await squash(f)
+      const i1p = f.mb().branches[0].tip
+      const j = f.mb(); j.branches[0].lastMerge = { status: 'reverted', commit: S, reverted: S, at: 'x' }; f.writeMb(j)
+      const i2 = f.commitTo(BR2, { 'mfile.txt': 'i1\ni2\n' }, 'I2')
+      const d = f.commitTo('main', { 'pub.txt': 'd\n' }, 'D')
+      const j2 = f.mb(); j2.branches[0].tip = i2; f.writeMb(j2)
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r.ok, true, JSON.stringify(r.errors))
+      assert.ok(!r.branches[0].skipped.some((s) => s.reason === 'squash_merged'), 'reverted 不设锚：I1\' 走常规重放')
+      assert.equal(r.branches[0].replayed.length, 2, 'mapping 含 I1\'（empty）与 I2')
+      assert.equal(r.branches[0].replayed[0].empty, true, 'I1\' 内容仍在 main → empty 映射'); assert.equal(r.branches[0].replayed[0].from, i1p)
+      assert.equal(r.branches[0].replayed.filter((x) => !x.empty).length, 1, '只新建 I2')
+      const int = f.mb().branches[0].integrated[0]
+      assert.equal(int.commit, i1p, 'empty 映射不改写 commit'); assert.equal(int.replayEmpty, true, '常规 empty 映射照旧打标（非 skipped 静默）')
+      assert.deepEqual(int.rebasedFrom, [i1], 'rebasedFrom 不因 empty 映射追加')
+    } finally { f.cleanup() }
+  }
+})
+
+/** r5 审查返修夹具：apply i1 → main 公共提交 c1 → sync-main 重放 → merge-to-main（squash 单父提交 S）→ 返回 { i1, c1, i1p, S }。 */
+async function squashVia(f) {
+  const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+  const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+  const c1 = f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1')
+  const s1 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+  assert.equal(s1.ok, true, JSON.stringify(s1.errors))
+  const i1p = f.mb().branches[0].tip
+  git(f.R, ['checkout', '-q', 'main']); git(f.R, ['reset', '-q', '--hard', c1])
+  f.writeJoint()
+  const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+  assert.equal(m.ok, true, JSON.stringify(m.errors)); assert.equal(m.merged[0].status, 'merged')
+  return { i1, c1, i1p, S: m.merged[0].commit }
+}
+
+test('r5 审查返修 P1-1（D-026@v1 ③）：squash 后新轮次交付——sync-main 只重放新提交后 merge-to-main MUST 真实合入而非 already_merged；旧 joint 拒 four_tuple_mismatch，重跑联验后合入；幂等仍成立', async () => {
+  const f = cmdFixture()
+  try {
+    const { S, c1, i1p } = await squashVia(f)
+    const i2 = f.commitTo(BR2, { 'mfile.txt': 'i1\ni2\n' }, 'I2 new round')
+    const j = f.mb(); j.branches[0].tip = i2; f.writeMb(j)
+    const s = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(s.ok, true, JSON.stringify(s.errors)); assert.equal(s.branches[0].replayed.length, 1)
+    assert.deepEqual(s.branches[0].skipped, [{ commit: c1, reason: 'already_in_default_branch' }, { commit: i1p, reason: 'squash_merged' }])
+    // 修复前：lastMerge.commit(S) ∈ main 祖先 → already_merged ok:true，新交付静默丢失（审查 P1-1）
+    const m1 = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m1.ok, false, '旧 joint 的 tip 已不符 → 不得按幂等跳过')
+    assert.equal(m1.errors[0].code, 'merge_four_tuple_mismatch', JSON.stringify(m1.errors))
+    assert.equal(out(f.R, ['show', 'main:mfile.txt']), 'i1', '拒绝时零写')
+    git(f.R, ['checkout', '-q', 'main']); git(f.R, ['reset', '-q', '--hard', out(f.R, ['rev-parse', 'refs/heads/main'])])
+    f.writeJoint()
+    const m2 = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m2.ok, true, JSON.stringify(m2.errors)); assert.equal(m2.merged[0].status, 'merged')
+    assert.equal(out(f.R, ['show', 'main:mfile.txt']), 'i1\ni2', '新轮次真实进入 main')
+    assert.notEqual(m2.merged[0].commit, S); assert.equal(f.mb().branches[0].lastMerge.commit, m2.merged[0].commit, 'lastMerge 覆盖为新合入提交')
+    const m3 = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m3.ok, true); assert.equal(m3.merged[0].status, 'already_merged', '内容未变 → 幂等仍成立')
+  } finally { f.cleanup() }
+})
+
+test('r5 审查返修 P2-1（D-026@v1 ①②）：三方合并树形态（merge 时 main 已推进，S 树 ≠ tip 树）——锚按 merge-tree(S^, c) 识别，不误打 replayEmpty、不静默重置集成分支', async () => {
+  const f = cmdFixture()
+  try {
+    const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+    const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+    const c1 = f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1 public') // 不经 sync-main 直接合入 → merge-tree 合并树
+    git(f.R, ['checkout', '-q', 'main']); git(f.R, ['reset', '-q', '--hard', c1])
+    f.writeJoint()
+    const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m.ok, true, JSON.stringify(m.errors))
+    const S = m.merged[0].commit
+    assert.notEqual(out(f.R, ['rev-parse', `${S}^{tree}`]), out(f.R, ['rev-parse', `${i1}^{tree}`]), '前提：三方合并树 ≠ tip 树')
+    f.commitTo('main', { 'pub.txt': 'd\n' }, 'D public')
+    // 修复前：链上无树 == S 树 → 无锚 → 重放 i1 走 empty 映射误打 replayEmpty，集成分支被 update-ref 到 main HEAD
+    const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(r.ok, true, JSON.stringify(r.errors))
+    assert.equal(r.branches[0].noop, true); assert.equal(r.branches[0].alreadyMerged, true, 'tip 即合入载体（三方合并树形态）')
+    assert.equal(out(f.R, ['rev-parse', BR2]), i1, '不改 ref'); assert.deepEqual(r.warnings, [])
+    const rec = f.mb().branches[0]
+    assert.equal(rec.integrated[0].commit, i1); assert.equal(rec.integrated[0].replayEmpty, undefined, '不误打 replayEmpty')
+    // 续有新轮次 → 只重放新提交，载体列 squash_merged
+    const i2 = f.commitTo(BR2, { 'mfile.txt': 'i1\ni2\n' }, 'I2')
+    const j2 = f.mb(); j2.branches[0].tip = i2; f.writeMb(j2)
+    const r2 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(r2.ok, true, JSON.stringify(r2.errors))
+    assert.equal(r2.branches[0].replayed.length, 1)
+    assert.deepEqual(r2.branches[0].skipped, [{ commit: i1, reason: 'squash_merged' }])
+    assert.equal(out(f.R, ['show', `${r2.branches[0].tip}:mfile.txt`]), 'i1\ni2'); assert.deepEqual(r2.warnings, [])
+  } finally { f.cleanup() }
+})
+
+test('r5 审查返修 P3-3/P3-4：linearReplayOnto 被锚切光 → noop 不 fast-forward（载体锚不失祖）；冲突路径返回 skipped[]', () => {
+  const f = fixture()
+  try {
+    const C1 = commitOnRef(f.R, 'main', { 'pub.txt': 'c1\n' }, 'C1')
+    commitOnRef(f.R, BR, { 'b.txt': 'b1\n' }, 'I1')
+    commitOnRef(f.R, BR, { 'b.txt': 'b2\n', 'c.txt': 'c2\n' }, 'I2')
+    const s1 = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: C1 })
+    const I2p = s1.mapping[1].to
+    const S = git(f.R, ['commit-tree', treeOf(f.R, I2p), '-p', C1], { extra: { input: 'squash' } }).stdout.trim()
+    git(f.R, ['update-ref', 'refs/heads/main', S, C1])
+    commitOnRef(f.R, 'main', { 'pub.txt': 'd\n' }, 'D')
+    const D = out(f.R, ['rev-parse', 'main'])
+    const before = out(f.R, ['rev-parse', BR])
+    // 修复前：切光 → commits.length===0 && parent!==tip → fast-forward 把 tip 移到 D，载体锚 I2p 失祖
+    const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: D, mergedThrough: I2p })
+    assert.equal(r.ok, true); assert.equal(r.noop, true, '切光 → noop'); assert.equal(r.fastForward, undefined)
+    assert.equal(out(f.R, ['rev-parse', BR]), before, '不改 ref'); assert.equal(isAncestor(f.R, I2p, out(f.R, ['rev-parse', BR])), true, '载体锚仍为 tip 祖先')
+    assert.deepEqual(r.skipped, [{ commit: C1, reason: 'already_in_default_branch' }, { commit: s1.mapping[0].to, reason: 'squash_merged' }, { commit: I2p, reason: 'squash_merged' }])
+    // 冲突路径也带 skipped：公共提交 C1 被跳过后，独有提交与 main 真冲突
+    const f2 = fixture()
+    try {
+      const c1 = commitOnRef(f2.R, 'main', { 'pub.txt': 'c1\n' }, 'C1')
+      git(f2.R, ['update-ref', `refs/heads/${BR}`, c1, f2.base])
+      commitOnRef(f2.R, BR, { 'pub.txt': 'branch\n' }, 'I1 conflict')
+      commitOnRef(f2.R, 'main', { 'pub.txt': 'main-d\n' }, 'D')
+      const rc = linearReplayOnto({ repoRoot: f2.R, branch: BR, base: f2.base, onto: out(f2.R, ['rev-parse', 'main']) })
+      assert.equal(rc.ok, false); assert.equal(rc.code, 'sync_main_conflict')
+      assert.deepEqual(rc.skipped, [{ commit: c1, reason: 'already_in_default_branch' }], '失败回执仍带 skipped')
+    } finally { f2.cleanup() }
+  } finally { f.cleanup() }
+})
+
+test('r5 复审 P3-N1：lastMerge.commit 为根提交（无父）时树相等快速路径仍判定 alreadyMerged，不走 fast-forward', async () => {
+  const f = cmdFixture()
+  try {
+    // 集成分支 tip 内容 == 根提交 S 的树（人工漂移形态：合入提交被重建为孤儿）；main 含 S
+    const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+    const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+    const S = git(f.R, ['commit-tree', treeOf(f.R, i1), '-m', 'orphan squash'], { extra: { input: 'orphan squash' } }).stdout.trim()
+    assert.equal(git(f.R, ['rev-parse', '--verify', '--quiet', `${S}^`], { allowFail: true }).stdout.trim(), '', '前提：S 无父提交')
+    const s0 = f.commitTo('main', { 'pub.txt': 's0\n' }, 'S0')
+    mergeCommitOnRef(f.R, 'main', [s0, S], { 'f.txt': 'v0\n', 'mfile.txt': 'i1\n', 'pub.txt': 's0\n' }, 'M0 bring S into main') // S 经第二父成为 main 祖先
+    const j2 = f.mb(); j2.branches[0].lastMerge = { status: 'merged', commit: S, at: 'x' }; f.writeMb(j2)
+    const before = out(f.R, ['rev-parse', BR2])
+    const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(r.ok, true, JSON.stringify(r.errors))
+    assert.equal(r.branches[0].noop, true); assert.equal(r.branches[0].alreadyMerged, true, '根提交按树相等判定内容已合入')
+    assert.equal(r.branches[0].fastForward, undefined, '不走 fast-forward')
+    assert.equal(out(f.R, ['rev-parse', BR2]), before, '不改 ref')
+  } finally { f.cleanup() }
+})

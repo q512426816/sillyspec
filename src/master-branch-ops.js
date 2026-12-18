@@ -183,30 +183,54 @@ export function parseMergeTreeConflicts(stdout) {
 }
 
 /**
- * 以账本 `branches[].base` 为锚，把集成分支 `base..tip` 的提交逐个用 `git merge-tree --write-tree`
- * 重放到 `onto`（默认分支 HEAD）之上——线性、无 merge commit、保留原 author/message；全部成功才 update-ref CAS。
- * @returns {{ ok: true, newTip: string, oldTip: string, mapping: Array<{from:string,to:string,empty?:true}>, replayed: string[], noop?: true }
- *          | { ok: false, code: 'sync_main_base_orphaned'|'sync_main_conflict'|'integration_branch_missing'|'integration_branch_cas_failed'|'replay_base_missing', ... }}
+ * 把集成分支上「尚未进入默认分支历史」的提交逐个用 `git merge-tree --write-tree` 重放到 `onto`（默认分支 HEAD）
+ * 之上——线性、无 merge commit、保留原 author/message；全部成功才 update-ref CAS。
+ *
+ * 重放范围（2026-12-19 r5 / D-024@v1）：`git rev-list --reverse --first-parent ^<onto> <tip>`——按默认分支**全图可达**排除
+ * （经第二父链进入 main 的公共提交与 criss-cross 多共同祖先均正确排除；禁止以账本 base..tip 或 merge-base 单值为下界：
+ * 前者会把已进 main 的公共提交重复重放产生 diff3 伪冲突，后者在多共同祖先下仍会列入 main 祖先）。
+ * 账本 `base` 只作身份/改写/孤儿门：非 onto 祖先 → `sync_main_base_orphaned`；非 tip 祖先（分支被重建/改写）→
+ * `sync_main_branch_rewritten`。被排除的提交按 base 第一父链逐条列入 `skipped[]`（不静默截断）。
+ * `mergedThrough`（可选）：merge-to-main 以单父 commit-tree 合入，集成分支提交 SHA 不进 main 历史；再 sync 时 ≤ 锚
+ * （内容已完整合入）的第一父链提交跳过（reason `squash_merged`），只重放其后新提交；锚不在重放集 → 忽略。
+ * @param {{ repoRoot: string, branch: string, base: string, onto: string, mergedThrough?: string|null }} p
+ * @returns {{ ok: true, newTip: string, oldTip: string, mapping: Array<{from:string,to:string,empty?:true}>, replayed: string[], skipped: Array<{commit:string,reason:'already_in_default_branch'|'squash_merged'}>, noop?: true, fastForward?: true }
+ *          | { ok: false, code: 'sync_main_base_orphaned'|'sync_main_branch_rewritten'|'sync_main_conflict'|'integration_branch_missing'|'integration_branch_cas_failed'|'replay_base_missing', ... }}
  */
-export function linearReplayOnto({ repoRoot, branch, base, onto }) {
+export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough = null }) {
   const tip = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
   if (!tip) return { ok: false, code: 'integration_branch_missing', message: `集成分支不存在：${branch}` }
   if (!base || !onto) return { ok: false, code: 'sync_main_base_orphaned', message: '缺少 base 或 onto 锚点', base, onto, tip }
   if (!isAncestor(repoRoot, base, onto)) {
     return { ok: false, code: 'sync_main_base_orphaned', message: `base ${String(base).slice(0, 8)} 不是默认分支 HEAD ${String(onto).slice(0, 8)} 的祖先（main 历史被改写？）——不改 base/tip，请用户裁决丢弃重建`, base, onto, tip }
   }
-  const commits = gitOut(repoRoot, ['rev-list', '--reverse', '--first-parent', `${base}..${tip}`]).split(/\r?\n/).filter(Boolean)
+  if (!isAncestor(repoRoot, base, tip)) {
+    return { ok: false, code: 'sync_main_branch_rewritten', message: `账本 base ${String(base).slice(0, 8)} 不是集成分支 ${branch} tip ${String(tip).slice(0, 8)} 的祖先（分支被重建/改写？）——不改 base/tip，请核实账本或 drop 后重建`, base, onto, tip }
+  }
+  const splitLines = (s) => String(s || '').split(/\r?\n/).filter(Boolean)
+  const chain = splitLines(gitOut(repoRoot, ['rev-list', '--reverse', '--first-parent', `${base}..${tip}`]))
+  const replayable = new Set(splitLines(gitOut(repoRoot, ['rev-list', '--reverse', '--first-parent', `^${onto}`, tip])))
+  let commits = chain.filter((c) => replayable.has(c))
+  // 已在默认分支历史中的公共提交：不重放，逐条留痕
+  const skipped = chain.filter((c) => !replayable.has(c)).map((commit) => ({ commit, reason: 'already_in_default_branch' }))
+  const anchorIdx = mergedThrough ? commits.indexOf(mergedThrough) : -1
+  const anchorApplied = anchorIdx >= 0
+  if (anchorApplied) {
+    // squash 合入锚：≤ 锚的提交内容已经 merge-to-main 单父提交进入默认分支（SHA 不在 main 历史，不可按祖先判定）
+    for (const c of commits.slice(0, anchorIdx + 1)) skipped.push({ commit: c, reason: 'squash_merged' })
+    commits = commits.slice(anchorIdx + 1)
+  }
   let parent = onto
   const mapping = []
   const replayed = []
   for (const c of commits) {
     const cp = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${c}^`])
-    if (!cp) return { ok: false, code: 'replay_base_missing', message: `提交 ${c.slice(0, 8)} 无父提交，无法确定重放基`, commit: c, tip }
+    if (!cp) return { ok: false, code: 'replay_base_missing', message: `提交 ${c.slice(0, 8)} 无父提交，无法确定重放基`, commit: c, tip, skipped }
     const mt = runGitRaw(repoRoot, ['merge-tree', '--write-tree', `--merge-base=${cp}`, parent, c])
     const tree = mt.stdout.split(/\r?\n/)[0].trim()
     const conflicts = parseMergeTreeConflicts(mt.stdout)
     if (mt.status !== 0 || conflicts.length > 0 || !tree) {
-      return { ok: false, code: 'sync_main_conflict', commit: c, conflicts, message: mt.stderr.trim() || `重放 ${c.slice(0, 8)} 冲突`, tip }
+      return { ok: false, code: 'sync_main_conflict', commit: c, conflicts, message: mt.stderr.trim() || `重放 ${c.slice(0, 8)} 冲突`, tip, skipped }
     }
     const parentTree = gitOut(repoRoot, ['rev-parse', `${parent}^{tree}`])
     if (tree === parentTree) {
@@ -222,23 +246,48 @@ export function linearReplayOnto({ repoRoot, branch, base, onto }) {
       env: { GIT_AUTHOR_NAME: an, GIT_AUTHOR_EMAIL: ae, GIT_AUTHOR_DATE: ad }, input: msg,
     })
     const nc = ct.stdout.trim().split(/\r?\n/)[0]
-    if (ct.status !== 0 || !nc) return { ok: false, code: 'sync_main_conflict', commit: c, conflicts: [], message: ct.stderr.trim() || 'commit-tree 失败', tip }
+    if (ct.status !== 0 || !nc) return { ok: false, code: 'sync_main_conflict', commit: c, conflicts: [], message: ct.stderr.trim() || 'commit-tree 失败', tip, skipped }
     mapping.push({ from: c, to: nc })
     replayed.push(nc)
     parent = nc
   }
   if (parent === tip || commits.length === 0) {
-    if (commits.length === 0 && parent !== tip) {
-      // 集成分支无提交：tip 直接快进到 onto（仍是线性，无 merge commit）
+    // 锚把重放集切光（anchorApplied）时不 fast-forward：把 tip 移到 onto 会使 squash 载体锚失祖（D-026@v1 ④），落 noop 不改 ref
+    if (commits.length === 0 && parent !== tip && !anchorApplied) {
+      // 集成分支无独有提交（或独有提交全部为空映射）：tip 直接快进到 onto（仍是线性，无 merge commit）
       const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${branch}`, parent, tip])
       if (ur.status !== 0) return { ok: false, code: 'integration_branch_cas_failed', message: ur.stderr.trim(), tip }
-      return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, fastForward: true }
+      return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, skipped, fastForward: true }
     }
-    return { ok: true, newTip: tip, oldTip: tip, mapping, replayed, noop: true }
+    return { ok: true, newTip: tip, oldTip: tip, mapping, replayed, skipped, noop: true }
   }
   const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${branch}`, parent, tip])
   if (ur.status !== 0) return { ok: false, code: 'integration_branch_cas_failed', message: `update-ref CAS 失败（集成分支已被并发推进）：${ur.stderr.trim()}`, newTip: parent, oldTip: tip }
-  return { ok: true, newTip: parent, oldTip: tip, mapping, replayed }
+  return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, skipped }
+}
+
+/**
+ * squash 合入锚定位（r5 D-024@v1 ④ / 审查返修 D-026@v1）：merge-to-main 以单父 commit-tree 合入，集成分支提交 SHA 不进
+ * 默认分支历史。以合入提交 S 的树在集成分支第一父链（`^defHead tip`，自 tip 向下）定位「内容已完整合入」的提交：
+ * 候选 c 满足 `tree(c) == tree(S)`（tip 快进形态），或 `git merge-tree --write-tree S^ c` 结果树 == tree(S) 且无冲突
+ * （合入时 main 已推进的三方合并树形态——复现 mergeToMain `merge-tree defHead tip` 的合入语义，不依赖账本新增字段）。
+ * 首个命中为 tip 本身 → fullyMerged；否则 → anchor；均不命中 → anchor:null。syncMain 与 mergeToMain 共用（判定不漂移）。
+ * @returns {{ sTree: string|null, fullyMerged: boolean, anchor: string|null }}
+ */
+function squashMergeAnchor({ repoRoot, mergeCommit, defHead, tip }) {
+  const sTree = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${mergeCommit}^{tree}`])
+  if (!sTree) return { sTree, fullyMerged: false, anchor: null }
+  // 树相等快速路径不依赖 S^（复审 P3-N1：lastMerge.commit 为根提交时仍可按内容判定）
+  if (gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${tip}^{tree}`]) === sTree) return { sTree, fullyMerged: true, anchor: tip }
+  const sParent = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${mergeCommit}^`])
+  if (!sParent) return { sTree, fullyMerged: false, anchor: null }
+  for (const c of gitOut(repoRoot, ['rev-list', '--first-parent', `^${defHead}`, tip]).split(/\r?\n/).filter(Boolean)) {
+    if (gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${c}^{tree}`]) === sTree) return { sTree, fullyMerged: c === tip, anchor: c }
+    const mt = runGitRaw(repoRoot, ['merge-tree', '--write-tree', sParent, c])
+    const tree = mt.stdout.split(/\r?\n/)[0].trim()
+    if (mt.status === 0 && tree && tree === sTree && parseMergeTreeConflicts(mt.stdout).length === 0) return { sTree, fullyMerged: c === tip, anchor: c }
+  }
+  return { sTree, fullyMerged: false, anchor: null }
 }
 
 // ── 四元组重验（merge-to-main 前置，父包 D-028@v1 / D-012@v1）──────────────────────────────
@@ -557,11 +606,15 @@ async function repoRootsForOps({ cwd, specBase }) {
 const MAIN_LOCK_FN = () => import('./worktree-apply.js').then((m) => m.withMainRepoLock)
 
 /**
- * `master branch sync-main --change <parentId> [--repo <key>]`（D-013@v1 / R10-g-T2）。
- * 主仓锁内逐仓：报告 behind/diverged；默认分支 HEAD 不是 tip 祖先 → 以 `branches[].base` 为锚
- * linearReplayOnto 线性重放到 defHead 之上（无 merge commit），更新 tip 与 integrated[].commit 重映射
- * （累计 rebasedFrom[]）；base 失祖 → fail-closed sync_main_base_orphaned（不改 base/tip）。
+ * `master branch sync-main --change <parentId> [--repo <key>]`（D-013@v1 / R10-g-T2；范围语义 r5 D-024@v1）。
+ * 主仓锁内逐仓：报告 behind/diverged；默认分支 HEAD 不是 tip 祖先 → linearReplayOnto 按默认分支可达排除线性重放到
+ * defHead 之上（无 merge commit；已是 defHead 祖先的公共提交不重放、列 `branches[].skipped[]`），更新 tip 与
+ * integrated[].commit / priorRounds[].commit 重映射（累计 rebasedFrom[]；已是 defHead 祖先或被跳过的锚静默）。
+ * squash 合入锚：`lastMerge=merged` 且其 commit 在默认分支历史时——tip 树与之相等 → noop（`alreadyMerged:true`，不改 ref）；
+ * 否则第一父链上 ≤ 锚（首个树相等提交）跳过（reason `squash_merged`），锚定位不到且冲突 → warning `branch_already_squash_merged:<repo>`。
+ * base 非 onto 祖先 → fail-closed sync_main_base_orphaned；base 非 tip 祖先 → sync_main_branch_rewritten（均不改 base/tip）。
  * @returns {Promise<{ok:boolean, branches:Array<object>, errors:Array<object>, warnings:string[]}>}
+ *   branches[] 条目：`{ repo, name, base, tip, behind, behindMain, diverged, replayed(mapping), skipped:[{commit,reason}], noop?, fastForward?, alreadyMerged?, conflicts? }`
  */
 export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = null }) {
   const out = { ok: true, branches: [], errors: [], warnings: [], repos: [] }
@@ -605,16 +658,42 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
         }
         const behindMain = Number(gitOut(rr, ['rev-list', '--count', `${rec.name}..${defBranch}`]) || 0)
         const ahead = Number(gitOut(rr, ['rev-list', '--count', `${defBranch}..${rec.name}`]) || 0)
-        const info = { repo: rec.repo, name: rec.name, base: rec.base || null, tip, behind: behindMain, behindMain, diverged: behindMain > 0 && ahead > 0, replayed: [] }
+        const info = { repo: rec.repo, name: rec.name, base: rec.base || null, tip, behind: behindMain, behindMain, diverged: behindMain > 0 && ahead > 0, replayed: [], skipped: [] }
         if (isAncestor(rr, defHead, tip)) { out.branches.push(info); continue }
-        const r = linearReplayOnto({ repoRoot: rr, branch: rec.name, base: rec.base, onto: defHead })
+        // r5（D-024@v1 ④ / D-026@v1）squash 合入锚：merge-to-main 以单父 commit-tree 合入，集成分支提交 SHA 不进 main 历史——
+        // lastMerge=merged 且其 commit 在默认分支历史时，经 squashMergeAnchor 在第一父链上定位「内容已完整合入」的提交：
+        // tip 即载体 → noop（不 fast-forward：会使 integrated[].commit 失祖，破坏 revert-child 判定）；
+        // 否则 ≤ 锚的提交跳过，只重放其后新轮次；链上定位不到（分支被改写）→ 无锚常规重放，冲突时追加 warning。
+        let mergedThrough = null
+        let squashHint = false
+        const lm = rec.lastMerge
+        if (lm && lm.status === 'merged' && lm.commit && isAncestor(rr, lm.commit, defHead)) {
+          const a = squashMergeAnchor({ repoRoot: rr, mergeCommit: lm.commit, defHead, tip })
+          if (a.sTree) {
+            if (a.fullyMerged) {
+              info.noop = true
+              info.alreadyMerged = true
+              out.branches.push(info)
+              continue
+            }
+            if (a.anchor) mergedThrough = a.anchor
+            else squashHint = true
+          }
+        }
+        const r = linearReplayOnto({ repoRoot: rr, branch: rec.name, base: rec.base, onto: defHead, mergedThrough })
         if (!r.ok) {
           out.errors.push({ repo: rec.repo, code: r.code, message: r.message || r.code, ...(Array.isArray(r.conflicts) && r.conflicts.length ? { conflicts: r.conflicts } : {}) })
           if (Array.isArray(r.conflicts) && r.conflicts.length) info.conflicts = r.conflicts
+          info.skipped = Array.isArray(r.skipped) ? r.skipped : []
+          if (squashHint && r.code === 'sync_main_conflict') {
+            const w = `branch_already_squash_merged:${rec.repo}`
+            if (!out.warnings.includes(w)) out.warnings.push(w)
+          }
           out.branches.push(info)
           continue
         }
         const map = new Map((r.mapping || []).map((m) => [m.from, m]))
+        const skippedSet = new Set((r.skipped || []).map((s) => s && s.commit))
         const remapEntry = (entry, childId, isPrior = false) => {
           if (!entry || !entry.commit) return
           const m = map.get(entry.commit)
@@ -625,7 +704,8 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
               if (!isPrior) entry.rebasedFrom = Array.isArray(entry.rebasedFrom) ? [...entry.rebasedFrom, entry.commit] : [entry.commit]
               entry.commit = m.to
             }
-          } else if (!r.noop && !r.fastForward) {
+          } else if (!r.noop && !r.fastForward && !skippedSet.has(entry.commit) && !isAncestor(rr, entry.commit, defHead)) {
+            // r5（D-024@v1 ⑤）：已是默认分支祖先或被 squash 锚跳过的锚无需重映射——静默（不改写、不打 replayEmpty、不警告）
             const w = `${isPrior ? 'prior_round_anchor_not_in_replay' : 'integrated_anchor_not_in_replay'}:${childId}`
             if (!out.warnings.includes(w)) out.warnings.push(w)
           }
@@ -641,6 +721,7 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
         changed = true
         info.tip = r.newTip
         info.replayed = r.mapping || []
+        info.skipped = Array.isArray(r.skipped) ? r.skipped : []
         if (r.fastForward) info.fastForward = true
         if (r.noop) info.noop = true
         out.branches.push(info)
@@ -697,10 +778,16 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
           out.errors.push({ repo: rec.repo, code, expected: mm.expected, actual: mm.actual, mismatches: pre.mismatches, message: `前置条件未满足（${mm.which}）：${mm.actual ?? '无'} ≠ 预期 ${mm.expected}` })
           continue
         }
-        // 幂等：该仓已 merged 且 commit 已进默认分支历史 → 跳过
+        // 幂等：该仓已 merged、commit 已进默认分支历史、且集成分支当前内容已完整合入 → 跳过
+        // r5 审查返修（D-026@v1 ③）：仅查「commit ∈ 默认分支祖先」会把 squash 后的新轮次交付静默跳过——
+        // 须经 squashMergeAnchor 判定 tip 内容完整合入（树相等或三方合并树形态）；否则落入四元组重验 + 真实合入
         if (rec.lastMerge && rec.lastMerge.status === 'merged' && rec.lastMerge.commit && curDefHead && isAncestor(rr, rec.lastMerge.commit, curDefHead)) {
-          out.merged.push({ repo: rec.repo, commit: rec.lastMerge.commit, status: 'already_merged' })
-          continue
+          const tipNow = gitOut(rr, ['rev-parse', '--verify', '--quiet', `refs/heads/${rec.name}`])
+          const a = tipNow ? squashMergeAnchor({ repoRoot: rr, mergeCommit: rec.lastMerge.commit, defHead: curDefHead, tip: tipNow }) : null
+          if (a && a.fullyMerged) {
+            out.merged.push({ repo: rec.repo, commit: rec.lastMerge.commit, status: 'already_merged' })
+            continue
+          }
         }
         const ft = fourTupleCheck({ specBase, parentId, repoKey: rec.repo, repoRoot: rr, branchRecord: rec })
         if (!ft.ok) {

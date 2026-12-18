@@ -1488,7 +1488,7 @@ async function branchOpsCommand(sub, args, ctx) {
   if (asJson) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
   } else if (sub === 'sync-main') {
-    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${b.noop ? ' noop' : ''}${b.fastForward ? ' fastForward' : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
+    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${Array.isArray(b.skipped) && b.skipped.length ? ` skipped=${b.skipped.length}（已在默认分支历史，不重复重放）` : ''}${b.noop ? ' noop' : ''}${b.alreadyMerged ? ' alreadyMerged' : ''}${b.fastForward ? ' fastForward' : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   } else if (sub === 'merge-to-main') {
@@ -1497,6 +1497,8 @@ async function branchOpsCommand(sub, args, ctx) {
     if (result.mergeBaseDrifted) console.log('⚠️  mergeBaseDrifted: main HEAD 已推进（相对 joint-acceptance 记录）——须重 sync-main + 重跑联验（T17）')
     for (const p of result.partialMerge || []) console.log(`   partialMerge ${p.repo}: ${p.status}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
+    // r5（D-025@v1）后续引导：归档会把 master-branch.json 随目录迁入 archive/，之后集成分支不可再 sync/merge；already_merged 幂等重跑同样提示（审查 P3-1）
+    if (result.ok && (result.merged || []).some((m) => m.status === 'merged' || m.status === 'already_merged')) console.log(`   → 后续：sillyspec master branch drop --change ${parentId} --repo <key>（清理集成分支，可选）；归档父包前请确认各仓 lastMerge=merged（归档后账本随目录迁入 archive/，集成分支不可再 sync-main/merge-to-main）`)
   } else if (sub === 'drop') {
     for (const d of result.dropped || []) console.log(`✅ dropped ${d.repo}${d.tag ? ` (tag ${d.tag})` : ''}${d.cleanupOnly ? '（仅清理分支，不构成 main 回退）' : ''}`)
     for (const r of result.refused || []) console.error(`🚫 refused ${r.repo}: ${r.reason}`)

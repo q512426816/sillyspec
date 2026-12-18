@@ -831,3 +831,73 @@ test('E2E-R4（审查 P1-1）overlap 非空且 apply 成功：--json stdout 仍�
     assert.ok(r.stdout.includes('overlap --against'), '文本模式 overlap 行保留在 stdout')
   } finally { cleanup(repo) }
 })
+
+test('E2E-R5 sync-main：公共提交不重复重放——skipped[] 回执、两轮 sync 后 integrated 累计重映射、sync_main_branch_rewritten exit 1、merge-to-main 成功文本含归档前置引导', () => {
+  const repo = initRepo('t2-e2e-r5-')
+  const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+  const ledger = () => JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+  const pubCommit = (content, msg) => { writeFileSync(join(repo.cwd, 'pub.txt'), content); gitStrict(repo.cwd, ['add', 'pub.txt']); gitStrict(repo.cwd, ['commit', '-qm', msg]); return gitStrict(repo.cwd, ['rev-parse', 'HEAD']) }
+  try {
+    writeParent(repo, [C1]); writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    makeChildWorktree(repo, C1, base)
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const i1 = r.json.commit
+    // 公共提交 1（改 pub.txt）→ 第一轮 sync：只重放交付提交，无 skipped
+    const c1 = pubCommit('c1\n', 'C1 public')
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.branches[0].replayed.length, 1); assert.deepEqual(r.json.branches[0].skipped, [])
+    const int1 = ledger().branches[0].integrated[0].commit
+    assert.notEqual(int1, i1); assert.deepEqual(ledger().branches[0].integrated[0].rebasedFrom, [i1])
+    // 公共提交 2（改 pub.txt 同区域）：第一轮的 onto(c1) 成为「已在 main 的公共提交」且在集成分支第一父链上
+    // ——修复前账本 base..tip 把 c1 列入重放在 c1 上 sync_main_conflict；修复后只重放交付提交
+    const c2 = pubCommit('c2\n', 'C2 public again')
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.branches[0].replayed.length, 1, '只重放交付提交')
+    assert.deepEqual(r.json.branches[0].skipped, [{ commit: c1, reason: 'already_in_default_branch' }])
+    assert.deepEqual(r.json.warnings, [], '无 *_anchor_not_in_replay 误报')
+    assert.deepEqual(ledger().branches[0].integrated[0].rebasedFrom, [i1, int1], 'rebasedFrom 累计两轮')
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', `${BR}^`]), c2, '新 tip 父 = main HEAD')
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:pub.txt`]).trim(), 'c2'); assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]).trim(), 'delivered')
+    assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', `${c2}..${BR}`]), '', '线性无 merge')
+    assert.equal(ledger().branches[0].base, base, '账本 base 身份不变')
+    // 文本模式：skipped 计数可见（c1、c2 均已成为公共提交）
+    const c3 = pubCommit('c3\n', 'C3 public again')
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(r.stdout.includes('skipped=2'), `文本输出含 skipped 计数（实际：${r.stdout}）`)
+    // 分支重建到不含账本 base 的孤儿链 → sync_main_branch_rewritten，exit 1，零写
+    const orphan = gitStrict(repo.cwd, ['commit-tree', EMPTY_TREE, '-m', 'rebuilt'])
+    const tipBefore = gitStrict(repo.cwd, ['rev-parse', BR])
+    gitStrict(repo.cwd, ['update-ref', `refs/heads/${BR}`, orphan])
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.errors[0].code, 'sync_main_branch_rewritten')
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), orphan, '零写')
+    // 还原后 merge-to-main 成功：文本模式输出后续引导（归档前置确认）；--json 不含该行
+    gitStrict(repo.cwd, ['update-ref', `refs/heads/${BR}`, tipBefore])
+    jointJson(repo, { mainHead: gitStrict(repo.cwd, ['rev-parse', 'HEAD']), tip: tipBefore })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(r.stdout.includes('归档父包前请确认各仓 lastMerge=merged'), `引导行在场（实际：${r.stdout}）`)
+    assert.equal(ledger().branches[0].lastMerge.status, 'merged')
+    // 合入后幂等：再 sync-main → alreadyMerged noop（不改 ref）
+    const mergedTip = gitStrict(repo.cwd, ['rev-parse', BR])
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.branches[0].noop, true); assert.equal(r.json.branches[0].alreadyMerged, true)
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), mergedTip)
+    // merge-to-main 幂等重跑：--json 仍为单一 JSON 且不混入引导行（审查 P3-2）；文本模式 already_merged 亦输出引导（P3-1）
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.merged[0].status, 'already_merged')
+    assert.ok(!r.stdout.includes('归档父包前请确认'), `--json 不混入引导行（实际：${r.stdout}）`)
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(r.stdout.includes('already_merged') && r.stdout.includes('归档父包前请确认'), `already_merged 文本模式含引导行（实际：${r.stdout}）`)
+  } finally { cleanup(repo) }
+})
