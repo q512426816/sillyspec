@@ -110,3 +110,19 @@ function execFileQ(cwd, args) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
   return r.status === 0 ? r.stdout.trim() : ''
 }
+
+test('task-10 sync-base 仓库二元组与 expectTip 前置条件', () => {
+  const f = fixture()
+  try {
+    const tip = f.commitOnBranch({ 'b.txt': 'B\n' }, 'I1')
+    assert.throws(() => f.wm.syncBase(CHILD, { from: BR, expectTip: '0'.repeat(40) }), (e) => e.code === 'precondition_tip_mismatch' && e.expected === '0'.repeat(40) && e.actual === tip)
+    const ok = f.wm.syncBase(CHILD, { from: BR, repoKey: 'main', expectTip: tip })
+    assert.equal(ok.merged, true)
+    const p = join(f.R, '.sillyspec', 'changes', PARENT, 'master-branch.json')
+    const j = JSON.parse(readFileSync(p, 'utf8'))
+    j.branches.push({ ...j.branches[0], repo: 'other' })
+    writeFileSync(p, JSON.stringify(j))
+    assert.throws(() => f.wm.syncBase(CHILD, { from: BR }), (e) => e.code === 'repo_ambiguous_for_branch')
+    assert.equal(f.wm.syncBase(CHILD, { from: BR, repoKey: 'main' }).merged, true)
+  } finally { f.cleanup() }
+})

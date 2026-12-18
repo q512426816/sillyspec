@@ -60,7 +60,7 @@ function readOwnershipFrom(dir) {
   for (const k of ['project', 'parentId', 'childId']) if (typeof j[k] !== 'string' || !j[k]) return { exists: true, record: null, reason: `missing_${k}` }
   if (!Number.isInteger(j.publishedRevision) || j.publishedRevision <= 0) return { exists: true, record: null, reason: 'invalid_publishedRevision' }
   if (!Number.isInteger(j.roundSeq) || j.roundSeq < 0) return { exists: true, record: null, reason: 'invalid_roundSeq' }
-  if (!['pending', 'delivered', 'invalidated'].includes(j.roundState)) return { exists: true, record: null, reason: 'invalid_roundState' }
+  if (!['pending', 'delivered', 'invalidated', 'cancelled'].includes(j.roundState)) return { exists: true, record: null, reason: 'invalid_roundState' }
   return { exists: true, record: j, reason: null }
 }
 
@@ -277,7 +277,7 @@ function lighterSubstepsAllDone(flowState) {
   return false
 }
 
-const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r01-… 与 roundSeq 数值化后撞车）
+export const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r01-… 与 roundSeq 数值化后撞车）
 
 /**
  * 子包归属身份独立核验（task-10 / D-010@v1，纯同步只读）：ownership 不自证——以当前规范化项目身份、
@@ -648,6 +648,10 @@ export function checkAdmission(summary, action, ctx = {}) {
         reasons.push(`child_identity_conflict:${c.dir}`)
         nextParts.push(`子包 ${c.dir} 归属身份冲突（${(c.identityConflicts || []).map((x) => x.replace(/^identity_conflict:/, '')).join('、')}）——以当前项目身份/父 active 清单/目录位置独立核验失败，不计交付`)
       }
+      if (c.roundState === 'cancelled') {
+        reasons.push(`required_child_cancelled:${c.dir}`)
+        nextParts.push(`必需子包 ${c.dir} 已取消（终态冻结）——须呈用户裁决（重提案或另立变更）`)
+      }
     }
     for (const rc of summary.relationConflicts || []) {
       reasons.push(rc)
@@ -657,7 +661,7 @@ export function checkAdmission(summary, action, ctx = {}) {
   if (isParentClose) {
     if (!active) { reasons.push('master_not_active'); nextParts.push('父包尚未发布 active 清单，禁止联验/关闭') }
     else if (defectCode !== 'ok') { reasons.push(`master_defect:${defectCode}`); nextParts.push('父包清单状态非 ok，禁止联验/关闭') }
-    const missing = required.filter((c) => !c.delivered)
+    const missing = required.filter((c) => !c.delivered && c.roundState !== 'cancelled')
     for (const c of missing) {
       reasons.push(`required_child_not_delivered:${c.dir}`)
       nextParts.push(`必需子包 ${c.dir} 未有效交付：${c.blockers.join('；') || '缺交付证据'}`)
@@ -673,7 +677,7 @@ export function checkAdmission(summary, action, ctx = {}) {
   } else if (act === 'parent-execute' || act === 'accept-joint') {
     if (!active) { reasons.push('master_not_active'); nextParts.push('父包尚未发布 active 清单') }
     else if (defectCode !== 'ok') { reasons.push(`master_defect:${defectCode}`); nextParts.push('父包清单状态非 ok') }
-    const missing = required.filter((c) => !c.delivered)
+    const missing = required.filter((c) => !c.delivered && c.roundState !== 'cancelled')
     for (const c of missing) {
       reasons.push(`required_child_not_delivered:${c.dir}`)
       nextParts.push(`必需子包 ${c.dir} 未有效交付：${c.blockers.join('；') || '缺交付证据'}`)
@@ -717,6 +721,10 @@ export function checkAdmission(summary, action, ctx = {}) {
           const fromOwner = childOwnerOfNode(active, d.from)
           if (!fromOwner || fromOwner === targetChildId) continue
           const fromChild = (summary.children || []).find((c) => c.childId === fromOwner)
+          if (fromChild && fromChild.roundState === 'cancelled') {
+            reasons.push(`required_child_cancelled:${fromChild.dir}`)
+            nextParts.push(`子包 ${child.dir} 依赖的上游 ${fromOwner} 已取消（终态冻结）——禁止推进`)
+          }
           if (!fromChild || !fromChild.delivered) {
             reasons.push(`dependency_unmet:${fromOwner}`)
             // Wave 8 / D-016@v1：缺失/非法阶段按全阶段保守生效时给出诊断码与重提案指引（绝不静默；也不静默改写既有批准语义）
@@ -1018,6 +1026,7 @@ export async function acceptJoint(parentId, revision, digest, evidenceRefs = {},
       for (const rc of summary.relationConflicts || []) defects.push(rc)
       for (const c of required) {
         if (c.identityOk === false) { defects.push(`child_identity_conflict:${c.dir}`); continue }
+        if (c.roundState === 'cancelled') { defects.push(`child_round_cancelled:${c.dir}`); continue }
         if (!c.delivered) { defects.push(`child_not_delivered:${c.dir}`); continue }
         const cd = (evidenceRefs.childDeliveries || []).find((x) => x && (x.childId === c.childId || x.childDir === c.dir))
         if (!cd) { defects.push(`child_evidence_missing:${c.dir}`); continue }
@@ -1329,6 +1338,7 @@ export function issueChildDeliveryRound({ childDir, specBase, project, parentId,
     const ownPath = join(childDir, 'master-ownership.json')
     const own = readOwnershipFrom(childDir)
     const rec = assertOwnershipUsable(own, { project, parentId, childId })
+    if (rec.roundState === 'cancelled') throw Object.assign(new Error(`子包 ${childId} 已取消（终态不可逆），不得重新签发轮次`), { code: 'child_cancelled_terminal' })
     if (rec.roundState === 'delivered' && rec.deliveryRoundId) {
       return { ...rec, reused: true }
     }
@@ -1358,11 +1368,65 @@ export function invalidateChildDeliveryRound({ childDir, specBase, project, pare
   return withStrictLockSync({ kind: 'master', project, key: parentId, specBase, purpose: 'invalidate-child-delivery-round' }, () => {
     const ownPath = join(childDir, 'master-ownership.json')
     const rec = assertOwnershipUsable(readOwnershipFrom(childDir), { project, parentId, childId })
+    if (rec.roundState === 'cancelled') throw Object.assign(new Error(`子包 ${childId} 已取消（终态不可逆），不得失效重开`), { code: 'child_cancelled_terminal' })
     assertNotTerminalFrozen(specBase, childDir)
     if (rec.roundState === 'pending') return { changed: false, ownership: rec }
     if (rec.roundState === 'invalidated') return { changed: false, ownership: rec }
     if (rec.roundState !== 'delivered') return { changed: false, ownership: rec }
     const next = { ...rec, roundState: 'invalidated', invalidatedAt: now() }
+    writeAtomicSync(ownPath, JSON.stringify(next, null, 2) + '\n')
+    return { changed: true, ownership: next }
+  })
+}
+
+/**
+ * 取消子包当前交付轮次（终态冻结，不可逆）：持 master 锁内复核 expectRound、终态冻结守卫与
+ * 已集成拦截（读父 master-branch.json integrated[] 只读），写 roundState='cancelled' 并保留
+ * deliveryRoundId/cancelledAt/cancelReason。仅写 ownership；父 history 由命令层在锁外追加。
+ * @returns {{ changed: boolean, ownership?: object, code?: string, error?: string, expected?: any, actual?: any, repo?: string|null, branch?: string|null }}
+ */
+function cancelChildDeliveryRound({ childDir, specBase, project, parentId, childId, reason, expectRound } = {}) {
+  if (!childDir || !specBase || !project || !parentId || !childId) throw Object.assign(new Error('cancelChildDeliveryRound 缺参数'), { code: 'invalid_payload' })
+  return withStrictLockSync({ kind: 'master', project, key: parentId, specBase, purpose: 'cancel-child-delivery-round' }, () => {
+    const ownPath = join(childDir, 'master-ownership.json')
+    let rec
+    try {
+      rec = assertOwnershipUsable(readOwnershipFrom(childDir), { project, parentId, childId })
+    } catch (e) {
+      return { changed: false, code: e.code || 'ownership_mismatch', error: e.message }
+    }
+    if (expectRound !== undefined && expectRound !== null && String(expectRound) !== String(rec.deliveryRoundId ?? '')) {
+      return {
+        changed: false, code: 'precondition_round_mismatch',
+        error: `子包 ${childId} 当前轮次 ${rec.deliveryRoundId ?? '无'} ≠ 预期 ${expectRound}`,
+        expected: expectRound, actual: rec.deliveryRoundId ?? null,
+      }
+    }
+    const guard = childDeliveryTerminalGuard(specBase, basename(childDir))
+    if (guard.frozen) return { changed: false, code: guard.code || 'child_delivery_frozen_parent_archived', error: guard.message }
+    // 已集成拦截：读父 master-branch.json 必须在同一 master 锁内（D-015 并发窗口）
+    const mbPath = join(specBase, 'changes', parentId, 'master-branch.json')
+    if (existsSync(mbPath)) {
+      let mb
+      try { mb = JSON.parse(readFileSync(mbPath, 'utf8')) } catch (e) {
+        return { changed: false, code: 'master_branch_corrupted', error: `master-branch.json 损坏：${mbPath}（${e && e.message ? e.message : e}）` }
+      }
+      if (mb && Array.isArray(mb.branches)) {
+        for (const b of mb.branches) {
+          if (!b || !Array.isArray(b.integrated)) continue
+          const hit = b.integrated.find((i) => i && i.childId === childId && (i.deliveryRoundId ?? null) === (rec.deliveryRoundId ?? null))
+          if (hit) {
+            return {
+              changed: false, code: 'cancel_child_integrated',
+              error: `子包 ${childId} 轮次 ${rec.deliveryRoundId ?? '无'} 已集成到 ${b.name || '集成分支'}（repo=${b.repo || 'main'}）——先执行 master branch revert-child 回退，或整支 drop`,
+              repo: b.repo ?? null, branch: b.name ?? null,
+            }
+          }
+        }
+      }
+    }
+    if (rec.roundState === 'cancelled') return { changed: false, ownership: rec }
+    const next = { ...rec, roundState: 'cancelled', cancelledAt: now(), cancelReason: reason ?? null }
     writeAtomicSync(ownPath, JSON.stringify(next, null, 2) + '\n')
     return { changed: true, ownership: next }
   })
@@ -1398,13 +1462,17 @@ export function childFlowLaneAdmission(specBase, changeName, { cwd = null } = {}
   const inActive = Boolean(master && master.active && (master.active.children || []).some((c) => String(c.id) === String(own.record.childId) && String(c.dir) === String(changeName)))
   if (!inActive) return { managed: true, allowed: false, reasons: [`child_not_in_active:${changeName}`], next: `子包「${changeName}」未列入父包 ${own.record.parentId} 的 active 清单（或父包未发布）——未正式发布骨架不得启动/收编，请回父包完成门处理`, ...base }
   const delivered = own.record.roundState === 'delivered' && Boolean(own.record.deliveryRoundId)
+  const cancelled = own.record.roundState === 'cancelled'
   const progress = readProgressFacts(specBase, changeName)
   const runPathCompleted = Boolean(progress && Array.isArray(progress.stages) && progress.stages.some((s) => s.stage === 'execute' && s.status === 'completed'))
   const reasons = []
+  if (cancelled) reasons.push('child_cancelled_lane_frozen')
   if (delivered) reasons.push('child_delivered_lane_frozen')
   if (runPathCompleted) reasons.push('child_run_path_completed')
   let next = reasons.length
-    ? `子包「${changeName}」已正式交付（deliveryRoundId=${own.record.deliveryRoundId || '无'}${runPathCompleted ? '，完整流程 execute 已完成' : ''}）——不得收编改写流程归属（不写入 flow-state）；后续需求另立新变更，原交付经父包联合验收与归档留档`
+    ? (cancelled
+      ? `子包「${changeName}」已取消（终态冻结，deliveryRoundId=${own.record.deliveryRoundId || '无'}）——不得启动/收编改写流程归属（不写入 flow-state）；后续需求另立新变更`
+      : `子包「${changeName}」已正式交付（deliveryRoundId=${own.record.deliveryRoundId || '无'}${runPathCompleted ? '，完整流程 execute 已完成' : ''}）——不得收编改写流程归属（不写入 flow-state）；后续需求另立新变更，原交付经父包联合验收与归档留档`)
     : ''
   // Wave 8 / D-016@v1（审查 P1-1 返修）：进入轻量跑道视作 brainstorm+plan 两阶段——按两阶段核依赖（与 checkAdmission 同源；
   // 实施依赖 execute 与归档依赖 archive 留给 flow done 入口/归档子步）
@@ -1475,6 +1543,8 @@ export function validateJointRecord(j, summary, { parentId = null } = {}) {
     if (!cd) { reasons.push(`child_evidence_missing:${c.dir}`); continue }
     if (cd.childId !== c.childId || cd.childDir !== c.dir) reasons.push(`joint_acceptance_child_identity:${c.dir}`)
     if (cd.lane !== c.lane) reasons.push(`joint_acceptance_lane_mismatch:${c.dir}:${cd.lane}≠${c.lane}`)
+    if (cd.deliveryRoundId !== c.deliveryRoundId) reasons.push(`joint_round_stale:${c.dir}`)
+    if (c.roundState !== 'delivered') reasons.push(`joint_round_not_delivered:${c.dir}`)
     if (!Array.isArray(cd.evidenceRefs) || cd.evidenceRefs.length === 0) reasons.push(`child_evidence_refs_empty:${c.dir}`)
     else for (const r of cd.evidenceRefs) {
       if (!r || typeof r.path !== 'string' || !r.path || typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256)) { reasons.push(`child_evidence_ref_invalid:${c.dir}`); break }
@@ -1535,3 +1605,5 @@ export function verifyJointBeforeArchive({ specBase, parentId, changeDir, projec
 export function readChildOwnership(childDir) {
   return readOwnershipFrom(childDir)
 }
+
+export { cancelChildDeliveryRound }

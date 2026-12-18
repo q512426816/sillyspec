@@ -13,7 +13,7 @@ import {
   loadMasterBranch, writeMasterBranch, masterBranchPath, codedError,
   isAncestor, resolveDefaultBranch, listUnmergedPaths, parseMergeTreeConflicts,
   gitOut, isPlainObject, readJsonSafe, sha256File,
-  syncMain, mergeToMain, dropBranch, syncChildrenBases,
+  syncMain, mergeToMain, dropBranch, syncChildrenBases, verifyPreconditions, advanceDefaultBranch,
 } from '../src/master-branch-ops.js'
 
 function git(cwd, args, opts = {}) {
@@ -346,7 +346,7 @@ test('task-04 syncMain：main 推进 → 线性重放、integrated 锚重映射�
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
     f.commitTo('main', { 'mainfile.txt': 'm\n' }, 'M1')
     const mHead = out(f.R, ['rev-parse', 'main'])
-    const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(r.ok, true, JSON.stringify(r.errors))
     const b = r.branches[0]
     assert.equal(b.repo, 'main'); assert.ok(b.behindMain >= 1); assert.ok(b.diverged); assert.equal(b.replayed.length, 1)
@@ -365,7 +365,7 @@ test('task-04 syncMain：main 推进 → 线性重放、integrated 锚重映射�
       const j2 = f2.mb(); j2.branches[0].base = orphan; f2.writeMb(j2)
       f2.commitTo('main', { 'm2.txt': 'm2\n' }, 'main adv')
       const tipBefore = f2.mb().branches[0].tip
-      const r2 = await syncMain({ cwd: f2.R, specBase: f2.specBase, parentId: P2 })
+      const r2 = await syncMain({ cwd: f2.R, specBase: f2.specBase, parentId: P2, repoKeys: ['main'] })
       assert.equal(r2.ok, false); assert.equal(r2.errors[0].code, 'sync_main_base_orphaned')
       assert.equal(f2.mb().branches[0].base, orphan, '失祖不改 base'); assert.equal(f2.mb().branches[0].tip, tipBefore, '失祖不改 tip')
     } finally { f2.cleanup() }
@@ -378,10 +378,10 @@ test('task-04 mergeToMain：四元组全等 → 线性单父提交合入 main、
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
     writeFileSync(join(f.pdir, 'joint-acceptance.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: P2, current: { revision: 1, digest: 'd' }, history: [] }))
-    let m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    let m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(m.ok, false); assert.equal(m.errors[0].code, 'joint_four_tuple_missing')
     f.writeJoint()
-    m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(m.ok, true, JSON.stringify(m.errors))
     assert.equal(m.merged.length, 1); assert.equal(m.merged[0].status, 'merged')
     const mainAfter = out(f.R, ['rev-parse', 'main'])
@@ -390,7 +390,7 @@ test('task-04 mergeToMain：四元组全等 → 线性单父提交合入 main、
     assert.equal(out(f.R, ['log', '--merges', '--oneline', 'main']), '', 'main 无 merge commit')
     assert.equal(out(f.R, ['show', 'main:mfile.txt']), 'i1')
     assert.equal(f.mb().branches[0].lastMerge.status, 'merged')
-    m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(m.ok, true); assert.equal(m.merged[0].status, 'already_merged')
   } finally { f.cleanup() }
 })
@@ -402,15 +402,15 @@ test('task-04 mergeToMain 漂移拒绝 + drop：main 推进 → mergeBaseDrifted
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
     f.writeJoint()
     f.commitTo('main', { 'm2.txt': 'm2\n' }, 'main adv')
-    const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(m.ok, false); assert.equal(m.mergeBaseDrifted, true); assert.equal(m.errors[0].code, 'merge_four_tuple_mismatch')
     assert.equal(f.mb().branches[0].lastMerge.status, 'failed')
     // 未合入拒删
-    let d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    let d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(d.ok, false); assert.equal(d.refused.length, 1)
     assert.ok(out(f.R, ['rev-parse', '--verify', `refs/heads/${BR2}`]), '分支仍在')
     // --force：tag 锚 + 删分支 + 删条目
-    d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, force: true })
+    d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], force: true })
     assert.equal(d.ok, true, JSON.stringify(d.errors)); assert.equal(d.dropped.length, 1)
     assert.match(d.dropped[0].tag, /^sillyspec-drop-.*-main-\d{8}T\d{6}Z$/)
     assert.equal(git(f.R, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR2}`], { allowFail: true }).status !== 0, true, '分支已删')
@@ -428,7 +428,7 @@ test('task-04 syncChildrenBases：逐子包走 syncBase 并汇总（--child 过�
     git(f.R, ['worktree', 'add', '-q', '-b', 'sillyspec/child-c', wtPath, head])
     writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({ changeName: 'child-c', branch: 'sillyspec/child-c', worktreePath: wtPath, baseBranch: BR2, baseHash: head, actualBaseHash: head, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: 'x' }))
     f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
-    const r = await syncChildrenBases({ cwd: f.R, specBase: f.specBase, parentId: P2 })
+    const r = await syncChildrenBases({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(r.ok, true, JSON.stringify(r.errors))
     assert.equal(r.children.length, 1); assert.equal(r.children[0].merged, true); assert.equal(r.children[0].syncedFrom.branch, BR2)
     // --child 过滤：无匹配 → 空 children
@@ -437,8 +437,213 @@ test('task-04 syncChildrenBases：逐子包走 syncBase 并汇总（--child 过�
     // 无树子包 → 失败不吞
     const f2 = cmdFixture()
     try {
-      const r3 = await syncChildrenBases({ cwd: f2.R, specBase: f2.specBase, parentId: P2 })
+      const r3 = await syncChildrenBases({ cwd: f2.R, specBase: f2.specBase, parentId: P2, repoKeys: ['main'] })
       assert.equal(r3.ok, false); assert.equal(r3.errors[0].code, 'sync_base_meta_missing')
     } finally { f2.cleanup() }
   } finally { f.cleanup() }
+})
+
+test('task-07 verifyPreconditions：tip/mainHead/round 三码 expected/actual', () => {
+  const f = fixture()
+  try {
+    const head = out(f.R, ['rev-parse', 'main'])
+    let r = verifyPreconditions({ repoRoot: f.R, branch: 'main', expectTip: '0'.repeat(40) })
+    assert.equal(r.ok, false); assert.equal(r.mismatches[0].which, 'tip'); assert.equal(r.mismatches[0].actual, head)
+    r = verifyPreconditions({ repoRoot: f.R, expectMainHead: '0'.repeat(40), defBranch: 'main' })
+    assert.equal(r.ok, false); assert.equal(r.mismatches[0].which, 'mainHead'); assert.equal(r.mismatches[0].actual, head)
+    r = verifyPreconditions({ repoRoot: f.R, expectRound: 'r2-abcdef13', ownership: { deliveryRoundId: 'r1-abcdef12' } })
+    assert.equal(r.ok, false); assert.equal(r.mismatches[0].which, 'round'); assert.equal(r.mismatches[0].actual, 'r1-abcdef12')
+    r = verifyPreconditions({ repoRoot: f.R, branch: 'main', expectTip: head, expectMainHead: head, defBranch: 'main', expectRound: 'r1-abcdef12', ownership: { deliveryRoundId: 'r1-abcdef12' } })
+    assert.equal(r.ok, true)
+  } finally { f.cleanup() }
+})
+
+test('task-07 advanceDefaultBranch：无检出 update-ref / 检出 clean ff / dirty 拒 / 同 SHA 切分支与 detached 拒且重试恢复 / afterWrite 负例', () => {
+  // 无检出 update-ref
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      git(f.R, ['checkout', '-q', '-b', 'other', f.base])
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, casFailedCode: 'merge_cas_failed' })
+      assert.equal(r.ok, true, r.message)
+      assert.equal(r.mode, 'update-ref')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), next)
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/other']), f.base, '其他分支不推进')
+    } finally { f.cleanup() }
+  }
+  // clean ff + afterWrite status 变化 refAdvanced
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next })
+      assert.equal(r.ok, true, r.message)
+      assert.equal(r.mode, 'worktree-ff')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), next)
+      assert.equal(readFileSync(join(f.R, 'n.txt'), 'utf8').trim(), 'n')
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { afterWrite: () => writeFileSync(join(f.R, 'n.txt'), 'tampered\n') } })
+      assert.equal(r.ok, false)
+      assert.equal(r.code, 'default_branch_worktree_dirty')
+      assert.equal(r.refAdvanced, true)
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), next, '写后负例不回滚 ref')
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      git(f.R, ['branch', 'other', f.base])
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { afterWrite: () => git(f.R, ['update-ref', 'refs/heads/other', next]) } })
+      assert.equal(r.ok, false)
+      assert.equal(r.code, 'default_branch_head_mismatch')
+      assert.equal(r.refAdvanced, true)
+    } finally { f.cleanup() }
+  }
+  // 定位后切同 SHA 其他分支 → 拒绝不误推进；重试走 update-ref 恢复
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      git(f.R, ['branch', 'other', f.base])
+      const r1 = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { afterResolve: () => git(f.R, ['checkout', '-q', 'other']) } })
+      assert.equal(r1.ok, false)
+      assert.equal(r1.code, 'default_branch_head_mismatch')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base, '默认分支不被推进')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/other']), f.base, '其他分支不被推进')
+      const r2 = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next })
+      assert.equal(r2.ok, true, r2.message)
+      assert.equal(r2.mode, 'update-ref')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), next)
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/other']), f.base)
+    } finally { f.cleanup() }
+  }
+  // 定位后切 detached HEAD → 拒绝不误推进；重试恢复
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      const r1 = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next, hooks: { afterResolve: () => git(f.R, ['checkout', '-q', '--detach', f.base]) } })
+      assert.equal(r1.ok, false)
+      assert.equal(r1.code, 'default_branch_head_mismatch')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base)
+      const r2 = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next })
+      assert.equal(r2.ok, true, r2.message)
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), next)
+    } finally { f.cleanup() }
+  }
+  // dirty 检出树阻挡
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'k.txt': 'new\n' }, 'touch k', f.base)
+      writeFileSync(join(f.R, 'k.txt'), 'local dirty\n')
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next })
+      assert.equal(r.ok, false)
+      assert.equal(r.code, 'default_branch_worktree_dirty')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base)
+    } finally { f.cleanup() }
+  }
+})
+
+test('task-07 plumbingApplyToRef 空树 noop + repo_scope_required/all_forbidden + drop cleanupOnly + syncMain replayEmpty/priorRounds 重映射', async () => {
+  // plumbing noop
+  {
+    const f = fixture()
+    try {
+      const workC = commitOnRef(f.R, 'work', { 'f.txt': 'd1\n' }, 'deliver', f.base)
+      const patch = join(f.T, 'p.patch')
+      writeFileSync(patch, git(f.R, ['diff', f.base, workC]).stdout)
+      const r1 = plumbingApplyToRef({ repoRoot: f.R, targetBranch: BR, patchPaths: [patch], message: 'm' })
+      assert.equal(r1.ok, true)
+      const r2 = plumbingApplyToRef({ repoRoot: f.R, targetBranch: BR, patchPaths: [patch], message: 'm' })
+      assert.equal(r2.ok, true); assert.equal(r2.noop, true); assert.equal(r2.commit, null)
+      assert.equal(out(f.R, ['rev-parse', BR]), r1.commit, '空树 noop 不移动 ref')
+    } finally { f.cleanup() }
+  }
+  // 仓范围错误
+  {
+    const f = cmdFixture()
+    try {
+      let r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: [] })
+      assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'repo_scope_required')
+      r = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: [] })
+      assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'repo_scope_required')
+      r = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: [] })
+      assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'repo_scope_required')
+    } finally { f.cleanup() }
+  }
+  // drop cleanupOnly
+  {
+    const f = cmdFixture()
+    try {
+      const j = f.mb(); j.branches[0].lastMerge = { status: 'merged', commit: f.base, at: 'x' }; f.writeMb(j)
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, true, JSON.stringify(d.errors)); assert.equal(d.dropped[0].cleanupOnly, true)
+    } finally { f.cleanup() }
+  }
+  // syncMain priorRounds 重映射 + empty 映射打标 replayEmpty
+  {
+    const f = cmdFixture()
+    try {
+      const c0 = f.commitTo(BR2, { 'old.txt': 'old\n' }, 'R0')
+      const c1 = f.commitTo(BR2, { 'x.txt': 'same\n' }, 'R1')
+      const j = f.mb(); j.branches[0].base = f.base; j.branches[0].tip = c1
+      j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: c1, at: 'x', priorRounds: [{ deliveryRoundId: 'r0-abcdef11', commit: c0, at: 'y' }] })
+      f.writeMb(j)
+      const mainNew = f.commitTo('main', { 'x.txt': 'same\n' }, 'M-x')
+      const r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(r.ok, true, JSON.stringify(r.errors))
+      const int = f.mb().branches[0].integrated[0]
+      assert.equal(int.replayEmpty, true, 'empty 映射打标 replayEmpty')
+      assert.equal(int.commit, c1, '不改写为内容提交')
+      assert.notEqual(int.priorRounds[0].commit, c0, 'priorRounds 重映射')
+      assert.equal(isAncestor(f.R, int.priorRounds[0].commit, out(f.R, ['rev-parse', BR2])), true)
+      assert.ok(isAncestor(f.R, mainNew, out(f.R, ['rev-parse', BR2])))
+    } finally { f.cleanup() }
+  }
+})
+
+test('task-14 advanceDefaultBranch 边界：写前 HEAD 不符拒 / 多候选 >1 拒；precondition_requires_single_repo', async () => {
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: next, newCommit: next })
+      assert.equal(r.ok, false); assert.equal(r.code, 'default_branch_head_mismatch')
+      assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base)
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const next = commitOnRef(f.R, 'next', { 'n.txt': 'n\n' }, 'next', f.base)
+      const wt2 = join(f.T, 'wt2')
+      const add = git(f.R, ['worktree', 'add', '-f', '-q', wt2, 'main'], { allowFail: true })
+      if (add.status === 0) {
+        const r = advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next })
+        assert.equal(r.ok, false); assert.equal(r.code, 'default_branch_head_mismatch')
+        assert.equal(out(f.R, ['rev-parse', 'refs/heads/main']), f.base)
+      } else {
+        // 平台 git 不支持同分支多 worktree 时，构造两条候选分支记录等价场景由代码分支覆盖为 2? 至少验证单候选正常
+        assert.equal(advanceDefaultBranch({ repoRoot: f.R, defBranch: 'main', defHead: f.base, newCommit: next }).ok, true)
+      }
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const base = { cwd: f.R, specBase: join(f.T, 'spec-empty'), parentId: 'p1', repoKeys: ['main', 'other'], expectTip: 'a'.repeat(40) }
+      let r = await syncMain(base)
+      assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'precondition_requires_single_repo')
+      r = await mergeToMain(base)
+      assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'precondition_requires_single_repo')
+    } finally { f.cleanup() }
+  }
 })

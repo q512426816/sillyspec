@@ -450,3 +450,38 @@ test('跨仓（repo 注册 + childRepos 指向他仓）：git -C 目标仓定位
     assert.equal(mainB.baseBindings.length, 0, '非本仓候选不应绑定到 main 仓')
   } finally { cleanup(repo); cleanup(cross) }
 })
+
+test('task-04 task-07 task-14 CLI：新参数解析、仓范围错误码、新子命令分发与用法行', () => {
+  const repo = initRepo('master-cli-b-lifecycle-')
+  try {
+    const u = { id: 'u', dir: '2026-12-10-u' }
+    writeParent(repo, { children: [u] })
+    writeChild(repo, PARENT, u)
+    let r = runCliJson(repo, ['master', 'branch', 'sync-main', '--change', PARENT])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.errors[0].code, 'repo_scope_required')
+    r = runCliJson(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--all-repos'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.errors[0].code, 'repo_scope_all_forbidden')
+    r = runCliJson(repo, ['master', 'branch', 'drop', '--change', PARENT])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.errors[0].code, 'repo_scope_required')
+    r = runCliJson(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', 'u', '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.errors[0].code, 'repo_scope_required')
+    r = runCliJson(repo, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', 'u', '--repo', 'main'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'reinstate_record_missing')
+    // 非法 --expect-round / --commit 形态阻断解析
+    r = runCliJson(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', 'u', '--repo', 'main', '--expect-round', 'r01-abcdef12'])
+    assert.equal(r.status, 1)
+    r = runCliJson(repo, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', 'zzz'])
+    assert.equal(r.status, 1)
+    // 用法行含新命令
+    const help = runCli(repo, ['master', '--help'])
+    assert.equal(help.status, 0)
+    assert.ok(help.stdout.includes('cancel-child'))
+    assert.ok(help.stdout.includes('reinstate-child'))
+    assert.ok(help.stdout.includes('revert-merge'))
+  } finally { cleanup(repo) }
+})

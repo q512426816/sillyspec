@@ -30,7 +30,7 @@ export function readOwnershipEvidence(p) {
   for (const k of ['project', 'parentId', 'childId']) if (typeof j[k] !== 'string' || !j[k]) return { state: 'corrupted', record: null, reason: `missing_${k}` }
   if (!Number.isInteger(j.publishedRevision) || j.publishedRevision <= 0) return { state: 'corrupted', record: null, reason: 'invalid_publishedRevision' }
   if (!Number.isInteger(j.roundSeq) || j.roundSeq < 0) return { state: 'corrupted', record: null, reason: 'invalid_roundSeq' }
-  if (!['pending', 'delivered', 'invalidated'].includes(j.roundState)) return { state: 'corrupted', record: null, reason: 'invalid_roundState' }
+  if (!['pending', 'delivered', 'invalidated', 'cancelled'].includes(j.roundState)) return { state: 'corrupted', record: null, reason: 'invalid_roundState' }
   return { state: 'ok', record: j, reason: null }
 }
 

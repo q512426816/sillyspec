@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
@@ -161,7 +161,7 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     assert.equal(mf1.deliveryRoundId, ROUND); assert.deepEqual(mf1.deleted, [])
     // sync-base（下游子包树 = 另一个 clean baseline 树，指向集成分支合并）
     const wt2 = makeChildWorktree(repo, C2, base, { edit: null })
-    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--json'])
+    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.merged, true); assert.equal(r.json.codeAvailable, true)
     assert.equal(r.json.syncedFrom.branch, BR); assert.equal(r.json.syncedFrom.tip, applyCommit)
@@ -170,7 +170,7 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     // main 推进 → sync-main 线性重放 + integrated 锚重映射
     writeFileSync(join(repo.cwd, 'main-advance.txt'), 'adv\n'); gitStrict(repo.cwd, ['add', 'main-advance.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'main advance'])
     const mHead = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
-    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--json'])
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.ok, true, JSON.stringify(r.json.errors || r.json))
     const b = r.json.branches[0]
@@ -191,7 +191,7 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     const uSnap = r.json.children.find((c) => c.id === C2.id)
     assert.equal(uSnap.codeAvailable, false, '未 sync-base 旧树 codeAvailable=false（T18 信号）')
     // 下游树 sync-base 到新 tip 后 → codeAvailable=true（integrated 路径）
-    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--json'])
+    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.merged, true)
     r = runCli(repo, ['master', 'status', '--change', PARENT, '--json'])
@@ -200,26 +200,27 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     assert.equal(uSnap2.codeAvailable, true, 'sync-base 后下游 codeAvailable=true（integrated 路径）')
     // 旧 joint 缺四元组 → merge-to-main fail-closed
     jointJson(repo, { dropFourTuple: true })
-    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 1); assert.equal(r.json.errors[0].code, 'joint_four_tuple_missing')
     // 四元组不等（main 已推进而 joint 仍记旧 mainHead）→ mergeBaseDrifted 拒（T17）
     jointJson(repo, { mainHead: base, tip: b.tip })
-    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.equal(r.json.ok, false); assert.equal(r.json.mergeBaseDrifted, true, 'mergeBaseDrifted=true（main 已推进）')
     assert.equal(r.json.errors[0].code, 'merge_four_tuple_mismatch')
     // 正确 joint（四元组全等）→ merge-to-main 线性合入
     jointJson(repo, { mainHead: mHead, tip: b.tip })
-    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.ok, true); assert.equal(r.json.merged[0].status, 'merged')
     assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', 'main']), '', 'main 无 merge commit')
     assert.equal(gitStrict(repo.cwd, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 2, '单父提交')
     assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered')
     // drop --force：打 tag + 删分支 + 删条目
-    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--force', '--json'])
+    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--force', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.json.dropped[0].tag, /^sillyspec-drop-.*-main-\d{8}T\d{6}Z$/)
+    assert.equal(r.json.dropped[0].cleanupOnly, true, '已合入分支 cleanupOnly 标注')
     assert.equal(gitExec(repo.cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR}`]), '', '分支已删')
     assert.equal(JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8')).branches.length, 0)
     // 全程无临时 worktree（只应有我们造的两棵树）
@@ -244,7 +245,7 @@ test('E2E-B（master 默认分支 + 多仓）：branch create → main 推进会
     // 集成分支在 main 仓集成一个交付
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     makeChildWorktree(repo, C1, base)
-    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     const tipMain = r.json.commit
     // 未合入 → drop 拒删（--repo main 定向；sillyspec 仓无 integrated 不在此列）
@@ -255,11 +256,15 @@ test('E2E-B（master 默认分支 + 多仓）：branch create → main 推进会
     const mHead = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     const crossHead = gitStrict(cross.cwd, ['rev-parse', 'HEAD'])
     jointJson(repo, { mainHead: mHead, tip: tipMain, mainHeadSilly: crossHead, extraRepoSha: '0'.repeat(40) })
-    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
+    // 逐仓显式范围（--repo 必填）：main 成功合入；sillyspec 四元组不匹配拒且不影响 main
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true)
+    assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered', 'main 已合入')
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'sillyspec', '--json'])
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.equal(r.json.ok, false)
-    assert.deepEqual((r.json.partialMerge || []).map((p) => p.repo).sort(), ['main', 'sillyspec'], 'partialMerge 列两仓状态')
-    assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered', '成功仓（main）已合入且不回滚')
+    assert.ok((r.json.errors || []).some((e) => e.repo === 'sillyspec' && e.code === 'merge_four_tuple_mismatch'), JSON.stringify(r.json.errors))
     // 旧路径零回归：overlap（无 --against）输出不变
     r = runCli(repo, ['overlap'])
     assert.equal(r.status, 0); assert.match(r.stdout, /无 target-file 声明重叠|个文件被多个活跃变更声明/)
@@ -283,14 +288,14 @@ test('E2E-C（master 默认分支全链路）：branch create → apply --target
     assert.equal(gitStrict(repo.cwd, ['rev-parse', `${BR}^`]), base, '集成分支单父提交')
     assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', BR]), '', '集成分支无 merge commit')
     const wt2 = makeChildWorktree(repo, C2, base, { edit: null })
-    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--json'])
+    r = runCli(repo, ['worktree', 'sync-base', C2.dir, '--from', BR, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.merged, true); assert.equal(r.json.codeAvailable, true)
     assert.equal(r.json.syncedFrom.tip, applyCommit)
     // master（默认分支）推进 → sync-main 线性重放
     writeFileSync(join(repo.cwd, 'advance.txt'), 'adv\n'); gitStrict(repo.cwd, ['add', 'advance.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'advance master'])
     const mHead = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
-    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--json'])
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.ok, true, JSON.stringify(r.json.errors || r.json))
     const b = r.json.branches[0]
@@ -299,17 +304,300 @@ test('E2E-C（master 默认分支全链路）：branch create → apply --target
     assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', BR]), '', '重放后无 merge commit')
     assert.equal(gitStrict(repo.cwd, ['merge-base', '--is-ancestor', mHead, b.tip]) === '', true)
     jointJson(repo, { mainHead: mHead, tip: b.tip })
-    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--json'])
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.ok, true); assert.equal(r.json.merged[0].status, 'merged')
     assert.equal(gitStrict(repo.cwd, ['rev-parse', '--abbrev-ref', 'HEAD']), 'master')
     assert.equal(gitStrict(repo.cwd, ['log', '--merges', '--oneline', 'master']), '', 'master 无 merge commit')
     assert.equal(gitStrict(repo.cwd, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 2, '单父提交')
     assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered')
-    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--force', '--json'])
+    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--force', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.json.dropped[0].tag, /^sillyspec-drop-.*-main-\d{8}T\d{6}Z$/)
     assert.equal(gitExec(repo.cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR}`]), '', '分支已删')
     void wt1; void wt2
   } finally { cleanup(repo) }
+})
+
+function runCliAsync(repo, args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [CLI, '--dir', repo.cwd, ...args], {
+      cwd: repo.cwd,
+      env: { ...process.env, SILLYSPEC_SESSION_ID: 't2-e2e-test', SILLYHUB_MCP_URL: '', SILLYHUB_MCP_TOKEN: '' },
+      windowsHide: true,
+    })
+    let stdout = '', stderr = ''
+    child.stdout.on('data', (d) => { stdout += String(d) })
+    child.stderr.on('data', (d) => { stderr += String(d) })
+    child.on('close', (status) => {
+      let json = null
+      try { json = JSON.parse(stdout) } catch { /* 保留 stdout */ }
+      resolve({ status, stdout, stderr, json })
+    })
+  })
+}
+
+test('E2E-D：revert-child → tombstone 拒同轮次 apply → reinstate → apply 放行 → 已集成 cancel 拒；快照 reverted 字段', () => {
+  const repo = initRepo('t2-e2e-lifecycle-')
+  try {
+    writeParent(repo, [C1])
+    writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    makeChildWorktree(repo, C1, base)
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--expect-round', ROUND, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.ok, true); assert.equal(r.json.revertedRounds, 1)
+    assert.notEqual(gitExec(repo.cwd, ['cat-file', '-e', `${BR}:deliver.txt`]), null)
+    assert.equal(gitExec(repo.cwd, ['show', `${BR}:deliver.txt`]).trim(), '')
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok((r.stdout + r.stderr).includes('reverted_round_requires_reinstate'), r.stdout + r.stderr)
+    r = runCli(repo, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--reason', '恢复', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]).trim(), 'delivered')
+    r = runCli(repo, ['master', 'cancel-child', C1.dir, '--change', PARENT, '--reason', '取消', '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.json.code, 'cancel_child_integrated')
+    r = runCli(repo, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0)
+    const c = r.json.children.find((x) => x.id === C1.id)
+    assert.equal(c.required, true)
+    assert.equal(c.reverted, false)
+    assert.equal(r.json.integrationBranches[0].revertedChild.some((x) => x.reinstatedAt), true)
+  } finally { cleanup(repo) }
+})
+
+test('E2E-E：真实多进程并发 apply × cancel-child 与 revert-child × cancel-child 恒断言', async () => {
+  // apply × cancel
+  {
+    const repo = initRepo('t2-e2e-race-apply-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      makeChildWorktree(repo, C1, base)
+      const [applyRes, cancelRes] = await Promise.all([
+        runCliAsync(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json']),
+        runCliAsync(repo, ['master', 'cancel-child', C1.dir, '--change', PARENT, '--reason', '并发取消', '--json']),
+      ])
+      const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', C1.dir, 'master-ownership.json'), 'utf8'))
+      const mb = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+      const integrated = mb.branches[0].integrated || []
+      if (own.roundState === 'cancelled') {
+        assert.equal(integrated.length, 0, 'cancelled 轮次不得写 integrated')
+        assert.equal(applyRes.status, 1, applyRes.stdout + applyRes.stderr)
+      } else {
+        assert.equal(own.roundState, 'delivered')
+        assert.equal(integrated.length, 1)
+        assert.equal(cancelRes.status, 1, cancelRes.stdout + cancelRes.stderr)
+        assert.equal(cancelRes.json.code, 'cancel_child_integrated')
+      }
+    } finally { cleanup(repo) }
+  }
+  // revert-child × cancel-child
+  {
+    const repo = initRepo('t2-e2e-race-revert-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      makeChildWorktree(repo, C1, base)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      const [revRes, cancelRes] = await Promise.all([
+        runCliAsync(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--json']),
+        runCliAsync(repo, ['master', 'cancel-child', C1.dir, '--change', PARENT, '--reason', '并发取消', '--json']),
+      ])
+      const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', C1.dir, 'master-ownership.json'), 'utf8'))
+      const mb = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+      assert.equal(revRes.status, 0, revRes.stdout + revRes.stderr)
+      assert.equal((mb.branches[0].integrated || []).length, 0, '回退后 integrated 已移除')
+      assert.equal((mb.branches[0].revertedChild || []).length, 1)
+      if (own.roundState === 'cancelled') {
+        assert.equal(cancelRes.status, 0, cancelRes.stdout + cancelRes.stderr)
+      } else {
+        assert.equal(own.roundState, 'delivered')
+        assert.equal(cancelRes.status, 1)
+        assert.equal(cancelRes.json.code, 'cancel_child_integrated')
+      }
+    } finally { cleanup(repo) }
+  }
+})
+
+test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记录兼容、replayEmpty、revert-merge 幂等/默认分支保护、reinstate 后崩溃 ambiguous', () => {
+  // 4 轮次 × sync-main 重放 × revert-child
+  {
+    const repo = initRepo('t2-e2e-4round-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      const wt = makeChildWorktree(repo, C1, base)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      for (let i = 2; i <= 4; i++) {
+        const ownPath = join(repo.specBase, 'changes', C1.dir, 'master-ownership.json')
+        const own = JSON.parse(readFileSync(ownPath, 'utf8'))
+        own.roundSeq = i; own.deliveryRoundId = `r${i}-abcdef1${i}`
+        writeFileSync(ownPath, JSON.stringify(own, null, 2))
+        writeFileSync(join(wt, 'deliver.txt'), `round ${i}\n`)
+        r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+      }
+      const ledger4 = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+      assert.equal(ledger4.branches[0].integrated[0].priorRounds.length, 3)
+      writeFileSync(join(repo.cwd, 'main-adv.txt'), 'adv\n'); gitStrict(repo.cwd, ['add', 'main-adv.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'main advance'])
+      r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--expect-round', 'r4-abcdef14', '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.equal(r.json.revertedRounds, 4)
+      assert.equal(gitExec(repo.cwd, ['cat-file', '-e', `${BR}:deliver.txt`]) !== null, true)
+      assert.equal(gitStrict(repo.cwd, ['show', `${BR}:main-adv.txt`]).trim(), 'adv')
+    } finally { cleanup(repo) }
+  }
+  // 多仓同名 + 授权漂移（apply/sync-base）
+  {
+    const repo = initRepo('t2-e2e-amb-')
+    const cross = initRepo('t2-e2e-amb-cross-')
+    try {
+      writeFileSync(join(repo.specBase, 'local.yaml'), 'project: test-proj\nrepos:\n  sillyspec: ' + cross.cwd.replace(/\\/g, '/') + '\n')
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.equal(r.json.branches.length, 2)
+      makeChildWorktree(repo, C1, base)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 1)
+      assert.ok((r.stdout + r.stderr).includes('repo_ambiguous_for_branch'))
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--expect-tip', '0'.repeat(40), '--json'])
+      assert.equal(r.status, 1)
+      assert.ok((r.stdout + r.stderr).includes('precondition_tip_mismatch'))
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--expect-round', 'r2-abcdef13', '--json'])
+      assert.equal(r.status, 1)
+      assert.ok((r.stdout + r.stderr).includes('precondition_round_mismatch'))
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      r = runCli(repo, ['worktree', 'sync-base', C1.dir, '--from', BR, '--repo', 'main', '--expect-tip', '0'.repeat(40), '--json'])
+      assert.equal(r.status, 1)
+      assert.ok((r.stdout + r.stderr).includes('precondition_tip_mismatch'))
+    } finally { cleanup(repo); cleanup(cross) }
+  }
+  // 旧记录缺 priorRounds/revertedChild + replayEmpty 空映射拒绝链
+  {
+    const repo = initRepo('t2-e2e-oldrec-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0)
+      makeChildWorktree(repo, C1, base)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      const lp = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
+      const mb = JSON.parse(readFileSync(lp, 'utf8'))
+      const commit = mb.branches[0].integrated[0].commit
+      mb.branches[0].integrated[0].priorRounds = [{ deliveryRoundId: 'r0-abcdef10', commit, at: 'x', replayEmpty: true }]
+      writeFileSync(lp, JSON.stringify(mb, null, 2))
+      r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_replay_empty')
+      delete mb.branches[0].integrated[0].priorRounds
+      delete mb.branches[0].revertedChild
+      writeFileSync(lp, JSON.stringify(mb, null, 2))
+      r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.equal(r.json.revertedRounds, 1, '旧记录缺 priorRounds/revertedChild 兼容')
+    } finally { cleanup(repo) }
+  }
+  // revert-merge dirty 拒 / clean ff / reverted 幂等 / failed not_merged / 切其他分支与 detached 仅推进 main
+  {
+    const repo = initRepo('t2-e2e-revertmerge-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0)
+      writeFileSync(join(repo.cwd, 'merge-file.txt'), 'merged\n'); gitStrict(repo.cwd, ['add', 'merge-file.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'merge feat'])
+      const mc = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      const lp = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
+      const setLm = (lm) => { const mb = JSON.parse(readFileSync(lp, 'utf8')); mb.branches[0].lastMerge = lm; writeFileSync(lp, JSON.stringify(mb, null, 2)) }
+      setLm({ status: 'merged', commit: mc, at: 't' })
+      writeFileSync(join(repo.cwd, 'merge-file.txt'), 'dirty local\n')
+      r = runCli(repo, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mc, '--json'])
+      assert.equal(r.status, 1); assert.equal(r.json.code, 'default_branch_worktree_dirty')
+      gitStrict(repo.cwd, ['checkout', '--', 'merge-file.txt'])
+      r = runCli(repo, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mc, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.defaultBranchMode, 'worktree-ff')
+      r = runCli(repo, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mc, '--json'])
+      assert.equal(r.status, 0); assert.equal(r.json.noop, 'already_reverted')
+      setLm({ status: 'failed', error: 'x', at: 't' })
+      r = runCli(repo, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mc, '--json'])
+      assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_merge_not_merged')
+    } finally { cleanup(repo) }
+  }
+  for (const mode of ['other', 'detached']) {
+    const repo = initRepo('t2-e2e-rm-switch-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
+      writeFileSync(join(repo.cwd, 'merge-file.txt'), 'merged\n'); gitStrict(repo.cwd, ['add', 'merge-file.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'merge feat'])
+      const mc = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      if (mode === 'other') { gitStrict(repo.cwd, ['branch', 'other', mc]); gitStrict(repo.cwd, ['checkout', '-q', 'other']) } else gitStrict(repo.cwd, ['checkout', '-q', '--detach', mc])
+      const lp = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
+      const mb = JSON.parse(readFileSync(lp, 'utf8')); mb.branches[0].lastMerge = { status: 'merged', commit: mc, at: 't' }; writeFileSync(lp, JSON.stringify(mb, null, 2))
+      const headBefore = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      r = runCli(repo, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mc, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.equal(r.json.defaultBranchMode, 'update-ref')
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', 'refs/heads/main']), r.json.commit)
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', 'HEAD']), headBefore, '不误推进其他分支/detached')
+    } finally { cleanup(repo) }
+  }
+  // 默认分支检出 dirty 的 merge-to-main 拒 + 干净 ff
+  {
+    const repo = initRepo('t2-e2e-merge-dirty-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
+      makeChildWorktree(repo, C1, base)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+      const tip = gitStrict(repo.cwd, ['rev-parse', BR]); const mHead = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      jointJson(repo, { mainHead: mHead, tip })
+      writeFileSync(join(repo.cwd, 'deliver.txt'), 'untracked dirty\n')
+      r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1); assert.ok(r.json.errors.some((e) => e.code === 'default_branch_worktree_dirty'), JSON.stringify(r.json))
+      rmSync(join(repo.cwd, 'deliver.txt'))
+      r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.merged[0].defaultBranchMode, 'worktree-ff')
+    } finally { cleanup(repo) }
+  }
+  // revert → reinstate → 同轮次 apply 崩溃（账本丢失）双锚多命中 ambiguous
+  {
+    const repo = initRepo('t2-e2e-dblanchor-')
+    try {
+      writeParent(repo, [C1]); writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
+      makeChildWorktree(repo, C1, base)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+      r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+      r = runCli(repo, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
+      const lp = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
+      const mb = JSON.parse(readFileSync(lp, 'utf8')); mb.branches[0].integrated = []; writeFileSync(lp, JSON.stringify(mb, null, 2))
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 1)
+      assert.ok((r.stdout + r.stderr).includes('integrated_commit_ambiguous'), r.stdout + r.stderr)
+    } finally { cleanup(repo) }
+  }
 })

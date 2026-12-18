@@ -154,6 +154,10 @@ export function plumbingApplyToRef({ repoRoot, targetBranch, patchPaths, message
     const files = indexChangeSet(repoRoot, env, tip)
     const tree = gitOut(repoRoot, ['write-tree'], { env })
     if (!tree) return { ok: false, code: 'target_branch_apply_failed', message: 'write-tree 失败' }
+    const tipTree = gitOut(repoRoot, ['rev-parse', `${tip}^{tree}`])
+    if (tipTree && tree === tipTree) {
+      return { ok: true, noop: true, commit: null, tree, parent: tip, files: { added: [], modified: [], deleted: [] } }
+    }
     const authorEnv = author && author.name ? { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email || 'sillyspec@local', GIT_AUTHOR_DATE: author.date || '' } : {}
     const ct = runGitRaw(repoRoot, ['commit-tree', tree, '-p', tip], { env: { ...env, ...authorEnv }, input: message })
     const commit = ct.stdout.trim().split(/\r?\n/)[0]
@@ -297,6 +301,124 @@ export function fourTupleCheck({ specBase, parentId, repoKey = 'main', repoRoot,
   return { ok: mismatches.length === 0, code: mismatches.length ? 'merge_four_tuple_mismatch' : null, mismatches, defBranch, defHead, tip }
 }
 
+// ── 执行前置条件与默认分支检出保护 helpers（task-07 / D-006@v1 / D-017@v2）──────────────
+
+/** 锁内执行前置条件比较：tip / mainHead / round 三类，返回 which/expected/actual 失配清单。 */
+function verifyPreconditions({ repoRoot, branch = null, expectTip = null, expectMainHead = null, defBranch = null, ownership = null, expectRound = null } = {}) {
+  const mismatches = []
+  if (expectTip !== undefined && expectTip !== null && String(expectTip) !== '') {
+    const actual = branch && repoRoot ? gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) : ''
+    if (!actual || actual !== String(expectTip)) mismatches.push({ which: 'tip', expected: String(expectTip), actual: actual || null, ...(branch ? { branch } : {}) })
+  }
+  if (expectMainHead !== undefined && expectMainHead !== null && String(expectMainHead) !== '') {
+    const db = defBranch || (repoRoot ? resolveDefaultBranch(repoRoot) : null)
+    const actual = db && repoRoot ? gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${db}`]) : ''
+    if (!actual || actual !== String(expectMainHead)) mismatches.push({ which: 'mainHead', expected: String(expectMainHead), actual: actual || null, ...(db ? { defBranch: db } : {}) })
+  }
+  if (expectRound !== undefined && expectRound !== null && String(expectRound) !== '') {
+    const actual = ownership && typeof ownership === 'object' ? (ownership.deliveryRoundId ?? null) : null
+    if (String(actual ?? '') !== String(expectRound)) mismatches.push({ which: 'round', expected: String(expectRound), actual })
+  }
+  return { ok: mismatches.length === 0, mismatches }
+}
+
+function listWorktrees(repoRoot) {
+  const r = runGitRaw(repoRoot, ['worktree', 'list', '--porcelain'])
+  if (r.status !== 0) return { ok: false, error: (r.stderr || '').trim() || 'worktree list 失败', worktrees: [] }
+  const worktrees = []
+  for (const block of String(r.stdout || '').split(/\r?\n\r?\n/)) {
+    if (!block.trim()) continue
+    let path = null, head = null, branch = null, detached = false
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
+      else if (line.startsWith('HEAD ')) head = line.slice('HEAD '.length).trim()
+      else if (line.startsWith('branch ')) branch = line.slice('branch '.length).trim()
+      else if (line.trim() === 'detached') detached = true
+    }
+    if (path) worktrees.push({ path, head, branch, detached })
+  }
+  return { ok: true, worktrees }
+}
+
+function currentSymbolicRef(cwd) {
+  const r = runGitRaw(cwd, ['symbolic-ref', '--quiet', 'HEAD'])
+  return r.status === 0 ? r.stdout.trim() : null
+}
+
+function statusSnapshot(cwd) {
+  const r = runGitRaw(cwd, ['status', '--porcelain=v1', '-z'])
+  return r.status === 0 ? r.stdout : null
+}
+
+function headsSnapshot(cwd, defBranch) {
+  const r = runGitRaw(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])
+  if (r.status !== 0) return null
+  const skip = `refs/heads/${defBranch} `
+  return String(r.stdout || '').split(/\r?\n/).filter((l) => l && !l.startsWith(skip)).join('\n')
+}
+
+function revOf(cwd, ref) { return gitOut(cwd, ['rev-parse', '--verify', '--quiet', ref]) }
+
+/**
+ * 推进默认分支（D-017@v2）：写前核验实际检出分支身份与真实 def ref，写后复核真实 ref/工作树/暂存区。
+ * helper 自身不写账本；失败返回 code/message（写后复核失败附 refAdvanced:true，调用方不得回滚或写成功账本）。
+ */
+function advanceDefaultBranch({ repoRoot, defBranch, defHead, newCommit, casFailedCode = 'merge_cas_failed', hooks = null } = {}) {
+  if (!repoRoot || !defBranch || !defHead || !newCommit) return { ok: false, code: casFailedCode, message: 'advanceDefaultBranch 缺参数' }
+  const fail = (code, message, extra = {}) => ({ ok: false, code: code || casFailedCode, message: message || code, ...extra })
+  const hook = (name, payload) => { try { if (hooks && typeof hooks[name] === 'function') hooks[name](payload) } catch { /* 测试钩子异常不吞主流程判定 */ } }
+  const listed = listWorktrees(repoRoot)
+  if (!listed.ok) return fail('default_branch_head_mismatch', listed.error || 'worktree list 失败')
+  const candidates = listed.worktrees.filter((w) => w.branch === `refs/heads/${defBranch}`)
+  hook('afterResolve', { repoRoot, defBranch, defHead, newCommit, candidates: candidates.map((w) => w.path), worktrees: listed.worktrees })
+  if (candidates.length > 1) return fail('default_branch_head_mismatch', `多个工作树检出默认分支 ${defBranch}：${candidates.map((c) => c.path).join(', ')}`)
+  if (candidates.length === 0) {
+    const refsBefore = headsSnapshot(repoRoot, defBranch)
+    const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${defBranch}`, newCommit, defHead])
+    if (ur.status !== 0) return fail(casFailedCode, `默认分支 update-ref CAS 失败：${(ur.stderr || '').trim().slice(0, 300)}`)
+    hook('afterWrite', { mode: 'update-ref', repoRoot, defBranch, defHead, newCommit })
+    if (revOf(repoRoot, `refs/heads/${defBranch}`) !== newCommit) return fail('default_branch_head_mismatch', '写后真实默认分支 ref 与 newCommit 不符', { mode: 'update-ref', refAdvanced: true })
+    const afterList = listWorktrees(repoRoot)
+    if (afterList.ok && afterList.worktrees.some((w) => w.branch === `refs/heads/${defBranch}`)) {
+      return fail('default_branch_head_mismatch', `默认分支 ${defBranch} 在 update-ref 后被工作树检出，存在 ref/工作区分离风险`, { mode: 'update-ref', refAdvanced: true })
+    }
+    if (refsBefore !== null) {
+      const refsAfter = headsSnapshot(repoRoot, defBranch)
+      if (refsAfter !== null && refsAfter !== refsBefore) return fail('default_branch_head_mismatch', '写后其他分支 refs 被推进', { mode: 'update-ref', refAdvanced: true })
+    }
+    return { ok: true, mode: 'update-ref' }
+  }
+  const wt = candidates[0]
+  const actualBranch = currentSymbolicRef(wt.path)
+  if (actualBranch !== `refs/heads/${defBranch}`) {
+    return fail('default_branch_head_mismatch', `检出树实际分支身份不符：期望 refs/heads/${defBranch}，实际 ${actualBranch || 'detached/无法解析'}`)
+  }
+  if (revOf(wt.path, 'HEAD') !== defHead) return fail('default_branch_head_mismatch', '检出树 HEAD 与 defHead 不符')
+  if (revOf(repoRoot, `refs/heads/${defBranch}`) !== defHead) return fail('default_branch_head_mismatch', '默认分支真实 ref 与 defHead 不符')
+  const statusBefore = statusSnapshot(wt.path)
+  if (statusBefore === null) return fail('default_branch_worktree_dirty', '无法读取默认分支检出树 status')
+  const refsBefore = headsSnapshot(repoRoot, defBranch)
+  if (refsBefore === null) return fail('default_branch_head_mismatch', '无法读取其他分支 refs 快照')
+  const mr = runGitRaw(wt.path, ['merge', '--ff-only', newCommit])
+  if (mr.status !== 0) {
+    const detail = (mr.stderr || mr.stdout || '').trim().slice(0, 300)
+    const low = detail.toLowerCase()
+    const nonFf = /not possible to fast-forward|diverging branches|not a fast-forward/.test(low)
+    return fail(nonFf ? casFailedCode : 'default_branch_worktree_dirty',
+      nonFf ? `非 fast-forward：${detail}` : `检出树存在阻挡快进的本地改动或合并冲突：${detail}`,
+      { mode: 'worktree-ff', worktreePath: wt.path })
+  }
+  hook('afterWrite', { mode: 'worktree-ff', repoRoot, defBranch, defHead, newCommit, worktreePath: wt.path })
+  if (revOf(repoRoot, `refs/heads/${defBranch}`) !== newCommit) return fail('default_branch_head_mismatch', '写后真实默认分支 ref 与 newCommit 不符', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  if (revOf(wt.path, 'HEAD') !== newCommit) return fail('default_branch_head_mismatch', '写后检出树 HEAD 与 newCommit 不符', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  if (currentSymbolicRef(wt.path) !== `refs/heads/${defBranch}`) return fail('default_branch_head_mismatch', '写后检出树实际分支身份已变化', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  const statusAfter = statusSnapshot(wt.path)
+  if (statusAfter !== statusBefore) return fail('default_branch_worktree_dirty', '写后工作树/暂存区 status 快照变化', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  const refsAfter = headsSnapshot(repoRoot, defBranch)
+  if (refsAfter !== refsBefore) return fail('default_branch_head_mismatch', '写后其他分支 refs 被推进', { mode: 'worktree-ff', worktreePath: wt.path, refAdvanced: true })
+  return { ok: true, mode: 'worktree-ff', worktreePath: wt.path }
+}
+
 // ── 命令层（task-04：syncMain / mergeToMain / dropBranch / syncChildrenBases）──────────────────
 
 /** 仓根解析（与 master-cli.js loadRepoRoots 同口径：main=主仓根；其余按 local.yaml repos 注册表）。 */
@@ -324,16 +446,28 @@ const MAIN_LOCK_FN = () => import('./worktree-apply.js').then((m) => m.withMainR
  * （累计 rebasedFrom[]）；base 失祖 → fail-closed sync_main_base_orphaned（不改 base/tip）。
  * @returns {Promise<{ok:boolean, branches:Array<object>, errors:Array<object>, warnings:string[]}>}
  */
-export async function syncMain({ cwd, specBase, parentId, repoKey = null }) {
-  const out = { ok: true, branches: [], errors: [], warnings: [] }
+export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = null }) {
+  const out = { ok: true, branches: [], errors: [], warnings: [], repos: [] }
+  const keys = Array.isArray(repoKeys) ? [...new Set(repoKeys.filter((k) => typeof k === 'string' && k))] : []
+  if (keys.length === 0) {
+    out.errors.push({ repo: null, code: 'repo_scope_required', message: 'sync-main 需显式仓范围（--repo <key> 或 --all-repos）' })
+    out.ok = false
+    return out
+  }
+  out.repos = keys
+  if (expectTip && keys.length > 1) {
+    out.errors.push({ repo: null, code: 'precondition_requires_single_repo', message: '--expect-tip 与多仓同用非法，请逐仓调用' })
+    out.ok = false
+    return out
+  }
   try {
     const withMainRepoLock = await MAIN_LOCK_FN()
     await withMainRepoLock(cwd, parentId, 'master-sync-main', async () => {
       const parentDir = join(specBase, 'changes', parentId)
       const mb = loadMasterBranch(parentDir, parentId)
       const roots = await repoRootsForOps({ cwd, specBase })
-      const targets = (mb.branches || []).filter((b) => b && (!repoKey || b.repo === repoKey))
-      if (targets.length === 0) { out.errors.push({ repo: repoKey || 'all', code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
+      const targets = (mb.branches || []).filter((b) => b && keys.includes(b.repo))
+      if (targets.length === 0) { out.errors.push({ repo: keys.join(','), code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
       let changed = false
       for (const rec of targets) {
         const rr = roots[rec.repo]
@@ -343,6 +477,15 @@ export async function syncMain({ cwd, specBase, parentId, repoKey = null }) {
         const tip = gitOut(rr, ['rev-parse', '--verify', '--quiet', `refs/heads/${rec.name}`])
         if (!tip) { out.errors.push({ repo: rec.repo, code: 'integration_branch_missing', message: `集成分支 ${rec.name} 不存在（不自动重建）` }); continue }
         if (!defHead) { out.errors.push({ repo: rec.repo, code: 'default_branch_unresolved', message: `仓 ${rec.repo} 默认分支不可解析` }); continue }
+        if (expectTip) {
+          const pre = verifyPreconditions({ repoRoot: rr, branch: rec.name, expectTip })
+          if (!pre.ok) {
+            const mm = pre.mismatches[0]
+            out.errors.push({ repo: rec.repo, code: 'precondition_tip_mismatch', expected: mm.expected, actual: mm.actual, mismatches: pre.mismatches, message: `前置条件未满足：tip ${mm.actual ?? '无'} ≠ 预期 ${mm.expected}` })
+            out.branches.push({ repo: rec.repo, name: rec.name, base: rec.base || null, tip, behindMain: null, diverged: null, replayed: [] })
+            continue
+          }
+        }
         const behindMain = Number(gitOut(rr, ['rev-list', '--count', `${rec.name}..${defBranch}`]) || 0)
         const ahead = Number(gitOut(rr, ['rev-list', '--count', `${defBranch}..${rec.name}`]) || 0)
         const info = { repo: rec.repo, name: rec.name, base: rec.base || null, tip, behind: behindMain, behindMain, diverged: behindMain > 0 && ahead > 0, replayed: [] }
@@ -354,17 +497,27 @@ export async function syncMain({ cwd, specBase, parentId, repoKey = null }) {
           out.branches.push(info)
           continue
         }
-        const map = new Map((r.mapping || []).map((m) => [m.from, m.to]))
-        for (const int of (rec.integrated || [])) {
-          if (!int || !int.commit) continue
-          if (map.has(int.commit)) {
-            const to = map.get(int.commit)
-            if (to && to !== int.commit) {
-              int.rebasedFrom = Array.isArray(int.rebasedFrom) ? [...int.rebasedFrom, int.commit] : [int.commit]
-              int.commit = to
+        const map = new Map((r.mapping || []).map((m) => [m.from, m]))
+        const remapEntry = (entry, childId, isPrior = false) => {
+          if (!entry || !entry.commit) return
+          const m = map.get(entry.commit)
+          if (m) {
+            if (m.empty) {
+              entry.replayEmpty = true
+            } else if (m.to && m.to !== entry.commit) {
+              if (!isPrior) entry.rebasedFrom = Array.isArray(entry.rebasedFrom) ? [...entry.rebasedFrom, entry.commit] : [entry.commit]
+              entry.commit = m.to
             }
           } else if (!r.noop && !r.fastForward) {
-            out.warnings.push(`integrated_anchor_not_in_replay:${int.childId}`)
+            const w = `${isPrior ? 'prior_round_anchor_not_in_replay' : 'integrated_anchor_not_in_replay'}:${childId}`
+            if (!out.warnings.includes(w)) out.warnings.push(w)
+          }
+        }
+        for (const int of (rec.integrated || [])) {
+          if (!int) continue
+          if (int.commit) remapEntry(int, int.childId)
+          if (Array.isArray(int.priorRounds)) {
+            for (const pr of int.priorRounds) if (pr && pr.commit) remapEntry(pr, int.childId, true)
           }
         }
         rec.tip = r.newTip
@@ -378,7 +531,7 @@ export async function syncMain({ cwd, specBase, parentId, repoKey = null }) {
       if (changed) writeMasterBranch(parentDir, mb)
     })
   } catch (e) {
-    out.errors.push({ repo: repoKey || 'all', code: e && e.code ? e.code : 'sync_main_failed', message: e && e.message ? e.message : String(e) })
+    out.errors.push({ repo: keys.join(',') || null, code: e && e.code ? e.code : 'sync_main_failed', message: e && e.message ? e.message : String(e) })
   }
   out.ok = out.errors.length === 0
   return out
@@ -390,16 +543,28 @@ export async function syncMain({ cwd, specBase, parentId, repoKey = null }) {
  * update-ref CAS（main 侧线性、无 merge commit）；逐仓 lastMerge{status,commit,at}；部分失败 partialMerge[] 不自动回滚（T16）。
  * @returns {Promise<{ok:boolean, merged:Array<object>, partialMerge:Array<object>, mergeBaseDrifted:boolean, mismatches:Array<object>, errors:Array<object>, warnings:string[]}>}
  */
-export async function mergeToMain({ cwd, specBase, parentId, repoKey = null }) {
-  const out = { ok: true, merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], errors: [], warnings: [] }
+export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip = null, expectMainHead = null }) {
+  const out = { ok: true, merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], errors: [], warnings: [], repos: [] }
+  const keys = Array.isArray(repoKeys) ? [...new Set(repoKeys.filter((k) => typeof k === 'string' && k))] : []
+  if (keys.length === 0) {
+    out.errors.push({ repo: null, code: 'repo_scope_required', message: 'merge-to-main 需显式 --repo <key>' })
+    out.ok = false
+    return out
+  }
+  out.repos = keys
+  if ((expectTip || expectMainHead) && keys.length > 1) {
+    out.errors.push({ repo: null, code: 'precondition_requires_single_repo', message: '--expect-tip/--expect-main-head 与多仓同用非法，请逐仓调用' })
+    out.ok = false
+    return out
+  }
   try {
     const withMainRepoLock = await MAIN_LOCK_FN()
     await withMainRepoLock(cwd, parentId, 'master-merge-to-main', async () => {
       const parentDir = join(specBase, 'changes', parentId)
       const mb = loadMasterBranch(parentDir, parentId)
       const roots = await repoRootsForOps({ cwd, specBase })
-      const targets = (mb.branches || []).filter((b) => b && (!repoKey || b.repo === repoKey))
-      if (targets.length === 0) { out.errors.push({ repo: repoKey || 'all', code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
+      const targets = (mb.branches || []).filter((b) => b && keys.includes(b.repo))
+      if (targets.length === 0) { out.errors.push({ repo: keys.join(','), code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
       let changed = false
       const nowIso = () => new Date().toISOString()
       for (const rec of targets) {
@@ -407,6 +572,14 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKey = null }) {
         if (!rr || !existsSync(rr)) { out.errors.push({ repo: rec.repo, code: 'repo_unavailable', message: `仓 ${rec.repo} 不可达` }); continue }
         const defBranch = resolveDefaultBranch(rr)
         const curDefHead = defBranch ? gitOut(rr, ['rev-parse', '--verify', '--quiet', `refs/heads/${defBranch}`]) : ''
+        // 前置条件：锁内、任何写入前重验；不符零写零账本
+        const pre = verifyPreconditions({ repoRoot: rr, branch: rec.name, expectTip, expectMainHead, defBranch })
+        if (!pre.ok) {
+          const mm = pre.mismatches[0]
+          const code = mm.which === 'tip' ? 'precondition_tip_mismatch' : 'precondition_main_head_mismatch'
+          out.errors.push({ repo: rec.repo, code, expected: mm.expected, actual: mm.actual, mismatches: pre.mismatches, message: `前置条件未满足（${mm.which}）：${mm.actual ?? '无'} ≠ 预期 ${mm.expected}` })
+          continue
+        }
         // 幂等：该仓已 merged 且 commit 已进默认分支历史 → 跳过
         if (rec.lastMerge && rec.lastMerge.status === 'merged' && rec.lastMerge.commit && curDefHead && isAncestor(rr, rec.lastMerge.commit, curDefHead)) {
           out.merged.push({ repo: rec.repo, commit: rec.lastMerge.commit, status: 'already_merged' })
@@ -447,21 +620,26 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKey = null }) {
           changed = true
           continue
         }
-        const ur = runGitRaw(rr, ['update-ref', `refs/heads/${ft.defBranch}`, newCommit, ft.defHead])
-        if (ur.status !== 0) {
-          out.errors.push({ repo: rec.repo, code: 'merge_cas_failed', message: `默认分支 update-ref CAS 失败（被并发推进）：${ur.stderr.trim().slice(0, 200)}` })
-          rec.lastMerge = { status: 'failed', error: 'merge_cas_failed', at: nowIso() }
-          changed = true
+        const adv = advanceDefaultBranch({ repoRoot: rr, defBranch: ft.defBranch, defHead: ft.defHead, newCommit, casFailedCode: 'merge_cas_failed' })
+        if (!adv.ok) {
+          out.errors.push({
+            repo: rec.repo, code: adv.code || 'merge_cas_failed', message: adv.message || adv.code || '默认分支推进失败',
+            ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}), ...(adv.refAdvanced ? { refAdvanced: true } : {}),
+          })
+          // 既有 merge-to-main 语义：写前失败记 lastMerge failed（显式例外）；写后复核失败 ref 已推进时不得覆写账本
+          if (!adv.refAdvanced) { rec.lastMerge = { status: 'failed', error: adv.code || 'merge_cas_failed', at: nowIso() }; changed = true }
+          else out.warnings.push(`default_branch_postcheck_failed:${rec.repo}:${adv.code || 'unknown'}`)
           continue
         }
         rec.lastMerge = { status: 'merged', commit: newCommit, at: nowIso() }
+        out.defaultBranchMode = adv.mode
         changed = true
-        out.merged.push({ repo: rec.repo, commit: newCommit, status: 'merged' })
+        out.merged.push({ repo: rec.repo, commit: newCommit, status: 'merged', defaultBranchMode: adv.mode, ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}) })
       }
       if (changed) writeMasterBranch(parentDir, mb)
     })
   } catch (e) {
-    out.errors.push({ repo: repoKey || 'all', code: e && e.code ? e.code : 'merge_to_main_failed', message: e && e.message ? e.message : String(e) })
+    out.errors.push({ repo: keys.join(',') || null, code: e && e.code ? e.code : 'merge_to_main_failed', message: e && e.message ? e.message : String(e) })
   }
   if (out.merged.length > 0 && out.errors.length > 0) {
     out.partialMerge = [
@@ -479,26 +657,48 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKey = null }) {
  * `sillyspec-drop-<parentId>-<repo>-<YYYYMMDDTHHMMSSZ>` 再删分支并删除 branches[] 中该 repo 条目。
  * @returns {Promise<{ok:boolean, dropped:Array<object>, refused:Array<object>, errors:Array<object>, warnings:string[]}>}
  */
-export async function dropBranch({ cwd, specBase, parentId, repoKey = null, force = false }) {
-  const out = { ok: true, dropped: [], refused: [], errors: [], warnings: [] }
+export async function dropBranch({ cwd, specBase, parentId, repoKeys, force = false, expectTip = null }) {
+  const out = { ok: true, dropped: [], refused: [], errors: [], warnings: [], repos: [] }
+  const keys = Array.isArray(repoKeys) ? [...new Set(repoKeys.filter((k) => typeof k === 'string' && k))] : []
+  if (keys.length === 0) {
+    out.errors.push({ repo: null, code: 'repo_scope_required', message: 'drop 需显式 --repo <key>' })
+    out.ok = false
+    return out
+  }
+  out.repos = keys
+  if (expectTip && keys.length > 1) {
+    out.errors.push({ repo: null, code: 'precondition_requires_single_repo', message: '--expect-tip 与多仓同用非法，请逐仓调用' })
+    out.ok = false
+    return out
+  }
   try {
     const withMainRepoLock = await MAIN_LOCK_FN()
     await withMainRepoLock(cwd, parentId, 'master-branch-drop', async () => {
       const parentDir = join(specBase, 'changes', parentId)
       const mb = loadMasterBranch(parentDir, parentId)
       const roots = await repoRootsForOps({ cwd, specBase })
-      const targets = (mb.branches || []).filter((b) => b && (!repoKey || b.repo === repoKey))
-      if (targets.length === 0) { out.errors.push({ repo: repoKey || 'all', code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
+      const targets = (mb.branches || []).filter((b) => b && keys.includes(b.repo))
+      if (targets.length === 0) { out.errors.push({ repo: keys.join(','), code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
       let changed = false
       for (const rec of targets) {
         const rr = roots[rec.repo]
         if (!rr || !existsSync(rr)) { out.errors.push({ repo: rec.repo, code: 'repo_unavailable', message: `仓 ${rec.repo} 不可达` }); continue }
-        const unmerged = Array.isArray(rec.integrated) && rec.integrated.length > 0 && (!rec.lastMerge || rec.lastMerge.status !== 'merged')
+        const tip = gitOut(rr, ['rev-parse', '--verify', '--quiet', `refs/heads/${rec.name}`])
+        if (expectTip) {
+          const pre = verifyPreconditions({ repoRoot: rr, branch: rec.name, expectTip })
+          if (!pre.ok) {
+            const mm = pre.mismatches[0]
+            out.errors.push({ repo: rec.repo, code: 'precondition_tip_mismatch', expected: mm.expected, actual: mm.actual, mismatches: pre.mismatches, message: `前置条件未满足：tip ${mm.actual ?? '无'} ≠ 预期 ${mm.expected}` })
+            continue
+          }
+        }
+        const mergedClean = rec.lastMerge && ['merged', 'reverted'].includes(rec.lastMerge.status)
+        const cleanupOnly = Boolean(mergedClean)
+        const unmerged = Array.isArray(rec.integrated) && rec.integrated.length > 0 && !mergedClean
         if (unmerged && !force) {
-          out.refused.push({ repo: rec.repo, reason: '有未合入交付（integrated[] 有记录且 lastMerge 非 merged）——须 --force（并打 tag 锚）' })
+          out.refused.push({ repo: rec.repo, reason: '有未合入交付（integrated[] 有记录且 lastMerge 非 merged/reverted）——须 --force（并打 tag 锚）' })
           continue
         }
-        const tip = gitOut(rr, ['rev-parse', '--verify', '--quiet', `refs/heads/${rec.name}`])
         let tag = null
         if (force && tip) {
           const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
@@ -516,12 +716,12 @@ export async function dropBranch({ cwd, specBase, parentId, repoKey = null, forc
         }
         const idx = mb.branches.indexOf(rec)
         if (idx >= 0) { mb.branches.splice(idx, 1); changed = true }
-        out.dropped.push({ repo: rec.repo, ...(tag ? { tag } : {}) })
+        out.dropped.push({ repo: rec.repo, ...(tag ? { tag } : {}), ...(cleanupOnly ? { cleanupOnly: true } : {}) })
       }
       if (changed) writeMasterBranch(parentDir, mb)
     })
   } catch (e) {
-    out.errors.push({ repo: repoKey || 'all', code: e && e.code ? e.code : 'branch_drop_failed', message: e && e.message ? e.message : String(e) })
+    out.errors.push({ repo: keys.join(',') || null, code: e && e.code ? e.code : 'branch_drop_failed', message: e && e.message ? e.message : String(e) })
   }
   out.ok = out.errors.length === 0 && out.refused.length === 0
   return out
@@ -554,3 +754,5 @@ export async function syncChildrenBases({ cwd, specBase, parentId, childIds = nu
   }
   return out
 }
+
+export { verifyPreconditions, advanceDefaultBranch }

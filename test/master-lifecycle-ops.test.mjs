@@ -1,0 +1,381 @@
+/**
+ * 2026-12-18-master-integration-reliability task-13：生命周期命令（cancel-child / revert-child /
+ * reinstate-child / revert-merge）隔离仓真实 CLI 单测。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const CLI = fileURLToPath(new URL('../src/index.js', import.meta.url))
+const PARENT = '2026-12-18-parent'
+const CHILD = 'c-a'
+const CHILD_DIR = '2026-12-18-child-a'
+const BR = `sillyspec/master/${PARENT}`
+const ROUND1 = 'r1-abcdef12'
+const ROUND2 = 'r2-abcdef13'
+
+function git(cwd, args, opts = {}) {
+  try {
+    const out = execFileSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8', timeout: 60000, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      stdio: opts.input === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', ...(opts.env || {}) },
+      ...(opts.input === undefined ? {} : { input: opts.input }),
+    })
+    return { status: 0, out: String(out || '').trim() }
+  } catch (e) {
+    return { status: typeof e.status === 'number' ? e.status : 1, out: String(e.stdout ?? '').trim(), err: String(e.stderr ?? '').trim() }
+  }
+}
+function g(cwd, args, opts) { const r = git(cwd, args, opts); if (r.status !== 0) throw new Error(`git ${args.join(' ')} -> ${r.status}: ${r.err || r.out}`); return r.out }
+const out = (cwd, args, opts) => g(cwd, args, opts)
+
+function cli(repo, args) {
+  const r = spawnSync(process.execPath, [CLI, '--dir', repo.cwd, ...args], {
+    cwd: repo.cwd, encoding: 'utf8', timeout: 120000, windowsHide: true,
+    env: { ...process.env, SILLYSPEC_SESSION_ID: 'master-lifecycle-test', SILLYHUB_MCP_URL: '', SILLYHUB_MCP_TOKEN: '' },
+  })
+  const stdout = r.stdout || ''
+  let json = null
+  try { json = JSON.parse(stdout) } catch { /* 非 JSON 输出由断言处理 */ }
+  return { status: r.status, stdout, stderr: r.stderr || '', json }
+}
+
+function commitOnRef(cwd, br, files, message, parent = null) {
+  const existing = git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${br}`]).out
+  const tip = parent || existing
+  const tmpIndex = join(tmpdir(), `mlife-idx-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+  const env = { GIT_INDEX_FILE: tmpIndex }
+  try {
+    g(cwd, ['read-tree', tip], { env })
+    for (const [p, content] of Object.entries(files)) {
+      if (content === null) { git(cwd, ['update-index', '--force-remove', p], { env }); continue }
+      const blob = g(cwd, ['hash-object', '-w', '--stdin'], { input: content })
+      g(cwd, ['update-index', '--add', '--cacheinfo', `100644,${blob},${p}`], { env })
+    }
+    const tree = g(cwd, ['write-tree'], { env })
+    const c = g(cwd, ['commit-tree', tree, '-p', tip], { input: message })
+    if (existing) g(cwd, ['update-ref', `refs/heads/${br}`, c, tip])
+    else g(cwd, ['update-ref', `refs/heads/${br}`, c])
+    return c
+  } finally { try { rmSync(tmpIndex, { force: true }) } catch { /* ignore */ } }
+}
+
+function writeJson(p, obj) { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, JSON.stringify(obj, null, 2) + '\n') }
+
+function fixture({ roundState = 'delivered', roundId = ROUND1, withBranch = true } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'mlife-'))
+  const cwd = join(root, 'repo')
+  mkdirSync(cwd)
+  g(cwd, ['init', '-q', '-b', 'main'])
+  g(cwd, ['config', 'user.email', 't@test.local']); g(cwd, ['config', 'user.name', 't']); g(cwd, ['config', 'commit.gpgsign', 'false'])
+  writeFileSync(join(cwd, 'base.txt'), 'base\n')
+  writeFileSync(join(cwd, 'sibling.txt'), 'sib0\n')
+  g(cwd, ['add', '.']); g(cwd, ['commit', '-q', '-m', 'init'])
+  const base = out(cwd, ['rev-parse', 'HEAD'])
+  const specBase = join(cwd, '.sillyspec')
+  mkdirSync(join(specBase, '.runtime'), { recursive: true })
+  const parentDir = join(specBase, 'changes', PARENT)
+  const childDir = join(specBase, 'changes', CHILD_DIR)
+  mkdirSync(parentDir, { recursive: true }); mkdirSync(childDir, { recursive: true })
+  writeJson(join(parentDir, 'master.json'), {
+    schemaVersion: 1, project: 'proj', parentId: PARENT, maxSeenRevision: 1,
+    active: {
+      revision: 1, project: 'proj', parentId: PARENT, digest: 'd',
+      items: [{ id: 'i-a', targetChildId: CHILD }],
+      children: [{ id: CHILD, dir: CHILD_DIR, required: true, responsibility: 'test', acceptanceRefs: ['i-a'] }],
+      dependencies: [], contracts: [],
+    },
+    pending: null, intent: null, history: [],
+  })
+  writeJson(join(childDir, 'master-ownership.json'), {
+    schemaVersion: 1, project: 'proj', parentId: PARENT, childId: CHILD,
+    publishedRevision: 1, roundSeq: 1, deliveryRoundId: roundId, roundState, deliveredAt: '2026-12-18T00:00:00.000Z',
+  })
+  if (withBranch) {
+    g(cwd, ['branch', BR, base])
+    writeJson(join(parentDir, 'master-branch.json'), {
+      schemaVersion: 1, parent: PARENT,
+      branches: [{ repo: 'main', name: BR, base, tip: base, createdAt: 'x', ownershipConfigKey: `branch.${BR}.sillyspec-master-parent`, baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [], revertedChild: [], lastMerge: null }],
+      lastJoint: null,
+    })
+  }
+  return { root, cwd, specBase, parentDir, childDir, base, cleanup: () => { try { rmSync(root, { recursive: true, force: true }) } catch { /* ignore */ } } }
+}
+
+function readMb(f) { return JSON.parse(readFileSync(join(f.parentDir, 'master-branch.json'), 'utf8')) }
+function writeMb(f, mb) { writeJson(join(f.parentDir, 'master-branch.json'), mb) }
+function readOwn(f) { return JSON.parse(readFileSync(join(f.childDir, 'master-ownership.json'), 'utf8')) }
+function writeOwn(f, own) { writeJson(join(f.childDir, 'master-ownership.json'), own) }
+function readHistory(f) { return JSON.parse(readFileSync(join(f.parentDir, 'master.json'), 'utf8')).history }
+
+test('cancel-child：写 cancelled + 锁外 child-cancelled history；--expect-round 不符零写；已集成拒绝；幂等', () => {
+  const f = fixture()
+  try {
+    // expect-round 不符
+    let r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '停工', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'precondition_round_mismatch')
+    assert.equal(r.json.expected, ROUND2)
+    assert.equal(r.json.actual, ROUND1)
+    assert.equal(readOwn(f).roundState, 'delivered')
+    // 已集成拦截
+    const mb = readMb(f); mb.branches[0].integrated.push({ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: f.base, at: 'x' }); writeMb(f, mb)
+    r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '停工', '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'cancel_child_integrated')
+    // 正常取消
+    mb.branches[0].integrated = []; writeMb(f, mb)
+    r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '停工', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.ok, true)
+    assert.equal(r.json.roundState, 'cancelled')
+    assert.equal(r.json.deliveryRoundId, ROUND1)
+    assert.equal(readOwn(f).roundState, 'cancelled')
+    assert.equal(readOwn(f).cancelReason, '停工')
+    const hist = readHistory(f)
+    assert.ok(hist.some((e) => e.type === 'child-cancelled' && e.childId === CHILD && e.deliveryRoundId === ROUND1 && e.reason === '停工'), JSON.stringify(hist))
+    // 幂等重复
+    r = cli(f, ['master', 'cancel-child', CHILD_DIR, '--change', PARENT, '--reason', '再取消', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.changed, false)
+    assert.equal(r.json.roundState, 'cancelled')
+  } finally { f.cleanup() }
+})
+
+test('revert-child：priorRounds 链式反向保留兄弟；tombstone 写入；--expect-round 校验；history', () => {
+  const f = fixture({ roundId: ROUND2 })
+  try {
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply r1', f.base)
+    const sib = commitOnRef(f.cwd, BR, { 'sibling.txt': 'sib1\n' }, 'sibling', c1)
+    const c2 = commitOnRef(f.cwd, BR, { 'child.txt': 'v2\n' }, 'apply r2', sib)
+    const mb = readMb(f)
+    mb.branches[0].tip = c2
+    mb.branches[0].integrated.push({ childId: CHILD, deliveryRoundId: ROUND2, repo: 'main', commit: c2, at: 't2', priorRounds: [{ deliveryRoundId: ROUND1, commit: c1, at: 't1' }] })
+    writeMb(f, mb)
+    // expect-round 不符零写
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND1, '--json'])
+    assert.equal(r.status, 1)
+    assert.equal(r.json.code, 'precondition_round_mismatch')
+    assert.equal(r.json.expected, ROUND1)
+    assert.equal(r.json.actual, ROUND2)
+    assert.equal(out(f.cwd, ['rev-parse', BR]), c2)
+    // 正常链式回退
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.ok, true)
+    assert.equal(r.json.revertedRounds, 2)
+    assert.equal(r.json.reverted, c2)
+    const tip = out(f.cwd, ['rev-parse', BR])
+    assert.equal(tip, r.json.commit)
+    assert.notEqual(git(f.cwd, ['cat-file', '-e', `${BR}:child.txt`]).status, 0, '子包全部轮次文件已撤回')
+    assert.equal(out(f.cwd, ['show', `${BR}:sibling.txt`]), 'sib1', out(f.cwd, ['ls-tree', '-r', tip]))
+    const mb2 = readMb(f)
+    assert.equal(mb2.branches[0].integrated.length, 0)
+    const tomb = mb2.branches[0].revertedChild.find((x) => x.childId === CHILD && x.deliveryRoundId === ROUND2)
+    assert.ok(tomb, JSON.stringify(mb2.branches[0]))
+    assert.equal(tomb.to, r.json.commit)
+    assert.equal(tomb.revertedRounds, 2)
+    assert.equal(tomb.priorRounds[0].deliveryRoundId, ROUND1)
+    assert.ok(readHistory(f).some((e) => e.type === 'child-reverted' && e.childId === CHILD))
+  } finally { f.cleanup() }
+})
+
+test('revert-child：replayEmpty/empty/已合入/冲突拒绝语义与零写', () => {
+  const f = fixture()
+  try {
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply', f.base)
+    // replayEmpty
+    let mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't', priorRounds: [{ deliveryRoundId: ROUND2, commit: c1, at: 't2', replayEmpty: true }] }]; writeMb(f, mb)
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_replay_empty'); assert.equal(out(f.cwd, ['rev-parse', BR]), c1)
+    // empty 仅账本移动（commit=null，无 git）
+    g(f.cwd, ['update-ref', `refs/heads/${BR}`, f.base])
+    mb = readMb(f); mb.branches[0].tip = f.base; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: null, at: 't', empty: true }]; writeMb(f, mb)
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.noop, 'empty_delivery')
+    assert.equal(r.json.revertedRounds, 0)
+    assert.equal(r.json.commit, null)
+    assert.equal(out(f.cwd, ['rev-parse', BR]), f.base)
+    // 已合入拒绝
+    g(f.cwd, ['update-ref', `refs/heads/${BR}`, c1])
+    mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't' }]; mb.branches[0].lastMerge = { status: 'merged', commit: c1 }; writeMb(f, mb)
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_requires_revert_merge')
+    // 冲突 fail-closed
+    const c2 = commitOnRef(f.cwd, BR, { 'child.txt': 'child-conflict\n' }, 'child edit', c1)
+    const sib = commitOnRef(f.cwd, BR, { 'child.txt': 'sibling-conflict\n' }, 'sibling edit', c2)
+    mb = readMb(f); mb.branches[0].tip = sib; mb.branches[0].lastMerge = null; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c2, at: 't' }]; writeMb(f, mb)
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr); assert.equal(r.json?.code, 'revert_child_conflict', r.stdout); assert.equal(out(f.cwd, ['rev-parse', BR]), sib)
+    assert.equal(readMb(f).branches[0].integrated.length, 1)
+  } finally { f.cleanup() }
+})
+
+test('reinstate-child：受控写 reinstatedAt 放行；无 tombstone/cancelled 拒绝', () => {
+  const f = fixture()
+  try {
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply', f.base)
+    const mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't' }]; writeMb(f, mb)
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    r = cli(f, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--reason', '重新启用', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.ok, true)
+    assert.equal(r.json.reinstatedAt.startsWith('20'), true)
+    const tomb = readMb(f).branches[0].revertedChild[0]
+    assert.ok(tomb.reinstatedAt)
+    assert.equal(tomb.reinstateReason, '重新启用')
+    assert.ok(readHistory(f).some((e) => e.type === 'child-reinstated' && e.childId === CHILD))
+    // 再次 reinstate 无 tombstone
+    r = cli(f, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'reinstate_record_missing')
+    // cancelled 终端拒绝
+    const own = readOwn(f); own.roundState = 'cancelled'; writeOwn(f, own)
+    const mb2 = readMb(f); mb2.branches[0].revertedChild.push({ childId: CHILD, deliveryRoundId: ROUND1, from: c1, priorRounds: [], to: c1, revertedRounds: 0, at: 'x' }); writeMb(f, mb2)
+    r = cli(f, ['master', 'branch', 'reinstate-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'child_cancelled_terminal')
+  } finally { f.cleanup() }
+})
+
+test('revert-merge：反向提交保留后续；幂等状态语义；冲突与 mismatch 零写', () => {
+  const f = fixture()
+  try {
+    // 在 main 上构造 merge commit 与后续提交
+    writeFileSync(join(f.cwd, 'merge-file.txt'), 'merged\n')
+    g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'merge feat'])
+    const mergeCommit = out(f.cwd, ['rev-parse', 'HEAD'])
+    writeFileSync(join(f.cwd, 'later.txt'), 'later\n')
+    g(f.cwd, ['add', 'later.txt']); g(f.cwd, ['commit', '-q', '-m', 'later commit'])
+    const defHead = out(f.cwd, ['rev-parse', 'HEAD'])
+    const mb = readMb(f); mb.branches[0].lastMerge = { status: 'merged', commit: mergeCommit, at: 't' }; writeMb(f, mb)
+    // --commit 不匹配
+    let r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', f.base, '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_merge_commit_mismatch')
+    // 成功回退
+    r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--expect-main-head', defHead, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.ok, true)
+    assert.equal(r.json.reverted, mergeCommit)
+    assert.equal(r.json.defHead, r.json.commit)
+    assert.equal(r.json.defaultBranchMode, 'worktree-ff')
+    assert.equal(git(f.cwd, ['cat-file', '-e', `HEAD:merge-file.txt`]).status !== 0, true, '反向提交移除 merge 内容')
+    assert.equal(out(f.cwd, ['show', 'HEAD:later.txt']), 'later', '后续提交保留')
+    assert.equal(readMb(f).branches[0].lastMerge.status, 'reverted')
+    assert.equal(readMb(f).branches[0].lastMerge.reverted, mergeCommit)
+    assert.ok(readHistory(f).some((e) => e.type === 'merge-reverted'))
+    // 幂等：同 payload（原 merge commit）→ already_reverted
+    const tipAfter = out(f.cwd, ['rev-parse', 'HEAD'])
+    r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.noop, 'already_reverted')
+    assert.equal(out(f.cwd, ['rev-parse', 'HEAD']), tipAfter)
+    // 幂等但 commit 不一致 → mismatch
+    r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', f.base, '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_merge_commit_mismatch')
+    // status failed → not_merged
+    const mb2 = readMb(f); mb2.branches[0].lastMerge = { status: 'failed', error: 'x', at: 't' }; writeMb(f, mb2)
+    r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_merge_not_merged')
+  } finally { f.cleanup() }
+})
+
+test('revert-merge：冲突 fail-closed；默认分支检出 dirty 拒绝零账本写', () => {
+  const f = fixture()
+  try {
+    writeFileSync(join(f.cwd, 'merge-file.txt'), 'merged\n')
+    g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'merge feat'])
+    const mergeCommit = out(f.cwd, ['rev-parse', 'HEAD'])
+    writeFileSync(join(f.cwd, 'merge-file.txt'), 'later edit conflict\n')
+    g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'later conflict'])
+    const mb = readMb(f); mb.branches[0].lastMerge = { status: 'merged', commit: mergeCommit, at: 't' }; writeMb(f, mb)
+    let r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_merge_conflict')
+    assert.equal(readMb(f).branches[0].lastMerge.status, 'merged')
+    // dirty 阻挡（重建无冲突场景）
+    const f2 = fixture()
+    try {
+      writeFileSync(join(f2.cwd, 'merge-file.txt'), 'merged\n'); g(f2.cwd, ['add', 'merge-file.txt']); g(f2.cwd, ['commit', '-q', '-m', 'merge feat'])
+      const mc = out(f2.cwd, ['rev-parse', 'HEAD'])
+      writeFileSync(join(f2.cwd, 'merge-file.txt'), 'local dirty\n')
+      const mb2 = readMb(f2); mb2.branches[0].lastMerge = { status: 'merged', commit: mc, at: 't' }; writeMb(f2, mb2)
+      const r2 = cli(f2, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mc, '--json'])
+      assert.equal(r2.status, 1); assert.equal(r2.json.code, 'default_branch_worktree_dirty')
+      assert.equal(readMb(f2).branches[0].lastMerge.status, 'merged')
+    } finally { f2.cleanup() }
+  } finally { f.cleanup() }
+})
+
+test('revert-child：非祖先拒绝 / 崩溃恢复记录链式回退 / sync-main 重放后链式回退', () => {
+  {
+    const f = fixture({ roundId: ROUND2 })
+    try {
+      const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply', f.base)
+      g(f.cwd, ['update-ref', `refs/heads/${BR}`, f.base, c1])
+      const mb = readMb(f); mb.branches[0].tip = f.base
+      mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND2, repo: 'main', commit: c1, at: 't', recovered: true }]
+      writeMb(f, mb)
+      let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_commit_not_ancestor')
+      g(f.cwd, ['update-ref', `refs/heads/${BR}`, c1, f.base])
+      mb.branches[0].tip = c1; writeMb(f, mb)
+      r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stderr + r.stdout)
+      assert.equal(r.json.revertedRounds, 1, '崩溃恢复补写记录可链式回退')
+      assert.equal(git(f.cwd, ['cat-file', '-e', `${BR}:child.txt`]).status !== 0, true)
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture({ roundId: ROUND2 })
+    try {
+      const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'r1', f.base)
+      const sib = commitOnRef(f.cwd, BR, { 'sibling.txt': 'sib1\n' }, 'sibling', c1)
+      const c2 = commitOnRef(f.cwd, BR, { 'child.txt': 'v2\n' }, 'r2', sib)
+      const mb = readMb(f)
+      mb.branches[0].tip = c2
+      mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND2, repo: 'main', commit: c2, at: 't2', priorRounds: [{ deliveryRoundId: ROUND1, commit: c1, at: 't1' }] }]
+      writeMb(f, mb)
+      writeFileSync(join(f.cwd, 'main-adv.txt'), 'adv\n')
+      g(f.cwd, ['add', 'main-adv.txt']); g(f.cwd, ['commit', '-q', '-m', 'main advance'])
+      let r = cli(f, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stderr + r.stdout)
+      assert.equal(r.json.ok, true, JSON.stringify(r.json.errors || r.json))
+      const int = readMb(f).branches[0].integrated[0]
+      assert.notEqual(int.commit, c2)
+      assert.notEqual(int.priorRounds[0].commit, c1)
+      r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--json'])
+      assert.equal(r.status, 0, r.stderr + r.stdout)
+      assert.equal(r.json.revertedRounds, 2)
+      assert.equal(git(f.cwd, ['cat-file', '-e', `${BR}:child.txt`]).status !== 0, true)
+      assert.equal(out(f.cwd, ['show', `${BR}:sibling.txt`]), 'sib1')
+      assert.equal(out(f.cwd, ['show', `${BR}:main-adv.txt`]), 'adv')
+    } finally { f.cleanup() }
+  }
+})
+
+test('revert-merge command 级：默认分支处于其他同 SHA 分支或 detached HEAD 时仅推进 main ref，不误推进其他分支', () => {
+  for (const mode of ['other', 'detached']) {
+    const f = fixture()
+    try {
+      writeFileSync(join(f.cwd, 'merge-file.txt'), 'merged\n')
+      g(f.cwd, ['add', 'merge-file.txt']); g(f.cwd, ['commit', '-q', '-m', 'merge feat'])
+      const mergeCommit = out(f.cwd, ['rev-parse', 'HEAD'])
+      if (mode === 'other') g(f.cwd, ['branch', 'other', mergeCommit])
+      if (mode === 'other') g(f.cwd, ['checkout', '-q', 'other'])
+      else g(f.cwd, ['checkout', '-q', '--detach', mergeCommit])
+      const mb = readMb(f); mb.branches[0].lastMerge = { status: 'merged', commit: mergeCommit, at: 't' }; writeMb(f, mb)
+      const headBefore = out(f.cwd, ['rev-parse', 'HEAD'])
+      const r = cli(f, ['master', 'branch', 'revert-merge', '--change', PARENT, '--repo', 'main', '--commit', mergeCommit, '--json'])
+      assert.equal(r.status, 0, r.stderr + r.stdout)
+      assert.equal(r.json.defaultBranchMode, 'update-ref')
+      assert.equal(out(f.cwd, ['rev-parse', 'refs/heads/main']), r.json.commit, '默认分支真实 ref 推进')
+      assert.equal(out(f.cwd, ['rev-parse', 'HEAD']), headBefore, '其他分支/detached HEAD 不被误推进')
+      if (mode === 'other') assert.equal(out(f.cwd, ['rev-parse', 'refs/heads/other']), mergeCommit)
+    } finally { f.cleanup() }
+  }
+})

@@ -29,9 +29,9 @@ import {
   withMainRepoLock, filterDeliverableFiles, resolveApplyAllowSet, resolvePatchFiles, chunkPaths,
   classifyAllowListViolations,
 } from './worktree-apply.js'
-import { loadMasterBranch, writeMasterBranch, plumbingApplyToRef, readJsonSafe, gitOut } from './master-branch-ops.js'
-
-const ROUND_ID_RE = /^r(\d+)-[0-9a-f]{8}$/
+import { loadMasterBranch, writeMasterBranch, plumbingApplyToRef, readJsonSafe, gitOut, isAncestor } from './master-branch-ops.js'
+import { withStrictLock } from './delivery-lock.js'
+import { ROUND_ID_RE } from './master-status.js'
 
 function sha256Buf(buf) { return createHash('sha256').update(buf).digest('hex') }
 
@@ -51,6 +51,147 @@ async function loadRepoRoots({ specBase, cwd }) {
   return roots
 }
 
+/** 解析 `git diff --name-status -z` 输出为 [{status, path}]（--no-renames 场景单字母状态）。 */
+function parseNameStatusZ(raw) {
+  const out = []
+  const tokens = String(raw || '').split('\0')
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const status = String(tokens[i] || '').trim()
+    const path = tokens[i + 1]
+    if (!status || !path) continue
+    out.push({ status, path })
+  }
+  return out
+}
+
+/** 候选 commit 中某路径的 blob OID（ls-tree -z 精确路径；不存在或非 blob 返回 null）。 */
+function blobOidAtCommit(repoRoot, commit, filePath) {
+  try {
+    const raw = git(repoRoot, ['ls-tree', '-z', commit, '--', filePath], { trim: false, timeout: 60000 })
+    const first = String(raw || '').split('\0')[0] || ''
+    const tab = first.indexOf('\t')
+    if (tab < 0) return null
+    const meta = first.slice(0, tab).split(' ')
+    if (meta[1] !== 'blob') return null
+    return meta[2] || null
+  } catch { return null }
+}
+
+/** 零交付合法空交付证据：design 文件变更清单可读且无交付路径 + close-receipt/change-patch 证据在场。 */
+function inspectZeroDeliveryEvidence(changeDir) {
+  const dp = join(changeDir, 'design.md')
+  if (!existsSync(dp)) return { ok: false, reason: 'design_missing' }
+  let text
+  try { text = readFileSync(dp, 'utf8') } catch { return { ok: false, reason: 'design_unreadable' } }
+  const m = /^##\s*文件变更清单[^\n]*\n([\s\S]*?)(?=^##\s+|$)/m.exec(text)
+  if (!m) return { ok: false, reason: 'change_list_missing' }
+  const paths = []
+  for (const line of m[1].split(/\r?\n/)) {
+    const t = line.trim()
+    if (!t) continue
+    if (/^\|/.test(t)) {
+      const cells = t.split('|').map((s) => s.trim()).filter(Boolean)
+      for (const cell of cells) {
+        if (/^(操作|文件路径|说明|路径)$/.test(cell) || /^[-:]+$/.test(cell)) continue
+        if (/^(新增|修改|删除|重命名)$/.test(cell) || /^(无|none|N\/A)$/i.test(cell)) continue
+        for (const tok of cell.split(/[\s、,，]+/).filter(Boolean)) {
+          if (tok === '-' || tok === '—' || tok === '无') continue
+          if (/^(NEW|MOD|DEL|REN):/.test(tok) || /[\/]|\.\w+$/.test(tok)) paths.push(tok.replace(/^(NEW|MOD|DEL|REN):/, ''))
+        }
+      }
+    } else if (/^[-*]\s+/.test(t)) {
+      const body = t.replace(/^[-*]\s+/, '').trim()
+      if (/^(无|none|N\/A)$/i.test(body)) continue
+      const tok = body.split(/[\s、,，:：]/)[0]
+      if (tok) paths.push(tok.replace(/^(NEW|MOD|DEL|REN):/, ''))
+    }
+  }
+  const declared = paths.filter((p) => p && !p.startsWith('.sillyspec/') && p !== 'meta.json')
+  if (declared.length > 0) return { ok: false, reason: 'declares_changes', paths: declared }
+  const hasClose = existsSync(join(changeDir, 'close-receipt.md'))
+  const hasPatch = existsSync(join(changeDir, 'change-patch.json'))
+  if (!hasClose && !hasPatch) return { ok: false, reason: 'evidence_missing' }
+  return { ok: true }
+}
+
+/** integrated[] 同 childId 新轮次 upsert 累积 priorRounds（新→旧，保留 empty/replayEmpty）；不写账本。 */
+function upsertIntegratedRecord(rec, { childId, deliveryRoundId, repo, commit, at, extra = {} }) {
+  if (!Array.isArray(rec.integrated)) rec.integrated = []
+  const prev = rec.integrated.find((i) => i && i.childId === childId)
+  const priorRounds = prev
+    ? [
+      {
+        deliveryRoundId: prev.deliveryRoundId,
+        commit: prev.commit ?? null,
+        at: prev.at ?? null,
+        ...(prev.empty ? { empty: true } : {}),
+        ...(prev.replayEmpty ? { replayEmpty: true } : {}),
+      },
+      ...(Array.isArray(prev.priorRounds) ? prev.priorRounds : []),
+    ]
+    : []
+  rec.integrated = rec.integrated.filter((i) => !(i && i.childId === childId))
+  const record = {
+    childId, deliveryRoundId, repo, commit, at,
+    ...(prev && prev.commit && prev.commit !== commit ? { rebasedFrom: [prev.commit] } : {}),
+    ...(priorRounds.length ? { priorRounds } : {}),
+    ...extra,
+  }
+  rec.integrated.push(record)
+  return record
+}
+
+/** 回执 integrated 视图：去掉账本内部 at 时间戳（保持既有 T2 回执字段契约）。 */
+function publicIntegrated(record) {
+  if (!record || typeof record !== 'object') return record
+  const { at: _at, ...rest } = record
+  return rest
+}
+
+/** 崩溃恢复候选提交核验（D-014@v2）：双锚唯一命中 + 第一父链祖先 + --no-renames -z 集合 + Git blob OID。 */
+function resolveCrashRecoveryCandidate({ repoRoot, branchName, tip, childId, deliveryRoundId, deliveryPaths, worktreePath }) {
+  const mismatch = (msg) => ({ ok: false, code: 'integrated_commit_content_mismatch', message: msg })
+  let logOut
+  try {
+    logOut = git(repoRoot, [
+      'log', tip, '--format=%H', '-F', '--all-match',
+      `--grep=${childId} L1 integrate`, `--grep=deliveryRoundId ${deliveryRoundId}`,
+    ], { trim: true, timeout: 60000 })
+  } catch {
+    return { ok: false, code: 'integrated_commit_unresolved', message: '崩溃恢复双锚检索失败' }
+  }
+  const hits = String(logOut || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  if (hits.length === 0) return { ok: false, code: 'integrated_commit_unresolved', message: `崩溃恢复双锚未命中（childId=${childId}, round=${deliveryRoundId}）` }
+  if (hits.length > 1) return { ok: false, code: 'integrated_commit_ambiguous', message: `崩溃恢复双锚命中 ${hits.length} 条，拒绝猜测：${hits.slice(0, 5).join(', ')}` }
+  const candidate = hits[0]
+  let firstParents = []
+  try { firstParents = String(git(repoRoot, ['rev-list', '--first-parent', tip], { trim: true, timeout: 60000 }) || '').split(/\r?\n/).filter(Boolean) } catch { firstParents = [] }
+  if (!firstParents.includes(candidate)) return mismatch(`候选 ${candidate} 不是 tip 第一父链祖先`)
+  let diffRaw
+  try { diffRaw = git(repoRoot, ['diff', '--name-status', '--no-renames', '-z', `${candidate}^`, candidate], { trim: false, timeout: 60000 }) } catch { return mismatch(`候选 ${candidate} 无父提交或 diff 失败`) }
+  const entries = parseNameStatusZ(diffRaw)
+  if (entries.some((e) => !['A', 'M', 'D'].includes(e.status))) return mismatch('候选变更集合含非 A/M/D 状态（如类型变更 T）')
+  const statusMap = new Map(entries.map((e) => [e.path, e.status]))
+  const deliverySet = new Set(deliveryPaths)
+  if (statusMap.size !== deliverySet.size) return mismatch(`候选变更集合大小 ${statusMap.size} ≠ 交付集合 ${deliverySet.size}`)
+  for (const p of deliverySet) if (!statusMap.has(p)) return mismatch(`候选缺少交付路径：${p}`)
+  for (const p of statusMap.keys()) if (!deliverySet.has(p)) return mismatch(`候选含非交付路径：${p}`)
+  for (const e of entries) {
+    const abs = join(worktreePath, e.path)
+    if (e.status === 'D') {
+      if (blobOidAtCommit(repoRoot, candidate, e.path) !== null) return mismatch(`删除面路径仍在候选提交中：${e.path}`)
+      if (existsSync(abs)) return mismatch(`删除面文件在工作树重新出现：${e.path}`)
+    } else {
+      if (!existsSync(abs)) return mismatch(`交付文件在工作树缺失：${e.path}`)
+      let wtOid = null
+      try { wtOid = String(git(worktreePath, ['hash-object', `--path=${e.path}`, '--', e.path], { trim: true, timeout: 60000 }) || '').trim() } catch { return mismatch(`工作树文件无法读取/规范化：${e.path}`) }
+      const cOid = blobOidAtCommit(repoRoot, candidate, e.path)
+      if (!wtOid || !cOid || wtOid !== cOid) return mismatch(`工作树内容与候选提交 blob OID 不一致：${e.path}`)
+    }
+  }
+  return { ok: true, candidate }
+}
+
 /** 生成 worktree 交付 patch（tracked diff --binary base + untracked add/diff --cached/reset，Buffer 聚合；与主仓 step7 同款）。 */
 function buildWorktreePatch({ worktreePath, deliverableBase, patchFiles }) {
   const tmpDir = mkdtempSync(join(tmpdir(), 'sillyspec-target-apply-'))
@@ -58,8 +199,10 @@ function buildWorktreePatch({ worktreePath, deliverableBase, patchFiles }) {
   const inTree = new Set((gitQuiet(worktreePath, ['ls-tree', '-r', '--name-only', deliverableBase]) || '').split('\n').filter(Boolean))
   const inIndexRaw = patchFiles.length > 0 ? (gitQuiet(worktreePath, ['ls-files', '--', ...patchFiles]) || '') : ''
   const inIndex = new Set(inIndexRaw.split('\n').filter(Boolean))
-  const trackedFiles = patchFiles.filter((f) => inTree.has(f) || inIndex.has(f))
-  const untrackedPatchFiles = patchFiles.filter((f) => !trackedFiles.includes(f))
+  const existsWt = (f) => existsSync(join(worktreePath, f))
+  // 删除面文件不在工作树且可能不在 base（多轮次 base=prevCommit 时 old.js 已被前轮删除）：仍按 tracked 走 diff（无差异则无 hunk），避免误当 untracked add
+  const trackedFiles = patchFiles.filter((f) => inTree.has(f) || inIndex.has(f) || !existsWt(f))
+  const untrackedPatchFiles = patchFiles.filter((f) => !trackedFiles.includes(f) && existsWt(f))
   const parts = []
   try {
     if (trackedFiles.length > 0) {
@@ -121,9 +264,13 @@ async function detectOverlaps({ cwd, specBase, branch }) {
  * apply --target-branch 主流程。
  * @returns {Promise<{ ok: boolean, changeName, targetBranch, checkOnly, errors: string[], warnings: string[], conflicts: string[], overlaps: Array<{path,children}>, changedFiles: string[], deletedFiles: string[], commit?: string, integrated?: object, applyManifest?: string }>}
  */
-export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, targetBranch = null, ctx = null } = {}) {
+export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, targetBranch = null, ctx = null, expectTip = null, expectRound = null, repoKey: requestedRepo = null } = {}) {
   const projectRoot = cwd || process.cwd()
   const result = { ok: false, changeName, targetBranch, checkOnly, errors: [], warnings: [], conflicts: [], overlaps: [], changedFiles: [], deletedFiles: [] }
+  // 可选测试注入钩子（缺省无行为；仅供单测确定性注入写账本失败/空 patch 等极难触达的防御分支）
+  const testHooks = ctx && typeof ctx === 'object' && ctx.testHooks && typeof ctx.testHooks === 'object' ? ctx.testHooks : null
+  const writeLedger = (dir, data) => (testHooks && typeof testHooks.writeMasterBranch === 'function') ? testHooks.writeMasterBranch(dir, data) : writeMasterBranch(dir, data)
+  const buildPatch = (params) => (testHooks && typeof testHooks.buildWorktreePatch === 'function') ? testHooks.buildWorktreePatch(params) : buildWorktreePatch(params)
   const specBase = (ctx?.platformOpts?.specRoot) || resolveSpecDir(projectRoot) || join(projectRoot, '.sillyspec')
   const changeDir = join(specBase, 'changes', changeName)
   const own = readJsonSafe(join(changeDir, 'master-ownership.json'))
@@ -131,7 +278,18 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
     result.errors.push(`not_managed_child：${changeName} 不是受管子包（缺 master-ownership.json 或 parent/child 缺失）——apply --target-branch 只对 MASTER 子包写 integrated[]；普通变更请走不带 --target-branch 的 apply`)
     return result
   }
+  if (typeof own.project !== 'string' || !own.project.trim()) {
+    result.error = 'ownership_project_missing'
+    result.errors.push(`ownership_project_missing：子包 ${own.childId} 的 master-ownership.json 缺 project（apply 取 master 锁前必填校验）`)
+    return result
+  }
+  if (own.roundState === 'cancelled') {
+    result.error = 'child_cancelled'
+    result.errors.push(`child_cancelled：子包 ${own.childId} 当前轮次已取消（终态冻结），不得执行 apply --target-branch`)
+    return result
+  }
   if (own.roundState !== 'delivered' || !ROUND_ID_RE.test(String(own.deliveryRoundId || ''))) {
+    result.error = 'child_not_delivered'
     result.errors.push(`child_not_delivered：子包 ${own.childId} 当前 roundState=${own.roundState ?? 'none'} deliveryRoundId=${own.deliveryRoundId ?? 'none'}——L1 集成只对已签发轮次（delivered）的子包开放`)
     return result
   }
@@ -139,9 +297,15 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
   const parentDir = join(specBase, 'changes', parentId)
   const mb = loadMasterBranch(parentDir, parentId)
   const branchName = targetBranch || `sillyspec/master/${parentId}`
-  const entry = (mb.branches || []).find((b) => b && b.name === branchName)
+  const matches = (mb.branches || []).filter((b) => b && b.name === branchName && (!requestedRepo || b.repo === requestedRepo))
+  if (matches.length > 1) {
+    result.error = 'repo_ambiguous_for_branch'
+    result.errors.push(`repo_ambiguous_for_branch：集成分支 ${branchName} 命中多仓记录（候选 repo=${matches.map((b) => b.repo).join(', ')}）——请显式传 --repo <key>`)
+    return result
+  }
+  const entry = matches[0]
   if (!entry) {
-    result.errors.push(`target_branch_not_in_ledger：${parentDir}/master-branch.json 无 branches[].name=${branchName} 记录——先 sillyspec master branch create --change ${parentId}`)
+    result.errors.push(`target_branch_not_in_ledger：${parentDir}/master-branch.json 无 branches[].name=${branchName}${requestedRepo ? ` repo=${requestedRepo}` : ''} 记录——先 sillyspec master branch create --change ${parentId}`)
     return result
   }
   const repoKey = entry.repo || 'main'
@@ -180,16 +344,14 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
     }
   }
   if (!deliverableBase) { result.errors.push('base_anchor_missing：worktree meta 缺 baselineCommit/actualBaseHash/baseHash，无法生成交付 patch'); return result }
-  // 交付集合（与 applyCrossRepoWorktrees 同口径：--name-status 捕 rename/delete + untracked，过滤基础设施文件）
+  // 交付集合（--no-renames -z 归一 rename=D+A；untracked 经 ls-files 补入，过滤基础设施文件）
   let changedFiles = []; const deletedFiles = []
   try {
-    const statusRaw = git(worktreePath, ['diff', '--name-status', deliverableBase], { encoding: 'utf8', timeout: 60000 })
+    const statusRaw = git(worktreePath, ['diff', '--name-status', '--no-renames', '-z', deliverableBase], { encoding: 'utf8', trim: false, timeout: 60000 })
     const statusFiles = new Set()
-    for (const line of String(statusRaw || '').split('\n').filter(Boolean)) {
-      const parts = line.split('\t')
-      if (parts.length >= 2) statusFiles.add(parts[parts.length - 1])
-      if (parts.length >= 3) statusFiles.add(parts[parts.length - 2])
-      if (String(parts[0]).startsWith('D')) deletedFiles.push(parts[parts.length - 1])
+    for (const e of parseNameStatusZ(statusRaw)) {
+      statusFiles.add(e.path)
+      if (e.status === 'D') deletedFiles.push(e.path)
     }
     const untrackedRaw = gitQuiet(worktreePath, ['ls-files', '--others', '--exclude-standard']) || ''
     const allFiles = [...new Set([...statusFiles, ...untrackedRaw.split('\n').filter(Boolean)])]
@@ -200,7 +362,7 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
     result.errors.push(`获取交付文件列表失败（${worktreePath}）: ${e.message}`)
     return result
   }
-  if (changedFiles.length === 0) { result.warnings.push('无待 apply 的交付面（worktree 相对基线零变更）'); result.ok = true; return result }
+  // 零交付分类移入锁内（task-09）：先锁内判 tombstone / 同轮次幂等，再判 empty_delivery / no_evidence
   // 清单校验（per-repo 切片 allow 面；越界 fail-closed）
   const allowMap = resolveApplyAllowSet(projectRoot, changeName, { specBase })
   const allowSet = allowMap.get(repoKey) || new Set()
@@ -214,15 +376,15 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
     patchFiles = resolvePatchFiles(changedFiles, allowSet, true)
   }
   result.changedFiles = patchFiles; result.deletedFiles = deletedFiles.filter((f) => patchFiles.includes(f) || changedFiles.includes(f))
+  const deliveryBefore = [...new Set([...result.changedFiles, ...result.deletedFiles])]
   // overlap --against（advisory）
   const ov = await detectOverlaps({ cwd: repoRoot, specBase, branch: branchName })
   result.overlaps = ov.overlaps; result.warnings.push(...ov.warnings)
-  // patch 生成
-  const { patchPath, tmpDir } = buildWorktreePatch({ worktreePath, deliverableBase, patchFiles })
-  try {
-    if (!patchPath) { result.warnings.push('交付 patch 为空（仅删除面或二进制不可 diff？）'); result.ok = true; return result }
-    if (checkOnly) {
-      // 只读探针：临时 index read-tree tip + git apply --cached --check（不写任何 ref/账本）
+  // checkOnly 只读探针：临时 index read-tree tip + git apply --cached --check（不写任何 ref/账本）
+  if (checkOnly) {
+    const { patchPath, tmpDir } = buildPatch({ worktreePath, deliverableBase, patchFiles })
+    try {
+      if (!patchPath) { result.warnings.push('交付 patch 为空（仅删除面或二进制不可 diff？）'); result.ok = true; return result }
       const tmpIndex = join(mkdtempSync(join(tmpdir(), 'sillyspec-tb-check-')), 'idx')
       const env = { GIT_INDEX_FILE: tmpIndex }
       try {
@@ -240,45 +402,205 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
       } finally { try { rmSync(dirname(tmpIndex), { recursive: true, force: true }) } catch { /* ignore */ } }
       result.ok = result.errors.length === 0
       return result
+    } finally {
+      if (tmpDir) { try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ } }
     }
-    // 真实路径：主仓锁内 plumbing 落提交 + 写 manifest + 写 integrated[]
-    return await withMainRepoLock(projectRoot, parentId, 'target-branch-apply', async () => {
-      const r = plumbingApplyToRef({
-        repoRoot, targetBranch: branchName, patchPaths: [patchPath],
-        message: `feat(master): ${own.childId} L1 integrate → ${branchName}（deliveryRoundId ${own.deliveryRoundId}；change ${changeName}）`,
-      })
-      if (!r.ok) {
-        result.error = r.code || 'target_branch_apply_failed'
-        if (r.code === 'target_branch_apply_conflict') { result.conflicts = r.conflicts || []; result.errors.push(`target_branch_apply_conflict：${(r.conflicts || []).join(', ')}`) }
-        else result.errors.push(`${r.code}：${r.message || ''}`)
+  }
+  // 真实路径：主仓锁内嵌 master 锁（锁序 main-repo→master，master 锁显式 30s；main-repo.lock 不在 checkOrder 体系）
+  return await withMainRepoLock(projectRoot, parentId, 'target-branch-apply', async () =>
+    withStrictLock({ kind: 'master', project: own.project, key: parentId, specBase, purpose: 'target-apply-round-check' }, async () => {
+      // 锁内第一步重读 ownership 复核轮次（TOCTOU 关闭；写后复核已删除）
+      const ownNow = readJsonSafe(join(changeDir, 'master-ownership.json'))
+      if (!ownNow || ownNow.roundState !== 'delivered' || ownNow.deliveryRoundId !== own.deliveryRoundId) {
+        result.error = 'round_changed_during_apply'
+        result.errors.push(`round_changed_during_apply：子包轮次在 apply 期间变化（${own.deliveryRoundId} → ${ownNow?.deliveryRoundId ?? 'none'}，roundState=${ownNow?.roundState ?? 'none'}）——请重跑 apply --target-branch`)
         return result
       }
-      result.commit = r.commit
-      result.changedFiles = [...(r.files?.added || []), ...(r.files?.modified || [])]
-      result.deletedFiles = r.files?.deleted || []
-      writeTargetApplyManifest({ repoRoot, specBase, changeName, repo: repoKey, targetBranch: branchName, commit: r.commit, baseHash: deliverableBase, changedFiles: result.changedFiles, deletedFiles: result.deletedFiles, deliveryRoundId: own.deliveryRoundId })
-      result.applyManifest = join(changeDir, 'apply-manifest.json')
-      // 账本：integrated[] upsert（同 childId 替换，轮次/commit 为本次真实产物）
       const mbNow = loadMasterBranch(parentDir, parentId)
       const rec = (mbNow.branches || []).find((b) => b && b.name === branchName)
-      if (!rec) { result.errors.push('master_branch_record_lost：锁内重读账本失败（分支记录消失）'); return result }
-      if (!Array.isArray(rec.integrated)) rec.integrated = []
-      const prev = rec.integrated.find((i) => i && i.childId === own.childId)
-      rec.integrated = rec.integrated.filter((i) => !(i && i.childId === own.childId))
-      rec.integrated.push({ childId: own.childId, deliveryRoundId: own.deliveryRoundId, repo: repoKey, commit: r.commit, at: new Date().toISOString(), ...(prev && prev.commit !== r.commit ? { rebasedFrom: [prev.commit] } : {}) })
-      rec.tip = r.commit
-      writeMasterBranch(parentDir, mbNow)
-      result.integrated = { childId: own.childId, deliveryRoundId: own.deliveryRoundId, repo: repoKey, commit: r.commit }
-      // 轮次复核（TOCTOU）：写后再读 ownership，轮次已变 → 报错（账本已写，留 warning 让用户重跑）
-      const ownNow = readJsonSafe(join(changeDir, 'master-ownership.json'))
-      if (ownNow?.deliveryRoundId !== own.deliveryRoundId || ownNow?.roundState !== 'delivered') {
-        result.errors.push(`round_changed_during_apply：子包轮次在 apply 期间变化（${own.deliveryRoundId} → ${ownNow?.deliveryRoundId ?? 'none'}）——请重跑 apply --target-branch`)
+      if (!rec) { result.error = 'master_branch_record_lost'; result.errors.push('master_branch_record_lost：锁内重读账本失败（分支记录消失）'); return result }
+      const tipNow = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branchName}`])
+      if (expectTip !== null && expectTip !== undefined && String(expectTip) !== String(tipNow || '')) {
+        result.error = 'precondition_tip_mismatch'
+        result.expected = expectTip
+        result.actual = tipNow || null
+        result.mismatches = [{ which: 'tip', expected: String(expectTip), actual: tipNow || null }]
+        result.errors.push(`precondition_tip_mismatch：集成分支 tip ${tipNow || '无'} ≠ 预期 ${expectTip}（锁内重验）`)
         return result
       }
-      result.ok = true
-      return result
-    })
-  } finally {
-    if (tmpDir) { try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ } }
-  }
+      if (expectRound !== null && expectRound !== undefined && String(expectRound) !== String(ownNow.deliveryRoundId ?? '')) {
+        result.error = 'precondition_round_mismatch'
+        result.expected = expectRound
+        result.actual = ownNow.deliveryRoundId ?? null
+        result.mismatches = [{ which: 'round', expected: String(expectRound), actual: ownNow.deliveryRoundId ?? null }]
+        result.errors.push(`precondition_round_mismatch：子包当前轮次 ${ownNow.deliveryRoundId ?? '无'} ≠ 预期 ${expectRound}（锁内重验）`)
+        return result
+      }
+      // tombstone：同轮次未 reinstate 的 revertedChild 拒绝自动再集成（零写零 git）
+      const tomb = (Array.isArray(rec.revertedChild) ? rec.revertedChild : []).find((r) => r && r.childId === own.childId && r.deliveryRoundId === ownNow.deliveryRoundId && !r.reinstatedAt)
+      if (tomb) {
+        result.error = 'reverted_round_requires_reinstate'
+        result.errors.push(`reverted_round_requires_reinstate：子包 ${own.childId} 轮次 ${ownNow.deliveryRoundId} 已被 revert-child 回退（tombstone 在场）——同轮次需先 master branch reinstate-child，或签发新轮次`)
+        return result
+      }
+      // 同轮次幂等早退：integrated[] 记录在场且 commit 为 tip 祖先（或空交付 commit=null）→ 零 git
+      const existing = (Array.isArray(rec.integrated) ? rec.integrated : []).find((i) => i && i.childId === own.childId && i.deliveryRoundId === ownNow.deliveryRoundId)
+      if (existing) {
+        if (existing.commit && !isAncestor(repoRoot, existing.commit, tipNow || tip)) {
+          result.error = 'integrated_anchor_orphaned'
+          result.errors.push(`integrated_anchor_orphaned：integrated[] 记录的 commit ${existing.commit} 不是集成分支 tip 祖先（账本漂移，请人工核实）`)
+          return result
+        }
+        result.ok = true
+        result.noop = 'already_integrated'
+        result.integrated = publicIntegrated(existing)
+        if (existing.commit) result.commit = existing.commit
+        return result
+      }
+      // 零交付四分类（D-004@v1）：仅在锁内且已完成 tombstone / 同轮次幂等判定后分类
+      if (changedFiles.length === 0) {
+        const ev = inspectZeroDeliveryEvidence(changeDir)
+        if (!ev.ok) {
+          result.ok = false
+          result.error = 'zero_diff_no_evidence'
+          result.errors.push(`zero_diff_no_evidence：零交付但证据不足（${ev.reason}${Array.isArray(ev.paths) && ev.paths.length ? `；声明路径=${ev.paths.slice(0, 5).join(', ')}` : ''}）`)
+          return result
+        }
+        let record
+        try {
+          record = upsertIntegratedRecord(rec, {
+            childId: own.childId, deliveryRoundId: ownNow.deliveryRoundId, repo: repoKey, commit: null,
+            at: new Date().toISOString(), extra: { empty: true },
+          })
+          rec.tip = tipNow || rec.tip || null
+          writeLedger(parentDir, mbNow)
+        } catch (e) {
+          result.ok = false
+          result.error = 'integrated_ledger_write_failed'
+          result.errors.push(`integrated_ledger_write_failed：${e && e.message ? e.message : e}`)
+          return result
+        }
+        result.integrated = publicIntegrated(record)
+        result.ok = true
+        result.noop = 'empty_delivery'
+        return result
+      }
+      const prevRound = (Array.isArray(rec.integrated) ? rec.integrated : []).find((i) => i && i.childId === own.childId)
+      const patchBase = prevRound && prevRound.commit ? prevRound.commit : deliverableBase
+      let recoveryPaths = deliveryBefore
+      try {
+        const diffVsBase = git(worktreePath, ['diff', '--name-status', '--no-renames', '-z', patchBase], { encoding: 'utf8', trim: false, timeout: 60000 })
+        const changedNow = new Set(parseNameStatusZ(diffVsBase).map((e) => e.path))
+        const untrackedNow = gitQuiet(worktreePath, ['ls-files', '--others', '--exclude-standard']) || ''
+        for (const p of untrackedNow.split('\n').filter(Boolean)) changedNow.add(p)
+        recoveryPaths = filterDeliverableFiles([...changedNow]).filter((p) => patchFiles.includes(p))
+      } catch { recoveryPaths = deliveryBefore }
+      const recoverFromHistory = (tipCandidate) => {
+        const recRes = resolveCrashRecoveryCandidate({
+          repoRoot, branchName, tip: tipCandidate || tipNow || tip,
+          childId: own.childId, deliveryRoundId: ownNow.deliveryRoundId,
+          deliveryPaths: recoveryPaths, worktreePath,
+        })
+        if (!recRes.ok) return { ok: false, code: recRes.code, message: recRes.message }
+        let record
+        try {
+          record = upsertIntegratedRecord(rec, {
+            childId: own.childId, deliveryRoundId: ownNow.deliveryRoundId, repo: repoKey, commit: recRes.candidate,
+            at: new Date().toISOString(), extra: { recovered: true },
+          })
+          rec.tip = tipNow || tipCandidate || rec.tip || recRes.candidate
+          writeLedger(parentDir, mbNow)
+        } catch (e) {
+          return { ok: false, code: 'integrated_ledger_write_failed', message: e && e.message ? e.message : String(e), commit: recRes.candidate }
+        }
+        result.ok = true
+        result.noop = 'recovered_ledger'
+        result.commit = recRes.candidate
+        result.integrated = publicIntegrated(record)
+        return { ok: true }
+      }
+      const { patchPath, tmpDir } = buildPatch({ worktreePath, deliverableBase: patchBase, patchFiles })
+      try {
+        if (!patchPath) {
+          result.ok = false
+          result.error = 'empty_patch_anomaly'
+          result.errors.push(`empty_patch_anomaly：changedFiles=${changedFiles.length} 非空但交付 patch 为空（仅删除面/二进制不可 diff 或异常）`)
+          return result
+        }
+        const r = plumbingApplyToRef({
+          repoRoot, targetBranch: branchName, patchPaths: [patchPath],
+          message: `feat(master): ${own.childId} L1 integrate → ${branchName}（deliveryRoundId ${own.deliveryRoundId}；change ${changeName}）`,
+        })
+        if (!r.ok) {
+          // 补丁已落但账本丢失时（含删除面已不存在于 index 导致 apply 报错），先尝试崩溃恢复内容核验
+          const recTry = recoverFromHistory(tipNow || tip)
+          if (recTry.ok) return result
+          if (recTry.code && recTry.code !== 'integrated_commit_unresolved') {
+            result.ok = false
+            result.error = recTry.code
+            result.errors.push(`${recTry.code}：${recTry.message}`)
+            if (recTry.code === 'integrated_ledger_write_failed') result.commit = recTry.commit
+            return result
+          }
+          if (recTry.code === 'integrated_commit_unresolved' && r.code !== 'target_branch_apply_conflict') {
+            result.ok = false
+            result.error = recTry.code
+            result.errors.push(`${recTry.code}：${recTry.message}`)
+            return result
+          }
+          result.error = r.code || 'target_branch_apply_failed'
+          if (r.code === 'target_branch_apply_conflict') {
+            result.conflicts = r.conflicts || []
+            result.errors.push(`target_branch_apply_conflict：${(r.conflicts || []).join(', ')}`)
+            try {
+              const histHit = gitOut(repoRoot, ['log', tipNow || tip, '--format=%H', '-F', '--max-count=1', `--grep=${own.childId} L1 integrate`])
+              if (histHit) result.hint = 'possible_recovered_apply'
+            } catch { /* hint 探测失败不影响冲突拒绝 */ }
+          } else result.errors.push(`${r.code}：${r.message || ''}`)
+          return result
+        }
+        // 空树 noop：git 已推进但账本未写的崩溃恢复补写（D-014@v2）
+        if (r.noop === true) {
+          const recTry = recoverFromHistory(r.parent || tipNow || tip)
+          if (!recTry.ok) {
+            result.ok = false
+            result.error = recTry.code
+            result.errors.push(`${recTry.code}：${recTry.message}`)
+            if (recTry.code === 'integrated_ledger_write_failed') result.commit = recTry.commit
+          }
+          return result
+        }
+        result.commit = r.commit
+        result.changedFiles = [...(r.files?.added || []), ...(r.files?.modified || [])]
+        result.deletedFiles = r.files?.deleted || []
+        // 写序（④）：git 推进 → master-branch.json 权威账本 → apply-manifest.json 证据
+        let record
+        try {
+          record = upsertIntegratedRecord(rec, {
+            childId: own.childId, deliveryRoundId: ownNow.deliveryRoundId, repo: repoKey, commit: r.commit,
+            at: new Date().toISOString(),
+          })
+          rec.tip = r.commit
+          writeLedger(parentDir, mbNow)
+        } catch (e) {
+          result.ok = false
+          result.error = 'integrated_ledger_write_failed'
+          result.commit = r.commit
+          result.errors.push(`integrated_ledger_write_failed：git 已推进（commit=${r.commit}）但账本写入失败：${e && e.message ? e.message : e}`)
+          return result
+        }
+        result.integrated = publicIntegrated(record)
+        try {
+          writeTargetApplyManifest({ repoRoot, specBase, changeName, repo: repoKey, targetBranch: branchName, commit: r.commit, baseHash: deliverableBase, changedFiles: result.changedFiles, deletedFiles: result.deletedFiles, deliveryRoundId: ownNow.deliveryRoundId })
+          result.applyManifest = join(changeDir, 'apply-manifest.json')
+        } catch (e) {
+          result.warnings.push(`manifest_write_failed:${e && e.message ? e.message : e}`)
+        }
+        result.ok = true
+        return result
+      } finally {
+        if (tmpDir) { try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ } }
+      }
+    }, { timeoutMs: 30_000 })
+  )
 }

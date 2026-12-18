@@ -170,6 +170,7 @@ modules:
       - src/master-apply.js
       - src/master-status.js
       - src/master-relations.js
+      - src/master-lifecycle-ops.js
       - src/change-scaffold.js
 
   docs-consistency:

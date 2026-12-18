@@ -703,17 +703,21 @@ const HISTORY_EVENT_TYPES = Object.freeze([
   'integration_branch_reused',
   'integration_branch_rejected',
   'binding_attested',
+  'child-cancelled',
+  'child-reverted',
+  'merge-reverted',
+  'child-reinstated',
 ])
 
 /**
  * 追加 master.json.history 事件（T1；master-cli 在 branch create / start-child 成功或拒绝后调用）。
  * - master 锁（withStrictLock kind='master'）内：读账本 → 校验 project/parentId 与事件白名单 →
  *   追加 history → writeAtomicSync；MUST NOT 改 active/pending/intent/maxSeenRevision/digest。
- * - 事件只存摘要字段（type/childId/repo/reason/at），MUST NOT 携带 revision/digest 改写。
+ * - 事件只存摘要字段（type/childId/repo/reason/deliveryRoundId/at），MUST NOT 携带 revision/digest 改写。
  * - 调用方须在主仓锁（withMainRepoLock）释放之后调用（锁序 withMainRepoLock ⊃ master，禁止嵌套）。
  *
- * @param {{ project: string, parentId: string, specBase: string, event: { type: string, childId?: string, repo?: string, reason?: string } }} args
- * @returns {Promise<{ ok: true, event: { type: string, childId?: string, repo?: string, reason?: string, at: string } }>}
+ * @param {{ project: string, parentId: string, specBase: string, event: { type: string, childId?: string, repo?: string, reason?: string, deliveryRoundId?: string } }} args
+ * @returns {Promise<{ ok: true, event: { type: string, childId?: string, repo?: string, reason?: string, deliveryRoundId?: string, at: string } }>}
  * @throws {MasterError} invalid_payload（参数/事件非法）| master_corrupted（账本缺失/归属不符）| LockError（锁超时等）
  */
 export async function appendMasterHistoryEvent({ project, parentId, specBase, event } = {}) {
@@ -728,7 +732,7 @@ export async function appendMasterHistoryEvent({ project, parentId, specBase, ev
     throw new MasterError('invalid_payload', 'appendMasterHistoryEvent 事件不得携带 revision/digest 字段')
   }
   const normalized = { type: event.type }
-  for (const k of ['childId', 'repo', 'reason']) {
+  for (const k of ['childId', 'repo', 'reason', 'deliveryRoundId']) {
     if (event[k] !== undefined && event[k] !== null) {
       if (typeof event[k] !== 'string') throw new MasterError('invalid_payload', `appendMasterHistoryEvent 事件字段 ${k} 须为字符串`)
       normalized[k] = event[k]

@@ -803,7 +803,7 @@ export class WorktreeManager {
    * @param {{ from: string, specBase?: string }} opts
    * @returns {{ merged: boolean, conflicts: string[], syncedFrom?: {branch:string,tip:string,at:string}, codeAvailable?: boolean, error?: string }}
    */
-  syncBase(changeName, { from, specBase = null } = {}) {
+  syncBase(changeName, { from, specBase = null, repoKey = null, expectTip = null } = {}) {
     const err = (code, message) => { const e = new Error(message); e.code = code; return e; };
     const name = validateChangeName(changeName);
     if (!from || typeof from !== 'string' || !from.startsWith('sillyspec/master/')) {
@@ -820,14 +820,25 @@ export class WorktreeManager {
     const ledgerPath = join(sb, 'changes', parentId, 'master-branch.json');
     let ledger = null;
     try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')); } catch { ledger = null; }
-    const rec = ledger && Array.isArray(ledger.branches) ? ledger.branches.find((b) => b && b.name === from) : null;
+    const matches = ledger && Array.isArray(ledger.branches) ? ledger.branches.filter((b) => b && b.name === from && (!repoKey || b.repo === repoKey)) : [];
+    if (matches.length > 1) {
+      throw err('repo_ambiguous_for_branch', `sync-base --from ${from} 命中多仓记录（候选 repo=${matches.map((b) => b.repo).join(', ')}）——请显式传 --repo <key>`);
+    }
+    const rec = matches[0] || null;
     if (!rec) {
-      throw err('sync_base_from_not_in_ledger', `sync-base --from 未命中账本：${ledgerPath} 的 branches[] 无 name=${from} 记录（先 master branch create --change ${parentId}）`);
+      throw err('sync_base_from_not_in_ledger', `sync-base --from 未命中账本：${ledgerPath} 的 branches[] 无 name=${from}${repoKey ? ` repo=${repoKey}` : ''} 记录（先 master branch create --change ${parentId}）`);
     }
     const wtPath = meta.worktreePath || this.getWorktreePath(name);
     if (!wtPath || !existsSync(wtPath)) throw err('sync_base_worktree_missing', `worktree 目录不存在：${wtPath || '(未设置)'}（可能已被清理）`);
     let tip = gitQuiet(mainRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${from}`]);
     if (!tip) throw err('sync_base_branch_missing', `集成分支不存在：${from}（账本有记录但分支缺失——不自动重建）`);
+    if (expectTip !== null && expectTip !== undefined && String(expectTip) !== '') {
+      if (String(tip) !== String(expectTip)) {
+        const e = err('precondition_tip_mismatch', `sync-base 前置条件未满足：集成分支 tip ${tip} ≠ 预期 ${expectTip}`);
+        e.expected = expectTip; e.actual = tip;
+        throw e;
+      }
+    }
     // 树内 merge（冲突 fail-closed 保留现场：不自动 abort、不吞错）
     let mergeFailed = null;
     try {
@@ -2079,11 +2090,22 @@ export class WorktreeManager {
     // Set = 进度库可读（空集=无活跃变更，非活跃孤儿仍可删）。
     let activeChanges = null;
     let dbMissing = false;
+    const inProgressChanges = new Set();
+    const specBaseOfWt = dirname(dirname(this.worktreeBase)); // <specBase>（.runtime/worktrees 上两级）
     try {
-      const specBaseOfWt = dirname(dirname(this.worktreeBase)); // <specBase>（.runtime/worktrees 上两级）
       if (existsSync(join(specBaseOfWt, '.runtime', 'sillyspec.db'))) {
+        const dbPath = join(specBaseOfWt, '.runtime', 'sillyspec.db');
         const { ProgressManager } = await import('./progress.js');
         activeChanges = new Set(new ProgressManager({ specDir: specBaseOfWt }).listChanges(this.cwd));
+        try {
+          const db = openDatabase(dbPath, { readOnly: true });
+          try {
+            const rows = db.prepare('SELECT c.name AS name, s.status AS status FROM changes c LEFT JOIN stages s ON s.change_id = c.id').all();
+            for (const row of rows) {
+              if (row && row.name && /^in[-_]?progress$/i.test(String(row.status || ''))) inProgressChanges.add(String(row.name));
+            }
+          } finally { try { db.close() } catch { /* ignore */ } }
+        } catch { /* 阶段心跳不可读 → 按无 in-progress（仍受 delivered/dirty 保护） */ }
       } else {
         activeChanges = null;
         dbMissing = true;
@@ -2244,14 +2266,59 @@ export class WorktreeManager {
           }
         }
 
-        // 检查过期 worktree
+        // 检查过期 worktree（活跃度四类判定：stale-active / stale-delivered-unapplied / stale-dirty / stale）
         if (meta && meta.createdAt) {
           const ageMs = Date.now() - new Date(meta.createdAt).getTime();
           const ageHours = ageMs / (1000 * 60 * 60);
-          const staleFixable = meta.mode !== 'native-worktree';
+          const staleFixableBase = meta.mode !== 'native-worktree';
           if (ageHours > staleHours) {
-            issues.push({ type: 'stale', name, detail: `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值）${staleFixable ? '' : '（native-worktree 外部环境，不可自动清理）'}`, fixable: staleFixable });
-            if (fix && staleFixable) {
+            let issueType = 'stale';
+            let fixable = staleFixableBase;
+            let detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值）${staleFixableBase ? '' : '（native-worktree 外部环境，不可自动清理）'}`;
+            if (inProgressChanges.has(name)) {
+              issueType = 'stale-active';
+              fixable = false;
+              detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值），但变更 ${name} 在进度库处于 in-progress 阶段，判定活跃不自动清理`;
+            } else {
+              let deliveredUnapplied = false;
+              try {
+                const ownPath = join(specBaseOfWt, 'changes', name, 'master-ownership.json');
+                if (existsSync(ownPath)) {
+                  const own = JSON.parse(String(readFileSync(ownPath, 'utf8')).replace(/^﻿/, ''));
+                  if (own && own.roundState === 'delivered') {
+                    const mbPath = join(specBaseOfWt, 'changes', String(own.parentId || ''), 'master-branch.json');
+                    let integrated = false;
+                    if (existsSync(mbPath)) {
+                      const mbj = JSON.parse(String(readFileSync(mbPath, 'utf8')).replace(/^﻿/, ''));
+                      integrated = (Array.isArray(mbj?.branches) ? mbj.branches : []).some((b) => Array.isArray(b?.integrated) && b.integrated.some((i) => i && i.childId === own.childId && i.deliveryRoundId === own.deliveryRoundId));
+                    }
+                    if (!integrated) deliveredUnapplied = true;
+                  }
+                }
+              } catch { /* 归属/账本不可读 → 继续后续脏面检测（保守） */ }
+              if (deliveredUnapplied) {
+                issueType = 'stale-delivered-unapplied';
+                fixable = false;
+                detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值），且受管子包 ${name} 已 delivered 但父账本无同轮次 integrated 记录（未 apply），不可自动清理`;
+              } else {
+                let dirty = false;
+                try {
+                  const wtStatus = gitQuiet(meta.worktreePath, ['status', '--porcelain'], { timeout: 30000 });
+                  if (typeof wtStatus === 'string') {
+                    dirty = wtStatus.split('\n').filter(Boolean)
+                      .map((l) => l.slice(3).split(' -> ').pop())
+                      .some((f) => f && !f.startsWith('.sillyspec/') && f !== 'meta.json');
+                  }
+                } catch { /* status 失败 → 不判脏（保留原 stale 行为） */ }
+                if (dirty) {
+                  issueType = 'stale-dirty';
+                  fixable = false;
+                  detail = `worktree 已存在 ${Math.round(ageHours)} 小时（超过 ${staleHours}h 阈值），且工作区含未提交交付面改动，不可自动清理`;
+                }
+              }
+            }
+            issues.push({ type: issueType, name, detail, fixable });
+            if (fix && fixable) {
               try {
                 const result = this.cleanup(name);
                 if (result.result === 'cleaned' || result.result === 'force-cleaned') {
@@ -2360,6 +2427,25 @@ export class WorktreeManager {
 
     const isDeliverable = f => f && !f.startsWith('.sillyspec/') && f !== 'meta.json';
     const isDeliverablePath = isDeliverable;
+
+    // 集成分支已 apply 短路（D-005@v1③）：受管子包 delivered 且父账本 integrated[] 同轮次在场 → 已落地集成分支，可安全回收
+    try {
+      const specBaseForOwn = dirname(dirname(this.worktreeBase));
+      const ownPath = join(specBaseForOwn, 'changes', name, 'master-ownership.json');
+      if (existsSync(ownPath)) {
+        const own = JSON.parse(String(readFileSync(ownPath, 'utf8')).replace(/^﻿/, ''));
+        if (own && own.roundState === 'delivered') {
+          const mbPath = join(specBaseForOwn, 'changes', String(own.parentId || ''), 'master-branch.json');
+          if (existsSync(mbPath)) {
+            const mbj = JSON.parse(String(readFileSync(mbPath, 'utf8')).replace(/^﻿/, ''));
+            const hitBranch = (Array.isArray(mbj?.branches) ? mbj.branches : []).find((b) => Array.isArray(b?.integrated) && b.integrated.some((i) => i && i.childId === own.childId && i.deliveryRoundId === own.deliveryRoundId));
+            if (hitBranch) {
+              return { hasChanges: false, changedFiles: [], reason: `integrated to ${hitBranch.name || `sillyspec/master/${own.parentId}`}` };
+            }
+          }
+        }
+      }
+    } catch { /* 读失败回落原逐字节/可达性判定（保守保留） */ }
 
     // 合并可达性短路（坑 cleanup-merged-branch-byte-false-positive，2026-08-23 实证：分支已
     // merge 进主仓后主仓后续提交又改了同一批文件——下方逐字节判定必然不等 → 误报「未落地」

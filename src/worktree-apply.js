@@ -1382,7 +1382,7 @@ function applyCrossRepoWorktrees(changeName, projectRoot, ctx, { checkOnly = fal
   return out;
 }
 
-export function applyWorktree(changeName, { cwd, checkOnly = false, merge = false, base = 'merge-base', ctx = null, skipOverlap = false, stashDirty = false, force = false, autoApply = false, targetBranch = null } = {}) {
+export function applyWorktree(changeName, { cwd, checkOnly = false, merge = false, base = 'merge-base', ctx = null, skipOverlap = false, stashDirty = false, force = false, autoApply = false, targetBranch = null, repoKey = null, expectTip = null, expectRound = null } = {}) {
   const projectRoot = cwd || process.cwd();
   // T2 2026-12-16-sillyspec-worktree-target-branch task-03（D-004@v1 / D-009@v1 / 父包 D-029@v2）：
   // --target-branch 路由——交付以 plumbing 落到集成分支 tip 之上（不切主仓 checkout、不写主仓 index/工作区），
@@ -1390,6 +1390,7 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
   if (targetBranch) {
     return import('./worktree-target-apply.js').then((m) => m.applyToTargetBranch(changeName, {
       cwd: projectRoot, checkOnly, merge, base, ctx, skipOverlap, stashDirty, force, autoApply, targetBranch,
+      repoKey, expectTip, expectRound,
     }))
   }
   // ── worktree.policy 选择记忆（R16 减负批次，2026-09-24）──

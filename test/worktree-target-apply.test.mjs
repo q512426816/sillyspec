@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { applyToTargetBranch } from '../src/worktree-target-apply.js'
 import { applyWorktree } from '../src/worktree-apply.js'
@@ -20,13 +20,20 @@ function git(cwd, args, opts = {}) {
 const out = (cwd, args, opts) => git(cwd, args, opts).stdout.trim()
 const PARENT = '2026-12-16-t2-parent', CHILD = '2026-12-16-t2-child', BR = `sillyspec/master/${PARENT}`
 
-function fixture() {
+function fixture(opts = {}) {
   const T = mkdtempSync(join(tmpdir(), 't2-tapply-'))
   const R = join(T, 'repo')
   spawnSync('git', ['init', '-q', '-b', 'main', R], { encoding: 'utf8' })
   git(R, ['config', 'user.email', 't@t']); git(R, ['config', 'user.name', 't']); git(R, ['config', 'core.autocrlf', 'false'])
   mkdirSync(join(R, 'src'))
   writeFileSync(join(R, 'src', 'app.js'), 'app v1\n'); writeFileSync(join(R, 'src', 'old.js'), 'old\n'); writeFileSync(join(R, 'README.md'), 'r\n')
+  if (opts.baseFiles) {
+    for (const [rel, content] of Object.entries(opts.baseFiles)) {
+      const abs = join(R, rel)
+      mkdirSync(dirname(abs), { recursive: true })
+      writeFileSync(abs, content)
+    }
+  }
   git(R, ['add', '.']); git(R, ['commit', '-qm', 'base'])
   const base = out(R, ['rev-parse', 'HEAD'])
   const specBase = join(R, '.sillyspec')
@@ -34,18 +41,25 @@ function fixture() {
   mkdirSync(join(specBase, '.runtime'), { recursive: true }); mkdirSync(parentDir, { recursive: true }); mkdirSync(childDir, { recursive: true })
   // 集成分支（T1 口径：分支 + 归属 config + 账本记录）
   git(R, ['branch', BR, base]); git(R, ['config', `branch.${BR}.sillyspec-master-parent`, PARENT])
-  writeFileSync(join(parentDir, 'master-branch.json'), JSON.stringify({ schemaVersion: 1, parent: PARENT, branches: [{ repo: 'main', name: BR, base, tip: base, createdAt: 'x', ownershipConfigKey: `branch.${BR}.sillyspec-master-parent`, baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [], lastMerge: null }], lastJoint: null }))
-  writeFileSync(join(parentDir, 'master.json'), JSON.stringify({ active: { revision: 1, children: [{ id: 'C', dir: CHILD }] } }))
-  writeFileSync(join(childDir, 'master-ownership.json'), JSON.stringify({ project: 'p', parentId: PARENT, childId: 'C', roundState: 'delivered', deliveryRoundId: 'r1-abcdef12' }))
-  // 子包 worktree（clean baseline）+ 交付：改 app.js、新增 lib.js、删 old.js
+  writeFileSync(join(parentDir, 'master-branch.json'), JSON.stringify({ schemaVersion: 1, parent: PARENT, branches: [{ repo: 'main', name: BR, base, tip: base, createdAt: 'x', ownershipConfigKey: `branch.${BR}.sillyspec-master-parent`, baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [], revertedChild: [], lastMerge: null }], lastJoint: null }))
+  writeFileSync(join(parentDir, 'master.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: PARENT, maxSeenRevision: 1, active: { revision: 1, project: 'p', parentId: PARENT, digest: 'd', items: [], children: [{ id: 'C', dir: CHILD, required: true }], dependencies: [], contracts: [] }, pending: null, intent: null, history: [] }))
+  writeFileSync(join(childDir, 'master-ownership.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: PARENT, childId: 'C', publishedRevision: 1, roundSeq: 1, roundState: 'delivered', deliveryRoundId: 'r1-abcdef12' }))
+  // 子包 worktree（clean baseline）+ 交付：改 app.js、新增 lib.js、删 old.js（opts.noDeliver 保持零交付）
   const wtPath = join(specBase, '.runtime', 'worktrees', CHILD)
   git(R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}`, wtPath, base])
-  writeFileSync(join(wtPath, 'src', 'app.js'), 'app v2\n'); writeFileSync(join(wtPath, 'src', 'lib.js'), 'lib\n'); rmSync(join(wtPath, 'src', 'old.js'))
-  git(wtPath, ['add', '-A']); git(wtPath, ['commit', '-qm', 'deliver'])
+  if (!opts.noDeliver) {
+    writeFileSync(join(wtPath, 'src', 'app.js'), 'app v2\n'); writeFileSync(join(wtPath, 'src', 'lib.js'), 'lib\n'); rmSync(join(wtPath, 'src', 'old.js'))
+    git(wtPath, ['add', '-A']); git(wtPath, ['commit', '-qm', 'deliver'])
+  }
   writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, worktreePath: wtPath, branch: `sillyspec/${CHILD}`, baseBranch: 'main', baseHash: base, baselineCommit: null, actualBaseHash: base, mode: 'worktree', createdAt: 'x' }))
   const ctx = { platformOpts: { specRoot: specBase }, repos: new Map(), isMain: () => true }
   return { T, R, base, specBase, parentDir, childDir, wtPath, ctx, cleanup: () => { try { git(R, ['worktree', 'prune']) } catch { /* ignore */ } rmSync(T, { recursive: true, force: true }) } }
 }
+
+function readMbF(f) { return JSON.parse(readFileSync(join(f.parentDir, 'master-branch.json'), 'utf8')) }
+function writeMbF(f, mb) { writeFileSync(join(f.parentDir, 'master-branch.json'), JSON.stringify(mb, null, 2)) }
+function readOwnF(f) { return JSON.parse(readFileSync(join(f.childDir, 'master-ownership.json'), 'utf8')) }
+function writeOwnF(f, own) { writeFileSync(join(f.childDir, 'master-ownership.json'), JSON.stringify(own, null, 2)) }
 
 test('正常路径：交付落集成分支单父提交，主仓 index/工作区零触碰，manifest 字段与 integrated[] 正确，worktree 保留', async () => {
   const f = fixture()
@@ -130,4 +144,314 @@ test('applyWorktree 路由：supportsTargetBranch 声明 + 带 targetBranch 委�
     assert.equal(r.ok, true, (r.errors || []).join('|')); assert.ok(r.commit)
     assert.equal(out(f.R, ['rev-parse', `${BR}^`]), f.base)
   } finally { f.cleanup() }
+})
+
+test('task-09 apply 零交付四分类：already_integrated 零 git / empty_delivery / zero_diff_no_evidence', async () => {
+  const f = fixture()
+  try {
+    const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r1.ok, true, r1.errors.join('|'))
+    const tip = out(f.R, ['rev-parse', BR])
+    const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r2.ok, true)
+    assert.equal(r2.noop, 'already_integrated')
+    assert.equal(out(f.R, ['rev-parse', BR]), tip, '同轮次重复 apply 零 git')
+  } finally { f.cleanup() }
+  const f2 = fixture({ noDeliver: true })
+  try {
+    writeFileSync(join(f2.childDir, 'design.md'), '# design\n\n## 文件变更清单\n\n无\n')
+    writeFileSync(join(f2.childDir, 'change-patch.json'), '{}')
+    const r = await applyToTargetBranch(CHILD, { cwd: f2.R, targetBranch: BR, ctx: f2.ctx })
+    assert.equal(r.ok, true, r.errors.join('|'))
+    assert.equal(r.noop, 'empty_delivery')
+    assert.equal(r.integrated.empty, true)
+    assert.equal(r.integrated.commit, null)
+    const mb = readMbF(f2)
+    assert.equal(mb.branches[0].integrated[0].empty, true)
+    assert.equal(mb.branches[0].integrated[0].commit, null)
+    assert.equal(out(f2.R, ['rev-parse', BR]), f2.base, '空交付零 git')
+  } finally { f2.cleanup() }
+  const f3 = fixture({ noDeliver: true })
+  try {
+    const r = await applyToTargetBranch(CHILD, { cwd: f3.R, targetBranch: BR, ctx: f3.ctx })
+    assert.equal(r.ok, false)
+    assert.equal(r.error, 'zero_diff_no_evidence')
+    assert.equal(readMbF(f3).branches[0].integrated.length, 0)
+  } finally { f3.cleanup() }
+})
+
+test('task-09 崩溃恢复：双锚唯一命中 Git blob 核验（含 autocrlf CRLF 工作树）补写 recovered；多命中 ambiguous', async () => {
+  const f = fixture()
+  try {
+    const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(first.ok, true, first.errors.join('|'))
+    const commit = first.commit
+    const mb = readMbF(f); mb.branches[0].integrated = []; writeMbF(f, mb)
+    const rec = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(rec.ok, true, rec.errors.join('|'))
+    assert.equal(rec.noop, 'recovered_ledger')
+    assert.equal(rec.commit, commit)
+    assert.equal(rec.integrated.recovered, true)
+    assert.equal(readMbF(f).branches[0].integrated[0].recovered, true)
+    const f2 = fixture()
+    try {
+      const first2 = await applyToTargetBranch(CHILD, { cwd: f2.R, targetBranch: BR, ctx: f2.ctx })
+      assert.equal(first2.ok, true, first2.errors.join('|'))
+      git(f2.R, ['config', 'core.autocrlf', 'true'])
+      rmSync(join(f2.wtPath, 'src', 'app.js'))
+      git(f2.wtPath, ['checkout', '--', 'src/app.js'])
+      const raw = readFileSync(join(f2.wtPath, 'src', 'app.js'))
+      assert.equal(raw.includes(Buffer.from('\r\n')), true, '工作树应为 CRLF')
+      const mbA = readMbF(f2); mbA.branches[0].integrated = []; writeMbF(f2, mbA)
+      const rec2 = await applyToTargetBranch(CHILD, { cwd: f2.R, targetBranch: BR, ctx: f2.ctx })
+      assert.equal(rec2.ok, true, rec2.errors.join('|'))
+      assert.equal(rec2.noop, 'recovered_ledger')
+      assert.equal(rec2.commit, first2.commit)
+    } finally { f2.cleanup() }
+    const msg = `feat(master): C L1 integrate → ${BR}（deliveryRoundId r1-abcdef12；change ${CHILD}）`
+    const headTree = out(f.R, ['rev-parse', `${BR}^{tree}`])
+    const extra = out(f.R, ['commit-tree', headTree, '-p', BR], { extra: { input: msg } })
+    git(f.R, ['update-ref', `refs/heads/${BR}`, extra])
+    const mb3 = readMbF(f); mb3.branches[0].integrated = []; mb3.branches[0].tip = extra; writeMbF(f, mb3)
+    const amb = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(amb.ok, false)
+    assert.equal(amb.error, 'integrated_commit_ambiguous')
+  } finally { f.cleanup() }
+})
+
+test('task-09 tombstone 拒 / priorRounds 三轮累积 / repo_ambiguous_for_branch', async () => {
+  const f = fixture()
+  try {
+    const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r1.ok, true, r1.errors.join('|'))
+    writeOwnF(f, { ...readOwnF(f), roundSeq: 2, deliveryRoundId: 'r2-abcdef13' })
+    writeFileSync(join(f.wtPath, 'src', 'app.js'), 'app v3\n')
+    const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r2.ok, true, r2.errors.join('|'))
+    writeOwnF(f, { ...readOwnF(f), roundSeq: 3, deliveryRoundId: 'r3-abcdef14' })
+    writeFileSync(join(f.wtPath, 'src', 'app.js'), 'app v4\n')
+    const r3 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r3.ok, true, r3.errors.join('|'))
+    const int = readMbF(f).branches[0].integrated[0]
+    assert.equal(int.deliveryRoundId, 'r3-abcdef14')
+    assert.deepEqual(int.priorRounds.map((x) => x.deliveryRoundId), ['r2-abcdef13', 'r1-abcdef12'])
+    const mbT = readMbF(f)
+    mbT.branches[0].integrated = []
+    mbT.branches[0].revertedChild = [{ childId: 'C', deliveryRoundId: 'r3-abcdef14', from: null, priorRounds: [], to: null, revertedRounds: 0, at: 'x' }]
+    writeMbF(f, mbT)
+    const rt = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(rt.ok, false)
+    assert.equal(rt.error, 'reverted_round_requires_reinstate')
+    const mbAmb = readMbF(f)
+    mbAmb.branches.push({ repo: 'other', name: BR, base: f.base, tip: f.base, createdAt: 'x', baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [], revertedChild: [], lastMerge: null })
+    writeMbF(f, mbAmb)
+    const ra = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(ra.ok, false)
+    assert.equal(ra.error, 'repo_ambiguous_for_branch')
+  } finally { f.cleanup() }
+})
+
+function commitEdit(R, startCommit, parent, edits, message) {
+  const tmpIdx = join(tmpdir(), `t13-idx-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+  const env = { GIT_INDEX_FILE: tmpIdx }
+  try {
+    out(R, ['read-tree', startCommit], { env })
+    for (const [p, e] of Object.entries(edits || {})) {
+      if (e === null) { git(R, ['update-index', '--force-remove', p], { env, allowFail: true }); continue }
+      const content = typeof e === 'string' ? e : (e.content ?? '')
+      const mode = typeof e === 'string' ? '100644' : (e.mode || '100644')
+      const blob = out(R, ['hash-object', '-w', '--stdin'], { extra: { input: content } })
+      out(R, ['update-index', '--add', '--cacheinfo', `${mode},${blob},${p}`], { env })
+    }
+    const tree = out(R, ['write-tree'], { env })
+    return out(R, ['commit-tree', tree, '-p', parent], { extra: { input: message } })
+  } finally { try { rmSync(tmpIdx, { force: true }) } catch { /* ignore */ } }
+}
+
+test('task-13 崩溃恢复负例：unresolved / content_mismatch（假锚点·祖先不符·类型 T·删除面重现）', async () => {
+  // unresolved：无任何双锚命中
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true, first.errors.join('|'))
+      const plain = commitEdit(f.R, first.commit, f.base, {}, 'plain commit no anchor')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, plain, first.commit])
+      const mb = readMbF(f); mb.branches[0].integrated = []; mb.branches[0].tip = plain; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_unresolved')
+    } finally { f.cleanup() }
+  }
+  const anchorMsg = `feat(master): C L1 integrate → ${BR}（deliveryRoundId r1-abcdef12；change ${CHILD}）`
+  // content_mismatch：候选锚点变更集合与交付集合不符
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true, first.errors.join('|'))
+      const baseTree = out(f.R, ['rev-parse', `${f.base}^{tree}`])
+      const fake = out(f.R, ['commit-tree', baseTree, '-p', f.base], { extra: { input: anchorMsg } })
+      const tip = commitEdit(f.R, first.commit, fake, {}, 'plain top')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, tip, first.commit])
+      const mb = readMbF(f); mb.branches[0].integrated = []; mb.branches[0].tip = tip; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_content_mismatch')
+    } finally { f.cleanup() }
+  }
+  // 祖先不符：候选只在第二父侧（非 first-parent 链）
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true, first.errors.join('|'))
+      const side = commitEdit(f.R, f.base, f.base, { 'side.txt': 'x\n' }, anchorMsg)
+      const plainLine = commitEdit(f.R, first.commit, f.base, {}, 'mainline plain')
+      const mergeTree = out(f.R, ['rev-parse', `${first.commit}^{tree}`])
+      const mergeTip = out(f.R, ['commit-tree', mergeTree, '-p', plainLine, '-p', side], { extra: { input: 'merge tip' } })
+      git(f.R, ['update-ref', `refs/heads/${BR}`, mergeTip, first.commit])
+      const mb = readMbF(f); mb.branches[0].integrated = []; mb.branches[0].tip = mergeTip; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_content_mismatch')
+    } finally { f.cleanup() }
+  }
+  // 真实内容篡改：候选同路径集但文件内容不同
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true, first.errors.join('|'))
+      const fake = commitEdit(f.R, first.commit, f.base, { 'src/app.js': 'tampered\n' }, anchorMsg)
+      const tip = commitEdit(f.R, first.commit, fake, {}, 'plain top')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, tip, first.commit])
+      const mb = readMbF(f); mb.branches[0].integrated = []; mb.branches[0].tip = tip; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_content_mismatch')
+    } finally { f.cleanup() }
+  }
+  // 类型 T 候选
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true, first.errors.join('|'))
+      const fake = commitEdit(f.R, first.commit, f.base, { 'src/app.js': { mode: '120000', content: 'target' } }, anchorMsg)
+      const tip = commitEdit(f.R, first.commit, fake, {}, 'plain top')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, tip, first.commit])
+      const mb = readMbF(f); mb.branches[0].integrated = []; mb.branches[0].tip = tip; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_content_mismatch')
+    } finally { f.cleanup() }
+  }
+  // 删除面在工作树重新出现（交付集合与候选集合不符）
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true, first.errors.join('|'))
+      writeFileSync(join(f.wtPath, 'src', 'old.js'), 'old\n')
+      const mb = readMbF(f); mb.branches[0].integrated = []; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_content_mismatch')
+    } finally { f.cleanup() }
+  }
+})
+
+test('task-13 崩溃恢复 Git blob 语义正例：.gitattributes eol/binary/ident + 重命名 + 特殊字符 -z', async () => {
+  const f = fixture({
+    baseFiles: {
+      '.gitattributes': '*.dat text eol=crlf\n*.bin binary\n*.ident ident\n',
+      'script.dat': 'a\nb\n',
+      'data.bin': Buffer.from([0, 1, 2, 10, 255]),
+      'note.ident': '$Id$\n',
+      'oldname.txt': 'move me\n',
+    },
+  })
+  try {
+    writeFileSync(join(f.wtPath, 'script.dat'), 'a\r\nb changed\r\n')
+    writeFileSync(join(f.wtPath, 'data.bin'), Buffer.from([0, 1, 3, 10, 255]))
+    writeFileSync(join(f.wtPath, 'note.ident'), '$Id$\nupdated\n')
+    git(f.wtPath, ['mv', 'oldname.txt', 'newname.txt'])
+    mkdirSync(join(f.wtPath, 'sp ace'), { recursive: true })
+    writeFileSync(join(f.wtPath, 'sp ace', '中文.txt'), 'special\n')
+    const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(first.ok, true, first.errors.join('|'))
+    const mb = readMbF(f); mb.branches[0].integrated = []; writeMbF(f, mb)
+    const rec = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(rec.ok, true, rec.errors.join('|'))
+    assert.equal(rec.noop, 'recovered_ledger')
+    assert.equal(rec.commit, first.commit)
+    assert.equal(rec.integrated.recovered, true)
+  } finally { f.cleanup() }
+})
+
+test('task-13 apply 防御与错误码：ownership_project_missing / integrated_anchor_orphaned / empty_patch_anomaly / integrated_ledger_write_failed / conflict hint / round_changed', async () => {
+  {
+    const f = fixture()
+    try {
+      writeOwnF(f, { project: '', parentId: PARENT, childId: 'C', roundState: 'delivered', deliveryRoundId: 'r1-abcdef12' })
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'ownership_project_missing')
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const first = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(first.ok, true)
+      const mb = readMbF(f); mb.branches[0].integrated[0].commit = '0'.repeat(40); writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_anchor_orphaned')
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: { ...f.ctx, testHooks: { buildWorktreePatch: () => ({ patchPath: null, tmpDir: null }) } } })
+      assert.equal(r.ok, false); assert.equal(r.error, 'empty_patch_anomaly')
+      assert.equal(readMbF(f).branches[0].integrated.length, 0)
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: { ...f.ctx, testHooks: { writeMasterBranch: () => { const e = new Error('disk full'); e.code = 'EIO'; throw e } } } })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_ledger_write_failed')
+      assert.ok(r.commit, '回执保留已推进 commit')
+      assert.equal(out(f.R, ['rev-parse', BR]), r.commit, 'git 已推进不回滚')
+      assert.equal(readMbF(f).branches[0].integrated.length, 0, '账本未写')
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      // 历史存在单锚 L1 integrate 提交（无双锚 deliveryRoundId），且兄弟改同文件制造冲突
+      const oneAnchor = out(f.R, ['commit-tree', out(f.R, ['rev-parse', `${f.base}^{tree}`]), '-p', f.base], { extra: { input: `feat(master): C L1 integrate → ${BR}` } })
+      const sibling = commitEdit(f.R, oneAnchor, oneAnchor, { 'src/app.js': 'sibling edit\n' }, 'sibling conflict')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, sibling, f.base])
+      const mb = readMbF(f); mb.branches[0].tip = sibling; writeMbF(f, mb)
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false)
+      assert.equal(r.error, 'target_branch_apply_conflict')
+      assert.equal(r.hint, 'possible_recovered_apply')
+    } finally { f.cleanup() }
+  }
+  {
+    const f = fixture()
+    try {
+      const { resolveLockPath } = await import('../src/delivery-lock.js')
+      const os = await import('node:os')
+      const fs = await import('node:fs')
+      const lockPath = resolveLockPath({ kind: 'master', project: 'p', key: PARENT, specBase: f.specBase })
+      fs.mkdirSync(dirname(lockPath), { recursive: true })
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, host: os.hostname(), session: null, startedAt: new Date().toISOString(), purpose: 'test-hold', nonce: 'x' }))
+      const pending = applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      const mainLock = join(f.R, '.sillyspec', '.runtime', 'main-repo.lock')
+      const deadline = Date.now() + 8000
+      while (!existsSync(mainLock) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+      writeOwnF(f, { ...readOwnF(f), roundSeq: 2, deliveryRoundId: 'r2-abcdef13' })
+      try { fs.unlinkSync(lockPath) } catch { /* ignore */ }
+      const r = await pending
+      assert.equal(r.ok, false); assert.equal(r.error, 'round_changed_during_apply')
+    } finally { f.cleanup() }
+  }
 })

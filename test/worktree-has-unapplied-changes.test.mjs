@@ -388,6 +388,30 @@ console.log('--- ⑲ 对照：分支领先未 merge（主仓后改同文件）�
   cleanup(d)
 }
 
+console.log('--- ⑳ 集成分支已 apply 短路（driven delivered + parent integrated 同轮次）→ false integrated to ---')
+{
+  const d = setupRepo(); const base = rev('git rev-parse HEAD', d); const wtDir = makeWorktree(d)
+  fs.writeFileSync(path.join(wtDir, 'a.txt'), 'wt-a\n')
+  sh('git add -A && git commit -m deliver', wtDir)
+  writeMeta(wtDir, base)
+  const ownDir = path.join(d, '.sillyspec', 'changes', 'tc')
+  fs.mkdirSync(ownDir, { recursive: true })
+  fs.writeFileSync(path.join(ownDir, 'master-ownership.json'), JSON.stringify({
+    schemaVersion: 1, project: 'p', parentId: 'p1', childId: 'C', publishedRevision: 1, roundSeq: 1,
+    roundState: 'delivered', deliveryRoundId: 'r1-abcdef12',
+  }))
+  const pdir = path.join(d, '.sillyspec', 'changes', 'p1')
+  fs.mkdirSync(pdir, { recursive: true })
+  fs.writeFileSync(path.join(pdir, 'master-branch.json'), JSON.stringify({
+    schemaVersion: 1, parent: 'p1',
+    branches: [{ repo: 'main', name: 'sillyspec/master/p1', integrated: [{ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: 'x' }] }],
+  }))
+  const r = hasUnapplied(d)
+  assertTrue(r.hasChanges === false, `已 apply 短路 → hasChanges:false（实际 ${r.hasChanges}）`)
+  assertTrue((r.reason || '').includes('integrated to'), `reason 含 integrated to（实际: ${r.reason}）`)
+  cleanup(d)
+}
+
 console.log(`\n${'='.repeat(50)}`)
 console.log(`✅ 通过: ${passed}  ❌ 失败: ${failed}`)
 if (failures.length > 0) { console.log('失败项:'); failures.forEach(f => console.log(`  - ${f}`)) }

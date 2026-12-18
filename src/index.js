@@ -3519,8 +3519,8 @@ SillySpec worktree — git worktree 隔离管理
 
 用法:
   sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch] [--clean-baseline]   创建隔离 worktree（--adopt-branch：收编既有同名分支为工作分支，分支现状作 baseline；--clean-baseline：跳过 dirty overlay、baselineCommit=null、屏蔽 policy adopt、与 --adopt-branch 互斥）
-  sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover] [--target-branch <branch>]   校验并应用变更到主工作区（--stash-dirty：主仓在途改动自动 stash→apply→恢复，SHA 兜底可审计；--force：越过活跃 quick 会话 guard 相交预检，overlapForced 留痕；--takeover：越过所有权护栏显式强制接管，owner 重写留痕；--target-branch：把交付以 plumbing 落到集成分支 sillyspec/master/<parentId>，不切主仓 checkout、不写主仓 index/工作区）
-  sillyspec worktree sync-base <change-name> --from <branch>  把集成分支增量 merge 进下游子包树并刷新基线（前置 baselineCommit=null；冲突保留现场非零退出；成功记 syncedFrom）
+  sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover] [--target-branch <branch>] [--repo <key>] [--expect-tip <sha>] [--expect-round <rN-xxxxxxxx>]   校验并应用变更到主工作区（--stash-dirty：主仓在途改动自动 stash→apply→恢复，SHA 兜底可审计；--force：越过活跃 quick 会话 guard 相交预检，overlapForced 留痕；--takeover：越过所有权护栏显式强制接管，owner 重写留痕；--target-branch：把交付以 plumbing 落到集成分支 sillyspec/master/<parentId>，不切主仓 checkout、不写主仓 index/工作区；--repo：多仓同名集成分支显式仓键；--expect-tip/--expect-round：锁内执行前置条件）
+  sillyspec worktree sync-base <change-name> --from <branch> [--repo <key>] [--expect-tip <sha>]  把集成分支增量 merge 进下游子包树并刷新基线（前置 baselineCommit=null；--repo 多仓同名必填；--expect-tip 锁内前置；冲突保留现场非零退出；成功记 syncedFrom）
   sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）
   sillyspec worktree diff <change-name> [--base <commit>]      查看 worktree 相对 base 的变更
   sillyspec worktree list                                      列出所有活跃 worktree
@@ -3632,6 +3632,31 @@ SillySpec worktree — git worktree 隔离管理
             targetBranch = tbVal;
           }
 
+          // 解析 --repo / --expect-tip / --expect-round（repo 二元组与锁内前置条件；target-branch 路径透传）
+          let repoKey = null;
+          const repoIdx = args.indexOf('--repo');
+          if (repoIdx !== -1) {
+            const rv = args[repoIdx + 1];
+            if (!rv || rv.startsWith('--')) { console.error('❌ --repo 缺少值'); process.exit(1); }
+            repoKey = rv;
+          }
+          let expectTip = null;
+          const etIdx = args.indexOf('--expect-tip');
+          if (etIdx !== -1) {
+            const ev = args[etIdx + 1];
+            if (!ev || ev.startsWith('--')) { console.error('❌ --expect-tip 缺少值'); process.exit(1); }
+            if (!/^[0-9a-f]{7,40}$/.test(String(ev))) { console.error(`❌ --expect-tip 形态非法（期望 7-40 位小写十六进制 SHA）：${ev}`); process.exit(1); }
+            expectTip = ev;
+          }
+          let expectRound = null;
+          const erIdx = args.indexOf('--expect-round');
+          if (erIdx !== -1) {
+            const ev = args[erIdx + 1];
+            if (!ev || ev.startsWith('--')) { console.error('❌ --expect-round 缺少值'); process.exit(1); }
+            if (!/^r([1-9]\d*)-[a-f0-9]{8}$/.test(String(ev))) { console.error(`❌ --expect-round 形态非法（期望 rN-xxxxxxxx）：${ev}`); process.exit(1); }
+            expectRound = ev;
+          }
+
           // 解析 --base 参数（默认 merge-base）
           let base = 'merge-base';
           const baseIdx = args.indexOf('--base');
@@ -3669,7 +3694,7 @@ SillySpec worktree — git worktree 隔离管理
           try {
             // target-branch 路径：锁与归属校验由 worktree-target-apply.js 在 applyWorktree 内自理（不在此套主仓 apply 锁/所有权护栏）
             if (targetBranch) {
-              result = await applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force, targetBranch });
+              result = await applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force, targetBranch, repoKey, expectTip, expectRound });
             } else {
               result = checkOnly
                 ? applyWorktree(wtName, { cwd: dir, checkOnly, merge, base, ctx: _applyCtx, skipOverlap, stashDirty, force })
@@ -3901,6 +3926,21 @@ SillySpec worktree — git worktree 隔离管理
             console.error('❌ --from <branch> 必填（集成分支 sillyspec/master/<parentId>）');
             process.exit(1);
           }
+          let sbRepoKey = null;
+          const sbRepoIdx = filteredArgs.indexOf('--repo');
+          if (sbRepoIdx !== -1) {
+            const rv = filteredArgs[sbRepoIdx + 1];
+            if (!rv || String(rv).startsWith('--')) { console.error('❌ --repo 缺少值'); process.exit(1); }
+            sbRepoKey = rv;
+          }
+          let sbExpectTip = null;
+          const sbEtIdx = filteredArgs.indexOf('--expect-tip');
+          if (sbEtIdx !== -1) {
+            const ev = filteredArgs[sbEtIdx + 1];
+            if (!ev || String(ev).startsWith('--')) { console.error('❌ --expect-tip 缺少值'); process.exit(1); }
+            if (!/^[0-9a-f]{7,40}$/.test(String(ev))) { console.error(`❌ --expect-tip 形态非法（期望 7-40 位小写十六进制 SHA）：${ev}`); process.exit(1); }
+            sbExpectTip = ev;
+          }
           if (typeof wm.syncBase !== 'function') {
             console.error('❌ sync-base 尚未落地（WorktreeManager.syncBase 不可用）');
             process.exit(1);
@@ -3908,9 +3948,17 @@ SillySpec worktree — git worktree 隔离管理
           let syncRes;
           try {
             const _sbSync = (await import('./progress.js')).resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec');
-            syncRes = wm.syncBase(wtName, { from: fromBranch, specBase: _sbSync });
+            const { withMainRepoLock } = await import('./worktree-apply.js');
+            const sbParent = String(fromBranch).slice('sillyspec/master/'.length).split('/')[0] || wtName;
+            syncRes = await withMainRepoLock(dir, sbParent, 'worktree-sync-base', () => wm.syncBase(wtName, { from: fromBranch, specBase: _sbSync, repoKey: sbRepoKey, expectTip: sbExpectTip }));
           } catch (e) {
-            console.error(`❌ sync-base 失败：${e.message}`);
+            if (json) {
+              console.log(JSON.stringify({
+                ok: false, merged: false, conflicts: [], code: e && e.code ? e.code : 'sync_base_failed',
+                error: e && e.message ? e.message : String(e),
+                ...(e && e.expected !== undefined ? { expected: e.expected, actual: e.actual } : {}),
+              }, null, 2));
+            } else console.error(`❌ sync-base 失败：${e.message}`);
             process.exit(1);
           }
           if (json) {
@@ -4088,12 +4136,15 @@ SillySpec worktree — git worktree 隔离管理
         }
         case 'doctor': {
           const fixFlag = args.includes('--fix');
+          const doctorJson = args.includes('--json');
           const staleIdx = args.indexOf('--stale-hours');
           const staleHours = staleIdx !== -1 && args[staleIdx + 1] ? parseInt(args[staleIdx + 1], 10) : 24;
           const changeIdx = args.indexOf('--change');
           const changeName = changeIdx !== -1 && args[changeIdx + 1] && !String(args[changeIdx + 1]).startsWith("--") ? args[changeIdx + 1] : null;
           const diag = await wm.doctor({ fix: fixFlag, staleHours, changeName });
-          if (diag.issues.length === 0) {
+          if (doctorJson) {
+            process.stdout.write(JSON.stringify({ issues: diag.issues, fixed: diag.fixed, unfixable: diag.unfixable }, null, 2) + '\n');
+          } else if (diag.issues.length === 0) {
             console.log('✅ worktree 健康检查通过，无异常');
           } else {
             console.log(`🔍 发现 ${diag.issues.length} 个问题：\n`);

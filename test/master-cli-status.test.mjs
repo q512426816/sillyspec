@@ -365,3 +365,60 @@ test('warnings 自有码：binding_evidence_by_attest（attest 绑定出现）',
     assert.ok(snap.warnings.includes('binding_evidence_by_attest'), JSON.stringify(snap.warnings))
   } finally { cleanup(repo) }
 })
+
+test('task-11 快照增量：children required/reverted/revertedAt + integrationBranches.revertedChild + lifecycle cancelled + joint stale_round', async () => {
+  const repo = initRepo()
+  try {
+    const ch = [
+      { id: 'c-a', dir: '2026-12-10-a-a' },
+      { id: 'c-b', dir: '2026-12-10-b-b' },
+    ]
+    const pdir = writeParent(repo, { children: ch })
+    writeChild(repo, PARENT, ch[0], { roundState: 'delivered', roundId: 'r1-aaaaaaaa', roundSeq: 1 })
+    writeChild(repo, PARENT, ch[1], { roundState: 'delivered', roundId: 'r1-bbbbbbbb', roundSeq: 1 })
+    const m = JSON.parse(readFileSync(join(pdir, 'master.json'), 'utf8'))
+    m.active.children[1].required = false
+    writeFileSync(join(pdir, 'master.json'), JSON.stringify(m, null, 2))
+    writeFileSync(join(pdir, 'master-branch.json'), JSON.stringify({
+      schemaVersion: 1, parent: PARENT,
+      branches: [{
+        repo: 'main', name: 'sillyspec/master/' + PARENT, base: 'a'.repeat(40), tip: 'a'.repeat(40), createdAt: '2026-12-16T00:00:00.000Z',
+        baseBindings: [], baseHistory: [], integrated: [],
+        revertedChild: [{ childId: 'c-a', deliveryRoundId: 'r1-aaaaaaaa', from: null, priorRounds: [], to: null, revertedRounds: 0, at: '2026-12-18T01:02:03.000Z' }],
+      }],
+    }, null, 2))
+    let snap = await buildMasterSnapshot({ cwd: repo.cwd, specBase: repo.specBase })
+    const a = snap.children.find((c) => c.id === 'c-a')
+    const b = snap.children.find((c) => c.id === 'c-b')
+    assert.equal(a.required, true)
+    assert.equal(b.required, false)
+    assert.equal(a.reverted, true)
+    assert.equal(a.revertedAt, '2026-12-18T01:02:03.000Z')
+    assert.equal(snap.integrationBranches[0].revertedChild.length, 1)
+    // joint stale_round：childDeliveries 旧轮次（digest/revision 仍匹配）
+    writeFileSync(join(pdir, 'joint-acceptance.json'), JSON.stringify({
+      schemaVersion: 1, project: PROJECT, parentId: PARENT,
+      current: {
+        revision: 1, digest: DIGEST,
+        verdict: { ok: true, status: 'accepted', requiredChildren: 1, deliveredChildren: 1 },
+        parentQaRef: 'qa.json', parentQaSha256: 'a'.repeat(64),
+        acceptanceReportRefs: [{ path: 'report.md', sha256: 'a'.repeat(64) }],
+        childDeliveries: [
+          { childId: 'c-a', childDir: ch[0].dir, lane: a.lane, deliveryRoundId: 'r0-aaaaaaaa', evidenceRefs: [{ path: 'e.md', sha256: 'a'.repeat(64) }] },
+        ],
+      },
+      history: [],
+    }))
+    snap = await buildMasterSnapshot({ cwd: repo.cwd, specBase: repo.specBase })
+    assert.deepEqual(snap.joint, { valid: false, reason: 'stale_round' })
+    // cancelled lifecycle + codeAvailable=false
+    const ownPath = join(repo.specBase, 'changes', ch[0].dir, 'master-ownership.json')
+    const own = JSON.parse(readFileSync(ownPath, 'utf8'))
+    own.roundState = 'cancelled'
+    writeFileSync(ownPath, JSON.stringify(own, null, 2))
+    snap = await buildMasterSnapshot({ cwd: repo.cwd, specBase: repo.specBase })
+    const a2 = snap.children.find((c) => c.id === 'c-a')
+    assert.equal(a2.lifecycle, 'cancelled')
+    assert.equal(a2.codeAvailable, false)
+  } finally { cleanup(repo) }
+})

@@ -15,7 +15,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, lstatSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import { WorktreeManager } from '../src/worktree.js';
 import { provisionDeps } from '../src/worktree-deps.js';
@@ -274,6 +274,85 @@ console.log('\n--- 5. in-place：mode=in-place-fallback 也检查 deps（不再�
   const ip = diag.issues.find(i => i.name === 'ipA' && i.type === 'deps-failed');
   assert(!!ip,
     `in-place 也报 deps-failed（909 守卫放宽，issues: ${diag.issues.map(i => `${i.name}:${i.type}`).join(',')}）`);
+}
+
+// ── 6. task-11 活跃度 stale 四类 + doctor --json 出口 ──
+console.log('\n--- 6. stale-dirty / stale-delivered-unapplied / doctor --json ---');
+{
+  const root = mkRepo();
+  const wm = new WorktreeManager({ cwd: root });
+  const dirtyWt = mkRepo();
+  writeFileSync(join(dirtyWt, 'untracked.txt'), 'dirty\n');
+  writeMeta(wm, 'dirtyA', {
+    changeName: 'dirtyA', worktreePath: dirtyWt, mode: 'worktree', branch: 'sillyspec/dirtyA',
+    baseHash: 'deadbeef', createdAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
+  });
+  const diag = await wm.doctor({ staleHours: 24, changeName: 'dirtyA' });
+  const dirtyIssue = diag.issues.find((i) => i.name === 'dirtyA' && i.type === 'stale-dirty');
+  assert(!!dirtyIssue && dirtyIssue.fixable === false, `交付面脏 → stale-dirty fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
+}
+{
+  const root = mkRepo();
+  const wm = new WorktreeManager({ cwd: root });
+  const wt = mkRepo();
+  writeMeta(wm, 'delA', {
+    changeName: 'delA', worktreePath: wt, mode: 'worktree', branch: 'sillyspec/delA',
+    baseHash: 'deadbeef', createdAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
+  });
+  const cdir = join(root, '.sillyspec', 'changes', 'delA');
+  mkdirSync(cdir, { recursive: true });
+  writeFileSync(join(cdir, 'master-ownership.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: 'p1', childId: 'C', publishedRevision: 1, roundSeq: 1, roundState: 'delivered', deliveryRoundId: 'r1-abcdef12' }));
+  const pdir = join(root, '.sillyspec', 'changes', 'p1');
+  mkdirSync(pdir, { recursive: true });
+  writeFileSync(join(pdir, 'master-branch.json'), JSON.stringify({ schemaVersion: 1, parent: 'p1', branches: [{ repo: 'main', name: 'sillyspec/master/p1', integrated: [] }] }));
+  const diag = await wm.doctor({ staleHours: 24, changeName: 'delA' });
+  const issue = diag.issues.find((i) => i.name === 'delA' && i.type === 'stale-delivered-unapplied');
+  assert(!!issue && issue.fixable === false, `delivered 未集成 → stale-delivered-unapplied fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
+  assert(!diag.fixed.some((x) => String(x).includes('delA')), 'delivered 未 apply 树 blocked 不被自动清理');
+  const cli = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'index.js'), '--dir', root, 'worktree', 'doctor', '--change', 'delA', '--json'], { cwd: root, encoding: 'utf8', env: { ...process.env, SILLYSPEC_SESSION_ID: 'doctor-test' } });
+  let json = null
+  try { json = JSON.parse(cli.stdout) } catch { /* 留给断言 */ }
+  assert(json && Array.isArray(json.issues) && Array.isArray(json.fixed) && Array.isArray(json.unfixable) && !('exitCode' in json), `doctor --json 输出 {issues,fixed,unfixable} 不含 exitCode（stdout=${String(cli.stdout).slice(0,120)}）`)
+}
+
+// ── 7. task-14 stale-active / 可 fix stale 清理 / delivered 未 apply 保护 ──
+console.log('\n--- 7. stale-active / 可 fix stale cleaned / delivered 未 apply blocked ---');
+{
+  const root = mkRepo();
+  const wm = new WorktreeManager({ cwd: root });
+  const wt = mkRepo();
+  writeMeta(wm, 'actA', {
+    changeName: 'actA', worktreePath: wt, mode: 'worktree', branch: 'sillyspec/actA',
+    baseHash: 'deadbeef', createdAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
+  });
+  const { ProgressManager } = await import('../src/progress.js');
+  const pm = new ProgressManager({ specDir: join(root, '.sillyspec') });
+  await pm.init(root);
+  await pm.initChange(root, 'actA');
+  const prog = await pm.read(root, 'actA');
+  prog.currentChange = 'actA';
+  prog.stages = { brainstorm: { status: 'in-progress', startedAt: 'x', completedAt: null, steps: [] } };
+  await pm._write(root, prog, 'actA');
+  const diag = await wm.doctor({ staleHours: 24, changeName: 'actA' });
+  const issue = diag.issues.find((i) => i.name === 'actA' && i.type === 'stale-active');
+  assert(!!issue && issue.fixable === false, `in-progress 心跳 → stale-active fixable=false（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
+}
+{
+  const root = mkRepo();
+  const wm = new WorktreeManager({ cwd: root });
+  const wtDir = join(wm.worktreeBase, 'cleanA');
+  mkdirSync(join(root, '.sillyspec', '.runtime', 'worktrees'), { recursive: true });
+  execSync(`git worktree add -q -b sillyspec/cleanA "${wtDir}"`, { cwd: root, stdio: 'ignore' });
+  writeMeta(wm, 'cleanA', {
+    changeName: 'cleanA', worktreePath: wtDir, mode: 'worktree', branch: 'sillyspec/cleanA',
+    baseHash: execSync('git rev-parse HEAD', { cwd: root, encoding: 'utf8' }).trim(),
+    createdAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
+  });
+  const diag = await wm.doctor({ staleHours: 24, changeName: 'cleanA' });
+  const staleIssue = diag.issues.find((i) => i.name === 'cleanA' && i.type === 'stale' && i.fixable === true);
+  assert(!!staleIssue, `全 negatives → stale fixable=true（issues: ${diag.issues.map(i=>i.name+':'+i.type).join(',')}）`);
+  const fixedDiag = await wm.doctor({ fix: true, staleHours: 24, changeName: 'cleanA' });
+  assert(fixedDiag.fixed.some((x) => String(x).includes('cleaned stale: cleanA')), `stale --fix → cleaned（fixed: ${fixedDiag.fixed.join(',')}；unfixable: ${fixedDiag.unfixable.join(',')}）`);
 }
 
 cleanup();

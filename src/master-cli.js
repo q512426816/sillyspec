@@ -16,13 +16,14 @@ import { createHash } from 'node:crypto'
 import { git, gitQuiet } from './git-helper.js'
 import { resolveSpecDir, assertSafeChangeName } from './run/shared.js'
 import { runMasterAdmission } from './run/gates.js'
-import { inspectMaster, isChildBrainstormIncomplete, childDeliveryTerminalGuard } from './master-status.js'
+import { inspectMaster, isChildBrainstormIncomplete, childDeliveryTerminalGuard, validateJointRecord, ROUND_ID_RE } from './master-status.js'
 import { dependencyAppliesToStage, resolveCanonicalProjectIdentity } from './delivery-canonical.js'
 import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
 import { withMainRepoLock } from './worktree-apply.js'
 import { WorktreeManager } from './worktree.js'
 import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
 import { masterBranchPath, loadMasterBranch, writeMasterBranch, syncMain, mergeToMain, dropBranch, syncChildrenBases } from './master-branch-ops.js'
+import { cancelChild, revertChild, reinstateChild, revertMerge } from './master-lifecycle-ops.js'
 
 /** 集成分支物理名命名空间（D-002@v3；供 T2 复用）。 */
 export const MASTER_INTEGRATION_PREFIX = 'sillyspec/master/'
@@ -31,8 +32,6 @@ export const MASTER_INTEGRATION_PREFIX = 'sillyspec/master/'
 export function integrationBranchName(parentId) {
   return `${MASTER_INTEGRATION_PREFIX}${parentId}`
 }
-
-const ROUND_ID_RE = /^r(\d+)-[0-9a-f]{8}$/
 
 function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v) }
 
@@ -350,7 +349,7 @@ function evaluateCodeAvailability({ child, childrenById, active, specBase, repoR
   // C 当前轮次有效（delivered → 有效轮次；未交付 → 非骨架且未失效）
   const selfValid = child.roundState === 'delivered'
     ? (ROUND_ID_RE.test(String(child.deliveryRoundId ?? '')) && child.identityOk !== false)
-    : (child.roundState !== 'invalidated' && !isChildBrainstormIncomplete(child))
+    : (child.roundState !== 'invalidated' && child.roundState !== 'cancelled' && !isChildBrainstormIncomplete(child))
   if (!selfValid) {
     detail.diagnostics.push(`self_round_invalid:${child.roundState ?? 'none'}`)
     return { codeAvailable: false, detail, warnings }
@@ -410,7 +409,7 @@ function evaluateCodeAvailability({ child, childrenById, active, specBase, repoR
   return { codeAvailable: allOk, detail: allOk ? detail : { ...detail, by: null }, warnings }
 }
 
-/** 构建 `master status --json` 快照（契约 master-status-json v1；只读、无副作用）。 */
+/** 构建 `master status --json` 快照（契约 master-status-json v1；只读、无副作用；v1 增量字段：children[].required/reverted/revertedAt、integrationBranches[].revertedChild（2026-12-18））。 */
 export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {}) {
   if (!cwd || !specBase) throw new Error('buildMasterSnapshot 需要 cwd/specBase')
   const parent = resolveParentId({ explicit: parentId, specBase })
@@ -480,12 +479,20 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       behindMain,
       diverged,
       integrated: Array.isArray(b.integrated) ? b.integrated : [],
+      revertedChild: Array.isArray(b.revertedChild) ? b.revertedChild : [],
       baseBindings: Array.isArray(b.baseBindings) ? b.baseBindings : [],
       lastMerge: b.lastMerge ?? null,
     })
   }
 
   const childrenById = new Map(summary.children.map((c) => [c.childId, c]))
+  const revertedByChildRound = new Map()
+  for (const b of branchEntries) {
+    for (const r of (Array.isArray(b?.revertedChild) ? b.revertedChild : [])) {
+      if (!r || !r.childId || !r.deliveryRoundId || r.reinstatedAt) continue
+      revertedByChildRound.set(`${r.childId}|${r.deliveryRoundId}`, r.at || null)
+    }
+  }
   const children = []
   const ready = []
   const readyForExecute = []
@@ -496,13 +503,15 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     const eGate = await runMasterAdmission({ cwd, specBase, changeName: c.dir, action: 'child-deliver', phase: 'execute' })
     const bReasons = Array.isArray(bGate.reasons) ? [...bGate.reasons] : []
     const eReasons = Array.isArray(eGate.reasons) ? [...eGate.reasons] : []
-    // lifecycle（互斥；顺序 archived > frozen > invalidated > delivered > skeleton > in_progress）
+    // lifecycle（互斥；顺序 archived > frozen > cancelled > invalidated > delivered > skeleton > in_progress）
     const guard = childDeliveryTerminalGuard(specBase, c.dir)
     let lifecycle
     if ((c.archivedExists && !c.activeExists) || (guard.frozen && guard.code === 'child_delivery_frozen_parent_archived')) {
       lifecycle = 'archived'
     } else if ((guard.frozen && ['parent_unresolved', 'parent_joint_unreadable'].includes(guard.code)) || bReasons.some((r) => String(r).startsWith('delivery_freeze:'))) {
       lifecycle = 'frozen'
+    } else if (c.roundState === 'cancelled') {
+      lifecycle = 'cancelled'
     } else if (c.roundState === 'invalidated') {
       lifecycle = 'invalidated'
     } else if (c.roundState === 'delivered' && ROUND_ID_RE.test(String(c.deliveryRoundId ?? '')) && c.identityOk !== false) {
@@ -533,6 +542,9 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     const dependsOn = (Array.isArray(active?.dependencies) ? active.dependencies : [])
       .filter((d) => childOwnerOfNode(active, d.to) === c.childId)
       .map((d) => childOwnerOfNode(active, d.from) || String(d.from ?? ''))
+    const revKey = c.deliveryRoundId ? `${c.childId}|${c.deliveryRoundId}` : null
+    const reverted = Boolean(revKey && revertedByChildRound.has(revKey))
+    const revertedAt = reverted ? (revertedByChildRound.get(revKey) ?? null) : null
     children.push({
       id: c.childId,
       dir: c.dir,
@@ -542,6 +554,9 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       progress: c.progress ? { currentStage: c.progress.currentStage, stages: c.progress.stages } : null,
       delivered: Boolean(c.delivered),
       deliveryRoundId: c.deliveryRoundId ?? null,
+      required: c.required !== false,
+      reverted,
+      revertedAt,
       codeAvailable: Boolean(ca.codeAvailable),
       codeAvailableDetail: ca.detail,
       blockers: Array.isArray(c.blockers) ? c.blockers : [],
@@ -549,12 +564,17 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     })
   }
 
-  // joint（只读 present / validity）
+  // joint（只读 present / validity）：轮次失效（joint_round_* 全族）单独标 stale_round，其他原因保持原口径
   const jointRaw = summary.joint
+  const jointReasons = jointRaw && jointRaw.current && !jointRaw.corrupted && jointRaw.raw
+    ? validateJointRecord(jointRaw.raw, summary, { parentId: parent })
+    : []
+  const jointRoundOnly = jointReasons.length > 0 && jointReasons.every((r) => /^joint_round_(?:stale|not_delivered):/.test(String(r)))
   let joint
   if (!jointRaw || !jointRaw.exists) joint = { valid: false, reason: 'missing' }
   else if (jointRaw.corrupted) joint = { valid: false, reason: 'corrupted' }
   else if (!jointRaw.current) joint = { valid: false, reason: 'missing' }
+  else if (jointRoundOnly) joint = { valid: false, reason: 'stale_round' }
   else if (!summary.jointCurrentValid) joint = { valid: false, reason: 'stale' }
   else joint = { valid: true }
 
@@ -1332,6 +1352,32 @@ function parseMasterArgs(args) {
       out.flags.attestAnswer = v; i++; continue
     }
     if (a === '--force') { out.flags.force = true; continue }
+    if (a === '--all-repos') { out.flags.allRepos = true; continue }
+    if (a === '--expect-tip' || a === '--expect-main-head') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push(`${a} 缺少值`); break }
+      if (!/^[0-9a-f]{7,40}$/.test(String(v))) { out.errors.push(`${a} 形态非法（期望 7-40 位小写十六进制 SHA）：${v}`); break }
+      if (a === '--expect-tip') out.flags.expectTip = v
+      else out.flags.expectMainHead = v
+      i++; continue
+    }
+    if (a === '--expect-round') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--expect-round 缺少值'); break }
+      if (!ROUND_ID_RE.test(String(v))) { out.errors.push(`--expect-round 形态非法（期望 rN-xxxxxxxx）：${v}`); break }
+      out.flags.expectRound = v; i++; continue
+    }
+    if (a === '--reason') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--reason 缺少值'); break }
+      out.flags.reason = v; i++; continue
+    }
+    if (a === '--commit') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--commit 缺少值'); break }
+      if (!/^[0-9a-f]{7,40}$/.test(String(v))) { out.errors.push(`--commit 形态非法（期望 7-40 位小写十六进制 SHA）：${v}`); break }
+      out.flags.commit = v; i++; continue
+    }
     if (a === '--child') {
       const v = args[i + 1]
       if (!v || v.startsWith('-')) { out.errors.push('--child 缺少值'); break }
@@ -1394,15 +1440,43 @@ async function branchOpsCommand(sub, args, ctx) {
   const specBase = ctx.specBase
   let parentId
   try { parentId = parsed.change || resolveParentId({ explicit: null, specBase }) } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  const flags = parsed.flags
+  const repoKeysFromLedger = () => {
+    const mb = loadMasterBranch(join(specBase, 'changes', parentId), parentId)
+    return [...new Set((Array.isArray(mb.branches) ? mb.branches : []).map((b) => b && typeof b.repo === 'string' ? b.repo : null).filter(Boolean))]
+  }
+  let repoKeys = []
+  let scopeError = null
+  if (sub === 'sync-main') {
+    if (flags.repo && flags.allRepos) scopeError = { repo: flags.repo || null, code: 'repo_scope_required', message: '--repo 与 --all-repos 不可同时使用' }
+    else if (flags.repo) repoKeys = [flags.repo]
+    else if (flags.allRepos) {
+      try {
+        repoKeys = repoKeysFromLedger()
+        if (repoKeys.length === 0) scopeError = { repo: null, code: 'integration_branch_missing', message: 'master-branch.json 无分支记录，--all-repos 无可执行仓' }
+      } catch (e) { scopeError = { repo: null, code: e.code || 'master_branch_corrupted', message: e.message } }
+    } else scopeError = { repo: null, code: 'repo_scope_required', message: 'sync-main 需显式 --repo <key> 或 --all-repos' }
+  } else {
+    if (flags.allRepos) scopeError = { repo: flags.repo || null, code: 'repo_scope_all_forbidden', message: `${sub} 不接受 --all-repos，请逐仓指定 --repo <key>` }
+    else if (!flags.repo) scopeError = { repo: null, code: 'repo_scope_required', message: `${sub} 需显式 --repo <key>` }
+    else repoKeys = [flags.repo]
+  }
+  if (!scopeError && (flags.expectTip || flags.expectMainHead) && repoKeys.length > 1) {
+    scopeError = { repo: null, code: 'precondition_requires_single_repo', message: '--expect-tip/--expect-main-head 与多仓同用非法，请逐仓调用' }
+  }
   let result
-  try {
-    if (sub === 'sync-main') result = await syncMain({ cwd: ctx.dir, specBase, parentId, repoKey: parsed.flags.repo || null })
-    else if (sub === 'merge-to-main') result = await mergeToMain({ cwd: ctx.dir, specBase, parentId, repoKey: parsed.flags.repo || null })
-    else if (sub === 'drop') result = await dropBranch({ cwd: ctx.dir, specBase, parentId, repoKey: parsed.flags.repo || null, force: Boolean(parsed.flags.force) })
-    else { console.error(`❌ 未知 master branch 子命令：${sub}`); return 1 }
-  } catch (e) {
-    console.error(`❌ master branch ${sub} 失败：${e && e.message ? e.message : e}`)
-    return 1
+  if (scopeError) {
+    result = { ok: false, repos: repoKeys, branches: [], merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], dropped: [], refused: [], errors: [scopeError], warnings: [] }
+  } else {
+    try {
+      if (sub === 'sync-main') result = await syncMain({ cwd: ctx.dir, specBase, parentId, repoKeys, expectTip: flags.expectTip || null })
+      else if (sub === 'merge-to-main') result = await mergeToMain({ cwd: ctx.dir, specBase, parentId, repoKeys, expectTip: flags.expectTip || null, expectMainHead: flags.expectMainHead || null })
+      else if (sub === 'drop') result = await dropBranch({ cwd: ctx.dir, specBase, parentId, repoKeys, force: Boolean(flags.force), expectTip: flags.expectTip || null })
+      else { console.error(`❌ 未知 master branch 子命令：${sub}`); return 1 }
+    } catch (e) {
+      console.error(`❌ master branch ${sub} 失败：${e && e.message ? e.message : e}`)
+      return 1
+    }
   }
   const asJson = parsed.json || ctx.json === true
   if (asJson) {
@@ -1412,18 +1486,96 @@ async function branchOpsCommand(sub, args, ctx) {
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   } else if (sub === 'merge-to-main') {
-    for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}`)
+    for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}${m.defaultBranchMode ? ` (${m.defaultBranchMode})` : ''}`)
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     if (result.mergeBaseDrifted) console.log('⚠️  mergeBaseDrifted: main HEAD 已推进（相对 joint-acceptance 记录）——须重 sync-main + 重跑联验（T17）')
     for (const p of result.partialMerge || []) console.log(`   partialMerge ${p.repo}: ${p.status}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   } else if (sub === 'drop') {
-    for (const d of result.dropped || []) console.log(`✅ dropped ${d.repo}${d.tag ? ` (tag ${d.tag})` : ''}`)
+    for (const d of result.dropped || []) console.log(`✅ dropped ${d.repo}${d.tag ? ` (tag ${d.tag})` : ''}${d.cleanupOnly ? '（仅清理分支，不构成 main 回退）' : ''}`)
     for (const r of result.refused || []) console.error(`🚫 refused ${r.repo}: ${r.reason}`)
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   }
   return result.ok ? 0 : 1
+}
+
+async function cancelChildCommand(args, ctx) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master cancel-child 参数错误：${e}`)
+    return 1
+  }
+  const specBase = ctx.specBase
+  const childDir = parsed.positionals[0] || null
+  if (!childDir) {
+    console.error('❌ 用法: sillyspec master cancel-child <childDir> --change <父包> --reason <文本> [--expect-round <rN-xxxxxxxx>] [--json]')
+    return 1
+  }
+  const asJson = parsed.json || ctx.json === true
+  if (!parsed.flags.reason) { console.error('❌ cancel-child 需 --reason <文本>'); return 1 }
+  let parentId
+  try { parentId = parsed.change || resolveParentId({ explicit: null, specBase }) } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  let result
+  try {
+    result = await cancelChild({ cwd: ctx.dir, specBase, parentId, childDir, reason: parsed.flags.reason, expectRound: parsed.flags.expectRound || null })
+  } catch (e) {
+    console.error(`❌ master cancel-child 失败：${e && e.message ? e.message : e}`)
+    return 1
+  }
+  if (asJson) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  else if (result.ok) console.log(`✅ cancel-child ${result.childId}: roundState=${result.roundState}${result.deliveryRoundId ? ` deliveryRoundId=${result.deliveryRoundId}` : ''}`)
+  else console.error(`❌ [${result.code || 'error'}] ${result.error || result.code || 'cancel-child 失败'}`)
+  return result.ok ? 0 : 1
+}
+
+async function branchLifecycleCommand(bsub, args, ctx) {
+  const parsed = parseMasterArgs(args)
+  if (parsed.errors.length) {
+    for (const e of parsed.errors) console.error(`❌ master branch ${bsub} 参数错误：${e}`)
+    return 1
+  }
+  const specBase = ctx.specBase
+  const flags = parsed.flags
+  const asJson = parsed.json || ctx.json === true
+  let parentId
+  try { parentId = parsed.change || resolveParentId({ explicit: null, specBase }) } catch (e) { console.error(`❌ ${e.message}`); return 1 }
+  let scopeError = null
+  if (flags.allRepos) scopeError = { repo: flags.repo || null, code: 'repo_scope_all_forbidden', message: `${bsub} 不接受 --all-repos，请逐仓指定 --repo <key>` }
+  else if (!flags.repo) scopeError = { repo: null, code: 'repo_scope_required', message: `${bsub} 需显式 --repo <key>` }
+  if (scopeError) {
+    const result = { ok: false, repos: flags.repo ? [flags.repo] : [], errors: [scopeError] }
+    if (asJson) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+    else console.error(`❌ [${scopeError.code}] ${scopeError.message}`)
+    return 1
+  }
+  const childId = Array.isArray(flags.children) && flags.children.length > 0 ? flags.children[0] : null
+  let result
+  try {
+    if (bsub === 'revert-child') {
+      if (!childId) { console.error('❌ revert-child 需 --child <childId>'); return 1 }
+      result = await revertChild({ cwd: ctx.dir, specBase, parentId, childId, repoKey: flags.repo, expectTip: flags.expectTip || null, expectRound: flags.expectRound || null })
+    } else if (bsub === 'reinstate-child') {
+      if (!childId) { console.error('❌ reinstate-child 需 --child <childId>'); return 1 }
+      result = await reinstateChild({ cwd: ctx.dir, specBase, parentId, childId, repoKey: flags.repo, expectTip: flags.expectTip || null, expectRound: flags.expectRound || null, reason: flags.reason || null })
+    } else if (bsub === 'revert-merge') {
+      if (!flags.commit) { console.error('❌ revert-merge 需 --commit <mergeCommit>'); return 1 }
+      result = await revertMerge({ cwd: ctx.dir, specBase, parentId, repoKey: flags.repo, commit: flags.commit, expectMainHead: flags.expectMainHead || null })
+    } else { console.error(`❌ 未知 master branch 生命周期子命令：${bsub}`); return 1 }
+  } catch (e) {
+    console.error(`❌ master branch ${bsub} 失败：${e && e.message ? e.message : e}`)
+    return 1
+  }
+  if (asJson) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  else if (result && result.ok) console.log(`✅ master branch ${bsub} 完成${result.noop ? `（noop=${result.noop}）` : ''}`)
+  else {
+    if (result && (result.code || result.error)) console.error(`❌ [${result.code || 'error'}] ${result.error || result.code}`)
+    for (const e of (result && Array.isArray(result.errors) ? result.errors : [])) {
+      if (typeof e === 'string') console.error(`   ${e}`)
+      else console.error(`   [${e.code || 'error'}] ${e.message || ''}`)
+    }
+  }
+  return result && result.ok ? 0 : 1
 }
 
 async function syncChildrenBasesCommand(args, ctx) {
@@ -1459,10 +1611,16 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
   const specBase = resolveSpecDir(cwd, { specDir })
   const ctx = { dir: cwd, specDir, specBase, json: Boolean(json) }
   if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
-    console.log('用法: sillyspec master <status|branch|start-child|sync-children-bases> [options]')
+    console.log('用法: sillyspec master <status|cancel-child|branch|start-child|sync-children-bases> [options]')
     console.log('  master status [--change <父包>] [--json] [--push]')
+    console.log('  master cancel-child <childDir> --change <父包> --reason <文本> [--expect-round <rN-xxxxxxxx>] [--json]')
     console.log('  master branch create --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>]')
-    console.log('  master branch sync-main|merge-to-main|drop --change <父包> [--repo <key>] [--force] [--json]')
+    console.log('  master branch sync-main --change <父包> (--repo <key> | --all-repos) [--expect-tip <sha>] [--json]')
+    console.log('  master branch merge-to-main --change <父包> --repo <key> [--expect-tip <sha>] [--expect-main-head <sha>] [--json]')
+    console.log('  master branch drop --change <父包> --repo <key> [--force] [--expect-tip <sha>] [--json]')
+    console.log('  master branch revert-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--json]')
+    console.log('  master branch reinstate-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--reason <文本>] [--json]')
+    console.log('  master branch revert-merge --change <父包> --repo <key> --commit <sha> [--expect-main-head <sha>] [--json]')
     console.log('  master sync-children-bases --change <父包> [--child <id>…] [--json]')
     console.log('  master start-child <child> [--json]')
     return 0
@@ -1470,11 +1628,15 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
   if (sub === 'status') {
     return await runStatusCommand(args.slice(1), ctx)
   }
+  if (sub === 'cancel-child') {
+    return await cancelChildCommand(args.slice(1), ctx)
+  }
   if (sub === 'branch') {
     const bsub = args[1]
     if (bsub === 'create') return await branchCreateCommand(args.slice(2), ctx)
     if (bsub === 'sync-main' || bsub === 'merge-to-main' || bsub === 'drop') return await branchOpsCommand(bsub, args.slice(2), ctx)
-    console.error('❌ 用法: sillyspec master branch <create|sync-main|merge-to-main|drop> --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--force] [--json]')
+    if (bsub === 'revert-child' || bsub === 'reinstate-child' || bsub === 'revert-merge') return await branchLifecycleCommand(bsub, args.slice(2), ctx)
+    console.error('❌ 用法: sillyspec master branch <create|sync-main|merge-to-main|drop|revert-child|reinstate-child|revert-merge> --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--force] [--json]')
     return 1
   }
   if (sub === 'sync-children-bases') {
