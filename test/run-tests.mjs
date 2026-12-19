@@ -275,7 +275,12 @@ console.log(`✅ 通过: ${passed}  ❌ 失败: ${failed}`)
 if (failures.length > 0) {
   console.log(`失败文件: ${failures.join(', ')}`)
   persistFailureList(failureListPath, failures)
-  console.log(`🔁 复跑失败面：node test/run-tests.mjs --failed（清单已落 ${failureListPath}，全绿自清）`)
+  // 复跑提示按模式分支（2026-12-19-smoke-rebind-fixes FR-01）：失败清单已分家——smoke 模式
+  // 提示重执行 --smoke（其清单独立，--failed 读的是全量清单会跑零个测试假成功）；非 smoke 逐字现状。
+  const rerunHint = SMOKE
+    ? `🔁 复跑冒烟档：node test/run-tests.mjs --smoke（失败清单已落 ${failureListPath}，全绿自清）`
+    : `🔁 复跑失败面：node test/run-tests.mjs --failed（清单已落 ${failureListPath}，全绿自清）`
+  console.log(rerunHint)
 } else {
   persistFailureList(failureListPath, [])
 }
