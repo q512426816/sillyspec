@@ -11,9 +11,13 @@ import { tmpdir } from 'node:os'
 import { spawnSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { relative } from 'node:path'
+import { runtimeStatePath } from '../src/runtime-paths.js'
+import { jointReportMd } from './_master-test-helpers.mjs'
+import { computeManifestDigest } from '../src/delivery-canonical.js'
 
 const CLI = fileURLToPath(new URL('../src/index.js', import.meta.url))
-const DIGEST = 'a'.repeat(64)
+const DIGEST = 'a'.repeat(64) // writeParent 内按真实清单重算覆盖（r7 审查返修 P2-A：合入门校验 active 内容重算 digest == 存储 digest）
 const PROJECT = 'root:testproject'
 const PARENT = '2026-12-10-parent'
 const ROUND = 'r1-abcdef12'
@@ -59,6 +63,17 @@ function runCli(repo, args) {
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', json }
 }
 
+function writeQaRegistration(specBase, changeName, runId) {
+  const rDir = join(specBase, '.runtime', 'stage-reviews', `execute-${runId}`)
+  mkdirSync(rDir, { recursive: true }); mkdirSync(join(specBase, '.runtime', 'state'), { recursive: true })
+  const review = { schemaVersion: 1, reviewType: 'acceptance', specVerdict: 'pass', qualityVerdict: 'pass', reviewedFiles: [`changes/${changeName}/design.md`], docHash: '0'.repeat(64), reviewerNotes: 'e2e-fixture' }
+  writeFileSync(join(rDir, 'review.json'), JSON.stringify(review, null, 2) + '\n')
+  writeFileSync(runtimeStatePath(join(specBase, '.runtime'), `current-stage-review-run-id-execute-${changeName}`), runId + '\n')
+  return { relPath: `.runtime/stage-reviews/execute-${runId}/review.json`, abs: join(rDir, 'review.json') }
+}
+const sha256File = (p) => createHash('sha256').update(readFileSync(p)).digest('hex')
+const refOf = (specBase, abs) => ({ path: relative(specBase, abs).replace(/\\/g, '/'), sha256: sha256File(abs) })
+
 function writeParent(repo, children = [C1], dependencies = []) {
   const dir = join(repo.specBase, 'changes', PARENT)
   mkdirSync(join(dir, 'approvals'), { recursive: true })
@@ -72,20 +87,37 @@ function writeParent(repo, children = [C1], dependencies = []) {
     },
     pending: null, intent: null, history: [],
   }
+  master.active.digest = computeManifestDigest(master.active) // 真实清单摘要（手工固定值会被 master_manifest_tampered 拒）
   writeFileSync(join(dir, 'master.json'), JSON.stringify(master, null, 2))
-  writeFileSync(join(dir, 'approvals', 'r1.json'), JSON.stringify({ project: PROJECT, parentId: PARENT, revision: 1, digest: DIGEST, questionId: 'q1', answerRef: 'a1' }, null, 2))
+  writeFileSync(join(dir, 'approvals', 'r1.json'), JSON.stringify({ project: PROJECT, parentId: PARENT, revision: 1, digest: master.active.digest, questionId: 'q1', answerRef: 'a1' }, null, 2))
   writeFileSync(join(dir, 'evidence.md'), 'evidence\n')
+  // r7 夹具升级（FR-16 / D-030@v1）：merge-to-main 合入前须经 verifyJointForMerge 完整判定——
+  // �包 QA 当前登记 + 绑定吻合的联验报告（全部子包当前轮次）在场；joint 由 jointJson 按 acceptJoint 产物同构产出（证据 sha 真算）
+  writeFileSync(join(dir, 'design.md'), '# 设计文档（Design）— E2E 父包\n')
+  writeQaRegistration(repo.specBase, PARENT, 'review-2026-12-10-000001')
+  writeFileSync(join(dir, 'joint-acceptance-report.md'), jointReportMd(PARENT, 1, master.active.digest, children.filter((c) => c !== C2 || true).map((c) => ({ childId: c.id, deliveryRoundId: ROUND }))))
   return dir
 }
 
-function writeChild(repo, child, { delivered = true, round = ROUND } = {}) {
+/**
+ * 子包归属 + 完整流程交付形态（r7：inspectChild 判 delivered 须 execute completed + QA pass + 四件证据在场）。
+ * 进度库 seed 为 async——调用方 await（本文件用例回调均已 async 化）。
+ */
+async function writeChild(repo, child, { delivered = true, round = ROUND } = {}) {
   const dir = join(repo.specBase, 'changes', child.dir)
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'master-ownership.json'), JSON.stringify({
     schemaVersion: 1, project: PROJECT, parentId: PARENT, childId: child.id, publishedRevision: 1,
-    roundSeq: delivered ? 1 : 0, deliveryRoundId: delivered ? round : null,
+    roundSeq: delivered ? Number(/^r(\d+)-/.exec(round)?.[1] ?? 1) : 0, deliveryRoundId: delivered ? round : null,
     roundState: delivered ? 'delivered' : 'pending', deliveredAt: delivered ? '2026-12-16T00:00:00.000Z' : null, invalidatedAt: null,
   }, null, 2))
+  // 完整流程交付形态：四件证据 + 进度库三阶段 completed + 子包 QA 当前登记（runId 与父包 QA 不同键）；
+  // 证据文件「不存在时才写」——用例显式写入的 design（如文件变更清单）不被二次签发覆盖
+  for (const f of ['plan.md', 'design.md', 'requirements.md', 'tasks.md']) { const p = join(dir, f); if (!existsSync(p)) writeFileSync(p, `# ${f}（${child.id}）\n`) }
+  const { initChange, seedStage } = await import('./_complete-step-harness.mjs')
+  const pm = await initChange(repo.cwd, repo.specBase, child.dir)
+  for (const st of ['brainstorm', 'plan', 'execute']) await seedStage(pm, repo.cwd, child.dir, st, [{ name: 's1', status: 'completed' }], 'completed')
+  writeQaRegistration(repo.specBase, child.dir, `review-2026-12-10-${child.id.toLowerCase()}-01`)
   return dir
 }
 
@@ -107,25 +139,52 @@ function makeChildWorktree(repo, child, base, { edit = 'delivered\n' } = {}) {
   return wtPath
 }
 
-function jointJson(repo, { mainHead, tip, extraRepoSha = null, mainHeadSilly = null, dropFourTuple = false, round = ROUND } = {}) {
-  const current = dropFourTuple
-    ? { revision: 1, digest: DIGEST, acceptedAt: new Date().toISOString() }
-    : {
-        revision: 1, digest: DIGEST, acceptedAt: new Date().toISOString(),
-        mainHeadAtJoint: { main: mainHead, ...(mainHeadSilly ? { sillyspec: mainHeadSilly } : {}) },
-        integrationTipAtJoint: { main: tip, ...(extraRepoSha ? { sillyspec: extraRepoSha } : {}) },
-        childDeliveryRounds: [{ childId: C1.id, deliveryRoundId: round }],
-        evidenceRefs: [{ path: `changes/${PARENT}/evidence.md`, sha256: sha256(readFileSync(join(repo.specBase, 'changes', PARENT, 'evidence.md'))) }],
-      }
-  writeFileSync(join(repo.specBase, 'changes', PARENT, 'joint-acceptance.json'), JSON.stringify({ schemaVersion: 1, project: PROJECT, parentId: PARENT, current, history: [] }, null, 2))
+/**
+ * 联验记录（r7 升级：与 acceptJoint 产物同构——verdict/父 QA/报告/子包派生证据/聚合证据/四元组；证据 sha 真算，不自洽伪造）。
+ * 参数保留既有控制力：mainHead/tip/extraRepoSha/mainHeadSilly/round 驱动四元组场景；dropFourTuple 产出缺 git 锚的完整记录（→ joint_four_tuple_missing）。
+ */
+function jointJson(repo, { mainHead, tip, extraRepoSha = null, mainHeadSilly = null, dropFourTuple = false, minimal = false, round = ROUND, children = [C1] } = {}) {
+  const pDir = join(repo.specBase, 'changes', PARENT)
+  const qa = writeQaRegistration(repo.specBase, PARENT, 'review-2026-12-10-000001')
+  // 联验报告绑定「本次」轮次（多轮次用例 r2/r3 重跑联验时报告同步刷新——与真实流程一致）
+  const reportPath = join(pDir, 'joint-acceptance-report.md')
+  const DIG = JSON.parse(readFileSync(join(pDir, 'master.json'), 'utf8')).active.digest
+  writeFileSync(reportPath, jointReportMd(PARENT, 1, DIG, children.map((c) => ({ childId: c.id, deliveryRoundId: round }))))
+  const report = refOf(repo.specBase, reportPath)
+  const childDeliveries = children.map((c) => {
+    const cdir = join(repo.specBase, 'changes', c.dir)
+    const ev = ['plan.md', 'design.md', 'requirements.md', 'tasks.md'].filter((f) => existsSync(join(cdir, f))).map((f) => refOf(repo.specBase, join(cdir, f)))
+    const cq = writeQaRegistration(repo.specBase, c.dir, `review-2026-12-10-${c.id.toLowerCase()}-01`)
+    ev.push({ path: cq.relPath, sha256: sha256File(cq.abs) })
+    return { childId: c.id, childDir: c.dir, lane: 'full', deliveryRoundId: round, contractVersion: null, evidenceRefs: ev }
+  })
+  const base = {
+    revision: 1, digest: DIG, acceptedAt: new Date().toISOString(),
+    parentQaRef: qa.relPath, parentQaSha256: sha256File(qa.abs),
+    acceptanceReportRefs: [report],
+    childDeliveries,
+    verdict: { ok: true, status: 'accepted', requiredChildren: children.length, deliveredChildren: children.length, checkedAt: new Date().toISOString() },
+    childDeliveryRounds: children.map((c) => ({ childId: c.id, deliveryRoundId: round })),
+    evidenceRefs: [{ path: qa.relPath, sha256: sha256File(qa.abs) }, report, ...childDeliveries.flatMap((d) => d.evidenceRefs)],
+  }
+  const current = minimal
+    ? { revision: 1, digest: DIG, acceptedAt: new Date().toISOString() }
+    : dropFourTuple
+      ? base // 完整联验但缺 git 锚两字段（mainHeadAtJoint/integrationTipAtJoint）→ joint_four_tuple_missing
+      : {
+          ...base,
+          mainHeadAtJoint: { main: mainHead, ...(mainHeadSilly ? { sillyspec: mainHeadSilly } : {}) },
+          integrationTipAtJoint: { main: tip, ...(extraRepoSha ? { sillyspec: extraRepoSha } : {}) },
+        }
+  writeFileSync(join(pDir, 'joint-acceptance.json'), JSON.stringify({ schemaVersion: 1, project: PROJECT, parentId: PARENT, current, history: [] }, null, 2))
 }
 
-test('E2E-A（main 默认分支）：branch create → apply --target-branch（主仓零触碰）→ sync-base → sync-main → merge-to-main 四元组 → drop --force', () => {
+test('E2E-A（main 默认分支）：branch create → apply --target-branch（主仓零触碰）→ sync-base → sync-main → merge-to-main 四元组 → drop --force', async () => {
   const repo = initRepo('t2-e2e-main-')
   try {
     writeParent(repo, [C1, C2], [{ from: C1.id, to: C2.id, phase: 'execute' }])
-    writeChild(repo, C1)
-    writeChild(repo, C2)
+    await writeChild(repo, C1)
+    await writeChild(repo, C2)
     writeFileSync(join(repo.specBase, 'changes', PARENT, 'master-repos.json'), JSON.stringify({
       schemaVersion: 1, project: PROJECT, parentId: PARENT, bootstrapDirect: [], childRepos: { [C1.id]: ['main'], [C2.id]: ['main'] },
     }, null, 2))
@@ -198,18 +257,22 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     assert.equal(r.status, 0, r.stdout + r.stderr)
     const uSnap2 = r.json.children.find((c) => c.id === C2.id)
     assert.equal(uSnap2.codeAvailable, true, 'sync-base 后下游 codeAvailable=true（integrated 路径）')
-    // 旧 joint 缺四元组 → merge-to-main fail-closed
-    jointJson(repo, { dropFourTuple: true })
+    // 旧 joint 缺四元组 → merge-to-main fail-closed（r7 分层：最小记录先被判定源拒 merge_joint_invalid；完整记录缺 git 锚 → joint_four_tuple_missing）
+    jointJson(repo, { minimal: true, children: [C1, C2] })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.errors[0].code, 'merge_joint_invalid')
+    assert.ok(r.json.errors[0].reasons.some((x) => x.startsWith('joint_acceptance_verdict_invalid')))
+    jointJson(repo, { dropFourTuple: true, children: [C1, C2] })
     r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 1); assert.equal(r.json.errors[0].code, 'joint_four_tuple_missing')
     // 四元组不等（main 已推进而 joint 仍记旧 mainHead）→ mergeBaseDrifted 拒（T17）
-    jointJson(repo, { mainHead: base, tip: b.tip })
+    jointJson(repo, { mainHead: base, tip: b.tip, children: [C1, C2] })
     r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.equal(r.json.ok, false); assert.equal(r.json.mergeBaseDrifted, true, 'mergeBaseDrifted=true（main 已推进）')
     assert.equal(r.json.errors[0].code, 'merge_four_tuple_mismatch')
     // 正确 joint（四元组全等）→ merge-to-main 线性合入
-    jointJson(repo, { mainHead: mHead, tip: b.tip })
+    jointJson(repo, { mainHead: mHead, tip: b.tip, children: [C1, C2] })
     r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.ok, true); assert.equal(r.json.merged[0].status, 'merged')
@@ -230,13 +293,13 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
   } finally { cleanup(repo) }
 })
 
-test('E2E-B（master 默认分支 + 多仓）：branch create → main 推进会拒 merge（mergeBaseDrifted）→ 多仓部分失败 partialMerge；drop 未合入拒删；旧路径不变', () => {
+test('E2E-B（master 默认分支 + 多仓）：branch create → main 推进会拒 merge（mergeBaseDrifted）→ 多仓部分失败 partialMerge；drop 未合入拒删；旧路径不变', async () => {
   const repo = initRepo('t2-e2e-master-', 'master')
   const cross = initRepo('t2-e2e-cross-')
   try {
     writeFileSync(join(repo.specBase, 'local.yaml'), 'project: test-proj\nrepos:\n  sillyspec: ' + cross.cwd.replace(/\\/g, '/') + '\n')
     writeParent(repo)
-    writeChild(repo, C1)
+    await writeChild(repo, C1)
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.branches.length, 2, '逐仓建分支（main + sillyspec）')
@@ -271,11 +334,11 @@ test('E2E-B（master 默认分支 + 多仓）：branch create → main 推进会
   } finally { cleanup(repo); cleanup(cross) }
 })
 
-test('E2E-C（master 默认分支全链路）：branch create → apply --target-branch → sync-base → sync-main → merge-to-main → drop', () => {
+test('E2E-C（master 默认分支全链路）：branch create → apply --target-branch → sync-base → sync-main → merge-to-main → drop', async () => {
   const repo = initRepo('t2-e2e-master-full-', 'master')
   try {
     writeParent(repo)
-    writeChild(repo, C1)
+    await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -337,11 +400,11 @@ function runCliAsync(repo, args) {
   })
 }
 
-test('E2E-D：revert-child → tombstone 拒同轮次 apply → reinstate → apply 放行 → 已集成 cancel 拒；快照 reverted 字段', () => {
+test('E2E-D：revert-child → tombstone 拒同轮次 apply → reinstate → apply 放行 → 已集成 cancel 拒；快照 reverted 字段', async () => {
   const repo = initRepo('t2-e2e-lifecycle-')
   try {
     writeParent(repo, [C1])
-    writeChild(repo, C1)
+    await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -378,7 +441,7 @@ test('E2E-E：真实多进程并发 apply × cancel-child 与 revert-child × ca
   {
     const repo = initRepo('t2-e2e-race-apply-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -405,7 +468,7 @@ test('E2E-E：真实多进程并发 apply × cancel-child 与 revert-child × ca
   {
     const repo = initRepo('t2-e2e-race-revert-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -432,12 +495,12 @@ test('E2E-E：真实多进程并发 apply × cancel-child 与 revert-child × ca
   }
 })
 
-test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记录兼容、replayEmpty、revert-merge 幂等/默认分支保护、reinstate 后崩溃 ambiguous', () => {
+test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记录兼容、replayEmpty、revert-merge 幂等/默认分支保护、reinstate 后崩溃 ambiguous', async () => {
   // 4 轮次 × sync-main 重放 × revert-child
   {
     const repo = initRepo('t2-e2e-4round-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -471,7 +534,7 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
     const cross = initRepo('t2-e2e-amb-cross-')
     try {
       writeFileSync(join(repo.specBase, 'local.yaml'), 'project: test-proj\nrepos:\n  sillyspec: ' + cross.cwd.replace(/\\/g, '/') + '\n')
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -497,7 +560,7 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
   {
     const repo = initRepo('t2-e2e-oldrec-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       assert.equal(r.status, 0)
@@ -523,7 +586,7 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
   {
     const repo = initRepo('t2-e2e-revertmerge-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       assert.equal(r.status, 0)
       writeFileSync(join(repo.cwd, 'merge-file.txt'), 'merged\n'); gitStrict(repo.cwd, ['add', 'merge-file.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'merge feat'])
@@ -547,7 +610,7 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
   for (const mode of ['other', 'detached']) {
     const repo = initRepo('t2-e2e-rm-switch-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
       writeFileSync(join(repo.cwd, 'merge-file.txt'), 'merged\n'); gitStrict(repo.cwd, ['add', 'merge-file.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'merge feat'])
       const mc = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
@@ -566,7 +629,7 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
   {
     const repo = initRepo('t2-e2e-merge-dirty-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
       makeChildWorktree(repo, C1, base)
@@ -585,7 +648,7 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
   {
     const repo = initRepo('t2-e2e-dblanchor-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
       makeChildWorktree(repo, C1, base)
@@ -602,10 +665,10 @@ test('E2E-F：3+轮次×sync-main×回退、多仓同名、授权漂移、旧记
   }
 })
 
-test('E2E-R3 多轮 apply CLI：r1 新增 deliver.txt → r2 删除恢复基线并新增 new2.txt，集成分支正确撤销 r1', () => {
+test('E2E-R3 多轮 apply CLI：r1 新增 deliver.txt → r2 删除恢复基线并新增 new2.txt，集成分支正确撤销 r1', async () => {
   const repo = initRepo('t2-e2e-r3-multiround-')
   try {
-    writeParent(repo, [C1]); writeChild(repo, C1)
+    writeParent(repo, [C1]); await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
     const wt = makeChildWorktree(repo, C1, base, { edit: 'delivered r1\n' })
@@ -615,7 +678,7 @@ test('E2E-R3 多轮 apply CLI：r1 新增 deliver.txt → r2 删除恢复基线�
     // r2：worktree 删除 deliver.txt（恢复基线）+ 新增 new2.txt，ownership 切 r2
     rmSync(join(wt, 'deliver.txt'), { force: true })
     writeFileSync(join(wt, 'new2.txt'), 'new2\n')
-    writeChild(repo, C1, { round: 'r2-abcdef13' })
+    await writeChild(repo, C1, { round: 'r2-abcdef13' })
     r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(r.json.ok, true)
@@ -627,15 +690,15 @@ test('E2E-R3 多轮 apply CLI：r1 新增 deliver.txt → r2 删除恢复基线�
   } finally { cleanup(repo) }
 })
 
-test('E2E-R3 轮次错位 CLI：r1 已集成 r2 仅签发——默认拒绝、--integrated-round 授权、抑制 tombstone 阻断 apply、reinstate 后放行', () => {
+test('E2E-R3 轮次错位 CLI：r1 已集成 r2 仅签发——默认拒绝、--integrated-round 授权、抑制 tombstone 阻断 apply、reinstate 后放行', async () => {
   const repo = initRepo('t2-e2e-r3-roundmismatch-')
   try {
-    writeParent(repo, [C1]); writeChild(repo, C1)
+    writeParent(repo, [C1]); await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
     makeChildWorktree(repo, C1, base, { edit: 'delivered r1\n' })
     r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
-    writeChild(repo, C1, { round: 'r2-abcdef13' })
+    await writeChild(repo, C1, { round: 'r2-abcdef13' })
     // 默认严格拒绝
     r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C1.id, '--repo', 'main', '--expect-round', 'r2-abcdef13', '--json'])
     assert.equal(r.status, 1, r.stdout + r.stderr)
@@ -663,10 +726,10 @@ test('E2E-R3 轮次错位 CLI：r1 已集成 r2 仅签发——默认拒绝、--
   } finally { cleanup(repo) }
 })
 
-test('E2E-R3 merge-to-main CLI：post-merge 钩子制造写后异常 → errors[] 透传 refAdvanced/recovery、lastMerge 不写 failed、不覆盖他者改动', () => {
+test('E2E-R3 merge-to-main CLI：post-merge 钩子制造写后异常 → errors[] 透传 refAdvanced/recovery、lastMerge 不写 failed、不覆盖他者改动', async () => {
   const repo = initRepo('t2-e2e-r3-refadvanced-')
   try {
-    writeParent(repo, [C1]); writeChild(repo, C1)
+    writeParent(repo, [C1]); await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
     makeChildWorktree(repo, C1, base)
@@ -700,7 +763,7 @@ test('E2E-R3 merge-to-main CLI：post-merge 钩子制造写后异常 → errors[
 test('E2E-R4 apply --json 全路径回执：参数错误/前置条件/非受管/未签发/冲突/所有权拒绝 stdout 单一 JSON + exit 1；成功与幂等 JSON 不变', async () => {
   const repo = initRepo('t2-e2e-r4-json-')
   try {
-    writeParent(repo, [C1]); writeChild(repo, C1)
+    writeParent(repo, [C1]); await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
     makeChildWorktree(repo, C1, base)
@@ -733,9 +796,9 @@ test('E2E-R4 apply --json 全路径回执：参数错误/前置条件/非受管/
     r = runCli(repo, [...applyArgs, '--json']); expectJsonFailure(r, 'not_managed_child', 'not managed')
     writeFileSync(ownPath, ownBackup)
     // ⑤ 未签发：roundState=pending
-    writeChild(repo, C1, { delivered: false })
+    await writeChild(repo, C1, { delivered: false })
     r = runCli(repo, [...applyArgs, '--json']); expectJsonFailure(r, 'child_not_delivered', 'not delivered')
-    writeChild(repo, C1)
+    await writeChild(repo, C1)
     // ⑥ 冲突：集成分支已改同文件 → conflicts[] 随 JSON 透传
     gitStrict(repo.cwd, ['checkout', '-q', BR])
     writeFileSync(join(repo.cwd, 'deliver.txt'), 'branch edit\n')
@@ -771,10 +834,10 @@ test('E2E-R4 apply --json 全路径回执：参数错误/前置条件/非受管/
   } finally { cleanup(repo) }
 })
 
-test('E2E-R4 零交付 + 声明交付 → --json 回执 zero_diff_no_evidence（declares_changes）；显式「无」→ empty_delivery JSON', () => {
+test('E2E-R4 零交付 + 声明交付 → --json 回执 zero_diff_no_evidence（declares_changes）；显式「无」→ empty_delivery JSON', async () => {
   const repo = initRepo('t2-e2e-r4-zero-')
   try {
-    writeParent(repo, [C1]); writeChild(repo, C1)
+    writeParent(repo, [C1]); await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
     makeChildWorktree(repo, C1, base, { edit: null }) // 零交付
@@ -801,10 +864,10 @@ test('E2E-R4 零交付 + 声明交付 → --json 回执 zero_diff_no_evidence（
   } finally { cleanup(repo) }
 })
 
-test('E2E-R4（审查 P1-1）overlap 非空且 apply 成功：--json stdout 仍为单一 JSON（overlap 文本不混入）', () => {
+test('E2E-R4（审查 P1-1）overlap 非空且 apply 成功：--json stdout 仍为单一 JSON（overlap 文本不混入）', async () => {
   const repo = initRepo('t2-e2e-r4-overlap-')
   try {
-    writeParent(repo, [C1, C2]); writeChild(repo, C1); writeChild(repo, C2)
+    writeParent(repo, [C1, C2]); await writeChild(repo, C1); await writeChild(repo, C2)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
     // 兄弟 U 已向集成分支交付 src/app.js
@@ -824,7 +887,7 @@ test('E2E-R4（审查 P1-1）overlap 非空且 apply 成功：--json stdout 仍�
     assert.ok(Array.isArray(r.json.overlaps) && r.json.overlaps.some((o) => o.path === 'src/app.js'), `overlaps 在 JSON 内（${JSON.stringify(r.json.overlaps)}）`)
     assert.equal(gitStrict(repo.cwd, ['show', `${BR}:src/lib.js`]), 'lib')
     // 非 --json 文本模式 overlap 行仍在 stdout（零变化）
-    writeChild(repo, C1, { round: 'r2-abcdef13' })
+    await writeChild(repo, C1, { round: 'r2-abcdef13' })
     writeFileSync(join(wt, 'src', 'lib.js'), 'lib v2\n'); gitStrict(wt, ['commit', '-qam', 'deliver lib v2'])
     r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR])
     assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -832,13 +895,13 @@ test('E2E-R4（审查 P1-1）overlap 非空且 apply 成功：--json stdout 仍�
   } finally { cleanup(repo) }
 })
 
-test('E2E-R5 sync-main：公共提交不重复重放——skipped[] 回执、两轮 sync 后 integrated 累计重映射、sync_main_branch_rewritten exit 1、merge-to-main 成功文本含归档前置引导', () => {
+test('E2E-R5 sync-main：公共提交不重复重放——skipped[] 回执、两轮 sync 后 integrated 累计重映射、sync_main_branch_rewritten exit 1、merge-to-main 成功文本含归档前置引导', async () => {
   const repo = initRepo('t2-e2e-r5-')
   const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
   const ledger = () => JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
   const pubCommit = (content, msg) => { writeFileSync(join(repo.cwd, 'pub.txt'), content); gitStrict(repo.cwd, ['add', 'pub.txt']); gitStrict(repo.cwd, ['commit', '-qm', msg]); return gitStrict(repo.cwd, ['rev-parse', 'HEAD']) }
   try {
-    writeParent(repo, [C1]); writeChild(repo, C1)
+    writeParent(repo, [C1]); await writeChild(repo, C1)
     const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
     let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -902,7 +965,7 @@ test('E2E-R5 sync-main：公共提交不重复重放——skipped[] 回执、两
   } finally { cleanup(repo) }
 })
 
-test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→cleanupOnly 放行；强制 drop pending 放行带 tag / unknown 拒；squash 后追加交付与重复 sync 的 delivery 流转；revert-child 后 reinstate 新轮次；status delivery 同源', () => {
+test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→cleanupOnly 放行；强制 drop pending 放行带 tag / unknown 拒；squash 后追加交付与重复 sync 的 delivery 流转；revert-child 后 reinstate 新轮次；status delivery 同源', async () => {
   const ledger = (repo) => JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
   const statusDelivery = (repo) => {
     const r = runCli(repo, ['master', 'status', '--json'])
@@ -915,7 +978,7 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
   {
     const repo = initRepo('t2-e2e-r6-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
       const wt = makeChildWorktree(repo, C1, base)
@@ -932,7 +995,7 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
       assert.deepEqual(ev.rounds.map((x) => x.deliveryRoundId), [ROUND], 'evidence.rounds 覆盖 r1')
       assert.equal(statusDelivery(repo).state, 'fully_merged', 'status 快照同源')
       // r2 新轮次 apply（未合入）→ 普通 drop 拒绝（P0 修复）；status 同源 pending
-      writeChild(repo, C1, { round: 'r2-abcdef22' })
+      await writeChild(repo, C1, { round: 'r2-abcdef22' })
       writeFileSync(join(wt, 'deliver.txt'), 'delivered\nround 2\n'); gitStrict(wt, ['commit', '-qam', 'deliver r2'])
       r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
       const tipR2 = gitStrict(repo.cwd, ['rev-parse', BR])
@@ -959,7 +1022,7 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
   {
     const repo = initRepo('t2-e2e-r6-force-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       makeChildWorktree(repo, C1, base)
@@ -973,7 +1036,7 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
   {
     const repo = initRepo('t2-e2e-r6-unknown-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
       makeChildWorktree(repo, C1, base)
@@ -991,14 +1054,14 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
   {
     const repo = initRepo('t2-e2e-r6-revert-')
     try {
-      writeParent(repo, [C1]); writeChild(repo, C1)
+      writeParent(repo, [C1]); await writeChild(repo, C1)
       const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
       let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json']); assert.equal(r.status, 0)
       const wt = makeChildWorktree(repo, C1, base)
       r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--json']); assert.equal(r.status, 0)
       jointJson(repo, { mainHead: gitStrict(repo.cwd, ['rev-parse', 'HEAD']), tip: gitStrict(repo.cwd, ['rev-parse', BR]) })
       r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json']); assert.equal(r.status, 0, r.stdout + r.stderr)
-      writeChild(repo, C1, { round: 'r2-abcdef22' })
+      await writeChild(repo, C1, { round: 'r2-abcdef22' })
       writeFileSync(join(wt, 'deliver.txt'), 'delivered\nround 2\n'); gitStrict(wt, ['commit', '-qam', 'deliver r2'])
       r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--repo', 'main', '--json']); assert.equal(r.status, 0)
       // r2 未合入 → revert-child 允许；r1 已合入不参与反向
@@ -1011,7 +1074,7 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
       // 已知边界（D-018 多轮基线未纳入 revertedChild 链，非 r6 范围，登记契约）：revert-child 后同子包再 apply 新轮次时
       // patchBase 回退 deliverableBase，3-way 对集成分支上仍保留的旧轮次文件落为空变更 → 误入崩溃恢复（integrated_commit_unresolved）。
       // 此处以对象库直接造 r3 交付提交并预置账本条目，验证 r6 判定链本身（reinstate 放行后新轮次 → pending → 拒 drop → 合入证据）。
-      writeChild(repo, C1, { round: 'r3-abcdef33' })
+      await writeChild(repo, C1, { round: 'r3-abcdef33' })
       const tipR = gitStrict(repo.cwd, ['rev-parse', BR])
       const idx3 = join(repo.cwd, '.git', 'r6-e2e-idx'); const env3 = { ...process.env, GIT_INDEX_FILE: idx3 }
       const gx3 = (args) => { const x = spawnSync('git', ['-C', repo.cwd, ...args], { encoding: 'utf8', env: env3 }); if (x.status !== 0) throw new Error(x.stderr); return x.stdout.trim() }

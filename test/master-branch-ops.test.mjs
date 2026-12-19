@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -17,6 +17,12 @@ import {
   assessBranchDelivery, assessParentDeliveries, pendingKeyOf, verifyDeliveriesDisposed, waiveDelivery,
 } from '../src/master-branch-ops.js'
 import { revertMerge } from '../src/master-lifecycle-ops.js'
+import { jointReportMd } from './_master-test-helpers.mjs'
+import { runtimeStatePath } from '../src/runtime-paths.js'
+import { submitApprovedPending } from '../src/master-manifest.js'
+import { applyApproved } from '../src/master-apply.js'
+import { issueChildDeliveryRound } from '../src/master-status.js'
+import { computeManifestDigest } from '../src/delivery-canonical.js'
 
 function git(cwd, args, opts = {}) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, ...(opts.env || {}) }, ...opts.extra })
@@ -173,8 +179,9 @@ function jointFixture() {
     childDeliveryRounds: [{ childId: 'C', deliveryRoundId: 'r1-abcdef12' }],
     evidenceRefs: [{ path: 'changes/P/evidence-a.md', sha256: sha256File(join(pDir, 'evidence-a.md')) }] }, history: [] }
   writeFile(join(pDir, 'joint-acceptance.json'), JSON.stringify(joint))
-  writeFile(join(pDir, 'master.json'), JSON.stringify({ active: { revision: 1, children: [{ id: 'C', dir: 'C' }] } }))
-  writeFile(join(cDir, 'master-ownership.json'), JSON.stringify({ roundState: 'delivered', deliveryRoundId: 'r1-abcdef12' }))
+  writeFile(join(pDir, 'master.json'), JSON.stringify({ project: 'p', active: { project: 'p', parentId: 'P', revision: 1, children: [{ id: 'C', dir: 'C' }] } }))
+  // r7：归属字段对齐真实签发格式（schemaVersion/project/parentId/childId/publishedRevision/roundSeq）——findChildOwnershipForParent 同源解析按真实契约校验
+  writeFile(join(cDir, 'master-ownership.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: 'P', childId: 'C', roundState: 'delivered', deliveryRoundId: 'r1-abcdef12', roundSeq: 1, publishedRevision: 1 }))
   return { ...f, specBase, pDir, cDir, joint, defHead, tip, writeJoint: (j) => writeFile(join(pDir, 'joint-acceptance.json'), JSON.stringify(j)) }
 }
 
@@ -205,12 +212,14 @@ test('fourTupleCheck：全等 → ok；缺字段/缺仓键 → joint_four_tuple_
     assert.equal(tipChanged.ok, false); assert.ok(tipChanged.mismatches.some((m) => m.which === 'integrationTipAtJoint'))
     // 轮次变 / 证据 sha 变
     f.joint.current.integrationTipAtJoint.main = out(f.R, ['rev-parse', BR]); f.writeJoint(f.joint)
-    writeFile(join(f.cDir, 'master-ownership.json'), JSON.stringify({ roundState: 'delivered', deliveryRoundId: 'r2-ffffffff' }))
+    writeFile(join(f.cDir, 'master-ownership.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: 'P', childId: 'C', roundState: 'delivered', deliveryRoundId: 'r2-ffffffff', roundSeq: 2, publishedRevision: 1 }))
     writeFile(join(f.pDir, 'evidence-a.md'), 'changed\n')
     const both = fourTupleCheck({ specBase: f.specBase, parentId: 'P', repoKey: 'main', repoRoot: f.R, branchRecord: { name: BR } })
     assert.equal(both.ok, false)
     assert.ok(both.mismatches.some((m) => m.which === 'childDeliveryRounds' && m.actual === 'r2-ffffffff'))
-    assert.ok(both.mismatches.some((m) => m.which === 'evidenceRefs'))
+    // r7 D-030@v1：evidenceRefs 内容 sha 校验移交 verifyJointForMerge（需 qaAltForChild 归档留档回退）——
+    // 「证据篡改不得合入」原意由判定源用例承接（test/master-joint-merge-gate.test.mjs「联验报告内容篡改」→ evidence_sha_mismatch）
+    assert.equal(both.mismatches.some((m) => m.which === 'evidenceRefs'), false, 'fourTupleCheck 不再校验证据内容（已移交判定源）')
   } finally { f.cleanup() }
 })
 
@@ -290,8 +299,10 @@ test('task-02：collectAndAcceptJoint 落盘四元组（按 repo 分桶）+ mast
 // ── T2 task-04（D-006@v1 / D-007@v1 / D-013@v1 / D-014@v1）：集成分支命令族 ──
 const P2 = '2026-12-16-t2-parent-cmd'
 const BR2 = `sillyspec/master/${P2}`
+// r7：真实建包要求子包目录名带日期前缀（YYYY-MM-DD-<描述>）——既有用例的 'child-c' 引用统一走本常量
+const CHILD = '2026-12-16-child-c'
 
-function cmdFixture() {
+async function cmdFixture() {
   const T = mkdtempSync(join(tmpdir(), 't2-ops-cmd-'))
   const R = join(T, 'repo')
   spawnSync('git', ['init', '-q', '-b', 'main', R], { encoding: 'utf8' })
@@ -301,11 +312,36 @@ function cmdFixture() {
   const base = out(R, ['rev-parse', 'HEAD'])
   git(R, ['branch', BR2, base]); git(R, ['config', `branch.${BR2}.sillyspec-master-parent`, P2])
   const specBase = join(R, '.sillyspec')
-  const pdir = join(specBase, 'changes', P2); const cdir = join(specBase, 'changes', 'child-c')
-  mkdirSync(pdir, { recursive: true }); mkdirSync(cdir, { recursive: true })
+  const pdir = join(specBase, 'changes', P2)
+  // r7 夹具升级（FR-16 / D-030@v1）：父包改走真实建包（submitApprovedPending + applyApproved）——master.json/approvals/子包骨架
+  // 均为真实产物（手写最小 master.json 被 inspectMaster 判 corrupted）；子包做「已归档轻量交付」真实形态（真实签发轮次后
+  // 固定为 r1-abcdef12 便于既有断言引用——格式/roundSeq 与真实签发一致）；父 QA 当前登记 + 绑定吻合的联验报告在场——
+  // mergeToMain 合入前须经 verifyJointForMerge 完整判定，最小四元组 joint 不再可合入
+  const manifest = { project: 'p', parentId: P2, revision: 1, items: [{ id: 'i-1', sourceRef: 'S-1', acceptance: '验收 1', disposition: 'split-child', targetChildId: 'C' }], children: [{ id: 'C', dir: CHILD, required: true, responsibility: '子包 C', acceptanceRefs: ['i-1'] }], dependencies: [], contracts: [] }
+  const DIGEST = computeManifestDigest(manifest)
+  const payload = { project: 'p', parentId: P2, revision: 1, digest: DIGEST, manifest, approval: { project: 'p', parentId: P2, questionId: `dq-r1-${DIGEST.slice(0, 8)}`, revision: 1, digest: DIGEST, answerRef: 'u-answer' }, expectedRevision: 0, specBase }
+  const sub = await submitApprovedPending(payload)
+  assert.equal(sub.ok, true, JSON.stringify(sub))
+  const ap = await applyApproved(manifest, payload.approval, 0, { specBase })
+  assert.equal(ap.ok, true, JSON.stringify(ap.conflicts || ap))
   writeFileSync(join(pdir, 'evidence.md'), 'ev\n')
-  writeFileSync(join(pdir, 'master.json'), JSON.stringify({ active: { project: 'p', parentId: P2, revision: 1, digest: 'd', children: [{ id: 'C', dir: 'child-c', required: true }], dependencies: [] } }))
-  writeFileSync(join(cdir, 'master-ownership.json'), JSON.stringify({ project: 'p', parentId: P2, childId: 'C', roundState: 'delivered', deliveryRoundId: 'r1-abcdef12' }))
+  const childActive = join(specBase, 'changes', CHILD)
+  writeFileSync(join(childActive, 'flow-state.yaml'), 'tier: thin\nsubsteps:\n  artifacts: done\n  contract: done\n  acceptance: done\n  ledger: done\n  patch: done\n  review: done\n  probes: done\n  distill: done\n  archive: done\n  events: done\n')
+  writeFileSync(join(childActive, 'close-receipt.md'), '# 收口回执\n')
+  writeFileSync(join(childActive, 'change-patch.json'), JSON.stringify({ change: CHILD, files: [] }, null, 2) + '\n')
+  issueChildDeliveryRound({ childDir: childActive, specBase, project: 'p', parentId: P2, childId: 'C' })
+  const ownPath = join(childActive, 'master-ownership.json')
+  writeFileSync(ownPath, JSON.stringify({ ...JSON.parse(readFileSync(ownPath, 'utf8')), deliveryRoundId: 'r1-abcdef12' }, null, 2) + '\n')
+  mkdirSync(join(specBase, 'changes', 'archive'), { recursive: true })
+  renameSync(childActive, join(specBase, 'changes', 'archive', CHILD))
+  const cdir = join(specBase, 'changes', 'archive', CHILD)
+  const qaRunId = 'review-2026-12-16-010101'
+  const qaDir = join(specBase, '.runtime', 'stage-reviews', `execute-${qaRunId}`)
+  mkdirSync(qaDir, { recursive: true }); mkdirSync(join(specBase, '.runtime', 'state'), { recursive: true })
+  const qaRel = `.runtime/stage-reviews/execute-${qaRunId}/review.json`
+  writeFileSync(join(qaDir, 'review.json'), JSON.stringify({ schemaVersion: 1, reviewType: 'acceptance', specVerdict: 'pass', qualityVerdict: 'pass', reviewedFiles: [`changes/${P2}/design.md`], docHash: '0'.repeat(64), reviewerNotes: 'fixture' }, null, 2) + '\n')
+  writeFileSync(runtimeStatePath(join(specBase, '.runtime'), `current-stage-review-run-id-execute-${P2}`), qaRunId + '\n')
+  writeFileSync(join(pdir, 'joint-acceptance-report.md'), jointReportMd(P2, 1, DIGEST, [{ childId: 'C', deliveryRoundId: 'r1-abcdef12' }]))
   const mb = () => JSON.parse(readFileSync(join(pdir, 'master-branch.json'), 'utf8'))
   const writeMb = (j) => writeFileSync(join(pdir, 'master-branch.json'), JSON.stringify(j, null, 2))
   writeMb({ schemaVersion: 1, parent: P2, branches: [{ repo: 'main', name: BR2, base, tip: base, createdAt: 'x', ownershipConfigKey: `branch.${BR2}.sillyspec-master-parent`, baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [], lastMerge: null }], lastJoint: null })
@@ -326,13 +362,23 @@ function cmdFixture() {
       return c
     } finally { try { rmSync(tmpIdx, { force: true }) } catch { /* ignore */ } }
   }
+  // 完整 joint（acceptJoint 产物同构）：verdict/QA/报告/子包派生证据/聚合证据/四元组——默认即合法，负例用 overrides 破坏
+  // 轻量子包派生证据集合与 buildChildDeliveryEvidence 同口径（归档目录内 flow-state/close-receipt/change-patch/requirements/design，取在场文件）
+  const childEvidence = () => ['flow-state.yaml', 'close-receipt.md', 'change-patch.json', 'requirements.md', 'design.md'].filter((f) => existsSync(join(cdir, f))).map((f) => { const abs = join(cdir, f); return { path: `changes/archive/${CHILD}/${f}`, sha256: sha256File(abs) } })
   const writeJoint = (overrides = {}) => {
     const defHead = out(R, ['rev-parse', 'main']); const tip = out(R, ['rev-parse', BR2])
+    const report = { path: `changes/${P2}/joint-acceptance-report.md`, sha256: sha256File(join(pdir, 'joint-acceptance-report.md')) }
+    const qa = { path: qaRel, sha256: sha256File(join(qaDir, 'review.json')) }
+    const cdEv = childEvidence()
     const joint = { schemaVersion: 1, project: 'p', parentId: P2, current: {
-      revision: 1, digest: 'd', acceptedAt: 'x',
+      revision: 1, digest: DIGEST, acceptedAt: 'x',
+      parentQaRef: qa.path, parentQaSha256: qa.sha256,
+      acceptanceReportRefs: [report],
+      childDeliveries: [{ childId: 'C', childDir: CHILD, lane: 'lightweight', deliveryRoundId: 'r1-abcdef12', contractVersion: null, evidenceRefs: cdEv }],
+      verdict: { ok: true, status: 'accepted', requiredChildren: 1, deliveredChildren: 1, checkedAt: 'x' },
       mainHeadAtJoint: { main: defHead }, integrationTipAtJoint: { main: tip },
       childDeliveryRounds: [{ childId: 'C', deliveryRoundId: 'r1-abcdef12' }],
-      evidenceRefs: [{ path: `changes/${P2}/evidence.md`, sha256: sha256File(join(pdir, 'evidence.md')) }],
+      evidenceRefs: [qa, report, ...cdEv],
       ...overrides,
     }, history: [] }
     writeFileSync(join(pdir, 'joint-acceptance.json'), JSON.stringify(joint))
@@ -342,7 +388,7 @@ function cmdFixture() {
 }
 
 test('task-04 syncMain：main 推进 → 线性重放、integrated 锚重映射（rebasedFrom 累计）、behindMain/diverged；base 失祖 fail-closed', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -360,7 +406,7 @@ test('task-04 syncMain：main 推进 → 线性重放、integrated 锚重映射�
     assert.notEqual(int.commit, i1, '锚已重映射'); assert.deepEqual(int.rebasedFrom, [i1], 'rebasedFrom[0]=原 apply commit')
     assert.equal(isAncestor(f.R, int.commit, b.tip), true)
     // base 失祖（独立夹具：main 已推进且 base 非 defHead 祖先）：fail-closed 不改 base/tip
-    const f2 = cmdFixture()
+    const f2 = await cmdFixture()
     try {
       const orphanTree = (() => { const tmp = join(tmpdir(), `t2-orph-${process.pid}-${Math.random().toString(16).slice(2)}`); const env = { GIT_INDEX_FILE: tmp }; git(f2.R, ['read-tree', '--empty'], { env }); const t = out(f2.R, ['write-tree'], { env }); try { rmSync(tmp, { force: true }) } catch { /* ignore */ } return t })()
       const orphan = git(f2.R, ['commit-tree', orphanTree, '-m', 'orphan'], { extra: { input: 'orphan' } }).stdout.trim()
@@ -374,13 +420,30 @@ test('task-04 syncMain：main 推进 → 线性重放、integrated 锚重映射�
   } finally { f.cleanup() }
 })
 
-test('task-04 mergeToMain：四元组全等 → 线性单父提交合入 main、lastMerge=merged、幂等重试；旧 joint 缺字段 → joint_four_tuple_missing', async () => {
-  const f = cmdFixture()
+test('task-04 mergeToMain：完整联验 + 四元组全等 → 线性单父提交合入 main、lastMerge=merged、幂等重试；r7：最小 joint → merge_joint_invalid 零写不覆写 lastMerge；四元组字段缺失 → joint_four_tuple_missing', async () => {
+  const f = await cmdFixture()
   try {
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+    // r7 D-030/D-031：最小 joint（仅 revision/digest）先被判定源拒——联验无效是前置事实：零推进、不覆写 lastMerge=failed
     writeFileSync(join(f.pdir, 'joint-acceptance.json'), JSON.stringify({ schemaVersion: 1, project: 'p', parentId: P2, current: { revision: 1, digest: 'd' }, history: [] }))
     let m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m.ok, false); assert.equal(m.errors[0].code, 'merge_joint_invalid')
+    for (const frag of ['joint_acceptance_verdict_invalid', 'parent_qa_missing', 'acceptance_report_refs_empty']) assert.ok(m.errors[0].reasons.some((r) => r.startsWith(frag)), `${frag} ∈ ${JSON.stringify(m.errors[0].reasons)}`)
+    assert.equal(f.mb().branches[0].lastMerge, null, '联验无效不覆写 lastMerge（历史合入事实不被抹）')
+    assert.equal(out(f.R, ['rev-parse', 'main']), f.base, 'main 零推进')
+    // 四元组字段缺失 → fail-closed（原意保留；r7 分层：判定源先于 git 四元组——
+    // 缺 childDeliveryRounds/evidenceRefs 由判定源拒 merge_joint_invalid；缺 git 锚两字段才到 joint_four_tuple_missing）
+    const full = f.writeJoint()
+    const noTuple = structuredClone(full)
+    for (const k of ['mainHeadAtJoint', 'integrationTipAtJoint', 'childDeliveryRounds', 'evidenceRefs']) delete noTuple.current[k]
+    writeFileSync(join(f.pdir, 'joint-acceptance.json'), JSON.stringify(noTuple))
+    m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+    assert.equal(m.ok, false); assert.equal(m.errors[0].code, 'merge_joint_invalid')
+    const noGitAnchors = structuredClone(full)
+    for (const k of ['mainHeadAtJoint', 'integrationTipAtJoint']) delete noGitAnchors.current[k]
+    writeFileSync(join(f.pdir, 'joint-acceptance.json'), JSON.stringify(noGitAnchors))
+    m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(m.ok, false); assert.equal(m.errors[0].code, 'joint_four_tuple_missing')
     f.writeJoint()
     m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
@@ -398,7 +461,7 @@ test('task-04 mergeToMain：四元组全等 → 线性单父提交合入 main、
 })
 
 test('task-04 mergeToMain 漂移拒绝 + drop：main 推进 → mergeBaseDrifted 拒且 lastMerge=failed；未合入拒删；--force 打 tag 删分支与账本条目', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -422,13 +485,13 @@ test('task-04 mergeToMain 漂移拒绝 + drop：main 推进 → mergeBaseDrifted
 })
 
 test('task-04 syncChildrenBases：逐子包走 syncBase 并汇总（--child 过滤；无树失败不吞）', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
-    const wtPath = join(f.specBase, '.runtime', 'worktrees', 'child-c')
+    const wtPath = join(f.specBase, '.runtime', 'worktrees', CHILD)
     mkdirSync(join(f.specBase, '.runtime', 'worktrees'), { recursive: true })
     const head = out(f.R, ['rev-parse', 'HEAD'])
-    git(f.R, ['worktree', 'add', '-q', '-b', 'sillyspec/child-c', wtPath, head])
-    writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({ changeName: 'child-c', branch: 'sillyspec/child-c', worktreePath: wtPath, baseBranch: BR2, baseHash: head, actualBaseHash: head, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: 'x' }))
+    git(f.R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}`, wtPath, head])
+    writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, branch: `sillyspec/${CHILD}`, worktreePath: wtPath, baseBranch: BR2, baseHash: head, actualBaseHash: head, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: 'x' }))
     f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const r = await syncChildrenBases({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
     assert.equal(r.ok, true, JSON.stringify(r.errors))
@@ -437,7 +500,7 @@ test('task-04 syncChildrenBases：逐子包走 syncBase 并汇总（--child 过�
     const r2 = await syncChildrenBases({ cwd: f.R, specBase: f.specBase, parentId: P2, childIds: ['zzz'] })
     assert.equal(r2.children.length, 0)
     // 无树子包 → 失败不吞
-    const f2 = cmdFixture()
+    const f2 = await cmdFixture()
     try {
       const r3 = await syncChildrenBases({ cwd: f2.R, specBase: f2.specBase, parentId: P2, repoKeys: ['main'] })
       assert.equal(r3.ok, false); assert.equal(r3.errors[0].code, 'sync_base_meta_missing')
@@ -571,7 +634,7 @@ test('task-07 plumbingApplyToRef 空树 noop + repo_scope_required/all_forbidden
   }
   // 仓范围错误
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       let r = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: [] })
       assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'repo_scope_required')
@@ -584,7 +647,7 @@ test('task-07 plumbingApplyToRef 空树 noop + repo_scope_required/all_forbidden
   // drop cleanupOnly（r6 D-027@v1：cleanupOnly 仅当「当前交付 fully_merged」——integrated 为空时无交付事实可声称已合入，
   // 判定为 none：仍放行（分支无独有内容，删除不构成回退）但不标 cleanupOnly，回执 delivery.state 如实为 none）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const j = f.mb(); j.branches[0].lastMerge = { status: 'merged', commit: f.base, at: 'x' }; f.writeMb(j)
       const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
@@ -593,7 +656,7 @@ test('task-07 plumbingApplyToRef 空树 noop + repo_scope_required/all_forbidden
   }
   // syncMain priorRounds 重映射 + empty 映射打标 replayEmpty
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const c0 = f.commitTo(BR2, { 'old.txt': 'old\n' }, 'R0')
       const c1 = f.commitTo(BR2, { 'x.txt': 'same\n' }, 'R1')
@@ -748,7 +811,7 @@ test('task-19 beforeWrite 残余窗口：refAdvanced + recovery，不自动覆�
 })
 
 test('task-19 mergeToMain 命令级：refAdvanced 透传字段且不覆盖 lastMerge=failed；写后异常不自动改工作树', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     const i1 = f.commitTo(BR2, { 'f.txt': 'v1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; j.branches[0].lastMerge = null; f.writeMb(j)
@@ -855,7 +918,7 @@ test('r4 task-24 writeState 三态：写前失败 none（dirty/拓扑变化/CAS�
   }
   // mergeToMain errors[] 透传 writeState（写后异常 → default_branch；账本不覆写）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
       const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -869,7 +932,7 @@ test('r4 task-24 writeState 三态：写前失败 none（dirty/拓扑变化/CAS�
   // mergeToMain other_ref（审查 P3-6）：worktree-ff 残余窗口切其他分支 → 默认分支未推进、refAdvanced:false，
   // 账本按既有例外记 lastMerge=failed 并附 writeState/unexpectedAdvances（崩溃丢回执后 P3 重读账本仍可区分）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
       const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -1051,7 +1114,7 @@ test('r5 task-25 边界：第二父链公共提交排除、criss-cross 下 merge
 })
 
 test('r5 task-26 syncMain：两轮 sync 之间 main 再推进——公共提交不伪冲突、integrated rebasedFrom 累计、skipped 回执、重复 sync 幂等', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -1084,7 +1147,7 @@ test('r5 task-26 syncMain：两轮 sync 之间 main 再推进——公共提交�
 test('r5 task-26 syncMain：已入 main 的 integrated/priorRounds 锚静默（不改写/不打 replayEmpty/不警告）+ 兄弟子包重叠各自映射 + 多仓逐仓 skipped', async () => {
   // 已入 main 锚静默：apply 提交 i1 以同 SHA ff 进入 main，之后集成分支续有 i2、main 续推进
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const i0 = f.commitTo(BR2, { 'mfile.txt': 'i0\n' }, 'I0 prior round')
       const i1 = f.commitTo(BR2, { 'mfile.txt': 'i0\ni1\n' }, 'I1')
@@ -1107,7 +1170,7 @@ test('r5 task-26 syncMain：已入 main 的 integrated/priorRounds 锚静默（�
   }
   // 兄弟子包重叠：两子包改同文件不同区域各自 apply → sync 后两锚各自映射
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const iC = commitOnRef(f.R, BR2, { 'f.txt': 'v0\nC-tail\n' }, 'C integrate')
       const iD = commitOnRef(f.R, BR2, { 'f.txt': 'D-head\nv0\nC-tail\n', 'd.txt': 'd\n' }, 'D integrate')
@@ -1122,7 +1185,7 @@ test('r5 task-26 syncMain：已入 main 的 integrated/priorRounds 锚静默（�
   }
   // 多仓逐仓独立：main 仓有公共提交 → skipped 非空；other 仓无 → skipped 空
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     const T2 = mkdtempSync(join(tmpdir(), 't2-ops-r5-other-')); const R2 = join(T2, 'repo')
     try {
       spawnSync('git', ['init', '-q', '-b', 'main', R2], { encoding: 'utf8' })
@@ -1166,7 +1229,7 @@ test('r5 task-26 syncMain：squash 合入锚三态——tip 已完整合入 noop
   }
   // (a) tip 内容已完整合入 → noop alreadyMerged，ref/账本不变
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { S, c1 } = await squash(f)
       const tipBefore = f.mb().branches[0].tip
@@ -1191,7 +1254,7 @@ test('r5 task-26 syncMain：squash 合入锚三态——tip 已完整合入 noop
   }
   // (c) 锚失配：squash 后集成分支被重建到另一条链（树 ≠ S 树、链上无 S 树）→ 常规重放，冲突 + warning
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       await squash(f)
       // 重建集成分支到另一条链（父=base，不含 I1'；树 ≠ S 树、链上无 S 树）
@@ -1208,7 +1271,7 @@ test('r5 task-26 syncMain：squash 合入锚三态——tip 已完整合入 noop
   }
   // (d) lastMerge=reverted → 不设锚，常规重放（内容已被反向撤销）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { S, i1 } = await squash(f)
       const i1p = f.mb().branches[0].tip
@@ -1245,7 +1308,7 @@ async function squashVia(f) {
 }
 
 test('r5 审查返修 P1-1（D-026@v1 ③）：squash 后新轮次交付——sync-main 只重放新提交后 merge-to-main MUST 真实合入而非 already_merged；旧 joint 拒 four_tuple_mismatch，重跑联验后合入；幂等仍成立', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     const { S, c1, i1p } = await squashVia(f)
     const i2 = f.commitTo(BR2, { 'mfile.txt': 'i1\ni2\n' }, 'I2 new round')
@@ -1270,7 +1333,7 @@ test('r5 审查返修 P1-1（D-026@v1 ③）：squash 后新轮次交付——sy
 })
 
 test('r5 审查返修 P2-1（D-026@v1 ①②）：三方合并树形态（merge 时 main 已推进，S 树 ≠ tip 树）——锚按 merge-tree(S^, c) 识别，不误打 replayEmpty、不静默重置集成分支', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
     const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -1333,7 +1396,7 @@ test('r5 审查返修 P3-3/P3-4：linearReplayOnto 被锚切光 → noop 不 fas
 })
 
 test('r5 复审 P3-N1：lastMerge.commit 为根提交（无父）时树相等快速路径仍判定 alreadyMerged，不走 fast-forward', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   try {
     // 集成分支 tip 内容 == 根提交 S 的树（人工漂移形态：合入提交被重建为孤儿）；main 含 S
     const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
@@ -1380,7 +1443,7 @@ const roundMap = (a) => Object.fromEntries(a.rounds.map((r) => [`${r.childId}@${
 
 test('r6 task-29 assessBranchDelivery：r1 合入后 r2 apply → r2 pending / r1 merged / state pending（有无 sync-main 两形态）；全部合入 → fully_merged', async () => {
   for (const withSync of [false, true]) {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f)
       const aMerged = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
@@ -1415,7 +1478,7 @@ test('r6 task-29 assessBranchDelivery：r1 合入后 r2 apply → r2 pending / r
 test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提交 unmanaged/历史改写/分支缺失有记录/defHead 不可解析/revertedChild 排除/baseBindings/waiver 正反例', async () => {
   // 空交付：integrated 仅 empty:true → 无 git 内容，不阻断
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: null, empty: true, at: 'x' }); f.writeMb(j)
       const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
@@ -1424,7 +1487,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // 从未 apply（create 后）→ none；手工提交 → unmanaged → pending
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       assert.equal(assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] }).state, 'none')
       const x = f.commitTo(BR2, { 'x.txt': 'manual\n' }, 'manual commit')
@@ -1434,7 +1497,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // 历史改写：main 回退到合入提交之前 → lastMerge.commit 非 defHead 祖先 → 无锚 → pending（不猜内容等价）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { c1 } = await r6MergeR1(f)
       git(f.R, ['update-ref', 'refs/heads/main', c1, out(f.R, ['rev-parse', 'main'])])
@@ -1445,7 +1508,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // 分支缺失但有记录 → unknown（fail-closed）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       await r6MergeR1(f)
       git(f.R, ['branch', '-D', BR2])
@@ -1455,7 +1518,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // defHead 不可解析（仓路径不存在）→ unknown
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
       const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: out(f.R, ['rev-parse', BR2]), at: 'x' }); j.branches[0].tip = out(f.R, ['rev-parse', BR2]); f.writeMb(j)
@@ -1465,7 +1528,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // revert-child 后：tombstone from/to 排除于 unmanaged → 已回退无需合入 → none
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f)
       const i2 = r6ApplyR2(f, { priorCommit: i1p })
@@ -1480,7 +1543,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // baseBindings（bootstrapDirect 自举子包）列 boundChildren，不计 pending
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const j = f.mb(); j.branches[0].baseBindings = [{ childId: 'BOOT', base: f.base, at: 'x' }]; f.writeMb(j)
       const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
@@ -1489,7 +1552,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
   }
   // waiver 正反例
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f)
       r6ApplyR2(f, { priorCommit: i1p })
@@ -1523,7 +1586,7 @@ test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提�
 })
 
 test('r6 task-29 assessParentDeliveries：逐仓聚合（多仓部分合入阻断、列未合入仓）；账本缺失 skipped；仓不可达 unknown', async () => {
-  const f = cmdFixture()
+  const f = await cmdFixture()
   const T2 = mkdtempSync(join(tmpdir(), 't2-ops-r6-other-')); const R2 = join(T2, 'repo')
   try {
     spawnSync('git', ['init', '-q', '-b', 'main', R2], { encoding: 'utf8' })
@@ -1561,7 +1624,7 @@ test('r6 task-29 assessParentDeliveries：逐仓聚合（多仓部分合入阻�
 test('r6 task-30 dropBranch：r1 合入后 r2 apply → 普通 drop refused delivery_pending 零写；--force 打 tag 放行带 delivery；unknown 两形态均拒；fully_merged cleanupOnly；none 放行；waived 放行', async () => {
   // A：普通 drop 拒绝（P0 修复）；force 打 tag 放行
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f)
       r6ApplyR2(f, { priorCommit: i1p })
@@ -1577,7 +1640,7 @@ test('r6 task-30 dropBranch：r1 合入后 r2 apply → 普通 drop refused deli
   }
   // B：unknown（分支缺失但有记录）普通拒；--force 为显式出路（task-34 审查返修 P2-2：仅 branch_missing_with_records 放行清理账本，无 tag）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       await r6MergeR1(f)
       git(f.R, ['branch', '-D', BR2])
@@ -1590,13 +1653,13 @@ test('r6 task-30 dropBranch：r1 合入后 r2 apply → 普通 drop refused deli
   }
   // C：fully_merged → cleanupOnly；none（从未 apply）→ 放行不标 cleanupOnly
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       await r6MergeR1(f)
       const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
       assert.equal(d.ok, true, JSON.stringify(d)); assert.equal(d.dropped[0].cleanupOnly, true); assert.equal(d.dropped[0].delivery.state, 'fully_merged')
     } finally { f.cleanup() }
-    const f2 = cmdFixture()
+    const f2 = await cmdFixture()
     try {
       const d = await dropBranch({ cwd: f2.R, specBase: f2.specBase, parentId: P2, repoKeys: ['main'] })
       assert.equal(d.ok, true, JSON.stringify(d)); assert.equal(d.dropped[0].cleanupOnly, undefined); assert.equal(d.dropped[0].delivery.state, 'none')
@@ -1604,7 +1667,7 @@ test('r6 task-30 dropBranch：r1 合入后 r2 apply → 普通 drop refused deli
   }
   // D：waived（正式放弃审批）→ 放行并标注
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f)
       r6ApplyR2(f, { priorCommit: i1p })
@@ -1619,7 +1682,7 @@ test('r6 task-30 dropBranch：r1 合入后 r2 apply → 普通 drop refused deli
 
 test('r6 task-30 mergeToMain evidence + syncMain delivery：成功合入回执 evidence 与账本 rounds；already_merged 仅 fully_merged 带 anchor evidence；新轮次未合入走正常合入；syncMain alreadyMerged 同源', async () => {
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
       const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
@@ -1654,7 +1717,7 @@ test('r6 task-30 mergeToMain evidence + syncMain delivery：成功合入回执 e
   }
   // syncMain 对 pending：delivery 透传（重放路径）
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f)
       r6ApplyR2(f, { priorCommit: i1p })
@@ -1671,7 +1734,7 @@ test('r6 task-30 mergeToMain evidence + syncMain delivery：成功合入回执 e
 test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不被信任（内容承载校验）；waiver 绑定 unmanaged；tombstone.to 须为 tip 祖先；`..` 前缀审批文件名放行；already_merged evidence.rounds 带 commit', async () => {
   // P1-1：手写 mergeHistory={commit:<main 根提交>, targetTip:<当前 tip>} → r2 仍 pending、drop refused
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f); r6ApplyR2(f, { priorCommit: i1p })
       const forged = { commit: f.base, at: 'x', defBranch: 'main', defHeadBefore: f.base, targetTip: out(f.R, ['rev-parse', BR2]), rounds: [], priorRoundsCount: 0 }
@@ -1683,7 +1746,7 @@ test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不�
       assert.equal(d.ok, false); assert.equal(d.refused[0].code, 'delivery_pending')
     } finally { f.cleanup() }
     // 真实合入事实（mergeToMain 写入 mergeHistory）仍 fully_merged
-    const g = cmdFixture()
+    const g = await cmdFixture()
     try {
       await r6MergeR1(g)
       const a = assessBranchDelivery({ repoRoot: g.R, rec: g.mb().branches[0] })
@@ -1697,7 +1760,7 @@ test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不�
   }
   // P1-2：waived 后集成分支新增手工提交 → unmanaged 非空 → pending + waiverInvalid unmanaged_present；drop refused；归档门阻断
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f); r6ApplyR2(f, { priorCommit: i1p })
       const pend = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).pending
@@ -1719,7 +1782,7 @@ test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不�
   }
   // P3-①：tombstone.to 须为 tip 祖先才排除；伪造 to（非链上提交）→ unmanaged 保留 → pending
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const x = f.commitTo(BR2, { 'x.txt': 'manual\n' }, 'manual')
       const j = f.mb(); j.branches[0].revertedChild = [{ childId: 'Z', deliveryRoundId: 'r1-zzzzzzzz', from: null, priorRounds: [], to: x, revertedRounds: 1, at: 't' }]; f.writeMb(j)
@@ -1732,7 +1795,7 @@ test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不�
   }
   // P3-②：`..waive.json`（父包目录内、文件名以 .. 开头）不误判目录外
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { i1p } = await r6MergeR1(f); r6ApplyR2(f, { priorCommit: i1p })
       const pend = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).pending
@@ -1744,7 +1807,7 @@ test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不�
   }
   // P3-④：already_merged evidence.rounds 带 commit
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1'); const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j); f.writeJoint()
       await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
@@ -1757,7 +1820,7 @@ test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不�
 test('r6 task-34 审查返修 P2-1/P2-2：revert-merge 持久标记 mergeHistory[].revertedAt（再合入不复活）；分支缺失有记录时 --force 显式出路（仅 branch_missing_with_records），其他 unknown basis 仍拒', async () => {
   // P2-1：merge → revert-merge（真实 revertMerge）→ 条目 revertedAt → 再合入（新条目）→ 旧条目不复活
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       const { S } = await r6MergeR1(f)
       git(f.R, ['checkout', '-q', 'main'])
@@ -1779,7 +1842,7 @@ test('r6 task-34 审查返修 P2-1/P2-2：revert-merge 持久标记 mergeHistory
   // P2-2：分支缺失但有记录 → 普通/force 均拒（branch_missing_with_records 出路见下）；
   //        仅 branch_missing_with_records 时 --force 放行删账本（分支已缺失无 tag）+ warning；commit_unreadable 等其他 basis 仍拒
   {
-    const f = cmdFixture()
+    const f = await cmdFixture()
     try {
       await r6MergeR1(f); r6ApplyR2(f, { priorCommit: f.mb().branches[0].integrated[0].commit })
       git(f.R, ['branch', '-D', BR2])
@@ -1791,7 +1854,7 @@ test('r6 task-34 审查返修 P2-1/P2-2：revert-merge 持久标记 mergeHistory
       assert.equal(d2.dropped[0].deliveryMissingBranch, true); assert.ok(d2.warnings.some((w) => w.startsWith('branch_missing_records_dropped:main')))
     } finally { f.cleanup() }
     // 其他 unknown basis（commit 对象不可读）：普通与 --force 均拒
-    const g = cmdFixture()
+    const g = await cmdFixture()
     try {
       g.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
       const j = g.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: '0'.repeat(40), at: 'x' }); j.branches[0].tip = out(g.R, ['rev-parse', BR2]); g.writeMb(j)

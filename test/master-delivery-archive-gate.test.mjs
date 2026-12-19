@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { makeTempRepo, buildParentViaRealCli, deliverChildLightweight, seedParentExecute, writeJointReport, parentExecuteDone, driveArchive, openPm, cleanupRepo, cli, git } from './_master-e2e-harness.mjs'
+import { makeTempRepo, buildParentViaRealCli, deliverChildLightweight, deliverChildFull, seedParentExecute, writeJointReport, parentExecuteDone, driveArchive, openPm, cleanupRepo, cli, git } from './_master-e2e-harness.mjs'
 import { verifyJointBeforeArchive, checkAdmission, inspectMaster } from '../src/master-status.js'
 import { verifyDeliveriesDisposed, assessBranchDelivery, pendingKeyOf, loadMasterBranch, writeMasterBranch } from '../src/master-branch-ops.js'
 import { verifyAndExecuteProtectedArchive, closeSingleQuickLinkedChange } from '../src/run/complete-handlers.js'
@@ -103,7 +103,7 @@ test('r6 task-31 归档硬门：pending 阻断（入口/准入/run archive/终�
     )
     renameSync(destDir, srcDir)
     // 合入后放行：模拟同 SHA 合入事实（main ff 到 X + 账本 mergeHistory/lastSuccessfulMerge）——判定源 fully_merged → 硬门放行
-    // （真实 merge-to-main CLI 的四元组在此 harness 形态下不可用：轻量道子包已归档、四元组读活动目录 ownership——合入算法本身由 task-30 覆盖）
+    // （r7 起本 harness 形态亦可走真实 merge-to-main CLI——见下方「r7 真实闭环」用例；此处保留模拟路径以隔离硬门本体语义）
     const defBr = git(repo.cwd, ['symbolic-ref', '--short', 'HEAD'])
     git(repo.cwd, ['update-ref', `refs/heads/${defBr}`, X, git(repo.cwd, ['rev-parse', 'HEAD'])])
     const facts = { commit: X, at: 't', defBranch: defBr, defHeadBefore: head, targetTip: X, rounds: [{ childId: own.childId, deliveryRoundId: own.deliveryRoundId, commit: X }], priorRoundsCount: 0 }
@@ -261,5 +261,136 @@ test('r6 task-34 审查返修 P2-3：quick linked 旁路同源——受管父包
     rmSync(ledgerPath(repo))
     r = await closeSingleQuickLinkedChange({ pm, cwd: repo.cwd, specBase: repo.specBase, changeName: PARENT })
     assert.equal(r.closed, true, JSON.stringify(r)); assert.ok(existsSync(join(repo.specBase, 'changes', 'archive', PARENT)), '无账本放行归档')
+  } finally { cleanupRepo(repo) }
+})
+
+test('r7 真实闭环（FR-16 / D-030 / D-031）：轻量子包归档交付 → 真实联验（execute --done 完成门）→ 篡改 joint 拒零推进 → 还原 → 真实 merge-to-main → 父包 run archive 放行', async () => {
+  const repo = makeTempRepo('r7-closed-')
+  try {
+    const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, twoChildren: false })
+    const child = built.childDirs[0]
+    const own = await deliverChildLightweight(repo, child) // 真实 flow 全链：交付签发 + 归档（P0-1 真实形态——子包已在 changes/archive/）
+    const { head, X } = seedIntegrationBranch(repo, own)
+    const pm = built.pm
+    await seedParentExecute(repo, pm, PARENT)
+    writeJointReport(repo, PARENT)
+    // 真实联验：run execute --done 完成门固定序第④步 → collectAndAcceptJoint（锁内重验落盘，四元组按账本仓集合锚定）
+    const done = parentExecuteDone(repo, PARENT)
+    assert.equal(done.status, 0, done.out.slice(-600))
+    const jointPath = join(repo.specBase, 'changes', PARENT, 'joint-acceptance.json')
+    assert.ok(existsSync(jointPath), '真实联验落盘')
+    const jointRaw = readFileSync(jointPath, 'utf8')
+    const joint = JSON.parse(jointRaw)
+    assert.equal(joint.current.verdict.status, 'accepted')
+    assert.deepEqual(joint.current.childDeliveryRounds, [{ childId: own.childId, deliveryRoundId: own.deliveryRoundId }])
+    assert.equal(joint.current.integrationTipAtJoint.main, X, '四元组锚定集成分支 tip')
+    assert.equal(joint.current.mainHeadAtJoint.main, head, '四元组锚定默认分支 HEAD')
+    // 负例（真实 CLI）：篡改 verdict → merge_joint_invalid、main 零推进、lastMerge 不覆写
+    writeFileSync(jointPath, JSON.stringify({ ...joint, current: { ...joint.current, verdict: { ...joint.current.verdict, ok: false, status: 'rejected' } } }, null, 2))
+    let r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.out)
+    const neg = JSON.parse(r.out)
+    assert.equal(neg.ok, false); assert.equal(neg.errors[0].code, 'merge_joint_invalid')
+    assert.ok(neg.errors[0].reasons.includes('joint_acceptance_verdict_invalid'), JSON.stringify(neg.errors[0].reasons))
+    assert.equal(git(repo.cwd, ['rev-parse', 'HEAD']), head, '默认分支零推进')
+    assert.equal(loadMasterBranch(join(repo.specBase, 'changes', PARENT), PARENT).branches[0].lastMerge, null, '联验无效不覆写 lastMerge')
+    // 还原 joint（原字节）→ 真实 merge-to-main：已归档子包不再阻断（P0-1）
+    writeFileSync(jointPath, jointRaw)
+    r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.out)
+    const pos = JSON.parse(r.out)
+    assert.equal(pos.ok, true); assert.equal(pos.merged[0].status, 'merged')
+    assert.equal(git(repo.cwd, ['rev-parse', 'HEAD']), pos.merged[0].commit)
+    assert.equal(git(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered-r1', '子包交付内容真实进入默认分支')
+    assert.equal(pos.merged[0].evidence.assessed, 'fully_merged')
+    // 父包真实归档：delivery 已处置（fully_merged）→ 放行（r6 硬门与 r7 判定源同源收口）
+    const arch = driveArchive(repo, PARENT)
+    assert.equal(arch.ok, true, JSON.stringify(arch))
+    assert.ok(existsSync(join(repo.specBase, 'changes', 'archive', PARENT, 'master-branch.json')), '账本随目录归档留存')
+    assert.ok(existsSync(join(repo.specBase, 'changes', 'archive', PARENT, 'joint-acceptance.json')), '联验记录随目录归档留存')
+  } finally { cleanupRepo(repo) }
+})
+
+test('r7 闭环矩阵：混合子包（完整 c-a 活动目录 + 轻量 c-b 归档）+ 可选子包未交付不阻断 → 真实联验 → 真实 merge-to-main', async () => {
+  const repo = makeTempRepo('r7-mixed-')
+  try {
+    const proposal = {
+      schemaVersion: 1, mode: 'split-proposal', sourceRefs: [{ id: 'S-a', text: '独立交付 A' }, { id: 'S-b', text: '独立交付 B' }, { id: 'S-o', text: '独立交付 O' }],
+      items: [
+        { id: 'i-a0', sourceRef: 'S-a', acceptance: '验收 A', disposition: 'split-child', targetChildId: 'c-a' },
+        { id: 'i-b0', sourceRef: 'S-b', acceptance: '验收 B', disposition: 'split-child', targetChildId: 'c-b' },
+        { id: 'i-o0', sourceRef: 'S-o', acceptance: '验收 O（可选）', disposition: 'split-child', targetChildId: 'c-o' },
+      ],
+      children: [
+        { id: 'c-a', dir: `${PREFIX}-child-a`, required: true, responsibility: '交付 A', acceptanceRefs: ['i-a0'] },
+        { id: 'c-b', dir: `${PREFIX}-child-b`, required: true, responsibility: '交付 B', acceptanceRefs: ['i-b0'] },
+        { id: 'c-o', dir: `${PREFIX}-child-o`, required: false, responsibility: '可选交付 O', acceptanceRefs: ['i-o0'] },
+      ], dependencies: [], contracts: [],
+    }
+    const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, proposal })
+    const pm = built.pm
+    const ownA = await deliverChildFull(repo, pm, `${PREFIX}-child-a`) // 完整流程（活动目录交付）
+    const ownB = await deliverChildLightweight(repo, `${PREFIX}-child-b`) // 轻量（归档交付）
+    // 集成分支：两轮交付提交 + 账本（可选 c-o 不交付、不进 integrated）
+    const head = git(repo.cwd, ['rev-parse', 'HEAD'])
+    git(repo.cwd, ['branch', BR, head])
+    const X1 = commitOnIntegration(repo, head, 'delivered-a\n', 'deliver c-a r1')
+    const X2 = commitOnIntegration(repo, X1, 'delivered-b\n', 'deliver c-b r1')
+    writeFileSync(ledgerPath(repo), JSON.stringify({ schemaVersion: 1, parent: PARENT, branches: [{ repo: 'main', name: BR, base: head, tip: X2, createdAt: 'x', ownershipConfigKey: `branch.${BR}.sillyspec-master-parent`, baseBindings: [], baseHistory: [], baseOrphaned: false, integrated: [
+      { childId: 'c-a', deliveryRoundId: ownA.deliveryRoundId, repo: 'main', commit: X1, at: 'x' },
+      { childId: 'c-b', deliveryRoundId: ownB.deliveryRoundId, repo: 'main', commit: X2, at: 'x' },
+    ], revertedChild: [], lastMerge: null }], lastJoint: null }, null, 2))
+    await seedParentExecute(repo, pm, PARENT)
+    writeJointReport(repo, PARENT)
+    const done = parentExecuteDone(repo, PARENT)
+    assert.equal(done.status, 0, done.out.slice(-600))
+    const joint = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'joint-acceptance.json'), 'utf8'))
+    assert.deepEqual(joint.current.childDeliveryRounds.map((r) => r.childId).sort(), ['c-a', 'c-b'], '可选子包不进联验轮次集合')
+    assert.equal(joint.current.verdict.requiredChildren, 2)
+    const r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.out)
+    const m = JSON.parse(r.out)
+    assert.equal(m.merged[0].status, 'merged')
+    assert.equal(git(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered-b', '集成分支内容（含完整子包 r1 与轻量子包 r1）真实进入默认分支')
+    assert.equal(m.merged[0].evidence.rounds.length, 2)
+  } finally { cleanupRepo(repo) }
+})
+
+test('r7 子包重开：已联验子包轮次失效 → 旧 joint 拒 merge_joint_invalid（joint_round_stale）→ 新轮次交付 + 重联验 → 合入', async () => {
+  const repo = makeTempRepo('r7-reopen-')
+  try {
+    const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, twoChildren: false })
+    const child = built.childDirs[0]
+    const own1 = await deliverChildLightweight(repo, child)
+    const { head, X } = seedIntegrationBranch(repo, own1)
+    const pm = built.pm
+    await seedParentExecute(repo, pm, PARENT)
+    writeJointReport(repo, PARENT)
+    assert.equal(parentExecuteDone(repo, PARENT).status, 0)
+    // 子包重开（归档子包轮次失效——真实 invalidate 写者；归档目录内 ownership 被 CLI 失效即为重开信号）
+    const { invalidateChildDeliveryRound } = await import('../src/master-status.js')
+    const archivedChild = join(repo.specBase, 'changes', 'archive', child)
+    const inv = invalidateChildDeliveryRound({ childDir: archivedChild, specBase: repo.specBase, project: built.master.project, parentId: PARENT, childId: own1.childId })
+    assert.equal(inv.changed, true)
+    let r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.out)
+    const stale = JSON.parse(r.out)
+    assert.equal(stale.errors[0].code, 'merge_joint_invalid')
+    assert.ok(stale.errors[0].reasons.some((x) => x.startsWith('child_not_delivered:') || x.startsWith('joint_round_')), JSON.stringify(stale.errors[0].reasons))
+    assert.equal(git(repo.cwd, ['rev-parse', 'HEAD']), head, '默认分支零推进')
+    // 新轮次交付（重新签发 r2，内容沿用集成分支已交付的 r1——真实形态：重开后重交付同内容）+ 重联验 → 合入
+    const { issueChildDeliveryRound } = await import('../src/master-status.js')
+    const own2 = issueChildDeliveryRound({ childDir: archivedChild, specBase: repo.specBase, project: built.master.project, parentId: PARENT, childId: own1.childId })
+    assert.equal(own2.roundSeq, 2)
+    writeJointReport(repo, PARENT)
+    // 父包 execute 已完成：重跑联验走真实完成门需 reopen——此处直接调真实 collectAndAcceptJoint（同 acceptJoint 锁内重验落盘）
+    const { collectAndAcceptJoint } = await import('../src/master-status.js')
+    const acc = await collectAndAcceptJoint({ specBase: repo.specBase, cwd: repo.cwd, parentId: PARENT, project: built.master.project })
+    assert.equal(acc.ok, true, JSON.stringify(acc))
+    assert.equal(acc.current.childDeliveryRounds[0].deliveryRoundId, own2.deliveryRoundId, '重联验绑定新轮次')
+    r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.out)
+    assert.equal(JSON.parse(r.out).merged[0].status, 'merged')
+    assert.equal(git(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered-r1')
   } finally { cleanupRepo(repo) }
 })

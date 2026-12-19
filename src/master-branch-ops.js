@@ -23,6 +23,9 @@ import { execFileSync } from 'node:child_process'
 import { git, gitQuiet } from './git-helper.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { parseRepoRegistry } from './stages/plan-postcheck.js'
+import { findChildOwnershipForParent } from './master-relations.js'
+import { withStrictLock } from './delivery-lock.js'
+import { readMaster } from './master-manifest.js'
 
 const DEFAULT_GIT_TIMEOUT = 60000
 
@@ -656,8 +659,11 @@ export function readJointFourTuple(specBase, parentId) {
 }
 
 /**
- * 四元组全等比较：mainHeadAtJoint[repo] == 默认分支当前 HEAD；integrationTipAtJoint[repo] == 集成分支当前 tip；
- * childDeliveryRounds == 各子包 master-ownership 当前轮次；evidenceRefs 文件 sha256 未变。
+ * 四元组全等比较（git 侧）：mainHeadAtJoint[repo] == 默认分支当前 HEAD；integrationTipAtJoint[repo] == 集成分支当前 tip；
+ * childDeliveryRounds == 各子包 master-ownership 当前轮次（r7 D-030@v1：经 findChildOwnershipForParent 同源解析活动/归档归属——
+ * 已归档子包轮次一致即放行，活动与归档并存 → dir_duplicated 拒；不复制路径逻辑）。
+ * r7 起 evidenceRefs 内容 sha 校验移交 verifyJointForMerge（需 qaAltForChild 归档留档回退，本模块不可静态引用 master-status.js）；
+ * mergeToMain 不再以本函数为唯一依据（D-030@v1/D-031@v1：联验有效性由判定源锁内先验）。
  * @returns {{ ok: boolean, code: 'joint_four_tuple_missing'|'merge_four_tuple_mismatch'|null, mismatches: Array<object>, defBranch?: string, defHead?: string, tip?: string }}
  */
 export function fourTupleCheck({ specBase, parentId, repoKey = 'main', repoRoot, branchRecord = null }) {
@@ -677,23 +683,21 @@ export function fourTupleCheck({ specBase, parentId, repoKey = 'main', repoRoot,
   if (!expTip) mismatches.push({ which: 'integrationTipAtJoint', repo: repoKey, reason: '联验记录缺该仓键' })
   else if (!tip) mismatches.push({ which: 'integrationTipAtJoint', repo: repoKey, reason: '集成分支不存在', expected: expTip })
   else if (expTip !== tip) mismatches.push({ which: 'integrationTipAtJoint', repo: repoKey, expected: expTip, actual: tip })
-  // 各子包当前轮次（master.json active.children → dir → master-ownership.json）
+  // 各子包当前轮次：master.json active.children 按 childId 定位 dir，归属经 master-relations 同源扫描（活动 + 归档）
   const master = readJsonSafe(join(specBase, 'changes', parentId, 'master.json'))
   const children = Array.isArray(master?.active?.children) ? master.active.children : []
+  const owned = findChildOwnershipForParent(specBase, parentId)
   for (const r of current.childDeliveryRounds) {
+    if (!r || typeof r.childId !== 'string') { mismatches.push({ which: 'childDeliveryRounds', reason: 'entry_invalid' }); continue }
     const child = children.find((c) => c && c.id === r.childId)
-    const own = child?.dir ? readJsonSafe(join(specBase, 'changes', child.dir, 'master-ownership.json')) : null
+    if (!child?.dir) { mismatches.push({ which: 'childDeliveryRounds', childId: r.childId, reason: 'child_not_in_active' }); continue }
+    const hits = owned.filter((o) => o.dir === child.dir)
+    if (hits.length > 1) { mismatches.push({ which: 'childDeliveryRounds', childId: r.childId, reason: 'dir_duplicated', expected: r.deliveryRoundId, actual: null }); continue }
+    const own = hits.length === 1 && hits[0].state === 'ok' ? hits[0].record : null
     const curRound = own?.deliveryRoundId ?? null
     if (curRound !== r.deliveryRoundId || own?.roundState !== 'delivered') {
-      mismatches.push({ which: 'childDeliveryRounds', childId: r.childId, expected: r.deliveryRoundId, actual: curRound, roundState: own?.roundState ?? null })
+      mismatches.push({ which: 'childDeliveryRounds', childId: r.childId, expected: r.deliveryRoundId, actual: curRound, roundState: own?.roundState ?? null, ...(hits[0]?.archived ? { archived: true } : {}) })
     }
-  }
-  for (const r of current.evidenceRefs) {
-    const abs = join(specBase, String(r?.path ?? ''))
-    if (!r?.path || !existsSync(abs)) { mismatches.push({ which: 'evidenceRefs', path: r?.path, reason: 'missing' }); continue }
-    if (!/^[a-f0-9]{64}$/.test(String(r.sha256 || ''))) { mismatches.push({ which: 'evidenceRefs', path: r.path, reason: 'sha256_invalid' }); continue }
-    const actual = sha256File(abs)
-    if (actual !== r.sha256) mismatches.push({ which: 'evidenceRefs', path: r.path, expected: r.sha256, actual })
   }
   return { ok: mismatches.length === 0, code: mismatches.length ? 'merge_four_tuple_mismatch' : null, mismatches, defBranch, defHead, tip }
 }
@@ -1123,8 +1127,29 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
       const roots = await repoRootsForOps({ cwd, specBase })
       const targets = (mb.branches || []).filter((b) => b && keys.includes(b.repo))
       if (targets.length === 0) { out.errors.push({ repo: keys.join(','), code: 'integration_branch_missing', message: 'master-branch.json 无匹配分支记录' }); return }
+      // r7 D-031@v1：主仓锁 ⊃ master 锁（与 apply 临界区同序 worktree-target-apply.js；锁键 project 与 acceptJoint 同源 readMaster）——
+      // 与 acceptJoint（写 joint）/ apply（签发轮次写 ownership）互斥，杜绝判定源读到半写状态；checkOrder 既有守卫拒绝反向/重入
+      let lockProject = null
+      try { lockProject = readMaster({ specBase, parentId })?.project ?? null } catch { lockProject = null }
+      return await withStrictLock({ kind: 'master', project: lockProject || 'unknown', key: parentId, specBase, purpose: 'merge-to-main' }, async () => {
       let changed = false
       const nowIso = () => new Date().toISOString()
+      // r7 D-030@v1：合入前联合验收统一判定源（锁内一次、与仓无关）——联验无效则未合入仓一律拒（零写、不覆写 lastMerge：
+      // 联验无效是前置事实，不是合入尝试失败，不得抹掉 r6 D-027 历史合入事实）；already_merged 幂等分支先于本判定消费（历史事实语义）
+      const { verifyJointForMerge } = await import('./master-status.js')
+      const jv = verifyJointForMerge({ specBase, parentId, cwd })
+      const jointChangedNow = () => {
+        const jp = join(parentDir, 'joint-acceptance.json')
+        const js = existsSync(jp) ? sha256File(jp) : null
+        if (js !== jv.snapshot.jointSha256) return 'joint-acceptance.json'
+        for (const c of jv.summary?.requiredChildren || []) {
+          if (!c.baseDir) continue
+          const op = join(c.baseDir, 'master-ownership.json')
+          const os = existsSync(op) ? sha256File(op) : null
+          if (os !== jv.snapshot.ownershipSha256[c.childId]) return `master-ownership.json:${c.dir}`
+        }
+        return null
+      }
       for (const rec of targets) {
         const rr = roots[rec.repo]
         if (!rr || !existsSync(rr)) { out.errors.push({ repo: rec.repo, code: 'repo_unavailable', message: `仓 ${rec.repo} 不可达` }); continue }
@@ -1153,6 +1178,11 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
             })
             continue
           }
+        }
+        // r7 D-030@v1：联验有效性门（already_merged 之后——已完整合入的历史事实不因联验随后损坏而不可收尾）
+        if (!jv.ok) {
+          out.errors.push({ repo: rec.repo, code: jv.code, reasons: jv.reasons, message: `联合验收无效（未合入）：${jv.reasons.join('；').slice(0, 400)}` })
+          continue
         }
         const ft = fourTupleCheck({ specBase, parentId, repoKey: rec.repo, repoRoot: rr, branchRecord: rec })
         if (!ft.ok) {
@@ -1187,6 +1217,13 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
           out.errors.push({ repo: rec.repo, code: 'commit_tree_failed', message: ct.stderr.trim().slice(0, 300) })
           rec.lastMerge = { status: 'failed', error: 'commit_tree_failed', at: nowIso() }
           changed = true
+          continue
+        }
+        // r7 D-031@v1 写前复核：正式推进默认分支前重算 joint 与各必需子包 ownership 原字节 sha 对比判定源快照——
+        // 锁内已与 acceptJoint/apply 互斥，本复核覆盖不持锁的外部写者/手工编辑（检查-写入窗口）；变化 → 零推进、不覆写 lastMerge
+        const drifted = jointChangedNow()
+        if (drifted) {
+          out.errors.push({ repo: rec.repo, code: 'merge_joint_changed_during_merge', changed: drifted, message: `合入前联验输入已变化（${drifted}），默认分支未推进——请重跑 merge-to-main` })
           continue
         }
         const adv = advanceDefaultBranch({ repoRoot: rr, defBranch: ft.defBranch, defHead: ft.defHead, newCommit, casFailedCode: 'merge_cas_failed', hooks })
@@ -1238,6 +1275,7 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
         })
       }
       if (changed) writeMasterBranch(parentDir, mb)
+      }, { timeoutMs: 60_000 })
     })
   } catch (e) {
     out.errors.push({ repo: keys.join(',') || null, code: e && e.code ? e.code : 'merge_to_main_failed', message: e && e.message ? e.message : String(e) })

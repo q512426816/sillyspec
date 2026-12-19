@@ -1512,7 +1512,16 @@ async function branchOpsCommand(sub, args, ctx) {
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   } else if (sub === 'merge-to-main') {
     for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}${m.defaultBranchMode ? ` (${m.defaultBranchMode})` : ''}${m.evidence ? ` rounds=${(m.evidence.rounds || []).map((r) => r.deliveryRoundId).join(',') || '-'} assessed=${m.evidence.assessed}` : ''}`)
-    for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+    for (const e of result.errors || []) {
+      console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+      // r7 D-030@v1：联验无效明细逐行透传（与归档门同 reason 字符串；--json 走结构化 errors[].reasons 不经此处）
+      if (e.code === 'merge_joint_invalid' && Array.isArray(e.reasons)) {
+        const seen = new Set()
+        for (const r of e.reasons) { if (seen.has(r)) continue; seen.add(r); console.error(`     - ${r}`) }
+        console.error('   → 恢复：修复子包交付/证据或父 QA 登记后重跑联合验收（父包 execute --done / accept-joint），再执行 merge-to-main')
+      }
+      if (e.code === 'merge_joint_changed_during_merge') console.error(`   → 联验输入在合入前被改写（${e.changed}）：默认分支未推进，核实后重跑 merge-to-main`)
+    }
     if (result.mergeBaseDrifted) console.log('⚠️  mergeBaseDrifted: main HEAD 已推进（相对 joint-acceptance 记录）——须重 sync-main + 重跑联验（T17）')
     for (const p of result.partialMerge || []) console.log(`   partialMerge ${p.repo}: ${p.status}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)

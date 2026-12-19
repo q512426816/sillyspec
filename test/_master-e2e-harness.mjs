@@ -316,7 +316,7 @@ export function writeJointReport(repo, parent, { fileName = 'joint-acceptance-re
   const pd = join(repo.specBase, 'changes', parent)
   const master = JSON.parse(readFileSync(join(pd, 'master.json'), 'utf8'))
   const children = []
-  for (const c of master.active.children) {
+  for (const c of master.active.children.filter((x) => x.required !== false)) { // r7：可选子包不进联验（jointReportBindingIssues 对 extra 报 children_extra）
     const ownP = [join(repo.specBase, 'changes', c.dir, 'master-ownership.json'), join(repo.specBase, 'changes', 'archive', c.dir, 'master-ownership.json')].find((p) => existsSync(p))
     const own = JSON.parse(readFileSync(ownP, 'utf8'))
     children.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId })

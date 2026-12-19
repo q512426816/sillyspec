@@ -49,3 +49,42 @@ Wave 5 父包最终复验的独立 QA 一次报 3 条同根因 P2：①「git st
 
 ## 真实 Agent 采样的派单边界要区分「Agent 产物面」与「CLI 写者面」——把提案文件也禁掉会把正例采成部分样本
 w4pos 正例首轮 429 中断，Wave 5 补采时派单写「不要手写任何 delivery-*.json / master*.json / MASTER.md」——`delivery-proposal.json` 按 B 设计是 Agent 合法产物面，被禁后 Agent 只能 `--wait` 口头建议拆分，CLI 因无提案不挂起专属确认，第一段只成部分样本。同根因：边界表述按文件名通配而非按写者归属。规避：派单明确「Agent 可写 delivery-proposal.json 与四件套/联验报告等产物面；delivery-boundary.json / master*.json / MASTER.md / 子包目录是 CLI 写者面禁止」；正例完整触发段=识别三条件 → 提案落盘 → CLI 挂起 pendingQuestion 打印受控 approve token → 批准前零子包，四段缺一即部分样本。（来源：2026-12-14-capability-trigger-master-governance task-05）
+
+## 正则节提取用 `/m` 标志时行尾 `$` 会作节终止——节体在首个空行/行尾即截断，表格数据行静默丢失
+P3 联调 r4（2026-12-18-master-integration-reliability task-21）实证：`inspectZeroDeliveryEvidence` 用 `/^##\s*文件变更清单[^\n]*\n([\s\S]*?)(?=^##\s+|$)/m` 切 design 清单节，`m` 标志下 `$` 匹配每一行行尾，惰性 `[\s\S]*?` 在标题后第一个空行即停——表格数据行从未解析，design 声明了交付仍被判合法空交付并写 integrated。规避：节提取复用 `change-list.js` 的 `readFileListSection`（按行扫描到下一同级标题），不要自写正则；任何「解析为空 = 合法空」的判定必须配 fail-closed 审计（解析器丢弃但含路径样 token 的行 → 拒绝），解析失败 ≠ 合法空交付。（来源：task-21）
+
+## 「变更是否活跃」判定必须覆盖全部非终态阶段——只认 in-progress 会把 revising/waiting/blocked/failed/pending 当陈旧
+P3 联调 r4（task-22）实证：`worktree doctor` 的 `inProgressChanges` 仅匹配 `/^in[-_]?progress$/`，`execute --reopen` 返修态 `revising`（以及等待审批 `waiting`、`blocked`、`failed`、待启动 `pending`、reopen 置 `stale`）全被当作可清理，`doctor --fix` 实删 100h 返修树。规避：活跃判定取「∈ 活跃注册表 ∧ 任一阶段状态 ∉ {completed}」，阶段行不可读按活跃，进度库缺失/不可读 fail-closed（`stale-unknown-active`）；任何自动清理前重新读现场（createdAt 重算阈值、meta 身份、git 注册、所有权、交付面），禁止只依赖创建时间。（来源：task-22）
+
+## `--json` 命令的每个早退路径都必须先输出 JSON 再 exit——stderr 文本不是平台可消费的错误通道
+P3 联调 r4（task-23）实证：`worktree apply --json` 在 `errors` 非空时先 `console.error` 再 `process.exit(1)`，参数错误/锁失败/所有权拒绝同样直接 exit，stdout 为空，平台只能对中文 stderr 做正则。规避：`--json` 模式统一出口 `emitApplyJson(payload, code)`（命令级失败 `invalid_argument{flag}`/`change_ownership_denied{owner,lastActive,heartbeatMs}`/`apply_lock_failed` 按 `LockError.code` 归类/`apply_exception{message}`，结果面失败 `ok:false + error 机器码 + errors[]≥1`），早退前调用；apply 期间 `console.log` 临时改道 stderr、结果打印前不再有文本 console.log（overlap 行要守 `!json`），保证 stdout 恰是一个 JSON 文档；失败回执的「写入状态」用显式枚举（`writeState: none|default_branch|other_ref`）而不是让消费方从 `refAdvanced`/`unexpectedAdvances` 组合推断——两处文档对同一组合的描述会互相矛盾。（来源：task-23/task-24）
+
+
+## 「最近一次操作结果」字段不能充当「当前是否完成」判据——历史事实须用 append-only 序列承载，判定须回到当前 git 事实
+r5/r6 两次同根因复潮（2026-12-18-master-integration-reliability）：`master-branch.json.branches[].lastMerge` 既承载「最近一次 merge 尝试结果」（失败会覆盖为 failed），又被 drop/归档/patrol 当作「当前交付已合入」判据——r1 合入后 r2 新轮次 apply，`lastMerge.status` 仍为 merged，普通 `branch drop` 误删未合入的 r2（分支+账本一起丢失、无 tag）；而四元组失配又把 merged 覆盖为 failed 抹掉真实合入事实使已合入轮次退化 unknown。同族：r5 的 `base..tip` 把「账本 base 曾是分叉点」当成「现在仍是」。规则：① 任何「状态=成功/失败」字段只表示「最近一次发生了什么」，禁止据此推断「现在是否成立」；② 历史事实（曾合入哪几次、覆盖哪些轮次）用 append-only 序列（`mergeHistory[]`）承载，失败不得覆盖；③ 「当前是否完整合入」必须逐轮次回到 git 事实判定（第一父链位置 + 内容承载校验），且序列条目本身也要校验（手写 `{commit: main 祖先, targetTip: 任意}` 不得被信任——需 `tree(commit)==tree(targetTip)` 或三方合并树相等）。
+- 根因: 字段一词多义（结果 vs 状态）+ 消费者各读各的（drop/merge/sync/revert/patrol 各自推断）
+- 识别信号: 同一字段既被写者当「结果日志」又被读者当「状态查询」；失败路径会覆盖成功值
+- 防复潮: 新增「状态」字段时先问「它会被失败覆盖吗」；若会，它就不是状态，另建 append-only 事实序列并抽唯一判定源让所有消费者同源
+
+## 审批/豁免绑定必须覆盖全部放行面——只绑定「声明的待处置项」会让审批生效期间新增的来源不明内容溜过
+r6 对抗审查 P1-2：`waive-delivery` 审批用 pendingKey 绑定 pending 轮次集合，但集成分支上新增的手工提交（不属于任何轮次，unmanaged）不在键内——waived 后追加手工提交仍判 waived → 归档放行、drop 放行且无 tag，新提交随分支删除不可达。规则：审批键必须把「所有导致阻断的来源」都纳入规范化键（pending 轮次 + unmanaged 提交），且存在审批未覆盖的阻断来源时直接拒绝登记（`waiver_unmanaged_present`）而非「登记成功但永不生效」。
+- 识别信号: 判定源有多个 blockers 分量（pending/unknown/unmanaged）而审批只绑定其中一类
+- 防复潮: 审批键 = 所有阻断分量的联合规范化；审批登记前校验「除声明项外无其他阻断分量」
+
+## 同一事实被多个入口消费时，各入口各自子集校验必分叉——宽松的那个入口就是绕过面
+r7 实证（2026-12-18-master-integration-reliability）：「联合验收是否有效」被归档门（`verifyJointBeforeArchive`：validateJointRecord 全套 + QA + 报告 + 证据覆盖）与合入门（`mergeToMain` 只消费 `fourTupleCheck`：git ref + 轮次 + 证据 sha）两个入口消费，合入门是宽松的那个——七类残缺/无效联验（空轮次/重复/身份错/双目录/空证据/revision 失配/verdict rejected）全部从 `merge-to-main` 真实推进了默认分支；同时 `fourTupleCheck` 硬编码活动目录读子包 ownership，把合法联验的已归档子包恒拒（轻量道父包永久无法合入）。规则：① 凡同一事实有多个消费入口，抽单一判定源（`verifyJointForMerge`）让所有入口同源，禁止各入口各自子集校验；② 分层要显式——联验有效性（与仓无关）锁内一次，git 四元组按仓另验；③ 合入前重验含 git 锚、归档重验不含（合入自身推进 main 后归档不得永久失效）——差异只在 git 锚，不在联验有效性；④ 空数组/重复条目对「逐条校验循环」天然失明，集合类字段必须做双向精确对应（空/缺/重复/多余一律拒）。
+- 根因: 判定逻辑按入口就近内联（合入门只加了它当时需要的四元组），没有回看「同一事实其他入口已经校验了什么」
+- 识别信号: 同一 JSON 文件被 ≥2 个入口读，各入口读不同字段子集；某入口的测试夹具只造该入口读的字段
+- 防复潮: 新增消费入口前 grep 该文件全部读者，抽判定源；测试夹具按真实产物同构造（直接调生产函数产出，不手写最小记录）
+
+## 「内容→摘要」锚只在写侧校验时，读侧全信存储值——手工改内容零拦截
+r7 独立对抗审查 P2-A（2026-12-18-master-integration-reliability）：`master.json active.digest` 只在写侧（submit/apply）由 `computeManifestDigest(manifest)` 重算并与批准回执比对，读侧（acceptJoint/归档门/合入门）全部以存储 digest 为锚从不重算——手工翻转 `children[].required` 收窄联验范围 + 报告/joint 同步整造三文件（digest/revision 不动）即令「必需子包已重开」的状态通过全部校验。规则：凡「内容→摘要」锚（digest/sha/etag），读侧消费时必须重算比对（`computeManifestDigest(active) === active.digest`），缺此一根锚则其上所有身份链字段（ownership 的 project/parentId/childId）虽各自核验也挡不住根被改。
+- 根因: 把「摘要校验」当成写者职责，读者默认存储值可信
+- 识别信号: `computeXxxDigest` 只出现在写路径 grep 命中里；读路径只见 `=== stored.digest`
+- 防复潮: 新增摘要锚时同时加读侧重算（成本 ms 级）；审查时对每个「stored digest」问「谁改了内容会让它失配」
+
+## 测试夹具手写「最小记录」会让缺失的校验永不暴露——夹具须与真实产物同构
+r7 教训（2026-12-18-master-integration-reliability）：`cmdFixture.writeJoint` 只写四元组字段（无 verdict/QA/报告/childDeliveries），`mergeToMain` 不校验这些也 37/37 全绿——测试绿 ≠ 契约成立，判定源缺失被夹具掩盖整整六轮（r1-r6）。升级：夹具改真实建包（`submitApprovedPending + applyApproved`）+ 真实签发轮次 + 父 QA 登记 + 绑定联验报告，joint 按 `acceptJoint` 产物同构（证据 sha 真算）；正例基线直接调 `collectAndAcceptJoint` 产出。规则：① 夹具记录必须与生产写者产物同构（最好直接调生产函数产出，禁止手写最小子集）；② 旧夹具与正式契约不符时依法升级并保留原断言意图（最小 joint 的旧断言改为新码、原意由新用例承接）；③ 新增校验后先跑既有套件——全绿不等于安全，可能是夹具没造被校验的字段。
+- 根因: 夹具按「当前实现读什么」造数据，而非按「真实产物长什么样」
+- 识别信号: 夹具手写 JSON 只含被测函数当前读的字段；真实写者函数从未在测试里被调用
+- 防复潮: 新夹具优先复用 `_master-e2e-harness`/`_complete-step-harness` 的真实建包链；审查时问「这份记录是谁写的——生产函数还是测试手拼」

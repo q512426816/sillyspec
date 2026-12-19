@@ -16,7 +16,7 @@ import yaml from 'js-yaml'
 import { readMaster, classifyDefect, resolveParentDir, identifyManagedRelation } from './master-manifest.js'
 import { verifyDeliveriesDisposed } from './master-branch-ops.js'
 import { findChildOwnershipForParent } from './master-relations.js'
-import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES } from './delivery-canonical.js'
+import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES, computeManifestDigest } from './delivery-canonical.js'
 import { withStrictLock, withStrictLockSync } from './delivery-lock.js'
 import { readFlowState } from './flow-state.js'
 import { runtimeStatePath } from './runtime-paths.js'
@@ -1641,6 +1641,135 @@ export function verifyJointBeforeArchive({ specBase, parentId, changeDir, projec
 /** 子包归属记录读取（只读辅助，供归档/状态查询）。 */
 export function readChildOwnership(childDir) {
   return readOwnershipFrom(childDir)
+}
+
+/**
+ * 合入前联合验收统一判定源（r7 D-030@v1；同步纯读、与仓无关——mergeToMain 主仓锁 ⊃ master 锁内跑一次，D-031@v1）。
+ * 复用既有权威能力（禁止另写宽松 fallback）：inspectMaster 账本健康（活动/归档父目录、defect/pending/intent/relationConflicts）、
+ * joint.current.revision/digest 时效、validateJointRecord 结构与 verdict、verifyParentQaCurrent 父 QA 当前登记、
+ * checkJointReportRefs 报告绑定、verifyEvidenceRef 逐条证据 sha（子包证据经 qaAltForChild 归档留档回退）、
+ * childEvidenceCoverage 派生集合覆盖；新增：必需子包集合与 childDeliveryRounds 按 childId 双向精确对应
+ * （空/缺失/重复/多余/不在 active 清单一律拒）+ 逐必需子包身份（inspectChild 同源，已归档子包按归档目录计入——
+ * 活动与归档并存为 identity_conflict）∧ delivered ∧ roundState=delivered ∧ 轮次一致。
+ * 语义区分（D-031@v1）：本函数是「联验有效性」唯一源，git 四元组由调用方按仓另验（fourTupleCheck）；归档重验
+ * verifyJointBeforeArchive 不含 git 锚（合入推进 main 后归档不得永久失效）——两入口共享本函数与 validateJointRecord 的 reason 字符串。
+ * @returns {{ ok: boolean, code: 'merge_joint_invalid'|null, reasons: string[], summary: object, snapshot: { jointSha256: string|null, ownershipSha256: Record<string, string|null> } }}
+ */
+export function verifyJointForMerge({ specBase, parentId, cwd = null } = {}) {
+  const sb = specBase || ctxSpecBase({ cwd })
+  const ctx = { cwd: cwd || null, specBase: sb, project: null }
+  const reasons = []
+  const summary = inspectMaster(parentId, null, ctx)
+  // ① 账本健康（inspectMaster 同源）
+  if (!summary.active) reasons.push('master_not_active')
+  if (summary.defect?.code && summary.defect.code !== 'ok') reasons.push(`master_defect:${summary.defect.code}`)
+  if (summary.pending) reasons.push('pending_revision_unconfirmed')
+  if (summary.intent) reasons.push('apply_interrupted')
+  for (const rc of summary.relationConflicts || []) reasons.push(rc)
+  // ①-bis 交付边界冻结（r7 审查返修 P2-B：与 acceptJoint/归档门/准入同源）——复评待确认或 C 应用待完成期间禁止推进默认分支；
+  // 账本损坏 fail-closed 转 reason（不吞、不放行）
+  try {
+    const freeze = readBoundaryFreezeState(summary.changeDir || join(sb, 'changes', parentId))
+    if (freeze.present && freeze.hasPendingReassessment) reasons.push(`delivery_reassessment_pending:${freeze.targetRevision ?? '?'}`)
+    if (freeze.present && freeze.handoffStatus === 'pending_c_apply') reasons.push('delivery_handoff_pending_c_apply')
+  } catch (e) { reasons.push((e && e.code) || 'boundary_file_corrupted') }
+  // ①-ter 清单根锚（r7 审查返修 P2-A）：active 内容重算 digest 须等于存储 digest——master.json 手工篡改
+  // （如翻转 children[].required 收窄联验范围）虽可令 joint/报告自洽，但与人工批准回执锚定的 digest 失配
+  if (summary.active) {
+    let recomputed = null
+    try { recomputed = computeManifestDigest(summary.active) } catch { recomputed = null }
+    if (recomputed !== summary.active.digest) reasons.push('master_manifest_tampered')
+  }
+  // 写前复核快照（D-031@v1）：joint 与各必需子包 ownership 原字节 sha256——mergeToMain 在 advanceDefaultBranch 前重算对比
+  const safeSha = (p) => { try { return existsSync(p) ? sha256File(p) : null } catch { return null } }
+  const jointPath = join(summary.changeDir || join(sb, 'changes', parentId), 'joint-acceptance.json')
+  const snapshot = { jointSha256: safeSha(jointPath), ownershipSha256: {} }
+  for (const c of summary.requiredChildren || []) snapshot.ownershipSha256[c.childId] = c.baseDir ? safeSha(join(c.baseDir, 'master-ownership.json')) : null
+  const done = () => {
+    const uniq = [...new Set(reasons)]
+    return { ok: uniq.length === 0, code: uniq.length ? 'merge_joint_invalid' : null, reasons: uniq, summary, snapshot }
+  }
+  // ② joint 在场且可读
+  if (!existsSync(jointPath)) { reasons.push('joint_acceptance_missing'); return done() }
+  let j = null
+  try { j = JSON.parse(readFileSync(jointPath, 'utf8')) } catch { reasons.push('joint_acceptance_corrupted') }
+  if (!j || typeof j !== 'object') return done()
+  // ③ 时效：revision/digest 对齐当前 active（子包重开/父清单变更后旧联验即过期）
+  if (!summary.active || !j.current || j.current.revision !== summary.active.revision || j.current.digest !== summary.active.digest) reasons.push('joint_acceptance_stale')
+  // ④ 结构严格校验（schema/project/parentId/verdict=accepted/计数/子包身份 lane 轮次/证据引用结构/QA/报告在场）
+  for (const r of validateJointRecord(j, summary, { parentId })) reasons.push(r)
+  const cur = j.current
+  if (!cur || typeof cur !== 'object') return done()
+  // ⑤ 证据有效：父 QA 当前登记 + 证据 sha（归档留档回退）+ 报告绑定
+  for (const r of verifyParentQaCurrent(sb, parentId, cur)) reasons.push(r)
+  const qa = verifyEvidenceRef(sb, { path: cur.parentQaRef, sha256: cur.parentQaSha256 }, ctx)
+  if (!qa.ok) reasons.push(qa.reason)
+  const reports = Array.isArray(cur.acceptanceReportRefs) ? cur.acceptanceReportRefs : []
+  for (const r of reports) { const ck = verifyEvidenceRef(sb, r, ctx); if (!ck.ok) reasons.push(ck.reason) }
+  for (const r of checkJointReportRefs(sb, reports, summary, {})) reasons.push(r)
+  const altDirs = (summary.requiredChildren || []).map((c) => c.dir)
+  const refsAll = Array.isArray(cur.evidenceRefs) ? cur.evidenceRefs : []
+  for (const r of refsAll) {
+    const altAbs = altDirs.flatMap((d) => qaAltForChild(sb, d, r?.path))
+    const ck = verifyEvidenceRef(sb, r, ctx, { altAbs })
+    if (!ck.ok) reasons.push(ck.reason)
+  }
+  // ⑤-bis 聚合证据集合精确对应（来源合法且完整——acceptJoint 聚合口径 :1088-1096 同源）：
+  // current.evidenceRefs == {parentQaRef} ∪ acceptanceReportRefs ∪ designBasisRefs ∪ childDeliveries[].evidenceRefs 按 path 去重；
+  // 空数组/缺项/混入任意来源引用一律拒（逐条 sha 校验对空集与自洽子集天然失明）
+  const cds = Array.isArray(cur.childDeliveries) ? cur.childDeliveries : []
+  {
+    const expectedPaths = new Map() // normPath → 聚合登记 sha（供条目一致性比对）
+    const addP = (p, sha) => { const k = normRef(p); if (typeof p === 'string' && p && k) { if (!expectedPaths.has(k)) expectedPaths.set(k, typeof sha === 'string' ? sha : null); else if (expectedPaths.get(k) == null && typeof sha === 'string') expectedPaths.set(k, sha) } }
+    addP(cur.parentQaRef, cur.parentQaSha256)
+    for (const r of reports) addP(r?.path, r?.sha256)
+    // designBasisRefs 来源重派生（r7 审查返修 P3）：仅父包目录内四件套（与 acceptJoint 发现来源 DESIGN_BASIS_FILES 同口径）——`..` 越界/他包路径不进期望集
+    const parentDirNorm = normRef(`changes/${parentId}/`)
+    for (const r of Array.isArray(cur.designBasisRefs) ? cur.designBasisRefs : []) {
+      const k = normRef(r?.path)
+      const base = typeof r?.path === 'string' ? basename(r.path.replace(/\\/g, '/')) : ''
+      if (!k || !k.startsWith(parentDirNorm) || !DESIGN_BASIS_FILES.includes(base)) { reasons.push(`joint_design_basis_invalid:${r?.path ?? ''}`); continue }
+      addP(r.path, r.sha256)
+    }
+    for (const cd of cds) for (const r of Array.isArray(cd?.evidenceRefs) ? cd.evidenceRefs : []) addP(r?.path, r?.sha256)
+    const actualPaths = new Map(refsAll.map((r) => [normRef(r?.path), r?.sha256]))
+    for (const [p] of expectedPaths) if (!actualPaths.has(p)) reasons.push(`joint_evidence_incomplete:${p}`)
+    for (const p of actualPaths.keys()) if (!expectedPaths.has(p)) reasons.push(`joint_evidence_unexpected:${p}`)
+    // 条目一致性（r7 审查返修 P3）：childDeliveries[].evidenceRefs / 报告条目 sha 须与聚合同 path 条目一致（分叉即记录内部不自洽——归档门逐条可察，合入门同源）
+    for (const cd of cds) for (const r of Array.isArray(cd?.evidenceRefs) ? cd.evidenceRefs : []) {
+      const agg = actualPaths.get(normRef(r?.path))
+      if (agg !== undefined && agg !== r?.sha256) reasons.push(`joint_evidence_entry_mismatch:${r?.path}`)
+    }
+    for (const r of reports) { const agg = actualPaths.get(normRef(r?.path)); if (agg !== undefined && agg !== r?.sha256) reasons.push(`joint_evidence_entry_mismatch:${r?.path}`) }
+    for (const r of Array.isArray(cur.designBasisRefs) ? cur.designBasisRefs : []) { const agg = actualPaths.get(normRef(r?.path)); if (agg !== undefined && agg !== r?.sha256) reasons.push(`joint_evidence_entry_mismatch:${r?.path}`) } // 复审 P4-1：追溯字段同口径（不进放行判据，但记录内部不自洽须可察）
+  }
+  // ⑥ 必需子包集合精确对应（空集/缺失/重复/多余/不在 active 清单一律拒；可选子包不进联验）
+  const required = summary.requiredChildren || []
+  const rounds = Array.isArray(cur.childDeliveryRounds) ? cur.childDeliveryRounds : null
+  if (!rounds || rounds.length === 0) {
+    if (required.length > 0) reasons.push('joint_child_rounds_empty')
+  } else {
+    const seen = new Set()
+    const reqIds = new Set(required.map((c) => c.childId))
+    for (const r of rounds) {
+      if (!r || typeof r.childId !== 'string') continue // 结构非法由 validateJointRecord 报 joint_four_tuple_invalid
+      if (seen.has(r.childId)) reasons.push(`joint_child_rounds_duplicate:${r.childId}`)
+      seen.add(r.childId)
+      if (!reqIds.has(r.childId)) reasons.push(`joint_child_rounds_unknown:${r.childId}`)
+    }
+    for (const c of required) if (!seen.has(c.childId)) reasons.push(`joint_child_rounds_missing:${c.childId}`)
+  }
+  // ⑦ 逐必需子包：身份（inspectChild 同源——已归档子包按归档目录计入）∧ 交付 ∧ 轮次 ∧ 派生证据覆盖
+  for (const c of required) {
+    if (c.identityOk === false) reasons.push(`child_identity_conflict:${c.dir}`)
+    if (!c.delivered) reasons.push(`child_not_delivered:${c.dir}`)
+    if (c.roundState !== 'delivered') reasons.push(`joint_round_not_delivered:${c.dir}`)
+    const r = rounds?.find((x) => x && x.childId === c.childId)
+    if (r && r.deliveryRoundId !== c.deliveryRoundId) reasons.push(`joint_round_stale:${c.dir}`)
+    const cd = cds.find((x) => x && x.childId === c.childId)
+    if (cd) for (const rr of childEvidenceCoverage(sb, c, summary.active, cd)) reasons.push(rr)
+  }
+  return done()
 }
 
 export { cancelChildDeliveryRound }
