@@ -77,7 +77,7 @@ console.log('--- 1. 模板文件 + include 解析 ---')
   assertTrue(injected.includes('独立防范'), '注入内容含新增用例质量闸（独立防范的失败场景）')
   assertTrue(injected.includes('并发'), '注入内容保留高风险面验证引导（并发/事务/权限/一致性）')
   assertTrue(injected.includes('FIRST'), '注入内容含基础习惯一行带过（FIRST）')
-  assertTrue(!injected.includes('跑全量'), '口径统一：注入内容无「跑全量」残留（全量归 CI）')
+  assertTrue(!injected.includes('并跑全量'), '口径统一：注入内容无旧「并跑全量」指引残留（全量归 CI；「不重复跑全量」类负面引导不在禁区）')
   assertTrue(!injected.includes('verify 探针'), '口径统一：注入内容无退役 verify 探针引导残留')
   assertTrue(!injected.includes('{{include:'), '注入后无残留占位符')
 }
@@ -127,12 +127,12 @@ console.log('\n--- 5. SillyHub 模式（三条注入全带）---')
   restore()
 }
 
-// ── 6. 不 mock 被测方法 / 单测全绿 ≠ 集成正确等关键措辞锁定（防后续编辑丢语义）──
+// ── 6. 关键措辞锁定（防后续编辑丢语义）——锚定策略同第 1 节：只钉骨架语义 ──
 console.log('\n--- 6. 关键措辞锁定 ---')
 {
   const injected = resolvePromptIncludes('{{include: testcase-design}}')
   assertTrue(injected.includes('不 mock 被测方法自身'), '断言条锁定"不 mock 被测方法自身"')
-  assertTrue(injected.includes('单测全绿 ≠ 集成正确'), '覆盖条锁定"单测全绿 ≠ 集成正确"')
+  assertTrue(injected.includes('边界/异常按实际风险补'), '覆盖条锁定风险导向（边界/异常按实际风险补——替代旧"单测全绿 ≠ 集成正确"措辞锚）')
   assertTrue(injected.includes('禁止删断言凑绿'), '回归条锁定"禁止删断言凑绿"')
 }
 
