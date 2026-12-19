@@ -14101,3 +14101,103 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-12-17-contract-rename-bare-type-manual
   status: active
+
+## FR-cli-entry-752 轻量道文档协议新增代别 v3 且旧代别零影响、可回退
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：默认场景 — Given 一个新建的轻量变更（flow start）或一个存量 v1/v2 变更；When 系统生成文档、校验文档或执行收口；Then 新变更默认使用 `doc_protocol: v3`（draft-ledger `schemaVersion: 3`）并按 v3 规则校验；v1/v2 变更沿用
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-01
+最近确认：151bd597
+
+## FR-cli-entry-753 CLI 自动派生可派生内容，FR 仅在标准可判定时显式复用
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：默认场景 — Given v3 变更的 flow start；When CLI 起草 proposal.md、requirements.md、tasks.md；Then proposal 中成功标准只在 `## 成功标准（可验证）` 出现一次（动机截掉成功标准节）；requirements 仍生成 `### FR-NN: <成功
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-02
+最近确认：151bd597
+
+## FR-cli-entry-754 设计问题按需展开（风险自判表、effective 状态与全部不相关简写）
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：默认场景 — Given v3 变更的 design.md 起草；When Agent 在 `## 风险自判` 给出接口契约/边界与并发/风险与死路/入口与边界四个维度的相关性与依据；Then CLI 接受两种合法形态：4 行维度表（相关/不相关 + 依据非空）或四维全不相关时的单行 `全部不相关：<一句共享依据>` 简写（混用或混填写判无效）；`ef
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-03
+最近确认：151bd597
+
+## FR-cli-entry-755 动码后 diff 复核、审批基线、遗漏补救与摘要绑定闭环
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v1、D-009@v1、D-010@v1、D-011@v1、D-012@v1、D-013@v1、D-014@v1
+场景正文：
+- 场景：默认场景 — Given 一个 v3 变更已完成代码改动并进入 flow done；When `patch` 子步冻结 diff 后、`review` 子步前执行 `risk-recheck` 子步
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-04
+最近确认：151bd597
+
+## FR-cli-entry-756 并发四问混合作答逐行判定修复
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1
+场景正文：
+- 场景：默认场景 — Given design.md 的「边界与并发」节作答由多行组成；When `flow-review.js` 的 `classifyReviewNeed` 判定是否需要独立评审；Then 仅当全部非空回答行均匹配不适用/na 声明时才按整节豁免；首行不适用但后续存在实质作答时判实质作答并升档；纯整节不适用仍豁免；该修复对 v1/v2/v3 全局生
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-05
+最近确认：151bd597
+
+## FR-cli-entry-757 全量文档消费者兼容、断点恢复与 brainstorm 收编正常
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-002@v1
+场景正文：
+- 场景：默认场景 — Given 既有消费者（flow.js/flow-review/entry-table/contract-reconcile/decision-distill/fr-ind；When 读取 v3 文档、运行 approve/verify-drafts/status/done 或断点重入；Then 代别按 ledger schemaVersion fail-closed 分派，不相关维度未展开时不误报；断点恢复复用既有 flow-state 与 draft
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-06
+最近确认：151bd597
+
+## FR-cli-entry-758 多任务能力引导优化且 tasks.md 保持唯一进度源
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1
+场景正文：
+- 场景：默认场景 — Given flow start 横幅、命令卡与 skill 文档；When 描述轻量道任务面；Then 明确一次写全任务队列、`[blocked-by: ...]`、`--with-tasks`、逐格 `task tick` 与禁止收口一把勾等引导；`tasks.
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-07
+最近确认：151bd597
+
+## FR-cli-entry-759 真实归档案例三组同口径对照、量化验收与回退方案
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：默认场景 — Given 真实归档案例 `2026-12-18-overview-scan-docs-link-prefix`（137 行文档 / 3 行改动）；When 运行 `test/flow-v3-archive-parity.test.mjs` 对照 fixture；Then 以统一口径固化三组必填填报单元对照：v2 实际使用 21、v2 最小合规 13、v3 最小合规 7（四维全不相关简写；4 行表形态 10；真实案例展开 2 个相
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-08
+最近确认：151bd597
+
+## FR-cli-entry-760 默认值兼容、v2 夹具显式声明与模板/初始化同步
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1
+场景正文：
+- 场景：默认场景 — Given 既有 flow 调用/测试与 init 注入模板；When `draftAll` 未显式传 protocol、既有 CLI 测试调用 `flow start`、或运行 `sillyspec init` 注入指令模板；Then `draftAll` 的 protocol 缺省保持 `'v2'`（旧单测零改动），仅 `flow start` 显式传入生效协议（无参默认 v3）；既有 CL
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-09
+最近确认：151bd597
+
+## FR-cli-entry-761 acceptance 独立重验、归档前置守卫与 Wave 依赖无环
+变更：2026-12-18-thin-flow-doc-protocol
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v1、D-009@v1、D-010@v1、D-011@v1、D-012@v1、D-013@v1、D-014@v1
+场景正文：
+- 场景：默认场景 — Given v3 变更补答触发前置子步失效或归档子步执行前端状态不满足守卫条件；When `flow done` 在 ledger 已 done 的断点重入、补答后重验或进入 archive 分支
+全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-10
+最近确认：151bd597

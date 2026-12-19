@@ -672,3 +672,117 @@ supersedes：D-007@v1
 理由：我的判断（用户 2026-12-19 接受）：`assessApplyRisk` 返回值新增只读字段 `deliveryTarget{ lane, targetBranch, repo, tip, round, roundState, readyForApply, alreadyIntegrated, defects[] }` 与 `scale{ files, additions, deletions, test{files,additions,deletions}, generated{…}, other{…}, unclassified{…}, sources[] }`；`decision` 三态 `SAFE|WARNING|BLOCKED` 不变（受管子包轮次未签发 → BLOCKED，reasons 明确「禁止 apply 与 cleanup，先完成 execute 由父包签发轮次」）。`apply --json` 失败回执新增 error 码 `managed_child_requires_target_branch` / `managed_relation_defect`，沿用既有 `ok:false + error + errors[]` 结构（r4 D-021 契约增量兼容）。
 故障面：无（纯增量）。
 退役判据：沿用 D-001@v1。
+
+## D-cli-entry-046@v1 轻量道文档协议采用代别 v3 增量演进（方案 A）
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-001@v1
+锚点：src/flow-draft.js:56
+最近确认：151bd597
+理由：采用方案 A：在现有 Markdown 文档协议上新增代别 v3（draft-ledger schemaVersion 3）；design 改为做法概述 + 风险自判表 + 按需展开；动码后 flow done 增加 diff 复核与遗漏补救；FR 成功标准原文直接作为行为规定；旧 v1/v2 路径原样保留。用户 2026-12-18 选方案 A。
+
+## D-cli-entry-047@v1 不采用结构化单源增量 + CLI 渲染视图方案（方案 B）
+状态：rejected
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-002@v1
+锚点：src/flow-draft.js:56
+最近确认：151bd597
+理由：方案 B：Agent 只填一份结构化增量，CLI 渲染全部 Markdown 视图。
+否决理由：需新建结构化 schema、确定性渲染管线并为全部文档消费者重做格式兼容，改动面与双写漂移风险显著高于代别 v3 增量演进。
+复潮条件：若 v3 增量演进仍无法将 Agent 撰写面压到目标，且结构化渲染管线的消费者兼容成本已通过原型验证。
+
+## D-cli-entry-048@v1 独立评审修订：补答状态机分离、审批基线与非评审兜底
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-003@v1
+锚点：src/flow-draft.js:56
+最近确认：151bd597
+理由：按 2026-12-18 用户独立评审与二次评审结论修订设计：原始风险自判与补答生效状态分离（effectiveRelevant = 原始相关 ∪ supplemented；effectiveExpanded 另含已存在实质作答节）；flow approve/首次 artifacts 记录逐块 sha256 spec_baseline（仅 v3、CRLF→LF 归一），补答仅可追加 missed 维度节；唯一有序状态机（--accept-risk-gap 优先判定；blocked 同摘要复述；unregisteredNewSections 必须 ⊆ signalsMissed 并登记 supplemented；pending-reverify 写盘 pending + 立即 exit1；所有写盘保留 supplemented；归档前硬守卫）；复核绑定 design_sha256 与 LF 归一 patch_sha256，重冻结即重跑；patch 与 degraded 外仓缺失 fail-closed patchUnavailable；补齐已有文件内接口/权限/入口信号与单外仓/混合冻结聚合，不被 --no-review/L0/--turbo 跳过；--accept-risk-gap 必带理由，仅豁免 risk-recheck 的 missed/patchUnavailable；三组同口径对照 21/13/7（4 行表 10、案例最小应答 12）；FR 复用需显式声明且含糊标准必须补充含强度词行为句；draftAll 默认保持 v2、flow start 显式传 v3，同步 templates/agents-instruction.md 与初始化回归；支持全部不相关简写；task-tick/flow-review 接口扩展显式入清单。
+
+## D-cli-entry-049@v1 计划前复核六项 P0 修正
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-004@v1
+锚点：src/flow.js:2324
+最近确认：151bd597
+理由：acceptance 子步从 ledger 未完成分支移出为独立顶层子步（补答重置 acceptance 后仍重验，ledger/patch 保持 done 不重跑实测）；--accept-risk-gap 判定后置于审批有效性/基线完整性/补答范围/低确定性裁决前置校验、仅优先于 blocked 复述与正常 done；assertV3ArchiveGuard 前置于 archive 分支入口，先于 close-receipt、runArchiveChain、child round 签发与 change-patch 回填等一切副作用；patch 不可得不再用 'unavailable' 哨兵，改为规范冻结指纹 patch_fingerprint（含 patch 正文与 savedAt/head/baseline/patchStatus/patchSha256/外仓元数据）与 patch_identity_reusable，元数据变化即失效且不可跨轮复用裸哨兵；risk-triage/risk-signals 为零仓内 import 叶模块，risk-recheck 与 flow-review 只依赖叶模块互不 import，flow-draft 只依赖 risk-triage；既有 CLI v2 夹具显式 --doc-protocol v2 保留原断言，新增默认 v3 全链路 E2E；补答→失效→重验→归档全链路与六项反例纳入 test/flow-v3-e2e.test.mjs。
+
+## D-cli-entry-050@v1 执行前复核五项修订：首次补答候选、可达重批、两条E2E、最新落盘状态、受影响测试
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-005@v1
+锚点：src/flow.js:2324
+最近确认：151bd597
+理由：1) verifyThinDocsV3 基线层仅校验既有正文块不变与新增块为维度节，首次补答候选维度不得因 effectiveRelevant 白名单提前拒绝，交由 risk-recheck 校验 unregisteredNewSections ⊆ signalsMissed 后登记 supplemented 并失效重验；2) flow approve 重批对当前正文做结构校验与低确定性门（不被旧基线漂移阻断），通过后建立新 spec_baseline，旧基线追加 spec_baseline_history 审计并重置旧补答/豁免；3) test/flow-v3-e2e.test.mjs 增加首次合法补答收敛、正文漂移→撤销批准→重批建新基线→恢复收口两条完整 E2E；4) risk-recheck 与 assertV3ArchiveGuard 每次判定前从磁盘重读最新 flow-state.yaml，不依赖 mark() 前内存快照；5) 既有测试仅按实际受影响范围加 --doc-protocol v2，保留原行为断言并运行所有实际改动的测试。design/requirements/plan/task-01/04/08 已同步。
+
+## D-cli-entry-051@v1 独立实现复核返修：重批失效、基线完整性、冻结可用性、实测对照与 acceptance 统一
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-006@v1
+锚点：src/flow.js:2497
+最近确认：151bd597
+理由：1) v3 重新批准时重置 artifacts/contract/acceptance/risk-recheck/review 子步、清空 acceptance/accept_contract_drift 签收并隔离旧 review.json，新基线使旧结果失效；2) splitDesignBlocks 报告重复标题；validateSpecBaselineIntegrity 逐块校验完整有序基线（既有块前缀+顺序+哈希，新增块仅允许追加维度节且归档守卫要求已登记 supplemented），verifyThinDocsV3/risk-recheck（先于 accept-risk-gap）/归档守卫三路共用且不跳过；3) risk-recheck 按 flow.js 包装形态解析 meta，纯外仓完整冻结可用，主仓元数据缺失、外仓缺正文或缺摘要均 patchUnavailable 且不可跨轮复用；4) parity 测试用真实归档输入+结构化 fixture 由 draftAll 生成并填写实际文档后计算单元与行数，明确 ≤82 只适用全不相关最小填写（实测81），空骨架77/两维展开88独立记录，不降低标准；5) 删除 ledger 分支内重复 acceptance 实现，统一到独立顶层子步并重算契约需人判行。
+
+## D-cli-entry-052@v1 二次复核返修：审批有效性前置、补答摘要失效与评审绑定
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-007@v1
+锚点：src/flow.js:1846
+最近确认：151bd597
+理由：1) flow done 入口在所有子步缓存跳过之前执行 v3 审批/缓存有效性前置门：先检查 spec_approved（reject 后立即阻断），再校验基线完整性与补答内容摘要；reject 统一失效 artifacts/contract/acceptance/risk-recheck/review、清空 acceptance/accept_contract_drift/review_binding 并隔离旧 review.json；归档守卫再次核对最新批准状态、补答摘要与 review_binding。2) 新增 computeSupplementDigest：对基线外维度节按顺序逐块哈希，登记/重验时写 risk_recheck.supplemented_digest；摘要变化即统一失效依赖子步并隔离旧 review.json，contract 等重验。3) 新增 review_binding：评审完成时绑定 design_sha256 与冻结 patch_fingerprint；后续复用前校验，失配即隔离 review.json 并重评；归档守卫校验 review_binding 与当前 design/冻结指纹。4) 新增两条真实 CLI 回归（reject 后补 PASS review 不得归档；补答契约改动后 contract 必须 reconverge 且旧 review 隔离）。
+
+## D-cli-entry-053@v1 三次复核返修：拒绝优先于 autopilot 与评审派发一致性
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-008@v1
+锚点：src/flow.js:121
+最近确认：151bd597
+理由：1) 抽取 specApprovalValid 统一审批有效性：未被 flow approve 显式翻越（spec_rejected_superseded_at）的拒绝优先于历史 autopilot；flow done 入口、artifacts v2/v3、risk-recheck 前置与归档守卫全部改用同一判定；reject 继续统一失效依赖结果。2) 建立评审派发/结果回收/缓存复用/归档四环节一致性：渲染评审任务书时写 review_dispatch {id, design_sha256, patch_fingerprint, head}，任务书要求 review.json 回写 reviewDispatchId；回收时校验派发 ID、design 摘要与冻结指纹，过期/跨冻结面结果隔离并 exit 1；review_binding 记录 dispatch_id，缓存复用前置门与归档守卫同时核对 dispatch/binding 与当前上下文。3) 新增三条真实 CLI 回归：autopilot+reject 不得归档、旧派发迟到结果不得绑定新冻结/归档、正常评审派发-回收-绑定-归档全链路。
+
+## D-cli-entry-054@v1 四次复核返修：实际评审内容摘要与豁免分型
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-009@v1
+锚点：src/flow.js:193
+最近确认：151bd597
+理由：1) review_binding 增加 review_kind（real/exempt/turbo）、review_sha256（实际 review.json 内容摘要）与 review_verdict，明确区分真实评审与合法豁免；豁免/turbo 不得携带 review.json。2) 抽取 validateReviewResultState 统一评审有效性判定，结果登记、缓存复用、归档守卫共同使用：核对派发身份、design 摘要、冻结补丁指纹、实际评审内容摘要与结论；缺失/损坏/被替换/FAIL/开放 P1 一律禁止复用旧 done，禁止 close-receipt 与归档。3) 新增真实 CLI 回归：评审 PASS 后 UI 视觉门阻断，再分别覆盖同派发 FAIL 覆盖、旧派发迟到覆盖、review.json 缺失、正常补证据续跑对照组，以及 v2 兼容路径。4) 合法免评审/turbo/v2 路径保持，正常用户操作次数不增加。
+
+## D-cli-entry-055@v1 五次复核返修：派发三 ID 一致与评审策略前置
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-010@v1
+锚点：src/flow.js:246
+最近确认：151bd597
+理由：1) 真实评审（real）必须存在有效 review_dispatch，派发 ID、review_binding.dispatch_id、实际 review.json.reviewDispatchId 三者非空且一致；缺任一即隔离结果并阻断，不得归档。2) 统一判定先计算当前评审策略（classifyReviewNeed + turbo 生效判定），再验证 real/exempt/turbo 缓存是否仍合法；策略要求真实评审时豁免/turbo 缓存立即失效，策略允许豁免时真实评审仍需通过内容校验。3) 新增真实 CLI 回归：无派发预置 PASS、旧豁免切换强制评审、turbo 正常豁免；保留合法免评审、v2、真实评审正常续跑对照。4) 正常路径不增加用户操作次数。
+
+## D-cli-entry-056@v1 六次复核返修：同次读取与评审证据一致性
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-011@v1
+锚点：src/flow.js:246
+最近确认：151bd597
+理由：1) 新增 validateReviewJsonText(raw)，validateReviewJson(path) 退化为读文件后调用文本校验；登记与 validateReviewResultState 均只读取一次 raw，同一次读取完成 JSON 解析、schema 校验、派发 ID 提取、结论判定与 SHA256。2) 抽取 validateRealReviewEvidence 供登记、缓存复用、归档守卫共享：直接核对实际 review.reviewDispatchId、binding.dispatch_id、dispatch.id 三者非空且一致；旧派发 A 或无 ID 的 PASS 覆盖均判无效并隔离。3) 新增确定性并发回归：旧 A PASS 覆盖 B、无 ID PASS 覆盖 B、相同内容重复写入正常对照；保留 v2、合法豁免、turbo 与真实评审正常续跑。4) 正常路径不增加用户操作次数。
+
+## D-cli-entry-057@v1 七次复核返修：评审投递与已确认证据分离及归档终裁
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-012@v1
+锚点：src/run/complete-handlers.js:1401
+最近确认：151bd597
+理由：1) 分离评审结果投递与已确认评审证据：review.json 为评审者投递面，review-evidence.json 为已确认证据（CLI 唯一写入者）——登记校验通过时以同一次读取的 raw 固化快照；重批/基线漂移/补答变化/豁免切换/turbo/缓存失效均同步删除快照（与 review_binding 同生命周期）；升级前登记的存量评审无快照时按活动文件校验通过后由 CLI 自愈补写。2) close-receipt.md 落盘即评审证据冻结点：冻结前（守卫与缓存复用前置门）快照优先校验 + 要求活动投递文件与快照一致，分叉即阻断（不自动采信任何一方）；冻结后对投递面的覆盖一律隔离不采信。3) 收据、review_binding、最终归档 review.json 必须同源于确认快照：守卫确认的快照 raw 以内存传递给 runArchiveChain（不依赖搬迁期间可能被篡改的快照文件），目录搬迁后（目录归本链独占）enforceArchiveReviewEvidence 终裁——归档 review.json 与快照 digest 一致不动，不一致/缺失则隔离为 review.json.late-<ts> 留痕后 writeAtomicSync 重放（atomic rename 替换 inode，持旧 fd 迟到写入落不到新证据路径），review-evidence.json 本体被篡改同源重放；自愈/受管/快路径三路同受终裁。收据评审行附证据快照 sha256。4) 否决「仅在目录搬迁前再增加一次读取校验」方案：仍存在校验后至搬迁的并发窗口，且不解决证据所有权。5) 新增真实 CLI 并发回归：独立写入线程等 close-receipt 出现后覆盖活动目录评审文件，旧派发 PASS/无 ID PASS/FAIL+开放 P1/相同内容四场景断言归档证据一致（经 SILLYSPEC_TEST_ARCHIVE_HOLD_FILE 测试钩子确定性化，生产零行为）+ 终裁单元回归 + 冻结前冲突阻断回归；v2/turbo/合法豁免零行为变化，正常用户操作次数不增加。
+
+## D-cli-entry-058@v1 八次复核返修：终裁失败阻断、待终裁可恢复态与冻结点可靠落盘
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-013@v1
+锚点：src/run/complete-handlers.js:1634
+最近确认：151bd597
+理由：1) 终裁失败必须阻断成功状态：runArchiveChain 共同路径与自愈路径的 enforceArchiveReviewEvidence 失败一律 exit 1——不注销、不标记 archive done、不宣告归档完成，输出重入恢复指引。2) 「已搬迁但终裁未完成」为显式可恢复态：identifyPendingFinalize 校验归档目录 flow-state（v3 + binding real + 除 archive/events 外子步全 done）与随目录搬迁的快照 digest 匹配 binding 摘要，flow done 入口（活动目录不在、归档目录在场）识别后经 runArchiveChain resumeFinalize 模式跳过搬迁动作、从可信快照继续终裁并走完归档收尾（注销/暂存幂等），补标 archive/events done，不要求人工搬回；早退分支「归档已完成」判定同步精确化为 archive/events 两键显式 done（旧正则把键不在场当 done 会误吞待终裁态）。3) 收据冻结点可靠落盘：v3 真实评审收据写失败阻断归档（搬迁前零副作用；豁免/turbo/v2 维持既有 fail-open）；收据落盘即写 review_evidence_frozen {at, sha256, dispatch_id} 冻结标记（冻结语义持久化，不依赖进程内存）；已冻结且收据在案重入不重写收据（保冻结原件含 generatedAt）。4) 冻结语义重入一致：validateReviewResultState 增加 frozen 维度——冻结后投递面与快照分叉属预期内迟到覆盖，不再按冻结前冲突阻断/删快照/重派发（入口门与守卫同判），留给终裁隔离；冻结后快照缺失按人为破坏阻断重评、不得静默走存量自愈重建。5) 评审证据整体失效统一入口 invalidateReviewEvidence：快照、冻结标记与已冻结收据同生命周期——凡使 review 结论失效的路径（缓存不可复用/重批/基线漂移/补答变化/豁免切换/turbo）同步隔离旧收据，杜绝「新评审 + 旧冻结收据」混搭。6) 故障注入回归（SILLYSPEC_TEST_FAULT_INJECT 仅测试钩子，生产零行为）：收据写失败阻断+重入、搬迁失败重入保持冻结（收据不重写/快照不删/冻结后覆盖不误判）、终裁隔离失败阻断+自动恢复、终裁重放失败阻断+恢复补齐。正常用户操作次数不增加。
+
+## D-cli-entry-059@v1 九次复核返修：新轮次整体失效、受管终裁先于注销与恢复暂存一致
+状态：implemented
+变更：2026-12-18-thin-flow-doc-protocol
+原编号：D-014@v1
+锚点：src/run/complete-handlers.js:1256
+最近确认：151bd597
+理由：1) 新轮次整体失效旧冻结态：冻结面漂移重评、评审重新派发、新轮次重新登记三条产生新轮次的路径统一接入 invalidateReviewEvidence（旧快照/冻结标记/已冻结收据同生命周期）；登记前防御性清理残留冻结态。2) 冻结收据重用前验证轮次身份：冻结标记增加 patch_sha256，重用条件升级为评审摘要/dispatch_id/补丁摘要三要素与当前确认快照、当前冻结面一致；不一致隔离旧收据后重新合成冻结（不变轮次恢复仍不重写，e2e28 语义保留）。3) 受管锁内终写顺序（P1-1）：verifyAndExecuteProtectedArchive 增加 finalizeEvidence，全部注销点（not_managed 快路径/自愈、child 锁内、parent 锁内）一律先终裁后注销——终裁失败抛 archive_finalize_failed 保持 change active 不发布终态；外层自愈分支冗余终裁移除（锁内已做）；恢复轮 resume 后在共同路径终裁成功再注销。4) 恢复暂存一致（P1-2）：早退分支恢复补标 archive/events done 后按 changes.doc_tracking 同口径重暂存归档目录（archiveNarrowedGitAdd 幂等短路），最终暂存内容与完成状态一致；platform/never 语义保留。5) 新增回归：新轮次重新冻结（旧收据隔离/新收据引用新补丁与新评审摘要/冻结标记三要素指向新轮次）、repo 模式恢复暂存逐字一致、platform 模式恢复不暂存 changes 面、受管子包终裁失败不注销/恢复后注销（master-evidence 真实守卫夹具）。正常用户操作次数不增加。
