@@ -14,6 +14,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { writeAtomicSync } from './fs-atomic.js'
 import yaml from 'js-yaml'
 import { readMaster, classifyDefect, resolveParentDir, identifyManagedRelation } from './master-manifest.js'
+import { verifyDeliveriesDisposed } from './master-branch-ops.js'
 import { findChildOwnershipForParent } from './master-relations.js'
 import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES } from './delivery-canonical.js'
 import { withStrictLock, withStrictLockSync } from './delivery-lock.js'
@@ -674,6 +675,22 @@ export function checkAdmission(summary, action, ctx = {}) {
       // Wave 7 / D-013@v1：联验后追加新登记（pass/fail）/登记丢失/指向错误 → 旧联合结论失效（parent_qa_* 同源列入）
       for (const r of summary.jointQaReasons || []) { reasons.push(r); nextParts.push(`父包当前有效 QA 登记核验未通过（${r}）——旧联合结论失效，以当前登记重验后重跑父包 run execute --done`) }
     }
+    // r6 D-028@v1：父包归档硬门（与归档入口/终写守卫/自愈/旁路 change-delete 同源 verifyDeliveriesDisposed）——
+    // 存在受管集成交付事实且当前交付未处置（pending/unknown/waiver 失效）→ archive 阻断；parent-close（联验）仅提示不阻断（联验必须先于合入）
+    try {
+      const dd = verifyDeliveriesDisposed({ specBase, parentId: summary.parentId, parentDir: summary.changeDir || join(specBase, 'changes', summary.parentId), cwd: ctx.cwd || null })
+      if (!dd.ok) {
+        if (act === 'archive') {
+          for (const r of dd.reasons) reasons.push(r)
+          nextParts.push(`当前集成交付未处置（${dd.reasons.join('；')}）——先 sync-main + merge-to-main 合入默认分支，或经正式放弃审批 waive-delivery（审批文件须在父包目录内）后再归档`)
+        } else {
+          nextParts.push(`提示：当前集成交付未处置（${dd.reasons.join('；')}）——归档前须 sync-main + merge-to-main（或正式放弃审批 waive-delivery）`)
+        }
+      }
+    } catch (e) {
+      if (act === 'archive') reasons.push(`delivery_unknown:${summary.parentId}:${e && e.code ? e.code : 'verify_failed'}`)
+      nextParts.push(`交付处置核验异常（${e && e.code ? e.code : e?.message}）——归档前请核实 master-branch.json 与仓可达性`)
+    }
   } else if (act === 'parent-execute' || act === 'accept-joint') {
     if (!active) { reasons.push('master_not_active'); nextParts.push('父包尚未发布 active 清单') }
     else if (defectCode !== 'ok') { reasons.push(`master_defect:${defectCode}`); nextParts.push('父包清单状态非 ok') }
@@ -742,7 +759,8 @@ export function checkAdmission(summary, action, ctx = {}) {
   const allowed = reasons.length === 0
   return {
     allowed, reasons, freeze,
-    next: allowed ? `${act || 'action'} 准入通过` : `请先处理：${nextParts.join('；')}`,
+    // r6：放行时若存在 advisory（如 parent-close 的交付未处置提示）一并带出——提示不阻断
+    next: allowed ? `${act || 'action'} 准入通过${nextParts.length ? `；提示：${nextParts.join('；')}` : ''}` : `请先处理：${nextParts.join('；')}`,
   }
 }
 
@@ -1615,6 +1633,8 @@ export function verifyJointBeforeArchive({ specBase, parentId, changeDir, projec
       }
     }
   }
+  // r6 D-028@v1：父包归档硬门（与准入/终写守卫/自愈/旁路 change-delete 同源）——当前集成交付未处置则拒绝归档
+  for (const r of verifyDeliveriesDisposed({ specBase: sb, parentId, parentDir: changeDir || join(sb, 'changes', parentId), cwd: ctx.cwd || null }).reasons) reasons.push(r)
   return { ok: reasons.length === 0, reasons, summary }
 }
 

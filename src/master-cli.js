@@ -22,7 +22,7 @@ import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
 import { withMainRepoLock } from './worktree-apply.js'
 import { WorktreeManager } from './worktree.js'
 import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
-import { masterBranchPath, loadMasterBranch, writeMasterBranch, readMasterReposFile, syncMain, mergeToMain, dropBranch, syncChildrenBases } from './master-branch-ops.js'
+import { masterBranchPath, loadMasterBranch, writeMasterBranch, readMasterReposFile, syncMain, mergeToMain, dropBranch, syncChildrenBases, assessBranchDelivery, summarizeDelivery, waiveDelivery } from './master-branch-ops.js'
 import { cancelChild, revertChild, reinstateChild, revertMerge } from './master-lifecycle-ops.js'
 
 /** 集成分支物理名命名空间（D-002@v3；供 T2 复用）。 */
@@ -474,6 +474,10 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       revertedChild: Array.isArray(b.revertedChild) ? b.revertedChild : [],
       baseBindings: Array.isArray(b.baseBindings) ? b.baseBindings : [],
       lastMerge: b.lastMerge ?? null,
+      // r6（D-027@v1 ③ / D-029@v1 ③）：交付处置同源投影——P3 patrol 据此判定「当前交付是否完整合入」，禁止再读 lastMerge.status 推断
+      delivery: rr
+        ? summarizeDelivery(assessBranchDelivery({ repoRoot: rr, rec: b, specBase }))
+        : { state: 'unknown', rounds: [], pending: [], unmanagedCount: 0, boundChildren: [], waiver: null, waiverInvalid: 'repo_unavailable' },
     })
   }
 
@@ -1345,6 +1349,13 @@ function parseMasterArgs(args) {
     }
     if (a === '--force') { out.flags.force = true; continue }
     if (a === '--all-repos') { out.flags.allRepos = true; continue }
+    // r6（D-028@v1）：waive-delivery——正式放弃审批文件路径 + 显式撤销
+    if (a === '--revoke') { out.flags.revoke = true; continue }
+    if (a === '--approval') {
+      const v = args[i + 1]
+      if (!v || v.startsWith('-')) { out.errors.push('--approval 缺少值（审批文件路径）'); break }
+      out.flags.approval = v; i++; continue
+    }
     if (a === '--expect-tip' || a === '--expect-main-head') {
       const v = args[i + 1]
       if (!v || v.startsWith('-')) { out.errors.push(`${a} 缺少值`); break }
@@ -1445,7 +1456,13 @@ async function branchOpsCommand(sub, args, ctx) {
   }
   let repoKeys = []
   let scopeError = null
-  if (sub === 'sync-main') {
+  if (sub === 'waive-delivery') {
+    // r6 D-028@v1：正式放弃未合入交付——逐仓显式（禁 --all-repos），审批文件须在父包目录内
+    if (flags.allRepos) scopeError = { repo: null, code: 'repo_scope_all_forbidden', message: 'waive-delivery 不接受 --all-repos，请逐仓指定 --repo <key>（审批须针对具体仓）' }
+    else if (!flags.repo) scopeError = { repo: null, code: 'repo_scope_required', message: 'waive-delivery 需显式 --repo <key>' }
+    else repoKeys = [flags.repo]
+    if (!scopeError && !flags.revoke && !flags.approval) scopeError = { repo: null, code: 'waiver_approval_required', message: '放弃交付须提供正式审批文件：--approval <父包目录内 approvals/*.json>（或 --revoke 撤销既有 waiver）' }
+  } else if (sub === 'sync-main') {
     if (flags.repo && flags.allRepos) scopeError = { repo: flags.repo || null, code: 'repo_scope_required', message: '--repo 与 --all-repos 不可同时使用' }
     else if (flags.repo) repoKeys = [flags.repo]
     else if (flags.allRepos) {
@@ -1464,10 +1481,14 @@ async function branchOpsCommand(sub, args, ctx) {
   }
   let result
   if (scopeError) {
-    result = { ok: false, repos: repoKeys, branches: [], merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], dropped: [], refused: [], errors: [scopeError], warnings: [] }
+    result = { ok: false, repos: repoKeys, branches: [], merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], dropped: [], refused: [], errors: [scopeError], warnings: [], waiver: null, pending: [], approval: null }
   } else {
     try {
-      if (sub === 'sync-main') result = await syncMain({ cwd: ctx.dir, specBase, parentId, repoKeys, expectTip: flags.expectTip || null })
+      if (sub === 'waive-delivery') {
+        const w = await waiveDelivery({ cwd: ctx.dir, specBase, parentId, repoKey: repoKeys[0], approvalRef: flags.approval || null, reason: flags.reason || null, expectTip: flags.expectTip || null, revoke: Boolean(flags.revoke) })
+        result = { ok: w.ok, repos: repoKeys, branches: [], merged: [], partialMerge: [], mergeBaseDrifted: false, mismatches: [], dropped: [], refused: [], errors: w.ok ? [] : [w], warnings: [], waiver: w.waiver ?? null, pending: w.pending || [], approval: w.approval ?? null }
+      }
+      else if (sub === 'sync-main') result = await syncMain({ cwd: ctx.dir, specBase, parentId, repoKeys, expectTip: flags.expectTip || null })
       else if (sub === 'merge-to-main') result = await mergeToMain({ cwd: ctx.dir, specBase, parentId, repoKeys, expectTip: flags.expectTip || null, expectMainHead: flags.expectMainHead || null })
       else if (sub === 'drop') result = await dropBranch({ cwd: ctx.dir, specBase, parentId, repoKeys, force: Boolean(flags.force), expectTip: flags.expectTip || null })
       else { console.error(`❌ 未知 master branch 子命令：${sub}`); return 1 }
@@ -1476,24 +1497,36 @@ async function branchOpsCommand(sub, args, ctx) {
       return 1
     }
   }
+  // r6：waive-delivery 失败回执顶层带机器码（与 apply --json 同口径：P3 直读 code/error，不解析 errors[] 文本）
+  if (sub === 'waive-delivery' && result && !result.ok && Array.isArray(result.errors) && result.errors[0]) {
+    result.code = result.errors[0].code || 'waive_delivery_failed'
+    result.error = result.errors[0].error || result.errors[0].message || result.code
+    if (result.errors[0].expected) { result.expected = result.errors[0].expected; result.actual = result.errors[0].actual }
+  }
   const asJson = parsed.json || ctx.json === true
   if (asJson) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
   } else if (sub === 'sync-main') {
-    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${Array.isArray(b.skipped) && b.skipped.length ? ` skipped=${b.skipped.length}（已在默认分支历史，不重复重放）` : ''}${b.noop ? ' noop' : ''}${b.alreadyMerged ? ' alreadyMerged' : ''}${b.fastForward ? ' fastForward' : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
+    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${Array.isArray(b.skipped) && b.skipped.length ? ` skipped=${b.skipped.length}（已在默认分支历史，不重复重放）` : ''}${b.noop ? ' noop' : ''}${b.alreadyMerged ? ' alreadyMerged' : ''}${b.fastForward ? ' fastForward' : ''}${b.delivery ? ` delivery=${b.delivery.state}${(b.delivery.pending || []).length ? ` pending=${b.delivery.pending.join(',')}` : ''}` : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   } else if (sub === 'merge-to-main') {
-    for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}${m.defaultBranchMode ? ` (${m.defaultBranchMode})` : ''}`)
+    for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}${m.defaultBranchMode ? ` (${m.defaultBranchMode})` : ''}${m.evidence ? ` rounds=${(m.evidence.rounds || []).map((r) => r.deliveryRoundId).join(',') || '-'} assessed=${m.evidence.assessed}` : ''}`)
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     if (result.mergeBaseDrifted) console.log('⚠️  mergeBaseDrifted: main HEAD 已推进（相对 joint-acceptance 记录）——须重 sync-main + 重跑联验（T17）')
     for (const p of result.partialMerge || []) console.log(`   partialMerge ${p.repo}: ${p.status}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
     // r5（D-025@v1）后续引导：归档会把 master-branch.json 随目录迁入 archive/，之后集成分支不可再 sync/merge；already_merged 幂等重跑同样提示（审查 P3-1）
-    if (result.ok && (result.merged || []).some((m) => m.status === 'merged' || m.status === 'already_merged')) console.log(`   → 后续：sillyspec master branch drop --change ${parentId} --repo <key>（清理集成分支，可选）；归档父包前请确认各仓 lastMerge=merged（归档后账本随目录迁入 archive/，集成分支不可再 sync-main/merge-to-main）`)
+    if (result.ok && (result.merged || []).some((m) => m.status === 'merged' || m.status === 'already_merged')) console.log(`   → 后续：sillyspec master branch drop --change ${parentId} --repo <key>（清理集成分支，可选）；归档父包前须各仓集成交付已处置（status --json integrationBranches[].delivery.state ∈ none/fully_merged/waived；归档硬门阻断未处置交付）`)
+  } else if (sub === 'waive-delivery') {
+    if (result.ok) {
+      if (result.waiver && !flags.revoke) console.log(`✅ ${result.approval?.approver ? `${result.approval.approver} ` : ''}已登记放弃交付审批：${repoKeys[0]} pending=${(result.pending || []).join(',') || '-'}（approval ${result.waiver.approvalRef} sha256=${String(result.waiver.approvalSha256 || '').slice(0, 12)}…）——该仓交付视为已处置（waived），归档/drop 放行；新轮次再交付将自动失效`)
+      else console.log(`✅ 已撤销 ${repoKeys[0]} 的放弃交付审批（waiver）`)
+    }
+    for (const e of result.errors || []) console.error(`❌ ${e.repo ?? repoKeys[0]}: [${e.code}] ${e.error || e.message || e.code}`)
   } else if (sub === 'drop') {
-    for (const d of result.dropped || []) console.log(`✅ dropped ${d.repo}${d.tag ? ` (tag ${d.tag})` : ''}${d.cleanupOnly ? '（仅清理分支，不构成 main 回退）' : ''}`)
-    for (const r of result.refused || []) console.error(`🚫 refused ${r.repo}: ${r.reason}`)
+    for (const d of result.dropped || []) console.log(`✅ dropped ${d.repo}${d.tag ? ` (tag ${d.tag})` : ''}${d.cleanupOnly ? '（仅清理分支，不构成 main 回退）' : ''}${d.deliveryWaived ? '（经正式放弃审批 waive-delivery 放行）' : ''}${d.delivery ? ` delivery=${d.delivery.state}` : ''}`)
+    for (const r of result.refused || []) console.error(`🚫 refused ${r.repo}${r.code ? ` [${r.code}]` : ''}: ${r.reason}`)
     for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   }
@@ -1618,6 +1651,7 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
     console.log('  master branch sync-main --change <父包> (--repo <key> | --all-repos) [--expect-tip <sha>] [--json]')
     console.log('  master branch merge-to-main --change <父包> --repo <key> [--expect-tip <sha>] [--expect-main-head <sha>] [--json]')
     console.log('  master branch drop --change <父包> --repo <key> [--force] [--expect-tip <sha>] [--json]')
+    console.log('  master branch waive-delivery --change <父包> --repo <key> --approval <父包目录内 approvals/*.json> --reason <文本> [--expect-tip <sha>] [--revoke] [--json]')
     console.log('  master branch revert-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--integrated-round <r>] [--json]')
     console.log('  master branch reinstate-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--reason <文本>] [--json]')
     console.log('  master branch revert-merge --change <父包> --repo <key> --commit <sha> [--expect-main-head <sha>] [--json]')
@@ -1634,9 +1668,9 @@ export async function runMasterCli({ args = [], dir, specDir = null, json = fals
   if (sub === 'branch') {
     const bsub = args[1]
     if (bsub === 'create') return await branchCreateCommand(args.slice(2), ctx)
-    if (bsub === 'sync-main' || bsub === 'merge-to-main' || bsub === 'drop') return await branchOpsCommand(bsub, args.slice(2), ctx)
+    if (bsub === 'sync-main' || bsub === 'merge-to-main' || bsub === 'drop' || bsub === 'waive-delivery') return await branchOpsCommand(bsub, args.slice(2), ctx)
     if (bsub === 'revert-child' || bsub === 'reinstate-child' || bsub === 'revert-merge') return await branchLifecycleCommand(bsub, args.slice(2), ctx)
-    console.error('❌ 用法: sillyspec master branch <create|sync-main|merge-to-main|drop|revert-child|reinstate-child|revert-merge> --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--force] [--json]')
+    console.error('❌ 用法: sillyspec master branch <create|sync-main|merge-to-main|drop|waive-delivery|revert-child|reinstate-child|revert-merge> --change <父包> [--repo <key>] [--rebind] [--attest-child <childId>] [--attest-answer <token>] [--force] [--json]')
     return 1
   }
   if (sub === 'sync-children-bases') {

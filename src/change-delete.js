@@ -116,6 +116,17 @@ export async function deleteChange({ cwd, specDir = null, changeName, confirm = 
       checkpointInfo = { ref: `refs/sillyspec/checkpoints/${changeName}`, count: list.length };
     }
   } catch { /* 非 git 仓/探测失败：无存档面 */ }
+  // r6 D-028@v1：受管父包的集成交付处置核验（只读；无 master-branch.json → null，零约束）
+  let delivery = null;
+  if (dirExists && existsSync(join(dirPath, 'master-branch.json'))) {
+    try {
+      const { verifyDeliveriesDisposed } = await import('./master-branch-ops.js');
+      const dd = verifyDeliveriesDisposed({ specBase, parentId: changeName, parentDir: dirPath, cwd });
+      delivery = { ok: dd.ok, ...(dd.skipped ? { skipped: dd.skipped } : {}), reasons: dd.reasons || [], blockers: (dd.blockers || []).map((b) => ({ repo: b.repo, state: b.state, pending: b.pending || [], reasons: b.reasons || [] })) };
+    } catch (e) {
+      delivery = { ok: false, reasons: [`delivery_unknown:${changeName}:${e && e.code ? e.code : 'verify_failed'}`], blockers: [] };
+    }
+  }
 
   if (!confirm) {
     return {
@@ -124,6 +135,17 @@ export async function deleteChange({ cwd, specDir = null, changeName, confirm = 
       worktree: worktreeInfo,
       checkpoints: checkpointInfo,
       already_deleted: alreadyDeleted,
+      ...(delivery ? { delivery } : null),
+    };
+  }
+
+  // r6 D-028@v1 ②：旁路同源——受管父包（存在 master-branch.json）当前集成交付未处置时禁止删除目录/账本
+  // （与归档入口/准入/终写守卫/自愈同一 verifyDeliveriesDisposed；历史 MASTER 与普通变更零约束）
+  if (delivery && !delivery.ok) {
+    return {
+      ok: false, code: 'delivery_undisposed',
+      reason: `父包 ${changeName} 存在未处置的集成交付（${delivery.reasons.join('；')}）——change-delete 会连带删除 master-branch.json 与交付账本；请先 sync-main + merge-to-main 合入、或经正式放弃审批 waive-delivery（审批文件随父包留存），再删除`,
+      delivery,
     };
   }
 

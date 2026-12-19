@@ -422,3 +422,38 @@ test('task-11 快照增量：children required/reverted/revertedAt + integration
     assert.equal(a2.codeAvailable, false)
   } finally { cleanup(repo) }
 })
+
+test('r6 task-30 status --json：integrationBranches[].delivery 透传（state/rounds/unmanagedCount/boundChildren/waiver）与 lastMerge.rounds 同源', async () => {
+  const s = await setupByBase({})
+  try {
+    const BR = 'sillyspec/master/' + PARENT
+    const gx = (args, input) => { const r = spawnSync('git', args, { cwd: s.repo.cwd, encoding: 'utf8', ...(input === undefined ? {} : { input }) }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim() }
+    const tip0 = gx(['rev-parse', 'refs/heads/' + BR])
+    const idx = join(s.repo.cwd, '.git', 'r6-idx')
+    gx(['read-tree', tip0], undefined) // 占位：下两行用显式 env
+    const envIdx = { ...process.env, GIT_INDEX_FILE: idx }
+    spawnSync('git', ['read-tree', tip0], { cwd: s.repo.cwd, encoding: 'utf8', env: envIdx })
+    const blob = gx(['hash-object', '-w', '--stdin'], 'r1\n')
+    spawnSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},deliver.txt`], { cwd: s.repo.cwd, encoding: 'utf8', env: envIdx })
+    const tree = spawnSync('git', ['write-tree'], { cwd: s.repo.cwd, encoding: 'utf8', env: envIdx }).stdout.trim()
+    const c = gx(['commit-tree', tree, '-p', tip0], 'deliver')
+    gx(['update-ref', 'refs/heads/' + BR, c, tip0])
+    try { rmSync(idx, { force: true }) } catch { /* ignore */ }
+    const mbPath = join(s.pdir, 'master-branch.json')
+    const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
+    mb.branches[0].tip = c; mb.branches[0].integrated = [{ childId: 'c', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: c, at: 't' }]
+    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
+    let snap = await buildMasterSnapshot({ cwd: s.repo.cwd, specBase: s.repo.specBase })
+    const ib = snap.integrationBranches[0]
+    assert.equal(ib.delivery.state, 'pending', JSON.stringify(ib.delivery))
+    assert.deepEqual(ib.delivery.rounds.map((r) => `${r.childId}@${r.deliveryRoundId}:${r.disposition}`), ['c@r1-abcdef12:pending'])
+    assert.equal(ib.delivery.unmanagedCount, 0); assert.deepEqual(ib.delivery.boundChildren, ['u'], 'baseBindings 子包列为 boundChildren'); assert.equal(ib.delivery.waiver, null)
+    // 同 SHA 合入（ff 形态）→ fully_merged；lastMerge.rounds 透传
+    gx(['update-ref', 'refs/heads/main', c])
+    mb.branches[0].lastMerge = { status: 'merged', commit: c, at: 't', targetTip: c, rounds: [{ childId: 'c', deliveryRoundId: 'r1-abcdef12', commit: c }] }
+    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
+    snap = await buildMasterSnapshot({ cwd: s.repo.cwd, specBase: s.repo.specBase })
+    assert.equal(snap.integrationBranches[0].delivery.state, 'fully_merged')
+    assert.deepEqual(snap.integrationBranches[0].lastMerge.rounds, [{ childId: 'c', deliveryRoundId: 'r1-abcdef12', commit: c }])
+  } finally { cleanup(s.repo) }
+})

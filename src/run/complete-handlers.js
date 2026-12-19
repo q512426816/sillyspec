@@ -58,6 +58,7 @@ import { parseUncategorizedEntries } from '../knowledge-classify.js'
 import { withStrictLock } from '../delivery-lock.js'
 import { readBoundaryFreezeState } from '../delivery-canonical.js'
 import { identifyManagedRelation, readMaster } from '../master-manifest.js'
+import { verifyDeliveriesDisposed } from '../master-branch-ops.js'
 import { inspectChildren, collectRelationConflicts, checkJointReportRefs, preservedQaPathFor, validateJointRecord, verifyParentQaCurrent, childEvidenceCoverage, resolveCurrentExecuteQa } from '../master-status.js'
 
 /**
@@ -1239,6 +1240,8 @@ function verifyJointArchiveEvidence({ specBase, parentId, baseDir, destName = nu
     // Wave 7 / D-013@v1：子包证据集合须与派生集合一一对应（证据路径按归档重映射与留档副本回退解析；自造自洽引用不算）
     for (const r of childEvidenceCoverage(specBase, cIns, master.active, cd, { resolveRef: (p) => _resolveArchiveEvidence(specBase, p, parentId, destName) })) reasons.push(r)
   }
+  // r6 D-028@v1：父包归档硬门（终写守卫锁内 rename 前重验；自愈 selfHeal 走同函数传归档目录）——与归档入口/准入/旁路 change-delete 同源
+  for (const r of verifyDeliveriesDisposed({ specBase, parentId, parentDir: baseDir }).reasons) reasons.push(r)
   return { ok: reasons.length === 0, reasons, project: master.project }
 }
 
@@ -2978,7 +2981,7 @@ function isChangeTasksComplete(specBase, changeName) {
  * @param {Object} [opts.platformOpts]
  * @returns {Promise<{closed:boolean, destDir?:string, reason?:string}>}
  */
-async function closeSingleQuickLinkedChange({ pm, cwd, specBase, changeName, platformOpts = {} }) {
+export async function closeSingleQuickLinkedChange({ pm, cwd, specBase, changeName, platformOpts = {} }) {
   const srcDir = join(specBase, 'changes', changeName)
   if (!existsSync(srcDir)) {
     return { closed: false, reason: '源目录不存在' }
@@ -2995,6 +2998,13 @@ async function closeSingleQuickLinkedChange({ pm, cwd, specBase, changeName, pla
   }
 
   mkdirSync(archiveDir, { recursive: true })
+  // r6 审查返修 P2-3：quick linked 旁路同源——受管父包（存在 master-branch.json）当前集成交付未处置时禁止直接 rename 归档
+  if (existsSync(join(srcDir, 'master-branch.json'))) {
+    const dd = verifyDeliveriesDisposed({ specBase, parentId: changeName, parentDir: srcDir, cwd })
+    if (!dd.ok) {
+      return { closed: false, reason: `集成交付未处置（${dd.reasons.join('；')}）——先 sync-main + merge-to-main 合入默认分支，或经正式放弃审批 waive-delivery 后再归档`, delivery: dd.reasons }
+    }
+  }
   try {
     renameSyncRetry(srcDir, destDir)
   } catch (e) {

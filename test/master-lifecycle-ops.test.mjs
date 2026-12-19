@@ -204,7 +204,11 @@ test('revert-child：replayEmpty/empty/已合入/冲突拒绝语义与零写', (
     assert.equal(out(f.cwd, ['rev-parse', BR]), f.base)
     // 已合入拒绝
     g(f.cwd, ['update-ref', `refs/heads/${BR}`, c1])
-    mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't' }]; mb.branches[0].lastMerge = { status: 'merged', commit: c1 }; writeMb(f, mb)
+    // r6（D-027@v1）：「已合入」须有真实合入事实（main 上的 squash 提交 + targetTip）——手写 lastMerge=merged 不再被信任
+    const mHeadR = out(f.cwd, ['rev-parse', 'refs/heads/main'])
+    const squashR = g(f.cwd, ['commit-tree', `${c1}^{tree}`, '-p', mHeadR], { input: 'merge squash' })
+    g(f.cwd, ['update-ref', 'refs/heads/main', squashR, mHeadR])
+    mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't' }]; mb.branches[0].lastMerge = { status: 'merged', commit: squashR, targetTip: c1 }; writeMb(f, mb)
     r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
     assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_requires_revert_merge')
     // 冲突 fail-closed
@@ -612,4 +616,34 @@ test('r4 task-24 revert-merge 顶层 writeState 透传：写后异常 default_br
       assert.equal(readMb(f).branches[0].lastMerge.status, 'merged')
     } finally { f.cleanup() }
   }
+})
+
+test('r6 task-30 revert-child：r1 已合入 + r2 未合入 → 允许回退 r2（revertedRounds=1，advisory.mergedRoundsInMain=[r1]，r1 内容保留）；当前轮次已合入仍拒 revert_child_requires_revert_merge', () => {
+  const f = fixture()
+  try {
+    // r1 交付 + 真实 squash 合入（S 树 = c1 树）
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'r1\n' }, 'child r1')
+    const mHead = out(f.cwd, ['rev-parse', 'refs/heads/main'])
+    const S = g(f.cwd, ['commit-tree', `${c1}^{tree}`, '-p', mHead], { input: 'merge r1 squash' })
+    g(f.cwd, ['update-ref', 'refs/heads/main', S, mHead])
+    // r2 新轮次交付（未合入）
+    writeOwn(f, { ...readOwn(f), roundSeq: 2, deliveryRoundId: ROUND2 })
+    const c2 = commitOnRef(f.cwd, BR, { 'child.txt': 'r1\nr2\n' }, 'child r2', c1)
+    let mb = readMb(f); mb.branches[0].tip = c2
+    mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND2, repo: 'main', commit: c2, at: 't', priorRounds: [{ deliveryRoundId: ROUND1, commit: c1, at: 't0' }] }]
+    mb.branches[0].lastMerge = { status: 'merged', commit: S, targetTip: c1, at: 't' }; writeMb(f, mb)
+    let r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.revertedRounds, 1, '只反向未合入的 r2'); assert.deepEqual(r.json.advisory.mergedRoundsInMain, [ROUND1], '已合入轮次不参与反向并呈报')
+    assert.equal(out(f.cwd, ['show', `${BR}:child.txt`]), 'r1', 'r1 内容保留（集成分支不得撤销已合入轮次）')
+    assert.equal(out(f.cwd, ['rev-parse', 'refs/heads/main']), S, '默认分支零触碰')
+    const tomb = readMb(f).branches[0].revertedChild[0]
+    assert.equal(tomb.deliveryRoundId, ROUND2); assert.equal(tomb.priorRounds.length, 1, 'tombstone 保留 priorRounds 留痕')
+    // 当前轮次已合入（r1 在合入时刻 tip 上）→ 仍拒并指路 revert-merge
+    g(f.cwd, ['update-ref', `refs/heads/${BR}`, c1])
+    writeOwn(f, { ...readOwn(f), roundSeq: 1, deliveryRoundId: ROUND1 })
+    mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't' }]; mb.branches[0].lastMerge = { status: 'merged', commit: S, targetTip: c1, at: 't' }; writeMb(f, mb)
+    r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_requires_revert_merge')
+  } finally { f.cleanup() }
 })

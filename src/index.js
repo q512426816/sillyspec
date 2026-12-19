@@ -5173,6 +5173,14 @@ checkbox 行；depends_on 自动反填行内注解 "(depends_on: task-01,02)"；
             ? `（⚠️ ${r.worktree.unappliedChanges} 个未 apply 变更——删除时保留 worktree 不丢代码，确认废弃后手动 cleanup）`
             : '（将一并清理）'}`);
         }
+        if (r.delivery) {
+          if (r.delivery.ok) console.log(`   集成交付：${r.delivery.skipped ? '无 master-branch.json（历史 MASTER / 普通变更，不受归档硬门约束）' : '已全部处置（none / fully_merged / waived）'}`);
+          else {
+            console.log(`   ⛔ 集成交付未处置（--confirm 将拒绝删除，防账本随目录丢失）：${r.delivery.reasons.join('；')}`);
+            for (const b of r.delivery.blockers || []) console.log(`      · ${b.repo}: state=${b.state}${(b.pending || []).length ? ` pending=${b.pending.join(',')}` : ''}${(b.reasons || []).length ? `（${b.reasons.join('、')}）` : ''}`);
+            console.log('      → 先 sync-main + merge-to-main 合入默认分支，或经正式放弃审批 waive-delivery（审批文件随父包留存）');
+          }
+        }
         console.log(`\n加 --confirm 执行删除（DB status='deleted' + 移除目录 + 清理 worktree + 暂存 git 删除 + 推平台墓碑）。`);
       } else {
         console.log(`🗑️  变更 ${delName} 已删除：`);

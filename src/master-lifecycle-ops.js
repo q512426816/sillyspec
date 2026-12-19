@@ -14,7 +14,7 @@ import { git, gitCapture } from './git-helper.js'
 import { withMainRepoLock } from './worktree-apply.js'
 import { withStrictLock } from './delivery-lock.js'
 import { appendMasterHistoryEvent } from './master-manifest.js'
-import { readJsonSafe, loadMasterBranch, writeMasterBranch, verifyPreconditions, advanceDefaultBranch, isAncestor, parseMergeTreeConflicts, resolveDefaultBranch, gitOut } from './master-branch-ops.js'
+import { readJsonSafe, loadMasterBranch, writeMasterBranch, verifyPreconditions, advanceDefaultBranch, isAncestor, parseMergeTreeConflicts, resolveDefaultBranch, gitOut, assessBranchDelivery, isPlainObject } from './master-branch-ops.js'
 import { cancelChildDeliveryRound } from './master-status.js'
 
 async function resolveRepoRoot({ cwd, specBase, repoKey }) {
@@ -176,9 +176,8 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
         if (!tip) return { ok: false, code: 'integration_branch_missing', error: `集成分支 ${rec.name} 不存在`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
         const pre = verifyPreconditions({ repoRoot, branch: rec.name, expectTip, expectRound, ownership: ownNow })
         if (!pre.ok) return preFailFromMismatches(pre, repoKey)
-        if (rec.lastMerge && rec.lastMerge.status === 'merged') {
-          return { ok: false, code: 'revert_child_requires_revert_merge', error: '该子包已合入默认分支（lastMerge=merged）——先执行 master branch revert-merge 回退 main，再回退集成分支', repo: repoKey, conflicts: [], advisory: emptyAdvisory }
-        }
+        // r6（D-027@v1 ③）：「已合入默认分支」改按判定源的当前轮次 disposition 判定（entry 解析后）——
+        // 不再以 lastMerge.status=merged 整体拒绝（r1 合入后新 apply 的 r2 未合入，须允许在集成分支回退）
         const entries = (rec.integrated || []).filter((i) => i && i.childId === actualChildId)
         if (entries.length === 0) return { ok: false, code: 'revert_child_not_integrated', error: `集成分支 ${rec.name} integrated[] 无子包 ${actualChildId} 记录`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
         const providedIntegratedRound = integratedRound !== null && integratedRound !== undefined ? String(integratedRound) : null
@@ -228,7 +227,23 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
           return roundMismatch('round', integratedRoundActual, currentRound,
             `revert-child 轮次错位：当前 ownership 轮次 ${currentRound ?? '无'} ≠ integrated[] 实际集成轮次 ${integratedRoundActual ?? '无'}——默认禁止含混回退（零写）；确认回退旧集成轮次请显式传 --integrated-round ${integratedRoundActual ?? '<实际轮次>'}`)
         }
-        const elements = [entry, ...(Array.isArray(entry.priorRounds) ? entry.priorRounds : [])]
+        const assess = assessBranchDelivery({ repoRoot, rec, specBase })
+        const curDisp = assess.rounds.find((r) => !r.prior && r.childId === actualChildId && r.deliveryRoundId === (integratedRoundActual ?? ownNow.deliveryRoundId) && r.commit === (entry.commit ?? null)) || null
+        if (curDisp && curDisp.disposition === 'merged') {
+          return { ok: false, code: 'revert_child_requires_revert_merge', error: `子包 ${actualChildId} 当前轮次 ${integratedRoundActual ?? ''} 的交付已合入默认分支——先执行 master branch revert-merge 回退 main，再回退集成分支`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
+        }
+        if (curDisp && curDisp.disposition === 'unknown') {
+          // 既有契约码保持（P3 已消费）：当前轮次 commit 不可证明为 tip 祖先（脱链/不可读）——fail-closed
+          return { ok: false, code: 'revert_child_commit_not_ancestor', error: `子包 ${actualChildId} 当前轮次 commit 无法在集成分支第一父链上定位（${curDisp.basis}）——拒绝回退（fail-closed），请先修复账本/集成分支`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
+        }
+        // 已合入默认分支的 priorRounds 轮次不参与反向：集成分支上撤销对 main 无效，且会被后续 squash 合入当作「删除」带入 main
+        const mergedRoundsInMain = []
+        const elements = [entry, ...(Array.isArray(entry.priorRounds) ? entry.priorRounds : [])].filter((el) => {
+          if (!el || el === entry) return true
+          const d = assess.rounds.find((r) => r.prior && r.childId === entry.childId && r.deliveryRoundId === el.deliveryRoundId && r.commit === (el.commit ?? null))
+          if (d && d.disposition === 'merged') { if (!mergedRoundsInMain.includes(el.deliveryRoundId)) mergedRoundsInMain.push(el.deliveryRoundId); return false }
+          return true
+        })
         if (elements.some((el) => el && el.replayEmpty === true)) {
           return { ok: false, code: 'revert_child_replay_empty', error: '回退链含 replayEmpty 重放空映射条目（不承载该子包内容），拒绝反向撤销，请人工核对', repo: repoKey, conflicts: [], advisory: emptyAdvisory }
         }
@@ -297,7 +312,7 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
         }
         if (newCommit) rec.tip = newCommit
         writeMasterBranch(parentDir, mb)
-        const advisory = { downstreamIntegrated: downstreamIntegratedFor(childInfo.active, actualChildId, mb) }
+        const advisory = { downstreamIntegrated: downstreamIntegratedFor(childInfo.active, actualChildId, mb), ...(mergedRoundsInMain.length ? { mergedRoundsInMain } : {}) }
         const approvalRound = expectRound ?? null
         return {
           ok: true, repo: repoKey, commit: newCommit, reverted: entry.commit ?? null, revertedRounds,
@@ -466,6 +481,12 @@ async function revertMerge({ cwd = process.cwd(), specBase, parentId, repoKey, c
           }
         }
         rec.lastMerge = { status: 'reverted', commit: created, reverted: mergeCommit, at: new Date().toISOString() }
+        // r6 审查返修 P2-1：持久标记被撤销的历史合入条目（排除不再依赖易失的 lastMerge.reverted——再合入后旧条目不复活）
+        for (const h of (Array.isArray(rec.mergeHistory) ? rec.mergeHistory : [])) {
+          if (h && h.commit === mergeCommit && !h.revertedAt) h.revertedAt = rec.lastMerge.at
+        }
+        // 复审 P3-8：lastSuccessfulMerge 同步标记（与 mergeHistory 条目一致；单条存量形态同样被 effectiveMergeHistory 排除）
+        if (rec.lastSuccessfulMerge && isPlainObject(rec.lastSuccessfulMerge) && rec.lastSuccessfulMerge.commit === mergeCommit && !rec.lastSuccessfulMerge.revertedAt) rec.lastSuccessfulMerge.revertedAt = rec.lastMerge.at
         writeMasterBranch(parentDir, mb)
         return {
           ok: true, repo: repoKey, commit: created, reverted: mergeCommit, defHead: created,

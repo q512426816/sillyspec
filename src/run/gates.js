@@ -1706,6 +1706,19 @@ export async function collectJointOnExecuteDone({ cwd, changeName, specBase: spe
     const { collectAndAcceptJoint } = await import('../master-status.js')
     const res = await collectAndAcceptJoint({ cwd, specBase, parentId: changeName, changeDir: cd, project })
     if (!res.ok) return { ok: false, errorCode: (res.reasons && res.reasons[0]) || 'joint_blocked', message: res.message || (res.reasons || []).join('；'), reasons: res.reasons }
+    // r6 D-028@v1 ②：完成门仅 advisory——联验必须先于合入（四元组要求 main HEAD 未变），此处不阻断 execute 收口；
+    // 当前集成交付未处置时提示「归档前须 sync-main + merge-to-main 或正式放弃审批」，归档硬门由入口/终写守卫/旁路同源把关
+    try {
+      const { verifyDeliveriesDisposed } = await import('../master-branch-ops.js')
+      const dd = verifyDeliveriesDisposed({ specBase, parentId: changeName, parentDir: cd, cwd })
+      if (!dd.ok && dd.reasons.length) {
+        res.deliveryAdvisory = dd.reasons
+        console.warn(`⚠️  当前集成交付未处置（${dd.reasons.join('；')}）——归档前须 sync-main + merge-to-main 合入默认分支，或经正式放弃审批 waive-delivery；本次联验不受影响`)
+      }
+    } catch (e) {
+      res.deliveryAdvisory = [`delivery_unknown:${changeName}:${e && e.code ? e.code : 'verify_failed'}`]
+      console.warn(`⚠️  交付处置核验异常（${e && e.code ? e.code : e?.message}）——归档前请核实 master-branch.json`)
+    }
     return res
   } catch (e) {
     return { ok: false, errorCode: e && e.code ? e.code : 'joint_failed', message: e && e.message ? e.message : String(e) }

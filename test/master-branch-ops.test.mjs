@@ -14,7 +14,9 @@ import {
   isAncestor, resolveDefaultBranch, listUnmergedPaths, parseMergeTreeConflicts,
   gitOut, isPlainObject, readJsonSafe, sha256File,
   syncMain, mergeToMain, dropBranch, syncChildrenBases, verifyPreconditions, advanceDefaultBranch,
+  assessBranchDelivery, assessParentDeliveries, pendingKeyOf, verifyDeliveriesDisposed, waiveDelivery,
 } from '../src/master-branch-ops.js'
+import { revertMerge } from '../src/master-lifecycle-ops.js'
 
 function git(cwd, args, opts = {}) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, ...(opts.env || {}) }, ...opts.extra })
@@ -579,13 +581,14 @@ test('task-07 plumbingApplyToRef 空树 noop + repo_scope_required/all_forbidden
       assert.equal(r.ok, false); assert.equal(r.errors[0].code, 'repo_scope_required')
     } finally { f.cleanup() }
   }
-  // drop cleanupOnly
+  // drop cleanupOnly（r6 D-027@v1：cleanupOnly 仅当「当前交付 fully_merged」——integrated 为空时无交付事实可声称已合入，
+  // 判定为 none：仍放行（分支无独有内容，删除不构成回退）但不标 cleanupOnly，回执 delivery.state 如实为 none）
   {
     const f = cmdFixture()
     try {
       const j = f.mb(); j.branches[0].lastMerge = { status: 'merged', commit: f.base, at: 'x' }; f.writeMb(j)
       const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
-      assert.equal(d.ok, true, JSON.stringify(d.errors)); assert.equal(d.dropped[0].cleanupOnly, true)
+      assert.equal(d.ok, true, JSON.stringify(d.errors)); assert.equal(d.dropped[0].cleanupOnly, undefined); assert.equal(d.dropped[0].delivery.state, 'none')
     } finally { f.cleanup() }
   }
   // syncMain priorRounds 重映射 + empty 映射打标 replayEmpty
@@ -1347,4 +1350,454 @@ test('r5 复审 P3-N1：lastMerge.commit 为根提交（无父）时树相等快
     assert.equal(r.branches[0].fastForward, undefined, '不走 fast-forward')
     assert.equal(out(f.R, ['rev-parse', BR2]), before, '不改 ref')
   } finally { f.cleanup() }
+})
+
+// ── r6（2026-12-19 P0 返修，D-027@v1 / D-028@v1 / D-029@v1 / FR-13..15）：交付处置唯一权威判定源——历史合入事实 ≠ 当前交付完整合入 ──
+
+/** r1 交付 apply → 公共提交 → sync-main → 联验 → merge-to-main（r1 squash 合入）；返回各锚。 */
+async function r6MergeR1(f, { childId = 'C', round = 'r1-abcdef12' } = {}) {
+  const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+  const j = f.mb(); j.branches[0].integrated.push({ childId, deliveryRoundId: round, repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+  const c1 = f.commitTo('main', { 'pub.txt': 'c1\n' }, 'C1 public')
+  const s = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+  assert.equal(s.ok, true, JSON.stringify(s.errors))
+  const i1p = f.mb().branches[0].integrated[0].commit
+  git(f.R, ['checkout', '-q', 'main']); git(f.R, ['reset', '-q', '--hard', c1])
+  f.writeJoint()
+  const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+  assert.equal(m.ok, true, JSON.stringify(m.errors))
+  return { i1, i1p, c1, S: m.merged[0].commit }
+}
+/** r2 新轮次 apply 到集成分支（integrated upsert，priorRounds=[r1]）。 */
+function r6ApplyR2(f, { priorCommit, content = 'i1\ni2\n' } = {}) {
+  const i2 = f.commitTo(BR2, { 'mfile.txt': content }, 'I2 round 2')
+  const j = f.mb()
+  j.branches[0].integrated = [{ childId: 'C', deliveryRoundId: 'r2-abcdef22', repo: 'main', commit: i2, at: 'x', priorRounds: [{ deliveryRoundId: 'r1-abcdef12', commit: priorCommit, at: 'y' }] }]
+  j.branches[0].tip = i2; f.writeMb(j)
+  return i2
+}
+const roundMap = (a) => Object.fromEntries(a.rounds.map((r) => [`${r.childId}@${r.deliveryRoundId}`, r.disposition]))
+
+test('r6 task-29 assessBranchDelivery：r1 合入后 r2 apply → r2 pending / r1 merged / state pending（有无 sync-main 两形态）；全部合入 → fully_merged', async () => {
+  for (const withSync of [false, true]) {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f)
+      const aMerged = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(aMerged.state, 'fully_merged', `合入后无新交付 → fully_merged（sync=${withSync}）：${JSON.stringify(aMerged.reasons)}`)
+      assert.equal(roundMap(aMerged)['C@r1-abcdef12'], 'merged'); assert.equal(aMerged.anchor, i1p); assert.equal(aMerged.unmanaged.length, 0)
+      let i2 = r6ApplyR2(f, { priorCommit: i1p })
+      if (withSync) {
+        f.commitTo('main', { 'pub.txt': 'c2\n' }, 'C2 public')
+        const s2 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+        assert.equal(s2.ok, true, JSON.stringify(s2.errors)); i2 = f.mb().branches[0].tip
+      }
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'pending', `r2 未合入 → pending（sync=${withSync}）：${JSON.stringify(a)}`)
+      assert.equal(roundMap(a)['C@r2-abcdef22'], 'pending', '当前轮次 r2 尚未合入')
+      assert.equal(roundMap(a)['C@r1-abcdef12'], 'merged', '旧轮次 r1 已合入（历史事实）——旧轮次不得授权新轮次清理')
+      assert.deepEqual(a.pending.map((r) => r.deliveryRoundId), ['r2-abcdef22'])
+      assert.equal(a.lastMergeStatus, 'merged', 'lastMerge.status 仍是 merged——恰是不能再被当作「当前已合入」的根因')
+      assert.equal(a.mergedThroughTip, i1p, '合入时刻 tip（lastMerge.targetTip）= r1 载体提交——历史事实锚')
+      if (withSync) {
+        // sync-main 的 squash 锚跳过使载体 i1p 不在当前第一父链：链锚为 null，r1 由 targetTip 判定已合入
+        assert.equal(a.anchor, null); assert.equal(a.rounds.find((r) => r.deliveryRoundId === 'r1-abcdef12').basis, 'merge_target_tip')
+        assert.equal(a.rounds.find((r) => r.deliveryRoundId === 'r2-abcdef22').basis, 'no_anchor')
+      } else {
+        assert.equal(a.anchor, i1p, 'squash 链锚 = r1 载体提交')
+        assert.equal(a.rounds.find((r) => r.deliveryRoundId === 'r2-abcdef22').basis, 'after_anchor')
+      }
+      assert.ok(i2)
+    } finally { f.cleanup() }
+  }
+})
+
+test('r6 task-29 assessBranchDelivery 边界：空交付/从未 apply/手工提交 unmanaged/历史改写/分支缺失有记录/defHead 不可解析/revertedChild 排除/baseBindings/waiver 正反例', async () => {
+  // 空交付：integrated 仅 empty:true → 无 git 内容，不阻断
+  {
+    const f = cmdFixture()
+    try {
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: null, empty: true, at: 'x' }); f.writeMb(j)
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'fully_merged'); assert.equal(roundMap(a)['C@r1-abcdef12'], 'empty')
+    } finally { f.cleanup() }
+  }
+  // 从未 apply（create 后）→ none；手工提交 → unmanaged → pending
+  {
+    const f = cmdFixture()
+    try {
+      assert.equal(assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] }).state, 'none')
+      const x = f.commitTo(BR2, { 'x.txt': 'manual\n' }, 'manual commit')
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'pending'); assert.deepEqual(a.unmanaged, [x]); assert.ok(a.reasons.includes('unmanaged_commits'))
+    } finally { f.cleanup() }
+  }
+  // 历史改写：main 回退到合入提交之前 → lastMerge.commit 非 defHead 祖先 → 无锚 → pending（不猜内容等价）
+  {
+    const f = cmdFixture()
+    try {
+      const { c1 } = await r6MergeR1(f)
+      git(f.R, ['update-ref', 'refs/heads/main', c1, out(f.R, ['rev-parse', 'main'])])
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'pending'); assert.equal(a.anchor, null); assert.equal(roundMap(a)['C@r1-abcdef12'], 'pending')
+      assert.ok(a.reasons.includes('last_merge_not_ancestor'))
+    } finally { f.cleanup() }
+  }
+  // 分支缺失但有记录 → unknown（fail-closed）
+  {
+    const f = cmdFixture()
+    try {
+      await r6MergeR1(f)
+      git(f.R, ['branch', '-D', BR2])
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'unknown'); assert.equal(a.branchExists, false); assert.ok(a.reasons.includes('branch_missing_with_records'))
+    } finally { f.cleanup() }
+  }
+  // defHead 不可解析（仓路径不存在）→ unknown
+  {
+    const f = cmdFixture()
+    try {
+      f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: out(f.R, ['rev-parse', BR2]), at: 'x' }); j.branches[0].tip = out(f.R, ['rev-parse', BR2]); f.writeMb(j)
+      const a = assessBranchDelivery({ repoRoot: join(f.T, 'nope'), rec: f.mb().branches[0] })
+      assert.equal(a.state, 'unknown'); assert.ok(a.reasons.includes('def_head_unresolved'))
+    } finally { f.cleanup() }
+  }
+  // revert-child 后：tombstone from/to 排除于 unmanaged → 已回退无需合入 → none
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f)
+      const i2 = r6ApplyR2(f, { priorCommit: i1p })
+      // 模拟 revert-child 结果：条目移出 integrated、tombstone 落账、反向提交 R 恢复 mfile=i1
+      const R = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'revert child C round r2')
+      const j = f.mb(); j.branches[0].integrated = []
+      j.branches[0].revertedChild = [{ childId: 'C', deliveryRoundId: 'r2-abcdef22', from: i2, priorRounds: [{ deliveryRoundId: 'r1-abcdef12', commit: i1p, at: 'y' }], to: R, revertedRounds: 1, at: 'z' }]
+      j.branches[0].tip = R; f.writeMb(j)
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'none', JSON.stringify(a)); assert.deepEqual(a.unmanaged, []); assert.deepEqual(a.rounds, [])
+    } finally { f.cleanup() }
+  }
+  // baseBindings（bootstrapDirect 自举子包）列 boundChildren，不计 pending
+  {
+    const f = cmdFixture()
+    try {
+      const j = f.mb(); j.branches[0].baseBindings = [{ childId: 'BOOT', base: f.base, at: 'x' }]; f.writeMb(j)
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'none'); assert.deepEqual(a.boundChildren, ['BOOT'])
+    } finally { f.cleanup() }
+  }
+  // waiver 正反例
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f)
+      r6ApplyR2(f, { priorCommit: i1p })
+      const rec0 = f.mb().branches[0]
+      const pending0 = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: rec0 }).pending
+      const key = pendingKeyOf(pending0)
+      const appr = join(f.pdir, 'approvals', 'waive-main.json'); mkdirSync(join(f.pdir, 'approvals'), { recursive: true })
+      writeFileSync(appr, JSON.stringify({ decision: 'waive_delivery', project: 'p', parentId: P2, repo: 'main', approver: 'user', pending: pending0.map((r) => ({ childId: r.childId, deliveryRoundId: r.deliveryRoundId, commit: r.commit })) }))
+      const sha = sha256File(appr)
+      const setWaiver = (w) => { const j = f.mb(); j.branches[0].deliveryWaiver = w; f.writeMb(j) }
+      setWaiver({ approvalRef: `changes/${P2}/approvals/waive-main.json`, approvalSha256: sha, pendingKey: key, reason: '放弃 r2', at: 't' })
+      assert.equal(assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).state, 'waived', '有效 waiver → waived')
+      setWaiver({ approvalRef: `changes/${P2}/approvals/waive-main.json`, approvalSha256: 'f'.repeat(64), pendingKey: key, reason: 'x', at: 't' })
+      const bad = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] })
+      assert.equal(bad.state, 'pending'); assert.equal(bad.waiverInvalid, 'approval_sha_mismatch')
+      // pending 漂移：r3 再 apply → 旧审批失效。形态一：r2 条目被替换后 r2 提交沦为 unmanaged（来源不明）→ unmanaged_present 优先（task-34 审查返修 P1-2）
+      setWaiver({ approvalRef: `changes/${P2}/approvals/waive-main.json`, approvalSha256: sha, pendingKey: key, reason: 'x', at: 't' })
+      f.commitTo(BR2, { 'mfile.txt': 'i1\ni2\ni3\n' }, 'I3 round 3')
+      const j = f.mb(); j.branches[0].integrated[0].commit = out(f.R, ['rev-parse', BR2]); j.branches[0].integrated[0].deliveryRoundId = 'r3-abcdef33'; j.branches[0].tip = out(f.R, ['rev-parse', BR2]); f.writeMb(j)
+      const drift = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] })
+      assert.equal(drift.state, 'pending'); assert.equal(drift.waiverInvalid, 'unmanaged_present'); assert.equal(drift.unmanaged.length, 1, '被替换的 r2 提交成为来源不明内容')
+      // 形态二：r2 保留在 priorRounds（无 unmanaged）→ 纯轮次漂移 → pending_key_mismatch
+      const j2 = f.mb(); j2.branches[0].integrated[0].priorRounds = [{ deliveryRoundId: 'r2-abcdef22', commit: drift.unmanaged[0], at: 'y' }, ...j2.branches[0].integrated[0].priorRounds]; f.writeMb(j2)
+      const drift2 = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] })
+      assert.equal(drift2.state, 'pending'); assert.equal(drift2.unmanaged.length, 0); assert.equal(drift2.waiverInvalid, 'pending_key_mismatch')
+      rmSync(appr)
+      const missing = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] })
+      assert.equal(missing.waiverInvalid, 'approval_missing')
+    } finally { f.cleanup() }
+  }
+})
+
+test('r6 task-29 assessParentDeliveries：逐仓聚合（多仓部分合入阻断、列未合入仓）；账本缺失 skipped；仓不可达 unknown', async () => {
+  const f = cmdFixture()
+  const T2 = mkdtempSync(join(tmpdir(), 't2-ops-r6-other-')); const R2 = join(T2, 'repo')
+  try {
+    spawnSync('git', ['init', '-q', '-b', 'main', R2], { encoding: 'utf8' })
+    git(R2, ['config', 'user.email', 't@t']); git(R2, ['config', 'user.name', 't']); git(R2, ['config', 'core.autocrlf', 'false'])
+    writeFileSync(join(R2, 'f.txt'), 'v0\n'); git(R2, ['add', '.']); git(R2, ['commit', '-qm', 'base'])
+    const base2 = out(R2, ['rev-parse', 'HEAD'])
+    const idx = join(T2, 'i.idx'); const env = { GIT_INDEX_FILE: idx }
+    git(R2, ['read-tree', base2], { env }); const blob = git(R2, ['hash-object', '-w', '--stdin'], { extra: { input: 'o1\n' } }).stdout.trim(); git(R2, ['update-index', '--add', '--cacheinfo', `100644,${blob},ofile.txt`], { env })
+    const iO = git(R2, ['commit-tree', out(R2, ['write-tree'], { env }), '-p', base2], { extra: { input: 'O1' } }).stdout.trim()
+    git(R2, ['update-ref', `refs/heads/${BR2}`, iO])
+    writeFileSync(join(f.specBase, 'local.yaml'), `project: p\nrepos:\n  other: ${R2.replace(/\\/g, '/')}\n`)
+    await r6MergeR1(f) // main 仓已合入
+    const j = f.mb(); j.branches.push({ ...j.branches[0], repo: 'other', name: BR2, base: base2, tip: iO, integrated: [{ childId: 'U', deliveryRoundId: 'r1-abcdef12', repo: 'other', commit: iO, at: 'x' }], lastMerge: null, revertedChild: [] }); f.writeMb(j)
+    const agg = assessParentDeliveries({ specBase: f.specBase, parentDir: f.pdir, cwd: f.R })
+    assert.equal(agg.ok, false, '部分合入 → 整体阻断')
+    assert.equal(agg.skipped, undefined); assert.equal(agg.repos.length, 2)
+    const byRepo = Object.fromEntries(agg.repos.map((r) => [r.repo, r.state]))
+    assert.deepEqual(byRepo, { main: 'fully_merged', other: 'pending' })
+    assert.deepEqual(agg.blockers.map((b) => b.repo), ['other'], '只列未处置仓')
+    // other 合入后放行（直接 ff 合入形态：main2 ff 到 iO）
+    git(R2, ['update-ref', 'refs/heads/main', iO, base2])
+    const agg2 = assessParentDeliveries({ specBase: f.specBase, parentDir: f.pdir, cwd: f.R })
+    assert.equal(agg2.ok, true, JSON.stringify(agg2.blockers))
+    // 仓不可达 → unknown 阻断
+    const j3 = f.mb(); j3.branches[1].name = 'sillyspec/master/gone'; f.writeMb(j3)
+    git(R2, ['update-ref', '-d', `refs/heads/${BR2}`])
+    const agg3 = assessParentDeliveries({ specBase: f.specBase, parentDir: f.pdir, cwd: f.R })
+    assert.equal(agg3.ok, false); assert.equal(agg3.repos.find((r) => r.repo === 'other').state, 'unknown')
+    // 账本缺失 → skipped（历史 MASTER / 普通变更零约束）
+    const agg4 = assessParentDeliveries({ specBase: f.specBase, parentDir: join(f.T, 'legacy-parent'), cwd: f.R })
+    assert.equal(agg4.ok, true); assert.equal(agg4.skipped, 'no_integration_ledger')
+  } finally { try { rmSync(T2, { recursive: true, force: true }) } catch { /* ignore */ } f.cleanup() }
+})
+
+test('r6 task-30 dropBranch：r1 合入后 r2 apply → 普通 drop refused delivery_pending 零写；--force 打 tag 放行带 delivery；unknown 两形态均拒；fully_merged cleanupOnly；none 放行；waived 放行', async () => {
+  // A：普通 drop 拒绝（P0 修复）；force 打 tag 放行
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f)
+      r6ApplyR2(f, { priorCommit: i1p })
+      const tipBefore = out(f.R, ['rev-parse', BR2])
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], expectTip: tipBefore })
+      assert.equal(d.ok, false, JSON.stringify(d)); assert.equal(d.refused[0].code, 'delivery_pending'); assert.deepEqual(d.refused[0].pending, ['C@r2-abcdef22'])
+      assert.equal(out(f.R, ['rev-parse', BR2]), tipBefore, '分支零写'); assert.equal(f.mb().branches.length, 1, '账本零写'); assert.equal(out(f.R, ['tag', '-l']), '', '无 tag')
+      const d2 = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], force: true })
+      assert.equal(d2.ok, true, JSON.stringify(d2)); assert.ok(d2.dropped[0].tag, 'force 打 tag 锚保全')
+      assert.equal(d2.dropped[0].delivery.state, 'pending'); assert.equal(d2.dropped[0].cleanupOnly, undefined)
+      assert.ok(d2.warnings.includes('drop_forced_with_pending:main')); assert.equal(f.mb().branches.length, 0)
+    } finally { f.cleanup() }
+  }
+  // B：unknown（分支缺失但有记录）普通拒；--force 为显式出路（task-34 审查返修 P2-2：仅 branch_missing_with_records 放行清理账本，无 tag）
+  {
+    const f = cmdFixture()
+    try {
+      await r6MergeR1(f)
+      git(f.R, ['branch', '-D', BR2])
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, false); assert.equal(d.refused[0].code, 'delivery_unknown'); assert.equal(f.mb().branches.length, 1)
+      const d2 = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], force: true })
+      assert.equal(d2.ok, true, JSON.stringify(d2)); assert.equal(d2.dropped[0].deliveryMissingBranch, true); assert.equal(out(f.R, ['tag', '-l']), ''); assert.equal(f.mb().branches.length, 0)
+      // 其他 unknown basis（commit 对象不可读）普通与 --force 均拒——见 r6 task-34
+    } finally { f.cleanup() }
+  }
+  // C：fully_merged → cleanupOnly；none（从未 apply）→ 放行不标 cleanupOnly
+  {
+    const f = cmdFixture()
+    try {
+      await r6MergeR1(f)
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, true, JSON.stringify(d)); assert.equal(d.dropped[0].cleanupOnly, true); assert.equal(d.dropped[0].delivery.state, 'fully_merged')
+    } finally { f.cleanup() }
+    const f2 = cmdFixture()
+    try {
+      const d = await dropBranch({ cwd: f2.R, specBase: f2.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, true, JSON.stringify(d)); assert.equal(d.dropped[0].cleanupOnly, undefined); assert.equal(d.dropped[0].delivery.state, 'none')
+    } finally { f2.cleanup() }
+  }
+  // D：waived（正式放弃审批）→ 放行并标注
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f)
+      r6ApplyR2(f, { priorCommit: i1p })
+      const pend = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).pending
+      const appr = join(f.pdir, 'approvals', 'w.json'); mkdirSync(join(f.pdir, 'approvals'), { recursive: true }); writeFileSync(appr, '{}')
+      const j = f.mb(); j.branches[0].deliveryWaiver = { approvalRef: `changes/${P2}/approvals/w.json`, approvalSha256: sha256File(appr), pendingKey: pendingKeyOf(pend), reason: 'x', at: 't' }; f.writeMb(j)
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, true, JSON.stringify(d.refused)); assert.equal(d.dropped[0].deliveryWaived, true); assert.equal(d.dropped[0].cleanupOnly, undefined)
+    } finally { f.cleanup() }
+  }
+})
+
+test('r6 task-30 mergeToMain evidence + syncMain delivery：成功合入回执 evidence 与账本 rounds；already_merged 仅 fully_merged 带 anchor evidence；新轮次未合入走正常合入；syncMain alreadyMerged 同源', async () => {
+  {
+    const f = cmdFixture()
+    try {
+      const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+      const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j)
+      f.writeJoint()
+      let m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(m.ok, true, JSON.stringify(m.errors))
+      const ev = m.merged[0].evidence
+      assert.equal(ev.mergeCommit, m.merged[0].commit); assert.equal(ev.defaultBranch, 'main'); assert.equal(ev.mainHeadBefore, f.base); assert.equal(ev.targetTip, i1)
+      assert.equal(ev.integrationBranch, BR2); assert.equal(ev.assessed, 'fully_merged'); assert.deepEqual(ev.rounds, [{ childId: 'C', deliveryRoundId: 'r1-abcdef12', commit: i1 }])
+      const lm = f.mb().branches[0].lastMerge
+      assert.equal(lm.targetTip, i1); assert.deepEqual(lm.rounds, [{ childId: 'C', deliveryRoundId: 'r1-abcdef12', commit: i1 }]); assert.equal(lm.defBranch, 'main'); assert.equal(lm.defHeadBefore, f.base); assert.equal(lm.priorRoundsCount, 0)
+      // 幂等重跑：当前交付 fully_merged → already_merged + evidence（历史合入事实）
+      m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(m.merged[0].status, 'already_merged'); assert.equal(m.merged[0].evidence.mergeCommit, lm.commit); assert.equal(m.merged[0].evidence.anchor, i1); assert.equal(m.merged[0].evidence.assessed, 'fully_merged')
+      const s = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(s.ok, true); assert.equal(s.branches[0].alreadyMerged, true); assert.equal(s.branches[0].delivery.state, 'fully_merged')
+      // 新轮次 r2 未合入：merge-to-main 不得 already_merged（四元组失配拒绝）→ 重联验后正常合入，evidence.rounds 覆盖 r2
+      const i2 = r6ApplyR2(f, { priorCommit: i1 })
+      m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(m.ok, false); assert.equal(m.errors[0].code, 'merge_four_tuple_mismatch', '新轮次未合入不得 already_merged')
+      // 既有流程：先 sync-main 把 r2 重放到 main 之上（squash 合入要求集成分支已基于默认分支），再重联验合入
+      const sr = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(sr.ok, true, JSON.stringify(sr.errors)); assert.equal(sr.branches[0].delivery.state, 'pending', JSON.stringify(sr.branches[0].delivery) + ' lm=' + JSON.stringify(f.mb().branches[0].lastMerge) + ' int=' + JSON.stringify(f.mb().branches[0].integrated))
+      const i2r = f.mb().branches[0].tip
+      f.writeJoint()
+      m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(m.ok, true, JSON.stringify(m.errors)); assert.equal(m.merged[0].status, 'merged')
+      assert.deepEqual(m.merged[0].evidence.rounds.map((r) => r.deliveryRoundId), ['r2-abcdef22']); assert.equal(m.merged[0].evidence.targetTip, i2r)
+      const s2 = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(s2.branches[0].alreadyMerged, true); assert.equal(s2.branches[0].delivery.state, 'fully_merged')
+    } finally { f.cleanup() }
+  }
+  // syncMain 对 pending：delivery 透传（重放路径）
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f)
+      r6ApplyR2(f, { priorCommit: i1p })
+      f.commitTo('main', { 'pub.txt': 'c2\n' }, 'C2')
+      const s = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(s.ok, true, JSON.stringify(s.errors)); assert.equal(s.branches[0].alreadyMerged, undefined); assert.equal(s.branches[0].delivery.state, 'pending')
+      assert.deepEqual(s.branches[0].delivery.pending, ['C@r2-abcdef22'])
+    } finally { f.cleanup() }
+  }
+})
+
+// ── r6 对抗审查返修（task-34）：历史状态冒充当前交付完成的残余路径 ──
+
+test('r6 task-34 审查返修 P1-1/P1-2/P3：伪造 mergeHistory.targetTip 不被信任（内容承载校验）；waiver 绑定 unmanaged；tombstone.to 须为 tip 祖先；`..` 前缀审批文件名放行；already_merged evidence.rounds 带 commit', async () => {
+  // P1-1：手写 mergeHistory={commit:<main 根提交>, targetTip:<当前 tip>} → r2 仍 pending、drop refused
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f); r6ApplyR2(f, { priorCommit: i1p })
+      const forged = { commit: f.base, at: 'x', defBranch: 'main', defHeadBefore: f.base, targetTip: out(f.R, ['rev-parse', BR2]), rounds: [], priorRoundsCount: 0 }
+      const j = f.mb(); j.branches[0].mergeHistory = [forged]; j.branches[0].lastSuccessfulMerge = forged; j.branches[0].lastMerge = null; f.writeMb(j)
+      const a = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'pending', `伪造 targetTip 指向当前 tip 不得让未合入轮次判 merged：${JSON.stringify(a.rounds)}`)
+      assert.equal(roundMap(a)['C@r2-abcdef22'], 'pending'); assert.equal(a.mergeHistoryCount, 0, '内容不承载的历史条目被排除')
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, false); assert.equal(d.refused[0].code, 'delivery_pending')
+    } finally { f.cleanup() }
+    // 真实合入事实（mergeToMain 写入 mergeHistory）仍 fully_merged
+    const g = cmdFixture()
+    try {
+      await r6MergeR1(g)
+      const a = assessBranchDelivery({ repoRoot: g.R, rec: g.mb().branches[0] })
+      assert.equal(a.state, 'fully_merged'); assert.equal(a.mergeHistoryCount, 1)
+      // 手写 targetTip 与 commit 树不等的条目（commit 真实、targetTip 换成另一提交）→ 排除 → r1 不再 merged
+      const j = g.mb(); const h = j.branches[0].mergeHistory[0]
+      j.branches[0].mergeHistory = [{ ...h, targetTip: g.base }]; j.branches[0].lastSuccessfulMerge = j.branches[0].mergeHistory[0]; j.branches[0].lastMerge = null; g.writeMb(j)
+      const a2 = assessBranchDelivery({ repoRoot: g.R, rec: g.mb().branches[0] })
+      assert.equal(a2.mergeHistoryCount, 0); assert.equal(roundMap(a2)['C@r1-abcdef12'], 'pending', 'commit 树 ≠ targetTip 树 → 历史条目无效')
+    } finally { g.cleanup() }
+  }
+  // P1-2：waived 后集成分支新增手工提交 → unmanaged 非空 → pending + waiverInvalid unmanaged_present；drop refused；归档门阻断
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f); r6ApplyR2(f, { priorCommit: i1p })
+      const pend = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).pending
+      const appr = join(f.pdir, 'approvals', 'w.json'); mkdirSync(join(f.pdir, 'approvals'), { recursive: true }); writeFileSync(appr, '{}')
+      const j = f.mb(); j.branches[0].deliveryWaiver = { approvalRef: `changes/${P2}/approvals/w.json`, approvalSha256: sha256File(appr), pendingKey: pendingKeyOf(pend), reason: 'x', at: 't' }; f.writeMb(j)
+      assert.equal(assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).state, 'waived')
+      f.commitTo(BR2, { 'manual.txt': 'm\n' }, 'manual after waiver')
+      const j2 = f.mb(); j2.branches[0].tip = out(f.R, ['rev-parse', BR2]); f.writeMb(j2)
+      const a = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] })
+      assert.equal(a.state, 'pending', 'waived 后新增来源不明提交不得仍 waived'); assert.equal(a.waiverInvalid, 'unmanaged_present'); assert.equal(a.unmanaged.length, 1)
+      assert.notEqual(pendingKeyOf(a.pending, a.unmanaged), j.branches[0].deliveryWaiver.pendingKey, 'pendingKey 绑定 unmanaged')
+      const d = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d.ok, false); assert.equal(d.refused[0].code, 'delivery_pending')
+      assert.equal(verifyDeliveriesDisposed({ specBase: f.specBase, parentId: P2, cwd: f.R }).ok, false)
+      // 复审 P3-7：含 unmanaged 时 waive-delivery 直接拒（不再 ok:true 却永不 waived）
+      const w = await waiveDelivery({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKey: 'main', approvalRef: appr, reason: 'x' })
+      assert.equal(w.ok, false); assert.equal(w.code, 'waiver_unmanaged_present')
+    } finally { f.cleanup() }
+  }
+  // P3-①：tombstone.to 须为 tip 祖先才排除；伪造 to（非链上提交）→ unmanaged 保留 → pending
+  {
+    const f = cmdFixture()
+    try {
+      const x = f.commitTo(BR2, { 'x.txt': 'manual\n' }, 'manual')
+      const j = f.mb(); j.branches[0].revertedChild = [{ childId: 'Z', deliveryRoundId: 'r1-zzzzzzzz', from: null, priorRounds: [], to: x, revertedRounds: 1, at: 't' }]; f.writeMb(j)
+      assert.equal(assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] }).state, 'none', 'to 为 tip 祖先（真实反向提交）→ 排除')
+      git(f.R, ['branch', 'sillyspec/side-r6', f.base]); const other = f.commitTo('sillyspec/side-r6', { 'o.txt': 'o\n' }, 'other', f.base)
+      const j2 = f.mb(); j2.branches[0].revertedChild[0].to = other; f.writeMb(j2)
+      const a2 = assessBranchDelivery({ repoRoot: f.R, rec: f.mb().branches[0] })
+      assert.equal(a2.state, 'pending', '伪造 tombstone.to 非 tip 祖先 → 不排除 unmanaged'); assert.deepEqual(a2.unmanaged, [x])
+    } finally { f.cleanup() }
+  }
+  // P3-②：`..waive.json`（父包目录内、文件名以 .. 开头）不误判目录外
+  {
+    const f = cmdFixture()
+    try {
+      const { i1p } = await r6MergeR1(f); r6ApplyR2(f, { priorCommit: i1p })
+      const pend = assessBranchDelivery({ repoRoot: f.R, specBase: f.specBase, rec: f.mb().branches[0] }).pending
+      const appr = join(f.pdir, '..waive.json')
+      writeFileSync(appr, JSON.stringify({ decision: 'waive_delivery', project: 'p', parentId: P2, repo: 'main', approver: 'u', pending: pend.map((r) => ({ childId: r.childId, deliveryRoundId: r.deliveryRoundId, commit: r.commit })) }))
+      const w = await waiveDelivery({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKey: 'main', approvalRef: appr, reason: 'x' })
+      assert.equal(w.ok, true, JSON.stringify(w))
+    } finally { f.cleanup() }
+  }
+  // P3-④：already_merged evidence.rounds 带 commit
+  {
+    const f = cmdFixture()
+    try {
+      const i1 = f.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1'); const j = f.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: i1, at: 'x' }); j.branches[0].tip = i1; f.writeMb(j); f.writeJoint()
+      await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(m.merged[0].status, 'already_merged'); assert.deepEqual(m.merged[0].evidence.rounds, [{ childId: 'C', deliveryRoundId: 'r1-abcdef12', commit: i1 }])
+    } finally { f.cleanup() }
+  }
+})
+
+test('r6 task-34 审查返修 P2-1/P2-2：revert-merge 持久标记 mergeHistory[].revertedAt（再合入不复活）；分支缺失有记录时 --force 显式出路（仅 branch_missing_with_records），其他 unknown basis 仍拒', async () => {
+  // P2-1：merge → revert-merge（真实 revertMerge）→ 条目 revertedAt → 再合入（新条目）→ 旧条目不复活
+  {
+    const f = cmdFixture()
+    try {
+      const { S } = await r6MergeR1(f)
+      git(f.R, ['checkout', '-q', 'main'])
+      const rv = await revertMerge({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKey: 'main', commit: S })
+      assert.equal(rv.ok, true, JSON.stringify(rv))
+      const hist = f.mb().branches[0].mergeHistory[0]
+      assert.ok(hist && hist.revertedAt, `mergeHistory 条目持久标记 revertedAt：${JSON.stringify(hist)} rv=${JSON.stringify(rv)} lm=${JSON.stringify(f.mb().branches[0].lastMerge)}`)
+      assert.ok(f.mb().branches[0].lastSuccessfulMerge.revertedAt, 'lastSuccessfulMerge 同步标记（复审 P3-8）')
+      // 再合入（集成分支仍 r1 载体，重新合入 → r1 再次进入 main）：新条目追加、旧条目保持排除
+      f.writeJoint()
+      const m2 = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(m2.ok, true, JSON.stringify(m2.errors))
+      const rec = f.mb().branches[0]
+      assert.equal(rec.mergeHistory.length, 2); assert.ok(rec.mergeHistory[0].revertedAt); assert.equal(rec.mergeHistory[1].revertedAt, undefined)
+      const a = assessBranchDelivery({ repoRoot: f.R, rec })
+      assert.equal(a.state, 'fully_merged', '重新合入后 r1 由新条目判 merged'); assert.equal(a.mergeHistoryCount, 1, '被撤销旧条目不复活')
+    } finally { f.cleanup() }
+  }
+  // P2-2：分支缺失但有记录 → 普通/force 均拒（branch_missing_with_records 出路见下）；
+  //        仅 branch_missing_with_records 时 --force 放行删账本（分支已缺失无 tag）+ warning；commit_unreadable 等其他 basis 仍拒
+  {
+    const f = cmdFixture()
+    try {
+      await r6MergeR1(f); r6ApplyR2(f, { priorCommit: f.mb().branches[0].integrated[0].commit })
+      git(f.R, ['branch', '-D', BR2])
+      const d1 = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'] })
+      assert.equal(d1.ok, false); assert.equal(d1.refused[0].code, 'delivery_unknown')
+      assert.ok(!/waive-delivery/.test(d1.refused[0].reason), 'unknown 文案不再误导指向 waive-delivery：' + d1.refused[0].reason)
+      const d2 = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: P2, repoKeys: ['main'], force: true })
+      assert.equal(d2.ok, true, JSON.stringify(d2)); assert.equal(f.mb().branches.length, 0, '显式 --force 清理已缺失分支的账本记录')
+      assert.equal(d2.dropped[0].deliveryMissingBranch, true); assert.ok(d2.warnings.some((w) => w.startsWith('branch_missing_records_dropped:main')))
+    } finally { f.cleanup() }
+    // 其他 unknown basis（commit 对象不可读）：普通与 --force 均拒
+    const g = cmdFixture()
+    try {
+      g.commitTo(BR2, { 'mfile.txt': 'i1\n' }, 'I1')
+      const j = g.mb(); j.branches[0].integrated.push({ childId: 'C', deliveryRoundId: 'r1-abcdef12', repo: 'main', commit: '0'.repeat(40), at: 'x' }); j.branches[0].tip = out(g.R, ['rev-parse', BR2]); g.writeMb(j)
+      const d = await dropBranch({ cwd: g.R, specBase: g.specBase, parentId: P2, repoKeys: ['main'], force: true })
+      assert.equal(d.ok, false); assert.equal(d.refused[0].code, 'delivery_unknown', 'commit_unreadable 不得经 --force 清理')
+      assert.equal(g.mb().branches.length, 1)
+    } finally { g.cleanup() }
+  }
 })
