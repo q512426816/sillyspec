@@ -364,46 +364,11 @@ export async function resolveQuickLinkedChanges({ pm, cwd, specDir, quickFiles, 
 export const CODE_PATH_SEGMENT_RE = /(^|\/)(src|tests?|__tests__)(\/|$)/
 export const CODE_EXTENSION_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|pyw|go|rs|java|kt|kts|rb|php|cs|c|h|cpp|cc|hpp|swift|scala|groovy|vue|svelte)$/
 
-// 测试文件判定：目录段（test/tests/__tests__——比 quick-gate-profile 的 TEST_DIR_RE 多认裸
-// test/ 段，本仓 test/ 下即有无 .test. 后缀的 .mjs）+ basename test_ 前缀 + .test./_test./.spec.
-// 命名三信号任一命中（与 quick-gate-profile isTestPath 同判法补 test 段）。
-const ADVISORY_TEST_DIR_RE = /(^|\/)(test|tests|__tests__)(\/|$)/i
-
-function isAdvisoryTestPath(p) {
-  if (ADVISORY_TEST_DIR_RE.test(p)) return true
-  const base = p.slice(p.lastIndexOf('/') + 1)
-  if (/^test_/i.test(base)) return true
-  return /[._](test|spec)\.[^.]+$/i.test(base)
-}
-
-/** 最低测试面 advisory 阈值：src 类交付文件 ≥3 且测试改动 0 才出警示（R7-L 重放校准） */
-const MIN_SRC_FILES_FOR_TEST_ADVISORY = 3
-
-/**
- * 测试最低面 advisory（资产三小件②，advisory 不阻断——测试门 fail-closed 语义零改动）。
- *
- * 背景：R7-L 重放实测测试量仅为旧流程 40%（1162 vs 2909 行）——轻量变更/burst 收口走
- * runQuickTestLintGate，无 quick 出口 L1 门禁的 testDelta 检查，测试厚度零约束。
- * 判定：变更交付文件（非 .sillyspec）中 src 类文件（代码双通道判定 × 非测试文件）
- * ≥3 个而测试文件 0 个改动（P2 账本测试面亦无增量可对账——账本测试面=test/ 目录
- * 内容摘要，测试零改动=两信号同态）→ 返回一行警告文案；负例（有测试改动/纯 doc/
- * 少文件）返回 null。
- * @param {string[]} files 变更文件清单（changedFiles 审计口径或 declaredFiles 兜底口径）
- * @returns {string|null}
- */
-export function buildTestSurfaceAdvisory(files) {
-  const list = (Array.isArray(files) ? files : [])
-    .map((f) => String(f).replace(/\\/g, '/'))
-    .filter((f) => f && !f.startsWith('.sillyspec/'))
-  let srcCount = 0
-  let testCount = 0
-  for (const f of list) {
-    if (isAdvisoryTestPath(f)) { testCount++; continue }
-    if (CODE_PATH_SEGMENT_RE.test(f) || CODE_EXTENSION_RE.test(f)) srcCount++
-  }
-  if (srcCount < MIN_SRC_FILES_FOR_TEST_ADVISORY || testCount > 0) return null
-  return `⚠️ 测试面厚度 advisory：交付面 ${srcCount} 个 src 类文件但测试面为空（0 个测试文件改动，P2 账本测试面无增量可对账），确认无需测试增量？（advisory 不阻断——轻量变更/burst 实证测试量仅为旧流程 40%）另空实现判据：若把实现改成全部返回空测试仍全绿，则测试是摆设——要补就补断言可观察行为的真测试（2026-10-29-open-metrics-gate task-04）`
-}
+// 测试面厚度 advisory 已移除（2026-12-19-test-guidance-slimming D-001@v1）：按「src 类文件 ≥3
+// 且测试零改动即警示」判定测试厚度是负激励——已有测试充分覆盖的重构同样触发，agent 为避免
+// 被质疑测试不足而多写测试（用户审计 2026-12-19：过度测试根因之一）。测试充分性由
+// testcase-design 模板的风险导向引导 + 收口实测门（fail-closed 零改动）承担，不再按文件数
+// 计厚度。方向性取舍见该变更 decisions D-001（防按 R7-L 旧背景复潮加回）。
 
 /**
  * 语义护栏命中组装（change: 2026-09-11-cross-change-decision-guard，task-06，FR-04，
@@ -505,11 +470,6 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   if (codeFiles.length === 0) {
     return { action: 'skip', failed: [], reason: `纯 doc/配置改动（${files.length} 个文件均未触及 src/test，规则 8 语义跳过 test+lint）`, test: null, lint: null, metrics: null, metricsRoutes: null }
   }
-
-  // ── 测试最低面 advisory（资产三小件②）：放在两条早退之后——纯 doc/env skip/空清单
-  //    天然零输出（负例语义）；此处测试门确定要跑，厚度提示与实测结论同场可见。──
-  const surfaceAdvisory = buildTestSurfaceAdvisory(files)
-  if (surfaceAdvisory) console.warn(`\n${surfaceAdvisory}`)
 
   // ── 语义护栏检测（task-06，FR-04 断言重写 WARNING，D-001@v1 非阻断）──
   // 三条早退（env skip / 无文件 / 纯 doc）已在上文 return，检测不跑——语义一致。

@@ -257,19 +257,9 @@ console.log('--- 8. runQuickTestLintGate 挂载 ---')
   }
 }
 
-// ─── 9. 测试厚度 advisory 附空实现判据（FR-02，task-04）───
-console.log('--- 9. buildTestSurfaceAdvisory 附判据 ---')
-{
-  const { buildTestSurfaceAdvisory } = await import('../src/run/quick-audit.js')
-  // 9a. 命中（≥3 src 文件 0 测试改动）→ 附空实现判据句
-  const hit = buildTestSurfaceAdvisory(['src/a.js', 'src/b.js', 'src/c.js'])
-  assert(typeof hit === 'string', '命中返回文案')
-  assert(hit.includes('空实现判据') && hit.includes('摆设'), '命中文案附空实现判据句')
-  // 9b. 负例：有测试改动 → null（行为不变）
-  assert(buildTestSurfaceAdvisory(['src/a.js', 'src/b.js', 'src/c.js', 'test/a.test.js']) === null, '有测试改动 → null 不变')
-  // 9c. 负例：纯 doc → null
-  assert(buildTestSurfaceAdvisory(['docs/a.md', 'README.md', 'notes/b.md']) === null, '纯 doc → null 不变')
-}
+// ─── 9.（已移除）测试厚度 advisory——2026-12-19-test-guidance-slimming D-001@v1：按 src 文件数
+// 判测试厚度是负激励，buildTestSurfaceAdvisory 连同本节断言一并删除；测试充分性归
+// testcase-design 风险导向引导 + 实测门。───
 
 // ─── 10. 路由门单元（metrics_routes，2026-10-29-metrics-routes task-01）───
 console.log('--- 10. runVerifyMetricsRoutesCheck 路由 ---')
