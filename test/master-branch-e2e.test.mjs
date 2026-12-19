@@ -94,6 +94,9 @@ function writeParent(repo, children = [C1], dependencies = []) {
   // r7 夹具升级（FR-16 / D-030@v1）：merge-to-main 合入前须经 verifyJointForMerge 完整判定——
   // �包 QA 当前登记 + 绑定吻合的联验报告（全部子包当前轮次）在场；joint 由 jointJson 按 acceptJoint 产物同构产出（证据 sha 真算）
   writeFileSync(join(dir, 'design.md'), '# 设计文档（Design）— E2E 父包\n')
+  // r8 D-032：子包仓归属登记（verifyCurrentRoundIntegrated 按其核验当前轮次 integrated；E2E-A 随后覆盖为含 bootstrapDirect 的版本）
+  const childRepos = {}; for (const c of children) childRepos[c.id] = ['main']
+  writeFileSync(join(dir, 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: PROJECT, parentId: PARENT, bootstrapDirect: [], childRepos }, null, 2))
   writeQaRegistration(repo.specBase, PARENT, 'review-2026-12-10-000001')
   writeFileSync(join(dir, 'joint-acceptance-report.md'), jointReportMd(PARENT, 1, master.active.digest, children.filter((c) => c !== C2 || true).map((c) => ({ childId: c.id, deliveryRoundId: ROUND }))))
   return dir
@@ -257,6 +260,14 @@ test('E2E-A（main 默认分支）：branch create → apply --target-branch（�
     assert.equal(r.status, 0, r.stdout + r.stderr)
     const uSnap2 = r.json.children.find((c) => c.id === C2.id)
     assert.equal(uSnap2.codeAvailable, true, 'sync-base 后下游 codeAvailable=true（integrated 路径）')
+    // r8 D-032：下游 U 已签发交付（delivered r1）但 worktree 为 clean baseline（零代码变更）——真实形态为 empty_delivery apply 产物
+    // （integrated 当前条目 empty:true）；已签发交付未经集成的子包不得被联验/合入（verifyCurrentRoundIntegrated）
+    {
+      const mbPath = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
+      const jj = JSON.parse(readFileSync(mbPath, 'utf8'))
+      jj.branches[0].integrated.push({ childId: C2.id, deliveryRoundId: ROUND, repo: 'main', commit: null, at: 'x', empty: true })
+      writeFileSync(mbPath, JSON.stringify(jj, null, 2))
+    }
     // 旧 joint 缺四元组 → merge-to-main fail-closed（r7 分层：最小记录先被判定源拒 merge_joint_invalid；完整记录缺 git 锚 → joint_four_tuple_missing）
     jointJson(repo, { minimal: true, children: [C1, C2] })
     r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
@@ -1096,4 +1107,83 @@ test('E2E-R6（真实 CLI）：多轮次 drop 拒绝→sync→merge evidence→c
       assert.equal(statusDelivery(repo).state, 'fully_merged')
     } finally { cleanup(repo) }
   }
+})
+
+// ── r8（D-032@v1 / D-033@v1 / FR-17）：当前轮次交付证据——真实 CLI 闭环 ──
+
+test('r8 真实 CLI：apply r1 → r2 签发不同内容未 apply → 联验 → merge 拒零推进（归档/drop/幂等同拒）→ apply r2 → 重联验 → 合入含 r2；同内容 r3 → reused_content → 合入', async () => {
+  const repo = initRepo('t2-e2e-r8-round-')
+  try {
+    writeParent(repo)
+    await writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const wt = makeChildWorktree(repo, C1, base, { edit: 'r1\n' })
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+    const X1 = r.json.commit
+    jointJson(repo, { mainHead: base, tip: X1 })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.merged[0].status, 'merged')
+    const mainAfterR1 = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    // r2 签发（不同代码）但未 apply：worktree 新提交 r2 + new2.txt
+    await writeChild(repo, C1, { round: 'r2-abcdef22' })
+    writeFileSync(join(wt, 'deliver.txt'), 'r2\n'); writeFileSync(join(wt, 'new2.txt'), 'n2\n')
+    gitStrict(wt, ['add', '-A']); gitStrict(wt, ['commit', '-qm', 'deliver r2'])
+    const tipR1 = gitStrict(repo.cwd, ['rev-parse', BR])
+    jointJson(repo, { mainHead: mainAfterR1, tip: tipR1, round: 'r2-abcdef22' })
+    // 真实 CLI：联验轮次 r2 ≠ 集成分支当前条目 r1 → 拒零推进
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.json.ok, false); assert.equal(r.json.errors[0].code, 'merge_joint_invalid')
+    assert.ok(r.json.errors[0].reasons.some((x) => x.startsWith('round_delivery_missing:C@r2-abcdef22:main')), JSON.stringify(r.json.errors[0].reasons))
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', 'HEAD']), mainAfterR1, 'main 零推进（r2 内容不在集成分支）')
+    // 幂等重试不得 already_merged
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1); assert.equal((r.json.merged || []).length, 0, '不得 already_merged')
+    // 旁路：branch drop refused（r8 同根因旁路：r1 已合入判 fully_merged 会放行删分支 → r2 集成目标消失；按当前轮次交付证据拒，
+    // 普通与 --force 均不可丢弃尚未集成的轮次；run archive 的真实 CLI 拒绝由 archive-gate harness 覆盖——本 fixture project 为 root: 前缀，
+    // run archive 在更早的 master_defect:root_mismatch 即拒，无法隔离归档门语义）
+    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.stdout); assert.equal(r.json.refused[0].code, 'delivery_round_unintegrated', r.stdout)
+    assert.deepEqual(r.json.refused[0].reasons, ['round_delivery_missing:C@r2-abcdef22:main'])
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR}`]), tipR1, '集成分支未删')
+    r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--force', '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr); assert.equal(r.json.refused[0].code, 'delivery_round_unintegrated', '--force 不可丢弃尚未集成的轮次')
+    // 补 apply r2（真实 CLI）→ 当前条目 r2 → 重联验（tip 重锚）→ 合入含 r2 内容
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true); assert.equal(r.json.noop, undefined)
+    const X2 = r.json.commit
+    assert.notEqual(X2, X1)
+    // r1 已在 main：先 sync-main 把 r2 重放到 main 之上（既有流程——squash 合入要求集成分支已基于默认分支），
+    // integrated 当前条目随重放重映射到新提交 X2r；当前轮次交付证据（⑧）随之继续成立
+    r = runCli(repo, ['master', 'branch', 'sync-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, JSON.stringify(r.json.errors))
+    const X2r = r.json.branches[0].tip
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]), 'r2')
+    const mbAfterSync = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+    assert.equal(mbAfterSync.branches[0].integrated.find((i) => i.deliveryRoundId === 'r2-abcdef22')?.commit, X2r, '当前条目随 sync-main 重映射')
+    jointJson(repo, { mainHead: mainAfterR1, tip: X2r, round: 'r2-abcdef22' })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.merged[0].status, 'merged')
+    assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:deliver.txt']), 'r2', 'r2 内容真实进入默认分支')
+    assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:new2.txt']), 'n2')
+    const mainAfterR2 = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    // 同内容 r3（worktree 不变）→ apply reused_content（零新提交）→ 联验 → 合入回执 already_merged（内容已在 main）
+    await writeChild(repo, C1, { round: 'r3-abcdef33' })
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+    assert.equal(r.json.noop, 'reused_content', r.stdout)
+    assert.deepEqual(r.json.reusedFrom, { deliveryRoundId: 'r2-abcdef22', commit: X2r })
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), X2r, '集成分支零新提交')
+    const mb = JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+    const cur = mb.branches[0].integrated.find((i) => i.deliveryRoundId === 'r3-abcdef33')
+    assert.ok(cur && cur.reusedContent === true && cur.commit === X2r, JSON.stringify(mb.branches[0].integrated))
+    jointJson(repo, { mainHead: mainAfterR2, tip: X2r, round: 'r3-abcdef33' })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.merged[0].status, 'already_merged', '同内容复用：当前轮次已集成 ∧ 内容已在 main → 幂等（非误判为未合入）')
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', 'HEAD']), mainAfterR2, 'already_merged 不推进')
+  } finally { cleanup(repo) }
 })

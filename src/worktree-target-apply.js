@@ -112,8 +112,8 @@ function computeApplyDelivery({ repoRoot, worktreePath, deliverableBase, rec, ch
   const dropped = [...currentRaw].filter((f) => !candidateSet.has(f))
   const prevRealCommit = realElements.length > 0 ? String(realElements[0].commit) : null
   let patchBase = deliverableBase
+  let baseContainsPrev = false
   if (prevRealCommit) {
-    let baseContainsPrev = false
     try { baseContainsPrev = isAncestor(repoRoot, prevRealCommit, deliverableBase) } catch { baseContainsPrev = false }
     patchBase = baseContainsPrev ? deliverableBase : prevRealCommit
   }
@@ -136,7 +136,7 @@ function computeApplyDelivery({ repoRoot, worktreePath, deliverableBase, rec, ch
   const changedFiles = [...changed].sort()
   const deletedFiles = [...deleted].sort()
   const deliveryPaths = [...new Set([...changedFiles, ...deletedFiles])].sort()
-  return { patchBase, changedFiles, deletedFiles, deliveryPaths, dropped, prevRealCommit }
+  return { patchBase, changedFiles, deletedFiles, deliveryPaths, dropped, prevRealCommit, baseContainsPrev }
 }
 
 /** 候选 commit 中某路径的 blob OID（ls-tree -z 精确路径；不存在或非 blob 返回 null）。 */
@@ -196,6 +196,8 @@ function upsertIntegratedRecord(rec, { childId, deliveryRoundId, repo, commit, a
         at: prev.at ?? null,
         ...(prev.empty ? { empty: true } : {}),
         ...(prev.replayEmpty ? { replayEmpty: true } : {}),
+        // r8 审查返修 P3-2：复用标志随载体推进 priorRounds（丢失会让 revert-child 对同载体反向两次、revertedRounds 虚高）
+        ...(prev.reusedContent ? { reusedContent: true, reusedFrom: prev.reusedFrom } : {}),
       },
       ...(Array.isArray(prev.priorRounds) ? prev.priorRounds : []),
     ]
@@ -260,6 +262,80 @@ function resolveCrashRecoveryCandidate({ repoRoot, branchName, tip, childId, del
     }
   }
   return { ok: true, candidate }
+}
+
+/**
+ * 同内容复用识别（r8 D-032@v1 ④ / FR-17 ③；r6 已知边界①同内容形态关闭）：patch 对集成分支 3-way 落空且崩溃恢复双锚未命中时，
+ * 判「交付路径内容是否已完整存在于 tip 树 ∧ 本子包上一轮非空 integrated 载体在场」——两者皆真即同内容重新交付，
+ * 写轮次复用记录（commit=上一轮载体、reusedFrom 留痕、reusedContent:true）；任一路径不符/无上一轮 → 不复用（fail-closed 保持 unresolved）。
+ * 内容核验与崩溃恢复同口径：worktree `hash-object --path` blob == `blobOidAtCommit(tip)`；删除面：tip 无 ∧ worktree 无。
+ */
+function recognizeReusedContent({ repoRoot, tip, deliveryPaths, worktreePath, prevEntry }) {
+  if (!prevEntry || !prevEntry.commit || prevEntry.empty) return { ok: false, reason: 'no_previous_carrier' }
+  for (const p of deliveryPaths) {
+    const abs = join(worktreePath, p)
+    const tipOid = blobOidAtCommit(repoRoot, tip, p)
+    if (!existsSync(abs)) {
+      if (tipOid !== null) return { ok: false, reason: `worktree_deleted_but_tip_has:${p}` }
+      continue
+    }
+    if (tipOid === null) return { ok: false, reason: `tip_missing:${p}` }
+    let wtOid = null
+    try { wtOid = String(git(worktreePath, ['hash-object', `--path=${p}`, '--', p], { trim: true, timeout: 60000 }) || '').trim() } catch { return { ok: false, reason: `worktree_unreadable:${p}` } }
+    if (!wtOid || wtOid !== tipOid) return { ok: false, reason: `blob_mismatch:${p}` }
+  }
+  return { ok: true }
+}
+
+/**
+ * 载体内容核验（r8 审查返修 P2-2，形态 A 的 baseContainsPrev 分支）：按载体提交相对其父的变更集（A/M/D）逐路径比对
+ * worktree 当前内容 == 载体 blob（删除面：worktree 无该路径）。基线树含兄弟提交时「相对基线零 diff」不等于「内容同载体」。
+ */
+function recognizeReusedAgainstCarrier({ repoRoot, carrier, worktreePath }) {
+  let diffRaw
+  try { diffRaw = git(repoRoot, ['diff', '--name-status', '--no-renames', '-z', `${carrier}^`, carrier], { trim: false, timeout: 60000 }) } catch { return false }
+  const entries = parseNameStatusZ(diffRaw)
+  for (const e of entries) {
+    if (!['A', 'M', 'D'].includes(e.status)) return false
+    const abs = join(worktreePath, e.path)
+    if (e.status === 'D') { if (existsSync(abs)) return false; continue }
+    if (!existsSync(abs)) return false
+    const cOid = blobOidAtCommit(repoRoot, carrier, e.path)
+    if (!cOid) return false
+    let wtOid = null
+    try { wtOid = String(git(worktreePath, ['hash-object', `--path=${e.path}`, '--', e.path], { trim: true, timeout: 60000 }) || '').trim() } catch { return false }
+    if (!wtOid || wtOid !== cOid) return false
+  }
+  return true
+}
+
+/** 同内容复用记录落账本（当前条目=本轮轮次、commit=上一轮载体、reusedFrom 留痕；上一轮按既有 upsert 累积进 priorRounds）+ apply-manifest。 */
+function commitReusedContentRecord({ rec, parentDir, mbNow, writeLedger, changeDir, repoRoot, specBase, changeName, repoKey, targetBranch, own, prevEntry, tipNow, result }) {
+  let record
+  try {
+    record = upsertIntegratedRecord(rec, {
+      childId: own.childId, deliveryRoundId: own.deliveryRoundId, repo: repoKey, commit: prevEntry.commit,
+      at: new Date().toISOString(), extra: { reusedContent: true, reusedFrom: { deliveryRoundId: prevEntry.deliveryRoundId, commit: prevEntry.commit } },
+    })
+    rec.tip = tipNow || rec.tip || null
+    writeLedger(parentDir, mbNow)
+  } catch (e) {
+    result.ok = false
+    result.error = 'integrated_ledger_write_failed'
+    result.errors.push(`integrated_ledger_write_failed：${e && e.message ? e.message : e}`)
+    return false
+  }
+  const reusedFrom = { deliveryRoundId: prevEntry.deliveryRoundId, commit: prevEntry.commit }
+  try {
+    writeTargetApplyManifest({ repoRoot, specBase, changeName, repo: repoKey, targetBranch, commit: prevEntry.commit, baseHash: rec.base, changedFiles: prevEntry.changedFiles || [], deletedFiles: [], deliveryRoundId: own.deliveryRoundId })
+  } catch { /* manifest 为证据副本，失败不阻断账本（既有成功路径同样 best-effort） */ }
+  result.ok = true
+  result.noop = 'reused_content'
+  result.commit = prevEntry.commit
+  result.reusedFrom = reusedFrom
+  result.integrated = publicIntegrated(record)
+  result.applyManifest = join(changeDir, 'apply-manifest.json')
+  return true
 }
 
 /** 生成 worktree 交付 patch（tracked diff --binary base + untracked add/diff --cached/reset，Buffer 聚合；与主仓 step7 同款）。 */
@@ -572,6 +648,21 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
       result.changedFiles = patchFiles.filter((p) => !computed.deletedFiles.includes(p))
       result.deletedFiles = computed.deletedFiles.filter((f) => patchFiles.includes(f))
       const recoveryPaths = computed.deliveryPaths.filter((p) => patchFiles.includes(p))
+      // r8 D-032@v1 ④：本子包上一轮非空 integrated 载体（同 childId、有 commit、非 empty/replayEmpty）——同内容复用识别的前提
+      const prevCarrier = (Array.isArray(rec.integrated) ? rec.integrated : []).find((i) => i && i.childId === own.childId && i.commit && !i.empty && !i.replayEmpty && i.deliveryRoundId !== ownNow.deliveryRoundId)
+      // 同内容重新交付形态 A：相对上一轮载体零变更（patchBase == 载体 commit ∧ 交付集合为空 = git 级「内容同上一轮」证据）
+      // → 写轮次复用记录（r6 已知边界①同内容形态关闭；无载体不触发——走零交付四分类既有语义）
+      // r8 审查返修 P2-2：deliverableBase 已包含载体（sync-base/sync-children-bases 到含兄弟提交的集成分支 tip）时 patchBase 改用
+      // deliverableBase（D-018）——此时零 diff 只证明「worktree == 基线树」，须再按载体变更集逐路径核验 worktree blob == 载体 blob
+      // （兄弟若改过子包路径则基线树内容 ≠ 载体内容，不得复用）
+      if (computed.deliveryPaths.length === 0 && prevCarrier && (patchBase === prevCarrier.commit || (computed.baseContainsPrev && computed.prevRealCommit === prevCarrier.commit))) {
+        const carrierOk = patchBase === prevCarrier.commit || recognizeReusedAgainstCarrier({ repoRoot, carrier: prevCarrier.commit, worktreePath })
+        if (carrierOk) {
+          if (commitReusedContentRecord({ rec, parentDir, mbNow, writeLedger, changeDir, repoRoot, specBase, changeName, repoKey, targetBranch: branchName, own: { childId: own.childId, deliveryRoundId: ownNow.deliveryRoundId }, prevEntry: prevCarrier, tipNow, result })) return result
+          return result
+        }
+        // 载体内容不符（兄弟改过子包路径等）→ 落入下方零交付四分类既有语义（fail-closed）
+      }
       // 零交付四分类（D-004@v1）：仅在锁内且已完成 tombstone / 同轮次幂等判定后分类
       if (computed.deliveryPaths.length === 0) {
         const ev = inspectZeroDeliveryEvidence(changeDir, { repoKeys: Object.keys(roots) })
@@ -668,6 +759,13 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
         if (r.noop === true) {
           const recTry = recoverFromHistory(r.parent || tipNow || tip)
           if (!recTry.ok) {
+            // r8 D-032@v1 ④ 同内容重新交付形态 B：patch 3-way 落空且崩溃恢复双锚未命中 → 内容复用识别
+            // （交付路径 blob 全部 == tip 树 ∧ 上一轮载体在场）；任一不符/无载体保持 unresolved fail-closed
+            if (recTry.code === 'integrated_commit_unresolved' && prevCarrier) {
+              const reuse = recognizeReusedContent({ repoRoot, tip: tipNow || tip, deliveryPaths: recoveryPaths, worktreePath, prevEntry: prevCarrier })
+              if (reuse.ok && commitReusedContentRecord({ rec, parentDir, mbNow, writeLedger, changeDir, repoRoot, specBase, changeName, repoKey, targetBranch: branchName, own: { childId: own.childId, deliveryRoundId: ownNow.deliveryRoundId }, prevEntry: prevCarrier, tipNow, result })) return result
+              if (reuse.ok) return result // 账本写失败已记录
+            }
             result.ok = false
             result.error = recTry.code
             result.errors.push(`${recTry.code}：${recTry.message}`)

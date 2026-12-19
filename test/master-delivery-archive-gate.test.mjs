@@ -356,7 +356,7 @@ test('r7 闭环矩阵：混合子包（完整 c-a 活动目录 + 轻量 c-b 归�
   } finally { cleanupRepo(repo) }
 })
 
-test('r7 子包重开：已联验子包轮次失效 → 旧 joint 拒 merge_joint_invalid（joint_round_stale）→ 新轮次交付 + 重联验 → 合入', async () => {
+test('r7/r8 子包重开：已联验子包轮次失效 → 旧 joint 拒（joint_round_stale）→ 新轮次重联验 → 未 apply 拒（round_delivery_missing，D-032）→ 补当前轮次交付证据（reusedContent）→ 合入', async () => {
   const repo = makeTempRepo('r7-reopen-')
   try {
     const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, twoChildren: false })
@@ -388,9 +388,36 @@ test('r7 子包重开：已联验子包轮次失效 → 旧 joint 拒 merge_join
     const acc = await collectAndAcceptJoint({ specBase: repo.specBase, cwd: repo.cwd, parentId: PARENT, project: built.master.project })
     assert.equal(acc.ok, true, JSON.stringify(acc))
     assert.equal(acc.current.childDeliveryRounds[0].deliveryRoundId, own2.deliveryRoundId, '重联验绑定新轮次')
+    // r8 D-032（语义修正——r7 此处断言 merged 为 P0 漏洞实例）：r2 已签发但未 apply，集成分支只有 r1 →
+    // 重联验虽 accepted，merge-to-main MUST 拒 round_delivery_missing 零推进（联验轮次 ≠ 实际集成轮次）
+    r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.out)
+    const r8neg = JSON.parse(r.out)
+    assert.equal(r8neg.errors[0].code, 'merge_joint_invalid')
+    assert.ok(r8neg.errors[0].reasons.some((x) => x.startsWith(`round_delivery_missing:${own1.childId}@${own2.deliveryRoundId}:main`)), JSON.stringify(r8neg.errors[0].reasons))
+    assert.equal(git(repo.cwd, ['rev-parse', 'HEAD']), head, 'r2 未 apply：默认分支零推进')
+    // 同根因旁路（真实 CLI）：归档渲染准入拒同 reason、目录未移动；归档门/处置硬门函数层同源
+    r = cli(repo.cwd, ['run', 'archive', '--change', PARENT])
+    assert.equal(r.status, 1); assert.ok(/round_delivery_missing/.test(r.out), r.out.slice(-500))
+    assert.ok(!existsSync(join(repo.specBase, 'changes', 'archive', PARENT)), '归档拒绝：目录未移动')
+    const { verifyJointBeforeArchive: vjba } = await import('../src/master-status.js')
+    const archNeg = vjba({ specBase: repo.specBase, parentId: PARENT, changeDir: join(repo.specBase, 'changes', PARENT) })
+    assert.equal(archNeg.ok, false); assert.ok(archNeg.reasons.some((x) => x.startsWith('round_delivery_missing:')), JSON.stringify(archNeg.reasons))
+    const { verifyDeliveriesDisposed: vdd } = await import('../src/master-branch-ops.js')
+    const dispNeg = vdd({ specBase: repo.specBase, parentId: PARENT, parentDir: join(repo.specBase, 'changes', PARENT), cwd: repo.cwd })
+    assert.equal(dispNeg.ok, false); assert.ok(dispNeg.reasons.some((x) => x.startsWith('delivery_round_unintegrated:')), JSON.stringify(dispNeg.reasons))
+    // 补当前轮次交付证据——同内容重交付（r2 内容沿用集成分支已有的 r1）：apply 的真实产物为 reusedContent 复用记录
+    // （task-41 自动产生；此处账本层模拟该产物形态），当前条目轮次 = r2
+    const { loadMasterBranch, writeMasterBranch } = await import('../src/master-branch-ops.js')
+    const pdir = join(repo.specBase, 'changes', PARENT)
+    const mb = loadMasterBranch(pdir, PARENT)
+    const prev = mb.branches[0].integrated.find((i) => i.childId === own1.childId)
+    mb.branches[0].integrated = mb.branches[0].integrated.filter((i) => i.childId !== own1.childId)
+    mb.branches[0].integrated.push({ childId: own1.childId, deliveryRoundId: own2.deliveryRoundId, repo: 'main', commit: prev.commit, at: 'x', reusedContent: true, reusedFrom: { deliveryRoundId: prev.deliveryRoundId, commit: prev.commit }, priorRounds: [{ deliveryRoundId: prev.deliveryRoundId, commit: prev.commit, at: 'y' }] })
+    writeMasterBranch(pdir, mb)
     r = cli(repo.cwd, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
     assert.equal(r.status, 0, r.out)
     assert.equal(JSON.parse(r.out).merged[0].status, 'merged')
-    assert.equal(git(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered-r1')
+    assert.equal(git(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered-r1', '同内容重交付：合入的是集成分支已有内容')
   } finally { cleanupRepo(repo) }
 })

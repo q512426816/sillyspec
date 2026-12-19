@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { writeAtomicSync } from './fs-atomic.js'
 import yaml from 'js-yaml'
 import { readMaster, classifyDefect, resolveParentDir, identifyManagedRelation } from './master-manifest.js'
-import { verifyDeliveriesDisposed } from './master-branch-ops.js'
+import { verifyDeliveriesDisposed, verifyCurrentRoundIntegrated } from './master-branch-ops.js'
 import { findChildOwnershipForParent } from './master-relations.js'
 import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES, computeManifestDigest } from './delivery-canonical.js'
 import { withStrictLock, withStrictLockSync } from './delivery-lock.js'
@@ -1635,6 +1635,8 @@ export function verifyJointBeforeArchive({ specBase, parentId, changeDir, projec
   }
   // r6 D-028@v1：父包归档硬门（与准入/终写守卫/自愈/旁路 change-delete 同源）——当前集成交付未处置则拒绝归档
   for (const r of verifyDeliveriesDisposed({ specBase: sb, parentId, parentDir: changeDir || join(sb, 'changes', parentId), cwd: ctx.cwd || null }).reasons) reasons.push(r)
+  // r8 D-032@v1：当前轮次交付证据裸形态（与合入门 verifyJointForMerge ⑧ 同 reason 字符串；disposed 内为 delivery_round_unintegrated: 前缀形态）
+  for (const r of verifyCurrentRoundIntegrated({ specBase: sb, parentId, parentDir: changeDir || join(sb, 'changes', parentId) }).reasons) reasons.push(r)
   return { ok: reasons.length === 0, reasons, summary }
 }
 
@@ -1769,6 +1771,9 @@ export function verifyJointForMerge({ specBase, parentId, cwd = null } = {}) {
     const cd = cds.find((x) => x && x.childId === c.childId)
     if (cd) for (const rr of childEvidenceCoverage(sb, c, summary.active, cd)) reasons.push(rr)
   }
+  // ⑧ 当前轮次交付证据（r8 D-032@v1 / FR-17）：⑦ 已比 joint 轮次 ↔ ownership 当前轮次，⑧ 补 ownership 当前轮次 ↔ 归属仓 integrated 当前条目
+  // ——链路闭合。r2 已签发未 apply 时 joint/ownership 都是 r2 而集成分支只有 r1：此前无一处可察（独立复现 .runtime/logs/r8-repro.log）
+  for (const r of verifyCurrentRoundIntegrated({ specBase: sb, parentId, parentDir: summary.changeDir || join(sb, 'changes', parentId) }).reasons) reasons.push(r)
   return done()
 }
 

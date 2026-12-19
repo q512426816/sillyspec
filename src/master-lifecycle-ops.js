@@ -248,7 +248,11 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
           return { ok: false, code: 'revert_child_replay_empty', error: '回退链含 replayEmpty 重放空映射条目（不承载该子包内容），拒绝反向撤销，请人工核对', repo: repoKey, conflicts: [], advisory: emptyAdvisory }
         }
         const realElements = elements.filter((el) => el && !el.empty && el.commit)
-        for (const el of realElements) {
+        // r8 D-032@v1 ④：同内容复用轮次（reusedContent）不参与反向——其 commit 指向上一轮载体（与 priorRounds 对应元素同值），
+        // 反向它等于把上一轮的反向再反向（恢复内容）；内容归上一轮载体，回退上一轮即回退该内容。advisory 列出复用轮次
+        const reusedRounds = realElements.filter((el) => el.reusedContent === true).map((el) => el.deliveryRoundId)
+        const dedupedElements = realElements.filter((el) => el.reusedContent !== true)
+        for (const el of dedupedElements) {
           if (!isAncestor(repoRoot, el.commit, tip)) {
             return { ok: false, code: 'revert_child_commit_not_ancestor', error: `集成分支记录 commit ${el.commit} 不是当前 tip ${String(tip).slice(0, 8)} 的祖先`, repo: repoKey, conflicts: [], advisory: emptyAdvisory }
           }
@@ -256,8 +260,8 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
         let currentParent = tip
         let finalTree = null
         let revertedRounds = 0
-        for (let idx = 0; idx < realElements.length; idx++) {
-          const el = realElements[idx]
+        for (let idx = 0; idx < dedupedElements.length; idx++) {
+          const el = dedupedElements[idx]
           const cp = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${el.commit}^`])
           if (!cp) return { ok: false, code: 'revert_child_conflict', error: `提交 ${el.commit} 无父提交，无法反向合并`, conflicts: [], repo: repoKey, advisory: emptyAdvisory }
           const mt = gitCapture(repoRoot, ['merge-tree', '--write-tree', `--merge-base=${el.commit}`, currentParent, `${el.commit}^1`], { timeout: 60000 })
@@ -268,7 +272,7 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
           }
           finalTree = tree
           revertedRounds += 1
-          if (idx < realElements.length - 1) {
+          if (idx < dedupedElements.length - 1) {
             try {
               const synthetic = String(git(repoRoot, ['commit-tree', tree, '-p', currentParent], { input: 'sillyspec-revert-intermediate' }) || '').trim()
               if (!synthetic) return { ok: false, code: 'revert_child_conflict', error: '中间反向树提交失败', conflicts: [], repo: repoKey, advisory: emptyAdvisory }
@@ -312,7 +316,7 @@ async function revertChild({ cwd = process.cwd(), specBase, parentId, childId, r
         }
         if (newCommit) rec.tip = newCommit
         writeMasterBranch(parentDir, mb)
-        const advisory = { downstreamIntegrated: downstreamIntegratedFor(childInfo.active, actualChildId, mb), ...(mergedRoundsInMain.length ? { mergedRoundsInMain } : {}) }
+        const advisory = { downstreamIntegrated: downstreamIntegratedFor(childInfo.active, actualChildId, mb), ...(mergedRoundsInMain.length ? { mergedRoundsInMain } : {}), ...(reusedRounds.length ? { reusedRounds } : {}) }
         const approvalRound = expectRound ?? null
         return {
           ok: true, repo: repoKey, commit: newCommit, reverted: entry.commit ?? null, revertedRounds,

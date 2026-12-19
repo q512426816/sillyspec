@@ -1520,8 +1520,13 @@ async function branchOpsCommand(sub, args, ctx) {
         for (const r of e.reasons) { if (seen.has(r)) continue; seen.add(r); console.error(`     - ${r}`) }
         console.error('   → 恢复：修复子包交付/证据或父 QA 登记后重跑联合验收（父包 execute --done / accept-joint），再执行 merge-to-main')
       }
-      if (e.code === 'merge_joint_changed_during_merge') console.error(`   → 联验输入在合入前被改写（${e.changed}）：默认分支未推进，核实后重跑 merge-to-main`)
+      // r8 D-033：每仓推进前完整重验失效（r7 merge_joint_changed_during_merge 统一并入）——reasons 透传此刻判定源结论
+      if (e.code === 'merge_joint_invalidated_during_merge') {
+        if (Array.isArray(e.reasons)) for (const r of e.reasons.slice(0, 5)) console.error(`     - ${r}`)
+        console.error(`   → 联验在合入过程中失效${e.changed ? `（${e.changed} 被改写）` : ''}：本仓默认分支未推进${result.stopped === 'joint_invalidated' ? '，已停止后续仓写入' : ''}；已合入仓不自动回滚（需要时经 revert-merge 由用户裁决），核实后对各仓重跑 merge-to-main`)
+      }
     }
+    if (result.stopped === 'joint_invalidated') console.error(`⛔ stopped: joint_invalidated——后续仓未尝试（partialMerge 标 skipped）：${(result.skippedRepos || []).join('、') || '无'}`)
     if (result.mergeBaseDrifted) console.log('⚠️  mergeBaseDrifted: main HEAD 已推进（相对 joint-acceptance 记录）——须重 sync-main + 重跑联验（T17）')
     for (const p of result.partialMerge || []) console.log(`   partialMerge ${p.repo}: ${p.status}`)
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)

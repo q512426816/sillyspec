@@ -751,3 +751,119 @@ test('r4 task-21 零交付证据矩阵：声明交付（表格/列表/前缀/特
     assert.equal(readMbF(f).branches[0].integrated.length, 0)
   } finally { f.cleanup() }
 })
+
+// ── r8（D-032@v1 ④ / FR-17 ③）：同内容重新交付的轮次复用证据（r6 已知边界①同内容形态关闭）──
+
+const issueR2 = (f) => writeOwnF(f, { ...readOwnF(f), deliveryRoundId: 'r2-abcdef22', roundSeq: 2, roundState: 'delivered' })
+
+test('r8 同内容重新交付：r2 同内容 → apply noop reused_content 当前条目（commit=上一轮载体，reusedFrom 留痕，集成分支零新提交）', async () => {
+  const f = fixture()
+  try {
+    const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r1.ok, true, r1.errors.join(' | '))
+    issueR2(f) // 签发 r2，worktree 内容不变（同内容重交付）
+    const tipBefore = out(f.R, ['rev-parse', BR])
+    const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r2.ok, true, JSON.stringify({ code: r2.error, errors: r2.errors }))
+    assert.equal(r2.noop, 'reused_content')
+    assert.equal(r2.commit, r1.commit, '复用记录 commit = 上一轮载体（内容真正所在）')
+    assert.deepEqual(r2.reusedFrom, { deliveryRoundId: 'r1-abcdef12', commit: r1.commit })
+    assert.equal(out(f.R, ['rev-parse', BR]), tipBefore, '集成分支零新提交')
+    const cur = readMbF(f).branches[0].integrated.find((i) => i.deliveryRoundId === 'r2-abcdef22')
+    assert.ok(cur, '当前条目 r2 在场')
+    assert.equal(cur.commit, r1.commit); assert.equal(cur.reusedContent, true)
+    assert.deepEqual(cur.reusedFrom, { deliveryRoundId: 'r1-abcdef12', commit: r1.commit })
+    assert.deepEqual(cur.priorRounds.map((p) => p.deliveryRoundId), ['r1-abcdef12'], 'r1 累积进 priorRounds（既有 upsert 语义）')
+    const m = JSON.parse(readFileSync(join(f.childDir, 'apply-manifest.json'), 'utf8'))
+    assert.equal(m.deliveryRoundId, 'r2-abcdef22', 'apply-manifest 登记当前轮次')
+    // 再跑一次：同轮次幂等 already_integrated（integrated 已有 r2 条目）
+    const r3 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r3.ok, true); assert.equal(r3.noop, 'already_integrated')
+  } finally { f.cleanup() }
+})
+
+test('r8 同内容复用边界：内容非本子包交付（无上一轮载体）保持 integrated_commit_unresolved fail-closed；内容不符/删除面走正常 apply', async () => {
+  // ① 无上一轮载体：集成分支已有同内容但 integrated 无本子包记录 → 不得写复用记录
+  {
+    const f = fixture()
+    try {
+      await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      const mb = readMbF(f); mb.branches[0].integrated = []; writeMbF(f, mb) // 模拟「内容非本子包交付」：账本无本子包上一轮
+      issueR2(f)
+      const tipBefore = out(f.R, ['rev-parse', BR])
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_unresolved')
+      assert.equal(out(f.R, ['rev-parse', BR]), tipBefore, '零推进')
+      assert.equal(readMbF(f).branches[0].integrated.length, 0, '不写复用记录')
+    } finally { f.cleanup() }
+  }
+  // ② 内容不符（r2 改 app.js）→ 正常 apply 新提交
+  {
+    const f = fixture()
+    try {
+      const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      issueR2(f)
+      writeFileSync(join(f.wtPath, 'src', 'app.js'), 'app v3\n'); git(f.wtPath, ['commit', '-qam', 'r2 edit'])
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, true, r2.errors.join(' | ')); assert.equal(r2.noop, undefined)
+      assert.notEqual(r2.commit, r1.commit, '新提交')
+      assert.equal(out(f.R, ['show', `${BR}:src/app.js`]), 'app v3')
+      const cur = readMbF(f).branches[0].integrated.find((i) => i.deliveryRoundId === 'r2-abcdef22')
+      assert.equal(cur.commit, r2.commit); assert.equal(cur.reusedContent, undefined)
+    } finally { f.cleanup() }
+  }
+  // ③ 删除面（r2 删除 r1 新增的 lib.js）→ 不属复用（tip 有、worktree 无）→ 正常 apply 删除
+  {
+    const f = fixture()
+    try {
+      await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      issueR2(f)
+      rmSync(join(f.wtPath, 'src', 'lib.js')); git(f.wtPath, ['commit', '-qam', 'r2 delete lib'])
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, true, r2.errors.join(' | ')); assert.equal(r2.noop, undefined)
+      assert.equal(git(f.R, ['show', `${BR}:src/lib.js`], { allowFail: true }).status !== 0, true, 'lib.js 已从集成分支删除')
+    } finally { f.cleanup() }
+  }
+})
+
+test('r8 审查返修 P2-2 形态 A 后代基线：worktree 基于含兄弟提交的集成分支 tip 重建（sync-children-bases 形态）→ 同内容重交付仍识别 reused_content；兄弟改过子包路径 → 不复用', async () => {
+  // ① 兄弟提交未触及子包路径 → 载体核验通过 → 复用
+  {
+    const f = fixture()
+    try {
+      const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r1.ok, true, r1.errors.join(' | '))
+      // 兄弟提交落在载体之上（含兄弟内容的 tip），子包 worktree 自该 tip 重建（零 diff 相对基线）
+      const tipWithSibling = commitEdit(f.R, r1.commit, r1.commit, { 'sibling.txt': 'sib\n' }, 'sibling commit')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, tipWithSibling, r1.commit])
+      const mb = readMbF(f); mb.branches[0].tip = tipWithSibling; writeMbF(f, mb)
+      spawnSync('git', ['-C', f.R, 'worktree', 'remove', '--force', f.wtPath])
+      git(f.R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}-r2`, f.wtPath, tipWithSibling])
+      writeFileSync(join(f.wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, worktreePath: f.wtPath, branch: `sillyspec/${CHILD}-r2`, baseBranch: 'main', baseHash: tipWithSibling, baselineCommit: null, actualBaseHash: tipWithSibling, mode: 'worktree', createdAt: 'x' }))
+      issueR2(f)
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, true, JSON.stringify({ code: r2.error, errors: r2.errors }))
+      assert.equal(r2.noop, 'reused_content', '后代基线形态（patchBase=deliverableBase）经载体内容核验识别复用')
+      assert.equal(r2.commit, r1.commit)
+      assert.equal(out(f.R, ['rev-parse', BR]), tipWithSibling, '集成分支零新提交')
+    } finally { f.cleanup() }
+  }
+  // ② 兄弟改过子包路径（基线树内容 ≠ 载体内容）→ 载体核验不通过 → 不复用（零交付四分类 fail-closed）
+  {
+    const f = fixture()
+    try {
+      const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r1.ok, true)
+      const tipWithSibling = commitEdit(f.R, r1.commit, r1.commit, { 'src/app.js': 'sibling touched\n' }, 'sibling touches child path')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, tipWithSibling, r1.commit])
+      const mb = readMbF(f); mb.branches[0].tip = tipWithSibling; writeMbF(f, mb)
+      spawnSync('git', ['-C', f.R, 'worktree', 'remove', '--force', f.wtPath])
+      git(f.R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}-r2b`, f.wtPath, tipWithSibling])
+      writeFileSync(join(f.wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, worktreePath: f.wtPath, branch: `sillyspec/${CHILD}-r2b`, baseBranch: 'main', baseHash: tipWithSibling, baselineCommit: null, actualBaseHash: tipWithSibling, mode: 'worktree', createdAt: 'x' }))
+      issueR2(f)
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.notEqual(r2.noop, 'reused_content', '兄弟改过子包路径：基线零 diff ≠ 内容同载体，不得写复用记录')
+      assert.equal(readMbF(f).branches[0].integrated.some((i) => i.deliveryRoundId === 'r2-abcdef22'), false)
+    } finally { f.cleanup() }
+  }
+})

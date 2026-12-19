@@ -106,6 +106,9 @@ export async function buildParentViaRealCli(repo, { parent, prefix, twoChildren 
   if (!existsSync(join(cd, 'master.json'))) throw new Error('master.json 未由 CLI 写出')
   const master = JSON.parse(readFileSync(join(cd, 'master.json'), 'utf8'))
   if (master.active?.revision !== 1) throw new Error('master active r1 未发布: ' + JSON.stringify(master).slice(0, 200))
+  // r8 D-032：子包仓归属登记（verifyCurrentRoundIntegrated 按 childRepos 核验当前轮次 integrated；真实流程由 start-child 前登记）
+  const childRepos = {}; for (const c of master.active.children) childRepos[c.id] = ['main']
+  writeFileSync(join(cd, 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: master.project, parentId: parent, bootstrapDirect: [], childRepos }, null, 2) + '\n')
   return { pm, master, childDirs: master.active.children.map((c) => c.dir) }
 }
 

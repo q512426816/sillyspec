@@ -147,6 +147,34 @@ test('cancel-child：写 cancelled + 锁外 child-cancelled history；--expect-r
   } finally { f.cleanup() }
 })
 
+test('r8 revert-child × 同内容复用轮次（D-032 ④）：reusedContent 元素不参与反向（commit=上一轮载体，反向即恢复）——只回退载体一次、advisory.reusedRounds 留痕', () => {
+  const f = fixture({ roundId: ROUND2 })
+  try {
+    // r1 真实载体 c1（child.txt v1 + 兄弟 sib1 保留在链上）；r2 同内容重交付 → apply 产物 reusedContent 记录（commit=c1）
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply r1', f.base)
+    const sib = commitOnRef(f.cwd, BR, { 'sibling.txt': 'sib1\n' }, 'sibling', c1)
+    const mb = readMb(f)
+    mb.branches[0].tip = sib
+    mb.branches[0].integrated.push({ childId: CHILD, deliveryRoundId: ROUND2, repo: 'main', commit: c1, at: 't2', reusedContent: true, reusedFrom: { deliveryRoundId: ROUND1, commit: c1 }, priorRounds: [{ deliveryRoundId: ROUND1, commit: c1, at: 't1' }] })
+    writeMb(f, mb)
+    const r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', ROUND2, '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.ok, true)
+    // 旧行为（reused 元素也反向）：对 c1 反向两次 = 第二次把第一次的撤销再撤销 → child.txt 复活；r8 只反向一次 → 文件撤回
+    assert.equal(r.json.revertedRounds, 1, '只回退载体一次（reusedContent 元素跳过）')
+    assert.deepEqual(r.json.advisory.reusedRounds, [ROUND2])
+    const tip = out(f.cwd, ['rev-parse', BR])
+    assert.equal(tip, r.json.commit)
+    assert.equal(git(f.cwd, ['cat-file', '-e', `${BR}:child.txt`]).status !== 0, true, '子包内容已撤回（未因二次反向复活）')
+    assert.equal(out(f.cwd, ['show', `${BR}:sibling.txt`]), 'sib1', '兄弟保留')
+    const mb2 = readMb(f)
+    assert.equal(mb2.branches[0].integrated.length, 0)
+    const tomb = mb2.branches[0].revertedChild.find((x) => x.childId === CHILD && x.deliveryRoundId === ROUND2)
+    assert.ok(tomb); assert.equal(tomb.revertedRounds, 1)
+    assert.deepEqual(tomb.priorRounds.map((p) => p.deliveryRoundId), [ROUND1])
+  } finally { f.cleanup() }
+})
+
 test('revert-child：priorRounds 链式反向保留兄弟；tombstone 写入；--expect-round 校验；history', () => {
   const f = fixture({ roundId: ROUND2 })
   try {
@@ -645,5 +673,31 @@ test('r6 task-30 revert-child：r1 已合入 + r2 未合入 → 允许回退 r2�
     mb = readMb(f); mb.branches[0].tip = c1; mb.branches[0].integrated = [{ childId: CHILD, deliveryRoundId: ROUND1, repo: 'main', commit: c1, at: 't' }]; mb.branches[0].lastMerge = { status: 'merged', commit: S, targetTip: c1, at: 't' }; writeMb(f, mb)
     r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--json'])
     assert.equal(r.status, 1); assert.equal(r.json.code, 'revert_child_requires_revert_merge')
+  } finally { f.cleanup() }
+})
+
+test('r8 审查返修 P3-2/P3-3：reused 轮次被后续真实 apply 推进 priorRounds 时标志保留——revert 计数不虚高、无多余中间提交', () => {
+  const f = fixture({ roundId: 'r4-abcdef44' })
+  try {
+    const c1 = commitOnRef(f.cwd, BR, { 'child.txt': 'v1\n' }, 'apply r1', f.base)
+    const c2 = commitOnRef(f.cwd, BR, { 'child.txt': 'v2\n' }, 'apply r2', c1)
+    const c4 = commitOnRef(f.cwd, BR, { 'child.txt': 'v4\n', 'extra.txt': 'e\n' }, 'apply r4', c2)
+    const mb = readMb(f)
+    mb.branches[0].tip = c4
+    // r3 为同内容复用（载体 c2）；r4 真实 apply 后 upsert 推进 priorRounds——标志须保留
+    mb.branches[0].integrated.push({ childId: CHILD, deliveryRoundId: 'r4-abcdef44', repo: 'main', commit: c4, at: 't4', priorRounds: [
+      { deliveryRoundId: 'r3-abcdef33', commit: c2, at: 't3', reusedContent: true, reusedFrom: { deliveryRoundId: 'r2-abcdef13', commit: c2 } },
+      { deliveryRoundId: 'r2-abcdef13', commit: c2, at: 't2' },
+      { deliveryRoundId: 'r1-abcdef12', commit: c1, at: 't1' },
+    ] })
+    writeMb(f, mb)
+    const r = cli(f, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', CHILD, '--repo', 'main', '--expect-round', 'r4-abcdef44', '--json'])
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(r.json.revertedRounds, 3, 'r4/r2/r1 各一次，r3（reused）跳过——不虚高为 4')
+    assert.deepEqual(r.json.advisory.reusedRounds, ['r3-abcdef33'])
+    assert.equal(git(f.cwd, ['cat-file', '-e', `${BR}:child.txt`]).status !== 0, true, '子包内容全部撤回')
+    // P3-3：循环边界按去重后元素数——不多造中间提交（revert 中间提交消息含 sillyspec-revert 标记）
+    const subjects = out(f.cwd, ['log', '--format=%s', `${r.json.commit}`]).split('\n')
+    assert.equal(subjects[1], 'apply r4', 'revert 提交之下直接是 apply r4——无多余中间提交：' + JSON.stringify(subjects))
   } finally { f.cleanup() }
 })

@@ -88,3 +88,21 @@ r7 教训（2026-12-18-master-integration-reliability）：`cmdFixture.writeJoin
 - 根因: 夹具按「当前实现读什么」造数据，而非按「真实产物长什么样」
 - 识别信号: 夹具手写 JSON 只含被测函数当前读的字段；真实写者函数从未在测试里被调用
 - 防复潮: 新夹具优先复用 `_master-e2e-harness`/`_complete-step-harness` 的真实建包链；审查时问「这份记录是谁写的——生产函数还是测试手拼」
+
+## 「已签发轮次」≠「已集成轮次」——判定链任何一环都必须把两者对上，历史位（priorRounds/lastMerge.rounds）不算当前证据
+r8 实证（2026-12-18-master-integration-reliability）：子包 r1 已 integrated、r2 签发（代码不同）但未 apply → 联验 accepted r2 → `merge-to-main` 真实推进 main 但只含 r1 内容、重试 `already_merged`、归档门/处置门放行——`verifyJointForMerge` ⑦ 只比 joint 轮次 vs **ownership** 轮次（都是 r2 ✓），`fourTupleCheck`/`assess`/`verifyDeliveriesDisposed` 无一处比对 ownership 当前轮次 vs **integrated 当前条目**轮次。同根因旁路：drop（r1 已合入判 fully_merged → 删分支，r2 集成目标消失）、already_merged（冒充合入完成）、cleanup。规则：① 交付证据链三环缺一不可——联验轮次 ↔ ownership 当前轮次 ↔ 归属仓 `integrated[]` 当前条目（`childId ∧ deliveryRoundId` 精确匹配）；② `priorRounds[]`/`lastMerge.rounds`/`mergeHistory[].rounds`/`prior` 位一律是**历史**，MUST NOT 当作当前轮次已集成的证据（patrol 补记 executed 同理）；③ 判定源对「无法确立子包集合」必须 fail-closed——master.json 不可读/ownership 损坏/活动与归档并存，静默跳过等于集合缩水放行；④ 「当前轮次」取值直读文件，不经带指纹缓存的索引（签发后同毫秒缓存返回旧轮次实证命中）；⑤ 自举（bootstrapDirect）证据同样须绑定轮次——绑定天然携带 `deliveryRoundId`，换轮即失效，轮次无关的「在场」判定是漏洞。
+- 根因: 三个「轮次」字段（joint/ownership/integrated）由不同写者在不同时刻写，读侧各比各的子集，没人把它们串成链
+- 识别信号: 同一事实（当前轮次）有 ≥3 份记录；某入口只比其中两份；`prior`/`history`/`rounds` 字段被读侧当当前值
+- 防复潮: 新增轮次类字段时画出「签发 → 集成 → 联验 → 合入」四步的写者与字段，每个入口核对三环全等；历史位字段命名带 prior/history 前缀且读侧显式排除
+
+## 同内容重新交付不是零交付也不是崩溃恢复 unresolved——「零 diff 相对基线」与「内容已在目标分支」是两个独立证据
+r8 实证（2026-12-18-master-integration-reliability，r6 已知边界①关闭）：同子包 r2 重交付与 r1 相同内容 → patch 对集成分支 3-way 落空 → 崩溃恢复双锚未命中 → `integrated_commit_unresolved` 拒绝；或 `deliverableBase` 含载体时相对基线零 diff → 零交付四分类 `zero_diff_no_evidence`——轮次卡死（merge/归档/drop 被 ⑧ 拦、cancel 被旧轮记录拒）。规则：① 「内容已在目标分支」必须成为**可验证的轮次复用证据**：形态 A（相对上一轮载体零变更 = git 级同内容）与形态 B（patch 落空 ∧ 交付路径 blob 全部 == tip 树 ∧ 上一轮非空载体在场）→ 写 `{deliveryRoundId: rN, commit: 载体, reusedFrom:{deliveryRoundId, commit}, reusedContent:true}` 当前条目，集成分支零新提交；② 无上一轮载体（目标分支已有同内容但非本子包交付）/任一路径 blob 不符 → 保持 fail-closed，不得写复用记录；③ 后代基线形态（sync-children-bases 到含兄弟提交的 tip）：「相对基线零 diff」只证 worktree == 基线树，须再按载体变更集逐路径核验 `worktree blob == 载体 blob`（兄弟改过子包路径则基线树 ≠ 载体内容）；④ 复用标志须随 upsert 复制进 priorRounds（丢失使 revert-child 对同载体反向两次）、reusedFrom 随 syncMain 重映射、revert-child 跳过 reused 元素（反向载体两次 = 恢复内容）。
+- 根因: apply 的四分类把「patch 落空」等同于「异常/零交付」，没有「合法同内容重交付」这一类
+- 识别信号: 某路径的「空结果」被统一映射为错误码，而该空结果有一种合法成因（内容已存在）；复用/别名类标志只写在当前条目不随累积复制
+- 防复潮: 新增「空结果」分类时枚举全部成因（真零交付 / 内容已在 / 异常），合法成因给可验证证据而非错误；标志类字段登记其随累积/重映射/回退三个生命周期
+
+## 「每仓写前复核」只比输入 sha 不比重验结论——判定源依赖的全部输入都得在写前重跑
+r8 实证（2026-12-18-master-integration-reliability）：多仓合入仓 main 写入后，afterWrite 钩子篡改联验报告 / 新增 pending_review 冻结 → `verifyJointForMerge` 已 ok:false，但仓 other 仍 merged——r7 的 `jointChangedNow` 只重算 joint 文件与必需子包 ownership 的 sha，报告/QA/证据/清单/冻结/轮次变化不在快照内。规则：① 每仓正式推进前**重跑判定源全量**（sha 比对只作快速路径，且 sha 命中时仍跑全量以透传真实 reasons）；② 失效即**停止后续仓写入**（未尝试仓 skipped，不产生错误条目），不自动回滚已合入仓（回滚须用户裁决）、不自动重试；③ 仓级 git 锚失配（四元组/冲突/CAS）与联验失效分开——前者逐仓独立继续，后者整体停止；④ 「stopped」回执须无论 merged 是否为空都组装 partialMerge（首仓即失效形态曾为空数组）。
+- 根因: 把「输入没变」当成「结论没变」——判定源的输入集合大于快照覆盖面
+- 识别信号: 写前复核的 sha 清单 ⊂ 判定源读取的文件集合；复核函数与判定源是两套代码
+- 防复潮: 写前复核直接调用判定源本身（sha 只做加速）；判定源新增输入项时无需改复核
