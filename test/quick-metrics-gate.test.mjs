@@ -258,7 +258,7 @@ console.log('--- 8. runQuickTestLintGate 挂载 ---')
 }
 
 // ─── 9.（已移除）测试厚度 advisory——2026-12-19-test-guidance-slimming D-001@v1：按 src 文件数
-// 判测试厚度是负激励，buildTestSurfaceAdvisory 连同本节断言一并删除；测试充分性归
+// 判测试厚度是负激励，厚度判定函数连同本节断言一并删除；测试充分性归
 // testcase-design 风险导向引导 + 实测门。───
 
 // ─── 10. 路由门单元（metrics_routes，2026-10-29-metrics-routes task-01）───

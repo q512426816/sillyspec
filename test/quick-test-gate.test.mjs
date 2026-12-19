@@ -221,7 +221,7 @@ console.log('--- 10. 倒推 B 兜底不扩大：声明边界纯 doc → skip ---
 }
 
 // ─── 11.（已移除）测试最低面 advisory——2026-12-19-test-guidance-slimming D-001@v1 ───
-// 按 src 文件数判测试厚度是负激励（用户审计 2026-12-19），buildTestSurfaceAdvisory 连同
+// 按 src 文件数判测试厚度是负激励（用户审计 2026-12-19），厚度判定函数连同
 // 11a-11n 全族断言一并删除。守护断言（防按 R7-L 旧背景复潮加回）：同场景 gate 仍 pass
 // 且零「测试面厚度」warn。
 console.log('--- 11. advisory 移除守护 ---')
