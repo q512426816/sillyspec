@@ -46,3 +46,12 @@
 文件：CHANGELOG.md, package-lock.json, package.json, test/quick-retired.test.mjs
 最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
 理由：沿用 D-release-004 既定做法：`npm version 4.0.1 --no-git-tag-version` 同步 package.json / package-lock.json（4.0.0 → 4.0.1，patch 升级，不产生 git tag）；同步 `test/quick-retired.test.mjs` 的 R5 版本锚；在 CHANGELOG.md 顶部插入 4.0.1 条目，内容以 `git log e131e3e7..HEAD` 为唯一源整理（4.0.0 发版后累积 41 个提交，功能类约 24 条，排除 chore(archive)/chore(spec)/sillyspec-cp 流程留痕）；跑 quick-retired、lint、`npm pack --dry-run`；显式 pathspec 提交并 `sillyspec push`；最后 `npm publish`。零 src 改动。
+
+## D-release-006@v1 2026-12-19-test-silent-smoke——run-tests.mjs 的 runOne 对每个测试文件把 stdout/stderr 全量透传（`process.stdout.write(stdout)
+状态：implemented
+变更：2026-12-19-test-silent-smoke
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-19-test-silent-smoke/design.md
+文件：package.json, test/run-tests.mjs, test/runner-modes.mjs, test/runner-modes.test.mjs, test/smoke-set.txt
+最近确认：cd3087f48e94f46010c261206e996436f95b391a
+理由：run-tests.mjs 的 runOne 对每个测试文件把 stdout/stderr 全量透传（`process.stdout.write(stdout)`）， 1035 个文件、平均每用例 7.4 条 PASS 行——成功噪音是输出体量的绝大头。改法：输出策略提纯为纯函数 模块 `test/runner-modes.mjs`（对齐 runner-failure-face.mjs 的「纯函数提纯、IO 留在入口」哲学）， runOne 在「文件通过 && 非 --verbose」时只打一行摘要（`✅ <file> (<ms>ms)`）并丢弃 stdout/stderr； 失败文件与 --verbose 保持现状全透传（失败现场零损失，排查逃生阀常在）。套件级输出（分隔线、 通过/失败计数、失败清单落盘、flaky 复核报告、慢测试排行）不动。 --smoke 档：清单 `test/smoke-set.txt`（一行一个相对 test/ 的路径，# 注释行），`--smoke` 时 files = 清单 ∩ 当前递归收集的测试集。清单缺席/为空 → stderr 报错 exit 2（fail-closed——防止 以为在跑冒烟实际全量或空跑）；清单项不在测试集（改名/已删）→ warn 跳过不静默（与 --failed 同哲学）；--smoke 与 --failed 同给 → 报错 exit 2（语义互斥，防组合态混乱）。清单初始选型： 核心路径快速纯逻辑测试（进度库 db/flow 门/gates/push/knowledge 检索面），约 30 文件，实测 60s 内。 消费方核查（静默零门禁风险）：pre-push 已于 2026-10-16 降级为「lint + docs gate」不跑 npm test； CI（.github/workflows/ci.yml）与收口实测只消费 exit code；`--failed` 复跑与 flaky 串行复核走同一 runOne 路径自动受益。评估立场（本变更不做、只定调）：pre-push/CI 全量门保持不动——多 agent 并行下语义耦合回归（A 改了 B 依赖的行为但 B 不在 import 图里）只有全量能抓；冒烟档是中间档， 不替代全量。

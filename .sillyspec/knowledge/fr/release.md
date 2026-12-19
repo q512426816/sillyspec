@@ -661,3 +661,79 @@ created_at: 2026-10-15T01:33:02.911Z
 摘要：发布核验
 全文：.sillyspec/changes/archive/2026-12-10-release-401/requirements.md#FR-05
 最近确认：056453e1e5f4144d91c4c2cc589b6be74b28610d
+
+## FR-release-034 npm test 默认静默：通过文件仅输出一行摘要（文件名+耗时），失败文件完整展开 stdout/stderr；--verbose 恢复全量透传
+变更：2026-12-19-test-silent-smoke
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-silent-smoke/requirements.md#FR-01
+最近确认：cd3087f48e94f46010c261206e996436f95b391a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-silent-smoke:flow:测试绑定FR-01
+  tests: test/runner-modes.test.mjs「输出折叠三态：通过静默摘要 / 失败全展开 / verbose 全透传」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-silent-smoke
+  status: active
+
+## FR-release-035 新增 --smoke 档：按清单跑关键路径测试集，60 秒内完成，清单文件可维护可审计
+变更：2026-12-19-test-silent-smoke
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-silent-smoke/requirements.md#FR-02
+最近确认：cd3087f48e94f46010c261206e996436f95b391a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-silent-smoke:flow:测试绑定FR-02
+  tests: test/runner-modes.test.mjs「smoke 清单解析、∩ 测试集过滤、缺席 fail-closed、与 --failed 互斥、失踪项 warn」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-silent-smoke
+  status: active
+
+## FR-release-036 --failed 复跑、失败清单落盘、flaky 串行复核、慢测试排行、TEMP/HOME 隔离等既有行为不回归
+变更：2026-12-19-test-silent-smoke
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-silent-smoke/requirements.md#FR-03
+最近确认：cd3087f48e94f46010c261206e996436f95b391a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-silent-smoke:flow:测试绑定FR-03
+  tests: test/runner-modes.test.mjs「早退/清单语义不回归」 | test/test-runner-failed-face.test.mjs「--failed 失败面复跑族回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-silent-smoke
+  status: active
+
+## FR-release-037 静默/展开/冒烟过滤行为有新增测试覆盖，runner 相关既有测试全绿
+变更：2026-12-19-test-silent-smoke
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-silent-smoke/requirements.md#FR-04
+最近确认：cd3087f48e94f46010c261206e996436f95b391a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-silent-smoke:flow:测试绑定FR-04
+  tests: test/runner-modes.test.mjs「全量用例（新增覆盖面）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-silent-smoke
+  status: active
