@@ -786,3 +786,12 @@ supersedes：D-007@v1
 锚点：src/run/complete-handlers.js:1256
 最近确认：151bd597
 理由：1) 新轮次整体失效旧冻结态：冻结面漂移重评、评审重新派发、新轮次重新登记三条产生新轮次的路径统一接入 invalidateReviewEvidence（旧快照/冻结标记/已冻结收据同生命周期）；登记前防御性清理残留冻结态。2) 冻结收据重用前验证轮次身份：冻结标记增加 patch_sha256，重用条件升级为评审摘要/dispatch_id/补丁摘要三要素与当前确认快照、当前冻结面一致；不一致隔离旧收据后重新合成冻结（不变轮次恢复仍不重写，e2e28 语义保留）。3) 受管锁内终写顺序（P1-1）：verifyAndExecuteProtectedArchive 增加 finalizeEvidence，全部注销点（not_managed 快路径/自愈、child 锁内、parent 锁内）一律先终裁后注销——终裁失败抛 archive_finalize_failed 保持 change active 不发布终态；外层自愈分支冗余终裁移除（锁内已做）；恢复轮 resume 后在共同路径终裁成功再注销。4) 恢复暂存一致（P1-2）：早退分支恢复补标 archive/events done 后按 changes.doc_tracking 同口径重暂存归档目录（archiveNarrowedGitAdd 幂等短路），最终暂存内容与完成状态一致；platform/never 语义保留。5) 新增回归：新轮次重新冻结（旧收据隔离/新收据引用新补丁与新评审摘要/冻结标记三要素指向新轮次）、repo 模式恢复暂存逐字一致、platform 模式恢复不暂存 changes 面、受管子包终裁失败不注销/恢复后注销（master-evidence 真实守卫夹具）。正常用户操作次数不增加。
+
+## D-cli-entry-060@v1 2026-12-19-test-selection-review-fixes——用户评审（2026-12-19）对三变更交付的返修，四项缺口本仓占三项：① 收口选测漏跑——splitDepsByHub 按「归因里含枢纽 src 即归间接回归
+状态：implemented
+变更：2026-12-19-test-selection-review-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-19-test-selection-review-fixes/design.md
+文件：AGENTS.md, src/flow.js, src/verify-postcheck.js, templates/prompts/taskcard-rules.md, test/deps-hub-direct-tests.test.mjs, test/execute-testcase-design-include.test.mjs, test/run-tests.mjs, test/runner-modes.mjs, test/runner-modes.test.mjs
+最近确认：1da051272a9518c667d56297329a6820dac0475a
+理由：用户评审（2026-12-19）对三变更交付的返修，四项缺口本仓占三项：① 收口选测漏跑——splitDepsByHub 按「归因里含枢纽 src 即归间接回归」裁剪，不知道测试文件的变更身份；直接修改的测试只要 import 了 被大量测试引用的枢纽源文件（如 quick-audit.js），就被裁出必跑集合（实测收口必跑 0 个）。修法： discoverModuleDependentTests 归因出参新增 directTests 字段（changedTests 中存在于磁盘者）， splitDepsByHub 新增 opt-in 参数 directTests（缺省空集合——既有调用零回归），成员无条件进 blocking； 两个调用点传入。② 冒烟档边界两处——清单非空但项全部失踪时当前走全量空面早退 exit 0（冒烟 语义下是静默空跑）；修法：--smoke 下 face 为空 → exit 2 fail-closed（与清单缺席同语义）。冒烟与 全量共用 test-last-failures.txt，一次冒烟全绿清掉全量失败记录；修法：smoke 模式失败清单独立路径 （test-smoke-last-failures.txt，env 可覆写）。③ 引导残留三处——flow.js 轻量道「③ 才干活——写测试、 改代码」句无最小充分验证要点（提炼一句注入，不重复全文模板）；taskcard-rules.md 残留「留 task 收口 与 verify --done」（verify 已退役）；AGENTS.md 执行顺序句未补复用优先口径。顺带：注入测试汇总 计数写死 19 与实际断言数不符——改动态计数。

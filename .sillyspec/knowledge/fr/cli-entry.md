@@ -14201,3 +14201,79 @@ superseded_by：FR-core-engine-142
 - 场景：默认场景 — Given v3 变更补答触发前置子步失效或归档子步执行前端状态不满足守卫条件；When `flow done` 在 ledger 已 done 的断点重入、补答后重验或进入 archive 分支
 全文：.sillyspec/changes/archive/2026-12-18-thin-flow-doc-protocol/requirements.md#FR-10
 最近确认：151bd597
+
+## FR-cli-entry-762 收口选测：直接修改的测试文件始终进入必跑集合，枢纽裁剪只作用于扩展回归测试（discoverModuleDependentTests 归因出参带 directTests，splitDepsByHub 无条件放行）
+变更：2026-12-19-test-selection-review-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-selection-review-fixes/requirements.md#FR-01
+最近确认：1da051272a9518c667d56297329a6820dac0475a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-selection-review-fixes:flow:测试绑定FR-01
+  tests: test/deps-hub-split.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-selection-review-fixes
+  status: active
+
+## FR-cli-entry-763 冒烟档：清单项全部失踪（有效冒烟集合为空）时退出非零 fail-closed；冒烟失败清单与全量失败清单路径隔离，互不清除
+变更：2026-12-19-test-selection-review-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-selection-review-fixes/requirements.md#FR-02
+最近确认：1da051272a9518c667d56297329a6820dac0475a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-selection-review-fixes:flow:测试绑定FR-02
+  tests: test/runner-modes.test.mjs「smoke 空面判定 exit 2、失败清单路径分家纯函数」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-selection-review-fixes
+  status: active
+
+## FR-cli-entry-764 引导统一：默认 flow 轻量道干活指引注入最小充分验证要点（提炼句而非全文模板）；taskcard-rules.md 中间验证句清除退役 verify --done 表述改为全量归 CI；AGENTS.md 执行顺序句补先查已有覆盖与允许零新增口径
+变更：2026-12-19-test-selection-review-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-selection-review-fixes/requirements.md#FR-03
+最近确认：1da051272a9518c667d56297329a6820dac0475a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-selection-review-fixes:flow:测试绑定FR-03
+  tests: test/execute-testcase-design-include.test.mjs「flow 轻量道指引句与 taskcard-rules 口径锚 + 负断言无 verify --done」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-selection-review-fixes
+  status: active
+
+## FR-cli-entry-765 注入测试汇总计数从写死改为动态；新增/调整测试覆盖上述行为，既有选测族测试不回归
+变更：2026-12-19-test-selection-review-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-selection-review-fixes/requirements.md#FR-04
+最近确认：1da051272a9518c667d56297329a6820dac0475a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-selection-review-fixes:flow:测试绑定FR-04
+  tests: test/execute-testcase-design-include.test.mjs「动态计数与实际断言数一致」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-selection-review-fixes
+  status: active
