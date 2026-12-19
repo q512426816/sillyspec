@@ -14211,14 +14211,14 @@ superseded_by：FR-core-engine-142
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
-- row: 2026-12-19-test-selection-review-fixes:flow:测试绑定FR-01
-  tests: test/deps-hub-split.test.mjs
+- row: manual:mxujbxnh:test/deps-hub-direct-tests.test.mjs
+  tests: test/deps-hub-direct-tests.test.mjs
   reason: spec
-  state: candidate
-  discovery: machine
-  confirmed_by: null
-  confirmed_at: null
-  source_change: 2026-12-19-test-selection-review-fixes
+  state: active
+  discovery: agent
+  confirmed_by: agent
+  confirmed_at: 3ab324b2a347218f5a4d6bc3aa1961be525b68f0
+  source_change: manual
   status: active
 
 ## FR-cli-entry-763 冒烟档：清单项全部失踪（有效冒烟集合为空）时退出非零 fail-closed；冒烟失败清单与全量失败清单路径隔离，互不清除
