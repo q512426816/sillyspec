@@ -23,9 +23,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const tplPath = join(__dirname, '..', 'templates', 'prompts', 'testcase-design.md')
 
 let failed = 0
+let passed = 0
 const failures = []
 function assertTrue(cond, msg) {
-  if (cond) console.log(`  ✅ PASS: ${msg}`)
+  if (cond) { passed++; console.log(`  ✅ PASS: ${msg}`) }
   else { failed++; failures.push(msg); console.log(`  ❌ FAIL: ${msg}`) }
 }
 
@@ -148,8 +149,9 @@ console.log('\n--- 7. 引导口径统一（taskcard-rules / flow 轻量道） --
 
 console.log(`\n${'='.repeat(50)}`)
 for (const d of tempDirs) { try { rmSync(d, { recursive: true, force: true }) } catch { /* Windows EPERM best-effort */ } }
-const total = 19
-console.log(`✅ 通过: ${total - failed}  ❌ 失败: ${failed}`)
+// 动态计数（2026-12-19-test-selection-review-fixes FR-04：此前 total=19 写死——断言增至 23 条时
+// 汇总仍报 19，与验收证据对不上）
+console.log(`✅ 通过: ${passed}  ❌ 失败: ${failed}`)
 if (failures.length > 0) { console.log('失败项:'); failures.forEach(f => console.log(`  - ${f}`)) }
 console.log('='.repeat(50))
 if (failed > 0) process.exit(1)
