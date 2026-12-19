@@ -14,7 +14,7 @@ import { buildWavePrompt } from '../src/stages/execute.js'
 import { renderLocalInstruction } from '../src/dispatch/backends/local-agent.js'
 import { renderSillyHubInstruction } from '../src/dispatch/backends/sillyhub-mcp.js'
 import { resolvePromptIncludes } from '../src/run/shared.js'
-import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -134,6 +134,16 @@ console.log('\n--- 6. 关键措辞锁定 ---')
   assertTrue(injected.includes('不 mock 被测方法自身'), '断言条锁定"不 mock 被测方法自身"')
   assertTrue(injected.includes('边界/异常按实际风险补'), '覆盖条锁定风险导向（边界/异常按实际风险补——替代旧"单测全绿 ≠ 集成正确"措辞锚）')
   assertTrue(injected.includes('禁止删断言凑绿'), '回归条锁定"禁止删断言凑绿"')
+}
+
+// ── 7. 引导口径统一（2026-12-19-test-selection-review-fixes FR-03）──
+console.log('\n--- 7. 引导口径统一（taskcard-rules / flow 轻量道） ---')
+{
+  const cardRules = resolvePromptIncludes('{{include: taskcard-rules}}')
+  assertTrue(cardRules.includes('全量归 CI'), 'taskcard-rules 中间验证句含「全量归 CI」口径锚')
+  assertTrue(!cardRules.includes('verify --done'), 'taskcard-rules 无退役 verify --done 表述残留（verify 阶段已退役）')
+  const flowSrc = readFileSync(join(__dirname, '..', 'src', 'flow.js'), 'utf8')
+  assertTrue(flowSrc.includes('允许零新增'), 'flow 轻量道干活指引含最小充分验证要点（允许零新增——提炼句注入）')
 }
 
 console.log(`\n${'='.repeat(50)}`)
