@@ -776,6 +776,12 @@ test('r8 同内容重新交付：r2 同内容 → apply noop reused_content 当�
     assert.deepEqual(cur.priorRounds.map((p) => p.deliveryRoundId), ['r1-abcdef12'], 'r1 累积进 priorRounds（既有 upsert 语义）')
     const m = JSON.parse(readFileSync(join(f.childDir, 'apply-manifest.json'), 'utf8'))
     assert.equal(m.deliveryRoundId, 'r2-abcdef22', 'apply-manifest 登记当前轮次')
+    // 自审返修：files/deleted 按载体提交变更集派生（doctor 以此为「apply 指纹面」——曾写空）
+    assert.deepEqual([...m.files.map((x) => x.path)].sort(), ['src/app.js', 'src/lib.js'], 'files = 载体 A/M 路径')
+    assert.deepEqual(m.deleted, ['src/old.js'], 'deleted = 载体删除面')
+    const carrierBlob = createHash('sha256').update(git(f.R, ['show', `${r1.commit}:src/app.js`], { extra: { encoding: 'buffer' } }).stdout).digest('hex')
+    assert.equal(m.files.find((x) => x.path === 'src/app.js').sha256, carrierBlob, 'files[].sha256 = 载体 blob 原始字节（与正常 apply 同基）')
+    assert.equal(m.branchTip, r1.commit)
     // 再跑一次：同轮次幂等 already_integrated（integrated 已有 r2 条目）
     const r3 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
     assert.equal(r3.ok, true); assert.equal(r3.noop, 'already_integrated')

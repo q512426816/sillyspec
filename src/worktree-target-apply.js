@@ -326,8 +326,13 @@ function commitReusedContentRecord({ rec, parentDir, mbNow, writeLedger, changeD
     return false
   }
   const reusedFrom = { deliveryRoundId: prevEntry.deliveryRoundId, commit: prevEntry.commit }
+  // 自审返修（r8）：manifest 的 files/deleted 按载体提交变更集派生（integrated 条目无 changedFiles 字段，曾写空——
+  // doctor-diagnostics 以 apply-manifest.json 为「apply 指纹面」，空 files 会让复用子包被判无指纹面）
   try {
-    writeTargetApplyManifest({ repoRoot, specBase, changeName, repo: repoKey, targetBranch, commit: prevEntry.commit, baseHash: rec.base, changedFiles: prevEntry.changedFiles || [], deletedFiles: [], deliveryRoundId: own.deliveryRoundId })
+    const carrierChanges = parseNameStatusZ(git(repoRoot, ['diff', '--name-status', '--no-renames', '-z', `${prevEntry.commit}^`, prevEntry.commit], { trim: false, timeout: 60000 }))
+    const changedFiles = carrierChanges.filter((e) => e.status !== 'D').map((e) => e.path)
+    const deletedFiles = carrierChanges.filter((e) => e.status === 'D').map((e) => e.path)
+    writeTargetApplyManifest({ repoRoot, specBase, changeName, repo: repoKey, targetBranch, commit: prevEntry.commit, baseHash: rec.base, changedFiles, deletedFiles, deliveryRoundId: own.deliveryRoundId })
   } catch { /* manifest 为证据副本，失败不阻断账本（既有成功路径同样 best-effort） */ }
   result.ok = true
   result.noop = 'reused_content'
