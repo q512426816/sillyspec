@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { readFailureList, filterToFailedFace, persistFailureList } from './runner-failure-face.mjs'
-import { formatFileReport, loadSmokeList, selectSmokeFace, validateModeFlags, validateSmokeList } from './runner-modes.mjs'
+import { formatFileReport, loadSmokeList, selectSmokeFace, validateModeFlags, validateSmokeList, validateSmokeFace, resolveFailureListPath } from './runner-modes.mjs'
 
 const execFileP = promisify(execFile)
 
@@ -95,8 +95,12 @@ if (modeConflict) {
 // 上一轮失败清单（默认 .sillyspec/.runtime/test-last-failures.txt，env 可覆写防并行互踩），
 // 存在且非空则本轮只跑清单面；清单项不在当前文件集（改名/已删）warn 跳过不静默。
 // 定位失败不再需要整体重跑（全量 3.5-5 分钟/轮的重复保险费）。
-const failureListPath = process.env.SILLYSPEC_TEST_FAILURE_LIST
-  || join(dirname(testDir), '.sillyspec', '.runtime', 'test-last-failures.txt')
+const failureListPath = resolveFailureListPath({
+  smoke: SMOKE,
+  failureListPath: process.env.SILLYSPEC_TEST_FAILURE_LIST
+    || join(dirname(testDir), '.sillyspec', '.runtime', 'test-last-failures.txt'),
+  envOverride: process.env.SILLYSPEC_TEST_SMOKE_FAILURE_LIST || null,
+})
 const failedFace = process.argv.includes('--failed') ? readFailureList(failureListPath) : null
 if (process.argv.includes('--failed')) {
   if (failedFace === null) {
@@ -124,6 +128,13 @@ if (SMOKE) {
   const { face, dropped } = selectSmokeFace(files, smokeNames, (f) => relative(testDir, f))
   console.log(`💨 --smoke：冒烟档 ${face.length} 个（清单 ${smokeNames.length} 项，来自 ${smokeListPath}）`)
   for (const d of dropped) console.log(`  ⚠️ 清单项不在当前测试集（改名/已删，跳过）：${d}`)
+  // 有效冒烟集合为空（清单非空但项全部失踪）→ fail-closed exit 2（2026-12-19-test-selection-
+  // review-fixes FR-02：此前走全量空面早退 exit 0，「0 个文件全绿」是静默空跑假成功）
+  const faceInvalid = validateSmokeFace({ face, dropped })
+  if (faceInvalid) {
+    console.error(`❌ --smoke：${faceInvalid.error}`)
+    process.exit(faceInvalid.exitCode)
+  }
   files = face
 }
 

@@ -18,6 +18,8 @@ import {
   selectSmokeFace,
   validateModeFlags,
   validateSmokeList,
+  resolveFailureListPath,
+  validateSmokeFace,
 } from './runner-modes.mjs'
 
 // ── M1 formatFileReport 三态 ──
@@ -107,4 +109,27 @@ test('M4-3 冒烟清单缺席/为空：fail-closed exit 2（防误判在跑冒�
   assert.equal(validateSmokeList([]).exitCode, 2)
   assert.equal(validateSmokeList(null).exitCode, 2)
   assert.equal(validateSmokeList(['a.test.mjs']), null)
+})
+
+// ── S 组：冒烟边界（2026-12-19-test-selection-review-fixes task-02）──
+test('S1-1 冒烟失败清单路径分家：smoke 模式返回独立 test-smoke-last-failures.txt（与全量互不清除）', () => {
+  const p = resolveFailureListPath({ smoke: true, failureListPath: 'C:/r/.runtime/test-last-failures.txt' })
+  assert.equal(p, 'C:/r/.runtime/test-smoke-last-failures.txt')
+})
+
+test('S1-2 非 smoke 模式路径原样（全量/--failed 行为零回归）；env 覆写优先', () => {
+  assert.equal(resolveFailureListPath({ smoke: false, failureListPath: 'C:/r/x.txt' }), 'C:/r/x.txt')
+  const p = resolveFailureListPath({ smoke: true, failureListPath: 'C:/r/x.txt', envOverride: 'D:/custom.txt' })
+  assert.equal(p, 'D:/custom.txt')
+})
+
+test('S2-1 有效冒烟集合为空（清单非空但项全部失踪）：fail-closed exit 2（评审复现的零测试成功缺陷）', () => {
+  const v = validateSmokeFace({ face: [], dropped: ['ghost1.test.mjs', 'ghost2.test.mjs'] })
+  assert.equal(v.exitCode, 2)
+  assert.match(v.error, /全部失踪|为空/)
+})
+
+test('S2-2 有效冒烟集合非空：null 放行', () => {
+  assert.equal(validateSmokeFace({ face: ['a.test.mjs'], dropped: ['ghost.test.mjs'] }), null)
+  assert.equal(validateSmokeFace({ face: ['a.test.mjs'], dropped: [] }), null)
 })

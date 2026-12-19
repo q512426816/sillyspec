@@ -94,3 +94,33 @@ export function loadSmokeList(listPath) {
     return []
   }
 }
+
+/**
+ * 失败清单路径分家（2026-12-19-test-selection-review-fixes FR-02）：smoke 模式用独立
+ * 清单（同目录 test-smoke-last-failures.txt）——冒烟与全量共用一份清单时，一次冒烟全绿
+ * 会清掉全量测试留下的失败记录（评审实证缺陷）。envOverride（SILLYSPEC_TEST_SMOKE_FAILURE_LIST）
+ * 优先；非 smoke 模式路径原样（全量/--failed 行为零回归）。
+ */
+export function resolveFailureListPath({ smoke, failureListPath, envOverride = null }) {
+  if (!smoke) return failureListPath
+  if (envOverride) return envOverride
+  // 保留原路径的分隔符形态（Windows join 产物是反斜杠，不被改写）
+  const sepMatch = String(failureListPath).match(/([\\/])[^\\/]*$/)
+  const sep = sepMatch ? sepMatch[1] : '/'
+  const dir = sepMatch ? String(failureListPath).slice(0, sepMatch.index) : '.'
+  return `${dir}${sep}test-smoke-last-failures.txt`
+}
+
+/**
+ * 有效冒烟集合判定（fail-closed）：清单非空但项全部失踪（face 空）→ exit 2——
+ * 此前走全量空面早退 exit 0，「0 个文件全绿」是静默空跑假成功（评审复现）。
+ */
+export function validateSmokeFace({ face, dropped }) {
+  if ((!face || face.length === 0) && dropped && dropped.length > 0) {
+    return {
+      exitCode: 2,
+      error: `冒烟清单 ${dropped.length} 项全部失踪（改名/已删）——有效冒烟集合为空，fail-closed 拒跑（防零测试假成功）；请更新清单`,
+    }
+  }
+  return null
+}
