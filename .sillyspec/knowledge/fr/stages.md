@@ -871,3 +871,86 @@ created_at: 2026-09-20T15:18:10.810Z
   confirmed_at: null
   source_change: 2026-12-14-runtime-capability-facts
   status: active
+
+## FR-stages-050 testcase-design 模板与 execute 注入改为最小充分验证引导：写测试前先查已有覆盖、允许零新增测试、优先扩展已有用例/参数化/共享 fixture、每个新增用例能说明独立防范的失败场景
+变更：2026-12-19-test-guidance-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-guidance-slimming/requirements.md#FR-01
+最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-guidance-slimming:flow:测试绑定FR-01
+  tests: test/execute-testcase-design-include.test.mjs「新引导语义锚：先查已有覆盖/允许零新增/优先扩展用例与参数化/独立失败场景/共享测试证据在注入内容在场」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-guidance-slimming
+  status: active
+
+## FR-stages-051 删除 quick-audit 按源码文件数判测试厚度的 advisory，消除为满足工具而写测试的负激励
+变更：2026-12-19-test-guidance-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-guidance-slimming/requirements.md#FR-02
+最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-guidance-slimming:flow:测试绑定FR-02
+  tests: test/quick-metrics-gate.test.mjs | test/quick-test-gate.test.mjs「buildTestSurfaceAdvisory 断言段移除后其余 gate 用例不回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-guidance-slimming
+  status: active
+
+## FR-stages-052 验证范围口径统一为变更只跑受影响面、全量归 CI 与门禁：清除 testcase-design 残留的退役 verify 探针与跑全量表述，与 execute.js、flow-review.js 一致
+变更：2026-12-19-test-guidance-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-guidance-slimming/requirements.md#FR-03
+最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-guidance-slimming:flow:测试绑定FR-03
+  tests: test/execute-testcase-design-include.test.mjs「注入内容负断言：无『跑全量』『verify 探针』残留 + execute 中间验证句含『全量归 CI』口径锚」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-guidance-slimming
+  status: active
+
+## FR-stages-053 模板注入测试从措辞绑定改为关键语义锚：改引导文案不连带打红非关键断言
+变更：2026-12-19-test-guidance-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-guidance-slimming/requirements.md#FR-04
+最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-19-test-guidance-slimming:flow:测试绑定FR-04
+  tests: test/execute-testcase-design-include.test.mjs「结构锚保留（三路径注入计数+无残留占位符）、旧六条逐条措辞锚不再绑定」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-19-test-guidance-slimming
+  status: active
+
+## FR-stages-054 docs/prompt 镜像与 skills 按同步规则再生成，相关测试全绿
+变更：2026-12-19-test-guidance-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-19-test-guidance-slimming/requirements.md#FR-05
+最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed

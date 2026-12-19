@@ -332,3 +332,12 @@ supersedes：D-007@v1
 理由：我的判断（用户 2026-12-19 接受）：`assessApplyRisk` 返回值新增只读字段 `deliveryTarget{ lane, targetBranch, repo, tip, round, roundState, readyForApply, alreadyIntegrated, defects[] }` 与 `scale{ files, additions, deletions, test{files,additions,deletions}, generated{…}, other{…}, unclassified{…}, sources[] }`；`decision` 三态 `SAFE|WARNING|BLOCKED` 不变（受管子包轮次未签发 → BLOCKED，reasons 明确「禁止 apply 与 cleanup，先完成 execute 由父包签发轮次」）。`apply --json` 失败回执新增 error 码 `managed_child_requires_target_branch` / `managed_relation_defect`，沿用既有 `ok:false + error + errors[]` 结构（r4 D-021 契约增量兼容）。
 故障面：无（纯增量）。
 退役判据：沿用 D-001@v1。
+
+## D-stages-016@v1 2026-12-19-test-guidance-slimming——用户独立审计（2026-12-19）证实过度测试的根因在工具引导层：testcase-design 模板只要求覆盖 （正常路径+边界+异常+相邻接口+每条 ac
+状态：implemented
+变更：2026-12-19-test-guidance-slimming
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-19-test-guidance-slimming/design.md
+文件：docs/prompt/_extracted.json, docs/prompt/execute.md, docs/prompt/quick.md, src/run/quick-audit.js, src/stages/execute.js, templates/prompts/testcase-design.md, test/execute-testcase-design-include.test.mjs, test/quick-metrics-gate.test.mjs, test/quick-test-gate.test.mjs
+最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed
+理由：用户独立审计（2026-12-19）证实过度测试的根因在工具引导层：testcase-design 模板只要求覆盖 （正常路径+边界+异常+相邻接口+每条 acceptance 至少一用例）不提复用；quick-audit 在 src≥3 且 测试零改动时发「测试面厚度」advisory（负激励——agent 为避免被质疑而多写）；全量口径三处冲突 （testcase-design「跑全量」vs execute.js「留收口门」vs flow-review.js「全量禁止」）。本变更只改 引导层：① 模板重写为「最小充分验证，按风险决定投入」——写测试前先查已有覆盖、允许零新增、 优先扩展已有用例/参数化/共享 fixture、每个新增用例须能说明独立防范的失败场景、验收允许共享 测试证据；保留按层适用判据（纯逻辑 test-first / 行为契约断言可见行为 / 视觉纯配置不写）与 断言质量条款。② 删除 buildTestSurfaceAdvisory（定义+唯一调用点+两处既有测试断言）——实测门 （收口实测 + CI）fail-closed 语义零改动，厚度约束让位给风险导向引导。③ 口径统一：模板清除 「跑全量」与退役「verify 探针 7 矩阵」残留；execute.js 中间验证句校正为「定向跑本任务测试文件， 全量归 CI（pre-push 为 lint+docs gate）」——以 flow-review.js 2026-10-21 口径为基准。④ 注入 测试松绑：结构锚（三条派发路径注入、无残留占位符）保留，旧六条逐条措辞在场断言替换为新引导 的少量关键语义锚。⑤ docs/prompt 镜像按同步规则再生成（skills 零引用无需动）。 验证结果复用（ledger 指纹命中免重跑）涉及实测缓存语义设计，不在本变更——另立后续变更。
