@@ -1,0 +1,50 @@
+# 冒烟档清单（npm run test:smoke / node test/run-tests.mjs --smoke）
+# 关键路径秒级中间档——不替代全量门（多 agent 并行语义耦合回归只有全量能抓，
+# 全量归 CI test job）。维护方式：一行一个相对 test/ 的路径，# 为注释；
+# 项改名/删除后运行时 warn 明示（不静默）；本清单整体缺席/为空 → fail-closed exit 2。
+# 选型标准：核心路径（进度库/流程门/守卫/FR/推送/runner 基建）× 快速纯逻辑（无重 IO 子进程）。
+# 入围新测试须能在 60s 总预算内（2026-12-19-test-silent-smoke 实测基线见变更归档）。
+
+# ── 进度库 / DB ──
+db-engine.test.mjs
+db-concurrency.test.mjs
+db-atomic-write.test.mjs
+platform-sync-serialization.test.mjs
+# 暂不入围（基线红留痕 2026-12-19：HEAD 单跑即红、与本清单无关，修复后可加回）：
+#   platform-sync-schema / change-ownership-guards / handoff / gate-docs-only / fr-priority-overlap
+
+# ── 流程门（flow）──
+flow-draft-binding-extract.test.mjs
+flow-status-json.test.mjs
+flow-status-title.test.mjs
+flow-resume-title.test.mjs
+flow-guidance.test.mjs
+flow-done-fail-brief.test.mjs
+approve-gate-tick.test.mjs
+
+# ── 变更归属 / 门禁守卫 ──
+archive-readiness.test.mjs
+gate-snapshot-lifecycle.test.mjs
+gate-last-reader.test.mjs
+
+# ── FR / 知识 ──
+fr-regress-cap-drop.test.mjs
+knowledge-inbox.test.mjs
+knowledge-baseline.test.mjs
+
+# ── 推送 / 交接 / 观测 ──
+push-plan.test.mjs
+watcher.test.mjs
+sentinel-rules.test.mjs
+# 暂不入围（重 IO 留痕 2026-12-19：push-cli 单跑恒 46s+，真实 git push 场景——覆盖归全量/CI）：
+#   push-cli
+
+# ── 测试基建（runner 近亲）──
+runner-modes.test.mjs
+test-runner-failed-face.test.mjs
+test-ledger.test.mjs
+test-bindings.test.mjs
+
+# ── 归档 ──
+archive-timeline-bake.test.mjs
+archive-commit-suggest-race.test.mjs

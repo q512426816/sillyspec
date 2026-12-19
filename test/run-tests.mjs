@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { readFailureList, filterToFailedFace, persistFailureList } from './runner-failure-face.mjs'
+import { formatFileReport, loadSmokeList, selectSmokeFace, validateModeFlags, validateSmokeList } from './runner-modes.mjs'
 
 const execFileP = promisify(execFile)
 
@@ -79,6 +80,17 @@ function collectTestFiles(dir) {
 }
 let files = collectTestFiles(testDir).sort()
 
+// ── 模式守卫（2026-12-19-test-silent-smoke）：--smoke 与 --failed 语义互斥（冒烟=按清单
+// 预防性快跑，failed=按失败清单修复验证，组合态语义混乱——fail-closed exit 2）──
+const SMOKE = process.argv.includes('--smoke')
+// --verbose：恢复逐文件全量透传（默认静默的逃生阀——排查通过文件的 stderr 警告时用）
+const VERBOSE = process.argv.includes('--verbose')
+const modeConflict = validateModeFlags({ smoke: SMOKE, failed: process.argv.includes('--failed') })
+if (modeConflict) {
+  console.error(`❌ ${modeConflict.error}`)
+  process.exit(modeConflict.exitCode)
+}
+
 // ── --failed 失败面复跑（2026-10-20-scoped-verify-policy）──
 // 上一轮失败清单（默认 .sillyspec/.runtime/test-last-failures.txt，env 可覆写防并行互踩），
 // 存在且非空则本轮只跑清单面；清单项不在当前文件集（改名/已删）warn 跳过不静默。
@@ -95,6 +107,24 @@ if (process.argv.includes('--failed')) {
     for (const d of dropped) console.log(`  ⚠️ 清单项不在当前测试集（改名/已删，跳过）：${d}`)
     files = face
   }
+}
+
+// ── --smoke 冒烟档（2026-12-19-test-silent-smoke）：按清单跑关键路径测试集（秒级中间档，
+// 不替代全量门——语义耦合回归只有全量能抓）。清单 test/smoke-set.txt（# 注释，一行一个
+// 相对 test/ 的路径），env SILLYSPEC_TEST_SMOKE_LIST 可覆写（并行分家，与失败清单同哲学）。
+// 清单缺席/为空 fail-closed exit 2——防误判在跑冒烟实际全量或空跑；失踪项 warn 不静默。──
+if (SMOKE) {
+  const smokeListPath = process.env.SILLYSPEC_TEST_SMOKE_LIST || join(testDir, 'smoke-set.txt')
+  const smokeNames = loadSmokeList(smokeListPath)
+  const smokeInvalid = validateSmokeList(smokeNames)
+  if (smokeInvalid) {
+    console.error(`❌ --smoke：${smokeInvalid.error}（清单路径：${smokeListPath}）`)
+    process.exit(smokeInvalid.exitCode)
+  }
+  const { face, dropped } = selectSmokeFace(files, smokeNames, (f) => relative(testDir, f))
+  console.log(`💨 --smoke：冒烟档 ${face.length} 个（清单 ${smokeNames.length} 项，来自 ${smokeListPath}）`)
+  for (const d of dropped) console.log(`  ⚠️ 清单项不在当前测试集（改名/已删，跳过）：${d}`)
+  files = face
 }
 
 if (files.length === 0) {
@@ -142,7 +172,15 @@ async function runOne(fullPath, { env = childEnv } = {}) {
     })
     const ms = Math.round(performance.now() - t0)
     timings.push({ file, ms })
+    // 输出折叠（2026-12-19-test-silent-smoke）：通过且非 verbose 仅一行摘要（成功噪音——
+    // 平均每用例 7.4 条 PASS 行——是全量透传输出体量的绝大头）；--verbose 恢复现状全透传。
+    // 失败分支不折叠（formatFileReport 契约：失败恒 full，现场零损失）。
+    const report = formatFileReport({ ok: true, verbose: VERBOSE, file, ms })
     await lockedPrint(() => {
+      if (report.mode === 'summary') {
+        console.log(report.line)
+        return
+      }
       console.log(`\nRunning ${file}`)
       if (stdout) process.stdout.write(stdout)
       if (stderr) process.stderr.write(stderr)
