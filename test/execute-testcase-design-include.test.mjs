@@ -63,17 +63,22 @@ const contract = {
 console.log('=== execute 测试用例设计引导注入（ql-20260812-006）===\n')
 
 // ── 1. 模板单一源存在 + resolvePromptIncludes 解析 ──
+// 锚定策略（2026-12-19-test-guidance-slimming FR-04）：从逐条措辞绑定改为**关键语义锚**——
+// 只钉新引导的骨架语义（复用优先/零新增许可/扩展优先/独立失败场景闸/高风险保留/口径），
+// 改文案措辞不再连带打红本测试；结构锚（三路径注入/无残留占位符）原样保留。
 console.log('--- 1. 模板文件 + include 解析 ---')
 {
   assertTrue(existsSync(tplPath), 'templates/prompts/testcase-design.md 存在')
   const injected = resolvePromptIncludes('{{include: testcase-design}}')
-  assertTrue(injected.includes('写测试是为了拦住回归'), '注入内容含 lead（拦回归定位）')
-  assertTrue(injected.includes('边界') && injected.includes('断言'), '注入内容含第 1/2 条（覆盖/断言）')
-  assertTrue(injected.includes('行为 vs 实现'), '注入内容含第 3 条（测行为不测实现）')
-  assertTrue(injected.includes('契约与回归'), '注入内容含第 4 条（契约回归）')
-  assertTrue(injected.includes('时间敏感分支'), '注入内容含第 5 条（超时/重试别真等）')
-  assertTrue(injected.includes('隔离确定性'), '注入内容含第 6 条（隔离确定性）')
-  assertTrue(injected.includes('FIRST') && injected.includes('AAA'), '注入内容含基础习惯一行带过（FIRST/AAA）')
+  assertTrue(injected.includes('最低合理成本'), '注入内容含 lead（最低合理成本定位）')
+  assertTrue(injected.includes('先查已有覆盖'), '注入内容含复用优先引导（先查已有覆盖）')
+  assertTrue(injected.includes('允许零新增'), '注入内容含零新增许可')
+  assertTrue(injected.includes('优先扩展已有用例'), '注入内容含扩展优先（参数化/复用 fixture 先于新开文件）')
+  assertTrue(injected.includes('独立防范'), '注入内容含新增用例质量闸（独立防范的失败场景）')
+  assertTrue(injected.includes('并发'), '注入内容保留高风险面验证引导（并发/事务/权限/一致性）')
+  assertTrue(injected.includes('FIRST'), '注入内容含基础习惯一行带过（FIRST）')
+  assertTrue(!injected.includes('跑全量'), '口径统一：注入内容无「跑全量」残留（全量归 CI）')
+  assertTrue(!injected.includes('verify 探针'), '口径统一：注入内容无退役 verify 探针引导残留')
   assertTrue(!injected.includes('{{include:'), '注入后无残留占位符')
 }
 
@@ -87,6 +92,8 @@ console.log('\n--- 2. execute.js base 子代理 prompt 要点（默认 Local 模
   assertTrue(out.includes('5. 任务含测试代码时，把下方「测试用例设计」整段复制进子代理 prompt'),
     '子代理 prompt 要点新增第 5 项（复制引导）')
   assertTrue(out.includes('{{include: testcase-design}}'), 'include 占位符紧跟第 5 项后（resolvePromptIncludes 运行时解析）')
+  assertTrue(out.includes('全量归 CI'), '中间验证句口径统一：全量归 CI（pre-push 为 lint+docs gate），无过时「留 archive 收口门」表述')
+  assertTrue(!out.includes('留 task 收口与 archive 收口门'), '过时口径清除：不再指引全量 npm test 留 task/archive 收口门')
   restore()
 }
 
