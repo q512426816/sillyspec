@@ -336,7 +336,7 @@ test('⑥ 轻量跑道 e2e（v2）：spec 断点机器门——未批准拒收 /
   const cli = (args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 180_000, env: { ...process.env, SILLYSPEC_WATCHER: '0' } })
 
   const change = '2026-09-01-fd-e2e'
-  assert.equal(cli(['flow', 'start', '--change', change, '--input', INPUT_WITH_CRITERIA]).status, 0)
+  assert.equal(cli(['flow', 'start', '--change', change, '--input', INPUT_WITH_CRITERIA, '--doc-protocol', 'v2']).status, 0)
   const specBase = join(cwd, '.sillyspec')
   const changeDir = join(specBase, 'changes', change)
 
@@ -376,7 +376,7 @@ test('⑥b autopilot 豁免：start 声明 --autopilot 后免断点批准直接�
   const cli = (args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 180_000, env: { ...process.env, SILLYSPEC_WATCHER: '0' } })
 
   const change = '2026-09-04-fd-auto'
-  assert.equal(cli(['flow', 'start', '--change', change, '--input', INPUT_WITH_CRITERIA, '--autopilot']).status, 0)
+  assert.equal(cli(['flow', 'start', '--change', change, '--input', INPUT_WITH_CRITERIA, '--autopilot', '--doc-protocol', 'v2']).status, 0)
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
   assert.match(readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8'), /autopilot: true/, 'autopilot 声明留痕')
   writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')

@@ -42,7 +42,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', b
   writeFileSync(join(cwd, 'base.txt'), 'base\n')
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--no-review', '--input', '收口对账降噪协议测试夹具\n\n成功标准：\n- 降噪行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--no-review', '--input', '收口对账降噪协议测试夹具\n\n成功标准：\n- 降噪行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')

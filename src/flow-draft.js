@@ -18,6 +18,8 @@
  */
 import { existsSync, readFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { createHash } from 'node:crypto'
+import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } from './risk-triage.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { wrapSection, verifyMarkers, reanchorText, bodyHash, parseMarkerBlocks } from './machine-draft.js'
 // 占位句常量真同源（2026-10-03-fr-skeleton-gate 评审 P3 清偿）：起草端 Then 兜底与骨架判据
@@ -47,6 +49,7 @@ const GUARD_NOTE = '整段改写会被 flow done 拒收'
 
 /** v2 ledger 代别标记（draft ledger schemaVersion === 2 → 纯 markdown 轨；缺省=1 指纹轨）。 */
 export const DRAFT_SCHEMA_V2 = 2
+export const DRAFT_SCHEMA_V3 = 3
 
 /**
  * design 四问单一源常量（v2）：起草端逐字写入 design.md，验收端（verifyThinDocsV2）对
@@ -366,6 +369,318 @@ function draftTasksV2({ change, criteria, withTasks }) {
  * 零 advisory——工作分解归 agent，2026-10-07-thin-tasks-v3）。
  * adopted brainstorm 变更（opts.skipDesign）豁免 design 四节门（设计承诺以 brainstorm design 为准）。
  */
+/** v3：去重成功标准节前的动机截断 + 纯文本生成。 */
+function stripCriteriaSection(input) {
+  const t = String(input || '')
+  const lines = t.split('\n')
+  const idx = lines.findIndex((l) => /^(?:#+\s*)?(?:成功标准|验收标准|验收|acceptance)(?:（[^）]*）|\([^)]*\))?[：:]?\s*$/i.test(l.trim()))
+  return (idx >= 0 ? lines.slice(0, idx).join('\n') : t).trim()
+}
+
+function draftProposalV3({ change, input, criteria }) {
+  const crit = criteria || []
+  const motive = stripCriteriaSection(input) || '（未提供 --input）'
+  const lines = [
+    '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
+    `# 提案书（Proposal）— ${change}`, '',
+    '## 动机', '', `任务原话转写：${motive}`, '',
+    '## 变更范围', '', `共 ${crit.length || 1} 条验收面，见下。`, '',
+    '## 成功标准（可验证）', '',
+    ...(crit.length > 0 ? crit.map((c, i) => `${i + 1}. ${c}`) : ['1. flow done 六子步全绿（测试门实测通过+工件校验通过）']),
+    '',
+  ]
+  return lines.join('\n')
+}
+
+function draftRequirementsV3({ change, criteria }) {
+  const crit = criteria && criteria.length > 0 ? criteria : null
+  const list = crit || ['（按任务语义撰写）']
+  const blocks = list.map((c, i) => {
+    const id = `FR-${String(i + 1).padStart(2, '0')}`
+    return [`### ${id}: ${c}`, '', '- 行为规定：复用成功标准原文', '']
+  })
+  const rows = list.map((_, i) => `FR-${String(i + 1).padStart(2, '0')}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
+  return [
+    '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
+    `# 需求规格（Requirements）— ${change}`, '', '## 功能需求', '',
+    ...blocks.flatMap((b) => b),
+    '## 测试绑定（每条 FR 至少一行——`FR-NN: test/路径「用例名」`；空行/待填在 flow done 拒收）', '',
+    ...rows,
+    '',
+  ].join('\n')
+}
+
+function draftDesignRecordV3({ change }) {
+  const rows = RISK_DIMENSIONS.map((d) => `| ${d.heading} |  |  |`)
+  return [
+    '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
+    `# 设计记录（Design Record）— ${change}`, '',
+    '## 做法概述', '本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。', '',
+    '## 风险自判', '',
+    '> 四维全不相关时可单行写「全部不相关：<共享依据>」；表格与简写不得混用。', '',
+    '| 维度 | 相关性 | 依据 |', '|---|---|---|', ...rows, '',
+    '## 文件变更清单', '',
+    '| 操作 | 文件路径 | 说明 |', '|---|---|---|',
+    '',
+  ].join('\n')
+}
+
+function draftTasksV3({ change, criteria, withTasks }) {
+  return draftTasksV2({ change, criteria, withTasks })
+}
+
+function normalizeLf(s) { return String(s || '').replace(/\r\n/g, '\n') }
+function sha256Hex(s) { return createHash('sha256').update(normalizeLf(s), 'utf8').digest('hex') }
+
+/** 把 design 按 frontmatter/preamble + 每个 `## ` 节切块（v3 spec_baseline 用）。 */
+export function splitDesignBlocks(designText) {
+  const lines = normalizeLf(designText).split('\n')
+  const blocks = {}
+  const order = []
+  const duplicates = []
+  let curKey = 'preamble'
+  let buf = []
+  const flush = () => {
+    blocks[curKey] = sha256Hex(buf.join('\n').replace(/\n+$/, ''))
+    if (!order.includes(curKey)) order.push(curKey)
+  }
+  for (const line of lines) {
+    if (/^##\s+/.test(line)) {
+      flush()
+      curKey = line.trim()
+      if (order.includes(curKey)) duplicates.push(curKey)
+      buf = [line]
+    } else buf.push(line)
+  }
+  flush()
+  return { blocks, order, duplicates }
+}
+
+function managedHeadings(designQuestions = [], baseline = null) {
+  const set = new Set(['## 做法概述', '## 风险自判', '## 文件变更清单'])
+  for (const d of RISK_DIMENSIONS) set.add(`## ${d.heading}`)
+  for (const s of DESIGN_QUESTIONS.sections) set.add(`## ${s.heading}`)
+  for (const s of (Array.isArray(designQuestions) ? designQuestions : [])) {
+    if (s && s.heading) set.add(`## ${s.heading}`)
+  }
+  if (baseline && baseline.blocks && typeof baseline.blocks === 'object') {
+    for (const k of Object.keys(baseline.blocks)) set.add(k)
+  }
+  return set
+}
+
+function dimensionHeadingMap(designQuestions = []) {
+  const map = new Map()
+  for (const d of RISK_DIMENSIONS) map.set(`## ${d.heading}`, d.key)
+  for (const s of (Array.isArray(designQuestions) ? designQuestions : [])) {
+    if (!s || !s.heading) continue
+    const hit = RISK_DIMENSIONS.find((d) => d.key === s.key || d.heading === s.heading)
+    if (hit) map.set(`## ${s.heading}`, hit.key)
+  }
+  return map
+}
+
+/** 重复受管标题检查（v3 design：同一受管节只允许出现一次，防同名块覆盖哈希）。 */
+function findDuplicateManagedHeadings(designText, designQuestions = []) {
+  const split = splitDesignBlocks(designText)
+  const managed = managedHeadings(designQuestions)
+  return split.duplicates.filter((k) => managed.has(k))
+}
+
+/**
+ * v3 基线完整性校验：逐块核对既有正文不缺失/不修改/不重排，新增块仅允许追加维度节。
+ * supplemented 为数组时追加校验新增维度节必须已登记补答；null 时仅做结构校验（补答候选登记前）。
+ */
+export function validateSpecBaselineIntegrity({ designText, specBaseline, designQuestions = [], supplemented = null } = {}) {
+  const violations = []
+  const extraDimensions = []
+  if (!specBaseline || typeof specBaseline !== 'object' || !specBaseline.blocks || typeof specBaseline.blocks !== 'object') {
+    violations.push('spec_baseline 缺失')
+    return { violations, extraDimensions }
+  }
+  const cur = splitDesignBlocks(designText)
+  const managed = managedHeadings(designQuestions, specBaseline)
+  for (const k of cur.duplicates) {
+    if (managed.has(k)) violations.push(`design 重复受管标题（spec_baseline 完整性失败）：${k}`)
+  }
+  const baseKeys = (Array.isArray(specBaseline.order) && specBaseline.order.length > 0)
+    ? specBaseline.order.filter((k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(specBaseline.blocks, k))
+    : Object.keys(specBaseline.blocks)
+  const baseSet = new Set(baseKeys)
+  for (let i = 0; i < baseKeys.length; i++) {
+    const k = baseKeys[i]
+    if (!Object.prototype.hasOwnProperty.call(cur.blocks, k)) {
+      violations.push(`spec_baseline 块缺失：${k}`)
+      continue
+    }
+    if (cur.blocks[k] !== specBaseline.blocks[k]) violations.push(`spec_baseline 块被修改：${k}`)
+    if (cur.order[i] !== k) violations.push(`spec_baseline 块顺序被重排：${k}`)
+  }
+  const dimMap = dimensionHeadingMap(designQuestions)
+  for (let i = 0; i < cur.order.length; i++) {
+    const k = cur.order[i]
+    if (k === 'preamble' || baseSet.has(k)) continue
+    const dimKey = dimMap.get(k)
+    if (!dimKey) {
+      violations.push(`spec_baseline 新增非法块：${k}（仅允许追加维度节）`)
+      continue
+    }
+    if (i < baseKeys.length) violations.push(`spec_baseline 新增维度节位置非法：${k}（仅允许追加在基线之后）`)
+    extraDimensions.push(dimKey)
+    if (Array.isArray(supplemented) && !supplemented.includes(dimKey)) {
+      violations.push(`spec_baseline 新增维度节未登记补答：${k}`)
+    }
+  }
+  return { violations, extraDimensions: [...new Set(extraDimensions)] }
+}
+
+/**
+ * v3 补答内容摘要：对基线之外的维度节（supplemented 面）逐块取哈希并按出现顺序聚合。
+ * 任一补答节新增/删除/改写/重排都会改变 digest，供缓存子步与 review 结果失效判定。
+ */
+export function computeSupplementDigest({ designText, specBaseline, designQuestions = [] } = {}) {
+  if (!specBaseline || typeof specBaseline !== 'object' || !specBaseline.blocks || typeof specBaseline.blocks !== 'object') {
+    return { digest: sha256Hex('[]'), keys: [], headings: [] }
+  }
+  const cur = splitDesignBlocks(designText)
+  const baseKeys = (Array.isArray(specBaseline.order) && specBaseline.order.length > 0)
+    ? specBaseline.order.filter((k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(specBaseline.blocks, k))
+    : Object.keys(specBaseline.blocks)
+  const baseSet = new Set(baseKeys)
+  const dimMap = dimensionHeadingMap(designQuestions)
+  const extras = []
+  for (const k of cur.order) {
+    if (k === 'preamble' || baseSet.has(k)) continue
+    const dimKey = dimMap.get(k)
+    if (!dimKey) continue
+    extras.push({ heading: k, key: dimKey, hash: cur.blocks[k] })
+  }
+  return {
+    digest: sha256Hex(JSON.stringify(extras)),
+    keys: extras.map((e) => e.key),
+    headings: extras.map((e) => e.heading),
+  }
+}
+
+/** v3 工件校验（design 2026-12-18-thin-flow-doc-protocol）。 */
+export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair = true, specBaseline = null, effectiveRelevant = [] }) {
+  const violations = []
+  const advisories = []
+  const repairs = []
+  const read = (f) => { try { return normalizeLf(readFileSync(join(changeDir, f), 'utf8')) } catch { return null } }
+  const dText = read('design.md')
+  if (!skipDesign) {
+    if (dText === null) violations.push('design.md 缺失——删除后重入 flow start 补生成')
+    else {
+      const lines = dText.split('\n')
+      const approachHead = lines.findIndex((l) => /^##\s+做法概述\s*$/.test(l.trim()))
+      if (approachHead === -1) violations.push('design「## 做法概述」节缺失')
+      else {
+        let end = lines.findIndex((l, i) => i > approachHead && /^##\s/.test(l))
+        if (end === -1) end = lines.length
+        const ans = lines.slice(approachHead + 1, end).some((l) => { const t = l.trim(); return t && !t.startsWith('>') && !/^本变更怎么解决问题/.test(t) })
+        if (!ans) violations.push('design「做法概述」未作答')
+      }
+      const triage = parseRiskTriage(dText)
+      if (triage.invalid.length > 0) violations.push(`design「风险自判」无效：${triage.invalid.join('；')}`)
+      if (triage.missing.length > 0) violations.push(`design「风险自判」缺维度：${triage.missing.join('、')}`)
+      const baseRel = computeEffectiveRelevant({ triage, supplemented: [] })
+      const eff = [...new Set([...baseRel, ...(Array.isArray(effectiveRelevant) ? effectiveRelevant : [])])]
+      const anchorSections = ledger?.anchor?.designQuestions?.sections || DESIGN_QUESTIONS.sections
+      for (const d of RISK_DIMENSIONS) {
+        const sec = anchorSections.find((s) => s.key === d.key)
+        const heading = sec ? sec.heading : d.heading
+        const hIdx = lines.findIndex((l) => l.trim() === `## ${heading}` || l.trim() === `## ${d.heading}`)
+        if (hIdx === -1) {
+          if (eff.includes(d.key)) violations.push(`design 缺少相关维度节「${heading}」（effectiveRelevant 强制应存）`)
+          continue
+        }
+        let end = lines.findIndex((l, i) => i > hIdx && /^##\s/.test(l))
+        if (end === -1) end = lines.length
+        const secLines = lines.slice(hIdx + 1, end)
+        if (d.key === 'entries') {
+          const { rows, invalid } = parseEntryTable(dText)
+          for (const inv of invalid) violations.push(`design「${heading}」入口表无效行：${inv}`)
+          if (rows.length === 0 && !hasNaExemptionLine(lines, hIdx, end)) violations.push(`design「${heading}」未作答——至少一行有效入口表或「不适用：<理由>」`)
+        } else {
+          const qList = sec ? sec.lines : []
+          for (const q of qList) {
+            if (!secLines.some((l) => l.trim() === q || l.trim().includes(q))) violations.push(`design「${heading}」缺少问题原文：${q}`)
+          }
+          const qSet = new Set(qList)
+          const substantive = secLines.some((l) => { const t = l.trim(); return t && !qSet.has(t) && !t.startsWith('>') && !/^\d+[.、)]\s.*[？?]/.test(t) })
+          if (!substantive) violations.push(`design「${heading}」未作答——问题原文下方至少一行实质作答`)
+        }
+      }
+      const flHead = lines.findIndex((l) => /^##\s+文件变更清单/.test(l.trim()))
+      if (flHead === -1) violations.push('design「## 文件变更清单」节缺失')
+      else {
+        const issue = detectFileListSectionIssue(join(changeDir, 'design.md'))
+        if (issue) violations.push(`design 文件变更清单节未解析出有效路径（标题「${issue.headingLine}」在场）`)
+      }
+      if (specBaseline && specBaseline.blocks && typeof specBaseline.blocks === 'object') {
+        const integ = validateSpecBaselineIntegrity({ designText: dText, specBaseline, designQuestions: anchorSections })
+        for (const v of integ.violations) violations.push(v)
+      } else {
+        for (const k of findDuplicateManagedHeadings(dText, anchorSections)) {
+          violations.push(`design 重复受管标题（spec_baseline 完整性失败）：${k}`)
+        }
+      }
+    }
+  }
+
+  const rText = read('requirements.md')
+  if (rText === null) violations.push('requirements.md 缺失——删除后重入 flow start 补生成')
+  else {
+    const rLines = rText.split('\n')
+    const frHeadRe = /^### (FR-\d{2}):\s*(.*)$/
+    const frIds = []
+    const criteria = Array.isArray(ledger?.anchor?.criteria) ? ledger.anchor.criteria : []
+    for (let i = 0; i < rLines.length; i++) {
+      const m = rLines[i].match(frHeadRe)
+      if (!m) continue
+      frIds.push(m[1])
+      let j = i + 1
+      const body = []
+      while (j < rLines.length && !/^(###|##)\s/.test(rLines[j])) { body.push(rLines[j]); j++ }
+      const actLine = body.find((l) => /^\s*-\s*行为规定[：:]/.test(l))
+      if (!actLine) violations.push(`${m[1]} 行为规定行缺失——写「- 行为规定：复用成功标准原文」或含强度词的补充行为句`)
+      else {
+        const val = actLine.replace(/^\s*-\s*行为规定[：:]\s*/, '').trim()
+        if (!val) violations.push(`${m[1]} 行为规定为空`)
+        else if (/复用成功标准原文/.test(val)) {
+          const idx = Number(m[1].slice(3)) - 1
+          const expect = criteria[idx]
+          if (expect != null && m[2].trim() !== String(expect).trim()) violations.push(`${m[1]} 复用成功标准原文要求 FR 标题与成功标准逐字一致`)
+        } else if (!FR_STRENGTH_RE.test(actLine)) violations.push(`${m[1]} 补充行为规定缺少强度词（必须/禁止/SHOULD/MUST）`)
+      }
+      i = j - 1
+    }
+    if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为规定')
+    const bindStart = rLines.findIndex((l) => /^##\s*测试绑定/.test(l))
+    if (bindStart === -1) violations.push('requirements「## 测试绑定」节缺失——每条 FR 至少一行绑定')
+    else {
+      const bindRows = new Map()
+      for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
+        const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
+        if (bm) bindRows.set(bm[1], bm[2].trim())
+      }
+      for (const id of frIds) {
+        const v = bindRows.get(id)
+        if (v === undefined) violations.push(`${id} 测试绑定行缺失——格式 \`FR-NN: test/路径「用例名」\`（无测试面写「不适用：理由」）`)
+        else if (!v || v.startsWith('（待填')) violations.push(`${id} 测试绑定未作答——空行/待填在收口拒收`)
+      }
+    }
+  }
+  const tText = read('tasks.md')
+  if (tText === null) violations.push('tasks.md 缺失')
+  else if (!/^- \[[ xX]\] task-\d+:/m.test(tText)) violations.push('tasks.md 至少一条任务行 `- [ ] task-NN:`')
+  const pText = read('proposal.md')
+  if (pText === null) violations.push('proposal.md 缺失')
+  else if (!/^##\s+成功标准/m.test(pText)) violations.push('proposal「## 成功标准」节缺失')
+  return { violations, advisories, repairs, triage: dText != null ? parseRiskTriage(dText) : null }
+}
+
 export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair = true }) {
   const violations = []
   const advisories = []
@@ -985,18 +1300,27 @@ function collectSections(text) {
  * 漂移对比与 editRatio 的基准）；文档正文零机器标记。
  * @returns {{written: string[], ledgerPath: string, criteria: string[], schema: number}}
  */
-export function draftAll({ changeDir, change, input, withTasks = false, runtimeRoot }) {
+export function draftAll({ changeDir, change, input, withTasks = false, runtimeRoot, protocol = 'v2' }) {
   const criteria = extractSuccessCriteria(input)
   detectFragmentedCriteria(criteria, `flow start --input 摘录（change=${change}）`)
-  const texts = {
-    'proposal.md': draftProposalV2({ change, input, criteria }),
-    'requirements.md': draftRequirementsV2({ change, criteria }),
-    'design.md': draftDesignRecordV2({ change }),
-    'tasks.md': draftTasksV2({ change, criteria, withTasks }),
-  }
+  const isV3 = protocol === 'v3'
+  const texts = isV3
+    ? {
+        'proposal.md': draftProposalV3({ change, input, criteria }),
+        'requirements.md': draftRequirementsV3({ change, criteria }),
+        'design.md': draftDesignRecordV3({ change }),
+        'tasks.md': draftTasksV3({ change, criteria, withTasks }),
+      }
+    : {
+        'proposal.md': draftProposalV2({ change, input, criteria }),
+        'requirements.md': draftRequirementsV2({ change, criteria }),
+        'design.md': draftDesignRecordV2({ change }),
+        'tasks.md': draftTasksV2({ change, criteria, withTasks }),
+      }
   const written = []
+  const schema = isV3 ? DRAFT_SCHEMA_V3 : DRAFT_SCHEMA_V2
   const ledger = {
-    schemaVersion: DRAFT_SCHEMA_V2,
+    schemaVersion: schema,
     change,
     generatedAt: new Date().toISOString(),
     anchor: { criteria, designQuestions: DESIGN_QUESTIONS },
@@ -1016,7 +1340,7 @@ export function draftAll({ changeDir, change, input, withTasks = false, runtimeR
   }
   const ledgerPath = draftLedgerPath(runtimeRoot, change)
   writeAtomicSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n')
-  return { written, ledgerPath, criteria, schema: DRAFT_SCHEMA_V2 }
+  return { written, ledgerPath, criteria, schema }
 }
 
 /**
@@ -1058,7 +1382,7 @@ export function amendFlowDraft({ changeDir, change, runtimeRoot }) {
   // 决策载体 proposal/design：requirements 的 FR 撰写=需求澄清、tasks 的勾选/细化=合法日常动作，
   // 计入会把每个 v2 变更都误报 route_hint:thick（与 v1「FR 段不进决策密度/tasks 去指纹」同裁）
   // ——审计面在 ledger amendment 全量记录。
-  if (ledger.schemaVersion === DRAFT_SCHEMA_V2) {
+  if (ledger.schemaVersion === DRAFT_SCHEMA_V2 || ledger.schemaVersion === DRAFT_SCHEMA_V3) {
     const contentLines = (t) => String(t || '').split('\n').filter((l) => {
       const s = l.trim()
       return s && s !== '---' && !s.startsWith('#') && !s.startsWith('>')
@@ -1083,7 +1407,7 @@ export function amendFlowDraft({ changeDir, change, runtimeRoot }) {
       }
     }
     if (reanchored.length > 0) {
-      ledger.amendments = [...(ledger.amendments || []), { at: new Date().toISOString(), files: reanchored, schema: DRAFT_SCHEMA_V2, sectionRatios: auditRatios }]
+      ledger.amendments = [...(ledger.amendments || []), { at: new Date().toISOString(), files: reanchored, schema: ledger.schemaVersion, sectionRatios: auditRatios }]
       writeAtomicSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n')
     }
     const editRatio = totalOrig > 0 ? Math.round((totalChanged / totalOrig) * 1000) / 1000 : 0
@@ -1129,11 +1453,15 @@ export function amendFlowDraft({ changeDir, change, runtimeRoot }) {
  *  schemaVersion===2 → verifyThinDocsV2（文档↔锚对比：问题/节/FR/绑定拒收 + 漂移 advisory）；
  *  v1（缺省）→ verifyMarkers 指纹三态（存量在途变更零影响）。
  *  opts.skipDesign：adopted brainstorm 变更豁免 design 四节门（flow.js 判定后透传）。 */
-export function verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign = false, repair = true }) {
+export function verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign = false, repair = true, specBaseline = null, effectiveRelevant = [] }) {
   const ledgerPath = draftLedgerPath(runtimeRoot, change)
   if (!existsSync(ledgerPath)) return { applicable: false, violations: [] }
   let ledger
   try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) } catch { return { applicable: false, violations: [] } }
+  if (ledger.schemaVersion === DRAFT_SCHEMA_V3) {
+    const r = verifyThinDocsV3({ changeDir, ledger, skipDesign, repair, specBaseline, effectiveRelevant })
+    return { applicable: true, schema: DRAFT_SCHEMA_V3, ...r }
+  }
   if (ledger.schemaVersion === DRAFT_SCHEMA_V2) {
     const r = verifyThinDocsV2({ changeDir, ledger, skipDesign, repair })
     return { applicable: true, schema: DRAFT_SCHEMA_V2, ...r }
@@ -1220,9 +1548,15 @@ export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot 
   const ledgerPath = draftLedgerPath(runtimeRoot, change)
   let ledger = null
   try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) } catch { ledger = null }
-  // 双轨（2026-10-04-thin-docs-v2 FR-09）：v1 在途变更（ledger.schemaVersion 缺省=1）补件
-  // 沿用指纹稿（否则补件与存量件混代，verifyMarkers 拒收）；无 ledger / v2 → 纯 markdown v2。
-  const legacy = ledger != null && ledger.schemaVersion !== DRAFT_SCHEMA_V2
+  // 双轨/三轨：v1 在途变更（ledger.schemaVersion 缺省=1）补指纹稿；v3 → v3 骨架；无 ledger 时读
+  // flow-state.yaml 的 doc_protocol（仅 v3 时新建 v3），否则 v2 原路径（brainstorm 收编走旧路）。
+  let flowProto = 'v2'
+  try {
+    const fsText = readText(join(changeDir, 'flow-state.yaml'))
+    if (/^doc_protocol\s*:\s*['"]?v3['"]?\s*$/m.test(fsText)) flowProto = 'v3'
+  } catch { /* 无 flow-state → v2 */ }
+  const isV3 = (ledger && ledger.schemaVersion === DRAFT_SCHEMA_V3) || (!ledger && flowProto === 'v3')
+  const legacy = ledger != null && ledger.schemaVersion !== DRAFT_SCHEMA_V2 && ledger.schemaVersion !== DRAFT_SCHEMA_V3
   const drafts = legacy
     ? [
         { file: 'proposal.md', make: () => draftProposal({ change, input, criteria: crit }) },
@@ -1230,12 +1564,19 @@ export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot 
         { file: 'design.md', make: () => draftDesignRecord({ change }) },
         { file: 'tasks.md', make: () => draftTasks({ change, criteria: crit, withTasks }) },
       ]
-    : [
-        { file: 'proposal.md', make: () => ({ text: draftProposalV2({ change, input, criteria: crit }) }) },
-        { file: 'requirements.md', make: () => ({ text: draftRequirementsV2({ change, criteria: crit }) }) },
-        { file: 'design.md', make: () => ({ text: draftDesignRecordV2({ change }) }) },
-        { file: 'tasks.md', make: () => ({ text: draftTasksV2({ change, criteria: crit, withTasks }) }) },
-      ]
+    : isV3
+      ? [
+          { file: 'proposal.md', make: () => ({ text: draftProposalV3({ change, input, criteria: crit }) }) },
+          { file: 'requirements.md', make: () => ({ text: draftRequirementsV3({ change, criteria: crit }) }) },
+          { file: 'design.md', make: () => ({ text: draftDesignRecordV3({ change }) }) },
+          { file: 'tasks.md', make: () => ({ text: draftTasksV3({ change, criteria: crit, withTasks }) }) },
+        ]
+      : [
+          { file: 'proposal.md', make: () => ({ text: draftProposalV2({ change, input, criteria: crit }) }) },
+          { file: 'requirements.md', make: () => ({ text: draftRequirementsV2({ change, criteria: crit }) }) },
+          { file: 'design.md', make: () => ({ text: draftDesignRecordV2({ change }) }) },
+          { file: 'tasks.md', make: () => ({ text: draftTasksV2({ change, criteria: crit, withTasks }) }) },
+        ]
   const drafted = []
   const criteriaForAnchor = crit || []
   // 已发布 MASTER 子骨架的 design.md 是「待子包独立完善」占位（非真实设计承诺）：轻量收编时视为缺件，
@@ -1266,7 +1607,7 @@ export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot 
     }
     writeAtomicSync(join(changeDir, file), text)
     drafted.push(file)
-    if (!ledger) ledger = { schemaVersion: DRAFT_SCHEMA_V2, change, generatedAt: new Date().toISOString(), anchor: { criteria: criteriaForAnchor, designQuestions: DESIGN_QUESTIONS }, files: {}, amendments: [] }
+    if (!ledger) ledger = { schemaVersion: isV3 ? DRAFT_SCHEMA_V3 : DRAFT_SCHEMA_V2, change, generatedAt: new Date().toISOString(), anchor: { criteria: criteriaForAnchor, designQuestions: DESIGN_QUESTIONS }, files: {}, amendments: [] }
     ledger.files[file] = legacy ? d.sections : { text }
   }
   if (drafted.length > 0) writeAtomicSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n')
@@ -1298,4 +1639,4 @@ export function ensureBindingSlots({ changeDir }) {
   return { appended: true, slots: list.length }
 }
 
-export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, draftScopeGuidanceLines }
+export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, verifyThinDocsV3, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, DRAFT_SCHEMA_V3, splitDesignBlocks, validateSpecBaselineIntegrity, computeSupplementDigest, draftScopeGuidanceLines }

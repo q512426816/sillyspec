@@ -78,7 +78,7 @@ function headRegion(stdout) {
 test('① 新建路径输出含选道自检段＋落首版快照；无 hindsight 文件时零 hindsight 行（新装零影响）', () => {
   const { cwd } = makeRepo()
   const change = '2026-09-01-fcp-front-door'
-  const s = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK])
   assert.equal(s.status, 0, `start 失败: ${s.stderr}`)
   assert.match(s.stdout, /选道自检——对本需求，你还有没有必须问用户才能动手的问题？/, '盘问重述措辞在场')
   assert.match(s.stdout, /run brainstorm --change/, '头脑风暴指路在场')
@@ -91,14 +91,14 @@ test('④ 有 hindsight 标记 → 全新 start 被同意门拦（exit 2）；--
   const { cwd } = makeRepo()
   // 第一变更：无标记环境
   const c1 = '2026-09-01-fcp-clean'
-  const s1 = cli(cwd, ['flow', 'start', '--change', c1, '--input', INPUT_OK])
+  const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', c1, '--input', INPUT_OK])
   assert.equal(s1.status, 0)
   const cleanHead = headRegion(s1.stdout).replaceAll(c1, '<CHANGE>')
   assert.ok(!cleanHead.includes('route-hindsight'))
   // 落一个标记（模拟上个轻量变更被标记）
   markHindsight({ cwd, specBase: join(cwd, SPEC), change: '2026-09-01-fcp-old', metrics: { designRewriteRatio: 0.8, tasksRewriteRatio: 0.2, blindDims: 0, testFailures: 0 } })
   const c2 = '2026-09-01-fcp-marked'
-  const s2 = cli(cwd, ['flow', 'start', '--change', c2, '--input', INPUT_OK])
+  const s2 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', c2, '--input', INPUT_OK])
   // 2026-10-14-prestage-consent-gate：标记在场的全新 start 从「点名提示（可无视）」升级为
   // 同意门——无声明 → exit 2 两选一（声明留痕 / 预段指路），标记不消费
   assert.equal(s2.status, 2, '标记在场无声明 → 同意门 exit 2')
@@ -107,7 +107,7 @@ test('④ 有 hindsight 标记 → 全新 start 被同意门拦（exit 2）；--
   assert.ok(existsSync(join(cwd, SPEC, '.runtime', 'route-hindsight.json')), '被拦时标记不消费')
   // 声明放行：--no-prestage → status 0 + ack 行纯增量（剥掉后头区与无标记逐字节一致）
   const c3 = '2026-09-01-fcp-acked'
-  const s3 = cli(cwd, ['flow', 'start', '--change', c3, '--input', INPUT_OK, '--no-prestage'])
+  const s3 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', c3, '--input', INPUT_OK, '--no-prestage'])
   assert.equal(s3.status, 0, `声明放行失败: ${s3.stderr}`)
   assert.match(s3.stdout, /🕰️ 预段同意门：已按 --no-prestage 声明放行/, '声明放行留痕行在场')
   assert.ok(!existsSync(join(cwd, SPEC, '.runtime', 'route-hindsight.json')), '声明即消费标记')
@@ -123,7 +123,7 @@ test('② adopt 路径：头脑风暴产物收编输出不含自检段；收编�
   mkdirSync(cd, { recursive: true })
   writeFileSync(join(cd, 'proposal.md'), '---\nauthor: t\ncreated_at: 2026-09-01 00:00:00\n---\n# 提案\n成功标准：\n- 夹具\n')
   writeFileSync(join(cd, 'design.md'), '# 设计（头脑风暴产物）\n方案：夹具\n')
-  const s = cli(cwd, ['flow', 'start', '--change', change])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(s.status, 0, `adopt 失败: ${s.stderr}`)
   assert.match(s.stdout, /收编/, '收编路径在场')
   assert.ok(!/选道自检/.test(s.stdout), 'adopt 输出不含自检段（无重复仪式）')
@@ -135,10 +135,10 @@ test('② adopt 路径：头脑风暴产物收编输出不含自检段；收编�
 test('② resume 路径：重入恢复简报不含自检段', () => {
   const { cwd } = makeRepo()
   const change = '2026-09-01-fcp-resume'
-  const s1 = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+  const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK])
   assert.equal(s1.status, 0)
   assert.match(s1.stdout, /选道自检/, '首进含自检段')
-  const s2 = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+  const s2 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK])
   assert.equal(s2.status, 0)
   assert.match(s2.stdout, /恢复简报/, '重入走恢复简报')
   assert.ok(!/选道自检/.test(s2.stdout), 'resume 输出不含自检段')
@@ -148,7 +148,7 @@ test('② resume 路径：重入恢复简报不含自检段', () => {
 test('③ 清晰度门 exit 2 文案逐字保留（--input 缺失两选一）', () => {
   const { cwd } = makeRepo()
   const change = '2026-09-01-fcp-gate'
-  const s = cli(cwd, ['flow', 'start', '--change', change])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(s.status, 2, 'exit 2 保留')
   const expected = [
     `❓ 需求不够清晰（--input 缺失）——轻量跑道假定输入已含决策，两选一：`,
@@ -168,7 +168,7 @@ test('④ 端到端：正常轻量变更收口不再因 tasks 改写率落标记
   const { cwd } = makeRepo()
   const c1 = '2026-09-01-fcp-loop'
   // 三条成功标准（种子镜像面——tasks 改写率的分母是正文行）
-  const s1 = cli(cwd, ['flow', 'start', '--change', c1, '--input', '加一组文件并分别补齐测试\n成功标准：\n- work-a.txt 生成且全绿\n- work-b.txt 生成且全绿\n- work-c.txt 生成且全绿', '--no-review'])
+  const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', c1, '--input', '加一组文件并分别补齐测试\n成功标准：\n- work-a.txt 生成且全绿\n- work-b.txt 生成且全绿\n- work-c.txt 生成且全绿', '--no-review'])
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   // 干活：非代码文件（测试门 skip 保持轻量）
   writeFileSync(join(cwd, 'work.txt'), 'done\n')
@@ -200,7 +200,7 @@ test('④ 端到端：正常轻量变更收口不再因 tasks 改写率落标记
   assert.ok(!existsSync(markPath), '正常改写形态不再落标记（tasks 改写率判定退役）')
   assert.ok(!s2.stderr.includes('route-hindsight 标记'), 'done 输出无标记 warn')
   // 下次 start（新变更）不被同意门拦——连续正常轻量变更零误拦（用户痛点回归锚）
-  const s3 = cli(cwd, ['flow', 'start', '--change', '2026-09-01-fcp-loop-next', '--input', INPUT_OK])
+  const s3 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-fcp-loop-next', '--input', INPUT_OK])
   assert.equal(s3.status, 0, '无标记 → start 直过（不被同意门拦）')
   assert.ok(!((s3.stdout + s3.stderr).includes('预段选道同意门')), '无门文案')
   rmSync(cwd, { recursive: true, force: true })

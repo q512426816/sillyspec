@@ -50,7 +50,7 @@ const INPUT_OK = '红线前置夹具行为对齐校验\n成功标准：\n- work.
 
 test('① 新建横幅：红线块先于书写面细则且首条钉死勿改写', () => {
   const { cwd } = makeRepo()
-  const s = cli(cwd, ['flow', 'start', '--change', CHANGE, '--input', INPUT_OK])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE, '--input', INPUT_OK])
   assert.equal(s.status, 0, `flow start 失败: ${s.stdout}\n${s.stderr}`)
   const out = s.stdout
   const redlineIdx = out.indexOf('🚫 收口拒收红线')
@@ -68,9 +68,9 @@ test('① 新建横幅：红线块先于书写面细则且首条钉死勿改写'
 
 test('② 重入恢复简报：红线重申行在场', () => {
   const { cwd } = makeRepo()
-  const s1 = cli(cwd, ['flow', 'start', '--change', CHANGE, '--input', INPUT_OK])
+  const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE, '--input', INPUT_OK])
   assert.equal(s1.status, 0, `首进失败: ${s1.stdout}\n${s1.stderr}`)
-  const s2 = cli(cwd, ['flow', 'start', '--change', CHANGE])
+  const s2 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE])
   assert.equal(s2.status, 0, `重入失败: ${s2.stdout}\n${s2.stderr}`)
   const out2 = s2.stdout
   assert.match(out2, /恢复简报/, '重入走恢复简报路径')

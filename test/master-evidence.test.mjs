@@ -2614,3 +2614,45 @@ test('C-E29 Wave 10 冒烟证据真实性（D-019@v1）：runSmokeEvidence 记�
     assert.match(missErr.message, /不可读|exit=[1-9]/, missErr.message)
   } finally { H.cleanupRepo(repo) }
 })
+
+// ============ 九次复核返修（2026-12-19，2026-12-18-thin-flow-doc-protocol）============
+
+test('C-E-终裁先于注销（P1-1）：受管子包评审终裁失败保持 active 不注销，恢复后终裁成功再注销', async () => {
+  const specBase = tmpSpec()
+  try {
+    const p = nextParent()
+    const dir = '2026-12-15-child-a'
+    await setupActiveParent(specBase, [dir], p)
+    const src = join(specBase, 'changes', dir)
+    const dest = join(specBase, 'changes', 'archive', dir)
+    writeFileSync(join(src, 'flow-state.yaml'), 'tier: thin\nsubsteps:\n  artifacts: done\n  contract: done\n  acceptance: done\n  ledger: done\n  patch: done\n  review: done\n  probes: done\n  distill: done\n')
+    writeFileSync(join(src, 'close-receipt.md'), '# 回执\n')
+    writeFileSync(join(src, 'change-patch.json'), JSON.stringify({ files: [] }) + '\n')
+    // 已确认证据快照 + 被污染的 review.json（触发终裁隔离路径）
+    const confirmed = JSON.stringify({ verdict: 'PASS', reviewer: 'confirmed' }, null, 2)
+    const sha = createHash('sha256').update(confirmed.replace(/\r\n/g, '\n'), 'utf8').digest('hex')
+    writeFileSync(join(src, 'review-evidence.json'), confirmed)
+    writeFileSync(join(src, 'review.json'), JSON.stringify({ verdict: 'FAIL', findings: [{ severity: 'P1' }] }, null, 2))
+    const round = issueChildDeliveryRound({ childDir: src, specBase, project: P, parentId: p, childId: 'c-1' })
+    const evidence = { raw: confirmed, sha256: sha }
+    // 终裁失败（注入隔离 EPERM）：目录已搬迁但不得注销（保持 active，不发布终态）
+    const pm1 = { unregistered: [], unregisterChange(cwd, name) { this.unregistered.push(name) }, archiveStepNamesForArchive() { return null } }
+    process.env.SILLYSPEC_TEST_FAULT_INJECT = 'late-quarantine-eperm'
+    try {
+      await assert.rejects(
+        () => verifyAndExecuteProtectedArchive({ pm: pm1, cwd: specBase, specBase, changeName: dir, srcDir: src, destDir: dest, archiveCtx: { parentId: p, childId: 'c-1', deliveryRoundId: round.deliveryRoundId }, finalizeEvidence: evidence }),
+        (e) => e instanceof ArchiveGuardError && e.code === 'archive_finalize_failed'
+      )
+    } finally { delete process.env.SILLYSPEC_TEST_FAULT_INJECT }
+    assert.deepEqual(pm1.unregistered, [], '终裁失败不得注销（change 保持 active，不错误发布终态）')
+    assert.equal(existsSync(dest), true, '目录已搬迁（待终裁可恢复态）')
+    assert.equal(existsSync(src), false)
+    // 恢复（不注入）：终裁成功后才注销，归档证据来自可信快照
+    const pm2 = { unregistered: [], unregisterChange(cwd, name) { this.unregistered.push(name) }, archiveStepNamesForArchive() { return null } }
+    const r2 = await verifyAndExecuteProtectedArchive({ pm: pm2, cwd: specBase, specBase, changeName: dir, srcDir: src, destDir: dest, archivedDir: dest, selfHeal: true, archiveCtx: { parentId: p, childId: 'c-1', deliveryRoundId: round.deliveryRoundId }, finalizeEvidence: evidence })
+    assert.equal(r2.healed, true)
+    assert.deepEqual(pm2.unregistered, [dir], '恢复终裁成功后注销')
+    assert.equal(readFileSync(join(dest, 'review.json'), 'utf8'), confirmed, '归档 review.json 来自可信快照')
+    assert.ok(readdirSync(dest).some((f) => f.startsWith('review.json.late-')), '污染件隔离留痕')
+  } finally { rmSync(specBase, { recursive: true, force: true }) }
+})

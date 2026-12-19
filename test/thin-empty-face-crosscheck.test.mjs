@@ -107,7 +107,7 @@ test('空面+声明清单裸写仓目录前缀 → 阻断：三处置+三种正�
   const change = '2026-10-13-tefc-prefix'
   const specBase = join(cwd, '.sillyspec')
   try {
-    const s1 = cli(cwd, ['flow', 'start', '--change', change, '--input', '跨仓前缀形态命中注册仓\n成功标准：\n- 空面门阻断并点名', '--autopilot'])
+    const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '跨仓前缀形态命中注册仓\n成功标准：\n- 空面门阻断并点名', '--autopilot'])
     assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
     fillDocs(specBase, change, FLIST_TABLE(['libx/src/routes/X.js']))
     tickTasks(specBase, cwd, change)
@@ -134,7 +134,7 @@ test('空面+仓根相对路径（首段不命中注册仓）→ 仍点名阻断
   const change = '2026-10-13-tefc-blind'
   const specBase = join(cwd, '.sillyspec')
   try {
-    cli(cwd, ['flow', 'start', '--change', change, '--input', '盲区形态主仓缺文件点名\n成功标准：\n- 主仓不存在即点名', '--autopilot'])
+    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '盲区形态主仓缺文件点名\n成功标准：\n- 主仓不存在即点名', '--autopilot'])
     fillDocs(specBase, change, FLIST_TABLE(['src/routes/X.js']))
     tickTasks(specBase, cwd, change)
     const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
@@ -153,7 +153,7 @@ test('非空面：未标注跨仓声明仍出防呆告警且不阻断（零回�
   const change = '2026-10-13-tefc-nonempty'
   const specBase = join(cwd, '.sillyspec')
   try {
-    cli(cwd, ['flow', 'start', '--change', change, '--input', '非空面回归不触发跨仓门\n成功标准：\n- 告警在场收口通过', '--autopilot'])
+    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '非空面回归不触发跨仓门\n成功标准：\n- 告警在场收口通过', '--autopilot'])
     writeFileSync(join(cwd, 'work.txt'), 'done\n')
     git(cwd, ['add', 'work.txt'])
     git(cwd, ['commit', '-q', '-m', `work (${change}) (task-01)`])
@@ -177,7 +177,7 @@ test('--accept-empty-face：签收放行 + flow-state 持久化 + 无 flag 重�
   const change = '2026-10-13-tefc-signoff'
   const specBase = join(cwd, '.sillyspec')
   try {
-    cli(cwd, ['flow', 'start', '--change', change, '--input', '签收形态放行持久化留痕\n成功标准：\n- 签收留痕免重拦', '--autopilot'])
+    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '签收形态放行持久化留痕\n成功标准：\n- 签收留痕免重拦', '--autopilot'])
     fillDocs(specBase, change, FLIST_TABLE(['libx/src/routes/X.js']))
     tickTasks(specBase, cwd, change)
     // 首跑无 flag：阻断在 patch
@@ -212,7 +212,7 @@ test('纯跨仓规范标注空面：不阻断，出空面跨仓冻结缺口 advi
   const change = '2026-10-13-tefc-marked'
   const specBase = join(cwd, '.sillyspec')
   try {
-    cli(cwd, ['flow', 'start', '--change', change, '--input', '纯跨仓规范标注不阻断面\n成功标准：\n- advisory 不阻断', '--autopilot'])
+    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '纯跨仓规范标注不阻断面\n成功标准：\n- advisory 不阻断', '--autopilot'])
     fillDocs(specBase, change, ['## 文件变更清单', '', '### libx', '', '- src/routes/X.js'].join('\n'))
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
@@ -232,7 +232,7 @@ test('空面 + 清单用「## libx 仓变更」h2 段头 → 识别为规范标�
   const change = '2026-10-13-tefc-h2hdr'
   const specBase = join(cwd, '.sillyspec')
   try {
-    cli(cwd, ['flow', 'start', '--change', change, '--input', 'h2 段头形态识别为规范标注\n成功标准：\n- 段头识别不阻断', '--autopilot'])
+    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', 'h2 段头形态识别为规范标注\n成功标准：\n- 段头识别不阻断', '--autopilot'])
     fillDocs(specBase, change, ['## 文件变更清单', '', '## libx 仓变更', '', '| 操作 | 路径 | 说明 |', '|---|---|---|', '| 修改 | src/routes/X.js | 交付 |'].join('\n'))
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
@@ -256,7 +256,7 @@ test('空面 + 跨仓规范标注且跨仓有交付 → JSON-only 跨仓冻结',
   const change = '2026-10-19-tefc-xrepo-freeze'
   const specBase = join(cwd, '.sillyspec')
   try {
-    const s1 = cli(cwd, ['flow', 'start', '--change', change, '--input', '空面跨仓冻结落 JSON 留档\n成功标准：\n- repos 内有 patch 正文', '--autopilot'])
+    const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '空面跨仓冻结落 JSON 留档\n成功标准：\n- repos 内有 patch 正文', '--autopilot'])
     assert.equal(s1.status, 0, `start: ${s1.stderr}`)
     assert.ok(lib, '跨仓仓路径在场')
     // 跨仓两笔交付：一笔提交（带变更名 token）+ 一笔工作树未提交
@@ -314,12 +314,12 @@ test('flow start 横幅：注册仓非空出跨仓写法行；为空零该行', 
   const withRepos = makeRepo({ repos: true })
   const noRepos = makeRepo()
   try {
-    const s1 = cli(withRepos, ['flow', 'start', '--change', '2026-10-13-tefc-banner1', '--input', '横幅两态跨仓写法行对齐\n成功标准：\n- 跨仓行在场', '--autopilot'])
+    const s1 = cli(withRepos, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-13-tefc-banner1', '--input', '横幅两态跨仓写法行对齐\n成功标准：\n- 跨仓行在场', '--autopilot'])
     assert.equal(s1.status, 0)
     assert.match(s1.stdout, /跨仓交付/, '跨仓写法行在场')
     assert.match(s1.stdout, /## <注册key> 仓变更/, '段头写法在场')
     assert.match(s1.stdout, /local\.yaml repos/, 'key 来源指明')
-    const s2 = cli(noRepos, ['flow', 'start', '--change', '2026-10-13-tefc-banner2', '--input', '横幅两态跨仓写法行对齐\n成功标准：\n- 无跨仓行', '--autopilot'])
+    const s2 = cli(noRepos, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-13-tefc-banner2', '--input', '横幅两态跨仓写法行对齐\n成功标准：\n- 无跨仓行', '--autopilot'])
     assert.equal(s2.status, 0)
     assert.doesNotMatch(s2.stdout, /跨仓交付/, '无注册仓时零跨仓行')
   } finally {
@@ -336,7 +336,7 @@ test('无清单段 + 注册跨仓有交付 → 窗口探测点名（advisory 不
   const change = '2026-10-19-tefc-probe-hit'
   const specBase = join(cwd, '.sillyspec')
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', '未标注跨仓探测点名告警\n成功标准：\n- 点名不阻断', '--autopilot']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '未标注跨仓探测点名告警\n成功标准：\n- 点名不阻断', '--autopilot']).status, 0)
     writeFileSync(join(lib, 'impl.txt'), 'impl\n')
     git(lib, ['add', 'impl.txt'])
     git(lib, ['commit', '-qm', `feat: 实现 (${change})`])
@@ -362,7 +362,7 @@ test('注册跨仓仅外来未提交脏改动 → 探测零输出（attribution 
   const change = '2026-12-11-tefc-probe-foreign-only'
   const specBase = join(cwd, '.sillyspec')
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', '外来脏改动探测零输出\n成功标准：\n- 不点名无关仓', '--autopilot']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '外来脏改动探测零输出\n成功标准：\n- 不点名无关仓', '--autopilot']).status, 0)
     // 他侧未提交脏文件：无带变更名提交（零 token 命中）——不构成交付证据
     writeFileSync(join(lib, 'foreign-dirty.txt'), 'foreign\n')
     fillDocs(specBase, change) // 刻意不写文件变更清单
@@ -383,7 +383,7 @@ test('无清单段 + 注册跨仓零改动 → 探测零输出', () => {
   const change = '2026-10-19-tefc-probe-quiet'
   const specBase = join(cwd, '.sillyspec')
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', '零改动探测保持零输出\n成功标准：\n- 无告警', '--autopilot']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '零改动探测保持零输出\n成功标准：\n- 无告警', '--autopilot']).status, 0)
     fillDocs(specBase, change)
     tickTasks(specBase, cwd, change)
     writeReviewFixture(specBase, cwd, change)
@@ -403,7 +403,7 @@ test('e2e：.claude/ 与 CLAUDE.md 剔除，正常源码保留', () => {
   const change = '2026-10-19-tefc-tool-filter'
   const specBase = join(cwd, '.sillyspec')
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', '工具治理模板不入冻结面\n成功标准：\n- 模板剔除源码保留', '--autopilot']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '工具治理模板不入冻结面\n成功标准：\n- 模板剔除源码保留', '--autopilot']).status, 0)
     mkdirSync(join(cwd, 'src'), { recursive: true })
     mkdirSync(join(cwd, '.claude', 'skills', 'x'), { recursive: true })
     writeFileSync(join(cwd, '.claude', 'skills', 'x', 'SKILL.md'), '# template\n')
@@ -436,7 +436,7 @@ test('NEW: 前缀新建声明（已提交在盘）→ 零跨仓嫌疑告警 + �
   const change = '2026-10-24-npa-fix'
   const specBase = join(cwd, '.sillyspec')
   try {
-    const s1 = cli(cwd, ['flow', 'start', '--change', change, '--input', 'NEW 前缀声明不误判跨仓\n成功标准：\n- 零嫌疑告警归档通过', '--autopilot'])
+    const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', 'NEW 前缀声明不误判跨仓\n成功标准：\n- 零嫌疑告警归档通过', '--autopilot'])
     assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
     mkdirSync(join(cwd, 'src', 'newmod'), { recursive: true })
     writeFileSync(join(cwd, 'src', 'newmod', 'helper.js'), 'export const h = 1\n')
@@ -473,7 +473,7 @@ test('增量复审：resolved P1 + verdict PASS → 收口通过；open P1（显
       [cwdA, changeA, specA, [{ severity: 'P1', status: 'resolved', title: '已修复项', evidence: 'e', location: 'l' }], 0, null],
       [cwdB, changeB, specB, [{ severity: 'P1', status: 'open', title: '开放项', evidence: 'e', location: 'l' }], null, /开放 P1 发现 1 项/],
     ]) {
-      const s1 = cli(cwd, ['flow', 'start', '--change', change, '--input', '增量复审 status 语义\n成功标准：\n- resolved 不拦 open 拦', '--autopilot'])
+      const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '增量复审 status 语义\n成功标准：\n- resolved 不拦 open 拦', '--autopilot'])
       assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
       writeFileSync(join(cwd, 'work.txt'), 'done\n')
       git(cwd, ['add', 'work.txt'])

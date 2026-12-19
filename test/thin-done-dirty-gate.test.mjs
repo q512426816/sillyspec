@@ -45,7 +45,7 @@ function setupThinChange(cwd, cn, { leaveDirty = false } = {}) {
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
   // --no-review 在 start 落 flow-state（reviewForce 一票豁免；done 时传无效）——sampleBucket
   // 按变更名确定性哈希（1/4 桶），不钉会出现「夹具名决定要不要评审」的假红（dg-freeze 落桶实证）
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--no-review', '--input', 'dirty 门 e2e\n\n成功标准：\n- 收口门行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--no-review', '--input', 'dirty 门 e2e\n\n成功标准：\n- 收口门行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')

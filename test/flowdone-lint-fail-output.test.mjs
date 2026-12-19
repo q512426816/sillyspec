@@ -62,7 +62,7 @@ test('② e2e：flow done lint 门 FAIL 输出 lint 命令/尾部/失败文件�
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const cn = '2026-10-03-lint-fail-x'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--input', 'lint 失败输出可见性\n\n成功标准：\n- lint 门红时输出含命令与尾部', '--no-review'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', 'lint 失败输出可见性\n\n成功标准：\n- lint 门红时输出含命令与尾部', '--no-review'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   // 填槽 + 干活提交（task token 进 subject 过哨兵；交付 src/ 代码文件才起 test+lint 门——
   // 非代码文件不触门，test/lint 双 — 是首轮假绿的根因）

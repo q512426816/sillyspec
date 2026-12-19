@@ -28,7 +28,7 @@ console.log('--- FR-01 归档同名 flow start 拒收收编 ---')
   writeFileSync(join(live, 'design.md'), '# 设计\n')
   // 归档目录在场（= 该变更已归档）
   mkdirSync(join(cwd, '.sillyspec', 'changes', 'archive', name), { recursive: true })
-  const r = runCLI(['--dir', cwd, 'flow', 'start', '--change', name], { cwd })
+  const r = runCLI(['--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', name], { cwd })
   assert(r.status === 2, `归档同名 exit 2（实际 ${r.status}，尾：${r.combined.slice(-160)}）`)
   assert(r.combined.includes('已归档'), 'FR-01 报错点名「已归档」')
   assert(!existsSync(join(live, 'flow-state.yaml')), 'FR-01 未写 flow-state（不收编、不覆盖锚点）')
@@ -43,7 +43,7 @@ console.log('\n--- FR-01 回归：真头脑风暴预段照常收编（无归档�
   mkdirSync(live, { recursive: true })
   writeFileSync(join(live, 'proposal.md'), '# 提案\n\n## 成功标准\n- 行为 Y\n')
   writeFileSync(join(live, 'design.md'), '# 设计\n完整设计\n')
-  const r = runCLI(['--dir', cwd, 'flow', 'start', '--change', name], { cwd })
+  const r = runCLI(['--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', name], { cwd })
   assert(r.status === 0, `真预段收编 exit 0（实际 ${r.status}，尾：${r.combined.slice(-160)}）`)
   assert(existsSync(join(live, 'flow-state.yaml')), 'FR-01 真预段正常写 flow-state')
 }
@@ -53,7 +53,7 @@ console.log('\n--- FR-02 未知 flag 输出提示 ---')
   const { cwd } = makeRepo('frob-flag-')
   initSpec(cwd)
   const name = '2026-11-01-flag-demo'
-  const r = runCLI(['--dir', cwd, 'flow', 'start', '--change', name, '--turboo', '--input', INPUT], { cwd })
+  const r = runCLI(['--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', name, '--turboo', '--input', INPUT], { cwd })
   assert(r.combined.includes('未识别的 flow 参数'), 'FR-02 输出「未识别的 flow 参数」warning')
   assert(r.combined.includes('--turboo'), 'FR-02 warning 列出拼错的 --turboo')
   assert(r.status === 0, `FR-02 warning 不阻断（exit 0，实际 ${r.status}）`)
@@ -64,7 +64,7 @@ console.log('\n--- FR-02 回归：合法 flag 零误报 ---')
   const { cwd } = makeRepo('frob-okflag-')
   initSpec(cwd)
   const name = '2026-11-01-ok-flag'
-  const r = runCLI(['--dir', cwd, 'flow', 'start', '--change', name, '--turbo', '--input', INPUT], { cwd })
+  const r = runCLI(['--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', name, '--turbo', '--input', INPUT], { cwd })
   assert(!r.combined.includes('未识别的 flow 参数'), 'FR-02 合法 --turbo 不触发误报')
 }
 

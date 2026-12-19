@@ -66,7 +66,7 @@ function setupThinModuleChange(cwd, cn, { deliverDir = 'src/newdir', sidecar = f
   writeFileSync(join(cwd, 'base.txt'), 'base\n')
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--no-review', '--input', '模块门三态收口链 e2e\n\n成功标准：\n- 收口门行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--no-review', '--input', '模块门三态收口链 e2e\n\n成功标准：\n- 收口门行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
@@ -309,7 +309,7 @@ test('FR-03 注入：behind>0 出欠账事实行 / 空债零输出', () => {
   run(['add', '.']); run(['commit', '-q', '-m', 'advance src'])
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
   try {
-    const s = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', '2026-10-12-mg-debt', '--autopilot', '--no-review', '--input', '改 src/core/a.js 的行为\n\n成功标准：\n- 注入面出现欠账'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+    const s = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-12-mg-debt', '--autopilot', '--no-review', '--input', '改 src/core/a.js 的行为\n\n成功标准：\n- 注入面出现欠账'], { cwd, encoding: 'utf8', timeout: 120_000, env })
     assert.equal(s.status, 0, '注入异常不阻断 start（fail-open）')
     const out = s.stdout + s.stderr
     assert.ok(out.includes('模块卡欠账'), `behind>0 应出欠账块（尾部 ${out.split('\n').slice(-12).join(' | ')}）`)
@@ -327,7 +327,7 @@ test('FR-03 注入：behind>0 出欠账事实行 / 空债零输出', () => {
   writeFileSync(join(cwd2, 'src', 'core', 'a.js'), 'export const a = 1\n')
   run2(['add', '.']); run2(['commit', '-q', '-m', 'base'])
   try {
-    const s = spawnSync(process.execPath, [CLI, '--dir', cwd2, 'flow', 'start', '--change', '2026-10-12-mg-nodebt', '--autopilot', '--no-review', '--input', '改 src/core/a.js 的行为\n\n成功标准：\n- 空债零输出'], { cwd: cwd2, encoding: 'utf8', timeout: 120_000, env })
+    const s = spawnSync(process.execPath, [CLI, '--dir', cwd2, 'flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-12-mg-nodebt', '--autopilot', '--no-review', '--input', '改 src/core/a.js 的行为\n\n成功标准：\n- 空债零输出'], { cwd: cwd2, encoding: 'utf8', timeout: 120_000, env })
     assert.equal(s.status, 0)
     assert.ok(!(s.stdout + s.stderr).includes('模块卡欠账'), 'behind=0 不出欠账块')
   } finally { rmSync(cwd2, { recursive: true, force: true, maxRetries: 3 }) }

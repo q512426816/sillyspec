@@ -547,3 +547,50 @@ test('classifyReviewNeed：交付边界载体在场强制最低 L1（不被 --no
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+// ── v3 并发四问逐行判定与 effective 分支（2026-12-18-thin-flow-doc-protocol task-03）──
+test('classifyReviewNeed：首行不适用+后续实质行判升档；纯整节不适用仍豁免（v1/v2/v3）', () => {
+  const mixedV2 = [
+    '# 设计记录', '## 做法概述', '做点事', '## 接口契约', '无接口变更',
+    '## 边界与并发（盲维四问——每问必答，答不了即设计缺口）',
+    '1. 乱序/迟到到达：输入或事件乱序时，本设计的假设还成立吗？',
+    '2. 并发写：两个执行体同时操作同一数据/文件会发生什么？',
+    '3. 切换/生命周期：会话、请求或变更中途切换/中断时状态是否安全？',
+    '4. 作用域：跨工作区/跨仓/多实例时数据会不会串台？',
+    '不适用：无并发面',
+    '实际存在并发写需要加锁处理',
+    '## 风险与死路', '无', '## 入口与边界', '| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |', '|---|---|---|---|---|', '| a | b | 高 | c | d |',
+  ].join('\n')
+  {
+    const { root, changeDir } = makeChangeDir(mixedV2, '# 需求\n普通\n')
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'mixed-v2' })
+    assert.equal(t.required, true, '首行不适用+后续实质行应升档')
+    rmSync(root, { recursive: true, force: true })
+  }
+  const naOnlyV2 = mixedV2.replace('不适用：无并发面\n实际存在并发写需要加锁处理', '不适用：无并发面')
+  {
+    const { root, changeDir } = makeChangeDir(naOnlyV2, '# 需求\n普通\n')
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'na-v2' })
+    assert.ok(!t.reasons.some((r) => r.includes('盲维四问有实质作答')), '纯整节不适用仍豁免')
+    rmSync(root, { recursive: true, force: true })
+  }
+  // v3：自判全不相关 + 混合作答在场仍升档
+  const v3Mixed = [
+    '---', '# 设计记录', '## 做法概述', '做点事', '## 风险自判', '全部不相关：纯文案', '## 文件变更清单',
+    '| 操作 | 文件路径 | 说明 |', '|---|---|---|', '| 修改 | src/x.js | x |',
+    '## 边界与并发（盲维四问——每问必答，答不了即设计缺口）',
+    '1. 乱序/迟到到达：输入或事件乱序时，本设计的假设还成立吗？',
+    '不适用：无并发', '实际有并发风险',
+  ].join('\n')
+  {
+    const root = mkdtempSync(join(tmpdir(), 'frv-v3-'))
+    const changeDir = join(root, 'changes', 'c-v3')
+    mkdirSync(changeDir, { recursive: true })
+    writeFileSync(join(changeDir, 'design.md'), v3Mixed)
+    writeFileSync(join(changeDir, 'flow-state.yaml'), 'doc_protocol: v3\nrisk_recheck:\n  supplemented: []\n')
+    const t = classifyReviewNeed({ changeDir, patchText: '', change: 'v3-mixed', st: { doc_protocol: 'v3', risk_recheck: { supplemented: [] } } })
+    assert.equal(t.required, true)
+    assert.ok(t.reasons.some((r) => r.includes('盲维四问有实质作答')))
+    rmSync(root, { recursive: true, force: true })
+  }
+})

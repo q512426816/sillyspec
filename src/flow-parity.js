@@ -265,7 +265,7 @@ export function renderThinDocsDebt({ specBase, projectRoot, changedFiles } = {})
 /**
  * verify-result 机器回执（归档前合成，随变更目录留档）。
  */
-export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt }) {
+export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null }) {
   const sha = patchMeta && patchMeta.patchSha256 ? patchMeta.patchSha256.slice(0, 12) : null
   // 空面跨仓冻结（2026-10-19-thin-empty-face-cross-repo-freeze）：JSON-only 留档没有顶级
   // patchSha256，但 scopeAudit.repos[] 内有跨仓 patch 正文——回执须如实报「跨仓 N 仓」，
@@ -278,10 +278,12 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
     : repoFrozen.length > 0
       ? `跨仓 ${repoFrozen.length} 仓（diff 见 change-patch.json scopeAudit.repos[]；主仓面为空）`
       : '（无冻结件）'
+  // 评审证据摘要（七次复核返修）：收据结论与 review_binding、最终归档 review.json 同源于
+  // 已确认快照——摘要锚定快照内容，冻结后投递面被覆盖不改变收据证据。
   const reviewLine = review
     ? review.verdict === 'exempt'
       ? '豁免（低风险证据齐全' + (review.sampled ? '' : '') + '）'
-      : `${review.verdict}（reviewer 见 review.json${Number.isFinite(review.findingsP1) ? `，P1 ${review.findingsP1}` : ''}）`
+      : `${review.verdict}（reviewer 见 review.json${Number.isFinite(review.findingsP1) ? `，P1 ${review.findingsP1}` : ''}${reviewEvidenceSha256 ? `；已确认证据快照 sha256 ${String(reviewEvidenceSha256).slice(0, 12)}…（review-evidence.json）` : ''}）`
     : '—'
   const headNote = head && baseline && head === baseline
     ? '（等于基线——交付代码尚未提交，冻结面以交付留档实际内容为准：change.patch 或 change-patch.json repos[]）'

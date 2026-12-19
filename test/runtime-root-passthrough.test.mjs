@@ -30,7 +30,7 @@ test('R1 flow start/approve 与 --runtime-root 同源（ledger 不在 specBase/.
   const runtimeRoot = join(cwd, 'rt-x')
   const change = '2026-11-30-rt-pass'
   writeFileSync(join(specBase, 'local.yaml'), '# test fixture\n')
-  const start = cli(cwd, ['flow', 'start', '--change', change, '--runtime-root', runtimeRoot, '--no-review', '--autopilot', '--title', '运行根透传的回归演练验证', '--input', '运行根透传的回归演练验证\n\n成功标准：\n- ledger 落在指定 runtime root\n- approve 同源读取'])
+  const start = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--runtime-root', runtimeRoot, '--no-review', '--autopilot', '--title', '运行根透传的回归演练验证', '--input', '运行根透传的回归演练验证\n\n成功标准：\n- ledger 落在指定 runtime root\n- approve 同源读取'])
   assert.equal(start.status, 0, `flow start 应成功：${start.stdout}\n${start.stderr}`)
   const ledgerInRt = join(runtimeRoot, 'state', `draft-ledger-${change}.json`)
   assert.ok(existsSync(ledgerInRt), `draft-ledger 应落 --runtime-root（实际查找 ${ledgerInRt}）`)

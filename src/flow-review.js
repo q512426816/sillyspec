@@ -19,6 +19,9 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DESIGN_QUESTIONS as DESIGN_QUESTIONS_FALLBACK } from './flow-draft.js'
+import { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE } from './risk-signals.js'
+import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } from './risk-triage.js'
+export { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE } from './risk-signals.js'
 
 /** 高危交付语义承诺词（一票升级）。2026-09-25-platform-feedback-batch2 D 收敛：移除「幂等」
  * （实现手段非交付语义，由 diff 原语面覆盖）；保留的七个词均为面向用户的交付语义承诺。 */
@@ -59,19 +62,11 @@ function stripNegatedCrosstalk(text) {
   return t.replace(NEGATED_CROSSTALK_RE, '〔已消解〕')
 }
 
-/** 交付 diff 危险原语（物证面）。cursor 收窄（2026-10-06-litest-p1-fixes 实测：原 \bcursor\b
- * 意图抓 DB 游标，却撞上本仓 harness 名 cursor——纯文案变更因测试断言 includes('cursor')
- * 被判危险原语起子代理评审）：只认 DB-API 方法调用 conn.cursor() 与分页协议词 next_cursor
- * 用法形态；纯名词 cursor / cursor-agent / detectCursor（本仓既有词汇）不命中。 */
-const PRIMITIVE_RE = /asyncio\.(?:Lock|Event|Queue|gather)|threading\.|with_for_update|IntegrityError|ON CONFLICT|AbortSignal|AbortController|signal\.abort|\.rollback\(|since=|\.cursor\(|\bnext_cursor\b/i
-
 /** 豁免抽查采样：确定性哈希 1/4 定额（SALT 防碰巧连坐，调表需同步核对既有夹具零碰撞）。 */
 const SAMPLE_SALT = 7
 
 // ── 三档判定与机械筛（2026-12-04-review-pipeline-tiers）──
-// 不可逆面 = 迁移/DDL/权限鉴权/删除/加密。只认高置信通用证据，不枚举具体项目/框架。
-const IRREVERSIBLE_PATH_RE = /(^|\/)(migrations?|alembic|ddl|auth|permissions?|acl|rbac|security|crypto|secrets?)(\/|\.|$)/i
-const IRREVERSIBLE_DDL_RE = /\b(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|DROP\s+COLUMN|GRANT\s+|REVOKE\s+)/i
+// 不可逆面信号词表已迁至 risk-signals.js（Layer 0 叶），本模块 import 后 re-export。
 // 非代码面（L0 机械筛）：文档、测试、锁文件、生成物。`.sillyspec/` 为流程治理面。
 const NONCODE_PATH_RE = /^(?:docs\/|test\/|tests\/|__tests__\/|\.sillyspec\/|dist\/|build\/)|(?:\.md$|\.test\.[^/]+$|\.spec\.[^/]+$|\.lock$|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$|\.min\.js$)/i
 
@@ -179,15 +174,64 @@ function readSlotAnswer(text, markerRe) {
  * 2026-10-19-approve-gate-tick-nudge FR-03 上移；判据与 flow status 原内联逻辑逐字一致：
  * v1 = 槽标记行后紧跟非空行的槽数 ≥3；v2 = DESIGN_QUESTIONS 四节实质作答（问题行剥离）≥3）。
  */
-export function designSectionsFilled(dText) {
+export function designSectionsFilled(dText, { st } = {}) {
   const text = String(dText || '').replace(/\r\n/g, '\n')
   if (!text) return false
   if (/<!--AGENT:槽\d+/.test(text)) {
     return Array.from(text.matchAll(/<!--AGENT:槽\d+[^\n]*-->\n(\S)/g)).length >= 3
   }
+  const isV3 = st?.doc_protocol === 'v3' || (st == null && /^##\s+风险自判/m.test(text))
+  if (isV3) {
+    const triage = parseRiskTriage(text)
+    if (triage.invalid.length > 0 || triage.missing.length > 0) return false
+    const approach = readV2SectionAnswer(text, DESIGN_QUESTIONS_FALLBACK.sections[0].heading, DESIGN_QUESTIONS_FALLBACK)
+    if (!approach) return false
+    const eff = computeEffectiveRelevant({ triage, supplemented: st?.risk_recheck?.supplemented || [] })
+    for (const key of eff) {
+      const dim = RISK_DIMENSIONS.find((d) => d.key === key)
+      const sec = DESIGN_QUESTIONS_FALLBACK.sections.find((s) => s.key === key)
+      if (!dim || !sec) return false
+      const ans = readV2SectionAnswer(text, sec.heading, DESIGN_QUESTIONS_FALLBACK)
+      if (!ans) return false
+    }
+    return true
+  }
   try {
     return DESIGN_QUESTIONS_FALLBACK.sections.filter((s) => readV2SectionAnswer(text, s.heading, DESIGN_QUESTIONS_FALLBACK)).length >= 3
   } catch { return false }
+}
+
+function readFlowStateSafe(changeDir) {
+  try {
+    const p = join(changeDir, 'flow-state.yaml')
+    if (!existsSync(p)) return null
+    return readFileSync(p, 'utf8')
+  } catch { return null }
+}
+
+function stateDocProtocol(changeDir, st) {
+  if (st && typeof st === 'object' && st.doc_protocol) return st.doc_protocol
+  const raw = readFlowStateSafe(changeDir)
+  if (!raw) return null
+  const m = raw.match(/^doc_protocol\s*:\s*['"]?(v\d+)['"]?\s*$/m)
+  return m ? m[1] : null
+}
+
+function stateSupplemented(changeDir, st) {
+  if (st && st.risk_recheck && Array.isArray(st.risk_recheck.supplemented)) return st.risk_recheck.supplemented
+  try {
+    const raw = readFlowStateSafe(changeDir)
+    if (!raw) return []
+    const block = raw.match(/risk_recheck:[\s\S]*?supplemented:\s*\[([^\]]*)\]/)
+    if (block) return block[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
+  } catch { /* fail-closed */ }
+  return []
+}
+
+function isNaAnswerOnly(answer) {
+  const lines = String(answer || '').split('\n').map((l) => l.trim()).filter(Boolean)
+  if (lines.length === 0) return false
+  return lines.every((l) => NA_ANSWER_RE.test(l))
 }
 
 /**
@@ -239,7 +283,7 @@ function stripV2QuestionLines(text) {
 /**
  * 危险证据定档。@returns {{required: boolean, reasons: string[], exemptEvidence: string[], sampled: boolean}}
  */
-export function classifyReviewNeed({ changeDir, input = '', patchText = null, editRatio = null, reviewForce = null, change = '' }) {
+export function classifyReviewNeed({ changeDir, input = '', patchText = null, editRatio = null, reviewForce = null, change = '', st = undefined }) {
   // 交付边界结构信号（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2）：纯文件存在性——
   // 变更目录在场 delivery-boundary.json 或 delivery-proposal.json 时强制最低进 L1（不落 L0 跳过、不被
   // --no-review 一票豁免）：已出现结构载体＝交付范围有取舍/拆分/复评，独立审查必须对照原始来源复核。
@@ -275,16 +319,32 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
   // ② 盲维四问作答：实质作答=风险面（adopted 无槽退化机制词扫描）
   try {
     const dText = readFileSync(join(changeDir, 'design.md'), 'utf8').replace(/\r\n/g, '\n')
-    if (/<!--\s*AGENT:槽3/.test(dText)) {
+    const proto = stateDocProtocol(changeDir, st)
+    if (proto === 'v3') {
+      const triage = parseRiskTriage(dText)
+      const supp = stateSupplemented(changeDir, st)
+      const eff = computeEffectiveRelevant({ triage, supplemented: supp })
+      const secB = DESIGN_QUESTIONS_FALLBACK.sections.find((s) => s.key === 'boundaries')
+      const boundaryPresent = dText.includes(`## ${secB.heading}`)
+      const answer = boundaryPresent ? readV2SectionAnswer(dText, secB.heading, DESIGN_QUESTIONS_FALLBACK) : ''
+      if (boundaryPresent && answer) {
+        if (isNaAnswerOnly(answer)) exemptEvidence.push('盲维四问自述不适用')
+        else reasons.push('盲维四问有实质作答（存在时序/并发/切换/作用域风险面）')
+      } else if (eff.includes('boundaries')) {
+        exemptEvidence.push('v3 边界维度相关但尚未展开（由 risk-recheck 补答门处理）')
+      } else {
+        exemptEvidence.push('v3 风险自判不相关且未展开边界节')
+      }
+    } else if (/<!--\s*AGENT:槽3/.test(dText)) {
       const answer = readSlotAnswer(dText, /^<!--\s*AGENT:槽3/)
       if (!answer) exemptEvidence.push('盲维四问未作答（将由槽位门拦收）')
-      else if (NA_ANSWER_RE.test(answer)) exemptEvidence.push('盲维四问自述不适用')
+      else if (isNaAnswerOnly(answer)) exemptEvidence.push('盲维四问自述不适用')
       else reasons.push('盲维四问有实质作答（存在时序/并发/切换/作用域风险面）')
     } else if (/^##\s*边界与并发/m.test(dText)) {
       // v2 纯 markdown（2026-10-04-thin-docs-v2）：边界节正文作答判定（同 v1 三态语义）
       const answer = readV2SectionAnswer(dText, DESIGN_QUESTIONS_FALLBACK.sections[2].heading, DESIGN_QUESTIONS_FALLBACK)
       if (!answer) exemptEvidence.push('盲维四问未作答（将由 v2 工件校验拦收）')
-      else if (NA_ANSWER_RE.test(answer)) exemptEvidence.push('盲维四问自述不适用')
+      else if (isNaAnswerOnly(answer)) exemptEvidence.push('盲维四问自述不适用')
       else reasons.push('盲维四问有实质作答（存在时序/并发/切换/作用域风险面）')
     } else if (MECHANISM_RE.test(dText)) {
       reasons.push('头脑风暴设计含并发/时序类机制词（adopted 扫描）')
@@ -520,9 +580,7 @@ export function isOpenFinding(f) {
  * findings[].status：可选字段（isOpenFinding 词表）——校验不拒绝未知值（展示面保留），
  * 阻断语义由调用方按 isOpenFinding 收敛（fail-closed）。
  */
-export function validateReviewJson(path) {
-  let raw
-  try { raw = readFileSync(path, 'utf8') } catch { return { ok: false, errors: [`review.json 不可读：${path}`], review: null } }
+export function validateReviewJsonText(raw) {
   let r
   try { r = JSON.parse(raw) } catch (e) { return { ok: false, errors: [`review.json 不是合法 JSON：${e.message}`], review: null } }
   const errors = []
@@ -564,6 +622,12 @@ export function validateReviewJson(path) {
   if (!r.reviewer || typeof r.reviewer !== 'string') errors.push('reviewer 缺失')
   if (errors.length > 0) return { ok: false, errors, review: null }
   return { ok: true, errors: [], review: r }
+}
+
+export function validateReviewJson(path) {
+  let raw
+  try { raw = readFileSync(path, 'utf8') } catch { return { ok: false, errors: [`review.json 不可读：${path}`], review: null } }
+  return validateReviewJsonText(raw)
 }
 
 /**

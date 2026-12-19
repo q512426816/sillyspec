@@ -61,7 +61,7 @@ function plantMark(cwd, change = '2026-09-01-prior-misroute') {
 test('① 拦：标记在场 + 全新 start 无声明 → exit 2 两选一，标记不消费', () => {
   const { cwd } = makeRepo()
   plantMark(cwd)
-  const s = cli(cwd, ['flow', 'start', '--change', '2026-10-01-pcg-blocked', '--input', INPUT_OK])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-01-pcg-blocked', '--input', INPUT_OK])
   assert.equal(s.status, 2, `应 exit 2，实得 ${s.status}: ${s.stdout}\n${s.stderr}`)
   const out = s.stdout + s.stderr
   assert.ok(out.includes('预段选道同意门'), '文案应含门名')
@@ -77,7 +77,7 @@ test('① 拦：标记在场 + 全新 start 无声明 → exit 2 两选一，标
 test('② 放：--no-prestage 声明 → status 0 + prestage_ack 留痕 + 标记消费', () => {
   const { cwd } = makeRepo()
   plantMark(cwd)
-  const s = cli(cwd, ['flow', 'start', '--change', '2026-10-01-pcg-acked', '--input', INPUT_OK, '--no-prestage'])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-01-pcg-acked', '--input', INPUT_OK, '--no-prestage'])
   assert.equal(s.status, 0, `start 失败: ${s.stderr}`)
   assert.ok(s.stdout.includes('--no-prestage 声明放行'), '应渲染声明放行留痕行')
   const fsText = readFileSync(join(cwd, SPEC, 'changes', '2026-10-01-pcg-acked', 'flow-state.yaml'), 'utf8')
@@ -93,7 +93,7 @@ test('③ adopt 消费：头脑风暴产物收编自动清标记（无声明 fla
   const changeDir = join(cwd, SPEC, 'changes', change)
   mkdirSync(changeDir, { recursive: true })
   writeFileSync(join(changeDir, 'proposal.md'), '---\nauthor: t\ncreated_at: 2026-10-01T00:00:00Z\n---\n# 提案\n头脑风暴产物\n\n成功标准：\n- x\n')
-  const s = cli(cwd, ['flow', 'start', '--change', change])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(s.status, 0, `adopt 失败: ${s.stderr}`)
   assert.ok(s.stdout.includes('头脑风暴产物已收编'), '应走 adopt 收编路径')
   assert.ok(!existsSync(MARK_PATH(cwd)), '收编即消费标记')
@@ -105,7 +105,7 @@ test('④ 平台 writer 豁免：预建空变更目录 + 标记 → 不拦，正
   plantMark(cwd)
   const change = '2026-10-01-pcg-platform'
   mkdirSync(join(cwd, SPEC, 'changes', change), { recursive: true }) // 平台 writer 形态：预建空目录
-  const s = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK])
   assert.equal(s.status, 0, `平台形态不应被新门拦: ${s.stderr}`)
   assert.ok(s.stdout.includes('【你要做的】'), '应正常输出起跑横幅')
   assert.ok(existsSync(MARK_PATH(cwd)), '豁免路径不消费标记（留给人工会话消化）')
@@ -115,10 +115,10 @@ test('④ 平台 writer 豁免：预建空变更目录 + 标记 → 不拦，正
 test('⑤ resume 豁免：在途变更重入 + 标记 → 恢复简报不拦', () => {
   const { cwd } = makeRepo()
   const change = '2026-10-01-pcg-resume'
-  const s0 = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+  const s0 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK])
   assert.equal(s0.status, 0, `首次 start 失败: ${s0.stderr}`)
   plantMark(cwd) // 起跑后才出现标记（模拟并行会话收口落标）
-  const s = cli(cwd, ['flow', 'start', '--change', change])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(s.status, 0, `resume 不应被新门拦: ${s.stderr}`)
   assert.ok(s.stdout.includes('恢复简报') || s.stdout.includes('恢复'), '应输出恢复简报')
   assert.ok(!s.stdout.includes('exit'), '不应是门拦截输出')
@@ -128,7 +128,7 @@ test('⑤ resume 豁免：在途变更重入 + 标记 → 恢复简报不拦', (
 
 test('⑥ 无标记零影响：全新 start 输出不含同意门文案', () => {
   const { cwd } = makeRepo()
-  const s = cli(cwd, ['flow', 'start', '--change', '2026-10-01-pcg-clean', '--input', INPUT_OK])
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-01-pcg-clean', '--input', INPUT_OK])
   assert.equal(s.status, 0, `start 失败: ${s.stderr}`)
   assert.ok(!s.stdout.includes('预段选道同意门'), '无标记不应出现门文案')
   rmSync(cwd, { recursive: true, force: true })

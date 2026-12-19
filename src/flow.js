@@ -29,6 +29,7 @@ import { existsSync, readFileSync, writeFileSync, readdirSync, appendFileSync, r
 import { runtimeStatePath, runtimeTempPath } from './runtime-paths.js'
 import { join, relative, dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { createHash, randomUUID } from 'node:crypto'
 import yaml from 'js-yaml'
 import { git, gitQuiet, gitRead } from './git-helper.js'
 import { scopeTelemetryRefs } from './knowledge-graph.js'
@@ -71,6 +72,107 @@ export function writeFlowState(changeDir, patch) {
   }, { lineWidth: 120 }) + '\n')
 }
 
+/** 隔离旧 review.json（结论对着旧批准/旧补答/旧冻结面，不得作为当前评审结果复用）。 */
+function quarantineReviewJson(changeDir, reason) {
+  const reviewPath = join(changeDir, 'review.json')
+  if (!existsSync(reviewPath)) return null
+  const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '')
+  let target = `${reviewPath}.superseded-${ts}`
+  let n = 1
+  while (existsSync(target)) target = `${reviewPath}.superseded-${ts}-${n++}`
+  renameSync(reviewPath, target)
+  console.warn(`⚠️ ${reason}：旧 review.json 已隔离为 ${target}（旧评审结论失效，需重评）`)
+  return target
+}
+
+/**
+ * 已确认评审证据快照（2026-12-18-thin-flow-doc-protocol 七次复核返修）：评审投递
+ * （review.json，评审者写）与已确认证据（review-evidence.json，CLI 唯一写入者）分离。
+ * 登记校验通过时以同一次读取的 raw 固化；此后收据、review_binding 与最终归档
+ * review.json 均以本快照为唯一权威源，close-receipt 落盘（证据冻结点）后对投递面的
+ * 覆盖一律隔离不采信。失效评审（重批/基线漂移/补答变化/豁免切换）时同步删除。
+ */
+const REVIEW_EVIDENCE_FILE = 'review-evidence.json'
+function writeReviewEvidence(changeDir, raw) {
+  writeAtomicSync(join(changeDir, REVIEW_EVIDENCE_FILE), raw)
+}
+function removeReviewEvidence(changeDir) {
+  try { unlinkSync(join(changeDir, REVIEW_EVIDENCE_FILE)) } catch { /* 无快照 */ }
+}
+
+/**
+ * 冻结收据隔离（九次复核返修）：已冻结收据与冻结标记同生命周期——评审轮次更替
+ * （重新派发/重冻结重评）或轮次身份验证失败时，旧收据必须隔离、标记必须清除，
+ * 杜绝「新评审 + 旧冻结收据」混搭；不动快照（新轮次快照可能有效）。
+ */
+function quarantineFrozenReceipt(changeDir, reason) {
+  const receiptPath = join(changeDir, 'close-receipt.md')
+  if (existsSync(receiptPath)) {
+    const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '')
+    let target = `${receiptPath}.superseded-${ts}`
+    let n = 1
+    while (existsSync(target)) target = `${receiptPath}.superseded-${ts}-${n++}`
+    renameSync(receiptPath, target)
+    console.warn(`⚠️ ${reason}：已冻结收据隔离为 ${target}（新轮次须重新冻结）`)
+  }
+  try { writeFlowState(changeDir, { review_evidence_frozen: null }) } catch { /* 无 flow-state（如仅清理残留）*/ }
+}
+
+/**
+ * 评审证据整体失效（八次复核返修）：快照、冻结标记与已冻结收据同生命周期——收据的
+ * 评审结论引用已失效快照时必须一并隔离，杜绝「重新派发的评审 + 旧冻结收据」混搭。
+ * 凡使 review 结论失效的路径（缓存不可复用/重批/基线漂移/补答变化/豁免切换/turbo/
+ * 冻结面漂移重评/新轮次重新登记）统一本入口，不再只删快照。
+ */
+function invalidateReviewEvidence(changeDir, reason) {
+  removeReviewEvidence(changeDir)
+  quarantineFrozenReceipt(changeDir, reason)
+}
+
+/**
+ * 「已搬迁但评审证据终裁未完成」可恢复态识别（八次复核返修）：终裁失败阻断退出后目录
+ * 已在归档区、archive 未标 done。重入时校验归档目录内快照与 review_binding 摘要一致
+ * （信任根 = 随目录搬迁的 flow-state binding），即可从可信快照继续终裁——不要求人工搬回。
+ */
+function identifyPendingFinalize(destDir) {
+  const st = readFlowState(destDir)
+  if (!st || st.doc_protocol !== 'v3') return { ok: false, reason: '非 v3 归档态' }
+  const b = st.review_binding
+  if (!b || b.review_kind !== 'real' || !b.review_sha256) return { ok: false, reason: '无真实评审绑定（豁免/turbo 无终裁面）' }
+  const ss = st.substeps || {}
+  if (ss.archive === 'done') return { ok: false, reason: 'archive 已 done' }
+  const notDone = Object.entries(ss).filter(([, v]) => v !== 'done').map(([k]) => k)
+  const unexpected = notDone.filter((k) => k !== 'archive' && k !== 'events')
+  if (unexpected.length > 0) return { ok: false, reason: `前置子步未完成：${unexpected.join('、')}` }
+  const evPath = join(destDir, REVIEW_EVIDENCE_FILE)
+  if (!existsSync(evPath)) return { ok: false, reason: '归档目录缺评审证据快照（review-evidence.json）' }
+  let raw = ''
+  try { raw = readFileSync(evPath, 'utf8') } catch { return { ok: false, reason: '归档目录评审证据快照不可读' } }
+  const digest = sha256Text(raw)
+  if (digest !== b.review_sha256) return { ok: false, reason: '归档目录快照与 review_binding 摘要不一致（不可信，需人工核对）' }
+  if (b.review_verdict !== 'PASS') return { ok: false, reason: 'review_binding 结论非 PASS' }
+  return { ok: true, reason: '搬迁已完成、终裁未完成', evidence: { raw, sha256: digest, dispatchId: b.dispatch_id ?? null } }
+}
+
+/**
+ * v3 spec 依赖结果统一失效：审批/基线/补答内容变化时，artifacts/contract/acceptance/
+ * risk-recheck/review 全部失效并隔离旧 review.json。ledger 实测与 patch 冻结与 spec 正文
+ * 无关，保持 done 幂等跳过；risk_recheck 默认保留（补答重验需要 supplemented）。
+ */
+function invalidateSpecDependentResults(changeDir, reason, { clearRiskState = false } = {}) {
+  quarantineReviewJson(changeDir, reason)
+  invalidateReviewEvidence(changeDir, reason)
+  writeFlowState(changeDir, {
+    substeps: { artifacts: null, contract: null, acceptance: null, 'risk-recheck': null, review: null },
+    acceptance: null,
+    acceptance_rendered_at: null,
+    accept_contract_drift: null,
+    review_binding: null,
+    review_dispatch: null,
+    ...(clearRiskState ? { risk_recheck: {} } : {}),
+  })
+}
+
 /** 批准通道取值（2026-10-12-approve-channel-attest）：flow done 回显与遥测同源——历史变更
  *  无 channel 字段时归一 unattested-legacy（2026-10-12 之前真批/自批不可区分的留痕形态），
  *  autopilot 是用户显式豁免通道非批准。三态封闭集（user-confirmed/agent-self/unattested）是
@@ -80,6 +182,17 @@ export function approveChannelOf(st) {
   if (s.autopilot) return 'autopilot'
   if (s.spec_approved_channel) return String(s.spec_approved_channel)
   return s.spec_approved ? 'unattested-legacy' : 'none'
+}
+
+/**
+ * 统一审批有效性判定：未被显式重新授权覆盖的拒绝优先于历史 autopilot。
+ * 显式覆盖 = flow approve 带通道写入 spec_rejected_superseded_at；历史 autopilot 不能覆盖拒绝。
+ */
+function specApprovalValid(st) {
+  const s = st || {}
+  if (s.spec_rejected === true && !s.spec_rejected_superseded_at) return false
+  if (s.autopilot === true) return true
+  return s.spec_approved === true
 }
 
 /** 读 local.yaml 的 flow 配置（缺省 thin——2026-09-25-thin-default-flip 翻转：入口归一，
@@ -110,8 +223,10 @@ export function readFlowConfig(specBase) {
     const reviewBudget = (eff || mt || to)
       ? { effort: eff ? eff[1] : null, maxTokens: mt ? Number(mt[1]) : null, timeoutSec: to ? Number(to[1]) : null }
       : null
+    const dpRaw = raw.match(/^doc_protocol\s*:\s*(v2|v3)\s*$/m)
+    const docProtocol = dpRaw ? dpRaw[1] : 'v3'
     return {
-      mode,
+      mode, docProtocol,
       editRatioThreshold: th ? Number(th[1]) : 0.5,
       editRatioEnforcement: en ? en[1] : 'advisory',
       moduleGateIgnore: ig ? ig[1].split(',').map((s) => s.trim()).filter(Boolean) : [],
@@ -120,7 +235,199 @@ export function readFlowConfig(specBase) {
       reviewBudget,
     }
   } catch {
-    return { mode: 'thin', editRatioThreshold: 0.5, editRatioEnforcement: 'advisory', moduleGateIgnore: [], turboDocsAuto: false, reviewInlineWaitSeconds: 0, reviewBudget: null }
+    return { mode: 'thin', docProtocol: 'v3', editRatioThreshold: 0.5, editRatioEnforcement: 'advisory', moduleGateIgnore: [], turboDocsAuto: false, reviewInlineWaitSeconds: 0, reviewBudget: null }
+  }
+}
+
+const sha256Text = (s) => createHash('sha256').update(String(s || '').replace(/\r\n/g, '\n'), 'utf8').digest('hex')
+
+/** 评审上下文：design 正文摘要 + 冻结补丁指纹（派发/回收/复用/归档四环节同源）。 */
+async function computeReviewContext(changeDir) {
+  const st = readFlowState(changeDir) || {}
+  let designText = ''
+  try { designText = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 无 design */ }
+  let patchText = ''
+  try { patchText = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无主仓 patch */ }
+  let meta = null
+  try { meta = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8')) } catch { /* 无 meta */ }
+  const { recheckRiskTriage } = await import('./risk-recheck.js')
+  const { RISK_DIMENSIONS } = await import('./risk-triage.js')
+  const fp = recheckRiskTriage({
+    designText, anchor: null, patchTexts: patchText,
+    changePatchMeta: { meta, substepsPatch: st.substeps?.patch || 'pending' },
+    effectiveExpanded: RISK_DIMENSIONS.map((d) => d.key),
+  }).patchFingerprint
+  return { design_sha256: sha256Text(designText), patch_fingerprint: fp }
+}
+
+/** 写 review_binding：评审结果绑定当前 design/冻结补丁、派发 ID 与实际 review.json 内容摘要。 */
+async function writeReviewBinding(changeDir, { dispatchId = null, kind = 'exempt', reviewSha256 = null, verdict = 'exempt' } = {}) {
+  const ctx = await computeReviewContext(changeDir)
+  writeFlowState(changeDir, {
+    review_binding: {
+      ...ctx,
+      dispatch_id: dispatchId,
+      review_kind: kind,
+      review_sha256: reviewSha256,
+      review_verdict: verdict,
+      bound_at: new Date().toISOString(),
+    },
+  })
+}
+
+/**
+ * 统一评审有效性判定：结果登记、缓存复用、归档守卫共用。
+ * 校验派发身份、design 摘要、冻结补丁指纹、实际 review.json 内容摘要与结论；
+ * 合法豁免（exempt/turbo）与真实评审（real）分型，豁免不得携带 review.json。
+ */
+/**
+ * 真实评审证据一致性（登记/缓存复用/归档守卫共用）：同一次读取的 raw 完成 JSON 解析、schema
+ * 校验、派发 ID 提取、结论判定与 SHA256；实际 review.reviewDispatchId、binding.dispatch_id、
+ * dispatch.id 三者必须非空且一致，防止并发覆盖产生混合证据。
+ */
+export async function validateRealReviewEvidence({ raw, binding, dispatch, ctx }) {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return { ok: false, reason: 'review.json 缺失/不可读', kind: 'real', quarantine: false, keepDispatch: false }
+  }
+  const digest = sha256Text(raw)
+  const { validateReviewJsonText, isOpenFinding } = await import('./flow-review.js')
+  const v = validateReviewJsonText(raw)
+  if (!v.ok) return { ok: false, reason: `review.json 无效：${v.errors.join('；')}`, kind: 'real', quarantine: false, keepDispatch: true }
+  const actualId = v.review && v.review.reviewDispatchId
+  if (!actualId || typeof actualId !== 'string') {
+    return { ok: false, reason: '实际 review.json 缺少 reviewDispatchId（派发 ID、绑定 ID、实际评审文件 ID 必须非空且一致）', kind: 'real', quarantine: true, keepDispatch: false }
+  }
+  if (!dispatch || !dispatch.id) {
+    return { ok: false, reason: '真实评审缺少有效 review_dispatch（派发 ID 为空）', kind: 'real', quarantine: true, keepDispatch: false }
+  }
+  if (!binding || !binding.dispatch_id) {
+    return { ok: false, reason: 'review_binding.dispatch_id 缺失', kind: 'real', quarantine: true, keepDispatch: false }
+  }
+  if (actualId !== binding.dispatch_id || binding.dispatch_id !== dispatch.id) {
+    return { ok: false, reason: `评审派发 ID 不一致（actual=${actualId} binding=${binding.dispatch_id} dispatch=${dispatch.id}）`, kind: 'real', quarantine: true, keepDispatch: false }
+  }
+  const verdict = v.review.verdict
+  const openP1 = (v.review.findings || []).filter((f) => /^P1$/i.test(String(f.severity || '')) && isOpenFinding(f))
+  if (verdict !== 'PASS') return { ok: false, reason: `评审结论非 PASS：${verdict}`, kind: 'real', verdict, openP1, quarantine: false, keepDispatch: true }
+  if (openP1.length > 0) return { ok: false, reason: `开放 P1 ${openP1.length} 项`, kind: 'real', verdict, openP1, quarantine: false, keepDispatch: true }
+  if (binding.review_sha256 !== digest) return { ok: false, reason: 'review.json 内容摘要与 review_binding 不一致（结果被覆盖/替换）', kind: 'real', digestMismatch: true, quarantine: true, keepDispatch: false }
+  if (binding.review_verdict !== 'PASS') return { ok: false, reason: 'review_binding 结论非 PASS', kind: 'real', quarantine: false, keepDispatch: false }
+  if (binding.design_sha256 !== ctx.design_sha256 || binding.patch_fingerprint !== ctx.patch_fingerprint) {
+    return { ok: false, reason: 'review_binding 与当前 design/冻结指纹不一致', kind: 'real', quarantine: false, keepDispatch: false }
+  }
+  if (dispatch.design_sha256 !== ctx.design_sha256 || dispatch.patch_fingerprint !== ctx.patch_fingerprint) {
+    return { ok: false, reason: 'review_dispatch 上下文已过期（派发后 design/冻结补丁已变化）', kind: 'real', quarantine: true, keepDispatch: false }
+  }
+  return { ok: true, kind: 'real', review: v.review, digest }
+}
+
+async function validateReviewResultState({ changeDir, st, cwd, binding = null, dispatch, policyRequired = null, frozen = false } = {}) {
+  const b = binding || st?.review_binding || null
+  const d = dispatch !== undefined ? dispatch : (st?.review_dispatch || null)
+  const reviewPath = join(changeDir, 'review.json')
+  const exists = existsSync(reviewPath)
+  if (!b) return { ok: false, reason: 'review_binding 缺失', kind: 'missing', quarantine: false, keepDispatch: false }
+  if (policyRequired === true && b.review_kind !== 'real') {
+    return { ok: false, reason: '当前评审策略要求真实评审，豁免/turbo 缓存失效', kind: b.review_kind, quarantine: exists, keepDispatch: false }
+  }
+  if (b.review_kind === 'exempt' || b.review_kind === 'turbo') {
+    if (exists) return { ok: false, reason: '豁免评审但 review.json 在场（豁免不得携带实际评审结果）', kind: b.review_kind, quarantine: true, keepDispatch: false }
+    return { ok: true, kind: b.review_kind, review: null }
+  }
+  if (b.review_kind !== 'real') {
+    return { ok: false, reason: `review_kind 非法或缺失：${b.review_kind ?? 'missing'}`, kind: 'unknown', quarantine: exists, keepDispatch: false }
+  }
+  const ctx = await computeReviewContext(changeDir)
+  // 已确认快照优先（七次复核返修）：快照在场时它是唯一权威证据源——先校验快照本身
+  // （三 ID/结论/摘要/指纹），再要求冻结前（close-receipt 生成前）活动投递文件与快照一致。
+  let evidenceRaw = null
+  const evidencePath = join(changeDir, REVIEW_EVIDENCE_FILE)
+  if (existsSync(evidencePath)) {
+    try { evidenceRaw = readFileSync(evidencePath, 'utf8') } catch { return { ok: false, reason: 'review-evidence.json 不可读（已确认评审证据损坏）', kind: 'real', quarantine: true, keepDispatch: false } }
+  }
+  if (evidenceRaw != null) {
+    const check = await validateRealReviewEvidence({ raw: evidenceRaw, binding: b, dispatch: d, ctx })
+    if (!check.ok) return { ...check, reason: `已确认评审证据无效：${check.reason}` }
+    // 冻结后（八次复核返修）：close-receipt 已落盘、证据已冻结——投递面与快照分叉属
+    // 预期内迟到覆盖，不再按「冻结前冲突」阻断/删快照/重派发，留给归档终裁隔离重放。
+    if (frozen) return { ...check, evidenceRaw, frozen: true }
+    if (!exists) return { ok: false, reason: 'review.json 缺失（与已确认评审快照不一致，冻结前冲突）', kind: 'real', quarantine: false, keepDispatch: false }
+    let activeRaw = ''
+    try { activeRaw = readFileSync(reviewPath, 'utf8') } catch { return { ok: false, reason: 'review.json 不可读（与已确认评审快照不一致，冻结前冲突）', kind: 'real', quarantine: true, keepDispatch: false } }
+    if (sha256Text(activeRaw) !== check.digest) {
+      // 冻结前冲突：投递区与已确认证据分叉（并发污染或评审者改判均有可能），阻断并由
+      // 调用方隔离重评——不自动采信任何一方。附投递面实际结论/派发 ID 供定位。
+      const { validateReviewJsonText } = await import('./flow-review.js')
+      const av = validateReviewJsonText(activeRaw)
+      const note = av.ok ? `verdict=${av.review.verdict}` : '不可解析'
+      const activeId = av.ok ? (av.review.reviewDispatchId ?? '缺失') : '—'
+      return { ok: false, reason: `review.json 与已确认评审快照不一致（冻结前冲突：投递 ${note}，派发 ID=${activeId}）——投递区被覆盖，需重评或恢复为快照内容`, kind: 'real', digestMismatch: true, quarantine: true, keepDispatch: false }
+    }
+    return { ...check, evidenceRaw }
+  }
+  // 冻结后快照被删除属人为破坏：不得静默走存量自愈重建（冻结证据不可凭投递面再造）。
+  if (frozen) return { ok: false, reason: '已冻结评审证据快照缺失（review-evidence.json 被删除），需重评', kind: 'real', quarantine: false, keepDispatch: false }
+  // 存量自愈（升级前登记的真实评审无快照）：按活动文件校验，通过即由 CLI 补写快照——
+  // 下一次判定起切换为快照优先，正常路径零新增操作。
+  if (!exists) return { ok: false, reason: 'review.json 缺失', kind: 'real', quarantine: false, keepDispatch: false }
+  let raw = ''
+  try { raw = readFileSync(reviewPath, 'utf8') } catch { return { ok: false, reason: 'review.json 不可读', kind: 'real', quarantine: true, keepDispatch: false } }
+  const check = await validateRealReviewEvidence({ raw, binding: b, dispatch: d, ctx })
+  if (check.ok) writeReviewEvidence(changeDir, raw)
+  return check
+}
+
+/** 当前评审策略：与 review 子步同源 classifyReviewNeed；turbo 生效时评审按豁免处理。 */
+async function currentReviewPolicy({ changeDir, st, change, specBase, cwd }) {
+  let patchText = null
+  try { patchText = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无主仓 patch */ }
+  if (patchText === null) {
+    try {
+      const meta = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8'))
+      const repos = meta && meta.scopeAudit && Array.isArray(meta.scopeAudit.repos) ? meta.scopeAudit.repos : []
+      const repoDiff = repos.filter((r) => r && typeof r.patch === 'string' && r.patch.length > 0).map((r) => r.patch).join('\n')
+      if (repoDiff) patchText = repoDiff
+    } catch { /* 无/坏 JSON → 保持 null */ }
+  }
+  const { classifyReviewNeed } = await import('./flow-review.js')
+  const tier = classifyReviewNeed({ changeDir, input: null, patchText, editRatio: st?.edit_ratio ?? null, reviewForce: st?.review_force ?? null, change })
+  let turbo = st?.turbo === true && st?.tier !== 'thick'
+  if (!turbo && st?.tier !== 'thick') {
+    try {
+      if (readFlowConfig(specBase).turboDocsAuto === true) {
+        const { readDirtyGateIgnore } = await import('./flow-parity.js')
+        const { CODE_PATH_SEGMENT_RE, CODE_EXTENSION_RE } = await import('./run/quick-audit.js')
+        const ignorePfx = readDirtyGateIgnore(specBase)
+        const face = (changedFilesSinceBaseline(cwd, st?.baseline_commit) || []).filter((f) => !ignorePfx.some((p) => f.startsWith(p)))
+        const docsOnly = face.length > 0 && !face.some((f) => CODE_PATH_SEGMENT_RE.test(f) || CODE_EXTENSION_RE.test(f))
+        if (docsOnly) turbo = true
+      }
+    } catch { /* 面判定异常按非 turbo，交由 review 子步权威判定 */ }
+  }
+  return { required: tier.required === true && !turbo, tier, turbo }
+}
+
+/** v3：由 design 正文与 st 计算 effectiveRelevant（原始相关 ∪ supplemented）。 */
+async function v3EffectiveRelevant(st, designText) {
+  try {
+    const { parseRiskTriage, computeEffectiveRelevant } = await import('./risk-triage.js')
+    const triage = parseRiskTriage(designText || '')
+    const supplemented = Array.isArray(st?.risk_recheck?.supplemented) ? st.risk_recheck.supplemented : []
+    return computeEffectiveRelevant({ triage, supplemented })
+  } catch { return [] }
+}
+
+/** v3：从 design 当前正文构造新 spec_baseline。 */
+async function buildV3SpecBaseline(designText, source, by) {
+  const { splitDesignBlocks } = await import('./flow-draft.js')
+  const split = splitDesignBlocks(designText || '')
+  return {
+    design_sha256: sha256Text(designText),
+    blocks: split.blocks,
+    order: split.order,
+    recorded_at: new Date().toISOString(),
+    recorded_by: by || 'flow',
+    source: source || 'approve',
   }
 }
 
@@ -901,7 +1208,7 @@ async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, ap
   })
 }
 
-export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false }) {
+export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null }) {
   // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
   // local.yaml 是 init 的职责面——flow start 在此拒绝，不让 agent 在错误的测试配置上走完全程
@@ -914,6 +1221,11 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   const cfg = readFlowConfig(specBase)
+  if (docProtocolFlag != null && !['v3', 'v2'].includes(docProtocolFlag)) {
+    console.error(`❌ --doc-protocol 取值非法：${docProtocolFlag}（合法：v3|v2）`)
+    process.exit(2)
+  }
+  const effectiveDocProtocol = docProtocolFlag || cfg.docProtocol || 'v3'
   if (cfg.mode === 'legacy') {
     console.error('❌ 本仓显式配置 flow.mode=legacy——走既有流程：sillyspec run <stage> --change <名>')
     console.error('   切回轻量跑道（2026-09-25 起缺省即 thin）：local.yaml 删掉 mode: legacy 或改为 mode: thin')
@@ -1325,6 +1637,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // flow done 读态以 turbo && tier!=='thick' 判定（D-007 升厚即失效）
     ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}),
     baseline_commit: baseline,
+    doc_protocol: effectiveDocProtocol,
     substeps: {},
   })
 
@@ -1361,7 +1674,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   let drafted = []
   try {
     const { draftAll } = await import('./flow-draft.js')
-    const r = draftAll({ changeDir, change, input, withTasks: thick || withTasks, runtimeRoot })
+    const r = draftAll({ changeDir, change, input, withTasks: thick || withTasks, runtimeRoot, protocol: effectiveDocProtocol })
     drafted = r.written
   } catch (e) {
     console.warn(`⚠️ 机器起草失败（轻量工件面降级为 flow done 默认验收；best-effort 不阻断）: ${(e && e.message) || e}`)
@@ -1700,16 +2013,136 @@ export async function autoFillRequirementBindings({ runtimeRoot, changeDir }) {
   }
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null }) {
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
+  const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+  // 预检时点 dirty 缺口数（2026-11-19-closeout-noise-fix 负面③）：函数体级作用域——收口预检块
+  // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
+  // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
+  let _preflightDirtyCount = null
+  if (!st) {
+    console.error(`❌ ${change} 无 ${FLOW_STATE_FILE}（未参与 thin 协议）——走 run <stage> 既有流程`)
+    // 归档完备恢复指引（坑 2026-11-13-flow-done-timeout-archive-half-state 建议③）：源目录被
+    // 误删但归档件完整时，原报错只说「未参与 thin 协议」——用户不知道归档其实已完成，只差
+    // 注销与留档提交。点出归档目录在场形态与核对路径（八项 done=已完成，直接提交归档件）。
+    const archivedDir = join(specBase, 'changes', 'archive', change)
+    if (existsSync(archivedDir)) {
+      // 归档完成态判定（八次复核返修精确化）：archive/events 两终态子步必须显式 done——
+      // 旧正则把「键不在场」当 done，会把待终裁可恢复态误报成「归档已完成」。
+      let allDone = false
+      try {
+        const stA = readFlowState(archivedDir)
+        const ssA = (stA && stA.substeps) || {}
+        allDone = ssA.archive === 'done' && ssA.events === 'done'
+      } catch { /* 归档 flow-state 不可读按未完成 */ }
+      if (allDone) {
+        console.error(`   ℹ️ 检测到归档目录已存在且 flow-state 子步全 done（${archivedDir}）——归档实际已完成，无需重跑：直接以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）；源目录不必重建`)
+      } else {
+        // 可恢复终裁态（八次复核返修）：搬迁已完成但评审证据终裁失败阻断退出——归档目录
+        // 快照可验证则自动续终裁并走完归档链，不要求人工搬回目录。
+        const pend = identifyPendingFinalize(archivedDir)
+        if (pend.ok) {
+          console.log(`🔁 检测到「已搬迁但评审证据终裁未完成」（${pend.reason}）——从归档目录可信快照自动恢复终裁，无需人工搬回`)
+          const { ProgressManager } = await import('./progress.js')
+          const { runArchiveChain } = await import('./run/complete-handlers.js')
+          const pm = new ProgressManager()
+          await runArchiveChain({
+            pm, cwd, specBase, changeName: change,
+            srcDir: changeDir, destDir: archivedDir,
+            skipPlanCheck: true,
+            confirmedReviewEvidence: pend.evidence,
+            resumeFinalize: true,
+          })
+          writeFlowState(archivedDir, { substeps: { archive: 'done', events: 'done' } })
+          // 暂存一致性（九次复核返修 P1-2）：runArchiveChain 内的窄化暂存发生在补标之前，
+          // 暂存区 flow-state 停在「待终裁」版本（工作区 AM）——repo 模式下按同口径重新
+          // 暂存归档目录，保证最终暂存内容与完成状态一致；platform/never 语义不变（短路）。
+          try {
+            const { archiveNarrowedGitAdd } = await import('./run/complete-handlers.js')
+            archiveNarrowedGitAdd({ cwd, specBase, destDir: archivedDir, destName: change, extraDocs: null, docTracking: readDocTrackingFromRepo(cwd).value })
+          } catch (e) { console.warn(`⚠️ 恢复后归档目录重暂存失败（不阻断，提交前手动 git add 归档目录）: ${(e && e.message) || e}`) }
+          console.log(`✅ 归档终裁恢复完成：归档证据已从可信快照确认并以精确 pathspec 暂存——核对后提交归档目录（chore(archive): ${change} 归档留档）`)
+          process.exit(0)
+        }
+        console.error(`   ℹ️ 归档目录 ${archivedDir} 在场但子步未全 done，且不满足可恢复终裁态（${pend.reason}）——核对归档件完整性后处置（勿直接删源目录外的任何东西）`)
+      }
+    }
+    process.exit(2)
+  }
+  if (st.legacy_fallback) {
+    console.error('❌ 本 change 已混跑回退 legacy（跑过 run <stage>）——剩余流程按厚档走 run <stage>，flow done 不再裁决')
+    process.exit(2)
+  }
+
+  // 显式拒绝（任意代别）先于所有缓存跳过：reject 后不得借旧 artifacts/contract/review 结果归档。
+  if (!specApprovalValid(st) && (st.doc_protocol === 'v3' || st.spec_rejected === true)) {
+    console.error(`❌ spec 断点未批准/已撤销（拒绝优先于历史 autopilot）：审批有效性先于所有缓存跳过——先 flow approve --change ${change}（或显式重新授权）后重跑`)
+    process.exit(1)
+  }
+  // v3 审批/缓存结果有效性前置门：位于所有子步缓存跳过判断之前。审批被撤销、基线被破坏、
+  // 补答内容变化或 review_binding 失配时，相关缓存结果不得复用（统一失效，不逐分支打补丁）。
+  if (st.doc_protocol === 'v3') {
+    let latestEarly = readFlowState(changeDir) || st
+    if (!specApprovalValid(latestEarly)) {
+      console.error(`❌ spec 断点未批准/已撤销：审批有效性先于所有缓存跳过——先 sillyspec flow approve --change ${change}（或 autopilot）后重跑`)
+      process.exit(1)
+    }
+    const { validateSpecBaselineIntegrity, computeSupplementDigest, draftLedgerPath } = await import('./flow-draft.js')
+    let designQuestionsEarly = []
+    try { designQuestionsEarly = JSON.parse(readFileSync(draftLedgerPath(runtimeRoot, change), 'utf8'))?.anchor?.designQuestions?.sections || [] } catch { /* 无 ledger */ }
+    let designTextEarly = ''
+    try { designTextEarly = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 无 design */ }
+    const baselineEarly = latestEarly.spec_baseline
+    if (baselineEarly?.blocks) {
+      const integEarly = validateSpecBaselineIntegrity({ designText: designTextEarly, specBaseline: baselineEarly, designQuestions: designQuestionsEarly })
+      if (integEarly.violations.length > 0) {
+        writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
+        try { invalidateSpecDependentResults(changeDir, '基线完整性失败', { clearRiskState: false }) } catch (e) { console.error(`❌ 基线完整性失败且旧结果隔离失败：${e?.message || e}`); process.exit(1) }
+        console.error('❌ v3 spec_baseline 完整性失败（审批有效性前置门，先于所有缓存跳过）：')
+        for (const v of integEarly.violations) console.error(`   - ${v}`)
+        process.exit(1)
+      }
+    }
+    const suppNow = computeSupplementDigest({ designText: designTextEarly, specBaseline: baselineEarly, designQuestions: designQuestionsEarly })
+    const storedDigest = latestEarly.risk_recheck?.supplemented_digest
+    const supplementChanged = storedDigest != null ? storedDigest !== suppNow.digest : suppNow.keys.length > 0
+    if (supplementChanged) {
+      const oldRisk = latestEarly.risk_recheck || {}
+      try { invalidateSpecDependentResults(changeDir, '补答内容变化', { clearRiskState: false }) } catch (e) { console.error(`❌ 补答内容变化且旧结果隔离失败：${e?.message || e}`); process.exit(1) }
+      writeFlowState(changeDir, { risk_recheck: { ...oldRisk, supplemented_digest: suppNow.digest } })
+      console.warn(`⚠️ 补答内容变化：已失效 artifacts/contract/acceptance/risk-recheck/review 并隔离旧 review.json（supplemented=${suppNow.keys.join('、') || '无'}），本轮重新校验`)
+      latestEarly = readFlowState(changeDir) || latestEarly
+    }
+    if (latestEarly.substeps?.review === 'done') {
+      const policyEarly = await currentReviewPolicy({ changeDir, st: latestEarly, change, specBase, cwd })
+      // 冻结感知（八次复核返修）：收据已冻结（搬迁失败重入等）时投递面分叉不再按冲突失效
+      const check = await validateReviewResultState({ changeDir, st: latestEarly, cwd, policyRequired: policyEarly.required, frozen: latestEarly.review_evidence_frozen != null })
+      if (!check.ok) {
+        if (check.quarantine) {
+          try { quarantineReviewJson(changeDir, '评审结果不可复用') } catch (e) { console.error(`❌ 评审结果不可复用且旧 review.json 隔离失败：${e?.message || e}`); process.exit(1) }
+        }
+        invalidateReviewEvidence(changeDir, '评审结果不可复用')
+        writeFlowState(changeDir, {
+          substeps: { review: null },
+          review_binding: null,
+          ...(check.keepDispatch ? {} : { review_dispatch: null }),
+        })
+        console.warn(`⚠️ 评审结果不可复用：${check.reason}——review 子步已失效${check.keepDispatch ? '，保留派发供重登记' : '，需重评'}`)
+      }
+    }
+    // 早期失效写盘后同步内存快照，避免后续子步仍按旧 done 标记跳过
+    const stAfterEarly = readFlowState(changeDir)
+    if (stAfterEarly) Object.assign(st, stAfterEarly)
+  }
+
   // 验收三态记录（2026-11-29-flow-entry-table-acceptance D-001@v1/D-010@v1 FR-10）：先校验后
   // 写盘，且先于一切子步（contract/实测门前生效）——agent 模式 evidence 空 exit 2 零落盘；
   // 通过则写 flow-state.acceptance（by=会话身份）并同步内存 st，预检与权威子步同轮放行。
   // 首轮带 flag 且无 acceptance_rendered_at → advisory（D-010 诚实文案：status 预呈现靠自证）。
   if (acceptance != null && st) {
     if (!['self', 'agent', 'skip'].includes(acceptance)) {
-      console.error(`❌ --acceptance 取值非法：${acceptance}（合法：self=用户照清单自验 / agent=agent 冒烟并附证据 / skip=留痕跳过）`)
+      console.error(`❌ --acceptance 取值非法：${acceptance}（合法：self=用户照单自验 / agent=agent 冒烟并附证据 / skip=留痕跳过）`)
       process.exit(2)
     }
     if (acceptance === 'agent' && (!evidence || !String(evidence).trim())) {
@@ -1725,38 +2158,6 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       console.warn(`⚠️ 验收清单未经预检拦截渲染（advisory 留痕不阻断；若已经 flow status 预呈现清单可忽略）`)
     }
     console.log(`✍️ 验收已记录：mode=${acceptance}${evidence ? ` evidence=${evidence}` : ''}（by=${by}）——预检与权威子步本轮放行`)
-  }
-  // 预检时点 dirty 缺口数（2026-11-19-closeout-noise-fix 负面③）：函数体级作用域——收口预检块
-  // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
-  // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
-  let _preflightDirtyCount = null
-  if (!st) {
-    console.error(`❌ ${change} 无 ${FLOW_STATE_FILE}（未参与 thin 协议）——走 run <stage> 既有流程`)
-    // 归档完备恢复指引（坑 2026-11-13-flow-done-timeout-archive-half-state 建议③）：源目录被
-    // 误删但归档件完整时，原报错只说「未参与 thin 协议」——用户不知道归档其实已完成，只差
-    // 注销与留档提交。点出归档目录在场形态与核对路径（八项 done=已完成，直接提交归档件）。
-    const archivedDir = join(specBase, 'changes', 'archive', change)
-    if (existsSync(archivedDir)) {
-      let allDone = false
-      try {
-        const fst = readFileSync(join(archivedDir, 'flow-state.yaml'), 'utf8')
-        const mm = /^substeps:\n((?:[ \t]+[\w-]+:[^\n]*\n?)+)/m.exec(fst)
-        if (mm) {
-          const entries = [...mm[1].matchAll(/[ \t]+([\w-]+):\s*(\S+)/g)]
-          allDone = entries.length > 0 && entries.every(([, , v]) => v === 'done')
-        }
-      } catch { /* 归档 flow-state 不可读按未完成 */ }
-      if (allDone) {
-        console.error(`   ℹ️ 检测到归档目录已存在且 flow-state 子步全 done（${archivedDir}）——归档实际已完成，无需重跑：直接以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）；源目录不必重建`)
-      } else {
-        console.error(`   ℹ️ 归档目录 ${archivedDir} 在场但子步未全 done——核对归档件完整性后处置（勿直接删源目录外的任何东西）`)
-      }
-    }
-    process.exit(2)
-  }
-  if (st.legacy_fallback) {
-    console.error('❌ 本 change 已混跑回退 legacy（跑过 run <stage>）——剩余流程按厚档走 run <stage>，flow done 不再裁决')
-    process.exit(2)
   }
   // Wave 8 / D-016@v1：受管子包 flow done 入口 fail-fast 核依赖准入——按 flow 跑道覆盖的三阶段并核：
   // child-deliver@execute（实施依赖）、child-archive@archive（归档子步是 flow 跑道唯一的 archive 时点——审查 P1-1 返修）、
@@ -1819,7 +2220,6 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   const turboLabel = turboSource === 'docs-auto'
     ? 'local.yaml turbo: docs-auto 常设授权（提交/冻结面纯文档）'
     : `用户显式触发 ${st.turbo_since || '时点未记'}`
-  const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
   // 归属收窄清单（2026-09-25-thin-dogfood-fixes 修复②）：baseline..HEAD 不分作者——并行会话在
   // start..done 之间的提交会混入本变更实测面与 FR 域路由。复用 verify 对账同款切分器：他侧显式
   // 声明（quick --files / design 清单）的文件剔除归他者；未声明文件保留（fail-closed 不因并行漏跑）。
@@ -1850,6 +2250,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 契约需人判行渲染单一源（2026-12-03-closeout-guidance-polish FR-04）：行为类折叠一行计数——
   // 与入口表「入口 → 预期行为」语义重叠且 📋 契约对账段已逐行显示，逐行并列是三重重复。
   const { renderManualContractLines } = await import('./contract-reconcile.js')
+  const populateContractItemsForAcceptance = async () => {
+    if (contractItemsForAcceptance.length > 0) return
+    try {
+      const { reconcileContract } = await import('./contract-reconcile.js')
+      let anchor = null
+      try { anchor = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger */ }
+      const dText = existsSync(join(changeDir, 'design.md')) ? readFileSync(join(changeDir, 'design.md'), 'utf8') : ''
+      const rec = reconcileContract({ designText: dText, anchor, cwd })
+      if (rec.enabled) contractItemsForAcceptance = rec.items
+    } catch { /* best-effort：清单合并契约行失败不阻断 */ }
+  }
   const renderAcceptanceChecklist = (anchor) => {
     console.error(`   ── 验收清单（入口 × 预期行为）──`)
     try {
@@ -1867,6 +2278,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } catch { /* 清单渲染异常不阻断门——三态说明仍输出 */ }
   }
   const doneList = []
+  let riskGapAcceptedThisCall = false
   const skip = (k) => { doneList.push(`${k}(skip)`) }
   let reviewOutcome = null
   let gateSummaryText = null
@@ -1916,8 +2328,37 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const { verifyFlowDrafts, verifyDesignRecordFilled } = await import('./flow-draft.js')
     // 头脑风暴预段设计豁免判定前置（v2 以 skipDesign 透传；v1 分支保留原日志）
     const adoptedDesign = st.adopted_from === 'brainstorm' && existsSync(join(changeDir, 'design.md'))
-    const r = verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign: adoptedDesign })
-    if (r.applicable && r.schema === 2) {
+    let dTextArt = ''
+    try { dTextArt = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 无 design */ }
+    const effArt = await v3EffectiveRelevant(st, dTextArt)
+    const r = verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign: adoptedDesign, specBaseline: st.doc_protocol === 'v3' ? st.spec_baseline : null, effectiveRelevant: effArt })
+    if (r.applicable && r.schema === 3) {
+      for (const p of r.repairs || []) console.log(`🔧 [design 问题行机器回填] ${p}`)
+      if (r.violations.length > 0) {
+        const drift = r.violations.some((v) => /spec_baseline/.test(v))
+        if (drift) {
+          try { writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true }) } catch { /* best-effort */ }
+          console.error('❌ v3 已批准正文被修改（spec_baseline_drift）——已清空 spec_approved；用户重新批准后建立新基线：sillyspec flow approve --change ' + change)
+        }
+        console.error(`❌ 工件校验拒收（v3 文档规范/基线）：`)
+        for (const v of r.violations) console.error(`   - ${v}`)
+        reportMidFail('artifacts')
+        process.exit(1)
+      }
+      if (adoptedDesign) console.log('ℹ️ 头脑风暴预段设计在场——豁免 design 约束门（adopted_from=brainstorm）')
+      if (!specApprovalValid(st)) {
+        console.error('❌ spec 断点未批准：批准是动码前置义务——先 sillyspec flow approve --change ' + change + '（或用户显式 --autopilot）')
+        reportMidFail('artifacts')
+        process.exit(1)
+      }
+      if ((st.autopilot || st.spec_approved) && st.doc_protocol === 'v3' && !st.spec_baseline && dTextArt) {
+        try {
+          const b = await buildV3SpecBaseline(dTextArt, st.autopilot ? 'first-artifacts' : 'approve', st.spec_approved_by || 'autopilot')
+          writeFlowState(changeDir, { spec_baseline: b })
+          st.spec_baseline = b
+        } catch { /* best-effort */ }
+      }
+    } else if (r.applicable && r.schema === 2) {
       // v2 纯 markdown 轨（2026-10-04-thin-docs-v2）：violations 拒收 → 漂移 advisory → spec 断点机器门
       // 问题行机器回填留痕（2026-10-13-design-question-autorepair）：先于拒收渲染（评审 P3 清偿：
       // 混合拒收场景回填已落盘，若渲染在 exit(1) 之后则留痕不可达且幂等重跑后永久丢失）。
@@ -1932,7 +2373,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (adoptedDesign) console.log('ℹ️ 头脑风暴预段设计在场——豁免 design 四节槽门（adopted_from=brainstorm，设计承诺以 brainstorm design 为准）')
       // spec 断点机器门（FR-06/FR-07，护栏#2 零 prompt 劝说——advisory 断点在 0/12 勾选类事故
       // 实证下无牙；v2 起批准是收口硬前提，autopilot 是用户显式豁免通道）
-      if (!st.autopilot && !st.spec_approved) {
+      if (!specApprovalValid(st)) {
         console.error(`❌ spec 断点未批准：批准是动码前置义务（不是收口补救动作）——本变更缺方案确认留痕`)
         console.error(`   补批通道（留痕可审计）：用 AskUserQuestion 把 FR 条目+design 四节摘要与选项（批准/需要调整/否决）呈现给用户，用户批准后由用户运行：`)
         console.error(`     sillyspec flow approve --change ${change} [--user-confirmed|--self-approved]`)
@@ -2300,6 +2741,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`   ③ 接受缺口留痕：flow done --change ${change} --accept-orphan-face`)
           } else if (f.id === 'acceptance') {
             // 验收清单渲染（D-001@v1 FR-09）：入口表逐行 + 契约需人判行并入 + 全豁免文案 + 三态说明
+            await populateContractItemsForAcceptance()
             renderAcceptanceChecklist(closeoutAnchor)
             writeFlowState(changeDir, { acceptance_rendered_at: new Date().toISOString() })
             st.acceptance_rendered_at = new Date().toISOString()
@@ -2320,32 +2762,6 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('patch')
         process.exit(1)
       }
-    }
-    // ①.7 acceptance：验收权威子步（2026-11-29-flow-entry-table-acceptance D-012@v1）——预检
-    // fail-safe 静默放行时的兜底门（同源谓词 acceptanceRequired，flow-preflight.js 导出，漏报
-    // 由本子步兜底）。mark 后断点续零重拦；turbo 下不拦但写 flow-state 留痕（mode=skip by=turbo，
-    // 持久化而非内存 skip()）；存量代别 / adopted brainstorm 直接 mark 零副作用。
-    if (st.substeps?.acceptance === 'done') {
-      skip('acceptance')
-    } else {
-      const { acceptanceRequired: acceptanceRequiredFn, isAdoptedBrainstormDesign: isAdoptedFn } = await import('./flow-preflight.js')
-      if (acceptanceRequiredFn({ st, anchor: closeoutAnchor, turbo, designExists: closeoutDesignExists })) {
-        renderAcceptanceChecklist(closeoutAnchor)
-        writeFlowState(changeDir, { acceptance_rendered_at: new Date().toISOString() })
-        st.acceptance_rendered_at = new Date().toISOString()
-        console.error(`⛔ 验收门（权威子步兜底——预检 fail-safe 放行时验收不消失）：清单未记录，三选一后带 flag 重跑：`)
-        console.error(`   ① self：用 AskUserQuestion 呈现上述清单，用户照单自验 → flow done --change ${change} --acceptance self`)
-        console.error(`   ② agent：用户选让 agent 冒烟 → 真跑链路留证据 → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
-        console.error(`   ③ skip：用户选跳过 → flow done --change ${change} --acceptance skip（留痕 flow-state.acceptance 可审计）`)
-        reportMidFail('acceptance')
-        process.exit(1)
-      }
-      if (turbo && !st.acceptance && isEntryGenDone(closeoutAnchor) && !isAdoptedFn(st, closeoutDesignExists)) {
-        writeFlowState(changeDir, { acceptance: { mode: 'skip', by: 'turbo', at: new Date().toISOString() } })
-        st.acceptance = { mode: 'skip', by: 'turbo', at: new Date().toISOString() }
-        console.log(`✍️ turbo 极速档验收留痕：acceptance={mode:skip, by:turbo}（本次收口不含用户验收——审计可见）`)
-      }
-      mark('acceptance')
     }
     // 极速模式实测门跳过（2026-10-14-thin-turbo-mode FR-02/D-002）：turbo 在场不调
     // runQuickTestLintGate，合成 gate 同形状 skipped 对象（带 status:'skipped' 完整形态——
@@ -2440,6 +2856,36 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('ledger')
         process.exit(1)
       }
+    }
+  }
+
+  // ①.7b acceptance（v3 独立调度，2026-12-18-thin-flow-doc-protocol）：从 ledger 未完成分支移出——
+  // 补答只重置 acceptance 而 ledger 保持 done 时，仍能重跑验收门（且不重跑 ledger 实测）。
+  {
+    const latestAcc = readFlowState(changeDir) || {}
+    if (latestAcc.substeps?.acceptance === 'done') {
+      skip('acceptance')
+    } else {
+      let accAnchor = null
+      try { accAnchor = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger */ }
+      const accDesignExists = existsSync(join(changeDir, 'design.md'))
+      const { acceptanceRequired: accRequired, isAdoptedBrainstormDesign: accAdopted } = await import('./flow-preflight.js')
+      if (accRequired({ st: latestAcc, anchor: accAnchor, turbo, designExists: accDesignExists })) {
+        if (contractItemsForAcceptance.length === 0) await populateContractItemsForAcceptance()
+        renderAcceptanceChecklist(accAnchor)
+        writeFlowState(changeDir, { acceptance_rendered_at: new Date().toISOString() })
+        console.error(`⛔ 验收门（独立子步）：清单未记录，三选一后带 flag 重跑：`)
+        console.error(`   ① self → flow done --change ${change} --acceptance self`)
+        console.error(`   ② agent → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
+        console.error(`   ③ skip → flow done --change ${change} --acceptance skip`)
+        reportMidFail('acceptance')
+        process.exit(1)
+      }
+      if (turbo && !latestAcc.acceptance && isEntryGenDone(accAnchor) && !accAdopted(latestAcc, accDesignExists)) {
+        writeFlowState(changeDir, { acceptance: { mode: 'skip', by: 'turbo', at: new Date().toISOString() } })
+        console.log(`✍️ turbo 极速档验收留痕：acceptance={mode:skip, by:turbo}`)
+      }
+      mark('acceptance')
     }
   }
 
@@ -2592,9 +3038,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           // 双故障边界（评审 P3 处置披露）：writeFlowState 盘写失败时内存重置保本运行正确；
           // 极端双故障（隔离成功+盘写失败）下轮残留 done 且 review.json 缺席 → review 子步
           // backfill 按 exempt 误读——该窄路径未测（需 I/O 故障注入，design 边界披露）
-          try { writeFlowState(changeDir, { substeps: { review: null } }) } catch { /* 见上边界注释 */ }
-          if (st.substeps) st.substeps.review = null
+          try { writeFlowState(changeDir, { substeps: { review: null, 'risk-recheck': null }, review_binding: null, review_dispatch: null }) } catch { /* 见上边界注释 */ }
+          if (st.substeps) { st.substeps.review = null; st.substeps['risk-recheck'] = null }
           if (!existsSync(reviewPath)) console.warn('   review 豁免口径对着旧冻结面——review 子步标记已重置，本次重新定档')
+          // 冻结面漂移重评 = 新轮次（九次复核返修 P0）：旧快照/冻结标记/已冻结收据整体失效
+          // ——收据引用的补丁与评审摘要已过期，不得被新轮次沿用。
+          invalidateReviewEvidence(changeDir, '冻结面漂移重评')
         }
       }
     }
@@ -2614,6 +3063,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     }
   }
   if (st.substeps?.patch !== 'done' || driftRefreeze) {
+    // patch 将重新冻结（含显式 --refreeze / 漂移重冻结）→ v3 旧 risk-recheck 结论失效
+    if (st.doc_protocol === 'v3') {
+      try { writeFlowState(changeDir, { substeps: { 'risk-recheck': null } }) } catch { /* best-effort */ }
+      if (st.substeps) st.substeps['risk-recheck'] = null
+    }
     let patchOk = false
     let orphanGapCount = 0
     try {
@@ -3190,6 +3644,176 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     jsonOnlyFreeze = fsFinal.jsonOk && !fsFinal.hasText && fsFinal.repoPatchCount > 0
   } catch { /* best-effort */ }
 
+  // ②b.5 risk-recheck（v3，2026-12-18-thin-flow-doc-protocol）：patch 后 review 前的硬门。
+  if (st.doc_protocol === 'v3') {
+    let latest = readFlowState(changeDir) || st
+    let riskDoneSkip = false
+    if (latest.substeps?.['risk-recheck'] === 'done' && latest.risk_recheck?.status === 'done') {
+      try {
+        const { recheckRiskTriage } = await import('./risk-recheck.js')
+        const { RISK_DIMENSIONS } = await import('./risk-triage.js')
+        const dtNow = existsSync(join(changeDir, 'design.md')) ? readFileSync(join(changeDir, 'design.md'), 'utf8') : ''
+        let ptNow = ''
+        try { ptNow = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无 */ }
+        let mtNow = null
+        try { mtNow = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8')) } catch { /* 无 */ }
+        const fpNow = recheckRiskTriage({ designText: dtNow, anchor: null, patchTexts: ptNow, changePatchMeta: { meta: mtNow, substepsPatch: latest.substeps?.patch || 'pending' }, effectiveExpanded: RISK_DIMENSIONS.map((d) => d.key) }).patchFingerprint
+        riskDoneSkip = latest.risk_recheck.design_sha256 === sha256Text(dtNow)
+          && latest.risk_recheck.patch_fingerprint === fpNow
+          && latest.risk_recheck.patch_identity_reusable !== false
+          && !latest.risk_recheck.drift
+          && !latest.risk_recheck.bypassed
+      } catch { riskDoneSkip = false }
+    }
+    if (!riskDoneSkip) {
+      try {
+        const { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } = await import('./risk-triage.js')
+        const { recheckRiskTriage } = await import('./risk-recheck.js')
+        const { splitDesignBlocks, validateSpecBaselineIntegrity, computeSupplementDigest, draftLedgerPath } = await import('./flow-draft.js')
+        const designText = existsSync(join(changeDir, 'design.md')) ? readFileSync(join(changeDir, 'design.md'), 'utf8') : ''
+        const D = sha256Text(designText)
+        const triage = parseRiskTriage(designText)
+        const supplemented = Array.isArray(latest.risk_recheck?.supplemented) ? latest.risk_recheck.supplemented : []
+        const effectiveRelevant = computeEffectiveRelevant({ triage, supplemented })
+        let patchText = ''
+        try { patchText = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无主仓 patch */ }
+        let meta = null
+        try { meta = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8')) } catch { /* 无 meta */ }
+        const patchCheck = recheckRiskTriage({
+          designText, anchor: null, patchTexts: patchText,
+          changePatchMeta: { meta, substepsPatch: latest.substeps?.patch || 'pending' },
+          effectiveExpanded: effectiveRelevant,
+        })
+        const P = patchCheck.patchFingerprint
+        const baseline = latest.spec_baseline
+        const curBlocks = splitDesignBlocks(designText)
+        const dimHeadings = new Map([...RISK_DIMENSIONS.map((d) => [`## ${d.heading}`, d.key])])
+        let designQuestions = []
+        try { designQuestions = (JSON.parse(readFileSync(draftLedgerPath(runtimeRoot, change), 'utf8'))?.anchor?.designQuestions?.sections) || [] } catch { /* 无 ledger */ }
+        for (const s of designQuestions) dimHeadings.set(`## ${s.heading}`, s.key)
+        const suppDigest = computeSupplementDigest({ designText, specBaseline: baseline, designQuestions }).digest
+        // 前置完整性校验（审批有效性/基线完整有序/重复受管标题）先于 lowGate、补答登记与 accept-risk-gap
+        if (latest.substeps?.artifacts !== 'done' || latest.substeps?.contract !== 'done') {
+          console.error('❌ risk-recheck 前置校验：artifacts/contract 尚未完成——先修复后重跑')
+          reportMidFail('risk-recheck'); process.exit(1)
+        }
+        if (!specApprovalValid(latest)) {
+          console.error('❌ risk-recheck 前置校验：spec 未批准（审批有效性失败）——重跑 flow approve 后继续')
+          reportMidFail('risk-recheck'); process.exit(1)
+        }
+        if (!baseline || !baseline.blocks) {
+          console.error('❌ risk-recheck 前置校验：v3 缺少 spec_baseline——先完成 flow approve（或有基线落盘）后重跑')
+          reportMidFail('risk-recheck'); process.exit(1)
+        }
+        const integ = validateSpecBaselineIntegrity({ designText, specBaseline: baseline, designQuestions })
+        if (integ.violations.length > 0) {
+          writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true, risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: patchCheck.missed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest, drift: true } })
+          console.error('❌ spec_baseline 完整性校验失败（已清空 spec_approved）：')
+          for (const v of integ.violations) console.error(`   - ${v}`)
+          console.error('   用户修复正文并重新批准建立新基线后重跑；该拦截先于 --accept-risk-gap')
+          reportMidFail('risk-recheck'); process.exit(1)
+        }
+        const unregistered = integ.extraDimensions.filter((k) => !supplemented.includes(k))
+        const signalsMissed = patchCheck.missed
+        // 有效集合低确定性入口行门前置校验：无新增节时同样执行（先于一切放行判定）
+        const lowGate = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd, forApprove: true })
+        if (lowGate.violations.length > 0) {
+          const lowHit = lowGate.violations.some((v) => /确定性低|低确定性/.test(v))
+          if (lowHit) writeFlowState(changeDir, { spec_approved: false })
+          writeFlowState(changeDir, { risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest } })
+          console.error('❌ risk-recheck 前置校验失败：')
+          for (const v of lowGate.violations) console.error(`   - ${v}`)
+          reportMidFail('risk-recheck'); process.exit(1)
+        }
+        if (unregistered.length > 0) {
+          const missedKeys = new Set(signalsMissed.map((m) => m.key))
+          const outside = unregistered.filter((k) => !missedKeys.has(k))
+          if (outside.length > 0) {
+            writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true, risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest, drift: true } })
+            console.error(`❌ 补答范围越界：新增维度 ${outside.join('、')} 不属于当前 signalsMissed——已清空 spec_approved，重跑 flow approve 后重来`)
+            reportMidFail('risk-recheck'); process.exit(1)
+          }
+          const face = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd, forApprove: true })
+          if (face.violations.length > 0) {
+            const lowHit = face.violations.some((v) => /确定性低|低确定性/.test(v))
+            if (lowHit) writeFlowState(changeDir, { spec_approved: false })
+            writeFlowState(changeDir, { risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest } })
+            console.error('❌ 补答前置校验失败：')
+            for (const v of face.violations) console.error(`   - ${v}`)
+            reportMidFail('risk-recheck'); process.exit(1)
+          }
+          const newSupp = [...new Set([...supplemented, ...unregistered])]
+          let by = 'flow'
+          try { const { resolveSessionIdentity } = await import('./progress.js'); by = (resolveSessionIdentity({ cwd }) || {}).session || 'flow' } catch { /* 降级 */ }
+          writeFlowState(changeDir, {
+            risk_recheck: { status: 'pending-reverify', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented: newSupp, supplemented_digest: computeSupplementDigest({ designText, specBaseline: baseline, designQuestions }).digest, supplemented_at: new Date().toISOString(), supplemented_by: by },
+            substeps: { artifacts: 'pending', contract: 'pending', acceptance: 'pending', 'risk-recheck': 'pending' },
+            acceptance: null,
+            acceptance_rendered_at: null,
+          })
+          console.error(`📝 补答已登记（supplemented=${newSupp.join('、')}），前置子步已失效——重跑同一命令重验`)
+          reportMidFail('risk-recheck')
+          process.exit(1)
+        }
+        // accept-risk-gap：晚于前置校验，优先于 blocked 复述与 done 跳过
+        const reason = acceptRiskGap != null ? String(acceptRiskGap).trim() : ''
+        const presentDims = []
+        for (const k of curBlocks.order) {
+          const dimKey = dimHeadings.get(k)
+          if (dimKey) presentDims.push(dimKey)
+        }
+        const effectiveExpanded = [...new Set([...effectiveRelevant, ...presentDims])]
+        const finalCheck = recheckRiskTriage({ designText, anchor: null, patchTexts: patchText, changePatchMeta: { meta, substepsPatch: latest.substeps?.patch || 'pending' }, effectiveExpanded })
+        const hadGap = finalCheck.missed.length > 0 || finalCheck.patchUnavailable
+        if (acceptRiskGap != null) {
+          if (!reason) { console.error('❌ --accept-risk-gap 需要非空理由'); process.exit(2) }
+          if (hadGap) {
+            let by = 'user'
+            try { const { resolveSessionIdentity } = await import('./progress.js'); by = (resolveSessionIdentity({ cwd }) || {}).session || 'user' } catch { /* 降级 */ }
+            const gap = { at: new Date().toISOString(), by, reason, design_sha256: D, patch_fingerprint: P, patch_unavailable: finalCheck.patchUnavailable, patch_identity_reusable: finalCheck.patchIdentityReusable, missed: finalCheck.missed.map((m) => ({ key: m.key, signals: m.signals })) }
+            writeFlowState(changeDir, {
+              accept_risk_gap: gap,
+              risk_recheck: { status: 'done', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: finalCheck.patchIdentityReusable, missed: finalCheck.missed, checkedSignals: finalCheck.checkedSignals, supplemented, supplemented_digest: suppDigest, bypassed: true, ...(finalCheck.patchUnavailable ? { patchUnavailable: true } : {}) },
+            })
+            riskGapAcceptedThisCall = true
+            mark('risk-recheck')
+            console.log(`⚠️ risk-recheck 已按 --accept-risk-gap 留痕放行（by=${by}）：${reason}`)
+            latest = readFlowState(changeDir) || latest
+          }
+        }
+        const curFresh = readFlowState(changeDir) || latest
+        if (riskGapAcceptedThisCall) {
+          // 本轮已按 valid --accept-risk-gap 签收并 mark('risk-recheck') → continue review
+        } else {
+          const reusable = finalCheck.patchIdentityReusable === true || finalCheck.patchUnavailable === false
+          const sameDone = curFresh.risk_recheck?.status === 'done' && curFresh.risk_recheck?.design_sha256 === D && curFresh.risk_recheck?.patch_fingerprint === P && (curFresh.risk_recheck?.patch_identity_reusable !== false || reusable) && !curFresh.risk_recheck?.bypassed
+          if (sameDone) {
+            mark('risk-recheck')
+          } else if (curFresh.risk_recheck?.status === 'blocked' && curFresh.risk_recheck?.design_sha256 === D && curFresh.risk_recheck?.patch_fingerprint === P && !curFresh.spec_baseline_drift) {
+            console.error('❌ risk-recheck 未通过（与上轮同摘要，直接复述）：')
+            for (const m of curFresh.risk_recheck.missed || []) console.error(`   - ${m.heading}：${(m.signals || []).join('；')}`)
+            reportMidFail('risk-recheck'); process.exit(1)
+          } else if (!hadGap) {
+            writeFlowState(changeDir, { risk_recheck: { status: 'done', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: finalCheck.patchIdentityReusable, missed: [], checkedSignals: finalCheck.checkedSignals, supplemented, supplemented_digest: suppDigest } })
+            mark('risk-recheck')
+          } else {
+            writeFlowState(changeDir, { risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: finalCheck.patchIdentityReusable, missed: finalCheck.missed, checkedSignals: finalCheck.checkedSignals, supplemented, supplemented_digest: suppDigest, ...(finalCheck.patchUnavailable ? { patchUnavailable: true } : {}) } })
+            console.error('❌ risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得：')
+            for (const m of finalCheck.missed) console.error(`   - ${m.heading}：${(m.signals || []).join('；')}`)
+            if (finalCheck.patchUnavailable) console.error('   - 冻结 patch 不可得（fail-closed）；确需放行：--accept-risk-gap "<理由>"')
+            reportMidFail('risk-recheck'); process.exit(1)
+          }
+        }
+      } catch (e) {
+        if (e && e.code === 'ERR_EXIT') throw e
+        console.error(`❌ risk-recheck 执行异常（fail-closed）：${e?.message || e}`)
+        reportMidFail('risk-recheck'); process.exit(1)
+      }
+    } else {
+      skip('risk-recheck')
+    }
+  }
+
   // ②c review：危险证据定档的独立评审（2026-09-25-thin-review-slice）。定档=证据累积制
   // （承诺词一票/盲维实质作答/diff 原语/决策密度/声明一票），文件数出局；缺省要评审、豁免要
   // 多证并举、豁免者 1/4 定额抽查采样。评审任务书由 CLI 渲染（agent 起干净上下文子代理执行，
@@ -3217,8 +3841,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     console.log('⚡ 极速模式：评审子步豁免（用户显式极速声明=风险自担留痕）')
     reviewOutcome = { required: false, sampled: false, verdict: 'exempt', turboExempt: true }
     mark('review')
+    try { quarantineReviewJson(changeDir, '极速豁免评审') } catch { /* 无旧件 */ }
+    invalidateReviewEvidence(changeDir, '极速豁免评审')
+    writeFlowState(changeDir, { review_dispatch: null })
+    await writeReviewBinding(changeDir, { kind: 'turbo', verdict: 'exempt' })
   } else {
-    const { classifyReviewNeed, renderReviewerTaskbook, renderQuickReviewTaskbook, validateReviewJson, filterReviewableFiles, factCheckFindings } = await import('./flow-review.js')
+    const { classifyReviewNeed, renderReviewerTaskbook, renderQuickReviewTaskbook, validateReviewJsonText, filterReviewableFiles, factCheckFindings } = await import('./flow-review.js')
     let patchText = null
     try { patchText = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* patch 子步 skip/失败面 */ }
     // JSON-only 跨仓冻结（2026-10-19-thin-empty-face-cross-repo-freeze）：无主仓
@@ -3239,7 +3867,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 登记块单一源（2026-10-23-review-inline-dispatch）：子代理重跑路径与平台 inline 回收
     // 路径同源消费——validateReviewJson+FAIL/P1 拦截+P2/P3 留债+PASS mark，无第二套判定。
     const registerReviewOutcome = async () => {
-      const v = validateReviewJson(join(changeDir, 'review.json'))
+      // 同一次读取的 raw 完成 schema 校验、派发 ID 提取、结论判定与 SHA256，避免并发覆盖混用版本
+      let reviewRaw
+      try { reviewRaw = readFileSync(join(changeDir, 'review.json'), 'utf8') } catch {
+        console.error('❌ review.json 不可读——按任务书 schema 修正后重跑')
+        reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'invalid' }
+        appendTelemetry(reviewOutcome)
+        reportMidFail('review')
+        process.exit(1)
+      }
+      const v = validateReviewJsonText(reviewRaw)
       if (!v.ok) {
         console.error(`❌ review.json 校验失败（${v.errors.join('；')}）——按任务书 schema 修正后重跑`)
         reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'invalid' }
@@ -3276,20 +3913,79 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 触及交付面或承诺面才隔离重评（任务书带前轮 findings，复审只验修复+新增）。
         console.warn(`   💡 处置参考：P2/P3 非阻断，可留债归档；要修——只碰治理文件（.sillyspec/**，不动本变更 requirements/design）的提交不触发重评；触及交付面或 requirements/design 需重评（复审只验修复+新增，非全量首评）`)
       }
+      // 统一评审有效性判定（v3）：同一次读取的 raw 完成解析/校验/ID/结论/摘要，
+      // 派发 ID、绑定 ID、实际文件 ID 三者非空且一致才登记 PASS。
+      const reviewDigest = sha256Text(reviewRaw)
+      const stRev = readFlowState(changeDir) || {}
+      const dispatchNow = stRev.review_dispatch
+      const ctxNow = await computeReviewContext(changeDir)
+      const boundDispatchId = st.doc_protocol === 'v3'
+        ? (dispatchNow?.id || null)
+        : (v.review.reviewDispatchId || dispatchNow?.id || null)
+      if (st.doc_protocol === 'v3') {
+        const provisional = {
+          ...ctxNow,
+          dispatch_id: boundDispatchId,
+          review_kind: 'real',
+          review_sha256: reviewDigest,
+          review_verdict: 'PASS',
+        }
+        const check = await validateRealReviewEvidence({ raw: reviewRaw, binding: provisional, dispatch: dispatchNow, ctx: ctxNow })
+        if (!check.ok) {
+          if (check.quarantine) {
+            try { quarantineReviewJson(changeDir, '过期/不一致评审结果') } catch (e) { console.error(`❌ 过期/不一致评审结果隔离失败：${e?.message || e}`); process.exit(1) }
+          }
+          console.error(`❌ 评审结果不可登记：${check.reason}——旧结果不得绑定新冻结补丁，请按当前任务书重评`)
+          reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'invalid' }
+          appendTelemetry(reviewOutcome)
+          reportMidFail('review')
+          process.exit(1)
+        }
+      }
+      // 已确认证据固化（七次复核返修）：v3 校验通过的 raw（同一次读取）立即写为
+      // review-evidence.json——CLI 是唯一写入者；此后收据/binding/归档证据均以快照为准，
+      // 活动 review.json 降级为投递面（冻结后覆盖一律隔离不采信）。v2 无守卫/终裁链路，不写。
+      // 新轮次登记（九次复核返修）：frozen 在场说明旧轮次冻结态残留未随失效路径清理
+      // （评审重新登记必然开启新轮次）——先整体失效旧收据与标记，再固化新证据。
+      if (st.doc_protocol === 'v3') {
+        try { if (readFlowState(changeDir)?.review_evidence_frozen != null) invalidateReviewEvidence(changeDir, '评审重新登记（新轮次）') } catch { /* 读态失败按无残留 */ }
+        writeReviewEvidence(changeDir, reviewRaw)
+      }
       console.log(`✅ 独立评审通过（reviewer=${v.review.reviewer}${tier.sampled ? '，豁免抽查采样命中' : ''}）`)
       reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'PASS', findingsP1: 0 }
       mark('review')
+      await writeReviewBinding(changeDir, { dispatchId: boundDispatchId, kind: 'real', reviewSha256: reviewDigest, verdict: 'PASS' })
     }
     if (!tier.required) {
       console.log(`⚖️ 评审豁免（低风险证据齐全）：${tier.exemptEvidence.join('；')}`)
       reviewOutcome = { required: false, sampled: false, verdict: 'exempt' }
       mark('review')
+      try { quarantineReviewJson(changeDir, '评审豁免') } catch { /* 无旧件 */ }
+      invalidateReviewEvidence(changeDir, '评审豁免')
+      writeFlowState(changeDir, { review_dispatch: null })
+      await writeReviewBinding(changeDir, { kind: 'exempt', verdict: 'exempt' })
     } else if (!existsSync(join(changeDir, 'review.json'))) {
       // 任务书标注评审对象 HEAD（2026-10-06-review-anchor-and-negation）：评审员照抄进
       // review.json.reviewedAgainst——处置提交后的重入重跑据此保留「对着最新面的刚完成评审」，
       // 不再被漂移重冻结误隔离（实测竞态修复）。rev-parse 失败传 null（任务书退引导形态）。
       let taskbookHead = null
       try { const h = gitQuiet(cwd, ['rev-parse', 'HEAD']); if (h && /^[0-9a-f]{7,40}$/i.test(String(h).trim())) taskbookHead = String(h).trim() } catch { /* best-effort */ }
+      // 评审派发一致性：写 review_dispatch 上下文并要求 review.json 回写 reviewDispatchId；
+      // 迟到/跨冻结面的结果在回收、缓存复用、归档三处按同一上下文判过期。
+      // 新派发 = 新轮次（九次复核返修）：旧轮次冻结残留（快照/标记/收据）整体失效。
+      invalidateReviewEvidence(changeDir, '评审重新派发')
+      const reviewCtx = await computeReviewContext(changeDir)
+      const dispatchId = randomUUID()
+      writeFlowState(changeDir, {
+        review_dispatch: {
+          id: dispatchId,
+          design_sha256: reviewCtx.design_sha256,
+          patch_fingerprint: reviewCtx.patch_fingerprint,
+          head: taskbookHead,
+          issued_at: new Date().toISOString(),
+        },
+      })
+      const dispatchLine = `\n\n【评审派发一致性】本次评审派发 ID：${dispatchId}。review.json 必须原样写入字段 "reviewDispatchId": "${dispatchId}"。派发后 design/冻结补丁变化或 ID 不匹配的迟到结果将被判过期并隔离，不得归档。\n`
       // 平台单调用通道（2026-10-23-review-inline-dispatch）：review_inline_wait 键门控——键有效
       // 先试 inline（派发→有界等待→回收→同调用登记，missing→PASS 往返消灭）；任何失败回退
       // 现状任务书面（零治理损失）。键 off 时本分支与改动前逐字一致。
@@ -3353,13 +4049,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       } catch (e) { _originalInput = { available: false, text: '', reason: `flow-state.yaml 读取失败（${(e && e.message) || e}）` } }
       // 档位选任务书（2026-12-04-review-pipeline-tiers）：L1 快评（P1 + 目录规则集 + 交付范围完整性），
       // L2 完整（检查单 + 交付范围完整性）；预算键有配置时注入。两档均透传 originalInput（D-008@v2）。
-      const taskbookText = lane === 'L1'
+      const baseTaskbookText = lane === 'L1'
         ? renderQuickReviewTaskbook({
           change, changeDir, head: taskbookHead,
           codeFiles: filterReviewableFiles(patchText).codeFiles,
           budget: reviewBudget, originalInput: _originalInput,
         })
         : renderReviewerTaskbook({ change, changeDir, head: taskbookHead, probeLines: _probeLines, packLines: _packLines, budget: reviewBudget, originalInput: _originalInput })
+      const taskbookText = baseTaskbookText + dispatchLine
       let inlineWritten = false
       if (inlineWaitSec > 0) {
         try {
@@ -3574,6 +4271,65 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
 
   // ⑤ archive：归档经 runArchiveChain（thin 轻量工件面跳过 plan.md 硬校验；thick 不跳）
   if (st.substeps?.archive === 'done') { skip('archive') } else {
+    // 已确认评审证据（七次复核返修）：守卫确认的快照 raw 以内存传递给归档链——close-receipt
+    // 落盘即证据冻结点，搬迁后 runArchiveChain 以此终裁归档 review.json（迟到覆盖隔离不采信）。
+    let confirmedReviewEvidence = null
+    // 归档前置守卫（v3，2026-12-18-thin-flow-doc-protocol）：先从磁盘重读最新落盘状态，且位于一切归档副作用之前。
+    {
+      const latestBeforeArchive = readFlowState(changeDir) || st
+      if (latestBeforeArchive.doc_protocol === 'v3') {
+        const fail = (msg) => {
+          console.error(`❌ 归档守卫阻断（${msg}）——未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+        const ss = latestBeforeArchive.substeps || {}
+        if (!specApprovalValid(latestBeforeArchive)) fail('spec 未批准/已撤销（审批有效性先于归档）')
+        if (latestBeforeArchive.spec_baseline_drift) fail('spec_baseline_drift=true（已批准正文被改动，需重批）')
+        for (const k of ['artifacts', 'contract', 'acceptance', 'risk-recheck']) {
+          if (ss[k] !== 'done') fail(`前置子步 ${k} 未 done（当前=${ss[k] ?? 'pending'}）`)
+        }
+        const rr = latestBeforeArchive.risk_recheck || {}
+        if (rr.status !== 'done') fail(`risk_recheck.status=${rr.status ?? 'missing'}（非 done）`)
+        let designTextNow = ''
+        try { designTextNow = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 缺件按不匹配 */ }
+        const nowD = sha256Text(designTextNow)
+        if (rr.design_sha256 !== nowD) fail('design 摘要与 risk_recheck 不一致（design 已变化，需重评）')
+        let patchTextNow = ''
+        try { patchTextNow = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无主仓 patch */ }
+        let metaNow = null
+        try { metaNow = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8')) } catch { /* 无 meta */ }
+        const { recheckRiskTriage } = await import('./risk-recheck.js')
+        const { RISK_DIMENSIONS } = await import('./risk-triage.js')
+        const fp = recheckRiskTriage({ designText: designTextNow, anchor: null, patchTexts: patchTextNow, changePatchMeta: { meta: metaNow, substepsPatch: ss.patch || 'pending' }, effectiveExpanded: RISK_DIMENSIONS.map((d) => d.key) })
+        if (rr.patch_fingerprint !== fp.patchFingerprint) fail('冻结 patch 指纹与 risk_recheck 不一致（重新冻结后需重评）')
+        const { validateSpecBaselineIntegrity: validateBaselineNow, computeSupplementDigest } = await import('./flow-draft.js')
+        let designQuestionsNow = []
+        try { designQuestionsNow = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor?.designQuestions?.sections || [] } catch { /* 无 ledger */ }
+        const basInteg = validateBaselineNow({ designText: designTextNow, specBaseline: latestBeforeArchive.spec_baseline, designQuestions: designQuestionsNow, supplemented: Array.isArray(rr.supplemented) ? rr.supplemented : [] })
+        if (basInteg.violations.length > 0) fail(`spec_baseline 完整性失败：${basInteg.violations.join('；')}`)
+        const suppNowArchive = computeSupplementDigest({ designText: designTextNow, specBaseline: latestBeforeArchive.spec_baseline, designQuestions: designQuestionsNow })
+        if (rr.supplemented_digest != null ? rr.supplemented_digest !== suppNowArchive.digest : suppNowArchive.keys.length > 0) {
+          fail(`补答内容摘要与 risk_recheck 不一致（supplemented=${suppNowArchive.keys.join('、') || '无'}，需重验）`)
+        }
+        if (ss.review !== 'done') fail('review 子步未 done（评审结果未登记）')
+        const policyArchive = await currentReviewPolicy({ changeDir, st: latestBeforeArchive, change, specBase, cwd })
+        const reviewCheck = await validateReviewResultState({ changeDir, st: latestBeforeArchive, cwd, policyRequired: policyArchive.required, frozen: latestBeforeArchive.review_evidence_frozen != null })
+        if (!reviewCheck.ok) fail(`评审结果不可用：${reviewCheck.reason}`)
+        if (reviewCheck.kind === 'real' && reviewCheck.evidenceRaw != null) {
+          confirmedReviewEvidence = { raw: reviewCheck.evidenceRaw, sha256: reviewCheck.digest, dispatchId: reviewCheck.review?.reviewDispatchId ?? null }
+        }
+        if (ss.patch !== 'done' && !(latestBeforeArchive.accept_risk_gap && latestBeforeArchive.accept_risk_gap.patch_unavailable === true)) {
+          fail('patch 子步未 done 且无 patch_unavailable 豁免')
+        }
+        if (fp.patchUnavailable) {
+          const gap = latestBeforeArchive.accept_risk_gap
+          if (!(rr.bypassed === true && gap && gap.patch_unavailable === true)) fail('patchUnavailable 未经 --accept-risk-gap 留痕豁免')
+          if (gap.patch_identity_reusable === false && !riskGapAcceptedThisCall) fail('patch 无可用冻结元数据（patch_identity_reusable=false）——旧签收不可跨轮复用，须本轮重新 --accept-risk-gap')
+        }
+        if (Array.isArray(rr.supplemented) && rr.supplemented.length > 0 && !latestBeforeArchive.spec_baseline) fail('补答存在但 spec_baseline 缺失')
+      }
+    }
     // verify-result 机器回执（2026-09-25-thin-parity-assets：人类可读收口结论，随归档留档）
     try {
       const { renderVerifyReceipt } = await import('./flow-parity.js')
@@ -3590,13 +4346,59 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         } catch { /* 回读失败留 — */ }
       }
       const headNow = gitQuiet(cwd, ['rev-parse', 'HEAD'])
-      writeFileSync(join(changeDir, 'close-receipt.md'), renderVerifyReceipt({
-        change, baseline: st.baseline_commit, head: typeof headNow === 'string' ? headNow.trim() : null,
-        gateSummary: gateSummaryText, review: reviewOutcome, traceCount, patchMeta,
-        generatedAt: new Date().toISOString(),
-      }))
-      console.log('🧾 收口回执已合成：close-receipt.md（随归档留档）')
-    } catch (e) { console.warn(`⚠️ 回执合成失败（不阻断归档）：${(e && e.message) || e}`) }
+      const receiptPath = join(changeDir, 'close-receipt.md')
+      // 冻结语义（八次复核返修）：close-receipt 落盘即评审证据冻结点。重用前验证轮次
+      // 身份（九次复核返修 P0）：冻结标记的评审摘要/派发 ID/补丁摘要必须与当前
+      // 确认快照、当前冻结面一致——不一致说明旧轮次收据残留（自动重冻结重评后沿用旧
+      // 收据会让补丁/评审摘要与实际归档错配），隔离旧收据后重新合成冻结。
+      let frozenBefore = null
+      try { frozenBefore = (readFlowState(changeDir) || {}).review_evidence_frozen || null } catch { /* 无 flow-state */ }
+      let patchShaNow = null
+      try { patchShaNow = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8')).patchSha256 ?? null } catch { /* 无冻结件按 null */ }
+      const frozenReusable = Boolean(frozenBefore
+        && confirmedReviewEvidence
+        && existsSync(receiptPath)
+        && frozenBefore.sha256 === confirmedReviewEvidence.sha256
+        && (frozenBefore.dispatch_id ?? null) === (confirmedReviewEvidence.dispatchId ?? null)
+        && (frozenBefore.patch_sha256 ?? null) === (patchShaNow ?? null))
+      if (frozenReusable) {
+        console.log('🧾 收口回执已冻结在案（轮次身份一致：评审摘要/派发/补丁摘要），重入不重写：close-receipt.md')
+      } else {
+        if (frozenBefore && !frozenReusable) quarantineFrozenReceipt(changeDir, '冻结收据轮次身份不一致')
+        // 故障注入钩子（仅测试 SILLYSPEC_TEST_FAULT_INJECT=receipt-write-eperm，生产零行为）
+        if (process.env.SILLYSPEC_TEST_FAULT_INJECT === 'receipt-write-eperm') {
+          const eInj = new Error('注入：收据写入 EPERM'); eInj.code = 'EPERM'; throw eInj
+        }
+        writeFileSync(receiptPath, renderVerifyReceipt({
+          change, baseline: st.baseline_commit, head: typeof headNow === 'string' ? headNow.trim() : null,
+          gateSummary: gateSummaryText, review: reviewOutcome, traceCount, patchMeta,
+          reviewEvidenceSha256: confirmedReviewEvidence?.sha256 ?? null,
+          generatedAt: new Date().toISOString(),
+        }))
+        console.log('🧾 收口回执已合成：close-receipt.md（随归档留档）')
+        if (confirmedReviewEvidence) {
+          writeFlowState(changeDir, { review_evidence_frozen: { at: new Date().toISOString(), sha256: confirmedReviewEvidence.sha256, dispatch_id: confirmedReviewEvidence.dispatchId ?? null, patch_sha256: patchShaNow ?? null } })
+          console.log('🔒 评审证据已冻结（close-receipt 落盘即冻结点）：此后投递面覆盖一律隔离不采信，归档以确认快照终裁')
+        }
+      }
+    } catch (e) {
+      // v3 真实评审下收据是证据冻结点，必须可靠落盘——写失败阻断归档（搬迁前，零副作用）；
+      // 豁免/turbo/v2 收据非冻结点，维持既有 fail-open 语义。
+      if (confirmedReviewEvidence) {
+        console.error(`❌ 收口回执（评审证据冻结点）写入失败——v3 真实评审收据必须可靠落盘，阻断归档：${(e && e.message) || e}`)
+        reportMidFail('archive')
+        process.exit(1)
+      }
+      console.warn(`⚠️ 回执合成失败（不阻断归档）：${(e && e.message) || e}`)
+    }
+    // 并发回归注入窗口（仅测试钩子，生产不设 env 零行为）：close-receipt 落盘即评审证据
+    // 冻结点，此处等待 hold 文件出现再进入归档搬迁——供确定性并发回归在冻结后、搬迁前
+    // 注入迟到覆盖，验证归档链以确认快照终裁（2026-12-18-thin-flow-doc-protocol）。
+    const _archiveHoldFile = process.env.SILLYSPEC_TEST_ARCHIVE_HOLD_FILE
+    if (_archiveHoldFile) {
+      const _holdT0 = Date.now()
+      while (!existsSync(_archiveHoldFile) && Date.now() - _holdT0 < 60_000) await new Promise((r) => setTimeout(r, 25))
+    }
     const { ProgressManager } = await import('./progress.js')
     const { runArchiveChain } = await import('./run/complete-handlers.js')
     // extraDocs 断点续跑推导（评审 P3 清偿 2026-10-12-thin-module-gate-and-feed）：distill 已
@@ -3679,6 +4481,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 二档回写文件随归档窄化精确入暂存（文件级 pathspec；空数组传 null 走既有零行为）
       extraDocs: changelogAppended.length > 0 ? changelogAppended.map((p) => join(specBase, p)) : null,
       archiveCtx: _archiveCtx,
+      // 归档评审证据终裁（七次复核返修）：守卫确认的快照随链传递，搬迁后重放权威证据
+      confirmedReviewEvidence,
     })
     // 归档后 changeDir 已搬走——后续子步标记随归档目录走（flow-state 随变更包留存审计）
     markDir = destDir
@@ -3772,12 +4576,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
  * 纯计算零打印：调用方各自渲染（approve 文案钉死既有形态，verify-drafts 按新面渲染）。
  * 返回 { applicable, schema, violations, advisories, skipDesign, degraded, v1EmptySlots }。
  */
-async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt = null, cwd = null }) {
+async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt = null, cwd = null, forApprove = false }) {
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
   const { verifyFlowDrafts, verifyDesignRecordFilled, draftLedgerPath } = await import('./flow-draft.js')
   const st = readFlowState(changeDir) || {}
   const adoptedDesign = st.adopted_from === 'brainstorm' && existsSync(join(changeDir, 'design.md'))
-  const r = verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign: adoptedDesign, repair: false })
+  let dTextV3 = ''
+  try { dTextV3 = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 无 design */ }
+  const effV3 = await v3EffectiveRelevant(st, dTextV3)
+  const r = verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign: adoptedDesign, repair: false, specBaseline: forApprove ? null : (st.doc_protocol === 'v3' ? st.spec_baseline : null), effectiveRelevant: effV3 })
   const out = {
     applicable: r.applicable === true, schema: r.schema || null,
     violations: r.violations || [], advisories: r.advisories || [],
@@ -3944,7 +4751,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   // approve 面的渲染与退出，文案与退出码逐字保持（既有测试零改动作回归锚）。
   {
     // 2026-11-30-runtime-root-passthrough：approve 与 start 的 ledger 落点同源（否则降级放行）
-    const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd })
+    const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd, forApprove: true })
     for (const a of r.advisories || []) console.warn(`⚠️ [门柱漂移 advisory] ${a}（不阻断批准）`)
     // 交付边界拆分态/待确认/结构非法：独立于 spec 面降级硬拦（轻量道不承载拆分审批，引导 --upgrade-thick）
     if (Array.isArray(r.boundaryViolations) && r.boundaryViolations.length > 0 && !(r.applicable && r.violations.length > 0)) {
@@ -3996,6 +4803,29 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   if (channelFlag) patch.spec_attested_by = approvedBy
   else patch.spec_attested_by = null // 评审 P3① 清偿：无通道再批准清除旧声明者，防 unattested 态残留陈旧 attest
   if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
+  // v3：批准/重新批准建立当前正文基线；旧基线追加 history 留审计（旧基线不得永久阻断重批）
+  if (st.doc_protocol === 'v3') {
+    try {
+      const designText = readFileSync(join(changeDir, 'design.md'), 'utf8')
+      const nextBaseline = await buildV3SpecBaseline(designText, 'approve', approvedBy)
+      const history = Array.isArray(st.spec_baseline_history) ? [...st.spec_baseline_history] : []
+      if (st.spec_baseline && typeof st.spec_baseline === 'object') {
+        history.push({ ...st.spec_baseline, superseded_at: at, superseded_by: approvedBy })
+      }
+      patch.spec_baseline = nextBaseline
+      patch.spec_baseline_history = history
+      patch.risk_recheck = {}
+      patch.accept_risk_gap = null
+      patch.spec_baseline_drift = false
+      patch.review_binding = null
+      // 新批准基线使受影响的校验与审查结果失效：重跑 artifacts/contract/acceptance/risk-recheck/review
+      // （ledger 实测与 patch 冻结与 spec 正文无关，保持 done 幂等跳过）
+      invalidateSpecDependentResults(changeDir, '重新批准', { clearRiskState: true })
+    } catch (e) {
+      console.error(`❌ v3 重新批准基线/旧审查失效处理失败（未写批准状态）：${e?.message || e}——修复后重跑 flow approve`)
+      process.exit(1)
+    }
+  }
   writeFlowState(changeDir, patch)
   // 交付边界：单变更取舍/拒拆随 spec_approved 同批固化账本基线（轻量道唯一写账本点；拆分态前门已拦；无提案零写盘）
   try {
@@ -4057,6 +4887,13 @@ async function cmdFlowReject({ change, cwd, specBase, reason }) {
     spec_rejected_reason: reasonText, spec_rejected_by: rejectedBy,
     spec_rejected_superseded_at: null, // 再拒绝重置翻越戳（上一轮「拒→显式确认」序已被新拒绝终结）
   })
+  // 撤销批准使依赖审批的缓存结果失效（含旧 review.json 隔离），不得借缓存子步归档。
+  try {
+    invalidateSpecDependentResults(changeDir, 'spec 断点拒绝', { clearRiskState: true })
+  } catch (e) {
+    console.error(`❌ 拒绝后旧结果隔离失败（拒绝已留痕，但缓存结果未完整失效）：${e?.message || e}`)
+    process.exit(1)
+  }
   console.log(`🚫 spec 断点已拒绝留痕（change=${change}）`)
   console.log(`   理由：${reasonText}｜操作者：${rejectedBy}｜时间：${at}`)
   console.log(`   既有批准已撤销（spec_approved=false）——flow done 断点机器门将重新拦收。`)
@@ -4176,7 +5013,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
   {
     const KNOWN_FLOW_FLAGS = new Set([
       '--change', '--input', '--title', '--thick', '--with-tasks', '--no-prestage', '--turbo',
-      '--no-review', '--review', '--upgrade-thick', '--autopilot', '--user-confirmed', '--self-approved',
+      '--no-review', '--review', '--upgrade-thick', '--autopilot', '--user-confirmed', '--self-approved', '--doc-protocol', '--accept-risk-gap',
       '--reason', '--json', '--spec-root', '--spec-dir', '--runtime-root', '--accept-dirty-gap',
       '--accept-empty-face', '--accept-orphan-face', '--accept-unmapped', '--allow-batch-tick',
       '--freeze-dirty', '--refreeze', '--by', '--help', '-h',
@@ -4265,6 +5102,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       autopilot: hasFlag('--autopilot'),
       prestageAck: hasFlag('--no-prestage'),
       turbo: hasFlag('--turbo'),
+      docProtocol: getFlag('--doc-protocol'),
       // 2026-11-30-runtime-root-passthrough：start 曾丢弃 --runtime-root，ledger 落 specBase 而
       // done/verify-drafts 从 X 读 → 校验降级。全链同源透传。
       runtimeRootOpt,
@@ -4358,7 +5196,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       // 双格式判定单一源（2026-10-19-approve-gate-tick-nudge FR-03 上移 flow-review.js；
       // 判据与原内联逻辑逐字一致——status/tick 同源，行为零变化）
       const { designSectionsFilled } = await import('./flow-review.js')
-      designFilled = designSectionsFilled(dText)
+      designFilled = designSectionsFilled(dText, { st })
     } catch { /* 无 design */ }
     try {
       const rText = readFileSync(join(changeDir, 'requirements.md'), 'utf8')
@@ -4486,7 +5324,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       const cd = join(specBase, 'changes', change)
       const stRf = readFlowState(cd)
       if (stRf) {
-        writeFlowState(cd, { substeps: { patch: null } })
+        writeFlowState(cd, { substeps: { patch: null, ...(stRf.doc_protocol === 'v3' ? { 'risk-recheck': null } : {}) }, review_binding: null, review_dispatch: null })
         console.log('🔄 --refreeze：patch 子步标记已重置，本次 done 将重新冻结（change.patch 按 baseline..HEAD 最新面重建）')
       }
     }
@@ -4496,7 +5334,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
           ? acceptanceRaw
           : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence') })
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；

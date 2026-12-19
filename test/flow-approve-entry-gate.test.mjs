@@ -51,7 +51,7 @@ function writeDecisions(changeDir, ids) {
 test('① 低行未裁决（依据空）→ approve exit 1 + 待裁决问题块', () => {
   const { cwd, cli } = makeRepo()
   const cn = '2026-11-29-approve-entry-a'
-  assert.equal(cli(['flow', 'start', '--change', cn, '--input', INPUT]).status, 0)
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', INPUT]).status, 0)
   const changeDir = join(cwd, '.sillyspec', 'changes', cn)
   fillSpecFace(changeDir, { entryRow: '| 新建会话 | 分屏组保持 | 低 |  | — |' })
   const r = cli(['flow', 'approve', '--change', cn])
@@ -67,7 +67,7 @@ test('① 低行未裁决（依据空）→ approve exit 1 + 待裁决问题块'
 test('② 依据列虚写不存在编号 → 拒；引用存在条目（含 superseded 版本）→ 放行', () => {
   const { cwd, cli } = makeRepo()
   const cn = '2026-11-29-approve-entry-b'
-  assert.equal(cli(['flow', 'start', '--change', cn, '--input', INPUT]).status, 0)
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', INPUT]).status, 0)
   const changeDir = join(cwd, '.sillyspec', 'changes', cn)
   fillSpecFace(changeDir, { entryRow: '| 右键菜单 | 只跳所属组 | 低 | D-099 | — |' })
   const r1 = cli(['flow', 'approve', '--change', cn])
@@ -83,7 +83,7 @@ test('② 依据列虚写不存在编号 → 拒；引用存在条目（含 supe
 test('③ 改高填依据 → 放行（结构门认高行依据，低行门不管高行）', () => {
   const { cwd, cli } = makeRepo()
   const cn = '2026-11-29-approve-entry-c'
-  assert.equal(cli(['flow', 'start', '--change', cn, '--input', INPUT]).status, 0)
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', INPUT]).status, 0)
   const changeDir = join(cwd, '.sillyspec', 'changes', cn)
   fillSpecFace(changeDir, { entryRow: '| 刷新页面 | 列表保持 | 高 | FR-夹具 | — |' })
   const r = cli(['flow', 'approve', '--change', cn])
@@ -94,7 +94,7 @@ test('③ 改高填依据 → 放行（结构门认高行依据，低行门不�
 test('④ 存量 anchor（无 entries）跳过低行门：手加低行表不误拦', () => {
   const { cwd, cli } = makeRepo()
   const cn = '2026-11-29-approve-entry-d'
-  assert.equal(cli(['flow', 'start', '--change', cn, '--input', INPUT]).status, 0)
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', INPUT]).status, 0)
   const changeDir = join(cwd, '.sillyspec', 'changes', cn)
   // 摘除 anchor 的 entries 节（模拟存量在途变更）
   const lp = join(cwd, '.sillyspec', '.runtime', 'state', `draft-ledger-${cn}.json`)

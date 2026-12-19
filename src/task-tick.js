@@ -346,8 +346,11 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
   try {
     const dText = readFileSync(join(changesRoot, changeName, 'design.md'), 'utf8')
     const { designSectionsFilled } = await import('./flow-review.js')
-    const unanswered = !designSectionsFilled(dText)
     const fsText = readFileSync(join(changesRoot, changeName, 'flow-state.yaml'), 'utf8')
+    const protoMatch = fsText.match(/^doc_protocol\s*:\s*['"]?(v\d+)['"]?\s*$/m)
+    const suppMatch = fsText.match(/supplemented:\s*\[([^\]]*)\]/)
+    const supplemented = suppMatch ? suppMatch[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean) : []
+    const unanswered = !designSectionsFilled(dText, { st: { doc_protocol: protoMatch ? protoMatch[1] : undefined, risk_recheck: { supplemented } } })
     const unapproved = !/^spec_approved:\s*true/m.test(fsText) && !/^autopilot:\s*true/m.test(fsText)
     if (unanswered || unapproved) {
       const parts = []

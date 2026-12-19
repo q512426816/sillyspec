@@ -925,7 +925,7 @@ const triageFlowProposal = () => ({ schemaVersion: 1, mode: 'single-change-with-
 test('20. flow start fresh：交付范围提示输出 + 普通单目标零交付文件零拦截；verify-drafts --json boundaryViolations=[]', async () => {
   const R = flowRepo('flow-fresh-')
   try {
-    const r = R.cli(['flow', 'start', '--change', '2026-12-14-t5-fresh', '--input', FLOW_INPUT])
+    const r = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-12-14-t5-fresh', '--input', FLOW_INPUT])
     assert.equal(r.status, 0, `flow start 成功：${(r.stdout + r.stderr).slice(-400)}`)
     assert.match(r.stdout, /📦 交付范围提示：--input 原文含 2 条成功标准/, '复用 extractSuccessCriteria 机械计数输出')
     assert.match(r.stdout, /多条验收标准\/多需求\/多模块可单变更完整承接/, '多目标/取舍出路指引在场（D-016@v1 口径：多条验收/多模块可单变更，仅取舍或三条件才预段）')
@@ -937,7 +937,7 @@ test('20. flow start fresh：交付范围提示输出 + 普通单目标零交付
     const j = JSON.parse(vd.stdout)
     assert.deepEqual(j.boundaryViolations, [], '普通单目标 boundaryViolations=[]')
     // 重入（resume）零异常：不带 --input 仍恢复成功、零交付文件
-    const r2 = R.cli(['flow', 'start', '--change', '2026-12-14-t5-fresh'])
+    const r2 = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-12-14-t5-fresh'])
     assert.equal(r2.status, 0, 'resume 恢复成功')
     assert.equal(existsSync(join(dir, 'delivery-boundary.json')), false, 'resume 零交付文件')
   } finally { rm(R.cwd) }
@@ -954,7 +954,7 @@ test('21. adopt 拒收拆分态；轻量道 split 前门：verify-drafts/approve
       writeFileSync(join(dir, 'proposal.md'), '# 提案\n\n## 动机\nx\n')
       writeFileSync(join(dir, 'design.md'), '# 设计\n')
       writeFileSync(join(dir, 'delivery-proposal.json'), JSON.stringify(splitFlowProposal()))
-      const r = R.cli(['flow', 'start', '--change', cn])
+      const r = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn])
       assert.equal(r.status, 2, `adopt 拆分态拒收 exit 2（实际 ${r.status}）`)
       assert.match(r.stdout + r.stderr, /轻量道不承载拆分审批/, '拒收文案')
       assert.match(r.stdout + r.stderr, /--upgrade-thick/, '引导 --upgrade-thick')
@@ -974,7 +974,7 @@ test('21. adopt 拒收拆分态；轻量道 split 前门：verify-drafts/approve
       const projR = resolveProj2({ cwd: R.cwd, specBase: R.specBase })
       const m = { project: projR, parentId: cn, revision: 1, items: [], children: [], dependencies: [], contracts: [] }
       writeFileSync(join(dir, 'delivery-boundary.json'), JSON.stringify({ schemaVersion: 1, project: projR, changeId: cn, mode: 'single-change-rejected-split', sourceRefs: [], currentRevision: 1, maxSeenRevision: 1, baseline: { manifest: m, digest: computeManifestDigest(m), revision: 1 }, activeDraft: null, pendingQuestion: null, reassessment: { status: 'none', baseRevision: null, targetRevision: null, digest: null, affectedIds: [], affectedChildIds: [], affectedContracts: [], pendingQuestionId: null, recordedAt: null }, pendingRequests: [], handoff: { status: 'none', revision: null, digest: null, approvalRef: null }, revisions: [], decisions: [] }))
-      const r = R.cli(['flow', 'start', '--change', cn])
+      const r = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn])
       assert.equal(r.status, 0, `adopt 拒拆态放行：${(r.stdout + r.stderr).slice(-400)}`)
       assert.match(r.stdout, /用户已明确不拆/, '自检行输出拒拆态')
       assert.equal(existsSync(join(dir, 'flow-state.yaml')), true, 'adopt 写入 flow-state')
@@ -985,7 +985,7 @@ test('21. adopt 拒收拆分态；轻量道 split 前门：verify-drafts/approve
     const R = flowRepo('flow-split-gate-')
     try {
       const cn = '2026-12-14-t5-split'
-      const r0 = R.cli(['flow', 'start', '--change', cn, '--input', FLOW_INPUT, '--autopilot'])
+      const r0 = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', FLOW_INPUT, '--autopilot'])
       assert.equal(r0.status, 0, `flow start --autopilot：${(r0.stdout + r0.stderr).slice(-300)}`)
       const dir = join(R.specBase, 'changes', cn)
       answerFlowDocs(dir)
@@ -1004,7 +1004,7 @@ test('22. approve 单变更取舍提案随 spec_approved 同批写账本基线�
   const R = flowRepo('flow-triage-')
   try {
     const cn = '2026-12-14-t5-triage'
-    const r0 = R.cli(['flow', 'start', '--change', cn, '--input', FLOW_INPUT])
+    const r0 = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', FLOW_INPUT])
     assert.equal(r0.status, 0)
     const dir = join(R.specBase, 'changes', cn)
     answerFlowDocs(dir)
@@ -1126,7 +1126,7 @@ test('26. P0-1 轻量道项目身份绕过：复制到身份不同项目目录�
   const RX = flowRepo('flow-id-x-')
   const cnX = '2026-12-14-id-source'
   try {
-    const r0 = RX.cli(['flow', 'start', '--change', cnX, '--input', FLOW_INPUT])
+    const r0 = RX.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cnX, '--input', FLOW_INPUT])
     assert.equal(r0.status, 0)
     const dirX = join(RX.specBase, 'changes', cnX)
     writeFileSync(join(dirX, 'delivery-proposal.json'), JSON.stringify(triageFlowProposal()))
@@ -1145,14 +1145,14 @@ test('26. P0-1 轻量道项目身份绕过：复制到身份不同项目目录�
     writeFileSync(join(dirY, 'design.md'), '# 设计\n')
     writeFileSync(join(dirY, 'delivery-proposal.json'), readFileSync(join(dirX, 'delivery-proposal.json')))
     writeFileSync(join(dirY, 'delivery-boundary.json'), readFileSync(join(dirX, 'delivery-boundary.json')))
-    const ra = RY.cli(['flow', 'start', '--change', cnY])
+    const ra = RY.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cnY])
     assert.equal(ra.status, 2, `adopt 身份失配拒收：${(ra.stdout + ra.stderr).slice(-300)}`)
     assert.match(ra.stdout + ra.stderr, /身份失配|project_identity_mismatch/)
     assert.equal(existsSync(join(dirY, 'flow-state.yaml')), false, '拒收零写 flow-state')
     // 目标项目 Y2：已立项轻量变更后复制账本 → verify-drafts/approve/done 同源硬拦
     const RZ = flowRepo('flow-id-z-')
     const cnZ = '2026-12-14-id-fresh'
-    const rz = RZ.cli(['flow', 'start', '--change', cnZ, '--input', FLOW_INPUT, '--autopilot'])
+    const rz = RZ.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cnZ, '--input', FLOW_INPUT, '--autopilot'])
     assert.equal(rz.status, 0)
     const dirZ = join(RZ.specBase, 'changes', cnZ)
     answerFlowDocs(dirZ)

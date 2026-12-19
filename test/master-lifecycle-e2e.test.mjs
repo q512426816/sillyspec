@@ -347,7 +347,7 @@ test('E2E-12 真实 CLI（D-014@v1）：父归档后子包 execute --reopen / pr
     assert.notEqual(r.status, 0, '父包名空目录复活不得击穿冻结'); assert.ok(r.out.includes('child_delivery_frozen_parent_archived'), r.out.split('\n').filter((l) => /❌|⛔/.test(l)).join(' | '))
     rmSync(pd(), { recursive: true, force: true })
     writeFileSync(join(repo.specBase, 'local.yaml'), '# 测试最小配置（flow start 全新路径前置）' + String.fromCharCode(10))
-    r = cli(repo.cwd, ['flow', 'start', '--change', parent, '--no-prestage', '--input', '复活已归档父包名验证\n\n成功标准：\n- 标准一\n- 标准二'])
+    r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', parent, '--no-prestage', '--input', '复活已归档父包名验证\n\n成功标准：\n- 标准一\n- 标准二'])
     assert.equal(r.status, 2, '已归档变更名不得被 flow start 复活：' + r.out.slice(-300))
     assert.ok(r.out.includes('已归档'), r.out.split('\n').filter((l) => /❌/.test(l)).join(' | '))
     assert.equal(existsSync(pd()), false, 'flow start 复活零写盘')
@@ -381,7 +381,7 @@ test('E2E-13 真实 CLI（D-015@v1）：已交付完整子包 flow start / flow 
     assert.equal(ownA.roundState, 'delivered')
     const cdA = join(repo.specBase, 'changes', childA)
     const ownBefore = readFileSync(join(cdA, 'master-ownership.json'), 'utf8')
-    let r = cli(repo.cwd, ['flow', 'start', '--change', childA, '--no-prestage'])
+    let r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', childA, '--no-prestage'])
     assert.equal(r.status, 2, `已交付完整子包 flow start 必须 exit 2（修复前 exit 0 收编）：${r.out.slice(-300)}`)
     assert.ok(r.out.includes('child_delivered_lane_frozen'), r.out.split('\n').filter((l) => /❌/.test(l)).join(' | '))
     assert.equal(existsSync(join(cdA, 'flow-state.yaml')), false, '不得写入 flow-state.yaml')
@@ -468,7 +468,7 @@ test('E2E-15 真实 CLI（D-016@v1）：phase=build 已批准依赖（真实案�
     assert.ok(dBr.out.includes('dependency_unmet:c-a') && dBr.out.includes('dependency_unmet:c-b'), '阻断并列全部未交付上游：' + errLines(dBr.out))
     assert.ok(dBr.out.includes('dependency_phase_unknown:build') && /重提案/.test(dBr.out), '诊断与重提案指引：' + dBr.out.split('\n').filter((l) => /phase|重提案/.test(l)).slice(0, 3).join(' | '))
     let r = { status: 0, out: '' }
-    r = cli(repo.cwd, ['flow', 'start', '--change', C, '--no-prestage'])
+    r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', C, '--no-prestage'])
     assert.equal(r.status, 2, 'flow 入口按 plan 核依赖须阻断：' + r.out.slice(-300))
     assert.ok(r.out.includes('dependency_unmet:c-a'), errLines(r.out))
     r = cli(repo.cwd, ['next'])
@@ -538,7 +538,7 @@ test('E2E-16 真实 CLI（D-016@v1 审查返修）：轻量跑道对 archive 阶
       const built = await buildParentViaRealCli(repo, { parent, prefix, deps: [{ from: 'c-a', to: 'c-b', phase: 'archive' }] })
       const pm = built.pm
       const [A, B] = built.childDirs
-      let r = cli(repo.cwd, ['flow', 'start', '--change', B, '--no-prestage'])
+      let r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', B, '--no-prestage'])
       assert.equal(r.status, 0, 'archive 依赖不拦 flow 入口：' + r.out.slice(-300))
       // 推进到 flow done（补 Design Record/FR/approve/改码）——用 deliverChildLightweight 的前置步骤但期望 done 被拦
       const cd = join(repo.specBase, 'changes', B)
@@ -586,7 +586,7 @@ test('E2E-16 真实 CLI（D-016@v1 审查返修）：轻量跑道对 archive 阶
     try {
       const built = await buildParentViaRealCli(repo, { parent, prefix, deps: [{ from: 'c-a', to: 'c-b', phase: 'brainstorm' }] })
       const [, B] = built.childDirs
-      const r = cli(repo.cwd, ['flow', 'start', '--change', B, '--no-prestage'])
+      const r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', B, '--no-prestage'])
       assert.equal(r.status, 2, 'brainstorm 阶段依赖须阻断 flow 入口：' + r.out.slice(-300))
       assert.ok(r.out.includes('dependency_unmet:c-a'), errLines(r.out))
       assert.equal(existsSync(join(repo.specBase, 'changes', B, 'flow-state.yaml')), false, '零写盘')
@@ -638,7 +638,7 @@ test('E2E-17 Wave 9 真实 CLI：next 目标归属/阶段推荐/--change/--apply
       assert.deepEqual(j.nextCommand.argv, ['run', 'plan', '--change', parent])
       // 多无关活跃并存（普通轻量变更）→ 无 --change 判目标不明确；--apply 拒绝且不推进任何变更
       const plain = '2026-12-16-w9plain-e2e17'
-      r = cli(repo.cwd, ['flow', 'start', '--change', plain, '--no-prestage', '--input', '给 app.js 增加注释说明\n\n动机：验证多活跃并存。\n\n成功标准：\n- 文件含注释'])
+      r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', plain, '--no-prestage', '--input', '给 app.js 增加注释说明\n\n动机：验证多活跃并存。\n\n成功标准：\n- 文件含注释'])
       assert.equal(r.status, 0, '普通轻量变更 flow start 零回归：' + r.out.slice(-400))
       assert.equal(existsSync(join(repo.specBase, 'changes', plain, 'delivery-proposal.json')), false, '轻量变更无交付边界文件')
       r = cli(repo.cwd, ['next'])
@@ -740,7 +740,7 @@ test('E2E-18 Wave 9 真实 CLI：受管骨架子包阶段准入写前拦截（pl
     progA = await pm.read(repo.cwd, A)
     assert.equal(progA.stages.plan.steps[0].status, 'completed', '已有已完成步骤不被自动清除')
     // ⑥ 合法轻量收编保留：骨架子包 flow start 正常
-    r = cli(repo.cwd, ['flow', 'start', '--change', B, '--no-prestage'])
+    r = cli(repo.cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', B, '--no-prestage'])
     assert.equal(r.status, 0, '骨架子包合法轻量收编 flow start 放行：' + r.out.slice(-300))
     assert.equal(existsSync(join(repo.specBase, 'changes', B, 'flow-state.yaml')), true)
     // ⑦ 正常 brainstorm 完成后进入 plan：C 真实 CLI 完成 brainstorm → run plan 渲染放行

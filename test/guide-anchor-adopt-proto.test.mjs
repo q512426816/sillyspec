@@ -104,7 +104,7 @@ test('② adopt 尾部材料清单重列变更原型（截断保险）', () => {
   writeFileSync(join(cd, 'design.md'), '# 设计\n交互流程：见原型\n')
   writeFileSync(join(cd, 'decisions.md'), '# 决策\n## D-001@v1: 取舍\n- 决策：甲\n')
   writeFileSync(join(cd, 'prototypes', 'ui-mock.html'), '<html>mock</html>\n')
-  const s = cli(['flow', 'start', '--change', change])
+  const s = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(s.status, 0, s.stderr)
   assert.match(s.stdout, /变更原型（头脑风暴产出，UI 实现前必看——中部 🖼️ 行的绝对尾部重列，防长输出截断丢指针）/, '尾部重列表头在场')
   const occurrences = s.stdout.split('ui-mock.html').length - 1
@@ -120,15 +120,15 @@ test('② adopt 尾部材料清单重列变更原型（截断保险）', () => {
 test('③ 恢复简报对含原型变更补尾部必看行（无原型零输出）', () => {
   const { cwd, cli } = makeRepo()
   const change = '2026-10-14-gap-4'
-  assert.equal(cli(['flow', 'start', '--change', change, '--input', '需求 X 的行为对齐校验\n成功标准：\n- 行为 A']).status, 0)
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '需求 X 的行为对齐校验\n成功标准：\n- 行为 A']).status, 0)
   // 首进无原型：恢复简报零新增
-  const r0 = cli(['flow', 'start', '--change', change])
+  const r0 = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(r0.status, 0, r0.stderr)
   assert.match(r0.stdout, /恢复简报/, '走恢复简报路径')
   assert.ok(!r0.stdout.includes('变更原型在场'), '无原型变更恢复简报零新增行')
   // 落一个原型（模拟头脑风暴产物被收编后重入）：尾部必看行在场
   writeFileSync(join(cwd, '.sillyspec', 'changes', change, 'prototype-ui.html'), '<html>p</html>\n')
-  const r1 = cli(['flow', 'start', '--change', change])
+  const r1 = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(r1.status, 0, r1.stderr)
   assert.match(r1.stdout, /- 变更原型在场（UI 实现前必看，界面\/交互\/流程按原型对齐）/,'恢复简报尾部原型行在场')
   assert.match(r1.stdout, /prototype-ui\.html/, '原型路径列出')

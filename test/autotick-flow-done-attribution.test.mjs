@@ -48,7 +48,7 @@ function fillSlots(cwd, change) {
 
 function setup(change) {
   const r = makeRepo()
-  assert.equal(r.cli(['flow', 'start', '--change', change, '--input', '自动勾选归属核验夹具\n成功标准：\n- 行为 X', '--no-review']).status, 0)
+  assert.equal(r.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '自动勾选归属核验夹具\n成功标准：\n- 行为 X', '--no-review']).status, 0)
   fillSlots(r.cwd, change)
   r.cd = join(r.cwd, '.sillyspec', 'changes', change)
   return r

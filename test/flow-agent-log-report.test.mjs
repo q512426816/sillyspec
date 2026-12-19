@@ -85,7 +85,7 @@ test('① flow start 登记 own 条目：change_key=change，last_command=start 
   writeFileSync(agentLog, '{}\n')
   assert.ok(isAbsolute(agentLog), 'env 覆盖要求绝对路径（夹具前提）')
 
-  const s = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK], { agentLog })
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK], { agentLog })
   assert.equal(s.status, 0, `start 失败: ${s.stderr}\n${s.stdout}`)
 
   const art = readArtifact(cwd)
@@ -106,7 +106,7 @@ test('② flow status 重入：invocations 递增、change_key 持久', () => {
   const agentLog = join(cwd, 'fake-agent-session.jsonl')
   writeFileSync(agentLog, '{}\n')
 
-  assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK], { agentLog }).status, 0)
+  assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK], { agentLog }).status, 0)
   const st = cli(cwd, ['flow', 'status', '--change', change], { agentLog })
   assert.equal(st.status, 0, `status 失败: ${st.stderr}\n${st.stdout}`)
   assert.match(st.stdout, /📋/)
@@ -126,7 +126,7 @@ test('③ flow done 收口周期：done 调用面同样登记（last_command=don
   const agentLog = join(cwd, 'fake-agent-session.jsonl')
   writeFileSync(agentLog, '{}\n')
 
-  assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK, '--no-review'], { agentLog }).status, 0)
+  assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK, '--no-review'], { agentLog }).status, 0)
   writeFileSync(join(cwd, 'work.txt'), 'done\n')
   run(['add', 'work.txt'])
   run(['commit', '-q', '-m', 'work (task-01)'])
@@ -151,7 +151,7 @@ test('④ 非 agent 环境：不写盘不报错，协议面不受影响', () => 
   const { cwd } = makeRepo()
   const change = '2026-09-29-flow-alr-t4'
   // temp cwd 无任何 harness 会话文件，且不注入 SILLYSPEC_AGENT_LOG → 探测 0 条不写盘
-  const s = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK], { agentLog: null })
+  const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK], { agentLog: null })
   assert.equal(s.status, 0, `start 应正常: ${s.stderr}\n${s.stdout}`)
   assert.match(s.stdout, /协议调用 1\/2/)
   assert.equal(readArtifact(cwd), null, '无 agent 环境不写 agent-session-log.json')
@@ -164,7 +164,7 @@ test('⑤ flow amend-draft 登记面：last_command=amend-draft 前缀；非法�
   const agentLog = join(cwd, 'fake-agent-session.jsonl')
   writeFileSync(agentLog, '{}\n')
 
-  assert.equal(cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK], { agentLog }).status, 0)
+  assert.equal(cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', INPUT_OK], { agentLog }).status, 0)
   // v2（2026-10-04-thin-docs-v2）：amend 对「首版全文↔当前全文」算改写比——先做一笔正文改动
   const _p = join(cwd, '.sillyspec', 'changes', change, 'proposal.md')
   writeFileSync(_p, readFileSync(_p, 'utf8').replace(/^任务原话转写：/m, '任务原话转写（amend 登记面夹具）：'))

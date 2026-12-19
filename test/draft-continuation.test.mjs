@@ -97,7 +97,7 @@ test('①f e2e：含未闭合括号动机的 --input 通过 flow start 清晰度
   execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', 'base'], { stdio: 'pipe' })
   try {
     const input = '动机：引用未闭合括号形态（交付时原文触发\n成功标准：\n- 标准甲\n- 标准乙'
-    const s = spawnSync(process.execPath, [join(ROOT, 'src', 'index.js'), 'flow', 'start', '--change', '2026-10-13-ehg-e2e', '--input', input, '--autopilot'], {
+    const s = spawnSync(process.execPath, [join(ROOT, 'src', 'index.js'), 'flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-13-ehg-e2e', '--input', input, '--autopilot'], {
       cwd, encoding: 'utf8', timeout: 180_000, env: { ...process.env, SILLYSPEC_WATCHER: '0' },
     })
     assert.equal(s.status, 0, `清晰度门不再误拒: ${s.stdout}\n${s.stderr}`)

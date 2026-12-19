@@ -51,7 +51,7 @@ function answerDocs(dir) {
 
 test('① 骨架未答自查：exit 1 一次全列违规 + 零写盘', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-vd-1', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-vd-1', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-vd-1')
   const before = ['design.md', 'requirements.md', 'proposal.md', 'tasks.md', 'flow-state.yaml']
     .map((f) => [f, readFileSync(join(dir, f), 'utf8')])
@@ -67,7 +67,7 @@ test('① 骨架未答自查：exit 1 一次全列违规 + 零写盘', () => {
 
 test('② 答齐通过：exit 0 通过行 + 批准指引（通过≠批准，无 spec_approved 落盘）', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-vd-2', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-vd-2', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-vd-2')
   answerDocs(dir)
   const s = cli(['flow', 'verify-drafts', '--change', '2026-09-01-vd-2'])
@@ -81,7 +81,7 @@ test('② 答齐通过：exit 0 通过行 + 批准指引（通过≠批准，无
 
 test('③ --json 同判定同退出码：fail 态单对象 / pass 态 passed:true', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-vd-3', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-vd-3', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-vd-3')
   const fail = cli(['flow', 'verify-drafts', '--change', '2026-09-01-vd-3', '--json'])
   assert.equal(fail.status, 1, 'fail 态 exit 1')
@@ -113,7 +113,7 @@ test('④ 变更缺失 exit 2 + 文案给出路；非法变更名 exit 2', () =>
 
 test('⑤ flow start 横幅断点① 含 verify-drafts 自查指引行', () => {
   const { cwd, cli } = makeRepo()
-  const s = cli(['flow', 'start', '--change', '2026-09-01-vd-5', '--input', INPUT])
+  const s = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-vd-5', '--input', INPUT])
   assert.equal(s.status, 0)
   const idx = s.stdout.indexOf('三断点纪律')
   assert.ok(idx !== -1, '断点块在场')

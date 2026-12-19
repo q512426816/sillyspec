@@ -1251,9 +1251,19 @@ function verifyJointArchiveEvidence({ specBase, parentId, baseDir, destName = nu
  * deliveryRoundId（子包可先于父独立归档，不要求父 joint）。锁域仅包「重验→rename→注销」，
  * 锁回调内失败一律 throw 经 finally 放锁，锁内不调用 process.exit。
  */
-export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archivedDir = null, selfHeal = false, archiveCtx = null } = {}) {
+export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archivedDir = null, selfHeal = false, archiveCtx = null, finalizeEvidence = null } = {}) {
   const baseDir = selfHeal ? (archivedDir || destDir) : srcDir
   const doUnregister = () => pm.unregisterChange(cwd, changeName, { archiveStepNames: typeof pm.archiveStepNamesForArchive === 'function' ? pm.archiveStepNamesForArchive() : null })
+  // 终裁先于注销（九次复核返修 P1-1）：评审证据终裁失败时 change 必须保持 active——
+  // 注销（发布 archived 终态）只发生在终裁成功之后；失败抛 ArchiveGuardError 由调用方阻断。
+  const finalizeBeforeUnregister = () => {
+    if (!finalizeEvidence) return
+    try {
+      enforceArchiveReviewEvidence({ destDir: selfHeal ? (archivedDir || destDir) : destDir, evidence: finalizeEvidence })
+    } catch (e) {
+      throw new ArchiveGuardError(['archive_finalize_failed'], `评审证据终裁失败（${(e && e.code) || (e && e.message) || e}）——保持 change 活跃，不注销不发布终态；重入将自动恢复终裁`)
+    }
+  }
   // task-09 / D-009@v1：受管关系唯一识别源——外层快路径与内层守卫同一判定（三源三态：master.json / approvals 独立回执 /
   // 活动+归档子包归属；另计 joint-acceptance.json 在场）。仅在 not_managed 时走普通单变更零加锁快路径；
   // 仅有回执（approval_without_master）、清单与回执双灭失但子包归属仍在（parent_relation_lost，含全部子包已归档形态）、
@@ -1261,12 +1271,13 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
   const rel = identifyManagedRelation({ specBase, parentId: changeName, changeDir: baseDir })
   if (rel.code === 'not_managed') {
     // 非受管普通单变更：零加锁快路径
-    if (selfHeal) { doUnregister(); return { protected: false, moved: false, healed: true } }
+    if (selfHeal) { finalizeBeforeUnregister(); doUnregister(); return { protected: false, moved: false, healed: true } }
     mkdirSync(dirname(destDir), { recursive: true })
     try { renameSyncRetry(srcDir, destDir) } catch (e) {
       throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`)
     }
     if (!existsSync(destDir) || existsSync(srcDir)) throw new ArchiveGuardError(['archive_move_verify_failed'], '移动操作异常')
+    finalizeBeforeUnregister()
     doUnregister()
     return { protected: false, moved: true }
   }
@@ -1347,6 +1358,7 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
           try { renameSyncRetry(srcDir, destDir) } catch (e) { throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`) }
           if (!existsSync(destDir) || existsSync(srcDir)) throw new ArchiveGuardError(['archive_move_verify_failed'], '移动操作异常')
         }
+        finalizeBeforeUnregister()
         doUnregister()
         return { protected: true, moved: !selfHeal, healed: selfHeal, lane: 'child', deliveryRoundId: curOwn.deliveryRoundId }
       })
@@ -1372,6 +1384,7 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
         try { renameSyncRetry(srcDir, destDir) } catch (e) { throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`) }
         if (!existsSync(destDir) || existsSync(srcDir)) throw new ArchiveGuardError(['archive_move_verify_failed'], '移动操作异常')
       }
+      finalizeBeforeUnregister()
       doUnregister()
       return { protected: true, moved: !selfHeal, healed: selfHeal, lane: 'parent' }
     })
@@ -1393,7 +1406,58 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
  *
  * @returns {Promise<void>} 失败面沿链内既有 process.exit 语义（纯搬运不改）。
  */
-export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, destDir, skipApply = false, skipPlanCheck = false, deliverableFiles = null, docsIncrement = null, extraDocs = null, graphWarmImpl = null, archiveCtx = null } = {}) {
+/**
+ * 归档评审证据终裁（2026-12-18-thin-flow-doc-protocol 七次复核返修）：目录搬迁后以
+ * 守卫确认的快照 raw（内存传递，不依赖搬迁期间可能被篡改的快照文件）重放归档证据——
+ * review.json 与快照 digest 一致则不动；不一致/缺失则把在场文件隔离为
+ * review.json.late-<ts>（随归档留痕）后 writeAtomicSync 重放（atomic rename 替换 inode，
+ * 持旧 fd 的迟到写入落不到新证据路径）。review-evidence.json 本体被篡改时同源重放。
+ * 豁免/turbo/v2 无证据（evidence=null）零行为。搬迁后目录归本链独占，此处是终裁点。
+ */
+export function enforceArchiveReviewEvidence({ destDir, evidence = null }) {
+  if (!evidence || typeof evidence.raw !== 'string' || !evidence.sha256) {
+    return { applied: false, consistent: false, reason: 'no-evidence' }
+  }
+  const digestOf = (t) => createHash('sha256').update(String(t).replace(/\r\n/g, '\n'), 'utf8').digest('hex')
+  const reviewPath = join(destDir, 'review.json')
+  let current = null
+  try { current = readFileSync(reviewPath, 'utf8') } catch { /* 缺失按重放处理 */ }
+  const curDigest = current == null ? null : digestOf(current)
+  let applied = false
+  let quarantinedTo = null
+  if (curDigest !== evidence.sha256) {
+    if (current != null) {
+      // 故障注入钩子（仅测试 SILLYSPEC_TEST_FAULT_INJECT=late-quarantine-eperm，生产零行为）
+      if (process.env.SILLYSPEC_TEST_FAULT_INJECT === 'late-quarantine-eperm') {
+        const eInj = new Error('注入：迟到件隔离 EPERM'); eInj.code = 'EPERM'; throw eInj
+      }
+      const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '')
+      quarantinedTo = `${reviewPath}.late-${ts}`
+      let n = 1
+      while (existsSync(quarantinedTo)) quarantinedTo = `${reviewPath}.late-${ts}-${n++}`
+      renameSyncRetry(reviewPath, quarantinedTo)
+    }
+    // 故障注入钩子（仅测试 SILLYSPEC_TEST_FAULT_INJECT=evidence-replay-eperm，生产零行为）
+    if (process.env.SILLYSPEC_TEST_FAULT_INJECT === 'evidence-replay-eperm') {
+      const eInj = new Error('注入：证据重放 EPERM'); eInj.code = 'EPERM'; throw eInj
+    }
+    writeAtomicSync(reviewPath, evidence.raw)
+    applied = true
+    console.warn(`⚠️ 评审证据终裁：归档 review.json 与已确认快照不一致（冻结后迟到覆盖），迟到件已隔离为 ${basename(quarantinedTo || 'review.json.late-missing')}，归档证据以确认快照为准`)
+  }
+  // 快照文件本体同源重放（搬迁期间被篡改则恢复为守卫确认的 raw）
+  let evidenceReplayed = false
+  const evidencePath = join(destDir, 'review-evidence.json')
+  let evidenceNow = null
+  try { evidenceNow = readFileSync(evidencePath, 'utf8') } catch { /* 缺失按重放处理 */ }
+  if (evidenceNow == null || digestOf(evidenceNow) !== evidence.sha256) {
+    writeAtomicSync(evidencePath, evidence.raw)
+    evidenceReplayed = true
+  }
+  return { applied, quarantinedTo, missing: applied && current == null, consistent: !applied, evidenceReplayed }
+}
+
+export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, destDir, skipApply = false, skipPlanCheck = false, deliverableFiles = null, docsIncrement = null, extraDocs = null, graphWarmImpl = null, archiveCtx = null, confirmedReviewEvidence = null, resumeFinalize = false } = {}) {
   const archiveDir = dirname(destDir) // 抽取补：原闭包变量（changes/archive），从 destDir 推导等价
   // ── 模块文档认领 advisory（资产三小件③，2026-09-23）──
   // flow done/burst 收口不产生模块文档增量（旧流程挂在 execute/verify 步骤）——交付面 ×
@@ -1510,7 +1574,15 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
       process.exit(1)
     }
   }
-  if (existsSync(destDir)) {
+  if (resumeFinalize) {
+    // 终裁恢复模式（八次复核返修）：目录已搬迁到位、终裁失败阻断后重入——跳过一切
+    // 搬迁前校验与搬迁动作，直接执行评审证据终裁与归档收尾（注销/暂存幂等）。
+    if (!existsSync(destDir)) {
+      console.error(`❌ 归档终裁恢复失败：归档目录不在场（${destDir}）——无可恢复终裁面，核对后处置`)
+      process.exit(1)
+    }
+    console.log('🔁 终裁恢复模式：目录已搬迁到位，跳过搬迁动作，直接执行评审证据终裁与归档收尾')
+  } else if (existsSync(destDir)) {
     // 幂等自愈（坑 2026-11-13-flow-done-timeout-archive-half-state，2026-11-13 实证）：flow done
     // 外层超时被杀在 archive 子步中途——归档目录已写全（flow-state 子步全 done）但源目录残留
     // 少量后续写入的未跟踪件；重跑撞「目标目录已存在」硬错，误删源目录则连恢复锚点都丢。
@@ -1529,13 +1601,14 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
       const _dn = basename(destDir)
       console.log(`ℹ️ 归档目录已存在且 flow-state 子步全 done（${_dn}）——判定上次归档实际已完成（外层超时中断形态），自愈收口`)
       try {
-        await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archivedDir: destDir, selfHeal: true, archiveCtx })
+        await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archivedDir: destDir, selfHeal: true, archiveCtx, finalizeEvidence: confirmedReviewEvidence })
       } catch (e) {
         console.error(`❌ 归档自愈终写重验未通过（${e.code || e.message}）：${e.message || e}`)
         if (Array.isArray(e.reasons)) for (const r of e.reasons) console.error(`   - ${r}`)
         console.error('   禁止补注销；请核对归档件/证据或搬回 changes/ 补齐联合验收后重试。')
         process.exit(1)
       }
+      // 自愈路径终裁已在 verifyAndExecuteProtectedArchive 内完成（终裁先于注销，九次复核返修 P1-1）
       await archiveWorktreeCleanup(cwd, changeName, specBase, {})
       if (existsSync(srcDir)) {
         console.warn(`   源目录残留 ${srcDir}（上次中断后的未跟踪件）——核对后可手工清理；残留件可能比归档件新，勿直接覆盖归档目录`)
@@ -1549,37 +1622,60 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
   }
   // task-09 / D-009@v1：快路径判定与内层守卫同源——唯一识别源判 not_managed 才走零加锁快路径；
   // 仅有回执 / 清单与回执双灭失但（活动或归档）子包归属仍在 / 仅联验记录在场 / 损坏不可读 一律进受管守卫 fail-closed
+  // resumeFinalize（八次复核返修）：目录已搬迁到位，整段搬迁动作跳过，直接进入终裁与收尾。
   let _protectedArchive = true
-  try {
-    _protectedArchive = identifyManagedRelation({ specBase, parentId: changeName, changeDir: srcDir }).code !== 'not_managed'
-  } catch {
-    _protectedArchive = true // 识别异常 fail-closed：交给受管守卫报错
-  }
   let _archiveGuarded = false
-  if (_protectedArchive) {
+  if (!resumeFinalize) {
     try {
-      await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archiveCtx })
-      _archiveGuarded = true
-    } catch (e) {
-      console.error(`❌ 归档终写重验/移动失败（${e.code || e.message}）：${e.message || e}`)
-      if (Array.isArray(e.reasons)) for (const r of e.reasons) console.error(`   - ${r}`)
-      console.error('   保留现场；修复联合证据或在 changes/ 补齐联验后重试（禁止少验/手造 JSON 绕过）。')
-      process.exit(1)
+      _protectedArchive = identifyManagedRelation({ specBase, parentId: changeName, changeDir: srcDir }).code !== 'not_managed'
+    } catch {
+      _protectedArchive = true // 识别异常 fail-closed：交给受管守卫报错
     }
-  } else {
-    // 非受管普通单变更：零加锁快路径（原行为等价）
-    mkdirSync(archiveDir, { recursive: true })
-    try {
-      renameSyncRetry(srcDir, destDir)
-    } catch (e) {
-      console.error(`❌ 归档失败：移动变更目录时出错（${e.message}）`)
-      console.error(`   常见原因：变更目录内文件被 IDE / 杀毒 / 索引占用，已重试 5 次仍失败。请关闭相关程序后重试。`)
-      process.exit(1)
+    if (_protectedArchive) {
+      try {
+        await verifyAndExecuteProtectedArchive({ pm, cwd, specBase, changeName, srcDir, destDir, archiveCtx, finalizeEvidence: confirmedReviewEvidence })
+        _archiveGuarded = true
+      } catch (e) {
+        console.error(`❌ 归档终写重验/移动失败（${e.code || e.message}）：${e.message || e}`)
+        if (Array.isArray(e.reasons)) for (const r of e.reasons) console.error(`   - ${r}`)
+        console.error('   保留现场；修复联合证据或在 changes/ 补齐联验后重试（禁止少验/手造 JSON 绕过）。')
+        process.exit(1)
+      }
+    } else {
+      // 非受管普通单变更：零加锁快路径（原行为等价）
+      mkdirSync(archiveDir, { recursive: true })
+      // 故障注入钩子（仅测试 SILLYSPEC_TEST_FAULT_INJECT=archive-move-eperm，生产零行为）：
+      // 模拟 renameSyncRetry 重试耗尽失败路径（目录被占用形态），验证搬迁失败重入的冻结语义。
+      if (process.env.SILLYSPEC_TEST_FAULT_INJECT === 'archive-move-eperm') {
+        console.error('❌ 归档失败：移动变更目录时出错（注入 EPERM）')
+        console.error('   常见原因：变更目录内文件被 IDE / 杀毒 / 索引占用，已重试 5 次仍失败。请关闭相关程序后重试。')
+        process.exit(1)
+      }
+      try {
+        renameSyncRetry(srcDir, destDir)
+      } catch (e) {
+        console.error(`❌ 归档失败：移动变更目录时出错（${e.message}）`)
+        console.error(`   常见原因：变更目录内文件被 IDE / 杀毒 / 索引占用，已重试 5 次仍失败。请关闭相关程序后重试。`)
+        process.exit(1)
+      }
+      if (!existsSync(destDir) || existsSync(srcDir)) {
+        console.error('❌ 归档校验失败：移动操作异常')
+        process.exit(1)
+      }
     }
-    if (!existsSync(destDir) || existsSync(srcDir)) {
-      console.error('❌ 归档校验失败：移动操作异常')
-      process.exit(1)
-    }
+  }
+
+  // ── 归档评审证据终裁（2026-12-18-thin-flow-doc-protocol 七次复核返修）──搬迁后目录归
+  // 本链独占：以守卫确认的快照重放 review.json / review-evidence.json，收据落盘（证据冻结
+  // 点）后迟到覆盖一律隔离留痕，不污染归档证据。豁免/turbo/v2 传 null 零行为。
+  // 终裁失败必须阻断成功状态（八次复核返修）：证据未确认不得注销/标记归档完成——
+  // 目录已搬迁属「待终裁」可恢复态，重入 flow done 从归档目录可信快照自动续终裁。
+  try {
+    enforceArchiveReviewEvidence({ destDir, evidence: confirmedReviewEvidence })
+  } catch (e) {
+    console.error(`❌ 归档评审证据终裁失败（${(e && e.code) || (e && e.message) || e}）——归档目录已搬迁但证据未确认，不宣告归档完成`)
+    console.error(`   重跑 sillyspec flow done --change ${changeName} 将从归档目录可信快照自动恢复终裁（无需人工搬回目录）`)
+    process.exit(1)
   }
 
   // ── 时间线烤制（2026-09-28-archive-timeline-bake）──事件流机本位（.runtime gitignore），

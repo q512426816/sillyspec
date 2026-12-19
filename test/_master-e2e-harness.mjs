@@ -262,7 +262,7 @@ export async function deliverChildFull(repo, pm, child, { fn = 'sub', testFile =
 export async function deliverChildLightweight(repo, child, { fn = 'multiply', testFile = 'test/multiply.test.mjs', expr = 'a * b', expected = 6, fr = { title: 'multiply 导出', then: '必须返回乘积', testName: 'multiply 返回乘积' }, autoThicken = false, logDir, afterAutoThicken = null } = {}) {
   const { cwd, specBase } = repo
   const cd = join(specBase, 'changes', child)
-  let r = cli(cwd, ['flow', 'start', '--change', child, '--no-prestage'])
+  let r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', child, '--no-prestage'])
   if (r.status !== 0) throw new Error('flow start failed: ' + r.out.slice(-500))
   // Design Record（机器稿 + agent 作答）：每节问题下一行写答案
   let d = readFileSync(join(cd, 'design.md'), 'utf8')

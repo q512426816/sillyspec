@@ -48,7 +48,7 @@ function setupThinWithContract(cwd, cn, contractLines, { turbo = false, leaveUnt
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
   const cli = (args) => spawnSync(process.execPath, [CLI, '--dir', cwd, ...args], { cwd, encoding: 'utf8', timeout: 300_000, env })
-  const startArgs = ['flow', 'start', '--change', cn, '--autopilot', '--no-review', '--input', '契约对账 e2e 夹具变更面\n\n成功标准：\n- 契约对账行为面']
+  const startArgs = ['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--no-review', '--input', '契约对账 e2e 夹具变更面\n\n成功标准：\n- 契约对账行为面']
   if (turbo) startArgs.push('--turbo')
   const s1 = cli(startArgs)
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)

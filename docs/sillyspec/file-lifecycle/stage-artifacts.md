@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-06-04 16:25:42
-updated_at: 2026-08-19T17:11:14+08:00
+updated_at: 2026-12-19T17:40:00+08:00
 ---
 
 # 阶段与变更产物
@@ -68,6 +68,7 @@ updated_at: 2026-08-19T17:11:14+08:00
 
 - **contract**（2026-11-29 起）：`reconcileContract`（`src/contract-reconcile.js`）对接口契约节动词前缀行做 `git grep --untracked -F -e` 对账（做了/偏离/需人判；`.md` 命中归人判；git grep 异常行级 fail-closed 归 manual 不折叠 0 命中）；偏离>0 未签收阻断，`--accept-contract-drift` 签收留痕 `flow-state.accept_contract_drift: {at, by}`；turbo 降 advisory。
 - **acceptance**（验收门，self 闸门）：同源谓词 `acceptanceRequired`（`src/flow-preflight.js` 导出，含 `isAdoptedBrainstormDesign` 镜像 skipDesign）供预检层与权威子步双面消费——预检渲染验收清单（☐ 入口 → 预期行为，契约需人判行并入；全豁免时「验收面=成功标准 N 条」）并写 `acceptance_rendered_at` 后拦；预检 fail-safe 时子步兜底。三态记录 `flow-state.acceptance: {mode: self|agent|skip, at, by, evidence?}`（`--acceptance` + `--evidence`；agent 模式 evidence 空 exit 2 零写盘）；turbo 自动留痕 `mode: skip, by: turbo`；首轮带 flag 且无 rendered_at 出诚实 advisory（`flow status` 预呈现为只读，审计只见预检留痕）。
+- **评审证据（v3，2026-12-18-thin-flow-doc-protocol）**：`review.json` 为评审者投递面；`review-evidence.json` 为已确认评审证据（**CLI 唯一写入者**，登记校验通过时以同一次读取的 raw 固化；评审失效——重批/基线漂移/补答变化/豁免切换/turbo/缓存不可复用/冻结面漂移重评/重新派发——同步删除快照并隔离已冻结收据、清除冻结标记；存量无快照的真实评审校验通过后自愈补写）。`close-receipt.md` 落盘即证据冻结点并写 `review_evidence_frozen {at, sha256, dispatch_id, patch_sha256}` 冻结标记：冻结前守卫/缓存门快照优先校验且活动投递文件必须与快照一致（分叉阻断）；冻结后投递面被覆盖 → 归档链搬迁后 `enforceArchiveReviewEvidence`（`src/run/complete-handlers.js`）终裁——归档 `review.json` 与快照 digest 一致不动，不一致/缺失则隔离为 `review.json.late-<ts>` 留痕后原子重放（`review-evidence.json` 本体被篡改同源重放）；豁免/turbo/v2 无快照零行为。**终裁失败必须阻断**（不注销/不标 archive done；受管锁内同样终裁先于注销——终裁失败 change 保持 active）；「已搬迁但终裁未完成」为可恢复态——重入 `flow done` 校验归档目录快照 digest 匹配 binding 后自动续终裁，不要求人工搬回；恢复补标完成态后 repo 模式重暂存归档目录（暂存与完成态一致）。收据写失败（v3 真实评审）阻断归档；已冻结收据重用前验证轮次身份三要素（评审摘要/dispatch_id/patch_sha256 一致才不重写，不一致隔离旧收据重新冻结）。
 - 断点续：子步 mark 后幂等跳过；`flow status` 渲染验收清单块（未记录预呈现 / 已记录显示 mode/by/evidence / 存量不渲染）。
 
 ### 存量兼容
@@ -187,3 +188,12 @@ verify 阶段的探针骨架（`verify-probes --init`）、`run.js` 完成链（
 - 如果没有带 `--confirm`，`run.js` 会把第 4 步回退为 pending，清除该步输出，并提示补上 `--confirm`。
 
 第 5 步“更新路线图和提交”只负责后续人工收尾，不再移动目录。
+
+## 轻量道文档协议 v3（2026-12-18-thin-flow-doc-protocol）
+
+- 新变更默认 `doc_protocol: v3`；`--doc-protocol v2` 或 local.yaml `doc_protocol: v2` 可回退；v1/v2 存量校验零影响。
+- design：做法概述 + 风险自判表（4 维度「相关/不相关 + 依据」；四维全不相关可写单行「全部不相关：<依据>」）；相关维度按需展开，补答仅追加维度节。
+- requirements：FR 标题锚 + `- 行为规定：复用成功标准原文`（仅成功标准可判定时允许，含糊标准改写含强度词 MUST/必须/禁止/SHOULD 行为句）；测试绑定必填。
+- flow done 在 patch 后 review 前执行 `risk-recheck` 子步：按冻结 diff 信号复核展开集合；遗漏补答登记 `supplemented` 后失效前置子步（ledger 实测不重跑）并立即中止，下轮真正重验后收敛；`--accept-risk-gap "<理由>"` 仅豁免 risk-recheck 缺失并审计，不可越过审批/基线/补答范围/低确定性门；risk-recheck 与归档前置守卫按最新落盘状态判定；基线漂移清空 `spec_approved` 后，`flow approve` 以当前正文建立新基线（旧基线入 `spec_baseline_history`）。
+- 多任务引导：一次写全 tasks.md 任务队列、`[blocked-by: ...]`、`--with-tasks`；完成一格立即 `sillyspec task tick --change <名> --task task-NN`；tasks.md 始终是唯一进度源（不新增 JSONL）。
+- 引导与回退细节见 `assets/command-cards/flow.md` 与 `.claude/skills/sillyspec-flow/SKILL.md`。

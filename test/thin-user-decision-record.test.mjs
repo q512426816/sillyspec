@@ -37,12 +37,12 @@ const CHANGE = '2026-09-01-udr-1'
 
 test('① 横幅纪律行：全新 start 含 decisions add 样例与承诺面提示；重入恢复简报不注入', () => {
   const { cwd, cli } = makeRepo()
-  const s = cli(['flow', 'start', '--change', CHANGE, '--input', INPUT])
+  const s = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE, '--input', INPUT])
   assert.equal(s.status, 0, `start exit 0（实际 ${s.status}）`)
   assert.match(s.stdout, /decisions add --change/, '纪律行含命令样例')
   assert.match(s.stdout, /承诺面/, '纪律行含承诺面同步提示')
   // 重入恢复简报：恢复面读盘面，禁止注入新纪律行
-  const r = cli(['flow', 'start', '--change', CHANGE])
+  const r = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE])
   assert.equal(r.status, 0, `resume exit 0（实际 ${r.status}）`)
   assert.ok(!/decisions add/.test(r.stdout), `恢复简报不含纪律行，实际尾部：${r.stdout.slice(-400)}`)
   rmSync(cwd, { recursive: true, force: true })
@@ -50,7 +50,7 @@ test('① 横幅纪律行：全新 start 含 decisions add 样例与承诺面提
 
 test('② 断点②对账半句：保留「执行断点」关键词，追加汇报对账', () => {
   const { cwd, cli } = makeRepo()
-  const s = cli(['flow', 'start', '--change', CHANGE, '--input', INPUT])
+  const s = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE, '--input', INPUT])
   assert.equal(s.status, 0)
   assert.match(s.stdout, /执行断点/, '断点②关键词保留（flow-checkpoints 断言兼容）')
   // 等待语义句随 a556e117（AskUserQuestion 问询改造）演进为「等用户选择」（2026-11-09-legacy-red-fixes 锚同步）
@@ -61,7 +61,7 @@ test('② 断点②对账半句：保留「执行断点」关键词，追加汇�
 
 test('③ tick 条件提示：decisions.md 缺席附提示行；在场零新增（exit code 不变）', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', CHANGE, '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', CHANGE, '--input', INPUT])
   const t1 = cli(['task', 'tick', '--change', CHANGE, '--task', 'task-01'])
   assert.equal(t1.status, 0, 'advisory 不阻断勾选')
   assert.match(t1.stdout, /已勾/, '既有回显行在场')

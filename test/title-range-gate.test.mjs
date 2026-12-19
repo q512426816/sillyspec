@@ -127,7 +127,7 @@ test.onFinish?.(() => { for (const t of e2eRoots) rmSync(t, { recursive: true, f
 
 test('e2e fresh：首行过短 → exit 2 报错一次给全，changes 零半态', () => {
   const cwd = makeRepo()
-  const r = cli(cwd, ['flow', 'start', '--change', '2026-10-16-gate-a', '--input', '任务\n\n成功标准：\n- x', '--no-review'])
+  const r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-16-gate-a', '--input', '任务\n\n成功标准：\n- x', '--no-review'])
   assert.equal(r.status, 2, `应被硬门拒绝: ${r.stdout}`)
   assert.ok(r.stderr.includes('10-30 字') && r.stderr.includes('2 字') && r.stderr.includes('--title'), '状态/原因/修复一次给全')
   const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })
@@ -137,7 +137,7 @@ test('e2e fresh：首行过短 → exit 2 报错一次给全，changes 零半态
 
 test('e2e fresh：合区间标题正常启动落库', () => {
   const cwd = makeRepo()
-  const r = cli(cwd, ['flow', 'start', '--change', '2026-10-16-gate-b', '--input', '登录会话随机失效问题修复\n\n成功标准：\n- x', '--no-review'])
+  const r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-16-gate-b', '--input', '登录会话随机失效问题修复\n\n成功标准：\n- x', '--no-review'])
   assert.equal(r.status, 0, `合规启动失败: ${r.stderr}`)
   const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })
   assert.equal(pm._ensureDB(cwd).getDb().prepare("SELECT title FROM changes WHERE name = '2026-10-16-gate-b'").get()?.title, '登录会话随机失效问题修复')
@@ -145,7 +145,7 @@ test('e2e fresh：合区间标题正常启动落库', () => {
 
 test('e2e fresh：--title 31 字 → exit 2', () => {
   const cwd = makeRepo()
-  const r = cli(cwd, ['flow', 'start', '--change', '2026-10-16-gate-c', '--input', '登录会话随机失效问题修复\n\n成功标准：\n- x', '--title', '一二三四五六七八九十'.repeat(3) + '一', '--no-review'])
+  const r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-16-gate-c', '--input', '登录会话随机失效问题修复\n\n成功标准：\n- x', '--title', '一二三四五六七八九十'.repeat(3) + '一', '--no-review'])
   assert.equal(r.status, 2)
   assert.ok(r.stderr.includes('31 字'))
 })
@@ -155,7 +155,7 @@ test('e2e 平台 writer 预建空目录：过短 input 豁免硬门，exit 0 + �
   // 豁免面=预建空目录 + 提炼值超区间 → 照常启动 + ⚠️ 留痕
   const cwd = makeRepo()
   mkdirSync(join(cwd, '.sillyspec', 'changes', '2026-10-16-gate-d'), { recursive: true })
-  const r = cli(cwd, ['flow', 'start', '--change', '2026-10-16-gate-d', '--input', '任务\n\n成功标准：\n- x', '--no-review'])
+  const r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-16-gate-d', '--input', '任务\n\n成功标准：\n- x', '--no-review'])
   assert.equal(r.status, 0, `平台 writer 形态应豁免放行: ${r.stderr}`)
   assert.match(r.stdout, /⚠️/, '豁免面打超界警告')
   const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })

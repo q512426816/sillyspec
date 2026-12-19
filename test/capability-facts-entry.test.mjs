@@ -176,7 +176,7 @@ test('4. flow start（fresh / resume）注入能力事实、知识异常不吞�
     const p1Head = peer1.git(['rev-parse', 'HEAD'])
 
     // fresh start
-    const rFresh = cli(cwd, ['flow', 'start', '--change', cn, '--input', input])
+    const rFresh = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', input])
     assert.equal(rFresh.status, 0, `flow start fresh 失败: ${rFresh.stdout}\n${rFresh.stderr}`)
     const outF = rFresh.stdout
     const factsIdx = outF.indexOf('🔎 运行时能力事实')
@@ -198,7 +198,7 @@ test('4. flow start（fresh / resume）注入能力事实、知识异常不吞�
       `repos:\n  svc: ${join(cwd, 'removed-dir').replace(/\\/g, '/')}\n  svc2: ${peer2.cwd.replace(/\\/g, '/')}\n`,
       'utf8',
     )
-    const rResume = cli(cwd, ['flow', 'start', '--change', cn])
+    const rResume = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', cn])
     assert.equal(rResume.status, 0, `flow start resume 失败: ${rResume.stdout}\n${rResume.stderr}`)
     const outR = rResume.stdout
     const rFactsIdx = outR.indexOf('🔎 运行时能力事实')
@@ -233,7 +233,7 @@ test('5. flow start adopt（收编自 brainstorm）在【你要做的】前展�
     writeFileSync(join(chDir, 'tasks.md'), '# 任务\n\n- [ ] task-01: 验证\n', 'utf8')
 
     // 5a. adopt 路径（传 --spec-root 模拟平台模式双根分离）
-    const rAdopt = cli(cwd, ['flow', 'start', '--change', cn, '--spec-root', specRoot])
+    const rAdopt = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--spec-root', specRoot])
     assert.equal(rAdopt.status, 0, `flow start adopt 失败: ${rAdopt.stdout}\n${rAdopt.stderr}`)
     const outA = rAdopt.stdout
     const factsIdx = outA.indexOf('🔎 运行时能力事实')
@@ -244,7 +244,7 @@ test('5. flow start adopt（收编自 brainstorm）在【你要做的】前展�
 
     // 5b. fresh 路径在双根仅规范侧有 repos 时，跨仓写法提示不得谎称「本仓注册 1 个」
     const cn2 = '2026-12-14-fresh-spec-only'
-    const rFresh2 = cli(cwd, ['flow', 'start', '--change', cn2, '--spec-root', specRoot, '--input', '验证双根下不误报规范侧仓数\n\n成功标准：\n- 不把规范侧注册数当作项目注册数'])
+    const rFresh2 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', cn2, '--spec-root', specRoot, '--input', '验证双根下不误报规范侧仓数\n\n成功标准：\n- 不把规范侧注册数当作项目注册数'])
     assert.equal(rFresh2.status, 0, `flow start fresh 双根失败: ${rFresh2.stdout}\n${rFresh2.stderr}`)
     assert.ok(rFresh2.stdout.includes('仅规范侧可见，执行侧未确认'), 'fresh 双根报告仅规范侧可见')
     assert.equal(rFresh2.stdout.includes('本仓注册 1 个'), false, '绝不把规范侧仓数伪报为本仓项目注册数')

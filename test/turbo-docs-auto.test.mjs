@@ -35,7 +35,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', docsOnly = true, flagTurbo =
   writeFileSync(join(cwd, 'base.txt'), 'base\n')
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', ...(flagTurbo ? ['--turbo'] : []), '--input', 'docs-auto 档 e2e 夹具\n\n成功标准：\n- 降档行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', ...(flagTurbo ? ['--turbo'] : []), '--input', 'docs-auto 档 e2e 夹具\n\n成功标准：\n- 降档行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   // 盲维四问实质作答（2026-10-23 四子代理分析：实质作答即触发评审定档——本测试的必评对照面）

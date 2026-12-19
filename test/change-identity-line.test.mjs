@@ -51,7 +51,7 @@ test('单源纯函数：行形态与 title 兜底', async () => {
 test('FR-01 flow start 新建横幅含变更身份行（key+名称+转述指令）', () => {
   const { cwd } = makeRepo()
   const change = '2026-09-01-ci-fresh'
-  const r = cli(cwd, ['flow', 'start', '--change', change, '--input', '首行概括合规达标用例\n成功标准：\n- 身份行在场'])
+  const r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '首行概括合规达标用例\n成功标准：\n- 身份行在场'])
   assert.equal(r.status, 0, `start 应成功: ${r.stdout}\n${r.stderr}`)
   const m = r.stdout.match(IDENTITY_RE)
   assert.ok(m, '变更身份行在场')
@@ -70,7 +70,7 @@ test('FR-02 adopt 收编输出含变更身份行', () => {
     '# 提案书', '', '## 动机', '需要一个守护行为', '',
     '## 成功标准', '- 守护行为 X 发生', '',
   ].join('\n'))
-  const r = cli(cwd, ['flow', 'start', '--change', change])
+  const r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change])
   assert.equal(r.status, 0, `收编应成功: ${r.stdout}\n${r.stderr}`)
   const m = r.stdout.match(IDENTITY_RE)
   assert.ok(m, '收编输出含变更身份行')

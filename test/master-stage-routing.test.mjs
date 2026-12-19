@@ -362,7 +362,7 @@ test('C-CLI-1 真实 CLI：多独立交付→专属确认→C pending 回执→b
       mkdirSync(specBase, { recursive: true })
       writeFileSync(join(specBase, 'local.yaml'), 'project: ccli-single\n')
       const cn = '2026-12-15-ccli-single'
-      const r = runCliReal(cwd, ['flow', 'start', '--change', cn, '--input', '复杂单变更统一交付验证；多模块多角色多页面统一一个工程目标\n\n成功标准：\n- 标准一\n- 标准二\n- 标准三', '--no-prestage'])
+      const r = runCliReal(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', '复杂单变更统一交付验证；多模块多角色多页面统一一个工程目标\n\n成功标准：\n- 标准一\n- 标准二\n- 标准三', '--no-prestage'])
       assert.equal(r.status, 0, r.out.slice(-400))
       const cd = join(specBase, 'changes', cn)
       assert.equal(existsSync(join(cd, 'delivery-proposal.json')), false)

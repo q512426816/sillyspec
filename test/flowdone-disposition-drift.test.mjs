@@ -115,7 +115,7 @@ test('② e2e：处置重入——漂移警告 + 自动重冻结 + review.json �
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const cn = '2026-10-05-drift-e2e'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '处置漂移检测口径 e2e\n\n成功标准：\n- 处置重入后审计件含处置面'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '处置漂移检测口径 e2e\n\n成功标准：\n- 处置重入后审计件含处置面'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   // v2 纯 markdown 填法：design 四问作实质作答（触发评审定档）+ FR 正文成形
   const base = join(cwd, '.sillyspec', 'changes', cn)
@@ -175,7 +175,7 @@ test('③ e2e：治理面等价漂移——评审保留 + 自动重冻结 + 不�
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const cn = '2026-10-10-drift-gov-e2e'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '治理面等价保留 e2e\n\n成功标准：\n- 评审后治理文件修复不触发重评'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '治理面等价保留 e2e\n\n成功标准：\n- 评审后治理文件修复不触发重评'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   // v2 纯 markdown 填法（同场景 ②）：design 实质作答触发评审定档 + FR 正文成形 + 清单声明
@@ -231,7 +231,7 @@ test('④ e2e：冻结件缺失重入——存在性复查触发自动重冻结 
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const cn = '2026-10-14-freeze-missing-e2e'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '冻结件缺失重入 e2e\n\n成功标准：\n- 冻结件被删后重入自动重冻结且评审保留'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '冻结件缺失重入 e2e\n\n成功标准：\n- 冻结件被删后重入自动重冻结且评审保留'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
@@ -285,7 +285,7 @@ test('⑤ e2e：冻结件缺失 + 评审未锚定——隔离重评（fail-safe 
   const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
   const cn = '2026-10-14-freeze-missing-stale-e2e'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '冻结件缺失+未锚定评审 e2e\n\n成功标准：\n- 缺基面时未锚定评审隔离重评'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '冻结件缺失+未锚定评审 e2e\n\n成功标准：\n- 缺基面时未锚定评审隔离重评'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
@@ -471,7 +471,7 @@ test('⑨ e2e：评审 PASS 后他变更 token 裸提交落地——不漂移不
   const cn = '2026-11-24-par-e2e'
   const other = '2026-11-24-par-other'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '并行会话漂移端到端链路验证\n\n成功标准：\n- 他变更的任务提交不触发本变更漂移'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '并行会话漂移端到端链路验证\n\n成功标准：\n- 他变更的任务提交不触发本变更漂移'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
@@ -526,7 +526,7 @@ test('⑩ e2e：分不清的无名 task 提交——漂移与隔离照旧，并�
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const cn = '2026-11-24-amb-e2e'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '分不清形态点名提示端到端\n\n成功标准：\n- 分不清的提交被点名且判定不变'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '分不清形态点名提示端到端\n\n成功标准：\n- 分不清的提交被点名且判定不变'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
@@ -629,7 +629,7 @@ test('⑫ e2e：他作者的分不清提交落地——不漂移不隔离，提�
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   const cn = '2026-11-24-author-e2e'
   const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--change', cn, '--autopilot', '--input', '作者身份补判端到端链路\n\n成功标准：\n- 他作者的分不清提交不触发本变更漂移'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', '作者身份补判端到端链路\n\n成功标准：\n- 他作者的分不清提交不触发本变更漂移'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')

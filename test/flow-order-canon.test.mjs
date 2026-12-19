@@ -65,7 +65,7 @@ function statusFixture({ state }) {
 
 test('① flow start 横幅：【你要做的】正典顺序句 + 断点纪律顺序语义', () => {
   const { cwd, cli } = makeRepo()
-  const s = cli(['flow', 'start', '--change', '2026-09-01-oc-1', '--input', '补齐轻量道顺序正典的面\n成功标准：\n- 行为 X'])
+  const s = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-oc-1', '--input', '补齐轻量道顺序正典的面\n成功标准：\n- 行为 X'])
   assert.equal(s.status, 0)
   const todoIdx = s.stdout.indexOf('【你要做的】')
   assert.ok(todoIdx !== -1, '【你要做的】标记在场（flow-clarity-probe 切点不得破坏）')
@@ -83,8 +83,8 @@ test('① flow start 横幅：【你要做的】正典顺序句 + 断点纪律�
 
 test('② 恢复简报：spec 批准状态行在场，未批准时下一步指向补批', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-oc-2', '--input', '补齐轻量道顺序正典的面\n成功标准：\n- 行为 X'])
-  const r = cli(['flow', 'start', '--change', '2026-09-01-oc-2'])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-oc-2', '--input', '补齐轻量道顺序正典的面\n成功标准：\n- 行为 X'])
+  const r = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-oc-2'])
   assert.equal(r.status, 0)
   assert.match(r.stdout, /spec 批准/, '批准状态行在场')
   assert.match(r.stdout, /未批准/, '未批准状态如实显示')
@@ -187,4 +187,16 @@ test('⑦ src/ 与 assets/ 递归无许可后补措辞', () => {
   walk(join(ROOT, 'src'))
   walk(join(ROOT, 'assets'))
   assert.deepEqual(hits, [], `许可后补措辞清零：${hits.join('；')}`)
+})
+
+// v3 文案 canon（2026-12-18-thin-flow-doc-protocol task-06）
+test('v3 协议文案与模板/初始化一致（轻量道文档协议 v3 + 多任务）', () => {
+  const tpl = read('templates/agents-instruction.md')
+  const card = read('assets/command-cards/flow.md')
+  for (const [name, t] of [['template', tpl], ['card', card]]) {
+    assert.match(t, /轻量道文档协议 v3/, `${name} 含 v3 协议节`)
+    assert.match(t, /全部不相关/, `${name} 含风险自判简写`)
+    assert.match(t, /risk-recheck/, `${name} 含风险复核`)
+    assert.match(t, /task tick/, `${name} 含多任务逐格引导`)
+  }
 })

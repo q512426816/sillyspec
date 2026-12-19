@@ -57,7 +57,7 @@ function answerDocs(dir) {
 
 test('① approve 硬拒：v2 骨架未答 exit 1、零写盘、无 spec_approved 落盘', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-ag-1', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-ag-1', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-ag-1')
   const dBefore = readFileSync(join(dir, 'design.md'), 'utf8')
   const rBefore = readFileSync(join(dir, 'requirements.md'), 'utf8')
@@ -73,7 +73,7 @@ test('① approve 硬拒：v2 骨架未答 exit 1、零写盘、无 spec_approve
 
 test('② approve 齐备放行：四节+FR+绑定答齐 → exit 0、spec_approved 落盘', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-ag-2', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-ag-2', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-ag-2')
   answerDocs(dir)
   const s = cli(['flow', 'approve', '--change', '2026-09-01-ag-2', '--user-confirmed'])
@@ -84,7 +84,7 @@ test('② approve 齐备放行：四节+FR+绑定答齐 → exit 0、spec_approv
 
 test('③ approve 只读：问题行被改写时不回填（字节不变）且拒批', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-ag-3', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-ag-3', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-ag-3')
   answerDocs(dir)
   // 改写一条问句原文（模拟 agent 滑误改述）——done 路径会自动回填，approve 只读必须不写
@@ -99,7 +99,7 @@ test('③ approve 只读：问题行被改写时不回填（字节不变）且�
 
 test('④ brainstorm 收编豁免：design 四节空仍可批（requirements 须答）', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-ag-4', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-ag-4', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-ag-4')
   // 只答 requirements，design 四节留骨架；声明 adopted_from=brainstorm
   const r = readFileSync(join(dir, 'requirements.md'), 'utf8')
@@ -138,7 +138,7 @@ test('⑥ 共享判定 designSectionsFilled：v1 槽/v2 节双格式', () => {
 
 test('⑦ task tick 警示：spec 面未答未批准 → 勾选成功+警示行；齐备批准后 → 零新增行', () => {
   const { cwd, cli } = makeRepo()
-  cli(['flow', 'start', '--change', '2026-09-01-ag-6', '--input', INPUT])
+  cli(['flow', 'start', '--doc-protocol', 'v2', '--change', '2026-09-01-ag-6', '--input', INPUT])
   const dir = join(cwd, '.sillyspec', 'changes', '2026-09-01-ag-6')
   const t = cli(['task', 'tick', '--change', '2026-09-01-ag-6', '--task', 'task-01'])
   assert.equal(t.status, 0, 'advisory 不阻断勾选')

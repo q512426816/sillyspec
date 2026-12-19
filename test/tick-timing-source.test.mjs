@@ -123,7 +123,7 @@ test('flow done 换源：侧车分散时戳 + tasks.md 压扁形态 → 无一�
   const { cwd, cli } = makeRepo()
   try {
     const change = '2026-10-17-fx-squash'
-    const r = cli(['flow', 'start', '--change', change, '--input', '夹具压扁回归验证变更标题行\n动机\n\n成功标准：\n- 夹具行为'])
+    const r = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '夹具压扁回归验证变更标题行\n动机\n\n成功标准：\n- 夹具行为'])
     assert.equal(r.status, 0, `start 失败: ${r.stdout}\n${r.stderr}`)
     fillSlots(cwd, change)
     const ap = cli(['flow', 'approve', '--change', change, '--self-approved'])
@@ -156,7 +156,7 @@ test('flow done 换源：侧车集中短窗且存活比足 → 末尾集中勾�
   const { cwd, cli, g } = makeRepo()
   try {
     const change = '2026-10-17-fx-cluster'
-    const r = cli(['flow', 'start', '--change', change, '--input', '夹具末尾集中勾选验证标题\n动机\n\n成功标准：\n- 夹具行为'])
+    const r = cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '夹具末尾集中勾选验证标题\n动机\n\n成功标准：\n- 夹具行为'])
     assert.equal(r.status, 0, `start 失败: ${r.stdout}\n${r.stderr}`)
     fillSlots(cwd, change)
     const ap = cli(['flow', 'approve', '--change', change, '--self-approved'])

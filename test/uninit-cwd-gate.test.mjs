@@ -156,7 +156,7 @@ describe('CLI 入口未初始化目录硬拦（e2e）', () => {
     // 全部帮助形态同一口径（评审 P2：裸词 help 形态此前被本门漏拦——判定须与命令层短路同源）
     const helpForms = [
       ['flow', '--help'], ['flow', '-h'],
-      ['flow', 'start', '--help'], ['flow', 'done', '-h'], ['flow', 'status', '--change', 'x', '--help'],
+      ['flow', 'start', '--doc-protocol', 'v2', '--help'], ['flow', 'done', '-h'], ['flow', 'status', '--change', 'x', '--help'],
       ['flow', 'help'], ['flow', 'help', 'done'], ['flow', 'help', 'no-such-sub'],
     ]
     for (const form of helpForms) {
@@ -170,7 +170,7 @@ describe('CLI 入口未初始化目录硬拦（e2e）', () => {
     assert.ok(!doneHelp.stdout.includes('--input 可照抄形态'), 'help done 不输出 start 照抄详注')
     assert.deepEqual(readdirSync(work), [], '未初始化目录零落盘')
     // 同一命令不带帮助形态：硬拦契约不变
-    for (const form of [['flow', 'start'], ['flow', 'done'], ['flow', 'status', '--change', '2026-01-01-x']]) {
+    for (const form of [['flow', 'start', '--doc-protocol', 'v2'], ['flow', 'done'], ['flow', 'status', '--change', '2026-01-01-x']]) {
       const blocked = runCli(work, form)
       const combined = (blocked.stdout || '') + (blocked.stderr || '')
       assert.equal(blocked.status, 2, `sillyspec ${form.join(' ')} 期望 exit 2，实际 ${blocked.status}\n${combined}`)
