@@ -1133,14 +1133,16 @@ export function discoverModuleDependentTests({ cwd, changedFiles, coveredCommand
   // 逐字不动，只新增「哪个测试文件命中了哪些变更源」的归因收集（分层门枢纽切线的输入面）。
   // 缺省（不带参）返回 string[]（逐字现状——三个既有消费点零回归）；带参返回
   // { files, attribution, hitCountBySrc }，files 与缺省形态逐字一致。
-  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return withAttribution ? { files: [], attribution: {}, hitCountBySrc: {} } : []
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return withAttribution ? { files: [], attribution: {}, hitCountBySrc: {}, directTests: [] } : []
   const norm = (p) => String(p).replace(/\\/g, '/')
   const changedAll = [...new Set(changedFiles.map(norm))]
   // 代码面（2026-11-30-code-face-reverse）：反向口径 isCodeFaceFile——凡非 .sillyspec/docs/*.md
   // 即代码面（Dart/.m/.sql/.sh/Go 等不再被扩展名白名单漏判为「零代码面」跳过实测）。
   const changedSrc = changedAll.filter(p => !isTestFilePath(p) && isCodeFaceFile(p))
   const changedTests = changedAll.filter(p => isTestFilePath(p))
-  if (changedSrc.length === 0 && changedTests.length === 0) return withAttribution ? { files: [], attribution: {}, hitCountBySrc: {} } : []
+  // 直接修改且在盘的测试（变更身份信号——splitDepsByHub 无条件放行必跑，2026-12-19-test-selection-review-fixes）
+  const directList = []
+  if (changedSrc.length === 0 && changedTests.length === 0) return withAttribution ? { files: [], attribution: {}, hitCountBySrc: {}, directTests: [] } : []
   const covered = coveredCommands.filter(Boolean).join(' ')
   const found = new Set()
   // 归因收集（语言无关）：attribution=测试文件→命中变更源列表；hitCountBySrc=变更源→命中测试数。
@@ -1202,9 +1204,9 @@ export function discoverModuleDependentTests({ cwd, changedFiles, coveredCommand
     for (const t of changedTests) {
       const fname = t.split('/').pop()
       if (covered.includes(fname)) continue
-      if (existsSync(join(cwd, t))) found.add(t)
+      if (existsSync(join(cwd, t))) { found.add(t); directList.push(t) }
     }
-    return finishDepAttribution([...found], withAttribution, depAttribution, depCountBySrc)
+    return finishDepAttribution([...found], withAttribution, depAttribution, depCountBySrc, directList)
   }
 
   for (const tf of collectTestFiles(cwd)) {
@@ -1232,19 +1234,21 @@ export function discoverModuleDependentTests({ cwd, changedFiles, coveredCommand
   for (const t of changedTests) {
     const fname = t.split('/').pop()
     if (covered.includes(fname)) continue
-    if (existsSync(join(cwd, t))) found.add(t)
+    if (existsSync(join(cwd, t))) { found.add(t); directList.push(t) }
   }
-  return finishDepAttribution([...found], withAttribution, depAttribution, depCountBySrc)
+  return finishDepAttribution([...found], withAttribution, depAttribution, depCountBySrc, directList)
 }
 
-/** 归因出参收口（withAttribution 消费形态；缺省=逐字现状数组）。归因 Map 由调用方传入（函数局部量，无模块级状态）。 */
-function finishDepAttribution(files, withAttribution, depAttribution, depCountBySrc) {
+/** 归因出参收口（withAttribution 消费形态；缺省=逐字现状数组）。归因 Map 由调用方传入（函数局部量，无模块级状态）。
+ *  directTests（2026-12-19-test-selection-review-fixes）：changedTests 中存在于磁盘者——变更身份显式信号，
+ *  splitDepsByHub 据此无条件放行必跑（枢纽裁剪只裁扩展回归）。 */
+function finishDepAttribution(files, withAttribution, depAttribution, depCountBySrc, directTests = []) {
   if (!withAttribution) return files.sort()
   const attribution = {}
   for (const [tf, srcs] of depAttribution) attribution[tf] = [...srcs].sort()
   const hitCountBySrc = {}
   for (const [src, count] of depCountBySrc) hitCountBySrc[src] = count
-  return { files: files.sort(), attribution, hitCountBySrc }
+  return { files: files.sort(), attribution, hitCountBySrc, directTests: [...directTests].sort() }
 }
 
 /**
@@ -1255,14 +1259,20 @@ function finishDepAttribution(files, withAttribution, depAttribution, depCountBy
  * attribution 归因缺失的测试（防御面：理论上 deps 内每文件都有归因，缺失视为直接——
  * fail-open 多跑侧不变量，「只可能多跑不漏」契约在阻断面内保持）。
  */
-export function splitDepsByHub({ deps, attribution, hitCountBySrc, hubMinDependents = DEPS_SYMBOL_NARROW_HUB_MIN }) {
+export function splitDepsByHub({ deps, attribution, hitCountBySrc, directTests, hubMinDependents = DEPS_SYMBOL_NARROW_HUB_MIN }) {
   const hubSrcs = Object.entries(hitCountBySrc || {})
     .filter(([, count]) => count > hubMinDependents)
     .map(([src]) => src)
   const hubSet = new Set(hubSrcs)
+  // directTests（2026-12-19-test-selection-review-fixes FR-01）：直接修改的测试文件无条件进
+  // blocking——枢纽裁剪只作用于「扩展出来的回归测试」。背景：直接修改的测试只要 import 了
+  // 枢纽源（被大量测试引用），归因含 hub 即被裁成间接回归，收口必跑 0 个（评审重放实证）。
+  // 缺省空集合（旧签名调用零回归）。
+  const directSet = new Set(directTests || [])
   const blocking = []
   const indirect = []
   for (const tf of deps || []) {
+    if (directSet.has(tf)) { blocking.push(tf); continue }
     const srcs = (attribution || {})[tf]
     if (!Array.isArray(srcs) || srcs.length === 0 || !srcs.some(s => hubSet.has(s))) blocking.push(tf)
     else indirect.push(tf)
@@ -2542,7 +2552,7 @@ export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = nul
       // scopeCount 决策与执行组面同口径（阻断面=自身∪非枢纽命中）；legacy 取全量 deps。
       const depsFull = discoverModuleDependentTests({ cwd, changedFiles: lastChangedFiles, coveredCommands: [], touchedExportSymbols: depsSymbols, withAttribution: gateScope !== 'legacy' })
       if (gateScope !== 'legacy' && !Array.isArray(depsFull)) {
-        const split = splitDepsByHub({ deps: depsFull.files, attribution: depsFull.attribution, hitCountBySrc: depsFull.hitCountBySrc })
+        const split = splitDepsByHub({ deps: depsFull.files, attribution: depsFull.attribution, hitCountBySrc: depsFull.hitCountBySrc, directTests: depsFull.directTests })
         depsAutoFiles = split.blocking
         if (split.indirect.length > 0) {
           console.log(`ℹ️ 分层门（gate_scope: lean）：依赖面 ${split.indirect.length}/${depsFull.files.length} 个为枢纽命中（枢纽源：${split.hubSrcs.slice(0, 3).join('、')}${split.hubSrcs.length > 3 ? ' 等' : ''}）——移出阻断面归 pre-push/CI 门`)
@@ -3912,7 +3922,7 @@ export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures
   let indirectDeps = []
   let hubSrcs = []
   if (scope !== 'legacy' && !Array.isArray(depsResult)) {
-    const split = splitDepsByHub({ deps: depsResult.files, attribution: depsResult.attribution, hitCountBySrc: depsResult.hitCountBySrc })
+    const split = splitDepsByHub({ deps: depsResult.files, attribution: depsResult.attribution, hitCountBySrc: depsResult.hitCountBySrc, directTests: depsResult.directTests })
     deps = split.blocking
     indirectDeps = split.indirect
     hubSrcs = split.hubSrcs
