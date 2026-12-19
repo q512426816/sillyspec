@@ -625,34 +625,39 @@ sillyspec worktree meta <change-name>
 **自动审计流程（不需要用户确认代码）：**
 
 1. 运行 \`sillyspec worktree assess <change-name>\` 自动风险审计
-2. 系统自动检查：
+2. 系统按**交付目标**自动分流（CLI 读 master-ownership.json / 父包账本判定，输出 \`Delivery:\` 行），再检查：
    - patch --check 是否通过
    - 变更是否在 allowed_paths 内
    - 主工作区是否有未提交 dirty（拦截；已提交推进交 --3way 自动三路合并）
    - 是否有高风险文件（lockfile/migration/配置/入口）
-   - diff 规模是否异常
+   - diff 规模是否异常（普通变更 >5000 行硬上限；MASTER 受管子包规模只作 WARNING 提示）
 3. 输出 Apply Decision：
 
 \`\`\`
 Worktree Apply Decision
 ────────────────────────
 Decision: SAFE | WARNING | BLOCKED
+Delivery: ordinary | integration_branch (<childId> → <branch> [repo] round=<state>:<roundId>) | bootstrap_direct | defect
 Changed files: N
 Additions: +N  Deletions: -N
-Risky files: none | <list>
-Action: auto-applied | blocked
+Scale:       N 文件 +N/-N｜测试 … ｜生成物 … ｜其他 … ｜未分类 …
+Precheck:    ✅ 通过（只读，未写入） | 🚫 未通过        ← 仅 integration_branch 出现
+Action: auto-applying | target-branch precheck（只读，不写入） | blocked
 \`\`\`
 
-4. **SAFE** → 自动 \`sillyspec worktree apply <change-name>\` + cleanup
-5. **WARNING** → 自动 apply（有警告但不阻断）+ cleanup
-6. **BLOCKED** → 不 apply，输出原因，提示用户检查：
-   - \`sillyspec worktree diff <change-name>\` 查看具体变更
-   - \`sillyspec worktree cleanup <change-name>\` 丢弃
-7. 建议下一步：\`sillyspec run archive\`
+4. **Delivery = ordinary**（普通变更）：**SAFE** → 自动 \`sillyspec worktree apply <change-name>\` + cleanup；**WARNING** → 自动 apply + cleanup；**BLOCKED** → 不 apply，输出原因，提示用户检查（\`sillyspec worktree diff\` / \`cleanup\` 丢弃 / \`--merge\` 降级）
+5. **Delivery = integration_branch**（MASTER 受管子包，交付目标是集成分支）：assess **只做目标分支预检、不写入**——按 \`Action\` 行给出的命令执行，不要自行拼参数：
+   - 预检命令（带 \`--check-only --json\`，只读）：\`sillyspec worktree apply <change-name> --target-branch <branch> --repo <repo> --expect-tip <tip> --expect-round <round> --check-only --json\`
+   - 预检通过 → 正式交付（去掉 \`--check-only\`，写入集成分支与 integrated[]；需父包已签发 deliveryRoundId）
+   - **不要运行普通 \`worktree apply\`，不要运行 \`cleanup\`**（未集成前禁止清理；CLI 会拒绝并指路）
+   - 轮次未签发/已失效（roundState=pending/invalidated/cancelled）→ 不可 apply：先完成 \`sillyspec run execute --done\`，由父包签发轮次后再预检/交付
+6. **Delivery = bootstrap_direct**（受管自举子包）：与普通变更同款（assess SAFE/WARNING 自动 apply + cleanup）
+7. **Delivery = defect**（归属/目标账本异常）：禁止 apply 与 cleanup，人工核实 master-ownership.json 与父包 master.json / master-repos.json / master-branch.json
+8. 建议下一步：\`sillyspec run archive\`
 
 ### 操作（mode = native-worktree，用户已有的 linked worktree）
 1. 同上自动审计流程
-2. SAFE/WARNING → \`sillyspec worktree apply <change-name>\`
+2. SAFE/WARNING（且 Delivery = ordinary / bootstrap_direct）→ \`sillyspec worktree apply <change-name>\`
 3. **不要运行 cleanup**
 4. 输出 Worktree: kept
 5. 建议下一步：\`sillyspec run archive\`

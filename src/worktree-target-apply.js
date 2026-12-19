@@ -477,13 +477,25 @@ export async function applyToTargetBranch(changeName, { cwd, checkOnly = false, 
         git(repoRoot, ['read-tree', tip], { env })
         try { git(repoRoot, ['apply', '--cached', '--check', patchPath], { env }) }
         catch (e) {
-          // --check 不做 3way：退回 --3way 探针（临时 index 内落冲突 stages，仍不写 ref）
-          try { git(repoRoot, ['apply', '--cached', '--3way', patchPath], { env }) }
-          catch { /* 冲突在下方 ls-files -u 读出 */ }
-          const u = gitQuiet(repoRoot, ['ls-files', '-u'], { env }) || ''
-          const conflicts = [...new Set(u.split('\n').map((l) => l.split('\t')[1]).filter(Boolean))]
-          result.conflicts = conflicts
-          if (conflicts.length > 0) { result.error = 'target_branch_apply_conflict'; result.errors.push(`target_branch_apply_conflict：${conflicts.length} 个文件与集成分支已交付面冲突：${conflicts.join(', ')}`) }
+          // --check 不做 3way：退回 --3way 探针判定「能否三方自动合并」。
+          // 2026-12-18-master-worktree-delivery-routing task-05（D-008@v1）：原 `git apply --cached --3way` 在主仓跑——
+          // --3way 隐含 --index，冲突时会把文件写进主仓工作区（隔离仓实测 `?? deliver.txt`），「只读预检」有副作用。
+          // 改为临时 detached worktree 内探针：3way 只落临时工作区，主仓 index/工作区零触碰；用后 remove --force。
+          const tmpWt = mkdtempSync(join(tmpdir(), 'sillyspec-tb-3way-'))
+          let added = false
+          try {
+            git(repoRoot, ['worktree', 'add', '--detach', '-q', tmpWt, tip]); added = true
+            try { git(tmpWt, ['apply', '--3way', patchPath]) }
+            catch { /* 冲突在下方 ls-files -u 读出 */ }
+            const u = gitQuiet(tmpWt, ['ls-files', '-u']) || ''
+            const conflicts = [...new Set(u.split('\n').map((l) => l.split('\t')[1]).filter(Boolean))]
+            result.conflicts = conflicts
+            if (conflicts.length > 0) { result.error = 'target_branch_apply_conflict'; result.errors.push(`target_branch_apply_conflict：${conflicts.length} 个文件与集成分支已交付面冲突：${conflicts.join(', ')}`) }
+          } finally {
+            if (added) { try { git(repoRoot, ['worktree', 'remove', '--force', tmpWt]) } catch { /* 下面兜底 */ } }
+            try { rmSync(tmpWt, { recursive: true, force: true }) } catch { /* ignore */ }
+            try { gitQuiet(repoRoot, ['worktree', 'prune']) } catch { /* ignore */ }
+          }
         }
       } finally { try { rmSync(dirname(tmpIndex), { recursive: true, force: true }) } catch { /* ignore */ } }
       result.ok = result.errors.length === 0

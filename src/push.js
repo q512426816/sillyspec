@@ -815,7 +815,20 @@ export async function runPush({
   if (!ctx.ok) return { ok: false, exitCode: 1, errors: [ctx.error], warnings, humanLines: [], envelope: { command: 'push', ok: false, errors: [ctx.error] } }
   const wt = await detectWorktree(cwd)
   if (wt && !dryRun) {
-    const msg = `cwd 在 SillySpec worktree 内（${wt.changeName}）——默认拒绝压扁（scanOrphanFace 会把旧提交误判为冻结面外）；先 sillyspec worktree apply 回主仓，再从主仓 push`
+    // 交付路径分流（2026-12-18-master-worktree-delivery-routing task-08）：受管子包指路目标分支交付，由父包流程推送集成分支
+    let _how = `先 sillyspec worktree apply 回主仓，再从主仓 push`
+    try {
+      const { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } = await import('./worktree-delivery-routing.js')
+      const _r = resolveDeliveryRouting({ specBase: resolveRoutingSpecBase({ cwd }), cwd, changeName: wt.changeName })
+      if (_r.lane === DELIVERY_LANE.INTEGRATION_BRANCH) {
+        _how = _r.alreadyIntegrated
+          ? `受管子包已集成到 ${_r.targetBranch?.name}：集成分支由父包流程（sync-main/merge-to-main）推进与推送，不在子包 worktree 内 push`
+          : `受管子包交付目标是集成分支：先 sillyspec worktree apply ${wt.changeName} --target-branch ${_r.targetBranch?.name || '<branch>'} --repo ${_r.targetBranch?.repo || '<repo>'} ${_r.readyForApply ? '--expect-tip ' + _r.targetBranch.tip + ' --expect-round ' + _r.deliveryRoundId : ''}正式交付到集成分支，再由父包流程推送（不要在子包 worktree 内 push）`
+      } else if (_r.lane === DELIVERY_LANE.DEFECT) {
+        _how = `受管关系/交付目标账本异常（${_r.defects.join('、')}）——禁止 apply 与 cleanup，人工核实后再推送`
+      }
+    } catch { /* 判定异常回退原文案 */ }
+    const msg = `cwd 在 SillySpec worktree 内（${wt.changeName}）——默认拒绝压扁（scanOrphanFace 会把旧提交误判为冻结面外）；${_how}`
     return { ok: false, exitCode: 2, errors: [msg], warnings, humanLines: [], envelope: { command: 'push', ok: false, errors: [msg] } }
   }
   const status = readStatus(ctx.repoRoot)

@@ -22,7 +22,7 @@ import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
 import { withMainRepoLock } from './worktree-apply.js'
 import { WorktreeManager } from './worktree.js'
 import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
-import { masterBranchPath, loadMasterBranch, writeMasterBranch, syncMain, mergeToMain, dropBranch, syncChildrenBases } from './master-branch-ops.js'
+import { masterBranchPath, loadMasterBranch, writeMasterBranch, readMasterReposFile, syncMain, mergeToMain, dropBranch, syncChildrenBases } from './master-branch-ops.js'
 import { cancelChild, revertChild, reinstateChild, revertMerge } from './master-lifecycle-ops.js'
 
 /** 集成分支物理名命名空间（D-002@v3；供 T2 复用）。 */
@@ -99,16 +99,8 @@ function resolveParentId({ explicit = null, specBase } = {}) {
   throw new Error(`发现多个含 master.json 的父包（${cands.join('、')}）——请显式 --change <父包>`)
 }
 
-/** 读 master-repos.json（T1 读侧校验；D-003@v3 / D-031@v1）。返回 { valid, data, issue }。 */
-function readMasterReposFile(parentDir) {
-  const p = join(parentDir, 'master-repos.json')
-  if (!existsSync(p)) return { valid: false, data: null, path: p, issue: 'missing' }
-  const j = readJsonSafe(p)
-  if (!isPlainObject(j) || j.schemaVersion !== 1 || !isPlainObject(j.childRepos)) {
-    return { valid: false, data: null, path: p, issue: 'invalid' }
-  }
-  return { valid: true, data: j, path: p, issue: null }
-}
+// readMasterReposFile 已迁至 master-branch-ops.js 导出（2026-12-18-master-worktree-delivery-routing task-01，
+// 供交付路径判定单源复用；本文件经上方 import 行引用，调用点零变化）。
 
 /** 读 master-branch.json（T1 读侧；缺失/损坏返回 null）。 */
 function readMasterBranchFile(parentDir) {

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "project": "root:fixture",
+  "parentId": "2026-12-10-fixture-parent",
+  "childId": "P3",
+  "publishedRevision": 1,
+  "roundSeq": 1,
+  "deliveryRoundId": "r1-abcdef12",
+  "roundState": "invalidated",
+  "deliveredAt": "2026-12-16T00:00:00.000Z",
+  "invalidatedAt": "2026-12-16T01:00:00.000Z"
+}

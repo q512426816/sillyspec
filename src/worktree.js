@@ -22,6 +22,7 @@ import { git, gitQuiet, unquoteGitPath } from './git-helper.js';
 // 链上无回边）——contract-matrix/verify-probes/task-review 等处已有同款 import 先例
 import { splitOwnVsForeignDiffFiles, loadOwnDeclaredSet } from './foreign-declared.js';
 import { readWorktreePolicy } from './worktree-policy.js';
+import { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } from './worktree-delivery-routing.js';
 
 // meta.json 会被 hook 进程与其它 CLI 进程并发读取（worktree-guard / getMeta / create 幽灵判定），
 // 必须原子写：半截 JSON 会让 getMeta 返回 null → 触发幽灵 worktree 强删（可能丢 gitignored 改动）。
@@ -1838,6 +1839,15 @@ export class WorktreeManager {
     if (!force) {
       const check = this.hasUnappliedChanges(name);
       if (check.hasChanges) {
+        // 交付路径分流（2026-12-18-master-worktree-delivery-routing task-08 / D-004@v1）：MASTER 受管子包未集成到集成分支时
+        // 「先 apply」指路目标分支预检/正式交付（不是普通 apply——守卫会拒），且不出「请先落地 worktree apply」误导文案。
+        const _managed = this._managedChildCleanupHint(name);
+        if (_managed) {
+          console.error(`🚫 worktree cleanup 拒绝：${_managed}`);
+          for (const f of check.changedFiles) console.error(`   ${f}`);
+          console.error('   受管子包未集成前禁止清理（显式人工决策用 cleanup --force，会留痕 warning）。');
+          return { result: 'blocked', mode, details: [...details, 'blocked: managed child not integrated'], residual: [] };
+        }
         // ql-20260915-003 修复② 配套：no-meta fail-closed 拦截时 changedFiles 为空，裸报
         // 「0 个交付变更」让人误解——0 文件时改报无法判定的原因（保守保留语义不变）。
         console.error(check.changedFiles.length > 0
@@ -1847,6 +1857,10 @@ export class WorktreeManager {
         console.error('   请先落地（sillyspec worktree apply <name>）或 commit 到分支，或显式 --force 强制清理。');
         return { result: 'blocked', mode, details: [...details, 'blocked: uncommitted deliverable changes'], residual: [] };
       }
+    } else {
+      // --force 显式人工授权保留（D-004@v1）：受管子包未集成时留痕 warning（不阻断）
+      const _managedForce = this._managedChildCleanupHint(name);
+      if (_managedForce) { console.warn(`⚠️  --force 清理受管子包：${_managedForce}`); details.push('force-cleaned managed child: not integrated (explicit)') }
     }
 
     const branch = (meta && meta.branch) || BRANCH_PREFIX + name;
@@ -2346,8 +2360,12 @@ export class WorktreeManager {
                 if (result.result === 'cleaned' || result.result === 'force-cleaned') {
                   fixed.push(`cleaned stale: ${name}`);
                 } else if (result.result === 'blocked') {
-                  console.error(`🚫 拒绝清理过期 worktree ${name}: 有未落主仓交付变更，请先 sillyspec worktree apply ${name} 或 commit 到分支，再重试 doctor --fix`);
-                  unfixable.push(`cleanup blocked: ${name}（有未落主仓交付变更）`);
+                  // 交付路径分流（task-08）：受管子包未集成指路目标分支预检，不出普通 apply 误导
+                  const _mh = this._managedChildCleanupHint(name);
+                  console.error(_mh
+                    ? `🚫 拒绝清理过期 worktree ${name}: ${_mh}`
+                    : `🚫 拒绝清理过期 worktree ${name}: 有未落主仓交付变更，请先 sillyspec worktree apply ${name} 或 commit 到分支，再重试 doctor --fix`);
+                  unfixable.push(_mh ? `cleanup blocked: ${name}（受管子包未集成到集成分支）` : `cleanup blocked: ${name}（有未落主仓交付变更）`);
                 } else {
                   unfixable.push(`cleanup skipped: ${name}`);
                 }
@@ -2432,7 +2450,9 @@ export class WorktreeManager {
       return { type: 'stale', fixable: false, detail: `${age}（native-worktree 外部环境，不可自动清理）` };
     }
     if (ctx.active === null || ctx.missing) {
-      return { type: 'stale-unknown-active', fixable: false, detail: `${age}，且进度库缺失/不可读——无法区分孤儿与在用，保守不自动清理（人工确认后 sillyspec worktree cleanup ${name}）` };
+      // 交付路径分流（task-08 / task-12 复核补全）：受管子包未集成时「人工确认后 cleanup」指引会误导——改为指路目标分支交付
+      const _mh = this._managedChildCleanupHint(name)
+      return { type: 'stale-unknown-active', fixable: false, detail: _mh ? `${age}，且进度库缺失/不可读——${_mh}` : `${age}，且进度库缺失/不可读——无法区分孤儿与在用，保守不自动清理（人工确认后 sillyspec worktree cleanup ${name}）` };
     }
     if (ctx.active.has(name)) {
       const rows = Array.isArray(ctx.stageRows?.get(name)) ? ctx.stageRows.get(name) : null;
@@ -2502,6 +2522,20 @@ export class WorktreeManager {
    * @param {string} changeName
    * @returns {{ hasChanges: boolean, changedFiles: string[], reason?: string }}
    */
+  /** 受管子包清理提示（2026-12-18-master-worktree-delivery-routing task-08 / D-004@v1）：lane=integration_branch 且未集成 → 指路
+   *  目标分支预检/正式交付；defect → 异常文案；ordinary / bootstrap_direct / 已集成 → null（走原文案）。同步纯读，异常回 null。 */
+  _managedChildCleanupHint(name) {
+    try {
+      const specBase = resolveRoutingSpecBase({ cwd: this.cwd });
+      const r = resolveDeliveryRouting({ specBase, cwd: this.cwd, changeName: name });
+      if (r.lane === DELIVERY_LANE.DEFECT) return `受管关系/交付目标账本异常（${r.defects.join('、')}）——禁止清理，人工核实 master-ownership.json 与父包账本`;
+      if (r.lane !== DELIVERY_LANE.INTEGRATION_BRANCH || r.alreadyIntegrated) return null;
+      return r.readyForApply
+        ? `受管子包 ${r.childId} 尚未集成到 ${r.targetBranch?.name}（轮次 ${r.deliveryRoundId}），禁止清理；先 sillyspec worktree apply ${name} --target-branch ${r.targetBranch.name} --repo ${r.targetBranch.repo} --expect-tip ${r.targetBranch.tip} --expect-round ${r.deliveryRoundId} --check-only --json 预检，通过后正式交付`
+        : `受管子包 ${r.childId} 轮次 roundState=${r.roundState ?? 'none'} 未签发/已失效，尚未集成到 ${r.targetBranch?.name || '集成分支'}，禁止清理；先完成 run execute --done 由父包签发轮次`;
+    } catch { return null }
+  }
+
   hasUnappliedChanges(changeName) {
     const name = validateChangeName(changeName);
     const meta = this.getMeta(name);

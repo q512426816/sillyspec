@@ -31,7 +31,8 @@ const writeYaml = (root, text) => {
 console.log('\n[worktree-policy] 选择记忆读取：三键 + fallback 键 + fail-closed 缺省')
 
 // fallback 键随 2026-11-23-worktree-fallback-consent 加入返回值（worktree.fallback，缺省 block）
-const DEFAULTS = { adoptBranch: false, applyOverlap: 'manual', stashDirty: false, fallback: 'block' }
+// scale 键随 2026-12-18-master-worktree-delivery-routing task-02 加入返回值（worktree.scale 分类 glob，缺省两空数组；D-007@v1）
+const DEFAULTS = { adoptBranch: false, applyOverlap: 'manual', stashDirty: false, fallback: 'block', scale: { testPatterns: [], generatedPatterns: [] } }
 
 // Case 1: 无 local.yaml → 全缺省
 {

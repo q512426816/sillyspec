@@ -211,6 +211,7 @@ modules:
       - src/patch-reanchor.js
       - src/worktree-deps.js
       - src/worktree-policy.js
+      - src/worktree-delivery-routing.js
       - src/worktree-cross.js
       - src/cross-placement.js
       - src/wt-commit.js

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "project": "root:fixture",
+  "parentId": "2026-12-10-fixture-parent",
+  "bootstrapDirect": ["T1", "T2", "P1"],
+  "childRepos": {
+    "P2": ["main"],
+    "P3": ["main"]
+  }
+}

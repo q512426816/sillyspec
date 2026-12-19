@@ -28,6 +28,7 @@ import { collectActiveQuickGuardFiles } from './quicklog.js';
 import { appendWriteAudit, WRITE_AUDIT_FILE_CAP } from './write-audit.js';
 import { detectCommittedDrift, formatCommittedDriftWarning } from './run/concurrent-detect.js';
 import { readWorktreePolicy } from './worktree-policy.js';
+import { resolveDeliveryRouting, deliveryTargetView, classifyChangeScale, resolveRoutingSpecBase, DELIVERY_LANE } from './worktree-delivery-routing.js';
 import { reAnchorChangePatch } from './patch-reanchor.js';
 
 const CHANGES_REL = '.sillyspec/changes';
@@ -1382,6 +1383,22 @@ function applyCrossRepoWorktrees(changeName, projectRoot, ctx, { checkOnly = fal
   return out;
 }
 
+/**
+ * applyWorktree——把 worktree 变更落回主仓工作区（普通路径）或经 --target-branch 落集成分支。
+ *
+ * 契约增量（2026-12-18-master-worktree-delivery-routing / D-001@v1 / D-003@v1）：
+ *   - 普通路径入口为交付路径唯一 choke point：lane=integration_branch → `error:'managed_child_requires_target_branch'`，
+ *     lane=defect → `'managed_relation_defect'`；均 ok:false 零写入，返回增量字段 `deliveryTarget`（DeliveryTargetView 投影）
+ *     与 `hint`（nextCommand.argv ?? formalCommand ?? []）；无任何 flag 豁免。ordinary / bootstrap_direct 零改动。
+ *   - 返回结构既有字段（ok/changedFiles/errors/warnings/conflicts/…）不变；`apply --json` 回执沿既有 ok:false+error+errors。
+ *   - --target-branch 路由（applyToTargetBranch）在守卫之前，前置校验链与写路径不变（reliability r4 定稿）。
+ *
+ * @param {string} changeName
+ * @param {{ cwd?: string, checkOnly?: boolean, merge?: boolean, base?: string, ctx?: object, skipOverlap?: boolean,
+ *   stashDirty?: boolean, force?: boolean, autoApply?: boolean, targetBranch?: string|null, repoKey?: string|null,
+ *   expectTip?: string|null, expectRound?: string|null }} opts
+ * @returns {Promise<object>|object} targetBranch 时返回 Promise（applyToTargetBranch）；否则同步返回结果对象
+ */
 export function applyWorktree(changeName, { cwd, checkOnly = false, merge = false, base = 'merge-base', ctx = null, skipOverlap = false, stashDirty = false, force = false, autoApply = false, targetBranch = null, repoKey = null, expectTip = null, expectRound = null } = {}) {
   const projectRoot = cwd || process.cwd();
   // T2 2026-12-16-sillyspec-worktree-target-branch task-03（D-004@v1 / D-009@v1 / 父包 D-029@v2）：
@@ -1392,6 +1409,36 @@ export function applyWorktree(changeName, { cwd, checkOnly = false, merge = fals
       cwd: projectRoot, checkOnly, merge, base, ctx, skipOverlap, stashDirty, force, autoApply, targetBranch,
       repoKey, expectTip, expectRound,
     }))
+  }
+  // ── 交付路径守卫（2026-12-18-master-worktree-delivery-routing task-04 / D-001@v1 方案 A）──
+  // 普通 apply 路径唯一 choke point：MASTER 受管子包（lane=integration_branch，交付目标是集成分支）与归属异常
+  // （lane=defect）一律 fail-closed 零写入——不受 --force/--merge/--skip-overlap/--stash-dirty/--takeover/
+  // checkOnly/autoApply 任一豁免（--force 是 overlap 处置不是交付目标授权）。背景（2026-12-19 隔离仓真实 CLI
+  // 复现）：assess SAFE/WARNING 自动 apply 与手动 apply 曾把受管子包直接落盘默认分支暂存区并 cleanup 删树，
+  // 集成分支与 integrated[]/deliveryRoundId/expect-tip 账本被整条旁路。守卫先于 policy/meta/跨仓一切读写；
+  // specBase 与 applyToTargetBranch 同口径（ctx.platformOpts.specRoot → 平台指针 → <root>/.sillyspec），
+  // 判定抛错按 defect 处理（fail-closed）。ordinary / bootstrap_direct 零改动继续原路径。
+  const routingSpecBase = resolveRoutingSpecBase({ cwd: projectRoot, platformSpecRoot: ctx && ctx.platformOpts ? ctx.platformOpts.specRoot : null });
+  let routing = null;
+  try { routing = resolveDeliveryRouting({ specBase: routingSpecBase, cwd: projectRoot, changeName }); }
+  catch { routing = null; }
+  if (!routing || routing.lane === DELIVERY_LANE.INTEGRATION_BRANCH || routing.lane === DELIVERY_LANE.DEFECT) {
+    const isDefect = !routing || routing.lane === DELIVERY_LANE.DEFECT;
+    const guard = {
+      ok: false, changedFiles: [], extraFiles: [], hashMismatchFiles: [], deletedFiles: [], rescueCommands: null, patchPath: null,
+      errors: [], warnings: [], merged: false, crossRepoValidated: [], skippedOverlapFiles: [],
+      error: isDefect ? 'managed_relation_defect' : 'managed_child_requires_target_branch',
+      deliveryTarget: routing ? deliveryTargetView(routing) : null,
+      hint: routing ? (routing.nextCommand?.argv ?? routing.formalCommand ?? []) : [],
+    };
+    if (isDefect) {
+      guard.errors.push(`managed_relation_defect：${changeName} 的受管关系/交付目标账本异常（${routing ? routing.defects.join('、') : 'identification_failed'}）——禁止普通 apply 与 cleanup；${routing ? routing.next : '请人工核实 master-ownership.json 与父包账本'}`);
+    } else if (routing.alreadyIntegrated) {
+      guard.errors.push(`managed_child_requires_target_branch：子包 ${routing.childId} 轮次 ${routing.deliveryRoundId} 已集成到 ${routing.targetBranch?.name}，无需 apply——后续走父包 sync-main/merge-to-main，工作树可回收`);
+    } else {
+      guard.errors.push(`managed_child_requires_target_branch：${changeName} 是 MASTER 受管子包（${routing.childId}，交付目标 ${routing.targetBranch?.name} repo=${routing.targetBranch?.repo}），禁止普通 apply 合回默认分支——${routing.next}`);
+    }
+    return guard;
   }
   // ── worktree.policy 选择记忆（R16 减负批次，2026-09-24）──
   // 显式 flag > policy > fail-closed 缺省；policy 触发的 force/skip 走同一条留痕路径
@@ -2997,13 +3044,70 @@ export function applyByMerge(result, changeName, projectRoot, wm, opts = {}) {
  *   changedFiles: string[],
  *   reasons: string[],
  *   warnings: string[],
- *   stats: { additions: number, deletions: number }
+ *   stats: { additions: number, deletions: number },
+ *   rescueCommands?: object|null,
+ *   deliveryTarget?: object|null,   // 契约增量（2026-12-18-master-worktree-delivery-routing / D-003@v1）：DeliveryTargetView 投影
+ *                                   // （lane/parentId/childId/targetBranch/deliveryRoundId/roundState/readyForApply/alreadyIntegrated/
+ *                                   //   defects/nextCommand/formalCommand）；integration_branch 另含 precheckRequired/precheckCommand；
+ *                                   //   命令层预检后追加 precheck{ok,error,errors,conflicts,warnings,changedFiles,deletedFiles}。defect 时仍非 null。
+ *   scale?: object|null             // 契约增量：classifyChangeScale 四类计数与 sources（只解释不门禁）；defect 早退为 null
  * }}
+ * 签名保持同步（10 处调用点零回归）；decision 三态不变。按交付目标分流（task-05）：
+ *   ordinary / bootstrap_direct → 原逻辑逐行不变（5000 行 BLOCKED / 2000 行 WARNING 保护原样）；
+ *   integration_branch → 不走普通 checkOnly：规模仅 WARNING、alreadyIntegrated → SAFE、轮次未就绪 → BLOCKED、
+ *   ready → 静态 WARNING + precheckRequired（目标分支预检由 index.js 命令层 async 执行后定夺）；
+ *   defect → BLOCKED。rescueCommands 对 integration_branch / defect 恒 null。
  */
 export function assessApplyRisk(changeName, { cwd } = {}) {
   const projectRoot = cwd || process.cwd();
   const reasons = [];
   const warnings = [];
+
+  // ── 交付路径分流（2026-12-18-master-worktree-delivery-routing task-05 / D-003@v1）──
+  // 签名保持同步（10 处调用点零回归）。lane 由 resolveDeliveryRouting 单源判定：
+  //   defect → BLOCKED 禁 apply/cleanup；integration_branch → 不走普通 checkOnly（目标是集成分支，且守卫会拒），
+  //   规模只作 WARNING，ready 时静态 WARNING + precheckRequired（目标分支预检在 index.js 命令层 async 执行）；
+  //   ordinary / bootstrap_direct → 原逻辑零改动（5000 行保护原样），仅附加 scale 与 deliveryTarget。
+  const assessRoutingSpecBase = resolveRoutingSpecBase({ cwd: projectRoot });
+  let routing = null;
+  try { routing = resolveDeliveryRouting({ specBase: assessRoutingSpecBase, cwd: projectRoot, changeName }); } catch { routing = null; }
+  const lane = routing ? routing.lane : DELIVERY_LANE.DEFECT;
+  const deliveryTarget = routing ? deliveryTargetView(routing) : null;
+  if (lane === DELIVERY_LANE.DEFECT) {
+    const dt = deliveryTarget ? deliveryTarget.defects.join('、') : 'identification_failed';
+    reasons.push(`managed_relation_defect：${changeName} 的受管关系/交付目标账本异常（${dt}）——禁止 apply 与 cleanup；${routing ? routing.next : '请人工核实 master-ownership.json 与父包账本'}`);
+    return { decision: 'BLOCKED', changedFiles: [], reasons, warnings, stats: { additions: 0, deletions: 0 }, statsSource: 'none', rescueCommands: null, deliveryTarget, scale: null };
+  }
+  if (lane === DELIVERY_LANE.INTEGRATION_BRANCH) {
+    const wmR = new WorktreeManager({ cwd: projectRoot });
+    const metaR = wmR.getMeta(changeName);
+    let scaleR = null;
+    try { scaleR = classifyChangeScale({ worktreePath: metaR?.worktreePath, diffBase: metaR?.baselineCommit || metaR?.baseHash || null, meta: metaR, scalePolicy: readWorktreePolicy(projectRoot).scale }); } catch { scaleR = null; }
+    const dtR = { ...deliveryTarget, precheckRequired: false, precheckCommand: null, formalCommand: routing.formalCommand ?? null };
+    const total = scaleR ? scaleR.additions + scaleR.deletions : 0;
+    if (total > 5000) {
+      const ln = (b) => (b ? b.additions + b.deletions : 0);
+      warnings.push(`变更规模 ${total} 行（测试 ${ln(scaleR.test)} / 生成物 ${ln(scaleR.generated)} / 其他 ${ln(scaleR.other)} / 未分类 ${ln(scaleR.unclassified)}）——受管子包规模仅作审查依据，不阻断目标分支预检`);
+    }
+    if (!metaR || !metaR.worktreePath || !existsSync(metaR.worktreePath)) {
+      reasons.push(`受管子包 ${routing.childId} 的 worktree 不在场（已 cleanup/误删？）——${routing.readyForApply ? '无法预检与交付；若已集成走父包 sync-main，否则联系父包重签轮次后重建' : routing.next}`);
+      return { decision: 'BLOCKED', changedFiles: [], reasons, warnings, stats: { additions: total, deletions: 0 }, statsSource: 'numstat', rescueCommands: null, deliveryTarget: dtR, scale: scaleR };
+    }
+    if (routing.alreadyIntegrated) {
+      reasons.push(`子包 ${routing.childId} 轮次 ${routing.deliveryRoundId} 已集成到 ${routing.targetBranch?.name}，无需 apply；后续走父包 sync-main/merge-to-main，工作树可回收`);
+      return { decision: 'SAFE', changedFiles: [], reasons, warnings, stats: { additions: 0, deletions: 0 }, statsSource: 'numstat', rescueCommands: null, deliveryTarget: dtR, scale: scaleR };
+    }
+    if (!routing.readyForApply) {
+      reasons.push(`轮次 roundState=${routing.roundState ?? 'none'}（deliveryRoundId=${routing.deliveryRoundId ?? '无'}）不可 apply --target-branch——禁止 apply 与 cleanup；${routing.next}`);
+      return { decision: 'BLOCKED', changedFiles: [], reasons, warnings, stats: { additions: scaleR?.additions || 0, deletions: scaleR?.deletions || 0 }, statsSource: 'numstat', rescueCommands: null, deliveryTarget: dtR, scale: scaleR };
+    }
+    // ready：静态 WARNING，目标分支预检由命令层（async）执行后定夺
+    dtR.precheckRequired = true;
+    dtR.precheckCommand = routing.nextCommand?.argv ?? null;
+    warnings.push(`受管子包 ${routing.childId} 待集成到 ${routing.targetBranch?.name}（repo=${routing.targetBranch?.repo} round=${routing.deliveryRoundId}）——待目标分支预检（只读，不写入）；预检通过后正式交付命令：sillyspec ${routing.formalCommand?.join(' ')}`);
+    return { decision: 'WARNING', changedFiles: [], reasons, warnings, stats: { additions: scaleR?.additions || 0, deletions: scaleR?.deletions || 0 }, statsSource: 'numstat', rescueCommands: null, deliveryTarget: dtR, scale: scaleR };
+  }
+  const isBootstrapDirect = lane === DELIVERY_LANE.BOOTSTRAP_DIRECT;
 
   // 先跑 --check-only 模式的 applyWorktree 获取变更文件列表
   const checkResult = applyWorktree(changeName, { cwd: projectRoot, checkOnly: true });
@@ -3017,16 +3121,22 @@ export function assessApplyRisk(changeName, { cwd } = {}) {
 
   if (changedFiles.length === 0) {
     // 无变更：若仍有 Gate 错误（如主区 dirty）则 BLOCKED，否则 SAFE
+    if (isBootstrapDirect) warnings.push(`受管自举子包（bootstrapDirect）${routing.childId}：按原契约直合默认分支（assess/apply 与普通变更同款，含 5000 行保护）`);
+    const _wm0 = new WorktreeManager({ cwd: projectRoot }); const _m0 = _wm0.getMeta(changeName);
+    let _sc0 = null; try { _sc0 = classifyChangeScale({ worktreePath: _m0?.worktreePath, diffBase: _m0?.baselineCommit || _m0?.baseHash || null, meta: _m0, scalePolicy: readWorktreePolicy(projectRoot).scale }); } catch { _sc0 = null; }
     if (reasons.length > 0) {
-      return { decision: 'BLOCKED', changedFiles: [], reasons, warnings, stats: { additions: 0, deletions: 0 }, rescueCommands: checkResult.rescueCommands || null };
+      return { decision: 'BLOCKED', changedFiles: [], reasons, warnings, stats: { additions: 0, deletions: 0 }, statsSource: 'none', rescueCommands: checkResult.rescueCommands || null, deliveryTarget, scale: _sc0 };
     }
     return {
       decision: 'SAFE',
       changedFiles: [],
       reasons: ['无变更需要应用'],
-      warnings: [],
+      warnings,
       stats: { additions: 0, deletions: 0 },
-      rescueCommands: checkResult.rescueCommands || null
+      statsSource: 'none',
+      rescueCommands: checkResult.rescueCommands || null,
+      deliveryTarget,
+      scale: _sc0
     };
   }
 
@@ -3138,7 +3248,13 @@ export function assessApplyRisk(changeName, { cwd } = {}) {
     decision = 'SAFE';
   }
 
-  return { decision, changedFiles, reasons, warnings, stats: { additions, deletions }, rescueCommands: checkResult.rescueCommands || null };
+  // ordinary / bootstrap_direct 附加 scale 与 deliveryTarget（契约增量；既有字段与 decision 三态不变）
+  if (isBootstrapDirect) warnings.push(`受管自举子包（bootstrapDirect）${routing.childId}：按原契约直合默认分支（assess/apply 与普通变更同款，含 5000 行保护）`);
+  let scaleOut = null;
+  try { scaleOut = classifyChangeScale({ worktreePath: meta?.worktreePath, diffBase: diffBase || null, meta, scalePolicy: readWorktreePolicy(projectRoot).scale }); } catch { scaleOut = null; }
+  // statsSource（对抗审查返修 A gap4）：ordinary/bootstrap_direct 的 stats 来自 shortstat（原口径不变），integration_branch 来自 numstat（分类器同源，
+  // 排除 .sillyspec/ 与 meta.json、二进制计 0）——消费方据此区分口径，不混比。
+  return { decision, changedFiles, reasons, warnings, stats: { additions, deletions }, statsSource: 'shortstat', rescueCommands: checkResult.rescueCommands || null, deliveryTarget, scale: scaleOut };
 }
 
 /**
@@ -3196,7 +3312,17 @@ export function formatExecuteSummary({ changeName, stepsCompleted, stepsTotal, a
     lines.push(`Status:     COMPLETED`);
     lines.push(`Steps:      ${stepsCompleted} / ${stepsTotal}`);
     lines.push(`Baseline:   ${baselineStatus}`);
-    lines.push(`Apply:      ${applyStatus}`);
+    // Apply 行按交付目标分流（task-05）：受管子包已集成 → integrated；待集成 → pending target-branch；其余原样
+    let applyLine = applyStatus;
+    try {
+      const r = resolveDeliveryRouting({ specBase: resolveRoutingSpecBase({ cwd }), cwd, changeName });
+      if (r.lane === DELIVERY_LANE.INTEGRATION_BRANCH) {
+        applyLine = r.alreadyIntegrated ? `integrated (${r.targetBranch?.name})` : `pending target-branch (${r.targetBranch?.name || 'branch missing'})`;
+      } else if (r.lane === DELIVERY_LANE.DEFECT) {
+        applyLine = `${applyStatus} (managed relation defect: ${r.defects.join(',')})`;
+      }
+    } catch { /* 判定异常回退原 Apply 行 */ }
+    lines.push(`Apply:      ${applyLine}`);
     lines.push(`Worktree:   ${worktreeStatus}`);
   }
 

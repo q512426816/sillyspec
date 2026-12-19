@@ -3521,7 +3521,7 @@ SillySpec worktree — git worktree 隔离管理
   sillyspec worktree create <change-name> [--base <branch>] [--adopt-branch] [--clean-baseline]   创建隔离 worktree（--adopt-branch：收编既有同名分支为工作分支，分支现状作 baseline；--clean-baseline：跳过 dirty overlay、baselineCommit=null、屏蔽 policy adopt、与 --adopt-branch 互斥）
   sillyspec worktree apply <change-name> [--check-only] [--base merge-base|baseline] [--merge] [--skip-overlap] [--stash-dirty] [--force] [--takeover] [--target-branch <branch>] [--repo <key>] [--expect-tip <sha>] [--expect-round <rN-xxxxxxxx>]   校验并应用变更到主工作区（--stash-dirty：主仓在途改动自动 stash→apply→恢复，SHA 兜底可审计；--force：越过活跃 quick 会话 guard 相交预检，overlapForced 留痕；--takeover：越过所有权护栏显式强制接管，owner 重写留痕；--target-branch：把交付以 plumbing 落到集成分支 sillyspec/master/<parentId>，不切主仓 checkout、不写主仓 index/工作区；--repo：多仓同名集成分支显式仓键；--expect-tip/--expect-round：锁内执行前置条件）
   sillyspec worktree sync-base <change-name> --from <branch> [--repo <key>] [--expect-tip <sha>]  把集成分支增量 merge 进下游子包树并刷新基线（前置 baselineCommit=null；--repo 多仓同名必填；--expect-tip 锁内前置；冲突保留现场非零退出；成功记 syncedFrom）
-  sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）
+  sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）；MASTER 受管子包只做集成分支预检不写入（integration_branch 不自动 apply）；--json 只读结构化输出不自动 apply
   sillyspec worktree diff <change-name> [--base <commit>]      查看 worktree 相对 base 的变更
   sillyspec worktree list                                      列出所有活跃 worktree
   sillyspec worktree meta <change-name> [--set-base <rev>]     读取 worktree meta.json / 显式改写基线锚点（code-first 起点回退）
@@ -3757,7 +3757,7 @@ SillySpec worktree — git worktree 隔离管理
             applyJsonFail(result.error || /^[a-z_]+(?=[：:])/.exec(String(result.errors[0] || ''))?.[0] || 'apply_failed', {
               targetBranch, errors: result.errors, expected: result.expected, actual: result.actual, mismatches: result.mismatches,
               conflicts: result.conflicts || [], overlaps: result.overlaps || [], warnings: result.warnings || [], changedFiles: result.changedFiles || [],
-              deletedFiles: result.deletedFiles || [], commit: result.commit, integrated: result.integrated ?? null, noop: result.noop, hint: result.hint,
+              deletedFiles: result.deletedFiles || [], commit: result.commit, integrated: result.integrated ?? null, noop: result.noop, hint: result.hint, deliveryTarget: result.deliveryTarget || null,
               rescueCommands: result.rescueCommands ?? null,
             });
             console.error(`❌ 校验失败:`);
@@ -3875,34 +3875,79 @@ SillySpec worktree — git worktree 隔离管理
         }
         case 'assess': {
           if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree assess <change-name>');
+            console.error('❌ 用法: sillyspec worktree assess <change-name> [--json]');
             process.exit(1);
           }
           const { assessApplyRisk } = await import('./worktree-apply.js');
           const assessment = assessApplyRisk(wtName, { cwd: dir });
+          // 交付路径分流（2026-12-18-master-worktree-delivery-routing task-05 / D-003@v1）：
+          // ① lane 由 assessApplyRisk 内部单源判定并随 deliveryTarget 透出；自动 apply 只按 isAutoApplyLane(lane)
+          //    （ordinary / bootstrap_direct）——绝不按 decision 枚举：受管子包预检通过 decision=SAFE 仍不写入。
+          // ② integration_branch 且 ready：命令层（async 上下文）执行目标分支预检 applyToTargetBranch(checkOnly)
+          //    ——只读不写 ref/账本；errors/conflicts → decision 升级 BLOCKED；warnings 并入；预检抛异常 → BLOCKED
+          //    precheck_exception（fail-closed）；结果合并进 deliveryTarget.precheck。
+          // ③ --json 模式只输出结构化结果不自动 apply（机器消费方拿 decision 自行决定）——与普通模式「SAFE/WARNING
+          //    自动 apply」语义区分：预检/审计与正式写入分离。
+          const { isAutoApplyLane } = await import('./worktree-delivery-routing.js');
+          // 对抗审查返修（A gap3）：deliveryTarget 为 null（判定抛错）时按 reasons 前缀回退 defect，避免落入通用 blocked 建议 cleanup
+          const assessLane = assessment.deliveryTarget?.lane ?? (/^managed_relation_defect/.test(String(assessment.reasons[0] || '')) ? 'defect' : 'ordinary');
+          if (assessLane === 'integration_branch' && assessment.deliveryTarget?.precheckRequired && assessment.deliveryTarget?.targetBranch) {
+            const dt = assessment.deliveryTarget;
+            try {
+              const { applyToTargetBranch } = await import('./worktree-target-apply.js');
+              const pre = await applyToTargetBranch(wtName, { cwd: dir, checkOnly: true, targetBranch: dt.targetBranch.name, repoKey: dt.targetBranch.repo, expectTip: dt.targetBranch.tip, expectRound: dt.deliveryRoundId });
+              const precheck = { ok: pre.ok === true, error: pre.error || null, errors: pre.errors || [], conflicts: pre.conflicts || [], warnings: pre.warnings || [], changedFiles: pre.changedFiles || [], deletedFiles: pre.deletedFiles || [] };
+              assessment.deliveryTarget.precheck = precheck;
+              if (!precheck.ok) {
+                assessment.decision = 'BLOCKED';
+                assessment.reasons.push(...(precheck.errors.length ? precheck.errors : [`${precheck.error || 'target_branch_precheck_failed'}：目标分支预检未通过`]));
+              } else {
+                assessment.decision = 'WARNING';
+                assessment.warnings.push(...precheck.warnings);
+                if (precheck.warnings.length === 0) assessment.decision = 'SAFE';
+              }
+            } catch (e) {
+              assessment.decision = 'BLOCKED';
+              assessment.deliveryTarget.precheck = { ok: false, error: 'precheck_exception', errors: [String(e && e.message ? e.message : e)], conflicts: [], warnings: [], changedFiles: [], deletedFiles: [] };
+              assessment.reasons.push(`precheck_exception：目标分支预检执行失败（${e && e.message ? e.message : e}）——fail-closed，不自动 apply、不输出正式命令`);
+            }
+          }
+          if (json) {
+            // 只读结构化输出（不自动 apply）：P3/平台按 decision 与 deliveryTarget 自行决定下一步
+            console.log(JSON.stringify({ command: 'assess', changeName: wtName, decision: assessment.decision, changedFiles: assessment.changedFiles, stats: assessment.stats, reasons: assessment.reasons, warnings: assessment.warnings, rescueCommands: assessment.rescueCommands || null, deliveryTarget: assessment.deliveryTarget || null, scale: assessment.scale || null, autoApplied: false }, null, 2));
+            if (assessment.decision === 'BLOCKED') process.exit(1);
+            break;
+          }
 
-          // W3 task-09：assess 自动 apply 路径构造 ctx（D-013），SAFE/WARNING 时透传给 applyWorktree。
+          // W3 task-09：assess 自动 apply 路径构造 ctx（D-013），自动 apply 时透传给 applyWorktree。
           // 构造 fail-closed（跨仓配置错阻断，与显式 apply case 同语义）。
+          const autoApplyAllowed = isAutoApplyLane({ lane: assessLane }) && (assessment.decision === 'SAFE' || assessment.decision === 'WARNING');
           let _assessCtx = null;
-          try {
-            const { getOrCreateMultiRepoContext } = await import('./run/shared.js');
-            _assessCtx = await getOrCreateMultiRepoContext({ cwd: dir, changeName: wtName, platformOpts: { specRoot: resolvePlatformSpecDir(dir, specDir) } });
-          } catch (e) {
-            if (assessment.decision === 'SAFE' || assessment.decision === 'WARNING') {
+          if (autoApplyAllowed) {
+            try {
+              const { getOrCreateMultiRepoContext } = await import('./run/shared.js');
+              _assessCtx = await getOrCreateMultiRepoContext({ cwd: dir, changeName: wtName, platformOpts: { specRoot: resolvePlatformSpecDir(dir, specDir) } });
+            } catch (e) {
               console.error(`❌ assess 自动 apply 失败：跨仓 MultiRepoContext 构造失败（${e.message}）`);
               process.exit(1);
             }
-            // blocked 决策不触发 apply，ctx 失败仅记 warn（不阻断只读 assess 展示）
-            console.warn(`⚠️ ctx 构造失败（${e.message}）`);
           }
           const SEPARATOR = '─'.repeat(32);
           console.log('Worktree Apply Decision');
           console.log(SEPARATOR);
           const decisionIcon = assessment.decision === 'SAFE' ? '✅' : assessment.decision === 'WARNING' ? '⚠️ ' : '🚫';
           console.log(`Decision:    ${decisionIcon} ${assessment.decision}`);
+          if (assessment.deliveryTarget && assessLane !== 'ordinary') {
+            const dt = assessment.deliveryTarget;
+            console.log(`Delivery:    ${dt.lane}${dt.childId ? ` (${dt.childId}` + (dt.parentId ? ` → ${dt.parentId}` : '') + ')' : ''}${dt.targetBranch ? ` → ${dt.targetBranch.name} [${dt.targetBranch.repo}]` : ''}${dt.roundState ? ` round=${dt.roundState}:${dt.deliveryRoundId || '无'}` : ''}`);
+          }
           console.log(`Changed files: ${assessment.changedFiles.length}`);
           if (assessment.stats.additions > 0 || assessment.stats.deletions > 0) {
             console.log(`Additions:   +${assessment.stats.additions}  Deletions: -${assessment.stats.deletions}`);
+          }
+          if (assessment.scale) {
+            const sc = assessment.scale; const ln = (b) => (b ? `${b.files} 文件/+${b.additions}/-${b.deletions}` : '-');
+            console.log(`Scale:       ${sc.files} 文件 +${sc.additions}/-${sc.deletions}｜测试 ${ln(sc.test)}｜生成物 ${ln(sc.generated)}｜其他 ${ln(sc.other)}｜未分类 ${ln(sc.unclassified)}｜依据 ${sc.sources.join('+') || 'none'}`);
           }
 
           if (assessment.reasons.length > 0) {
@@ -3923,7 +3968,21 @@ SillySpec worktree — git worktree 隔离管理
             for (const w of assessment.rescueCommands.warnings) console.log(`   ⚠️  ${w}`);
           }
           console.log('');
-          if (assessment.decision === 'SAFE' || assessment.decision === 'WARNING') {
+          if (assessLane === 'integration_branch') {
+            // 受管子包：只预检不写入（预检已在上方执行并合并）
+            const dt = assessment.deliveryTarget;
+            if (dt.precheck) {
+              console.log(`Precheck:    ${dt.precheck.ok ? '✅ 通过（只读，未写入）' : '🚫 未通过'}`);
+              for (const c of dt.precheck.conflicts || []) console.log(`   冲突: ${c}`);
+              for (const w of dt.precheck.warnings || []) console.log(`   ⚠️  ${w}`);
+            }
+            console.log('Action: target-branch precheck（只读，不写入）');
+            if (dt.precheckCommand) console.log(`   → 预检: sillyspec ${dt.precheckCommand.join(' ')}`);
+            if (dt.formalCommand && dt.precheck?.ok) console.log(`   → 正式交付（需轮次已签发；写入集成分支与 integrated[]）: sillyspec ${dt.formalCommand.join(' ')}`);
+            if (dt.alreadyIntegrated) console.log('   → 已集成：后续走父包 sync-main / merge-to-main；工作树可回收');
+            if (!dt.readyForApply && !dt.alreadyIntegrated) console.log('   → 轮次未就绪：先完成 run execute --done 由父包签发 deliveryRoundId；禁止 apply 与 cleanup');
+            console.log('   → 丢弃/清理：受管子包未集成前禁止 cleanup（显式人工决策用 cleanup --force 并留痕）');
+          } else if (autoApplyAllowed) {
             console.log('Action: auto-applying...');
             const { applyWorktree, withMainRepoLock } = await import('./worktree-apply.js');
             // 主仓互斥锁（与手动 apply 同款）：自动 apply 同样改主仓工作区，必须互斥。
@@ -3955,6 +4014,10 @@ SillySpec worktree — git worktree 隔离管理
               for (const f of applyResult.changedFiles) console.log(`   ${f}`);
               console.log(`   ℹ️  注：.sillyspec/changes、.sillyspec/.runtime、.sillyspec/quicklog 下的文件按规则不自动 apply（模块文档 .sillyspec/docs/ 会自动 apply），如需请手动从分支取（git show sillyspec/${wtName}:<path>）。`);
             }
+          } else if (assessLane === 'defect') {
+            console.log('Action: blocked（归属/目标账本异常）');
+            console.log(`   → ${assessment.deliveryTarget?.next || '人工核实 master-ownership.json 与父包 master.json / master-repos.json / master-branch.json'}`);
+            console.log('   → 禁止 apply 与 cleanup（修复账本后重跑 assess）');
           } else {
             console.log('Action: blocked');
             console.log('   → 检查变更: sillyspec worktree diff ' + wtName);

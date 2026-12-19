@@ -182,15 +182,23 @@ execute 还有**第二道**独立的 stage 级审查：除逐 task review.json �
 ## worktree 子命令（execute 相关）
 
 ```bash
-sillyspec worktree apply <变更名>              # 校验并应用 worktree 变更到主工作区
+sillyspec worktree apply <变更名>              # 校验并应用 worktree 变更到主工作区（MASTER 受管子包会被守卫拒绝并指路 --target-branch）
 sillyspec worktree apply <变更名> --check-only # 只检查不应用
 sillyspec worktree apply <变更名> --skip-overlap # 主仓有并行在途变更时：跳过重叠文件，只应用非重叠子集
-sillyspec worktree assess <变更名>             # 风险审计 + 自动 apply
+sillyspec worktree apply <变更名> --target-branch <分支> --repo <仓> --expect-tip <tip> --expect-round <轮次> --check-only --json  # MASTER 受管子包：集成分支只读预检
+sillyspec worktree apply <变更名> --target-branch <分支> --repo <仓> --expect-tip <tip> --expect-round <轮次> --json               # MASTER 受管子包：正式交付到集成分支（写 integrated[]）
+sillyspec worktree assess <变更名> [--json]    # 风险审计：按交付目标分流——普通变更 SAFE/WARNING 自动 apply；MASTER 受管子包只做集成分支预检不写入；--json 只读结构化
 sillyspec worktree list                        # 列出所有活跃 worktree
 sillyspec worktree meta <变更名>               # 读取 worktree meta.json
-sillyspec worktree cleanup <变更名>            # 清理 worktree
+sillyspec worktree cleanup <变更名>            # 清理 worktree（受管子包未集成前拒绝；显式人工决策用 --force 并留痕）
 sillyspec worktree doctor [--fix]              # 健康检查 + 修复
 ```
+
+**交付目标分流（`Delivery:` 行，2026-12-18-master-worktree-delivery-routing）**：assess 输出 `Delivery: ordinary | integration_branch | bootstrap_direct | defect`，CLI 按 master-ownership.json 与父包账本判定，**不要按变更名猜**。
+- **ordinary / bootstrap_direct**：原契约——SAFE/WARNING 自动 apply + cleanup。
+- **integration_branch（MASTER 受管子包）**：交付目标是集成分支 `sillyspec/master/<父包>`，**不走普通 apply**（守卫 fail-closed 拒绝）。assess 只预检不写入，按输出的命令执行：先带 `--check-only --json` 预检，通过后去掉 `--check-only` 正式交付；参数 `--expect-tip/--expect-round` 取自 assess 输出（真实账本），不要手拼。**轮次未签发/已失效（roundState=pending/invalidated/cancelled）时不可 apply**——先 `sillyspec run execute --done`，由父包签发 deliveryRoundId 后再预检/交付。**未集成前不要 cleanup**。
+- **defect**：归属/目标账本异常——禁止 apply 与 cleanup，人工核实 `master-ownership.json` 与父包 `master.json / master-repos.json / master-branch.json`。
+- 规模：`Scale:` 行按测试/生成物/其他/未分类计数（来源 `local.yaml worktree.scale.*` glob、`.gitattributes` 属性 `sillyspec-test/sillyspec-generated`、`meta.supplyFiles`）；普通变更 >5000 行仍 BLOCKED，受管子包规模只作 WARNING。
 
 **apply 并发要点（多 agent 仓库）**：
 - **主仓互斥锁**：apply / worktree cleanup / 归档收尾共用主仓级互斥锁（`.sillyspec/.runtime/main-repo.lock`，10 分钟 stale）——两会话并发对主仓的写操作会报「主仓互斥锁被占用（持有者: pid=…, change=…, 操作=…）」并退出，等对方完成重试即可；确认持有进程已崩溃时按报错里的路径删锁。等待时长可用 env `SILLYSPEC_MAIN_REPO_LOCK_TIMEOUT_MS` 调短。

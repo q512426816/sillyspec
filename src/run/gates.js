@@ -1493,6 +1493,18 @@ export async function buildArchiveReadinessReport({ cwd, changeName, progress, s
     const meta = wm.getMeta(changeName)
     if (!meta || meta.mode === 'in-place-fallback' || meta.mode === 'native-worktree'
       || !meta.worktreePath || !existsSync(meta.worktreePath)) return out
+    // 交付路径分流（2026-12-18-master-worktree-delivery-routing task-07）：MASTER 受管子包不以普通 checkOnly 的
+    // changedFiles 判面——applyWorktree 守卫对其恒返 error（changedFiles 空 → 假清洁）；按 lane 投影 pendingTargetBranch
+    // 供归档门/消费方判定「待集成」；defect 投影 routingDefect。ordinary / bootstrap_direct 原探测零变化。
+    try {
+      const { resolveDeliveryRouting, deliveryTargetView, resolveRoutingSpecBase, DELIVERY_LANE } = await import('../worktree-delivery-routing.js')
+      const routing = resolveDeliveryRouting({ specBase: specBase || resolveRoutingSpecBase({ cwd }), cwd, changeName })
+      if (routing.lane === DELIVERY_LANE.INTEGRATION_BRANCH || routing.lane === DELIVERY_LANE.DEFECT) {
+        if (routing.lane === DELIVERY_LANE.DEFECT) out.routingDefect = deliveryTargetView(routing)
+        else if (!routing.alreadyIntegrated) out.pendingTargetBranch = { repo: routing.targetBranch?.repo ?? null, name: routing.targetBranch?.name ?? null, round: routing.deliveryRoundId ?? null, roundState: routing.roundState ?? null, readyForApply: routing.readyForApply === true }
+        return out
+      }
+    } catch { /* 判定异常回落原探测（fail-open 与本函数既有语义一致；守卫层仍 fail-closed） */ }
     const { applyWorktree } = await import('../worktree-apply.js')
     const probe = applyWorktree(changeName, { cwd, checkOnly: true })
     out.face = (probe && Array.isArray(probe.changedFiles)) ? probe.changedFiles : []

@@ -244,3 +244,72 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/cli-error.js, src/commit-hint.js, src/index.js, src/stage-review.js, src/worktree-apply.js, src/wt-commit.js, test/cli-error-format.test.mjs, test/commit-hint.test.mjs, test/stage-review.test.mjs, test/worktree-apply-already-applied.test.mjs, test/wt-commit.test.mjs
 最近确认：86df231755d2487f8eb32ef3e50ae6ca9f63078c
 理由：四个缺陷各自局部修复，不改架构、不新增运行时状态机。①**错误呈现**：把主入口 `main().catch` 的错误格式化抽为可测纯函数 `describeFatalError`（新模块 `src/cli-error.js`），按 `SyntaxError`/模块解析类 `code` 归类为「模块加载失败」并附入口 realpath 与模块包根诊断，业务错误原样输出；`--step` 断言本身不动。②**提交指引**：把「大文件数 → `--pathspec-from-file`」改为逐文件级命令（分块 `git add --` + 同清单 pathspec 级 `git commit`），渲染逻辑抽为 `src/commit-hint.js` 可测。③**归档假阳性**：`apply-manifest.json` 增记 `branch`/`branchTip`；`applyWorktree` 在 meta 有效后先查 manifest——分支已删或 tip 与 manifest 相等即 `alreadyApplied=true, changedFiles=[]` 早退，分支 tip 前进时 patchBase 取 manifest.branchTip（其为祖先时）。④**提交判定**：wt-commit 的 `git commit` 改用 `gitCapture`，成功判定 = exit 0（stderr 纯 warning 不影响），失败取 stderr 的 fatal/error 行。附：⑤`register-stage-review --refresh-hash` 报错文案补 `--from <review.json>` 解法。 **缺陷①根因判定（如实）**：npm shim `/c/nvm4w/nodejs/sillyspec` 是 shell 脚本，`exec node "$basedir_win/node_modules/sillyspec/bin/sillyspec.js"`；`readlink -f` 确认该目录为指向本源码仓的链接，Node 版本两路一致（v24.15.0）。当前同一不匹配命令经两入口实测输出一致（同被 ownership 门拦截），`node --check` 确认 execute/brainstorm 等文件语法正常。因此差异不来自 shim 通道或参数编码，而是两次运行时**被加载的模块内容不同**——高概率是多 agent 并发的写入/编辑竞态（或加载了非当前源码的旧副本），动态 `import` 解析到半写/坏版本抛 `SyntaxError`，而该错误被 `main().catch` 用 `❌ SillySpec 发生错误：` + 原始 ESM loader 栈原样打印，使 agent 误以为 `--step` 业务错误被「伪造」。本轮修的是呈现与诊断面（业务错误不再可能被加载错误冒名、加载错误给出可操作诊断），不改变断言逻辑本身；同一份完好代码下两入口一致性由既有实现保证并加测试锁死。
+
+## D-worktree-016@v2 parent_active（本目录是 MASTER 父包）判 ordinary 带父包标注——修正 v1 故障面措辞（supersedes: D-001@v1 故障面）
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-001@v2
+锚点：src/worktree-delivery-routing.js:resolveDeliveryRouting
+最近确认：81c1ea7c
+理由：**用户裁决（2026-12-19 plan 执行前确认门 AskUserQuestion「D-001@v2 裁决边界」：接受 parent_active→ordinary）**——判 ordinary，next 注明「MASTER 父包自身变更，走普通交付契约」。理由（主代理提出、用户过目确认）：① 父包不是被集成编排的对象——集成分支 `sillyspec/master/<parentId>` 是子包交付目标，父包自身若有代码交付，默认分支是其唯一合法目标；② 判 defect 会使 `apply --target-branch`（not_managed_child 拒）与普通 apply（defect 拒）双拒成死路，父包代码交付无任何通道；③ 既有先例 childFlowLaneAdmission 对 `kind !== 'child'` 放行（src/master-status.js:1469）。**其余非子包受管形态**（mixed_role / child_ownership_corrupted / child_ownership_unreadable / approval_without_master / parent_relation_lost / joint_without_master / master_corrupted / master_unreadable / approvals_unreadable）仍一律 defect——v1 故障面该部分不变；v1 故障面中「parent_active 一律 defect」措辞作废。
+故障面：若子包目录被误植入 master.json 洗白为父包——identifyManagedRelation 判 mixed_role（目录同时持 ownership，src/master-manifest.js:190）→ defect 兜住；父包目录被删 master.json 后残留 approvals → approval_without_master → defect。
+退役判据：沿用 D-001@v1。
+
+## D-worktree-017@v2 unclassified 口径——零分类依据时非二进制全归「无法可靠分类」，有依据未命中才归「其他」（supersedes: D-002@v1 answer 措辞）
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-002@v2
+锚点：src/worktree-delivery-routing.js:classifyChangeScale
+最近确认：81c1ea7c
+理由：遵从用户已接受的 D-002@v1 口径（2026-12-19 AskUserQuestion「无依据文件归无法可靠分类」）；**「有依据未命中→other」半边经用户显式确认（2026-12-19 plan 执行前确认门 AskUserQuestion「D-002@v2 另半边」：接受）**：**仓中零分类依据**（.gitattributes 无 sillyspec-test/sillyspec-generated/linguist-generated、local.yaml 无 worktree.scale.*Patterns、meta.supplyFiles 空）时，所有非二进制文件归 `unclassified`（诚实：工具未做任何分类）；**仓中存在至少一个分类依据**时，未被命中的文本文件归 `other`（分类器已工作，剩余即「其他」）；二进制（numstat `-\t-`）与未跟踪文件（无行数）恒归 `unclassified`。回执 `scale.sources` 列出命中的依据类型，供用户理解为何全是 unclassified 并提示配置。
+故障面：沿用 D-002@v1。
+退役判据：沿用 D-002@v1。
+
+## D-worktree-018@v1 assess 契约增量字段 + apply --json 新错误码（三态 decision 不变）
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-003@v1
+锚点：src/worktree-apply.js:assessApplyRisk
+最近确认：81c1ea7c
+理由：我的判断（用户 2026-12-19 接受）：`assessApplyRisk` 返回值新增只读字段 `deliveryTarget{ lane, targetBranch, repo, tip, round, roundState, readyForApply, alreadyIntegrated, defects[] }` 与 `scale{ files, additions, deletions, test{files,additions,deletions}, generated{…}, other{…}, unclassified{…}, sources[] }`；`decision` 三态 `SAFE|WARNING|BLOCKED` 不变（受管子包轮次未签发 → BLOCKED，reasons 明确「禁止 apply 与 cleanup，先完成 execute 由父包签发轮次」）。`apply --json` 失败回执新增 error 码 `managed_child_requires_target_branch` / `managed_relation_defect`，沿用既有 `ok:false + error + errors[]` 结构（r4 D-021 契约增量兼容）。
+故障面：无（纯增量）。
+退役判据：沿用 D-001@v1。
+
+## D-worktree-019@v1 受管子包 cleanup 非 --force 拒绝并指路，--force 保留为显式人工授权
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-004@v1
+锚点：src/worktree.js:WorktreeManager.cleanup
+最近确认：81c1ea7c
+理由：我的判断（用户 2026-12-19 接受）：现状 `wm.cleanup()` 已由 `hasUnappliedChanges` fail-closed 拦（受管子包未 integrated → hasChanges:true → 非 --force 拒绝），本变更只在拒绝文案与 execute/doctor 收口指引上按 lane 分流（integration_branch → 「受管子包 P3 尚未集成到 sillyspec/master/<父包>，禁止清理；先 apply --target-branch」；defect → 「归属异常，人工核实账本」）；`--force` 不新增拦截（显式人工授权边界不削弱，但留 warning 留痕「受管子包未集成」）。
+故障面：无新增拦截，零回归。
+退役判据：沿用 D-001@v1。
+
+## D-worktree-020@v1 执行期裁决——task-02 allowed_paths 扩入既有 test/worktree-policy.test.mjs（契约增量直接连带）
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-007@v1
+锚点：test/worktree-policy.test.mjs:DEFAULTS
+最近确认：81c1ea7c
+理由：主代理执行期裁决（非破坏性歧义：可逆、局部、不推翻 D-xxx——design §3 与 symbol-impact task-02 行已声明返回结构增量）：**扩入 task-02 allowed_paths 并同步更新既有 DEFAULTS 加 scale 键**。理由：① 该测试红是契约增量的直接连带而非逻辑缺陷，不更新等于让既有面与新契约永久脱节；② 改动仅限 DEFAULTS 字面量加一键，不改断言语义；③ 不扩入则 task-02 无法交付「既有面零回归」的全局验收 1。
+退役判据：沿用 D-002@v1。
+
+## D-worktree-021@v1 执行期裁决——applyToTargetBranch checkOnly 3way 探针改临时 detached worktree（主仓零触碰），扩 task-05 allowed_paths
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-008@v1
+锚点：src/worktree-target-apply.js:applyToTargetBranch
+最近确认：81c1ea7c
+理由：主代理执行期裁决（派单「发现真实旁路时必须在执行层修复，不能仅修改提示词」直接适用；不新增授权机制、不改 r4 定稿的前置校验链与正式写路径——只改 checkOnly 探针的执行位置）：**扩入 task-05 allowed_paths 并修复**——3way 探针改在临时 detached worktree（`worktree add --detach` 于集成分支 tip）内执行，冲突 stages 落临时工作区，主仓 index/工作区零触碰，用后 `worktree remove --force` + prune 兜底；`--cached --check` 快速路径不变。
+故障面：临时 worktree 创建失败（磁盘/权限）→ 预检 fail-closed（命令层 precheck_exception → BLOCKED）；Windows 下 worktree remove 失败 → rmSync + prune 兜底，残留目录在 os.tmpdir() 不影响主仓。
+退役判据：沿用 D-001@v1。
+
+## D-worktree-022@v1 执行期发现——apply --target-branch 正式路径不校验 master-repos.json 登记（r4 契约范围），本变更不改、记剩余风险
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-009@v1
+锚点：src/worktree-target-apply.js:applyToTargetBranch
+最近确认：81c1ea7c
+理由：**不在本变更改**（剩余风险如实登记）：① design 非目标明确不改 `applyToTargetBranch` 前置校验链与写路径（reliability r4 定稿）；② 派单 T07 核心口径「归属缺失/损坏/目标歧义禁止静默降级至 main」已满足——该形态下主仓工作区/暂存区零变化（target-branch 是 plumbing 写集成分支，不碰 main）；③ 判定单源已把它判 defect 并在 assess/普通 apply/cleanup/归档门全链阻断，agent 按 CLI 指引不会走到正式 target-branch；手工显式带全部参数才会触达。建议：下一变更在 applyToTargetBranch 前置链加「父 master-repos.json childRepos 须登记该子包」校验（与 computeCandidateBindings 同序），或由 P3 编排层在正式 apply 前消费 assess --json 的 deliveryTarget.lane===defect 拒绝。
+故障面：账本半缺（ownership + branch 在场、repos 缺失）时手工显式 target-branch apply 可成功——不污染 main，但绕过仓映射登记；归档门仍会因 assess/就绪度 defect 阻断后续流程（lane 判定与 apply 路径口径差可见）。
+退役判据：applyToTargetBranch 前置链补 repos 登记校验时本条转 implemented 并归档。

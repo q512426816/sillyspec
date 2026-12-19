@@ -228,6 +228,41 @@ console.log('--- ⑥ in-place-fallback：保护不触发（不拦），只清 me
   cleanup(d)
 }
 
+console.log('\n=== 受管子包 cleanup（2026-12-18-master-worktree-delivery-routing task-08 / D-004@v1：未集成拒绝指路目标分支、--force 保留留痕）===\n')
+{
+  const d = setupRepo()
+  try {
+    const base = rev('git rev-parse HEAD', d)
+    const wtDir = makeWorktree(d)
+    fs.writeFileSync(path.join(wtDir, 'deliver.txt'), 'x\n')
+    sh('git add deliver.txt && git commit -m deliver', wtDir)
+    writeMeta(wtDir, base)
+    // 手写受管账本：父包 p（活动 r1 + approvals）+ 集成分支记录 + 子包 tc 的 ownership（delivered，非自举）
+    const DG = 'a'.repeat(64); const PRJ = 'root:cg'
+    fs.mkdirSync(path.join(d, '.sillyspec', 'changes', 'p', 'approvals'), { recursive: true })
+    fs.writeFileSync(path.join(d, '.sillyspec', 'changes', 'p', 'master.json'), JSON.stringify({ schemaVersion: 1, project: PRJ, parentId: 'p', revision: 1, maxSeenRevision: 1, active: { project: PRJ, parentId: 'p', revision: 1, digest: DG, approvalRef: 'approvals/r1.json', items: [], children: [{ id: 'C1', dir: 'tc', required: true, responsibility: 'r', acceptanceRefs: [] }], dependencies: [], contracts: [] }, pending: null, intent: null, history: [] }))
+    fs.writeFileSync(path.join(d, '.sillyspec', 'changes', 'p', 'approvals', 'r1.json'), JSON.stringify({ project: PRJ, parentId: 'p', revision: 1, digest: DG, questionId: 'q1', answerRef: 'a1' }))
+    fs.writeFileSync(path.join(d, '.sillyspec', 'changes', 'p', 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: PRJ, parentId: 'p', bootstrapDirect: [], childRepos: { C1: ['main'] } }))
+    sh('git branch sillyspec/master/p HEAD', d)
+    const tip = rev('git rev-parse sillyspec/master/p', d)
+    fs.writeFileSync(path.join(d, '.sillyspec', 'changes', 'p', 'master-branch.json'), JSON.stringify({ schemaVersion: 1, parent: 'p', branches: [{ repo: 'main', name: 'sillyspec/master/p', base: tip, tip, integrated: [] }], lastJoint: null }))
+    fs.mkdirSync(path.join(d, '.sillyspec', 'changes', 'tc'), { recursive: true })
+    fs.writeFileSync(path.join(d, '.sillyspec', 'changes', 'tc', 'master-ownership.json'), JSON.stringify({ schemaVersion: 1, project: PRJ, parentId: 'p', childId: 'C1', publishedRevision: 1, roundSeq: 1, deliveryRoundId: 'r1-abcdef12', roundState: 'delivered', deliveredAt: '2026-12-16T00:00:00.000Z', invalidatedAt: null }))
+    // 非 --force：拒绝且指路 --target-branch 预检，不出普通 apply 误导文案
+    const r1 = captureError(() => wtCleanup(d, {}))
+    assertTrue(r1.result.result === 'blocked', '受管子包未集成：cleanup 非 --force 拒绝')
+    assertTrue(r1.logs.some(l => l.includes('尚未集成到') && l.includes('--target-branch')), '拒绝文案指路 apply --target-branch 预检')
+    assertTrue(!r1.logs.some(l => l.includes('请先落地（sillyspec worktree apply')), '不出「请先落地 worktree apply」误导')
+    assertTrue(fs.existsSync(wtDir), 'worktree 保留')
+    // --force：显式人工授权保留——放行并 warning 留痕
+    const ow = console.warn; const warns = []; console.warn = (...a) => warns.push(a.join(' '))
+    let r2
+    try { r2 = wtCleanup(d, { force: true }) } finally { console.warn = ow }
+    assertTrue(['cleaned', 'force-cleaned', 'partial'].includes(r2.result), `--force 显式授权保留：放行清理（${r2.result}）`)
+    assertTrue(warns.some(l => l.includes('--force 清理受管子包')), '--force 留痕 warning 受管子包未集成')
+  } finally { cleanup(d) }
+}
+
 console.log(`\n${'='.repeat(50)}`)
 console.log(`✅ 通过: ${passed}  ❌ 失败: ${failed}`)
 if (failures.length > 0) { console.log('失败项:'); failures.forEach(f => console.log(`  - ${f}`)) }

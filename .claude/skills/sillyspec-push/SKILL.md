@@ -60,7 +60,7 @@ sillyspec push --mode one --change <名>
 - ❌ 不要改写已推送历史；base 非祖先一律停下让用户先 pull/rebase。
 - ❌ 不要 `--no-verify`，不要跳过 pre-push hook。
 - ❌ 不要在 staged 改动未处置时运行；不要动其他会话的未提交文件。
-- ❌ 不要在 SillySpec worktree cwd 内压扁；先 `worktree apply` 回主仓再推送。
+- ❌ 不要在 SillySpec worktree cwd 内压扁；先 `worktree apply` 回主仓再推送。MASTER 受管子包（Delivery=integration_branch）例外：交付走 `worktree apply --target-branch …` 进集成分支，集成分支由父包流程（sync-main/merge-to-main）推进与推送——仍不要在子包 worktree 内 push。
 - ✅ 不确定时先 `--dry-run`；失败用 `--undo` 恢复，不手改 ref。
 
 ## 多会话与并发

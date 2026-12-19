@@ -145,6 +145,11 @@ core-engine 是 SillySpec 的基础设施层，由三个层次组成：持久化
 |-----------|------|------|
 | `main()` | CLI 顶层入口 — 解析命令行参数、分发子命令 | — |
 
+### src/worktree-delivery-routing.js — 交付路径判定单源（2026-12-18-master-worktree-delivery-routing）
+| 函数/常量 | 说明 | 参数 |
+|-----------|------|------|
+| `resolveDeliveryRouting({ specBase, cwd, changeName })` | MASTER 受管子包交付目标的唯一判定源（纯读同步 fail-closed）：复用 `identifyManagedRelation`（三源三态）→ 父 `master-repos.json`（bootstrapDirect / childRepos）→ 父 `master-branch.json` `(name, repo)` 匹配 → 轮次与 `integrated[]` → 父 `master.json active.children` 身份核验（归属不自证，与 `childFlowLaneAdmission` 同口径）；产出 lane 四态 `ordinary | integration_branch | bootstrap_direct | defect`（D-001@v1/v2）。消费方：worktree-apply 守卫与 assess、complete-handlers 归档门/收口、gates.js 就绪度、worktree.js cleanup/doctor、complete.js/push.js 文案——**全链路单源，禁止各自内联读账本**（D-core-engine-102 四入口同源原则延伸到 apply/assess 面）。完整签名与 defect 码全集见 `modules/worktree.md` | `{ specBase, cwd, changeName }` → `{ lane, managed, targetBranch, deliveryRoundId, roundState, readyForApply, alreadyIntegrated, defects[], nextCommand, formalCommand, next, … }` |
+| `readMasterReposFile(parentDir)`（src/master-branch-ops.js 导出） | 自 src/master-cli.js 迁出（byte-equal）供判定单源复用——判定模块 MUST NOT 引 master-cli.js（其静态 import worktree-apply.js 成环）；master-cli 三处调用点改 import 零变化 | `parentDir` → `{ valid, data, path, issue }` |
 ## 关键数据流
 
 1. **CLI 入口流**: main() (index.js) → runCommand(args, cwd) (run.js) → ProgressManager → DB → SQLite 文件

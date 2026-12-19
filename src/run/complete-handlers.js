@@ -1422,6 +1422,38 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
       && gateMeta.worktreePath
       && existsSync(gateMeta.worktreePath)) {
       const { applyWorktree } = await import('../worktree-apply.js')
+      // 交付路径分流（2026-12-18-master-worktree-delivery-routing task-07）：MASTER 受管子包先按 lane 判——
+      // 已集成（integrated[] 同轮在场）→ 放行归档；未集成 → 阻断并指路 apply --target-branch（不是普通 apply）；
+      // defect → 阻断指路人工核实。ordinary / bootstrap_direct 保持原 checkOnly 探测零变化。
+      const { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } = await import('../worktree-delivery-routing.js')
+      const _specBaseForGate = specBase || resolveRoutingSpecBase({ cwd })   // 调用方传入的 spec 根优先（平台模式 specRoot 在仓外），缺省回平台指针/仓内
+      let _routing = null
+      try { _routing = resolveDeliveryRouting({ specBase: _specBaseForGate, cwd, changeName }) } catch { _routing = null }
+      const _lane = _routing ? _routing.lane : DELIVERY_LANE.DEFECT
+      if (_lane === DELIVERY_LANE.INTEGRATION_BRANCH || _lane === DELIVERY_LANE.DEFECT) {
+        if (_lane === DELIVERY_LANE.DEFECT) {
+          const _defects = _routing ? _routing.defects.join('、') : 'identification_failed'
+          if (!skipApply) {
+            console.error(`❌ 归档失败：受管关系/交付目标账本异常（${_defects}）——禁止归档、apply 与 cleanup；请人工核实 master-ownership.json 与父包账本`)
+            console.error(`   确认无需处理（纯探索性变更等）: sillyspec run archive --done --confirm --skip-apply（显式跳过并留痕归档记录）`)
+            process.exit(1)
+          }
+          // 对抗审查返修（A gap2）：defect + --skip-apply 与 integration_branch / ordinary 同款留痕（此前零输出零记录）
+          console.warn(`⚠️  已按 --skip-apply 跳过受管关系异常检查（defects: ${_defects}）——留痕归档记录`)
+          writeFileSync(join(srcDir, 'skip-apply.record.json'), JSON.stringify({ schemaVersion: 1, change: changeName, flag: '--skip-apply', skippedAt: new Date().toISOString(), deliverableCount: null, deliverableFiles: [], managedChild: { childId: _routing?.childId ?? null, targetBranch: null, round: null }, routingDefect: _routing?.defects ?? ['identification_failed'], note: '归档时显式跳过受管关系异常检查（--skip-apply）：归属/目标账本异常未处理，本记录随归档包留存供审计' }, null, 2) + '\n')
+        } else if (!_routing.alreadyIntegrated) {
+          if (!skipApply) {
+            console.error(`❌ 归档失败：受管子包 ${_routing.childId} 尚未集成到 ${_routing.targetBranch?.name || '集成分支'}（roundState=${_routing.roundState ?? 'none'} deliveryRoundId=${_routing.deliveryRoundId ?? '无'}）——归档会清理 worktree，交付将失去进集成分支的通道`)
+            console.error(`   先完成目标分支预检与正式交付: sillyspec worktree assess ${changeName}${_routing.readyForApply ? `；预检: sillyspec worktree apply ${changeName} --target-branch ${_routing.targetBranch.name} --repo ${_routing.targetBranch.repo} --expect-tip ${_routing.targetBranch.tip} --expect-round ${_routing.deliveryRoundId} --check-only --json` : ''}`)
+            if (!_routing.readyForApply) console.error(`   轮次未签发/已失效：先完成 run execute --done 由父包签发 deliveryRoundId；禁止 apply 与 cleanup`)
+            console.error(`   确认无需 apply: sillyspec run archive --done --confirm --skip-apply（显式跳过并留痕归档记录）`)
+            process.exit(1)
+          }
+          console.warn(`⚠️  已按 --skip-apply 跳过受管子包未集成检查（${_routing.childId} → ${_routing.targetBranch?.name}）——留痕归档记录`)
+          writeFileSync(join(srcDir, 'skip-apply.record.json'), JSON.stringify({ schemaVersion: 1, change: changeName, flag: '--skip-apply', skippedAt: new Date().toISOString(), deliverableCount: null, deliverableFiles: [], managedChild: { childId: _routing.childId, targetBranch: _routing.targetBranch?.name ?? null, round: _routing.deliveryRoundId ?? null }, note: '归档时显式跳过受管子包未集成检查（--skip-apply）：交付物未确认进集成分支，本记录随归档包留存供审计' }, null, 2) + '\n')
+        }
+        // alreadyIntegrated → 放行（已落地集成分支，归档门无未 apply 面）
+      } else {
       const checkApply = applyWorktree(changeName, { cwd, checkOnly: true })
       const face = (checkApply && Array.isArray(checkApply.changedFiles)) ? checkApply.changedFiles : []
       if (face.length > 0) {
@@ -1444,6 +1476,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
           note: '归档时显式跳过未 apply 交付面检查（--skip-apply）：交付物未确认进主仓，本记录随归档包留存供审计',
         }, null, 2) + '\n')
       }
+      } // ordinary / bootstrap_direct 分支闭合（task-07 交付路径分流 else）
     }
   } catch (e) {
     // 探测自身异常 fail-open 留痕：归档主流程既有失败面（rename/git/清理）不叠加；正常路径
@@ -3315,7 +3348,20 @@ export async function handleExecuteWorktreeCleanup({ stageName, changeName, cwd 
           })
           if (cleanResult.kept) {
             console.log(`🔗 Worktree: pending apply (${cleanResult.check.changedFiles.length} 个未应用变更)`);
-            console.log(`   下一步: sillyspec worktree apply ${changeName}`);
+            // 交付路径分流（task-07）：受管子包的「下一步」是目标分支预检/正式命令，不是普通 apply
+            let _next = `sillyspec worktree apply ${changeName}`
+            try {
+              const { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } = await import('../worktree-delivery-routing.js')
+              const r = resolveDeliveryRouting({ specBase: resolveRoutingSpecBase({ cwd }), cwd, changeName })
+              if (r.lane === DELIVERY_LANE.INTEGRATION_BRANCH) {
+                if (r.alreadyIntegrated) _next = `子包 ${r.childId} 已集成到 ${r.targetBranch?.name}（轮次 ${r.deliveryRoundId}）——工作树可回收，后续走父包 sync-main/merge-to-main`
+                else if (r.readyForApply) _next = `受管子包 ${r.childId} 待集成到 ${r.targetBranch?.name}（repo=${r.targetBranch?.repo} round=${r.deliveryRoundId}）——先预检: sillyspec worktree apply ${changeName} --target-branch ${r.targetBranch.name} --repo ${r.targetBranch.repo} --expect-tip ${r.targetBranch.tip} --expect-round ${r.deliveryRoundId} --check-only --json；预检通过后去掉 --check-only 正式交付`
+                else _next = `轮次 roundState=${r.roundState ?? 'none'}（deliveryRoundId=${r.deliveryRoundId ?? '无'}）不可 apply --target-branch——先完成 run execute --done 由父包签发；禁止 apply 与 cleanup`
+              } else if (r.lane === DELIVERY_LANE.DEFECT) {
+                _next = `受管关系/交付目标账本异常（${r.defects.join('、')}）——禁止 apply 与 cleanup，人工核实 master-ownership.json 与父包账本`
+              }
+            } catch { /* 判定异常回退普通 apply 指引 */ }
+            console.log(`   下一步: ${_next}`);
           } else {
             console.log(`🔗 Worktree: ${cleanResult.result.result}`);
             // 正当清理回执（坑 deps-gate-cleanup-order，2026-08-28 实证：cleanup 后重试 --done 被
@@ -3367,7 +3413,20 @@ export async function handleExecuteWorktreeCleanup({ stageName, changeName, cwd 
         } catch { /* 状态探测失败按未知处理 */ }
         if (pending > 0) {
           console.log(`🔗 跨仓 worktree repo=${repoKey}: pending apply (${pending} 个未回落变更)`)
-          console.log(`   下一步: sillyspec worktree apply ${changeName}（跨仓与主仓一并回落）`)
+          // 交付路径分流（task-07）：受管子包指路目标分支预检（跨仓子包经 childRepos 登记仓 apply --target-branch），不是普通 apply
+          let _crossNext = `sillyspec worktree apply ${changeName}（跨仓与主仓一并回落）`
+          try {
+            const { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } = await import('../worktree-delivery-routing.js')
+            const r = resolveDeliveryRouting({ specBase: resolveRoutingSpecBase({ cwd }), cwd, changeName })
+            if (r.lane === DELIVERY_LANE.INTEGRATION_BRANCH) {
+              _crossNext = r.readyForApply
+                ? `受管子包 ${r.childId}：集成分支交付按 childRepos 逐仓 apply --target-branch（${r.targetBranches?.map((t) => `${t.repo}→${t.name}`).join('、') || r.targetBranch?.name}）——先 sillyspec worktree assess ${changeName} 预检`
+                : `轮次 roundState=${r.roundState ?? 'none'} 不可 apply --target-branch——先完成 run execute --done 由父包签发；禁止 apply 与 cleanup`
+            } else if (r.lane === DELIVERY_LANE.DEFECT) {
+              _crossNext = `受管关系/交付目标账本异常（${r.defects.join('、')}）——禁止 apply 与 cleanup，人工核实`
+            }
+          } catch { /* 判定异常回退普通指引 */ }
+          console.log(`   下一步: ${_crossNext}`)
         } else {
           console.log(`🔗 跨仓 worktree repo=${repoKey}: 无未回落变更（apply 时将自动清理）`)
         }

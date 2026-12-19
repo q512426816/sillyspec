@@ -7442,3 +7442,71 @@
   confirmed_at: null
   source_change: 2026-12-17-worktree-pitfall-closeout
   status: active
+
+## FR-core-engine-395 交付路径判定单源
+变更：2026-12-18-master-worktree-delivery-routing
+状态：active
+摘要：普通变更判 ordinary；受管非自举子包判 integration_branch；自举子包判 bootstrap_direct；MASTER 父包自身判 ordinary 带标注；归属异常判 defect（T07）
+依据决策：D-001@v1、D-001@v2
+场景正文：
+- 场景：普通变更判 ordinary — Given 变更目录无 master-ownership.json 且 identifyManagedRelation 返回 not_managed；When 调用 resolveDeliveryRouting；Then lane=ordinary、managed=false、targetBranch=null
+- 场景：受管非自举子包判 integration_branch — Given 子包 master-ownership.json 合法、父 master-repos.json childRepos 登记且 bootstrapDirect 不；When 调用 resolveDeliveryRouting；Then lane=integration_branch、targetBranch{repo,name,tip=实际 rev-parse，ledgerTip=账本 tip
+- 场景：自举子包判 bootstrap_direct — Given 子包合法定义且父 master-repos.json bootstrapDirect 含该 childId（且 childRepos 已登记）；When 调用 resolveDeliveryRouting；Then lane=bootstrap_direct、bootstrapDirect=true，后续走普通契约
+- 场景：MASTER 父包自身判 ordinary 带标注 — Given identifyManagedRelation 返回 parent_active（本目录持 master.json、无自身 ownership、无角色混用）；When 调用 resolveDeliveryRouting；Then lane=ordinary 且 next 文本注明「MASTER 父包自身变更，走普通交付契约」
+- 场景：归属异常判 defect（T07） — Given identifyManagedRelation 返回 mixed_role / child_ownership_corrupted / child_owners；When 调用 resolveDeliveryRouting；Then lane=defect、defects[] 含对应码、readyForApply=false、nextCommand=null、next 指引人工核实账本
+全文：.sillyspec/changes/archive/2026-12-18-master-worktree-delivery-routing/requirements.md#FR-01
+最近确认：81c1ea7c
+
+## FR-core-engine-396 execute 全链路交付指引导流
+变更：2026-12-18-master-worktree-delivery-routing
+状态：active
+摘要：受管子包就绪时给出预检与正式两条命令（T04）；轮次未签发或失效时禁止提前交付（T06）；未交付工作树在收口与恢复中保留（T11）；归档前置门与就绪度按 lane；完成回执按 lane
+依据决策：D-003@v1、D-004@v1
+场景正文：
+- 场景：受管子包就绪时给出预检与正式两条命令（T04） — Given lane=integration_branch 且 readyForApply=true；When agent 运行 `worktree assess <change>` 或 execute --done 收口打印 pending 指引；Then 输出含预检命令（带 --check-only --json，标注只读）与正式命令（不带 --check-only，标注「正式交付，需轮次已签发」），参数 --t
+- 场景：轮次未签发或失效时禁止提前交付（T06） — Given lane=integration_branch 且 roundState ∈ {pending, invalidated, cancelled}；When agent 运行 assess 或 execute --done 收口；Then decision=BLOCKED（或收口文案）明示 roundState 与 roundId、禁止 apply 与 cleanup、指引完成 execute 后
+- 场景：未交付工作树在收口与恢复中保留（T11） — Given lane=integration_branch 且未 alreadyIntegrated 且 worktree 有交付改动；When `run execute --done` 收口、或 execute reopen 后重新渲染；Then hasUnappliedChanges 判 hasChanges → worktree 保留并打印 lane 分流文案；重渲染 MUST NOT 触发 clea
+- 场景：归档前置门与就绪度按 lane — Given 变更 worktree 在场；When `run archive --done --confirm`（或 flow done 归档子步）与 buildArchiveReadinessReport；Then lane=integration_branch 且 alreadyIntegrated → 放行且就绪度无 pending；lane=integration_b
+- 场景：完成回执按 lane — Given formatExecuteSummary 渲染 `Apply:` 行；Then alreadyIntegrated → `integrated (<branch>@<短 commit>)`；integration_branch 未 read
+全文：.sillyspec/changes/archive/2026-12-18-master-worktree-delivery-routing/requirements.md#FR-02
+最近确认：81c1ea7c
+
+## FR-core-engine-397 执行层防旁路
+变更：2026-12-18-master-worktree-delivery-routing
+状态：active
+摘要：受管子包 assess 不误写 main（T03）；手动普通 apply 全参数组合拒绝（T03/T06/T07）；自举子包原契约放行（T08）；普通变更零回归（T01/T02）
+依据决策：D-001@v1、D-004@v1
+场景正文：
+- 场景：受管子包 assess 不误写 main（T03） — Given lane=integration_branch、worktree 有小规模交付改动；When `worktree assess <change>`；Then 主仓 HEAD、工作区、暂存区三分面与运行前一致，worktree 仍存在；输出「target-branch precheck（只读，不写入）」与命令
+- 场景：手动普通 apply 全参数组合拒绝（T03/T06/T07） — Given lane=integration_branch 或 defect；When `worktree apply <change>` 分别带 --force、--merge、--skip-overlap、--stash-dirty、--che；Then 均 ok:false、error 为对应码、errors 含正确命令、主仓与 worktree 零变化
+- 场景：自举子包原契约放行（T08） — Given lane=bootstrap_direct；When `worktree assess` / `worktree apply`；Then 与普通变更行为一致（含 SAFE 自动 apply 与 5000 保护），warnings 注明「受管自举子包（bootstrapDirect），按原契约直合默
+- 场景：普通变更零回归（T01/T02） — Given lane=ordinary；When assess / apply / 归档门 / cleanup；Then 与改动前行为逐项一致
+全文：.sillyspec/changes/archive/2026-12-18-master-worktree-delivery-routing/requirements.md#FR-03
+最近确认：81c1ea7c
+
+## FR-core-engine-398 风险审计按交付目标分流
+变更：2026-12-18-master-worktree-delivery-routing
+状态：active
+摘要：普通变更超过 5000 行保护保持（T02）；受管子包超过 5000 行指向集成分支预检（T04）；受管子包 27000+ 行正式路径交付（T05）；预检冲突与前置漂移阻断（T09）；正式集成后三方一致且 main 不受影响（T10）
+依据决策：D-003@v1
+场景正文：
+- 场景：普通变更超过 5000 行保护保持（T02） — Given lane=ordinary 且 diff 规模 >5000 行；When `worktree assess`；Then decision=BLOCKED，reasons 含「超过 5000 硬上限」，不自动 apply
+- 场景：受管子包超过 5000 行指向集成分支预检（T04） — Given lane=integration_branch 且 readyForApply 且规模 >5000 行；When `worktree assess`；Then 静态 decision ∈ {SAFE, WARNING}（规模仅 WARNING），命令层预检通过 → 最终 SAFE 并输出预检/正式命令；MUST NOT
+- 场景：受管子包 27000+ 行正式路径交付（T05） — Given lane=integration_branch、readyForApply、worktree 含大量测试与生成物（>27000 行）；When `worktree apply <change> --target-branch <b> --repo <r> --expect-tip <tip> --exp；Then ok:true，集成分支 tip 前进，integrated[] 新增 (childId, deliveryRoundId, repo, commit)，回执与
+- 场景：预检冲突与前置漂移阻断（T09） — Given lane=integration_branch 且 readyForApply；Then 均零写入（既有 target-apply 前置链，回归验证）
+- 场景：正式集成后三方一致且 main 不受影响（T10） — Given T05 正式 apply 成功；When 核对 integrated[] / 回执 / `git log <branch>`，并快照 main HEAD、主仓工作区、暂存区；Then 三方一致；main 与主仓三分面与运行前一致
+全文：.sillyspec/changes/archive/2026-12-18-master-worktree-delivery-routing/requirements.md#FR-04
+最近确认：81c1ea7c
+
+## FR-core-engine-399 变更规模分类展示
+变更：2026-12-18-master-worktree-delivery-routing
+状态：active
+摘要：四类计数与总数一致；零分类依据时诚实归无法可靠分类；有依据时未命中归其他；脱敏 P3 形态账本副本对照（T12）
+依据决策：D-002@v1、D-002@v2、D-003@v1
+场景正文：
+- 场景：四类计数与总数一致 — Given worktree 相对 diffBase 有 N 个变更文件；When classifyChangeScale 运行（所有 git 调用在 worktreePath 执行，行数统一来自 `git diff --numstat --n；Then files=N，additions/deletions 为 numstat 求和，四类 files 之和=N
+- 场景：零分类依据时诚实归无法可靠分类 — Given 仓中无属性命中、无 worktree.scale 配置、meta.supplyFiles 为空；When 分类；Then 所有非二进制文件归 unclassified，sources 标明「none」
+- 场景：有依据时未命中归其他 — Given 仓中至少一个分类依据非空（属性/配置/supplyFiles 任一）；When 分类；Then 命中者归 test/generated，未命中的文本文件归 other；二进制（numstat `-\t-`）与未跟踪文件恒归 unclassified 且行数
+- 场景：脱敏 P3 形态账本副本对照（T12） — Given test/fixtures/master-ledger-snapshot/ 三文件（ownership invalidated / repos bootstra；When resolveDeliveryRouting 与 classifyChangeScale 对其判定；Then lane=integration_branch、roundState=invalidated、readyForApply=false、alreadyIntegr
+全文：.sillyspec/changes/archive/2026-12-18-master-worktree-delivery-routing/requirements.md#FR-05
+最近确认：81c1ea7c

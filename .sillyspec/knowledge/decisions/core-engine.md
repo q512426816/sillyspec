@@ -1245,3 +1245,13 @@ supersedes：D-007@v1
 文件：src/checkpoint.js, src/flow.js, src/index.js, src/stages/plan-postcheck.js, src/verify-postcheck.js, src/worktree.js, test/flow-done-acceptance-gate.test.mjs, test/flow-done-preflight.test.mjs, test/plan-target-files.test.mjs, test/worktree-meta-set-base.test.mjs
 最近确认：4f3b24e863e49c8e144303f9c63f79eab1c815e1
 理由：倒推 B 模式收编工作区四组已落盘、验证绿但未提交的修复，核对归属后分组提交收口： 1. **worktree 基线锚点显式改写**：`WorktreeManager.setBase`（src/worktree.js）+ `sillyspec worktree meta <change-name> --set-base <rev>`（src/index.js）——code-first 场景 baseHash 记成 execute 启动时刻导致 evidence 假阴性，官方命令替代手改 meta.json；写前 `.bak-set-base-<ts>` 备份、原子写、祖先护栏 fail-closed。 2. **flow done 首跑双阻断现成命令与合并处置序列**：src/flow.js 的 dirty-gap 出路附 `pathspec=缺口全集` 的 git add / git commit 命令（≤20 文件；>20 退回文字指引），dirty-gap 与 acceptance 同现时追加「先提交交付面 → 验收三选一 → 带 flag 重跑」序列。 3. **verify 跳过回执未实测警示 + checkpoint NUL 文本化**：src/verify-postcheck.js 把「⚠️ 未实测…测试未跑≠测试通过」并入 skipped / evidence-auto 的 reason 首句（flow.js 回执只取首句）；src/checkpoint.js 4 处真实 NUL 分隔符字节改为 `'\u0000'` 转义文本（字符串值不变，git 恢复按文本处理）。 4. **TaskCard target_files 引号剥除与测试修复**：src/stages/plan-postcheck.js 的 `parseTargetFiles` 剥除 YAML 合法首尾对称 `'` / `"` 包裹后按裸路径判定（反引号/内部/不对称引号仍 invalid）；test/plan-target-files.test.mjs 移除 verify 退役后失效的 gates 导入与 D 段、B2 改为内部引号非法样例，文件恢复可加载且 75/75 通过。 不触碰：CLAUDE.md 的版本横幅修改与 `.claude/commands` / `.codex` / `.opencode` 未跟踪目录（非本轮修复面，留待属主/他侧会话处理）。
+
+## D-worktree-016@v2 parent_active（本目录是 MASTER 父包）判 ordinary 带父包标注——修正 v1 故障面措辞（supersedes: D-001@v1 故障面）
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-001@v2
+锚点：src/worktree-delivery-routing.js:resolveDeliveryRouting
+最近确认：81c1ea7c
+理由：**用户裁决（2026-12-19 plan 执行前确认门 AskUserQuestion「D-001@v2 裁决边界」：接受 parent_active→ordinary）**——判 ordinary，next 注明「MASTER 父包自身变更，走普通交付契约」。理由（主代理提出、用户过目确认）：① 父包不是被集成编排的对象——集成分支 `sillyspec/master/<parentId>` 是子包交付目标，父包自身若有代码交付，默认分支是其唯一合法目标；② 判 defect 会使 `apply --target-branch`（not_managed_child 拒）与普通 apply（defect 拒）双拒成死路，父包代码交付无任何通道；③ 既有先例 childFlowLaneAdmission 对 `kind !== 'child'` 放行（src/master-status.js:1469）。**其余非子包受管形态**（mixed_role / child_ownership_corrupted / child_ownership_unreadable / approval_without_master / parent_relation_lost / joint_without_master / master_corrupted / master_unreadable / approvals_unreadable）仍一律 defect——v1 故障面该部分不变；v1 故障面中「parent_active 一律 defect」措辞作废。
+故障面：若子包目录被误植入 master.json 洗白为父包——identifyManagedRelation 判 mixed_role（目录同时持 ownership，src/master-manifest.js:190）→ defect 兜住；父包目录被删 master.json 后残留 approvals → approval_without_master → defect。
+退役判据：沿用 D-001@v1。

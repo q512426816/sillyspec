@@ -2856,8 +2856,22 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
         console.log(`\n👉 ${stageName} 已完成。下一步：sillyspec run ${hintStage}${hintChangeFlag}`)
       }
       if (stageName === 'execute') {
-        console.log(`   ⚠️ 若 worktree 改动还没 apply 到主工作区，先：sillyspec worktree apply ${changeName}`)
-        console.log(`   （apply 不需要先 commit，支持 working tree 未提交改动）`)
+        // 交付路径分流（2026-12-18-master-worktree-delivery-routing task-08）：受管子包的「先 apply」是目标分支预检/正式交付，不是普通 apply
+        let _applyHint = `   ⚠️ 若 worktree 改动还没 apply 到主工作区，先：sillyspec worktree apply ${changeName}\n   （apply 不需要先 commit，支持 working tree 未提交改动）`
+        try {
+          const { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } = await import('../worktree-delivery-routing.js')
+          const _r = resolveDeliveryRouting({ specBase: resolveRoutingSpecBase({ cwd }), cwd, changeName })
+          if (_r.lane === DELIVERY_LANE.INTEGRATION_BRANCH) {
+            _applyHint = _r.alreadyIntegrated
+              ? `   ℹ️ 受管子包 ${_r.childId} 已集成到 ${_r.targetBranch?.name}（轮次 ${_r.deliveryRoundId}）——无需 apply；后续走父包 sync-main/merge-to-main，工作树可回收`
+              : _r.readyForApply
+                ? `   👉 受管子包 ${_r.childId} 待集成到 ${_r.targetBranch?.name}：先预检 sillyspec worktree apply ${changeName} --target-branch ${_r.targetBranch.name} --repo ${_r.targetBranch.repo} --expect-tip ${_r.targetBranch.tip} --expect-round ${_r.deliveryRoundId} --check-only --json；预检通过后去掉 --check-only 正式交付（不要 cleanup）`
+                : `   ⚠️ 受管子包 ${_r.childId} 轮次 roundState=${_r.roundState ?? 'none'} 不可 apply --target-branch——先完成 run execute --done 由父包签发 deliveryRoundId；禁止 apply 与 cleanup`
+          } else if (_r.lane === DELIVERY_LANE.DEFECT) {
+            _applyHint = `   ⚠️ 受管关系/交付目标账本异常（${_r.defects.join('、')}）——禁止 apply 与 cleanup，人工核实 master-ownership.json 与父包账本`
+          }
+        } catch { /* 判定异常回退普通 apply 指引 */ }
+        console.log(_applyHint)
       }
     }
     return { stageCompleted: true, currentIdx, nextPendingIdx: -1 }

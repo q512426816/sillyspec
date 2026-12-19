@@ -662,3 +662,13 @@ supersedes：D-007@v1
 文件：src/contract-reconcile.js, test/contract-reconcile.test.mjs
 最近确认：50d179c9ff22d564e7b66a2d2e34739b7a43a581
 理由：`src/contract-reconcile.js` 的「改签名」对账对符号名做全仓 `git grep` 旧形态残留检查。 当 design 契约行写裸类型名（如 `- 改签名 \`SubagentTaskSnapshotInfo\` @...`，语义实为同名类型 扩可选字段）时，旧名与新名相同、定义与引用本身必然命中，恒判 drift 阻断收口（坑 2026-12-15-contract-check-rename-type-false-positive）。本修复在「改签名」分支识别 无参数签名的裸符号名（不含 `(` / `)`），不再做旧形态 grep，直接归 manual 并附 「裸类型名」说明交人判；带参数签名的改签名仍走原旧形态 grep 判定。
+
+## D-worktree-018@v1 assess 契约增量字段 + apply --json 新错误码（三态 decision 不变）
+状态：implemented
+变更：2026-12-18-master-worktree-delivery-routing
+原编号：D-003@v1
+锚点：src/worktree-apply.js:assessApplyRisk
+最近确认：81c1ea7c
+理由：我的判断（用户 2026-12-19 接受）：`assessApplyRisk` 返回值新增只读字段 `deliveryTarget{ lane, targetBranch, repo, tip, round, roundState, readyForApply, alreadyIntegrated, defects[] }` 与 `scale{ files, additions, deletions, test{files,additions,deletions}, generated{…}, other{…}, unclassified{…}, sources[] }`；`decision` 三态 `SAFE|WARNING|BLOCKED` 不变（受管子包轮次未签发 → BLOCKED，reasons 明确「禁止 apply 与 cleanup，先完成 execute 由父包签发轮次」）。`apply --json` 失败回执新增 error 码 `managed_child_requires_target_branch` / `managed_relation_defect`，沿用既有 `ok:false + error + errors[]` 结构（r4 D-021 契约增量兼容）。
+故障面：无（纯增量）。
+退役判据：沿用 D-001@v1。

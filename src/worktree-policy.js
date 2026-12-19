@@ -24,26 +24,34 @@ import { join } from 'path'
 import jsYaml from 'js-yaml'
 
 /**
- * 读 worktree.policy 段 + 平级键 worktree.fallback。
+ * 读 worktree.policy 段 + 平级键 worktree.fallback + worktree.scale 分类 glob。
  * @param {string} repoRoot - 主仓根（local.yaml 在 <repoRoot>/.sillyspec/local.yaml）
- * @returns {{ adoptBranch: boolean, applyOverlap: 'manual'|'force'|'skip', stashDirty: boolean, fallback: 'allow'|'block' }}
+ * @returns {{ adoptBranch: boolean, applyOverlap: 'manual'|'force'|'skip', stashDirty: boolean, fallback: 'allow'|'block',
+ *   scale: { testPatterns: string[], generatedPatterns: string[] } }}
  *   文件缺/解析失败/段缺 → 全缺省（adoptBranch=false, applyOverlap='manual', stashDirty=false,
  *   fallback='block'）。两键独立：policy 段缺席不影响 worktree.fallback 读取，反之亦然。
+ *   scale（2026-12-18-master-worktree-delivery-routing task-02 / D-002@v1）：`worktree.scale.testPatterns /
+ *   generatedPatterns` 两个 glob 数组（精确路径或 `*` 单层 / `**` 多层，相对仓根），供 classifyChangeScale
+ *   把变更文件归类测试/生成物——只解释不门禁；非数组/非字符串项静默忽略，缺省 [] 零行为变化。
  */
 export function readWorktreePolicy(repoRoot) {
-  const fallback = { adoptBranch: false, applyOverlap: 'manual', stashDirty: false, fallback: 'block' }
+  const fallback = { adoptBranch: false, applyOverlap: 'manual', stashDirty: false, fallback: 'block', scale: { testPatterns: [], generatedPatterns: [] } }
+  const readGlobs = (v) => (Array.isArray(v) ? v.filter((g) => typeof g === 'string' && g) : [])
   try {
     const text = readFileSync(join(repoRoot, '.sillyspec', 'local.yaml'), 'utf8')
     const doc = jsYaml.load(text) || {}
     const wt = doc && doc.worktree
     const fallbackKey = wt && wt.fallback === 'allow' ? 'allow' : 'block'
+    const scaleRaw = wt && wt.scale && typeof wt.scale === 'object' ? wt.scale : {}
+    const scale = { testPatterns: readGlobs(scaleRaw.testPatterns), generatedPatterns: readGlobs(scaleRaw.generatedPatterns) }
     const policy = wt && wt.policy
-    if (!policy || typeof policy !== 'object') return { ...fallback, fallback: fallbackKey }
+    if (!policy || typeof policy !== 'object') return { ...fallback, fallback: fallbackKey, scale }
     return {
       adoptBranch: policy.adopt_branch === true,
       applyOverlap: policy.apply_overlap === 'force' || policy.apply_overlap === 'skip' ? policy.apply_overlap : 'manual',
       stashDirty: policy.stash_dirty === true,
       fallback: fallbackKey,
+      scale,
     }
   } catch {
     return fallback

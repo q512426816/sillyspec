@@ -68,6 +68,20 @@ export function sha256File(abs) {
 
 export function masterBranchPath(parentDir) { return join(parentDir, 'master-branch.json') }
 
+/** 读 master-repos.json（T1 读侧校验；D-003@v3 / D-031@v1）。返回 { valid, data, path, issue }。
+ *  2026-12-18-master-worktree-delivery-routing task-01：自 master-cli.js 迁出共享（函数体 byte-equal）——
+ *  交付路径判定单源 src/worktree-delivery-routing.js 须读仓映射但不得引用 master-cli.js（其静态 import
+ *  worktree-apply.js，与判定模块经 worktree-apply 回指成环），读侧校验落本无依赖账本模块。 */
+export function readMasterReposFile(parentDir) {
+  const p = join(parentDir, 'master-repos.json')
+  if (!existsSync(p)) return { valid: false, data: null, path: p, issue: 'missing' }
+  const j = readJsonSafe(p)
+  if (!isPlainObject(j) || j.schemaVersion !== 1 || !isPlainObject(j.childRepos)) {
+    return { valid: false, data: null, path: p, issue: 'invalid' }
+  }
+  return { valid: true, data: j, path: p, issue: null }
+}
+
 export function loadMasterBranch(parentDir, parentId) {
   const p = masterBranchPath(parentDir)
   if (!existsSync(p)) return { schemaVersion: 1, parent: parentId, branches: [], lastJoint: null }
