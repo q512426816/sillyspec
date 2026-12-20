@@ -28,3 +28,22 @@
 文件：src/dispatch/backends/sillyhub-mcp.js, src/review-dispatch.js, src/sillyhub-mcp/client.js, test/review-dispatch-origin-session.test.mjs
 最近确认：faab0f2ebf51b898ed2193eb9de7970e6c7ea3e7
 理由：派发侧把「发起会话锚点」传给平台，让平台会话页（主仓 2026-11-12-review-dispatch-session-display 已交付的审查/执行任务卡）能回查本会话发起的外派任务。三处改动：① src/sillyhub-mcp/client.js——createMission 增 originSessionId/originKind 可选参（成对透传为 snake_case 两键；单值不传——平台参数对约束缺一即 400），新增 convergeMission 封装（best-effort 纯置位，失败仅告警）；② src/review-dispatch.js——originAnchorFromEnv(kind) 读 env SILLYHUB_SESSION_ID（daemon 托管会话内注入），厚道 create 与薄道 inline 的 createMission 调用展开透传（kind 恒 review）；两链路回收成功（厚道 persistStageReview ok / 薄道 validateReviewJson ok 落盘）后 convergeMissionBestEffort 收口；③ src/dispatch/backends/sillyhub-mcp.js——execute 路径A指令模板的 create_mission 参数段在 env 非空时附 origin_session_id+origin_kind='execute' 指引行。 选 env 透传而非 local.yaml 配置：锚点是「本次会话」的运行时事实（每次会话不同），配置是仓级静态——env 由 daemon 注入（spawn-env.ts:244，agent-session-log.js:1130 同源先例），手工终端天然缺失即静默降级，零配置零回归。
+
+## D-dispatch-004@v1 影子审查派发同样携带会话展示锚点（推翻 2026-11-13-review-dispatch-origin-session FR-06）
+状态：implemented
+变更：2026-12-20-shadow-review-origin-anchor
+原编号：D-001@v1
+锚点：src/review-dispatch.js dispatchShadowReview; src/run/gates.js runStageCompletionGates; 主仓 frontend/src/components/daemon/review-tool-anchor.ts DISPATCH_MISSION_RE; backend/app/modules/daemon/router/session_review.py _origin_session_filter
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+理由：否。dispatchShadowReview create 复用 originAnchorFromEnv('review')：env SILLYHUB_SESSION_ID 非空即向 createMission 传 originSessionId/originKind='review'，objective 加「[影子审查] 」前缀；两处披露行（gates.js 影子行 / 薄道 inline 行）改成主仓 review-tool-anchor.ts 锚定正则可匹配的「已派发：mission <uuid>」形态。平台仓零改动（kind 复用 review）。用户 2026-12-20 裁决。
+supersedes：2026-11-13-review-dispatch-origin-session FR-06
+复潮条件：若影子审查对照期结束（local.yaml ceremony.shadow 关闭为默认）或平台新增 shadow-review kind 需要打标签区分，重审本决策的 objective 前缀方案。
+
+## D-dispatch-005@v1 2026-12-20-shadow-review-origin-anchor——只改 `src/review-dispatch.js` 三处 + `src/run/gates.js` 一处 + 三个既有测试文件，平台仓零改动。
+状态：implemented
+变更：2026-12-20-shadow-review-origin-anchor
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-20-shadow-review-origin-anchor/design.md
+文件：src/review-dispatch.js, src/run/gates.js, test/review-dispatch-origin-session.test.mjs, test/review-inline-dispatch.test.mjs, test/shadow-dispatch-form.test.mjs
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+理由：只改 `src/review-dispatch.js` 三处 + `src/run/gates.js` 一处 + 三个既有测试文件，平台仓零改动。① `dispatchShadowReview` create 路径的 `createMission` 复用既有 `originAnchorFromEnv('review')`（env `SILLYHUB_SESSION_ID` 非空才传两键），使平台 `GET /sessions/{sid}/review-missions` 能按 `constraints.origin_session_id` 回查到影子 mission；② 影子 `objective` 加「[影子审查] 」前缀——会话页卡片名称取 objective、类型标签取 kind，前缀让影子卡与正式评审卡可区分而无需平台新增 kind 枚举；③ 两处披露行（gates.js 影子行 / review-dispatch.js 薄道 inline 行）改成主仓 `review-tool-anchor.ts` 锚定正则 `已派发[：:]\s*mission <uuid>` 可精确匹配的形态——卡片靠 tool result 文本里的 mission uuid 与列表 join 后内嵌到触发工具段下方，格式不对即完全不显示（尾部兜底区已被主仓 2026-11-30 变更移除）。 选这个方案而不是改主仓正则兼容括号形态：正则放宽会误配 `review-dispatch --status` 等输出里的裸 `mission <uuid>`（主仓注释明示防误配），且跨仓改动面更大。不新增平台 `shadow-review` kind 打标签：需两仓改动 + 前端 KIND_META，objective 前缀已足够区分，留后续按需。

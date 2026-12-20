@@ -749,3 +749,13 @@ supersedes：D-007@v1
 理由：我的判断（用户 2026-12-19 接受）：`assessApplyRisk` 返回值新增只读字段 `deliveryTarget{ lane, targetBranch, repo, tip, round, roundState, readyForApply, alreadyIntegrated, defects[] }` 与 `scale{ files, additions, deletions, test{files,additions,deletions}, generated{…}, other{…}, unclassified{…}, sources[] }`；`decision` 三态 `SAFE|WARNING|BLOCKED` 不变（受管子包轮次未签发 → BLOCKED，reasons 明确「禁止 apply 与 cleanup，先完成 execute 由父包签发轮次」）。`apply --json` 失败回执新增 error 码 `managed_child_requires_target_branch` / `managed_relation_defect`，沿用既有 `ok:false + error + errors[]` 结构（r4 D-021 契约增量兼容）。
 故障面：无（纯增量）。
 退役判据：沿用 D-001@v1。
+
+## D-dispatch-004@v1 影子审查派发同样携带会话展示锚点（推翻 2026-11-13-review-dispatch-origin-session FR-06）
+状态：implemented
+变更：2026-12-20-shadow-review-origin-anchor
+原编号：D-001@v1
+锚点：src/review-dispatch.js dispatchShadowReview; src/run/gates.js runStageCompletionGates; 主仓 frontend/src/components/daemon/review-tool-anchor.ts DISPATCH_MISSION_RE; backend/app/modules/daemon/router/session_review.py _origin_session_filter
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+理由：否。dispatchShadowReview create 复用 originAnchorFromEnv('review')：env SILLYHUB_SESSION_ID 非空即向 createMission 传 originSessionId/originKind='review'，objective 加「[影子审查] 」前缀；两处披露行（gates.js 影子行 / 薄道 inline 行）改成主仓 review-tool-anchor.ts 锚定正则可匹配的「已派发：mission <uuid>」形态。平台仓零改动（kind 复用 review）。用户 2026-12-20 裁决。
+supersedes：2026-11-13-review-dispatch-origin-session FR-06
+复潮条件：若影子审查对照期结束（local.yaml ceremony.shadow 关闭为默认）或平台新增 shadow-review kind 需要打标签区分，重审本决策的 objective 前缀方案。
