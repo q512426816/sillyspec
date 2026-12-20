@@ -272,3 +272,124 @@ created_at: 2026-11-21T18:58:34.350Z
   confirmed_at: null
   source_change: 2026-11-13-review-dispatch-origin-session
   status: active
+
+## FR-dispatch-015 dispatchShadowReview create 路径：env SILLYHUB_SESSION_ID 非空时 createMission 收到 originSessionId + originKind='review'；env 缺失时不传两键（零回归）——新增单测覆盖两分支
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：影子派发在平台托管会话内收口；影子派发在手工终端（无 env）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-01
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-shadow-review-origin-anchor:flow:测试绑定FR-01
+  tests: test/review-dispatch-origin-session.test.mjs「⑧ 影子 create：env 非空 → originSessionId/originKind=review 透传」 | test/review-dispatch-origin-session.test.mjs「⑨ 影子 create：env 缺失 → 不传两键（零回归）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-shadow-review-origin-anchor
+  status: active
+
+## FR-dispatch-016 影子 mission 的 objective 以「[影子审查] 」前缀开头（workerPrompt 不变），会话页卡片可与正式评审卡区分
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-02
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-shadow-review-origin-anchor:flow:测试绑定FR-02
+  tests: test/review-dispatch-origin-session.test.mjs「⑧ 影子 create：env 非空 → originSessionId/originKind=review 透传」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-shadow-review-origin-anchor
+  status: active
+
+## FR-dispatch-017 src/run/gates.js 影子披露行改为「ℹ️ 影子审查已派发：mission <uuid> / worker <uuid>」形态，主仓 review-tool-anchor.ts DISPATCH_MISSION_RE 正则可精确匹配完整 uuid
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-03
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-shadow-review-origin-anchor:flow:测试绑定FR-03
+  tests: test/shadow-dispatch-form.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-shadow-review-origin-anchor
+  status: active
+
+## FR-dispatch-018 薄道 inline 披露行（review-dispatch.js say 调用）同步改为「已派发：mission <完整 uuid>」形态，不再截 8 位
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-04
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-shadow-review-origin-anchor:flow:测试绑定FR-04
+  tests: test/review-inline-dispatch.test.mjs「派发披露行含完整 missionId 并匹配主仓锚定正则」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-shadow-review-origin-anchor
+  status: active
+
+## FR-dispatch-019 originAnchorFromEnv 注释与 test/review-dispatch-origin-session.test.mjs 头注释更新为「影子链路同样传 origin」，不再写「刻意不调用」
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-05
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-shadow-review-origin-anchor:flow:测试绑定FR-05
+  tests: test/review-dispatch-origin-session.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-shadow-review-origin-anchor
+  status: active
+
+## FR-dispatch-020 既有测试 test/shadow-dispatch-form.test.mjs、test/review-dispatch-origin-session.test.mjs、test/review-dispatch.test.mjs、test/review-inline-dispatch.test.mjs 全绿
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-06
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-shadow-review-origin-anchor:flow:测试绑定FR-06
+  tests: test/review-dispatch-origin-session.test.mjs「全文件回归」 | test/review-dispatch.test.mjs「全文件回归」 | test/review-inline-dispatch.test.mjs「全文件回归」 | test/shadow-dispatch-form.test.mjs「全文件回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-shadow-review-origin-anchor
+  status: active
+
+## FR-dispatch-021 decisions.md 记录 D-001：推翻 2026-11-13-review-dispatch-origin-session FR-06（用户 2026-12-20 裁决，理由：影子审查是真实消耗 token 的平台会话，用户须在主会话可见）
+变更：2026-12-20-shadow-review-origin-anchor
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-07
+最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
