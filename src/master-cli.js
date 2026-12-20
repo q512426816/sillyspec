@@ -23,6 +23,7 @@ import { withMainRepoLock } from './worktree-apply.js'
 import { WorktreeManager } from './worktree.js'
 import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
 import { masterBranchPath, loadMasterBranch, writeMasterBranch, readMasterReposFile, syncMain, mergeToMain, dropBranch, syncChildrenBases, assessBranchDelivery, summarizeDelivery, waiveDelivery } from './master-branch-ops.js'
+import { blobId, readDeliveryEvidence, evaluateLiveness } from './master-delivery-evidence.js'
 import { cancelChild, revertChild, reinstateChild, revertMerge } from './master-lifecycle-ops.js'
 
 /** 集成分支物理名命名空间（D-002@v3；供 T2 复用）。 */
@@ -46,13 +47,6 @@ function gitOut(cwd, args) {
 function isAncestor(repoRoot, ancestor, descendant) {
   if (!repoRoot || !ancestor || !descendant) return false
   try { git(repoRoot, ['merge-base', '--is-ancestor', String(ancestor), String(descendant)]); return true } catch { return false }
-}
-
-/** git 对象（blob/commit）id：`<rev>:<path>` 对象存在时返回其 hash，否则 null。内容指纹对比同源（blob id 等价于内容）。 */
-function blobId(repoRoot, rev, path) {
-  if (!repoRoot || !rev || !path) return null
-  const out = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${rev}:${path}`])
-  return out || null
 }
 
 /**
@@ -150,90 +144,6 @@ function validateMasterRepos({ reposFile, children, registered }) {
   const ids = new Set(children.map((c) => c.childId))
   for (const id of bd) if (!ids.has(id)) return null
   return childRepos
-}
-
-/** 交付证据读取（D-011@v3 证据边界）：完整流程 apply-manifest.json 优先；thin change-patch.json 兜底。 */
-function readDeliveryEvidence(specBase, childDir, repoRoot = null) {
-  const activeDir = join(specBase, 'changes', childDir)
-  const archivedDir = join(specBase, 'changes', 'archive', childDir)
-  const changeDir = existsSync(activeDir) ? activeDir : (existsSync(archivedDir) ? archivedDir : null)
-  if (!changeDir) return { kind: null, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
-  const manifestPath = join(changeDir, 'apply-manifest.json')
-  if (existsSync(manifestPath)) {
-    const m = readJsonSafe(manifestPath)
-    if (!isPlainObject(m)) return { kind: 'apply-manifest', corrupted: true, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
-    const files = (Array.isArray(m.files) ? m.files : [])
-      .map((e) => (typeof e === 'string' ? e : e?.path))
-      .filter((x) => typeof x === 'string' && x)
-    const deleted = (Array.isArray(m.deleted) ? m.deleted : [])
-      .map((e) => (typeof e === 'string' ? e : e?.path))
-      .filter((x) => typeof x === 'string' && x)
-    return {
-      kind: 'apply-manifest',
-      files,
-      deleted,
-      baseCommit: typeof m.baseHash === 'string' && m.baseHash ? m.baseHash : null,
-      deleteFaceKnown: Array.isArray(m.deleted),
-      roundBound: typeof m.deliveryRoundId === 'string' ? m.deliveryRoundId : null,
-      meta: m,
-    }
-  }
-  const patchPath = join(changeDir, 'change-patch.json')
-  if (existsSync(patchPath)) {
-    const p = readJsonSafe(patchPath)
-    if (!isPlainObject(p)) return { kind: 'change-patch', corrupted: true, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
-    const files = (Array.isArray(p.files) ? p.files : [])
-      .map((e) => (typeof e === 'string' ? e : e?.path))
-      .filter((x) => typeof x === 'string' && x)
-    const baseCommit = typeof p.baseline === 'string' && p.baseline ? p.baseline : null
-    const head = typeof p.head === 'string' && p.head ? p.head : null
-    let deleted = []
-    if (baseCommit && head) {
-      const out = gitOut(repoRoot || join(specBase, '..'), ['diff', '--diff-filter=D', '--name-only', `${baseCommit}..${head}`])
-      deleted = out ? out.split(/\r?\n/).filter(Boolean) : []
-    }
-    return { kind: 'change-patch', files, deleted, baseCommit, deleteFaceKnown: true, head, roundBound: p.deliveryRoundId ?? null, meta: p }
-  }
-  return { kind: null, files: [], deleted: [], baseCommit: null, deleteFaceKnown: false }
-}
-
-/**
- * 交付面存活核验（D-011@v3 / D-033@v3）：只比 HEAD / M / base 三个 tree（不遍历历史、不按 revert 计数）。
- * 返回 { ok, reason, warnings }：任一 fail-closed → ok=false + reason（delivery_deleted:<f> 等）。
- */
-function evaluateLiveness({ specBase, childDir, evidenceCommit, repoRoot, defHead, baseCommitHint = null, evidence = null }) {
-  const ev = evidence || readDeliveryEvidence(specBase, childDir, repoRoot)
-  const warnings = []
-  if (ev.corrupted) return { ok: false, reason: 'manifest_missing', warnings }
-  if (ev.kind === null) return { ok: false, reason: 'manifest_missing', warnings }
-  if (ev.files.length === 0 && ev.deleted.length === 0) return { ok: false, reason: 'empty_face', warnings }
-  if (ev.kind === 'apply-manifest' && !ev.deleteFaceKnown) warnings.push('liveness_delete_face_unknown')
-  const baseCommit = baseCommitHint || ev.baseCommit || null
-  const M = evidenceCommit
-  if (!M) return { ok: false, reason: 'binding_evidence_unresolved', warnings }
-  for (const f of ev.files) {
-    const h = blobId(repoRoot, defHead, f)
-    const mb = blobId(repoRoot, M, f)
-    if (h === null) {
-      if (mb !== null) return { ok: false, reason: `delivery_deleted:${f}`, warnings }
-      // M 亦无该 blob（证据不一致）→ fail-closed
-      return { ok: false, reason: `delivery_deleted:${f}`, warnings }
-    }
-    if (mb !== null && h === mb) continue // 存活
-    // h ≠ M
-    if (baseCommit) {
-      const bb = blobId(repoRoot, baseCommit, f)
-      if (bb !== null && h === bb) return { ok: false, reason: `delivery_reverted:${f}`, warnings }
-      if (bb === null) warnings.push('liveness_base_unknown')
-    } else {
-      warnings.push('liveness_base_unknown')
-    }
-    // 演进放行
-  }
-  for (const f of ev.deleted) {
-    if (blobId(repoRoot, defHead, f) !== null) return { ok: false, reason: `delivery_delete_undone:${f}`, warnings }
-  }
-  return { ok: true, reason: null, warnings: [...new Set(warnings)] }
 }
 
 /** 子包 C 树基线（worktree meta actualBaseHash 回退 baseHash；C 无树 → 建树仓集成分支 tip）。 */
@@ -788,7 +698,9 @@ function computeAttestFlow({ specBase, parentId, project, summary, repoRoots, ch
     if (!isAncestor(repoRoot, c, defHead)) live = { ok: false, issues: ['not_in_default_branch'] }
     else {
       const lv = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: c, repoRoot, defHead })
-      live = { ok: lv.ok, issues: lv.ok ? [] : [lv.reason] }
+      // r10 审查返修 P1-2：候选须承载全部交付文件面（liveness 对「M 无该文件」演进放行——init 等旧提交不得被选为 evidence.commit）
+      const notCarried = ev.files.find((fp) => !ev.deleted.includes(fp) && blobId(repoRoot, c, fp) === null)
+      live = { ok: lv.ok && !notCarried, issues: [...(lv.ok ? [] : [lv.reason]), ...(notCarried ? [`evidence_not_carried:${notCarried}`] : [])] }
     }
     candidates.push({
       commit: c,

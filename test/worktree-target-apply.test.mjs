@@ -1058,3 +1058,222 @@ test('r9 审查返修 P1-2：两仓同名集成分支记录，跨仓 worktree ap
     assert.equal(r2.ok, true, r2.errors.join(' | ')); assert.equal(r2.noop, 'already_integrated')
   } finally { try { git(R, ['worktree', 'prune'], { allowFail: true }) } catch { /* ignore */ } try { git(R2, ['worktree', 'prune'], { allowFail: true }) } catch { /* ignore */ } rmSync(T, { recursive: true, force: true }) }
 })
+
+// ── r10（D-041@v1 / FR-19 ②，用户裁决方案 A）：形态 B fail-closed——复用证据语义形态 A/B 同一合取 ──
+// 独立复现 .runtime/logs/r10-repro-formB.log：兄弟提交承载 A r2 内容 → 形态 B 曾写 reused_content 指向只含 V1 的 A r1 载体 →
+// 兄弟 revert/cancel 后 A r2 静默丢失。r10：tip == worktree ∧ 本子包载体 == worktree 缺一不复用 → same_content_no_carrier 零写。
+
+test('r10 形态 B fail-closed：兄弟提交承载 A r2 内容（本子包载体不含）→ apply 拒 same_content_no_carrier 零写（非 reused）；兄弟回退后 A 真实 apply 出路走通', async () => {
+  const f = fixture()
+  try {
+    const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r1.ok, true, r1.errors.join(' | '))
+    const X1 = r1.commit
+    // 兄弟提交把 A 的交付路径改成 V2（tip 内容 == A 即将交付的内容）
+    siblingOnBranch(f, { 'src/app.js': 'shared V2\n' }, 'sibling delivers V2 on A path')
+    // A 签 r2，worktree 内容改为与兄弟相同（同步后形态）
+    issueR2(f)
+    writeFileSync(join(f.wtPath, 'src', 'app.js'), 'shared V2\n'); git(f.wtPath, ['commit', '-qam', 'A r2 = V2'])
+    const tipBefore = out(f.R, ['rev-parse', BR])
+    const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r2.ok, false, '形态 B 不得复用——本子包上一轮载体 X1 不含本轮内容：' + JSON.stringify({ noop: r2.noop, commit: r2.commit }))
+    assert.equal(r2.error, 'same_content_no_carrier')
+    assert.notEqual(r2.noop, 'reused_content')
+    assert.ok(r2.errors.some((e) => e.includes(X1.slice(0, 8)) || e.includes('invalidate') || e.includes('真实修改')), '文案指路：' + r2.errors.join(' | '))
+    assert.equal(out(f.R, ['rev-parse', BR]), tipBefore, '零写：集成分支不动（兄弟交付保留）')
+    assert.equal(out(f.R, ['show', `${BR}:src/app.js`]), 'shared V2')
+    assert.equal(readMbF(f).branches[0].integrated.some((i) => i.deliveryRoundId === 'r2-abcdef22'), false, '不写复用记录')
+    // 出路：兄弟交付被回退（分支回到 X1）→ A r2 相对 tip 有真实 delta → 真实 apply 落 V2
+    git(f.R, ['update-ref', `refs/heads/${BR}`, X1, tipBefore])
+    const mb = readMbF(f); mb.branches[0].tip = X1; writeMbF(f, mb)
+    const r3 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r3.ok, true, r3.errors.join(' | '))
+    assert.equal(r3.noop, undefined, '真实 apply（非复用）')
+    assert.equal(out(f.R, ['show', `${BR}:src/app.js`]), 'shared V2', 'A r2 的交付经真实 apply 落地')
+    const cur = readMbF(f).branches[0].integrated.find((i) => i.deliveryRoundId === 'r2-abcdef22')
+    assert.ok(cur && cur.commit === r3.commit && !cur.reusedContent, '真实 apply 产物：reusedFrom.commit 真含本轮内容')
+  } finally { f.cleanup() }
+})
+
+test('r10 形态 B 边界：部分路径与兄弟相同 + 其余有 delta → patch 非 noop 走正常 apply；多轮次同内容复用指向含本轮内容的载体', async () => {
+  // ① 部分路径相同：app.js 与兄弟同内容 + 新增 u.js → 正常 apply（不进形态 B）
+  {
+    const f = fixture()
+    try {
+      const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      siblingOnBranch(f, { 'src/app.js': 'shared V2\n' }, 'sibling delivers V2 on A path')
+      issueR2(f)
+      writeFileSync(join(f.wtPath, 'src', 'app.js'), 'shared V2\n'); writeFileSync(join(f.wtPath, 'u.js'), 'u\n')
+      git(f.wtPath, ['add', '-A']); git(f.wtPath, ['commit', '-qm', 'A r2 = V2 + u.js'])
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, true, r2.errors.join(' | '))
+      assert.equal(r2.noop, undefined, 'patch 非 noop（u.js 新增）→ 真实 apply')
+      assert.equal(out(f.R, ['show', `${BR}:u.js`]), 'u')
+      assert.equal(out(f.R, ['show', `${BR}:src/app.js`]), 'shared V2')
+      const cur = readMbF(f).branches[0].integrated.find((i) => i.deliveryRoundId === 'r2-abcdef22')
+      assert.equal(cur.commit, r2.commit); assert.equal(cur.reusedContent, undefined)
+    } finally { f.cleanup() }
+  }
+  // ② 多轮次：A r2 真实 apply（载体 X2 含 V2）→ 兄弟改无关文件 → A r3 同内容 → 形态 A 复用指向 X2（含 r3 内容）
+  {
+    const f = fixture()
+    try {
+      await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      issueR2(f)
+      writeFileSync(join(f.wtPath, 'src', 'app.js'), 'app v3\n'); git(f.wtPath, ['commit', '-qam', 'A r2 edit'])
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, true, r2.errors.join(' | '))
+      const X2 = r2.commit
+      siblingOnBranch(f, { 'sibling-only.txt': 'sib\n' }, 'sibling unrelated')
+      writeOwnF(f, { ...readOwnF(f), deliveryRoundId: 'r3-abcdef33', roundSeq: 3, roundState: 'delivered' })
+      const r3 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r3.ok, true, JSON.stringify({ code: r3.error, errors: r3.errors }))
+      assert.equal(r3.noop, 'reused_content', 'A 自身同内容（载体 X2 含 r3 内容 ∧ 兄弟未碰 A 路径）→ 复用')
+      assert.equal(r3.commit, X2); assert.deepEqual(r3.reusedFrom, { deliveryRoundId: 'r2-abcdef22', commit: X2 })
+      assert.equal(out(f.R, ['show', `${X2}:src/app.js`]), 'app v3', 'reusedFrom.commit 真含本轮内容')
+    } finally { f.cleanup() }
+  }
+})
+
+// ── r10 审查返修（task-53 视角 B P0-1）：形态 B 合取须覆盖「载体变更集 ∪ 本轮 delta」——两核验各自覆盖不同子集时并集 ≠ 本轮交付面 ──
+
+test('r10 审查返修 P0-1：delta 落在载体变更集之外且由兄弟承载 → 拒 same_content_no_carrier（曾错绑 reusedFrom=X1 不含 delta）；兄弟改载体路径 → conflict；后代基线载体含 delta 内容 → 仍复用', async () => {
+  // ① S1b：A r1 载体变更集 {app.js, lib.js, old.js}；兄弟只改 README.md（A r2 的唯一 delta，不在载体变更集）→ 不得复用
+  {
+    const f = fixture()
+    try {
+      await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      siblingOnBranch(f, { 'README.md': 'B-edit\n' }, 'sibling edits README only')
+      issueR2(f)
+      writeFileSync(join(f.wtPath, 'README.md'), 'B-edit\n'); git(f.wtPath, ['commit', '-qam', 'A r2 README'])
+      const tipBefore = out(f.R, ['rev-parse', BR])
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, false, '载体 X1 不含本轮 README delta（README 不在载体变更集）→ 不得复用：' + JSON.stringify({ noop: r2.noop, commit: r2.commit }))
+      assert.equal(r2.error, 'same_content_no_carrier')
+      assert.equal(out(f.R, ['rev-parse', BR]), tipBefore, '零写')
+      assert.equal(readMbF(f).branches[0].integrated.some((i) => i.deliveryRoundId === 'r2-abcdef22'), false, '不写复用记录')
+      // --check-only 同源：同报 same_content_no_carrier（预检不得 ok:true 误导）
+      const rc = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx, checkOnly: true })
+      assert.equal(rc.ok, false, 'check-only 与正式 apply 同判定：' + JSON.stringify({ ok: rc.ok, error: rc.error, changed: rc.changedFiles }))
+      assert.equal(rc.error, 'same_content_no_carrier')
+    } finally { f.cleanup() }
+  }
+  // ② 第二面：兄弟同时改载体路径（app.js→V2）且 A r2 delta 仅 README → tip 对载体路径 ≠ worktree → 同形态 A conflict 零写
+  {
+    const f = fixture()
+    try {
+      await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      siblingOnBranch(f, { 'README.md': 'B-edit\n', 'src/app.js': 'sibling V2\n' }, 'sibling edits README + carrier path')
+      issueR2(f)
+      writeFileSync(join(f.wtPath, 'README.md'), 'B-edit\n'); git(f.wtPath, ['commit', '-qam', 'A r2 README'])
+      const tipBefore = out(f.R, ['rev-parse', BR])
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, false)
+      assert.equal(r2.error, 'target_branch_apply_conflict', 'tip 核验须含载体路径（与形态 A 同口径）：' + JSON.stringify({ code: r2.error, noop: r2.noop }))
+      assert.deepEqual(r2.conflicts, ['src/app.js'])
+      assert.equal(out(f.R, ['rev-parse', BR]), tipBefore, '零写（兄弟对载体路径的交付保留）')
+      assert.equal(out(f.R, ['show', `${BR}:src/app.js`]), 'sibling V2')
+    } finally { f.cleanup() }
+  }
+  // ③ 正例：后代基线——兄弟 S1 改载体路径→tmp，wt 自 S1 tip 重建；兄弟 S2 把载体路径改回 X1 内容，wt 亦为该内容 → 载体含本轮 delta 内容 → 合法复用
+  {
+    const f = fixture()
+    try {
+      const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      const s1 = siblingOnBranch(f, { 'src/app.js': 'tmp\n' }, 'S1 edits app.js to tmp')
+      spawnSync('git', ['-C', f.R, 'worktree', 'remove', '--force', f.wtPath])
+      git(f.R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}-r2`, f.wtPath, s1])
+      writeFileSync(join(f.wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, worktreePath: f.wtPath, branch: `sillyspec/${CHILD}-r2`, baseBranch: 'main', baseHash: s1, baselineCommit: null, actualBaseHash: s1, mode: 'worktree', createdAt: 'x' }))
+      siblingOnBranch(f, { 'src/app.js': 'app v2\n' }, 'S2 restores app.js to X1 content')
+      writeFileSync(join(f.wtPath, 'src', 'app.js'), 'app v2\n'); git(f.wtPath, ['commit', '-qam', 'A r2 app.js = X1 content'])
+      issueR2(f)
+      const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r2.ok, true, JSON.stringify({ code: r2.error, errors: r2.errors }))
+      assert.equal(r2.noop, 'reused_content', '载体 X1 真含本轮 app.js 内容（V1）且 tip == worktree → 合法复用（不一刀切禁形态 B）')
+      assert.equal(r2.commit, r1.commit)
+    } finally { f.cleanup() }
+  }
+})
+
+// ── r10 复审后主会话推断实证（复审出路(c) 观察）：sync-base 出路后形态 A 复用 reusedFrom=X1，但 A 本轮 design 清单声明的交付（README）不在 X1 ──
+// 兄弟回退后 A 声明的交付静默丢失——形态 A 后代基线分支须核「本轮声明交付面 ⊆ 载体变更集」，否则落零交付四分类（declares_changes 拒）。
+
+test('r10 复审追修：A r2 声明 README（由兄弟承载）→ 拒 → sync-base 出路 → 形态 A 不得复用 X1（README ∉ 载体变更集）→ 零交付四分类 declares_changes 拒；未声明非载体路径时仍复用（r8 后代基线正例零回归）', async () => {
+  const f = fixture()
+  try {
+    const r1 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    siblingOnBranch(f, { 'README.md': 'B-edit\n' }, 'sibling edits README only')
+    // A 的 design 清单声明 README（本轮交付意图）
+    writeFileSync(join(f.childDir, 'design.md'), '# design\n\n## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | README.md | A r2 |\n')
+    issueR2(f)
+    writeFileSync(join(f.wtPath, 'README.md'), 'B-edit\n'); git(f.wtPath, ['commit', '-qam', 'A r2 README'])
+    const r2 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r2.ok, false); assert.equal(r2.error, 'same_content_no_carrier')
+    // sync-base 出路：worktree 自 tip 重建（含兄弟 README 修改）→ 相对 tip 零 diff → 形态 A 后代基线分支
+    const tip = out(f.R, ['rev-parse', BR])
+    spawnSync('git', ['-C', f.R, 'worktree', 'remove', '--force', f.wtPath])
+    git(f.R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}-sb`, f.wtPath, tip])
+    writeFileSync(join(f.wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, worktreePath: f.wtPath, branch: `sillyspec/${CHILD}-sb`, baseBranch: 'main', baseHash: tip, baselineCommit: null, actualBaseHash: tip, mode: 'worktree', createdAt: 'x' }))
+    const r3 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r3.ok, false, '声明的 README 交付不在载体 X1 → 不得复用（兄弟回退后丢失）：' + JSON.stringify({ noop: r3.noop, commit: r3.commit }))
+    assert.equal(r3.noop, undefined)
+    assert.equal(r3.error, 'zero_diff_no_evidence')
+    assert.ok(r3.errors.some((e) => e.includes('declares_changes')), r3.errors.join(' | '))
+    assert.equal(readMbF(f).branches[0].integrated.some((i) => i.deliveryRoundId === 'r2-abcdef22'), false, '不写复用记录')
+    // stage review gap ④：畸形清单（解析器丢弃但含路径样 token——无表头表格行声明 README）→ 声明面不可判定 → fail-closed 不复用 → 四分类 change_list_unparseable 拒
+    writeFileSync(join(f.childDir, 'design.md'), ['# design', '', '## 文件变更清单', '', '| 修改 | README.md | 畸形行无表头 |', ''].join('\n'))
+    const r3b = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r3b.ok, false, '畸形清单不得绕过声明约束：' + JSON.stringify({ noop: r3b.noop }))
+    assert.equal(r3b.noop, undefined); assert.equal(r3b.error, 'zero_diff_no_evidence')
+    assert.ok(r3b.errors.some((e) => e.includes('change_list_unparseable')), r3b.errors.join(' | '))
+    // 对照：design 清单无声明（本轮确无新交付）→ 形态 A 后代基线复用照常（r8 P2-2 ① 语义）
+    writeFileSync(join(f.childDir, 'design.md'), '# design\n\n## 文件变更清单\n\n无\n')
+    const r4 = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+    assert.equal(r4.ok, true, JSON.stringify({ code: r4.error, errors: r4.errors }))
+    assert.equal(r4.noop, 'reused_content', '未声明非载体路径 → 后代基线复用（载体路径内容未变）')
+    assert.equal(r4.commit, r1.commit)
+  } finally { f.cleanup() }
+})
+
+// ── r10 复审 N-1：check-only 对形态 B 的 unresolved 子类与 apply 硬失败须与正式 apply 同码（曾 ok:true / 误报 reused_content）──
+
+test('r10 复审 N-1：无载体 + 兄弟先交付同内容（apply 硬失败）/ 载体从未含的删除类 delta → check-only 与正式 apply 同报 integrated_commit_unresolved（零写）', async () => {
+  // ① 无上一轮载体：兄弟先交付 A 的同内容 → A 首次 apply：patch 对 tip 硬失败（新增已存在同内容文件）
+  {
+    const f = fixture()
+    try {
+      // 兄弟提交与 A worktree 完全同内容（app.js v2 / lib.js 新增 / old.js 删除）
+      const tip = out(f.R, ['rev-parse', BR])
+      const c = commitEdit(f.R, tip, tip, { 'src/app.js': 'app v2\n', 'src/lib.js': 'lib\n', 'src/old.js': null }, 'sibling delivers same content')
+      git(f.R, ['update-ref', `refs/heads/${BR}`, c, tip])
+      const mb = readMbF(f); mb.branches[0].tip = c; writeMbF(f, mb)
+      const rc = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx, checkOnly: true })
+      assert.equal(rc.ok, false, 'check-only 不得 ok:true（apply 硬失败非落空）')
+      assert.equal(rc.error, 'integrated_commit_unresolved')
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_unresolved', '与预检同码')
+      assert.equal(out(f.R, ['rev-parse', BR]), c, '零写')
+    } finally { f.cleanup() }
+  }
+  // ② 载体从未含的删除类 delta：A r1 → 兄弟加 extra.txt → wt sync-base（含 extra）→ 兄弟删 extra → wt 也删 → 硬失败 → 同码
+  {
+    const f = fixture()
+    try {
+      await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      const s1 = siblingOnBranch(f, { 'extra.txt': 'x\n' }, 'sibling adds extra.txt')
+      spawnSync('git', ['-C', f.R, 'worktree', 'remove', '--force', f.wtPath])
+      git(f.R, ['worktree', 'add', '-q', '-b', `sillyspec/${CHILD}-sb2`, f.wtPath, s1])
+      writeFileSync(join(f.wtPath, 'meta.json'), JSON.stringify({ changeName: CHILD, worktreePath: f.wtPath, branch: `sillyspec/${CHILD}-sb2`, baseBranch: 'main', baseHash: s1, baselineCommit: null, actualBaseHash: s1, mode: 'worktree', createdAt: 'x' }))
+      const s2 = siblingOnBranch(f, { 'extra.txt': null }, 'sibling deletes extra.txt')
+      rmSync(join(f.wtPath, 'extra.txt')); git(f.wtPath, ['commit', '-qam', 'A r2 deletes extra.txt'])
+      issueR2(f)
+      const rc = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx, checkOnly: true })
+      assert.equal(rc.ok, false, '删除类 delta 不在载体变更集 → 预检不得误报 reused_content：' + JSON.stringify({ ok: rc.ok, noop: rc.noop }))
+      assert.equal(rc.error, 'integrated_commit_unresolved')
+      const r = await applyToTargetBranch(CHILD, { cwd: f.R, targetBranch: BR, ctx: f.ctx })
+      assert.equal(r.ok, false); assert.equal(r.error, 'integrated_commit_unresolved', '与预检同码')
+      assert.equal(out(f.R, ['rev-parse', BR]), s2, '零写')
+      assert.equal(readMbF(f).branches[0].integrated.some((i) => i.deliveryRoundId === 'r2-abcdef22'), false)
+    } finally { f.cleanup() }
+  }
+})

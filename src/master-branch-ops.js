@@ -22,6 +22,8 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { git, gitQuiet } from './git-helper.js'
 import { writeAtomicSync } from './fs-atomic.js'
+// r10 D-040@v1：交付证据共享模块（bootstrap 核验的文件面存活性与 master-cli 同源，禁止两份 liveness 口径）
+import { readDeliveryEvidence, evaluateLiveness, blobId } from './master-delivery-evidence.js'
 import { parseRepoRegistry } from './stages/plan-postcheck.js'
 import { computeManifestDigest } from './delivery-canonical.js'
 import { findChildOwnershipForParent, readOwnershipEvidence } from './master-relations.js'
@@ -629,9 +631,19 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
       // 换轮后旧绑定即失效（轮次无关的静态在场判定曾让 r2 未直合 main 的自举子包合入/归档放行）
       // r9 D-036@v1 / FR-18 ③：逐归属仓核验——曾 flatMap 汇总所有仓 baseBindings 匹配，绑定放在非归属仓记录上也放行
       // （独立复现 r9-repro P1：子包归属 other、绑定在 main 仓记录 → other 仓 unmanaged 推进 main）。
-      // 每个归属仓各自要求：分支记录在场（branch_missing）∧ 绑定在场（unbound）∧ 绑定当前轮次（stale）
-      // ∧ 有 roots 时绑定 base 在该仓可解析且为默认分支 HEAD 祖先（base_stale——分支 create 后默认分支被改写/孤儿 base）；
-      // 无 roots 不静默：entries.perRepo[].baseVerified=false（mergeToMain/disposed/drop 传 roots 强制）。
+      // r10 D-040@v1 / FR-19 ①：统一生产契约——绑定结构由生产写者决定：`{ childId, deliveryRoundId, evidence: { commit: M, by, source, … } }`
+      // （master-cli evaluateBindingEvidence manifest+content / change-patch-head / attest 三路径）；r10 D-040@v2：热修 bc8f595c 起写者另写
+      // `binding.base`=绑定时刻默认分支 HEAD（信息字段，CRI 不消费——仓库基线只取分支记录 rec.base）；r9 曾只读 `binding.base`
+      // 对真实平台 MASTER 恒 base_unresolvable 误拒（独立复现 logs/r10-repro-platform.log）。核验链逐归属仓：
+      // ① childRepos 解析（repo_unresolved）② 分支记录在场（branch_missing）③ 绑定当前轮次在场（unbound/stale）
+      // ④ 交付证据提交 M=binding.evidence.commit：存在（evidence_missing）/ 可解析（evidence_unresolvable）/ 为归属仓默认分支 HEAD 祖先
+      //    （evidence_stale:not_in_default_branch）——不要求 M 早于仓库 base（真实 T1/T2 交付晚于 base）
+      // ⑤ 仓库基线取分支记录 `rec.base`（非绑定）且为集成分支 tip 祖先（base_stale——分支重建/改写使 base 脱链；与 master-cli
+      //    integration_base_orphaned 同口径）
+      // ⑥ 文件面存活性（写者三路径均依赖 apply-manifest/change-patch 产生候选，故 bootstrap 子包必有文件面）：roundBound 失配
+      //    → stale:evidence_round_unbound；evaluateLiveness（共享模块同源）HEAD/M/base 三点 delivery_deleted/reverted/delete_undone/
+      //    empty_face 或文件面缺失/损坏 → evidence_dead:<reason>（fail-closed：写者曾以文件面产生绑定，核验时消失即失效）。
+      // 无 roots 的纯读调用跳过 ④⑤⑥ 并在 entries.perRepo[].evidenceVerified=false（不静默——合入门/归档门/disposed/drop 传 cwd/roots 强制）。
       const repoKeysB = childRepos && Array.isArray(childRepos[c.id]) ? childRepos[c.id].filter((k) => typeof k === 'string' && k) : null
       if (!repoKeysB || repoKeysB.length === 0) { reasons.push(`round_delivery_repo_unresolved:${c.id}`); entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [], bootstrap: true, found: false }); continue }
       const perRepo = []
@@ -643,18 +655,37 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
         const boundNow = bindings.find((x) => x.deliveryRoundId === own.deliveryRoundId)
         if (!bindings.length) { reasons.push(`round_delivery_bootstrap_unbound:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'unbound' }); allFound = false; continue }
         if (!boundNow) { reasons.push(`round_delivery_bootstrap_stale:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'stale' }); allFound = false; continue }
-        let baseVerified = null
-        let basis = null
-        if (roots) {
-          const rrB = roots[rk]
-          const defBranchB = rrB && existsSync(rrB) ? resolveDefaultBranch(rrB) : null
-          const defHeadB = defBranchB ? gitOut(rrB, ['rev-parse', '--verify', '--quiet', `refs/heads/${defBranchB}`]) : ''
-          const baseOk = typeof boundNow.base === 'string' && boundNow.base ? gitOut(rrB, ['rev-parse', '--verify', '--quiet', `${boundNow.base}^{commit}`]) : ''
-          baseVerified = Boolean(defHeadB && baseOk && isAncestor(rrB, boundNow.base, defHeadB))
-          basis = !rrB || !existsSync(rrB) ? 'repo_unavailable' : !defHeadB ? 'def_head_unresolved' : !baseOk ? 'base_unresolvable' : !baseVerified ? 'base_not_ancestor' : null
-          if (!baseVerified) { reasons.push(`round_delivery_bootstrap_base_stale:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'base_stale', basis, baseVerified: false }); allFound = false; continue }
+        const M = boundNow.evidence && typeof boundNow.evidence.commit === 'string' ? boundNow.evidence.commit : null
+        if (!roots) { perRepo.push({ repo: rk, code: 'bound', evidenceVerified: false, baseVerified: false, ...(M ? { evidenceCommit: M } : {}) }); continue }
+        const rrB = roots[rk]
+        const repoOk = Boolean(rrB && existsSync(rrB))
+        const defBranchB = repoOk ? resolveDefaultBranch(rrB) : null
+        const defHeadB = defBranchB ? gitOut(rrB, ['rev-parse', '--verify', '--quiet', `refs/heads/${defBranchB}`]) : ''
+        // ④ 交付证据提交
+        if (!M) { reasons.push(`round_delivery_bootstrap_evidence_missing:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'evidence_missing', evidenceVerified: false }); allFound = false; continue }
+        if (!repoOk || !defHeadB) { reasons.push(`round_delivery_bootstrap_evidence_unresolvable:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'evidence_unresolvable', basis: !repoOk ? 'repo_unavailable' : 'def_head_unresolved', evidenceCommit: M, evidenceVerified: false }); allFound = false; continue }
+        const mOk = gitOut(rrB, ['rev-parse', '--verify', '--quiet', `${M}^{commit}`])
+        if (!mOk) { reasons.push(`round_delivery_bootstrap_evidence_unresolvable:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'evidence_unresolvable', basis: 'commit_not_found', evidenceCommit: M, evidenceVerified: false }); allFound = false; continue }
+        if (!isAncestor(rrB, M, defHeadB)) { reasons.push(`round_delivery_bootstrap_evidence_stale:${c.id}@${rk}:not_in_default_branch`); perRepo.push({ repo: rk, code: 'evidence_stale', basis: 'not_in_default_branch', evidenceCommit: M, evidenceVerified: false }); allFound = false; continue }
+        // ⑤ 仓库基线：分支记录 base 为集成分支 tip 祖先
+        const tipB = gitOut(rrB, ['rev-parse', '--verify', '--quiet', `refs/heads/${recB.name}`])
+        const baseOk = typeof recB.base === 'string' && recB.base ? gitOut(rrB, ['rev-parse', '--verify', '--quiet', `${recB.base}^{commit}`]) : ''
+        const baseVerified = Boolean(tipB && baseOk && isAncestor(rrB, recB.base, tipB))
+        if (!baseVerified) {
+          const basis = !baseOk ? 'base_unresolvable' : !tipB ? 'branch_missing' : 'base_not_ancestor'
+          reasons.push(`round_delivery_bootstrap_base_stale:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'base_stale', basis, baseVerified: false, evidenceCommit: M, evidenceVerified: true }); allFound = false; continue
         }
-        perRepo.push({ repo: rk, code: 'bound', ...(baseVerified === null ? { baseVerified: false } : { baseVerified: true }) })
+        // ⑥ 文件面存活性（与 master-cli evaluateLiveness 同源共享模块）
+        const ev = readDeliveryEvidence(specBase, c.dir, rrB)
+        if (ev.corrupted || ev.kind === null) { reasons.push(`round_delivery_bootstrap_evidence_dead:${c.id}@${rk}:manifest_missing`); perRepo.push({ repo: rk, code: 'evidence_dead', basis: 'manifest_missing', baseVerified: true, evidenceCommit: M, evidenceVerified: false }); allFound = false; continue }
+        if (ev.roundBound !== own.deliveryRoundId) { reasons.push(`round_delivery_bootstrap_stale:${c.id}@${rk}:evidence_round_unbound`); perRepo.push({ repo: rk, code: 'stale', basis: 'evidence_round_unbound', baseVerified: true, evidenceCommit: M, evidenceVerified: false }); allFound = false; continue }
+        // r10 审查返修 P1-2（视角 A）：交付证据提交 MUST 承载全部交付文件面——liveness 对「M 无该文件」按演进放行，
+        // attest 候选（grep 回退最近提交）可选出 init 等不承载任何交付的旧提交为 evidence.commit（独立复现 r10-repro-attest-init.log）
+        const notCarried = ev.files.find((fp) => !ev.deleted.includes(fp) && blobId(rrB, M, fp) === null)
+        if (notCarried) { reasons.push(`round_delivery_bootstrap_evidence_dead:${c.id}@${rk}:evidence_not_carried:${notCarried}`); perRepo.push({ repo: rk, code: 'evidence_dead', basis: `evidence_not_carried:${notCarried}`, baseVerified: true, evidenceCommit: M, evidenceVerified: false }); allFound = false; continue }
+        const live = evaluateLiveness({ specBase, childDir: c.dir, evidenceCommit: M, repoRoot: rrB, defHead: defHeadB, evidence: ev })
+        if (!live.ok) { reasons.push(`round_delivery_bootstrap_evidence_dead:${c.id}@${rk}:${live.reason}`); perRepo.push({ repo: rk, code: 'evidence_dead', basis: live.reason, baseVerified: true, evidenceCommit: M, evidenceVerified: false, liveness: live }); allFound = false; continue }
+        perRepo.push({ repo: rk, code: 'bound', baseVerified: true, evidenceVerified: true, evidenceCommit: M, liveness: { ok: true, reason: null, warnings: live.warnings || [] } })
       }
       entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: repoKeysB, bootstrap: true, found: allFound, perRepo })
       continue

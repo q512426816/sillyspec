@@ -9,6 +9,7 @@ import { spawnSync, spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import { submitApprovedPending } from '../src/master-manifest.js'
 import { applyApproved } from '../src/master-apply.js'
@@ -38,6 +39,7 @@ function commitTo(R, branch, files, message) {
   try {
     git(R, ['read-tree', tip], { env })
     for (const [p, c] of Object.entries(files)) {
+      if (c === null) { git(R, ['update-index', '--force-remove', p], { env, allowFail: true }); continue }
       const blob = git(R, ['hash-object', '-w', '--stdin'], { input: c }).stdout.trim()
       git(R, ['update-index', '--add', '--cacheinfo', `100644,${blob},${p}`], { env })
     }
@@ -696,22 +698,15 @@ test('r8 P0 当前轮次交付证据：r2 签发未 apply → 合入门/幂等/�
 })
 
 test('r8 当前轮次交付证据边界：bootstrapDirect/baseBindings、childRepos 不可解析、空交付、可选子包、跨仓、无账本', async () => {
-  // bootstrapDirect 子包：不要求 integrated，以 baseBindings 在场为证据
+  // bootstrapDirect 子包：不要求 integrated，以 baseBindings 在场为证据（r10：夹具改真实生产写者——branch create 产 evidence.commit 绑定，禁止手造绑定字段）
   {
-    const f = await fixture()
+    const f = await bootstrapFixture({ evidence: 'change-patch' })
     try {
-      const mr = join(f.pDir, 'master-repos.json')
-      writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos: { 'c-1': ['main'] } }))
-      const mbPath = join(f.pDir, 'master-branch.json')
-      const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
-      mb.branches[0].integrated = [] // 自举不经集成分支
-      mb.branches[0].baseBindings = [{ childId: 'c-1', base: f.base, deliveryRoundId: f.round.deliveryRoundId, at: 'x' }] // r8 审查返修 P2-A：绑定须携带当前轮次
-      writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-      let r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
+      let r = bootCri(f)
       assert.equal(r.ok, true, JSON.stringify(r.reasons))
-      mb.branches[0].baseBindings = []
-      writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-      r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
+      assert.equal(bootEntry(r).perRepo[0].evidenceVerified, true, '有 roots：evidence.commit 可达 + 文件面存活')
+      const mb = f.readMb(); mb.branches.find((x) => x.repo === 'main').baseBindings = []; f.writeMb(mb)
+      r = bootCri(f)
       assert.equal(r.ok, false)
       assert.ok(r.reasons.some((x) => x.startsWith('round_delivery_bootstrap_unbound:c-1')), JSON.stringify(r.reasons))
     } finally { f.cleanup() }
@@ -802,40 +797,41 @@ test('r8 当前轮次交付证据边界：bootstrapDirect/baseBindings、childRe
 
 // ── r8 独立对抗审查返修（task-44）：3×P2 + P3 先红后绿 ──
 
-test('r8 审查返修 P2-A：bootstrapDirect 自举证据须绑定当前轮次——baseBindings 轮次失配/缺字段 → round_delivery_bootstrap_stale 拒（合入门/归档门/drop）', async () => {
-  const f = await fixture()
+test('r8 审查返修 P2-A → r10 真实写者重写：bootstrapDirect 自举证据须绑定当前轮次——子包重开 r2 后旧绑定 stale 拒（CRI / drop --force）；r2 收口产物 + 真实 --rebind 放行', async () => {
+  const f = await bootstrapFixture({ evidence: 'change-patch' })
   try {
-    const mr = join(f.pDir, 'master-repos.json')
-    writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos: { 'c-1': ['main'] } }))
-    const mbPath = join(f.pDir, 'master-branch.json')
-    const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
-    mb.branches[0].integrated = []
-    // 真实绑定形态（branch create --rebind 写入）：携带 deliveryRoundId
-    mb.branches[0].baseBindings = [{ childId: 'c-1', base: f.base, deliveryRoundId: f.round.deliveryRoundId, at: 'x' }]
-    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-    let r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
-    assert.equal(r.ok, true, JSON.stringify(r.reasons))
-    // 子包重开 r2（自举子包不经集成分支，r2 未直合 main）→ 绑定仍是 r1 → 失配拒
-    const r2 = await issueR2WithoutApply(f)
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
-    assert.equal(r.ok, false)
-    assert.ok(r.reasons.includes(`round_delivery_bootstrap_stale:c-1@main`), JSON.stringify(r.reasons)) // r9：码带 @<repo> 段（逐归属仓）
-    const v = f.verify()
-    assert.equal(v.ok, false); assert.ok(v.reasons.some((x) => x.startsWith('round_delivery_bootstrap_stale:')), v.reasons.join(';'))
-    const { verifyJointBeforeArchive } = await import('../src/master-status.js')
-    assert.equal(verifyJointBeforeArchive({ specBase: f.specBase, parentId: f.parentId, changeDir: f.pDir }).ok, false)
-    const dr = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: f.parentId, repoKeys: ['main'] })
-    assert.equal(dr.ok, false, '自举轮次未绑定当前轮次 → drop 拒')
-    // 绑定缺 deliveryRoundId（历史无字段绑定）→ 同样拒（提示 rebind）
-    mb.branches[0].baseBindings = [{ childId: 'c-1', base: f.base, at: 'x' }]
-    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
-    assert.equal(r.ok, false); assert.ok(r.reasons.some((x) => x.startsWith('round_delivery_bootstrap_stale:c-1')), r.reasons.join(';')) // r9：码带 @<repo> 段（逐归属仓）
-    // rebind 到当前轮次 → 放行
-    mb.branches[0].baseBindings = [{ childId: 'c-1', base: f.base, deliveryRoundId: r2.deliveryRoundId, at: 'x' }]
-    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
-    assert.equal(r.ok, true, JSON.stringify(r.reasons))
+    let cri = bootCri(f)
+    assert.equal(cri.ok, true, cri.reasons.join(';'))
+    // 集成分支上一个来源不明提交（分支 state pending：drop 普通拒、--force 进当前轮次交付证据过滤器）
+    const rogue = commitTo(f.R, f.BR, { 'rogue.txt': 'r\n' }, 'manual commit on integration branch')
+    { const mb = f.readMb(); mb.branches.find((x) => x.repo === 'main').tip = rogue; f.writeMb(mb) }
+    // 子包重开 r2（自举子包尚未重新收口/rebind）→ 绑定仍 r1 → stale（CRI 与 drop --force 同源拒）
+    const { invalidateChildDeliveryRound, issueChildDeliveryRound } = await import('../src/master-status.js')
+    invalidateChildDeliveryRound({ childDir: f.archivedDir, specBase: f.specBase, project: P, parentId: f.parentId, childId: 'c-1' })
+    const r2 = issueChildDeliveryRound({ childDir: f.archivedDir, specBase: f.specBase, project: P, parentId: f.parentId, childId: 'c-1' })
+    cri = bootCri(f)
+    assert.equal(cri.ok, false)
+    assert.ok(cri.reasons.includes('round_delivery_bootstrap_stale:c-1@main'), cri.reasons.join(';'))
+    const dr = await dropBranch({ cwd: f.R, specBase: f.specBase, parentId: f.parentId, repoKeys: ['main'], force: true })
+    assert.equal(dr.ok, false, '自举轮次未绑定当前轮次 → drop --force 拒')
+    assert.ok(dr.refused.some((x) => x.code === 'delivery_round_unintegrated' && (x.reasons || []).some((r) => r.startsWith('round_delivery_bootstrap_stale:c-1@main'))), JSON.stringify(dr.refused))
+    // r2 真实收口：r2 交付提交 M2 直合 main + change-patch（roundBound=r2, head=M2）→ sync-main（集成分支重放到新 main 之上，
+    // 满足 --rebind 前置 defHead ⊆ tip）→ 真实写者 --rebind（defHead 推进 → applied：绑定全部重算）
+    const M2 = commitTo(f.R, 'main', { 'boot.txt': 'boot r2\n' }, `deliver c-1 r2（change ${f.childDirName}）`)
+    const pp = join(f.archivedDir, 'change-patch.json'); const patch = JSON.parse(readFileSync(pp, 'utf8'))
+    patch.deliveryRoundId = r2.deliveryRoundId; patch.head = M2
+    writeFileSync(pp, JSON.stringify(patch))
+    const sm = await syncMain({ cwd: f.R, specBase: f.specBase, parentId: f.parentId, repoKeys: ['main'] })
+    assert.equal(sm.ok, true, JSON.stringify(sm.errors))
+    const rb = runCli(f.R, ['master', 'branch', 'create', '--change', f.parentId, '--rebind', '--json'])
+    assert.equal(rb.status, 0, rb.stdout + rb.stderr)
+    assert.equal(rb.json.ok, true, JSON.stringify(rb.json.errors))
+    const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+    assert.equal(b.deliveryRoundId, r2.deliveryRoundId, 'rebind 写入当前轮次绑定')
+    assert.equal(b.evidence.commit, M2); assert.equal(b.evidence.by, 'change-patch-head')
+    cri = bootCri(f)
+    assert.equal(cri.ok, true, cri.reasons.join(';'))
+    assert.equal(bootEntry(cri).perRepo[0].evidenceCommit, M2)
   } finally { f.cleanup() }
 })
 
@@ -1105,74 +1101,58 @@ test('r9 unmanaged 处置：载体在链 + 额外来源不明提交 → 合入�
   } finally { f.cleanup() }
 })
 
-// ── r9（D-036@v1 / FR-18 ③）：bootstrapDirect 逐归属仓核验——独立复现 r9-repro P1（绑定放 main 仓记录、子包归属 other → 汇总匹配放行）──
+// ── r9（D-036@v1 / FR-18 ③）→ r10（D-040@v1 / FR-19 ①）重写：bootstrapDirect 逐归属仓核验——夹具由真实生产写者生成，禁止手造绑定字段 ──
+// 独立复现 r9-repro P1（绑定放 main 仓记录、子包归属 other → 汇总匹配放行）；r10 修正：绑定结构以生产写者为准（evidence.commit，无 base 字段）
 
-/** 自举形态夹具改造：bootstrapDirect 登记子包 + 清空 integrated + 逐仓写 baseBindings。 */
-function toBootstrap(f, { childRepos, bindingsByRepo }) {
-  const mr = join(f.pDir, 'master-repos.json')
-  writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos }))
-  const mbPath = join(f.pDir, 'master-branch.json')
-  const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
-  for (const b of mb.branches) { b.integrated = []; b.baseBindings = bindingsByRepo[b.repo] || [] }
-  writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-  return { mr, mbPath }
-}
-
-test('r9 bootstrap 逐归属仓：绑定在非归属仓 → unbound 拒（合入门/mergeToMain 同源，归属仓零推进）；挪到归属仓放行；base 非默认分支 HEAD 祖先 → base_stale；缺映射 → repo_unresolved', async () => {
-  const f = await fixture({ withOther: true })
+test('r9/r10 bootstrap 逐归属仓（真实写者）：归属声明指向无绑定仓 → unbound 拒（mergeToMain 同源零推进）；指回真实绑定仓放行；分支记录 base 脱链 → base_stale；缺映射 → repo_unresolved；多归属仓部分无绑定逐仓拒', async () => {
+  const f = await bootstrapFixture({ evidence: 'change-patch', withOther: true })
   try {
-    const round = f.round.deliveryRoundId
-    // ① 错误仓：c-1 归属 other，绑定放在 main 仓分支记录
-    const { mbPath } = toBootstrap(f, { childRepos: { 'c-1': ['other'] }, bindingsByRepo: { main: [{ childId: 'c-1', base: f.base, deliveryRoundId: round, at: 'x' }] } })
-    let r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
-    assert.equal(r.ok, false, '绑定在非归属仓不得跨仓汇总匹配')
-    assert.ok(r.reasons.includes(`round_delivery_bootstrap_unbound:c-1@other`), r.reasons.join(';'))
-    const v = f.verify()
-    assert.equal(v.ok, false); assert.ok(v.reasons.some((x) => x.startsWith('round_delivery_bootstrap_unbound:c-1@other')), v.reasons.join(';'))
-    const before2 = mainOf(f.R2)
+    const mr = join(f.pDir, 'master-repos.json')
+    const savedMr = readFileSync(mr, 'utf8')
+    const mainRec = () => f.readMb().branches.find((b) => b.repo === 'main')
+    assert.ok(mainRec().baseBindings.some((b) => b.childId === 'c-1' && b.evidence?.commit === f.M), '真实写者绑定在 main 记录')
+    // ① 错误仓：归属声明改为 other（真实绑定只在 main）→ other 记录在场但无绑定 → unbound@other
+    writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos: { 'c-1': ['other'] } }))
+    let cri = bootCri(f)
+    assert.equal(cri.ok, false, '绑定在非归属仓不得跨仓汇总匹配')
+    assert.ok(cri.reasons.includes(`round_delivery_bootstrap_unbound:c-1@other`), cri.reasons.join(';'))
+    const otherBefore = out(f.R2, ['rev-parse', 'main'])
     const m = await mergeToMain({ cwd: f.R, specBase: f.specBase, parentId: f.parentId, repoKeys: ['other'] })
     assert.equal(m.ok, false); assert.equal(m.errors[0].code, 'merge_joint_invalid')
-    assert.equal(mainOf(f.R2), before2, '归属仓 other 的 main 零推进')
-    // ② 绑定挪到归属仓 other（base=other 仓首提交 base2，是 other 默认分支 HEAD 祖先）→ 放行
-    const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
-    mb.branches.find((b) => b.repo === 'main').baseBindings = []
-    mb.branches.find((b) => b.repo === 'other').baseBindings = [{ childId: 'c-1', base: f.base2, deliveryRoundId: round, at: 'x' }]
-    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
-    assert.equal(r.ok, true, r.reasons.join(';'))
-    const e = r.entries.find((x) => x.childId === 'c-1')
-    assert.equal(e.found, true); assert.equal(e.perRepo?.[0]?.baseVerified, true, '有 roots：归属仓 base 可达且为默认分支 HEAD 祖先')
-    // ③ base 失效：绑定 base 指向不在 other 默认分支祖先链上的孤儿提交 → 有 roots 拒 base_stale；无 roots 不拒但标 baseVerified:false
-    const orphan = git(f.R2, ['commit-tree', `${f.base2}^{tree}`, '-p', f.base2], { input: 'orphan base\n' }).stdout.trim()
-    mb.branches.find((b) => b.repo === 'other').baseBindings = [{ childId: 'c-1', base: orphan, deliveryRoundId: round, at: 'x' }]
-    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
-    assert.equal(r.ok, false); assert.ok(r.reasons.includes(`round_delivery_bootstrap_base_stale:c-1@other`), r.reasons.join(';'))
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
-    assert.equal(r.ok, true, '纯读无 roots：不拒但显式标注未核验')
-    assert.equal(r.entries.find((x) => x.childId === 'c-1').perRepo?.[0]?.baseVerified, false)
+    assert.ok(m.errors[0].reasons.some((r) => r.startsWith('round_delivery_bootstrap_unbound:c-1@other')), JSON.stringify(m.errors[0].reasons))
+    assert.equal(out(f.R2, ['rev-parse', 'main']), otherBefore, '归属仓 other 的 main 零推进')
+    // ② 归属声明指回真实绑定仓 → 放行（evidenceCommit/liveness 在场）
+    writeFileSync(mr, savedMr)
+    cri = bootCri(f)
+    assert.equal(cri.ok, true, cri.reasons.join(';'))
+    const e = bootEntry(cri)
+    assert.equal(e.perRepo[0].code, 'bound'); assert.equal(e.perRepo[0].evidenceCommit, f.M); assert.equal(e.perRepo[0].liveness.ok, true)
+    // ③ 分支记录 base 脱链（分支重建到孤儿提交）→ 有 roots 拒 base_stale；无 roots 标 baseVerified:false 不拒
+    const orphan = git(f.R, ['commit-tree', `${f.base}^{tree}`, '-p', f.base], { input: 'orphan base\n' }).stdout.trim()
+    const savedBase = mainRec().base
+    {
+      const mb = f.readMb(); mb.branches.find((b) => b.repo === 'main').base = orphan; f.writeMb(mb)
+    }
+    cri = bootCri(f)
+    assert.equal(cri.ok, false); assert.ok(cri.reasons.includes(`round_delivery_bootstrap_base_stale:c-1@main`), cri.reasons.join(';'))
+    const bare = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
+    assert.equal(bare.ok, true, '纯读无 roots：不拒但显式标注')
+    assert.equal(bootEntry(bare).perRepo[0].evidenceVerified, false)
+    {
+      const mb = f.readMb(); mb.branches.find((b) => b.repo === 'main').base = savedBase; f.writeMb(mb)
+    }
     // ④ childRepos 缺映射 → repo_unresolved（自举子包归属必须可解析）
-    const mr = join(f.pDir, 'master-repos.json')
     writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos: {} }))
-    r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
-    assert.equal(r.ok, false); assert.ok(r.reasons.includes('round_delivery_repo_unresolved:c-1'), r.reasons.join(';'))
+    cri = bootCri(f)
+    assert.equal(cri.ok, false); assert.ok(cri.reasons.includes('round_delivery_repo_unresolved:c-1'), cri.reasons.join(';'))
+    // ⑤ 多归属仓逐仓：c-1 归属 [main, other]，真实绑定只在 main → other 仓 unbound 拒；收敛回单仓 → 放行
+    writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos: { 'c-1': ['main', 'other'] } }))
+    cri = bootCri(f)
+    assert.equal(cri.ok, false); assert.ok(cri.reasons.includes(`round_delivery_bootstrap_unbound:c-1@other`), cri.reasons.join(';'))
+    assert.equal(bootEntry(cri).perRepo.length, 2, '逐仓核验条目')
+    writeFileSync(mr, savedMr)
+    assert.equal(bootCri(f).ok, true)
   } finally { f.cleanup() }
-  // ⑤ 多归属仓逐仓：c-1 归属 [main, other]，绑定只在 main → other 仓 unbound 拒；两仓都绑 → 放行
-  {
-    const f = await fixture({ withOther: true })
-    try {
-      const round = f.round.deliveryRoundId
-      const { mbPath } = toBootstrap(f, { childRepos: { 'c-1': ['main', 'other'] }, bindingsByRepo: { main: [{ childId: 'c-1', base: f.base, deliveryRoundId: round, at: 'x' }] } })
-      let r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
-      assert.equal(r.ok, false); assert.ok(r.reasons.includes(`round_delivery_bootstrap_unbound:c-1@other`), r.reasons.join(';'))
-      const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
-      mb.branches.find((b) => b.repo === 'other').baseBindings = [{ childId: 'c-1', base: f.base2, deliveryRoundId: round, at: 'x' }]
-      writeFileSync(mbPath, JSON.stringify(mb, null, 2))
-      r = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
-      assert.equal(r.ok, true, r.reasons.join(';'))
-      assert.equal(r.entries.find((x) => x.childId === 'c-1').perRepo.length, 2, '逐仓核验条目')
-    } finally { f.cleanup() }
-  }
 })
 
 // ── r9 独立对抗审查返修（task-49，两视角 A/B）：P0 squash 锚回退伪造 / P1 replayEmpty 死角 / P2 tombstone 未重映射 ──
@@ -1298,5 +1278,282 @@ test('r9 复审 P3：targetTip 在链时 sync-main 锚取 targetTip（与 assess
     const a = assessBranchDelivery({ repoRoot: f.R, rec: mbOf(f).branches[0], specBase: f.specBase })
     assert.equal(a.unmanaged.length, 1, `重放后的 X' 仍列 unmanaged（审计痕保留）：${JSON.stringify(a.unmanaged)}`)
     assert.equal(out(f.R, ['show', `${f.BR}:y.txt`]), 'y')
+  } finally { f.cleanup() }
+})
+
+// ── r10（D-040@v1 / FR-19）：bootstrap 证据核验统一生产契约——夹具一律真实生产写者（branch create / --attest-child）生成，禁止手造绑定字段 ──
+// 独立复现 .runtime/logs/r10-repro-platform.log：真实账本 binding 仅 {childId, deliveryRoundId, evidence:{commit,by,source}}，r9 CRI 读 binding.base 恒拒。
+
+const CLI = fileURLToPath(new URL('../src/index.js', import.meta.url))
+function runCli(cwd, args) {
+  const r = spawnSync(process.execPath, [CLI, '--dir', cwd, ...args], { cwd, encoding: 'utf8', timeout: 120000, env: { ...process.env, SILLYSPEC_SESSION_ID: 'r10-gate', SILLYHUB_MCP_URL: '', SILLYHUB_MCP_TOKEN: '' } })
+  let json = null
+  try { json = JSON.parse(r.stdout || '') } catch { /* 保留 stdout 观察 */ }
+  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', json }
+}
+
+/**
+ * bootstrap 真实写者夹具：父包 + 归档轻量子包 delivered + 子包直合 main 的交付提交 M + 文件面证据（真实形态 change-patch / apply-manifest）
+ * → 真实 CLI `branch create`（computeCandidateBindings → evaluateBindingEvidence）产出生产契约 binding。
+ */
+async function bootstrapFixture({ evidence = 'change-patch', withOther = false, advanceMain = false } = {}) {
+  const T = mkdtempSync(join(tmpdir(), 'r10-boot-'))
+  const R = join(T, 'repo')
+  spawnSync('git', ['init', '-q', '-b', 'main', R], { encoding: 'utf8' })
+  git(R, ['config', 'user.email', 't@t']); git(R, ['config', 'user.name', 't']); git(R, ['config', 'core.autocrlf', 'false'])
+  writeFileSync(join(R, 'f.txt'), 'v0\n'); git(R, ['add', '.']); git(R, ['commit', '-qm', 'base'])
+  const base = out(R, ['rev-parse', 'HEAD'])
+  const specBase = join(R, '.sillyspec')
+  mkdirSync(specBase, { recursive: true })
+  let R2 = null
+  if (withOther) {
+    R2 = join(T, 'repo-other')
+    spawnSync('git', ['init', '-q', '-b', 'main', R2], { encoding: 'utf8' })
+    git(R2, ['config', 'user.email', 't@t']); git(R2, ['config', 'user.name', 't']); git(R2, ['config', 'core.autocrlf', 'false'])
+    writeFileSync(join(R2, 'o.txt'), 'v0\n'); git(R2, ['add', '.']); git(R2, ['commit', '-qm', 'base'])
+    writeFileSync(join(specBase, 'local.yaml'), `project: ${P}\nrepos:\n  other: ${R2.replace(/\\/g, '/')}\n`)
+  }
+  parentSeq++
+  const parentId = `2026-12-20-r10-boot-parent-${parentSeq}`
+  const childDirName = `2026-12-20-r10-boot-child-${parentSeq}`
+  const m = manifestWithChildren(P, parentId, 1, [childDirName])
+  const digest = computeManifestDigest(m)
+  const payload = { project: P, parentId, revision: 1, digest, manifest: m, approval: { project: P, parentId, questionId: `dq-r1-${digest.slice(0, 8)}`, revision: 1, digest, answerRef: 'u-answer' }, expectedRevision: 0, specBase }
+  const sub = await submitApprovedPending(payload)
+  assert.equal(sub.ok, true, JSON.stringify(sub))
+  const ap = await applyApproved(m, payload.approval, 0, { specBase })
+  assert.equal(ap.ok, true, JSON.stringify(ap.conflicts || ap))
+  writeParentQaReview(specBase, parentId)
+  const { round, archivedDir } = makeDeliveredLightweightChild(specBase, parentId, childDirName, 'c-1')
+  // 子包直合 main（bootstrap 形态——不经集成分支）
+  const files = { 'boot.txt': 'boot r1\n', 'boot2.txt': 'b2\n' }
+  const M = commitTo(R, 'main', files, `deliver c-1（bootstrap direct，change ${childDirName}）`)
+  assert.equal(out(R, ['rev-parse', 'main']), M)
+  if (evidence === 'change-patch') {
+    writeFileSync(join(archivedDir, 'change-patch.json'), JSON.stringify({ change: childDirName, repo: 'main', baseline: base, head: M, files: Object.keys(files), totals: {}, deliveryRoundId: round.deliveryRoundId, savedAt: 'x' }, null, 2))
+  } else {
+    rmSync(join(archivedDir, 'change-patch.json'))
+    const sha = (p) => createHash('sha256').update(git(R, ['show', `${M}:${p}`], { extra: { encoding: 'buffer' } }).stdout).digest('hex')
+    writeFileSync(join(archivedDir, 'apply-manifest.json'), JSON.stringify({ schemaVersion: 1, change: childDirName, appliedAt: new Date().toISOString(), baseHash: base, branch: 'main', branchTip: M, files: Object.keys(files).map((p) => ({ path: p, sha256: sha(p) })), deleted: [], deliveryRoundId: round.deliveryRoundId }, null, 2))
+  }
+  const pDir = join(specBase, 'changes', parentId)
+  // advanceMain：branch create 前默认分支再推进无关提交 → 分支记录 base 晚于交付提交 M（真实 T1/T2「交付晚于 base 之后建分支」镜像）
+  // advanceMain 推进时同时演进交付文件 boot.txt（h≠M → 触达 baseline 比对：base 无 boot.txt → file_absent_at_baseline，演进放行）
+  if (advanceMain) commitTo(R, 'main', { 'unrelated.txt': 'u\n', 'boot.txt': 'boot r1 evolved\n' }, 'unrelated main commit')
+  writeFileSync(join(pDir, 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: P, parentId, bootstrapDirect: ['c-1'], childRepos: { 'c-1': ['main'] } }, null, 2))
+  const createResult = runCli(R, ['master', 'branch', 'create', '--change', parentId, '--json'])
+  // 真实联验落盘 joint（合入门 ⑧ 在 joint 有效时才执行——mergeToMain 同源断言需要有效 joint 作前提）
+  writeJointReport(specBase, parentId, { project: P })
+  const accept = await collectAndAcceptJoint({ specBase, cwd: R, parentId, project: P })
+  const mbPath = join(pDir, 'master-branch.json')
+  const readMb = () => JSON.parse(readFileSync(mbPath, 'utf8'))
+  const writeMb = (mb) => writeFileSync(mbPath, JSON.stringify(mb, null, 2))
+  return { T, R, R2, base, specBase, parentId, pDir, childDirName, archivedDir, round, M, files, createResult, accept, mbPath, readMb, writeMb, BR: `sillyspec/master/${parentId}`, cleanup: () => rmSync(T, { recursive: true, force: true }) }
+}
+
+const bootCri = (f) => verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir, cwd: f.R })
+const bootEntry = (cri) => cri.entries.find((e) => e.childId === 'c-1')
+
+test('r10 bootstrap 生产契约（D-040）：真实写者三条路径（change-patch / apply-manifest / attest）产出的绑定 CRI 放行且 entries 含 evidenceCommit/liveness；交付晚于 base 放行', async () => {
+  // ① change-patch-head 路径
+  {
+    const f = await bootstrapFixture({ evidence: 'change-patch' })
+    try {
+      assert.equal(f.createResult.status, 0, f.createResult.stdout + f.createResult.stderr)
+      assert.equal(f.createResult.json.ok, true, JSON.stringify(f.createResult.json.errors))
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(b, '真实写者产出绑定')
+      assert.ok(b.childId === 'c-1' && typeof b.deliveryRoundId === 'string' && typeof b.evidence?.commit === 'string', '生产契约：{childId, deliveryRoundId, evidence.commit}（热修 bc8f595c 起另带 base=绑定时刻默认分支 HEAD 信息字段）')
+      assert.equal(b.evidence.by, 'change-patch-head'); assert.equal(b.evidence.commit, f.M)
+      let cri = bootCri(f)
+      assert.equal(cri.ok, true, '真实写者绑定须放行：' + cri.reasons.join(';'))
+      let e = bootEntry(cri)
+      assert.equal(e.found, true)
+      assert.equal(e.perRepo[0].code, 'bound'); assert.equal(e.perRepo[0].evidenceVerified, true)
+      assert.equal(e.perRepo[0].evidenceCommit, f.M)
+      assert.equal(e.perRepo[0].liveness.ok, true)
+      // stage review gap ①：HEAD==M 存活 → 无 warning；旧名 liveness_base_unknown 已退役（演进形态的拆名钉见下方 advanceMain 段）
+      assert.deepEqual(e.perRepo[0].liveness.warnings, [])
+      // r10 调和（D-040@v2）：CRI 不消费 binding.base——删掉/伪造 base 均 bound（仓库基线只取分支记录 rec.base）
+      {
+        const mb = f.readMb(); const rec = mb.branches.find((x) => x.repo === 'main'); const saved = JSON.stringify(rec.baseBindings)
+        rec.baseBindings = rec.baseBindings.map((x) => { const y = JSON.parse(JSON.stringify(x)); delete y.base; return y })
+        f.writeMb(mb)
+        assert.equal(bootCri(f).ok, true, '无 base 的真实写者绑定仍 bound：' + bootCri(f).reasons.join(';'))
+        rec.baseBindings = rec.baseBindings.map((x) => ({ ...x, base: '0'.repeat(40) }))
+        f.writeMb(mb)
+        assert.equal(bootCri(f).ok, true, 'bogus base 亦 bound（CRI 不读 binding.base）：' + bootCri(f).reasons.join(';'))
+        rec.baseBindings = JSON.parse(saved); f.writeMb(mb)
+      }
+      // 交付提交早于仓库 base 的镜像形态（真实 T1/T2：main 推进后才建集成分支）——不要求 M 早于/晚于 base，只要求各自可达
+      const g = await bootstrapFixture({ evidence: 'change-patch', advanceMain: true })
+      try {
+        const rec = g.readMb().branches.find((x) => x.repo === 'main')
+        assert.notEqual(rec.base, g.M, 'base 晚于交付提交')
+        assert.equal(git(g.R, ['merge-base', '--is-ancestor', g.M, rec.base]).status, 0)
+        const cri2 = bootCri(g)
+        assert.equal(cri2.ok, true, '交付提交早于仓库 base 须放行：' + cri2.reasons.join(';'))
+        // stage review gap ①：warning 拆名钉——交付文件在 main 演进（h≠M）∧ baseline 无该文件 → file_absent_at_baseline（非盲区）；baseline 可解析 → 无 baseline_unresolvable
+        const lv = bootEntry(cri2).perRepo[0].liveness
+        assert.equal(lv.ok, true)
+        assert.ok(lv.warnings.includes('file_absent_at_baseline'), JSON.stringify(lv))
+        assert.equal(lv.warnings.includes('baseline_unresolvable'), false)
+        assert.equal(lv.warnings.includes('liveness_base_unknown'), false, '旧名退役')
+      } finally { g.cleanup() }
+    } finally { f.cleanup() }
+  }
+  // ② manifest+content 路径
+  {
+    const f = await bootstrapFixture({ evidence: 'apply-manifest' })
+    try {
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.equal(b?.evidence.by, 'manifest+content'); assert.equal(b.evidence.commit, f.M)
+      const cri = bootCri(f)
+      assert.equal(cri.ok, true, cri.reasons.join(';'))
+      assert.equal(bootEntry(cri).perRepo[0].evidenceCommit, f.M)
+    } finally { f.cleanup() }
+  }
+  // ③ attest 路径（受控确认 token）
+  {
+    const f = await bootstrapFixture({ evidence: 'change-patch' })
+    try {
+      // 先清掉自动绑定，走 --attest-child 两段式
+      const mb = f.readMb(); mb.branches.find((x) => x.repo === 'main').baseBindings = []; f.writeMb(mb)
+      const a1 = runCli(f.R, ['master', 'branch', 'create', '--change', f.parentId, '--rebind', '--attest-child', 'c-1', '--json'])
+      assert.equal(a1.status, 0, a1.stdout + a1.stderr)
+      const attest = a1.json.attest || a1.json.attestFlow
+      assert.ok(attest && attest.wait === 'delivery-attest', 'attest 两段式首段 wait：' + a1.stdout.slice(0, 400))
+      const token = `approve:delivery-attest:c-1:${String(attest.evidenceDigest).slice(0, 8)}`
+      const a2 = runCli(f.R, ['master', 'branch', 'create', '--change', f.parentId, '--rebind', '--attest-child', 'c-1', '--attest-answer', token, '--json'])
+      assert.equal(a2.status, 0, a2.stdout + a2.stderr)
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.equal(b?.evidence.by, 'user-attest'); assert.equal(b.evidence.commit, f.M)
+      const cri = bootCri(f)
+      assert.equal(cri.ok, true, cri.reasons.join(';'))
+    } finally { f.cleanup() }
+  }
+})
+
+test('r10 bootstrap 反例矩阵（D-040）：无效/缺失 evidence、轮次变化、错误仓、历史改写（M 脱链·base 脱链·交付文件 revert）、文件面缺失/损坏 → 精确码拒；无 roots 显式标注', async () => {
+  const f = await bootstrapFixture({ evidence: 'change-patch', withOther: true })
+  try {
+    const expectReason = (cri, r) => { assert.equal(cri.ok, false, '应拒：' + r); assert.ok(cri.reasons.includes(r), `${r} ∉ ${JSON.stringify(cri.reasons)}`) }
+    // 基线：真实写者绑定放行
+    assert.equal(bootCri(f).ok, true, bootCri(f).reasons.join(';'))
+    // ① evidence 缺字段 → evidence_missing
+    {
+      const mb = f.readMb(); const rec = mb.branches.find((x) => x.repo === 'main'); const b = rec.baseBindings.find((x) => x.childId === 'c-1'); const saved = JSON.stringify(b)
+      delete b.evidence; f.writeMb(mb)
+      expectReason(bootCri(f), 'round_delivery_bootstrap_evidence_missing:c-1@main')
+      rec.baseBindings = rec.baseBindings.map((x) => (x.childId === 'c-1' ? JSON.parse(saved) : x)); f.writeMb(mb)
+    }
+    // ② commit 指不存在对象 → evidence_unresolvable
+    {
+      const mb = f.readMb(); const rec = mb.branches.find((x) => x.repo === 'main'); const b = rec.baseBindings.find((x) => x.childId === 'c-1'); const saved = b.evidence.commit
+      b.evidence.commit = '0'.repeat(40); f.writeMb(mb)
+      expectReason(bootCri(f), 'round_delivery_bootstrap_evidence_unresolvable:c-1@main')
+      b.evidence.commit = saved; f.writeMb(mb)
+    }
+    // ③ main 改写使 M 脱链（reset 到 base）→ evidence_stale:not_in_default_branch
+    {
+      const head = out(f.R, ['rev-parse', 'main'])
+      git(f.R, ['update-ref', 'refs/heads/main', f.base, head])
+      expectReason(bootCri(f), 'round_delivery_bootstrap_evidence_stale:c-1@main:not_in_default_branch')
+      git(f.R, ['update-ref', 'refs/heads/main', head, f.base])
+    }
+    // ④ 集成分支记录 base 脱链（分支重建到孤儿提交）→ base_stale
+    {
+      const orphan = git(f.R, ['commit-tree', `${f.base}^{tree}`, '-p', f.base], { input: 'orphan base\n' }).stdout.trim()
+      const mb = f.readMb(); const rec = mb.branches.find((x) => x.repo === 'main'); const saved = rec.base
+      rec.base = orphan; f.writeMb(mb)
+      expectReason(bootCri(f), 'round_delivery_bootstrap_base_stale:c-1@main')
+      rec.base = saved; f.writeMb(mb)
+    }
+    // ⑤ 文件面 roundBound 旧轮次 → stale:evidence_round_unbound
+    {
+      const pp = join(f.archivedDir, 'change-patch.json'); const saved = readFileSync(pp, 'utf8')
+      const p = JSON.parse(saved); p.deliveryRoundId = 'r0-stale00'; writeFileSync(pp, JSON.stringify(p))
+      expectReason(bootCri(f), 'round_delivery_bootstrap_stale:c-1@main:evidence_round_unbound')
+      writeFileSync(pp, saved)
+    }
+    // ⑥ 交付文件在 main 被 revert（删除）→ evidence_dead:delivery_deleted
+    {
+      const head = out(f.R, ['rev-parse', 'main'])
+      commitTo(f.R, 'main', { 'boot.txt': null }, 'revert boot.txt on main')
+      expectReason(bootCri(f), 'round_delivery_bootstrap_evidence_dead:c-1@main:delivery_deleted:boot.txt')
+      git(f.R, ['update-ref', 'refs/heads/main', head])
+    }
+    // ⑦ 文件面缺失（change-patch 被清）/ 损坏 → evidence_dead:manifest_missing
+    {
+      const pp = join(f.archivedDir, 'change-patch.json'); const saved = readFileSync(pp, 'utf8')
+      rmSync(pp)
+      expectReason(bootCri(f), 'round_delivery_bootstrap_evidence_dead:c-1@main:manifest_missing')
+      writeFileSync(pp, '{bad')
+      expectReason(bootCri(f), 'round_delivery_bootstrap_evidence_dead:c-1@main:manifest_missing')
+      writeFileSync(pp, saved)
+    }
+    // ⑧ 错误仓：归属声明改为 other（绑定只在 main）→ other 记录缺绑定 → unbound@other；还原 → 放行
+    {
+      const mr = join(f.pDir, 'master-repos.json'); const saved = readFileSync(mr, 'utf8')
+      writeFileSync(mr, JSON.stringify({ schemaVersion: 1, project: P, parentId: f.parentId, bootstrapDirect: ['c-1'], childRepos: { 'c-1': ['other'] } }))
+      const cri = bootCri(f)
+      assert.equal(cri.ok, false)
+      assert.ok(cri.reasons.some((r) => r.startsWith('round_delivery_bootstrap_unbound:c-1@other') || r.startsWith('round_delivery_branch_missing:c-1@other')), JSON.stringify(cri.reasons))
+      writeFileSync(mr, saved)
+      assert.equal(bootCri(f).ok, true, '还原归属声明后放行：' + bootCri(f).reasons.join(';'))
+    }
+    // ⑨ 无 roots 纯读：不拒但显式标注
+    {
+      const bare = verifyCurrentRoundIntegrated({ specBase: f.specBase, parentId: f.parentId, parentDir: f.pDir })
+      assert.equal(bare.ok, true, bare.reasons.join(';'))
+      assert.equal(bootEntry(bare).perRepo[0].evidenceVerified, false)
+    }
+    // ⑩ 绑定轮次 ≠ 当前轮次（子包重开 r2——最后执行，不还原）→ stale（既有）
+    {
+      const { invalidateChildDeliveryRound, issueChildDeliveryRound } = await import('../src/master-status.js')
+      invalidateChildDeliveryRound({ childDir: f.archivedDir, specBase: f.specBase, project: P, parentId: f.parentId, childId: 'c-1' })
+      issueChildDeliveryRound({ childDir: f.archivedDir, specBase: f.specBase, project: P, parentId: f.parentId, childId: 'c-1' })
+      expectReason(bootCri(f), 'round_delivery_bootstrap_stale:c-1@main')
+    }
+  } finally { f.cleanup() }
+})
+
+test('r10 审查返修 P1-2（视角 A）：交付证据提交不承载文件面（attest 候选可选出 init 等旧提交）→ evidence_dead:evidence_not_carried 拒；attest 候选 live 判定排除不承载提交', async () => {
+  const f = await bootstrapFixture({ evidence: 'change-patch' })
+  try {
+    assert.equal(bootCri(f).ok, true, bootCri(f).reasons.join(';'))
+    const mainRec = () => f.readMb().branches.find((x) => x.repo === 'main')
+    const saved = JSON.stringify(mainRec().baseBindings)
+    // ① M 改为 base（init 提交——不承载 boot.txt/boot2.txt，但是默认分支祖先）：liveness 对「M 无该文件」按演进放行 → 须由 CRI 承载条件拦
+    {
+      const mb = f.readMb(); mb.branches.find((x) => x.repo === 'main').baseBindings = mb.branches.find((x) => x.repo === 'main').baseBindings.map((b) => ({ ...b, evidence: { ...b.evidence, commit: f.base } })); f.writeMb(mb)
+      const cri = bootCri(f)
+      assert.equal(cri.ok, false, '不承载交付文件面的提交不得作为交付证据')
+      assert.ok(cri.reasons.includes('round_delivery_bootstrap_evidence_dead:c-1@main:evidence_not_carried:boot.txt'), cri.reasons.join(';'))
+      const e = bootEntry(cri)
+      assert.equal(e.perRepo[0].code, 'evidence_dead'); assert.equal(e.perRepo[0].evidenceVerified, false)
+    }
+    { const mb = f.readMb(); mb.branches.find((x) => x.repo === 'main').baseBindings = JSON.parse(saved); f.writeMb(mb) }
+    assert.equal(bootCri(f).ok, true, '还原后放行：' + bootCri(f).reasons.join(';'))
+    // ② attest 候选 live 判定：清绑定 → main squash 改写（同树、message 不含子包目录）→ --attest-child 候选须全部 live.ok=false（init 不承载；M 脱链）
+    {
+      const head = out(f.R, ['rev-parse', 'main'])
+      git(f.R, ['update-ref', 'refs/heads/main', f.base, head])
+      commitTo(f.R, 'main', f.files, 'squash: misc', f.base)
+      const mp = out(f.R, ['rev-parse', 'main'])
+      const mb = f.readMb(); mb.branches.find((x) => x.repo === 'main').baseBindings = []; f.writeMb(mb)
+      const a1 = runCli(f.R, ['master', 'branch', 'create', '--change', f.parentId, '--rebind', '--attest-child', 'c-1', '--json'])
+      const attest = a1.json?.attest || a1.json?.attestFlow
+      assert.ok(attest && Array.isArray(attest.candidates), 'attest 候选在场：' + a1.stdout.slice(0, 300))
+      const notCarried = attest.candidates.filter((c) => c.commit === f.base)
+      assert.ok(notCarried.length >= 1, 'init 在候选集（grep 回退最近提交）：' + JSON.stringify(attest.candidates.map((c) => c.commit.slice(0, 8))))
+      for (const c of notCarried) assert.equal(c.liveness.ok, false, '不承载交付文件面的候选 live.ok 须为 false：' + JSON.stringify(c))
+      assert.ok(notCarried.every((c) => c.liveness.issues.some((i) => i.startsWith('evidence_not_carried'))), JSON.stringify(notCarried.map((c) => c.liveness)))
+      const token = `approve:delivery-attest:c-1:${String(attest.evidenceDigest).slice(0, 8)}`
+      const a2 = runCli(f.R, ['master', 'branch', 'create', '--change', f.parentId, '--rebind', '--attest-child', 'c-1', '--attest-answer', token, '--json'])
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(!b || b.evidence.commit !== f.base, 'attest 不得选中不承载交付文件面的提交：' + JSON.stringify(b))
+      void mp; void head
+    }
   } finally { f.cleanup() }
 })

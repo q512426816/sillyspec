@@ -5,7 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, chmodSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync, spawn } from 'node:child_process'
@@ -74,7 +74,7 @@ function writeQaRegistration(specBase, changeName, runId) {
 const sha256File = (p) => createHash('sha256').update(readFileSync(p)).digest('hex')
 const refOf = (specBase, abs) => ({ path: relative(specBase, abs).replace(/\\/g, '/'), sha256: sha256File(abs) })
 
-function writeParent(repo, children = [C1], dependencies = []) {
+function writeParent(repo, children = [C1], dependencies = [], { bootstrapDirect = [] } = {}) {
   const dir = join(repo.specBase, 'changes', PARENT)
   mkdirSync(join(dir, 'approvals'), { recursive: true })
   const master = {
@@ -82,7 +82,7 @@ function writeParent(repo, children = [C1], dependencies = []) {
     active: {
       project: PROJECT, parentId: PARENT, revision: 1, digest: DIGEST, approvalRef: 'approvals/r1.json',
       items: children.map((c) => ({ id: `i-${c.id}`, sourceRef: `sr-${c.id}`, acceptance: '验收', disposition: 'split-child', targetChildId: c.id })),
-      children: children.map((c) => ({ id: c.id, dir: c.dir, required: true, responsibility: '责任', acceptanceRefs: [`i-${c.id}`] })),
+      children: children.map((c) => ({ id: c.id, dir: c.dir, required: c.required !== false, responsibility: '责任', acceptanceRefs: [`i-${c.id}`] })),
       dependencies, contracts: [],
     },
     pending: null, intent: null, history: [],
@@ -96,7 +96,7 @@ function writeParent(repo, children = [C1], dependencies = []) {
   writeFileSync(join(dir, 'design.md'), '# 设计文档（Design）— E2E 父包\n')
   // r8 D-032：子包仓归属登记（verifyCurrentRoundIntegrated 按其核验当前轮次 integrated；E2E-A 随后覆盖为含 bootstrapDirect 的版本）
   const childRepos = {}; for (const c of children) childRepos[c.id] = ['main']
-  writeFileSync(join(dir, 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: PROJECT, parentId: PARENT, bootstrapDirect: [], childRepos }, null, 2))
+  writeFileSync(join(dir, 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: PROJECT, parentId: PARENT, bootstrapDirect, childRepos }, null, 2))
   writeQaRegistration(repo.specBase, PARENT, 'review-2026-12-10-000001')
   writeFileSync(join(dir, 'joint-acceptance-report.md'), jointReportMd(PARENT, 1, master.active.digest, children.filter((c) => c !== C2 || true).map((c) => ({ childId: c.id, deliveryRoundId: ROUND }))))
   return dir
@@ -166,7 +166,7 @@ function jointJson(repo, { mainHead, tip, extraRepoSha = null, mainHeadSilly = n
     parentQaRef: qa.relPath, parentQaSha256: sha256File(qa.abs),
     acceptanceReportRefs: [report],
     childDeliveries,
-    verdict: { ok: true, status: 'accepted', requiredChildren: children.length, deliveredChildren: children.length, checkedAt: new Date().toISOString() },
+    verdict: { ok: true, status: 'accepted', requiredChildren: children.filter((c) => c.required !== false).length, deliveredChildren: children.length, checkedAt: new Date().toISOString() },
     childDeliveryRounds: children.map((c) => ({ childId: c.id, deliveryRoundId: round })),
     evidenceRefs: [{ path: qa.relPath, sha256: sha256File(qa.abs) }, report, ...childDeliveries.flatMap((d) => d.evidenceRefs)],
   }
@@ -1337,4 +1337,104 @@ test('r9 真实 CLI：集成分支被改写（载体脱链）→ 重联验后 me
       assert.equal(gitStrict(repo.cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR}`]), rogue, '集成分支未删')
     } finally { cleanup(repo) }
   }
+})
+
+
+// ── r10（D-040@v1 / D-041@v1 / FR-19）：真实 CLI——bootstrap 真实写者 × 联验/合入；兄弟承载 × revert/cancel 兄弟 × 真实 apply 出路；main 改写 ──
+
+test('r10 真实 CLI ①：bootstrap 子包直合 main（apply-manifest 真实指纹）→ branch create 真实写者产 evidence.commit 绑定 → CRI ok → 联验 → merge-to-main 放行；main 改写使 M 脱链 → evidence_stale 拒', async () => {
+  const repo = initRepo('t2-e2e-r10-boot-')
+  try {
+    writeParent(repo, [C1], [], { bootstrapDirect: [C1.id] })
+    await writeChild(repo, C1)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    // 子包交付直合 main（bootstrap 形态）+ 归档目录 apply-manifest（roundBound=当前轮次、files sha256 真算）
+    const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', C1.dir, 'master-ownership.json'), 'utf8'))
+    writeFileSync(join(repo.cwd, 'boot.txt'), 'boot r1\n'); gitStrict(repo.cwd, ['add', 'boot.txt']); gitStrict(repo.cwd, ['commit', '-qm', `deliver ${C1.id}（bootstrap direct）`])
+    const M = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    const sha = (pth) => createHash('sha256').update(spawnSync('git', ['-C', repo.cwd, 'show', `${M}:${pth}`]).stdout).digest('hex')
+    writeFileSync(join(repo.specBase, 'changes', C1.dir, 'apply-manifest.json'), JSON.stringify({ schemaVersion: 1, change: C1.dir, appliedAt: new Date().toISOString(), baseHash: base, branch: 'main', branchTip: M, files: [{ path: 'boot.txt', sha256: sha('boot.txt') }], deleted: [], deliveryRoundId: own.deliveryRoundId }, null, 2))
+    // 真实写者：branch create（computeCandidateBindings → evaluateBindingEvidence manifest+content）
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, JSON.stringify(r.json.errors))
+    const b = r.json.branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === C1.id)
+    assert.ok(b && b.evidence && b.evidence.commit === M, '生产契约绑定：' + JSON.stringify(b))
+    assert.equal(b.evidence.by, 'manifest+content') // 热修 bc8f595c 起绑定另带 base 信息字段（r10 D-040@v2：CRI 不消费）
+    // CRI 放行 + 联验 + merge-to-main 放行
+    jointJson(repo, { mainHead: M, tip: M })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr, 'bootstrap 真实写者绑定不得被误拒')
+    assert.equal(r.json.ok, true, JSON.stringify(r.json.errors)); assert.equal(r.json.merged[0].status, 'merged')
+    // 历史改写：main reset 到 base 后 squash 改写（同树新提交 M′，message 不含子包目录；M 脱链）→ 重联验（joint 重锚）
+    // → CRI evidence_stale:not_in_default_branch → merge 拒零推进
+    gitStrict(repo.cwd, ['update-ref', 'refs/heads/main', base, gitStrict(repo.cwd, ['rev-parse', 'main'])])
+    writeFileSync(join(repo.cwd, 'boot.txt'), 'boot r1\n'); gitStrict(repo.cwd, ['add', 'boot.txt']); gitStrict(repo.cwd, ['commit', '-qm', 'squash: misc'])
+    const Mp = gitStrict(repo.cwd, ['rev-parse', 'main'])
+    assert.notEqual(Mp, M)
+    jointJson(repo, { mainHead: Mp, tip: M })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 1, r.stdout)
+    assert.equal(r.json.errors[0].code, 'merge_joint_invalid')
+    assert.ok(r.json.errors[0].reasons.some((x) => x === `round_delivery_bootstrap_evidence_stale:${C1.id}@main:not_in_default_branch`), JSON.stringify(r.json.errors[0].reasons))
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', 'main']), Mp, '零推进')
+    // 出路（apply-manifest 形态，r10 审查返修 P2-1）：`--rebind` 前置 rebind_requires_sync_main 不可达（sync-main 对 base 脱链 fail-closed）；
+    // 普通 `branch create`（复用路径）→ revalidateExistingBinding 对 apply-manifest 重扫指纹定位 M′ → 重绑 → CRI 放行
+    r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--rebind', '--json'])
+    assert.ok(r.json.ok === false && r.json.errors?.some((e) => e.code === 'rebind_requires_sync_main'), '--rebind 对 main 改写形态前置不满足（如实）：' + r.stdout.slice(0, 200))
+    r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, JSON.stringify(r.json.errors))
+    const b2 = r.json.branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === C1.id)
+    assert.equal(b2?.evidence?.commit, Mp, 'apply-manifest 指纹重定位到 M′（squash 后内容承载提交）')
+    jointJson(repo, { mainHead: Mp, tip: M })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr, '重绑后放行：' + r.stdout.slice(0, 300))
+    assert.equal(r.json.ok, true, JSON.stringify(r.json.errors))
+  } finally { cleanup(repo) }
+})
+
+test('r10 真实 CLI ②：兄弟子包承载 A r2 内容 → apply 拒 same_content_no_carrier 零写 → revert-child 兄弟 → A 真实 apply 落 V2 → cancel 兄弟 → 重联验 → 合入含 V2 → 归档门放行', async () => {
+  const repo = initRepo('t2-e2e-r10-formb-')
+  try {
+    writeParent(repo, [C1, { ...C2, required: false }])
+    await writeChild(repo, C1); await writeChild(repo, C2)
+    const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+    let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const wtA = makeChildWorktree(repo, C1, base, { edit: null })
+    writeFileSync(join(wtA, 'shared.txt'), 'V1\n'); gitStrict(wtA, ['add', '-A']); gitStrict(wtA, ['commit', '-qm', 'A delivers V1'])
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+    const X1 = r.json.commit
+    // 兄弟 B 基于 X1 交付 V2（同文件）
+    const wtB = makeChildWorktree(repo, C2, X1, { edit: null })
+    writeFileSync(join(wtB, 'shared.txt'), 'V2\n'); gitStrict(wtB, ['add', '-A']); gitStrict(wtB, ['commit', '-qm', 'B delivers V2'])
+    r = runCli(repo, ['worktree', 'apply', C2.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+    // A 签 r2 = V2（与 tip 同内容——内容由 B 承载）→ 拒 same_content_no_carrier 零写
+    await writeChild(repo, C1, { round: 'r2-abcdef22' })
+    writeFileSync(join(wtA, 'shared.txt'), 'V2\n'); gitStrict(wtA, ['add', '-A']); gitStrict(wtA, ['commit', '-qm', 'A r2 = V2'])
+    const tipBefore = gitStrict(repo.cwd, ['rev-parse', BR])
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.json.ok, false); assert.equal(r.json.error, 'same_content_no_carrier', r.stdout)
+    assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), tipBefore, '零写')
+    // revert-child B（真实 CLI）→ 分支回 V1 → A 再 apply → 真实落 V2
+    r = runCli(repo, ['master', 'branch', 'revert-child', '--change', PARENT, '--child', C2.id, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr, 'revert-child B')
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:shared.txt`]), 'V1')
+    r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true); assert.equal(r.json.noop, undefined)
+    assert.equal(gitStrict(repo.cwd, ['show', `${BR}:shared.txt`]), 'V2', 'A r2 经真实 apply 落地')
+    // cancel-child B（可选）→ 重联验（只列 A r2）→ 合入含 V2 → 归档门放行
+    r = runCli(repo, ['master', 'cancel-child', C2.dir, '--change', PARENT, '--reason', 'optional sibling cancelled', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr, 'cancel-child B：' + r.stdout)
+    jointJson(repo, { mainHead: base, tip: gitStrict(repo.cwd, ['rev-parse', BR]), round: 'r2-abcdef22', children: [C1] })
+    r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.json.merged[0].status, 'merged')
+    assert.equal(gitStrict(repo.cwd, ['show', 'HEAD:shared.txt']), 'V2', 'main 含 A r2 交付（不再静默丢失）')
+    const { verifyJointBeforeArchive } = await import('../src/master-status.js')
+    const arch = verifyJointBeforeArchive({ specBase: repo.specBase, parentId: PARENT, changeDir: join(repo.specBase, 'changes', PARENT), ctx: { cwd: repo.cwd } })
+    assert.equal(arch.ok, true, arch.reasons.join(';'))
+  } finally { cleanup(repo) }
 })

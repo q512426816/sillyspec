@@ -428,7 +428,7 @@ test('--attest-child：仅 bootstrapDirect / 候选定位 + 证明材料 / 无 t
   } finally { cleanup(repo) }
 })
 
-test('自举绑定 base 字段 × 合入门回环：create 写出的绑定过 verifyCurrentRoundIntegrated；存量无 base 绑定经复用重验回填（2026-12-20-bootstrap-binding-base-field）', async () => {
+test('自举绑定 base 字段 × 合入门回环：create 写出的绑定过 verifyCurrentRoundIntegrated；存量无 base 绑定仍 bound（r10 D-040@v2：CRI 不消费 base）并经复用重验回填（2026-12-20-bootstrap-binding-base-field × r10 调和）', async () => {
   const { verifyCurrentRoundIntegrated } = await import('../src/master-branch-ops.js')
   const { computeManifestDigest } = await import('../src/delivery-canonical.js')
   const { repo, A, M, u } = setupBasic()
@@ -446,15 +446,27 @@ test('自举绑定 base 字段 × 合入门回环：create 写出的绑定过 ve
     assert.equal(v.ok, true, JSON.stringify(v.reasons))
     const entry = v.entries.find((e) => e.childId === 'u')
     assert.equal(entry.perRepo[0].code, 'bound', JSON.stringify(entry))
-    // 存量形态（本修复前 CLI 写出的无 base 绑定）：合入门 fail-closed base_stale
+    // r10 调和（D-040@v2）：binding.base 为信息字段（绑定时刻默认分支 HEAD），CRI 不消费——存量无 base 绑定仍 bound
+    // （核验以 evidence.commit 可达 + 分支记录 rec.base + 文件面 liveness 为准；r9「缺 base 恒拒」在 r10 由统一生产契约关闭）
     const mbPath = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
     const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
+    const savedBinding = JSON.stringify(mb.branches[0].baseBindings[0])
     delete mb.branches[0].baseBindings[0].base
     writeFileSync(mbPath, JSON.stringify(mb, null, 2))
     v = verifyCurrentRoundIntegrated({ specBase: repo.specBase, parentId: PARENT, repoRoots: { main: repo.cwd } })
+    assert.equal(v.ok, true, '无 base 的存量绑定经 evidence.commit/rec.base/liveness 核验仍 bound：' + JSON.stringify(v.reasons))
+    assert.equal(v.entries.find((e) => e.childId === 'u').perRepo[0].code, 'bound')
+    // 真正的 fail-closed 面：evidence 缺失 → evidence_missing（bogus base 亦不影响——CRI 不读它）
+    mb.branches[0].baseBindings[0] = { ...JSON.parse(savedBinding), base: '0'.repeat(40) }
+    delete mb.branches[0].baseBindings[0].evidence
+    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
+    v = verifyCurrentRoundIntegrated({ specBase: repo.specBase, parentId: PARENT, repoRoots: { main: repo.cwd } })
     assert.equal(v.ok, false)
-    assert.ok(v.reasons.includes('round_delivery_bootstrap_base_stale:u@main'), JSON.stringify(v.reasons))
-    assert.equal(v.entries.find((e) => e.childId === 'u').perRepo[0].code, 'base_stale')
+    assert.ok(v.reasons.includes('round_delivery_bootstrap_evidence_missing:u@main'), JSON.stringify(v.reasons))
+    // 还原为无 base 形态：复用路径（branch create 再跑）轻量重验通过 → 回填 base = 当前默认分支 HEAD（热修行为保留）
+    mb.branches[0].baseBindings[0] = JSON.parse(savedBinding)
+    delete mb.branches[0].baseBindings[0].base
+    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
     // 复用路径（branch create 再跑）：轻量重验通过 → 回填 base = 当前默认分支 HEAD
     const r2 = runCliJson(repo, ['master', 'branch', 'create', '--change', PARENT])
     assert.equal(r2.json.ok, true, r2.stderr + r2.stdout)
