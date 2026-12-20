@@ -146,12 +146,18 @@ test('⑤ e2e 键未配置：评审缺席分支与改前一致（任务书+exit 
     writeFileSync(join(base, 'tasks.md'), '---\nauthor: fixture\n---\n\n# 任务注册表（Tasks）\n\n- [x] task-01: 交付文档面（e2e 夹具）\n')
     mkdirSync(join(cwd, 'docs'), { recursive: true }); writeFileSync(join(cwd, 'docs', 'note.md'), '# n\n')
     writeFileSync(join(cwd, 'ev.txt'), 'ev\n')
-    run(['add', 'ev.txt', 'docs/note.md']); run(['commit', '-q', '-m', `docs (${cn}) (task-01)`])
+    // 交付提交消息须满足哨兵证据规则「<变更名> task-NN」结构化配对（变更名与 token 同一段内相邻）——
+    // 2026-12-21-inline-e2e-fixture-task-token：原 `docs (${cn}) (task-01)` 两段分离被判「带 token 未配对」，
+    // flow done 中断于 ledger（tasks 全勾零证据）走不到评审缺席分支。
+    run(['add', 'ev.txt', 'docs/note.md']); run(['commit', '-q', '-m', `docs (${cn} task-01)`])
     const s = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'done', '--acceptance', 'skip', '--change', cn], { cwd, encoding: 'utf8', timeout: 300_000, env })
     const out = s.stdout + s.stderr
     assert.ok(s.status !== 0, '必评面停评审 exit 1')
     assert.match(out, /评审任务书如下，任务书原样复制给子代理/, '原版派发纪律横幅（逐字一致）')
-    assert.match(out, /独立评审任务书/, '任务书在场')
+    // 2026-12-21-inline-e2e-fixture-task-token（用户裁决）：thin 评审自 2026-12-04-review-pipeline-tiers
+    // 三档化——L1 标题「轻量快评任务书（L1）」（flow-review.js renderQuickReviewTaskbook）、L2 仍
+    // 「独立评审任务书」；本夹具 design 四问实质作答触发 L1。断言意图「任务书在场」不变，兼容两档标题。
+    assert.match(out, /轻量快评任务书（L1）|独立评审任务书/, '任务书在场（thin L1 快评 / L2 独立评审两档标题）')
     assert.ok(!out.includes('平台单调用'), '键未配置零 inline 尝试（零回归）')
     assert.ok(!out.includes('🛰️'), '无平台心跳输出')
   } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }) }
