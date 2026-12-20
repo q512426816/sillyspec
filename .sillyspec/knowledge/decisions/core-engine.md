@@ -1369,3 +1369,12 @@ supersedes：D-007@v1
 锚点：src/run/complete-handlers.js:1256
 最近确认：151bd597
 理由：1) 新轮次整体失效旧冻结态：冻结面漂移重评、评审重新派发、新轮次重新登记三条产生新轮次的路径统一接入 invalidateReviewEvidence（旧快照/冻结标记/已冻结收据同生命周期）；登记前防御性清理残留冻结态。2) 冻结收据重用前验证轮次身份：冻结标记增加 patch_sha256，重用条件升级为评审摘要/dispatch_id/补丁摘要三要素与当前确认快照、当前冻结面一致；不一致隔离旧收据后重新合成冻结（不变轮次恢复仍不重写，e2e28 语义保留）。3) 受管锁内终写顺序（P1-1）：verifyAndExecuteProtectedArchive 增加 finalizeEvidence，全部注销点（not_managed 快路径/自愈、child 锁内、parent 锁内）一律先终裁后注销——终裁失败抛 archive_finalize_failed 保持 change active 不发布终态；外层自愈分支冗余终裁移除（锁内已做）；恢复轮 resume 后在共同路径终裁成功再注销。4) 恢复暂存一致（P1-2）：早退分支恢复补标 archive/events done 后按 changes.doc_tracking 同口径重暂存归档目录（archiveNarrowedGitAdd 幂等短路），最终暂存内容与完成状态一致；platform/never 语义保留。5) 新增回归：新轮次重新冻结（旧收据隔离/新收据引用新补丁与新评审摘要/冻结标记三要素指向新轮次）、repo 模式恢复暂存逐字一致、platform 模式恢复不暂存 changes 面、受管子包终裁失败不注销/恢复后注销（master-evidence 真实守卫夹具）。正常用户操作次数不增加。
+
+## D-core-engine-109@v1 2026-12-20-bootstrap-binding-base-field——只改 `src/master-cli.js` 四处 + 单测：① `evaluateBindingEvidence` 两条绑定写入（manifest+conte
+状态：implemented
+变更：2026-12-20-bootstrap-binding-base-field
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-20-bootstrap-binding-base-field/design.md
+文件：src/master-cli.js, test/master-cli-branch.test.mjs
+最近确认：723daf070999121793bcb38c8c7ee31cc7d5220a
+理由：只改 `src/master-cli.js` 四处 + 单测：① `evaluateBindingEvidence` 两条绑定写入（manifest+content / change-patch-head）补 `base: defHead`；② `computeAttestFlow` 的 user-attest 绑定补 `base: defHead`；③ `revalidateExistingBinding` 对存量无 `base` 的绑定在重验通过时回填 `base: defHead`（新增局部 `withBase`，已带 base 的原样保留）。选这个方案而不是改 T2 合入门放宽校验：合入门按「绑定 base 为默认分支 HEAD 祖先」判 stale 是 D-032/D-033 的证据契约（绑定随 base 推进而失效），放宽会让 bootstrap 子包在 main 改写后仍放行；缺的是 T1 写入侧字段，补齐即与合入门契约对齐。真实缺陷来源：MASTER `2026-12-16-master-subchange-orchestration` 首次真实走到「第 0 批自举子包 + merge-to-main」，被 `round_delivery_bootstrap_base_stale`（P1/T1/T2）挡住；T2 E2E 只覆盖 integrated 子包。
