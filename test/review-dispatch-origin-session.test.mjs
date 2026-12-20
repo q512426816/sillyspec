@@ -3,8 +3,9 @@
  *
  * 主仓跨仓契约（multi-agent-platform 2026-11-12-review-dispatch-session-display）：
  * 派发侧读 env SILLYHUB_SESSION_ID → create_mission 传 origin_session_id + origin_kind；
- * 回收成功后 best-effort 调 converge_mission 纯置位；影子链路不传；execute 路径A
- * 指令模板含 origin 指引但维持 D-004（不调 converge）。
+ * 回收成功后 best-effort 调 converge_mission 纯置位；影子链路同样传 origin
+ * （2026-12-20-shadow-review-origin-anchor D-001 推翻 2026-11-13 FR-06，objective 另加
+ * 「[影子审查] 」前缀）；execute 路径A 指令模板含 origin 指引但维持 D-004（不调 converge）。
  *
  * 覆盖：
  *   ① 厚道 create：env 非空 → createMission 收到 originSessionId/originKind='review'
@@ -14,15 +15,20 @@
  *   ⑤ 薄道 inline：传参 + 校验通过落盘后 converge
  *   ⑥ execute 路径A指令模板：env 非空含 origin 行 / env 空无该行
  *   ⑦ client：origin 成对透传 snake_case；单值不传；convergeMission 封装
+ *   ⑧ 影子 create：env 非空 → originSessionId/originKind=review 透传 + objective「[影子审查] 」前缀
+ *   ⑨ 影子 create：env 缺失 → 不传两键（零回归）
+ *   ⑩ 注释同步：review-dispatch.js 不再含「影子链路刻意不调用」表述
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   runReviewDispatch,
   runThinReviewInline,
+  dispatchShadowReview,
 } from '../src/review-dispatch.js'
 import { renderSillyHubInstruction } from '../src/dispatch/backends/sillyhub-mcp.js'
 import { SillyHubMcpClient } from '../src/sillyhub-mcp/client.js'
@@ -216,4 +222,83 @@ test('⑦ client：origin 成对透传 snake_case / 单值不传 / convergeMissi
   const [toolName, cArgs] = seen[2]
   assert.equal(toolName, 'converge_mission')
   assert.equal(cArgs.mission_id, 'm-9')
+})
+
+// ── ⑧⑨ 影子链路（2026-12-20-shadow-review-origin-anchor：推翻 2026-11-13 FR-06，
+//    影子 create 同样携带会话展示锚点；objective「[影子审查] 」前缀供会话页卡片区分）──
+
+/** 影子 mock client：记录 createMission / dispatchWorker 入参（成功路径）。 */
+function mockShadowClient() {
+  const calls = { createMission: [], dispatchWorker: [] }
+  return {
+    calls,
+    probeDaemon: async () => true,
+    createMission: async (args) => { calls.createMission.push(args); return { missionId: 'sm-1' } },
+    dispatchWorker: async (args) => { calls.dispatchWorker.push(args); return { workerId: 'sw-1', status: 'queued' } },
+    listWorkers: async () => [],
+    getWorkerResult: async () => ({}),
+  }
+}
+
+/** 影子 create fixture：specBase + S1 档位文件（.runtime/state/ceremony-tier-<change>.json）；
+ *  不写 flow-state.yaml → 形态门不命中（走既有链）。 */
+function makeShadowSpecBase() {
+  const sb = makeSpecBase()
+  mkdirSync(join(sb, '.runtime', 'state'), { recursive: true })
+  writeFileSync(
+    join(sb, '.runtime', 'state', `ceremony-tier-${CHANGE}.json`),
+    JSON.stringify({ tier: 'S1', components: {}, reasons: [], transitions: [] }),
+    'utf8',
+  )
+  return sb
+}
+
+test('⑧ 影子 create：env 非空 → originSessionId/originKind=review 透传 + objective 前缀', withEnv('sess-789', async () => {
+  const sb = makeShadowSpecBase()
+  try {
+    const client = mockShadowClient()
+    const r = await dispatchShadowReview({ mode: 'create', cwd: sb, specBase: sb, changeName: CHANGE, stage: 'brainstorm', client, probe: OK_PROBE })
+    assert.equal(r.ok, true, `影子派发应成功（${JSON.stringify(r).slice(0, 300)}）`)
+    assert.equal(r.shadow, true)
+    assert.equal(r.missionId, 'sm-1')
+    assert.equal(r.workerId, 'sw-1')
+    assert.equal(client.calls.createMission.length, 1)
+    const args = client.calls.createMission[0]
+    assert.equal(args.originSessionId, 'sess-789', '影子链路同样透传 originSessionId（D-001 推翻 FR-06）')
+    assert.equal(args.originKind, 'review', '影子 kind 复用 review（平台不新增枚举）')
+    assert.equal(args.orchestrationMode, 'external')
+    // FR-02：objective「[影子审查] 」前缀（卡片名称取 objective，前缀区分影子/正式评审）
+    assert.ok(args.objective.startsWith('[影子审查] '), `objective 须以「[影子审查] 」开头（实际 ${args.objective}）`)
+    assert.ok(args.objective.includes('独立审查 design.md（stage=brainstorm'), '前缀后保留 book.objective 原文')
+    // createMission 与 dispatchWorker 的 objective 同值
+    assert.equal(client.calls.dispatchWorker.length, 1)
+    assert.equal(client.calls.dispatchWorker[0].objective, args.objective, 'dispatchWorker objective 与 createMission 同值')
+    // workerPrompt 不变：不带前缀、保留既有末尾影子说明行
+    const prompt = client.calls.dispatchWorker[0].workerPrompt
+    assert.ok(!prompt.startsWith('[影子审查]'), 'workerPrompt 不加前缀（FR-02 禁止改动）')
+    assert.ok(prompt.includes('（影子审查：本结论将由 CLI 回收到 stage-reviews-shadow/ 独立命名空间做轻/重对照记账，不影响主线任何判定。）'), 'workerPrompt 末尾影子说明行原样保留')
+    assert.equal(client.calls.dispatchWorker[0].readOnly, true)
+  } finally { rmSync(sb, { recursive: true, force: true, maxRetries: 3 }) }
+}))
+
+test('⑨ 影子 create：env 缺失 → 不传两键（零回归）', withEnv(undefined, async () => {
+  const sb = makeShadowSpecBase()
+  try {
+    const client = mockShadowClient()
+    const r = await dispatchShadowReview({ mode: 'create', cwd: sb, specBase: sb, changeName: CHANGE, stage: 'brainstorm', client, probe: OK_PROBE })
+    assert.equal(r.ok, true, `影子派发应成功（${JSON.stringify(r).slice(0, 300)}）`)
+    const args = client.calls.createMission[0]
+    assert.equal(args.originSessionId, undefined, 'env 缺失不传 originSessionId（手工终端回退现状）')
+    assert.equal(args.originKind, undefined, 'env 缺失不传 originKind')
+    assert.ok(args.objective.startsWith('[影子审查] '), 'objective 前缀与 env 无关恒在')
+  } finally { rmSync(sb, { recursive: true, force: true, maxRetries: 3 }) }
+}))
+
+test('⑩ 注释同步：review-dispatch.js 不再含「影子链路刻意不调用」表述', () => {
+  // FR-05：注释与实现不一致是万恶之源——源码结构断言钉住 D-001 后的三链路口径。
+  const src = readFileSync(fileURLToPath(new URL('../src/review-dispatch.js', import.meta.url)), 'utf8')
+  assert.ok(!src.includes('影子链路（dispatchShadowReview）刻意不调用本函数'), '旧「刻意不调用」表述须移除')
+  assert.ok(src.includes('影子链路（dispatchShadowReview）同样调用本函数'), '新「同样调用」表述在场')
+  // 影子 create 段的 createMission 确实走 originAnchorFromEnv（与注释一致）
+  assert.ok(/const origin = originAnchorFromEnv\('review'\)\s*\n\s*const mission = await client\.createMission\(\{ objective, orchestrationMode: 'external', budgetUsd: budget, \.\.\.\(origin \|\| \{\}\) \}\)/.test(src), 'dispatchShadowReview createMission 透传 origin')
 })

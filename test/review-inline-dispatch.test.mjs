@@ -175,3 +175,39 @@ test('⑥ readFlowConfig reviewInlineWaitSeconds 三态', () => {
     assert.equal(readFlowConfig(specBase).reviewInlineWaitSeconds, 0, '不可读 fail-soft 0')
   } finally { rmSync(d, { recursive: true, force: true, maxRetries: 3 }) }
 })
+
+// ── ⑦ 派发披露行格式（2026-12-20-shadow-review-origin-anchor FR-04）──────────
+//    主仓前端 review-tool-anchor.ts DISPATCH_MISSION_RE 按 tool result 文本
+//    「已派发[：:]\s*mission <uuid>」把评审卡内嵌到触发工具段下方（尾部兜底区已移除）——
+//    原披露行「已派发（mission <截 8 位>」锚不上即整卡消失。正则与主仓逐字同构。
+const DISPATCH_MISSION_RE =
+  /已派发[：:]\s*mission\s+([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/
+
+test('⑦ 派发披露行含完整 missionId 并匹配主仓锚定正则', async () => {
+  const { specBase, changeDir } = tmpChangeDir()
+  const MISSION_UUID = '3f2a9c14-7b1d-4e8a-9c06-5d2b7e4a1c88'
+  const client = {
+    createMission: async () => ({ missionId: MISSION_UUID }),
+    dispatchWorker: async () => ({ workerId: 'worker-xyz98765' }),
+    listWorkers: async () => [{ id: 'worker-xyz98765', status: 'completed' }],
+    getWorkerResult: async () => ({ answer: goodReview() }),
+  }
+  const said = []
+  try {
+    const r = await runThinReviewInline({
+      cwd: specBase, specBase, change: CHANGE, changeDir,
+      taskbookText: '⚖️ 任务书正文（夹具）',
+      waitMs: 3_000, pollIntervalMs: 10,
+      client, probe: okProbe,
+      log: (line) => said.push(String(line)),
+    })
+    assert.equal(r.ok, true, `应回收成功（实际 ${JSON.stringify(r).slice(0, 300)}）`)
+    const dispatchLine = said.find((l) => l.includes('平台评审已派发'))
+    assert.ok(dispatchLine, `披露行应在场（实际输出 ${JSON.stringify(said)}）`)
+    assert.ok(dispatchLine.includes(`已派发：mission ${MISSION_UUID}`), `披露行含完整 missionId（实际 ${dispatchLine}）`)
+    const m = DISPATCH_MISSION_RE.exec(dispatchLine)
+    assert.equal(m?.[1], MISSION_UUID, '主仓锚定正则可从披露行提取完整 uuid')
+    assert.ok(!/已派发（mission/.test(dispatchLine), '不含旧括号形态')
+    assert.ok(dispatchLine.includes('review_inline_wait'), '其余文案（review_inline_wait 标记）保持')
+  } finally { rmSync(specBase, { recursive: true, force: true, maxRetries: 3 }) }
+})

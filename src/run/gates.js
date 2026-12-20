@@ -1004,7 +1004,11 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
           });
         })
       if (shadowResult && shadowResult.ok && !shadowResult.skipped && shadowResult.missionId) {
-        console.log(`\nℹ️ 影子审查已派发（mission ${shadowResult.missionId}，只记账不阻断——回收随主线检查点 status 模式或 doctor 影子对照维度）`)
+        // 披露行格式契约（2026-12-20-shadow-review-origin-anchor FR-03）：「已派发：mission <uuid>」
+        // 形态与 index.js 厚道派发行同款——主仓前端 review-tool-anchor.ts 锚定正则按此把影子卡
+        // 内嵌到触发工具段下方；改回括号形态 / 截断 uuid 即整卡消失（尾部兜底区已移除）。
+        const workerPart = shadowResult.workerId ? ` / worker ${shadowResult.workerId}` : ''
+        console.log(`\nℹ️ 影子审查已派发：mission ${shadowResult.missionId}${workerPart}（影子对照·只记账不阻断——已挂到本会话时间线；回收随主线检查点 status 模式或 doctor 影子对照维度）`)
       }
     } catch { /* 影子链路异常吞掉（旁路数据面），绝不向主线传播 */ }
   }

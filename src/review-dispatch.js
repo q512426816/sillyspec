@@ -332,9 +332,11 @@ function writeWorkerAnswer({ runtimeRoot, stage, reviewRunId, gr }) {
  * 2026-11-12-review-dispatch-session-display 跨仓契约）。
  *
  * 读 env SILLYHUB_SESSION_ID（daemon 托管会话内注入——spawn-env.ts:244；agent-session-log.js:1130
- * 同源消费先例）。非空 → { originSessionId, originKind }（kind 由调用方给，厚道/薄道评审恒
- * 'review'）；空（手工终端 CLI / 未注入）→ null 静默不传（回退现状，平台端点空转零噪音）。
- * **影子链路（dispatchShadowReview）刻意不调用本函数**——静默对照评审不进会话页（防噪音）。
+ * 同源消费先例）。非空 → { originSessionId, originKind }（kind 由调用方给，厚道/薄道/影子
+ * 三链路恒 'review'）；空（手工终端 CLI / 未注入）→ null 静默不传（回退现状，平台端点空转零噪音）。
+ * **影子链路（dispatchShadowReview）同样调用本函数**（2026-12-20-shadow-review-origin-anchor
+ * D-001 推翻 2026-11-13 FR-06「静默不进会话页」——影子是真实消耗 token 的平台会话，用户须在
+ * 主会话可见；objective 另加「[影子审查] 」前缀供卡片区分）。
  */
 function originAnchorFromEnv(kind) {
   const v = typeof process.env.SILLYHUB_SESSION_ID === 'string'
@@ -606,7 +608,10 @@ export async function runThinReviewInline(opts = {}) {
     const mission = await cl.createMission({ objective, orchestrationMode: 'external', budgetUsd, ...(originAnchorFromEnv('review') || {}) })
     const missionId = mission && mission.missionId
     if (!missionId) return { ok: false, reason: 'create_mission 未返回 missionId' }
-    say(`🛰️ 平台评审已派发（mission ${String(missionId).slice(0, 8)}）——有界等待 ${Math.round(waitMs / 1000)}s（review_inline_wait）`)
+    // 披露行格式契约（2026-12-20-shadow-review-origin-anchor FR-04）：「已派发：mission <完整 uuid>」
+    // 与 index.js 厚道派发行同款——主仓前端 review-tool-anchor.ts 按 tool result 文本把评审卡内嵌到
+    // 触发工具段下方（原括号形态 + 截 8 位锚不上，尾部兜底区已移除即整卡消失）。
+    say(`🛰️ 平台评审已派发：mission ${missionId}——有界等待 ${Math.round(waitMs / 1000)}s（review_inline_wait）`)
     let worker = null
     try {
       worker = await cl.dispatchWorker({ missionId, objective, readOnly: true, worktreePath: cwd, workerPrompt })
@@ -997,7 +1002,12 @@ export async function dispatchShadowReview(opts = {}) {
       const changeDir = join(specBase, 'changes', changeName)
       const book = buildReviewerTaskBook({ stage, changeDir, reviewRunId: shadowRunId, channelPriority: readReviewChannelPriority(cwd), probeLines: probeLinesForThick(specBase) })
       const workerPrompt = book.workerPrompt + '\n（影子审查：本结论将由 CLI 回收到 stage-reviews-shadow/ 独立命名空间做轻/重对照记账，不影响主线任何判定。）\n'
-      const mission = await client.createMission({ objective: book.objective, orchestrationMode: 'external', budgetUsd: budget })
+      // objective「[影子审查] 」前缀（D-001）：会话页卡片名称取 objective、类型标签取 kind——
+      // kind 复用 'review' 不扩平台枚举，靠前缀与正式评审卡区分；workerPrompt 不加前缀。
+      const objective = `[影子审查] ${book.objective}`
+      // 展示锚点（env 缺失 → null 不传，回退现状；与厚道 create / 薄道 inline 同源）
+      const origin = originAnchorFromEnv('review')
+      const mission = await client.createMission({ objective, orchestrationMode: 'external', budgetUsd: budget, ...(origin || {}) })
       const missionId = mission && mission.missionId
       if (!missionId) return skip('create-mission-no-id（平台未返回 missionId）')
       const cr = createShadowRecord(specBase, changeName, {
@@ -1010,7 +1020,7 @@ export async function dispatchShadowReview(opts = {}) {
       let worker = null
       try {
         worker = await client.dispatchWorker({
-          missionId, objective: book.objective, readOnly: true,
+          missionId, objective, readOnly: true,
           worktreePath: cwd, workerPrompt,
         })
       } catch (e) {

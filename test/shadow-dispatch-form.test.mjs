@@ -112,5 +112,18 @@ section('3. FR-02 gates 挂点 await 同步（披露行退出前恒打出）')
   ok(!/\.catch\(\(\) => \{ \/\* fire-and-forget/.test(src), '孤儿 fire-and-forget .catch 形态已移除')
 }
 
+// ── 4. 披露行格式锚定（2026-12-20-shadow-review-origin-anchor FR-03）────────
+//    主仓前端 review-tool-anchor.ts 按 tool result 文本「已派发[：:]\s*mission <uuid>」把影子卡
+//    内嵌到触发工具段下方（尾部兜底区已移除，锚不上即整卡消失）——披露行格式是跨仓契约。
+section('4. 披露行格式锚定：gates.js 影子披露行含「已派发：mission ${…} / worker ${…}」且不含括号形态')
+
+{
+  const src = readFileSync(join(REPO_ROOT, 'src', 'run', 'gates.js'), 'utf8')
+  // 与主仓 DISPATCH_MISSION_RE 同构（uuid 占位用 ${shadowResult.missionId} 模板插值形态断言）
+  ok(/影子审查已派发：mission \$\{shadowResult\.missionId\}/.test(src), '披露行为「已派发：mission ${…}」冒号形态（主仓正则可匹配）')
+  ok(/\/ worker \$\{shadowResult\.workerId\}/.test(src), '披露行含「/ worker ${…}」')
+  ok(!/已派发（mission/.test(src), '披露行不含旧「已派发（mission」括号形态')
+}
+
 console.log(`\n── 结果：${pass} passed, ${fail} failed ──`)
 if (fail > 0) process.exit(1)
