@@ -165,6 +165,41 @@ async function main() {
     }
   }
 
+  // ── 写入声明预快照（2026-12-18-shared-repo-change-ownership task-01，fail-open）──
+  try {
+    if (['Write', 'Edit', 'MultiEdit'].includes(mappedTool) && parsed.tool_use_id) {
+      const wc = await import('../write-claims.js')
+      const targets = mappedTool === 'MultiEdit'
+        ? (opts.filePaths || [])
+        : (opts.filePath ? [opts.filePath] : [])
+      for (const fp of targets) {
+        const abs = path.resolve(fp)
+        const envRoot = process.env.SILLYSPEC_SPEC_ROOT
+        const specRoot = (envRoot && fs.existsSync(envRoot))
+          ? envRoot
+          : (findSpecRoot(path.dirname(abs)) || findSpecRoot(parsed.cwd || process.cwd()))
+        if (!specRoot) continue
+        const rel = path.relative(path.dirname(specRoot), abs).split(path.sep).join('/')
+        if (!rel || rel.startsWith('..') || rel.startsWith('.sillyspec/') || rel.startsWith('node_modules/') || rel.startsWith('.git/')) continue
+        wc.cleanupStaleSnapshots(specRoot)
+        let preText = ''
+        try { preText = fs.readFileSync(abs, 'utf8') } catch (e) {
+          if (e && e.code === 'ENOENT') preText = ''
+          else continue // EACCES 等读失败：不猜 pre-image，跳过采集
+        }
+        if (preText.includes('\0') || Buffer.byteLength(preText, 'utf8') > 1024 * 1024) continue
+        const pin = wc.readSessionPin({ specBase: specRoot, claimSessionId: parsed.session_id })
+        wc.savePreWriteSnapshot({
+          specBase: specRoot, sessionId: parsed.session_id, toolUseId: parsed.tool_use_id,
+          relPath: rel, preText, toolInput, changePin: pin ? pin.change : null,
+        })
+      }
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error(`[sillyspec-hook] write-claims 预快照失败（放行）: ${e && e.message}`)
+  }
+
   // 放行
   process.exit(0)
 }

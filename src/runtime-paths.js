@@ -54,6 +54,13 @@ const STATE_FAMILIES = [
   { prefix: 'scan-refresh-', ext: '.json' },
   { prefix: 'current-execute-run-id-', ext: '' },
   { prefix: 'current-stage-review-run-id-', ext: '', stages: ['brainstorm', 'plan', 'execute'] },
+  // 2026-12-18-shared-repo-change-ownership：变更归属账本家族（ownership/claims/write-claims/
+  // cli-claims/session-pin 均按 change 或 session 命名，归档后无读者——由 pruneArchivedChangeRuntime 回收）
+  { prefix: 'ownership-', ext: '.json' },
+  { prefix: 'claims-', ext: '.jsonl' },
+  { prefix: 'write-claims-', ext: '.jsonl' },
+  { prefix: 'cli-claims-', ext: '.json' },
+  { prefix: 'session-pin-', ext: '.json' },
 ]
 
 /**
@@ -78,6 +85,8 @@ export const RUNTIME_STATE_SINGLETONS = [
   // 不可再生前同步全量代价高——state/ 语义）
   'spec-manifest-cache.json',
   'sync-noise-self-heal.json',
+  // 2026-12-18-shared-repo-change-ownership：claim 提升统一权威绑定记录（全局单例）
+  'claim-bindings.json',
   'last-delta.json',
 ]
 

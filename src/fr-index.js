@@ -21,9 +21,10 @@ import { readChangeTrace, upsertFrBindings, applySupersededToEntryLines, testAnc
 import { modulePathMatches } from './modules.js'
 import { suggestDomainFromFiles, snapDomainToDictionary } from './knowledge-digest.js'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
-import { basename, dirname, join } from 'path';
+import { basename, dirname, join, relative } from 'path';
 import { execFileSync } from 'node:child_process';
 import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js';
+import { withReceipt } from './write-claims.js';
 import {
   splitKnowledgeSections,
   joinKnowledgeFile,
@@ -635,10 +636,16 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
 
   // 落盘（dirty 集=新条目域 ∪ 翻链命中域——R1 审查阻断②：漏翻链域会返回值谎报成功但盘上丢失）
   mkdirSync(frDirPath(knowledgeRoot), { recursive: true });
+  // 实际物理写入凭证（2026-12-18-shared-repo-change-ownership task-04 / T39）：域文件写入经 withReceipt
+  // 记录仓根相对路径 beforeHash/afterHash（cli-claims 台账口径，与 decision-distill/appendChangeIndexEntries 同源）
+  const receipts = [];
+  const repoRoot = dirname(dirname(knowledgeRoot));
   for (const d of dirtyDomains) {
     const stx = all.get(d);
     // 2026-11-30-knowledge-write-atomic：域文件原子写（读者不再读到半截）
-    writeAtomicSync(join(frDirPath(knowledgeRoot), `${d}.md`), joinKnowledgeFile(stx.preamble, stx.sections));
+    const target = join(frDirPath(knowledgeRoot), `${d}.md`);
+    const nextText = joinKnowledgeFile(stx.preamble, stx.sections);
+    withReceipt(target, () => { writeAtomicSync(target, nextText); return nextText }, receipts).path = relative(repoRoot, target).split('\\').join('/');
   }
   // ── 归档提升（2026-09-24-fr-test-bindings task-06，fr-test-binding §3.2）：本变更 test-trace
   //    的 FR 局部锚行随发号映射铸全局后 upsert 进活库条目机器子块（source_change+row_id 键、
@@ -677,6 +684,9 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
       makeLine: (d) => d.startsWith('auto-')
         ? `- ${d}|${d.slice(5)} → [${FR_DIR}/${d}.md](${FR_DIR}/${d}.md)`
         : `- ${d} → [${FR_DIR}/${d}.md](${FR_DIR}/${d}.md)`,
+      // INDEX 路由更新同为本模块实际物理写入（T39：凭证须含全部实际写入文件，否则 INDEX 的
+      // afterHash 停在上一个写入者——与磁盘不一致被排除出自动暂存）
+      receipts,
     });
   }
 
@@ -717,7 +727,7 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
     }
   } catch { /* 提醒 fail-open */ }
 
-  return { written, superseded, unreferenced, warnings };
+  return { written, superseded, unreferenced, warnings, receipts };
 }
 
 /**

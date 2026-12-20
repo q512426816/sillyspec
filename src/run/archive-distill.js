@@ -21,6 +21,10 @@ import { gitQuiet } from '../git-helper.js'
 export async function executeArchiveDistill({ cwd, specBase, changeName }) {
   const changeDir = join(specBase, 'changes', changeName)
   const knowledgeRoot = join(specBase, 'knowledge')
+  // 蒸馏写入凭证台账（2026-12-18-shared-repo-change-ownership task-04 / T33）：完整流程与轻量 flow done
+  // 共用 appendCliClaimReceipts 写同一 cli-claims-<change>.json（结构与归属规则一致：preStateTrusted 递归判定、
+  // writeVerified、afterHash 与磁盘比对）——归档 pathspec/蒸馏暂存只认台账可信条目，不按前缀扫描。
+  const distillReceipts = []
   let headHash = ''
   try {
     headHash = gitQuiet(cwd, ['rev-parse', '--short', 'HEAD']) || ''
@@ -28,6 +32,7 @@ export async function executeArchiveDistill({ cwd, specBase, changeName }) {
   try {
     const { distillIntoKnowledge } = await import('../decision-distill.js')
     const r = distillIntoKnowledge(changeDir, knowledgeRoot, headHash)
+    for (const x of (r && r.receipts) || []) distillReceipts.push({ ...x, source: 'decision-distill' })
     const written = Array.isArray(r && r.written) ? r.written : []
     if (written.length > 0) {
       console.log(`\n📝 决策提炼（CLI 机械执行，幂等）：${written.length} 条已写入决策知识库——`)
@@ -55,6 +60,7 @@ export async function executeArchiveDistill({ cwd, specBase, changeName }) {
     // greenfield-bootstrap：供 deliverableFiles（design 表 ∪ apply-manifest）——此前缺供致域路由
     // 退化为 design 清单单源，全泛化段时落 unmapped（R17 臂3 实证），与轻量道口径对齐。
     const fr = indexRequirements({ changeDir, knowledgeRoot, headHash, deliverableFiles: archiveDeliverableFiles(changeDir) })
+    for (const x of (fr && fr.receipts) || []) distillReceipts.push({ ...x, source: 'fr-index' })
     const frWritten = Array.isArray(fr && fr.written) ? fr.written : []
     if (fr && fr.skipped) {
       console.log(`\nℹ️  FR 索引零输出：${fr.skipped}`)
@@ -87,4 +93,10 @@ export async function executeArchiveDistill({ cwd, specBase, changeName }) {
       wf(join(changeDir, 'fr-index-skipped.md'), `# FR 索引降级死信\n\n- 时间：${new Date().toISOString()}\n- 原因：${e && e.message ? e.message : e}\n- 处置：node 重放 indexRequirements({changeDir, knowledgeRoot, headHash}) 补号后删本标记\n`)
     } catch { /* 死信写入失败不再降级（已在降级路径） */ }
   }
+  // 台账落盘（与轻量 flow done 同助手同结构；零凭证亦写——归档 epilogue 据此区分「无蒸馏产物」与「无台账」）
+  try {
+    const { appendCliClaimReceipts } = await import('../write-claims.js')
+    appendCliClaimReceipts({ specBase, change: changeName, entries: distillReceipts, repoRoot: cwd })
+    if (distillReceipts.length > 0) console.log(`\n🧾 蒸馏写入凭证入台账：${distillReceipts.length} 条（cli-claims-${changeName}.json，与轻量流程同台账）`)
+  } catch (e) { console.warn(`\n⚠️  蒸馏凭证台账写入失败（归档面将提示无归属蒸馏台账）: ${e && e.message ? e.message : e}`) }
 }

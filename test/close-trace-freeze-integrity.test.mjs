@@ -29,6 +29,19 @@ function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString().trim()
 }
 
+/**
+ * 夹具清理（2026-12-03-closeout-guidance-polish 收口阻塞修复同款，task-04 接入 ownership 后 flow done
+ * 多起后台同步子进程——Windows 下 teardown rmSync 撞「子进程退出后句柄释放延迟」抛 EPERM，把断言
+ * 全过的用例标红；主仓基线亦偶发同款）。清理失败不影响测试有效性——重试 3 次（250ms 同步间隔），
+ * 仍败仅 warn，绝不判用例失败；tmp 归 OS 清理。
+ */
+function rmFixture(p) {
+  for (let i = 0; i < 3; i++) {
+    try { rmSync(p, { recursive: true, force: true }); return } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250) }
+  }
+  try { rmSync(p, { recursive: true, force: true }) } catch (e) { console.warn('teardown 清理失败（不影响用例判定）：' + (e.code || e.message) + ' ' + p) }
+}
+
 function makeRepo() {
   const cwd = mkdtempSync(join(tmpdir(), 'ctfi-'))
   git(cwd, ['init', '-q', '-b', 'main'])
@@ -98,7 +111,7 @@ test('flow 冻结面剔除 .sillyspec/changes 子树保留 docs 交付', () => {
     assert.match(patch, /diff --git a\/\.sillyspec\/docs\/x\/modules\/setup\.md/)
     assert.doesNotMatch(patch, /\.sillyspec\/changes\//, 'patch 正文不含治理工件 diff')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 
@@ -135,7 +148,7 @@ test('工件-only 面输出空面提示不落 patch', () => {
     assert.equal(existsSync(join(archDir, archived, 'change.patch')), false, '空面不落伪完整 change.patch')
     assert.equal(existsSync(join(archDir, archived, 'change-patch.json')), false, '空面不落伪完整 change-patch.json')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 
@@ -158,7 +171,7 @@ test('孤儿提交触及交付面阻断收口（scanOrphanFace 捕获）', () =>
     assert.equal(r.commits.length, 1, '孤儿提交被捕获')
     assert.deepEqual(r.files, ['src-impl.js'], '交付文件入缺口')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 
@@ -173,7 +186,7 @@ test('patch-id 等价重复不误报（amend 残留）', () => {
     assert.equal(r.commits.length, 0, 'amend 等价残留零缺口')
     assert.equal(r.files.length, 0)
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 
@@ -193,7 +206,7 @@ test('baseline 祖先链内与治理面-only 孤儿不算缺口', () => {
     const r = scanOrphanFace(cwd, { baseline })
     assert.equal(r.commits.length, 0, '治理面-only 孤儿不入缺口（交付面完备性守卫只管交付文件）')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 
@@ -214,7 +227,7 @@ test('merge 提交自身不判但侧支成员提交经 reflog 捕获（披露边
     assert.equal(r.commits.length, 1, '侧支成员提交经 HEAD reflog 捕获')
     assert.deepEqual(r.files, ['merged.js'])
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 
@@ -262,7 +275,7 @@ test('孤儿提交触及交付面阻断收口（worktree e2e）+ --accept-orphan
     assert.equal(meta.files.includes('src/lost-impl.js'), false, '孤儿交付不入冻结面（显式接受）')
   } finally {
     try { git(cwd, ['worktree', 'remove', '--force', wtPath]) } catch { /* 已清理 */ }
-    rmSync(cwd, { recursive: true, force: true })
+    rmFixture(cwd)
   }
 })
 

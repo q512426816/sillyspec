@@ -102,6 +102,55 @@ async function main() {
   } catch (e) {
     console.error(`[sillyspec-hook] file-guard 加载失败（放行）: ${e.message}`)
   }
+
+  // ── 写入声明 claim（期望写后态校验通过才记录；新增采集逻辑 fail-open）──
+  if (isWriteLike && parsed.tool_use_id) {
+    try {
+      const wc = await import('../write-claims.js')
+      for (const filePath of targets) {
+        const abs = path.resolve(filePath)
+        const envRoot = process.env.SILLYSPEC_SPEC_ROOT
+        const specRoot = (envRoot && fs.existsSync(envRoot))
+          ? envRoot
+          : (findSpecRoot(path.dirname(abs)) || findSpecRoot(parsed.cwd || process.cwd()))
+        if (!specRoot) continue
+        const rel = path.relative(path.dirname(specRoot), abs).split(path.sep).join('/')
+        if (!rel || rel.startsWith('..') || rel.startsWith('.sillyspec/')) continue
+        wc.cleanupStaleSnapshots(specRoot)
+        const snap = wc.consumePreWriteSnapshot({
+          specBase: specRoot, sessionId: parsed.session_id, toolUseId: parsed.tool_use_id, relPath: rel,
+        })
+        if (!snap) continue
+        const derived = wc.deriveExpectedPostText({
+          toolName: parsed.tool_name, toolInput: snap.toolInput || {}, preText: snap.preText,
+        })
+        if (!derived.ok) continue
+        // 写后验证按字节身份（task-02 第四次返修第 19 条）：磁盘有损 UTF-8 时必须原始字节一致，
+        // 不同字节不得经有损解码（U+FFFD 替换）合并后通过验证；无损时维持归一文本比较（CRLF 容忍）
+        let diskBuffer = null
+        try { diskBuffer = fs.readFileSync(abs) } catch { continue }
+        if (!wc.verifyPostContent({ diskBuffer, expectedPostText: derived.expectedPostText })) {
+          console.error(`[sillyspec-hook] write-claims skipped_unverified: session=${String(parsed.session_id || '').slice(0, 12)} path=${rel}`)
+          continue
+        }
+        const changed = wc.computeChangedAnchors(snap.preText, derived.expectedPostText, rel)
+        wc.appendWriteClaim(specRoot, {
+          claimId: wc.makeClaimId({
+            sessionId: parsed.session_id, toolUseId: parsed.tool_use_id, path: rel,
+            postHash: wc.sha256Text(derived.expectedPostText),
+          }),
+          ts: Date.now(), sessionId: parsed.session_id, toolUseId: parsed.tool_use_id, path: rel,
+          preHash: wc.sha256Text(snap.preText), postHash: wc.sha256Text(derived.expectedPostText),
+          verified: true, change: snap.changePin || null, degraded: changed.degraded === true,
+          positionAmbiguous: changed.positionAmbiguous === true,
+          anchors: [...changed.addedAnchors, ...changed.removedAnchors],
+        })
+      }
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error(`[sillyspec-hook] write-claims 记录失败（放行）: ${e && e.message}`)
+    }
+  }
   process.exit(0)
 }
 

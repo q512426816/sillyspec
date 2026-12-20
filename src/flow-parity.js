@@ -20,7 +20,7 @@
  */
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { modulePathMatches } from './modules.js'
-import { join, relative } from 'node:path'
+import { join, relative, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { splitOwnVsForeignDiffFiles, commitAttributionForChange, isForeignByCommit, isOwnCommitForChange, COMMIT_LOG_ARGS, parseCommitLog } from './foreign-declared.js'
@@ -28,6 +28,13 @@ import { collectModuleMaps, normalizeMapPath } from './module-resolve.js'
 import { computeDocsDebt } from './docs-debt.js'
 import { anchorBackfillCandidate } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
+import { withReceipt } from './write-claims.js'
+import { computeOwnershipDigest, ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy } from './change-ownership.js'
+
+const toPosixPath = (p) => String(p || '').replace(/\\/g, '/')
+
+/** ownership 快照可用（传入且非 legacyFallback）才走归属口径；否则 null → 调用方旧实现。 */
+const activeOwnership = (ownership) => (ownership && ownership.legacyFallback !== true && Array.isArray(ownership.files) ? ownership : null)
 import { normalizePath } from './change-list.js'
 import { readV2SectionAnswer } from './flow-review.js'
 import { DESIGN_QUESTIONS } from './flow-draft.js'
@@ -161,6 +168,7 @@ export function motiveFromInput(input, change = '') {
 export function appendChangeIndexEntries({ specBase, modules, change, summary, date } = {}) {
   const appended = []
   const skipped = []
+  const receipts = [] // 实际物理写入凭证（2026-12-18-shared-repo-change-ownership task-04 / T39）：真实路径 beforeHash/afterHash
   const safeSummary = String(summary || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim().slice(0, 60) || '轻量变更'
   for (const m of (Array.isArray(modules) ? modules : [])) {
     try {
@@ -195,13 +203,17 @@ export function appendChangeIndexEntries({ specBase, modules, change, summary, d
       // 空节（「（表格，初始为空）」模板）：节标题后空一行再落行
       if (insertAt === segStart && !useSidecar) insertAt = Math.min(segStart + 1, segEnd)
       lines.splice(insertAt, 0, row)
-      writeFileSync(targetAbs, lines.join('\n'), 'utf8')
+      const nextText = lines.join('\n')
+      // 凭证采自实际物理写入点（withReceipt 记 beforeHash/afterHash，与业务 written 列表独立）；
+      // 仓根相对路径入账（cli-claims 台账口径：appendCliClaimReceipts 按 repoRoot 解析、与 HEAD 比对，同 decision-distill/fr-index）
+      const r = withReceipt(targetAbs, () => { writeFileSync(targetAbs, nextText, 'utf8'); return nextText }, receipts)
+      r.path = relative(dirname(specBase), targetAbs).split('\\').join('/')
       appended.push(String(m.doc).replace(/^\/+/, ''))
     } catch (e) {
       skipped.push({ id: (m && m.id) || '?', reason: `回写失败（fail-soft）：${(e && e.message) || e}` })
     }
   }
-  return { appended, skipped }
+  return { appended, skipped, receipts }
 }
 
 /**
@@ -365,21 +377,59 @@ export function filterCommittedFace(committedRaw, ownPrefix, opts = {}) {
     .map((f) => String(f).replace(/\\/g, '/'))
     .filter((p) => !isToolGovernancePath(p) || isDeclared(p))
     .filter((p) => !p.startsWith('.sillyspec/') || p.startsWith('.sillyspec/docs/'))
+  let afterAttr = base
+  // 冻结面剔除留痕（returnExcluded 时随返回值披露；调用方提示/日志用）：含提交归属（他侧具名/纯裸）
+  // 与 ownership（无 own 证据）两段剔除——两段都是「无本变更 own 证据」的文件；条目带 reason
+  // （committed-by-other | no-own-evidence，Wave4 复审裁决①）
+  const excluded = []
   try {
     const cwd = opts.cwd || process.cwd()
     const pm = /^\.sillyspec\/changes\/([^/]+)\/$/.exec(String(ownPrefix || ''))
-    if (!pm) return base
-    const specBase = opts.specBase || join(cwd, '.sillyspec')
-    const attr = commitAttributionForChange(cwd, specBase, pm[1], opts.baselineCommit || null)
-    if (!attr) return base
-    return base.filter((p) => {
-      // .sillyspec/changes/** 已在现状过滤剔除；.sillyspec/docs/** 是交付文档，与普通交付
-      // 同口径按提交归属过滤——窗口内纯他侧提交的模块文档不得混入本变更审计件
-      // （2026-11-30-freeze-declared-governance-face FR-02）。
-      if (p.startsWith('.sillyspec/') && !p.startsWith('.sillyspec/docs/')) return true
-      return !isForeignByCommit(attr.get(p), pm[1])
+    if (pm) {
+      const specBase = opts.specBase || join(cwd, '.sillyspec')
+      const attr = commitAttributionForChange(cwd, specBase, pm[1], opts.baselineCommit || null)
+      if (attr) {
+        afterAttr = base.filter((p) => {
+          // .sillyspec/changes/** 已在现状过滤剔除；.sillyspec/docs/** 是交付文档，与普通交付
+          // 同口径按提交归属过滤——窗口内纯他侧提交的模块文档不得混入本变更审计件
+          // （2026-11-30-freeze-declared-governance-face FR-02）。
+          if (p.startsWith('.sillyspec/') && !p.startsWith('.sillyspec/docs/')) return true
+          if (isForeignByCommit(attr.get(p), pm[1])) { excluded.push({ path: p, reason: 'committed-by-other' }); return false }
+          return true
+        })
+      }
+    }
+  } catch { /* 归属切分不可得 → base 原样 */ }
+  // ownership 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-06 冻结面）：只保留含本变更 own
+  // 证据的文件（文件级 own 或任一 hunk own 锚点）；快照无记录的文件（治理面/重命名旧路径）不过滤；
+  // 被剔除文件随 returnExcluded 返回供 excludedHunks/提示留痕。声明面本身不构成 own。
+  const ownership = activeOwnership(opts.ownership)
+  const files = ownership
+    ? afterAttr.filter((p) => {
+      const known = ownership.files.some((f) => f.path === p)
+      if (!known || ownershipHasOwn(ownership, p)) return true
+      excluded.push({ path: p, reason: 'no-own-evidence' })
+      return false
     })
-  } catch { return base }
+    : afterAttr
+  if (opts.returnExcluded === true) return { files, excluded }
+  return files
+}
+
+/**
+ * --accept-dirty-gap 签收覆盖判定（2026-12-18-shared-repo-change-ownership task-04 / FR-06 / T31）：
+ * 签收记录含 `hunks[path]`（三元锚点集合）时，当前工作区侧锚点必须全部落在签收集内才算已签收——
+ * 新增 hunk 或撤销后异位重现（contentKey/contextKey 相同、lineNo 不同）三元键不同 → 未覆盖、重新进缺口；
+ * 仅旧式 files 清单（无锚点记录）按文件级判定（向后兼容）。ownership 不可用时亦按文件级。
+ */
+export function acceptedGapCovers(accepted, file, ownership = null) {
+  if (!accepted) return false
+  const files = Array.isArray(accepted.files) ? accepted.files : []
+  const hunks = accepted.hunks && typeof accepted.hunks === 'object' ? accepted.hunks : null
+  const recorded = hunks && Array.isArray(hunks[file]) ? hunks[file] : null
+  const own = activeOwnership(ownership)
+  if (recorded && own) return anchorsCoveredBy(recorded, workingHunkAnchors(own, file))
+  return files.includes(file)
 }
 
 /**
@@ -464,7 +514,7 @@ export function missingFreezeLabels(changeDir) {
   return freezeGapLabels(inspectFreezeArtifacts(changeDir))
 }
 
-export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ownAuthors, declaredPaths }) {
+export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ownAuthors, declaredPaths, ownership = null, frozenDigest = null }) {
   try {
     if (!freezeHead) return { drifted: false, ownCommits: [], head: null, ownFiles: [], governanceOnly: false, touchedPromiseFace: false }
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true }).trim()
@@ -485,6 +535,25 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
         for (const f of c.files) ownFileSet.add(f)
       }
     }
+    const promiseFace = [`.sillyspec/changes/${change}/requirements.md`, `.sillyspec/changes/${change}/design.md`]
+    // own 交付面 digest 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-07）：快照可用且冻结件带
+    // ownershipDigest 时，漂移 = own 交付面摘要变化 ∨ 归属不明提交触及本变更 own/声明文件；他侧提交不改 own 行
+    // → 不漂移；仅 .sillyspec/** 改动保留 governanceOnly 豁免（digest 本就排除 .sillyspec/**）。旧冻结件缺
+    // ownershipDigest 或未传 ownership → 下方旧提交归属判定，行为与现网一致。
+    const snapshot = activeOwnership(ownership)
+    if (snapshot && typeof frozenDigest === 'string' && frozenDigest) {
+      const digestNow = computeOwnershipDigest(snapshot)
+      const digestDrifted = digestNow !== frozenDigest
+      const ownFace = new Set(snapshot.files.filter((f) => ownershipHasOwn(snapshot, f.path)).map((f) => f.path))
+      const declaredSet = new Set((Array.isArray(declaredPaths) ? declaredPaths : []).map((p) => toPosixPath(p).replace(/^NEW:/, '')))
+      const ambiguousTouches = (snapshot.commits || [])
+        .filter((c) => c && c.ownership === 'ambiguous' && (c.files || []).some((f) => ownFace.has(f) || declaredSet.has(f)))
+        .map((c) => `[归属不明] ${String(c.subject || c.sha).slice(0, 80)}`)
+      const ownFiles = [...ownFileSet]
+      const governanceOnly = own.length > 0 && ownFiles.length > 0 && ownFiles.every((f) => f.startsWith('.sillyspec/')) && !digestDrifted
+      const touchedPromiseFace = ownFiles.some((f) => promiseFace.includes(f))
+      return { drifted: digestDrifted || ambiguousTouches.length > 0, ownCommits: [...own, ...ambiguousTouches], head, ownFiles, governanceOnly, touchedPromiseFace, digestDrifted, frozenDigest, digestNow, ambiguousTouches }
+    }
     // 声明面信号（坑 2026-11-25-flow-patch-freeze-before-commit / flow-done-empty-freeze-face-
     // after-late-commit，与 worktree-apply-then-done-empty-freeze-face 同族末路兜底）：提交归属
     // 四信号（具名/变更目录/作者/task token）全失效形态——平台自动提交包装层改写消息（无名
@@ -503,7 +572,6 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
       }
     }
     const ownFiles = [...ownFileSet]
-    const promiseFace = [`.sillyspec/changes/${change}/requirements.md`, `.sillyspec/changes/${change}/design.md`]
     const governanceOnly = own.length > 0 && ownFiles.length > 0 && ownFiles.every((f) => f.startsWith('.sillyspec/'))
     const touchedPromiseFace = ownFiles.some((f) => promiseFace.includes(f))
     return { drifted: own.length > 0, ownCommits: own, head, ownFiles, governanceOnly, touchedPromiseFace, declaredSignal }
@@ -525,7 +593,7 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
  * fail-safe：锚空/非祖先（rebase 重写）/git 失败 → false（宁可多评）。
  * @returns {{ok: boolean, ownCount: number, files: string[], touchedPromiseFace: boolean}}
  */
-export function deliveryFaceAnchoredAfter({ cwd, change, anchorSha, changesDirPrefix, ownAuthors }) {
+export function deliveryFaceAnchoredAfter({ cwd, change, anchorSha, changesDirPrefix, ownAuthors, ownership = null, declaredPaths = null }) {
   try {
     const a = String(anchorSha || '').trim().toLowerCase()
     if (!/^[0-9a-f]{7,40}$/.test(a)) return { ok: false, ownCount: 0, files: [], touchedPromiseFace: false }
@@ -534,12 +602,31 @@ export function deliveryFaceAnchoredAfter({ cwd, change, anchorSha, changesDirPr
     const log = execFileSync('git', [...COMMIT_LOG_ARGS, `${a}..HEAD`], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true })
     const files = []
     let ownCount = 0
-    for (const c of parseCommitLog(log)) {
-      if (!c.subject) continue
-      // 归属口径与 detectPatchDrift 同源（isOwnCommitForChange，2026-11-24-token-commit-change-dir-attribution）。
-      if (isOwnCommitForChange(c, change, changesDirPrefix, ownAuthors)) {
-        ownCount++
-        for (const f of c.files) files.push(f)
+    // ownership 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-07）：窗口提交按快照三值切分——
+    // own 计入；归属不明提交触及本变更 own/声明文件 → 保守计入（评审结论不锚定，宁可多评）；他侧不计。
+    const snapshot = activeOwnership(ownership)
+    if (snapshot) {
+      const bySha = new Map((snapshot.commits || []).map((c) => [String(c.sha || '').toLowerCase(), c]))
+      const ownFace = new Set(snapshot.files.filter((f) => ownershipHasOwn(snapshot, f.path)).map((f) => f.path))
+      const declaredSet = new Set((Array.isArray(declaredPaths) ? declaredPaths : []).map((p) => toPosixPath(p).replace(/^NEW:/, '')))
+      for (const c of parseCommitLog(log)) {
+        if (!c.subject) continue
+        const cls = (bySha.get(String(c.sha || '').toLowerCase()) || {}).ownership
+        const isOwn = cls === 'own' || (cls !== 'foreign' && isOwnCommitForChange(c, change, changesDirPrefix, ownAuthors))
+        const ambiguousTouch = cls === 'ambiguous' && (c.files || []).some((f) => ownFace.has(f) || declaredSet.has(f))
+        if (isOwn || ambiguousTouch) {
+          ownCount++
+          for (const f of c.files) files.push(f)
+        }
+      }
+    } else {
+      for (const c of parseCommitLog(log)) {
+        if (!c.subject) continue
+        // 归属口径与 detectPatchDrift 同源（isOwnCommitForChange，2026-11-24-token-commit-change-dir-attribution）。
+        if (isOwnCommitForChange(c, change, changesDirPrefix, ownAuthors)) {
+          ownCount++
+          for (const f of c.files) files.push(f)
+        }
       }
     }
     const promiseFace = [`.sillyspec/changes/${change}/requirements.md`, `.sillyspec/changes/${change}/design.md`]
@@ -605,7 +692,7 @@ export function collectDeletedFace(cwd, baseline) {
   return deleted
 }
 
-export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths }) {
+export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths, ownership = null, freezeDirty = false }) {
   const deliverable = (f) => !String(f).replace(/\\/g, '/').startsWith('.sillyspec/')
     && !isToolGovernancePath(f)
   let dirty = []
@@ -629,6 +716,23 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
   const ignorePrefixes = readDirtyGateIgnore(specBase)
   const dirtyIgnored = ignorePrefixes.length > 0 ? dirty.filter((f) => ignorePrefixes.some((pfx) => f.startsWith(pfx))) : []
   if (dirtyIgnored.length > 0) dirty = dirty.filter((f) => !dirtyIgnored.includes(f))
+  // ownership 分流（2026-12-18-shared-repo-change-ownership task-04 / FR-06）：面内按快照细分 own / ambiguous /
+  // foreign——foreign（提交事实他侧）排除并随 dirtyForeign 留痕（调用方一行说明）；own 与 ambiguous 都进既有
+  // dirtyWarned 缺口（阻断语义与旧行为一致，非新增门）；声明面本身不构成 own。快照无记录的 dirty 文件按 ambiguous。
+  const snapshot = activeOwnership(ownership)
+  const dirtyClass = new Map()
+  let dirtyForeign = []
+  if (snapshot) {
+    const byPath = new Map(snapshot.files.map((f) => [f.path, f]))
+    const foreign = []
+    for (const f of dirty) {
+      const cls = (byPath.get(f) || {}).attribution || 'ambiguous'
+      dirtyClass.set(f, cls)
+      if (cls === 'foreign') foreign.push(f)
+    }
+    dirtyForeign = foreign
+    dirty = dirty.filter((f) => !foreign.includes(f))
+  }
   // 归属切分单点：exclusive（worktree/--freeze-dirty）与共享主仓共用——他侧已声明 dirty 永不入冻
   // （评审 P2 修复：--freeze-dirty 承诺「非他侧声明」，全量冻入会造成跨变更审计双计；worktree
   // 下 own 恒为全量，切分无伤）
@@ -636,21 +740,36 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
   try {
     ownDirty = splitOwnVsForeignDiffFiles(cwd, change, dirty, { specBase }).own
   } catch { /* 归属切分失败：exclusive 保留全量（声明即边界），共享主仓退全量警告 */ }
-  if (exclusive) return { files: [...new Set([...committed, ...ownDirty])], dirtyAdded: ownDirty, dirtyWarned: [], dirtyIgnored, dirtyOutsideFace: [] }
+  const declared = Array.isArray(declaredPaths)
+    ? declaredPaths.map((p2) => String(p2).replace(/\\/g, '/').replace(/^NEW:/, '')).filter((p2) => p2 && !p2.startsWith('.sillyspec/'))
+    : []
+  const inFace = (f) => declared.length > 0 && declared.includes(String(f).replace(/\\/g, '/'))
+  // --freeze-dirty 显式声明（ownership 口径，D-004@v4 约束 4 / FR-06）：不再「非他侧声明即全量并入」——
+  // own 直接并入；ambiguous 仅声明面内（非 foreign）以 explicit-declaration 并入并随 explicitDeclared
+  // 返回（调用方写 flow-state.freeze_dirty 绑定当次内容哈希/锚点；声明后新增修改重新判 ambiguous）；
+  // 声明面外 ambiguous 不并入（有声明面 → dirtyOutsideFace advisory；无声明面 → 保守留缺口）。
+  if (exclusive && snapshot && freezeDirty) {
+    const ownAdd = ownDirty.filter((f) => dirtyClass.get(f) === 'own')
+    const ambIn = ownDirty.filter((f) => dirtyClass.get(f) !== 'own' && inFace(f))
+    const ambOut = ownDirty.filter((f) => dirtyClass.get(f) !== 'own' && !inFace(f))
+    const added = [...new Set([...ownAdd, ...ambIn])]
+    return {
+      files: [...new Set([...committed, ...added])], dirtyAdded: added,
+      dirtyWarned: declared.length > 0 ? [] : ambOut, dirtyIgnored,
+      dirtyOutsideFace: declared.length > 0 ? ambOut : [], dirtyForeign, explicitDeclared: ambIn,
+    }
+  }
+  if (exclusive) return { files: [...new Set([...committed, ...ownDirty])], dirtyAdded: ownDirty, dirtyWarned: [], dirtyIgnored, dirtyOutsideFace: [], dirtyForeign, explicitDeclared: [] }
   // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope FR-01~03）：design 文件变更清单非空时，
   // dirty 缺口只保留与声明面有交集的（面内未入冻=本变更交付缺失，照拦）；面外（用户本地其他
   // 工作）归 dirtyOutsideFace 由调用方 advisory 披露、不阻断。清单缺席/为空 = fail-closed 原行为。
   let dirtyWarned = ownDirty
   let dirtyOutsideFace = []
-  const declared = Array.isArray(declaredPaths)
-    ? declaredPaths.map((p2) => String(p2).replace(/\\/g, '/').replace(/^NEW:/, '')).filter((p2) => p2 && !p2.startsWith('.sillyspec/'))
-    : []
   if (declared.length > 0 && ownDirty.length > 0) {
-    const face = new Set(declared)
-    dirtyWarned = ownDirty.filter((f) => face.has(String(f).replace(/\\/g, '/')))
-    dirtyOutsideFace = ownDirty.filter((f) => !face.has(String(f).replace(/\\/g, '/')))
+    dirtyWarned = ownDirty.filter((f) => inFace(f))
+    dirtyOutsideFace = ownDirty.filter((f) => !inFace(f))
   }
-  return { files: [...committed], dirtyAdded: [], dirtyWarned, dirtyIgnored, dirtyOutsideFace }
+  return { files: [...committed], dirtyAdded: [], dirtyWarned, dirtyIgnored, dirtyOutsideFace, dirtyForeign, explicitDeclared: [] }
 }
 
 /**

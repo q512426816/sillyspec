@@ -81,7 +81,18 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       const exclusive = exclusiveFrom != null
       const committedRaw = String(gitQuiet(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`]) || '')
         .split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
-      const { filterCommittedFace, collectFreezeFiles, scanOrphanFace } = await import('./flow-parity.js')
+      // 声明优先（2026-11-30-freeze-declared-governance-face）：预检与权威门同口径，声明面
+      // 一并喂给提交面过滤，避免预检冻结面/缺口计数漂移。
+      // ownership 同源（2026-12-18-shared-repo-change-ownership task-04 / T32）：预检自行解析与权威门
+      // 同参数的 ChangeOwnership 快照（声明面 / 三侧归属 / 签收三元锚点剔除同链），保证预检与正式冻结门
+      // 归属结果一致；解析失败或 legacyFallback → null，两路同回退旧口径。
+      let ownershipSnap = null
+      try {
+        const { resolveChangeOwnership } = await import('./change-ownership.js')
+        const _snap = await resolveChangeOwnership({ cwd, specBase, change })
+        if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
+      } catch { ownershipSnap = null }
+      const { filterCommittedFace, collectFreezeFiles, scanOrphanFace, acceptedGapCovers } = await import('./flow-parity.js')
       const ownPrefix = `.sillyspec/changes/${change}/`
       // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope）：与权威门同源——design 文件
       // 变更清单非空时面外 dirty 不进 dirtyWarned（不预拦）；清单缺失 → 空数组 → 原 fail-closed。
@@ -93,17 +104,18 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
           .map((e) => String(e.path).replace(/^NEW:/, ''))
           .filter((p) => p && !p.startsWith('.sillyspec/'))
       } catch { /* 清单缺失/不可解析 → 原行为 */ }
-      // 声明优先（2026-11-30-freeze-declared-governance-face）：预检与权威门同口径，声明面
-      // 一并喂给提交面过滤，避免预检冻结面/缺口计数漂移。
-      const committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: declaredFace })
-      const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace })
+      const committedRes = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: declaredFace, ownership: ownershipSnap, returnExcluded: true })
+      const committed = committedRes.files
+      const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace, ownership: ownershipSnap, freezeDirty })
       dirtyCount = freeze.dirtyWarned.length
       dirtyOutsideFace = Array.isArray(freeze.dirtyOutsideFace) ? freeze.dirtyOutsideFace : []
       // 已签收面剔除镜像（2026-11-19-closeout-noise-fix 负面③）：--accept-dirty-gap 持久化签收
       // 清单（flow-state accept_dirty_gap.files）在预检同款生效——已签收面不预拦，增量面照拦
-      // （与 patch 子步权威门同判定链，防两路口径漂移）。
-      const _accepted = Array.isArray(st?.accept_dirty_gap?.files) ? st.accept_dirty_gap.files : null
-      const _gaps = _accepted ? freeze.dirtyWarned.filter((f) => !_accepted.includes(f)) : freeze.dirtyWarned
+      // （与 patch 子步权威门同判定链，防两路口径漂移）。签收记录带 hunks 锚点时按三元覆盖判定
+      //（task-04 / T31、T32：新增或异位重现 hunk 仍进缺口，与权威门同函数）。
+      const _acceptedEntry = st?.accept_dirty_gap && typeof st.accept_dirty_gap === 'object' ? st.accept_dirty_gap : null
+      const _accepted = Array.isArray(_acceptedEntry?.files) ? _acceptedEntry.files : null
+      const _gaps = _accepted ? freeze.dirtyWarned.filter((f) => !acceptedGapCovers(_acceptedEntry, f, ownershipSnap)) : freeze.dirtyWarned
       if (_gaps.length > 0 && !freezeDirty && !acceptDirtyGap && !turbo) {
         // acceptedCount：签收免拦计数（渲染层增量语义标注用——预检文案与权威门同语义）
         findings.push({ id: 'dirty-gap', count: _gaps.length, files: _gaps, acceptedCount: freeze.dirtyWarned.length - _gaps.length })

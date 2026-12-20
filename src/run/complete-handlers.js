@@ -645,13 +645,16 @@ export function renderStageSourceSideMovesMessage(r) {
  * 独立函数（非内联）+ export 供 test 直接构造双变更目录场景驱动（不依赖 process.exit 的
  * archiveChangeDirectory 主链）。
  *
- * @param {{ cwd: string, specBase: string, destDir: string, destName: string, extraDocs?: string[]|null, docTracking?: string }} opts
+ * @param {{ cwd: string, specBase: string, destDir: string, destName: string, extraDocs?: string[]|null, docTracking?: string, ownedDistillPaths?: string[]|null, distillLedgerMissing?: boolean }} opts
  *   docTracking（2026-11-27-changes-dir-platform-default FR-02）：'platform'|'never' 时 changes/
  *   侧 add 短路（.gitignore 在位时 git add ignored 路径报 fatal——每轮收口必现告警面）；
  *   knowledge/extraDocs/docs 面与枚举解耦照常。未传='repo'——旧调用方零回归（新调用方显式传）。
+ *   ownedDistillPaths（2026-12-18-shared-repo-change-ownership task-04 / FR-05）：蒸馏台账内可信且与磁盘
+ *   一致的 own 路径——传入数组时 knowledge 面只 add 这些路径（不再按 status 前缀扫描，他侧并行会话
+ *   同目录 WIP 不入暂存）；distillLedgerMissing=true 时不扫不 add 并说明；未传保持旧行为。
  * @returns {{ docsAdded: string[]|null, fallbackDocs: boolean }} docsAdded=null 表示走了目录级回退
  */
-export function archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraDocs = null, docTracking = 'repo' }) {
+export function archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraDocs = null, docTracking = 'repo', ownedDistillPaths = undefined, distillLedgerMissing = false }) {
   // changes 侧：本变更归档目录精确收窄（quick 轻量归档 closeSingleQuickLinkedChange 同款）；
   // doc_tracking 非 repo 时短路（D-004@v2——变更文档不入库，归档面不进暂存区）。
   if (docTracking !== 'platform' && docTracking !== 'never') {
@@ -661,7 +664,20 @@ export function archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraD
   // knowledge 侧（cli-protocol-trust / R17 臂3 实证 distill 产物 untracked 漏提交）：本归档链
   // distill 刚写的 fr 域文件/decisions/INDEX 必在 status 面——按 status 窄化逐文件精确 add
   // （非目录级：避免扫入他侧并行会话的同目录 WIP；追加型共享面整文件提交与既有惯例一致）。
-  try {
+  if (Array.isArray(ownedDistillPaths)) {
+    // 台账口径：只 add 可信凭证且与磁盘一致的 own 路径（逐文件精确 pathspec，不触碰他会话 staged 条目）
+    const knFiles = ownedDistillPaths.map((p) => String(p).replace(/\\/g, '/'))
+      .filter((p) => p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/'))
+      .filter((p) => { try { return existsSync(join(cwd, p)) } catch { return false } })
+    try {
+      for (const batch of chunkPaths(knFiles)) safeGit(cwd, ['add', '--', ...batch])
+      if (knFiles.length > 0) console.log(`   📚 knowledge 蒸馏产物入暂存（蒸馏台账 own 路径，逐文件精确 add）：${knFiles.length} 个文件`)
+      else if (distillLedgerMissing) console.log('   🧾 无归属蒸馏台账——knowledge 面不按前缀扫描入暂存（需落库请按实际写入凭证重跑收口或手工精确 add）')
+      else console.log('   ℹ️ knowledge 面无待入暂存的 own 蒸馏文件（台账无可信条目或均已入库）')
+    } catch (e) {
+      console.warn(`⚠️ knowledge 侧 add 失败（fail-soft，不阻断归档链）：${e && e.message ? e.message : e}`)
+    }
+  } else try {
     // -uall（2026-11-27-changes-dir-platform-default FR-02）：untracked 逐文件列出——缺省聚合形态
     // 在 .sillyspec/ 整体 untracked 时输出顶层 `?? .sillyspec/` 一行，knowledge 前缀过滤零命中
     // （platform 值下 changes 面不 add 恒现此形态，knowledge 面出口失效）。
@@ -888,7 +904,7 @@ export async function bakeArchiveTimeline({ cwd, specBase, changeName, destDir, 
 // 成功，归档件滞留共享暂存区（并行 index 手术可丢）。flow.js 终态打印时用 computeArchiveLanding
 // 独立重算（不依赖归档子步中间变量——断点续跑轮归档子步 skip 同样生效），渲染结果作为输出
 // 最后内容。归档提交执行主体不变（agent 手工执行，共享仓竞态 + hook 纪律见上方注释）。
-export function computeArchiveLanding({ cwd, changeName }) {
+export function computeArchiveLanding({ cwd, changeName, ownedDistillPaths = undefined }) {
   const stagedRaw = gitQuiet(cwd, ['diff', '--cached', '--name-status'])
   const headTreeFiles = String(gitQuiet(cwd, ['ls-tree', '-r', '--name-only', 'HEAD']) || '')
   const landed = archiveLandedInHeadTree({ headTreeFiles, changeName })
@@ -899,10 +915,11 @@ export function computeArchiveLanding({ cwd, changeName }) {
       stagedNameStatus: String(stagedRaw || ''),
       headTreeFiles,
       existsFn: (p) => { try { return existsSync(join(cwd, p)) } catch { return false } },
+      ownedDistillPaths,
     })
     // 未跟踪的蒸馏面文件（?? 前缀，knowledge/docs 共享面）——`git commit -- <untracked>` 会被 git
     // fatal，需与未暂存归档目录一并前置信 `git add`（2026-11-30-archive-commit-untracked-selfadd）。
-    const untrackedShared = collectUntrackedSharedPaths(cwd)
+    const untrackedShared = collectUntrackedSharedPaths(cwd, ownedDistillPaths)
     const addList = []
     if (untrackedArchive) addList.push(`.sillyspec/changes/archive/${changeName}/`)
     for (const p of untrackedShared) if (!addList.includes(p)) addList.push(p)
@@ -924,14 +941,19 @@ export function computeArchiveLanding({ cwd, changeName }) {
  * @param {string} cwd
  * @returns {string[]} 相对路径（正斜杠）
  */
-function collectUntrackedSharedPaths(cwd) {
+function collectUntrackedSharedPaths(cwd, ownedDistillPaths = undefined) {
   const raw = gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false })
   if (!raw) return []
+  const ownedSet = Array.isArray(ownedDistillPaths) ? new Set(ownedDistillPaths.map((p) => String(p).replace(/\\/g, '/'))) : null
   const out = []
   for (const line of String(raw).split('\n')) {
     if (!line.startsWith('?? ')) continue
     const p = line.slice(3).trim().replace(/^"|"$/g, '').replace(/\\/g, '/')
-    if (p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/')) out.push(p)
+    if (p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/')) {
+      // 台账口径（task-04 / FR-05）：untracked 蒸馏面只收 own 路径——他会话新产蒸馏文件不前置 add
+      if (ownedSet && !ownedSet.has(p)) continue
+      out.push(p)
+    }
   }
   return out
 }
@@ -953,20 +975,29 @@ export function renderArchiveLandingEpilogue({ landed, commitCommand }) {
 // 指引（内联「需入库请设 repo」——cli-copy-selfsufficient 探针：报错一次给全）；②knowledge/docs
 // 面若暂存区存在本变更蒸馏面则保留落库指引（该面出口不因枚举消失——Design Grill 首轮 fail
 // 修复「暂存面无限累积无出口」）。repo 值不经本函数（现行为逐字不变）。纯函数零 git 依赖。
-export function renderDocTrackingEpilogue({ docTracking, changeName, stagedKnowledgeCells }) {
+export function renderDocTrackingEpilogue({ docTracking, changeName, stagedKnowledgeCells, distillLedgerMissing = false, distillExcluded = null }) {
   const cells = (Array.isArray(stagedKnowledgeCells) ? stagedKnowledgeCells : []).map((p) => String(p).replace(/\\/g, '/'))
   const lines = [
     `📁 变更文档不入库（changes.doc_tracking=${docTracking}）：spec 以平台同步为准（未接平台时仅存本机）；需入库请设 changes.doc_tracking: repo`,
   ]
-  if (cells.length > 0) {
-    lines.push('📚 knowledge/docs 蒸馏面已入暂存（与变更文档跟踪策略解耦）——落库指引（幂等；pathspec 限本变更蒸馏面）：')
-    lines.push(`   git commit -m "chore(archive): ${changeName} 归档蒸馏留档" -- ${cells.join(' ')}`)
+  // ownership 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-05）：cells 由调用方按蒸馏台账喂入
+  //（可信凭证且与磁盘一致的 own 路径），不再按 .sillyspec/knowledge|docs 前缀扫描整个暂存区；台账缺失如实说明。
+  if (distillLedgerMissing) {
+    lines.push(`🧾 无归属蒸馏台账（.runtime/state/cli-claims-${changeName}.json 缺失）——不按前缀扫描暂存区认领蒸馏面；需落库的蒸馏产物请按实际写入凭证重跑收口，或核对后手工精确 add`)
+  } else if (cells.length > 0) {
+    lines.push('📚 knowledge/docs 蒸馏面（蒸馏台账内可信凭证且与磁盘一致的 own 路径）——落库指引（幂等；pathspec 限本变更 own 蒸馏面，不触碰他会话 staged 条目）：')
+    lines.push(`   git add -- ${cells.join(' ')} && git commit -m "chore(archive): ${changeName} 归档蒸馏留档" -- ${cells.join(' ')}`)
     // 失效检测（2026-12-03-closeout-guidance-polish FR-01）：指引与提交时机脱节——打印时暂存的
     // N 个蒸馏文件，agent 执行时可能已被并行会话落库或卷走，照抄报 pathspec did not match /
     // nothing to commit 却无释义。repo 路径（renderArchiveCommitHint）早有同款提示，platform
     // 路径漏了。渲染时无法预知未来，失效检测只能以「教 agent 自检」形态给出（零 git 调用）。
     lines.push(`   执行前核对（应全在列）：git diff --cached --name-only -- ${cells.join(' ')}`)
     lines.push(`   （若报 pathspec did not match / nothing to commit：蒸馏面在打印→执行间被并行会话落库或卷走——git log --oneline -1 -- ${cells.join(' ')} 逐文件核对，已在 HEAD 即闭环；仍未入库者 git diff --cached --name-only 重核暂存面后以其为 pathspec 重跑，勿盲目 git add）`)
+  } else {
+    lines.push('🧾 蒸馏台账无可自动暂存的 own 路径（本变更无蒸馏产物，或凭证不可信/与磁盘不一致）——蒸馏面不自动入暂存')
+  }
+  for (const ex of (Array.isArray(distillExcluded) ? distillExcluded : []).slice(0, 5)) {
+    lines.push(`   ⚠️ 蒸馏凭证排除：${ex.path}（${ex.reason}）——修改保留在工作区，请手工核对后精确 add`)
   }
   return lines.join('\n')
 }
@@ -1000,11 +1031,15 @@ export function archiveLandedInHeadTree({ headTreeFiles, changeName }) {
  *   - 其余丢弃并回报（dropped），由调用方显式提示。
  *
  * 纯函数（git 读数由调用方喂入），单测直接钉构成口径。
- * @param {{changeName:string, stagedNameStatus:string, headTreeFiles:string, existsFn?:(p:string)=>boolean}} p
+ * @param {{changeName:string, stagedNameStatus:string, headTreeFiles:string, existsFn?:(p:string)=>boolean, ownedDistillPaths?:string[]|null}} p
+ *   ownedDistillPaths（2026-12-18-shared-repo-change-ownership task-04 / FR-05）：蒸馏台账内可信且与磁盘一致的
+ *   own 路径——传入数组时 knowledge/docs 共享面只收其中路径（他会话 staged 条目不进 pathspec、不被动），
+ *   其余共享面条目进 dropped；未传（undefined）保持旧前缀口径；null 等价空数组（台账缺失/无可信条目）。
  * @returns {{pathspecs:string[], dropped:string[]}}
  */
-export function resolveArchiveCommitPathspecs({ changeName, stagedNameStatus, headTreeFiles, existsFn }) {
+export function resolveArchiveCommitPathspecs({ changeName, stagedNameStatus, headTreeFiles, existsFn, ownedDistillPaths = undefined }) {
   const changesPrefix = '.sillyspec/changes/'
+  const ownedSet = Array.isArray(ownedDistillPaths) ? new Set(ownedDistillPaths.map((p) => String(p).replace(/\\/g, '/'))) : (ownedDistillPaths === null ? new Set() : null)
   // 与旧实现同源的单元格收集（--name-status：R 行 src<TAB>dst 两格，A/M 单格）
   const mineCells = new Set()
   // 暂存删除 src 侧（坑 2026-11-26-flow-done-archive-delete-pathspec-uncommittable）：R/D 行的
@@ -1040,6 +1075,8 @@ export function resolveArchiveCommitPathspecs({ changeName, stagedNameStatus, he
       if (headSet.has(p)) srcPaths.push(p)
       else dropped.push(p)
     } else {
+      // 蒸馏共享面：台账口径下只收 own 路径（他会话 staged 条目不进 pathspec——提交不触碰其暂存内容）
+      if (ownedSet && !ownedSet.has(p.replace(/\\/g, '/'))) { dropped.push(p); continue }
       if (headSet.has(p) || (typeof existsFn === 'function' && existsFn(p))) sharedPaths.push(p)
       else dropped.push(p)
     }
@@ -1071,10 +1108,13 @@ export function resolveArchiveCommitPathspecs({ changeName, stagedNameStatus, he
  *   - repo → resolveArchiveCommitPathspecs + archiveLandedInHeadTree，按暂存实态分措辞：
  *     已暂存未落库断言 A/R；仅 untracked 磁盘目录 → 说明未暂存并前置 git add。
  * @param {{docTracking:string, changeName:string, stagedNameStatus:string, headTreeFiles:string,
- *   existsFn?:(p:string)=>boolean, untrackedShared?:string[]}} p
+ *   existsFn?:(p:string)=>boolean, untrackedShared?:string[], ownedDistillPaths?:string[]|null, distillLedgerMissing?:boolean, distillExcluded?:Array<{path:string,reason:string}>|null}} p
+ *   ownedDistillPaths/distillLedgerMissing（task-04 / FR-05）：蒸馏台账 own 路径——platform/never 分支落库指引只列
+ *   台账可信路径（缺失如实说明，不回退前缀扫描）；repo 分支共享面 pathspec 只收 own 路径，他会话 staged 不触碰。
+ *   distillExcluded：台账内不可信/失配条目（随落库指引披露，与 flow done 终端同款）。
  * @returns {{lines: Array<{level:'log'|'warn'|'error', text:string}>}}
  */
-export function renderArchiveCommitHint({ docTracking, changeName, stagedNameStatus, headTreeFiles, existsFn, untrackedShared = [] }) {
+export function renderArchiveCommitHint({ docTracking, changeName, stagedNameStatus, headTreeFiles, existsFn, untrackedShared = [], ownedDistillPaths = undefined, distillLedgerMissing = false, distillExcluded = null }) {
   const staged = String(stagedNameStatus || '')
   const stagedCells = staged.split('\n').flatMap((l) => {
     if (!l.trim()) return []
@@ -1082,8 +1122,11 @@ export function renderArchiveCommitHint({ docTracking, changeName, stagedNameSta
   })
 
   if (docTracking !== 'repo') {
-    const cells = stagedCells.filter((p) => p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/'))
-    return { lines: [{ level: 'log', text: renderDocTrackingEpilogue({ docTracking, changeName, stagedKnowledgeCells: cells }) }] }
+    // 台账口径：只列 own 蒸馏路径（未传 ownedDistillPaths 保持旧前缀口径——旧调用方零回归）
+    const cells = Array.isArray(ownedDistillPaths)
+      ? ownedDistillPaths.map((p) => String(p).replace(/\\/g, '/'))
+      : stagedCells.filter((p) => p.startsWith('.sillyspec/knowledge/') || p.startsWith('.sillyspec/docs/'))
+    return { lines: [{ level: 'log', text: renderDocTrackingEpilogue({ docTracking, changeName, stagedKnowledgeCells: cells, distillLedgerMissing, distillExcluded }) }] }
   }
 
   const { pathspecs, dropped, stagedDeletionSrc, untrackedArchive } = resolveArchiveCommitPathspecs({
@@ -1091,14 +1134,19 @@ export function renderArchiveCommitHint({ docTracking, changeName, stagedNameSta
     stagedNameStatus: staged,
     headTreeFiles,
     existsFn,
+    ownedDistillPaths,
   })
   if (pathspecs.length === 0) return { lines: [] }
 
+  const ownedSet = Array.isArray(ownedDistillPaths) ? new Set(ownedDistillPaths.map((p) => String(p).replace(/\\/g, '/'))) : null
   const finalPathspecs = [...pathspecs]
   const addList = []
   if (untrackedArchive) addList.push(`.sillyspec/changes/archive/${changeName}/`)
-  for (const p of untrackedShared) if (!addList.includes(p)) addList.push(p)
-  for (const p of untrackedShared) if (!finalPathspecs.includes(p)) finalPathspecs.push(p)
+  for (const p of untrackedShared) {
+    if (ownedSet && !ownedSet.has(p.replace(/\\/g, '/'))) continue // 台账外 untracked 蒸馏面：不前置 add、不进 pathspec
+    if (!addList.includes(p)) addList.push(p)
+    if (!finalPathspecs.includes(p)) finalPathspecs.push(p)
+  }
   const prefix = addList.length > 0 ? `git add -- ${addList.join(' ')} && ` : ''
   const commitCommand = `${prefix}git commit -m "chore(archive): ${changeName} 归档留档" -- ${finalPathspecs.join(' ')}`
 
@@ -1715,8 +1763,16 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
   // changes.doc_tracking 分支——platform/never（不入库）下归档面短路（.gitignore 在位时
   // add ignored 路径报 fatal=每轮收口告警面）；knowledge/docs 面与枚举解耦照常。
   const docTracking = readDocTrackingFromRepo(cwd).value
+  // 蒸馏台账（2026-12-18-shared-repo-change-ownership task-04 / FR-05）：本归档链 distill 产物只认
+  // cli-claims 台账内可信凭证（preStateTrusted && writeVerified && afterHash 与磁盘一致）——窄化 add 与
+  // 提交指引共用同一清单；台账缺失如实说明，不按 .sillyspec/knowledge|docs 前缀扫描暂存区/工作区认领。
+  let distillLedger = { ok: false, paths: [], excluded: [] }
   try {
-    archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraDocs, docTracking })
+    const { ownedDistillPathsFromLedger } = await import('../write-claims.js')
+    distillLedger = ownedDistillPathsFromLedger({ specBase, change: changeName, repoRoot: cwd })
+  } catch { /* 台账读取失败按缺失处理（不回退前缀扫描） */ }
+  try {
+    archiveNarrowedGitAdd({ cwd, specBase, destDir, destName, extraDocs, docTracking, ownedDistillPaths: distillLedger.paths, distillLedgerMissing: !distillLedger.ok })
   } catch (e) {
     console.warn(`⚠️ 归档窄化 git add 异常（不阻断归档，交付面靠下方探测块兜底/agent git status 核对）: ${(e && e.message) || e}`)
   }
@@ -1820,7 +1876,10 @@ try {
     stagedNameStatus: String(stagedRaw || ''),
     headTreeFiles: String(headTreeRaw || ''),
     existsFn: (p) => { try { return existsSync(join(cwd, p)) } catch { return false } },
-    untrackedShared: collectUntrackedSharedPaths(cwd),
+    untrackedShared: collectUntrackedSharedPaths(cwd, distillLedger.paths),
+    ownedDistillPaths: distillLedger.paths,
+    distillLedgerMissing: !distillLedger.ok,
+    distillExcluded: distillLedger.excluded,
   })
   for (const { level, text } of hint.lines) {
     if (level === 'error') console.error(text)

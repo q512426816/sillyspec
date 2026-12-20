@@ -29,7 +29,9 @@ function gitE(cwd, args) {
 function cliE(cwd, args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd, encoding: 'utf8', timeout: 180_000,
-    env: { ...process.env, SILLYSPEC_WATCHER: '0' },
+    // GRAPH_WARM_BG=0：归档后 detached 图谱预构建子进程继承夹具 cwd，Windows 下 teardown rmSync 撞 EPERM
+    //（2026-12-18-shared-repo-change-ownership 合并主干后放大为确定性）；逃生阀是该模块自身的测试口径
+    env: { ...process.env, SILLYSPEC_WATCHER: '0', SILLYSPEC_GRAPH_WARM_BG: '0' },
   })
 }
 

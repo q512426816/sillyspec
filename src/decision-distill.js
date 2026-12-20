@@ -38,6 +38,7 @@ import { modulePathMatches } from './modules.js'
 import { basename, dirname, join, relative } from 'node:path'
 import { KNOWLEDGE_STATUSES, KNOWLEDGE_TYPES } from './decision-values.js'
 import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js'
+import { withReceipt } from './write-claims.js'
 
 // 入选集=正典单一源派生（2026-10-20-decision-caliber-unify）。历史：五类集漏选 8 条
 // feasibility+accepted 决策（2026-09-11 驾驭第十二批，2026-08-08-concurrent-write-preflight
@@ -677,7 +678,13 @@ export function syncIndexRoutingLines(knowledgeRoot, opts = {}) {
   let next = lines.join('\n').replace(/\n{3,}$/, '\n')
   if (!next.endsWith('\n')) next += '\n'
   if (next === original) return false
-  writeAtomicSync(indexPath, next)
+  // 实际物理写入点凭证（2026-12-18-shared-repo-change-ownership task-04 / T39）：INDEX 路由更新也是蒸馏产物，
+  // 调用方传入 opts.receipts 时经 withReceipt 记录仓根相对路径 beforeHash/afterHash（cli-claims 台账口径）
+  if (Array.isArray(opts.receipts)) {
+    withReceipt(indexPath, () => { writeAtomicSync(indexPath, next); return next }, opts.receipts).path = relative(dirname(dirname(knowledgeRoot)), indexPath).split('\\').join('/')
+  } else {
+    writeAtomicSync(indexPath, next)
+  }
   return true
 }
 
@@ -733,14 +740,14 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
   // 条目面——同变更人工存量「最近确认」等字段零触碰。
   const baseline = buildBaselineEntry(changeDir, knowledgeRoot, parsed.entries, idx)
   if (opts.baselineOnly) {
-    if (!baseline) return { written: [], skipped: 'baselineOnly：变更不合格产基线（无做法概述段/无可匹配模块交付面/D-000 被占用），零输出', needsWait: null }
+    if (!baseline) return { written: [], skipped: 'baselineOnly：变更不合格产基线（无做法概述段/无可匹配模块交付面/D-000 被占用），零输出', needsWait: null, receipts: [] }
     parsed.entries = [baseline]
   } else if (baseline) {
     parsed.entries.push(baseline)
   }
   if (parsed.missing) {
     if (!baseline) {
-      return { written: [], skipped: `decisions.md 不存在（${join(changeDir, 'decisions.md')}），零输出`, needsWait: null }
+      return { written: [], skipped: `decisions.md 不存在（${join(changeDir, 'decisions.md')}），零输出`, needsWait: null, receipts: [] }
     }
   }
   // 0 条告警（坑 decision-flat-list-silent-zero，2026-09-10 驾驭小结第四批②）：文件有内容、
@@ -751,7 +758,7 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
   }
   const selected = parsed.entries.filter(e => e.selected)
   if (selected.length === 0) {
-    return { written: [], skipped: `无入选条目（解析 ${parsed.entries.length} 条，0 条入选：scope/非五类 type/非 confirmed|accepted|rejected 状态均不入选），零输出`, needsWait: null }
+    return { written: [], skipped: `无入选条目（解析 ${parsed.entries.length} 条，0 条入选：scope/非五类 type/非 confirmed|accepted|rejected 状态均不入选），零输出`, needsWait: null, receipts: [] }
   }
 
   // needsWait：rejected 缺否决理由/复潮条件 → 该条目不写盘（其余照常）
@@ -770,7 +777,7 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
   const needsWait = waitParts.length > 0
     ? `${waitParts.join('；')}——条目必填字段缺失，补齐后重跑提炼`
     : null
-  if (distillable.length === 0) return { written: [], skipped: null, needsWait }
+  if (distillable.length === 0) return { written: [], skipped: null, needsWait, receipts: [] }
 
   // 同批同号只提炼最高可写版本（decisions.md 里 v1+v2 并存时 v1 不先落后清——落了也会被 v2
   // 整段替换，跳过避免空转写与日志抖动；v2 被 needsWait 拦下时 v1 仍是最高可写版，照常提炼）
@@ -917,6 +924,7 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
     }
   }
 
+  const receipts = [] // 实际物理写入凭证（task-04 / T39）：域文件 + INDEX 路由更新全部入账，与业务 written 列表独立
   for (const [domain, st] of store) {
     if (!st.dirty) continue
     const file = join(decisionsDir, `${domain}.md`)
@@ -929,11 +937,11 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
       for (let i = written.length - 1; i >= 0; i--) if (written[i].file === tag) written.splice(i, 1)
       continue
     }
-    writeAtomicSync(file, nextText)
+    withReceipt(file, () => { writeAtomicSync(file, nextText); return nextText }, receipts).path = relative(dirname(dirname(knowledgeRoot)), file).split('\\').join('/')
   }
 
   // INDEX 路由行对账（仅在实际有条目写入时；零输出场景不动 INDEX）
-  if (written.length > 0) syncIndexRoutingLines(knowledgeRoot, { stripTokens: DECISIONS_ROUTE_STRIP_TOKENS })
+  if (written.length > 0) syncIndexRoutingLines(knowledgeRoot, { stripTokens: DECISIONS_ROUTE_STRIP_TOKENS, receipts })
 
-  return { written, skipped: null, needsWait }
+  return { written, skipped: null, needsWait, receipts }
 }

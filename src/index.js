@@ -295,6 +295,38 @@ function installOutFileRedirect(outFile, tailN) {
   });
 }
 
+/**
+ * session-pin 写入白名单单一源（2026-12-18-shared-repo-change-ownership task-04 / FR-03）：
+ * 变更写入类命令 → { change, command }；只读查询 → null（禁写 pin，防只读命令误切 pin）。
+ * 白名单：flow start|done|approve|reject|amend-draft；run <stage> --done/--answer 与顶层 stage 别名同形态；
+ * task tick|done；review write；decisions add；worktree apply|cleanup；module-impact 带 --change（写文件形态）。
+ * @param {string} command
+ * @param {string[]} argv filteredArgs（全局旗标已剥出；--change 仍在其中）
+ */
+function sessionPinTarget(command, argv) {
+  const changeOf = () => {
+    const i = argv.indexOf('--change')
+    if (i !== -1 && argv[i + 1] && !String(argv[i + 1]).startsWith('-')) return String(argv[i + 1])
+    const eq = argv.find((a) => String(a).startsWith('--change='))
+    return eq ? String(eq).slice('--change='.length) : null
+  }
+  const sub = argv[1]
+  const STAGES = new Set(['brainstorm', 'plan', 'execute', 'archive', 'auto', 'verify'])
+  const mutatingFlag = argv.includes('--done') || argv.includes('--answer')
+  let mutating = false
+  if (command === 'flow' && ['start', 'done', 'approve', 'reject', 'amend-draft'].includes(sub)) mutating = true
+  else if (command === 'run' && STAGES.has(sub) && mutatingFlag) mutating = true
+  else if (STAGES.has(command) && mutatingFlag) mutating = true
+  else if (command === 'task' && ['tick', 'done'].includes(sub)) mutating = true
+  else if (command === 'review' && sub === 'write') mutating = true
+  else if (command === 'decisions' && sub === 'add') mutating = true
+  else if (command === 'worktree' && ['apply', 'cleanup'].includes(sub)) mutating = true
+  else if (command === 'module-impact' && changeOf()) mutating = true
+  if (!mutating) return null
+  const change = changeOf()
+  return change ? { change, command: [command, sub].filter(Boolean).join(' ') } : null
+}
+
 async function main() {
   const args = process.argv.slice(2);
 
@@ -547,6 +579,23 @@ async function main() {
     console.log(`ℹ️ cwd 在子目录（${dir}），已锚定到项目根：${uninitGate.anchor}（spec 解析与产物落点以项目根为准）`);
     dir = uninitGate.anchor;
   }
+
+  // ── session-pin 写入白名单（2026-12-18-shared-repo-change-ownership task-04 / FR-03 / D-003@v4）──
+  // 仅「变更写入类命令」把本会话最近操作的变更写入 session-pin（PreToolUse 钩子据此绑定 claim.change，
+  // resolver 仅在 change 绑定成立或唯一声明者时认领）；只读查询（status / progress show / flow status|diff /
+  // gate / handoff / knowledge search / map / doctor / platform status…）禁止写 pin——否则只读命令会把 pin
+  // 切到别的变更，让后续 claim 绑错变更。TTL 30min（读侧判）；claimSessionId 解析链与 resolver 同序。
+  try {
+    const pin = sessionPinTarget(command, filteredArgs)
+    if (pin) {
+      const claimSessionId = process.env.CLAUDE_CODE_SESSION_ID || process.env.SILLYSPEC_SESSION_ID || null
+      if (claimSessionId) {
+        const { writeSessionPin } = await import('./write-claims.js')
+        const pinSpecBase = resolveSpecDir(dir, specDir && typeof specDir === 'string' ? { specDir } : undefined)
+        writeSessionPin({ specBase: pinSpecBase, claimSessionId, change: pin.change, command: pin.command })
+      }
+    }
+  } catch { /* pin 写入 fail-open：不得影响命令本体 */ }
 
   switch (command) {
     case 'init':

@@ -110,6 +110,8 @@ modules:
       - src/task-review.js
       - src/task-done.js
       - src/task-tick.js
+      - src/write-claims.js
+      - src/change-ownership.js
       - src/md-fence.js
       - src/checkpoint.js
       - src/machine-draft.js

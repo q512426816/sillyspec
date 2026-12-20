@@ -18,6 +18,7 @@ import { modulePathMatches } from './modules.js'
 import { join } from 'path'
 import { resolveVerifyChangedFiles } from './verify-postcheck.js'
 import { resolveSpecDir } from './run/shared.js'
+import { ownershipFacePaths } from './change-ownership.js'
 
 /**
  * 轻量解析 _module-map.yaml：modules.<id>.paths 列表（手写解析同 parseRepoRegistry 风格，
@@ -96,9 +97,11 @@ function classifyFile(posixPath, modulePaths) {
 
 /**
  * 生成 module-impact.md 骨架。
- * @param {{ cwd: string, changeName: string, specDir?: string|null, sourceFiles?: string[]|null, origin?: string|null }} opts
+ * @param {{ cwd: string, changeName: string, specDir?: string|null, sourceFiles?: string[]|null, origin?: string|null, ownership?: object|null }} opts
  *   sourceFiles：声明来源（plan --done 首版用 design 文件变更清单——此时代码未写、无 diff 可取）；
  *     缺省走 diff 来源（resolveVerifyChangedFiles，archive/execute 后的真实改动）。
+ *   ownership：ChangeOwnership 快照（优先于上两者）——只取 ownershipFacePaths(snapshot) own 文件面；
+ *     legacyFallback 时忽略回退。未传时行为与现网一致。
  *   origin：骨架首行的生成方说明（区分 plan 首版与 CLI 命令生成，追溯来源用）。
  * @returns {{ markdown: string, matchedCount: number, unmatchedCount: number }|null}
  *   无 module-map / 无可归类文件 → null（无可归类输入，agent 全手写）
@@ -173,7 +176,7 @@ function findModulesDir(specBase) {
   return null
 }
 
-export function generateModuleImpactSkeleton({ cwd, changeName, specDir = null, sourceFiles = null, origin = null }) {
+export function generateModuleImpactSkeleton({ cwd, changeName, specDir = null, sourceFiles = null, origin = null, ownership = null }) {
   const specBase = resolveSpecDir(cwd, { specDir })
 
   // 多项目 map 联合归类（坑 multimap-first-found-mismatch，2026-09-21 R4-L 实证）：docs/ 下
@@ -194,7 +197,12 @@ export function generateModuleImpactSkeleton({ cwd, changeName, specDir = null, 
   if (moduleMaps.length === 0) return null
 
   let sourceFileList
-  if (sourceFiles) {
+  if (ownership && ownership.legacyFallback !== true) {
+    // ownership 口径（2026-12-18-shared-repo-change-ownership task-03 / FR-07）：文件输入只取本变更 own
+    // 文件面（含已提交 own 文件与 own 工作区文件，含 own hunk 所在的混合文件）；own 面为空沿用返回 null。
+    // legacyFallback（无 git/无 baseline）回退旧来源；resolveVerifyChangedFiles 签名与语义不动。
+    sourceFileList = ownershipFacePaths(ownership).map((f) => f.split('\\').join('/')).filter((f) => !f.startsWith('.sillyspec/'))
+  } else if (sourceFiles) {
     // NEW: 前缀剥离（坑 module-impact-new-prefix-mismatch，2026-09-10 驾驭小结③，用户实锤）：
     // design 清单待建文件带 NEW: 标记，pathMatches 比对侧早已剥（坑
     // platform-sync-progress-rollback-and-db-corruption 坑3「仅在比对处剥」），本归类是同

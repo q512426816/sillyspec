@@ -2016,6 +2016,16 @@ export async function autoFillRequirementBindings({ runtimeRoot, changeDir }) {
 export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
+  // ownership 快照单次解析（2026-12-18-shared-repo-change-ownership task-04）：冻结面 filterCommittedFace/
+  // collectFreezeFiles、hunk 归属门、评审漂移 detectPatchDrift/deliveryFaceAnchoredAfter 共用同一快照——
+  // 预检（flow-preflight）自行解析同参数快照，保证预检与权威门归属一致（T32）。解析失败或
+  // legacyFallback（无 git/baseline）→ null，各消费面回退旧口径（流程仍可继续，不新增门禁）。
+  let ownershipSnap = null
+  try {
+    const { resolveChangeOwnership: _resolveOwnership } = await import('./change-ownership.js')
+    const _snap = await _resolveOwnership({ cwd, specBase, change })
+    if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
+  } catch { ownershipSnap = null }
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
   // 预检时点 dirty 缺口数（2026-11-19-closeout-noise-fix 负面③）：函数体级作用域——收口预检块
   // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
@@ -2949,7 +2959,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             .map((e) => String(e.path).replace(/^NEW:/, ''))
             .filter((p) => p && !p.startsWith('.sillyspec/'))
         } catch { /* 清单缺失/不可解析 → 无声明面信号（走既有归属语义） */ }
-        drift = detectPatchDrift({ cwd, change, freezeHead: patchMeta.head, changesDirPrefix: changesDirPrefixFor(cwd, specBase), ownAuthors: ownAuthorSet, declaredPaths: _declaredPaths })
+        // ownership 口径（task-04 / FR-07）：冻结件带 ownershipDigest 且快照可用 → own 交付面 digest 比较
+        //（他侧提交不触发漂移；ambiguous 提交触及 own/声明文件点名漂移）；旧冻结件缺字段 → 旧提交归属判定
+        drift = detectPatchDrift({ cwd, change, freezeHead: patchMeta.head, changesDirPrefix: changesDirPrefixFor(cwd, specBase), ownAuthors: ownAuthorSet, declaredPaths: _declaredPaths, ownership: ownershipSnap, frozenDigest: patchMeta.ownershipDigest || null })
+        if (drift.digestDrifted === true) {
+          console.log(`   ℹ️ 漂移依据：own 交付面 digest 变化（冻结 ${String(drift.frozenDigest || '').slice(0, 12)} → 当前 ${String(drift.digestNow || '').slice(0, 12)}；他侧提交不改 own 行不触发）`)
+        } else if (drift.digestDrifted === false && (drift.ambiguousTouches || []).length > 0) {
+          console.log(`   ℹ️ 漂移依据：own 交付面 digest 未变，但归属不明提交触及本变更 own/声明文件（${drift.ambiguousTouches.slice(0, 2).join('；')}）`)
+        }
         if (drift.drifted) {
           drifted = true
           console.warn(`⚠️ 审计时点漂移：patch 冻结（${String(patchMeta.head || '').slice(0, 8)}）后另有 ${drift.ownCommits.length} 个本变更交付提交（${drift.ownCommits.slice(0, 3).join('；')}${drift.ownCommits.length > 3 ? ' 等' : ''}）——幂等跳过会把审计件停在处置前时点`)
@@ -3016,7 +3033,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             const { changesDirPrefixFor } = await import('./foreign-declared.js')
             const _raw = JSON.parse(readFileSync(reviewPath, 'utf8'))
             const _anchor = extractAnchorSha(_raw && _raw.reviewedAgainst)
-            _deliveryAnchored = _anchor ? deliveryFaceAnchoredAfter({ cwd, change, anchorSha: _anchor, changesDirPrefix: changesDirPrefixFor(cwd, specBase), ownAuthors: ownAuthorSet }) : null
+            // 声明面（ownership 口径下归属不明提交触及 own/声明文件的判据）与 drift 子步同源解析
+            let _anchorDeclared = []
+            try {
+              const { parseFileChangeListDetailed: _pf } = await import('./change-list.js')
+              _anchorDeclared = _pf(join(changeDir, 'design.md')).map((e) => String(e.path).replace(/^NEW:/, '')).filter((p) => p && !p.startsWith('.sillyspec/'))
+            } catch { /* 清单缺失 → 空声明面 */ }
+            _deliveryAnchored = _anchor ? deliveryFaceAnchoredAfter({ cwd, change, anchorSha: _anchor, changesDirPrefix: changesDirPrefixFor(cwd, specBase), ownAuthors: ownAuthorSet, ownership: ownershipSnap, declaredPaths: _anchorDeclared }) : null
           } catch { /* 锚读取/判定失败 → 走隔离（fail-safe 宁可多评） */ }
           if (_deliveryAnchored && _deliveryAnchored.ok) {
             console.log(`   review.json 保留不隔离——复审锚（reviewedAgainst）之后的本变更提交仅触及治理文件（${_deliveryAnchored.ownCount} 个提交，未触 requirements/design），评审对象（交付面）自锚点起未变，结论有效；change.patch 自动重冻结（治理工件不入冻结面）`)
@@ -3099,7 +3122,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
         // 显式传 cwd/specBase/baseline（2026-11-24-token-commit-change-dir-attribution）：提交归属按仓内
         // 变更根判定，`--dir <仓>` 从仓外调用时不得落到进程 cwd。
-        let committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: _declaredFace })
+        // ownership 口径（2026-12-18-shared-repo-change-ownership task-04）：快照可用时只保留含本变更 own 证据的
+        // 文件（文件级 own 或任一 hunk own 锚点）——被剔除面随 excludedHunks/提示留痕；未传保持旧行为。
+        const committedRes = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: _declaredFace, ownership: ownershipSnap, returnExcluded: true })
+        const committed = committedRes.files
+        const committedExcluded = committedRes.excluded
+        if (ownershipSnap && committedExcluded.length > 0) {
+          console.log(`ℹ️ 冻结面剔除 ${committedExcluded.length} 个无本变更 own 证据的提交面文件（他侧/归属不明，不进 change.patch；reason 标注剔除段）：${committedExcluded.slice(0, 3).map((e) => `${e.path}（${e.reason}）`).join('、')}${committedExcluded.length > 3 ? ' 等' : ''}`)
+        }
         // 夹带嫌疑 advisory（坑 parallel-session-stale-snapshot-carried-in-commit，2026-09-26
         // 实证：daemon 遥测主题提交整体夹带并行会话旧分叉 page.tsx，静默回滚 main 已落地三处
         // 功能——git 无冲突、聚焦测试不覆盖挂载面，绿灯直过）。提交面里未被本变更任何声明面
@@ -3187,13 +3217,33 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 清单已在提交面过滤前解析（_declaredFace），此处直接复用。
         try {
           const { collectFreezeFiles } = await import('./flow-parity.js')
-          freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: _declaredFace })
-        } catch { freeze = { files: [...committed], dirtyAdded: [], dirtyWarned: [], dirtyOutsideFace: [] } }
+          freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: _declaredFace, ownership: ownershipSnap, freezeDirty })
+        } catch { freeze = { files: [...committed], dirtyAdded: [], dirtyWarned: [], dirtyOutsideFace: [], dirtyForeign: [], explicitDeclared: [] } }
+        if (Array.isArray(freeze.dirtyForeign) && freeze.dirtyForeign.length > 0) {
+          console.log(`ℹ️ ${freeze.dirtyForeign.length} 个 dirty 文件按 ownership 判他侧（提交事实）排除——不入冻结面也不计缺口：${freeze.dirtyForeign.slice(0, 3).join('、')}${freeze.dirtyForeign.length > 3 ? ' 等' : ''}`)
+        }
         if (Array.isArray(freeze.dirtyOutsideFace) && freeze.dirtyOutsideFace.length > 0) {
           console.log(`ℹ️ ${freeze.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（不影响冻结面，非本变更交付缺失）：${freeze.dirtyOutsideFace.slice(0, 5).join('、')}${freeze.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
         }
         if (freeze.dirtyAdded.length > 0) {
           console.log(`🔒 ${exclusiveFrom === 'flag' ? '--freeze-dirty 显式声明' : '会话专属 worktree'}：${freeze.dirtyAdded.length} 个未提交交付文件一并入冻结面`)
+        }
+        // --freeze-dirty 显式声明记录（2026-12-18-shared-repo-change-ownership task-04 / D-004@v4 约束 4 / FR-06）：
+        // 声明面内 ambiguous 文件以 explicit-declaration 并入时，把当次内容哈希 + 工作区 hunk 三元锚点写入
+        // flow-state.freeze_dirty——resolver 仅对内容哈希/锚点与记录匹配的 hunk 赋 explicit-declaration；声明后
+        // 文件再有新增修改 → 不匹配旧记录 → 重新判 ambiguous（需重新声明/提交/claim 覆盖），禁止一次声明永久认领。
+        if (Array.isArray(freeze.explicitDeclared) && freeze.explicitDeclared.length > 0) {
+          try {
+            const { workingHunkAnchors } = await import('./change-ownership.js')
+            const { createHash } = await import('node:crypto')
+            const files = freeze.explicitDeclared.map((p) => {
+              let sha = null
+              try { sha = createHash('sha256').update(readFileSync(join(cwd, p))).digest('hex') } catch { sha = null }
+              return { path: p, contentSha256: sha, anchors: ownershipSnap ? workingHunkAnchors(ownershipSnap, p) : undefined }
+            })
+            writeFlowState(changeDir, { freeze_dirty: { at: new Date().toISOString(), by: process.env.SILLYSPEC_SESSION_ID || null, files } })
+            console.log(`📋 freeze_dirty 显式声明已记录 ${files.length} 个声明面内归属不明文件（绑定当次内容哈希/锚点——声明后再改需重新声明）：${files.map((f) => f.path).slice(0, 3).join('、')}${files.length > 3 ? ' 等' : ''}`)
+          } catch (e) { console.warn(`⚠️ freeze_dirty 显式声明记录失败（本轮仍按显式声明并入冻结面；重跑可补记）：${(e && e.message) || e}`) }
         }
         // 已知残渣剔除留痕（2026-10-23-dirty-gate-ignore）：collectFreezeFiles 单一源剔除
         // dirty_gate_ignore 命中面——每轮一行可审计（配了什么、剔了几个），预检同源继承。
@@ -3205,8 +3255,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           // --accept-empty-face 语义——签收文件清单入 flow-state，断点续跑已签收面免拦（此前每轮
           // 都要重新带 flag 且缺口数字随时点漂移，「2 跳 31」的误判形态）；增量面（不在签收清单）
           // 仍拦——签收不随时间扩散。
-          const _accepted = st && Array.isArray(st.accept_dirty_gap && st.accept_dirty_gap.files) ? st.accept_dirty_gap.files : null
-          const _gaps = _accepted ? freeze.dirtyWarned.filter((f) => !_accepted.includes(f)) : freeze.dirtyWarned
+          // 三元锚点覆盖（2026-12-18-shared-repo-change-ownership task-04 / FR-06 / T31）：签收记录带
+          // hunks[path] 时，当前工作区 hunk 锚点须全部落在签收集内才算已签收——新增 hunk 或撤销后
+          // 异位重现（同内容同上下文、lineNo 不同）重新进入缺口；旧式仅 files 清单按文件级判定。
+          const _acceptedEntry = st && st.accept_dirty_gap && typeof st.accept_dirty_gap === 'object' ? st.accept_dirty_gap : null
+          const _accepted = _acceptedEntry && Array.isArray(_acceptedEntry.files) ? _acceptedEntry.files : null
+          let _gaps = freeze.dirtyWarned
+          if (_accepted) {
+            const { acceptedGapCovers } = await import('./flow-parity.js')
+            _gaps = freeze.dirtyWarned.filter((f) => !acceptedGapCovers(_acceptedEntry, f, ownershipSnap))
+          }
           if (_gaps.length === 0) {
             console.log(`ℹ️ ${freeze.dirtyWarned.length} 个 dirty 缺口全部在此前 --accept-dirty-gap 签收清单内（增量 0）——按签收免拦，重跑不再要求重新处置（签收清单留痕 flow-state accept_dirty_gap）`)
           } else {
@@ -3242,9 +3300,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             // 双 flag 同给时 --freeze-dirty 优先（exclusive 路径 dirtyWarned 恒空，本分支不进
             // ——设计接口契约已披露；无告警代码即无死代码，二轮评审 P3 清偿）
             try {
-              writeFlowState(changeDir, { accept_dirty_gap: { at: new Date().toISOString(), files: freeze.dirtyWarned, by: process.env.SILLYSPEC_SESSION_ID || null } })
+              // 签收锚点记录（T31）：工作区 hunk 三元锚点随签收入 flow-state，重跑按三元键比对
+              const _hunks = {}
+              if (ownershipSnap) {
+                const { workingHunkAnchors } = await import('./change-ownership.js')
+                for (const f of freeze.dirtyWarned) { const a = workingHunkAnchors(ownershipSnap, f); if (a.length > 0) _hunks[f] = a }
+              }
+              writeFlowState(changeDir, { accept_dirty_gap: { at: new Date().toISOString(), files: freeze.dirtyWarned, by: process.env.SILLYSPEC_SESSION_ID || null, ...(Object.keys(_hunks).length > 0 ? { hunks: _hunks } : {}) } })
               st.accept_dirty_gap = st.accept_dirty_gap || {}
               st.accept_dirty_gap.files = freeze.dirtyWarned
+              if (Object.keys(_hunks).length > 0) st.accept_dirty_gap.hunks = _hunks
             } catch { /* 签收留痕 best-effort：写失败不阻断收口（本轮 flag 仍生效） */ }
             console.warn(`⚠️ --accept-dirty-gap：显式接受 ${freeze.dirtyWarned.length} 个未提交交付文件不进冻结面（签收清单持久化 flow-state accept_dirty_gap——重跑已签收面免拦；缺口数随 change-patch.json acceptedDirtyGap 留痕）`)
           }
@@ -3495,7 +3560,27 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const toPosix = (p) => String(p).replace(/\\/g, '/')
           const worktreeSet = new Set([...((freeze.dirtyAdded) || [])].map(toPosix))
           const committedFace = freeze.files.map(toPosix).filter((f) => !worktreeSet.has(f))
-          const frozenCommitted = buildFrozenPatch(cwd, committedFace, { baseRef: st.baseline_commit, headRef: headCommit })
+          let frozenCommitted = buildFrozenPatch(cwd, committedFace, { baseRef: st.baseline_commit, headRef: headCommit })
+          // ownership 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-06 冻结面）：提交面补丁只含
+          // own hunk（按 anchorOwnership；own+他侧确定混合 hunk 保留并留痕 mixedHunks、own+归属不明留痕
+          // ambiguousHunks），无 own 锚点的 hunk 剔除并记 excludedHunks；对齐逐块 patchHash/Range 校验失配的
+          // 文件整文件回退并留痕 fallbackWholeFile（Wave4 复审 W2）；ownershipDigest 写入 change-patch.json 供
+          // 评审漂移比较（缺该字段的旧冻结件回退旧判定）；hunkFilteredFiles/applyHint 标注 -U0 形态（W3）。
+          let ownHunkMeta = {}
+          if (ownershipSnap) {
+            try {
+              const { buildOwnHunkPatch } = await import('./change-ownership.js')
+              const o = buildOwnHunkPatch({ cwd, baseline: st.baseline_commit, head: headCommit, files: committedFace, ownership: ownershipSnap, gitFn: (args) => gitQuiet(cwd, args, { trim: false }) })
+              frozenCommitted = o.patchText || ''
+              ownHunkMeta = { ownershipDigest: ownershipSnap.digest, excludedHunks: o.excludedHunks, mixedHunks: o.mixedHunks, ambiguousHunks: o.ambiguousHunks, fallbackWholeFile: o.fallbackWholeFile, hunkFilteredFiles: o.hunkFilteredFiles, applyHint: o.applyHint }
+              if (o.fallbackWholeFile.length > 0) {
+                console.warn(`⚠️ change.patch ${o.fallbackWholeFile.length} 个文件按整文件冻结（快照与当前 HEAD 的 -U0 块对齐失配，补丁可能含他侧 hunk——评审前核对快照是否陈旧）：${o.fallbackWholeFile.slice(0, 3).map((x) => `${x.file}（${x.reason}）`).join('、')}${o.fallbackWholeFile.length > 3 ? ' 等' : ''}（fallbackWholeFile 留痕）`)
+              }
+              if (o.excludedHunks.length > 0 || o.mixedHunks.length > 0 || o.ambiguousHunks.length > 0) {
+                console.log(`ℹ️ change.patch 按 anchorOwnership 只含 own hunk${o.applyHint ? `（-U0 形态，${o.applyHint}）` : ''}：剔除 ${o.excludedHunks.length} 个无 own 锚点 hunk（excludedHunks 留痕）${o.mixedHunks.length > 0 ? `；${o.mixedHunks.length} 个 own+他侧混合 hunk 保留并留痕 mixedHunks` : ''}${o.ambiguousHunks.length > 0 ? `；${o.ambiguousHunks.length} 个 own+归属不明混合 hunk 保留并留痕 ambiguousHunks` : ''}`)
+              }
+            } catch (e) { console.warn(`⚠️ own-hunk 补丁生成失败，回退整文件冻结补丁：${(e && e.message) || e}`) }
+          }
           const frozenDir = buildFrozenPatch(cwd, [...worktreeSet], { baseRef: st.baseline_commit })
           const frozen = [frozenCommitted, frozenDir].filter((p) => typeof p === 'string' && p).join('\n') || null
           const stats = collectNumstatByPath(cwd, ownFiles, { baseRef: st.baseline_commit })
@@ -3594,6 +3679,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             },
             meta: {
               note: 'flow done 时点冻结（本变更可归属交付面：baseline..HEAD 提交面过滤 .sillyspec/ 只留 .sillyspec/docs/ 交付文档 + 独占树未提交交付；治理工件目录不入冻结——2026-10-12-close-trace-freeze-integrity FR-01）',
+              // ownership 口径（task-04）：own 交付面 digest（评审漂移比较锚）+ 补丁剔除/混合 hunk 留痕
+              ...ownHunkMeta,
               // 模块对账结构化面（2026-09-27-thin-module-scope-persist）：done 时点口径
               // （与 files[] 同时点语义，不随模块图后续变更回写）；modules[] 空≠无影响
               ...moduleScope,
@@ -4165,6 +4252,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const hunkResult = await runHunkAttributionGate({
         cwd, specBase, changeName: change, baselineCommit: st.baseline_commit,
         committedFiles: committedForGate, gitFn: gitQuiet, gate,
+        // ownership 快照（task-04 接线 task-03 的可选参数）：按 anchorOwnership 细分他侧归因/同文件混合
+        ownership: ownershipSnap,
       })
       for (const line of renderHunkAttributionLines(hunkResult)) {
         if (line.startsWith('- ✅') || line.startsWith('- ℹ️')) console.log(`🔍 ${line.slice(2)}`)
@@ -4204,6 +4293,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // requirements 永不进 knowledge/fr，知识复利在新默认道断流；轻量变更无 design.md，域路由
   // 以基线以来交付 diff 供 deliverableFiles，伪域回退同口径）
   if (st.substeps?.distill === 'done') { skip('distill') } else {
+    // 蒸馏写入凭证台账（2026-12-18-shared-repo-change-ownership task-04 / FR-05 / T28、T37、T39）：
+    // 本子步所有实际物理写入点（模块变更索引回写 / 决策提炼含 INDEX 路由与跨域清理 / FR 索引）经
+    // withReceipt 产生 beforeHash/afterHash 凭证，统一写入 cli-claims-<change>.json（preStateTrusted 递归判定）；
+    // 归档 pathspec/蒸馏暂存只认台账里可信且与磁盘一致的条目，不再按 .sillyspec/knowledge|docs 前缀扫描。
+    const distillReceipts = []
     // 槽4收割已下线（2026-11-02-slot4-harvest-retire）：design 风险段不再合成伪决策条目——
     // 风险分析保留在 design.md 归档件（信息零丢失），底稿条目 4A 实证为纯模板噪声
     // 模块变更索引机械回写（2026-10-12-thin-module-gate-and-feed 二档）：命中模块的卡/sidecar
@@ -4217,6 +4311,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 空提取回退变更名——此前裸取首行致「动机与背景：」整行入摘要（stages.changelog 实证）。
         const motive = motiveFromInput(st.input, change)
         const wr = appendChangeIndexEntries({ specBase, modules: moduleScope.modules, change, summary: motive, date: new Date().toISOString().slice(0, 10) })
+        for (const r of wr.receipts || []) distillReceipts.push({ ...r, source: 'module-index' })
         changelogAppended = wr.appended
         if (wr.appended.length > 0) console.log(`📖 模块变更索引回写：${wr.appended.length} 个目标（${wr.appended.join('、')}）——sidecar 优先/卡内节次之，随归档窄化入暂存`)
         const skippedReal = wr.skipped.filter((s) => !/已记录/.test(s.reason))
@@ -4228,6 +4323,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const knowledgeRoot = join(specBase, 'knowledge')
       const head = gitQuiet(cwd, ['rev-parse', 'HEAD'])
       const res = distillIntoKnowledge(changeDir, knowledgeRoot, typeof head === 'string' ? head.trim() : '', null)
+      for (const r of (res && res.receipts) || []) distillReceipts.push({ ...r, source: 'decision-distill' })
       const abnormal = isDistillAbnormal(res)
       if (abnormal) {
         writeFlowState(changeDir, { tier: 'thick', upgrade_reason: `distill 异态（needsWait=${res.needsWait}）——升厚留人工裁决` })
@@ -4260,12 +4356,19 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (dup.warn) console.warn(dup.warn)
       } catch { /* 软门 fail-open */ }
       const r = indexRequirements({ changeDir, knowledgeRoot, headHash: typeof head === 'string' ? head.trim() : '', deliverableFiles })
+      for (const x of (r && r.receipts) || []) distillReceipts.push({ ...x, source: 'fr-index' })
       if (r && Array.isArray(r.written) && r.written.length > 0) {
         console.log(`📚 FR 索引提炼：${r.written.map((w) => w.id).join('、')} → knowledge/fr/（域=${r.written[0].file}）`)
       }
     } catch (e) {
       console.warn(`⚠️ FR 索引提炼 best-effort 失败（不阻断归档链）: ${(e && e.message) || e}`)
     }
+    // 台账落盘（即使零凭证也写——归档 epilogue 据此区分「本变更无蒸馏产物」与「无归属蒸馏台账」）
+    try {
+      const { appendCliClaimReceipts } = await import('./write-claims.js')
+      appendCliClaimReceipts({ specBase, change, entries: distillReceipts, repoRoot: cwd })
+      if (distillReceipts.length > 0) console.log(`🧾 蒸馏写入凭证入台账：${distillReceipts.length} 条（cli-claims-${change}.json；preStateTrusted 递归判定，不可信/与磁盘不一致条目不进自动暂存）`)
+    } catch (e) { console.warn(`⚠️ 蒸馏凭证台账写入失败（归档面将提示无归属蒸馏台账，不回退前缀扫描）: ${(e && e.message) || e}`) }
     mark('distill')
   }
 
@@ -4518,10 +4621,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // repo 未落库时用「📦 已归档（半态）」替代「✅ flow done 完成」，根除 tail 消费的假成功。
   // 提前读一次 docTracking / computeArchiveLanding（repo 才重算），供尾部 epilogue 复用。
   const { value: docTracking } = readDocTrackingFromRepo(cwd)
+  // 蒸馏台账 own 路径（task-04 / FR-05）：终态落库重算与蒸馏面指引共用——只认可信凭证且与磁盘一致的条目
+  let ownedDistill = { ok: false, paths: [], excluded: [] }
+  try {
+    const { ownedDistillPathsFromLedger } = await import('./write-claims.js')
+    ownedDistill = ownedDistillPathsFromLedger({ specBase, change, repoRoot: cwd })
+  } catch { /* 台账读取失败按缺失（不回退前缀扫描） */ }
   let archiveLanding = null
   if (docTracking === 'repo') {
     const { computeArchiveLanding } = await import('./run/complete-handlers.js')
-    archiveLanding = computeArchiveLanding({ cwd, changeName: change })
+    archiveLanding = computeArchiveLanding({ cwd, changeName: change, ownedDistillPaths: ownedDistill.paths })
   }
   console.log(`📦 归档断点：全部子步完成，即将归档——agent 用 AskUserQuestion 把收口结果（子步清单+评审结论+验证回执）与选项（结束/处理遗留问题）呈现给用户。`)
   const { renderFlowDoneTerminalLine } = await import('./run/flow-done-terminal.js')
@@ -4552,15 +4661,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // docTracking / archiveLanding 已在终态行处读取计算（repo 才重算），此处复用，省 git 子进程。
     const { renderArchiveLandingEpilogue, renderDocTrackingEpilogue } = await import('./run/complete-handlers.js')
     if (docTracking !== 'repo') {
-      const stagedRaw = gitQuiet(cwd, ['diff', '--cached', '--name-status'])
-      const cells = String(stagedRaw || '').split('\n').flatMap((l) => {
-        if (!l.trim()) return []
-        return l.split('\t').slice(1).map((c) => c.trim().replace(/^"|"$/g, ''))
-      }).filter((p) => {
-        const posix = p.replace(/\\/g, '/')
-        return posix.startsWith('.sillyspec/knowledge/') || posix.startsWith('.sillyspec/docs/')
-      })
-      console.log(renderDocTrackingEpilogue({ docTracking, changeName: change, stagedKnowledgeCells: cells }))
+      // ownership 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-05）：蒸馏面落库指引只列台账内
+      // 可信且与磁盘一致的 own 路径（preStateTrusted && writeVerified && afterHash==磁盘），不再按
+      // .sillyspec/knowledge|docs 前缀扫描整个暂存区；台账缺失 → 输出「无归属蒸馏台账」（不回退前缀扫描）。
+      console.log(renderDocTrackingEpilogue({ docTracking, changeName: change, stagedKnowledgeCells: ownedDistill.paths, distillLedgerMissing: !ownedDistill.ok, distillExcluded: ownedDistill.excluded }))
     } else {
       console.log(renderArchiveLandingEpilogue(archiveLanding))
     }

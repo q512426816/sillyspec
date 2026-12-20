@@ -22,6 +22,7 @@ import { existsSync, readFileSync, appendFileSync } from 'node:fs'
 import { runtimeStatePath } from './runtime-paths.js'
 import { fenceScan } from './md-fence.js'
 import { join } from 'node:path'
+import { dirtyGapEntries, ownedWorkingFiles, resolveChangeOwnership } from './change-ownership.js'
 
 /** 任务行（宽容缩进/星号有序标记，与哨兵判集行锚同口径 + 缩进容差）。 */
 const TASK_ROW_RE = /^(\s*[-*] \[)( |x|X)(\] task-(\d+):)(.*)$/
@@ -42,10 +43,27 @@ const CANDIDATE_DELIVERABLE_LIMIT = 40
  * （rename ` -> ` 取后格）、剥首尾引号、反斜杠归一；`.sillyspec/` 前缀滤除（已提交面无需
  * 再 add，故不并 baseline..HEAD——与 deriveFlowDeliverableFace 过滤口径同、范围不同）。
  * 多会话共享仓第一约束：候选只是「省拼」不是「免核对」——调用方标注「含他侧文件请删」。
- * @param {{statusPorcelain?: string, limit?: number}} p
- * @returns {{candidates: string[], overLimit: boolean}}
+ *
+ * ownership 口径（2026-12-18-shared-repo-change-ownership task-03 / FR-04 零夹带）：传入
+ * `ownership`（ChangeOwnership 快照）时候选只取 `ownedWorkingFiles(snapshot)`——本变更 own 且
+ * 工作区有改动的文件；他侧（foreign）与归属不明（ambiguous）剔除并计数提示（`excluded`）。
+ * 声明面本身不构成 own；legacyFallback（无 git/无 baseline）回退旧口径。未传 ownership 行为与现网一致。
+ * @param {{statusPorcelain?: string, limit?: number, ownership?: object|null}} p
+ * @returns {{candidates: string[], overLimit: boolean, ownershipFiltered?: boolean, excluded?: {foreign: number, ambiguous: number}}}
  */
-export function collectCandidateDeliverables({ statusPorcelain, limit = CANDIDATE_DELIVERABLE_LIMIT } = {}) {
+export function collectCandidateDeliverables({ statusPorcelain, limit = CANDIDATE_DELIVERABLE_LIMIT, ownership = null } = {}) {
+  if (ownership && ownership.legacyFallback === true) ownership = null // 环境性不可归属 → 旧口径
+  if (ownership) {
+    const candidates = ownedWorkingFiles(ownership)
+    const gaps = dirtyGapEntries(ownership)
+    const count = (list) => list.filter((p) => !String(p).startsWith('.sillyspec/')).length
+    return {
+      candidates,
+      overLimit: candidates.length > limit,
+      ownershipFiltered: true,
+      excluded: { foreign: count(gaps.foreign), ambiguous: count(gaps.ambiguous) },
+    }
+  }
   const seen = new Set()
   const out = []
   for (const raw of String(statusPorcelain || '').split('\n')) {
@@ -322,13 +340,25 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       // 把「拼」换成「删」。多会话共享仓第一约束：候选可能含他侧 dirty 文件——标注「含他侧文件
       // 请删」，核对责任仍在 agent（AGENTS.md 规则 11）；空/超限退回占位符。git 不可用（非 git
       // 目录/失败 null）同走占位符。trim:false 保首行前导空格（porcelain 状态码的一部分）。
-      const cand = collectCandidateDeliverables({ statusPorcelain: gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false }) })
+      // ownership 口径（2026-12-18-shared-repo-change-ownership task-03）：候选只取本变更 own 且
+      // 工作区有改动的文件（零夹带），他侧/归属不明剔除并计数提示；解析失败/legacyFallback 回退旧口径。
+      let ownership = null
+      try { ownership = await resolveChangeOwnership({ cwd, specBase, change: changeName }) } catch { ownership = null }
+      const cand = collectCandidateDeliverables({ statusPorcelain: gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false }), ownership })
       const hasCand = cand.candidates.length > 0 && !cand.overLimit
       const quotePathspec = (p) => (/\s/.test(p) ? `"${p}"` : p)
       const deliverable = hasCand ? cand.candidates.map(quotePathspec).join(' ') : '<交付文件…>'
       console.log(`📦 勾选随交付入库（add 与 commit 同一清单——勾选修改随任务交付同一提交）：`)
-      if (hasCand) {
+      if (hasCand && cand.ownershipFiltered) {
+        const ex = cand.excluded || { foreign: 0, ambiguous: 0 }
+        const parts = [ex.foreign ? `剔除他侧 ${ex.foreign}` : '', ex.ambiguous ? `归属不明 ${ex.ambiguous}` : ''].filter(Boolean)
+        console.log(`   候选面（本变更 own 且工作区改动的文件 ${cand.candidates.length} 个，ownership 过滤${parts.length ? `：${parts.join('、')}` : ''}）——候选仍需核对后抄：`)
+      } else if (hasCand) {
         console.log(`   ⚠️ 候选面（工作区改动中非 .sillyspec/ 文件 ${cand.candidates.length} 个，自动收集）——含他侧文件请删后再抄：`)
+      } else if (cand.ownershipFiltered && (cand.excluded?.foreign || cand.excluded?.ambiguous)) {
+        const ex = cand.excluded
+        const parts = [ex.foreign ? `他侧 ${ex.foreign}` : '', ex.ambiguous ? `归属不明 ${ex.ambiguous}` : ''].filter(Boolean)
+        console.log(`   ⚠️ 候选面为空（工作区改动均非本变更 own：${parts.join('、')}）——请按本任务实际交付自拼 <交付文件…>：`)
       } else if (cand.overLimit) {
         console.log(`   ⚠️ 工作区改动面过大（非 .sillyspec/ 文件 ${cand.candidates.length} 个）——请按本任务实际交付自拼 <交付文件…>：`)
       }

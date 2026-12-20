@@ -421,6 +421,21 @@ execute --done 批量完成（2026-07-28，`run/complete.js`）
 - **冒烟证据真实性（`test/_master-e2e-harness.mjs` `runSmokeEvidence`）**：证据文件记录真实退出码、`tests/pass/fail` 解析值（spec `ℹ tests N` / TAP `# tests N` 双形态）、`source_registers_cases`（源码是否注册 `test|it|describe` 用例——Node 把「文件成功加载」本身计为 1 个 pass，runner 计数单边不可信；判定前先剥离块注释/行注释，注释里的 `test(` 不得冒充注册——审查返修 P2-4）与 stdout/stderr 尾部；`exit≠0` / 零用例 / 解析不到计数 / 文件不可读 / spawn 异常一律 `throw`（不写成功证据、不继续 flow done）；嵌套 `node --test` 运行时剔除继承的 `NODE_TEST_CONTEXT`（否则子进程 stdout 为空——原实现 `catch` 后固定 `exit=0` 正因此从未暴露输出缺失）；既有实测门不跳过不削弱。
 - **验收**：先红后绿 C-E28（父包 plan pending / in-progress / completed / reopen、全部必需子包交付、父包 execute completed、可选子包未交付、可启动优先必需、显式子包提前探索、无进度行兼容）+ C-E29（冒烟通过 / 失败 / 零测试 / 文件缺失四形态）+ E2E-20 真实 CLI（真实建包后 `next --change <父包>` 推荐父包 plan、`--apply` 启动父包 plan 零子包进度、plan 完成/execute 完成后推荐切换）；E2E-17/E2E-19 按 D-018@v1 校准父包 plan=pending 期望（骨架子包推荐 brainstorm 的覆盖保留在无进度行兼容路径与 plan 完成后路径）。
 
+## 变更归属运行态文件（2026-12-18-shared-repo-change-ownership）
+
+变更归属单一来源（`src/change-ownership.js` + `src/write-claims.js`）在 `.sillyspec/.runtime/` 下的落盘物。家族已在 `src/runtime-paths.js` 的 `STATE_FAMILIES`（`ownership-` / `claims-` / `write-claims-` / `cli-claims-` / `session-pin-`，`.json`/`.jsonl`）与 `RUNTIME_STATE_SINGLETONS`（`claim-bindings.json`）登记——活跃变更在读，归档/删除后无读者，由 `pruneArchivedChangeRuntime` 精确回收；全部为机器态、不入库（`.gitignore` 覆盖 `.sillyspec/.runtime/`）。
+
+| 文件 | 写入方 | 读取方 | 生命周期 / 口径 |
+|---|---|---|---|
+| `state/ownership-<change>.json` | `resolveChangeOwnership` 收尾（temp+rename 原子替换） | 审计 / 跨命令复用（判定仍以即时计算为准，R-03） | 归档回收；快照含 `files[].attribution/hunks[].anchorOwnership/fileLevelOwned/fileLevelChain`、`snapshot.index/worktree`（git blob sha）、`digest` |
+| `state/write-claims-<session>.jsonl` | PostToolUse 钩子（`claude-post-tool-use.cjs`），期望写后态**字节身份**校验通过才追加 verified claim | `resolveChangeOwnership`（本会话 → own 候选；他会话 → other） | 按会话追加；会话账本中未被提升的条目随归档回收（CLI 提升调用点未接线，见 `claims-<change>.jsonl` 行） |
+| `state/claims-<change>.jsonl` | `promoteSessionClaims`（按 claimId 跨进程锁 + `claim-bindings.json` 权威绑定 + 账本锁内修复/追加）。**CLI 调用点未接线（如实留档）**：`src/` 内无调用方，生产链路暂无写入者，文件只在测试直调时产生 | 任意会话解析该变更时的 own 候选（跨会话共享投影，含 `preHash/postHash` 以延续可信链）；无提升时新会话对旧会话未提交 claims 判 ambiguous（保守不扩大认领） | 归档回收；尾行损坏锁内修复，中间损坏拒绝追加 |
+| `state/claim-bindings.json` | `promoteSessionClaims`（temp+rename） | 提升互斥与「已绑定他变更」判定 | 全局单例；条目随 runtime 治理回收 |
+| `state/claim-locks/<sha256(claimId)>.lock` | `acquireClaimLock`（O_EXCL） | — | 用后即删；持锁进程崩溃残留 >10 分钟视为死锁由下次获取方清理 |
+| `state/cli-claims-<change>.json` | `appendCliClaimReceipts`（蒸馏/模块索引等 CLI 物理写入点经 `withReceipt`；`flow done` distill 子步与 `run archive` 的 archive-distill 共用） | 归档提交清单与蒸馏暂存（task-04 已接线：`ownedDistillPathsFromLedger` → 终态 epilogue / 归档 pathspec / narrowed add） | 归档回收；`preStateTrusted` 递归继承，不可信条目不进自动暂存 |
+| `state/session-pin-<session>.json` | `writeSessionPin`（仅变更写入类命令；只读查询禁写；task-04 已接线：`src/index.js` 命令分发前按 `sessionPinTarget` 白名单写入，fail-open） | PreToolUse 钩子（claim.change 写入期绑定） | TTL 30 分钟；指向非活跃/未声明变更按 null 处理 |
+| `temp/write-pre-<session>-<tool_use_id>-<pathHash>.snapshot` | PreToolUse 钩子（写前内容 + tool_input + changePin） | PostToolUse 钩子按同键消费、用后即删 | 1 小时 TTL，`cleanupStaleSnapshots` 在钩子启动时清理孤儿 |
+
 ## doctor 阶段（2026-09-09-doctor-noai 折叠）
 
 阶段 3 步：step1 noAI `doctorRunDiagnostics`（全量诊断十三维：八维既有 + worktree/build/mcp 三新 + 模块文档健康 + 决策漂移——renderDoctorSummary 渲染 + `.runtime/doctor-diagnosis.json` 落盘）；step2 修复决策与执行；step3 汇总。顶层 `sillyspec doctor`（非 --json）直跑诊断渲染（只读零副作用）；`--json` 走 formatDoctorDiagnosis 既有机器接口。

@@ -65,7 +65,8 @@ function setupThinModuleChange(cwd, cn, { deliverDir = 'src/newdir', sidecar = f
   writeFileSync(join(cwd, 'src', 'core', 'a.js'), 'export const a = 1\n')
   writeFileSync(join(cwd, 'base.txt'), 'base\n')
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
-  const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
+  // GRAPH_WARM_BG=0：归档后 detached 图谱预构建子进程继承夹具 cwd，Windows 下 teardown rmSync 撞 EPERM（2026-12-18-shared-repo-change-ownership 合并主干后放大为确定性）
+  const env = { ...process.env, SILLYSPEC_WATCHER: '0', SILLYSPEC_GRAPH_WARM_BG: '0' }
   const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--no-review', '--input', '模块门三态收口链 e2e\n\n成功标准：\n- 收口门行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
   assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
   const base = join(cwd, '.sillyspec', 'changes', cn)
@@ -307,7 +308,8 @@ test('FR-03 注入：behind>0 出欠账事实行 / 空债零输出', () => {
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
   writeFileSync(join(cwd, 'src', 'core', 'a.js'), 'export const a = 2\n')
   run(['add', '.']); run(['commit', '-q', '-m', 'advance src'])
-  const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
+  // GRAPH_WARM_BG=0：归档后 detached 图谱预构建子进程继承夹具 cwd，Windows 下 teardown rmSync 撞 EPERM（2026-12-18-shared-repo-change-ownership 合并主干后放大为确定性）
+  const env = { ...process.env, SILLYSPEC_WATCHER: '0', SILLYSPEC_GRAPH_WARM_BG: '0' }
   try {
     const s = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', '2026-10-12-mg-debt', '--autopilot', '--no-review', '--input', '改 src/core/a.js 的行为\n\n成功标准：\n- 注入面出现欠账'], { cwd, encoding: 'utf8', timeout: 120_000, env })
     assert.equal(s.status, 0, '注入异常不阻断 start（fail-open）')

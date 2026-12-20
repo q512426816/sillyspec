@@ -26,6 +26,11 @@ import { detectBatchCheckCadence } from '../src/sentinel-assertions.js'
 import { readWatcherEvents } from '../src/watcher.js'
 import { parseChangeNamesFromSubject } from '../src/foreign-declared.js'
 
+// ownership claimSessionId 解析链按设计 env 优先（CLAUDE_CODE_SESSION_ID → 入参 → SILLYSPEC_SESSION_ID）；
+// 测试进程跑在 Claude Code 工具 shell 内时该 env 真实存在并被子进程 CLI 继承，会盖过用例注入的
+// SILLYSPEC_SESSION_ID（⑧b2）→ 测试内清空隔离
+delete process.env.CLAUDE_CODE_SESSION_ID
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
@@ -50,7 +55,7 @@ function makeRepo() {
   writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node exit0.js"\n')
   writeFileSync(join(cwd, 'base.txt'), 'b\n')
   g(['add', '.']); g(['commit', '-q', '-m', 'b'])
-  const cli = (args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120_000, env: { ...process.env, SILLYSPEC_WATCHER: '0' } })
+  const cli = (args, extraEnv = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120_000, env: { ...process.env, SILLYSPEC_WATCHER: '0', ...extraEnv } })
   return { cwd, cli }
 }
 
@@ -209,6 +214,9 @@ test('⑧ tick 回显提交命令模板与未入库提醒：命令含 task-NN �
 // ── ⑧b~⑧e 候选交付面自动填充（2026-12-03-closeout-guidance-polish FR-02）──
 // <交付文件…> 占位符要 agent 自拼易错；CLI 读工作区改动面（非 .sillyspec/）作候选填进 pathspec，
 // 标注「含他侧文件请删」——多会话共享仓第一约束：候选只是省拼不是免核对。空/超限退回占位符。
+// ownership 口径（2026-12-18-shared-repo-change-ownership task-03 / FR-04 零夹带）：候选只取本变更
+// own 且工作区有改动的文件——无 verified claim 的直接写入不自动认领（声明面不构成 own），退回占位符
+// 并提示归属不明计数；有声明 + verified claim 的 own 文件自动填入并提示剔除计数。
 const startFixture = (label) => {
   const { cwd, cli } = makeRepo()
   const change = `2026-12-01-vtt-${label}`
@@ -216,7 +224,7 @@ const startFixture = (label) => {
   return { cwd, cli, change }
 }
 
-test('⑧b 工作区有非 .sillyspec 改动（M + ?? + 含空格路径）→ 候选面自动填入两行命令 + 标注；无占位符', () => {
+test('⑧b 工作区有非 .sillyspec 改动但无 verified claim → 不自动认领：退回占位符 + 「候选面为空（归属不明 N）」提示', () => {
   const { cwd, cli, change } = startFixture('cand')
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'a.js'), 'x\n')
@@ -224,15 +232,40 @@ test('⑧b 工作区有非 .sillyspec 改动（M + ?? + 含空格路径）→ �
   writeFileSync(join(cwd, 'base.txt'), 'modified\n')
   const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
   assert.equal(t.status, 0, t.stderr)
-  assert.match(t.stdout, /候选面[^\n]*含他侧文件请删/, '标注行：候选面——含他侧文件请删')
+  assert.match(t.stdout, /候选面为空[^\n]*归属不明 3/, '提示行：工作区改动均非本变更 own（归属不明 3）')
+  assert.match(t.stdout, /git add -- <交付文件…> /, '无 own 候选退回占位符')
+  assert.doesNotMatch(t.stdout, /候选面——含他侧文件请删/, '旧口径「自动收集」标注不再出现')
   const addLine = t.stdout.split('\n').find((l) => l.includes('git add --')) || ''
-  const commitLine = t.stdout.split('\n').find((l) => l.includes('git commit -m')) || ''
-  for (const l of [addLine, commitLine]) {
-    for (const p of ['base.txt', 'src/a.js', '"sp ace.js"', `.sillyspec/changes/${change}/tasks.md`, '.sillyspec/changes/2026-12-01-vtt-cand/task-ticks.jsonl']) {
-      assert.ok(l.includes(p), `${l.includes('git add') ? 'add' : 'commit'} 行 pathspec 含 ${p}（行：${l}）`)
-    }
+  for (const p of [`.sillyspec/changes/${change}/tasks.md`, '.sillyspec/changes/2026-12-01-vtt-cand/task-ticks.jsonl']) {
+    assert.ok(addLine.includes(p), `add 行 pathspec 含 ${p}（行：${addLine}）`)
   }
-  assert.doesNotMatch(t.stdout, /<交付文件…>/, '有候选时无占位符')
+  rmFixture(cwd)
+})
+
+test('⑧b2 声明面 + verified claim 的 own 文件 → 候选自动填入并提示 ownership 过滤剔除计数；他侧/不明文件不进 pathspec', async () => {
+  const { cwd, cli, change } = startFixture('own')
+  const specBase = join(cwd, '.sillyspec')
+  // 声明面：requirements 测试绑定（design 清单 ∪ taskcard ∪ requirements 同来源集合）
+  writeFileSync(join(specBase, 'changes', change, 'requirements.md'), `${readFileSync(join(specBase, 'changes', change, 'requirements.md'), 'utf8')}\nFR-01: src/a.js「夹具绑定」\n`)
+  mkdirSync(join(cwd, 'src'), { recursive: true })
+  writeFileSync(join(cwd, 'src', 'a.js'), 'x\n')
+  writeFileSync(join(cwd, 'src', 'peer.js'), 'p\n') // 他侧/不明：无声明无 claim
+  // 本会话（SILLYSPEC_SESSION_ID=s1）经钩子口径生成的 verified claim（新文件空 pre-image）
+  const wc = await import('../src/write-claims.js')
+  const changed = wc.computeChangedAnchors('', 'x\n', 'src/a.js')
+  wc.appendWriteClaim(specBase, {
+    claimId: wc.makeClaimId({ sessionId: 's1', toolUseId: 't1', path: 'src/a.js', postHash: wc.sha256Text('x\n') }),
+    ts: 1, sessionId: 's1', toolUseId: 't1', path: 'src/a.js', preHash: wc.sha256Text(''), postHash: wc.sha256Text('x\n'),
+    verified: true, change, degraded: changed.degraded === true, positionAmbiguous: changed.positionAmbiguous === true,
+    anchors: [...changed.addedAnchors, ...changed.removedAnchors],
+  })
+  const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'], { SILLYSPEC_SESSION_ID: 's1' })
+  assert.equal(t.status, 0, t.stderr)
+  assert.match(t.stdout, /候选面（本变更 own 且工作区改动的文件 1 个，ownership 过滤：归属不明 1）/, 'ownership 过滤提示含剔除计数')
+  const addLine = t.stdout.split('\n').find((l) => l.includes('git add --')) || ''
+  assert.ok(addLine.includes('src/a.js'), `add 行 pathspec 含 own 文件 src/a.js（行：${addLine}）`)
+  assert.ok(!addLine.includes('src/peer.js'), `他侧/不明文件不进 pathspec（行：${addLine}）`)
+  assert.doesNotMatch(t.stdout, /<交付文件…>/, '有 own 候选时无占位符')
   rmFixture(cwd)
 })
 
@@ -245,15 +278,15 @@ test('⑧c 工作区无非 .sillyspec 改动 → 候选为空退回占位符形�
   rmFixture(cwd)
 })
 
-test('⑧d 候选超 40 个 → 退回占位符 + 「改动面过大（41）」提示', () => {
+test('⑧d 无 claim 的 41 个工作区改动 → 不自动认领：退回占位符 + 「候选面为空（归属不明 41）」提示（超限判定按 own 面计）', () => {
   const { cwd, cli, change } = startFixture('over')
   for (let i = 1; i <= 41; i++) writeFileSync(join(cwd, `f${String(i).padStart(2, '0')}.js`), 'x\n')
   const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
   assert.equal(t.status, 0, t.stderr)
-  assert.match(t.stdout, /git add -- <交付文件…> /, '超限退回占位符')
-  assert.match(t.stdout, /改动面过大[^\n]*41/, '提示含改动面过大与 N=41')
-  assert.doesNotMatch(t.stdout, /候选面——含他侧文件请删/, '超限不出候选标注')
-  assert.ok(!t.stdout.includes('f41.js'), '超限不列候选路径')
+  assert.match(t.stdout, /git add -- <交付文件…> /, '退回占位符')
+  assert.match(t.stdout, /候选面为空[^\n]*归属不明 41/, '提示含归属不明与 N=41')
+  assert.doesNotMatch(t.stdout, /改动面过大|候选面——含他侧文件请删/, 'own 面为空时不出超限/旧口径标注')
+  assert.ok(!t.stdout.includes('f41.js'), '不列候选路径')
   rmFixture(cwd)
 })
 
@@ -269,6 +302,18 @@ test('⑧e collectCandidateDeliverables 纯函数：箭头取后格/剥引号/�
   const many = Array.from({ length: 41 }, (_, i) => ` M f${i}.js`).join('\n')
   assert.equal(collectCandidateDeliverables({ statusPorcelain: many }).overLimit, true, '41 > 40 → overLimit')
   assert.equal(collectCandidateDeliverables({ statusPorcelain: many, limit: 41 }).overLimit, false, 'limit 可注入：41 不超 41')
+  // ownership 口径：候选只取 own && working，超限按 own 面计；他侧/不明剔除计数
+  const snap = { legacyFallback: false, files: [
+    ...Array.from({ length: 41 }, (_, i) => ({ path: `f${i}.js`, attribution: 'own', working: true })),
+    { path: 'peer.js', attribution: 'foreign', working: true },
+    { path: 'unk.js', attribution: 'ambiguous', working: true },
+    { path: 'committed-only.js', attribution: 'own', working: false },
+    { path: '.sillyspec/docs/x.md', attribution: 'own', working: true },
+  ] }
+  const o = collectCandidateDeliverables({ statusPorcelain: '', ownership: snap })
+  assert.equal(o.overLimit, true, 'own 面 41 > 40 → overLimit（按 own 面计，不按工作区改动总数 43）')
+  assert.equal(o.candidates.length, 41, '候选只含 own && working（不含 committed-only 与 .sillyspec/）')
+  assert.deepEqual(o.excluded, { foreign: 1, ambiguous: 1 }, '他侧/归属不明剔除计数')
 })
 
 test('⑦b 侧车写失败仅告警不阻断翻格（目录占位 EISDIR 形态）', () => {
