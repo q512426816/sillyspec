@@ -431,7 +431,7 @@ test('--attest-child：仅 bootstrapDirect / 候选定位 + 证明材料 / 无 t
 test('自举绑定 base 字段 × 合入门回环：create 写出的绑定过 verifyCurrentRoundIntegrated；存量无 base 绑定经复用重验回填（2026-12-20-bootstrap-binding-base-field）', async () => {
   const { verifyCurrentRoundIntegrated } = await import('../src/master-branch-ops.js')
   const { computeManifestDigest } = await import('../src/delivery-canonical.js')
-  const { repo, M } = setupBasic()
+  const { repo, A, M, u } = setupBasic()
   try {
     // 合入门对父清单做 digest 根锚核验（r8 复审 N1）：夹具假 digest 须换成真实计算值
     const masterPath = join(repo.specBase, 'changes', PARENT, 'master.json')
@@ -461,6 +461,15 @@ test('自举绑定 base 字段 × 合入门回环：create 写出的绑定过 ve
     assert.equal(readMb(repo).branches[0].baseBindings[0].base, M, '存量无 base 绑定经重验回填')
     v = verifyCurrentRoundIntegrated({ specBase: repo.specBase, parentId: PARENT, repoRoots: { main: repo.cwd } })
     assert.equal(v.ok, true, JSON.stringify(v.reasons))
+    // reverify 路径（--rebind 同 base ∧ 候选面有未绑项）：既有无 base 绑定同样经轻量重验回填
+    const mb2 = JSON.parse(readFileSync(mbPath, 'utf8'))
+    delete mb2.branches[0].baseBindings[0].base
+    writeFileSync(mbPath, JSON.stringify(mb2, null, 2))
+    writeManifest(repo, u, { roundBound: null, baseHash: A, files: [{ path: 'file.txt', sha256: sha256('hello\n') }] })
+    const r3 = runCliJson(repo, ['master', 'branch', 'create', '--change', PARENT, '--rebind'])
+    assert.equal(r3.json.ok, true, r3.stderr + r3.stdout)
+    assert.equal(r3.json.branches[0].rebind, 'reverify', JSON.stringify(r3.json.branches[0]))
+    assert.equal(readMb(repo).branches[0].baseBindings[0].base, M, 'reverify 路径回填存量绑定 base')
   } finally { cleanup(repo) }
 })
 

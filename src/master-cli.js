@@ -933,7 +933,16 @@ function handleRepoBranch({ specBase, repoKey, repoRoot, parentId, summary, chil
       } else {
         rebindMode = 'reverify'
         // 同 base 补绑：对候选重跑三要素 + 存活核验补绑（不改 base；禁止仅换轮次 ID）
-        const byChild = new Map(record.baseBindings.map((b) => [b.childId, b]))
+        // 2026-12-20-bootstrap-binding-base-field：既有绑定同样走轻量重验（与 noop 路径同款）——
+        // 重验通过回填 base 等字段（存量无 base 绑定经此补齐），失败保留原样并 warning
+        const byChild = new Map()
+        for (const b of record.baseBindings) {
+          const up = childrenById.get(b.childId)
+          if (!up || up.roundState !== 'delivered') { byChild.set(b.childId, b); continue }
+          const rv = revalidateExistingBinding({ specBase, up, repoRoot, defBranch, defHead, binding: b })
+          if (rv.ok) byChild.set(b.childId, rv.binding)
+          else { byChild.set(b.childId, b); warnings.push(`binding_evidence_unresolved:${rv.reason || 'stale'}`) }
+        }
         for (const nb of newly) byChild.set(nb.childId, nb)
         record.baseBindings = [...byChild.values()]
         record.baseHistory.push({ reason: 'reverify', at: now, bound: newly.map((b) => b.childId), unresolved: stillUnresolved })
