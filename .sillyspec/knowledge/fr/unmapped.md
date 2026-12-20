@@ -154,3 +154,58 @@ author: sillyspec-fr-index
 - 场景：默认场景 — Given 未提示使用 MASTER 的多目标样本和单目标对照；When 完成跨入口、拒拆、漏项、改版、恢复与验收回放；Then 必须保留输入、环境、判断理由、实际产物、结论与失败分类，分别报告误触发、漏触发和缺失产物，禁止将一次通过外推为总体准确率。防误触发盲测至少覆盖：50 文件底层重
 全文：.sillyspec/changes/archive/2026-12-14-capability-trigger-master-governance/requirements.md#FR-06
 最近确认：51c94b18
+
+## FR-unmapped-745 形态 B 兄弟承载内容——apply 拒 `same_content_no_carrier` 零写（外部 `shared` 场景）
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+状态：active
+摘要：默认场景；外部 `shared` 复现反转
+依据决策：D-001@v1、D-004@v1
+场景正文：
+- 场景：默认场景 — Given 真实临时 git 仓中父包 P（必需子包 A + 可选子包 B）经真实 CLI 建包并 `master branch create`；A r1 真实 apply；When 执行 `master worktree apply --target-branch --json`（A，r2）；Then 回执 MUST 为 `ok:false` 且 `error === "same_content_no_carrier"`；集成分支 tip MUST 不变；`m
+全文：.sillyspec/changes/archive/2026-12-20-master-content-reuse-and-binding-evidence/requirements.md#FR-01
+最近确认：b20bccab
+
+## FR-unmapped-746 兄弟 revert / cancel 后 A 真实 apply 出路走通且全链内容一致（外部 `revert-b-cancel` 场景）
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+状态：active
+摘要：默认场景；revert-only 不 cancel → 联验 / 合入拦；A 自身同内容正例仍复用
+依据决策：D-004@v1
+场景正文：
+- 场景：默认场景 — Given FR-01 前置（A r2 被拒零写）；When `master branch revert-child --child B` → A 重新 apply → `master cancel-child --chi；Then A 重新 apply 回执 MUST `ok:true` 且为新 commit（真实落地 V2）；联验 MUST accepted；merge MUST mer
+- 场景：revert-only 不 cancel → 联验 / 合入拦 — Given 仅执行 `revert-child B`（B 仍 delivered、r1 条目 missing）；When 重联验与 merge-to-main；Then 联验 MUST NOT accepted（reasons 含 `round_delivery_missing:B@…`）；merge MUST 拒且默认分支零推
+- 场景：A 自身同内容正例仍复用 — Given A r2 == A r1 内容 V1 且 B 未触碰 A 路径；When apply A r2
+全文：.sillyspec/changes/archive/2026-12-20-master-content-reuse-and-binding-evidence/requirements.md#FR-02
+最近确认：b20bccab
+
+## FR-unmapped-747 bootstrap 绑定 evidence 缺失 / 不可解析——CRI 拒且三门同拦（外部 `branchBaseWithoutEvidence` / `branchBaseBogusEvidence` 场景）
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+状态：active
+摘要：默认场景；真实写者正例放行
+依据决策：D-001@v1、D-004@v1
+场景正文：
+- 场景：默认场景 — Given bootstrapDirect 子包 C 直合 main（真实 `worktree apply` 产 apply-manifest）并由真实 `master b；When 测试篡改单字段：(a) 删除 `baseBindings[].evidence`；(b) `evidence.commit` 改为不存在的 sha；Then (a) `verifyCurrentRoundIntegrated` reasons MUST 含 `round_delivery_bootstrap_evid
+- 场景：真实写者正例放行 — Given 绑定由真实写者产出且未篡改；When 联验；Then CRI MUST ok，entries 的 perRepo `code === "bound"`、`evidenceVerified === true`、`li
+全文：.sillyspec/changes/archive/2026-12-20-master-content-reuse-and-binding-evidence/requirements.md#FR-03
+最近确认：b20bccab
+
+## FR-unmapped-748 bootstrap 证据派生矩阵——stale / 删 base 仍 bound / 文件面缺失
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+状态：active
+摘要：默认场景
+依据决策：D-004@v1
+场景正文：
+- 场景：默认场景 — Given FR-03 的真实写者基线；When 分别篡改：(a) `evidence.commit` 改为默认分支历史之外的孤儿提交；(b) 删除 `binding.base` 字段；(c) 删除子包 app；Then (a) reasons MUST 含 `round_delivery_bootstrap_evidence_stale:C@main:not_in_defaul
+全文：.sillyspec/changes/archive/2026-12-20-master-content-reuse-and-binding-evidence/requirements.md#FR-04
+最近确认：b20bccab
+
+## FR-unmapped-749 双向证明与归档前复核
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+状态：active
+摘要：默认场景；反例在基线上红；归档前复核
+依据决策：D-002@v1、D-003@v1、D-006@v1、D-007@v1、D-009@v1
+场景正文：
+- 场景：默认场景 — Given 同一测试文件 `test/master-r10-external-repro.test.mjs`；When 分别在基线（含 r9 分支 `8b9a2d7b` 的 worktree）与 main `6b41aecc` 的临时 detached 树上运行；Then 基线 MUST 全绿且输出落 `.sillyspec/.runtime/logs/r10x-baseline.log`；main MUST 红且输出落 `r10
+- 场景：反例在基线上红 — Given 任一用例在基线上失败；When 进入归档前；Then 本变更 MUST NOT 自行修改 src；MUST 带日志停下并向用户对齐修复归属（D-003）
+- 场景：归档前复核 — Given r9 变更已归档合入 main（或 r9 分支含 task-53 收口的最新提交）；When 本变更 archive 前 merge main / r9 分支；Then MUST 复核 D-040 / D-041 已在 main（否则停下）；MUST 启用 P0-5（`--check-only` 对 FR-01 场景同报 `sa
+全文：.sillyspec/changes/archive/2026-12-20-master-content-reuse-and-binding-evidence/requirements.md#FR-05
+最近确认：b20bccab

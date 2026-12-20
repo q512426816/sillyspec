@@ -644,3 +644,79 @@ supersedes：D-003@v3
 supersedes：D-004@v3
 故障面：无差值基线（无 git）时 preStateTrusted 保守 false 或随 legacyFallback 旧逻辑；不误暂存。
 退役判据：所有写入统一走带凭证的原子写助手并覆盖全写入面后可移除逐点 sink。
+
+## D-unmapped-558@v1 新变更范围=对外部复现做独立验证，不在 main 重做实现（用户裁决方案 A）
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-001@v1
+锚点：.sillyspec/.runtime/logs/codex-merged-formB.log; .sillyspec/.runtime/logs/codex-merged-base.log; .sillyspec/changes/2026-12-18-master-integration-reliability/design.md##P0 返修（2026-12-20 r10）
+最近确认：b20bccab
+理由：用户裁决（2026-12-20，AskUserQuestion）：方案 A——新变更只做独立验证：在 r9 分支已提交代码上，把外部复现 4 场景（shared / revert-b-cancel / branchBaseWithoutEvidence / branchBaseBogusEvidence）写成真实 git 仓 E2E 反例测试，独立证明 D-040@v1 / D-041@v1 已覆盖；发现残余缺陷再按归属修。落选 B：按派单字面在 main 独立实现（重复实现 + 后续合并必冲突，r9 r10 部分需作废或调和）；落选 C：新变更 cherry-pick 收编 4 个 r10 提交（变更边界重组，需同步改 r9 design/tasks 引用）。
+
+## D-unmapped-559@v1 r9 worktree 只读不接管；本变更测试基线 = 在自己分支 merge r9 分支已提交 HEAD；测试落独立新文件
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-002@v1
+锚点：git worktree list → .sillyspec/.runtime/worktrees/2026-12-18-master-integration-reliability @8b9a2d7b；用户答复「不确定，只读不接管」；r9 tasks.md task-53
+最近确认：b20bccab
+理由：我的判断（2026-12-20）：① 本变更零触碰 r9 worktree 工作区（不读不改其未提交文件，只读其已提交内容）；② 本变更 worktree 建成后在自己分支 git merge sillyspec/2026-12-18-master-integration-reliability（= 8b9a2d7b，仅含已提交内容）作为测试基线——merge 只发生在本变更分支；③ 归档顺序依赖 r9 变更先归档：本变更 archive 前 merge main，使基线部分 diff 归零、只剩本变更新增文件；④ 本变更不修改 task-53 在途触及的 4 个既有测试文件（master-branch-e2e / master-cli-branch / master-joint-merge-gate / worktree-target-apply .test.mjs），新测试一律落独立新文件，避免合并冲突。落选：cherry-pick 4 提交（与 merge 等价但丢合并语境、与 r9 后续提交脱钩）；等 r9 归档后再立项（外部复核闭环被拖延）。
+
+## D-unmapped-560@v1 残余缺陷处置——E2E 反例在基线上红即停下对齐修复归属，不在本变更自行修 src
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-003@v1
+锚点：r9 worktree 未提交 diff：src/worktree-target-apply.js classifyFormBReuse({…extraPaths})；r9 tasks.md task-53
+最近确认：b20bccab
+理由：我的判断（2026-12-20）：反例测试先红后绿——在基线上红时不在本变更自行修 src，带复现日志（.sillyspec/.runtime/logs/r10x-*.log）停下向用户对齐修复归属（本变更修 / 归 r9 task-53 / 另立变更），按裁决执行；绿则本变更只含测试与文档。防止与 task-53 在途返修重复或冲突。
+
+## D-unmapped-561@v1 独立验证形态=黑盒真实 CLI E2E 反例矩阵（真实写者、独立新文件、零 src）
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-004@v1
+锚点：2026-12-18-master-integration-reliability/design.md:640（P0-1 根因：测试手造 binding.base → 与生产契约分叉）; test/_master-e2e-harness.mjs; worktree test/master-branch-e2e.test.mjs:1379（r10 E2E 先例）
+最近确认：b20bccab
+理由：用户选定（2026-12-20，AskUserQuestion）：方案 A——独立新文件 test/master-r10-external-repro.test.mjs（可含 _master-r10-harness.mjs 复用既有 _master-e2e-harness.mjs）：临时真实 git 仓 + 真实 CLI 子进程（node src/index.js master …）+ 真实 branch create 写者（禁止手造绑定/ownership——r9 design.md:640 教训：手造 binding.base 使测试与生产契约分叉）；矩阵 = 外部 4 场景（shared / revert-b-cancel / branchBaseWithoutEvidence / branchBaseBogusEvidence）+ 派生（revert-only 联验拦 / cancel-only / 兄弟 revert 后 A 真实 apply 落 V2 且 main==V2 / A 自身同内容正例仍 reused_content / --check-only 同报 / bootstrap evidence 缺失·不可解析·非默认分支祖先·文件面缺失 → 各码拒 / 真实写者正例放行）；断言用户可见行为（CLI 回执 ok/error 码、集成分支与 main 内容、归档门）；零 src 改动（残余 → D-003 停下对齐）。依据：外部复现本身即真实 CLI 链，黑盒+真实写者是唯一同构证明。
+
+## D-unmapped-562@v1 落选：白盒模块级反例（直接 import applyToTargetBranch / verifyCurrentRoundIntegrated）
+状态：rejected
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-005@v1
+锚点：未记录
+最近确认：b20bccab
+理由：淘汰。
+否决理由：违反硬约束 C3（派单要求真实 git 仓 E2E）：模块级直调函数不走 CLI 端到端，对外部复现的关键链「联验/合入/归档全放行」覆盖弱；且依赖 r9 task-53 在途重构中的内部形态（classifyFormBReuse 等新增/改签名），假红/假绿风险。
+复潮条件：r9 task-53 收口、内部函数签名稳定后，如只需根因层快速回归（秒级），可作为黑盒矩阵的补充用例（非替代）。
+
+## D-unmapped-563@v1 落选：方案 A + 独立可重跑复现脚本（与外部 codex-merged-*.log 同构 JSON 行）
+状态：rejected
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-006@v1
+锚点：未记录
+最近确认：b20bccab
+理由：淘汰。
+否决理由：测试文件自身即重跑入口（node --test 输出可重定向落 logs 供对照），独立脚本增量价值不足以抵消多一份场景定义的维护面（脚本与测试漂移风险）；r9 先例脚本 r10-repro-formB.mjs 位于 .sillyspec/.runtime/ 不进 git，本质会话临时产物而非交付物。
+复潮条件：外部复核方明确要求与 codex-merged-*.log 逐行同构的对照格式、且需脱离 node:test 单独分发时。
+
+## D-unmapped-564@v1 P0-5（--check-only 同报 same_content_no_carrier）改为归档前复核项，不进基线矩阵（用户裁决）
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-007@v1
+锚点：git show 8b9a2d7b:src/worktree-target-apply.js 行级 grep（same_content_no_carrier 仅 :868/:878/:879；checkOnly 分支 :585 起；真实路径 :655 起）；r9 worktree task-53 未提交 diff classifyFormBReuse 注释
+最近确认：b20bccab
+理由：用户裁决（2026-12-20，AskUserQuestion）：归档前复核项——P0-5 不进基线矩阵（基线阶段不跑、不计入基线绿/红判定），本变更 archive 前 merge r9 分支（含 task-53 收口）后启用为正式用例并跑绿；零 src、不与 task-53 冲突。落选：本变更自补 --check-only 形态 B 分支（需突破 D-001 零 src，且与 task-53 在途 classifyFormBReuse 抽取必然合并冲突）；整体移出矩阵（放弃对 D-041「--check-only 同报」承诺的独立验证）。
+
+## D-unmapped-565@v1 E2E 夹具口径——绑定必须真实写者；ownership/manifest/联验记录用与 CLI 产物同构的夹具（既有 E2E 惯例）
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-008@v1
+锚点：git show 8b9a2d7b:test/master-branch-e2e.test.mjs（writeParent:77 / writeChild:109 / jointJson:149 / r10 用例:1345,:1379）；test/_master-e2e-harness.mjs:111（master-repos.json 由 agent 登记注释）；src/master-cli.js:1537（联验恢复指引：父包 execute --done）
+最近确认：b20bccab
+理由：我的判断（2026-12-20，执行期非破坏性裁决）：① 绑定 baseBindings 一律由真实写者（branch create [--rebind]）产出——D-004 / r9 教训核心不变，禁止手造绑定；② ownership / master.json / master-repos.json（bootstrapDirect 声明为输入面）/ apply-manifest（bootstrap 直合 main 形态，files sha256 真算）/ 联验记录采用与 CLI 产物同构的夹具——与 r9 r10 E2E 同款口径，便于逐场景对照，已过多轮独立审查；③ CRI entries 的 evidenceVerified / liveness 字段与归档门 verifyJointBeforeArchive 经纯读 import 断言（黑盒 CLI 链为主验证，纯读判定源补充字段级断言——不构成 D-005 否决的模块级替代）；④ AC-04 收窄为「零手造绑定 JSON」。影响 task-01~04；design Phase B/C 与 AC-04 同步登记。
+
+## D-unmapped-566@v1 archive 实测门基线红归属判别——他侧提交 c7b9d8bd 引入的 review-inline-dispatch ⑤ 红，known_failures 以裸子串豁免（锚定式对 spec reporter 失效）
+状态：implemented
+变更：2026-12-20-master-content-reuse-and-binding-evidence
+原编号：D-009@v1
+锚点：src/verify-postcheck.js:1446-1469（buildExemptPats/matchExemptLine：anchored 对 trimmed 整行 regex）；.sillyspec/.runtime/logs/r10x-attribution.log（干净树 1/7 红）；.sillyspec/.runtime/logs/r10x-archive-render.log（未豁免失败行 ! not ok 160）；git show --stat c7b9d8bd
+最近确认：b20bccab
+理由：我的判断（2026-12-20，归档前归属判别）：① 非本变更引入——本变更零 src、测试文件尚未落 main；干净 HEAD 树@c7b9d8bd（临时 detached worktree + junction node_modules，用后已摘并 remove）单跑该文件仍红 1/7，红由他侧提交 c7b9d8bd（改 src/review-dispatch.js 与该测试 +36 行）自身引入；实测门把它拖进面是 deps import 推断。② 他侧豁免未生效原因：verify-postcheck matchExemptLine 对 trim 后整行跑锚定正则，deps(auto-js) 批 spec reporter 失败行为 ! not ok 160 - …（行首 ! ），^not ok 不命中——锚定式对 spec reporter 输出形态全部失效（工具坑：锚定式应兼容可选 !  前缀，或 deps 批改 TAP reporter；登记知识通道待单独立项）。③ 处置：local.yaml known_failures 追加裸子串 ⑤ e2e 键未配置：评审缺席分支与改前一致（includes 匹配，兼容两种 reporter；完整用例名足够具体不吞真失败），带归因注释与复核条件（上游修复后与他侧那条同退）。
