@@ -561,3 +561,86 @@ supersedes：D-004@v1（Design Grill 独立评审 fail 后补齐归档链分支�
 理由：用户选择方案一，方案二落选。以下取舍依据 options.md 的比较。
 否决理由：每次拆分多一次调用，漏调时必须拦截再补调，还要处理跨命令版本和恢复问题。
 复潮条件：若建包必须由独立权限主体异步执行，或原流程无法承载可恢复写入，再评估独立入口。
+
+## D-unmapped-550@v1 归属事实收敛到单一模块与单一快照（Change Ownership）
+状态：implemented
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-001@v1
+锚点：src/change-ownership.js
+文件：src/change-ownership.js
+最近确认：c548adb2
+理由：新增 `src/change-ownership.js` 作为唯一归属计算入口，输出 `ChangeOwnership` 结构（文件级 + hunk 级）；六处消费者一律改读它（或其落盘快照），不再各自调 git status/diff/前缀过滤。既有提交归属（`foreign-declared.js` 的 own/foreign/ambiguous 三值）与声明面（design 清单、requirements 测试绑定、taskcard allowed_paths）作为证据源并入，不新造归属规则。
+故障面：单一模块成为热点，性能或异常会波及六处；以缓存快照 + fail-closed（歧义不自动归属）控制。
+退役判据：若最终 git 原生 hunk 归属能力足够覆盖（如 git 自带 per-author hunk 元数据），可收缩为薄适配层。
+
+## D-unmapped-551@v1 「自己」的提交与声明口径复用 foreign-declared，不另立规则
+状态：implemented
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-006@v1
+锚点：未记录
+最近确认：c548adb2
+理由：我的判断——提交级三值切分沿用 `partitionCommitsByOwnership`/`isOwnByFacts`（标题/括号变更名、task token 配对、触及变更目录、作者补判），声明面沿用 design 文件变更清单（`parseFileChangeList`）、requirements 测试绑定（`extractRequirementBindings`/`testAnchorFile`）与 taskcard `allowed_paths`/`target_files`；`change-ownership` 只组合不改写这些规则，避免再造一套口径。
+退役判据：提交归属协议升级（如平台统一签发提交归属元数据）时改为消费该元数据。
+
+## D-unmapped-552@v1 方案选择——采用方案 A「集中归属快照 + 钩子自动写入声明」
+状态：implemented
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-007@v1
+锚点：未记录
+最近确认：c548adb2
+理由：用户选择方案 A（钩子自动声明）：新增集中式 `change-ownership` 快照同源产出文件+hunk 归属；复用既有 Pre/PostToolUse 钩子在写后记录本会话写入的 hunk 指纹（write-claims），解析命中即 own，否则 ambiguous；非钩子引擎诚实降级 ambiguous。不新增阻断门禁。
+故障面：钩子未安装/非 Claude 引擎无声明时未提交 hunk 保持 ambiguous；blame 大文件性能风险以缓存与降级控制。
+退役判据：宿主引擎提供官方会话级编辑事件或 git 原生 hunk 归属能力时，替换采集层。
+
+## D-unmapped-553@v1 落选方案 B（显式 claim 命令）——否决
+状态：rejected
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-008@v1
+锚点：未记录
+最近确认：c548adb2
+理由：落选。方案 B 不改钩子、引擎无关，但依赖 agent 每次改完显式声明，漏声明即退化为 ambiguous，双会话并发验收场景仍可能分不清未提交 hunk，且增加操作摩擦。
+否决理由：依赖自觉声明的漏报率与额外操作成本高于钩子自动记录的收益
+复潮条件：若需覆盖无 Claude 钩子的引擎（Codex/OpenCode 等）且其写入事件无法统一采集，或必须脱离钩子环境运行时，可重议显式 claim 作为补充通道
+
+## D-unmapped-554@v1 落选方案 C（纯提交级 blame、无快照无声明）——否决
+状态：rejected
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-009@v1
+锚点：未记录
+最近确认：c548adb2
+理由：落选。未提交并发改动一律 ambiguous，无法满足验收硬约束「同文件不同 hunk 能区分」，且六处消费面仍需各自即时重算。
+否决理由：未提交并发场景不满足「同文件不同 hunk 能区分」验收（违反硬约束 C2）
+复潮条件：若归属面不再覆盖未提交改动（如强制先提交后收口且交付面仅剩提交历史），或统一快照的维护成本超过按需重算时，可重议
+
+## D-unmapped-555@v4 锚点精确三元匹配（禁止上下文单独迁移）与移除「声明面即 own」
+状态：implemented
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-002@v4
+锚点：未记录
+最近确认：c548adb2
+理由：① 锚点匹配改为**严格三元相等**：contentKey AND contextKey AND lineNo 全等才可命中；禁止单凭 contextKey 接受位置迁移（位置变化一律不匹配→保守 ambiguous）。`accept_dirty_gap` 签收锚点同样三元比较（异地重改重新进缺口）。② 自动认领证据收敛为：verified 唯一匹配 claim、可信独占 worktree、已提交且归属明确的 hunk、显式 `--freeze-dirty` 声明（explicit-declaration）；**声明面（design/allowed_paths/test 绑定）只限定候选/提升范围，不得单独作为 own 依据**——basis 枚举移除 declaration，未验证未提交 hunk 一律 ambiguous。③ ChangeOwnership hunks[].anchors 保持不变（含 contentKey/contextKey/lineNo/change）。
+supersedes：D-002@v3
+故障面：严格三元在行号漂移时退化为 ambiguous（保守不误认领）；T07/T25/T38 覆盖。
+退役判据：若宿主提供稳定行 ID（不随编辑漂移）可替代行号锚。
+
+## D-unmapped-556@v4 声明面不自动认领 + 写入期绑定 change + 提升跨进程原子锁
+状态：implemented
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-003@v4
+锚点：未记录
+最近确认：c548adb2
+理由：① 未提交 hunk 归属优先级改为：verified 且锚点三元唯一匹配的 claim → own(claim)；独占 worktree → own(exclusive-worktree)；无 → ambiguous(unknown)（删除 declaration 自动 own；声明面仅用于限定哪些 claims 可提升/哪些文件被关注）。② 写入期绑定 change：CLI 每次变更命令写入 `.runtime/state/session-pin-<claimSessionId>.json`（{change, at}），钩子 Pre/Post 读取该 pin 并把 `claim.change`（可为 null）写入 claim；resolver 仅在 claim.change===当前 change，或 claim.change===null 且该 path 在全部活跃变更中仅被当前 change 唯一声明时，才可把 claim 视为 own/可提升；若 path 有多个有效声明者且 claim.change 无法确定 → 一律 ambiguous（不得凭当前会话身份猜测）。③ `promoteSessionClaims` 必须持跨进程互斥锁（复用 delivery-lock 的 O_EXCL 短锁）：锁内重读账本、校验 claimId 未绑定他变更、写入 `promotedTo` 后原子落盘；两进程并发提升同一 claim 仅一个成功，另一个幂等跳过。④ 仅 verified claim 可提升；未 verified（skipped_unverified）永不进入提升账本。
+supersedes：D-003@v3
+故障面：无 pin 且有多个声明者时完全保守（claims 不被提升，hunk 归 ambiguous）；流程仍可继续。
+退役判据：宿主在工具事件中直接提供当前变更上下文时可移除 session-pin。
+
+## D-unmapped-557@v4 蒸馏凭证追加「写前态可信链」校验与物理写入点全量采集
+状态：implemented
+变更：2026-12-18-shared-repo-change-ownership
+原编号：D-004@v4
+锚点：未记录
+最近确认：c548adb2
+理由：① 凭证条目新增 `preStateTrusted` 判定：写前哈希等于 HEAD 版本（或新文件 beforeHash=null）→ true；写前哈希等于本变更台账中该路径上一条凭证的 afterHash（可信写入链）→ true；否则（写前已含归属不明修改）→ false，且该条目 MUST 不进入自动暂存/提交清单（仅保留修改并提示手工处理，按 hunk 或先行提交处理）；afterHash 与磁盘不一致同样排除。② 凭证改为在**实际物理写入点**采集，独立于业务返回的 written 列表：decision-distill.js / fr-index.js / flow-parity.js 在每次文件写入（含 INDEX 路由更新、关联域清理/改写、模块索引实际写入的 `.changelog.md` 或模块卡路径）通过共享 `withReceipt(path, writeFn, sink)` 记录真实路径的 beforeHash/afterHash；业务 written 仅用于日志。③ T37 覆盖同文件脏前置修改；T39 覆盖 INDEX/关联域/changelog 凭证完整性。
+supersedes：D-004@v3
+故障面：无差值基线（无 git）时 preStateTrusted 保守 false 或随 legacyFallback 旧逻辑；不误暂存。
+退役判据：所有写入统一走带凭证的原子写助手并覆盖全写入面后可移除逐点 sink。

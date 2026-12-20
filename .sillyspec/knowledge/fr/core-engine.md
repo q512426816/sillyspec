@@ -7510,3 +7510,95 @@
 - 场景：脱敏 P3 形态账本副本对照（T12） — Given test/fixtures/master-ledger-snapshot/ 三文件（ownership invalidated / repos bootstra；When resolveDeliveryRouting 与 classifyChangeScale 对其判定；Then lane=integration_branch、roundState=invalidated、readyForApply=false、alreadyIntegr
 全文：.sillyspec/changes/archive/2026-12-18-master-worktree-delivery-routing/requirements.md#FR-05
 最近确认：81c1ea7c
+
+## FR-core-engine-400 单一归属来源与两级数据结构
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；统一入口返回完整结构
+依据决策：D-001@v1、D-002@v4、D-006@v1
+场景正文：
+- 场景：默认场景 — Given 一个活跃或待收口的变更；When 任一消费面需要本变更的文件/hunk 归属面
+- 场景：统一入口返回完整结构 — Given 存在 baseline、声明面与提交历史；When 调用 `resolveChangeOwnership`；Then 返回包含 `declarations`、`commits`、`files[].hunks[]`、`snapshot`、`digest` 的快照，且相同输入两次调
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-01
+最近确认：c548adb2
+
+## FR-core-engine-401 已提交同文件 hunk 归属区分
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；双会话不同行
+依据决策：D-002@v4、D-006@v1
+场景正文：
+- 场景：默认场景 — Given 共享仓 `baseline..HEAD` 内同一文件同时包含本变更提交与他侧变更提交的改动；When 解析归属；Then 系统 MUST 按 `git blame` 行归属与 diff hunk 求交，将各 hunk 分别标为 `own`、`foreign` 或 `ambiguou
+- 场景：双会话不同行 — Given 本变更改同文件第 1~3 行并提交，他侧改第 20 行并提交；When 解析归属；Then 第 1 个 hunk 为 own（basis=commit-blame），第 2 个 hunk 为 foreign。
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-02
+最近确认：c548adb2
+
+## FR-core-engine-402 未提交 hunk 写入声明采集
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；声明命中与未命中并存；同内容不同位置修改不互相认领；写后态被并行会话污染；同一会话两个变更声明同一文件
+依据决策：D-003@v4、D-007@v1
+场景正文：
+- 场景：默认场景 — Given 会话通过 Write/Edit/MultiEdit 修改项目交付文件；When PreToolUse/PostToolUse 钩子执行；Then 系统 MUST 以 `tool_use_id` 为键记录写前快照，由 tool_input 推导期望写后内容（Write=content；Edit=在 preT
+- 场景：声明命中与未命中并存 — Given 同文件工作区 diff 含 hunk1 与 hunk2，本变更 claims 只覆盖 hunk1 的锚点；When 解析归属；Then hunk1 为 own（claim），hunk2 为 ambiguous（unknown）。
+- 场景：同内容不同位置修改不互相认领 — Given 同文件第 2 行与第 17 行内容相同，会话 A 改第 2 行、会话 B 改第 17 行为相同新内容；When 解析 A 的归属；Then 仅第 2 行锚点三元匹配为 own，第 17 行不归 A；历史 claim 撤销后同上下文另一位置出现 MUST NOT 匹配（ambiguous）。
+- 场景：写后态被并行会话污染 — Given A Pre 读取 V0 → A Edit 写入 V1 → B Edit 写入 V2 → A Post 才执行；When A 的 Post 校验磁盘内容；Then 磁盘 V2 与期望 V1 不一致，A MUST NOT 生成 claim；后续也不得因声明面降级重新认领。
+- 场景：同一会话两个变更声明同一文件 — Given 同一 Session 先后为 Change A 与 Change B 修改同一 flow.js（两者均声明该文件），无明确写入期 change 绑定且逆序提升；When 解析归属并提升 claims；Then 无法确定 change 的 claim MUST 判 ambiguous，不得被任一变更永久锁定；两进程并发提升同一 claim 仅一个成功。
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-03
+最近确认：c548adb2
+
+## FR-core-engine-403 tick 候选面零夹带
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；他侧文件被排除
+依据决策：D-003@v4、D-004@v4
+场景正文：
+- 场景：默认场景 — Given 共享主仓工作区存在本变更 own 文件、他侧 dirty 文件与 ambiguous 文件；When 运行 `sillyspec task tick`；Then 候选交付面 MUST 只包含 own 且 working 的非 `.sillyspec` 路径（声明面本身不构成 own）；他侧与 ambiguous 文件 M
+- 场景：他侧文件被排除 — Given 本变更 own 文件 A 与他侧 dirty 文件 B；When 执行 task tick；Then 候选面只列 A，不列 B。
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-04
+最近确认：c548adb2
+
+## FR-core-engine-404 归档提交清单与蒸馏暂存只含 own 路径
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；暂存区含他侧文件；蒸馏期间他会话并发写知识文件
+依据决策：D-004@v4
+场景正文：
+- 场景：默认场景 — Given 暂存区同时存在本变更归档/蒸馏产物与他侧变更已暂存文件；When `flow done` 生成归档提交指引或执行 narrowed add；Then pathspec 与 add 清单 MUST 只包含本变更 own 路径；蒸馏归属 MUST 由实际物理写入点生成的凭证（decision-distill/fr
+- 场景：暂存区含他侧文件 — Given 暂存区有本变更蒸馏文件 K1 与他侧 K2；When 打印归档提交命令并执行 narrowed add；Then 命令与 add 只含 K1，K2 的暂存状态保持不变。
+- 场景：蒸馏期间他会话并发写知识文件 — Given A 执行蒸馏写入 K1 期间 B 写入 K2，A 的写入凭证只含 K1；When 生成 cli-claims 台账；Then 台账只含 K1（不含 K2），目录快照的额外变化只作异常提示。
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-05
+最近确认：c548adb2
+
+## FR-core-engine-405 dirty 门与冻结面按归属分流
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；签收后新增 hunk
+依据决策：D-002@v4、D-004@v4
+场景正文：
+- 场景：默认场景 — Given 工作区 dirty 文件分别属于本变更 own、他侧声明与 ambiguous；When `flow done` 执行 dirty 门与冻结；Then 系统 MUST 先保留既有 deliverable-scope 收窄（面外 dirty 仅作 `dirtyOutsideFace` advisory 不阻断）与
+- 场景：签收后新增 hunk — Given 已 `--accept-dirty-gap` 签收 hunk1 锚点，之后同文件出现 hunk2 或撤销后在不同位置重复相同修改；When 重跑 `flow done`；Then 新修改仍被列为缺口（三元锚点不同）。
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-06
+最近确认：c548adb2
+
+## FR-core-engine-406 module-impact 与评审漂移改用归属面
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；他侧提交不误报漂移
+依据决策：D-004@v4
+场景正文：
+- 场景：默认场景 — Given 共享仓存在混合提交（本变更 + 他侧）；When 生成 module-impact 或比较冻结面/评审锚；Then module-impact 输入 MUST 只含 ownership own 文件面（own 面为空时 MUST 沿用返回 null，且 MUST NOT 改动
+- 场景：他侧提交不误报漂移 — Given 冻结后他侧会话提交了不含本变更 hunk 的提交；When 检测漂移；Then 判定为未漂移。
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-07
+最近确认：c548adb2
+
+## FR-core-engine-407 兼容、降级与不新增门禁
+变更：2026-12-18-shared-repo-change-ownership
+状态：active
+摘要：默认场景；无钩子声明且存在非钩子编辑者
+依据决策：D-004@v4、D-005@v1
+场景正文：
+- 场景：默认场景 — Given 环境无钩子声明、无 baseline、非 git 仓库，或本仓仅此一个活跃变更；When 任一消费面触发归属解析；Then 系统 MUST 不新增阻断门禁：仅当无 git 仓库或无 baseline 时 MUST 标 `legacyFallback=true` 并回退旧逻辑（环境性不
+- 场景：无钩子声明且存在非钩子编辑者 — Given git 可用、本仓只有一个活跃变更、另有无 Hook 的编辑者改动文件；When 解析未提交 hunk；Then 无法验证锚点的 hunk 标为 ambiguous，不自动纳入本变更提交候选或冻结面，流程不报错；`--freeze-dirty` 显式声明仍可把声明面内 di
+全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-08
+最近确认：c548adb2
