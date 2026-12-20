@@ -311,15 +311,17 @@ function mergeCommitCarriesTarget(repoRoot, mergeCommit, targetTip, pre = {}) {
  * 不依赖账本新增字段）。首个命中为 tip 本身 → fullyMerged；否则 → anchor；均不命中 → anchor:null。syncMain 与 mergeToMain 共用（判定不漂移）。
  * @returns {{ sTree: string|null, fullyMerged: boolean, anchor: string|null }}
  */
-function squashMergeAnchor({ repoRoot, mergeCommit, defHead, tip }) {
+function squashMergeAnchor({ repoRoot, mergeCommit, defHead, tip, anchorAllowed = null }) {
   const sTree = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${mergeCommit}^{tree}`])
   if (!sTree) return { sTree, fullyMerged: false, anchor: null }
+  // r9 审查返修 P0：候选锚须经 anchorAllowed（其之前不得存在无独立合入证据的轮次——撤销提交不得充当合入锚）
+  const allowed = (c) => (typeof anchorAllowed === 'function' ? anchorAllowed(c) : true)
   // 树相等快速路径不依赖 S^（复审 P3-N1：lastMerge.commit 为根提交时仍可按内容判定）
-  if (gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${tip}^{tree}`]) === sTree) return { sTree, fullyMerged: true, anchor: tip }
+  if (gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${tip}^{tree}`]) === sTree && allowed(tip)) return { sTree, fullyMerged: true, anchor: tip }
   const sParent = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${mergeCommit}^`])
   if (!sParent) return { sTree, fullyMerged: false, anchor: null }
   for (const c of gitOut(repoRoot, ['rev-list', '--first-parent', `^${defHead}`, tip]).split(/\r?\n/).filter(Boolean)) {
-    if (mergeCommitCarriesTarget(repoRoot, mergeCommit, c, { sTree, sParent })) return { sTree, fullyMerged: c === tip, anchor: c }
+    if (mergeCommitCarriesTarget(repoRoot, mergeCommit, c, { sTree, sParent }) && allowed(c)) return { sTree, fullyMerged: c === tip, anchor: c }
   }
   return { sTree, fullyMerged: false, anchor: null }
 }
@@ -329,15 +331,38 @@ function squashMergeAnchor({ repoRoot, mergeCommit, defHead, tip }) {
 // （drop / merge-to-main / sync-main / revert-child / status 快照 / 归档硬门 / change-delete）只消费本判定，
 // 禁止各自读 lastMerge.status 推断。
 
-/** 展开 integrated[] 条目及其 priorRounds[] 为逐轮次列表（新→旧；commit:null 为空交付）。 */
+/** 展开 integrated[] 条目及其 priorRounds[] 为逐轮次列表（新→旧；commit:null 为空交付；replayEmpty=sync-main 空映射产物）。 */
 function* iterDeliveryRounds(integrated) {
   for (const int of Array.isArray(integrated) ? integrated : []) {
     if (!int || typeof int !== 'object') continue
-    yield { childId: int.childId ?? null, deliveryRoundId: int.deliveryRoundId ?? null, commit: int.commit ?? null, empty: int.empty === true || int.commit == null, prior: false }
+    yield { childId: int.childId ?? null, deliveryRoundId: int.deliveryRoundId ?? null, commit: int.commit ?? null, empty: int.empty === true || int.commit == null, replayEmpty: int.replayEmpty === true, prior: false }
     for (const p of Array.isArray(int.priorRounds) ? int.priorRounds : []) {
       if (!p || typeof p !== 'object') continue
-      yield { childId: int.childId ?? null, deliveryRoundId: p.deliveryRoundId ?? null, commit: p.commit ?? null, empty: p.empty === true || p.commit == null, prior: true }
+      yield { childId: int.childId ?? null, deliveryRoundId: p.deliveryRoundId ?? null, commit: p.commit ?? null, empty: p.empty === true || p.commit == null, replayEmpty: p.replayEmpty === true, prior: true }
     }
+  }
+}
+
+/**
+ * squash 锚候选合法性回调（r9 独立对抗审查返修 P0）：锚之前（更旧）的轮次若无独立合入证据——非默认分支祖先 ∧ 无有效历史
+ * targetTip 承载——则该候选不得作锚。人工在集成分支上 revert 载体使树回到上次合入树时，撤销提交（树 == S 树且在链顶）会被
+ * squashMergeAnchor 误认为合入锚：其下轮次按位置判 merged、unmanaged 清零 → already_merged 零警告 + 归档放行，被撤销轮次的交付
+ * 静默丢失（审查探针实证）。拒绝该候选后轮次回 pending、撤销提交列 unmanaged；assess 与 syncMain（mergedThrough）同源消费。
+ */
+function makeSquashAnchorAllowed({ repoRoot, integrated, chainIdx, defHead, validHistory, onReject = null }) {
+  return (candidate) => {
+    const cIdx = chainIdx.get(candidate)
+    if (cIdx === undefined) return true
+    for (const r of iterDeliveryRounds(integrated)) {
+      if (r.empty || r.replayEmpty) continue
+      const rIdx = chainIdx.get(r.commit)
+      if (rIdx === undefined || rIdx <= cIdx) continue
+      if (isAncestor(repoRoot, r.commit, defHead)) continue
+      if (validHistory.some((h) => h && h.targetTip && isAncestor(repoRoot, r.commit, h.targetTip))) continue
+      if (onReject) onReject(r, candidate)
+      return false
+    }
+    return true
   }
 }
 
@@ -410,7 +435,11 @@ export function assessBranchDelivery({ repoRoot, rec, specBase = null }) {
       if (chainIdx.has(hist.targetTip)) { out.anchor = hist.targetTip; out.anchorMergeCommit = hist.commit }
     }
     if (!out.anchor) {
-      const a = squashMergeAnchor({ repoRoot, mergeCommit: hist.commit, defHead, tip })
+      const a = squashMergeAnchor({
+        repoRoot, mergeCommit: hist.commit, defHead, tip,
+        // r9 审查返修 P0：回退路径的候选锚之前不得存在无独立合入证据的轮次（人工 revert 载体不得充当锚）
+        anchorAllowed: makeSquashAnchorAllowed({ repoRoot, integrated, chainIdx, defHead, validHistory, onReject: (r) => { const w = `squash_anchor_rejected:${r.childId}@${r.deliveryRoundId}`; if (!out.reasons.includes(w)) out.reasons.push(w) } }),
+      })
       if (a.anchor && chainIdx.has(a.anchor)) { out.anchor = a.anchor; out.anchorMergeCommit = hist.commit }
     }
   } else if (lm && lm.status === 'merged' && lm.commit) {
@@ -429,6 +458,9 @@ export function assessBranchDelivery({ repoRoot, rec, specBase = null }) {
     const idx = chainIdx.get(r.commit)
     if (idx === undefined) {
       const readable = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${r.commit}^{tree}`])
+      // r9 独立对抗审查返修 P1：replayEmpty（sync-main 空映射——重放时刻内容已在默认分支；apply 侧同按非真实载体处理）→ merged；
+      // 对象不可读仍 unknown（fail-closed）。曾判 commit_not_in_chain 使联验签发/合入/drop(--force)/归档全拦且无出路
+      if (r.replayEmpty && readable) { pushRound(r, 'merged', 'replay_empty'); continue }
       pushRound(r, 'unknown', readable ? 'commit_not_in_chain' : 'commit_unreadable')
       continue
     }
@@ -534,10 +566,15 @@ function effectiveMergeHistory(repoRoot, rec, defHead) {
  * childRepos 不可解析 → `round_delivery_repo_unresolved`（fail-closed——有集成分支账本即有集成事实，归属必须可解析）；
  * 合法空交付 `empty:true` 与同内容复用 `reusedContent:true` 当前条目计入；无 `master-branch.json` → skipped（无集成交付事实零约束）。
  * 消费：verifyJointForMerge ⑧（合入门：⑦ joint↔ownership + ⑧ ownership↔integrated 链路闭合）/ verifyJointBeforeArchive /
- * verifyDeliveriesDisposed（不依赖 joint）/ mergeToMain 幂等分支前。只读。
+ * verifyDeliveriesDisposed（不依赖 joint）/ mergeToMain 幂等分支前 / acceptJoint 签发前预检（r9）。只读。
+ * r9 D-035@v1 / FR-18 ②：交付提交有效性——归属仓可解析（repoRoots 或 cwd）时对当前条目消费 `assessBranchDelivery`
+ * 的 disposition（统一判定源，不另算祖先：squash 合入锚 / sync-main 重映射 / 历史已合入载体 / empty / reusedContent 全由 r6 既有逻辑兼容）：
+ * `unknown` → `round_delivery_commit_unknown:<childId>@<round>:<repo>:<basis>`（脱链 commit_not_in_chain / 不可读 commit_unreadable /
+ * 分支缺失 branch_missing / 默认分支 HEAD 不可解析 def_head_unresolved / 仓不可达 repo_unavailable）；`merged`/`pending`/`empty` 放行。
+ * 无 roots 的纯读调用跳过 git 核验并在 entries 标 `dispositionChecked:false`（不静默——mergeToMain / disposed / drop 传 roots 强制）。
  * @returns {{ ok: boolean, skipped?: string, reasons: string[], entries: Array<object> }}
  */
-export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = null } = {}) {
+export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = null, repoRoots = null, cwd = null } = {}) {
   const pDir = parentDir || join(specBase, 'changes', parentId)
   if (!existsSync(masterBranchPath(pDir))) return { ok: true, skipped: 'no_integration_ledger', reasons: [], entries: [] }
   let mb
@@ -566,6 +603,16 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
   // 「当前轮次」判定不可依赖缓存（r7 登记的同毫秒边界在 r8 测试中实证命中）
   const reasons = []
   const entries = []
+  // r9 D-035@v1：交付提交有效性核验的仓根（显式 repoRoots 或按 cwd 同步解析——与 assessParentDeliveries 同口径）；逐分支记录 assess 一次
+  const roots = repoRoots || (cwd ? repoRootsForOpsSync({ cwd, specBase }) : null)
+  const assessByRepo = new Map()
+  const assessOf = (rk, rec) => {
+    if (!assessByRepo.has(rk)) {
+      const rr = roots?.[rk]
+      assessByRepo.set(rk, rr && existsSync(rr) ? assessBranchDelivery({ repoRoot: rr, rec, specBase }) : null)
+    }
+    return assessByRepo.get(rk)
+  }
   for (const c of Array.isArray(children) ? children : []) {
     if (!c || typeof c.id !== 'string' || typeof c.dir !== 'string') continue
     // r8 审查返修 P2-B：ownership 损坏/不可读、活动与归档并存（歧义）→ fail-closed（曾静默跳过 → delivered 子包集合缩水）
@@ -580,11 +627,36 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
     if (bootstrapDirect.includes(c.id)) {
       // r8 审查返修 P2-A：自举证据须绑定**当前**轮次——真实绑定（branch create --rebind 写入）携带 deliveryRoundId；
       // 换轮后旧绑定即失效（轮次无关的静态在场判定曾让 r2 未直合 main 的自举子包合入/归档放行）
-      const bindings = (mb.branches || []).flatMap((b) => (b && Array.isArray(b.baseBindings) ? b.baseBindings.filter((x) => x && x.childId === c.id) : []))
-      const boundNow = bindings.some((x) => x.deliveryRoundId === own.deliveryRoundId)
-      if (!bindings.length) reasons.push(`round_delivery_bootstrap_unbound:${c.id}`)
-      else if (!boundNow) reasons.push(`round_delivery_bootstrap_stale:${c.id}`)
-      entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [], bootstrap: true, found: boundNow })
+      // r9 D-036@v1 / FR-18 ③：逐归属仓核验——曾 flatMap 汇总所有仓 baseBindings 匹配，绑定放在非归属仓记录上也放行
+      // （独立复现 r9-repro P1：子包归属 other、绑定在 main 仓记录 → other 仓 unmanaged 推进 main）。
+      // 每个归属仓各自要求：分支记录在场（branch_missing）∧ 绑定在场（unbound）∧ 绑定当前轮次（stale）
+      // ∧ 有 roots 时绑定 base 在该仓可解析且为默认分支 HEAD 祖先（base_stale——分支 create 后默认分支被改写/孤儿 base）；
+      // 无 roots 不静默：entries.perRepo[].baseVerified=false（mergeToMain/disposed/drop 传 roots 强制）。
+      const repoKeysB = childRepos && Array.isArray(childRepos[c.id]) ? childRepos[c.id].filter((k) => typeof k === 'string' && k) : null
+      if (!repoKeysB || repoKeysB.length === 0) { reasons.push(`round_delivery_repo_unresolved:${c.id}`); entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [], bootstrap: true, found: false }); continue }
+      const perRepo = []
+      let allFound = true
+      for (const rk of repoKeysB) {
+        const recB = (mb.branches || []).find((b) => b && b.repo === rk)
+        if (!recB) { reasons.push(`round_delivery_branch_missing:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'branch_missing' }); allFound = false; continue }
+        const bindings = Array.isArray(recB.baseBindings) ? recB.baseBindings.filter((x) => x && x.childId === c.id) : []
+        const boundNow = bindings.find((x) => x.deliveryRoundId === own.deliveryRoundId)
+        if (!bindings.length) { reasons.push(`round_delivery_bootstrap_unbound:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'unbound' }); allFound = false; continue }
+        if (!boundNow) { reasons.push(`round_delivery_bootstrap_stale:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'stale' }); allFound = false; continue }
+        let baseVerified = null
+        let basis = null
+        if (roots) {
+          const rrB = roots[rk]
+          const defBranchB = rrB && existsSync(rrB) ? resolveDefaultBranch(rrB) : null
+          const defHeadB = defBranchB ? gitOut(rrB, ['rev-parse', '--verify', '--quiet', `refs/heads/${defBranchB}`]) : ''
+          const baseOk = typeof boundNow.base === 'string' && boundNow.base ? gitOut(rrB, ['rev-parse', '--verify', '--quiet', `${boundNow.base}^{commit}`]) : ''
+          baseVerified = Boolean(defHeadB && baseOk && isAncestor(rrB, boundNow.base, defHeadB))
+          basis = !rrB || !existsSync(rrB) ? 'repo_unavailable' : !defHeadB ? 'def_head_unresolved' : !baseOk ? 'base_unresolvable' : !baseVerified ? 'base_not_ancestor' : null
+          if (!baseVerified) { reasons.push(`round_delivery_bootstrap_base_stale:${c.id}@${rk}`); perRepo.push({ repo: rk, code: 'base_stale', basis, baseVerified: false }); allFound = false; continue }
+        }
+        perRepo.push({ repo: rk, code: 'bound', ...(baseVerified === null ? { baseVerified: false } : { baseVerified: true }) })
+      }
+      entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: repoKeysB, bootstrap: true, found: allFound, perRepo })
       continue
     }
     const repoKeys = childRepos && Array.isArray(childRepos[c.id]) ? childRepos[c.id].filter((k) => typeof k === 'string' && k) : null
@@ -601,7 +673,19 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
         const carrierInChain = Array.isArray(hit.priorRounds) && hit.priorRounds.some((p) => p && p.deliveryRoundId === rf?.deliveryRoundId && p.commit === rf?.commit)
         if (!rf || typeof rf.commit !== 'string' || rf.commit !== hit.commit || !carrierInChain) reasons.push(`round_delivery_reuse_inconsistent:${c.id}`)
       }
-      entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: true })
+      // r9 D-035@v1：交付提交有效性——当前条目的 commit 须在归属仓判定源下有明确处置（reusedContent 条目 commit===reusedFrom.commit，
+      // 按载体同判）；unknown（脱链/不可读/分支缺失/HEAD 不可解析/仓不可达）不得被联验盖章推进默认分支
+      let disp = { disposition: null, dispositionChecked: false }
+      if (hit.empty === true || hit.commit == null) disp = { disposition: 'empty', dispositionChecked: true }
+      else if (roots) {
+        const a = assessOf(rk, rec)
+        const rd = a ? a.rounds.find((r) => r && r.childId === c.id && r.deliveryRoundId === own.deliveryRoundId && r.prior === false) : null
+        disp = a
+          ? (rd ? { disposition: rd.disposition, basis: rd.basis, dispositionChecked: true } : { disposition: 'unknown', basis: 'round_not_assessed', dispositionChecked: true })
+          : { disposition: 'unknown', basis: 'repo_unavailable', dispositionChecked: true }
+      }
+      if (disp.disposition === 'unknown') reasons.push(`round_delivery_commit_unknown:${c.id}@${own.deliveryRoundId}:${rk}:${disp.basis}`)
+      entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: true, ...disp })
     }
   }
   const uniq = [...new Set(reasons)]
@@ -632,7 +716,8 @@ export function verifyDeliveriesDisposed({ specBase, parentId = null, parentDir 
   // r8 D-032@v1：当前轮次交付证据——delivered 子包当前轮次须在归属仓 integrated 有当前条目（不依赖 joint；joint 缺失/损坏时仍拦）。
   // r2 已签发未 apply 的形态下 assess 可能判 fully_merged（旧轮次已合入）——本维度是唯一能拦住「联验盖了空章」的处置门
   if (parentId || parentDir) {
-    for (const r of verifyCurrentRoundIntegrated({ specBase, parentId, parentDir }).reasons) reasons.push(`delivery_round_unintegrated:${r}`)
+    // r9：传 roots——交付提交有效性（disposition）在处置硬门强制核验（assess 已判 unknown 的仓在此同码登记）
+    for (const r of verifyCurrentRoundIntegrated({ specBase, parentId, parentDir, repoRoots, cwd: cwd || dirname(specBase) }).reasons) reasons.push(`delivery_round_unintegrated:${r}`)
   }
   if (reasons.length === 0) return { ok: true, reasons: [], blockers: [] }
   return { ok: false, reasons, blockers: agg.blockers }
@@ -1132,10 +1217,22 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
         const histList = effectiveMergeHistory(rr, rec, defHead)
         const hist = histList.length ? histList[histList.length - 1] : null
         if (hist && hist.commit) {
-          const a = squashMergeAnchor({ repoRoot: rr, mergeCommit: hist.commit, defHead, tip })
-          if (a.sTree) {
-            if (a.anchor) mergedThrough = a.anchor
-            else squashHint = true
+          // r9 审查返修 P0 / 复审 P3：锚口径与 assessBranchDelivery 同源——targetTip 仍在第一父链时直接取 targetTip
+          // （曾恒走内容锚：压在真实 targetTip 之上的等树提交被当 squash_merged 跳过而从链上消失，unmanaged 审计痕丢失）；
+          // 不在链（载体被跳过/存量无 targetTip）才回退内容锚，且候选锚须经 anchorAllowed（其之前不得存在无独立合入证据的轮次）
+          const chainM = gitOut(rr, ['rev-list', '--first-parent', `^${defHead}`, tip]).split(/\r?\n/).filter(Boolean)
+          const chainIdxM = new Map(chainM.map((c, i) => [c, i]))
+          if (typeof hist.targetTip === 'string' && hist.targetTip && chainIdxM.has(hist.targetTip)) {
+            mergedThrough = hist.targetTip
+          } else {
+            const a = squashMergeAnchor({
+              repoRoot: rr, mergeCommit: hist.commit, defHead, tip,
+              anchorAllowed: makeSquashAnchorAllowed({ repoRoot: rr, integrated: rec.integrated, chainIdx: chainIdxM, defHead, validHistory: histList }),
+            })
+            if (a.sTree) {
+              if (a.anchor) mergedThrough = a.anchor
+              else squashHint = true
+            }
           }
         }
         const r = linearReplayOnto({ repoRoot: rr, branch: rec.name, base: rec.base, onto: defHead, mergedThrough })
@@ -1176,6 +1273,15 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
           if (Array.isArray(int.priorRounds)) {
             for (const pr of int.priorRounds) if (pr && pr.commit) remapEntry(pr, int.childId, true)
           }
+        }
+        // r9 独立对抗审查返修 P2：tombstone（revert-child 反向提交 to / 被回退载体 from / priorRounds）随 mapping 同映射——
+        // 否则重放后旧 SHA 脱链，assess 的 unmanaged 排除（要求 to 为 tip 祖先）失效，合法回退被误列「来源不明」阻断归档
+        const remapSha = (sha) => { if (!sha) return sha; const m = map.get(sha); return m && m.to && !m.empty ? m.to : sha }
+        for (const t of (Array.isArray(rec.revertedChild) ? rec.revertedChild : [])) {
+          if (!t || typeof t !== 'object') continue
+          if (t.to) t.to = remapSha(t.to)
+          if (t.from) t.from = remapSha(t.from)
+          if (Array.isArray(t.priorRounds)) for (const p of t.priorRounds) if (p && p.commit) p.commit = remapSha(p.commit)
         }
         rec.tip = r.newTip
         changed = true
@@ -1273,25 +1379,26 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
           out.errors.push({ repo: rec.repo, code, expected: mm.expected, actual: mm.actual, mismatches: pre.mismatches, message: `前置条件未满足（${mm.which}）：${mm.actual ?? '无'} ≠ 预期 ${mm.expected}` })
           continue
         }
+        // r9 D-035@v1：合入前判定源快照（已完整合入幂等 / unmanaged 登记共用；assess 自行解析默认分支 HEAD，不依赖 curDefHead）
+        const assessNow = assessBranchDelivery({ repoRoot: rr, rec, specBase })
         // 幂等：该仓已 merged 且「当前集成分支交付已完整合入」→ already_merged（r6 D-027/D-029：统一消费判定源并附机器可读证据；
         // 仅查 lastMerge.status 或 commit ∈ 默认分支祖先会把 squash 后的新轮次交付静默跳过）
-        if (curDefHead) {
-          const assessNow = assessBranchDelivery({ repoRoot: rr, rec, specBase })
-          if (assessNow.state === 'fully_merged') {
-            // r8 D-032@v1：当前轮次未集成（r2 已签发未 apply——集成分支只有旧轮次）时不得返回 already_merged：
-            // 「已完整合入」的是旧轮次，当前轮次尚无交付证据——落入下方联验门拒 merge_joint_invalid（round_delivery_missing）
-            const cri = verifyCurrentRoundIntegrated({ specBase, parentId, parentDir })
-            if (cri.ok) {
-              const histNow = assessNow.lastSuccessfulMerge
-              out.merged.push({
-                repo: rec.repo, commit: histNow, status: 'already_merged',
-                evidence: {
-                  mergeCommit: histNow, defaultBranch: resolveDefaultBranch(rr), mainHeadBefore: rec.lastSuccessfulMerge?.defHeadBefore ?? rec.lastMerge?.defHeadBefore ?? null,
-                  targetTip: assessNow.tip, integrationBranch: rec.name, rounds: assessNow.rounds.map((r) => ({ childId: r.childId ?? null, deliveryRoundId: r.deliveryRoundId ?? null, commit: r.commit ?? null })), anchor: assessNow.anchor, assessed: 'fully_merged',
-                },
-              })
-              continue
-            }
+        if (curDefHead && assessNow.state === 'fully_merged') {
+          // r8 D-032@v1：当前轮次未集成（r2 已签发未 apply——集成分支只有旧轮次）时不得返回 already_merged：
+          // 「已完整合入」的是旧轮次，当前轮次尚无交付证据——落入下方联验门拒 merge_joint_invalid（round_delivery_missing）
+          // r9 D-035@v1：传 roots——交付提交脱链（unknown）同样不得冒充已合入（判定源 state 为 fully_merged 时 rounds 无 unknown，
+          // 但 CRI 维度独立核验当前条目 disposition，与合入门同源）
+          const cri = verifyCurrentRoundIntegrated({ specBase, parentId, parentDir, repoRoots: roots })
+          if (cri.ok) {
+            const histNow = assessNow.lastSuccessfulMerge
+            out.merged.push({
+              repo: rec.repo, commit: histNow, status: 'already_merged',
+              evidence: {
+                mergeCommit: histNow, defaultBranch: resolveDefaultBranch(rr), mainHeadBefore: rec.lastSuccessfulMerge?.defHeadBefore ?? rec.lastMerge?.defHeadBefore ?? null,
+                targetTip: assessNow.tip, integrationBranch: rec.name, rounds: assessNow.rounds.map((r) => ({ childId: r.childId ?? null, deliveryRoundId: r.deliveryRoundId ?? null, commit: r.commit ?? null })), anchor: assessNow.anchor, assessed: 'fully_merged',
+              },
+            })
+            continue
           }
         }
         // r7 D-030@v1：联验有效性门（already_merged 之后——已完整合入的历史事实不因联验随后损坏而不可收尾）
@@ -1370,11 +1477,17 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
         }
         // r6 D-029@v1：记录「本次合入」的历史事实——合入时刻集成分支 tip（targetTip）、默认分支/HEAD、覆盖轮次快照。
         // lastSuccessfulMerge 只在成功时写（失败尝试不覆盖——lastMerge 另承载「最近一次尝试结果」的既有语义），供判定源作锚
+        // r9 D-035@v1 unmanaged 处置规则：锚之后不属于任何轮次/处置动作的提交（3-way 冲突后人工解决 / 人工集成 / 兄弟直提）不阻断合入
+        // ——随 merge-tree 进入默认分支，但回执 MUST 登记 warning + 机器可读 evidence（可审计，P3 可见）；归档门 disposed 维持 pending 阻断。
+        // 审查返修 F7：同时持久化进 mergeHistory[]（合入后 anchor 前移、判定源 unmanaged 清零——账本须留「来源不明提交已进默认分支」的审计痕）
+        const unmanagedNow = [...assessNow.unmanaged]
+        if (unmanagedNow.length) out.warnings.push(`unmanaged_commits:${rec.repo}:${unmanagedNow.length}`)
         const mergeFacts = {
           commit: newCommit, at: nowIso(),
           defBranch: ft.defBranch, defHeadBefore: ft.defHead, targetTip: ft.tip,
           rounds: (Array.isArray(rec.integrated) ? rec.integrated : []).filter(Boolean).map((i) => ({ childId: i.childId ?? null, deliveryRoundId: i.deliveryRoundId ?? null, commit: i.commit ?? null })),
           priorRoundsCount: (Array.isArray(rec.integrated) ? rec.integrated : []).reduce((n, i) => n + (Array.isArray(i?.priorRounds) ? i.priorRounds.length : 0), 0),
+          ...(unmanagedNow.length ? { unmanaged: unmanagedNow } : {}),
         }
         rec.lastMerge = { status: 'merged', ...mergeFacts }
         rec.lastSuccessfulMerge = mergeFacts
@@ -1384,11 +1497,15 @@ export async function mergeToMain({ cwd, specBase, parentId, repoKeys, expectTip
         // r6 D-029@v1：合入后用判定源自验（当前交付须 fully_merged）并给 P3 机器可读「本次合入」证据
         const post = assessBranchDelivery({ repoRoot: rr, rec, specBase })
         if (post.state !== 'fully_merged') out.warnings.push(`merge_postcheck_not_fully_merged:${rec.repo}`)
+        // r9 D-035@v1 unmanaged 处置规则：锚之后不属于任何轮次/处置动作的提交（3-way 冲突后人工解决 / 人工集成 / 兄弟直提）不阻断合入
+        // ——随 merge-tree 进入默认分支，但回执 MUST 登记 warning + 机器可读 evidence（可审计，P3 可见）；归档门 disposed 维持 pending 阻断。
+        // 审查返修 F7：同时持久化进 mergeHistory[]（合入后 anchor 前移、判定源 unmanaged 清零——账本须留「来源不明提交已进默认分支」的审计痕）
         out.merged.push({
           repo: rec.repo, commit: newCommit, status: 'merged', defaultBranchMode: adv.mode, ...(adv.worktreePath ? { worktreePath: adv.worktreePath } : {}),
           evidence: {
             mergeCommit: newCommit, defaultBranch: ft.defBranch, mainHeadBefore: ft.defHead, targetTip: ft.tip, integrationBranch: rec.name,
             rounds: rec.lastMerge.rounds, assessed: post.state,
+            ...(unmanagedNow.length ? { unmanaged: unmanagedNow } : {}),
           },
         })
       }
@@ -1491,12 +1608,15 @@ export async function dropBranch({ cwd, specBase, parentId, repoKeys, force = fa
         // none 态（从未 apply，分支无交付内容）保留 r6 放行语义——可 branch create 重建后 apply，零内容损失
         if (assess.state !== 'none') {
           // r8 审查返修 P3：全部 round_delivery_* 码纳入（branch_missing/parent_unresolved/ownership_*/bootstrap_stale/reuse_inconsistent 曾被过滤器静默丢弃）
-          const criReasons = verifyCurrentRoundIntegrated({ specBase, parentId, parentDir }).reasons.filter((x) => x.startsWith('round_delivery_'))
-          // round_delivery_missing:<id>@<r>:<repo> 只拦本仓（他仓缺当前条目由该仓自己的 drop 拦）；
-          // 其余 round_delivery_*（branch_missing/parent_unresolved/ownership_*/bootstrap_*/reuse_inconsistent）= 账本不完整 → fail-closed 全拦
+          // r9：传 roots——交付提交脱链（commit_unknown）同码纳入
+          const criReasons = verifyCurrentRoundIntegrated({ specBase, parentId, parentDir, repoRoots: roots }).reasons.filter((x) => x.startsWith('round_delivery_'))
+          // round_delivery_missing:<id>@<r>:<repo>（无 basis 段，贪婪到行尾——仓键含冒号亦正确）/ round_delivery_commit_unknown:<id>@<r>:<repo>:<basis>
+          // （basis 恒在、不含冒号，非贪婪切分）只拦本仓（他仓由该仓自己的 drop 拦）；其余 round_delivery_*（branch_missing/parent_unresolved/
+          // ownership_*/bootstrap_*/reuse_inconsistent）= 账本不完整 → fail-closed 全拦
           const blocking = criReasons.filter((x) => {
-            const m = /^round_delivery_missing:[^@]+@[^:]+:(.+)$/.exec(x)
-            return m ? m[1] === rec.repo : true
+            if (x.startsWith('round_delivery_missing:')) { const m = /^round_delivery_missing:[^@]+@[^:]+:(.+)$/.exec(x); return m ? m[1] === rec.repo : true }
+            if (x.startsWith('round_delivery_commit_unknown:')) { const m = /^round_delivery_commit_unknown:[^@]+@[^:]+:(.+?):[^:]+$/.exec(x); return m ? m[1] === rec.repo : true }
+            return true
           })
           if (blocking.length) {
             out.refused.push({

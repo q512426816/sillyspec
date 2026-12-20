@@ -89,7 +89,7 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
       if (!_isChild && _adm.managed && _adm.summary?.jointCurrentValid) {
         // 父包联验记录在场：入口即做全量证据重验（原字节 SHA-256/报告绑定/子包轮次），避免实测门与决策蒸馏在终写守卫前产生副作用
         const { verifyJointBeforeArchive } = await import('../master-status.js')
-        const _vj = verifyJointBeforeArchive({ specBase, parentId: changeName, changeDir: join(specBase, 'changes', changeName) })
+        const _vj = verifyJointBeforeArchive({ specBase, parentId: changeName, changeDir: join(specBase, 'changes', changeName), ctx: { cwd } })
         if (!_vj.ok) {
           console.error(`❌ 归档前联合证据重验未通过（${_vj.reasons.join('、')}）：保留现场，修复证据/重跑父包 execute --done 刷新联验后重试`)
           process.exit(1)
@@ -539,7 +539,7 @@ export async function runStage(pm, progress, stageName, cwd, changeName, skipApp
               // 与归档前重验同口径（对抗审查 P2-3）：结构严格校验 + 证据 SHA + 报告绑定 + 子包轮次，不再只比 revision/digest
               try {
                 const { verifyJointBeforeArchive } = await import('../master-status.js')
-                const _vj = verifyJointBeforeArchive({ specBase, parentId: changeName, changeDir: _changeDirM })
+                const _vj = verifyJointBeforeArchive({ specBase, parentId: changeName, changeDir: _changeDirM, ctx: { cwd } })
                 jointOk = _vj.ok
                 if (!_vj.ok) jointWhy = `（${_vj.reasons.slice(0, 4).join('、')}）`
               } catch (e) { jointOk = false; jointWhy = `（${e && e.code ? e.code : e.message}）` }

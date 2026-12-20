@@ -1212,7 +1212,7 @@ function _resolveArchiveEvidence(specBase, refPath, parentId, destName) {
   return p
 }
 
-function verifyJointArchiveEvidence({ specBase, parentId, baseDir, destName = null }) {
+function verifyJointArchiveEvidence({ specBase, parentId, baseDir, destName = null, cwd = null }) {
   const reasons = []
   let master = null
   let joint = null
@@ -1289,7 +1289,9 @@ function verifyJointArchiveEvidence({ specBase, parentId, baseDir, destName = nu
     for (const r of childEvidenceCoverage(specBase, cIns, master.active, cd, { resolveRef: (p) => _resolveArchiveEvidence(specBase, p, parentId, destName) })) reasons.push(r)
   }
   // r6 D-028@v1：父包归档硬门（终写守卫锁内 rename 前重验；自愈 selfHeal 走同函数传归档目录）——与归档入口/准入/旁路 change-delete 同源
-  for (const r of verifyDeliveriesDisposed({ specBase, parentId, parentDir: baseDir }).reasons) reasons.push(r)
+  // r9 审查返修 F4：传 cwd——判定源按真实仓根解析（specBase 仓外/平台 specRoot 形态下 dirname(specBase) 回退会把 roots.main 指到非仓目录，
+  // 同一事实在不同入口给出 def_head_unresolved 误导码）；归档门强制核验交付提交有效性（disposition）
+  for (const r of verifyDeliveriesDisposed({ specBase, parentId, parentDir: baseDir, cwd }).reasons) reasons.push(r)
   return { ok: reasons.length === 0, reasons, project: master.project }
 }
 
@@ -1425,7 +1427,7 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
   try {
     return await withStrictLock({ kind: 'master', project, key: changeName, specBase, purpose: 'archive-guard-parent' }, () => {
       const destName = selfHeal ? basename(baseDir) : null
-      const v = verifyJointArchiveEvidence({ specBase, parentId: changeName, baseDir, destName })
+      const v = verifyJointArchiveEvidence({ specBase, parentId: changeName, baseDir, destName, cwd })
       if (!v.ok) throw new ArchiveGuardError(v.reasons.map((r) => `archive_guard:${r}`), `归档前联合验收终写重验未通过：${v.reasons.join('；')}`)
       if (!selfHeal) {
         mkdirSync(dirname(destDir), { recursive: true })

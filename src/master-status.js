@@ -1065,6 +1065,12 @@ export async function acceptJoint(parentId, revision, digest, evidenceRefs = {},
         })
       }
       if (defects.length) throw new VerdictError(defects, `子包交付证据校验失败：${defects.join('；')}`)
+      // r9 D-035@v1 / FR-18 ②：签发前核验归属仓 integrated 当前条目的**交付提交有效**（复用 CRI——脱链/不可读/分支缺失由 r6 判定源
+      // assess 承担；squash 合入锚 / sync-main 重映射 / empty / reusedContent 由判定源既有逻辑兼容）——不得让无效联验落盘后推进默认分支。
+      // 只拦交付提交失效（unknown 族）；「当前轮次缺条目」（r8 missing 族）维持合入门拦截语义（r8 D-032 既有决策：联验可签、合入门拒）
+      const criPre = verifyCurrentRoundIntegrated({ specBase, parentId, parentDir: join(specBase, 'changes', parentId), cwd: ctx?.cwd || null })
+      const commitInvalid = criPre.reasons.filter((r) => r.startsWith('round_delivery_commit_unknown:'))
+      if (commitInvalid.length) throw new VerdictError(commitInvalid, `当前轮次交付提交失效：${commitInvalid.join('；')}`)
       const jointPath = join(specBase, 'changes', parentId, 'joint-acceptance.json')
       let history = []
       if (existsSync(jointPath)) {
@@ -1636,7 +1642,8 @@ export function verifyJointBeforeArchive({ specBase, parentId, changeDir, projec
   // r6 D-028@v1：父包归档硬门（与准入/终写守卫/自愈/旁路 change-delete 同源）——当前集成交付未处置则拒绝归档
   for (const r of verifyDeliveriesDisposed({ specBase: sb, parentId, parentDir: changeDir || join(sb, 'changes', parentId), cwd: ctx.cwd || null }).reasons) reasons.push(r)
   // r8 D-032@v1：当前轮次交付证据裸形态（与合入门 verifyJointForMerge ⑧ 同 reason 字符串；disposed 内为 delivery_round_unintegrated: 前缀形态）
-  for (const r of verifyCurrentRoundIntegrated({ specBase: sb, parentId, parentDir: changeDir || join(sb, 'changes', parentId) }).reasons) reasons.push(r)
+  // r9 D-035@v1：传 cwd——交付提交有效性（disposition）在归档门同源核验
+  for (const r of verifyCurrentRoundIntegrated({ specBase: sb, parentId, parentDir: changeDir || join(sb, 'changes', parentId), cwd: ctx?.cwd || null }).reasons) reasons.push(r)
   return { ok: reasons.length === 0, reasons, summary }
 }
 
@@ -1773,7 +1780,8 @@ export function verifyJointForMerge({ specBase, parentId, cwd = null } = {}) {
   }
   // ⑧ 当前轮次交付证据（r8 D-032@v1 / FR-17）：⑦ 已比 joint 轮次 ↔ ownership 当前轮次，⑧ 补 ownership 当前轮次 ↔ 归属仓 integrated 当前条目
   // ——链路闭合。r2 已签发未 apply 时 joint/ownership 都是 r2 而集成分支只有 r1：此前无一处可察（独立复现 .runtime/logs/r8-repro.log）
-  for (const r of verifyCurrentRoundIntegrated({ specBase: sb, parentId, parentDir: summary.changeDir || join(sb, 'changes', parentId) }).reasons) reasons.push(r)
+  // r9 D-035@v1：传 cwd → CRI 按仓根消费判定源 disposition——integrated 当前条目脱链/不可读/分支缺失同样拒（独立复现 r9-repro P0-2）
+  for (const r of verifyCurrentRoundIntegrated({ specBase: sb, parentId, parentDir: summary.changeDir || join(sb, 'changes', parentId), cwd }).reasons) reasons.push(r)
   return done()
 }
 

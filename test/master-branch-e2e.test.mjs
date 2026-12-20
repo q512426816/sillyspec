@@ -1187,3 +1187,154 @@ test('r8 真实 CLI：apply r1 → r2 签发不同内容未 apply → 联验 →
     assert.equal(gitStrict(repo.cwd, ['rev-parse', 'HEAD']), mainAfterR2, 'already_merged 不推进')
   } finally { cleanup(repo) }
 })
+
+// ── r9（D-034/D-035/D-036@v1 / FR-18）：真实 CLI——复用按 tip 核验 / 交付提交脱链 / bootstrap 逐归属仓 ──
+
+const readMb = (repo) => JSON.parse(readFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), 'utf8'))
+
+test('r9 真实 CLI：兄弟子包 U 改同文件 → C 同内容 r2 apply 拒 conflict 零写（非 reused，--check-only 同判）；U 删 C 的文件 → C 真实 apply 恢复', async () => {
+  // ① 兄弟子包 U（真实受管：worktree 基于载体 X1 修改同文件 → 真实 apply）后 C 同内容 r2 → conflict
+  {
+    const repo = initRepo('t2-e2e-r9-reuse-')
+    try {
+      writeParent(repo, [C1, C2])
+      await writeChild(repo, C1); await writeChild(repo, C2)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      makeChildWorktree(repo, C1, base, { edit: 'r1\n' })
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+      const X1 = r.json.commit
+      // 兄弟 U：worktree 自载体 X1 重建并改同文件 → 真实 apply 落分支（deliver.txt: r1 → sibling）
+      makeChildWorktree(repo, C2, X1, { edit: 'sibling\n' })
+      r = runCli(repo, ['worktree', 'apply', C2.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, r.stdout)
+      const X2 = r.json.commit
+      assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]), 'sibling')
+      // C 签 r2 同内容（worktree 不变 'r1\n'）→ 旧版本会 reused_content 静默丢交付；r9 按 tip 核验 → conflict 零写
+      await writeChild(repo, C1, { round: 'r2-abcdef22' })
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.equal(r.json.ok, false); assert.equal(r.json.error, 'target_branch_apply_conflict', r.stdout)
+      assert.deepEqual(r.json.conflicts, ['deliver.txt'])
+      assert.notEqual(r.json.noop, 'reused_content')
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), X2, '集成分支零写（兄弟交付 X2 保留）')
+      assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]), 'sibling', '兄弟交付不被覆盖')
+      assert.equal(readMb(repo).branches[0].integrated.some((i) => i.childId === C1.id && i.deliveryRoundId === 'r2-abcdef22'), false, '不写复用记录')
+      // --check-only 与正式 apply 同判定
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--check-only', '--json'])
+      assert.equal(r.status, 1, r.stdout + r.stderr); assert.equal(r.json.error, 'target_branch_apply_conflict', r.stdout)
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', BR]), X2, '预检零写')
+    } finally { cleanup(repo) }
+  }
+  // ② 兄弟 U 删 C 的 deliver.txt（真实 apply 删除）→ C 同内容 r2 相对 tip 重算为新增 → 真实 apply 恢复
+  {
+    const repo = initRepo('t2-e2e-r9-restore-')
+    try {
+      writeParent(repo, [C1, C2])
+      await writeChild(repo, C1); await writeChild(repo, C2)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0)
+      makeChildWorktree(repo, C1, base, { edit: 'r1\n' })
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0); assert.equal(r.json.ok, true)
+      const X1 = r.json.commit
+      const wtU = makeChildWorktree(repo, C2, X1, { edit: null })
+      rmSync(join(wtU, 'deliver.txt')); gitStrict(wtU, ['commit', '-qam', 'U deletes deliver'])
+      r = runCli(repo, ['worktree', 'apply', C2.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+      assert.equal(spawnSync('git', ['-C', repo.cwd, 'show', `${BR}:deliver.txt`]).status !== 0, true, 'U 已删 deliver.txt')
+      await writeChild(repo, C1, { round: 'r2-abcdef22' })
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, r.stdout)
+      assert.notEqual(r.json.noop, 'reused_content', 'tip 上没有 C 的文件 → 不是同内容')
+      const X3 = r.json.commit
+      assert.notEqual(X3, X1)
+      assert.equal(gitStrict(repo.cwd, ['show', `${BR}:deliver.txt`]), 'r1', 'C 的交付经真实 apply 恢复')
+      assert.ok((r.json.warnings || []).some((w) => w.startsWith('same_content_reuse_rejected:')), '复用拒绝留痕：' + JSON.stringify(r.json.warnings))
+      const cur = readMb(repo).branches[0].integrated.find((i) => i.deliveryRoundId === 'r2-abcdef22')
+      assert.ok(cur && cur.commit === X3 && !cur.reusedContent, '真实 apply 产物（非复用记录）')
+    } finally { cleanup(repo) }
+  }
+})
+
+/** 对象库造提交（带 message，不更新 ref）：用于改写集成分支的 rogue 提交。 */
+function orphanCommit(cwd, treeIsh, parent, message) {
+  const r = spawnSync('git', ['-C', cwd, 'commit-tree', treeIsh, '-p', parent], { encoding: 'utf8', input: message })
+  if (r.status !== 0) throw new Error(`commit-tree -> ${r.status}\n${r.stderr}`)
+  return r.stdout.trim()
+}
+
+test('r9 真实 CLI：集成分支被改写（载体脱链）→ 重联验后 merge-to-main 拒 merge_joint_invalid（round_delivery_commit_unknown）零推进；签发侧 blocked；drop 拒；bootstrap 绑定缺失 → merge/drop 拒', async () => {
+  // ③ 脱链
+  {
+    const repo = initRepo('t2-e2e-r9-orphan-')
+    try {
+      writeParent(repo)
+      await writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      makeChildWorktree(repo, C1, base, { edit: 'r1\n' })
+      r = runCli(repo, ['worktree', 'apply', C1.dir, '--target-branch', BR, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+      // 改写：集成分支重置到 base 上的 rogue 提交（载体 X1 不在链上），账本 tip 跟进（外部 rewrote_before_joint 形态）
+      const rogue = orphanCommit(repo.cwd, `${base}^{tree}`, base, 'rogue rewrite\n')
+      gitStrict(repo.cwd, ['update-ref', `refs/heads/${BR}`, rogue])
+      const mb = readMb(repo); mb.branches[0].tip = rogue
+      writeFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), JSON.stringify(mb, null, 2))
+      // 重联验锚定新 tip（手写 joint 与 acceptJoint 产物同构；真实签发侧在下方单独断言 blocked）
+      jointJson(repo, { mainHead: base, tip: rogue })
+      r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.equal(r.json.ok, false); assert.equal(r.json.errors[0].code, 'merge_joint_invalid', r.stdout)
+      assert.ok(r.json.errors[0].reasons.some((x) => x.startsWith(`round_delivery_commit_unknown:${C1.id}@${ROUND}:main:commit_not_in_chain`)), JSON.stringify(r.json.errors[0].reasons))
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', 'HEAD']), base, 'main 零推进（rogue 内容不进默认分支）')
+      // 真实签发侧：collectAndAcceptJoint 对脱链分支 blocked（不落盘）
+      const { collectAndAcceptJoint } = await import('../src/master-status.js')
+      const acc = await collectAndAcceptJoint({ specBase: repo.specBase, cwd: repo.cwd, parentId: PARENT, project: PROJECT })
+      assert.equal(acc.ok, false, JSON.stringify(acc))
+      assert.ok((acc.reasons || []).some((x) => x.startsWith('round_delivery_commit_unknown:')), JSON.stringify(acc.reasons))
+      // drop：普通与 --force 均拒（脱链交付证据不得丢弃）
+      r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1, r.stdout); assert.ok(String(r.json.refused[0].code).startsWith('delivery_unknown'), r.stdout)
+      r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--force', '--json'])
+      assert.equal(r.status, 1, r.stdout); assert.ok(String(r.json.refused[0].code).startsWith('delivery_unknown'), '--force 同拒')
+    } finally { cleanup(repo) }
+  }
+  // ④ bootstrapDirect：绑定缺失（归属仓 main 无 baseBindings）→ merge 拒 bootstrap_unbound、drop 拒
+  {
+    const repo = initRepo('t2-e2e-r9-bootstrap-')
+    try {
+      writeParent(repo)
+      await writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      // 账本改自举形态：无 integrated、无绑定；归属 main
+      const mb = readMb(repo); mb.branches[0].integrated = []; mb.branches[0].baseBindings = []
+      writeFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), JSON.stringify(mb, null, 2))
+      writeFileSync(join(repo.specBase, 'changes', PARENT, 'master-repos.json'), JSON.stringify({ schemaVersion: 1, project: PROJECT, parentId: PARENT, bootstrapDirect: [C1.id], childRepos: { [C1.id]: ['main'] } }, null, 2))
+      // 分支上一个来源不明提交（人工直提形态）→ 判定源 pending（unmanaged）；tip 锚进四元组
+      const rogue = orphanCommit(repo.cwd, `${base}^{tree}`, base, 'manual commit on integration branch\n')
+      gitStrict(repo.cwd, ['update-ref', `refs/heads/${BR}`, rogue])
+      const mb2 = readMb(repo); mb2.branches[0].tip = rogue
+      writeFileSync(join(repo.specBase, 'changes', PARENT, 'master-branch.json'), JSON.stringify(mb2, null, 2))
+      jointJson(repo, { mainHead: base, tip: rogue })
+      r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.ok(r.json.errors[0].reasons.some((x) => x === `round_delivery_bootstrap_unbound:${C1.id}@main`), JSON.stringify(r.json.errors[0].reasons))
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', 'HEAD']), base, '零推进')
+      // drop：pending 态普通拒；--force 进入当前轮次交付证据过滤器 → bootstrap 码 fail-closed（分支与绑定记录不得丢弃）
+      r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1, r.stdout); assert.equal(r.json.refused[0].code, 'delivery_pending', r.stdout)
+      r = runCli(repo, ['master', 'branch', 'drop', '--change', PARENT, '--repo', 'main', '--force', '--json'])
+      assert.equal(r.status, 1, r.stdout)
+      assert.equal(r.json.refused[0].code, 'delivery_round_unintegrated', r.stdout)
+      assert.deepEqual(r.json.refused[0].reasons, [`round_delivery_bootstrap_unbound:${C1.id}@main`])
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${BR}`]), rogue, '集成分支未删')
+    } finally { cleanup(repo) }
+  }
+})
