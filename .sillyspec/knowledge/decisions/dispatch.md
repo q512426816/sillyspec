@@ -47,3 +47,12 @@ supersedes：2026-11-13-review-dispatch-origin-session FR-06
 文件：src/review-dispatch.js, src/run/gates.js, test/review-dispatch-origin-session.test.mjs, test/review-inline-dispatch.test.mjs, test/shadow-dispatch-form.test.mjs
 最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
 理由：只改 `src/review-dispatch.js` 三处 + `src/run/gates.js` 一处 + 三个既有测试文件，平台仓零改动。① `dispatchShadowReview` create 路径的 `createMission` 复用既有 `originAnchorFromEnv('review')`（env `SILLYHUB_SESSION_ID` 非空才传两键），使平台 `GET /sessions/{sid}/review-missions` 能按 `constraints.origin_session_id` 回查到影子 mission；② 影子 `objective` 加「[影子审查] 」前缀——会话页卡片名称取 objective、类型标签取 kind，前缀让影子卡与正式评审卡可区分而无需平台新增 kind 枚举；③ 两处披露行（gates.js 影子行 / review-dispatch.js 薄道 inline 行）改成主仓 `review-tool-anchor.ts` 锚定正则 `已派发[：:]\s*mission <uuid>` 可精确匹配的形态——卡片靠 tool result 文本里的 mission uuid 与列表 join 后内嵌到触发工具段下方，格式不对即完全不显示（尾部兜底区已被主仓 2026-11-30 变更移除）。 选这个方案而不是改主仓正则兼容括号形态：正则放宽会误配 `review-dispatch --status` 等输出里的裸 `mission <uuid>`（主仓注释明示防误配），且跨仓改动面更大。不新增平台 `shadow-review` kind 打标签：需两仓改动 + 前端 KIND_META，objective 前缀已足够区分，留后续按需。
+
+## D-dispatch-006@v1 ⑤ 第 3 条断言兼容 thin L1/L2 两档任务书标题（偏离「断言零改动」承诺面，用户裁决）
+状态：implemented
+变更：2026-12-21-inline-e2e-fixture-task-token
+原编号：D-001@v1
+锚点：test/review-inline-dispatch.test.mjs ⑤ 第 157 行; src/flow-review.js:436 / :679 renderQuickReviewTaskbook
+最近确认：5b18aae2acf12cc439cf576d03f0a8a8e605779c
+理由：改断言（用户 2026-12-21 裁决）：/独立评审任务书/ → /轻量快评任务书（L1）|独立评审任务书/，兼容 L1/L2 两档标题；断言意图「任务书在场」不变，其余三条逐字不动。定性为「修过时断言」而非「改断言凑绿」：被测行为（停评审出任务书 + exit 1）未变，只是产品侧 12-04 有意改名。
+复潮条件：thin 评审档位/任务书标题再改版时同步断言；或 ⑤ 改为不依赖具体标题、按 exit code + 派发纪律横幅判定的更鲁棒形态。
