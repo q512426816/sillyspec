@@ -672,7 +672,7 @@ function evaluateBindingEvidence({ specBase, up, repoRoot, defBranch, defHead })
     if (!live.ok) return { ok: false, reason: live.reason, warnings: live.warnings }
     return {
       ok: true,
-      binding: { childId: up.childId, deliveryRoundId: up.deliveryRoundId, evidence: { commit: M, by: 'manifest+content', source: 'apply-manifest', verifiedAt: new Date().toISOString() } },
+      binding: { childId: up.childId, deliveryRoundId: up.deliveryRoundId, base: defHead, evidence: { commit: M, by: 'manifest+content', source: 'apply-manifest', verifiedAt: new Date().toISOString() } },
       warnings: live.warnings || [],
     }
   }
@@ -685,7 +685,9 @@ function evaluateBindingEvidence({ specBase, up, repoRoot, defBranch, defHead })
   if (!live.ok) return { ok: false, reason: live.reason, warnings: live.warnings }
   return {
     ok: true,
-    binding: { childId: up.childId, deliveryRoundId: up.deliveryRoundId, evidence: { commit: M, by: 'change-patch-head', source: 'change-patch', verifiedAt: new Date().toISOString() } },
+    // 2026-12-20-bootstrap-binding-base-field：绑定自带 base（= 写入时默认分支 HEAD）——T2 合入门 verifyCurrentRoundIntegrated
+    // 按绑定 base 判「默认分支 HEAD 祖先」（master-branch-ops.js），缺字段恒报 round_delivery_bootstrap_base_stale
+    binding: { childId: up.childId, deliveryRoundId: up.deliveryRoundId, base: defHead, evidence: { commit: M, by: 'change-patch-head', source: 'change-patch', verifiedAt: new Date().toISOString() } },
     warnings: live.warnings || [],
   }
 }
@@ -694,10 +696,13 @@ function evaluateBindingEvidence({ specBase, up, repoRoot, defBranch, defHead })
 function revalidateExistingBinding({ specBase, up, repoRoot, defBranch, defHead, binding }) {
   const M = binding?.evidence?.commit
   if (!M || !up) return { ok: false, reason: 'manifest_missing' }
+  // 2026-12-20-bootstrap-binding-base-field：存量绑定（本修复前 CLI 写出）无 base 字段 → 重验通过即回填当前默认分支 HEAD
+  // （重验已按 defHead 做 ancestry + 存活核验，回填值与写入时语义一致）；已有 base 的绑定原样保留
+  const withBase = (b) => (b && typeof b.base === 'string' && b.base ? b : { ...b, base: defHead })
   if (isAncestor(repoRoot, M, defHead)) {
     const live = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: M, repoRoot, defHead })
     if (!live.ok) return { ok: false, reason: live.reason }
-    return { ok: true, binding }
+    return { ok: true, binding: withBase(binding) }
   }
   // squash 失祖 → 未演进子集（HEAD:f == M:f）重扫默认分支一次
   const ev = readDeliveryEvidence(specBase, up.dir, repoRoot)
@@ -715,7 +720,7 @@ function revalidateExistingBinding({ specBase, up, repoRoot, defBranch, defHead,
   if (!isAncestor(repoRoot, M2, defHead)) return { ok: false, reason: 'content_not_in_default_branch' }
   const live = evaluateLiveness({ specBase, childDir: up.dir, evidenceCommit: M2, repoRoot, defHead, evidence: ev })
   if (!live.ok) return { ok: false, reason: live.reason }
-  return { ok: true, rescanned: true, binding: { ...binding, evidence: { ...binding.evidence, commit: M2, verifiedAt: new Date().toISOString() } } }
+  return { ok: true, rescanned: true, binding: withBase({ ...binding, evidence: { ...binding.evidence, commit: M2, verifiedAt: new Date().toISOString() } }) }
 }
 
 function computeCandidateBindings({ specBase, summary, repoKey, childRepos, bootstrapDirect, defBranch, defHead, repoRoot }) {
@@ -815,6 +820,8 @@ function computeAttestFlow({ specBase, parentId, project, summary, repoRoots, ch
   out.binding = {
     childId,
     deliveryRoundId: up.deliveryRoundId,
+    // 2026-12-20-bootstrap-binding-base-field：与证据三要素绑定同形（合入门按绑定 base 判 ancestor）
+    base: defHead,
     evidence: { commit: chosen.commit, by: 'user-attest', source: 'attest', evidenceDigest: digest, approvedAt: new Date().toISOString() },
   }
   return out

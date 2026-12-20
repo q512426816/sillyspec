@@ -163,6 +163,8 @@ test('branch create：命名空间/归属/baseBindings/事件/幂等复用/upser
     assert.equal(b.baseBindings[0].evidence.commit, M)
     assert.equal(b.baseBindings[0].evidence.by, 'manifest+content')
     assert.equal(b.baseBindings[0].evidence.source, 'apply-manifest')
+    // 2026-12-20-bootstrap-binding-base-field：绑定自带 base（= 写入时默认分支 HEAD）——T2 合入门 verifyCurrentRoundIntegrated 按绑定 base 判 ancestor
+    assert.equal(b.baseBindings[0].base, M, '新写绑定须含 base 字段')
     // git 分支与归属 config
     assert.equal(gitExec(repo.cwd, ['rev-parse', '--verify', `refs/heads/sillyspec/master/${PARENT}`]), M)
     assert.equal(gitExec(repo.cwd, ['config', '--get', `branch.sillyspec/master/${PARENT}.sillyspec-master-parent`]), PARENT)
@@ -417,11 +419,48 @@ test('--attest-child：仅 bootstrapDirect / 候选定位 + 证明材料 / 无 t
     assert.equal(b.baseBindings[0].evidence.source, 'attest')
     assert.equal(b.baseBindings[0].evidence.commit, M)
     assert.equal(b.baseBindings[0].evidence.evidenceDigest, at.evidenceDigest)
+    assert.equal(b.baseBindings[0].base, M, 'attest 绑定须含 base 字段（2026-12-20-bootstrap-binding-base-field）')
     assert.ok(readMasterHistory(repo).history.some((e) => e.type === 'binding_attested' && e.childId === 'u'), JSON.stringify(readMasterHistory(repo).history))
     // 非 bootstrapDirect → attest_not_bootstrap_child
     r = runCliJson(repo, ['master', 'branch', 'create', '--change', PARENT, '--attest-child', 'v'])
     assert.equal(r.json.attest.error, 'attest_not_bootstrap_child', JSON.stringify(r.json.attest))
     assert.ok(pdir)
+  } finally { cleanup(repo) }
+})
+
+test('自举绑定 base 字段 × 合入门回环：create 写出的绑定过 verifyCurrentRoundIntegrated；存量无 base 绑定经复用重验回填（2026-12-20-bootstrap-binding-base-field）', async () => {
+  const { verifyCurrentRoundIntegrated } = await import('../src/master-branch-ops.js')
+  const { computeManifestDigest } = await import('../src/delivery-canonical.js')
+  const { repo, M } = setupBasic()
+  try {
+    // 合入门对父清单做 digest 根锚核验（r8 复审 N1）：夹具假 digest 须换成真实计算值
+    const masterPath = join(repo.specBase, 'changes', PARENT, 'master.json')
+    const mj = JSON.parse(readFileSync(masterPath, 'utf8'))
+    mj.active.digest = computeManifestDigest(mj.active)
+    writeFileSync(masterPath, JSON.stringify(mj, null, 2))
+    const r = runCliJson(repo, ['master', 'branch', 'create', '--change', PARENT])
+    assert.equal(r.json.ok, true, r.stderr + r.stdout)
+    assert.equal(readMb(repo).branches[0].baseBindings[0].base, M)
+    // 合入门：CLI 写出的自举绑定判 bound（曾因缺 base 恒报 round_delivery_bootstrap_base_stale）
+    let v = verifyCurrentRoundIntegrated({ specBase: repo.specBase, parentId: PARENT, repoRoots: { main: repo.cwd } })
+    assert.equal(v.ok, true, JSON.stringify(v.reasons))
+    const entry = v.entries.find((e) => e.childId === 'u')
+    assert.equal(entry.perRepo[0].code, 'bound', JSON.stringify(entry))
+    // 存量形态（本修复前 CLI 写出的无 base 绑定）：合入门 fail-closed base_stale
+    const mbPath = join(repo.specBase, 'changes', PARENT, 'master-branch.json')
+    const mb = JSON.parse(readFileSync(mbPath, 'utf8'))
+    delete mb.branches[0].baseBindings[0].base
+    writeFileSync(mbPath, JSON.stringify(mb, null, 2))
+    v = verifyCurrentRoundIntegrated({ specBase: repo.specBase, parentId: PARENT, repoRoots: { main: repo.cwd } })
+    assert.equal(v.ok, false)
+    assert.ok(v.reasons.includes('round_delivery_bootstrap_base_stale:u@main'), JSON.stringify(v.reasons))
+    assert.equal(v.entries.find((e) => e.childId === 'u').perRepo[0].code, 'base_stale')
+    // 复用路径（branch create 再跑）：轻量重验通过 → 回填 base = 当前默认分支 HEAD
+    const r2 = runCliJson(repo, ['master', 'branch', 'create', '--change', PARENT])
+    assert.equal(r2.json.ok, true, r2.stderr + r2.stdout)
+    assert.equal(readMb(repo).branches[0].baseBindings[0].base, M, '存量无 base 绑定经重验回填')
+    v = verifyCurrentRoundIntegrated({ specBase: repo.specBase, parentId: PARENT, repoRoots: { main: repo.cwd } })
+    assert.equal(v.ok, true, JSON.stringify(v.reasons))
   } finally { cleanup(repo) }
 })
 
