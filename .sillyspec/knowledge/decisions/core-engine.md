@@ -1378,3 +1378,196 @@ supersedes：D-007@v1
 文件：src/master-cli.js, test/master-cli-branch.test.mjs
 最近确认：723daf070999121793bcb38c8c7ee31cc7d5220a
 理由：只改 `src/master-cli.js` 四处 + 单测：① `evaluateBindingEvidence` 两条绑定写入（manifest+content / change-patch-head）补 `base: defHead`；② `computeAttestFlow` 的 user-attest 绑定补 `base: defHead`；③ `revalidateExistingBinding` 对存量无 `base` 的绑定在重验通过时回填 `base: defHead`（新增局部 `withBase`，已带 base 的原样保留）。选这个方案而不是改 T2 合入门放宽校验：合入门按「绑定 base 为默认分支 HEAD 祖先」判 stale 是 D-032/D-033 的证据契约（绑定随 base 推进而失效），放宽会让 bootstrap 子包在 main 改写后仍放行；缺的是 T1 写入侧字段，补齐即与合入门契约对齐。真实缺陷来源：MASTER `2026-12-16-master-subchange-orchestration` 首次真实走到「第 0 批自举子包 + merge-to-main」，被 `round_delivery_bootstrap_base_stale`（P1/T1/T2）挡住；T2 E2E 只覆盖 integrated 子包。
+
+## D-core-engine-110@v1 新发号 D 号与 FR 号同时切换为确定性短哈希，存量数字号零触碰、读侧双形态
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-002@v1
+锚点：src/decision-distill.js:879
+最近确认：384b36bb
+理由：我的判断（收尾一轮用户未答，按推荐项落盘，用户可否决）：D 与 FR 两个发号器同时替换为基于 (changeName, localId) 的确定性短哈希；存量条目保留数字号不迁移；全部读侧正则改双形态 `-(?:\d+|[a-z0-9]{6,8})`。依据：两套发号器同病（本机扫描 max+1），只切其一会把 FR 撞号原样留下；全库无按全局号尾段数值排序的比较器，切哈希不破坏时序语义；域/尾段分界在 base36 下无歧义（尾字符集不含 `-`）。
+故障面：漏改任一静默失配正则则新号条目在对应消费面「隐身」且无报错（图谱边 / doctor 计数 / repair-paths 扫描）；以「双形态正则单一源派生 + 每处受阻点带新号正例」兜底
+退役判据：若未来引入中心发号服务（总纲 §6 当前明确不做），本地哈希发号可退役
+
+## D-setup-008@v1 merge driver 随本包发布即生效，独立记录新写入受 flag 门控等 P4
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-003@v1
+锚点：src/flow-parity.js:161
+最近确认：384b36bb
+理由：我的判断（收尾一轮用户未答，按推荐项落盘，用户可否决）：merge driver 不受 P4 门控，随本包发布即生效（`.gitattributes` 进仓 + setup/init 写本地 `git config merge.<name>.driver` + doctor 检查注册状态）；只有「独立记录新写入」受 feature flag 门控等 P4。依据：总纲 MASTER §4 把开启对象限定为「C2/C3 新写入」；merge driver 只改本地 `git merge` 行为、不经平台同步、无跨端契约面，对存量聚合文件是纯改善。
+故障面：driver 未在某台机器注册时该机 merge 仍走默认文本合并出冲突——以 doctor 检查 + setup 幂等写入 + .gitattributes 进仓兜底
+退役判据：独立记录写入全面启用、共享聚合文件退化为纯派生视图后，merge driver 可退役
+
+## D-core-engine-111@v1 写入结构与合并策略——方案 B：共享聚合文件为真源 + 条目级 Git merge driver
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-005@v1
+锚点：src/decision-distill.js:404
+最近确认：384b36bb
+理由：用户选定方案 B：knowledge/decisions/<域>.md 与 knowledge/fr/<域>.md 仍是唯一真源；merge driver 以条目节段为原子单位做三方并集；哈希号保证多机新增永不撞号，故并集无歧义；INDEX 路由行从条目集重建；*.changelog.md 按变更名去重并集。「独立记录」裁决为逻辑独立：条目 UID 全局唯一、以条目为独立写入单元、多机独立新增互不覆盖。演进路径单向平滑——B 的条目并集逻辑在物理独立方案下仍是过渡期必需，后续若需物理独立可增量演进。
+故障面：driver 注册是本地 git config、不随仓传播——未注册机器 merge 退回默认文本合并出冲突；以 .gitattributes 进仓 + setup/init 幂等写 config + doctor 报告未注册兜底
+退役判据：若未来落地 records/entries 物理独立层，共享聚合文件退化为派生视图，条目级 driver 可退役
+
+## D-core-engine-112@v1 落选——记录层 + 派生视图（方案 A）
+状态：rejected
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-006@v1
+锚点：未记录
+最近确认：384b36bb
+理由：落选方案 A：新写入落 knowledge/records/<changeName>.jsonl（一变更一文件），聚合 md 退化为可重建派生视图，driver 对视图文件重跑单文件 rebuild。
+否决理由：改动面最大（≈10-12 文件 + 四类视图生成器）；records 与 legacy md 双真源期读侧须合并两源；P3 需新增 jsonl ingest 路径——而用户痛点（撞号 + 合并冲突）在 B 下已全覆盖，A 的增量收益（写入不碰共享文件）当前不需要。
+复潮条件：出现 B 无法消解的合并形态（同 UID 条目两机高频真矛盾，或聚合文件体积致 driver 解析成为瓶颈），或平台侧明确要求机器可读条目真源（P3 不愿解析 md）时，可重议 A。
+
+## D-core-engine-113@v1 落选——一条目一文件（方案 C）
+状态：rejected
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-007@v1
+锚点：未记录
+最近确认：384b36bb
+理由：落选方案 C：每条目一个 knowledge/entries/<kind>/<uid>.md，聚合 md 全部由 rebuild 生成，driver 只处理 INDEX/changelog。
+否决理由：文件数爆炸（本仓决策 600+/FR 1400+，平台仓更多）——git status / scan / INDEX 重建 / Windows 杀软扫描成本断崖；条目文件 rename/delete 的 git 合并语义需额外处理；与现有读侧完全断裂。
+复潮条件：知识库条目量级下降两个数量级，或 git/文件系统对小文件海量目录的成本不再是问题时，可重议 C。
+
+## D-core-engine-114@v1 哈希发号受 mint_scheme 开关控制且缺省 numeric，双形态读侧常开
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-008@v1
+锚点：src/config-schema.js:100
+最近确认：384b36bb
+理由：我的判断（Step 5 设计确认轮用户已过目并选「确认」）：哈希发号受 local.yaml 新键 knowledge.mint_scheme（numeric | hash）控制，缺省 numeric 即现状行为；双形态读侧（正则接受哈希尾）不受开关控制、随 T5 发布常开。依据：总纲规定 C2/C3 新写入由 P4 试点后开启；平台仓 7 处受阻正则归 P3 尚未落地，P3 前发哈希号会使新条目在平台检索隐身；读侧常开使别机合并来的哈希号条目本机可读并为 P4 预置。
+故障面：用户误以为升级后即不再撞号——numeric 缺省下撞号仍可能，只是由 merge driver 把静默丢失变为显式冲突标记；以 doctor 提示「mint_scheme=numeric，哈希发号未启用（待 P4）」缓解
+退役判据：P4 试点通过后缺省翻为 hash，开关可退役
+
+## D-core-engine-115@v1 哈希取 8 位小写 base36；driver 命令串用绝对路径 node + bin
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-009@v1
+锚点：bin/sillyspec.js:2
+最近确认：384b36bb
+理由：我的判断（Step 5 设计确认轮用户已过目并选「确认」）：hash = base36(sha256(changeName '\0' kind '\0' localNumber)) 前 8 位小写（36^8≈2.8e12，万条内碰撞概率 <2e-5），写前全域在场查重兜底；driver 命令串写 node "<bin 绝对路径>" merge-driver <kind> %O %A %B %P，bin 路径由运行中 CLI 的入口推导，setup/init 每次幂等刷新以跟随升级；正则尾段 [a-z0-9]{6,8} 兼容 6-8 位，存量 3 位数字走数字分支。
+故障面：极小概率哈希碰撞——写前查重使蒸馏子步报错而非静默重号，doctor 可见
+退役判据：若中心发号服务落地（总纲 §6 当前明确不做），本地哈希可退役
+
+## D-core-engine-116@v1 全局号正则编号结束边界 (?![a-z0-9]) 为硬约束
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-014@v1
+锚点：src/fr-index.js:211
+最近确认：384b36bb
+理由：用户审查裁决：所有全局号正则（节头与全匹配校验）在编号后强制负向前瞻 (?![a-z0-9]) 作为结束边界；决策侧因 @v 锚定本就安全，前瞻加上作防御；存量数字号（后接空格 / 行尾 / @v）零影响。task-01 单测加数字开头哈希的完整解析断言，task-02 总闸改引后同款复验。
+故障面：其他消费方（平台仓 P3 七处正则）若照抄无边界形态会复现同一截断——契约主本知识条目章 MUST 写明结束边界为文法硬约束，跨仓待办同步 P3
+退役判据：契约 v1-locked 后文法由契约主本治理
+
+## D-core-engine-117@v2 FR 局部号来源统一为 extractFrLocalId——原编号字段 → 全文锚 → null（取代 v1）
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-013@v2
+锚点：src/fr-index.js:454
+最近确认：384b36bb
+理由：用户二次复核裁决：src/knowledge-id.js 导出纯函数 extractFrLocalId(entry) 作唯一提取规则——优先「原编号」字段 → 否则「全文：」锚的 #FR-NN → 均无返回 null；task-03（identity_drift 判定）/ task-06（检出）/ task-07（局部号进 mintHashId）MUST 一律经此函数、MUST NOT 各自解析；返回 null 的段不可自动迁移（manual）。v1 的身份定义 / 幂等改键 / identity_drift 单列全部沿用。
+supersedes：D-013@v1
+故障面：未来若 fr-index 开始写「原编号」字段，优先级规则自动生效；若「全文：」锚格式变化（如归档目录改名）提取失效返回 null → 退化为 manual 不写盘，doctor 可见
+退役判据：契约 v1-locked 后 FR 身份与局部号来源由契约主本定义
+
+## D-core-engine-118@v4 撞号修复执行期三边界——N 方撞号 / 按文件原子 / 目标号占用 manual；crossedWithDrift 字段契约统一（取代 v3）
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-011@v4
+锚点：src/decision-renumber.js:125
+最近确认：384b36bb
+理由：用户三次复核裁决：①N 方语义——保留方唯一（恰好一方被引用 → 该方；全部无引用 → 变更名字典序最小），其余 N-1 方各迁哈希号（每方独立 op）；≥2 方被引用 / 任一引用归属不明 / 任一方 crossedWithDrift / fanout 多文件 / 局部号 null → 整组 manual；检出口径 sections 全量输出不截断。②原子单位改为文件——同文件多 op 在内存顺序应用后合并为恰一次 writeAtomicSync（沿用 applyRenumberPlan 现有按文件汇总形态 src/decision-renumber.js:125-135）；指纹校验按文件在写前做一次；跨文件中途失败（A 写成 B 失败）重跑时 planRenumber 重扫、A 已迁移不再出 op、B 自然收敛（幂等）。③目标号写前全域在场查重命中 → 该 op 标 manual，MUST NOT 覆盖也 MUST NOT 二次撞号；manual 按 op 独立判定、不拖累同文件其余 op。④字段名契约统一：内部与 --json 输出键一律 camelCase crossedWithDrift（与 sameChangeConflicts / identityDrift 同风格），crossed_with_drift 仅作人类可读原因码文案；生产者与消费者读写同一键。⑤自动覆盖率以 task-06 引用扫描器对真实数据的正式结果为准（初筛 65/106 组无正文引用无交叉，可能可自动迁移），MUST NOT 以未验证的「多数落 manual」为设计前提。v3 的保守裁决 / 不改写引用 / 交叉优先级 / fanout manual 全部沿用。
+supersedes：D-011@v3
+故障面：同文件多 op 中某个 op 因目标号占用落 manual 时，其余 op 仍可自动执行（manual 按 op 判定、写入按文件合并）——计划输出须逐 op 标注 manual 原因，避免一个 manual op 把整文件拖成全 manual 或反之漏写；N 方组中部分方 fanout 部分方单文件时整组 manual（任一方 fanout 即整组），不接受部分迁移
+退役判据：契约 v1-locked 后新号永不撞号、存量撞号清理完毕，口径随修复工具一并冻结
+
+## D-core-engine-119@v1 执行期裁决——knowledge-graph FR supersedes 边改为节点建齐后补挂（既有静默丢边缺陷）
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-015@v1
+锚点：src/knowledge-graph.js:254
+最近确认：384b36bb
+理由：我的判断（非破坏性局部裁决，不越界不推翻决策）：修——knowledge-graph.js 在 task-02 allowed_paths 内，且与 D-012「无损贯穿标准」直接冲突（静默丢边 = 静默丢失取代关系）。最小修复：FR 节点先全量 addNode（幂等）再进边循环，与决策面「边统一在节点面建齐后补挂」同口径（源码既有注释 2026-10-14-supersedes-mislink-and-change-display）。
+故障面：若未来有边型依赖「节点按行序逐步出现」的假设（当前无）会受影响——节点注册与边挂接分离是更严格的形态，不引入新假设
+退役判据：图构建重构为两阶段（节点面 / 边面）统一实现时，本修补自然并入
+
+## D-core-engine-120@v3 撞号 / 同侧重复仅「合并引入或改动」才记冲突——base 预存且两侧未动的组逐字透传（取代 v2）
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-012@v3
+锚点：src/merge-driver.js:101
+最近确认：384b36bb
+理由：执行期裁决（独立复核 B-1，非破坏性局部细化、不推翻无损不变量）：冲突判定改为「仅合并引入或改动」——dup-global 组全部成员两侧均等于 base（unchanged）→ 逐字透传不记冲突；same-side-dup 组 base 已预存且 ours / theirs 字节集均等于 base → 逐字透传不记冲突；任一侧引入 / 改动（字节集 ≠ base）才记冲突并闭合标记。无损不变量不变：任何组都不归约、不择一。检出职责不变：预存撞号仍由 doctor / knowledge validate 报出（task-06），修复归 renumber --duplicates 人工触发。v2 的身份键 / 同侧检测 / 删除三态全部沿用。
+supersedes：D-012@v2
+故障面：预存撞号文件在 git 层面 merge 零冲突后，撞号仍留在库中——感知面只剩 doctor / validate 的 WARNING 与 CI validate 的 error（本仓 0 组、平台仓接入时 126 组恒红直到 renumber 清理）；接受：这是「修复归人工工具」的既定分工，driver 不越权修数据。运营面（增量复审 ③-2）：任何触碰撞号组成员的写入（含 renumber 前给撞号旧条目补 superseded_by）都让该文件本次 merge 记 dup-global 冲突 exit 1——这是「合并改动撞号组」的预期告警，清理路径仍是 renumber --duplicates（task-07），driver 不按 o==t 放宽（双侧同改一致仍记冲突，保守方向，复审 ③-3）
+退役判据：同 D-012@v2
+
+## D-core-engine-121@v1 执行期裁决——driver 输出形态：ours 原序骨架 + theirs 新增按键追加，冲突组按首个成员位置就地展开（补登记）
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-016@v1
+锚点：src/merge-driver.js:194
+最近确认：384b36bb
+理由：执行期裁决（补登记，非新决策）：输出形态 = preamble 取 ours；ours 段保持原文件顺序为骨架；theirs 新增段按 design 排序键（变更名 / number 字典序 + version 升序，localeCompare 'en'）追加；冲突组（modify / add-add / delete-modify / same-side-dup / dup-global）在 ours 骨架中首个成员位置就地展开并包条目外标记，整组只输出一次；ours 骨架无成员的冲突组（双侧新增撞号等）追加在骨架末尾。排序键只约束「新增段追加序」，MUST NOT 重排既有行。复审 ③-4 返修：dup-global 组成员从 kept 移出后旧实现落空到末尾，改为经 dupGlobalMemberKeys 在骨架循环按首个成员位置展开并标记全部成员 emitted。
+故障面：就地展开以 ours 骨架中首个出现的成员定位——theirs 侧修改导致的 dup-global 组若 ours 版本仍在骨架中，标记块落在 ours 版本原位（预期：冲突在该条目位置可见）；全 theirs 侧成员（ours 无该 key）的组落末尾。两种位置均经 conflicts[] 的 key 可定位，不影响无损不变量
+退役判据：若未来 driver 改为「按 design 排序键全量重排」且有噪音 diff 的实测容忍依据，本裁决随之退役
+
+## D-core-engine-122@v1 Wave 3 复核返修杂项——标记闭合与来源侧、FR 版本空串、mintHashId 整匹配 fail-closed、readMintScheme 剥引号、引用扫描边界、task-07 可测缝 DI、删除矩阵适用预存同侧重复组
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-017@v1
+锚点：src/merge-driver.js:148
+最近确认：384b36bb
+理由：执行期裁决（逐条）：①renderDup 标记三元组恒闭合（单侧组也输出 <<<<<<< ours / ======= / >>>>>>> theirs）；②kept 记录来源侧（ours / theirs），dup-global 按来源侧分组渲染；③findDuplicateGlobalIds 分组键与 version 对非有限版本输出空串，doctor / validate 不拼 @v；④mintHashId 局部号整匹配（可选前缀 + 数字 + 可选 @v），尾随垃圾抛错；⑤readMintScheme 剥 YAML 引号；⑥scanGlobalIdRefs lookbehind 允许 - / ← 紧贴前缀、注释改准、绑定块只在行首新字段标签（非 row/tests/status 等块内字段）退出；⑦task-07 可测缝用依赖注入：planRenumber(knowledgeRoot, { duplicateOnly, mint = mintHashId }) 与 cmdRenumber 的 --apply 走 opts.write（缺省 writeAtomicSync）——单测以注入计数器断言「每文件恰一次写」与 mock 同值哈希，不 monkeypatch ESM 导出；⑧task-07 rehash op 的 FR fromId 为纯号 FR-x-N（无 @v），决策为 D-x-N@vN；⑨删除矩阵对 base 预存同侧重复组同样适用——一侧 / 双侧整组删除且对侧字节集 == base → 取删除（sideDupDeletedKeys：不输出、不进 oMap / tMap，避免 theirs 预存条目泄漏为「新增」或 ours 预存条目复活），对侧有改动仍走冲突分支保留修改方。
+故障面：注入口（mint / write）若被生产调用方误传自定义实现会绕过确定性发号或原子写——CLI 入口 MUST 不暴露这两个参数（仅单测经函数直调注入），命令行无对应 flag
+退役判据：task-07 落地后若引入通用 DI 测试基建（如 node:test mock.module 可用），注入口可收敛到基建统一形态
+
+## D-core-engine-123@v1 Wave 3 第二轮独立复核返修——同侧重复组部分删除 / 引用扫描跨 kind 与读失败 fail-closed / validate 退出码 / driver 读失败与零改动逐字透传 / FR 无锚身份不明
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-018@v1
+锚点：src/merge-driver.js:1
+最近确认：384b36bb
+理由：用户裁决（不重新选型、不扩大业务范围）：①同侧重复先收集三侧重复键全集（任一侧 ≥2），再读取每侧完整成员（含仅剩一条）；删除矩阵对预存重复组适用（对侧未动且本侧为 base 子多重集 → 取删除并保留存活成员；双侧结果一致 → 取 ours），其余冲突 same-side-dup 两侧完整成员成对保留、标记恒闭合；合并引入重复仍冲突不归约；三侧字节相同 → 零改动逐字透传原样返回（保留 CRLF/空行/尾空白，decision/fr/index 三 kind 同口径）。②scanGlobalIdRefs 对任意 kind 均扫 decisions / fr / INDEX（跨 kind 引用契约面），文件读取失败包装后抛错（fail-closed），validate 将扫描异常记 error 不放行；维护「读取失败不可作 refs=[] 的安全依据」。③cmdValidate errors 非空时 process.exitCode = 1（CI 实际阻断），warning 不设退出码。④runMergeDriver 任一 %O/%A/%B 读失败返回 255 且不写 %A、不创建文件。⑤fr-index 移除无锚存量按标题兜底的幂等键——局部号不可提取的同变更条目显式 warning（身份不明）、按未索引处理；同标题不同局部号必须索引。⑥decision-global-id-epoch 旧源码字面量断言改为导出 detectDecisionDrift 的行为断言（局部/全局/CJK 域/哈希尾 4 条计数、越界号不计）。
+故障面：fr-index 无锚存量按未索引处理后重跑会再发一次号（显式 warning 提示补「全文：」锚或人工核对）——已接受为「不静默判已索引」的代价；读失败改为抛错后 doctor 撞号维度 catch 降级为 skipped（fail-soft 披露），validate 走 error fail-closed
+退役判据：同 D-012@v2 / D-013@v2；无锚存量按统一规则补锚后由契约主本接管
+
+## D-core-engine-124@v1 第二轮复核收尾——全局撞号检测覆盖同侧重复存活成员 / validate 全失败出口统一退出码 / 部分删除存活成员保留原始位置
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-019@v1
+锚点：src/merge-driver.js:169
+最近确认：384b36bb
+理由：①全局撞号检测候选集从 kept 扩展为「最终存活成员全集」——kept + sideDupPass 存活（O 成员，unchanged=true）+ sideDupKeep 存活（存活成员，unchanged=true）；按裸号聚合后照 D-012@v3 判定（成员 changes ≥2 且非全员 unchanged 才冲突）；存活成员参与冲突时整组在首个成员位置就地展开一次，标记闭合、全部有效记录保留；全员 unchanged 的预存撞号仍透传不冲突。②cmdValidate 统一失败出口：spec_dir_missing / knowledge_dir_missing / errors 非空均设 process.exitCode=1，纯 warning 保持 0；仅 CLI 入口（cmdKnowledge 注入 `__cli: true`）设退出码，函数直调不污染宿主进程（保护既有 in-process 测试）。③部分删除的 keep 存活成员按字节多重集在 O 骨架逐位输出（每个存活成员保留自己的原始位置，不集中挪到首成员位置；keep 存活 ⊆ O 多重集恒成立）；透传成员本就按 O 原序输出。
+故障面：存活成员参与 dup-global 时冲突组整体移动到 ours 骨架首个成员位置（D-016 既有口径）；keep 存活成员 ⊆ O 多重集依赖分支前提，若未来放宽 keep 来源需重审 O 原位输出；`__cli` 注入仅在 cmdKnowledge 'validate' 分发点，直接 import cmdValidate 的调用方（测试）不设进程退出码
+退役判据：同 D-012@v2 / D-016@v1
+
+## D-core-engine-125@v1 执行期裁决——sillyspec-knowledge 单 driver 两 kind 经 %P 路径分派；setup 非交互形态也安装 driver
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-020@v1
+锚点：src/merge-driver-install.js:1
+最近确认：384b36bb
+理由：执行期裁决（非破坏性、不改 design 方案 B 边界）：①配置三条 driver——sillyspec-knowledge（kind=knowledge）、sillyspec-index（kind=index）、sillyspec-changelog（kind=changelog）；CLI `sillyspec merge-driver knowledge %O %A %B %P` 在 index.js 入口按 %P 路径分派（含 /fr/ → fr，含 /decisions/ → decision；路径不可用回退读 %A 首段节头 `## FR-` / `## D-`）；不改 merge-driver.js 核心逻辑（task-05 约束）。②installMergeDriver 幂等：.gitattributes 已存在规则行跳过不改既有行、git config 值相同不重写（重复运行 `.gitattributes` 与 `.git/config` 字节零 diff）；非 git 仓返回 skipped=not_git_repo fail-soft。③cmdSetup 在 --list 之外、TTY 判定之前调用 installMergeDriver（非交互 --json 输出含 mergeDriver 状态）；doInstall 在 skills 复制前调用（noSkills/platformMode 也执行，错误不阻断 init）。
+故障面：%P 路径分派依赖 git 传路径（含 fr/ 或 decisions/ 目录名）；若未来 knowledge 文件名脱离该目录结构，回退读 %A 首段节头仍可判定（FR-/D-）；非交互 setup 输出 JSON 新增 mergeDriver 字段（向后兼容追加）
+退役判据：若 gitattributes 改为分别为 decision 与 fr 配独立 driver 名（需 design 修订），本分派裁决随之退役
+
+## D-core-engine-126@v1 task-07 执行期遗留裁决——引用归属字面口径 / 全 null 变更名组 manual / --apply 写前 TOCTOU 再查；目标号保留域前缀
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-021@v1
+锚点：src/decision-renumber.js:190
+最近确认：384b36bb
+理由：①引用归属按 D-011@v4 字面：引用行含变更名限定（changeQualified）且指向成员 → 归属该成员；限定指向非成员 → 归属不明；无限定行仅当引用方自身变更名（inChange）等于被指方某成员变更才可判定，否则归属不明（平台真实 `superseded_by：FR-backend-156` 所在条目变更 2026-09-26-… 不在成员中 → 归属不明 → 整组 manual）；任一归属不明或 ≥2 方被引用 → 整组 manual 并附 refs / 建议改写清单。②全 null 变更名重复组无保留方（变更名为空者恒为被撞）→ 整组 manual（reason all_null_change）；部分 null 组保留方从非空变更名字典序最小者选，null 成员恒迁移并以 change='unknown' 进 mintHashId。③--apply 在写前重新 collectExistingNumbers 全域查重，任一自动 op 的 toNumber 已被占用 → 整轮拒写（TOCTOU，不覆盖不二次撞号）；同批次 toNumber 互撞后者 manual（与已在场同用 reason target_occupied，message 区分「已在场」/「同批次 toNumber 互撞」）。④rehash toNumber = 域前缀 + mintHashId(change||'unknown', kind, parseInt(localId))（D-core-11@v1 → D-core-<hash>；FR-x-001 → FR-x-<hash>）；从原号取域前缀保留。⑤目标号与 fromId 纯号相同（真哈希碰撞）→ manual reason hash_collision；局部号 null / 交叉漂移 / fanout / 全 null 组级 manual 原因码固定。
+故障面：inChange 等值归属在同变更多成员场景仍保守（min 成员唯一由 qualifier 区分）；--apply TOCTOU 再查为整轮拒写而非逐 op 降级（重跑重算计划即可）；非重复组（sameChangeConflicts / 撞号外的 drift）不在 duplicateOnly 修复范围
+退役判据：契约 v1-locked 后修复工具口径随契约冻结；若引入中心发号服务（当前不做），hash 目标号形态随之退役
+
+## D-setup-009@v1 Wave 4~6 独立复核返修——mint_scheme 补 local.yaml.example；merge_driver_registered 对未启用知识库面仓跳过；file-lifecycle 正文落地
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-023@v1
+锚点：src/doctor-diagnostics.js:2638
+最近确认：384b36bb
+理由：①renderExample 的 # knowledge: 段补 # mint_scheme: numeric 示例行（含 knowledge 首段 + mint_scheme 末段 token），config-schema 套件回绿；②detectMergeDriverRegistered 对「未启用知识库面」的仓（无 .sillyspec/knowledge、无 merge=sillyspec-* 规则、无 merge.sillyspec-*.driver 配置三者皆无）跳过不告警（pass:true, skipped:true），有知识库面或已有任一配置/规则才做三查并给 setup 指引——保护全新/临时仓 doctor exit 0 契约；merge-driver-install 测试医生用例补建 .sillyspec/knowledge 并加 fresh git 仓 skip 断言；③file-lifecycle.md 正文补「知识库多机协作文件与子命令」节（.gitattributes / merge driver 退出码 / doctor 三查 / mint_scheme / 三新子命令）。
+故障面：已有 .sillyspec/knowledge 但从未运行 setup 的仓仍报 WARNING（预期——正是需 setup 指引的目标仓）；全员未装且无 knowledge 的仓 doctor 保持退出 0（原契约）
+退役判据：若 doctor 退出码契约改为 warning 也退 1（全仓级变更），本跳过口径重审

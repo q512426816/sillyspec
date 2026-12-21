@@ -795,3 +795,13 @@ supersedes：D-007@v1
 文件：AGENTS.md, src/flow.js, src/verify-postcheck.js, templates/prompts/taskcard-rules.md, test/deps-hub-direct-tests.test.mjs, test/execute-testcase-design-include.test.mjs, test/run-tests.mjs, test/runner-modes.mjs, test/runner-modes.test.mjs
 最近确认：1da051272a9518c667d56297329a6820dac0475a
 理由：用户评审（2026-12-19）对三变更交付的返修，四项缺口本仓占三项：① 收口选测漏跑——splitDepsByHub 按「归因里含枢纽 src 即归间接回归」裁剪，不知道测试文件的变更身份；直接修改的测试只要 import 了 被大量测试引用的枢纽源文件（如 quick-audit.js），就被裁出必跑集合（实测收口必跑 0 个）。修法： discoverModuleDependentTests 归因出参新增 directTests 字段（changedTests 中存在于磁盘者）， splitDepsByHub 新增 opt-in 参数 directTests（缺省空集合——既有调用零回归），成员无条件进 blocking； 两个调用点传入。② 冒烟档边界两处——清单非空但项全部失踪时当前走全量空面早退 exit 0（冒烟 语义下是静默空跑）；修法：--smoke 下 face 为空 → exit 2 fail-closed（与清单缺席同语义）。冒烟与 全量共用 test-last-failures.txt，一次冒烟全绿清掉全量失败记录；修法：smoke 模式失败清单独立路径 （test-smoke-last-failures.txt，env 可覆写）。③ 引导残留三处——flow.js 轻量道「③ 才干活——写测试、 改代码」句无最小充分验证要点（提炼一句注入，不重复全文模板）；taskcard-rules.md 残留「留 task 收口 与 verify --done」（verify 已退役）；AGENTS.md 执行顺序句未补复用优先口径。顺带：注入测试汇总 计数写死 19 与实际断言数不符——改动态计数。
+
+## D-core-engine-125@v1 执行期裁决——sillyspec-knowledge 单 driver 两 kind 经 %P 路径分派；setup 非交互形态也安装 driver
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-020@v1
+锚点：src/merge-driver-install.js:1
+最近确认：384b36bb
+理由：执行期裁决（非破坏性、不改 design 方案 B 边界）：①配置三条 driver——sillyspec-knowledge（kind=knowledge）、sillyspec-index（kind=index）、sillyspec-changelog（kind=changelog）；CLI `sillyspec merge-driver knowledge %O %A %B %P` 在 index.js 入口按 %P 路径分派（含 /fr/ → fr，含 /decisions/ → decision；路径不可用回退读 %A 首段节头 `## FR-` / `## D-`）；不改 merge-driver.js 核心逻辑（task-05 约束）。②installMergeDriver 幂等：.gitattributes 已存在规则行跳过不改既有行、git config 值相同不重写（重复运行 `.gitattributes` 与 `.git/config` 字节零 diff）；非 git 仓返回 skipped=not_git_repo fail-soft。③cmdSetup 在 --list 之外、TTY 判定之前调用 installMergeDriver（非交互 --json 输出含 mergeDriver 状态）；doInstall 在 skills 复制前调用（noSkills/platformMode 也执行，错误不阻断 init）。
+故障面：%P 路径分派依赖 git 传路径（含 fr/ 或 decisions/ 目录名）；若未来 knowledge 文件名脱离该目录结构，回退读 %A 首段节头仍可判定（FR-/D-）；非交互 setup 输出 JSON 新增 mergeDriver 字段（向后兼容追加）
+退役判据：若 gitattributes 改为分别为 decision 与 fr 配独立 driver 名（需 design 修订），本分派裁决随之退役

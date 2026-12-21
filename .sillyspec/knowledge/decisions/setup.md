@@ -132,3 +132,43 @@ supersedes：D-005@v1
 文件：src/setup.js, test/setup-mcp-config-guard.test.mjs
 最近确认：48d32de94bc0cc2b1ffa27d9af8094c69196040e
 理由：新增 `readMcpConfigStrict(dir, configPath)`：返回 `{ status: 'missing' | 'ok' | 'invalid', config?, error? }`；读取后剥离 UTF-8 BOM，空/纯空白文件视为 `ok + null`（按空配置处理）。安装路径（`cmdSetup` 的 MCP 写入循环）遇到 `invalid` 时：`spinner.fail` + 打印「未做任何修改」、解析错误与待合并条目清单 + 失败计数，最终 `process.exitCode = 1`，**不写文件**。原 `readMcpConfig` 改为对 strict 版的宽容包装（`--list` 只读面，invalid/missing 均视为未安装）。 `writeMcpConfig` 增加 `{ backup = false }`：写入前若目标存在则 `copyFileSync` 出 `<path>.bak`（失败仅 warn），写入改 `writeAtomicSync`（fs-atomic）。
+
+## D-setup-008@v1 merge driver 随本包发布即生效，独立记录新写入受 flag 门控等 P4
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-003@v1
+锚点：src/flow-parity.js:161
+最近确认：384b36bb
+理由：我的判断（收尾一轮用户未答，按推荐项落盘，用户可否决）：merge driver 不受 P4 门控，随本包发布即生效（`.gitattributes` 进仓 + setup/init 写本地 `git config merge.<name>.driver` + doctor 检查注册状态）；只有「独立记录新写入」受 feature flag 门控等 P4。依据：总纲 MASTER §4 把开启对象限定为「C2/C3 新写入」；merge driver 只改本地 `git merge` 行为、不经平台同步、无跨端契约面，对存量聚合文件是纯改善。
+故障面：driver 未在某台机器注册时该机 merge 仍走默认文本合并出冲突——以 doctor 检查 + setup 幂等写入 + .gitattributes 进仓兜底
+退役判据：独立记录写入全面启用、共享聚合文件退化为纯派生视图后，merge driver 可退役
+
+## D-core-engine-114@v1 哈希发号受 mint_scheme 开关控制且缺省 numeric，双形态读侧常开
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-008@v1
+锚点：src/config-schema.js:100
+最近确认：384b36bb
+理由：我的判断（Step 5 设计确认轮用户已过目并选「确认」）：哈希发号受 local.yaml 新键 knowledge.mint_scheme（numeric | hash）控制，缺省 numeric 即现状行为；双形态读侧（正则接受哈希尾）不受开关控制、随 T5 发布常开。依据：总纲规定 C2/C3 新写入由 P4 试点后开启；平台仓 7 处受阻正则归 P3 尚未落地，P3 前发哈希号会使新条目在平台检索隐身；读侧常开使别机合并来的哈希号条目本机可读并为 P4 预置。
+故障面：用户误以为升级后即不再撞号——numeric 缺省下撞号仍可能，只是由 merge driver 把静默丢失变为显式冲突标记；以 doctor 提示「mint_scheme=numeric，哈希发号未启用（待 P4）」缓解
+退役判据：P4 试点通过后缺省翻为 hash，开关可退役
+
+## D-core-engine-125@v1 执行期裁决——sillyspec-knowledge 单 driver 两 kind 经 %P 路径分派；setup 非交互形态也安装 driver
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-020@v1
+锚点：src/merge-driver-install.js:1
+最近确认：384b36bb
+理由：执行期裁决（非破坏性、不改 design 方案 B 边界）：①配置三条 driver——sillyspec-knowledge（kind=knowledge）、sillyspec-index（kind=index）、sillyspec-changelog（kind=changelog）；CLI `sillyspec merge-driver knowledge %O %A %B %P` 在 index.js 入口按 %P 路径分派（含 /fr/ → fr，含 /decisions/ → decision；路径不可用回退读 %A 首段节头 `## FR-` / `## D-`）；不改 merge-driver.js 核心逻辑（task-05 约束）。②installMergeDriver 幂等：.gitattributes 已存在规则行跳过不改既有行、git config 值相同不重写（重复运行 `.gitattributes` 与 `.git/config` 字节零 diff）；非 git 仓返回 skipped=not_git_repo fail-soft。③cmdSetup 在 --list 之外、TTY 判定之前调用 installMergeDriver（非交互 --json 输出含 mergeDriver 状态）；doInstall 在 skills 复制前调用（noSkills/platformMode 也执行，错误不阻断 init）。
+故障面：%P 路径分派依赖 git 传路径（含 fr/ 或 decisions/ 目录名）；若未来 knowledge 文件名脱离该目录结构，回退读 %A 首段节头仍可判定（FR-/D-）；非交互 setup 输出 JSON 新增 mergeDriver 字段（向后兼容追加）
+退役判据：若 gitattributes 改为分别为 decision 与 fr 配独立 driver 名（需 design 修订），本分派裁决随之退役
+
+## D-setup-009@v1 Wave 4~6 独立复核返修——mint_scheme 补 local.yaml.example；merge_driver_registered 对未启用知识库面仓跳过；file-lifecycle 正文落地
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-023@v1
+锚点：src/doctor-diagnostics.js:2638
+最近确认：384b36bb
+理由：①renderExample 的 # knowledge: 段补 # mint_scheme: numeric 示例行（含 knowledge 首段 + mint_scheme 末段 token），config-schema 套件回绿；②detectMergeDriverRegistered 对「未启用知识库面」的仓（无 .sillyspec/knowledge、无 merge=sillyspec-* 规则、无 merge.sillyspec-*.driver 配置三者皆无）跳过不告警（pass:true, skipped:true），有知识库面或已有任一配置/规则才做三查并给 setup 指引——保护全新/临时仓 doctor exit 0 契约；merge-driver-install 测试医生用例补建 .sillyspec/knowledge 并加 fresh git 仓 skip 断言；③file-lifecycle.md 正文补「知识库多机协作文件与子命令」节（.gitattributes / merge driver 退出码 / doctor 三查 / mint_scheme / 三新子命令）。
+故障面：已有 .sillyspec/knowledge 但从未运行 setup 的仓仍报 WARNING（预期——正是需 setup 指引的目标仓）；全员未装且无 knowledge 的仓 doctor 保持退出 0（原契约）
+退役判据：若 doctor 退出码契约改为 warning 也退 1（全仓级变更），本跳过口径重审

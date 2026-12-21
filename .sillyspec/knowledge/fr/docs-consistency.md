@@ -1356,12 +1356,15 @@ created_at: 2026-09-28T17:07:05.883Z
 
 ## FR-docs-consistency-066 读面双形态：splitKnowledgeSections/knowledge-match（含 graph 消费）/docs-check parseDecisionEntries/doctor 计数正则 MUST 同时解析局部形态（D-011@v1）与全局形态（D-<域>-042@v1）；graph supersedes 同变更解析 MUST 支持经原编号匹配全局形态目标
 变更：2026-10-14-decision-global-id-epoch
-状态：active
+状态：superseded
+superseded_by：FR-docs-consistency-116
+取代链：FR-docs-consistency-066 ← FR-docs-consistency-116（2026-12-14-sillyspec-c1-c3-knowledge 承接）
+退役理由：读面由局部/全局双形态扩展为含哈希尾的三形态
 摘要：双形态同库解析
 场景正文：
 - 场景：双形态同库解析 — Given 同域文件含局部形态段与全局形态段各一；When 四处读面解析；Then 两段均可见（id 各自形态），graph 节点均建立；全局段的 supersedes：D-011@v1 可经原编号解析到同变更全局段
 全文：.sillyspec/changes/archive/2026-10-14-decision-global-id-epoch/requirements.md#FR-04
-最近确认：79c831d3e1fe990145066757e8c0b0850191f1c1
+最近确认：384b36bb
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -1373,7 +1376,7 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-10-14-decision-global-id-epoch
-  status: active
+  status: superseded
 
 ## FR-docs-consistency-067 平台向量 anchor：新条目 anchor 即全局号（knowledge-vector 等值匹配语义不变；平台重建索引窗口内向量召回对新条目降级属可接受边界，代码注释如实注记）
 变更：2026-10-14-decision-global-id-epoch
@@ -2465,3 +2468,83 @@ created_at: 2026-09-28T17:07:05.883Z
   confirmed_at: null
   source_change: 2026-12-17-archive-impact-audit-tsx-paths
   status: active
+
+## FR-docs-consistency-116 UID 单一源与双形态读侧
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-002@v1、D-009@v1、D-013@v2、D-014@v1
+场景正文：
+- 场景：默认场景 — Given `src/knowledge-id.js` 为 UID 唯一真源，导出尾段文法 `(?:\d+|[a-z0-9]{6,8})` 的双形态正则构造与校验函数 域名；When 任一读侧 / 写侧校验消费面（splitKnowledgeSections 缺省正则、FR_SECTION_RE、ANCHOR_RE、graph / diges；Then 数字尾存量条目与哈希尾新条目 MUST 均被识别；调研清单 25 处受阻点 MUST 全部改引单一源，MUST NOT 复制正则字面量 切分 MUST 为域 `
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-01
+最近确认：384b36bb
+
+## FR-docs-consistency-117 确定性哈希发号与 mint_scheme 开关
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-002@v1、D-008@v1、D-009@v1、D-013@v2
+场景正文：
+- 场景：默认场景 — Given local.yaml 未配置 `knowledge.mint_scheme` 或值为 `numeric` `knowledge.mint_scheme: has；When 蒸馏或归档索引发新号 发新号 重跑蒸馏（含 numeric↔hash 切换后） 写入前 config-validate 校验 fr-index 复用 / 幂等判；Then 输出 MUST 与现状一致（全域扫描 `max+1`，`padStart(3,'0')`） 号 MUST 为 `base36(sha256(changeName
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-02
+最近确认：384b36bb
+
+## FR-docs-consistency-118 内置 merge driver 条目级三方并集
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-005@v1、D-009@v1、D-012@v2
+场景正文：
+- 场景：默认场景 — Given 两个分支对同一 `knowledge/decisions/<域>.md` 或 `knowledge/fr/<域>.md` 各自新增不同条目后 merge 条目含；When git 调用 `sillyspec merge-driver decision|fr %O %A %B` 并集 并集 构建 Map 并集 输出标记 并集 并集输；Then 输出 MUST 为两侧条目并集（单侧新增保留、双侧同身份字节一致留一份、单侧修改取修改侧），排序键 MUST 固定（变更名字典序、number 字典序、vers
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-03
+最近确认：384b36bb
+
+## FR-docs-consistency-119 driver 安装、doctor 三查与随包生效
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-003@v1、D-009@v1
+场景正文：
+- 场景：默认场景 — Given 任意仓运行 `sillyspec setup` 或 `sillyspec init` 已安装后再次运行 setup / init doctor 运行；When 安装 merge driver 安装 检查 merge driver；Then `.gitattributes` MUST 幂等追加四条规则（decisions / fr → sillyspec-knowledge，INDEX.md → s
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-04
+最近确认：384b36bb
+
+## FR-docs-consistency-120 撞号检出——doctor / validate / CI 接线
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-011@v4、D-013@v2
+场景正文：
+- 场景：默认场景 — Given knowledge 库内存在同全局号@版本 ≥2 段且变更名不同（或变更行为空且 ≥2 段） 重复组的某成员同时属于 identity_drift 组 重复组含；When `sillyspec doctor` 或 `sillyspec knowledge validate` 扫描 检出 检出 引用扫描 扫描 分组 扫描 CI 运行；Then MUST 检出并输出 `{ kind, number, version, sections: [{ file, change, head, origin, re
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-05
+最近确认：384b36bb
+
+## FR-docs-consistency-121 撞号人工修复——renumber 撞号模式
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-011@v4
+场景正文：
+- 场景：默认场景 — Given 检出重复组 重复组任一方同时属于 identity_drift 组（同变更同局部号对应 ≥2 全局号——平台仓 `FR-backend-146` / `FR-b；When `sillyspec knowledge renumber --duplicates`（dry-run） 出计划 出计划 出计划 出计划 写入 `--apply；Then 保留方 MUST 按 N 方语义的引用归属裁决（D-011@v4，MUST NOT 只处理前两条）——引用面每条引用须能判定归属（变更名限定或引用方变更名一致）
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-06
+最近确认：384b36bb
+
+## FR-docs-consistency-122 契约主本与 v1-draft 样本
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-010@v1
+场景正文：
+- 场景：默认场景 — Given 本变更实现完成 `docs/sillyspec/spec-sync-contract-data-format.md`；When `sillyspec knowledge contract-sample knowledge-entry --change 2026-12-15-autotic；Then MUST 输出真实样本 JSON，字段 MUST 含 uid / kind / domain / version / status / title / summ
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-07
+最近确认：384b36bb
+
+## FR-docs-consistency-123 索引重建与提示词镜像同步
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+状态：active
+摘要：默认场景
+依据决策：D-005@v1、D-010@v1
+场景正文：
+- 场景：默认场景 — Given `sillyspec knowledge index rebuild`（新子命令） `src/run/prompt.js` 中 `FR-<域>-NNN` / `；When 执行 运行 `node docs/prompt/_extract.mjs`；Then MUST 以双形态重算 INDEX 路由行；MUST NOT 复用已退役的 `knowledge refresh` 命令名 镜像 MUST 同步，`_verif
+全文：.sillyspec/changes/archive/2026-12-14-sillyspec-c1-c3-knowledge/requirements.md#FR-08
+最近确认：384b36bb

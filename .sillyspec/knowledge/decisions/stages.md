@@ -341,3 +341,13 @@ supersedes：D-007@v1
 文件：docs/prompt/_extracted.json, docs/prompt/execute.md, docs/prompt/quick.md, src/run/quick-audit.js, src/stages/execute.js, templates/prompts/testcase-design.md, test/execute-testcase-design-include.test.mjs, test/quick-metrics-gate.test.mjs, test/quick-test-gate.test.mjs
 最近确认：d25497ed72a7b7045daf8d5322dea640e16ba3ed
 理由：用户独立审计（2026-12-19）证实过度测试的根因在工具引导层：testcase-design 模板只要求覆盖 （正常路径+边界+异常+相邻接口+每条 acceptance 至少一用例）不提复用；quick-audit 在 src≥3 且 测试零改动时发「测试面厚度」advisory（负激励——agent 为避免被质疑而多写）；全量口径三处冲突 （testcase-design「跑全量」vs execute.js「留收口门」vs flow-review.js「全量禁止」）。本变更只改 引导层：① 模板重写为「最小充分验证，按风险决定投入」——写测试前先查已有覆盖、允许零新增、 优先扩展已有用例/参数化/共享 fixture、每个新增用例须能说明独立防范的失败场景、验收允许共享 测试证据；保留按层适用判据（纯逻辑 test-first / 行为契约断言可见行为 / 视觉纯配置不写）与 断言质量条款。② 删除 buildTestSurfaceAdvisory（定义+唯一调用点+两处既有测试断言）——实测门 （收口实测 + CI）fail-closed 语义零改动，厚度约束让位给风险导向引导。③ 口径统一：模板清除 「跑全量」与退役「verify 探针 7 矩阵」残留；execute.js 中间验证句校正为「定向跑本任务测试文件， 全量归 CI（pre-push 为 lint+docs gate）」——以 flow-review.js 2026-10-21 口径为基准。④ 注入 测试松绑：结构锚（三条派发路径注入、无残留占位符）保留，旧六条逐条措辞在场断言替换为新引导 的少量关键语义锚。⑤ docs/prompt 镜像按同步规则再生成（skills 零引用无需动）。 验证结果复用（ledger 指纹命中免重跑）涉及实测缓存语义设计，不在本变更——另立后续变更。
+
+## D-core-engine-126@v1 task-07 执行期遗留裁决——引用归属字面口径 / 全 null 变更名组 manual / --apply 写前 TOCTOU 再查；目标号保留域前缀
+状态：implemented
+变更：2026-12-14-sillyspec-c1-c3-knowledge
+原编号：D-021@v1
+锚点：src/decision-renumber.js:190
+最近确认：384b36bb
+理由：①引用归属按 D-011@v4 字面：引用行含变更名限定（changeQualified）且指向成员 → 归属该成员；限定指向非成员 → 归属不明；无限定行仅当引用方自身变更名（inChange）等于被指方某成员变更才可判定，否则归属不明（平台真实 `superseded_by：FR-backend-156` 所在条目变更 2026-09-26-… 不在成员中 → 归属不明 → 整组 manual）；任一归属不明或 ≥2 方被引用 → 整组 manual 并附 refs / 建议改写清单。②全 null 变更名重复组无保留方（变更名为空者恒为被撞）→ 整组 manual（reason all_null_change）；部分 null 组保留方从非空变更名字典序最小者选，null 成员恒迁移并以 change='unknown' 进 mintHashId。③--apply 在写前重新 collectExistingNumbers 全域查重，任一自动 op 的 toNumber 已被占用 → 整轮拒写（TOCTOU，不覆盖不二次撞号）；同批次 toNumber 互撞后者 manual（与已在场同用 reason target_occupied，message 区分「已在场」/「同批次 toNumber 互撞」）。④rehash toNumber = 域前缀 + mintHashId(change||'unknown', kind, parseInt(localId))（D-core-11@v1 → D-core-<hash>；FR-x-001 → FR-x-<hash>）；从原号取域前缀保留。⑤目标号与 fromId 纯号相同（真哈希碰撞）→ manual reason hash_collision；局部号 null / 交叉漂移 / fanout / 全 null 组级 manual 原因码固定。
+故障面：inChange 等值归属在同变更多成员场景仍保守（min 成员唯一由 qualifier 区分）；--apply TOCTOU 再查为整轮拒写而非逐 op 降级（重跑重算计划即可）；非重复组（sameChangeConflicts / 撞号外的 drift）不在 duplicateOnly 修复范围
+退役判据：契约 v1-locked 后修复工具口径随契约冻结；若引入中心发号服务（当前不做），hash 目标号形态随之退役
