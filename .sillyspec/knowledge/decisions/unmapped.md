@@ -1114,3 +1114,23 @@ supersedes：D-025@v1（用户 2026-12-19 r6 派单批准新增硬门）
 锚点：design.md##P1 返修（2026-12-21 r11）###返修设计：删除面判定以「本子包交付面」为准
 最近确认：d95e11dc
 理由：我的判断（2026-12-21）：① evaluateLiveness 的 files 循环跳过 deleted 集合中的路径——files∩deleted 路径是删除交付，其是否被恢复由 deleted 循环判 delivery_delete_undone（blobId(defHead,f)!==null → 拒；===null → 放行），不得在 files 循环按 HEAD 缺失判 delivery_deleted。② readDeliveryEvidence 的 change-patch 分支：deleted 从 git diff --diff-filter=D baseline..head 全窗口计算改为与 files（本子包 scope rows 投影，含删除路径）求交——其他变更在窗口内的删除不入本子包删除面。apply-manifest 分支不动（manifest.deleted 由写者按子包自身 diff 写入）。③ 保持 fail-closed：非删除面 files 路径在 HEAD 缺失仍 delivery_deleted；本子包删除面被恢复仍 delivery_delete_undone。④ 无新错误码/状态字段；共享模块单一口径同时覆盖 codeAvailable / CRI / attest 候选 / revalidate。落选：在 CRI 层另判（会与 master-cli codeAvailable 口径分叉）；把 deleted 改成从 manifest 写者补字段（change-patch 无写者字段可改）。
+
+## D-unmapped-609@v1 不采用方案 A——最小证据（延期分析只写 rationale 散文）
+状态：rejected
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-007@v1
+锚点：未记录
+最近确认：edf12512
+理由：落选。
+否决理由：四类延期区分与遗忘风险只存在于 rationale 散文，审查只能语义判、盲测不可统计；对 C3 的承载力度弱
+复潮条件：盲测显示 deferrals[] 结构化零增益（kind 零误判且审查从不依赖）→ 可退化回 A
+
+## D-unmapped-610@v1 不采用方案 C——评估证据冻结绑定确认
+状态：rejected
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-008@v1
+锚点：未记录
+最近确认：edf12512
+理由：落选。
+否决理由：冻结不增加正确性（审查仍需语义判）却触及 approveDelivery 批准核验面（C11 边界模糊），pendingQuestion 新字段需 deliveryStateIssues 核验分叉
+复潮条件：真实案例出现「评估证据在确认期间被篡改导致用户批准了未见过的评估」→ 复潮冻结方案

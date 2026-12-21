@@ -768,3 +768,43 @@ supersedes：2026-11-13-review-dispatch-origin-session FR-06
 文件：src/run/gates.js, test/shadow-dispatch-form.test.mjs
 最近确认：281bd93d454e891df6538caebd8405c3711af1bb
 理由：只改 `src/run/gates.js` `runStageCompletionGates` 影子披露一处：首行 `ℹ️` → `📣` 并原样保留「影子审查已派发：mission ${…} / worker ${…}」子串（跨仓锚定契约——主仓前端按 tool result 文本内嵌卡片，第 4 节三条源码断言不动），追加第二行对 agent 的转述指令（「必须原样转述给用户」+ 完成时会有「系统通知·外派任务」注入 + 不必主动轮询）。另在 `test/shadow-dispatch-form.test.mjs` 第 4 节加三条源码断言。 选这个方案而不是把指令尾接到「下一步 prompt」：下一步渲染在 complete.js（阶段切换/瘦会话横幅等多分支），侵入面大；`📣 变更身份（必须原样转述给用户…）` 是本 CLI 既有惯例，主会话 AI 对该措辞遵从度高，同等强度放在同一输出尾部成本最低。转述指令里预告完成通知（平台仓 2026-12-21-external-mission-done-notify 已实现），让 AI 知道「会有推送、不必轮询」，与 shadow 派发「fire-and-forget」形态自洽。
+
+## D-runtime-047@v1 延期提案确认卡 MASTER 备选——信息展示型（受控选项不变、零 B/C 契约变更）
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-002@v1
+锚点：src/run/complete.js:144
+最近确认：edf12512
+理由：用户选 A（信息展示型）。`masterAlternative.viable=true` 时，CLI 在挂起输出与 `{DELIVERY_BOUNDARY}` 渲染中强制追加「MASTER 备选说明」块（拆分收益 + 保持单变更的具体问题），受控选项不变（approve token ｜ 不拆）；用户想走 MASTER → Agent 改提案为 split-proposal（改即换摘要自动失效重确认，走既有 split 批准路径）。账本 pendingQuestion 记 `masterAlternativeShown: true` 留痕——批准延期不等于默否决未展示的 MASTER。落选 B（新增裁决型 `master:` token——改 parseDeliveryDecision / deliveryStateIssues / decisions 枚举，B/C 契约变更扩大回归面）；落选 C（强制二次确认——给延期提案多加一轮交互，与「不新增额外审批」原则冲突）。
+故障面：Agent 把 viable 写成 false 规避展示——审查清单加「masterAlternative 判定对照原始来源复核」+ 盲测统计 viable 误判率
+退役判据：无
+
+## D-runtime-048@v1 存量在途延期变更兼容——只对新挂起生效
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-004@v1
+锚点：src/run/complete.js:169
+最近确认：edf12512
+理由：用户选 A（只对新挂起生效）。块缺失时：无批准 baseline 的首次挂起 → 结构错误必须补；已有批准 baseline → 零触发（旧批准仍有效，与既有「无承诺级变动零触发」同口径），只在下次承诺级变动触发复评（delivery-reassessment）时才要求补齐。落选 B（在途一律补——打断已批准变更正常推进）；落选 C（schemaVersion 分代——bump 版本并维护两套校验路径，成本高且无必要）。
+故障面：存量变更长期无承诺级变动则永不补证据——接受：旧批准有效是既有契约（历史账本不伪造原则）
+退役判据：无
+
+## D-core-engine-129@v1 实现方案选 B——延期四分类结构化（底座 D + deferrals[]）
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-006@v1
+锚点：NEW:src/delivery-architecture.js
+最近确认：edf12512
+理由：用户选 B。底座 D：证据块 4 字段（D-001）+ `ensureDeliveryPendingQuestion` 挂起分支校验（D-004）+ `renderDeliveryBoundaryBlock` 与挂起输出追加 MASTER 备选块（D-002）+ `brainstorm.js:51-57` 重写为五步分离 + 审查清单三处（brainstorm checklist / flow SCOPE_ITEM_L1/L2）新增第三方向「延期绕过」+ `master-acceptance.md` adr 节（D-005）。在此之上 `architectureAssessment.deferrals[]`：每个 deferred item 一条 `{ itemId, kind ∈ committed-followup | excluded | optional-vision | data-dependent, trigger }`；deferrals[] 不进 manifest/digest。
+故障面：Agent 误填 kind 规避 committed 义务（把承诺写成 optional-vision）——审查新方向对照原始来源核查 kind 判定 + 盲测统计误判率
+退役判据：盲测连续两轮 kind 零误判且审查从不依赖 deferrals → 可降为 advisory
+
+## D-runtime-049@v1 证据块校验三处共用——首次挂起 / 摘要刷新 / 批准前实时复核
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-009@v1
+锚点：src/run/complete.js:257
+最近确认：edf12512
+理由：用户独立复现（.sillyspec/.runtime/logs/codex-1221-routing-refresh.log）：正常提案挂起 → 改成单变更+两延期无证据块 → CLI 检测摘要变化刷新 pendingQuestion（无校验）→ 新受控选项批准成功、两延期项进入基线。用户裁决：首次挂起、摘要变化刷新、批准前实时复核三处共用同一 `validateArchitectureAssessment`，刷新路径同步刷新 MASTER 备选留痕，不改摘要算法。
+故障面：校验与批准之间的 TOCTOU（校验通过后提案再被改）——批准前第三次校验兜底；三次共用同一纯函数零 I/O 零成本
+退役判据：无

@@ -1580,3 +1580,43 @@ supersedes：D-012@v2
 文件：docs/sillyspec/file-lifecycle.md, src/master-status.js, test/_master-test-helpers.mjs, test/master-evidence.test.mjs
 最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
 理由：联验报告契约的三处口径互斥是死锁根因：`parseJointAcceptanceReport`（`src/master-status.js`）要求 `children` 为**非空**数组，`jointReportBindingIssues` 对零必需子包的父包又把任何子包条目判 `children_extra`，而缺报告时打印的 `jointReportBindingTemplate` 对零子包父包渲染裸 `children:`（YAML null）——single-change-with-triage 父包无论怎么写报告都过不了 `collectJointOnExecuteDone`。 修法只放开「空数组」这一个形态，不动绑定语义：① 解析侧 `children` 须为数组，`[]` 合法，null / 非数组仍拒（须显式写出）；条目结构校验不变。② 模板对零必需子包输出 `children: []`，照抄即可通过（非零子包父包仍逐条列出 childId/deliveryRoundId）。③ 绑定侧不改：必需子包缺失 → `children_missing`，多余条目 → `children_extra`——即零子包父包伪造子包仍被拒，有子包父包漏写仍被拒；`computeJointVerdict` / `verifyJointBeforeArchive` 对 `required=0` 的计数与四元组核验本就成立，零改动。测试助手 `jointReportMd` 同步支持空列表，契约文档 `docs/sillyspec/file-lifecycle.md` 联验报告条目补「零子包父包为 `children: []`」。
+
+## D-core-engine-128@v2 证据块 summary 恒非空——viable=false 亦须写不可行原因（supersedes D-001@v1）
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-001@v2
+锚点：NEW:src/delivery-architecture.js
+最近确认：edf12512
+理由：我的判断（采纳 Design Grill 独立审查追问 2 / gap 2）：不允许——summary 恒非空。`viable=true` 写拆分收益 + 保持单变更的具体问题，`viable=false` 写不可行原因。理由：R-03/R-09「Agent 把 viable 写 false 规避 MASTER 备选展示」是本设计最大绕过口之一，强制写不可行原因给独立审查一个结构化抓手，成本仅一个非空校验。D-001@v1 其余字段契约不变。
+supersedes：D-001@v1
+故障面：Agent 在 summary 写空话敷衍不可行原因——审查条目「viable=false 须属实」对照原始来源复核 + 盲测统计
+退役判据：同 D-001@v1
+
+## D-core-engine-129@v1 实现方案选 B——延期四分类结构化（底座 D + deferrals[]）
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-006@v1
+锚点：NEW:src/delivery-architecture.js
+最近确认：edf12512
+理由：用户选 B。底座 D：证据块 4 字段（D-001）+ `ensureDeliveryPendingQuestion` 挂起分支校验（D-004）+ `renderDeliveryBoundaryBlock` 与挂起输出追加 MASTER 备选块（D-002）+ `brainstorm.js:51-57` 重写为五步分离 + 审查清单三处（brainstorm checklist / flow SCOPE_ITEM_L1/L2）新增第三方向「延期绕过」+ `master-acceptance.md` adr 节（D-005）。在此之上 `architectureAssessment.deferrals[]`：每个 deferred item 一条 `{ itemId, kind ∈ committed-followup | excluded | optional-vision | data-dependent, trigger }`；deferrals[] 不进 manifest/digest。
+故障面：Agent 误填 kind 规避 committed 义务（把承诺写成 optional-vision）——审查新方向对照原始来源核查 kind 判定 + 盲测统计误判率
+退役判据：盲测连续两轮 kind 零误判且审查从不依赖 deferrals → 可降为 advisory
+
+## D-core-engine-130@v1 MASTER 备选展示留痕三态持久化到 decisions[] 与 revisions[]
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-011@v1
+锚点：src/delivery-boundary.js:505
+最近确认：edf12512
+理由：用户发现（P1-3）。裁决：`approveDelivery` step1 的 approved decision 与 step3 的 revisions 条目均持久化三字段——`masterAlternativeShown`（CLI 是否已渲染备选块：可核验，由 CLI 写入）/ `masterAlternativeSummary` / `masterAlternativeCardPresented`（Agent 是否在真实用户确认卡展示：Agent 自述、不可核验，缺省 null）。三态事实：`cli_rendered`（shown=true）/ `agent_card_claimed`（cardPresented=true，自述）/ `not_shown`（shown≠true）。design 诚实写明「CLI 打印 ≠ 用户看见」边界。轻量道 `thin_approved` decision 同记三字段（autopilot 无确认卡 → cardPresented=null 且 reason 注明 channel）。
+故障面：Agent 虚报 cardPresented=true——审查项对不可核验字段标 cannot_verify 不采信；盲测 adr-07 要求落盘确认卡原文作外部证据（D-013@v1）
+退役判据：无
+
+## D-core-engine-131@v1 viable 严格 boolean + required/viable 语义一致性校验
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-012@v1
+锚点：NEW:src/delivery-architecture.js
+最近确认：edf12512
+理由：用户发现（P2-1）。裁决：`viable` 缺失 / null / 非 boolean 一律 `master_alternative_invalid`（与 summary 空同码）；`masterNecessity.required === true && masterAlternative.viable === false` → 新错误码 `master_alternative_contradiction`（Agent 判 MASTER 必要却声明备选不可行，须二选一）。D-001@v2 其余契约不变。
+退役判据：无

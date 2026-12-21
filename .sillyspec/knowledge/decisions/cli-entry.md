@@ -805,3 +805,23 @@ supersedes：D-007@v1
 理由：执行期裁决（非破坏性、不改 design 方案 B 边界）：①配置三条 driver——sillyspec-knowledge（kind=knowledge）、sillyspec-index（kind=index）、sillyspec-changelog（kind=changelog）；CLI `sillyspec merge-driver knowledge %O %A %B %P` 在 index.js 入口按 %P 路径分派（含 /fr/ → fr，含 /decisions/ → decision；路径不可用回退读 %A 首段节头 `## FR-` / `## D-`）；不改 merge-driver.js 核心逻辑（task-05 约束）。②installMergeDriver 幂等：.gitattributes 已存在规则行跳过不改既有行、git config 值相同不重写（重复运行 `.gitattributes` 与 `.git/config` 字节零 diff）；非 git 仓返回 skipped=not_git_repo fail-soft。③cmdSetup 在 --list 之外、TTY 判定之前调用 installMergeDriver（非交互 --json 输出含 mergeDriver 状态）；doInstall 在 skills 复制前调用（noSkills/platformMode 也执行，错误不阻断 init）。
 故障面：%P 路径分派依赖 git 传路径（含 fr/ 或 decisions/ 目录名）；若未来 knowledge 文件名脱离该目录结构，回退读 %A 首段节头仍可判定（FR-/D-）；非交互 setup 输出 JSON 新增 mergeDriver 字段（向后兼容追加）
 退役判据：若 gitattributes 改为分别为 decision 与 fr 配独立 driver 名（需 design 修订），本分派裁决随之退役
+
+## D-core-engine-129@v1 实现方案选 B——延期四分类结构化（底座 D + deferrals[]）
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-006@v1
+锚点：NEW:src/delivery-architecture.js
+最近确认：edf12512
+理由：用户选 B。底座 D：证据块 4 字段（D-001）+ `ensureDeliveryPendingQuestion` 挂起分支校验（D-004）+ `renderDeliveryBoundaryBlock` 与挂起输出追加 MASTER 备选块（D-002）+ `brainstorm.js:51-57` 重写为五步分离 + 审查清单三处（brainstorm checklist / flow SCOPE_ITEM_L1/L2）新增第三方向「延期绕过」+ `master-acceptance.md` adr 节（D-005）。在此之上 `architectureAssessment.deferrals[]`：每个 deferred item 一条 `{ itemId, kind ∈ committed-followup | excluded | optional-vision | data-dependent, trigger }`；deferrals[] 不进 manifest/digest。
+故障面：Agent 误填 kind 规避 committed 义务（把承诺写成 optional-vision）——审查新方向对照原始来源核查 kind 判定 + 盲测统计误判率
+退役判据：盲测连续两轮 kind 零误判且审查从不依赖 deferrals → 可降为 advisory
+
+## D-cli-entry-061@v1 轻量道经 flowBoundaryStructureCheck 统一前门接入证据块校验
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-010@v1
+锚点：src/flow.js:1102
+最近确认：edf12512
+理由：用户实测（.sillyspec/.runtime/logs/codex-1221-routing-flow.log）：flow start → 含 deferred 提案 → flow approve → `thin_approved`，零校验。我的判断：`flowBoundaryStructureCheck`（src/flow.js:1102）是轻量道全部入口（start / verify-drafts / approve / autopilot / 收口——:1170 与 :1191 两调用点）的统一前门且已调用 `validateDeliveryStructure`，在其 violations 聚合处追加 `validateArchitectureAssessment(proposal)` 一处即覆盖全部路径；无延期提案零触及。
+故障面：轻量道前门拦截后 Agent 不知如何补证据块——文案指向字段口径（brainstorm Step 2 落盘段）
+退役判据：无

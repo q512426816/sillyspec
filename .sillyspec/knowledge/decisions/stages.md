@@ -351,3 +351,32 @@ supersedes：D-007@v1
 理由：①引用归属按 D-011@v4 字面：引用行含变更名限定（changeQualified）且指向成员 → 归属该成员；限定指向非成员 → 归属不明；无限定行仅当引用方自身变更名（inChange）等于被指方某成员变更才可判定，否则归属不明（平台真实 `superseded_by：FR-backend-156` 所在条目变更 2026-09-26-… 不在成员中 → 归属不明 → 整组 manual）；任一归属不明或 ≥2 方被引用 → 整组 manual 并附 refs / 建议改写清单。②全 null 变更名重复组无保留方（变更名为空者恒为被撞）→ 整组 manual（reason all_null_change）；部分 null 组保留方从非空变更名字典序最小者选，null 成员恒迁移并以 change='unknown' 进 mintHashId。③--apply 在写前重新 collectExistingNumbers 全域查重，任一自动 op 的 toNumber 已被占用 → 整轮拒写（TOCTOU，不覆盖不二次撞号）；同批次 toNumber 互撞后者 manual（与已在场同用 reason target_occupied，message 区分「已在场」/「同批次 toNumber 互撞」）。④rehash toNumber = 域前缀 + mintHashId(change||'unknown', kind, parseInt(localId))（D-core-11@v1 → D-core-<hash>；FR-x-001 → FR-x-<hash>）；从原号取域前缀保留。⑤目标号与 fromId 纯号相同（真哈希碰撞）→ manual reason hash_collision；局部号 null / 交叉漂移 / fanout / 全 null 组级 manual 原因码固定。
 故障面：inChange 等值归属在同变更多成员场景仍保守（min 成员唯一由 qualifier 区分）；--apply TOCTOU 再查为整轮拒写而非逐 op 降级（重跑重算计划即可）；非重复组（sameChangeConflicts / 撞号外的 drift）不在 duplicateOnly 修复范围
 退役判据：契约 v1-locked 后修复工具口径随契约冻结；若引入中心发号服务（当前不做），hash 目标号形态随之退役
+
+## D-core-engine-129@v1 实现方案选 B——延期四分类结构化（底座 D + deferrals[]）
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-006@v1
+锚点：NEW:src/delivery-architecture.js
+最近确认：edf12512
+理由：用户选 B。底座 D：证据块 4 字段（D-001）+ `ensureDeliveryPendingQuestion` 挂起分支校验（D-004）+ `renderDeliveryBoundaryBlock` 与挂起输出追加 MASTER 备选块（D-002）+ `brainstorm.js:51-57` 重写为五步分离 + 审查清单三处（brainstorm checklist / flow SCOPE_ITEM_L1/L2）新增第三方向「延期绕过」+ `master-acceptance.md` adr 节（D-005）。在此之上 `architectureAssessment.deferrals[]`：每个 deferred item 一条 `{ itemId, kind ∈ committed-followup | excluded | optional-vision | data-dependent, trigger }`；deferrals[] 不进 manifest/digest。
+故障面：Agent 误填 kind 规避 committed 义务（把承诺写成 optional-vision）——审查新方向对照原始来源核查 kind 判定 + 盲测统计误判率
+退役判据：盲测连续两轮 kind 零误判且审查从不依赖 deferrals → 可降为 advisory
+
+## D-stages-017@v1 盲测矩阵落点——增补 master-acceptance.md 新节，样本前缀 adr
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-005@v1
+锚点：.sillyspec/docs/sillyspec/flows/master-acceptance.md:150
+最近确认：edf12512
+理由：我的判断：增补 `.sillyspec/docs/sillyspec/flows/master-acceptance.md` 新节「第三方向：防 deferred 绕过 MASTER 评估」（既有矩阵是单源，不另开文档）；样本前缀 `adr`（anti-defer-reduction）：adr-01～adr-07 对应派单防漏触发 7 例、adr-08～adr-11 对应边界样本 4 例；防误触发回归 = 重跑既有 aot01～aot10 要求零新误触发。盲测纪律复用既有 §0：干净上下文子代理、不暗示预期选道、以真实 CLI/账本/提案/确认选项/落盘产物判读，不以 Agent 口头自述代替。
+退役判据：无
+
+## D-stages-018@v1 真实盲测独立执行卡 task-07——21 样本实测 + 确认卡原文证据
+状态：implemented
+变更：2026-12-21-master-delivery-boundary-routing
+原编号：D-013@v1
+锚点：.sillyspec/docs/sillyspec/flows/master-acceptance.md
+最近确认：edf12512
+理由：用户发现（P1-4）。裁决：新增 task-07 独立执行卡（W4，depends task-01～06）：aot01～10 防误触发回归 + adr-01～07 防漏触发 + adr-08～11 边界 = 21 样本，干净上下文子代理、不暗示预期选道；每样本落盘证据（提案 / 账本 / 挂起输出 / **确认卡原文——Agent 实际渲染的 AskUserQuestion 问题与选项全文**）；失败样本与环境中断样本单独登记；不得以矩阵文档代替实测。adr-07 Micro 原文重放必须看到真实确认卡内容。AC-05 从「矩阵在场」扩为「21 样本实测结果表在场」。产品提醒（D-002 信息展示型交互自然度）由此卡承接验证。
+故障面：21 样本子代理派发成本与墙钟——execute 期按 Wave 4 单独编排，允许分批；aborted 不计失败但须重跑到有结论
+退役判据：无
