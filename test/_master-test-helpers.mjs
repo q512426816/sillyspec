@@ -8,8 +8,9 @@ import { inspectMaster } from '../src/master-status.js'
 import { readMaster } from '../src/master-manifest.js'
 
 export function jointReportMd(parentId, revision, digest, children, verdict = 'accepted', body = '人工验收记录：逐子包核对交付证据与验收标准。') {
-  return ['---', 'kind: joint-acceptance-report', 'schemaVersion: 1', `parentId: ${parentId}`, `revision: ${revision}`, `digest: "${digest}"`, 'children:',
-    ...children.map((c) => `  - childId: ${c.childId}\n    deliveryRoundId: "${c.deliveryRoundId}"`),
+  // 零子包父包（single-change-with-triage）：children 须显式 []（null 不合格，2026-12-21-master-joint-gate-zero-children）
+  const childrenLines = children.length === 0 ? ['children: []'] : ['children:', ...children.map((c) => `  - childId: ${c.childId}\n    deliveryRoundId: "${c.deliveryRoundId}"`)]
+  return ['---', 'kind: joint-acceptance-report', 'schemaVersion: 1', `parentId: ${parentId}`, `revision: ${revision}`, `digest: "${digest}"`, ...childrenLines,
     `verdict: ${verdict}`, '---', '', '# 联合验收报告（Joint Acceptance Report）', '', body, ''].join('\n')
 }
 

@@ -858,8 +858,11 @@ export function parseJointAcceptanceReport(absPath) {
   if (typeof meta.parentId !== 'string' || !meta.parentId) issues.push('parentId')
   if (!Number.isInteger(meta.revision) || meta.revision <= 0) issues.push('revision')
   if (typeof meta.digest !== 'string' || !/^[a-f0-9]{64}$/.test(meta.digest)) issues.push('digest')
+  // 2026-12-21-master-joint-gate-zero-children：children 须为数组——空数组合法（single-change-with-triage 零子包父包的唯一
+  // 合法形态，原「非空」要求与 jointReportBindingIssues 的 children_extra 互斥 = 零子包父包死锁）；null / 非数组仍拒（须显式 []）。
+  // 零子包父包是否允许空数组由绑定侧按 requiredChildren 裁决（非零子包父包缺条目 → children_missing）。
   const children = Array.isArray(meta.children) ? meta.children : null
-  if (!children || children.length === 0) issues.push('children')
+  if (!children) issues.push('children')
   else for (const c of children) {
     if (!c || typeof c !== 'object' || typeof c.childId !== 'string' || !c.childId || typeof c.deliveryRoundId !== 'string' || !c.deliveryRoundId) { issues.push('children[]'); break }
   }
@@ -910,8 +913,10 @@ function jointReportBindingTemplate(summary) {
     `parentId: ${summary?.parentId ?? '<parentId>'}`,
     `revision: ${active?.revision ?? '<revision>'}`,
     `digest: "${active?.digest ?? '<digest>'}"`,
-    'children:',
-    ...((summary?.requiredChildren || []).map((c) => `  - childId: ${c.childId}\n    deliveryRoundId: "${c.deliveryRoundId || '<deliveryRoundId>'}"`)),
+    // 零子包父包（single-change-with-triage）必须渲染 children: []——原裸 `children:` 为 null，照抄也过不了解析（死锁根因之一）
+    ...((summary?.requiredChildren || []).length === 0
+      ? ['children: []']
+      : ['children:', ...(summary.requiredChildren.map((c) => `  - childId: ${c.childId}\n    deliveryRoundId: "${c.deliveryRoundId || '<deliveryRoundId>'}"`))]),
     'verdict: accepted',
     '---',
   ]

@@ -2656,3 +2656,50 @@ test('C-E-终裁先于注销（P1-1）：受管子包评审终裁失败保持 ac
     assert.ok(readdirSync(dest).some((f) => f.startsWith('review.json.late-')), '污染件隔离留痕')
   } finally { rmSync(specBase, { recursive: true, force: true }) }
 })
+
+test('C-E30 零子包父包（single-change-with-triage）联验：children: [] 报告 accepted；伪造子包 children_extra 阻断；模板输出 children: []；归档前重验通过（2026-12-21-master-joint-gate-zero-children）', async () => {
+  const { parseJointAcceptanceReport } = await import('../src/master-status.js')
+  // 契约直测：children 空数组合法（零子包父包的唯一合法形态）；children: null / 非数组仍拒（须显式 []）
+  {
+    const tmp = tmpSpec()
+    try {
+      const emptyArr = join(tmp, 'r-empty.md')
+      writeFileSync(emptyArr, `---\nkind: joint-acceptance-report\nschemaVersion: 1\nparentId: p\nrevision: 1\ndigest: "${'a'.repeat(64)}"\nchildren: []\nverdict: accepted\n---\n`)
+      const pe = parseJointAcceptanceReport(emptyArr)
+      assert.equal(pe.isReport, true); assert.equal(pe.ok, true, pe.issues.join(',')); assert.deepEqual(pe.binding.children, [])
+      const nullChildren = join(tmp, 'r-null.md')
+      writeFileSync(nullChildren, `---\nkind: joint-acceptance-report\nschemaVersion: 1\nparentId: p\nrevision: 1\ndigest: "${'a'.repeat(64)}"\nchildren:\nverdict: accepted\n---\n`)
+      const pn = parseJointAcceptanceReport(nullChildren)
+      assert.equal(pn.isReport, true); assert.equal(pn.ok, false); assert.ok(pn.issues.includes('children'), 'children: null 仍拒（须显式 []）')
+    } finally { rmSync(tmp, { recursive: true, force: true }) }
+  }
+  // 零子包父包：缺报告 → missing 且模板输出 children: []（照抄即可通过）；伪造子包 → children_extra 阻断；children: [] → accepted + 归档前重验通过
+  {
+    const specBase = tmpSpec()
+    try {
+      const p = nextParent()
+      await setupActiveParent(specBase, [], p, { items: [{ id: 'i-1', sourceRef: 'S-1', acceptance: '验收 1', disposition: 'in-scope' }] })
+      assert.equal(readMaster({ specBase, parentId: p }).active.children.length, 0)
+      const pDir = join(specBase, 'changes', p)
+      writeFileSync(join(pDir, 'design.md'), '# 设计文档（Design）— 零子包父包\n\n正文。\n')
+      writeParentQaReview(specBase, p)
+      const acc0 = await collectAndAcceptJoint({ specBase, cwd: specBase, parentId: p })
+      assert.equal(acc0.ok, false); assert.equal(acc0.reasons[0], 'joint_acceptance_report_missing')
+      assert.match(acc0.message, /children: \[\]/, '零子包绑定模板必须输出 children: []（原渲染 children: null 照抄也过不了解析——死锁根因）')
+      const master = readMaster({ specBase, parentId: p })
+      writeFileSync(join(pDir, 'joint-acceptance-report.md'), jointReportMd(p, master.active.revision, master.active.digest, [{ childId: 'ghost', deliveryRoundId: 'r1-aabbccdd' }]))
+      const acc1 = await collectAndAcceptJoint({ specBase, cwd: specBase, parentId: p })
+      assert.equal(acc1.ok, false); assert.equal(acc1.reasons[0], 'joint_acceptance_report_mismatch', JSON.stringify(acc1.reasons))
+      assert.match(acc1.message, /children_extra:ghost/, '零子包父包仍拒伪造子包条目')
+      assert.equal(existsSync(join(pDir, 'joint-acceptance.json')), false)
+      writeFileSync(join(pDir, 'joint-acceptance-report.md'), jointReportMd(p, master.active.revision, master.active.digest, []))
+      const acc2 = await collectAndAcceptJoint({ specBase, cwd: specBase, parentId: p })
+      assert.equal(acc2.ok, true, JSON.stringify(acc2))
+      const j = JSON.parse(readFileSync(join(pDir, 'joint-acceptance.json'), 'utf8'))
+      assert.equal(j.current.verdict.requiredChildren, 0); assert.equal(j.current.childDeliveries.length, 0)
+      assert.deepEqual(j.current.acceptanceReportRefs.map((r) => r.path), [`changes/${p}/joint-acceptance-report.md`])
+      const pre = verifyJointBeforeArchive({ specBase, parentId: p })
+      assert.equal(pre.ok, true, JSON.stringify(pre.reasons || pre))
+    } finally { rmSync(specBase, { recursive: true, force: true }) }
+  }
+})
