@@ -300,6 +300,9 @@ test('L1/L2 任务书渲染用户原始需求输入段与交付范围完整性�
     const l1 = renderQuickReviewTaskbook({ change: 'c-tb', changeDir, originalInput: orig })
     assert.ok(l1.includes('【用户原始需求输入') && l1.includes('用户的原始需求全文'), 'L1 任务书含原始需求原文')
     assert.ok(l1.includes('交付范围完整性') && l1.includes('cannot_verify'), 'L1 含交付范围完整性必查项')
+    // 延期绕过 MASTER 评估（2026-12-21-master-delivery-boundary-routing / D-001@v2 / D-006@v1 / D-012@v1）：L1/L2 同方向
+    assert.ok(l2.includes('延期绕过') && l2.includes('viable 双向'), 'L2 含延期绕过核查方向（architectureAssessment / kind / viable 双向）')
+    assert.ok(l1.includes('延期绕过') && l1.includes('viable 双向'), 'L1 含延期绕过核查方向（architectureAssessment / kind / viable 双向）')
     // 缺源：显式告警（两种任务书都含，且不被吞）
     const miss = { available: false, text: '', reason: 'flow-state.yaml 无 input 原文' }
     const l2m = renderReviewerTaskbook({ change: 'c-tb', changeDir, originalInput: miss })

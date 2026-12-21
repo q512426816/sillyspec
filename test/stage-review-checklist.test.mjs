@@ -69,6 +69,9 @@ const SNAPSHOT_BRAINSTORM_CROSS_POINTS = [
   // 【快照随 D-016@v1 同步更新】交叉点自 12 条扩 13 条：新增「MASTER 防误触发」——拆分默认关闭，
   // 仅用户明确要求或同时满足三条件并说明保持单变更的具体问题与拆分收益；多验收标准/多需求/多模块可单变更完整承接。
   '**MASTER 防误触发**：拆分提案/建议是否仅在用户明确要求或同时满足三条件（存在多个具有独立价值且可分别验收的交付结果；存在分别交付、验收、发布、归档、回滚或独立治理的真实需要；单变更 + Wave/批量/跨仓机制无法合理满足交付治理需要）时提出，并说明保持单变更会产生的具体问题与拆分获得的实际收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分应标 gap；多验收标准/多项需求/多个实现模块可单变更完整承接，范围保全、范围取舍、规模判断与 MASTER 拆分不得混为一谈；普通单变更不得新增必填长表/必调命令/额外确认轮次或要求用户主动声明「不拆分」',
+  // 【快照随 2026-12-21-master-delivery-boundary-routing 同步更新】交叉点自 13 条扩 14 条：第三方向
+  // 「延期绕过 MASTER 评估」（D-001@v2 / D-006@v1 / D-012@v1）——对照用户原始来源复核证据块语义真伪。
+  '**延期绕过 MASTER 评估**：对照上方「用户原始需求来源」核查——存在 deferred/cancelled 项时 architectureAssessment 是否在场且 deliveryUnits 覆盖全部原始项；masterNecessity.required=false 的 rationale 是否对全部交付单元评估（而非仅 in-scope 子集）；deferrals[].kind 是否与用户原话一致（承诺后续交付不得标 optional-vision 或 excluded）；masterAlternative.viable 双向复核——true 须已在确认卡展示备选，false 须属实（summary 所写不可行原因对照原始来源成立）；分期表述（分三期 / 先做第一期 / 后面再做 / 单独立项）不得作为拒绝 MASTER 的依据；任一缺口标 gap',
 ]
 // plan =「审查清单（读取 plan.md 的 plan_level，逐条核对）」下方条目（渲染为「- [ ] 」checkbox 行）
 const SNAPSHOT_PLAN = [
@@ -117,7 +120,7 @@ console.log('\n=== 内嵌迁移前快照逐条比对（钉死「迁移=逐字」
   assertDeepEqual(
     REVIEW_CHECKLISTS.brainstorm,
     [...SNAPSHOT_BRAINSTORM_LAYERS, ...SNAPSHOT_BRAINSTORM_CROSS_POINTS],
-    'brainstorm: 常量 == 迁移前三层检查(3) + 交叉点(13) 快照（逐字；task-06/FR-11 两条 + R16 减负批次两条 + 2026-11-30 开放发现一条 + 2026-12-14 交付范围完整性一条 + D-016 MASTER 防误触发一条同步在册）'
+    'brainstorm: 常量 == 迁移前三层检查(3) + 交叉点(14) 快照（逐字；task-06/FR-11 两条 + R16 减负批次两条 + 2026-11-30 开放发现一条 + 2026-12-14 交付范围完整性一条 + D-016 MASTER 防误触发一条 + 2026-12-21 延期绕过 MASTER 评估一条同步在册）'
   )
   // FR-11 两条新条目字面钉住（角色/字典→生产查询口径；新页面→菜单/注册 DML 对账）
   assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('以生产查询口径可解析到目标结果') && it.includes('enname+tenant')),
@@ -134,15 +137,20 @@ console.log('\n=== 内嵌迁移前快照逐条比对（钉死「迁移=逐字」
     'open-finding: 清单含「清单外开放发现」条目（既有覆盖/更简单路径/清单外风险三问，有/无+依据）')
   // 交付范围完整性（2026-12-14-delivery-boundary-review task-03 / D-010@v1）：独立语义审查层条目字面钉住，
   // 且位于 slice(3)「交叉点抽取」段（末条）——核对 brainstorm.js 渲染无前 3 条索引切分遗漏
-  assert(REVIEW_CHECKLISTS.brainstorm.length === 16 && REVIEW_CHECKLISTS.brainstorm[14].startsWith('**交付范围完整性**'),
+  assert(REVIEW_CHECKLISTS.brainstorm.length === 17 && REVIEW_CHECKLISTS.brainstorm[14].startsWith('**交付范围完整性**'),
     'delivery-scope: 清单第 15 条 =「交付范围完整性」')
   assert(REVIEW_CHECKLISTS.brainstorm.some(it => it.includes('交付范围完整性') && it.includes('口头建议拆分但未落盘 delivery-proposal.json') && it.includes('gap/cannot_verify') && it.includes('禁止假装通过')),
     'delivery-scope: 条目含多独立目标/隐式缩减/口头拆分未提案四查 + 缺源 gap/cannot_verify 禁假装通过')
-  // MASTER 防误触发（D-016@v1）：交叉点抽取末条；拆分默认关闭 + 三条件 + 具体问题/收益说明 + 禁止规模等理由
-  assert(REVIEW_CHECKLISTS.brainstorm.length === 16 && REVIEW_CHECKLISTS.brainstorm[15].startsWith('**MASTER 防误触发**'),
-    'anti-over-trigger: 清单第 16 条（交叉点抽取末条）=「MASTER 防误触发」')
+  // MASTER 防误触发（D-016@v1）：交叉点抽条第 2 末条；拆分默认关闭 + 三条件 + 具体问题/收益说明 + 禁止规模等理由
+  assert(REVIEW_CHECKLISTS.brainstorm.length === 17 && REVIEW_CHECKLISTS.brainstorm[15].startsWith('**MASTER 防误触发**'),
+    'anti-over-trigger: 清单第 16 条 =「MASTER 防误触发」')
   assert(REVIEW_CHECKLISTS.brainstorm[15].includes('同时满足三条件') && REVIEW_CHECKLISTS.brainstorm[15].includes('拆分获得的实际收益') && REVIEW_CHECKLISTS.brainstorm[15].includes('不得新增必填长表'),
     'anti-over-trigger: 条目含三条件/收益说明/单变更零额外负担')
+  // 延期绕过 MASTER 评估（2026-12-21-master-delivery-boundary-routing / D-001@v2 / D-006@v1 / D-012@v1）：交叉点抽取末条
+  assert(REVIEW_CHECKLISTS.brainstorm.length === 17 && REVIEW_CHECKLISTS.brainstorm[16].startsWith('**延期绕过 MASTER 评估**'),
+    'defer-bypass: 清单第 17 条（交叉点抽取末条）=「延期绕过 MASTER 评估」')
+  assert(REVIEW_CHECKLISTS.brainstorm[16].includes('architectureAssessment') && REVIEW_CHECKLISTS.brainstorm[16].includes('viable 双向复核') && REVIEW_CHECKLISTS.brainstorm[16].includes('而非仅 in-scope 子集') && REVIEW_CHECKLISTS.brainstorm[16].includes('不得作为拒绝 MASTER 的依据'),
+    'defer-bypass: 条目含证据块覆盖/全部交付单元评估/viable 双向/分期表述不作拒绝依据')
   assertDeepEqual(REVIEW_CHECKLISTS.plan, SNAPSHOT_PLAN, 'plan: 常量 == 迁移前审查清单(10 条) 快照（逐字）')
   assertDeepEqual(REVIEW_CHECKLISTS.execute, SNAPSHOT_EXECUTE, 'execute: 常量 == 迁移前三项必查(3 条) 快照（逐字）')
   // FR-07（task-06）：verify 键新增形态——快照逐字照 design §6 四段，首条内嵌命中条件

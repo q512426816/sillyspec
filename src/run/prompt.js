@@ -62,6 +62,7 @@ export function pruneStaleStepGuides({ guideRoot, stateRoot, stageName, stepInde
 }
 import { materializeStageTemplates } from '../stage-templates.js'
 import { renderSemanticGuardBlock, readSemanticGuardEnabled } from '../semantic-guard.js'
+import { renderMasterAlternative } from '../delivery-architecture.js'
 
 // ── M1 步骤指引静态段指纹（2026-09-21-r5-efficiency-batch2 task-01 / D-001@v1）──
 // 易变占位符全集（值因运行而异）：指纹掩码 + 复入附录照常渲染。新增易变占位符时同步此表
@@ -711,7 +712,7 @@ export function collectStageWaitHistory(progress, stageName) {
  * 无提案且无账本 → ''（普通单目标零输出）。账本/提案损坏 → 抛错（调用方渲染显式阻断提示）。
  * @returns {Promise<{text: string, boundHere: boolean}>} boundHere＝pendingQuestion 绑定当前 (stageName, stepName)
  */
-async function renderDeliveryBoundaryBlock({ changeName, cwd, platformOpts = {}, stageName = null, stepName = null }) {
+export async function renderDeliveryBoundaryBlock({ changeName, cwd, platformOpts = {}, stageName = null, stepName = null }) {
   if (!changeName) return { text: '', boundHere: false }
   const dSpecBase = resolvePromptSpecBase(platformOpts, cwd)
   const changeDir = join(dSpecBase, 'changes', changeName)
@@ -730,6 +731,11 @@ async function renderDeliveryBoundaryBlock({ changeName, cwd, platformOpts = {},
     lines.push(`- ⏳ 待确认问题 ${pq.questionId}（${pq.kind}）r${pq.revision} 摘要 ${String(pq.digest).slice(0, 8)}，绑定 ${pq.stageName}: ${pq.stepName ?? '?'}`)
     lines.push(`- 受控选项：${deliveryControlledOptions(pq).join(' ｜ ')}（整段精确匹配；否定/疑问/条件/引用 token/含混回答均不授权；${pq.kind === 'delivery-split' ? '首次拆分：token 或「确认拆分」；拒绝拆分「不拆」' : '承诺级修订复评：token 或「确认修订」；拒绝修订「拒绝修订」'}）`)
     if (live !== pq.digest) lines.push(`- ⚠️ 提案在挂起后已被修改（实时摘要 ${live ? live.slice(0, 8) : '提案已删除'}）：旧回答失效，下次回答时 pendingQuestion 刷新——请对照最新提案重新确认`)
+    // 延期绕过 MASTER 备选展示（D-002@v1 / D-011@v1）：masterAlternativeShown === true 才输出备选块（数据源=账本留痕字段）；否则零输出
+    if (pq.masterAlternativeShown === true) {
+      const alt = renderMasterAlternative({ masterAlternative: { viable: true, summary: pq.masterAlternativeSummary } })
+      if (alt) lines.push(alt)
+    }
     if (stageName && (pq.stageName !== stageName || (stepName && pq.stepName !== stepName))) lines.push(`- （该问题绑定 ${pq.stageName}: ${pq.stepName ?? '?'}——本步回答不消费它，须在绑定步骤回答）`)
   } else if (proposal && !ledger?.baseline && ledger?.mode !== 'single-change-rejected-split') {
     lines.push('- 提案尚未经专属确认：含拆分/取舍（split-child/deferred/cancelled）时禁止早退转单包 flow 与收口——用 --wait 挂起受控确认（CLI 打印 approve token）→ 用户回答经 --continue/--answer 裁决消费；用户「不拆」记 single-change-rejected-split。')

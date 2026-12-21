@@ -49,6 +49,7 @@ import { formatExecuteSummary } from '../worktree-apply.js'
 import { validateDecisionModuleRefs } from '../design-facts.js'
 import { isEndToEndTaskText } from '../change-risk-profile.js'
 import { deriveTitleFromLinkedChange } from '../quicklog.js'
+import { validateArchitectureAssessment, renderMasterAlternative } from '../delivery-architecture.js'
 import { stageRegistry } from '../stages/index.js' // hasPendingVerifyScanStep 判定面（cli-protocol-trust；缺 import 时 ReferenceError 被 fail-open catch 吞成恒 false——本行即其修复）
 
 // validateMetadata / readDesignScale / validateFileLocations 已迁至 ./gates.js（completeStageGates
@@ -217,10 +218,19 @@ export async function ensureDeliveryPendingQuestion({ stageName, stepName, chang
   if (ledger?.baseline && db.isRejectedDraft(ledger, proposal, { project, parentId })) {
     return { question: null, created: false, assessment }
   }
+  // 校验点 ①（D-009@v1）：即将挂起新问题前校验整体交付架构评估证据块；三条零触发路径均已在此前 return
+  // （baseline 无承诺级变动 / 无需确认 / isRejectedDraft）——普通单目标零触及。
+  const archCheck = validateArchitectureAssessment(proposal)
+  if (!archCheck.ok) {
+    throw new db.BoundaryError('proposal_invalid', `delivery-proposal.json 整体交付架构评估证据块校验失败：${archCheck.errors.join('；')}`, { issues: archCheck.errors })
+  }
   const question = {
     questionId: `dq-r${assessment.revision}-${String(assessment.digest).slice(0, 8)}`, kind: assessment.questionPayload.kind,
     stageName, stepName, parentId, revision: assessment.revision, digest: assessment.digest, manifest: assessment.questionPayload.manifest,
     sourceRefs: proposal.sourceRefs, affectedIds: assessment.diff.affectedIds, affectedChildIds: assessment.diff.affectedChildIds, affectedContracts: assessment.diff.affectedContracts,
+    masterAlternativeShown: proposal.architectureAssessment?.masterAlternative?.viable === true,
+    masterAlternativeSummary: proposal.architectureAssessment?.masterAlternative?.viable === true ? (proposal.architectureAssessment.masterAlternative.summary ?? null) : null,
+    masterAlternativeCardPresented: null,
   }
   await db.upsertPendingQuestion({ changeDir, specBase, project, changeId: changeName, question })
   return { question, created: true, assessment }
@@ -255,9 +265,24 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
   const { computeManifestDigest } = await import('../delivery-canonical.js')
   const live = proposal ? computeManifestDigest(deliveryManifestOf(proposal, project, pq.parentId, pq.revision)) : null
   if (live !== pq.digest) {
+    // 校验点 ②（D-009@v1）：摘要刷新前先校验证据块——不通过 MUST NOT 刷新 pendingQuestion（否则产生可批准的新受控选项）
+    if (proposal) {
+      const archCheck = validateArchitectureAssessment(proposal)
+      if (!archCheck.ok) {
+        console.error(`❌ 交付提案在确认期间已被修改，且整体交付架构评估证据块校验失败：${archCheck.errors.join('；')}`)
+        console.error('   已拒绝刷新待确认问题、不生成新受控选项；请修正 delivery-proposal.json 的 architectureAssessment（字段口径见 brainstorm「交付边界前置核对」落盘节）后重试。')
+        return { blocked: true, decisionKind: 'revise', reason: 'proposal_invalid', question: pq }
+      }
+    }
     // 提案在确认期间被补改（目录名/清单/承诺）：刷新 pendingQuestion 绑定新摘要——旧回答按 digest 变化失效
+    // 并同步重算 MASTER 备选留痕三字段（D-011@v1：备选信息与提案同步，不得陈旧）
     if (live) {
-      await db.upsertPendingQuestion({ changeDir, specBase, project, changeId: changeName, question: { ...pq, digest: live, manifest: deliveryManifestOf(proposal, project, pq.parentId, pq.revision), sourceRefs: proposal.sourceRefs } })
+      const arch = proposal?.architectureAssessment
+      const shownAfter = arch?.masterAlternative?.viable === true
+      await db.upsertPendingQuestion({ changeDir, specBase, project, changeId: changeName, question: { ...pq, digest: live, manifest: deliveryManifestOf(proposal, project, pq.parentId, pq.revision), sourceRefs: proposal.sourceRefs,
+        masterAlternativeShown: shownAfter,
+        masterAlternativeSummary: shownAfter ? (arch.masterAlternative.summary ?? null) : null,
+        masterAlternativeCardPresented: null } })
     }
     console.error(`❌ 交付提案在确认期间已被修改（摘要 ${String(pq.digest).slice(0, 8)} → ${live ? live.slice(0, 8) : '提案已删除'}）：旧回答失效，pendingQuestion 已刷新——请对照最新提案重新确认。`)
     if (live) console.error(`   最新受控选项：${deliveryControlledOptions({ ...pq, digest: live }).join(' ｜ ')}`)
@@ -273,6 +298,10 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
     console.error(`   待确认问题 ${pq.questionId}（${pq.kind}）r${pq.revision} 摘要 ${String(pq.digest).slice(0, 8)}，绑定 ${pq.stageName}: ${pq.stepName}`)
     const opts = deliveryControlledOptions(pq)
     console.error(`   受控选项（整段精确匹配；${pq.kind === 'delivery-split' ? '首次拆分 → token 或「确认拆分」；拒绝拆分 → 「不拆」' : '承诺级修订复评 → token 或「确认修订」；拒绝修订 → 「拒绝修订」'}）：${opts.map((x) => `--answer "${x}"`).join(' ｜ ')}；先修改 delivery-proposal.json 再重新确认会令旧回答自动失效。`)
+    if (pq.masterAlternativeShown === true) {
+      const alt = renderMasterAlternative({ masterAlternative: { viable: true, summary: pq.masterAlternativeSummary } })
+      if (alt) console.error(`   ${alt}`)
+    }
     return { blocked: true, decisionKind: 'revise', reason: decision.reason || 'not_a_decision', question: pq }
   }
   // 防御性类型合法性双保险（parseDeliveryDecision 已限制；禁止跨类型切换 mode/推进 revision/清空问题/覆盖批准）
@@ -282,6 +311,15 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
   }
   const ctx = { changeDir, specBase, cwd, changeId: changeName, project, ...(masterSubmitter !== undefined ? { masterSubmitter } : {}), ...(moduleUrl !== undefined ? { moduleUrl } : {}) }
   if (decision.decisionKind === 'approve') {
+    // 校验点 ③（D-009@v1）：批准前实时复核——兜底 ①② 与批准之间的 TOCTOU（盘上提案此刻缺证据块则 blocked）
+    if (proposal) {
+      const archCheck = validateArchitectureAssessment(proposal)
+      if (!archCheck.ok) {
+        console.error(`❌ 交付提案在批准前整体交付架构评估证据块校验失败：${archCheck.errors.join('；')}`)
+        console.error('   未批准、账本零写入；请修正 delivery-proposal.json 的 architectureAssessment 后重新确认。')
+        return { blocked: true, decisionKind: 'approve', reason: 'proposal_invalid', question: pq }
+      }
+    }
     // D-015@v1 旧批准恢复必须先于新修订确认：旧 handoff（更早 revision）仍在 pending_c_apply 时，
     // 先用账本内旧批准载荷/证据/版本恢复到 C（旧批准不得授权新版）；旧版仍 pending 时保留新草案与问题，待 active 后再确认。
     const inFlight = ledger.handoff?.status === 'pending_c_apply' ? ledger.handoff : null
@@ -484,10 +522,11 @@ export async function checkBrainstormDeliveryUnresolved({ changeName, specBase, 
   } else if (!pq && !assessment.requiresUserConfirmation) {
     return null
   }
+  const altGate = pq && pq.masterAlternativeShown === true ? renderMasterAlternative({ masterAlternative: { viable: true, summary: pq.masterAlternativeSummary } }) : null
   return {
     kind: pq ? 'pending_question' : 'unresolved_proposal',
     message: pq
-      ? `❌ 存在待确认的交付边界问题 ${pq.questionId}（${pq.kind} r${pq.revision}，绑定 ${pq.stageName}: ${pq.stepName}）且尚未裁决——brainstorm 不得推进/早退。\n   出路：sillyspec run brainstorm --done --answer "<裁决>" --change ${changeName}（受控选项：${deliveryControlledOptions(pq).join(' ｜ ')}；问题类型对应合法裁决见受控选项）`
+      ? `❌ 存在待确认的交付边界问题 ${pq.questionId}（${pq.kind} r${pq.revision}，绑定 ${pq.stageName}: ${pq.stepName}）且尚未裁决——brainstorm 不得推进/早退。\n   出路：sillyspec run brainstorm --done --answer "<裁决>" --change ${changeName}（受控选项：${deliveryControlledOptions(pq).join(' ｜ ')}；问题类型对应合法裁决见受控选项）${altGate ? `\n   ${altGate}` : ''}`
       : `❌ 存在未确认的交付拆分/取舍提案（${proposal.mode ?? assessment.mode}：${proposal.items.length} 项 → ${proposal.children.length} 个子包）——禁止早退转单包 flow 或收编轻量道（口头建议拆分未形成专属批准即沉默缩减的漏触发防线）。\n   出路：① 向用户提出专属确认：sillyspec run brainstorm --wait --reason "确认交付拆分" --change ${changeName}（CLI 挂起 pendingQuestion 并打印受控选项）→ 用户回答经 --continue/--answer 消费；② 用户明确不拆 → 记录拒拆后继续；③ 提案确属误写 → 在对话中向用户说明后移除 delivery-proposal.json。`,
   }
 }
@@ -2436,6 +2475,10 @@ export async function waitStep(pm, progress, stageName, cwd, outputText, waitRea
     waitOptions = JSON.stringify(_opts) // waitStep 既有形态：JSON 数组文本或逗号串
     console.log(`📋 交付边界专属确认已挂起：${deliveryQuestion.questionId}（${deliveryQuestion.kind}）r${deliveryQuestion.revision}${cls}`)
     console.log(`   受控选项（普通「继续/确认」不授权）：${_opts.join(' ｜ ')}`)
+    if (deliveryQuestion.masterAlternativeShown === true) {
+      const alt = renderMasterAlternative({ masterAlternative: { viable: true, summary: deliveryQuestion.masterAlternativeSummary } })
+      if (alt) console.log(alt)
+    }
     console.log(`   消费：sillyspec run ${stageName} --continue --answer "<裁决>"${changeName ? ` --change ${changeName}` : ''}`)
   }
 

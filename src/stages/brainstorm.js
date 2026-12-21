@@ -49,13 +49,23 @@ export const definition = {
 - 不凭 CLI 运行目录限制缩小交付范围；涉及跨仓时按上方事实核对注册键与来源，未知项向用户核实，不自行砍范围或替用户决定拆分。
 
 ### 交付边界前置核对（早退前必做——先核对原始范围，再谈规模与早退）
-1. **完整回放原始来源**：对照本次 \`--input\` 原文与用户在对话中给出的全部验收目标逐条编号（A0、A1、B…）——多行输入按整块读（首行标题、动机、每条成功标准都是需求，不是只有第一句）；需求来源只有「确认/继续」类回答而无原始需求块时，明确标注「原始需求完整性无法核验」，不得宣称已核验。
-2. **判定交付形态**（单目标零税：单一验收目标〔含跨仓单目标〕且无裁剪/延期/取消/待定 → 不落任何提案文件，继续下方规模筛查；跨仓不是拆分依据）：
+
+**判断顺序（五步有序，禁止跳步或合并判断：先对完整原始范围识别交付单元并评 MASTER 必要性，再定本期范围取舍，最后定执行模式）**：
+
+1. **原始需求范围**：对照本次 \`--input\` 原文与用户在对话中给出的全部验收目标逐条编号（A0、A1、B…）——多行输入按整块读（首行标题、动机、每条成功标准都是需求，不是只有第一句）；需求来源只有「确认/继续」类回答而无原始需求块时，明确标注「原始需求完整性无法核验」，不得宣称已核验。
+2. **交付单元识别**：判断对象是**全部原始项（非 in-scope 子集）**——对第 1 步逐条原始项判断独立价值 / 生命周期（shared | distinct）/ 治理需要；不得先缩小范围（deferred/cancel）再只对剩余项判断。
    - **多个验收标准、多项需求、多个实现模块均允许在一个变更内完整承接**（由 \`scale: large\` / Wave / TaskCard / 上下文分片 / 跨仓任务 / 批量机制承载）。**MASTER 默认关闭自动拆分倾向，优先保持单变更完整交付**；范围保全（原始承诺一项不丢）、范围取舍（defer/cancel 须用户依据）、规模判断（small/large）与 MASTER 拆分是四个独立判断，禁止混为一谈。
+3. **MASTER 编排必要性**：判断对象是**全部交付单元集合**（第 2 步全量，不是本期 in-scope 子集）——逐条评以下三条件：
    - **AI 主动建议拆分须同时满足以下三条件（缺一不可）**：① 存在多个具有独立价值且可分别验收的交付结果；② 存在分别交付、验收、发布、归档、回滚或独立治理的真实需要；③ 单变更 + Wave/批量/跨仓机制无法合理满足交付治理需要。**仅因工作量、复杂度、文件数、模块数、角色数、页面数、上下文压力或并行开发需要，不得建议 MASTER**。用户明确要求 MASTER 时按用户决定走提案与专属确认。提出拆分建议时必须同时说明「保持单变更会产生的具体问题」与「拆分获得的实际收益」，最终由用户决定。
+   - **分期表述（分三期 / 先做第一期 / 后面再做 / 单独立项）不得自动解释为拒绝 MASTER**；用户明确「本次只做一期，其余不纳入本次整体交付管理」时尊重其范围决定；实质性架构取舍时须同时说明「保持单变更的具体问题」与「拆分获得的实际收益」。
+4. **本期范围与延期取舍**：区分**实施分期**（同一交付结果分步骤 / 分 Wave，统一验收）与**交付分期**（可独立验收成果 / 不同交付时间或生命周期 / 需后续依赖管理或联合验收）——分期本身不自动触发 MASTER，但不得遗漏交付独立性判断；多独立交付 + 后续明确交付承诺 + 范围取舍并存时先比较四方案（按实际提供合格方案，不机械凑齐）：单变更完整承接 / 单变更 + 明确延期 / MASTER 统一管理分期实施 / MASTER 管确定性交付 + 实验性事项延期；延期四类（committed-followup 已承诺后续交付 / excluded 明确排除 / optional-vision 未来可选设想 / data-dependent 依赖真实数据才能决定的优化）逐项分析承接责任 / 触发条件 / 后续立项 / 遗忘风险 / 最终验收责任；**单纯未来设想不强制纳入 MASTER**。
+5. **执行模式与规模**：按下方「早期规模筛查」判定 small/large 与批量模式（批量是单变更内执行机制，不构成拆分/MASTER 理由）。
+6. **落盘**（单目标零税：单一验收目标〔含跨仓单目标〕且无裁剪/延期/取消/待定 → 不落任何提案文件，继续第 5 步）：
    - 存在延期/取消/待定/范围裁剪，或同时满足上述三条件并拟拆分 → **禁止早退转单包 flow**，须落 \`{SPEC_ROOT}/changes/<change-name>/delivery-proposal.json\`（Agent 可写的非权威业务提案，CLI 读侧忽略其中任何 digest/approval/baseline 字段并实时重算）：\`schemaVersion: 1\`、\`mode\`（\`split-proposal\` / \`single-change-with-triage\`）、\`sourceRefs[]\`（原始目标全量引用，如 \`{ id: 'A0', text: '…' }\`）、\`items[]\`（每项 \`id\` / \`sourceRef\`（须指向某条 sourceRefs 或某交付项）/ \`acceptance\` / \`disposition ∈ in-scope | split-child | deferred | cancelled | tbd\`；split-child 须带 \`targetChildId\` 指向 children[].id；deferred 须带 \`deferTargetOrReviewCondition\`；cancelled 须带 \`cancelEvidence\`（用户依据））、\`children[]\`（\`id\` / \`dir\`（\`YYYY-MM-DD-<简短描述>\`，本变更目录下的子包目录名）/ \`required\` / \`acceptanceRefs\`）、\`dependencies[]\`（\`from\` / \`to\`（交付项或子包 id，禁成环）/ \`phase\` **必填且只能取 \`brainstorm\` | \`plan\` | \`execute\` | \`archive\`**——依赖生效的生命周期阶段：下游子包在该阶段的推进须等上游有效交付；实施/交付依赖写 \`execute\`（下游可提前 brainstorm/plan），设计依赖写 \`plan\`，归档顺序依赖写 \`archive\`（完整跑道在 run archive 入口核、轻量跑道在 flow done 归档子步核）；**不要写 build/impl/design 等业务阶段词**——结构校验直接拦，历史清单中的非法值按全阶段保守生效）、\`contracts[]\`（\`id\` / \`provider\` / \`consumer\` / \`version\`）——原始项一个都不能丢（每个 sourceRefs.id 必须在 items 有去向），\`tbd\` 不得冒充已覆盖（结构校验直接拦）。
+   - \`architectureAssessment\`（items 含 deferred 或 cancelled 时必填；不进 manifest 摘要）：\`deliveryUnits[]\`（每个 sourceRefs.id 恰一条 \`{ sourceRef, independentValue: boolean, lifecycle: shared|distinct, governanceNeed: boolean }\`）、\`masterNecessity{ required: boolean, rationale }\`、\`phaseSplitKind ∈ implementation | delivery | none\`、\`masterAlternative{ viable: boolean, summary }\`（summary 恒非空：true 写拆分收益 + 保持单变更的具体问题，false 写不可行原因）、\`deferrals[]\`（每个 deferred 项恰一条 \`{ itemId, kind ∈ committed-followup | excluded | optional-vision | data-dependent, trigger（committed-followup 必填）}\`）；\`required=true\` 而 \`viable=false\` 自相矛盾（结构校验直接拦）。
+   - **确认卡**：\`masterAlternative.viable=true\` 时 AskUserQuestion 确认卡必须把 MASTER 备选作为信息呈现（拆分收益 + 保持单变更的具体问题）；用户选延期不等于否决 MASTER；用户要 MASTER → 让 Agent 把提案改为 split-proposal（改即换摘要，旧回答自动失效，需重新确认）。
    - **口头建议拆分而未落盘提案＝漏触发**：只要你在对话里建议过拆分/分期/砍范围，就必须形成提案并经 CLI 专属确认（下一次 \`--wait\` 时 CLI 挂起 pendingQuestion 并打印受控选项 → 用户回答经 \`--continue/--answer\` 裁决消费），不得口头带过、不得静默按单包推进。
-3. 提案落盘后，本阶段任何 \`--done\`（含早退收尾与末步收编轻量道）在提案未获专属批准/用户明确拒拆前都会被 CLI 阻断（普通「确认/继续」不授权）；下方只读快照可见当前提案/待确认问题与受控选项：
+7. 提案落盘后，本阶段任何 \`--done\`（含早退收尾与末步收编轻量道）在提案未获专属批准/用户明确拒拆前都会被 CLI 阻断（普通「确认/继续」不授权）；下方只读快照可见当前提案/待确认问题与受控选项：
 {DELIVERY_BOUNDARY}
 
 ### 模块匹配方法
@@ -143,16 +153,18 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 交付边界只读快照（提案在场/待确认问题/受控选项——渲染零写盘；挂起与裁决消费只在回答路径）：
 {DELIVERY_BOUNDARY}
 1. **默认单变更完整交付（MASTER 默认关闭自动拆分倾向）**：多个验收标准、多项需求、多个实现模块均允许在一个变更内完整承接——由 \`scale: large\`、Wave 编排、TaskCard、上下文分片、跨仓任务与批量机制承载；**仅因工作量、复杂度、文件数、模块数、角色数、页面数、上下文压力或并行开发需要，不得建议 MASTER 拆分**。
+   - 评估顺序与交付单元识别按 Step 2「交付边界前置核对」五步执行（① 原始需求范围 → ② 交付单元识别 → ③ MASTER 编排必要性 → ④ 本期范围与延期取舍 → ⑤ 执行模式与规模），此处不复述。
 2. **AI 主动建议拆分须同时满足以下三条件（缺一不可）**：
    - 存在多个具有独立价值且可分别验收的交付结果；
    - 存在分别交付、验收、发布、归档、回滚或独立治理的真实需要；
    - 单变更 + Wave/批量/跨仓机制无法合理满足交付治理需要。
    用户明确要求 MASTER 时按用户决定进入提案与专属确认。**提出拆分建议必须同时说明「保持单变更会产生的具体问题」与「拆分获得的实际收益」**；AI 只建议，最终由用户决定。
+   - 评估顺序与交付单元识别按 Step 2「交付边界前置核对」五步执行，此处不复述。
 3. 满足以下条件建议走**批量模式**（单变更内的执行机制，不构成拆分/MASTER 理由）：
    - 任务数量 > 10 且任务间有重复模式（如 100 个报表、50 个表单、N 个相似页面）
    - 本质是「模板 × 数据」而非 N 个独立功能
    - 直接逐个开发会导致 plan.md 膨胀和上下文溢出
-4. 满足三条件（或用户明确要求 MASTER）而需要拆分 → **同时落 \`{SPEC_ROOT}/changes/<change-name>/delivery-proposal.json\`（mode: split-proposal，原始目标全量映射到 items/children，字段口径见 Step 2「交付边界前置核对」）并生成 MASTER.md（frontmatter 必写 \`master_schema: v1\`）**；子包目录名在提案 children[].dir 定稿（后补/改名会改摘要，旧回答自动失效需重新确认）；**口头建议拆分必须落盘提案**——否则 CLI 无法挂起专属确认、独立审查按 gap/cannot_verify 拦；拆分须经 CLI 专属确认（下一次 \`--wait\` 时挂起 pendingQuestion 并打印受控选项，用户回答经 \`--continue/--answer\` 裁决），本步普通的「确认/同意/方案 A」不替代拆分批准
+4. 满足三条件（或用户明确要求 MASTER）而需要拆分 → **同时落 \`{SPEC_ROOT}/changes/<change-name>/delivery-proposal.json\`（mode: split-proposal，原始目标全量映射到 items/children，字段口径见 Step 2「交付边界前置核对」）并生成 MASTER.md（frontmatter 必写 \`master_schema: v1\`）**；子包目录名在提案 children[].dir 定稿（后补/改名会改摘要，旧回答自动失效需重新确认）；**口头建议拆分必须落盘提案**——否则 CLI 无法挂起专属确认、独立审查按 gap/cannot_verify 拦；拆分须经 CLI 专属确认（下一次 \`--wait\` 时挂起 pendingQuestion 并打印受控选项，用户回答经 \`--continue/--answer\` 裁决），本步普通的「确认/同意/方案 A」不替代拆分批准；延期提案落盘须带 \`architectureAssessment\`（字段口径见 Step 2 落盘节）
 5. 检测到批量模式 → 输出提示并建议用户确认
 6. 都不需要（含不满足三条件的复杂/大型/多模块/多验收标准需求）→ 继续（不拆，保持单变更完整交付）
 

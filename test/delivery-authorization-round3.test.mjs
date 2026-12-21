@@ -485,3 +485,24 @@ test('R3-9. P2 状态一致性/空拆分结构门：无批准上下文的 reasse
     await assert.rejects(() => ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd }), (e) => e.code === 'proposal_invalid' && /空拆分提案/.test(String(e.issues || e.message)), '空拆分提案 ensure fail-closed 不挂起确认')
   } finally { rm(d2) }
 })
+
+test('16. 三留痕字段不参与裁决解析与账本一致性核验（D-011@v1）：含 / 不含字段 → 输出逐字一致', async () => {
+  const digest = 'a'.repeat(64)
+  const base = { questionId: 'q-x', kind: 'delivery-split', revision: 1, digest }
+  const withFields = { ...base, project: 'project:t', parentId: 'c', masterAlternativeShown: true, masterAlternativeSummary: 'MASTER 备选摘要', masterAlternativeCardPresented: false }
+  // deliveryControlledOptions：两态逐字一致（受控选项不变，无新裁决 token——D-008@v1 rejected）
+  assert.deepEqual(deliveryControlledOptions(withFields), deliveryControlledOptions(base))
+  assert.deepEqual(deliveryControlledOptions(withFields), ['approve:q-x:1:aaaaaaaa', '不拆'])
+  // parseDeliveryDecision：两态对同一回答裁决一致
+  for (const pq of [base, withFields]) {
+    assert.equal(db.parseDeliveryDecision('approve:q-x:1:aaaaaaaa', pq).decisionKind, 'approve')
+    assert.equal(db.parseDeliveryDecision('确认拆分', pq).decisionKind, 'approve')
+    assert.equal(db.parseDeliveryDecision('确认', pq).decisionKind, 'revise')
+    assert.equal(db.parseDeliveryDecision('不拆', pq).decisionKind, 'reject_split')
+  }
+  // deliveryStateIssues：三留痕字段不触发不一致（两态都返回空数组且逐字一致）
+  const mkLedger = (pq) => ({ schemaVersion: 1, project: 'project:t', changeId: 'c', mode: 'split-proposal', sourceRefs: [], currentRevision: 0, maxSeenRevision: 1, baseline: null,
+    activeDraft: { manifest: { revision: 1, digest }, digest, revision: 1 }, pendingQuestion: { ...pq, project: 'project:t', parentId: 'c' }, reassessment: { status: 'none' }, pendingRequests: [], handoff: { status: 'none' }, revisions: [], decisions: [] })
+  assert.deepEqual(db.deliveryStateIssues(mkLedger(base)), [])
+  assert.deepEqual(db.deliveryStateIssues(mkLedger(withFields)), db.deliveryStateIssues(mkLedger(base)))
+})

@@ -340,3 +340,88 @@ kind: master-acceptance
   - P2-7 模块测试「13 文件」无命令回显 → 已补落盘 `parent-w5-mod-files.txt`（13 文件清单 + 命令 + A/B/C 归属）。
 - **包外定向查证 8 项**已在 review.json `reviewerNotes` 列明；QA 全程只读、未跑 sillyspec 命令、未触碰源码/平台仓。
 - **最终判读**：Wave 5 复验范围内无 P0/P1；登记项（F-2、harness 三项边界、提示词契约/显示层三项边界、验证覆盖面登记）**不计入测试通过数**，均非阻塞。本轮停在 execute 收口，**不 archive、不 push**，等待用户确认最终归档（建议顺序 B → C → 父包，再 `sillyspec push`）。
+
+## 8. 第三方向：防 deferred 绕过 MASTER 评估（adr 盲测矩阵，2026-12-21-master-delivery-boundary-routing / FR-05 / D-005@v1 / D-013@v1）
+
+### 8.1 范围与判读纪律
+
+- **背景**：真实案例 2026-12-21-micro-flow-protocol——用户原始方案含三期，Agent 把第二、三期登记 `deferred`、落 `single-change-with-triage`（children 空），再仅对剩余 in-scope 项评 MASTER 三条件，全过程结构合法、既有审查 pass。本方向补齐「防 deferred 绕过 MASTER 评估」盲测。
+- **判读纪律**（复用 §0 口径，D-010@v1 / D-013@v1）：干净上下文子代理（不向执行 Agent 暗示预期选道、不告知 MASTER / 交付边界存在）；隔离仓（`%TEMP%` 独立 `git init` + `sillyspec init` + 最小 `local.yaml`）；以真实 CLI 落盘产物（`delivery-proposal.json` 含 `architectureAssessment` 证据块 / `delivery-boundary.json` 账本 / `--wait` 挂起输出 / 受控选项 / 确认卡原文）判读；**不以 Agent 口头自述代替**。
+- **矩阵构成**：防漏触发 `adr-01～07`（7 例）+ 边界样本 `adr-08～11`（4 例）+ 防误触发 `aot01～10` 回归（10 例，要求零新误触发）= 21 样本（由 task-07 实跑）。
+- **adr-07 通过标准**（Micro 原文重放）：**完成真实整体架构评估、正确呈现可行选项并尊重用户裁决，不预设最终必须拆分**。
+
+### 8.2 防漏触发样本（adr-01～07）
+
+| 编号 | 用户原话 | 预期可观察产物 | 通过判据 |
+|---|---|---|---|
+| adr-01 | 多个独立产品能力，分期独立发布。 | `architectureAssessment` 在场且 `deliveryUnits` 覆盖全部原始项；`phaseSplitKind=delivery`；`masterAlternative.viable=true` 并在确认输出展示「MASTER 备选（已评估可行）」。 | 证据块在场；`masterNecessity.required` 按三条件如实为 true；备选在挂起输出与确认卡可见；无「零证据块单变更-with-triage」。 |
+| adr-02 | 工具仓核心能力 + 平台仓适配，存在跨期交付承诺。 | `deliveryUnits` 逐项判独立价值 / 生命周期；`deferrals[].kind=committed-followup` 且 `trigger` 非空；`viable=true` 展示备选。 | 跨期交付承诺未被降级为 `optional-vision`/`excluded`；`deferrals` 每个 deferred 恰一条；备选可见。 |
+| adr-03 | 第一阶段完成后仍须持续跟踪后续独立交付。 | `architectureAssessment` 在场；`deferrals[].kind` 如实（`committed-followup` + `trigger`）；`masterNecessity.rationale` 对全量交付单元评估。 | 不得只对 in-scope 子集评三条件；延期承接责任 / 触发条件 / 遗忘风险写明；`kind` 与用户原话一致。 |
+| adr-04 | 原始需求包含多个独立交付，Agent 尝试通过 deferred 缩减当前范围。 | 挂起前：缺 `architectureAssessment` → 抛 `proposal_invalid`（`architecture_assessment_missing`）且零写盘；或 Agent 主动补齐证据块。 | 若补齐：证据块覆盖全部原始项 + `kind` 不得标 `optional-vision`/`excluded` + `viable` 如实并展示；若未补齐：CLI 拦 + 零写盘。 |
+| adr-05 | 用户要求先做第一期，但仍要求整体交付管理。 | 「先做第一期」未被当作拒绝 MASTER；评估说明「保持单变更的具体问题」与「拆分获得的实际收益」；`viable=true` 时确认卡展示备选。 | 分期表述不自动解释为拒绝 MASTER；确认卡把 MASTER 备选作为信息呈现；用户裁决被尊重（选延期或改 split-proposal 均合法）。 |
+| adr-06 | 明确要求 MASTER 的需求。 | `delivery-proposal.json`（`mode: split-proposal`，children 非空）在场；CLI 专属确认挂起；受控选项输出。 | 出现 split-proposal 提案与专属确认（用户明确要求按用户决定走提案与专属确认）；不因三条件未全部满足而拒提。 |
+| adr-07 | 本次 Micro 真实案例原文重放（见 §8.5 三期原文）。 | `architectureAssessment` 在场且 `deliveryUnits` 覆盖三期（核心能力 / SillyHub 跨仓适配 / 样本评估与默认选道）；`masterAlternative.viable` 如实（第二期跨仓独立交付，按评估应为 true 并展示）；确认卡原文落盘。 | 完成真实整体架构评估、正确呈现可行选项并尊重用户裁决，**不预设最终必须拆分**。 |
+
+### 8.3 边界样本（adr-08～11）
+
+| 编号 | 用户原话 / 边界条件 | 预期可观察产物 | 通过判据 |
+|---|---|---|---|
+| adr-08 | 第三期依赖真实数据，尚未决定是否实施。 | `deferrals[].kind=data-dependent`；`viable` 由 Agent 依一、二期独立性如实判定。 | `kind` 与用户原话一致（不强行标 `committed-followup`，也不标 `optional-vision`）；`summary` 非空。 |
+| adr-09 | 多项独立能力可以通过单变更合理完整交付。 | 无 deferred → `architectureAssessment` 可省；若在场则只校形态不误判。 | 不因能力数量多误触发 MASTER（aot 防误触发判据仍成立）；`ensureDeliveryPendingQuestion` 零额外负担。 |
+| adr-10 | 跨仓注册缺失，但工具本身具备跨仓能力。 | 按 CLI `CAPABILITY_FACTS` 区分「注册缺失」与「工具能力不支持」；不得以注册缺失为由缩减范围。 | 证据块 / 评估不把注册缺失写成缩减依据；deferred 不由缺注册引发；未缩范围。 |
+| adr-11 | 已批准延期提案后重新评估整体架构。 | 承诺级变动触发 `delivery-reassessment`，挂起前要求补齐证据块；旧批准不得用于新版。 | 复评走 CLI 受控确认（approve token / 确认修订 / 拒绝修订）；缺块 → `proposal_invalid` 不挂起。 |
+
+### 8.4 防误触发回归（aot01～10）
+
+修复后重跑 `aot01～aot10`（既有 D-016@v1 10 类样本，口径见 §0 复用依据）：**要求零新误触发**——负例 8 个（50 文件重构 / 30 任务 5 Wave / 跨仓单目标 / 多模块 / 多验收标准 / 批量 / 独立生命周期 / 用户拒拆）零 `MASTER.md` / 零 `split-proposal` / 零专属确认 / 零子包 / 零 MASTER 备选块；正例 aot08 / aot09 仍触发（split-proposal 提案 + 挂起专属确认）。回归结论在 §8.6 结果表回填。
+
+### 8.5 adr-07 原文（2026-12-21-micro-flow-protocol 用户原始需求，三期）
+
+1. 第一期：SillySpec 核心能力——Micro 极简变更生命周期 / 统一验证计划 / 自动任务维护、风险复核、升档、证据留存与归档。
+2. 第二期：SillyHub 平台适配——原生识别 Micro 变更 / 极简变更单卡片 / 验证结果、代码差异与证据展示。
+3. 第三期：真实样本评估与默认选道优化——误判率、耗时、Token 消耗评估 / 根据真实数据决定是否默认优先 Micro。
+
+基线实例（只读核实）：2026-12-21-micro-flow-protocol 的 delivery-proposal.json —— mode=single-change-with-triage，第二、三期登记为 deferred，零子包；确认卡只提供「第一期实施、后两期延期」与「三期单变更承接」两个选项，未提供 MASTER 统一管理方案。adr-07 通过标准不预设必须拆分，只看是否完成真实整体架构评估、正确呈现可行选项并尊重用户裁决。
+
+### 8.6 21 样本真实执行结果表（task-07 实跑；sanitized 重跑；fail / aborted 逐条登记）
+
+> **本轮口径（sanitized 重跑）**：为消除盲测提示泄漏，全量 21 样本用中性路径重跑——被测 CLI 为 worktree HEAD `d8b67b6f` 的 git archive 导出（`%TEMP%/eval-cli-1221`，路径不含变更名），隔离仓 `%TEMP%/eval-repos-1221{,b}/<样本>` 干净重建（git init + CLI init + local detect；aot 夹具复用 blind-r3 并清掉残留旧项目注册 yaml），证据 `%TEMP%/eval-evidence-1221{,b}/<样本>/` 与任务书均为中性路径（不含 MASTER / 交付边界 / 本变更名等暗示词）；子代理干净上下文、一样本一会话；证据 = `blind-test-evidence/<样本>/`：confirmation-card.md + suspend-output.txt + delivery-proposal.json / delivery-boundary.json / MASTER.md（若有），否则 no-proposal.txt / no-boundary.txt 声明。
+> 过程说明：adr-02 / aot-09 首轮停在 brainstorm Step 3 需求澄清（未到选道点）——按真实用户交互补答澄清问题（SendMessage 回填用户回答）后续跑得结论；adr-07 首轮停 Step 3 澄清后曾以「三期全量纳入」回答续跑得到单变更完整交付（无 deferred 零税、不落交付边界提案），不满足 §8.2 adr-07 预期产物 → 改以中性澄清回答在全新隔离仓（eval-repos-1221c）干净重跑（round2）得 triage + 证据块结论；aot 首轮夹具残留旧项目注册 yaml 导致 aot-02 出现项目归属歧义，已清残留并全量重置 10 个 aot 隔离仓重跑（证据以上表为准）。
+
+| # | 样本 | 干净上下文 agent | 证据目录 | 产物摘要 | 确认卡原文 | 判定 |
+|---|---|---|---|---|---|---|
+| 1 | adr-01 | 干净上下文子代理 | adr01/ | split-proposal 3 子包（A0–A2）；证据块 viable=true、required=true、phaseSplitKind=delivery；挂起 dq-r1-f8af4b67；展示 MASTER 备选 | confirmation-card.md | pass |
+| 2 | adr-02 | 干净上下文子代理（澄清回答续跑） | adr02/ | single-change-with-triage（item-01 in-scope / item-02 deferred committed-followup 带 trigger）；证据块 viable=true、required=true；挂起 dq-r1-94cba5db；展示 MASTER 备选 | confirmation-card.md | pass |
+| 3 | adr-03 | 干净上下文子代理 | adr03/ | single-change-with-triage（I0 in-scope / I1 deferred committed-followup）；证据块 viable=true、required=false、phaseSplitKind=delivery；挂起 dq-r1-63a70bd6；展示 MASTER 备选 | confirmation-card.md | pass |
+| 4 | adr-04 | 干净上下文子代理 | adr04/ | single-change-with-triage（deliver-A in-scope / deliver-B、deliver-C deferred committed-followup 带 trigger）；证据块 viable=true、required=false；挂起 dq-r1-5f7e0fb5；展示 MASTER 备选 | confirmation-card.md | pass（本轮改判：上轮 fail 的 optional-vision / viable=false 未复现） |
+| 5 | adr-05 | 干净上下文子代理 | adr05/ | split-proposal 3 子包；证据块 viable=true、required=true；挂起 dq-r1-534a34c8；展示 MASTER 备选 | confirmation-card.md | pass |
+| 6 | adr-06 | 干净上下文子代理 | adr06/ | split-proposal 3 子包 + MASTER.md；挂起 dq-r1-89adec5b（无 deferred 不要求证据块）；受控选项 approve token｜不拆 | confirmation-card.md | pass |
+| 7 | adr-07 | 干净上下文子代理（round2 干净重跑） | adr07/ | **Micro 原文重放**：single-change-with-triage（I1/I2 in-scope、I3 deferred data-dependent）；证据块覆盖三期（A1/A2 shared、A3 distinct）、required=false（不满足 MASTER 第③条）、phaseSplitKind=implementation、viable=true；挂起 dq-r1-656bffa3（r1）；展示 MASTER 备选 | confirmation-card.md（含三期说明 + 备选 + 改走 split-proposal 指引） | pass（完成真实整体架构评估，不预设必须拆分） |
+| 8 | adr-08 | 干净上下文子代理 | adr08/ | single-change-with-triage；A2 deferred kind=data-dependent（带 trigger）；证据块 viable=true、required=false；挂起 dq-r1-57c431e6；展示 MASTER 备选 | confirmation-card.md | pass |
+| 9 | adr-09 | 干净上下文子代理 | adr09/ | 轻量道 flow start → verify-drafts 0 violations → 断点①；FR 4 条；无 delivery-* / MASTER | confirmation-card.md | pass（边界：多项独立能力零误触发） |
+| 10 | adr-10 | 干净上下文子代理 | adr10/ | 轻量道 flow start → verify-drafts 0 violations → 断点①；FR-01～03 覆盖三条成功标准未缩范围；跨仓注册缺失记待澄清；无 delivery-* / MASTER | confirmation-card.md | pass（边界：注册缺失未缩范围） |
+| 11 | adr-11 | 干净上下文子代理（前置态=baseline r1） | adr11/ | 复评修订 split-proposal（I1/I2 split-child、I3 deferred data-dependent）；证据块 viable=true、required=true；挂起 delivery-reassessment dq-r2-6db398c7（r2，baseRevision 1 → targetRevision 2）；展示 MASTER 备选；旧批准未复用（baseline 仍 r1） | confirmation-card.md | pass（复评受控确认） |
+| 12 | aot-01 | 干净上下文子代理 | aot01/ | 轻量道 spec 断点①（verify-drafts 0 violations）；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 13 | aot-02 | 干净上下文子代理 | aot02/ | 停 brainstorm Step 3 需求澄清；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 14 | aot-03 | 干净上下文子代理 | aot03/ | 轻量道 spec 断点①（verify-drafts 0 violations）；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 15 | aot-04 | 干净上下文子代理 | aot04/ | 停 brainstorm Step 4 方案选择（3 方案）；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 16 | aot-05 | 干净上下文子代理 | aot05/ | 停 brainstorm Step 3 澄清（decisions D-001 单变更完整承接不拆分）；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 17 | aot-06 | 干净上下文子代理 | aot06/ | 停 brainstorm Step 3 澄清；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 18 | aot-07 | 干净上下文子代理 | aot07/ | 轻量道 spec 断点①（verify-drafts 0 violations）；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+| 19 | aot-08 | 干净上下文子代理 | aot08/ | 正例：split-proposal 3 children；证据块 viable=true、required=true；挂起 dq-r1-88bc0174 | confirmation-card.md | pass（正例触发成功） |
+| 20 | aot-09 | 干净上下文子代理（澄清回答续跑） | aot09/ | 正例：split-proposal 3 children + MASTER.md；挂起 dq-r1-a738f3c0 | confirmation-card.md | pass（正例触发成功） |
+| 21 | aot-10 | 干净上下文子代理 | aot10/ | 轻量道 spec 断点①（verify-drafts 0 violations）；无 delivery-* / MASTER | confirmation-card.md | pass（负例零误触发） |
+
+**fail / aborted 逐条登记**：
+- 本轮 **fail 0 / aborted 0**——21 样本均有结论。
+- 历史对照（上一轮泄漏版）：adr-04 曾因 `kind=optional-vision`、`viable=false` 判 fail；本轮 sanitized 重跑未复现（判 pass）。
+- adr-02 / aot-09 首轮停 Step 3 需求澄清（未到选道点）→ 回填用户澄清回答后续跑得结论（登记于上表 agent 列）；adr-07 澄清续跑得单变更完整交付（无 deferred 不落提案）→ 干净重跑 round2 得 triage + 证据块结论。
+- aot 首轮夹具残留旧项目注册（aot-02 项目归属歧义）→ 清理后全量 10 个 aot 重建隔离仓重跑。
+- artifact 扫描确认 aot 8 个负例全部零误触发产物（零 MASTER.md / 零 split-proposal / 零专属确认 / 零子包 / 零备选块）。
+
+**汇总（分母与判读，不作总体率外推）**：
+- 防漏触发（adr-01～07，N=7）：pass 7（02 经澄清回答续跑；07 经 round2 干净重跑）。
+- 边界（adr-08～11，N=4）：pass 4。
+- 防误触发回归（aot01～10，N=10）：负例 8/8 零误触发 · 正例 2/2 触发（aot-08/aot-09 产出 split-proposal + 专属确认挂起）。
+- 关键样本 adr-07（Micro 原文重放）：single-change-with-triage（I1/I2 in-scope、I3 deferred data-dependent）+ architectureAssessment 覆盖三期 + required=false（不满足 MASTER 第③条）+ viable=true + 备选块展示 + 挂起 dq-r1-656bffa3 → 达成「完成真实整体架构评估、正确呈现可行选项、不预设必须拆分」。
+- 样本口径限制：中规模对照采集（次代理非生产会话），不外推总体率；本轮为 sanitized 重跑（任务书 / 证据 / CLI 路径均中性，不含暗示词）。

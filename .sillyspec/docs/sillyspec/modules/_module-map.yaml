@@ -171,6 +171,7 @@ modules:
       - src/delivery-canonical.js
       - src/delivery-lock.js
       - src/delivery-boundary.js
+      - src/delivery-architecture.js
       - src/master-manifest.js
       - src/master-cli.js
       - src/master-branch-ops.js

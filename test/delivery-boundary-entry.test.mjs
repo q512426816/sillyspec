@@ -920,7 +920,9 @@ const splitFlowProposal = (dir = '2026-12-14-child-a') => ({ schemaVersion: 1, m
   children: [{ id: 'c-k', dir, required: true, acceptanceRefs: ['i-d1'] }], dependencies: [], contracts: [] })
 const triageFlowProposal = () => ({ schemaVersion: 1, mode: 'single-change-with-triage', sourceRefs: [{ id: 'A0', text: '唯一目标' }],
   items: [{ id: 'i-a', sourceRef: 'A0', acceptance: '验收一', disposition: 'in-scope' }, { id: 'i-b', sourceRef: 'A0', acceptance: '延期项', disposition: 'deferred', deferTargetOrReviewCondition: '下一迭代复查' }],
-  children: [], dependencies: [], contracts: [] })
+  children: [], dependencies: [], contracts: [],
+  // 证据块（D-001@v2 / D-006@v1）：items 含 deferred 时必填（task-02 起 ensure/前门校验）
+  architectureAssessment: { deliveryUnits: [{ sourceRef: 'A0', independentValue: false, lifecycle: 'shared', governanceNeed: false }], masterNecessity: { required: false, rationale: '完整原始范围仅一个交付单元，单变更可完整承接' }, phaseSplitKind: 'none', masterAlternative: { viable: false, summary: '无独立交付治理需要' }, deferrals: [{ itemId: 'i-b', kind: 'optional-vision', trigger: '' }] } })
 
 test('20. flow start fresh：交付范围提示输出 + 普通单目标零交付文件零拦截；verify-drafts --json boundaryViolations=[]', async () => {
   const R = flowRepo('flow-fresh-')
@@ -1194,4 +1196,93 @@ test('27. P0-3 diffDelivery 批准语义字段补齐：items 来源/延期条件
     assert.ok(d.affectedIds.length > 0 || d.affectedChildIds.length > 0, `${label} 影响集合非空`)
   }
   assert.equal(diffDelivery(base, { ...clone(), reassessmentReason: '普通实现文件' }).hasCommitmentChange, false, '非清单字段零触发')
+})
+
+test('28. readProposal 显式增加 architectureAssessment 字段（在场原样透出 / 缺失 null）', () => {
+  const d = mk(); const ctx = ctxFor(d)
+  try {
+    const block = { deliveryUnits: [{ sourceRef: 'src-1', independentValue: true, lifecycle: 'distinct', governanceNeed: true }], masterNecessity: { required: false, rationale: 'x' }, phaseSplitKind: 'delivery', masterAlternative: { viable: false, summary: 'y' }, deferrals: [] }
+    writeProposal(ctx, { mode: 'split-proposal', sourceRefs: [{ id: 'src-1' }], items: [{ id: 'i-a', sourceRef: 'src-1', acceptance: 'A', disposition: 'in-scope' }], architectureAssessment: block })
+    assert.deepEqual(readProposal(ctx.changeDir).architectureAssessment, block)
+    writeProposal(ctx, { mode: 'single-change', sourceRefs: [], items: [] })
+    assert.equal(readProposal(ctx.changeDir).architectureAssessment, null)
+  } finally { rm(d) }
+})
+
+test('29. upsertPendingQuestion 显式写入三留痕字段（shown / summary / cardPresented）且 deliveryStateIssues 返回空数组', async () => {
+  const d = mk(); const ctx = ctxFor(d)
+  try {
+    const { deliveryStateIssues } = await load('src/delivery-boundary.js')
+    const manifest = { project: P, parentId: ctx.parentId, revision: 1, items: [], children: [], dependencies: [], contracts: [] }
+    await upsertPendingQuestion({ changeDir: ctx.changeDir, specBase: ctx.specBase, project: P, changeId: ctx.changeId,
+      question: { questionId: 'q-001', kind: 'delivery-split', stageName: 'brainstorm', stepName: 'x', parentId: ctx.parentId, revision: 1, digest: 'abc', manifest, sourceRefs: [],
+        masterAlternativeShown: true, masterAlternativeSummary: '第二期跨仓适配独立交付', masterAlternativeCardPresented: false } })
+    const pq = readBoundaryLedger(ctx.changeDir).pendingQuestion
+    assert.equal(pq.masterAlternativeShown, true)
+    assert.equal(pq.masterAlternativeSummary, '第二期跨仓适配独立交付')
+    assert.equal(pq.masterAlternativeCardPresented, false)
+    assert.equal(pq.questionId, 'q-001')
+    assert.deepEqual(deliveryStateIssues(readBoundaryLedger(ctx.changeDir)), [])
+  } finally { rm(d) }
+})
+
+test('30. 存量 question 无三留痕字段 → 写入 shown=false / summary=null / cardPresented=null（缺省兜底），账本仍一致', async () => {
+  const d = mk(); const ctx = ctxFor(d)
+  try {
+    const { deliveryStateIssues } = await load('src/delivery-boundary.js')
+    const manifest = { project: P, parentId: ctx.parentId, revision: 1, items: [], children: [], dependencies: [], contracts: [] }
+    await upsertPendingQuestion({ changeDir: ctx.changeDir, specBase: ctx.specBase, project: P, changeId: ctx.changeId,
+      question: { questionId: 'q-002', kind: 'delivery-split', stageName: 'brainstorm', stepName: 'x', parentId: ctx.parentId, revision: 1, digest: 'def', manifest, sourceRefs: [] } })
+    const pq = readBoundaryLedger(ctx.changeDir).pendingQuestion
+    assert.equal(pq.masterAlternativeShown, false)
+    assert.equal(pq.masterAlternativeSummary, null)
+    assert.equal(pq.masterAlternativeCardPresented, null)
+    assert.deepEqual(deliveryStateIssues(readBoundaryLedger(ctx.changeDir)), [])
+  } finally { rm(d) }
+})
+
+test('31. 轻量道统一前门（D-010@v1）：含 deferred 缺证据块 → verify-drafts boundaryViolations 含 architecture_assessment_invalid、flow approve 拒且零写账本', async () => {
+  const R = flowRepo('flow-arch-gate-')
+  try {
+    const cn = '2026-12-14-t5-arch-gate'
+    const r0 = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', FLOW_INPUT])
+    assert.equal(r0.status, 0)
+    const dir = join(R.specBase, 'changes', cn)
+    answerFlowDocs(dir)
+    const p = triageFlowProposal(); delete p.architectureAssessment
+    writeFileSync(join(dir, 'delivery-proposal.json'), JSON.stringify(p))
+    const vd = R.cli(['flow', 'verify-drafts', '--change', cn, '--json'])
+    const j = JSON.parse(vd.stdout)
+    assert.equal(j.passed, false, '缺证据块 verify-drafts 不全过')
+    assert.ok((j.boundaryViolations || []).some((v) => /architecture_assessment_invalid/.test(v)), `boundaryViolations 点名证据块：${JSON.stringify(j.boundaryViolations)}`)
+    const ap = R.cli(['flow', 'approve', '--change', cn, '--user-confirmed'])
+    assert.notEqual(ap.status, 0, 'approve 被前门拦')
+    assert.equal(existsSync(join(dir, 'delivery-boundary.json')), false, '零写账本（recordThinLaneBoundaryOnApprove 未写 thin_approved 基线）')
+  } finally { rm(R.cwd) }
+})
+
+test('32. 轻量道 approve 输出 MASTER 备选（viable=true）+ thin_approved 三留痕字段（D-011@v1 / R-10）', async () => {
+  const R = flowRepo('flow-arch-alt-')
+  try {
+    const cn = '2026-12-14-t5-arch-alt'
+    const r0 = R.cli(['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--input', FLOW_INPUT])
+    assert.equal(r0.status, 0)
+    const dir = join(R.specBase, 'changes', cn)
+    answerFlowDocs(dir)
+    const p = triageFlowProposal()
+    p.architectureAssessment.masterAlternative = { viable: true, summary: '第二期跨仓适配独立交付，可走 MASTER 统一分期' }
+    writeFileSync(join(dir, 'delivery-proposal.json'), JSON.stringify(p))
+    const vd = R.cli(['flow', 'verify-drafts', '--change', cn, '--json'])
+    assert.equal(JSON.parse(vd.stdout).passed, true, `带合法证据块 verify-drafts 通过：${vd.stdout.slice(-300)}`)
+    const ap = R.cli(['flow', 'approve', '--change', cn, '--user-confirmed'])
+    assert.equal(ap.status, 0, `approve 成功：${(ap.stdout + ap.stderr).slice(-300)}`)
+    assert.match(ap.stdout, /MASTER 备选（已评估可行）/, '轻量道 approve 输出含备选块（R-3 gap 闭合）')
+    assert.match(ap.stdout, /第二期跨仓适配独立交付/)
+    const led = readBoundaryLedger(dir)
+    const d = led.decisions.find((x) => x.outcome === 'thin_approved')
+    assert.equal(d.masterAlternativeShown, true, 'thin_approved 记 shown=true')
+    assert.match(d.masterAlternativeSummary, /MASTER 统一分期/)
+    assert.equal(d.masterAlternativeCardPresented, null, 'autopilot/无确认卡 → cardPresented 恒 null')
+    assert.match(d.reason, /channel=user-confirmed/, 'reason 注明 channel')
+  } finally { rm(R.cwd) }
 })

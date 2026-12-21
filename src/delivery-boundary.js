@@ -100,7 +100,8 @@ export function readProposal(changeDir) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) throw new BoundaryError('proposal_file_corrupted', `交付提案顶层非对象：${p}`)
   const arr = (v) => (Array.isArray(v) ? v : [])
   return { mode: j.mode ?? null, sourceRefs: arr(j.sourceRefs), reassessmentReason: j.reassessmentReason ?? null,
-    items: arr(j.items), children: arr(j.children), dependencies: arr(j.dependencies), contracts: arr(j.contracts) }
+    items: arr(j.items), children: arr(j.children), dependencies: arr(j.dependencies), contracts: arr(j.contracts),
+    architectureAssessment: j.architectureAssessment ?? null }
 }
 
 /** 从扁平提案投影 7 字段清单（project/parentId/revision 由 CLI 权威给定，不信任提案自述）。 */
@@ -502,7 +503,10 @@ export async function approveDelivery(parentId, questionId, revision, digest, an
       return { cur, prevHandoff, manifest: null, snapshot: null, pqKind: pq.kind, inFlight: { revision: prevHandoff.revision, digest: prevHandoff.digest } }
     }
     const next = { ...cur, handoff: { status: 'pending_c_apply', revision, digest, approvalRef: null, pendingManifest: manifest, pendingApproval: approval },
-      decisions: [...cur.decisions, { questionId, revision, digest, outcome: 'approved', answerRef, approval, recordedAt: now() }] }
+      decisions: [...cur.decisions, { questionId, revision, digest, outcome: 'approved', answerRef, approval, recordedAt: now(),
+        masterAlternativeShown: pq.masterAlternativeShown === true,
+        masterAlternativeSummary: typeof pq.masterAlternativeSummary === 'string' ? pq.masterAlternativeSummary : null,
+        masterAlternativeCardPresented: typeof pq.masterAlternativeCardPresented === 'boolean' ? pq.masterAlternativeCardPresented : null }] }
     assertDeliveryLedgerConsistency(next, 'approveDelivery:step1')
     writeAtomicSync(ledgerPath(changeDir), JSON.stringify(next, null, 2) + '\n')
     return { cur: next, prevHandoff, manifest, snapshot: identityOf(next), pqKind: pq.kind }
@@ -550,7 +554,10 @@ export async function approveDelivery(parentId, questionId, revision, digest, an
       activeDraft: kept.activeDraft, pendingQuestion: kept.pendingQuestion,
       reassessment,
       handoff: contract.present ? { status: 'submitted_to_master', revision, digest, approvalRef } : { status: 'pending_c_apply', revision, digest, approvalRef: null, pendingManifest: manifest, pendingApproval: approval },
-      revisions: [...cur.revisions, { revision, digest, approvedAt: now(), answerRef }],
+      revisions: [...cur.revisions, { revision, digest, approvedAt: now(), answerRef,
+        masterAlternativeShown: cur.pendingQuestion?.masterAlternativeShown === true,
+        masterAlternativeSummary: typeof cur.pendingQuestion?.masterAlternativeSummary === 'string' ? cur.pendingQuestion.masterAlternativeSummary : null,
+        masterAlternativeCardPresented: typeof cur.pendingQuestion?.masterAlternativeCardPresented === 'boolean' ? cur.pendingQuestion.masterAlternativeCardPresented : null }],
     }
     assertDeliveryLedgerConsistency(next, 'approveDelivery:step3')
     writeAtomicSync(ledgerPath(changeDir), JSON.stringify(next, null, 2) + '\n')
@@ -613,7 +620,10 @@ export function upsertPendingQuestion({ changeDir, specBase, project, changeId, 
       : cur.reassessment
     return { ...cur, mode: question.kind === 'delivery-reassessment' ? cur.mode : 'split-proposal', sourceRefs: question.sourceRefs ?? cur.sourceRefs,
       activeDraft: { manifest: question.manifest, digest: question.digest, revision: question.revision },
-      pendingQuestion: { questionId: question.questionId, kind: question.kind, stageName: question.stageName ?? null, stepName: question.stepName ?? null, project: cur.project, parentId: question.parentId, revision: question.revision, digest: question.digest, createdAt: now() },
+      pendingQuestion: { questionId: question.questionId, kind: question.kind, stageName: question.stageName ?? null, stepName: question.stepName ?? null, project: cur.project, parentId: question.parentId, revision: question.revision, digest: question.digest, createdAt: now(),
+        masterAlternativeShown: question.masterAlternativeShown === true,
+        masterAlternativeSummary: typeof question.masterAlternativeSummary === 'string' ? question.masterAlternativeSummary : null,
+        masterAlternativeCardPresented: typeof question.masterAlternativeCardPresented === 'boolean' ? question.masterAlternativeCardPresented : null },
       reassessment, maxSeenRevision: Math.max(cur.maxSeenRevision, question.revision) }
   } })
 }

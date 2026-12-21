@@ -52,6 +52,7 @@ import { FLOW_STATE_FILE, readFlowState } from './flow-state.js'
 // 静态 import 不引入环；本文件不长出第二套裁决解析（拆分确认统一经完整道 complete.js 的 parseDeliveryDecision）。
 import { readProposal, readBoundaryLedger, detectLegacyMasterConflict, diffDelivery } from './delivery-boundary.js'
 import { validateDeliveryStructure, computeManifestDigest, resolveCanonicalProjectIdentity, readBoundaryFreezeState } from './delivery-canonical.js'
+import { validateArchitectureAssessment, renderMasterAlternative } from './delivery-architecture.js'
 import { withStrictLock } from './delivery-lock.js'
 export { FLOW_STATE_FILE, readFlowState }
 
@@ -1108,6 +1109,10 @@ function flowBoundaryStructureCheck({ changeDir, change, inspect }) {
     const manifest = { project, parentId: change, revision, items: proposal.items ?? [], children: proposal.children ?? [], dependencies: proposal.dependencies ?? [], contracts: proposal.contracts ?? [] }
     const struct = validateDeliveryStructure(manifest, proposal.sourceRefs)
     for (const e of struct.errors) violations.push(`交付提案结构非法（proposal_invalid）：${e}`)
+    // 整体交付架构评估证据块（D-010@v1）：轻量道统一前门校验——:1170 / :1191 两调用点覆盖 start / verify-drafts / approve / autopilot / 收口全部入口；
+    // 无 deferred/cancelled 的提案 validateArchitectureAssessment 返回 ok，violations 零新增（普通单目标零触及）
+    const arch = validateArchitectureAssessment(proposal)
+    for (const e of arch.errors) violations.push(`整体交付架构评估校验失败（architecture_assessment_invalid）：${e}`)
     // 承诺级变动判定复用 task-02 diffDelivery（同一四类口径，禁第二套 stringify 判定）；拒修例外与 stage-contract 校验器同口径：
     // 盘上提案仍是那版被拒绝的草案（最新 rejected_revision 决策摘要 === 实时摘要）→ 已记 pendingRequests 不阻断；拒后再变 → 阻断。
     if (ledger?.baseline && !ledger.pendingQuestion && ledger.reassessment?.status !== 'pending_review') {
@@ -1171,6 +1176,11 @@ async function flowBoundaryGateCheck({ changeDir, change, cwd = null, specBase =
     if (inspect.splitState) r.violations.push(`交付边界拆分态（${inspect.describe}）：轻量道不承载拆分审批——须经完整 brainstorm 的 CLI 专属确认/拒拆，或由用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
     if (inspect.pending) r.violations.push(`交付边界待确认/复评未裁决（pendingQuestion=${inspect.ledger?.pendingQuestion?.questionId ?? '无'}，reassessment=${inspect.ledger?.reassessment?.status ?? 'none'}）——轻量道不消费拆分/修订确认，回完整道受控裁决或 --upgrade-thick`)
     if (inspect.state === 'triage') r.advisories.push('交付取舍（deferred/cancelled）随 flow approve 批准记入 delivery-boundary.json（single-change-with-triage）')
+    // 轻量道 MASTER 备选输出（D-011@v1 / D-002@v1）：证据块 masterAlternative.viable === true 时把备选块并入 triage advisory
+    if (inspect.state === 'triage' && inspect.proposal?.architectureAssessment?.masterAlternative?.viable === true) {
+      const alt = renderMasterAlternative({ masterAlternative: { viable: true, summary: inspect.proposal.architectureAssessment.masterAlternative.summary ?? null } })
+      if (alt) r.advisories.push(alt)
+    }
     if (inspect.state === 'rejected-split') r.advisories.push('用户已明确不拆（single-change-rejected-split）——按单变更继续，评审最低进 L1')
     if (inspect.ledger?.handoff?.status === 'pending_c_apply') r.advisories.push(`修订 r${inspect.ledger.handoff.revision} 已批准但待 C 应用（pending_c_apply）——未建包未生效，轻量道不迁移（归完整道阶段门）`)
     return r
@@ -1196,15 +1206,21 @@ async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, ap
   const digest = computeManifestDigest(manifest)
   const nowStr = new Date().toISOString()
   const mode = inspect.ledger?.mode === 'single-change-rejected-split' ? 'single-change-rejected-split' : 'single-change-with-triage'
+  // 轻量道留痕三态（D-011@v1 / D-010@v1）：shown 取 CLI 是否在 approve 输出渲染备选块（= 证据块 viable === true）；
+  // cardPresented 恒 null（autopilot 无确认卡；审查按 not_shown 口径复核）
+  const thinArch = inspect.proposal?.architectureAssessment
+  const thinShown = thinArch?.masterAlternative?.viable === true
+  const thinSummary = thinShown ? (thinArch.masterAlternative.summary ?? null) : null
   return withStrictLock({ kind: 'boundary', project, key: change, specBase, purpose: 'delivery-boundary' }, () => {
     const cur = readBoundaryLedger(changeDir) || { schemaVersion: 1, project, changeId: change, mode, sourceRefs: [], currentRevision: 0, maxSeenRevision: 0, baseline: null, activeDraft: null, pendingQuestion: null, reassessment: { status: 'none', baseRevision: null, targetRevision: null, digest: null, affectedIds: [], affectedChildIds: [], affectedContracts: [], pendingQuestionId: null, recordedAt: null }, pendingRequests: [], handoff: { status: 'none', revision: null, digest: null, approvalRef: null }, revisions: [], decisions: [] }
     if (cur.baseline) return { skipped: true, reason: 'baseline_exists' }
     const next = { ...cur, project, mode, sourceRefs: inspect.proposal.sourceRefs ?? [], activeDraft: null, pendingQuestion: null,
       baseline: { manifest, digest, revision }, currentRevision: Math.max(cur.currentRevision, revision), maxSeenRevision: Math.max(cur.maxSeenRevision, revision),
       revisions: [...(cur.revisions ?? []), { revision, digest, approvedAt: nowStr, answerRef: `flow approve（channel=${channel}）` }],
-      decisions: [...(cur.decisions ?? []), { questionId: null, revision, digest, outcome: 'thin_approved', answerRef: 'flow approve', reason: `轻量道 spec 批准随批固化单变更取舍映射（by=${approvedBy}，channel=${channel}）`, recordedAt: nowStr }] }
+      decisions: [...(cur.decisions ?? []), { questionId: null, revision, digest, outcome: 'thin_approved', answerRef: 'flow approve', reason: `轻量道 spec 批准随批固化单变更取舍映射（by=${approvedBy}，channel=${channel}）`, recordedAt: nowStr,
+        masterAlternativeShown: thinShown, masterAlternativeSummary: thinSummary, masterAlternativeCardPresented: null }] }
     writeAtomicSync(join(changeDir, 'delivery-boundary.json'), JSON.stringify(next, null, 2) + '\n')
-    return { skipped: false, mode, revision }
+    return { skipped: false, mode, revision, masterAlternativeShown: thinShown, masterAlternativeSummary: thinSummary }
   })
 }
 
@@ -4935,6 +4951,10 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   try {
     const _tb = await recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, approvedBy, channel, cwd })
     if (_tb && !_tb.skipped) console.log(`📋 交付边界：单变更取舍/拒拆映射已随批准记入 delivery-boundary.json（mode=${_tb.mode}，r${_tb.revision}）`)
+    if (_tb && !_tb.skipped && _tb.masterAlternativeShown === true) {
+      const alt = renderMasterAlternative({ masterAlternative: { viable: true, summary: _tb.masterAlternativeSummary } })
+      if (alt) console.log(alt)
+    }
   } catch (e) {
     console.error(`❌ 交付边界账本写入失败（${e.code || e.message}）——批准留痕已写但取舍映射未固化：重跑 flow approve 幂等补写；账本损坏请人工核实`)
     process.exit(1)

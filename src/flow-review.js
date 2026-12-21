@@ -139,8 +139,8 @@ function originalInputLines(originalInput, changeDir) {
   const body = text.length > 2400 ? [text.slice(0, 2400), `…（原文超 2400 字符截断——需全文时 Read ${join(changeDir, 'flow-state.yaml')}）`] : text.split('\n').map((l) => '  ' + l)
   return ['', head, '  （来源通道未核验：用户亲手输入 vs agent 代传 --input 未知——按原文对照，不默认等同完整原话）', ...body]
 }
-const SCOPE_ITEM_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；同时核查 MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过。'
-const SCOPE_ITEM_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；同时核查 MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；原始来源缺失标 cannot_verify，禁止假装通过。'
+const SCOPE_ITEM_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；同时核查 MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过；同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场且覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）；缺口标 gap。'
+const SCOPE_ITEM_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；同时核查 MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；原始来源缺失标 cannot_verify，禁止假装通过；同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）缺则标 gap。'
 
 function budgetLine(budget) {
   if (!budget) return null

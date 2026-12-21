@@ -40,6 +40,10 @@ export const REVIEW_CHECKLISTS = {
     // MASTER 防误触发（D-016@v1）：拆分为默认关闭项，须用户明确要求或同时满足三条件并说明单变更具体问题与拆分收益；
     // 普通复杂/大型/多模块/多验收标准需求应保持单变更完整交付（scale: large / Wave / TaskCard / 上下文分片 / 跨仓 / 批量承载）。
     '**MASTER 防误触发**：拆分提案/建议是否仅在用户明确要求或同时满足三条件（存在多个具有独立价值且可分别验收的交付结果；存在分别交付、验收、发布、归档、回滚或独立治理的真实需要；单变更 + Wave/批量/跨仓机制无法合理满足交付治理需要）时提出，并说明保持单变更会产生的具体问题与拆分获得的实际收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分应标 gap；多验收标准/多项需求/多个实现模块可单变更完整承接，范围保全、范围取舍、规模判断与 MASTER 拆分不得混为一谈；普通单变更不得新增必填长表/必调命令/额外确认轮次或要求用户主动声明「不拆分」',
+    // 延期绕过 MASTER 评估（2026-12-21-master-delivery-boundary-routing / D-001@v2、D-006@v1、D-012@v1）：第三方向——
+    // 防 Agent 先把后续期登记 deferred 再只对 in-scope 子集评三条件；对照用户原始来源复核证据块语义真伪
+    // （交付单元覆盖 / rationale 对象 / kind 与用户原话一致 / viable 双向复核）。
+    '**延期绕过 MASTER 评估**：对照上方「用户原始需求来源」核查——存在 deferred/cancelled 项时 architectureAssessment 是否在场且 deliveryUnits 覆盖全部原始项；masterNecessity.required=false 的 rationale 是否对全部交付单元评估（而非仅 in-scope 子集）；deferrals[].kind 是否与用户原话一致（承诺后续交付不得标 optional-vision 或 excluded）；masterAlternative.viable 双向复核——true 须已在确认卡展示备选，false 须属实（summary 所写不可行原因对照原始来源成立）；分期表述（分三期 / 先做第一期 / 后面再做 / 单独立项）不得作为拒绝 MASTER 的依据；任一缺口标 gap',
   ],
   plan: [
     'task 编号与 Wave checkbox 格式正确，execute 依赖此格式解析任务',

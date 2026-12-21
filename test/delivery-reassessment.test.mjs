@@ -26,7 +26,8 @@ const db = await load('src/delivery-boundary.js')
 const { readBoundaryFreezeState, computeManifestDigest } = await load('src/delivery-canonical.js')
 const { validateDeliveryBoundarySync, runValidators, getContract } = await load('src/stage-contract.js')
 const { runBoundaryStageGate } = await load('src/run/gates.js')
-const { ensureDeliveryPendingQuestion, consumeDeliveryAnswer, deliveryControlledOptions } = await load('src/run/complete.js')
+const { ensureDeliveryPendingQuestion, consumeDeliveryAnswer, deliveryControlledOptions, interceptDeliveryConfirmation } = await load('src/run/complete.js')
+const { renderDeliveryBoundaryBlock } = await load('src/run/prompt.js')
 
 function mk() { return mkdtempSync(join(tmpdir(), 'dra-')) }
 function rm(d) { try { rmSync(d, { recursive: true, force: true }) } catch { /* ignore */ } }
@@ -342,7 +343,8 @@ test('8. 盲测 s08 回归：基线后承诺级变动（deferred→in-scope，�
     // 首版用 triage 形态：一项 in-scope 一项 deferred（assessDelivery 判 requiresUserConfirmation=true）
     writeProposal(ctx, { mode: 'single-change-with-triage', sourceRefs: [{ id: 'A0', text: '统一日志格式' }, { id: 'B0', text: '审计日志落库' }],
       items: [{ id: 'i-a0', sourceRef: 'A0', acceptance: '格式统一', disposition: 'in-scope' }, { id: 'i-b0', sourceRef: 'B0', acceptance: '落库可查', disposition: 'deferred', deferTargetOrReviewCondition: '下一迭代复查' }],
-      children: [], dependencies: [], contracts: [] })
+      children: [], dependencies: [], contracts: [],
+      architectureAssessment: { deliveryUnits: [{ sourceRef: 'A0', independentValue: false, lifecycle: 'shared', governanceNeed: false }, { sourceRef: 'B0', independentValue: false, lifecycle: 'shared', governanceNeed: false }], masterNecessity: { required: false, rationale: '单变更可完整承接' }, phaseSplitKind: 'none', masterAlternative: { viable: false, summary: '无独立交付治理需要' }, deferrals: [{ itemId: 'i-b0', kind: 'optional-vision', trigger: '' }] } })
     const q1 = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
     assert.equal(q1.question.kind, 'delivery-split')
     const { project: _omit, ...ctxNoP } = ctx
@@ -590,4 +592,189 @@ test('16. 同步 validator 项目身份直测：账本/提案复制到不同项�
     const v = validateDeliveryBoundarySync(dY, ctxY.changeId, { specRoot: ctxY.specBase, stageName: 'execute' })
     assert.equal(v.ok, false); assert.ok(v.errors.some((e) => e.startsWith('project_identity_mismatch')), `validator 点名身份失配：${JSON.stringify(v.errors)}`)
   } finally { rm(dX); rm(dY) }
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// 2026-12-21-master-delivery-boundary-routing task-02（FR-02 / FR-03 / D-009@v1 / D-011@v1）
+// 证据块三处校验共用 + 留痕三态持久化 + renderDeliveryBoundaryBlock 直测
+// ════════════════════════════════════════════════════════════════════════════
+function triageWithEvidence(over = {}) {
+  return {
+    mode: 'single-change-with-triage',
+    sourceRefs: [{ id: 'A0', text: '核心能力' }, { id: 'A8', text: '跨仓适配' }],
+    items: [
+      { id: 'i-0', sourceRef: 'A0', acceptance: '核心可用', disposition: 'in-scope' },
+      { id: 'i-8', sourceRef: 'A8', acceptance: '跨仓适配', disposition: 'deferred', deferTargetOrReviewCondition: '第一期归档后立项' },
+    ],
+    children: [], dependencies: [], contracts: [],
+    architectureAssessment: {
+      deliveryUnits: [
+        { sourceRef: 'A0', independentValue: false, lifecycle: 'shared', governanceNeed: false },
+        { sourceRef: 'A8', independentValue: true, lifecycle: 'distinct', governanceNeed: true },
+      ],
+      masterNecessity: { required: false, rationale: '核心单变更可承接；后续适配另期独立交付但本轮选择延期' },
+      phaseSplitKind: 'delivery',
+      masterAlternative: { viable: false, summary: '本轮无 MASTER 统一管理必要' },
+      deferrals: [{ itemId: 'i-8', kind: 'committed-followup', trigger: '第一期归档后立项' }],
+    },
+    ...over,
+  }
+}
+function triageWithViable(over = {}) {
+  const p = triageWithEvidence(over)
+  p.architectureAssessment = { ...p.architectureAssessment, masterAlternative: { viable: true, summary: '第二期跨仓适配独立交付价值独立，可走 MASTER 统一分期' } }
+  return p
+}
+
+test('17. ① 首次挂起前校验（D-009@v1）：缺证据块 → proposal_invalid 不挂起、零写盘', async () => {
+  const d = mk(); const ctx = ctxFor(d)
+  try {
+    const p = triageWithEvidence(); delete p.architectureAssessment
+    writeProposal(ctx, p)
+    await assert.rejects(
+      () => ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd }),
+      (e) => e.code === 'proposal_invalid' && /architecture_assessment_missing/.test(e.message + JSON.stringify(e.issues || [])),
+    )
+    assert.equal(existsSync(join(ctx.changeDir, 'delivery-boundary.json')), false, '校验失败零写账本')
+  } finally { rm(d) }
+})
+
+test('18. ② 摘要刷新前校验（D-009@v1）：确认期间提案改成缺块版本 → 不刷新 pendingQuestion（不产生新受控选项）', async () => {
+  const d = mk(); const ctx = ctxFor(d)
+  try {
+    writeProposal(ctx, triageWithEvidence())
+    const { question } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
+    assert.equal(question.masterAlternativeShown, false, 'viable=false → shown false')
+    // 确认期间改提案：改为含 deferred 但无证据块（manifest 变更 → digest 变）
+    const changed = triageWithEvidence({ items: [...triageWithEvidence().items, { id: 'i-9', sourceRef: 'A8', acceptance: '追加', disposition: 'in-scope' }] })
+    delete changed.architectureAssessment
+    writeProposal(ctx, changed)
+    const r = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '不拆' }))
+    assert.equal(r.blocked, true); assert.equal(r.reason, 'proposal_invalid')
+    const L = readLedger(ctx)
+    assert.equal(L.pendingQuestion.digest, question.digest, 'pendingQuestion 未刷新（旧 digest 保持）')
+    assert.equal(L.baseline, null, '未批准、账本零写入')
+  } finally { rm(d) }
+})
+
+test('19. ③ 批准前实时复核（D-009@v1）：digest 匹配 + 合法 approve token，但盘上提案缺证据块 → blocked 不批准', async () => {
+  const d = mk(); const ctx = ctxFor(d)
+  try {
+    writeProposal(ctx, triageWithEvidence())
+    const { question } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
+    // 删 architectureAssessment：不在 manifest 7 字段摘要内 → digest 不变，但证据块已缺（② 不触发）
+    const p2 = triageWithEvidence(); delete p2.architectureAssessment
+    writeProposal(ctx, p2)
+    const token = deliveryControlledOptions(question)[0]
+    const r = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: token }))
+    assert.equal(r.blocked, true); assert.equal(r.reason, 'proposal_invalid')
+    assert.equal(readLedger(ctx).baseline, null, '未批准、账本零写入')
+  } finally { rm(d) }
+})
+
+test('20. 三条零触发路径不调用证据块校验（D-004@v1）：baseline 无承诺级变动 / 无 baseline 无需确认 / isRejectedDraft', async () => {
+  const d = mk(); const ctx = ctxFor(d); const c = fakeMaster()
+  try {
+    // (a) baseline 存在且无承诺级变动：批准后删证据块（manifest 不变）→ ensure 返回 question null 不抛错
+    writeProposal(ctx, triageWithEvidence())
+    const { question } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
+    const { project: _p1, ...ctxNoP } = ctx
+    const r1 = await silence(async () => db.approveDelivery(ctx.changeId, question.questionId, question.revision, question.digest, '确认拆分', { ...ctxNoP, masterSubmitter: c.submitter }))
+    assert.equal(r1.ok, true, '首版批准成功（合法证据块）')
+    const pNoBlock = triageWithEvidence(); delete pNoBlock.architectureAssessment
+    writeProposal(ctx, pNoBlock)
+    const r2 = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
+    assert.equal(r2.question, null, '(a) baseline 无承诺级变动 → 零触发不调校验')
+  } finally { rm(d) }
+  // (b) 无 baseline 且 requiresUserConfirmation=false：全 in-scope 带非法块在场 → 仍不走校验
+  const dB = mk(); const ctxB = ctxFor(dB)
+  try {
+    writeProposal(ctxB, { mode: 'single-change', sourceRefs: [{ id: 'A0' }], items: [{ id: 'i-0', sourceRef: 'A0', acceptance: 'a', disposition: 'in-scope' }], children: [], dependencies: [], contracts: [],
+      architectureAssessment: { deliveryUnits: [], masterNecessity: { required: false, rationale: '' }, phaseSplitKind: 'bogus', masterAlternative: { viable: false, summary: '' }, deferrals: [] } })
+    const r = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctxB.changeId, specBase: ctxB.specBase, cwd: ctxB.cwd })
+    assert.equal(r.question, null, '(b) 无 baseline 无需确认 → 零触发不调校验')
+  } finally { rm(dB) }
+  // (c) isRejectedDraft：复评被拒后盘上提案仍是那版被拒草案 → 不重复挂起不调校验
+  const dC = mk(); const ctxC = ctxFor(dC); const c2 = fakeMaster()
+  try {
+    writeProposal(ctxC, triageWithEvidence())
+    const { question } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctxC.changeId, specBase: ctxC.specBase, cwd: ctxC.cwd })
+    const { project: _p2, ...ctxNoP2 } = ctxC
+    await silence(async () => db.approveDelivery(ctxC.changeId, question.questionId, question.revision, question.digest, '确认拆分', { ...ctxNoP2, masterSubmitter: c2.submitter }))
+    // 承诺级变动 → 复评问题
+    const moved = triageWithEvidence({ items: [
+      { id: 'i-0', sourceRef: 'A0', acceptance: '核心可用', disposition: 'in-scope' },
+      { id: 'i-8', sourceRef: 'A8', acceptance: '跨仓适配改验收', disposition: 'deferred', deferTargetOrReviewCondition: '第一期归档后立项' },
+    ] })
+    writeProposal(ctxC, moved)
+    const q2 = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctxC.changeId, specBase: ctxC.specBase, cwd: ctxC.cwd })
+    assert.equal(q2.question.kind, 'delivery-reassessment')
+    await db.recordRejectedRevision({ changeDir: ctxC.changeDir, specBase: ctxC.specBase, project: readLedger(ctxC).project, changeId: ctxC.changeId, reason: '拒绝修订', answerRef: '拒绝修订' })
+    // 被拒后删证据块（manifest/digest 不变 → 仍是那版被拒草案）→ ensure 零触发不抛错
+    const movedNoBlock = JSON.parse(JSON.stringify(moved)); delete movedNoBlock.architectureAssessment
+    writeProposal(ctxC, movedNoBlock)
+    const r3 = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctxC.changeId, specBase: ctxC.specBase, cwd: ctxC.cwd })
+    assert.equal(r3.question, null, '(c) isRejectedDraft → 零触发不调校验')
+  } finally { rm(dC) }
+})
+
+test('21. 承诺级变动复评缺证据块 → 抛 proposal_invalid 不挂起（D-009@v1 ① 对复评路径同样生效）', async () => {
+  const d = mk(); const ctx = ctxFor(d); const c = fakeMaster()
+  try {
+    writeProposal(ctx, triageWithEvidence())
+    const { question } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
+    const { project: _p, ...ctxNoP } = ctx
+    await silence(async () => db.approveDelivery(ctx.changeId, question.questionId, question.revision, question.digest, '确认拆分', { ...ctxNoP, masterSubmitter: c.submitter }))
+    const changed = triageWithEvidence({ items: [
+      { id: 'i-0', sourceRef: 'A0', acceptance: '核心可用', disposition: 'in-scope' },
+      { id: 'i-8', sourceRef: 'A8', acceptance: '改了验收（承诺级变动）', disposition: 'deferred', deferTargetOrReviewCondition: '第一期归档后立项' },
+    ] })
+    delete changed.architectureAssessment
+    writeProposal(ctx, changed)
+    await assert.rejects(
+      () => ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd }),
+      (e) => e.code === 'proposal_invalid' && /architecture_assessment_missing/.test(e.message + JSON.stringify(e.issues || [])),
+    )
+    assert.equal(readLedger(ctx).pendingQuestion, null, '复评问题未挂起')
+  } finally { rm(d) }
+})
+
+test('22. 留痕三态持久化（D-011@v1）：批准后 decisions / revisions 条目含三字段且 pendingQuestion 已清除；renderDeliveryBoundaryBlock export 两态直测', async () => {
+  const d = mk(); const ctx = ctxFor(d); const c = fakeMaster()
+  try {
+    writeProposal(ctx, triageWithViable())
+    const { question } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
+    assert.equal(question.masterAlternativeShown, true, 'viable=true → shown true')
+    assert.match(question.masterAlternativeSummary, /MASTER 统一分期/)
+    // renderDeliveryBoundaryBlock export 直测：shown=true 输出含标题与指引
+    const blk = await renderDeliveryBoundaryBlock({ changeName: ctx.changeId, cwd: ctx.cwd, stageName: 'brainstorm', stepName: 's' })
+    assert.match(blk.text, /MASTER 备选（已评估可行）/)
+    assert.match(blk.text, /split-proposal/)
+    assert.match(blk.text, /重新确认/)
+    assert.equal(blk.boundHere, true)
+    // 批准
+    const { project: _p, ...ctxNoP } = ctx
+    const r = await silence(async () => db.approveDelivery(ctx.changeId, question.questionId, question.revision, question.digest, '确认拆分', { ...ctxNoP, masterSubmitter: c.submitter }))
+    assert.equal(r.ok, true, '批准成功')
+    const L = readLedger(ctx)
+    const appr = L.decisions.filter((x) => x.outcome === 'approved').pop()
+    assert.equal(appr.masterAlternativeShown, true); assert.match(appr.masterAlternativeSummary, /MASTER 统一分期/); assert.equal(appr.masterAlternativeCardPresented, null)
+    const rev = L.revisions[L.revisions.length - 1]
+    assert.equal(rev.masterAlternativeShown, true); assert.match(rev.masterAlternativeSummary, /MASTER 统一分期/); assert.equal(rev.masterAlternativeCardPresented, null)
+    assert.equal(L.pendingQuestion, null, 'pendingQuestion 已清除（留痕仍可从 decisions / revisions 回答）')
+  } finally { rm(d) }
+  // viable=false → 挂起输出零备选块；存量无字段 → 零输出
+  const d2 = mk(); const ctx2 = ctxFor(d2)
+  try {
+    writeProposal(ctx2, triageWithEvidence())
+    await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd })
+    const blk2 = await renderDeliveryBoundaryBlock({ changeName: ctx2.changeId, cwd: ctx2.cwd, stageName: 'brainstorm', stepName: 's' })
+    assert.equal(/MASTER 备选/.test(blk2.text), false, 'viable=false → 零备选块')
+    // 存量 pendingQuestion 无三字段（直接抹掉字段模拟旧账本）
+    const L = readLedger(ctx2); const pq = { ...L.pendingQuestion }
+    delete pq.masterAlternativeShown; delete pq.masterAlternativeSummary; delete pq.masterAlternativeCardPresented
+    writeFileSync(join(ctx2.changeDir, 'delivery-boundary.json'), JSON.stringify({ ...L, pendingQuestion: pq }))
+    const blk3 = await renderDeliveryBoundaryBlock({ changeName: ctx2.changeId, cwd: ctx2.cwd, stageName: 'brainstorm', stepName: 's' })
+    assert.equal(/MASTER 备选/.test(blk3.text), false, '存量无字段 → 零输出')
+  } finally { rm(d2) }
 })
