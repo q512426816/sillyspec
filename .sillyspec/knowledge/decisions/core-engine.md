@@ -1571,3 +1571,12 @@ supersedes：D-012@v2
 理由：①renderExample 的 # knowledge: 段补 # mint_scheme: numeric 示例行（含 knowledge 首段 + mint_scheme 末段 token），config-schema 套件回绿；②detectMergeDriverRegistered 对「未启用知识库面」的仓（无 .sillyspec/knowledge、无 merge=sillyspec-* 规则、无 merge.sillyspec-*.driver 配置三者皆无）跳过不告警（pass:true, skipped:true），有知识库面或已有任一配置/规则才做三查并给 setup 指引——保护全新/临时仓 doctor exit 0 契约；merge-driver-install 测试医生用例补建 .sillyspec/knowledge 并加 fresh git 仓 skip 断言；③file-lifecycle.md 正文补「知识库多机协作文件与子命令」节（.gitattributes / merge driver 退出码 / doctor 三查 / mint_scheme / 三新子命令）。
 故障面：已有 .sillyspec/knowledge 但从未运行 setup 的仓仍报 WARNING（预期——正是需 setup 指引的目标仓）；全员未装且无 knowledge 的仓 doctor 保持退出 0（原契约）
 退役判据：若 doctor 退出码契约改为 warning 也退 1（全仓级变更），本跳过口径重审
+
+## D-core-engine-127@v1 2026-12-21-master-joint-gate-zero-children——联验报告契约的三处口径互斥是死锁根因：`parseJointAcceptanceReport`（`src/master-status.js`）要求 `child
+状态：implemented
+变更：2026-12-21-master-joint-gate-zero-children
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-21-master-joint-gate-zero-children/design.md
+文件：docs/sillyspec/file-lifecycle.md, src/master-status.js, test/_master-test-helpers.mjs, test/master-evidence.test.mjs
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+理由：联验报告契约的三处口径互斥是死锁根因：`parseJointAcceptanceReport`（`src/master-status.js`）要求 `children` 为**非空**数组，`jointReportBindingIssues` 对零必需子包的父包又把任何子包条目判 `children_extra`，而缺报告时打印的 `jointReportBindingTemplate` 对零子包父包渲染裸 `children:`（YAML null）——single-change-with-triage 父包无论怎么写报告都过不了 `collectJointOnExecuteDone`。 修法只放开「空数组」这一个形态，不动绑定语义：① 解析侧 `children` 须为数组，`[]` 合法，null / 非数组仍拒（须显式写出）；条目结构校验不变。② 模板对零必需子包输出 `children: []`，照抄即可通过（非零子包父包仍逐条列出 childId/deliveryRoundId）。③ 绑定侧不改：必需子包缺失 → `children_missing`，多余条目 → `children_extra`——即零子包父包伪造子包仍被拒，有子包父包漏写仍被拒；`computeJointVerdict` / `verifyJointBeforeArchive` 对 `required=0` 的计数与四元组核验本就成立，零改动。测试助手 `jointReportMd` 同步支持空列表，契约文档 `docs/sillyspec/file-lifecycle.md` 联验报告条目补「零子包父包为 `children: []`」。

@@ -720,3 +720,12 @@ supersedes：D-004@v3
 锚点：src/verify-postcheck.js:1446-1469（buildExemptPats/matchExemptLine：anchored 对 trimmed 整行 regex）；.sillyspec/.runtime/logs/r10x-attribution.log（干净树 1/7 红）；.sillyspec/.runtime/logs/r10x-archive-render.log（未豁免失败行 ! not ok 160）；git show --stat c7b9d8bd
 最近确认：b20bccab
 理由：我的判断（2026-12-20，归档前归属判别）：① 非本变更引入——本变更零 src、测试文件尚未落 main；干净 HEAD 树@c7b9d8bd（临时 detached worktree + junction node_modules，用后已摘并 remove）单跑该文件仍红 1/7，红由他侧提交 c7b9d8bd（改 src/review-dispatch.js 与该测试 +36 行）自身引入；实测门把它拖进面是 deps import 推断。② 他侧豁免未生效原因：verify-postcheck matchExemptLine 对 trim 后整行跑锚定正则，deps(auto-js) 批 spec reporter 失败行为 ! not ok 160 - …（行首 ! ），^not ok 不命中——锚定式对 spec reporter 输出形态全部失效（工具坑：锚定式应兼容可选 !  前缀，或 deps 批改 TAP reporter；登记知识通道待单独立项）。③ 处置：local.yaml known_failures 追加裸子串 ⑤ e2e 键未配置：评审缺席分支与改前一致（includes 匹配，兼容两种 reporter；完整用例名足够具体不吞真失败），带归因注释与复核条件（上游修复后与他侧那条同退）。
+
+## D-unmapped-567@v1 联验报告 children 允许空数组（零子包父包），不跳过联验门也不伪造占位子包
+状态：implemented
+变更：2026-12-21-master-joint-gate-zero-children
+原编号：D-001@v1
+锚点：src/master-status.js:861
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+理由：只放开解析侧的空数组形态（children 须为数组，[] 合法，null/非数组仍拒）并让模板对零子包输出 children: []；绑定侧 children_missing/children_extra/children_duplicate 规则零改动，父包仍须有绑定吻合的结构化报告才 accepted。
+复潮条件：联验报告契约改为非 children 列表形态（如按 manifest items 绑定）时重审
