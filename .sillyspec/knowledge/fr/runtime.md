@@ -3106,3 +3106,79 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-12-01-archive-epilogue-doctracking
   status: active
+
+## FR-runtime-180 src/run/gates.js runStageCompletionGates 影子披露行首行 ℹ️ 改 📣 且保留「影子审查已派发：mission ${…} / worker ${…}」子串（主仓 review-tool-anchor.ts 锚定正则与 test/shadow-dispatch-form.test.mjs 第 4 节既有断言零改动仍绿）；追加第二行转述指令，含「必须原样转述给用户」、「系统通知·外派任务」、「不必主动轮询」字样
+变更：2026-12-21-shadow-dispatch-disclosure-banner
+状态：active
+摘要：S0/S1 轻档收口影子派发成功
+全文：.sillyspec/changes/archive/2026-12-21-shadow-dispatch-disclosure-banner/requirements.md#FR-01
+最近确认：281bd93d454e891df6538caebd8405c3711af1bb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-shadow-dispatch-disclosure-banner:flow:测试绑定FR-01
+  tests: test/shadow-dispatch-form.test.mjs「4. 披露行格式锚定」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-shadow-dispatch-disclosure-banner
+  status: active
+
+## FR-runtime-181 test/shadow-dispatch-form.test.mjs 第 4 节新增源码断言：披露行以 📣 开头、含转述指令三要素、不含旧 ℹ️ 开头
+变更：2026-12-21-shadow-dispatch-disclosure-banner
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-shadow-dispatch-disclosure-banner/requirements.md#FR-02
+最近确认：281bd93d454e891df6538caebd8405c3711af1bb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-shadow-dispatch-disclosure-banner:flow:测试绑定FR-02
+  tests: test/shadow-dispatch-form.test.mjs「4. 披露行格式锚定：新增 📣 开头与转述三要素断言」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-shadow-dispatch-disclosure-banner
+  status: active
+
+## FR-runtime-182 test/shadow-dispatch-form.test.mjs 与 test/review-dispatch-origin-session.test.mjs 全绿
+变更：2026-12-21-shadow-dispatch-disclosure-banner
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-shadow-dispatch-disclosure-banner/requirements.md#FR-03
+最近确认：281bd93d454e891df6538caebd8405c3711af1bb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-shadow-dispatch-disclosure-banner:flow:测试绑定FR-03
+  tests: test/review-dispatch-origin-session.test.mjs「全文件回归」 | test/shadow-dispatch-form.test.mjs「全文件回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-shadow-dispatch-disclosure-banner
+  status: active
+
+## FR-runtime-183 派发失败/跳过路径（skipped / ok=false）零输出零变化
+变更：2026-12-21-shadow-dispatch-disclosure-banner
+状态：active
+摘要：免评审形态 / 平台不可用 / 已有在途影子
+全文：.sillyspec/changes/archive/2026-12-21-shadow-dispatch-disclosure-banner/requirements.md#FR-04
+最近确认：281bd93d454e891df6538caebd8405c3711af1bb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-shadow-dispatch-disclosure-banner:flow:测试绑定FR-04
+  tests: test/shadow-dispatch-form.test.mjs「1. FR-01 形态免评审 skip」 | test/shadow-dispatch-form.test.mjs「2. FR-03 既有 skip 文案逐字不漂移」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-shadow-dispatch-disclosure-banner
+  status: active

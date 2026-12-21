@@ -759,3 +759,12 @@ supersedes：D-007@v1
 理由：否。dispatchShadowReview create 复用 originAnchorFromEnv('review')：env SILLYHUB_SESSION_ID 非空即向 createMission 传 originSessionId/originKind='review'，objective 加「[影子审查] 」前缀；两处披露行（gates.js 影子行 / 薄道 inline 行）改成主仓 review-tool-anchor.ts 锚定正则可匹配的「已派发：mission <uuid>」形态。平台仓零改动（kind 复用 review）。用户 2026-12-20 裁决。
 supersedes：2026-11-13-review-dispatch-origin-session FR-06
 复潮条件：若影子审查对照期结束（local.yaml ceremony.shadow 关闭为默认）或平台新增 shadow-review kind 需要打标签区分，重审本决策的 objective 前缀方案。
+
+## D-runtime-046@v1 2026-12-21-shadow-dispatch-disclosure-banner——只改 `src/run/gates.js` `runStageCompletionGates` 影子披露一处：首行 `ℹ️` → `📣` 并原样保留「影子审查
+状态：implemented
+变更：2026-12-21-shadow-dispatch-disclosure-banner
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-21-shadow-dispatch-disclosure-banner/design.md
+文件：src/run/gates.js, test/shadow-dispatch-form.test.mjs
+最近确认：281bd93d454e891df6538caebd8405c3711af1bb
+理由：只改 `src/run/gates.js` `runStageCompletionGates` 影子披露一处：首行 `ℹ️` → `📣` 并原样保留「影子审查已派发：mission ${…} / worker ${…}」子串（跨仓锚定契约——主仓前端按 tool result 文本内嵌卡片，第 4 节三条源码断言不动），追加第二行对 agent 的转述指令（「必须原样转述给用户」+ 完成时会有「系统通知·外派任务」注入 + 不必主动轮询）。另在 `test/shadow-dispatch-form.test.mjs` 第 4 节加三条源码断言。 选这个方案而不是把指令尾接到「下一步 prompt」：下一步渲染在 complete.js（阶段切换/瘦会话横幅等多分支），侵入面大；`📣 变更身份（必须原样转述给用户…）` 是本 CLI 既有惯例，主会话 AI 对该措辞遵从度高，同等强度放在同一输出尾部成本最低。转述指令里预告完成通知（平台仓 2026-12-21-external-mission-done-notify 已实现），让 AI 知道「会有推送、不必轮询」，与 shadow 派发「fire-and-forget」形态自洽。
