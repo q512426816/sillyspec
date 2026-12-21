@@ -729,3 +729,388 @@ supersedes：D-004@v3
 最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
 理由：只放开解析侧的空数组形态（children 须为数组，[] 合法，null/非数组仍拒）并让模板对零子包输出 children: []；绑定侧 children_missing/children_extra/children_duplicate 规则零改动，父包仍须有绑定吻合的结构化报告才 accepted。
 复潮条件：联验报告契约改为非 children 列表形态（如按 manifest items 绑定）时重审
+
+## D-unmapped-568@v1 cancel-child 终态=roundState 新增第四态 `cancelled`（终态冻结，不复用 invalidated）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-001@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：用户裁决（2026-12-18 AskUserQuestion）：选 **A 新增第四态 `cancelled`**。取消=终态冻结：轮次失效（`roundState='cancelled'`，`deliveryRoundId` 保留供历史追溯但不可用于 apply/联验）+ 禁止再推进/收编/apply + 集成记录按轮次失效 + 下游依赖准入阻断 + 联验复核轮次判失效。不复用 `invalidated`：返修失效语义是「解冻允许重开」，与取消相反。
+故障面：旧版本 CLI 读到 `cancelled` 轮次 → `readOwnershipFrom` 白名单外判 `invalid_roundState`（src/master-status.js:63）即 ownership 不可用——跨版本混跑时旧 CLI 对已取消子包 fail-closed（可接受，方向安全）；需在 design 兼容策略写明。
+退役判据：若 MASTER 取消语义后续被「删除子包目录 + 父清单修订」形态取代，本态随之退役。
+
+## D-unmapped-569@v1 revert-child 原语=集成分支上对该子包 integrated commit 的 plumbing 反向合并，保留兄弟交付，冲突 fail-closed
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-002@v1
+锚点：src/master-manifest.js:738
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实）：`master branch revert-child --change <父包> --child <id> [--repo <key>] --expect-tip <sha> [--json]`——锁内读账本 `branches[repo].integrated[]` 取该 childId 当前轮次记录的 `commit`；以 `git merge-tree --write-tree --merge-base=<commit> <tip> <commit>^1` 做对象库反向合并（T2 plumbing 风格，主仓 index/工作区零触碰，src/master-branch-ops.js:139-167 先例）；无冲突 → commit-tree 单父提交（parent=tip）→ update-ref CAS 推进集成分支；兄弟提交原样保留（反向合并只撤销该子包引入的变更）。冲突（兄弟改了同一文件同一区域）→ fail-closed 返回 `revert_child_conflict` + 冲突文件清单，不推进 ref、不写账本。依赖处置：不按依赖图静态拦截（依赖边只声明 execute 阶段顺序，不表达内容耦合），回执列出「依赖该子包的下游已集成子包」作 advisory，共享文件冲突由 merge-tree 实际判定。前置拒绝：`lastMerge.status==='merged'`（已合入 main）→ `revert_child_requires_revert_merge` 指路 revert-merge（集成分支回退对 main 无效）；无 integrated 记录 → `revert_child_not_integrated`；子包 roundState 非 delivered/非 cancelled（已 cancelled 的仍允许回退其历史集成）→ 按记录存在判定。账本：integrated[] 条目移除并写 `reverted: { at, from: <commit>, priorRounds, to: <反向commit> }` 到 `branches[repo].revertedChild[]`（新增数组，历史留痕）；`child-reverted` history 事件在**主仓锁释放后**经 `appendMasterHistoryEvent` 追加（它自取同 lockPath 的 master 锁 src/master-manifest.js:738，嵌套锁内调用必触 checkOrder 同键重入 src/delivery-lock.js:230-233——A 视角增量复审 F-A1）。**多轮次链式回退**（A 视角审查补全）：apply 对同 childId 是 upsert 覆盖（src/worktree-target-apply.js:266-268），子包返修后第二轮 apply 只替换 integrated 条目——apply upsert 时把被替换条目的 `{deliveryRoundId, commit, at}` 压入新条目 `priorRounds[]`；revert-child 对「当前 commit + priorRounds[]（从新到旧）」逐个 merge-tree 反向合并（每步以当前结果为 parent），全部成功才单提交 commit-tree + CAS；任一冲突零写；`syncMain` 重映射循环（src/master-branch-ops.js:357-365）同步覆盖 `priorRounds[].commit`（否则 sync-main 后旧轮次失祖不可回退——A 视角 Q-A1）；命中 `empty:true` 空提交映射（src/master-branch-ops.js:207-212，映射值不承载该子包内容）时给条目打标 `replayEmpty:true`，revert-child 对打标条目以 `revert_child_replay_empty` fail-closed 拒绝（否则会静默撤销他人提交——A 视角第三轮 Q-A2）。
+故障面：sync-main 线性重放后 integrated[].commit 被 syncMain 重映射（src/master-branch-ops.js:357-365）——revert-child 读的是重映射后的当前 commit，与 tip 祖先关系一致；若记录 commit 已不是 tip 祖先（账本漂移）→ fail-closed `revert_child_commit_not_ancestor`。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-570@v1 `master status --json` children[] 透传 `required`，与 inspectMaster/checkAdmission 同源
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-003@v1
+锚点：src/master-cli.js:413
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实）：`buildMasterSnapshot` children 投影增加 `required: c.required`（来源 `inspectChild` 的 `required: child.required !== false`），零行为变化（checkAdmission / computeJointVerdict / acceptJoint 已按该字段过滤，只是投影漏透传）。同步在 `buildMasterSnapshot` 函数头契约注释（src/master-cli.js:413「契约 master-status-json v1」）标注 v1 增量字段 `children[].required`（向后兼容：新增字段不破坏旧消费方；B 视角审查补全——文件清单 master-cli.js 行已承接）。
+退役判据：字段一旦发布不可删除（契约向后兼容）。
+
+## D-unmapped-571@v1 apply --target-branch 零交付四分类——已集成 / 合法空交付 / 证据不足 / 异常空 patch，禁止仅凭零 diff 写 integrated
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-004@v1
+锚点：src/worktree-target-apply.js:223
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实 + 隔离仓实测）：锁内先判 `integrated[]` 同 (childId, deliveryRoundId) 记录在场且 commit 为 tip 祖先 → `noop_already_integrated`（幂等 ok，不进 git）。否则按交付面判定四分类：① `noop_empty_delivery`（合法空交付）= worktree 相对 deliverableBase 零交付面变更 **∧** 子包 design 文件变更清单声明为空（或全部为 `.sillyspec/` 内非交付物）∧ 子包 close-receipt/change-patch 证据在场 → 写 integrated[] 带 `empty: true` 标志（集成事实成立但无代码）；② `noop_no_evidence`（证据不足）= 零 diff 但清单声明有变更 / 清单不可读 / 证据缺失 → `ok:false` + 错误码 `zero_diff_no_evidence`，不写 integrated；③ `error_empty_patch_anomaly` = changedFiles 非空但 `buildWorktreePatch` 产出空 → `ok:false` + `empty_patch_anomaly`，不写 integrated（现状 src/worktree-target-apply.js:223 返回 ok:true 是假成功）。口径说明（B 视角审查）：`noop_no_evidence` / `error_empty_patch_anomaly` 是分类叙述名，回执以 `error` 码表达（`zero_diff_no_evidence` / `empty_patch_anomaly`）；`noop` 字段枚举仅 `already_integrated | empty_delivery | recovered_ledger` 三值。隔离仓实测（2026-12-18 %TEMP% 临时仓）：同 patch 重复 plumbing apply 时 `git apply --3way` exit 0 但 write-tree 结果 == tip tree——现状会产生空提交；`git apply --check --reverse` 对已应用 patch exit 1 不能作检测手段。
+故障面：`noop_empty_delivery` 判定依赖子包 design 文件变更清单可读——清单缺失时降级为 no_evidence（fail-closed）。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-572@v1 worktree doctor 增强=`--json` 结构化输出 + stale 改活跃度判定 + 集成分支已 apply 短路
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-005@v1
+锚点：src/worktree.js:2065
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实）：① `sillyspec worktree doctor [--fix] [--stale-hours N] [--change <name>] --json` 输出 `{ issues[], fixed[], unfixable[] }` 结构（WorktreeManager.doctor 已返回该结构，src/worktree.js:2065，只补 CLI 出口）；② stale 判定改活跃度：`ageHours > staleHours` ∧ 变更在进度库无 in-progress 阶段心跳 ∧ 变更非 MASTER 受管子包且 delivered 未集成（读 master-ownership + master-branch.json integrated[]）∧ worktree `git status --porcelain` 无交付面脏文件 → 才标 `stale`；任一不满足标 `stale-active`（fixable:false，detail 列命中原因）——「活跃度核验 + 未交付改动保护」；③ `hasUnappliedChanges` 增短路：变更持有 master-ownership ∧ 所属父包账本 `integrated[]` 有同 (childId, deliveryRoundId) 记录 → 视为已落地集成分支（`hasChanges:false`, reason `integrated to <branch>`）——已 apply 的树可被安全回收；未 apply 的 delivered 树维持 blocked（现状即如此）。`--change` 单变更限定已存在（src/index.js:4093-4095），不改。
+故障面：活跃度判定读进度库——库不可读时沿既有保守口径（src/worktree.js:2289-2294 `activeChanges===null` 保守不删）。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-573@v1 敏感操作执行前置条件与仓范围显式化——`--expect-tip/--expect-round/--expect-main-head` 锁内重验，`--repo` 必填或显式 `--all-repos`
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-006@v1
+锚点：未记录
+文件：test/master-branch-e2e.test.mjs
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实；用户派单第 6 项方向「阻断审批后目标漂移及跨仓扩大执行范围」已定，形态为实现判断）：① 统一前置条件参数：`--expect-tip <sha>`（目标分支预期 tip，作用于 sync-main/merge-to-main/drop/revert-child/apply --target-branch/sync-base）、`--expect-round <rN-xxxxxxxx>`（子包预期轮次，作用于 apply/revert-child/cancel-child）、`--expect-main-head <sha>`（默认分支预期 HEAD，作用于 merge-to-main/revert-merge）；全部在**锁内重验**，不符即拒绝码 `precondition_tip_mismatch` / `precondition_round_mismatch` / `precondition_main_head_mismatch`，零写入退出 1；JSON 回执回传 `expected`/`actual` 两值。② 仓范围显式化：merge-to-main/drop/sync-main/revert-merge/revert-child 的 `--repo <key>` **必填**，或显式 `--all-repos`（仅 sync-main 允许；merge-to-main/drop/revert-merge 禁止 all 形态——P3 D-014「审批范围=执行范围」口径）；缺省（两者皆无）→ `repo_scope_required` 拒绝。**函数签名统一 `repoKeys: string[]`**（A 视角审查补全：`repoKey==='all'` 字符串哨兵与 local.yaml 仓名命名空间冲突——仓名为 `all` 时 `--repo all` 被误解释为全仓）；命令层 `--all-repos` 展开为账本 branches[] 全部 repo 的显式列表，函数层无哨兵、空数组拒绝。兼容影响：T2 E2E 测试（test/master-branch-e2e.test.mjs）缺省全仓 CLI 调用与 test/master-branch-ops.test.mjs 8 处直接函数调用（:349/:368/:381/:384/:393/:405/:409/:413）需同步补参；P3 daemon RPC 已按逐仓 `--repo` 设计，无影响。③ apply --target-branch 与 worktree sync-base 增 `--repo <key>`：账本 branches[] 查找改 `(name, repo)` 二元组；无 `--repo` 且同名多记录 → `repo_ambiguous_for_branch` fail-closed（不再 `.find()` 静默取首个）；单记录时兼容省略。
+故障面：`--repo` 必填破坏既有 CLI 调用习惯——缓解：用法行与错误信息给出可照抄修正；`--all-repos` 保留 sync-main 全仓便捷形态。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-574@v1 revert-merge 原语=默认分支上对指定 merge commit 的 plumbing 反向合并，保留后续提交，冲突 fail-closed；drop 对已合入分支显式标注 cleanup_only
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-007@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实）：`master branch revert-merge --change <父包> --repo <key> --commit <mergeCommit> [--expect-main-head <sha>] --json`——锁内：① 校验 `--commit` 等于账本 `branches[repo].lastMerge.commit` 且 `lastMerge.status==='merged'`（只回退本工具合入的提交，防越界）；② `git merge-tree --write-tree --merge-base=<mergeCommit> <defHead> <mergeCommit>^1`（把「合入前」的内容反向合并到当前 HEAD 之上——等价 `git revert <mergeCommit>` 的对象库形态，保留 main 后续提交）；③ 无冲突 → commit-tree 单父提交（parent=defHead，message 含 `revert <mergeCommit>`）→ update-ref CAS；④ 账本 `lastMerge={status:'reverted', commit:<反向sha>, reverted:<mergeCommit>, at}`；history 事件 `merge-reverted` 在主仓锁释放后追加（同键重入约束同 D-002）；⑤ 冲突 → `revert_merge_conflict` fail-closed 零写入呈用户裁决。幂等：`lastMerge.status==='reverted'` 再调 → `{ ok:true, noop:'already_reverted' }`。drop 语义澄清：对 `lastMerge.status∈{merged,reverted}` 的分支 drop **允许**（清理语义，分支已无未合入交付）但回执条目标注 `cleanupOnly: true` 并在文本输出明示「仅清理分支，不构成 main 回退」；对 `partialMerge`/failed 态 drop 走既有 unmerged 拒绝 + `--force` tag 锚路径。
+故障面：merge 后 main 有后续提交且与合入内容重叠 → 反向合并冲突 → fail-closed 呈用户（人工裁决），不自动猜。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-575@v1 apply 幂等与崩溃恢复——轮次复核移入锁内且先于写入、同轮次早退、空提交防护、账本优先、仓库二元组
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-008@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 源码核实 + 隔离仓实测 + A 视角审查补全）：① **锁与复核时机**：临界区改为 `withMainRepoLock` 内嵌 `withStrictLock({kind:'master', key: parentId})`（锁序 main-repo → master，master 锁超时显式 30s；delivery-lock checkOrder 允许——src/delivery-lock.js:230-244 heldStack 对 main-repo.lock 无感知；与 src/master-cli.js:1060 branchCreate「禁止嵌套」注释的关系：那是 history 事件写可放锁外场景的实现选择，apply 的轮次复核与账本写入必须与轮次写者互斥，嵌套是必要例外），锁内**先**重读 master-ownership.json 复核 `roundState==='delivered' ∧ deliveryRoundId===own.deliveryRoundId`，不符即 `round_changed_during_apply` 零写入退出；`project` 必填前置校验（缺 → `ownership_project_missing`，否则 resolveLockPath 取锁前抛 invalid_lock_spec，src/delivery-lock.js:80）；轮次写者（invalidate/issue/cancel-child）全部持 strict master 锁 → 与 apply 互斥，TOCTOU 窗口关闭。② **同轮次幂等早退**：锁内读 integrated[]，同 (childId, deliveryRoundId) 记录在场且 commit 为 tip 祖先 → `noop_already_integrated` 返回（不进 git）；commit 非 tip 祖先 → `integrated_anchor_orphaned` fail-closed（账本漂移呈用户）。②b **多轮次留痕**：apply upsert 同 childId 新轮次时把被替换条目 `{deliveryRoundId, commit, at}` 压入 `priorRounds[]`（供 D-002@v1 链式回退）；syncMain 重映射同步覆盖 `priorRounds[].commit`，命中空提交映射时打标 `replayEmpty:true`。③ **空提交防护**：`plumbingApplyToRef` 在 write-tree 后比较 `tree === tip^{tree}` → 返回 `{ok:true, noop:true}`（不 commit-tree、不 update-ref）；apply 层收到 noop 且 integrated[] 无记录 → 判定「git 已推进但账本未写」的崩溃恢复态 → **补写 integrated[]**（检索与内容核验细则以 D-014@v2 为准：双锚 `--all-match -F` 无 `-1` 唯一命中 + Git blob OID 内容核验；未命中 → `integrated_commit_unresolved`，标 `recovered: true`）。④ **账本优先于 manifest**：顺序改为 git 推进 → 写 master-branch.json（权威）→ 写 apply-manifest.json（证据）；账本写入抛错 → 返回 `integrated_ledger_write_failed` + `commit` 字段，**不回滚 git**（CAS 反向回滚竞态风险更大），重跑 apply 走 ②/③ 补写；manifest 写入失败 → warning 不影响 ok。⑤ **仓库二元组**：apply --target-branch / sync-base 增 `--repo`，branches[] 查找改 `(name, repo)`；同名多记录无 `--repo` → `repo_ambiguous_for_branch`（D-006@v1 ③ 同条）。⑥ **轮次 ID 正则共享源**：签发侧 src/master-status.js:280 `/^r([1-9]\d*)-[a-f0-9]{8}$/`（拒前导零）为权威导出 `ROUND_ID_RE`；src/worktree-target-apply.js:34 与 src/master-cli.js:35 的宽松副本（接受前导零）改引用（A 视角审查：原选 apply 侧宽松版作共享源是选错权威）。⑦ 隔离仓实测（2026-12-18）：重复 apply 同 patch → exit 0 + tree==tip tree（现状产生空提交）；兄弟改同文件后重复 apply → `target_branch_apply_conflict` 误报（现状对账重发会把已集成误判冲突）——② 早退即治。
+故障面：嵌套取锁增加 apply 等待面（master 锁被 reopen/issue 持有时 apply 等待至 timeoutMs）——可接受（正确性优先；strict 锁默认超时 10s，main-repo 锁 60s）；`plumbingApplyToRef` noop 返回对 syncMain 等既有调用方无影响（它们不经该函数的空树路径——syncMain 用 linearReplayOnto 自带空提交跳过 src/master-branch-ops.js:207-212）。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-576@v1 复用边界——只写既有账本/锁/归属/证据原语，零平台依赖，CLI 通用
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-009@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：用户派单统一约束（2026-12-18）：复用既有锁、账本、任务归属与证据原语；不新建第二套交付状态权威；不引入平台数据库、JWT 或平台专属依赖；保持通用 CLI 能力与跨平台兼容。落点：状态只写 `master-ownership.json`（roundState）与 `master-branch.json`（integrated[]/revertedChild[]/lastMerge）；锁只用 `withMainRepoLock` / `withStrictLock(Sync)`；归属只认 `master-ownership.json`；证据只写 `apply-manifest.json` 与 `appendMasterHistoryEvent`；无新文件类型、无新 npm 依赖、无 fetch/JWT/平台 DB。
+退役判据：无（边界性约束，随工具仓长期有效）。
+
+## D-unmapped-577@v1 实施方案=B 生命周期新模块——新增 src/master-lifecycle-ops.js 承载 cancel-child / revert-child / revert-merge 命令层
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-011@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：用户裁决（2026-12-18 AskUserQuestion）：选 **B**。新增 `src/master-lifecycle-ops.js`（录 `_module-map.yaml` core-engine 模块）承载 cancel-child（ownership 写者，持 strict master 锁）/ revert-child / revert-merge（对象库反向合并）命令层；前置条件 helper `verifyPreconditions` 留 `src/master-branch-ops.js`（已是 helpers 共享底盘，syncMain/mergeToMain/dropBranch 在锁内调用）；apply 幂等与零 diff 四分类留 `src/worktree-target-apply.js`；doctor 增强留 `src/worktree.js` + `src/index.js` 出口；status required 透传留 `src/master-cli.js`。理由要点：职责清晰（分支 ops vs 生命周期 ops）、T2 E2E 回归面与 A 相同、避免 master-branch-ops.js 膨胀至 ~950 行。
+故障面：新模块与 master-branch-ops.js 边界争议（revert-* 同为对象库操作）——缓解：文件头注释钉死「revert-* 归生命周期模块因其触发语义是取消/回退而非分支同步」。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-578@v1 落选——A 就地扩展（零新文件，全部塞入既有三文件）
+状态：rejected
+变更：2026-12-18-master-integration-reliability
+原编号：D-012@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：落选方案 A：cancel 写者加 src/master-status.js，revert-child/revert-merge/前置条件 helper 全加 src/master-branch-ops.js，零新文件。
+否决理由：master-branch-ops.js 由 500 行膨胀至 ~950 行、worktree-target-apply.js 由 262 行膨胀至 ~450 行；cancel-child（ownership 写者）与文件头自述「只做对象库操作」职责跨域；多会话并行改动时冲突面扩大。
+复潮条件：若后续八项能力被裁剪至仅剩 apply 幂等（改动面缩至单文件）或生命周期模块被证实职责不足独立成模块，可重议就地扩展。
+
+## D-unmapped-579@v1 落选——C 账本写者收口（新增 master-ledger.js 迁移全部 master-branch.json 写者）
+状态：rejected
+变更：2026-12-18-master-integration-reliability
+原编号：D-013@v1
+锚点：src/master-ledger.js
+最近确认：d95e11dc
+理由：落选方案 C：新增 src/master-ledger.js，把 master-branch.json 全部写者（含 src/master-cli.js:808-1077 的 handleRepoBranch/branchCreateCommand 整段、branch-ops 三命令、apply）收口为单一入口同一把锁。
+否决理由：需迁移 T1/T2 已归档代码约 270+500 行，E2E 回归面最大；迁移遗漏任一写者会产生比现状更隐蔽的不一致；其独有收益（架构级单入口互斥）已被 D-008@v1 的锁内嵌套方案覆盖，额外成本无对等收益。
+复潮条件：若后续 master-branch.json 写者增至 ≥8 处且锁内嵌套方案在实证中出现锁序违例或遗漏，可重议账本收口。
+
+## D-unmapped-580@v1 验证边界——破坏性场景只在 node:test TEMP 隔离 git 仓验证，不触碰平台仓与真实 MASTER 分支
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-010@v1
+锚点：test/run-tests.mjs
+最近确认：d95e11dc
+理由：用户派单（2026-12-18）：不修改平台仓、不操作当前真实 MASTER 分支；所有破坏性场景仅在隔离 Git 仓验证。落点：新增/扩展 `test/*.test.mjs`，复用 `test/run-tests.mjs` 的 TEMP/HOME 隔离与既有 `_master-e2e-harness.mjs` 建仓夹具；每个场景 `git init` 独立临时仓 + 真实 CLI 调用；并发场景用子进程竞争 + 锁断言；本仓真实 `.sillyspec/changes/` 零写入。
+退役判据：无（流程性约束）。
+
+## D-unmapped-581@v2 崩溃恢复内容核验按 Git blob 语义（hash-object --path 对候选 commit blob OID），禁止工作树原始字节 sha256 与换行归一
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-014@v2
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 独立隔离仓实测，git 2.45.1.windows.1）：废除原始工作树字节 sha256 比对，改用 Git 自身内容身份。① 候选 commit 侧取 blob OID（`git ls-tree -z <c> -- <path>` / `git rev-parse <c>:<path>`）；工作树侧在子包 worktree 内以 `git hash-object --path=<仓根相对路径> -- <文件>` 计算规范化 blob OID（应用 core.autocrlf 与 .gitattributes 的 text/eol/binary/ident/filter 等 Git clean 转换）；两者 OID 相等即内容一致。② 变更集合双方均禁 rename 检测（`--no-renames`）：候选 `git diff --name-status --no-renames <c>^ <c>` 与当前交付集合归一为精确路径集合（重命名= D old + A new）；路径集合必须双向相等（不多不少）。③ 删除面（候选中为 D）：`<c>` 中无该路径且工作树中亦不存在；非删除面（A/M）：工作树存在且 `git hash-object --path` 规范化 blob OID 等于候选 blob OID；删除面文件若在工作树重新出现也判 content_mismatch。④ 二进制（`-text`/`binary` 或自动判定）不走文本转换，任何字节改动改变 blob OID；文本真实内容篡改同样改变规范化 OID；hash-object 非零退出/路径缺失/路径集合不符一律 `integrated_commit_content_mismatch` 零写呈用户。候选与工作树侧 diff 均以 `-z` 解析路径，候选状态不属于 `{A,M,D}`（如 `T` 类型变更）一律按内容不符 fail-closed；交付集合必须在 plumbing 覆盖 `result.changedFiles/deletedFiles` 之前派生并保存，且待恢复提交按通用 upsert 规则把同 childId 旧条目压入 `priorRounds[]`（保留 `empty`/`replayEmpty` 标志）。revert-child/revert-merge 新建提交消息不得同时包含 `<childId> L1 integrate` 与 `deliveryRoundId <round>` 两锚子串（防 reinstate 后同轮次恢复双锚多命中）。⑤ 禁止 JS 全局替换 CRLF/LF、禁止原始工作树字节与 `git show <c>:<file>` blob 字节直接 sha256 比较、禁止放宽为仅路径/大小核验。`apply-manifest.json` 的 blob 原始字节 sha256 证据口径不变；崩溃恢复不拿工作树原始字节对该 sha256。
+supersedes：D-014@v1
+故障面：apply 后若仓库 core.autocrlf 或 .gitattributes 被改，规范化 OID 可能不一致——方向 fail-closed 呈用户 `integrated_commit_content_mismatch`，不误补写；hash-object 失败按不符处理。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-582@v1 revert-child tombstone 权威语义 + 快照透传 + 同轮次禁自动再集成 + reinstate-child 受控路径
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-015@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 用户补充核实问题 2，源码核实）：① **权威语义**：`branches[repo].revertedChild[]` 为 append-only 权威回退记录（不删条目）；同 `(childId, deliveryRoundId)` 且无 `reinstatedAt` =「已回退 tombstone」。② **同轮次禁自动再集成**：`apply --target-branch` 锁内（幂等早退之前）查 revertedChild 同当前轮次未 reinstate → `reverted_round_requires_reinstate` 拒绝零写零 git（CLI 硬拒兜底 P3 自动派发）；崩溃恢复路径同查。新轮次（新 deliveryRoundId）不匹配旧 tombstone → 自然放行。③ **快照透传**：`buildMasterSnapshot` `integrationBranches[].revertedChild` 原样 + `children[].reverted`（boolean，存在未 reinstate 的同当前轮次 tombstone）+ `children[].revertedAt`——P3 `integration_pending` 消费 `children[].reverted` 先抑制；即便未消费 CLI 硬拒兜底。④ **受控重新启用**：新命令 `master branch reinstate-child --change <父包> --child <childId> --repo <key> [--expect-tip <sha>] [--expect-round <r>] [--reason <text>] [--json]`——嵌套锁内重验 tip/round → ownership 必须 delivered（cancelled → `child_cancelled_terminal`；其他 → `reinstate_round_not_delivered`）→ 找同 (childId, 当前轮次) 未 reinstate 的 revertedChild 条目（无 → `reinstate_record_missing`）→ 写 `reinstatedAt`/`reinstateReason`（不删条目）→ 锁外 history `child-reinstated`；回执 `{ ok, repo, childId, deliveryRoundId, reinstatedAt, removedRevert:{ from, priorRounds, to, at } }`。⑤ **revert×cancel 并发窗口**：cancelChildDeliveryRound 的「已集成拦截」读 integrated[] 必须在 master 锁内；revertChild 在嵌套锁内重读 ownership；同持 master 锁串行化：cancel 先（集成在场）→ `cancel_child_integrated`；cancel 先（已 revert）→ 写 cancelled；revert 先 → 成功后 cancel 读 integrated 空 → 写 cancelled；cancelled 后 revert 允许、reinstate 拒绝；无脏写。
+故障面：tombstone 拦截依赖 ownership 当前轮次——子包签发新轮次即绕开旧 tombstone（符合「新轮次重新交付」语义，非漏洞）。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-583@v1 empty / replayEmpty / priorRounds 链语义——空交付只移账本不反向、replayEmpty 整链拒绝、priorRounds 三轮以上累积
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-016@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 用户补充核实问题 3，源码核实）：① apply upsert `priorRounds[]` **累积合并** `[{ 旧当前轮次交付轮次, commit, at, empty?, replayEmpty? }, ...(旧.priorRounds || [])]`（从新到旧，覆盖三轮以上：r1→r2→r3→r4 后 priorRounds=[r3,r2,r1]）；保留 `empty`/`replayEmpty` 标志；`empty:true` 条目 `commit:null`。② revert-child 元素列表 = [当前条目, ...priorRounds]（新→旧）：任一元素 `replayEmpty:true` → 整体 `revert_child_replay_empty` 拒绝零写（不承载内容的映射值不可作反向目标）；元素 `empty:true` → 跳过（无 git 目标）；真实 commit 元素 → merge-tree 反向合并；至少一个真实反向 → 单提交 commit-tree + CAS（`revertedRounds`=实际反向数）；全部元素为空 → 零 git 仅账本移动（`revertedChild` 记 `{from:null,to:null,revertedRounds:0,empty:true}`，回执 `noop:'empty_delivery'`）。③ syncMain 重映射同步覆盖 `priorRounds[].commit`、命中 `empty:true` 映射时打标 `replayEmpty:true` 且不改写为内容提交、不剥离既有标志；`empty:true` 条目跳过重映射；未命中 map 的 priorRounds 元素 → warning `prior_round_anchor_not_in_replay:<childId>`。
+故障面：`empty:true` 条目的 `commit:null` 若被后续代码当字符串处理 → 须在各消费点（priorRounds 合并、syncMain 重映射、revert-child 元素循环、快照透传）显式 null 守卫。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-584@v2 advanceDefaultBranch 写前核验实际检出分支身份与真实 def ref，写后复核真实 ref/工作树/暂存区，禁止误推进其他分支
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-017@v2
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-18 独立隔离仓实测，git 2.45.1.windows.1）：① **写前实际分支身份核验**：定位候选检出树（`git worktree list --porcelain` 的 `branch refs/heads/<defBranch>` 行，若多于 1 个候选 fail-closed `default_branch_head_mismatch`）后，对该树执行 `git -C <wt> symbolic-ref --quiet HEAD` 必须精确等于 `refs/heads/<defBranch>`；detached HEAD（symbolic-ref 退出非 0）或同 SHA 的其他分支（返回 `refs/heads/<other>`）一律 `default_branch_head_mismatch` 零写零账本、绝不调用 merge。同时核验 `git -C <wt> rev-parse HEAD == defHead`、`git rev-parse refs/heads/<defBranch> == defHead`（默认分支真实 ref）且 `git -C <wt> status --porcelain=v1 -z` 记录写前暂存区+工作树+未跟踪状态。② **写后复核**：工作树内 fast-forward 后必须复核 `git rev-parse refs/heads/<defBranch> == newCommit`（真实 ref，非仅 HEAD）、`git -C <wt> rev-parse HEAD == newCommit`、`git -C <wt> symbolic-ref --quiet HEAD == refs/heads/<defBranch>`、`git -C <wt> status --porcelain=v1 -z` 与写前快照逐字相同（暂存区/工作树/未跟踪未偏离）；真实 ref/HEAD/分支身份不符 → `default_branch_head_mismatch`，状态快照不符 → `default_branch_worktree_dirty`（ref 已推进不回滚，呈用户），write 失败被本地改动阻挡 → `default_branch_worktree_dirty` 零账本写，非 ff → `casFailedCode`；无检出模式 `update-ref refs/heads/<defBranch> newCommit defHead` CAS 后同样复核真实 ref == newCommit 且无工作树当前检出该分支但 HEAD 较旧（不存在 ref 已推进而检出树落后的分离态）。③ 写前/写后对非默认分支 refs 快照并复核未被本次操作推进（发现其它分支 ref 变更按 `default_branch_head_mismatch` fail-closed，两种模式同口径）；绝不把 `merge --ff-only` 用作分支身份未验证的当前分支。④ 失败恢复：写前身份/脏树/前置条件失败零 ref 与零账本变更——分支已切到同 SHA 的其他分支或 detached HEAD 时重试将按无默认分支检出走 `update-ref` CAS（只推进默认分支，其他分支/detached 不动）；脏树被阻挡则 commit/stash 后重试成功；写后 status/ref 复核失败不回滚 ref，呈用户核对。**账本写入归调用方**：revert-merge 任何 helper 失败（含写后复核失败）零账本写；merge-to-main 保留既有 pre-existing 失败写 `lastMerge={status:'failed', error, at}` 的语义（显式例外；写前 helper 失败同样记 failed），但写后复核失败（helper 返回 `refAdvanced:true`，ref 已推进）不得覆盖账本为 failed（保留原账本、呈用户核对，避免账本与真实默认分支反向不一致）。⑤ 可选测试注入 `hooks.afterResolve`（在 `git worktree list --porcelain` 解析出候选后、任何 `symbolic-ref`/真实 def ref/status 快照检查之前调用；返回后沿用已解析候选、不重新解析，供单测制造确定性并发切分支反例）与 `hooks.afterWrite`（merge 后、写后复核前调用，供测试确定性注入 status 快照变化或其他分支 ref 被推进；缺省无行为，不改变 CLI 契约）。
+supersedes：D-017@v1
+故障面：写前检查与 merge 之间的极短窗口内若外部仍强行切换分支，写后真实 def ref/身份复核会失败关闭（`default_branch_head_mismatch`）且绝不写账本；dirty 状态快照以 `--porcelain=v1 -z` 逐字比较，避免仅看 HEAD 的假成功。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-585@v1 apply 多轮次交付 patchBase 与路径集合统一（撤销新增/恢复删除/恢复修改/纯撤销/兄弟同文件/sync-base）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-018@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓实测 `.sillyspec/.runtime/temp/repro-external-findings.mjs`）：r2 返回 `changedFiles:["src/new2.js","src/old.js"]`，但集成分支 app.js 仍为 app v2、lib.js 仍在、old.js 被恢复。根因是“交付集合相对 deliverableBase 生成、补丁相对 patchBase 生成”且 patchFiles 未包含被本轮撤销的旧轮次路径。修订（2026-12-18）：① **单一基线**：锁内由同一次计算同时产出 patchBase、候选路径、changedFiles/deletedFiles 与交付集合；不再一处相对 deliverableBase、另一处相对 prevRound.commit。② **patchBase 规则**：取 `[当前 integrated 条目, ...priorRounds]` 中最新非空且非 replayEmpty 的真实 commit（`prevRealCommit`）；若 `isAncestor(repoRoot, prevRealCommit, deliverableBase)`（sync-base 后工作树基线已包含旧轮次内容）则用 `deliverableBase`，否则用 `prevRealCommit`；无旧 commit 时用 deliverableBase。③ **候选路径限定**：`candidatePaths = 当前 worktree 相对 deliverableBase 的变更路径 ∪ 历史 integrated 条目及 priorRounds 每个真实 commit 相对其第一父的变更路径 ∪ 当前未跟踪文件`；只对这些路径计算相对 patchBase 的差异，**禁止对整个工作树/整个 patchBase 做无路径限制 diff**（避免把兄弟子包或集成分支已有改动误当成本子包交付）。④ **补丁与状态集合一致**：对候选路径做 `git diff --no-renames -z <patchBase> -- <paths>`（含删除面），叠加当前未跟踪文件作为新增面，再过滤非交付基础设施文件并做 allow-set 校验；`patchFiles` 同源用于 `buildWorktreePatch(..., deliverableBase: patchBase, patchFiles)`。覆盖撤销新增（A→baseline 删除）、恢复删除（D→baseline 恢复）、恢复修改（M→baseline 还原）、纯撤销（相对 deliverableBase 零变更但相对 patchBase 非空）与多轮/中间 empty 轮。⑤ **兄弟同文件保护**：apply 仍以 plumbing 3-way 将“上一子包状态→本子包当前状态”的 delta 应用到当前集成分支 tip（含兄弟提交），非冲突的兄弟同文件改动保留，冲突 fail-closed 报 `target_branch_apply_conflict`；禁止用整树 diff 覆盖兄弟代码。⑥ **sync-base 后返修**：deliverableBase 已含旧轮次内容时以 deliverableBase 为 patchBase，候选路径仍限于本子包历史/当前路径，兄弟新提交不被纳入。⑦ **崩溃恢复与 priorRounds 回退**：交付集合在调用 plumbing 之前按上述统一来源派生并保存；崩溃恢复候选核验继续用该交付集合与 D-014@v2 Git blob OID 语义（撤销轮次的 A/D/M 集合与工作树一致）；恢复补写与普通 upsert 一样把旧条目压入 priorRounds，多轮次及 priorRounds 回退链保持完整。
+故障面：若历史 integrated commit 无法读取或路径集合异常（commit 非对象/重命名禁用后状态 T）→ fail-closed 呈用户（不猜索引）；apply 3-way 在兄弟同文件冲突时保持零写与 conflicts 回执。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-586@v1 ownership 当前轮次与 integrated 实际轮次错位语义（用户裁决：严格拒绝 + 显式旧轮次授权 + 当前轮抑制标记）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-019@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓实测 `.sillyspec/.runtime/temp/repro-external-findings.mjs`）。按用户 2026-12-18 AskUserQuestion 裁决（严格拒绝 + 显式旧轮次授权，选项 A）：① **轮次角色**：`expect-round` = 审批目标轮次，始终对照 ownership 当前 `deliveryRoundId`（r1 仍被 `precondition_round_mismatch` 拒绝，契约保持有效）；`currentRound` = ownership.deliveryRoundId；`integratedRound` = integrated[] 中该 childId 条目的 deliveryRoundId（实际承载集成交付的轮次）；`revertScope` = 该 integrated 条目及其 `priorRounds` 链（真实 commit 反向；`empty` 跳过；`replayEmpty` 整链拒绝不变）。② **revert-child 默认严格拒绝**：当前轮次 ≠ 实际集成轮次时，未提供 `--integrated-round` → 新错误码 `revert_child_round_mismatch` 零写（不改 integrated/tombstone/history/git），回执含 `currentRound`、`integratedRound`、`expectRound`（如有）、`expected/actual/mismatches`。③ **显式旧轮次授权**：新增 CLI 参数 `--integrated-round <rN-xxxxxxxx>`（须匹配实际 integratedRound；若与实际不符或当前轮次=集成轮次但传错值 → 仍 `revert_child_round_mismatch` 零写）。提供且匹配后允许回退旧集成轮次；回执扩增 `deliveryRoundId`（实际回退轮次=integratedRound）、`currentRound`、`integratedRound`、`approvalRound`（expect-round 或 null）、`suppressedRound`（当前轮次，若错位）。④ **tombstone 双记录**：实际回退 tombstone `{childId, deliveryRoundId: integratedRound, from, priorRounds, to, revertedRounds, empty?, at}`；若错位（currentRound ≠ integratedRound），另追加**当前轮抑制 tombstone** `{childId, deliveryRoundId: currentRound, from:null, priorRounds:[], to:newCommit, revertedRounds:0, suppressionOnly:true, actualRevertedRound:integratedRound, at}`，使 `children[].reverted=true`、`apply` 锁内 `reverted_round_requires_reinstate` 阻断 P3 自动再集成当前轮；`reinstate-child` 对当前轮抑制 tombstone 写 `reinstatedAt` 后放行当前轮 apply（旧轮 tombstone 保留）。⑤ **history 显式归属**：`child-reverted` 的 `deliveryRoundId` = 实际回退轮次（integratedRound），`reason` 同时写明 `round=<integratedRound> currentRound=<currentRound> approvalRound=<expectRound ?? 'none'> revertedRounds=<n> commit=<new>`；可扩展 `currentRoundId`/`approvalRoundId` 摘要字段（白名单允许）。禁止再出现 tombstone=实际轮次而 history=审批轮次的错位。⑥ **cancel-child 不得隐瞒旧代码**：`cancelChildDeliveryRound` 锁内遍历该 childId 的全部 integrated 条目（不论轮次及 priorRounds）；同轮记录 → `cancel_child_integrated`；存在旧轮记录 → 新错误码 `cancel_child_integrated_round_mismatch`（回执含 `integratedRound`、`currentRound`、`repo`、`branch`），零写不改 ownership/cancelled/history，要求先经上面显式路径回退旧集成轮次再取消当前轮次。⑦ **P3 契约**：新增 `integratedRound` 审批字段（revert-child 审批 payload 与 CLI 参数）、新错误码两个、revert-child 回执新字段、revert-merge 无轮次变化；P3 收到 `revert_child_round_mismatch`/`cancel_child_integrated_round_mismatch` 不自动重试、呈 needs_user/要求显式旧轮次动作；`children[].reverted` 消费抑制 tombstone；`children[].integratedRound` 可选从 `integrationBranches[].integrated[]` 对照呈现。
+故障面：旧账本仍可能出现同 childId 多 integrated 条目——按条目遍历优先同轮匹配，多旧轮返回 `integratedRounds` 列表 fail-closed 呈用户；显式旧轮次回退后当前轮抑制 tombstone 必须由 reinstate-child 或取消/新轮次解除，避免自动再集成。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-587@v1 advanceDefaultBranch 定位后并发交错、残余窗口安全边界与 refAdvanced 确定性恢复（禁止宣称绝对原子性）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-020@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓实测 `.sillyspec/.runtime/temp/repro-external-findings.mjs`）：初始 main 无检出，afterResolve hook checkout main，update-ref 推进 main 后写后检查返回 `{ok:false, code:'default_branch_head_mismatch', mode:'update-ref', refAdvanced:true}`，main ref=newCommit 而新检出树 index/worktree 停在旧 defHead（status 出现暂存差异）。修订（2026-12-18）：① **双交错序拒绝零写**：在初始 `git worktree list --porcelain` 解析候选后调用 `hooks.afterResolve`；随后必须重新解析工作树拓扑并比较候选集合（路径+分支）。拓扑发生变化（初始无检出→afterResolve 出现 checkout，或初始有检出→afterResolve 切到其他分支/detached/消失/多候选）→ 在写入前 `default_branch_head_mismatch` 零写零账本（不调用 update-ref/merge），调用方可安全重试；重试按新拓扑走正确模式（worktree-ff 或 update-ref）恢复。② **残余窗口不可完全消除**：Git 无“ref 更新原子地绑定所有 worktree checkout 状态”的原语，重解析与写操作之间仍存在极短外部 checkout/切分支窗口；明确不宣称绝对原子性。通过新增可选测试钩子 `hooks.beforeWrite`（最终写前校验后、update-ref/merge 前调用，仅测试注入）确定性验证残余交错；同时保留写前 symbolic-ref/HEAD/真实 def ref/status 快照与写后真实 ref/HEAD/符号引用/status/其他分支 refs 复核。③ **写后失败状态**：残余窗口导致写后复核失败时返回 `refAdvanced:true` 并带 `mode`、`defBranch`、`defHead`（旧）、`newCommit`（实际推进）、`worktreePath`（若发现检出树，含未检出但在 update-ref 后出现的新检出）、`recovery:{ action:'manual_reconcile', ref:newCommit, ... }`（只读提示，不自动执行）。绝不自动回滚/重置/checkout/stash/覆盖该工作树与其他会话改动；P3/操作者必须先检查 `git -C <wt> status --porcelain=v1 -z`、`symbolic-ref HEAD`、`rev-parse HEAD` 与新旧树差异，再**手动/显式**选择安全恢复（操作者确认 worktree 无 tracked 本地改动后可显式 `reset --hard <newCommit>`——保留未跟踪文件；有本地改动必须保留/stash/人工合并），并据此核对或修复账本。④ **命令级透传**：`mergeToMain` 的 `errors[]` 与 `revertMerge` 失败回执均透传 `refAdvanced`、`mode`、`defBranch`、`defHead`、`commit:<newCommit>`（revertMerge 同时带 `reverted:<mergeCommit>`）、`worktreePath`、`recovery`；`mergeToMain` 在 `refAdvanced:true` 时绝不把 `lastMerge` 覆盖为 `failed`（保留原账本），`revertMerge` 任何 helper 失败零账本写；写前失败（非 refAdvanced）保持既有语义。⑤ **平台消费契约（P3）**：`default_branch_head_mismatch`/`default_branch_worktree_dirty` 带 `refAdvanced:true` 时不得自动重试同一命令/不得假定失败零写：必须读取回执 commit/ref、呈 needs_user 或先完成确定性核对与恢复；写前失败（无 refAdvanced）可重新取快照重试。⑥ **验证**：隔离仓覆盖 afterResolve 无检出→checkout 交错（零写拒绝、重试 worktree-ff 成功且无残留 status）、反向交错（检出→切走/detached 零写拒绝、重试 update-ref 成功）、beforeWrite 残余交错（refAdvanced:true，真实 ref 推进且工作树保留他人改动不被自动改写、命令级 JSON 透传字段、账本不回写 failed/保持原态、人工安全恢复后状态一致）、写后 afterWrite status/其他 refs 异常与重试恢复。
+故障面：beforeWrite 之后的极端外部中断仍可能产生 ref 已推进而工作树未同步；只能通过命令级 refAdvanced 与确定性人工恢复收敛，禁止自动高权限修复；Git worktree 检出分工竞争属工具外部环境。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-588@v1 零交付证据复用 change-list 权威解析器并 fail-closed（解析失败 ≠ 合法空交付）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-021@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓 `.sillyspec/.runtime/temp/repro-p3check-r4.mjs`：`ok:true, noop:empty_delivery, integrated 写入 1 条`）。修订（2026-12-18 r4）：① **单一真相源**：零交付证据不再自写正则，改用 `src/change-list.js` 的 `parseFileChangeListDetailed(design.md, { keepSillyspecDocs: true })`（与 flow done 交付面归因、plan 覆盖对账、design-facts 幻觉核验同一解析器；`keepSillyspecDocs:true` 使 `.sillyspec/docs/` 模块文档交付物计入声明面），声明路径再经 apply 同款 `filterDeliverableFiles` 过滤（`.sillyspec/changes|\.runtime|quicklog`、`meta.json`、platform 设施不计交付面）——剩余非空即 `declares_changes` 拒绝。② **节边界单一源**：把 `_parseFileListDetailed` 的节体切片抽为导出 `readFileListSection(designMdPath)`（标题 1～6 级 + 编号前缀容忍 + 按标题级别截断 + `<repo-key> 仓变更` 段头不截断），解析器、`detectFileListSectionIssue` 与零交付审计共用。③ **审计 fail-closed**：`parseFileChangeListDetailed` 新增可选 `audit` 收集器——表格首行非表头（无表头表格）、`*` 列表项（解析器新增识别 `*` 项目符号；其余形态）等被解析器丢弃但含路径样 token 的行记入 `audit.unparsed`；零交付证据发现 `unparsed` 非空 → `change_list_unparseable` 拒绝（不猜）。④ **空清单判定**：节缺失 → `change_list_missing`；节体空白（无任何非空行）→ `change_list_empty` 拒绝；节体仅含占位/「无」类标记或表头/分隔行 → 合法空清单（需 close-receipt/change-patch 证据在场，缺 → `evidence_missing`）；design 缺失/不可读 → `design_missing`/`design_unreadable`。⑤ **纯规范交付**：清单仅声明 `.sillyspec/changes/...` 等非交付设施路径时视为无交付面声明（与 apply 回放过滤同口径），允许 `empty_delivery`；声明 `.sillyspec/docs/` 模块文档而零 diff 仍拒 `declares_changes`。⑥ 错误回执 `zero_diff_no_evidence：<reason>`，`declares_changes` 附声明路径样本。
+故障面：解析器升级（`*` 列表项识别）影响全部清单消费方（fileCount 判档/覆盖对账/归因）——仅扩大识别、不改变既有命中项；无法解析的清单一律拒绝写 integrated，由人工修正 design 或补交付。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-589@v1 doctor stale 判定覆盖全部生命周期活跃态且清理前现场复核（进度库不可读/他人所有权/已提交未交付均不自动清理）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-022@v1
+锚点：src/worktree.js:2105
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓 `.sillyspec/.runtime/temp/repro-p3check-r4.mjs`：`revising/waiting/pending/blocked/failed` 五种阶段状态与「无进度库」均 `stale fixable:true` 且 `--fix` 后 `treeExists:false`）。修订（2026-12-18 r4）：① **活跃态全量**：进度库可读时，变更 ∈ 活跃注册表（`listChanges`）且任一阶段状态 ∉ {`completed`}（`in-progress/revising/waiting/pending/blocked/failed/stale`）→ `stale-active`（fixable:false，detail 列出阶段=状态）；阶段行不可读但变更活跃 → 同样 `stale-active`。② **进度库不可读/缺失** → `stale-unknown-active`（fixable:false）：无法区分孤儿与在用，与孤儿分支保守口径一致，不再降级为可清理。③ **他人所有权**：进度库可读且 `assertChangeOwnership` 对该变更返回 `blocked-active-owner`（owner 他人且心跳窗内）→ `stale-owned-by-other`（fixable:false）；无主/本人/窗口外按后续判定。④ **已提交未交付**：分类阶段调用 `hasUnappliedChanges`（含 integrated 短路与合并可达性短路），`hasChanges:true` → `stale-unapplied-commits`（fixable:false）；`stale-delivered-unapplied`/`stale-dirty` 既有判定顺序保留（delivered 未集成 → 脏 → 未落仓提交 → 普通 stale）。⑤ **清理前现场复核**：`fix && fixable` 分支不直接 cleanup，先重新读 meta/目录/git worktree 注册、重新查进度库活跃态与所有权、重新判定 delivered/脏/未落仓，任一命中 → 不清理并记 `unfixable`（`cleanup skipped (stale recheck): <reason>`）；`cleanup()` 内建 `hasUnappliedChanges` 护栏保留为第二道闸。⑥ **可清理面收窄**：仅「非活跃（未注册或全阶段 completed）∧ 无他人活跃所有权 ∧ 非 delivered 未集成 ∧ 无未提交交付改动 ∧ 无未落仓提交 ∧ 非 native-worktree」才 `stale fixable:true`。
+故障面：无进度库的仓（仅 worktree 命令、未 init）不再自动清理过期树——需人工 `worktree cleanup`；`hasUnappliedChanges` 判定失败时保守视为有未落仓提交（不清理）；活跃变更的全阶段 completed（等待归档）仍可清理，但受清理前复核与 cleanup 护栏约束。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-590@v1 `worktree apply --json` 单一结构化回执（成功/失败全路径）与写入状态显式分类 `writeState`
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-023@v1
+锚点：src/index.js:3712
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓真实 CLI：`--expect-round r2-…` 与 `--expect-round bad` 两路 stdout 均为空）。修订（2026-12-18 r4）：① **apply --json 全路径回执**：`worktree apply` 带 `--json` 时，参数错误（`invalid_argument` + `flag`）、跨仓 ctx 构造失败（`multi_repo_context_failed`）、锁失败（`apply_lock_failed`）、所有权拒绝（`change_ownership_denied` + `owner/lastActive/heartbeatMs`）、所有权/前置条件/冲突/幂等/账本写失败等结果面（`ok:false` + `error` 机器码 + `errors[]` + `expected/actual/mismatches/conflicts/warnings/commit/integrated/noop/hint` 等原字段）、未捕获异常（`apply_exception` + `message`）、成功与幂等路径（`ok:true` + 原 JSON 字段；主仓路径 `alreadyApplied`/无变更亦 JSON）全部由同一出口输出单一结构化 JSON 到 stdout（退出码保持：失败 1、成功 0）；`--json` 模式下内部 `console.log` 进度输出改道 stderr，保证 stdout 纯 JSON。② **error 码补全**：`applyToTargetBranch` 所有失败路径显式写 `result.error`（此前 `not_managed_child`/`target_branch_not_in_ledger`/`repo_unavailable`/`worktree_missing`/`base_anchor_missing`/`allow_list_violation` 等仅 `errors[]`），命令层兜底从 `errors[0]` 的 `^[a-z_]+(?=：|:)` 前缀派生。③ **writeState 显式分类**：`advanceDefaultBranch` 失败回执新增 `writeState`：`none`（写前零写：拓扑变化/身份不符/dirty/CAS 失败/写前快照失败）、`default_branch`（`refAdvanced:true`，默认分支已推进）、`other_ref`（默认分支未推进但 `unexpectedAdvances` 非空，其他分支/HEAD 被意外推进）；`mergeToMain` `errors[]` 与 `revertMerge` 顶层失败回执透传 `writeState`。④ **P3 消费决策表**：`writeState=none` → 零写可修正后重试；`default_branch`/`other_ref` → 禁止盲重试、禁止自动覆盖/重置，呈 needs_user 按 §9.3 只读核对与显式恢复序列处理；无 `writeState` 的旧回执按 `refAdvanced:true→default_branch`、`unexpectedAdvances 非空→other_ref`、否则 `none` 派生。契约 §7 第 8 条改写为该决策表，消除与 §9.3 的矛盾。
+故障面：主仓（非 --target-branch）apply 内部进度 `console.log` 在 `--json` 模式改道 stderr——行为变化仅限 --json 调用方；`writeState` 为增量字段，旧消费方忽略安全。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-591@v1 sync-main 线性重放范围改按「默认分支可达排除」——不重复重放已进入目标分支历史的公共提交，账本 base 只作身份/改写/孤儿门，不以 merge-base 单值替换
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-024@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我独立复现确认（隔离 Git 仓 + 真实 `linearReplayOnto`，脚本 `.sillyspec/.runtime/temp/repro-sync-main-r5.mjs`，git 2.45.1.windows.1）。**根因**：`src/master-branch-ops.js:198` 以 `rev-list --reverse --first-parent ${base}..${tip}` 为重放集；`syncMain` 重放后只更新 `rec.tip`（:640）不更新 `rec.base`，main 持续推进后 `base..tip` 必然包含「base 之后、分叉之前已进入 main 的公共提交」（同 SHA）。对已是 onto 祖先的公共提交 c 做 `merge-tree --merge-base=c^ onto c`（:205）是 diff3 三方合并而非「已包含」判定：公共提交触及的文件在 main 上被后续提交演进时，ours（v2）与 theirs（v1）相对 base（v0）同 hunk 不同内容 → 伪冲突（隔离仓实测 a.txt/ledger.txt 两文件，与平台仓 4 文件形态一致）。**修订（2026-12-19 r5）**：① **重放集 = `git rev-list --reverse --first-parent ^<onto> <tip>`**——排除 onto **全图可达**的提交（实测：默认分支含 merge commit 时，经第二父链进入的公共提交同样被排除；criss-cross 多共同祖先下 `merge-base` 单值选 A 时 `A..br` 仍把已在 main 的公共提交 B 列入重放集，而 `^onto br` 正确排除——**因此禁止以 merge-base 单值替换 base 作范围下界**，脚本 `.sillyspec/.runtime/temp/probe-revlist-r5.mjs`）。② **base 双门保留**：`isAncestor(base, onto)`（既有 `sync_main_base_orphaned`：main 历史改写/孤儿基线）不动；新增 `isAncestor(base, tip)` 不成立 → `sync_main_branch_rewritten` fail-closed（集成分支被重建/改写到不含账本 base 的历史；正常流程 tip 恒含 base——create 自 base 分叉、fast-forward/replay 后链根为 onto 均含 base）。base 不再参与范围计算，只作身份与改写门。③ **可观测跳过清单** `skipped:[{commit, reason}]`：自 base 第一父链起被排除的提交逐条列出——`already_in_default_branch`（公共提交）与 `squash_merged`（见④）；不静默截断。④ **squash 合入锚 `mergedThrough`**：`mergeToMain` 以单父 commit-tree 合入（:732），集成分支提交 SHA 不进 main 历史；merge 后再 sync-main（多轮集成或幂等重跑）时，`syncMain` 若 `lastMerge.status==='merged'` 且 `lastMerge.commit` 为 defHead 祖先：tip 树 == `lastMerge.commit^{tree}` → 内容已完整合入 → noop（`alreadyMerged:true`，不改 ref、不重放）；否则在 `^defHead tip` 第一父链上定位首个树等于该树的提交为 `mergedThrough`，`linearReplayOnto` 对 ≤ 锚的提交跳过（reason `squash_merged`），只重放其后新提交；链上找不到（分支被改写）→ 无锚走常规路径，重放冲突时追加 warning `branch_already_squash_merged:<repo>` 提示用户。`lastMerge.status==='reverted'` 不设锚（反向撤销后内容需正常重放）。⑤ **重映射语义**：`remapEntry`（:617-631）对 integrated/priorRounds 中**已是 defHead 祖先**的锚静默——不改写 commit、不打 `replayEmpty`、不警告 `*_anchor_not_in_replay`（已入 main 无需重映射；修复前该形态会被公共提交的 empty 映射误打 `replayEmpty`，导致 revert-child 对已合入子包误判）；其余重映射（`rebasedFrom` 累计、`empty→replayEmpty` 打标、priorRounds 同覆盖）不变；`revertedChild[]`（append-only tombstone）与 `baseBindings[]` 不在 syncMain 重映射范围（现状），本修订不触碰。⑥ **真冲突 fail-closed 不变**：重放集内真实冲突仍 `sync_main_conflict` + `conflicts[]`，ref/账本零改，不自动裁决。⑦ **noop/fast-forward 路径不变**：`^onto tip` 为空且 tip≠onto → 集成分支无提交快进（既有）；`isAncestor(defHead, tip)` → syncMain 早退（既有）。
+故障面：`skipped[]` 与 `alreadyMerged` 为回执增量字段（旧消费方忽略安全）；`replayed/mapping` 不再含公共提交条目（修复前含——P3 若以 mapping 条数对账须改读 skipped，契约 §11 登记）；`sync_main_branch_rewritten` 为新错误码（旧行为：base 不在 tip 历史时静默按 base..tip 重放非本集成分支提交）。squash 锚依赖 `lastMerge.commit` 在 main 历史中——main 被 revert-merge 后 status=reverted 不设锚，正常重放。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-592@v1 squash 合入后的幂等与锚语义——`already_merged` 须按「集成分支当前内容已完整合入」判定，合入锚识别覆盖三方合并树形态，载体锚链外登记为已知边界
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-026@v1
+锚点：src/master-branch-ops.js
+最近确认：d95e11dc
+理由：我的判断（2026-12-19 审查返修，隔离仓 `%TEMP%/r5-probe/a-probe.mjs`、`c2-probe.mjs` 独立复现）：① **单一 helper `squashMergeAnchor({ repoRoot, mergeCommit, defHead, tip })`**（src/master-branch-ops.js，模块内共享不导出）：取 `sTree = <mergeCommit>^{tree}`、`sParent = <mergeCommit>^`（merge-to-main 单父提交的父 = 合入时默认分支 HEAD）；沿 `^defHead tip` 第一父链自 tip 向下逐候选 c：`tree(c) == sTree` 命中；否则 `git merge-tree --write-tree <sParent> <c>` 结果树 == sTree 且无冲突命中（**三方合并树形态**——精确复现 mergeToMain `merge-tree defHead tip` 的合入语义，不依赖账本新增字段）；候选为 tip 本身 → `fullyMerged:true`；其余命中 → `anchor:c`；均不命中 → `anchor:null`。② **syncMain** 改用该 helper：`fullyMerged` → noop `alreadyMerged`（不改 ref）；`anchor` → `mergedThrough`；`null` → 无锚常规重放 + 冲突时 warning（既有）。③ **mergeToMain 幂等判定改按内容**：`lastMerge.status==='merged' ∧ commit ∈ 默认分支祖先` 时调同一 helper，仅 `fullyMerged` 才 `already_merged`；否则（集成分支有新轮次交付，或合入后内容已变）落入正常路径——四元组重验（旧 joint 的 tip 不符 → `merge_four_tuple_mismatch` 拒绝，要求重跑联验）→ 合入新提交 → `lastMerge` 覆盖为新 commit。该判定缺陷在 r5 之前即存在（squash 后直接 apply 新轮次再 merge-to-main 同样被静默跳过），r5 的 sync-main 放行使其更易到达，一并修订。④ **linearReplayOnto 防御**：`mergedThrough` 把重放集切光时不再走 fast-forward（会把 tip 移到 onto 使载体锚失祖），改 noop 不改 ref；失败路径也返回 `skipped[]`。⑤ **已知边界登记（不改逻辑）**：squash 载体锚被跳过后不在新 tip 第一父链上——`revert-child` 在 `lastMerge=merged` 时本就先拒 `revert_child_requires_revert_merge`（正确路径是 revert-merge）；revert-merge 后未重跑 sync-main 直接 revert-child → `revert_child_commit_not_ancestor` fail-closed（错误信息提示先 sync-main 恢复锚）；下一轮 apply 的 patchBase 取该链外锚属正常 3-way 语义（pre-image 取载体状态，与兄弟改动不重叠则干净、重叠则 fail-closed），审查标注「源码推演未实测」——登记 design 风险登记与契约 §11.3，不扩 apply/revert-child 范围。⑥ CLI：`already_merged` 幂等重跑同样输出 D-025 引导行；E2E 补「--json 不含引导行」断言。
+故障面：merge-to-main 幂等重跑在「合入后集成分支又有 apply 但未经联验」时由 `already_merged` 改为 `merge_four_tuple_mismatch` 拒绝——方向 fail-closed（要求重跑联验再合入），P3 消费既有码无需改 DTO；三方合并树形态的锚识别每候选一次 merge-tree（链长通常个位数）。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-593@v1 交付处置唯一权威判定源 `assessBranchDelivery`——按「当前有效交付轮次在默认分支的实际内容位置」逐轮次判定，区分历史合入事实与当前交付完整合入；所有消费者同源
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-027@v1
+锚点：src/master-branch-ops.js
+最近确认：d95e11dc
+理由：我的判断（2026-12-19 独立复现 `.sillyspec/.runtime/temp/repro-r6-drop.mjs` 后设计）：① **判定源**：`src/master-branch-ops.js` 新导出同步纯函数 `assessBranchDelivery({ repoRoot, rec })`——以集成分支第一父链（`rev-list --first-parent ^<defHead> <tip>`，自 tip 向下）为坐标，复用 r5 `squashMergeAnchor`（:277-291）定位 squash 合入锚（`lastMerge.status==='merged'` ∧ `lastMerge.commit` 为 defHead 祖先；reverted/failed/null 不设锚），对 `integrated[]` 每个条目及其 `priorRounds[]` 逐轮次给出 `disposition`：`empty`（`empty:true` 无 git 内容）/ `merged`（commit 是 defHead 祖先，或位于第一父链锚位置及更早）/ `pending`（锚之后、或无锚且非祖先）/ `unknown`（对象不可读、commit 非 tip 第一父链成员、分支缺失而有记录、defHead 不可解析）；并计算 `unmanaged[]`（锚之后第一父链上不属于任何轮次提交、也不属于 `revertedChild[].to/from` 处置动作的提交——手工提交/来源不明内容）。单仓 `state ∈ {none, fully_merged, pending, waived, unknown}`：有 unknown → unknown；有 pending 轮次或 unmanaged 非空 → pending；轮次全 empty/merged → fully_merged；无轮次且无 unmanaged → none。② **多仓/父级聚合**：`assessParentDeliveries({ specBase, parentDir, repoRoots? })` 逐 `branches[]` 记录评估并聚合 `blockers[]`；`repoRoots` 同步解析复用 `parseRepoRegistry`（静态引入，不复制 YAML 规则）。③ **消费者同源**（禁各自推断 `lastMerge.status`）：`dropBranch`（pending → 普通 refused、`--force` 打 tag 放行并回执 `delivery.state`；unknown → 普通与 `--force` 均拒 `delivery_unknown`；fully_merged → `cleanupOnly:true`；waived → 放行标 `deliveryWaived:true`；none → 放行不标 cleanupOnly）；`mergeToMain`（`already_merged` 仅当 state=fully_merged；成功合入后自验 state 并写 `lastMerge.rounds[]/targetTip/defBranch/defHeadBefore`——D-029）；`syncMain`（r5 `alreadyMerged` noop 改用同一判定；回执 `branches[].delivery`）；`revertChild`（`revert_child_requires_revert_merge` 仅当**当前轮次** disposition=merged；priorRounds 中 merged 轮次不参与反向、回执 advisory `mergedRoundsInMain`，`revertedRounds` 只计实际反向——防「集成分支撤销已合入轮次」经后续 squash 合入把撤销带入 main）；`master status --json` `integrationBranches[].delivery`（state/轮次清单/unmanaged/waiver）供 P3 消费。④ **边界**：bootstrapDirect/baseBindings 子包不经集成分支 apply、`integrated[]` 无条目 → 不产生 pending，快照列 `boundChildren`；已回退（revertedChild tombstone）轮次不在 integrated、其 from/to 排除于 unmanaged；reinstate 后重新 apply 产生新条目按常规判定；多仓部分合入逐仓独立、聚合任一仓 pending/unknown 即阻断；历史改写（`lastMerge.commit` 非 defHead 祖先）→ 无锚 → 非 ancestor 轮次一律 pending（不猜内容等价）。
+故障面：评估需若干 git 调用（每仓 rev-list + 锚定位）；`status --json` 多仓大链时成本上升——可接受（只读）。`revert-child` 跳过已合入 prior 轮次为行为变化（此前整链拒绝）——方向：允许回退未合入轮次、禁止撤销已合入轮次。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-594@v1 父包归档硬门——存在受管集成交付事实的 MASTER 须「当前交付全部处置」方可归档；放弃交付须正式审批（waive-delivery）；入口/准入/终写/自愈/旁路同源
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-028@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-19）：① **硬门本体**：`verifyDeliveriesDisposed({ specBase, parentDir })`（master-branch-ops.js 导出）——`master-branch.json` 不存在 → `{ok:true, skipped:'no_integration_ledger'}`（历史 MASTER/普通变更零约束）；存在 → `assessParentDeliveries` 逐仓，`state ∈ {none, fully_merged, waived}` 放行，否则 reasons `delivery_pending:<repo>:<childId@round,…>` / `delivery_unknown:<repo>:<reason>` / `delivery_waiver_invalid:<repo>:<reason>`。不读 `lastMerge.status` 作判据（空交付/自举/多仓各自满足即可）。② **同源接线**：归档入口 `verifyJointBeforeArchive`（src/master-status.js:1574，`run archive` stage.js:91/541 调用）并入 reasons；准入 `checkAdmission`（:592）`act==='archive'` 加 reasons、`parent-close` 仅 nextParts 提示不阻断（联验必须先于合入，四元组要求 main HEAD 未变）；终写守卫 `verifyJointArchiveEvidence`（complete-handlers.js:1166，锁内 rename 前）加 reasons——自愈 selfHeal 走同函数传归档目录同源；完成门 `collectJointOnExecuteDone`（gates.js:1641）仅 advisory（console.warn 列 per-repo pending，不阻断 execute 收口）；旁路 `change-delete`（change-delete.js，对受管父包零守卫）加门：dry-run 回执 `delivery` 面板，`--confirm` 时 pending/unknown 拒绝 `delivery_undisposed`。`progress update-step/complete-stage` 对受管 archive 既有拒绝不变。③ **放弃审批**：新命令 `master branch waive-delivery --change <父包> --repo <key> --approval <approvals/xxx.json> --reason <文本> [--expect-tip <sha>] [--json]`——校验审批文件在父包目录内、JSON 含 `decision:"waive_delivery"` ∧ `project/parentId/repo` 与账本一致 ∧ `approver` 非空 ∧ `pending[]` 与**当前**评估 pending 集合一致（childId@deliveryRoundId#commit）→ 写 `branches[repo].deliveryWaiver = { approvalRef, approvalSha256, pendingKey(规范化键 sha256), reason, at }`；评估时 waiver 有效（文件在场 ∧ sha 一致 ∧ pendingKey 与当前 pending 一致）→ state `waived`。新轮次再 pending → pendingKey 失配 → waiver 失效（旧审批不得授权新交付）。清除：新合入使 pending 为空后 waiver 自然失效；显式 `--revoke` 删除条目。④ **历史 MASTER/普通变更**：无 `master-branch.json` 一律放行；受管但 `branches[]` 为空（从未建集成分支）亦放行。
+supersedes：D-025@v1（用户 2026-12-19 r6 派单批准新增硬门）
+故障面：硬门使「未合入就归档」由放行变阻断——存量在途父包若已习惯先归档需先 sync-main + merge-to-main 或走 waive-delivery；`change-delete` 对受管父包新增拒绝面。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-595@v1 merge-to-main 机器可读合入证据——回执 `merged[].evidence` 与账本 `lastMerge.rounds/targetTip`，P3 patrol 不得以 `lastMerge.status=merged` 补记 executed
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-029@v1
+锚点：未记录
+最近确认：d95e11dc
+理由：我的判断（2026-12-19）：① **账本增量**（向后兼容）：`mergeToMain` 成功写 `lastMerge = { status:'merged', commit, at, defBranch, defHeadBefore, targetTip, rounds:[{childId, deliveryRoundId, commit}], priorRoundsCount }`——`rounds` 为合入时刻 `integrated[]` 快照（证明「本次合入覆盖哪些轮次」的历史事实）。② **回执证据**：`merged[]` 条目 `status==='merged'` 增 `evidence:{ mergeCommit, defaultBranch, mainHeadBefore, targetTip, integrationBranch, rounds[], assessed:'fully_merged' }`（合入后判定源自验）；`already_merged` 增 `evidence:{ mergeCommit: lastMerge.commit, anchor, targetTip: 当前 tip, rounds: 当前轮次快照, assessed:'fully_merged' }`。失败语义：`ok:false` 时该仓不出现在 `merged[]`（或仅 `partialMerge`/`errors[]`）；`merge_four_tuple_mismatch`/`merge_conflict` 等失败码不变。③ **快照同源**：`master status --json` `integrationBranches[]` 增 `delivery:{ state, rounds:[{childId, deliveryRoundId, disposition}], unmanagedCount, waiver }`，并保留 `lastMerge`（含 rounds）透传。④ **P3 消费规则**（契约 §12）：`executed:true` 仅当 (a) `master_merge_to_main` 回执该仓 `status==='merged'` ∧ `evidence.mergeCommit` 为当前默认分支祖先 ∧ `evidence.rounds` 覆盖目标轮次，或 (b) 回执 `already_merged` ∧ `evidence.assessed==='fully_merged'`，或 (c) 快照 `integrationBranches[].delivery.state==='fully_merged'`；仅 `lastMerge.status==='merged'` 不足以判定；`delivery.state ∈ {pending, unknown}` 一律不补记 executed（unknown 转 needs_user）。
+故障面：旧版本 CLI 回执无 `evidence`——P3 对无 `evidence` 的回执按「不可证」处理（needs_user），不得降级为按 lastMerge 推断。
+退役判据：沿用 D-009@v1。
+
+## D-unmapped-596@v1 合入前联合验收统一判定源 verifyJointForMerge——merge-to-main 须以联验当前有效+必需子包精确对应+证据完整+git 四元组全部成立为前提，已归档子包同源计入
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-030@v1
+锚点：design.md##P0 返修（2026-12-19 r7）###返修设计 1
+最近确认：d95e11dc
+理由：我的判断（2026-12-19 独立复现后设计）：① master-status.js 新导出同步纯读 verifyJointForMerge({specBase,parentId,cwd})（与仓无关锁内一次）——复用 inspectMaster（账本健康/活动归档父目录/relationConflicts）、joint.current.revision==active、validateJointRecord（schema/project/parentId/verdict accepted/计数/子包身份轮次/证据结构）、verifyParentQaCurrent+checkJointReportRefs+verifyEvidenceRef（qaAltForChild 归档留档回退）+childEvidenceCoverage（派生集合一一对应）；新增必需子包集合精确对应（childDeliveryRounds↔requiredChildren 按 childId 双向全等：空/缺/重复/多/不在 active 清单一律拒）+ 逐子包 identityOk∧delivered∧roundState==='delivered'∧轮次一致（inspectChild 同源，含 dir_duplicated/dir_missing）。② fourTupleCheck 瘦身：保留 git 四元组+字段缺失；子包轮次改 findChildOwnershipForParent 同源解析活动/归档归属（并存歧义拒）——已归档子包放行；evidenceRefs sha 移交判定源（需 qaAltForChild）。③ 单一新码 merge_joint_invalid+reasons[]（复用既有 reason 字符串）；依赖方向 master-status→master-branch-ops 不变，mergeToMain 动态 import 破循环。
+
+## D-unmapped-597@v1 mergeToMain 锁升级（主仓锁⊃master 锁）+ 锁内判定序 + advanceDefaultBranch 前 sha 写前复核 + 合入前/归档后重验语义区分 + already_merged≠联验有效
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-031@v1
+锚点：design.md##P0 返修（2026-12-19 r7）###返修设计 2
+最近确认：d95e11dc
+理由：我的判断（2026-12-19）：① withMainRepoLock 内嵌 withStrictLock({kind:'master',key:parentId})（与 apply worktree-target-apply.js:509 同序，checkOrder 守卫；timeoutMs 60s），锁键与 acceptJoint/apply 同源同一把锁。② 判定序：判定源锁内一次（fail→全部仓拒 merge_joint_invalid，不覆写 lastMerge=failed——联验无效是前置事实不抹 r6 D-027 历史合入事实）→ 逐仓 verifyPreconditions → already_merged（历史事实语义，先于联验有效性，不推进 main）→ fourTupleCheck git 四元组 → merge-tree/commit-tree → advanceDefaultBranch 前重算 joint 与必需子包 ownership sha 对比判定源快照（变化→merge_joint_changed_during_merge 零推进）。③ 语义区分：合入前重验含 git 四元组（main 未动）；归档重验 verifyJointBeforeArchive 不含（合入推进 main 后归档不得永久失效）；两入口共享联验有效性 reason，差异仅 git 锚。④ already_merged 的 evidence.assessed=fully_merged 证明内容已完整合入的历史事实，不证明联验当前有效，P3 不得反推。
+
+## D-unmapped-598@v1 当前轮次交付证据核验 verifyCurrentRoundIntegrated——delivered 子包当前轮次须在归属仓 integrated[] 有当前条目（priorRounds/旧 lastMerge 不算）；合入/归档/幂等/drop 同源 fail-closed；同内容复用须有 reusedContent 证据
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-032@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r8）###返修设计 1
+最近确认：d95e11dc
+理由：我的判断（2026-12-19 独立复现后设计）：① master-branch-ops.js 新导出纯读 verifyCurrentRoundIntegrated({specBase,parentId,parentDir?})——对 active.children 中 roundState=delivered 的子包（必需与可选同等），按 master-repos.json childRepos 逐归属仓核验 branches[repo].integrated[] 须有当前条目 childId ∧ deliveryRoundId===ownership 当前轮次（精确——priorRounds/lastMerge.rounds/mergeHistory.rounds 一律不算）；bootstrapDirect 以 baseBindings 在场为证据不要求 integrated；childRepos 不可解析 fail-closed；empty:true 与 reusedContent:true 计入；无 master-branch.json skipped。② 同源接入：verifyJointForMerge ⑧（合入门链路闭合）、verifyJointBeforeArchive（归档门）、verifyDeliveriesDisposed 新维度 delivery_round_unintegrated（drop/change-delete/完成门 advisory 不依赖 joint）、mergeToMain 锁内幂等分支前。③ 同内容重新交付（r6 已知边界①关闭）：apply 落空且双锚未命中时做内容复用识别——deliveryPaths 逐路径 worktree hash-object blob == tip 树 blob ∧ 上一轮非空 integrated 在场 → 写 {deliveryRoundId:rN, commit:上一轮载体, reusedFrom, reusedContent:true}（noop reused_content）；无上一轮/不符保持 unresolved fail-closed；revert-child 对 reusedContent 元素跳过反向。④ 显式行为变化：r2 未 apply 时合入由误合入改拒 merge_joint_invalid(round_delivery_missing)零推进不覆写 lastMerge；归档/drop/change-delete 由放行改阻断；already_merged 由 ok 改拒；历史账本缺 master-repos.json 时 fail-closed。
+
+## D-unmapped-599@v1 mergeToMain 每仓正式推进前完整重验判定源——失效即停止后续仓写入、partialMerge 如实、不回滚不重试（替代仅 sha 快照）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-033@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r8）###返修设计 3
+最近确认：d95e11dc
+理由：我的判断（2026-12-19）：每仓 advanceDefaultBranch 前重跑完整判定源（verifyJointForMerge 全量 + verifyCurrentRoundIntegrated；sha 比对保留为快速路径）；!ok → 本仓 merge_joint_invalidated_during_merge（reasons[] 透传此刻判定源结论）零推进 → stopped:'joint_invalidated' 停止后续仓写入（未尝试仓 partialMerge status 'skipped'）→ 不回滚已合入仓、不自动重试；四元组/冲突/CAS 仓级失配不触发停止（既有逐仓独立语义不变）；r7 的 merge_joint_changed_during_merge 统一并入新码。
+
+## D-unmapped-600@v2 同内容复用按当前 tip 实际交付内容核验（v2：载体核验保留为合取条件；内容差异不进 apply 直接 conflict）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-034@v2
+锚点：design.md##P0/P1 返修（2026-12-19 r9）###返修设计 1
+最近确认：d95e11dc
+理由：我的判断（2026-12-20 实施期修正）：① 复用合法前提 = 「当前 tip 上交付路径集实际内容 == worktree」∧「载体上 == worktree」合取——载体核验保留（reusedFrom 语义条件）。② 不符按 mismatch 分类：内容差异（tip 有 ∧ worktree 有 ∧ blob ≠）→ 直接 target_branch_apply_conflict 零写（不生成 patch、混合差异整体拒）；仅存在性差异（兄弟删/加回）→ forceBase=tip 重算走真实 apply 恢复；重算为空 → 零交付四分类。design 返修设计 1 与契约 §15.1 已按此修正，本版与代码对齐。
+
+## D-unmapped-601@v1 CRI 消费 assessBranchDelivery disposition——交付提交脱链（unknown）阻断合入/归档/drop/联验签发；unmanaged 不阻断合入但回执登记；acceptJoint 签发前预检不落盘
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-035@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r9）###返修设计 2
+最近确认：d95e11dc
+理由：我的判断（2026-12-19）：① CRI 对 integrated 当前条目（非 empty）消费 assessBranchDelivery 的 rounds disposition（不另算祖先——squash 锚/重映射/历史载体/empty/reused 由 r6 判定源兼容）：unknown → round_delivery_commit_unknown:<childId>@<round>:<repo>:<basis>；merged/pending 放行；reused 条目按 reusedFrom.commit 同判；CRI 加可选 repoRoots（无 roots 跳过 disposition 核验并 entries 标 dispositionChecked:false——mergeToMain/disposed 有 roots 强制）。② 消费点同源：合入门 ⑧/归档门/disposed/drop/幂等自动获得。③ acceptJoint 签发前预检 CRI——脱链时拒不落盘。④ unmanaged 不阻断合入（合法冲突解决/人工集成交付），mergeToMain 回执 warnings unmanaged_commits:<repo>:<n> + evidence.unmanaged[]；归档门维持 r6 pending 阻断；脱链（unknown）与 unmanaged 严格区分。
+
+## D-unmapped-602@v1 bootstrapDirect 逐归属仓核验——childRepos 解析归属仓 → 该仓分支记录 baseBindings 含 (childId, 当前轮次) → 有 roots 时绑定 base 可解析且为默认分支 HEAD 祖先；禁止跨仓汇总匹配
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-036@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r9）###返修设计 3
+最近确认：d95e11dc
+理由：我的判断（2026-12-19）：CRI bootstrap 分支按 childRepos[childId] 逐归属仓：缺失/空 → repo_unresolved；该归属仓分支记录缺失 → branch_missing；无任何绑定 → unbound；有绑定但轮次失配 → stale；提供 repoRoots 时绑定 base 在归属仓可解析 ∧ 为该仓默认分支 HEAD 祖先 → 否则 round_delivery_bootstrap_base_stale；无 roots 时 entries 标 baseVerified:false 不拒。codeAvailable 完整 evaluateBindingEvidence 仍由 master-cli 既有路径承担（登记边界）。
+
+## D-unmapped-603@v1 squash 锚候选合法性——锚之前不得存在无独立合入证据的轮次（人工 revert 载体不得充当合入锚）；sync-main 锚口径与 assess 同源
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-037@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r9）###独立对抗审查返修（2026-12-20 task-49）
+最近确认：d95e11dc
+理由：我的判断（2026-12-20）：① makeSquashAnchorAllowed 回调——候选锚 c（chainIdx 有）之前（更旧，rIdx > cIdx）的每个轮次须有独立合入证据（defHead 祖先 ∨ validHistory targetTip 承载），否则 c 不作锚（含 tip 快速路径）；拒绝后轮次回 pending、撤销提交列 unmanaged（reasons squash_anchor_rejected:<child>@<round>）。empty/replayEmpty 轮次跳过校验（非真实载体）。② assess 与 syncMain（mergedThrough）同源消费回调。③ sync-main 锚口径与 assess 对齐：targetTip 仍在第一父链时直接取 targetTip（经 effectiveMergeHistory 内容承载校验），不在链才回退内容锚——不再把等树压顶提交误跳。④ 不做逐轮次内容核验（merge-tree(defHead, r.commit) 对「后续轮次改同文件」的旧轮次会 add/add 冲突误判），合入后 histHit 对被人工撤销轮次仍判 merged 登记为边界（回执 mergeHistory[].unmanaged 留账可审计）。
+
+## D-unmapped-604@v1 replayEmpty 条目按已证空交付处置（merged/replay_empty）；tombstone 随 sync-main mapping 重映射；apply 锁内按 name+repo 取记录；归档门三处补传 cwd
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-038@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r9）###独立对抗审查返修（2026-12-20 task-49）
+最近确认：d95e11dc
+理由：我的判断（2026-12-20）：① iterDeliveryRounds 透传 replayEmpty；assess 对「不在链 ∧ replayEmpty ∧ 对象可读」→ merged(replay_empty)——与 apply 侧「replayEmpty 非真实载体」口径一致；对象不可读仍 unknown（fail-closed；gc 长尾登记边界）。② 锁内 find(b.name===branchName && (b.repo||'main')===repoKey)（与锁外 entry 同口径）；复审 P3 锁外亦归一化 (b.repo||'main')===requestedRepo。③ syncMain 用同一 mapping 重映射 revertedChild[].to/from/priorRounds[].commit（空映射保持旧 SHA——sanctioned 流程不可达，登记）。④ 三处调用补传 cwd；归档门强制核验 disposition。
+
+## D-unmapped-605@v1 unmanaged 审计留账——mergeHistory[] 持久化 unmanaged；drop 过滤器 missing/commit_unknown 分治正则；already_merged 分支不登记 unmanaged；apply advisory 留痕
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-039@v1
+锚点：design.md##P0/P1 返修（2026-12-19 r9）###独立对抗审查返修（2026-12-20 task-49）
+最近确认：d95e11dc
+理由：我的判断（2026-12-20）：① mergeFacts 持久化 unmanaged（随 lastMerge/lastSuccessfulMerge/mergeHistory[] 留账，P3 patrol 与归档后审计同源）。② missing（无 basis）贪婪到行尾、commit_unknown（basis 恒在不含冒号）非贪婪——分治。③ 删死码 spread，契约 §15.2 改为「仅 merged 分支登记」。④ advisory prior_round_path_drifted_on_tip:<path>（不改行为）；carrier_mismatch 时 warning 达意提示（design 清单改「无」或做真实修改）。
+
+## D-unmapped-606@v2 bootstrap 核验与 binding.base 热修并存口径——写者 base 字段保留为信息字段（写入时默认分支 HEAD），CRI 不消费；核验以 evidence.commit + rec.base + liveness 为准
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-040@v2
+锚点：design.md##P0 返修（2026-12-20 r10）###独立对抗审查返修（2026-12-21 task-53）
+最近确认：d95e11dc
+理由：我的判断（2026-12-21）：① r10 核验链为准（用户派单方向：evidence.commit 可达 + rec.base 仓库基线 + 文件面 liveness——比热修「binding.base 为 HEAD 祖先」更完整，后者只是绑定时刻锚，不核交付提交可达与存活）；② 热修的 binding.base 字段**保留为信息字段**（写者继续写 base=defHead，不删——已归档变更的行为不推翻、字段无害且有审计价值：绑定时刻的默认分支 HEAD）；③ CRI 明确不消费 binding.base（仓库基线只取分支记录 rec.base）；④ 测试调和：r10 两处「绑定无 base 字段」断言改为「CRI 不消费 binding.base」（删 base 仍 bound、bogus base 仍 bound）；热修回环用例「删 base → 合入门拒」改为 r10 语义（无 base → 仍 bound；evidence 缺失 → evidence_missing 拒）；⑤ worktree 收口前 merge main，以合并树重跑 master-cli-branch / gate / e2e 三文件。落选：回退 r10 改读 binding.base（放弃 evidence.commit 可达性与 liveness，且 binding.base 是绑定时刻 HEAD 而非仓库基线，语义错位）；删除热修字段（推翻已归档变更，无必要）。
+
+## D-unmapped-607@v2 复用合取补全——形态 A/B 路径集 = 载体变更集 ∪ 本轮 delta；声明交付面 ⊆ 载体变更集；删除类 delta ∈ 载体；check-only 同源（含硬失败同码）
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-041@v2
+锚点：design.md##P0 返修（2026-12-20 r10）###独立对抗审查返修（2026-12-21 task-53）
+最近确认：d95e11dc
+理由：我的判断（2026-12-21）：① 形态 A/B 统一「同一合取」的真实含义 = 对「载体变更集 ∪ 本轮 delta 路径」同时做 tip 核验与载体核验（classifyFormBReuse 单一入口，形态 A 同口径 extraPaths）——tip 内容差异 → conflict 零写；载体不含 delta → same_content_no_carrier；后代基线载体含 delta 内容（兄弟把载体路径改回 X1 内容）→ 合法复用不一刀切。② 追加约束：design 清单声明的交付路径 MUST ⊆ 载体变更集（declaredDeliveryPaths 与零交付四分类同口径解析；声明了载体之外（由兄弟承载）的路径 → 不复用，落零交付四分类：清单声明该路径 → declares_changes 拒、清单声明无 → empty_delivery 本轮无新交付）；删除类 delta MUST ∈ 载体变更集（载体从未含的删除不是可复用交付）。③ check-only：apply --3way 硬失败（退出码非 0 ∧ 无 unmerged）→ integrated_commit_unresolved 与正式路径同码；落空后走 classifyFormBReuse，unresolved 子类同码。用户裁决方案 A 维持（共享载体方案 B 落选）；契约 §15.6.2「形态 B 不再写 reusedContent」修正为「合取成立才写、reusedFrom 恒真含本轮交付面」。
+
+## D-unmapped-608@v1 自举交付删除面判定以本子包交付面为准——files∩deleted 按删除面判（不判 delivery_deleted）；change-patch deleted 限定本子包 files
+状态：implemented
+变更：2026-12-18-master-integration-reliability
+原编号：D-042@v1
+锚点：design.md##P1 返修（2026-12-21 r11）###返修设计：删除面判定以「本子包交付面」为准
+最近确认：d95e11dc
+理由：我的判断（2026-12-21）：① evaluateLiveness 的 files 循环跳过 deleted 集合中的路径——files∩deleted 路径是删除交付，其是否被恢复由 deleted 循环判 delivery_delete_undone（blobId(defHead,f)!==null → 拒；===null → 放行），不得在 files 循环按 HEAD 缺失判 delivery_deleted。② readDeliveryEvidence 的 change-patch 分支：deleted 从 git diff --diff-filter=D baseline..head 全窗口计算改为与 files（本子包 scope rows 投影，含删除路径）求交——其他变更在窗口内的删除不入本子包删除面。apply-manifest 分支不动（manifest.deleted 由写者按子包自身 diff 写入）。③ 保持 fail-closed：非删除面 files 路径在 HEAD 缺失仍 delivery_deleted；本子包删除面被恢复仍 delivery_delete_undone。④ 无新错误码/状态字段；共享模块单一口径同时覆盖 codeAvailable / CRI / attest 候选 / revalidate。落选：在 CRI 层另判（会与 master-cli codeAvailable 口径分叉）；把 deleted 改成从 manifest 写者补字段（change-patch 无写者字段可改）。
