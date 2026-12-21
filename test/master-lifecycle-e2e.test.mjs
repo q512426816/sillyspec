@@ -300,7 +300,8 @@ test('E2E-11 真实 CLI（D-013@v1）：QA pass→联验→新登记 QA fail→r
     const j2 = JSON.parse(jointBytes(repo, parent))
     assert.equal(j2.history.length, 1); assert.equal(j2.history[0].parentQaRef, j0.current.parentQaRef)
     assert.notEqual(j2.current.parentQaRef, j0.current.parentQaRef)
-    assert.match(String(j2.current.parentQaRef), /review-2026-12-16-\d{6}/)
+    // generateStageReviewRunId 按当前系统日期拼 runId——不得写死测试编写当天日期（2026-12-21-master-e2e-fixture-drift）
+    assert.match(String(j2.current.parentQaRef), /review-\d{4}-\d{2}-\d{2}-\d{6}/)
     const arch = driveArchive(repo, parent)
     assert.equal(arch.ok, true, `stage=${arch.stage} ||| ` + arch.out.slice(-1500))
     assert.equal(existsSync(join(repo.specBase, 'changes', 'archive', parent)), true, '重验后归档成功')
@@ -891,9 +892,12 @@ test('E2E-20 Wave 10 真实 CLI：父包自身阶段优先——brainstorm 真�
     assert.equal(ini.status, 0, 'init 失败：' + ini.out.slice(-300))
     ini = cli(repo.cwd, ['local', 'detect'])
     assert.equal(ini.status, 0, 'local detect 失败：' + ini.out.slice(-300))
-    // init 产物（.gitignore / AGENTS.md / CLAUDE.md / .claude）视同真实项目的初始提交——否则子包 flow done 的 dirty-gap 门
+    // init 产物（.gitignore / AGENTS.md / CLAUDE.md / .claude / .gitattributes）视同真实项目的初始提交——否则子包 flow done 的 dirty-gap 门
     // 会把工具治理产物列为「未入冻结面的交付缺口」阻断（与 E2E-13/19 不走 init 的 fixture 差异，非本测试对象）
-    commitAll(repo.cwd, 'init: sillyspec 脚手架', ['.gitignore', 'AGENTS.md', 'CLAUDE.md', '.claude'])
+    // .gitattributes 自知识库 merge driver 交付（ee6fb458）起由 init 落盘，按存在性入列（2026-12-21-master-e2e-fixture-drift）
+    const initFiles = ['.gitignore', 'AGENTS.md', 'CLAUDE.md', '.claude']
+    if (existsSync(join(repo.cwd, '.gitattributes'))) initFiles.push('.gitattributes')
+    commitAll(repo.cwd, 'init: sillyspec 脚手架', initFiles)
     const built = await buildParentViaRealCli(repo, { parent, prefix, twoChildren: true })
     const pm = built.pm
     const [A, B] = built.childDirs
