@@ -17,9 +17,10 @@ import { join } from 'path'
 import { splitKnowledgeSections, joinKnowledgeFile, syncIndexRoutingLines, FR_ROUTE_STRIP_TOKENS } from './decision-distill.js'
 import { FR_SECTION_RE } from './fr-index.js'
 import { writeAtomicSync } from './fs-atomic.js'
+import { buildFrHeaderRegex } from './knowledge-id.js'
 
 /** 条目段头（## FR-xxx-NNN / ## FR-NNN）判定与 ID 提取 */
-const FR_HEADER_RE = /^## (FR-[\w.-]+-\d+|FR-\d+)\s*(.*)$/
+const FR_HEADER_RE = buildFrHeaderRegex({ domainClass: '[\\w.-]', allowLocal: true })
 
 /**
  * 域名入参归一化（2026-10-14-redomain-domain-arg-normalize）。

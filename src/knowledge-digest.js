@@ -18,6 +18,7 @@ import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { readEntryBindingsFromText, resolveTestFileRel, testAnchorFile } from './test-bindings.js'
 import { listProposedPending } from './knowledge-classify.js'
+import { buildFrHeaderRegex } from './knowledge-id.js'
 
 /** 伪域判定：auto- 前缀（scaffold 时代机器蒸馏域）或 unmapped 池 */
 const isPseudoDomain = (domain) => /^auto[-_]/.test(domain) || domain === 'unmapped'
@@ -83,7 +84,7 @@ function suggestDomainFromFilesRaw(files) {
 function scanFrFile(text) {
   const entries = []
   for (const line of text.split(/\r?\n/)) {
-    const h = /^## (FR-[\w.-]+-\d+|FR-\d+)\s*(.*)$/.exec(line)
+    const h = buildFrHeaderRegex({ domainClass: '[\\w.-]', allowLocal: true }).exec(line)
     if (h) entries.push({ id: h[1] })
   }
   return entries

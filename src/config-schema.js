@@ -115,6 +115,7 @@ export const LOCAL_YAML_SCHEMA = {
       note: '可选段——缺省（未写整段/auto）跟随平台能力自动探测：端点在场自动启用、未部署缓存 1h 内跳过（部署后自动启用，零配置；2026-10-15-platform-vector-search）。off=显式逃生阀强制关，on=强制开跳过探测。能力缓存落 .runtime/vector-capability.json（gitignored）；提示触点：knowledge search hint 键、flow 注入零命中行（auto 未就绪时信息性提示）。',
       keys: [
         { path: 'knowledge.vector_search', type: 'string', optional: true, status: 'live', readers: ['vectorSwitchFromLocalYaml (src/knowledge-vector.js)'], desc: '【2026-10-15-vector-capability-autodetect 终态】平台向量语义召回开关——缺省（未写键/auto）跟随平台能力自动探测：端点在场自动启用、未部署缓存 1h 内跳过（部署后自动启用，零配置）；off=显式逃生阀强制关、on=强制开跳过探测。env SILLYSPEC_KNOWLEDGE_VECTOR=on|auto/off 同语义强制。四层检索第二层：路由 tag 零命中后平台向量召回（语料=knowledge/decisions 条目，词面不相交条目可语义召回）。', example: 'off' },
+        { path: 'knowledge.mint_scheme', type: 'enum', values: ['numeric', 'hash'], optional: true, status: 'live', readers: ['readMintScheme (src/decision-distill.js) → mintFor / nextIdForDomain'], desc: '【2026-12-14-sillyspec-c1-c3-knowledge D-008】知识库全局号发号方案——numeric（缺省）=全域扫描 max+1 数字尾（现状，多机离线会撞号）；hash=base36(sha256(变更名,kind,局部号)) 前 8 位确定性哈希尾（多机永不撞号，读侧双形态常开）。新写入开启权归总纲 P4：平台侧 P3 未落地前平台检索不认哈希号（新条目在平台 knowledge_search 隐身），config-validate 对 hash 值给 warn。', example: 'numeric' },
       ],
     },
     {
@@ -485,6 +486,7 @@ commands:
 # 启用，零配置）。仅显式逃生阀时才需要写：
 # knowledge:
 #   vector_search: off   # 强制关（on=强制开跳过探测）
+#   mint_scheme: numeric # 知识库全局号发号方案 numeric（缺省，现状数字尾）| hash（确定性哈希尾，多机不撞号；P3 双读落地前平台检索隐身）
 
 # ── SillyHub MCP 客户端凭据（派发到 worker 用）──
 # agent 手填，或 sillyspec platform connect 在 mcp 段缺失时同源自动填。

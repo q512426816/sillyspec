@@ -64,3 +64,7 @@ jobs:
       # 与 pre-push 同一门，推 CI 后本地 pre-push 可降级（见 .husky/pre-push 注记）
       - name: docs gate ratchet（--against HEAD）
         run: node bin/sillyspec.js docs gate --against HEAD
+      # 知识库全局号撞号检出（2026-12-14-sillyspec-c1-c3-knowledge task-06）：同全局号不同变更 = 静默覆盖风险，
+      # 重复组 fail-closed（新撞号即新缺陷）；identity_drift / same_change_conflicts 只报 warning 不红（存量归 renumber 人工修）
+      - name: knowledge validate（全局号撞号检出）
+        run: node bin/sillyspec.js knowledge validate --spec-dir .sillyspec

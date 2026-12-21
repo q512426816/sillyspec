@@ -16,6 +16,7 @@ const { splitKnowledgeSections, distillIntoKnowledge } = await import(pathToFile
 const { parseDecisionEntries } = await import(pathToFileURL(join(ROOT, 'src', 'knowledge-match.js')).href)
 const { parseDecisionEntries: parseDocsCheck } = await import(pathToFileURL(join(ROOT, 'src', 'docs-check.js')).href)
 const { buildKnowledgeGraph } = await import(pathToFileURL(join(ROOT, 'src', 'knowledge-graph.js')).href)
+const { detectDecisionDrift } = await import(pathToFileURL(join(ROOT, 'src', 'doctor-diagnostics.js')).href)
 
 function mkChange(root, name, entriesMd) {
   const changeDir = join(root, 'changes', name)
@@ -163,9 +164,24 @@ test('④ 读面双形态：三解析器+doctor 计数双形态 + graph supersed
     const zhHits = parseDecisionEntries(k)
     assert.ok(zhHits.some(h => h.id === 'D-中文域-001@v1' && h.originId === 'D-001@v1'), 'CJK 域全局号往返解析（knowledge-match）')
     assert.equal(splitKnowledgeSections(zhMd).sections.filter(s => s.id === 'D-中文域-001@v1').length, 1, 'splitKnowledgeSections CJK 域节头')
-    // doctor 计数正则双形态（源码锚；字符集含 CJK——评审 P3-2 清偿）
-    const doc = readFileSync(join(ROOT, 'src', 'doctor-diagnostics.js'), 'utf8')
-    assert.ok(doc.includes('D-(?:[A-Za-z0-9_\\-\\u4e00-\\u9fff]+-)?\\d+@v\\d+'), 'doctor 计数双形态正则在场（ASCII+CJK 域）')
+    // doctor 计数行为断言（Wave 3 第二轮复核：旧源码字面量断言 → 等价行为断言，覆盖不降反升）：
+    // 直接调用 detectDecisionDrift 对混合形态条目计数——局部 D-011@v1 / 全局 D-core-042@v1 / CJK 域 /
+    // 哈希尾 D-core-3f9c2a12@v1 四条全计，越界号（尾后紧跟字母）不计。
+    const dcwd = mkdtempSync(join(tmpdir(), 'dge4d-'))
+    try {
+      const decDir = join(dcwd, '.sillyspec', 'knowledge', 'decisions')
+      mkdirSync(decDir, { recursive: true })
+      writeFileSync(join(decDir, 'core.md'), [
+        '# 决策知识 — core', '',
+        '## D-001@v1 legacy 局部形态', '状态：implemented', '',
+        '## D-core-042@v1 全局形态旧版', '状态：implemented', '',
+        '## D-中文域-001@v1 CJK 域形态', '状态：implemented', '',
+        '## D-core-3f9c2a12@v1 哈希尾形态', '状态：implemented', '',
+        '## D-core-3f9c2a12x@v1 尾随字母越界不计数', '状态：implemented', '',
+      ].join('\n'))
+      const dim = detectDecisionDrift(dcwd)
+      assert.ok(dim.findings[0].includes('decisions 库 4 条'), `doctor 计数双形态+哈希尾+CJK 域=4（实际 ${JSON.stringify(dim.findings)}）`)
+    } finally { rmSync(dcwd, { recursive: true, force: true }) }
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

@@ -325,13 +325,21 @@ export async function cmdInspect(dir, args, opts = {}) {
 // ── validate ──
 
 export async function cmdValidate(dir, args, opts = {}) {
-  if (!validateExplicitSpecDir(opts)) return
+  // 校验失败出口统一（第二轮复核 P1-2）：任何 ok:false 出口（spec_dir_missing / knowledge_dir_missing /
+  // errors 非空）在 CLI 入口下都设进程退出码 1；纯 warning（ok:true）保持 exit 0。
+  // 仅 CLI 入口（cmdKnowledge 注入 __cli）设 process.exitCode——函数直调不污染宿主进程。
+  const cliExit = !!opts.__cli
+  const finish = (ok, data, error) => {
+    output(ok, data, error)
+    if (!ok && cliExit) process.exitCode = 1
+  }
+  if (!validateExplicitSpecDir(opts)) { if (cliExit) process.exitCode = 1; return }
   const knowledgeDir = resolveKnowledgeDir(dir, opts.specDir)
   const errors = []
   const warnings = []
 
   if (!existsSync(knowledgeDir)) {
-    output(false, { errors, warnings }, { code: 'knowledge_dir_missing', path: knowledgeDir })
+    finish(false, { errors, warnings }, { code: 'knowledge_dir_missing', path: knowledgeDir })
     return
   }
 
@@ -450,7 +458,32 @@ export async function cmdValidate(dir, args, opts = {}) {
     }
   }
 
-  output(errors.length === 0, { errors, warnings })
+  // 6. 全局号撞号检出（2026-12-14-sillyspec-c1-c3-knowledge task-06；D-004 / D-011@v4 / D-013@v2）：
+  //    同全局号（数字尾 / 哈希尾）不同变更 = 重复组 → error fail-closed（CI 接线：新撞号即新缺陷）；
+  //    identity_drift / same_change_conflicts → warning 只报不红（存量幂等键漏洞归 renumber 人工修）；
+  //    legacy 局部号跨域合法共存不入。单一源 = decision-renumber.findDuplicateGlobalIds（与 doctor 同口径）。
+  try {
+    const { findDuplicateGlobalIds } = await import('../decision-renumber.js')
+    const dup = findDuplicateGlobalIds({ knowledgeRoot: knowledgeDir })
+    for (const g of dup.duplicates) {
+      errors.push({
+        code: 'duplicate_global_id',
+        kind: g.kind,
+        number: g.number,
+        version: g.version || '',
+        crossedWithDrift: g.crossedWithDrift,
+        sections: g.sections.map((s) => ({ files: s.files, change: s.change, head: s.head })),
+        refs: g.refs.length,
+      })
+    }
+    for (const c of dup.sameChangeConflicts) warnings.push({ code: 'same_change_conflict', kind: c.kind, number: c.number, version: c.version, change: c.change, files: c.files })
+    for (const d of dup.identityDrift) warnings.push({ code: 'identity_drift', kind: d.kind, change: d.change, localId: d.localId, numbers: d.numbers })
+  } catch (e) {
+    // 撞号检出读失败 fail-closed（第二轮复核 P0-2）：不得降级为 warning 放行——扫描失败无法证明库干净
+    errors.push({ code: 'duplicate_scan_failed', message: String((e && e.message) || e) })
+  }
+
+  finish(errors.length === 0, { errors, warnings })
 }
 
 // ── refresh ──
@@ -678,7 +711,9 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       '  refresh               （已退役 2026-11-07）generated 切块死区退库——零写盘废弃提示；scan 本体由 scan 流程维护',
       '  propose --title "..." [--body "<文本>" | --body-file <路径>] [--category <名>] [--from <来源>]   提议新知识（长中文正文用 --body-file 从文件读正文，绕开命令行传参）',
       '  accept --id proposed/<slug> [--file <目标>] [--dry-run]   合并待审提议为正式知识（用户确认后执行；category 有效时可省 --file 自动路由）',
-      '  renumber [--dry-run|--apply]  存量决策号迁移为全局号（dry-run 先行；apply 写盘幂等）',
+      '  index rebuild  双形态重算 knowledge/INDEX.md 路由行（decisions + FR 需求索引；幂等）',
+      '  contract-sample <knowledge-entry|module-index-event> --change <已归档变更> [--out <path>]  契约 v1-draft 真实样本',
+      '  renumber [--dry-run|--apply] [--duplicates]  存量决策号迁移 / 撞号人工修复（--duplicates：dry-run 出计划，--apply 按文件原子写）',
       '  redomain-unmapped [--face decisions|fr] [--apply]  unmapped 停车场存量批量清偿（文件锚/覆盖面投票目标域；dry-run 先行）',
       '  distill-backfill [--apply] [--change <名>]  对已归档变更完整重跑决策蒸馏（蒸馏规则变更后的存量回填；dry-run 先行）',
       '',
@@ -696,7 +731,9 @@ export async function cmdKnowledge(args, dir, opts = {}) {
     case 'inspect':
       return cmdInspect(dir, args.slice(1), opts)
     case 'validate':
-      return cmdValidate(dir, args.slice(1), opts)
+      // __cli：CLI 入口标记（index.js → cmdKnowledge）——失败时 cmdValidate 才设 process.exitCode；
+      // 函数直调（测试 / 库内调用）不污染宿主进程退出码
+      return cmdValidate(dir, args.slice(1), { ...opts, __cli: true })
     case 'refresh':
       return cmdRefresh(dir, args.slice(1), opts)
     case 'propose':
@@ -841,16 +878,231 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       }
       return
     }
+    case 'index': {
+      // knowledge index rebuild（2026-12-14-sillyspec-c1-c3-knowledge task-09 / FR-08 / D-005）：
+      // 显式重算 INDEX.md 路由行（decisions + FR 需求索引），双形态切段收集条目后调 syncIndexRoutingLines。
+      // MUST NOT 复用已退役的 knowledge refresh 命令名（src/stages/knowledge.js refresh 为 2026-11-07 废弃提示）。
+      const rest = args.slice(1)
+      if (rest[0] !== 'rebuild') {
+        output(false, {}, { code: 'unknown_subcommand', subCommand: `index ${rest[0] || ''}`.trim(), available: ['index rebuild'] })
+        return
+      }
+      const specBase = opts.specDir || join(dir, '.sillyspec')
+      const knowledgeRoot = join(specBase, 'knowledge')
+      try {
+        const {
+          splitKnowledgeSections, syncIndexRoutingLines,
+          DECISIONS_ROUTE_STRIP_TOKENS, FR_ROUTE_STRIP_TOKENS,
+        } = await import('../decision-distill.js')
+        const { buildFrSectionRegex } = await import('../knowledge-id.js')
+        if (!existsSync(knowledgeRoot)) {
+          output(false, {}, { code: 'knowledge_dir_missing', path: knowledgeRoot })
+          return
+        }
+        // 双形态切段收集条目（decisions 用默认双形态节头；fr 用 buildFrSectionRegex）——输出域与条目计数
+        const faces = [
+          { key: 'decisions', dir: 'decisions', opts: {} },
+          { key: 'fr', dir: 'fr', opts: { sectionRegex: buildFrSectionRegex(), buildId: (n) => n } },
+        ]
+        const domains = { decisions: [], fr: [] }
+        let sectionCount = 0
+        for (const face of faces) {
+          const dirPath = join(knowledgeRoot, face.dir)
+          if (!existsSync(dirPath)) continue
+          for (const f of readdirSync(dirPath).sort()) {
+            if (!f.endsWith('.md')) continue
+            const content = readFileSync(join(dirPath, f), 'utf8')
+            const { sections } = splitKnowledgeSections(content, face.opts)
+            domains[face.key].push(f.replace(/\.md$/, ''))
+            sectionCount += sections.length
+          }
+        }
+        // 重算路由行（幂等；二次运行零 diff）：decisions 段 + FR 需求索引段各自独立对账
+        const decisionsChanged = syncIndexRoutingLines(knowledgeRoot, { stripTokens: DECISIONS_ROUTE_STRIP_TOKENS })
+        const frChanged = syncIndexRoutingLines(knowledgeRoot, {
+          section: 'FR 需求索引',
+          subdir: 'fr',
+          stripTokens: FR_ROUTE_STRIP_TOKENS,
+          makeLine: (d) => d.startsWith('auto-')
+            ? `- ${d}|${d.slice(5)} → [fr/${d}.md](fr/${d}.md)`
+            : `- ${d} → [fr/${d}.md](fr/${d}.md)`,
+        })
+        const changed = !!(decisionsChanged || frChanged)
+        console.log(`🧭 knowledge index rebuild：decisions 域 ${domains.decisions.length}｜fr 域 ${domains.fr.length}｜双形态条目 ${sectionCount}｜路由行${changed ? '已重算' : '已是最新（零变化）'}`)
+        output(true, {
+          subcommand: 'index', action: 'rebuild',
+          domains, sectionCount,
+          decisionsChanged: !!decisionsChanged, frChanged: !!frChanged, changed,
+        })
+      } catch (e) {
+        output(false, {}, { code: 'index_rebuild_failed', message: String((e && e.message) || e) })
+      }
+      return
+    }
+    case 'contract-sample': {
+      // 契约 v1-draft 样本（2026-12-14-sillyspec-c1-c3-knowledge task-08 / FR-07 / D-010）：
+      // 从已归档变更的真实产物（原始决策 + 蒸馏条目 / 模块 changelog 行）构造样本 JSON。
+      const rest = args.slice(1)
+      const kind = rest[0]
+      const ci = rest.indexOf('--change')
+      const changeName = ci >= 0 ? rest[ci + 1] : null
+      const oi = rest.indexOf('--out')
+      const outPath = oi >= 0 ? rest[oi + 1] : null
+      if (!['knowledge-entry', 'module-index-event'].includes(kind) || !changeName) {
+        output(false, {}, { code: 'usage', message: '用法：sillyspec knowledge contract-sample <knowledge-entry|module-index-event> --change <已归档变更名> [--out <path>]' })
+        return
+      }
+      const specBase = opts.specDir || join(dir, '.sillyspec')
+      try {
+        if (!existsSync(join(specBase, 'changes', 'archive', changeName))) {
+          output(false, {}, { code: 'archived_change_missing', change: changeName, message: `样本来源必须是已归档变更（changes/archive/${changeName} 不存在）——MUST NOT 用未归档变更或手造样本` })
+          return
+        }
+        const { buildKnowledgeEntrySample, buildModuleIndexEventSample } = await import('../knowledge-contract-sample.js')
+        let sample
+        if (kind === 'knowledge-entry') {
+          const { splitKnowledgeSections } = await import('../decision-distill.js')
+          const { buildFrSectionRegex } = await import('../knowledge-id.js')
+          const rawPath = join(specBase, 'changes', 'archive', changeName, 'decisions.md')
+          const rawDecisionsText = existsSync(rawPath) ? readFileSync(rawPath, 'utf8') : ''
+          let rawIds = new Set()
+          if (rawDecisionsText) {
+            try { rawIds = new Set(splitKnowledgeSections(rawDecisionsText).sections.map((s) => s.id)) } catch {}
+          }
+          const dirs = [
+            { name: 'decisions', kind: 'decision', opts: {} },
+            { name: 'fr', kind: 'fr', opts: { sectionRegex: buildFrSectionRegex(), buildId: (n) => n } },
+          ]
+          let chosen = null
+          let fallback = null
+          for (const d of dirs) {
+            const rootDir = join(specBase, 'knowledge', d.name)
+            if (!existsSync(rootDir)) continue
+            for (const f of readdirSync(rootDir).sort()) {
+              if (!f.endsWith('.md')) continue
+              const content = readFileSync(join(rootDir, f), 'utf8')
+              const { sections } = splitKnowledgeSections(content, d.opts)
+              for (const s of sections) {
+                if ((s.change || '') !== changeName) continue
+                const cand = { section: s, knowledgeFile: `knowledge/${d.name}/${f}` }
+                if (d.kind === 'decision' && s.origin && rawIds.has(s.origin)) { chosen = cand; break }
+                if (!fallback) fallback = cand
+              }
+              if (chosen) break
+            }
+            if (chosen) break
+          }
+          chosen = chosen || fallback
+          if (!chosen) {
+            output(false, {}, { code: 'distilled_entry_missing', change: changeName, message: '知识库未找到该变更的蒸馏条目（样本来源三件齐备要求：原始决策 / 蒸馏条目 / changelog 行）' })
+            return
+          }
+          sample = buildKnowledgeEntrySample({ section: chosen.section, rawDecisionsText, knowledgeFile: chosen.knowledgeFile, projectPrefix: '.sillyspec' })
+        } else {
+          const docsDir = join(specBase, 'docs')
+          let found = null
+          if (existsSync(docsDir)) {
+            for (const project of readdirSync(docsDir).sort()) {
+              const modulesDir = join(docsDir, project, 'modules')
+              if (!existsSync(modulesDir)) continue
+              for (const f of readdirSync(modulesDir).sort()) {
+                if (!f.endsWith('.changelog.md')) continue
+                const lines = readFileSync(join(modulesDir, f), 'utf8').split(/\r?\n/)
+                const line = lines.find((l) => l.includes(changeName))
+                if (line) { found = { project, module: f.replace(/\.changelog\.md$/, ''), line }; break }
+              }
+              if (found) break
+            }
+          }
+          if (!found) {
+            output(false, {}, { code: 'module_index_event_missing', change: changeName, message: '模块 changelog 未找到该变更索引行（样本三件齐备要求）' })
+            return
+          }
+          sample = buildModuleIndexEventSample(found)
+        }
+        if (outPath) {
+          mkdirSync(dirname(outPath), { recursive: true })
+          writeAtomicSync(outPath, JSON.stringify(sample, null, 2) + '\n')
+          output(true, { subcommand: 'contract-sample', kind, change: changeName, out: outPath, sample })
+        } else {
+          output(true, sample)
+        }
+      } catch (e) {
+        output(false, {}, { code: 'contract_sample_failed', message: String((e && e.message) || e) })
+      }
+      return
+    }
     case 'renumber': {
       // 存量决策号一次性迁移（2026-10-14-decision-legacy-renumber）：--dry-run 打印计划，
       // --apply 执行重写（快照指纹校验 + 原子写；重跑幂等——原编号在场节段零触碰）。
+      // 撞号人工修复（2026-12-14-sillyspec-c1-c3-knowledge task-07）：--duplicates 走 D-011@v4 保守计划。
       const specBase = opts.specDir || join(dir, '.sillyspec')
       const rest = args.slice(1)
       const apply = rest.includes('--apply')
+      const duplicates = rest.includes('--duplicates')
+      const knowledgeRoot = join(specBase, 'knowledge')
+      // 可测缝（D-017 ⑦）：cmdRenumber --apply 的写入经 opts.write（缺省 writeAtomicSync）；mint 透传 planRenumber
+      const write = typeof opts.write === 'function' ? opts.write : writeAtomicSync
       try {
-        const { planRenumber, applyRenumberPlan } = await import('../decision-renumber.js')
-        const plan = planRenumber(join(specBase, 'knowledge'))
+        const { planRenumber, applyRenumberPlan, collectExistingNumbers } = await import('../decision-renumber.js')
+        const plan = duplicates
+          ? planRenumber(knowledgeRoot, { duplicateOnly: true, mint: opts.mint })
+          : planRenumber(knowledgeRoot)
         const st = plan.stats
+        if (duplicates) {
+          console.log(`🗺️ 撞号修复计划：重复组 ${st.groups}｜自动迁移 op ${st.autoOps}｜manual 组 ${st.manualGroups}｜manual op ${st.manualOps}｜待写文件 ${st.filesToWrite}`)
+          for (const g of plan.groups) {
+            const tag = g.version ? `@v${g.version}` : ''
+            console.log(`  • ${g.kind} ${g.number}${tag}（${g.members.length} 方）${g.crossedWithDrift ? '｜crossedWithDrift' : ''}${g.manual ? '｜整组 manual' : ''}`)
+            for (const m of g.members) {
+              const reason = m.message || m.reason || ''
+              console.log(`      - ${m.change || '（无变更）'}「${m.head || ''}」：${m.role}${m.role !== 'keep' && reason ? `（${reason}）` : ''}${m.refs && m.refs.length ? `｜refs ${m.refs.length}` : ''}`)
+            }
+            if (g.manual) {
+              if (g.manualMessages && g.manualMessages.length) console.log(`      ✋ manual 原因：${g.manualMessages.join('；')}`)
+              const rs = (g.refs || []).length
+              if (rs > 0) console.log(`      ✋ 建议改写清单（${rs} 处引用，人工核对后改写）`)
+            }
+            for (const op of g.ops) console.log(`      → rehash ${op.fromId} ⇒ ${op.toNumber}（${op.file}#${op.secIdx}）refs=${(op.refs || []).length}`)
+            for (const op of g.manualOps || []) console.log(`      ✋ op manual ${op.fromId || '?'}（${op.change || '无变更'}）：${op.message || op.reason}`)
+          }
+          if (!apply) {
+            console.log('（--dry-run 形态——加 --apply 执行重写；git 可回退）')
+            output(true, { subcommand: 'renumber', mode: 'duplicates', dryRun: true, stats: st, groups: plan.groups, manual: plan.manual, manualOps: plan.manualOps })
+            return
+          }
+          if (plan.files.every((f) => !f.ops || f.ops.length === 0)) {
+            console.log('✅ 无可自动迁移 op（幂等重跑 / 全 manual——零变化）')
+            output(true, { subcommand: 'renumber', mode: 'duplicates', filesWritten: 0, stats: st, manual: plan.manual, manualOps: plan.manualOps })
+            return
+          }
+          // TOCTOU 再查（复核 ②-7）：写前重新收集全域已存在号——目标号若已被并发占用 → 整轮拒写（不覆盖）
+          const fresh = collectExistingNumbers(knowledgeRoot)
+          const occupied = plan.files.flatMap((fe) => fe.ops).filter((o) => fresh.has(o.toNumber))
+          if (occupied.length > 0) {
+            console.error(`❌ 目标号在写前已被占用（TOCTOU）：${occupied.map((o) => o.toNumber).join(', ')}——整轮拒写，重跑重新计划`)
+            process.exitCode = 1
+            return
+          }
+          let filesWritten = 0
+          for (const fe of plan.files) {
+            if (!fe.ops || !fe.ops.length) continue
+            const p = join(knowledgeRoot, fe.file)
+            const cur = readFileSync(p, 'utf8')
+            if (cur !== fe.content) {
+              console.error(`❌ 快照漂移：${fe.file} 在计划后被并行修改——中止不覆盖（重跑重新计划）`)
+              process.exitCode = 1
+              return
+            }
+            const next = applyRenumberPlan(new Map([[fe.file, cur]]), plan).get(fe.file)
+            if (next == null) continue
+            write(p, next) // 按文件原子：同文件多 op 合并为恰一次写（D-011@v4）
+            filesWritten++
+          }
+          console.log(`✅ 撞号修复完成：${filesWritten} 文件重写、${st.autoOps} op 执行（其余 manual 见计划）——重跑 --apply 验证零变化`)
+          output(true, { subcommand: 'renumber', mode: 'duplicates', filesWritten, stats: st, manual: plan.manual, manualOps: plan.manualOps })
+          return
+        }
         console.log(`🗺️ 决策号迁移计划：legacy ${st.legacySections} 节段｜fanout ${st.fanoutGroups} 组（${st.fanoutCopies} 副本→单一身份）｜发号 ${st.mintedNumbers}｜无变更条目 ${st.noChangeEntries}（逐节独立发号）｜epoch 零触碰 ${st.untouchedEpoch}`)
         for (const [dom, n] of Object.entries(st.perDomainStart)) console.log(`   域 ${dom}：号段自 ${String(n).padStart(3, '0')} 起`)
         if (!apply) {
@@ -873,7 +1125,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
             process.exitCode = 1
             return
           }
-          writeAtomicSync(p, applyRenumberPlan(new Map([[fe.file, cur]]), plan).get(fe.file))
+          write(p, applyRenumberPlan(new Map([[fe.file, cur]]), plan).get(fe.file))
           filesWritten++
         }
         console.log(`✅ 迁移完成：${filesWritten} 文件重写、${st.mintedNumbers} 号铸出（epoch 形态）——重跑 --apply 验证零变化；平台侧随后 platform sync 推送`)
@@ -887,7 +1139,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       output(false, {}, {
         code: 'unknown_subcommand',
         subCommand: subCommand,
-        available: ['search', 'inspect', 'validate', 'refresh', 'propose', 'accept', 'classify', 'inbox', 'stats', 'digest', 'graph', 'renumber', 'redomain-unmapped'],  // dump 随 graph 路由面（2026-10-09-graph-dump-layout）
+        available: ['search', 'inspect', 'validate', 'refresh', 'propose', 'accept', 'classify', 'inbox', 'stats', 'digest', 'graph', 'renumber', 'contract-sample', 'redomain-unmapped'],  // dump 随 graph 路由面（2026-10-09-graph-dump-layout）
       })
   }
 }

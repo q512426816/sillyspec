@@ -25,11 +25,13 @@ import { basename, dirname, join, relative } from 'path';
 import { execFileSync } from 'node:child_process';
 import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js';
 import { withReceipt } from './write-claims.js';
+import { buildFrSectionRegex, buildGlobalFrIdRegex, buildFrNumericTailScanRegex, mintHashId, extractFrLocalId } from './knowledge-id.js'
 import {
   splitKnowledgeSections,
   joinKnowledgeFile,
   syncIndexRoutingLines,
   discoverModuleIndex,
+  readMintScheme,
   FR_ROUTE_STRIP_TOKENS,
 } from './decision-distill.js';
 
@@ -208,8 +210,8 @@ const FR_DIR = 'fr';
  *  三组结构与底座 splitKnowledgeSections 的 decisions 正则对齐（m[3]=标题，勿改组序）。
  *  2026-11-26-fr-anchor-underscore-domain-align：域字符类补下划线——发号域取自模块 id
  *  （tool_gateway 等目录名形态），此前绑定校验/重读解析拒收同编号（两处词表不同源）。 */
-export const FR_SECTION_RE = /^## (FR-[a-z0-9_-]+-\d+)(?:@v(\d+))?\s*(.*)$/;
-export const FR_GLOBAL_ID_RE = /^FR-[a-z0-9_-]+-\d+$/;
+export const FR_SECTION_RE = buildFrSectionRegex(); // 双形态尾段 + 结束边界（knowledge-id 单一源，D-002/D-014）
+export const FR_GLOBAL_ID_RE = buildGlobalFrIdRegex();
 
 /**
  * 解析变更 requirements.md 的 FR 块。
@@ -471,9 +473,25 @@ function scanAllDomains(knowledgeRoot) {
   return out;
 }
 
-function nextIdForDomain(domain, allSections) {
+/**
+ * 发号方案分派（D-008 / D-009 / D-013@v2）：mint 为 null → numeric 现状；mint = { scheme, changeName, localNumber, issued }
+ * → hash 时 FR-<域>-<mintHashId(变更名,'fr',局部号)>，写前全域在场查重（撞到即抛错 fail-closed，批内 issued 互斥）。
+ * @param {string} domain 发号域
+ * @param {Map} allSections 全域 sections（scanAllDomains 产物）
+ * @param {{scheme:'numeric'|'hash',changeName:string,localNumber:string,issued:Set<string>}|null} mint
+ */
+function nextIdForDomain(domain, allSections, mint = null) {
+  if (mint && mint.scheme === 'hash') {
+    const id = `FR-${domain}-${mintHashId(mint.changeName, 'fr', mint.localNumber)}`
+    if (mint.issued.has(id)) throw new Error(`哈希发号批内撞号 ${id}——拒绝写入`)
+    for (const st of allSections.values()) {
+      if (st.sections.some((s) => s.number === id)) throw new Error(`哈希发号 ${id} 已在场（他变更同号或真哈希碰撞）——拒绝写入，请 doctor 复核`)
+    }
+    mint.issued.add(id)
+    return id
+  }
   let max = 0;
-  const re = new RegExp(`^FR-${domain.replace(/[-]/g, '-')}-(\\d+)$`);
+  const re = buildFrNumericTailScanRegex(domain); // numeric 发号 max 扫描只认数字尾
   for (const st of allSections.values()) {
     for (const s of st.sections) {
       const m = (s.number || '').match(re);
@@ -523,11 +541,29 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
 
   // 条目级幂等（2026-11-30-knowledge-write-atomic）：同变更重跑只补缺失条目——旧实现「任一域
   // 含本变更即整体 no-op」，多域写到一半被杀后重跑永不补齐（INDEX/翻链/其余域缺失）。
+  // 幂等键 = (变更名, 局部号)（D-013@v2，2026-12-14-sillyspec-c1-c3-knowledge）：旧键「变更名＋标题」在改标题
+  // 重跑时会为同局部号发出第二个全局号（本仓存量 3 组 / 平台仓 FR-backend-146·156 同锚 #FR-07 即此漏洞）。
+  // 局部号经 extractFrLocalId 唯一来源（库内条目取「全文：」锚）；**无锚存量身份不明 MUST NOT 按标题静默
+  // 判已索引**（第二轮复核 P1-3）——身份明显式报告 warning，按 (变更名, 局部号) 口径未命中即按未索引处理。
   const _existingKeys = new Set();
+  const _identityUnknown = [];
   for (const st of all.values()) {
-    for (const s of st.sections) _existingKeys.add(`${s.change || ''}::${s.title || ''}`);
+    for (const s of st.sections) {
+      const local = extractFrLocalId(s)
+      if (local == null) {
+        if ((s.change || '') === changeName) _identityUnknown.push(s)
+        continue
+      }
+      _existingKeys.add(`${s.change || ''}::${local}`)
+    }
   }
-  const frsToIndex = parsed.frs.filter((fr) => !_existingKeys.has(`${changeName}::${fr.title || ''}`));
+  for (const s of _identityUnknown) {
+    warnings.push(`${s.number || '?'}「${s.title || ''}」无「全文：」锚（局部号不可提取）——身份不明（变更 ${changeName}），无法按 (变更名, 局部号) 判定已索引；按未索引处理，请补「全文：」锚或人工核对`)
+  }
+  const frsToIndex = parsed.frs.filter((fr) => {
+    const local = extractFrLocalId({ origin: fr.local })
+    return !_existingKeys.has(`${changeName}::${local ?? ''}`)
+  })
   if (frsToIndex.length === 0) {
     return { written: [], superseded: [], unreferenced: [], warnings, skipped: '本变更 FR 均已索引（条目级幂等）' };
   }
@@ -555,8 +591,11 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
   const dirtyDomains = new Set();
   const primaryDomain = domains[0];
   const st = ensureDomain(primaryDomain);
+  // 发号方案（D-008）：local.yaml knowledge.mint_scheme——numeric 缺省逐字节同现状；hash 为确定性哈希尾
+  const mint = { scheme: readMintScheme(knowledgeRoot), changeName, localNumber: '', issued: new Set() };
   for (const fr of frsToIndex) {
-    const id = nextIdForDomain(primaryDomain, all);
+    mint.localNumber = extractFrLocalId({ origin: fr.local }) ?? String(fr.local || '');
+    const id = nextIdForDomain(primaryDomain, all, mint);
     perDomainCounter.set(primaryDomain, (perDomainCounter.get(primaryDomain) || 0) + 1);
     st.sections.push({
       number: id,

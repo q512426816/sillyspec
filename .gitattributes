@@ -1,2 +1,6 @@
 # 强制所有被识别为文本的文件使用 LF 换行符
 * text=auto eol=lf
+.sillyspec/knowledge/decisions/*.md merge=sillyspec-knowledge
+.sillyspec/knowledge/fr/*.md merge=sillyspec-knowledge
+.sillyspec/knowledge/INDEX.md merge=sillyspec-index
+**/modules/*.changelog.md merge=sillyspec-changelog

@@ -23,6 +23,7 @@ import { join } from 'path'
 import { parseKnowledgeIndex, parseDecisionEntries, anchorFilePaths, normalizeAnchorForCompare, matchKnowledge, isRecallRelevant } from './knowledge-match.js'
 import { modulePathMatches, parseModuleMapSimple } from './modules.js'
 import { readHotCache, writeHotCache, dirStamp, fileDirStamp } from './hot-cache.js'
+import { buildDecisionWithVersionRegex, buildFrSectionRegex, buildFrIdFindAllRegex } from './knowledge-id.js'
 
 // ── 本体常量（design.md 总体方案 §1 的代码化） ──
 
@@ -184,7 +185,7 @@ function buildKnowledgeGraphFresh(specRoot) {
     // v2 蒸馏落地时同变更 v1 段已被就地替换，此时无目标即不建边（2026-10-14-supersedes-mislink-and-change-display：
     // 旧「再退同文件首个」回退几乎必然连到他变更同号条目，实测 33 条误连，回退已除）。epoch 形态段
     // （2026-10-14-decision-global-id-epoch）id 为全局号——局部号引用经「原编号」字段匹配（originId）。
-    const supIds = String(h.supersedesText || '').split(/[,，、\s]+/).filter((s) => /^D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+@v\d+$/.test(s))
+    const supIds = String(h.supersedesText || '').split(/[,，、\s]+/).filter((s) => buildDecisionWithVersionRegex().test(s))
     for (const sid of supIds) {
       const target = decisionHits.find((x) => (x.id === sid || x.originId === sid) && x.file === h.file && (x.change || '') === (h.change || ''))
       if (target) {
@@ -199,7 +200,7 @@ function buildKnowledgeGraphFresh(specRoot) {
       // 的跨变更误连防护不因幽灵形态复活：为他号凭空铸造节点=误连换皮）。ghost 只带 supersedes
       // 入边（非孤儿）、不参与 anchors/dangling 面（supersedes 不在悬空检测边型集），impact 闭包
       // 经传递边自然延伸。
-      const ghostBase = (s) => (/^D-((?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+)@v\d+$/.exec(String(s || '')) || [])[1]
+      const ghostBase = (s) => (buildDecisionWithVersionRegex().exec(String(s || '')) || [])[1]
       const selfBase = ghostBase(h.id)
       const originBase = h.originId ? ghostBase(h.originId) : null
       const sidBase = ghostBase(sid)
@@ -230,15 +231,15 @@ function buildKnowledgeGraphFresh(specRoot) {
       let cur = null
       const flush = () => { if (cur) frRows.push(cur); cur = null }
       for (const line of content.split('\n')) {
-        const h = line.match(/^##\s+(FR-[A-Za-z0-9_-]+-\d+)\s*(.*)$/)
-        if (h) { flush(); cur = { domain, id: h[1], title: h[2].trim(), change: '', supersedes: [], supersededBy: '', tests: [] }; continue }
+        const h = line.match(buildFrSectionRegex())
+        if (h) { flush(); cur = { domain, id: h[1], title: h[3].trim(), change: '', supersedes: [], supersededBy: '', tests: [] }; continue } // buildFrSectionRegex 三组：id / 可选版本 / 标题
         if (!cur) continue
         let m
         if ((m = line.match(/^变更\s*[：:]\s*(\S+)/))) cur.change = m[1]
         else if ((m = line.match(/^superseded_by\s*[：:]\s*(\S+)/))) cur.supersededBy = m[1]
         else if ((m = line.match(/^取代链\s*[：:]\s*(.*)$/))) {
           // 「FR-x-001, FR-x-002 ← 本条目（变更 承接）」——箭头左侧为被取代 id 列表
-          cur.supersedes = (m[1].split('←')[0].match(/FR-[A-Za-z0-9_-]+-\d+/g) || [])
+          cur.supersedes = (m[1].split('←')[0].match(buildFrIdFindAllRegex()) || []) // 含结束边界：FR-core-123abcde 不截成 -123
         } else if ((m = line.match(/^\s+tests\s*[：:]\s*([^\s「]+)/))) {
           // 剥 #锚后缀（tests: test/x.test.mjs#① ——# 起是用例名注记非路径）
           cur.tests.push(posix(m[1].replace(/#.*$/, '')))
@@ -247,8 +248,11 @@ function buildKnowledgeGraphFresh(specRoot) {
       flush()
     }
   }
+  // FR 节点先建齐再挂边（2026-12-14-sillyspec-c1-c3-knowledge task-02 执行期裁决 D-015：addEdge 要求
+  // 两端节点已在场，而取代链目标行排在引用行之后时（含哈希尾 FR）节点尚未 addNode → 边静默丢失；
+  // 与决策面「边统一在节点面建齐后补挂」同口径，addNode 幂等，先全量注册再建边）
+  for (const r of frRows) addNode(r.id, 'fr', `${r.id} ${r.title}`.trim(), { domain: r.domain, status: r.supersededBy ? 'superseded' : 'active' })
   for (const r of frRows) {
-    addNode(r.id, 'fr', `${r.id} ${r.title}`.trim(), { domain: r.domain, status: r.supersededBy ? 'superseded' : 'active' })
     if (r.domain) { addNode(r.domain, 'module', r.domain, { fromFrDomain: true }); addEdge(r.id, r.domain, 'belongs-module') }
     if (r.change) { addNode(r.change, 'change', r.change); addEdge(r.id, r.change, 'from-change') }
     for (const old of r.supersedes) {

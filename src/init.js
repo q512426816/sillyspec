@@ -8,6 +8,7 @@ import { getVersion } from './version.js';
 import { readDocTrackingFromRepo } from './config-schema.js';
 import { injectCommandCards } from './command-cards.js';
 import { gitQuiet } from './git-helper.js';
+import { installMergeDriver } from './merge-driver-install.js';
 import { renderExample } from './config-schema.js';
 // 向后兼容：getVersion 已抽到轻量 version.js（避免 index.js 为 --version 静态加载 init.js 的 inquirer 税），
 // 此处 re-export 保持 init.js 既有导出 API 不破坏（如 test/init-agents-injection.test.mjs）。
@@ -471,6 +472,19 @@ async function doInstall(projectDir, tools, subprojects = [], specDir = null, op
     } else {
       writeFileSync(gitignorePath, ignoreRules.join('\n') + '\n');
     }
+  }
+
+  // 知识库 merge driver 随包安装（2026-12-14-sillyspec-c1-c3-knowledge task-05 / D-003）：.gitattributes
+  // 四条规则 + git config --local 三条 driver 命令串幂等写入；非 git 仓/无 git 环境 fail-soft 跳过。
+  try {
+    const md = installMergeDriver({ repoRoot: projectDir });
+    if (md.skipped === 'not_git_repo') {
+      console.log(chalk.dim('    ⏭️ merge driver 未安装（当前目录不是 git 仓库）'));
+    } else if (md.attributesChanged || md.configChanged.length > 0) {
+      console.log(chalk.green(`    ✓ merge driver 已安装（.gitattributes ${md.attributesChanged ? '已追加规则' : '规则在场'}；git config 更新 ${md.configChanged.length} 项）`));
+    }
+  } catch (e) {
+    console.warn(chalk.yellow(`    ⚠ merge driver 安装失败（不阻断 init）: ${e && e.message ? e.message : e}`));
   }
 
   // 注入 AGENTS.md 完整指引（版本感知幂等三态四分支 + 旧 ## SillySpec 小段迁移）。

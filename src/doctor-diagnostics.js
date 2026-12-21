@@ -24,6 +24,8 @@
  */
 import { openDatabase, pluckGet, pluckAll } from './db-engine.js';
 import { runtimeTempPath } from './runtime-paths.js'
+import { buildDecisionSectionRegex } from './knowledge-id.js';
+import { checkMergeDriverStatus, MERGE_DRIVER_CONFIGS } from './merge-driver-install.js';
 import { safeGit } from './git-helper.js';
 import { batchCatFileExists } from './git-helper.js';
 import { batchStageBlobSha256 } from './git-helper.js';
@@ -1186,7 +1188,7 @@ export function detectModuleDocHealth(cwd) {
  * （behind 精确计算归 verify evidence-auto / docs-check 决策规则族——此处只做在场概览）。
  * 只读 fail-soft。
  */
-function detectDecisionDrift(cwd) {
+export function detectDecisionDrift(cwd) {
   const base = { name: 'decision_drift', label: '决策版本漂移', safe_actions: [] }
   try {
     const decDir = join(cwd, '.sillyspec', 'knowledge', 'decisions')
@@ -1196,7 +1198,7 @@ function detectDecisionDrift(cwd) {
       if (!f.endsWith('.md')) continue
       // 双形态计数（2026-10-14-decision-global-id-epoch）：局部 D-011@v1 与全局 D-<域>-042@v1；
       // 旧正则 @\d+ 漏 @v 前缀恒零——随本单修正
-      count += (readFileSync(join(decDir, f), 'utf8').match(/^## D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+@v\d+/gm) || []).length
+      count += (readFileSync(join(decDir, f), 'utf8').match(new RegExp(buildDecisionSectionRegex().source, 'gm')) || []).length // 双形态尾段 + 结束边界（knowledge-id 单一源；哈希尾条目不再隐身）
     }
     return { ...base, findings: [`decisions 库 ${count} 条（behind 精确复核在 verify evidence-auto 与 docs-check 决策规则族）`], pass: true, severity: CHECK_SEVERITY.PASSED }
   } catch (e) {
@@ -1885,6 +1887,10 @@ export async function runDoctorDiagnostics({ cwd }) {
   } catch { gateLeakRuntimeRoot = null }
   const gateSnapshotLeak = detectGateSnapshotLeak({ runtimeRoot: gateLeakRuntimeRoot })
   const knowledgeGraphIntegrity = detectKnowledgeGraphIntegrity(cwd, authoritySpecDir || join(cwd, '.sillyspec'))
+  // 2026-12-14-sillyspec-c1-c3-knowledge task-06：知识库全局号撞号检出（只读 WARNING；修复归 knowledge renumber --duplicates）
+  const knowledgeDuplicateIds = detectKnowledgeDuplicateIds(cwd, authoritySpecDir || join(cwd, '.sillyspec'))
+  // 2026-12-14-sillyspec-c1-c3-knowledge task-05：merge driver 注册三查（规则在场 / driver 已注册 / 路径一致）
+  const mergeDriverRegistered = detectMergeDriverRegistered(cwd)
   // FR-07（2026-10-21-p0-p1-hardening / dsh z2 实证）：local.yaml 完整性——此前 doctor 对
   // mojibake 坏文件完全失明（agent 手改炸文件后 doctor 报一堆别项零提示，等用户人工恢复 2h13m）
   const localYamlIntegrity = detectLocalYamlIntegrity(cwd);
@@ -1892,7 +1898,7 @@ export async function runDoctorDiagnostics({ cwd }) {
   const archiveCommitResidue = detectArchiveCommitResidue(cwd)
   // 2026-11-27-changes-dir-platform-default FR-04：存量仓 doc_tracking 迁移指引（advisory）
   const docTrackingMigration = detectDocTrackingMigration(cwd)
-  const dimensions = [multiDb, pointerHealth, changesSplit, retiredVerify, changeDb, executeMismatch, docBloat, injectionBudget, repoNativeChain, lifecycleDoc, worktreeHealth, crossWorktreeHealth, buildEnv, mcpEndpoints, applyManifestDrift, selfMaintenanceTax, archiveIntegrity, ceremonyShadow, gateSnapshotLeak, knowledgeGraphIntegrity, localYamlIntegrity, archiveCommitResidue, docTrackingMigration];
+  const dimensions = [multiDb, pointerHealth, changesSplit, retiredVerify, changeDb, executeMismatch, docBloat, injectionBudget, repoNativeChain, lifecycleDoc, worktreeHealth, crossWorktreeHealth, buildEnv, mcpEndpoints, applyManifestDrift, selfMaintenanceTax, archiveIntegrity, ceremonyShadow, gateSnapshotLeak, knowledgeGraphIntegrity, knowledgeDuplicateIds, mergeDriverRegistered, localYamlIntegrity, archiveCommitResidue, docTrackingMigration];
 
   return {
     dimensions,
@@ -2613,6 +2619,78 @@ export function detectKnowledgeGraphIntegrity(cwd, specDir) {
     return { ...base, findings, pass: false, severity: CHECK_SEVERITY.WARNING }
   } catch (e) {
     return { ...base, findings: [`图构建降级（${e?.message || e}）——skipped`], pass: true, severity: null, skipped: true }
+  }
+}
+
+/**
+ * 知识库全局号撞号检出（2026-12-14-sillyspec-c1-c3-knowledge task-06；D-004 / D-011@v4 / D-013@v2）。
+ * 单一源 = decision-renumber.findDuplicateGlobalIds（与 `knowledge validate` / `knowledge renumber --duplicates`
+ * 同口径）：同全局号（数字尾 / 哈希尾）不同变更 = 重复组（WARNING，N 方按变更名字典序全量标注）；
+ * identity_drift（同变更同局部号对应多个全局号——存量幂等键漏洞）与 same_change_conflicts 只报不红；
+ * legacy 局部号跨域合法共存不入。只读 WARNING，修复归 `knowledge renumber --duplicates`（人工触发）。
+ */
+/**
+ * merge driver 注册三查（2026-12-14-sillyspec-c1-c3-knowledge task-05 / D-003 / D-009）：
+ * attributesOk（.gitattributes 四规则在场）/ configOk（三条 merge.<名>.driver 已注册）/
+ * pathOk（注册 bin 路径与当前 CLI 一致）；未注册或路径过期给 `sillyspec setup` 修复指引。
+ * attributesOk 只查规则在场、不查 knowledge 目录是否被 git 跟踪（盲区 #3 接受）。
+ */
+export function detectMergeDriverRegistered(cwd) {
+  const base = {
+    name: 'merge_driver_registered',
+    label: '知识库 merge driver 注册',
+    safe_actions: [{ dimension: 'merge_driver_registered', action: 'run_setup', risk: 'safe', rationale: 'setup 幂等写入 .gitattributes 规则与本地 git config driver 命令串' }],
+  }
+  try {
+    const repoRoot = cwd ? gitQuiet(cwd, ['rev-parse', '--show-toplevel']) : null
+    if (!repoRoot) return { ...base, findings: ['非 git 仓库——merge driver 状态跳过'], pass: true, severity: null, skipped: true }
+    // 未启用知识库面的仓（无 .sillyspec/knowledge、无 merge=sillyspec-* 规则、无 driver 配置）跳过不告警——
+    // 否则全新/临时仓 doctor --json 恒因本维度 WARNING 退出 1，破坏既有「干净仓 doctor exit 0」契约。
+    const hasKnowledge = existsSync(join(repoRoot, '.sillyspec', 'knowledge'))
+    let hasAttrRule = false
+    try {
+      const ap = join(repoRoot, '.gitattributes')
+      hasAttrRule = existsSync(ap) && readFileSync(ap, 'utf8').includes('merge=sillyspec-')
+    } catch {}
+    const hasDriverCfg = MERGE_DRIVER_CONFIGS.some((cfg) => gitQuiet(repoRoot, ['config', '--local', '--get', `merge.${cfg.name}.driver`]) != null)
+    if (!hasKnowledge && !hasAttrRule && !hasDriverCfg) {
+      return { ...base, findings: ['未启用知识库 merge driver（无 knowledge/、无 merge=sillyspec-* 规则、无 driver 配置）——跳过'], pass: true, severity: null, skipped: true }
+    }
+    const st = checkMergeDriverStatus({ repoRoot })
+    if (st.attributesOk && st.configOk && st.pathOk) {
+      return { ...base, findings: [`三态正常：.gitattributes 四规则在场 / 3 条 driver 已注册 / bin 路径一致（${st.expectedBin}）`], pass: true, severity: null }
+    }
+    const findings = []
+    if (!st.attributesOk) findings.push(`attributes_missing: .gitattributes 缺 ${st.missingRules.length} 条规则（${st.missingRules.join(' ; ')}）——运行 sillyspec setup 修复`)
+    if (!st.configOk) findings.push(`config_missing: 未注册 ${st.missingConfigs.join(' / ')}——运行 sillyspec setup 修复`)
+    if (st.stalePath) findings.push(`path_stale: 已注册 driver 的 bin 路径与当前 CLI 不一致（期望 ${st.expectedBin}）——运行 sillyspec setup 刷新路径`)
+    return { ...base, findings, pass: false, severity: CHECK_SEVERITY.WARNING }
+  } catch (e) {
+    return { ...base, findings: [`merge driver 状态检测降级（${e?.message || e}）——skipped`], pass: true, severity: null, skipped: true }
+  }
+}
+
+export function detectKnowledgeDuplicateIds(cwd, specDir) {
+  const base = { name: 'knowledge_duplicate_ids', label: '知识库全局号撞号', safe_actions: ['sillyspec knowledge validate --json --spec-dir .sillyspec', 'sillyspec knowledge renumber --duplicates（dry-run 计划，人工确认后 --apply）'] }
+  try {
+    if (!specDir || !existsSync(join(specDir, 'knowledge'))) {
+      return { ...base, findings: ['无 knowledge/ 目录——skipped'], pass: true, severity: null, skipped: true }
+    }
+    const { findDuplicateGlobalIds } = _kgRequire('./decision-renumber.js')
+    const r = findDuplicateGlobalIds({ knowledgeRoot: join(specDir, 'knowledge') })
+    const findings = []
+    for (const g of r.duplicates) {
+      const n = g.sections.length
+      findings.push(`${g.kind} ${g.number}${g.version ? `@v${g.version}` : ''}：${n} 方撞号${n >= 3 ? '（N 方）' : ''}——${g.sections.map((s) => `${s.change || '（无变更）'}@${s.files.join('+')}`).join(' / ')}${g.crossedWithDrift ? '；crossed_with_drift（与 identity_drift 交叉，renumber 整组 manual）' : ''}${g.refs.length ? `；引用 ${g.refs.length} 处` : ''}`)
+    }
+    if (r.sameChangeConflicts.length > 0) findings.push(`same_change_conflicts：${r.sameChangeConflicts.length} 组同变更同号@版本内容不一致（fanout 副本漂移 / 自相矛盾，只报不修）`)
+    if (r.identityDrift.length > 0) findings.push(`identity_drift：${r.identityDrift.length} 组同变更同局部号对应多个全局号（存量幂等按标题判定漏洞，只报不修）`)
+    if (r.duplicates.length === 0) {
+      return { ...base, findings: findings.length ? findings : ['无全局号撞号（legacy 局部号共存不计）'], pass: true, severity: findings.length ? null : null }
+    }
+    return { ...base, findings, pass: false, severity: CHECK_SEVERITY.WARNING }
+  } catch (e) {
+    return { ...base, findings: [`撞号检出降级（${e?.message || e}）——skipped`], pass: true, severity: null, skipped: true }
   }
 }
 

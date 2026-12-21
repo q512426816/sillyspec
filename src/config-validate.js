@@ -96,6 +96,11 @@ export function validateLocalYamlContent(text) {
     checked++
     checkType(def, v, path, errors)
     if (def.status === 'deprecated') infos.push(`「${path}」已退役（${String(def.desc || '').slice(0, 80)}…）——新配置勿再写`)
+    // D-008（2026-12-14-sillyspec-c1-c3-knowledge）：哈希发号在平台侧 P3 落地前，新条目在平台
+    // knowledge_search 隐身（平台 7 处正则仍限定数字尾）——值合法但提醒开启时机归总纲 P4
+    if (path === 'knowledge.mint_scheme' && String(v).trim().toLowerCase() === 'hash') {
+      warnings.push(`「${path}」=hash：哈希发号已开启——平台侧 P3 未落地前新条目在平台检索隐身（本仓读侧双形态常开不受影响）；建议待总纲 P4 试点通过后再开启`)
+    }
   }
   for (const [k, v] of Object.entries(doc)) {
     if (!knownTop.has(k)) {

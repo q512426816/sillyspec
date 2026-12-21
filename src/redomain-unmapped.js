@@ -18,10 +18,11 @@ import { matchedModuleIds, frCoverageFiles, FR_SECTION_RE, buildGitHistoryIndex 
 import { anchorFilePaths } from './knowledge-match.js'
 import { redomainDecisionEntries, sectionMeta } from './decision-redomain.js'
 import { redomainFrEntries } from './redomain.js'
+import { buildFrHeaderRegex } from './knowledge-id.js'
 
 const DECISION_FILE_LINE_RE = /^文件[：:]\s*(.+)$/
 const DECISION_ANCHOR_LINE_RE = /^锚点[：:]\s*(.*)$/
-const FR_HEADER_RE = /^## (FR-[\w.-]+-\d+|FR-\d+)\s*(.*)$/
+const FR_HEADER_RE = buildFrHeaderRegex({ domainClass: '[\\w.-]', allowLocal: true })
 
 /** 决策段 → 路径数组：双源——「文件：」行集（显式字段）∪「锚点：」行 anchorFilePaths 路径
  *  提取（本仓实证 443 条全走锚点源：distill 的 文件： 字段极少发射，锚点是标准兜底

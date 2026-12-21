@@ -14,6 +14,7 @@ import { safeGit, git, gitQuiet } from './git-helper.js';
 import { getVersion } from './version.js';
 // 主入口错误归类（2026-12-04-cli-defect-fixes / FR-01）：纯 node 内置依赖，静态 import 不增重路径。
 import { describeFatalError } from './cli-error.js';
+import { buildFrHeaderRegex } from './knowledge-id.js'
 
 // E22（性能#2）：progress.js（拖 db.js→node:sqlite 链 ~48ms）与 run/shared.js（拖 stages 全家
 // ~30ms）原先为顶层静态 import——最轻命令（--version/help）白付 ~78ms 启动税。两条链无模块级
@@ -3213,6 +3214,36 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
       await runCommand(stageArgs, effectiveDir, specDir, { json })
       break
     }
+    // ── 知识库 merge driver（2026-12-14-sillyspec-c1-c3-knowledge task-05 / D-003 / D-009）：
+    //    `.gitattributes` 的 sillyspec-knowledge 一条 driver 覆盖 decisions 与 fr 两 kind——命令串传
+    //    kind=knowledge，此处按 %P 路径（/decisions/ → decision，/fr/ → fr）分派到 runMergeDriver 对应 kind；
+    //    其余 kind（index / changelog）直传。退出码透传（0 干净 / 1 冲突 / 255 错误）。──
+    case 'merge-driver': {
+      const mdArgs = filteredArgs.slice(1)
+      let kind = mdArgs[0]
+      const VALID_KINDS = ['decision', 'fr', 'index', 'changelog', 'knowledge']
+      if (!VALID_KINDS.includes(kind)) {
+        console.error(`❌ merge-driver: 未知 kind「${kind || ''}」（合法：${VALID_KINDS.join('|')}）`)
+        process.exit(2)
+      }
+      if (kind === 'knowledge') {
+        const pathHint = mdArgs.slice(4).join(' ')
+        const p = String(pathHint || '').replace(/\\/g, '/')
+        if (/(^|\/)fr\//.test(p)) kind = 'fr'
+        else if (/(^|\/)decisions\//.test(p)) kind = 'decision'
+        else {
+          // 路径不可判定时回退读 %A 首段节头（`## FR-` vs `## D-`）
+          try {
+            const { readFileSync } = await import('node:fs')
+            const head = readFileSync(mdArgs[2], 'utf8').slice(0, 4096)
+            kind = /^## FR-/m.test(head) ? 'fr' : 'decision'
+          } catch { kind = 'decision' }
+        }
+      }
+      const { runMergeDriver } = await import('./merge-driver.js')
+      process.exitCode = runMergeDriver({ kind, argv: mdArgs.slice(1), cwd: process.cwd() })
+      break
+    }
     case 'knowledge': {
       const { cmdKnowledge } = await import('./stages/knowledge.js')
       await cmdKnowledge(filteredArgs.slice(1), specDir ? dir : resolveEffectiveDir(dir), { specDir, json })
@@ -3242,7 +3273,8 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
         for (const f of readdirSync(frDir).filter(x => x.endsWith('.md')).sort()) {
           const p = join(frDir, f)
           const lines = readFileSync(p, 'utf8').split(/\r?\n/)
-          const frIds = [...new Set(lines.filter(l => /^## (FR-[\w-]+-\d+)\s/.test(l)).map(l => l.match(/^## (FR-[\w-]+-\d+)/)[1]))]
+          const frHeadRe = buildFrHeaderRegex({ domainClass: '[\\w-]' })
+          const frIds = [...new Set(lines.map((l) => frHeadRe.exec(l)?.[1]).filter(Boolean))]
           for (const frId of frIds) {
             const rows = readFrBindings({ knowledgeRoot, frId })
             let rowChanged = 0

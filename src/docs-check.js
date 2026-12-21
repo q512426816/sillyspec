@@ -19,6 +19,7 @@ import { execFileSync } from 'node:child_process'
 import jsYaml from 'js-yaml'
 import { parseModuleMapSimple } from './modules.js'
 import { unquoteYamlScalar } from './yaml-scalar-unquote.js'
+import { buildDecisionHeaderRegex } from './knowledge-id.js'
 
 // ── HEAD 模式内容解析层（坑 docs-gate-shared-worktree-parallel-block，2026-09-08 实证）──
 // pre-push gate 校验的语义对象是「被推送的提交树」，而磁盘工作区混有并行会话的未提交
@@ -1131,7 +1132,7 @@ export function parseDecisionEntries(md) {
   let cur = null
   const flush = () => { if (cur) entries.push(cur) }
   for (const line of String(md || '').replace(/\r\n?/g, '\n').split('\n')) {
-    const h = line.match(/^##\s+(D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+)(?:@v(\d+))?\s*(.*)$/)
+    const h = line.match(buildDecisionHeaderRegex())
     if (h) {
       flush()
       const version = h[2] ? parseInt(h[2], 10) : 1

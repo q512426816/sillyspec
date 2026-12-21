@@ -148,6 +148,9 @@ modules:
       - src/knowledge-graph-warm.js
       - src/greenfield-bootstrap.js
       - src/fr-index.js
+      - src/knowledge-id.js
+      - src/merge-driver.js
+      - src/knowledge-contract-sample.js
       - src/knowledge-digest.js
       - src/knowledge-scope.js
       - src/knowledge-vocab.js
@@ -313,6 +316,7 @@ modules:
       - src/init.js
       - src/command-cards.js
       - src/setup.js
+      - src/merge-driver-install.js
       - src/config-schema.js
       - src/config-validate.js
       - src/local-detect.js

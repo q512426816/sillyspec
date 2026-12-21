@@ -20,8 +20,9 @@ import { existsSync, readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { splitKnowledgeSections, joinKnowledgeFile, syncIndexRoutingLines, DECISIONS_ROUTE_STRIP_TOKENS } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
+import { buildDecisionSectionRegex } from './knowledge-id.js'
 
-const DECISION_HEADER_RE = /^## (D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+)@v(\d+)\s*(.*)$/
+const DECISION_HEADER_RE = buildDecisionSectionRegex()
 
 /** 目标域文件头（与 decision-distill 落域文件既有头逐字同款——平台真实库实测形态） */
 function newDomainPreamble(domain) {

@@ -39,6 +39,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { KNOWLEDGE_STATUSES, KNOWLEDGE_TYPES } from './decision-values.js'
 import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js'
 import { withReceipt } from './write-claims.js'
+import { buildDecisionSectionRegex, buildDecisionOriginPrefixRegex, buildDecisionNumericTailScanRegex, mintHashId } from './knowledge-id.js'
 
 // 入选集=正典单一源派生（2026-10-20-decision-caliber-unify）。历史：五类集漏选 8 条
 // feasibility+accepted 决策（2026-09-11 驾驭第十二批，2026-08-08-concurrent-write-preflight
@@ -401,7 +402,7 @@ function renderBlockLines(entry, headHash, supersedesNote, changeName, sectionNu
  * 正则与恒等 id），decisions 调用点零改动。 */
 export function splitKnowledgeSections(content, opts = {}) {
   // 节头号双形态（2026-10-14-decision-global-id-epoch）：局部 D-011@v1 与全局 D-<域>-042@v1 并存
-  const sectionRegex = opts.sectionRegex || /^## (D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+)@v(\d+)\s*(.*)$/
+  const sectionRegex = opts.sectionRegex || buildDecisionSectionRegex() // 双形态尾段 + 结束边界（knowledge-id 单一源，D-002/D-014）
   const buildId = opts.buildId || ((n, v) => `${n}@v${v}`)
   const sections = []
   const preamble = []
@@ -426,7 +427,7 @@ export function splitKnowledgeSections(content, opts = {}) {
     // legacy 段无该行 → null（幂等匹配谓词按号兜底）
     const oi = s.lines.find(l => /^原编号[：:]/.test(l))
     s.origin = oi ? oi.replace(/^原编号[：:]\s*/, '').trim() || null : null
-    const on = s.origin ? /^(D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+)@v?\d+/.exec(s.origin) : null
+    const on = s.origin ? buildDecisionOriginPrefixRegex().exec(s.origin) : null // 原编号可为局部号 / 旧全局号（含哈希尾）
     s.originNumber = on ? on[1] : null
   }
   return { preamble, sections }
@@ -554,7 +555,7 @@ function applyEntryToSections(sections, entry, headHash, sectionNumber, originId
   let action
   let supersedesNote = oneLine(entry.supersedes) || null
   const sectionId = `${sectionNumber}@v${entry.version}`
-  const originNumber = originId ? (/^(D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+)/.exec(originId) || [])[1] || null : null
+  const originNumber = originId ? (buildDecisionOriginPrefixRegex().exec(originId) || [])[1] || null : null
   if (sameNumber.length === 0) {
     sections.push({ number: sectionNumber, version: entry.version, id: sectionId, title: entry.title, change, origin: originId, originNumber, lines: renderBlockLines(entry, headHash, supersedesNote, change || undefined, sectionNumber, originId) })
     action = 'append'
@@ -719,6 +720,29 @@ export function assertNotSharedGlobalTarget(targetPath) {
   }
 }
 
+/**
+ * 读 local.yaml `knowledge.mint_scheme`（D-008，2026-12-14-sillyspec-c1-c3-knowledge）：发号方案开关。
+ * 'hash' = 确定性哈希尾（mintHashId）；'numeric' / 缺省 / 非法值 = 现状数字尾（numeric 分支逐字节同现状，
+ * 非法值归 numeric——config-validate 负责报错）。local.yaml 位于 knowledgeRoot 的上级（spec 根），
+ * 平台模式下 spec 根 local.yaml 同样在场。只读 fail-soft：无文件 = 未表态 = numeric。
+ * @param {string} knowledgeRoot knowledge 目录绝对路径
+ * @returns {'numeric'|'hash'}
+ */
+export function readMintScheme(knowledgeRoot) {
+  try {
+    const lines = readFileSync(join(knowledgeRoot, '..', 'local.yaml'), 'utf8').split(/\r?\n/)
+    let inKnowledge = false
+    for (const line of lines) {
+      const top = line.match(/^([A-Za-z_][\w-]*):\s*$/)
+      if (top) { inKnowledge = top[1] === 'knowledge'; continue }
+      if (!inKnowledge) continue
+      const kv = line.match(/^\s+mint_scheme\s*:\s*(\S+)/)
+      if (kv) return kv[1].replace(/^["']|["']$/g, '').toLowerCase() === 'hash' ? 'hash' : 'numeric' // 剥 YAML 引号（Wave 3 复核 gap）
+    }
+  } catch { /* 无 local.yaml = 未表态 = numeric */ }
+  return 'numeric'
+}
+
 export function distillIntoKnowledge(changeDir, knowledgeRoot, headHash, moduleIndex = null, opts = {}) {
   assertNotSharedGlobalTarget(knowledgeRoot)
   // 2026-11-30-knowledge-write-atomic：读-改-写临界区套同步文件锁（并发归档丢条目/撞号防护）
@@ -863,12 +887,31 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
   // 发号器（2026-10-14-decision-global-id-epoch）：域前缀全域 max+1 只增不复用；mintMax 批内会话
   // 计数防同批撞号（磁盘扫描只做初值）；并发蒸馏撞号窗口与 FR 侧发号同病（接受，doctor 可见）。
   const mintMax = new Map()
-  const mintFor = (domain) => {
+  // 发号方案分派（D-008 / D-009 / D-013@v2，2026-12-14-sillyspec-c1-c3-knowledge）：numeric 分支逐字节同现状；
+  // hash 分支 = mintHashId(变更名, 'decision', 局部号)——同输入跨机器同号、写前全域在场查重（撞到即拒写 fail-closed）。
+  // 批内已发号入 issued 防 N 条同时蒸馏互撞（确定性函数下不同局部号必异号，仍防御性校验）。
+  const mintScheme = readMintScheme(knowledgeRoot)
+  const issued = new Set()
+  const assertNotPresent = (id) => {
+    if (issued.has(id)) throw new Error(`哈希发号批内撞号 ${id}（同变更同局部号重复入批）——拒绝写入`)
+    for (const d of onDisk) {
+      const st = loadDomain(d)
+      if (st.sections.some((s) => s.number === id)) throw new Error(`哈希发号 ${id} 已在场（他变更同号或真哈希碰撞）——拒绝写入，请 doctor 复核`)
+    }
+    issued.add(id)
+  }
+  const mintFor = (domain, entry) => {
+    if (mintScheme === 'hash') {
+      const tail = mintHashId(changeName, 'decision', entry.number)
+      const id = `D-${domain}-${tail}`
+      assertNotPresent(id)
+      return id
+    }
     if (!mintMax.has(domain)) {
       let max = 0
       for (const f of onDisk) {
         let c; try { c = readFileSync(join(decisionsDir, f.endsWith('.md') ? f : `${f}.md`), 'utf8') } catch { continue }
-        const re = /^## D-([A-Za-z0-9_\-\u4e00-\u9fff]+?)-(\d+)@v\d+/gm
+        const re = buildDecisionNumericTailScanRegex() // numeric 发号 max 扫描只认数字尾（哈希尾不参与 max）
         let m
         while ((m = re.exec(c)) !== null) if (m[1] === domain) max = Math.max(max, parseInt(m[2], 10))
       }
@@ -896,7 +939,7 @@ function distillIntoKnowledgeCore(changeDir, knowledgeRoot, headHash, moduleInde
     // 不是蒸馏的副作用；仅新条目才走 resolveDomains。
     const domains = reuseDomain ? [reuseDomain] : resolveDomains(entry, idx)
     targetSets.set(entry, new Set(domains))
-    const sectionNumber = reuse ? reuse.number : mintFor(domains[0])
+    const sectionNumber = reuse ? reuse.number : mintFor(domains[0], entry)
     const originId = reuse && !reuse.origin ? null : `${entry.number}@v${entry.version}`
     for (const d of domains) {
       const st = loadDomain(d)

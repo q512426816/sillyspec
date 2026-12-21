@@ -3,6 +3,7 @@ import { join, dirname } from 'path';
 import { execSync } from 'child_process';
 import { writeAtomicSync } from './fs-atomic.js';
 import { gitQuiet } from './git-helper.js';
+import { installMergeDriver } from './merge-driver-install.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import { checkbox, input } from '@inquirer/prompts';
@@ -242,10 +243,22 @@ export async function cmdSetup(dir, options = {}) {
     return;
   }
 
+  // 知识库 merge driver 幂等安装（2026-12-14-sillyspec-c1-c3-knowledge task-05 / D-003）：不依赖 TTY，
+  // setup 任何形态（含非交互 / CI）都保证 .gitattributes 规则与本地 driver 配置在场。
+  let mergeDriver = null;
+  try {
+    mergeDriver = installMergeDriver({ repoRoot: dir });
+    if (!json && mergeDriver.skipped !== 'not_git_repo' && (mergeDriver.attributesChanged || mergeDriver.configChanged.length > 0)) {
+      console.log(chalk.green(`  ✓ merge driver 已安装（规则${mergeDriver.attributesChanged ? '已追加' : '在场'}；config 更新 ${mergeDriver.configChanged.length} 项）`));
+    }
+  } catch (e) {
+    console.warn(chalk.yellow(`  ⚠ merge driver 安装失败（不阻断 setup）: ${e && e.message ? e.message : e}`));
+  }
+
   // 非交互模式（或没有 AI 工具但有全局工具要装）
   if (!process.stdin.isTTY) {
     if (json) {
-      console.log(JSON.stringify({ message: '交互模式需要 TTY，请运行 sillyspec setup' }));
+      console.log(JSON.stringify({ message: '交互模式需要 TTY，请运行 sillyspec setup', mergeDriver }));
     } else {
       console.log(chalk.yellow('⚠️  请在交互式终端运行 sillyspec setup'));
     }

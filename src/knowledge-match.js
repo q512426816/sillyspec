@@ -12,6 +12,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { frTitleOverlap } from './fr-index.js'
+import { buildDecisionIdVersionHeaderRegex } from './knowledge-id.js'
 
 /**
  * 从 INDEX.md 解析所有知识条目
@@ -61,7 +62,7 @@ function isDecisionRoute(entry) {
   return /^decisions\//.test(String(entry.file || '').replace(/\\/g, '/'))
 }
 
-const DECISION_HEADER_RE = /^##\s+(D-(?:[A-Za-z0-9_\-\u4e00-\u9fff]+-)?\d+@v\d+)\s*(.*)$/
+const DECISION_HEADER_RE = buildDecisionIdVersionHeaderRegex()
 
 /** 底稿模板标题特征词（与 4A provenance 分类同源单一口径）：harvestSlot4Decision 产的
  *  process 级流程取舍框架词——不是具体方案否决，deathPath 不应赋予（2026-11-02-series-final-cleanup）。 */

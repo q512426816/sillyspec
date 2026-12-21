@@ -22,9 +22,10 @@ import { dirname, join } from 'path'
 import { writeAtomicSync } from './fs-atomic.js'
 import { gitQuiet } from './git-helper.js'
 import { quicklogSidecarPath } from './quicklog.js'
+import { GLOBAL_FR_ID_CORE } from './knowledge-id.js'
 
 const sha256 = (s) => createHash('sha256').update(String(s || '')).digest('hex')
-export const ANCHOR_RE = /^(FR-[A-Za-z0-9_-]+-\d+|FR-\d+|ql-[0-9]{8}-\d{3}-[0-9a-f]{4}|null)$/
+export const ANCHOR_RE = new RegExp(`^(?:${GLOBAL_FR_ID_CORE}|FR-\\d+|ql-[0-9]{8}-\\d{3}-[0-9a-f]{4}|null)$`) // 全局 FR 双形态尾段 + 结束边界（knowledge-id 单一源）
 const REASONS = ['spec', 'capability', 'regression']
 const STATES = ['candidate', 'active']
 const BINDING_BLOCK_HEAD = '测试绑定：'
@@ -499,7 +500,7 @@ export function resolveTestFileOwners({ specBase, files }) {
     if (existsSync(dir)) {
       for (const f of readdirSync(dir).filter((x) => x.endsWith('.md')).sort()) {
         const text = readFileSync(join(dir, f), 'utf8')
-        for (const m of text.matchAll(/^## (FR-[A-Za-z0-9_-]+-\d+) /gm)) {
+        for (const m of text.matchAll(new RegExp(`^## (${GLOBAL_FR_ID_CORE}) `, 'gm'))) {
           for (const r of readFrBindings({ knowledgeRoot, frId: m[1] })) {
             if (r.state !== 'active' || r.status === 'superseded') continue
             // 剥锚后按文件面匹配（tests 条目可携带用例锚——2026-09-26-binding-anchor-fidelity）
@@ -526,7 +527,7 @@ export function queryByChange({ specBase, knowledgeRoot, sourceChange }) {
     const dir = join(knowledgeRoot, 'fr')
     for (const f of readdirSync(dir).filter(x => x.endsWith('.md')).sort()) {
       const text = readFileSync(join(dir, f), 'utf8')
-      for (const m of text.matchAll(/^## (FR-[A-Za-z0-9_-]+-\d+) /gm)) {
+      for (const m of text.matchAll(new RegExp(`^## (${GLOBAL_FR_ID_CORE}) `, 'gm'))) {
         for (const r of readFrBindings({ knowledgeRoot, frId: m[1] })) {
           if (r.source_change === sourceChange) out.push(r)
         }
