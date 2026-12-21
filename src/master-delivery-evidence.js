@@ -67,7 +67,10 @@ export function readDeliveryEvidence(specBase, childDir, repoRoot = null) {
     let deleted = []
     if (baseCommit && head) {
       const out = gitOut(repoRoot || join(specBase, '..'), ['diff', '--diff-filter=D', '--name-only', `${baseCommit}..${head}`])
-      deleted = out ? out.split(/\r?\n/).filter(Boolean) : []
+      // r11 D-042@v1：删除面限定本子包交付面——diff 的整段 baseline..head 会包含其他变更的删除（删后恢复 → tip 存在 → 误判
+      // delivery_delete_undone），只有 files 内的路径才算本子包交付的删除
+      const fileSet = new Set(files)
+      deleted = (out ? out.split(/\r?\n/).filter(Boolean) : []).filter((p) => fileSet.has(p))
     }
     return { kind: 'change-patch', files, deleted, baseCommit, deleteFaceKnown: true, head, roundBound: p.deliveryRoundId ?? null, meta: p }
   }
@@ -88,7 +91,11 @@ export function evaluateLiveness({ specBase, childDir, evidenceCommit, repoRoot,
   const baseCommit = baseCommitHint || ev.baseCommit || null
   const M = evidenceCommit
   if (!M) return { ok: false, reason: 'binding_evidence_unresolved', warnings }
+  // r11 D-042@v1：files∩deleted 的路径是删除交付（删除面），其是否被恢复由下方 deleted 循环判 delivery_delete_undone——
+  // 不得在此按「HEAD 无该 blob」判 delivery_deleted（合法删除曾恒误判为交付丢失）
+  const deletedSet = new Set(ev.deleted)
   for (const f of ev.files) {
+    if (deletedSet.has(f)) continue
     const h = blobId(repoRoot, defHead, f)
     const mb = blobId(repoRoot, M, f)
     if (h === null) {

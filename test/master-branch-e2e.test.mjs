@@ -1438,3 +1438,79 @@ test('r10 真实 CLI ②：兄弟子包承载 A r2 内容 → apply 拒 same_con
     assert.equal(arch.ok, true, arch.reasons.join(';'))
   } finally { cleanup(repo) }
 })
+
+
+// ── r11（D-042@v1 / FR-20）：自举交付删除面判定——真实 CLI 全链 ──
+
+test('r11 真实 CLI：bootstrap 子包带合法删除（change-patch files 含删除路径）→ branch create 真实写者产绑定 → CRI ok → 联验 → merge-to-main 放行；其他变更删后恢复同放行；本子包删除面被恢复 → evidence_dead 拒', async () => {
+  // ① 合法删除：新增 boot.txt/boot2.txt + 删除 README.md（change-patch files 含 README.md）
+  {
+    const repo = initRepo('t2-e2e-r11-del-')
+    try {
+      writeParent(repo, [C1], [], { bootstrapDirect: [C1.id] })
+      await writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', C1.dir, 'master-ownership.json'), 'utf8'))
+      writeFileSync(join(repo.cwd, 'boot.txt'), 'boot r1\n'); writeFileSync(join(repo.cwd, 'boot2.txt'), 'b2\n')
+      gitStrict(repo.cwd, ['add', 'boot.txt', 'boot2.txt']); gitStrict(repo.cwd, ['rm', '-q', 'README.md'])
+      gitStrict(repo.cwd, ['commit', '-qm', `deliver ${C1.id}：新增两文件 + 合法删除 README.md`])
+      const M = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      writeFileSync(join(repo.specBase, 'changes', C1.dir, 'change-patch.json'), JSON.stringify({ change: C1.dir, repo: 'main', baseline: base, head: M, files: ['README.md', 'boot.txt', 'boot2.txt'], totals: {}, deliveryRoundId: own.deliveryRoundId, savedAt: 'x' }, null, 2))
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, JSON.stringify(r.json.errors))
+      const b = r.json.branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === C1.id)
+      assert.ok(b && b.evidence && b.evidence.commit === M, '合法删除：真实写者须产出绑定（r11 前因 delivery_deleted:README.md 恒 0 条）：' + JSON.stringify(r.json.branches))
+      assert.equal(b.evidence.by, 'change-patch-head')
+      jointJson(repo, { mainHead: M, tip: M })
+      r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr, 'bootstrap 合法删除不得被误拒：' + r.stdout.slice(0, 300))
+      assert.equal(r.json.ok, true, JSON.stringify(r.json.errors)); assert.equal(r.json.merged[0].status, 'merged')
+    } finally { cleanup(repo) }
+  }
+  // ② 其他变更删除 README.md 后恢复；本子包未交付该文件（files 不含 README.md）→ 放行
+  {
+    const repo = initRepo('t2-e2e-r11-otherdel-')
+    try {
+      writeParent(repo, [C1], [], { bootstrapDirect: [C1.id] })
+      await writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', C1.dir, 'master-ownership.json'), 'utf8'))
+      gitStrict(repo.cwd, ['rm', '-q', 'README.md']); gitStrict(repo.cwd, ['commit', '-qm', 'other change deletes README.md'])
+      writeFileSync(join(repo.cwd, 'boot.txt'), 'boot r1\n'); gitStrict(repo.cwd, ['add', 'boot.txt']); gitStrict(repo.cwd, ['commit', '-qm', `deliver ${C1.id}：仅新增 boot.txt`])
+      const M = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      writeFileSync(join(repo.cwd, 'README.md'), 'init\n'); gitStrict(repo.cwd, ['add', 'README.md']); gitStrict(repo.cwd, ['commit', '-qm', 'other change restores README.md'])
+      writeFileSync(join(repo.specBase, 'changes', C1.dir, 'change-patch.json'), JSON.stringify({ change: C1.dir, repo: 'main', baseline: base, head: M, files: ['boot.txt'], totals: {}, deliveryRoundId: own.deliveryRoundId, savedAt: 'x' }, null, 2))
+      const r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true, JSON.stringify(r.json.errors))
+      const b = r.json.branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === C1.id)
+      assert.ok(b, 'other-delete：其他变更窗口内删除不入本子包删除面（r11 前 delivery_delete_undone:README.md 恒拒）')
+    } finally { cleanup(repo) }
+  }
+  // ③ 本子包删除面被恢复 → 证据失效 → merge 拒零推进
+  {
+    const repo = initRepo('t2-e2e-r11-undo-')
+    try {
+      writeParent(repo, [C1], [], { bootstrapDirect: [C1.id] })
+      await writeChild(repo, C1)
+      const base = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', C1.dir, 'master-ownership.json'), 'utf8'))
+      writeFileSync(join(repo.cwd, 'boot.txt'), 'boot r1\n'); writeFileSync(join(repo.cwd, 'boot2.txt'), 'b2\n')
+      gitStrict(repo.cwd, ['add', 'boot.txt', 'boot2.txt']); gitStrict(repo.cwd, ['rm', '-q', 'README.md'])
+      gitStrict(repo.cwd, ['commit', '-qm', `deliver ${C1.id}：合法删除 README.md`])
+      const M = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      writeFileSync(join(repo.specBase, 'changes', C1.dir, 'change-patch.json'), JSON.stringify({ change: C1.dir, repo: 'main', baseline: base, head: M, files: ['README.md', 'boot.txt', 'boot2.txt'], totals: {}, deliveryRoundId: own.deliveryRoundId, savedAt: 'x' }, null, 2))
+      let r = runCli(repo, ['master', 'branch', 'create', '--change', PARENT, '--json'])
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.json.ok, true)
+      assert.ok(r.json.branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === C1.id), '合法删除建绑')
+      // 本子包交付的删除被恢复（README.md 重新出现）→ CRI evidence_dead:delivery_delete_undone → merge 拒零推进
+      writeFileSync(join(repo.cwd, 'README.md'), 'init\n'); gitStrict(repo.cwd, ['add', 'README.md']); gitStrict(repo.cwd, ['commit', '-qm', 'restore deleted README.md'])
+      const head = gitStrict(repo.cwd, ['rev-parse', 'HEAD'])
+      jointJson(repo, { mainHead: head, tip: M })
+      r = runCli(repo, ['master', 'branch', 'merge-to-main', '--change', PARENT, '--repo', 'main', '--json'])
+      assert.equal(r.status, 1, r.stdout)
+      assert.equal(r.json.errors[0].code, 'merge_joint_invalid')
+      assert.ok(r.json.errors[0].reasons.some((x) => x === `round_delivery_bootstrap_evidence_dead:${C1.id}@main:delivery_delete_undone:README.md`), JSON.stringify(r.json.errors[0].reasons))
+      assert.equal(gitStrict(repo.cwd, ['rev-parse', 'main']), head, '零推进')
+    } finally { cleanup(repo) }
+  }
+})

@@ -1296,7 +1296,7 @@ function runCli(cwd, args) {
  * bootstrap 真实写者夹具：父包 + 归档轻量子包 delivered + 子包直合 main 的交付提交 M + 文件面证据（真实形态 change-patch / apply-manifest）
  * → 真实 CLI `branch create`（computeCandidateBindings → evaluateBindingEvidence）产出生产契约 binding。
  */
-async function bootstrapFixture({ evidence = 'change-patch', withOther = false, advanceMain = false } = {}) {
+async function bootstrapFixture({ evidence = 'change-patch', withOther = false, advanceMain = false, preCommits = [], postCommits = [], commitFiles = null, cpFiles = null } = {}) {
   const T = mkdtempSync(join(tmpdir(), 'r10-boot-'))
   const R = join(T, 'repo')
   spawnSync('git', ['init', '-q', '-b', 'main', R], { encoding: 'utf8' })
@@ -1325,16 +1325,20 @@ async function bootstrapFixture({ evidence = 'change-patch', withOther = false, 
   assert.equal(ap.ok, true, JSON.stringify(ap.conflicts || ap))
   writeParentQaReview(specBase, parentId)
   const { round, archivedDir } = makeDeliveredLightweightChild(specBase, parentId, childDirName, 'c-1')
-  // 子包直合 main（bootstrap 形态——不经集成分支）
-  const files = { 'boot.txt': 'boot r1\n', 'boot2.txt': 'b2\n' }
+  // 子包直合 main（bootstrap 形态——不经集成分支）；r11：preCommits（其他变更）/ commitFiles（含删除面 null）/ postCommits（其他变更恢复）
+  for (const [pf, pm] of preCommits) commitTo(R, 'main', pf, pm)
+  const files = commitFiles || { 'boot.txt': 'boot r1\n', 'boot2.txt': 'b2\n' }
+  const filePaths = Object.keys(files).filter((k) => files[k] !== null)
+  const deletedPaths = Object.keys(files).filter((k) => files[k] === null)
   const M = commitTo(R, 'main', files, `deliver c-1（bootstrap direct，change ${childDirName}）`)
   assert.equal(out(R, ['rev-parse', 'main']), M)
+  for (const [qf, qm] of postCommits) commitTo(R, 'main', qf, qm)
   if (evidence === 'change-patch') {
-    writeFileSync(join(archivedDir, 'change-patch.json'), JSON.stringify({ change: childDirName, repo: 'main', baseline: base, head: M, files: Object.keys(files), totals: {}, deliveryRoundId: round.deliveryRoundId, savedAt: 'x' }, null, 2))
+    writeFileSync(join(archivedDir, 'change-patch.json'), JSON.stringify({ change: childDirName, repo: 'main', baseline: base, head: M, files: cpFiles || [...filePaths, ...deletedPaths], totals: {}, deliveryRoundId: round.deliveryRoundId, savedAt: 'x' }, null, 2))
   } else {
     rmSync(join(archivedDir, 'change-patch.json'))
     const sha = (p) => createHash('sha256').update(git(R, ['show', `${M}:${p}`], { extra: { encoding: 'buffer' } }).stdout).digest('hex')
-    writeFileSync(join(archivedDir, 'apply-manifest.json'), JSON.stringify({ schemaVersion: 1, change: childDirName, appliedAt: new Date().toISOString(), baseHash: base, branch: 'main', branchTip: M, files: Object.keys(files).map((p) => ({ path: p, sha256: sha(p) })), deleted: [], deliveryRoundId: round.deliveryRoundId }, null, 2))
+    writeFileSync(join(archivedDir, 'apply-manifest.json'), JSON.stringify({ schemaVersion: 1, change: childDirName, appliedAt: new Date().toISOString(), baseHash: base, branch: 'main', branchTip: M, files: filePaths.map((p) => ({ path: p, sha256: sha(p) })), deleted: deletedPaths, deliveryRoundId: round.deliveryRoundId }, null, 2))
   }
   const pDir = join(specBase, 'changes', parentId)
   // advanceMain：branch create 前默认分支再推进无关提交 → 分支记录 base 晚于交付提交 M（真实 T1/T2「交付晚于 base 之后建分支」镜像）
@@ -1556,4 +1560,74 @@ test('r10 审查返修 P1-2（视角 A）：交付证据提交不承载文件面
       void mp; void head
     }
   } finally { f.cleanup() }
+})
+
+// ── r11（D-042@v1 / FR-20）：自举交付删除面判定以本子包交付面为准 ──
+// 独立复现 logs/r11-repro-delete-face.log：① 合法删除 f.txt（change-patch files 含 f.txt 且 deleted 含 f.txt）→ 误 delivery_deleted；
+// ② 其他变更在 baseline..head 窗口内删 f.txt 后恢复（本子包 files 不含该文件）→ 误 delivery_delete_undone。
+
+test('r11 删除面（D-042）：合法删除放行 / 其他变更删后恢复放行（真实写者 change-patch 与 apply-manifest）；非删除面文件被删 / 本子包删除面被恢复仍拒', async () => {
+  // ① 合法删除（change-patch：files 含删除路径 f.txt）
+  {
+    const f = await bootstrapFixture({ evidence: 'change-patch', commitFiles: { 'boot.txt': 'boot r1\n', 'boot2.txt': 'b2\n', 'f.txt': null } })
+    try {
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(b, '合法删除：真实写者须产出绑定（曾因 delivery_deleted:f.txt 恒 0 条）')
+      assert.equal(b.evidence.commit, f.M); assert.equal(b.evidence.by, 'change-patch-head')
+      const cri = bootCri(f)
+      assert.equal(cri.ok, true, cri.reasons.join(';'))
+      const e = bootEntry(cri)
+      assert.equal(e.perRepo[0].code, 'bound'); assert.equal(e.perRepo[0].liveness.ok, true)
+      assert.ok(!cri.reasons.some((r) => r.includes('delivery_deleted:f.txt')), '删除面路径不得按 files 存活判丢失')
+    } finally { f.cleanup() }
+  }
+  // ② 其他变更删后恢复（change-patch：f.txt 在 baseline..M 被其他变更删除、M 后恢复；本子包 files 不含 f.txt）
+  {
+    const f = await bootstrapFixture({
+      evidence: 'change-patch',
+      preCommits: [[{ 'f.txt': null }, 'other change deletes f.txt']],
+      postCommits: [[{ 'f.txt': 'f v0\n' }, 'other change restores f.txt']],
+    })
+    try {
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(b, 'other-delete：其他变更的删除不入本子包删除面（曾因 delivery_delete_undone:f.txt 恒拒）')
+      const cri = bootCri(f)
+      assert.equal(cri.ok, true, cri.reasons.join(';'))
+      assert.ok(!cri.reasons.some((r) => r.includes('delivery_delete_undone:f.txt')))
+    } finally { f.cleanup() }
+  }
+  // ③ 负例：本子包删除面被恢复 → 绑定时未恢复（合法删除建绑）→ 恢复后 CRI 判 evidence_dead:delivery_delete_undone
+  {
+    const f = await bootstrapFixture({ evidence: 'change-patch', commitFiles: { 'boot.txt': 'boot r1\n', 'boot2.txt': 'b2\n', 'f.txt': null } })
+    try {
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(b, '合法删除建绑先行成功')
+      commitTo(f.R, 'main', { 'f.txt': 'f v0\n' }, 'restore deleted f.txt')
+      const cri = bootCri(f)
+      assert.equal(cri.ok, false)
+      assert.ok(cri.reasons.includes('round_delivery_bootstrap_evidence_dead:c-1@main:delivery_delete_undone:f.txt'), cri.reasons.join(';'))
+    } finally { f.cleanup() }
+  }
+  // ④ 负例：非删除面交付文件（boot.txt）被删 → 绑定时未删（建绑成功）→ 之后被删 → CRI 判 evidence_dead:delivery_deleted
+  {
+    const f = await bootstrapFixture({ evidence: 'change-patch' })
+    try {
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(b, '建绑先成功')
+      commitTo(f.R, 'main', { 'boot.txt': null }, 'delete delivered boot.txt')
+      const cri = bootCri(f)
+      assert.equal(cri.ok, false)
+      assert.ok(cri.reasons.includes('round_delivery_bootstrap_evidence_dead:c-1@main:delivery_deleted:boot.txt'), cri.reasons.join(';'))
+    } finally { f.cleanup() }
+  }
+  // ⑤ apply-manifest 删除面（真实写者形态：manifest files 不含删除路径、deleted 列删除路径）→ 放行（同口径）
+  {
+    const f = await bootstrapFixture({ evidence: 'apply-manifest', commitFiles: { 'boot.txt': 'boot r1\n', 'boot2.txt': 'b2\n', 'f.txt': null } })
+    try {
+      const b = f.readMb().branches.find((x) => x.repo === 'main').baseBindings.find((x) => x.childId === 'c-1')
+      assert.ok(b, 'apply-manifest 删除面：绕过 deleted 循环仍放行')
+      assert.equal(b.evidence.by, 'manifest+content')
+      assert.equal(bootCri(f).ok, true)
+    } finally { f.cleanup() }
+  }
 })

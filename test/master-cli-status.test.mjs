@@ -457,3 +457,39 @@ test('r6 task-30 status --json：integrationBranches[].delivery 透传（state/r
     assert.deepEqual(snap.integrationBranches[0].lastMerge.rounds, [{ childId: 'c', deliveryRoundId: 'r1-abcdef12', commit: c }])
   } finally { cleanup(s.repo) }
 })
+
+
+test('r11 删除面共享口径（evaluateLiveness）：合法删除 files∩deleted 放行；change-patch deleted 限定本子包 files（其他变更删除不误判）', async () => {
+  const { evaluateLiveness } = await import('../src/master-delivery-evidence.js')
+  const repo = initRepo('master-cli-status-r11-')
+  try {
+    writeFileSync(join(repo.cwd, 'f.txt'), 'v0\n')
+    writeFileSync(join(repo.cwd, 'keep.txt'), 'k\n')
+    gitExec(repo.cwd, ['add', '-A'])
+    gitExec(repo.cwd, ['commit', '-q', '-m', 'base'])
+    const base = gitExec(repo.cwd, ['rev-parse', 'HEAD'])
+    const cdir = join(repo.specBase, 'changes', 'r11-child'); mkdirSync(cdir, { recursive: true })
+    const M = commit(repo.cwd, { 'boot.txt': 'b\n', 'f.txt': null }, 'deliver: add boot, delete f.txt')
+    // ① files∩deleted 合法删除（change-patch files 含删除路径 f.txt）→ 放行（曾误判 delivery_deleted:f.txt）
+    writeFileSync(join(cdir, 'change-patch.json'), JSON.stringify({ change: 'r11-child', baseline: base, head: M, files: ['boot.txt', 'f.txt'], deliveryRoundId: 'r1-aaaaaaaa' }))
+    const lv1 = evaluateLiveness({ specBase: repo.specBase, childDir: 'r11-child', evidenceCommit: M, repoRoot: repo.cwd, defHead: M })
+    assert.equal(lv1.ok, true, JSON.stringify(lv1))
+    // ② 本子包删除面被恢复 → delivery_delete_undone 仍拒
+    const M2 = commit(repo.cwd, { 'f.txt': 'v0\n' }, 'restore f.txt')
+    const lv2 = evaluateLiveness({ specBase: repo.specBase, childDir: 'r11-child', evidenceCommit: M, repoRoot: repo.cwd, defHead: M2 })
+    assert.equal(lv2.ok, false); assert.equal(lv2.reason, 'delivery_delete_undone:f.txt')
+    // ③ 其他变更删后恢复、本子包 files 不含该文件 → deleted 限定 files → 不误判
+    const repo2 = initRepo('master-cli-status-r11b-')
+    try {
+      writeFileSync(join(repo2.cwd, 'f.txt'), 'v0\n'); gitExec(repo2.cwd, ['add', '-A']); gitExec(repo2.cwd, ['commit', '-q', '-m', 'base'])
+      const b2 = gitExec(repo2.cwd, ['rev-parse', 'HEAD'])
+      const cdir2 = join(repo2.specBase, 'changes', 'r11-child'); mkdirSync(cdir2, { recursive: true })
+      commit(repo2.cwd, { 'f.txt': null }, 'other change deletes f.txt')
+      const m2 = commit(repo2.cwd, { 'boot.txt': 'b\n' }, 'deliver boot')
+      const h2 = commit(repo2.cwd, { 'f.txt': 'v0\n' }, 'restore f.txt')
+      writeFileSync(join(cdir2, 'change-patch.json'), JSON.stringify({ change: 'r11-child', baseline: b2, head: m2, files: ['boot.txt'], deliveryRoundId: 'r1-aaaaaaaa' }))
+      const lv3 = evaluateLiveness({ specBase: repo2.specBase, childDir: 'r11-child', evidenceCommit: m2, repoRoot: repo2.cwd, defHead: h2 })
+      assert.equal(lv3.ok, true, JSON.stringify(lv3))
+    } finally { cleanup(repo2) }
+  } finally { cleanup(repo) }
+})
