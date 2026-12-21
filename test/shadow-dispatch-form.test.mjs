@@ -126,6 +126,8 @@ section('4. 披露行格式锚定：gates.js 影子披露行含「已派发：mi
   // 2026-12-21-shadow-dispatch-disclosure-banner（FR-01/FR-02）：首行 ℹ️→📣 强制转述横幅
   //（与 flow start「📣 变更身份（必须原样转述给用户）」同款措辞——ℹ️ 信息级被主会话 AI
   // 当背景噪音忽略的 2026-12-21 实证），追加第二行转述指令预告平台完成通知。
+  // 「系统通知·外派任务」文案头与主仓 backend notify_orchestrator_workers_done external 分支
+  //（2026-12-21-external-mission-done-notify）逐字对齐——任一侧改文案须同步本断言与对端。
   ok(/📣 影子审查已派发：mission/.test(src), '披露首行以 📣 开头（强制转述横幅）')
   ok(!/ℹ️ 影子审查已派发/.test(src), '不含旧 ℹ️ 信息级开头')
   ok(src.includes('必须原样转述给用户'), '转述指令含「必须原样转述给用户」')
