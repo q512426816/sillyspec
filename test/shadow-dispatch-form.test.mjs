@@ -123,6 +123,14 @@ section('4. 披露行格式锚定：gates.js 影子披露行含「已派发：mi
   ok(/影子审查已派发：mission \$\{shadowResult\.missionId\}/.test(src), '披露行为「已派发：mission ${…}」冒号形态（主仓正则可匹配）')
   ok(/\/ worker \$\{shadowResult\.workerId\}/.test(src), '披露行含「/ worker ${…}」')
   ok(!/已派发（mission/.test(src), '披露行不含旧「已派发（mission」括号形态')
+  // 2026-12-21-shadow-dispatch-disclosure-banner（FR-01/FR-02）：首行 ℹ️→📣 强制转述横幅
+  //（与 flow start「📣 变更身份（必须原样转述给用户）」同款措辞——ℹ️ 信息级被主会话 AI
+  // 当背景噪音忽略的 2026-12-21 实证），追加第二行转述指令预告平台完成通知。
+  ok(/📣 影子审查已派发：mission/.test(src), '披露首行以 📣 开头（强制转述横幅）')
+  ok(!/ℹ️ 影子审查已派发/.test(src), '不含旧 ℹ️ 信息级开头')
+  ok(src.includes('必须原样转述给用户'), '转述指令含「必须原样转述给用户」')
+  ok(src.includes('系统通知·外派任务'), '转述指令预告平台完成通知文案头「系统通知·外派任务」')
+  ok(src.includes('不必主动轮询'), '转述指令含「不必主动轮询」')
 }
 
 console.log(`\n── 结果：${pass} passed, ${fail} failed ──`)

@@ -1007,8 +1007,13 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
         // 披露行格式契约（2026-12-20-shadow-review-origin-anchor FR-03）：「已派发：mission <uuid>」
         // 形态与 index.js 厚道派发行同款——主仓前端 review-tool-anchor.ts 锚定正则按此把影子卡
         // 内嵌到触发工具段下方；改回括号形态 / 截断 uuid 即整卡消失（尾部兜底区已移除）。
+        // 2026-12-21-shadow-dispatch-disclosure-banner：ℹ️→📣 强制转述横幅 + 第二行转述指令
+        //——ℹ️ 信息级被主会话 AI 当背景噪音忽略（实证：派发后 AI 汇报零提及），按「📣 变更身份
+        //（必须原样转述给用户）」同款惯例升级；第二行预告平台完成通知（multi-agent-platform
+        // 2026-12-21-external-mission-done-notify：worker 全终态向发起会话注入「系统通知·外派任务」）。
         const workerPart = shadowResult.workerId ? ` / worker ${shadowResult.workerId}` : ''
-        console.log(`\nℹ️ 影子审查已派发：mission ${shadowResult.missionId}${workerPart}（影子对照·只记账不阻断——已挂到本会话时间线；回收随主线检查点 status 模式或 doctor 影子对照维度）`)
+        console.log(`\n📣 影子审查已派发：mission ${shadowResult.missionId}${workerPart}（影子对照·只记账不阻断——已挂到本会话时间线；回收随主线检查点 status 模式或 doctor 影子对照维度）`)
+        console.log(`   ⚠️ 必须原样转述给用户：平台已另起一个独立审查会话（只读）对本变更 ${stageName} 阶段产物做重仪式对照审查；它完成时平台会向本会话注入「系统通知·外派任务」轮——届时请转述结论（成功/失败数与任务），不必主动轮询。`)
       }
     } catch { /* 影子链路异常吞掉（旁路数据面），绝不向主线传播 */ }
   }
