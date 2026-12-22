@@ -65,12 +65,14 @@ created_at: 2026-09-22T12:40:09.727Z
 
 ## FR-cli-entry-007 flow done ledger 子步收尾输出实测面对账行（test/lint
 变更：2026-09-25-thin-dogfood-fixes
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-768
+取代链：FR-cli-entry-007 ← FR-cli-entry-768（2026-12-21-micro-spec-core 承接）
 摘要：默认场景
 场景正文：
 - 场景：默认场景 — Given flow 薄跑道在跑；When flow done 裁决执行；Then flow done ledger 子步收尾输出实测面对账行（test/lint 命令、时长、结果文件路径）
 全文：.sillyspec/changes/archive/2026-09-25-thin-dogfood-fixes/requirements.md#FR-03
-最近确认：654baef97fe80f4cdc317e009c7403fe8e159abf
+最近确认：10c2c07b
 
 ## FR-cli-entry-008 新增测试覆盖补生成回提与实测面输出，flow 系测试全绿
 变更：2026-09-25-thin-dogfood-fixes
@@ -873,12 +875,14 @@ superseded_by：FR-cli-entry-198
 
 ## FR-cli-entry-051 新增集成测试：全勾零证据拒/全勾有提交证据放/非全勾放 三态（run 侧或 fl
 变更：2026-09-25-sentinel-wiring
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-769
+取代链：FR-cli-entry-051 ← FR-cli-entry-769（2026-12-21-micro-spec-core 承接）
 摘要：默认场景
 场景正文：
 - 场景：默认场景 — Given flow 轻量跑道在跑；When flow done 裁决执行；Then 新增集成测试：全勾零证据拒/全勾有提交证据放/非全勾放 三态（run 侧或 flow 侧至少一道 e2e）
 全文：.sillyspec/changes/archive/2026-09-25-sentinel-wiring/requirements.md#FR-04
-最近确认：2b5c087f8dde8981ca11fbdc24cc3c1c525ae4c3
+最近确认：10c2c07b
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -890,7 +894,7 @@ superseded_by：FR-cli-entry-198
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-09-25-sentinel-wiring
-  status: active
+  status: superseded
 
 ## FR-cli-entry-052 flow 系与 test:core 全绿
 变更：2026-09-25-sentinel-wiring
@@ -5552,12 +5556,14 @@ superseded_by：FR-core-engine-142
 
 ## FR-cli-entry-295 flow start 支持 autopilot 声明且新增 flow approve 子命令记录 spec 断点用户批准
 变更：2026-10-04-thin-docs-v2
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-767
+取代链：FR-cli-entry-295 ← FR-cli-entry-767（2026-12-21-micro-spec-core 承接）
 摘要：默认场景
 场景正文：
 - 场景：默认场景 — Given 轻量变更在 spec 断点（agent 填完 FR+design 后动工前）；When 用户运行 `sillyspec flow approve --change <名>`（或 flow start 声明 `--autopilot`）；Then flow-state 落 {spec_approved:true, spec_approved_at, spec_approved_by}（approve 留痕
 全文：.sillyspec/changes/archive/2026-10-04-thin-docs-v2/requirements.md#FR-06
-最近确认：f7087a0942e83a9212ce1e0279f78ceec86747e4
+最近确认：10c2c07b
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -5569,16 +5575,18 @@ superseded_by：FR-core-engine-142
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-10-04-thin-docs-v2
-  status: active
+  status: superseded
 
 ## FR-cli-entry-296 未声明 autopilot 的变更在 flow done 因缺批准证据拒收
 变更：2026-10-04-thin-docs-v2
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-767
+取代链：FR-cli-entry-296 ← FR-cli-entry-767（2026-12-21-micro-spec-core 承接）
 摘要：默认场景
 场景正文：
 - 场景：默认场景 — Given v2 起草变更（ledger schemaVersion=2）既无 spec_approved 也无 autopilot；When flow done artifacts 子步；Then 拒收（exit 非零）并指引两出路：用户跑 flow approve / 用户显式 --autopilot 重入声明；v1 在途变更（ledger 无 sche
 全文：.sillyspec/changes/archive/2026-10-04-thin-docs-v2/requirements.md#FR-07
-最近确认：f7087a0942e83a9212ce1e0279f78ceec86747e4
+最近确认：10c2c07b
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -5590,7 +5598,7 @@ superseded_by：FR-core-engine-142
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-10-04-thin-docs-v2
-  status: active
+  status: superseded
 
 ## FR-cli-entry-297 tasks.md 保留成功标准镜像任务锚并显式允许 agent 追加细化行
 变更：2026-10-04-thin-docs-v2
@@ -14277,3 +14285,101 @@ superseded_by：FR-core-engine-142
   confirmed_at: null
   source_change: 2026-12-19-test-selection-review-fixes
   status: active
+
+## FR-cli-entry-766 Micro 入口与状态模型
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景；成功标准 0 条；自动命名兜底；scope 匹配语义
+依据决策：D-030@v1
+场景正文：
+- 场景：默认场景 — Given 需求明确且用户显式授权 `--micro`；When 执行 `flow start --micro --change <名> --input "<标题；[动机][成功标准：…>" [--scope] [--appr；Then flow-state MUST 写 `mode: micro` + `tier: thin` + `doc_protocol: v3`，结构化声明 MUST 写
+- 场景：成功标准 0 条 — Given `--input` 无「成功标准」节；When `flow start --micro`；Then CLI MUST 接受（v3 路径 exit 2 行为不变），tasks.md 任务行取标题单任务；收据 MUST 标注「验收依据仅推断面」（当显式验证也为 0
+- 场景：自动命名兜底 — Given 未传 `--change` 且带 `--auto-name`；When `flow start --micro`；Then CLI MUST 生成 `<YYYY-MM-DD>-micro-<4字节hex>`；两者皆缺 MUST 报错给指引
+- 场景：scope 匹配语义 — Given `--scope <a,b>` 与 `--input` 中的路径 token；When 冻结 diff 文件集（含重命名后路径）比对；Then 每条 MUST 按仓根相对路径正斜杠归一匹配——以 `/` 结尾为目录前缀匹配，否则为精确文件路径；不做 glob、不做大小写折叠；任一文件不匹配任一条 MUS
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-01
+最近确认：10c2c07b
+
+## FR-cli-entry-767 审批口径 A
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景；授权条件不满足；无有效批准收口；自授权纪律
+依据决策：D-027@v1、D-033@v1
+场景正文：
+- 场景：默认场景 — Given 用户原话含明确实施指令且 agent 以 `--authorized` 转述摘要，同时带 `--micro`；When `flow start --micro`；Then CLI MUST 写 `spec_approved: true` 与 `approval.channel: user-instruction`（含 by / a
+- 场景：授权条件不满足 — Given 带 `--micro` 但无 `--authorized`（用户原话未含明确实施指令，或 agent 未转述）；When `flow start --micro`；Then CLI MUST 回退单击确认路径：打印一行式摘要，agent 用 AskUserQuestion 呈「批准 / 调整 / 否决」→ `flow approve
+- 场景：无有效批准收口 — Given micro 变更无有效 approval / spec_baseline（或基线漂移）；When `flow done`；Then CLI MUST 拒收（沿用 `specApprovalValid` 门——只看 `spec_approved` 布尔）；两路径 MUST 同口径写 `spec
+- 场景：自授权纪律 — Given `--micro` 与 `--authorized`；When agent 未经用户显式授权自行启用；Then 属纪律违规（同 `--turbo`）；CLI MUST 记会话身份与原话摘要供审计；出现误用案例后 SHOULD 收紧为「一律单击确认」（父包 D-002@v1
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-02
+最近确认：10c2c07b
+
+## FR-cli-entry-768 统一验证计划
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景；inferred 语义保持（禁止退化为全量）；三源去重键；合并项执行通道优先序；显式验证不被 skip 覆盖
+依据决策：D-022@v1、D-023@v1、D-026@v1
+场景正文：
+- 场景：默认场景 — Given 动态测试推断面、`local.yaml checks`（开放命名项）、`--verify` 临时项三源；When `flow done` 的 ledger 子步（micro 与 v3）或完整流程 archive 首步门；Then CLI MUST 三源全部经 `buildVerifyPlan → runVerifyPlan` 单通道执行（inferred 项 MUST 保留既有动态测试子
+- 场景：inferred 语义保持（禁止退化为全量） — Given v3 或 micro 变更面；When `buildVerifyPlan` 生成 inferred 项；Then 命令串 MUST 由既有子集推断（变更测试面 ∪ import 依赖）产出且与现状逐字一致；`inferFullTestCommand` MUST 仅用于原有全
+- 场景：三源去重键 — Given 两项命令串相同但 cwd / env / repo / 执行约束任一不同；When `buildVerifyPlan`；Then MUST NOT 合并；同键（`sha256({repo,cwd,command,env,timeoutMs,shell})`）命中多源时 MUST 合并为一项
+- 场景：合并项执行通道优先序 — Given inferred 与 ad-hoc 同键合并；When `runVerifyPlan` 执行；Then 合并项 MUST 按 ad-hoc > named > inferred 的通道优先序在主仓 cwd 以子进程 shell 执行（`execChannel: '
+- 场景：显式验证不被 skip 覆盖 — Given `local.yaml` 配置 `test_strategy: skip`；When 计划含 named / ad-hoc 项（或与 inferred 合并后的 required 项）；Then required 项 MUST 仍执行；`skip` 策略只能跳过 `required=false` 的 inferred 项
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-03
+最近确认：10c2c07b
+
+## FR-cli-entry-769 零手写文档面与自动勾选
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景；首次收口固定序（前置只校验结构）；contract / acceptance / risk-recheck 子步（11 键全覆盖，D-028@v1）；验证通过自动勾选（证据先持久化）；gate 绿后翻格前中断（反例）
+依据决策：D-024@v1、D-028@v1、D-029@v1、D-031@v1、D-032@v1、D-033@v1
+场景正文：
+- 场景：默认场景 — Given micro 变更；When `flow start --micro`；Then CLI MUST 只生成 tasks.md（标题 / 范围 / 做法 / 风险 / 验收 / 任务行），MUST NOT 生成 proposal / requi
+- 场景：首次收口固定序（前置只校验结构） — Given micro 变更首次 `flow done`；When 进入 ② ledger 子步；Then 前置 MUST 只校验任务结构（verifyMicro：tasks.md 在场 / 任务行形态 / anchor 齐全）；哨兵证据门与全勾硬门 MUST 后置到
+- 场景：contract / acceptance / risk-recheck 子步（11 键全覆盖，D-028@v1） — Given micro 变更 `flow done`；When 走 contract / acceptance / risk-recheck 子步；Then contract MUST 以空 design 调 `reconcileContract({ designText: '' })` 得 `enabled: fa
+- 场景：验证通过自动勾选（证据先持久化） — Given 统一验证计划全绿且 `sufficiency: sufficient`；When ledger 子步通过；Then CLI MUST **先**把证据与 `meta` 四元组持久化到 flow-state（随后即写 `substeps.ledger = done`，翻格前持久
+- 场景：gate 绿后翻格前中断（反例） — Given 证据已持久化、翻格未发生即中断；When 重入 `flow done`（ledger 已 done 走 skip 路径）；Then CLI MUST 以结构化 `verify_plan.items`（全部 required 项 `executed ∧ exit 0` ∧ `sufficien
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-04
+最近确认：10c2c07b
+
+## FR-cli-entry-770 自动升档与证据继承
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景；上下文行不命中（反例）；路径信号扫完整清单；升档后 v3 门真正生效（E2E 必验）；范围未声明
+依据决策：D-030@v1
+场景正文：
+- 场景：默认场景 — Given 冻结 diff 与完整冻结文件清单；When `evaluateMicroEscalation` 复核命中：内容信号（`PERMISSION_RE` / `IRREVERSIBLE_DDL_RE` / `P；Then CLI MUST 升档：flow-state 回 v3 口径并写 `escalated_from_micro`、清空 `spec_approved`（须重新 `
+- 场景：上下文行不命中（反例） — Given 冻结 diff 的上下文行（无 +/- 前缀）含 `role` / `policy` 等词；When 复核；Then 内容信号 MUST NOT 命中；仅 +/- 行参与内容信号判定
+- 场景：路径信号扫完整清单 — Given 新增 / 删除 / 重命名文件落在 `migrations/` / `auth/` 等路径信号面，即使该文件 diff 内容无 +/- 命中；When 复核；Then 路径信号 MUST 命中并升档
+- 场景：升档后 v3 门真正生效（E2E 必验） — Given 已升档的变更；When `flow done` 且 design 四节未填；Then `verifyThinDocsV3` MUST 拒收（ledger 读回 `schemaVersion === 3`）；未重新 `flow approve` 时
+- 场景：范围未声明 — Given `--scope` 与 `--input` 路径 token 皆空；When 复核
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-05
+最近确认：10c2c07b
+
+## FR-cli-entry-771 蒸馏口径
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景
+依据决策：D-024@v1
+场景正文：
+- 场景：默认场景 — Given micro 变更收口；When distill 子步
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-06
+最近确认：10c2c07b
+
+## FR-cli-entry-772 时间线重复事件去重
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景
+依据决策：D-029@v1
+场景正文：
+- 场景：默认场景 — Given `task tick` 或 `autoTickAfterGate` 已直写 `source:'task-tick'` 的 task-done 精确事件（单格或多；When watcher 轮询检测到采样跳（`checked N→M`）且该跳被精确事件覆盖（同跳，或精确序列的计数区间覆盖采样区间，如 0→1、1→2 覆盖 0→2）；Then watcher MUST NOT 再发采样事件；`renderTimeline` 对同窗口同跳 MUST 按 source 优先合并为一行；节奏门 `detec
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-07
+最近确认：10c2c07b
+
+## FR-cli-entry-773 契约 micro-doc-shape v1 冻结
+变更：2026-12-21-micro-spec-core
+状态：active
+摘要：默认场景；契约快照
+场景正文：
+- 场景：默认场景 — Given C1 交付（归档件与 flow-state）；When 父包 task-01 做契约冻结核对；Then flow-state 字段（`mode` / `micro_anchor{title,input,criteria[],scope[],approach,ris
+- 场景：契约快照 — Given micro 变更完整走完 start → approve → done；When 读取 flow-state.yaml、tasks.md、close-receipt.md；Then 字段集合与节名 MUST 与契约节一致（测试以字段/节名集合断言，不断言易变值如时间戳与哈希）
+全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-08
+最近确认：10c2c07b

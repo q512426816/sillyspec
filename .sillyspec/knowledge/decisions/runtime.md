@@ -808,3 +808,43 @@ supersedes：2026-11-13-review-dispatch-origin-session FR-06
 理由：用户独立复现（.sillyspec/.runtime/logs/codex-1221-routing-refresh.log）：正常提案挂起 → 改成单变更+两延期无证据块 → CLI 检测摘要变化刷新 pendingQuestion（无校验）→ 新受控选项批准成功、两延期项进入基线。用户裁决：首次挂起、摘要变化刷新、批准前实时复核三处共用同一 `validateArchitectureAssessment`，刷新路径同步刷新 MASTER 备选留痕，不改摘要算法。
 故障面：校验与批准之间的 TOCTOU（校验通过后提案再被改）——批准前第三次校验兜底；三次共用同一纯函数零 I/O 零成本
 退役判据：无
+
+## D-runtime-050@v1 完整流程 archive 首步门的「三源」= inferred ∪ named(checks)；ad-hoc 仅经 flow done --verify 进入
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-023@v1
+锚点：src/run/archive-quality-scan.js:659
+最近确认：10c2c07b
+理由：我的判断：不新增入口。完整流程 archive 首步门的三源 = inferred（既有 test/lint 实测经适配器）∪ named（local.yaml checks）；ad-hoc 只经 flow done --verify 进入——依据父包 design「接口定义」仅列 flow 参数、「非目标」不新开顶层命令、「兼容策略」--verify 对 v3 为可选扩展不带即无行为变化。named 项在 archive 门不可解析 / 不可执行 → 阻断（父包 D-018@v2：所有模式显式项不静默降级）；充分性硬门不在 archive 门启用（父包 D-018@v2 仅 micro）。
+故障面：完整流程用户想临时加一次性验证项时无入口，只能写进 local.yaml checks（持久化）或改走 flow——可接受：完整流程文档面更重、临时项需求低，C3 评估回收。
+退役判据：出现真实「完整流程需要一次性临时验证项」案例 ≥2 → 给 run archive 加 --verify 透传并升本条 v2。
+
+## D-cli-entry-062@v1 消费者分派组织——父包定形（逐处 mode 分支 + flow-micro 导出共享谓词），缺省路径零 diff
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-024@v1
+锚点：NEW:src/flow-micro.js（共享谓词 isMicroAutoTicked / hasGateRun 导出位）
+最近确认：10c2c07b
+理由：用户选方案 A（2026-12-22 AskUserQuestion「方案选择」）。消费者各加 mode 分支（缺省路径代码行零变动、逐字不变在 diff 层机械可证），非平凡合取（auto_ticked 豁免三元组、gate run 在场）由 src/flow-micro.js 导出共享谓词供消费者复用，不在各处手写；执行器 NEW src/verify-plan.js、协议 NEW src/flow-micro.js、flow.js 仅入口与子步分派接 micro 分支（ledger 固定序重排）、archive 首步门经 runner 适配器接入（D-023@v1）。方案完全对齐父包 design Phase 0-3。
+故障面：分支散落 8 处——某消费者漏分支时 micro 变更被 v3 校验以「四件缺失」拒收（父包 R-01）；由消费者测试矩阵逐消费者显式清单项拦。
+退役判据：消费者数量增长到分支维护成本反超（≥15 处或出现 ≥2 次分派遗漏事故）→ 重议中轴解析器（见 D-025@v1 复潮条件）。
+
+## D-cli-entry-063@v1 不采用中轴 doc-shape 解析器统一消费者调用面
+状态：rejected
+变更：2026-12-21-micro-spec-core
+原编号：D-025@v1
+锚点：NEW:src/flow-micro.js（落选方案的 resolveDocShape 拟落位）
+最近确认：10c2c07b
+理由：落选。
+否决理由：每消费者改动从「加一字分支」变「改调用面」——缺省路径逐字不变不能靠 diff 机械证明、只能靠回归快照间接证明；解析器误判会同时命中全部消费者（单点失效面更大）；与父包 design Phase 2 原文有偏离需额外登记；而其集中收益在本规模（8 消费者、1 种新形态）下可由共享谓词覆盖。
+复潮条件：消费者形态判定点 ≥15 处，或出现 ≥2 次消费者分派遗漏事故，或引入第 3 种文档形态（如 thick-micro）使逐处分支数膨胀。
+
+## D-runtime-051@v1 archive 首步门指纹纳入 checks 段体；archive 侧适配器包装抽出的内联实测序列（含分诊与回退）
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-026@v1
+锚点：src/run/archive-quality-scan.js:73
+最近确认：10c2c07b
+理由：我的判断（grill 修正）：① 指纹计算仅在 `checks:` 段在场时把其段体并入 configText（段缺席时哈希输入逐字相同——未配 checks 的仓指纹值不变、既有复用记录不失效）→ 新增 / 修改 checks 即失配重跑，named 不被跳过；② archive 侧适配器包装 `runArchiveCloseGate` 内既有内联实测序列——先抽为同文件局部函数（行为保持、src/verify-postcheck.js 不改），适配器调该函数，不裸包 runVerifyTestCheck / runVerifyLintCheck。
+故障面：指纹漏 checks → 显式验证项被幂等复用静默跳过（违反「显式项 MUST NOT 静默降级」）；裸包实测函数丢分诊 / 回退语义。
+退役判据：若 archive 门整体迁移至 verify-plan 执行器统一路径（不再有独立 passed 幂等闸），本指纹修补随之退役。

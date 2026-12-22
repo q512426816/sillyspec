@@ -64,3 +64,23 @@ created_at: 2026-08-23T22:40:00+08:00
 文件：src/change-list.js, src/contract-reconcile.js, test/autocheck-review-change-stamp.test.mjs, test/contract-reconcile.test.mjs, test/design-coverage.test.mjs
 最近确认：e18122d2e178fd2bfb9d50450cceb8698b236258
 理由：这是倒推收尾：两处坑档的修复由前置会话完成并实证（本会话复跑确认），但滞留工作区未提交，导致相关坑档被提前关闭又撤回。本变更把已完成的改动原样落库，不改任何逻辑。落库内容：① src/change-list.js detectFileListSectionIssue 改传 `keepSillyspecDocs: true` + test/design-coverage.test.mjs 两臂用例（坑 2026-11-29-design-file-list-excludes-sillyspec-docs：纯模块文档变更的清单自查不再恒空集）；② src/contract-reconcile.js extractSymbols 正则排除全角标点 + test/contract-reconcile.test.mjs 截断/逐字/负例用例（坑 2026-11-30-flow-done-contract-path-misjudge：`@path（中文注记）` 截断于全角字符，不再吞整段误报文件不存在）；③ 补入库 test/autocheck-review-change-stamp.test.mjs（坑 execute-runs-orphan-review-false-check 的守卫已在 main，测试文件自 11-24 漏跟踪）。
+
+## D-cli-entry-062@v1 消费者分派组织——父包定形（逐处 mode 分支 + flow-micro 导出共享谓词），缺省路径零 diff
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-024@v1
+锚点：NEW:src/flow-micro.js（共享谓词 isMicroAutoTicked / hasGateRun 导出位）
+最近确认：10c2c07b
+理由：用户选方案 A（2026-12-22 AskUserQuestion「方案选择」）。消费者各加 mode 分支（缺省路径代码行零变动、逐字不变在 diff 层机械可证），非平凡合取（auto_ticked 豁免三元组、gate run 在场）由 src/flow-micro.js 导出共享谓词供消费者复用，不在各处手写；执行器 NEW src/verify-plan.js、协议 NEW src/flow-micro.js、flow.js 仅入口与子步分派接 micro 分支（ledger 固定序重排）、archive 首步门经 runner 适配器接入（D-023@v1）。方案完全对齐父包 design Phase 0-3。
+故障面：分支散落 8 处——某消费者漏分支时 micro 变更被 v3 校验以「四件缺失」拒收（父包 R-01）；由消费者测试矩阵逐消费者显式清单项拦。
+退役判据：消费者数量增长到分支维护成本反超（≥15 处或出现 ≥2 次分派遗漏事故）→ 重议中轴解析器（见 D-025@v1 复潮条件）。
+
+## D-cli-entry-063@v1 不采用中轴 doc-shape 解析器统一消费者调用面
+状态：rejected
+变更：2026-12-21-micro-spec-core
+原编号：D-025@v1
+锚点：NEW:src/flow-micro.js（落选方案的 resolveDocShape 拟落位）
+最近确认：10c2c07b
+理由：落选。
+否决理由：每消费者改动从「加一字分支」变「改调用面」——缺省路径逐字不变不能靠 diff 机械证明、只能靠回归快照间接证明；解析器误判会同时命中全部消费者（单点失效面更大）；与父包 design Phase 2 原文有偏离需额外登记；而其集中收益在本规模（8 消费者、1 种新形态）下可由共享谓词覆盖。
+复潮条件：消费者形态判定点 ≥15 处，或出现 ≥2 次消费者分派遗漏事故，或引入第 3 种文档形态（如 thick-micro）使逐处分支数膨胀。

@@ -1620,3 +1620,43 @@ supersedes：D-001@v1
 最近确认：edf12512
 理由：用户发现（P2-1）。裁决：`viable` 缺失 / null / 非 boolean 一律 `master_alternative_invalid`（与 summary 空同码）；`masterNecessity.required === true && masterAlternative.viable === false` → 新错误码 `master_alternative_contradiction`（Agent 判 MASTER 必要却声明备选不可行，须二选一）。D-001@v2 其余契约不变。
 退役判据：无
+
+## D-cli-entry-062@v1 消费者分派组织——父包定形（逐处 mode 分支 + flow-micro 导出共享谓词），缺省路径零 diff
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-024@v1
+锚点：NEW:src/flow-micro.js（共享谓词 isMicroAutoTicked / hasGateRun 导出位）
+最近确认：10c2c07b
+理由：用户选方案 A（2026-12-22 AskUserQuestion「方案选择」）。消费者各加 mode 分支（缺省路径代码行零变动、逐字不变在 diff 层机械可证），非平凡合取（auto_ticked 豁免三元组、gate run 在场）由 src/flow-micro.js 导出共享谓词供消费者复用，不在各处手写；执行器 NEW src/verify-plan.js、协议 NEW src/flow-micro.js、flow.js 仅入口与子步分派接 micro 分支（ledger 固定序重排）、archive 首步门经 runner 适配器接入（D-023@v1）。方案完全对齐父包 design Phase 0-3。
+故障面：分支散落 8 处——某消费者漏分支时 micro 变更被 v3 校验以「四件缺失」拒收（父包 R-01）；由消费者测试矩阵逐消费者显式清单项拦。
+退役判据：消费者数量增长到分支维护成本反超（≥15 处或出现 ≥2 次分派遗漏事故）→ 重议中轴解析器（见 D-025@v1 复潮条件）。
+
+## D-cli-entry-063@v1 不采用中轴 doc-shape 解析器统一消费者调用面
+状态：rejected
+变更：2026-12-21-micro-spec-core
+原编号：D-025@v1
+锚点：NEW:src/flow-micro.js（落选方案的 resolveDocShape 拟落位）
+最近确认：10c2c07b
+理由：落选。
+否决理由：每消费者改动从「加一字分支」变「改调用面」——缺省路径逐字不变不能靠 diff 机械证明、只能靠回归快照间接证明；解析器误判会同时命中全部消费者（单点失效面更大）；与父包 design Phase 2 原文有偏离需额外登记；而其集中收益在本规模（8 消费者、1 种新形态）下可由共享谓词覆盖。
+复潮条件：消费者形态判定点 ≥15 处，或出现 ≥2 次消费者分派遗漏事故，或引入第 3 种文档形态（如 thick-micro）使逐处分支数膨胀。
+
+## D-cli-entry-066@v1 autoTickAfterGate 逐行写精确事件 + 侧车时戳 + autopilot_ticked=N
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-029@v1
+锚点：NEW:src/flow-micro.js（autoTickAfterGate）
+最近确认：10c2c07b
+理由：我的判断（grill 修正）：autoTickAfterGate 翻格时逐行写与 cmdTaskTick 同形的精确事件 `{ kind: 'task-done', source: 'task-tick', stage: 'tasks', detail: 'checked N→M' }`（task-tick.js:266 同款）+ `task-ticks.jsonl` 侧车逐行时戳 + 持久化 `autopilot_ticked = N`（与既有 governance-autopilot 代勾计数同字段，节奏门自动认）；micro 分支不跑 governance-autopilot 提交 token 代勾（无 token 可配对）；E2E 断言 ≥2 任务 micro 漂移重跑后收口成功。
+故障面：无精确事件 + 无 autopilot_ticked → 重跑即被节奏门判单拍跳拒收（自锁）。
+退役判据：若节奏门改为读 verify_plan 证据直判（不再依赖事件流），事件与计数留痕可简化。
+
+## D-cli-entry-068@v1 共享谓词落位 src/flow-state.js（Layer 安全）+ isMicroAutoTicked 精确式 + change 级豁免粒度
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-031@v1
+锚点：src/flow-state.js:1
+最近确认：10c2c07b
+理由：我的判断（grill 修正）：谓词落 src/flow-state.js（仅依赖 node:fs / node:path / js-yaml，Layer 安全，sentinel-assertions.js 同步静态 import 可行）；精确式 `isMicroAutoTicked(st) = (st.mode === 'micro' || Boolean(st.escalated_from_micro)) && st.auto_ticked === true && hasGateRun(st)`；`hasGateRun(st) = Array.isArray(st.verify_plan?.items) && st.verify_plan.items.length > 0 && Boolean(st.verify_plan?.meta?.planHash)`；豁免粒度 = change 级（父包 R-07 口径接受：升档后新增任务若未补证借继承 gate run 放行，仍受 v3 全勾门与每格证据的 evidenceComplete 要求兜底）。
+故障面：谓词放 flow-micro.js → sentinel 拉入较重依赖或形成循环；字面「升档后加」不可满足 → 升档哨兵豁免失效。
+退役判据：若 flow-state 获得更多运行时依赖（不再是 Layer 0 叶子），谓词迁出。
