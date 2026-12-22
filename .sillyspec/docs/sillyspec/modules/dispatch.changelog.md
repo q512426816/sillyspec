@@ -14,3 +14,4 @@
 | 2026-11-30 | 2026-11-30-review-dispatch-extract-grace | 2026-11-30 实证——平台 worker status=completed 后 get_wo… |
 | 2026-12-01 | 2026-11-13-review-dispatch-origin-session | 审查派发带会话锚点，平台会话页可见进度 |
 | 2026-12-20 | 2026-12-20-shadow-review-origin-anchor | 影子审查派发接入会话页展示锚点并对齐披露行格式 |
+| 2026-12-22 | 2026-12-22-review-dispatch-retry-on-provider-error | 审查派发遇 provider_error 自动重派一次 |

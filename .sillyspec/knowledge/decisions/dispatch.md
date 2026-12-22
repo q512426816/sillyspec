@@ -56,3 +56,12 @@ supersedes：2026-11-13-review-dispatch-origin-session FR-06
 最近确认：5b18aae2acf12cc439cf576d03f0a8a8e605779c
 理由：改断言（用户 2026-12-21 裁决）：/独立评审任务书/ → /轻量快评任务书（L1）|独立评审任务书/，兼容 L1/L2 两档标题；断言意图「任务书在场」不变，其余三条逐字不动。定性为「修过时断言」而非「改断言凑绿」：被测行为（停评审出任务书 + exit 1）未变，只是产品侧 12-04 有意改名。
 复潮条件：thin 评审档位/任务书标题再改版时同步断言；或 ⑤ 改为不依赖具体标题、按 exit code + 派发纪律横幅判定的更鲁棒形态。
+
+## D-dispatch-007@v1 2026-12-22-review-dispatch-retry-on-provider-error——`src/review-dispatch.js` 的 `runReviewDispatch` `mode==='status'` 分支在 `st === 'fa
+状态：implemented
+变更：2026-12-22-review-dispatch-retry-on-provider-error
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-22-review-dispatch-retry-on-provider-error/design.md
+文件：src/review-dispatch.js, test/review-dispatch.test.mjs
+最近确认：0b6f0fff5eb09bfa5c01571ba01cb90b95dfe6fb
+理由：`src/review-dispatch.js` 的 `runReviewDispatch` `mode==='status'` 分支在 `st === 'failed' || st === 'killed'` 时目前直接 `clearDispatchRecord` 并返回降级指引。改为进该分支先判重试：`st === 'failed' && w.error_type === 'provider_error' && (rec.retryCount||0) < 1` 时自动重派一次——同 stage/change 用 `buildReviewerTaskBook` 重建任务书（同 create 参数口径）、`originAnchorFromEnv('review')` 重算展示锚、`client.createMission({ objective, orchestrationMode:'external', budgetUsd, ...origin })` + `client.dispatchWorker({ missionId, objective, readOnly:true, worktreePath: cwd, workerPrompt })`（**新 mission**，避免同 mission 多 run 污染成败统计）；成功则 `updateDispatchRecord` 写新 missionId/workerId + `retryCount: tried+1` + `retriedFrom` + state in-flight/lastState queued，返回 `{ ok:true, state:'retrying', statusLine, nextStep }` 让调用方继续 `--status`。重派抛错/缺 id 则回落原 failed 分支（clear + 既有降级指引）。`error_type` 来自平台 list_workers 返回项（另一变更 2026-12-22-external-worker-stats-and-error-type 新增）；缺失则按非 provider_error 不重派（对旧平台零回归）。重派成功后可再次失败：`retryCount>=1` 不进重试分支 → 既有降级。 不选「同一 mission 再 dispatchWorker」：会让该 mission 同时含 failed 旧 run 与新 run，`workers_all_terminal_with_stats` 会统计成「成功 1 个、失败 1 个」，污染通知文案与 mission 状态派生；新 mission 语义干净。不选「后端自动恢复 worker」：触面大（`_apply_session_terminal_status`/`maybe_auto_recover_failed_turn` 的 G0/G1 与 worker 收口耦合）。
