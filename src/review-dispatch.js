@@ -540,6 +540,44 @@ export async function runReviewDispatch(opts = {}) {
         return { ok: true, state: 'completed', statusLine, reviewPath: p.reviewPath, verdict: `${review.specVerdict}/${review.qualityVerdict}`, nextStep: answerPath ? `终态原文已留存 ${answerPath}` : undefined }
       }
       if (st === 'failed' || st === 'killed') {
+        // 2026-12-22-review-dispatch-retry-on-provider-error（FR-01）：worker 因模型层
+        // 瞬时错误（error_detail.type=provider_error，典型 pi 静默断流 [silent stream
+        // truncation]）失败 → 自动重派 1 次（新 mission 新 worker，避免同 mission 多
+        // run 污染成败统计）；重试预算记在在途记录 retryCount（缺省 0）。error_type
+        // 来自平台 list_workers 返回项（2026-12-22-external-worker-stats-and-error-type）；
+        // 字段缺失（旧平台）按非 provider_error 不重派（零回归）。
+        const tried = Number.isFinite(rec.retryCount) ? rec.retryCount : 0
+        if (st === 'failed' && w && w.error_type === 'provider_error' && tried < 1) {
+          try {
+            const changeDir = join(specBase, 'changes', changeName)
+            const book = buildReviewerTaskBook({
+              stage: rec.stage, changeDir, reviewRunId: rec.reviewRunId,
+              channelPriority: readReviewChannelPriority(cwd), probeLines: probeLinesForThick(specBase),
+            })
+            const origin = originAnchorFromEnv('review')
+            const nm = await client.createMission({ objective: book.objective, orchestrationMode: 'external', budgetUsd, ...(origin || {}) })
+            const newMissionId = nm && nm.missionId
+            const nw = newMissionId
+              ? await client.dispatchWorker({
+                  missionId: newMissionId, objective: book.objective, readOnly: true,
+                  worktreePath: cwd, workerPrompt: book.workerPrompt,
+                })
+              : null
+            const newWorkerId = nw && nw.workerId
+            if (newMissionId && newWorkerId) {
+              updateDispatchRecord(specBase, changeName, {
+                missionId: newMissionId, workerId: newWorkerId, state: 'in-flight',
+                lastState: 'queued', lastStateAt: Date.now(),
+                retryCount: tried + 1, retriedFrom: rec.workerId,
+              })
+              return {
+                ok: true, state: 'retrying',
+                statusLine: `mission ${newMissionId} worker ${newWorkerId}: queued（provider_error 自动重派 ${tried + 1}/1）`,
+                nextStep: `worker 因 provider_error 失败，已自动重派 1/1（新 mission ${newMissionId} / worker ${newWorkerId}）——继续 sillyspec review-dispatch --status --change ${changeName} 轮询；若再次失败将按通道优先序降级`,
+              }
+            }
+          } catch { /* 重派失败 → 回落既有 failed 分支（清记录 + 降级指引） */ }
+        }
         clearDispatchRecord(specBase, changeName)
         return { ok: false, state: st, statusLine, reason: `worker 终态 ${st}`, guidance: '降级：\n' + renderFallbackGuidance(cwd) }
       }

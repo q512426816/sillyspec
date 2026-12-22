@@ -408,3 +408,109 @@ test('bad-review 分支：schema 不过走修整回收指引，无 --kill 混写
     assert.ok(!st.guidance.includes('--kill'), '无 --kill 混写')
   } finally { rmSync(sb, { recursive: true, force: true }) }
 })
+
+// ── 2026-12-22-review-dispatch-retry-on-provider-error：provider_error 失败自动重派 1 次 ──
+
+test('provider_error 失败 → 自动重派 1 次（新 mission/worker，retryCount=1，state retrying）；再次失败耗尽走降级', async () => {
+  const sb = makeSpecBase()
+  try {
+    const cli = makeMockClient()
+    let missionSeq = 0
+    cli.createMission = async () => ({ missionId: `m-${++missionSeq}` })
+    const dispatched = []
+    cli.dispatchWorker = async (args) => { dispatched.push(args); return { workerId: `w-${dispatched.length}`, status: 'queued' } }
+    // w-1（首派）与 w-2（重派）都因 provider_error 失败
+    cli.listWorkers = async () => [
+      { id: 'w-1', status: 'failed', error_type: 'provider_error', error_code: 'interactive_interrupted' },
+      { id: 'w-2', status: 'failed', error_type: 'provider_error', error_code: 'interactive_interrupted' },
+    ]
+    const created = await runReviewDispatch({ mode: 'create', cwd: sb, specBase: sb, changeName: 'c1', stage: 'plan', client: cli, probe: OK_PROBE })
+    assert.equal(created.workerId, 'w-1')
+    assert.equal(dispatched.length, 1)
+    const rec0 = readDispatchRecord(sb, 'c1')
+
+    const st = await runReviewDispatch({ mode: 'status', cwd: sb, specBase: sb, changeName: 'c1', client: cli, stallMs: 60_000_000 })
+    assert.equal(st.ok, true, '自动重派返回 ok=true（继续轮询）')
+    assert.equal(st.state, 'retrying')
+    assert.ok(st.nextStep.includes('已自动重派'), 'nextStep 提示已自动重派')
+    assert.equal(dispatched.length, 2, 'create 1 次 + 自动重派 1 次')
+    const rec = readDispatchRecord(sb, 'c1')
+    assert.equal(rec.retryCount, 1)
+    assert.equal(rec.workerId, 'w-2')
+    assert.equal(rec.retriedFrom, 'w-1')
+    assert.equal(rec.state, 'in-flight')
+    assert.notEqual(rec.missionId, rec0.missionId, '重派用新 mission（避免同 mission 多 run 污染统计）')
+    assert.equal(rec.missionId, 'm-2')
+    assert.ok(dispatched[1].objective.includes('plan'), '重派 objective 同 stage 任务书')
+    assert.equal(dispatched[1].readOnly, true)
+
+    // 重试耗尽：重派后的 w-2 再次 provider_error 失败 → 不再重派，清记录走既有降级指引
+    const st2 = await runReviewDispatch({ mode: 'status', cwd: sb, specBase: sb, changeName: 'c1', client: cli, stallMs: 60_000_000 })
+    assert.equal(st2.ok, false)
+    assert.equal(st2.state, 'failed')
+    assert.ok(st2.guidance.includes('self'), '既有降级指引')
+    assert.equal(dispatched.length, 2, 'retryCount>=1 不再重派')
+    assert.equal(readDispatchRecord(sb, 'c1'), null, '失败终态清记录')
+  } finally { rmSync(sb, { recursive: true, force: true }) }
+})
+
+test('非 provider_error 失败（error_type 缺失或其它）→ 不重派，既有一轮降级指引不变', async () => {
+  const sb = makeSpecBase()
+  try {
+    // 缺 error_type（旧平台/无 detail）→ 不重派
+    const cli = makeMockClient({ finalStatus: 'failed' })
+    await runReviewDispatch({ mode: 'create', cwd: sb, specBase: sb, changeName: 'c1', stage: 'plan', client: cli, probe: OK_PROBE })
+    const st = await runReviewDispatch({ mode: 'status', cwd: sb, specBase: sb, changeName: 'c1', client: cli })
+    assert.equal(st.ok, false)
+    assert.equal(st.state, 'failed')
+    assert.equal(cli.calls.dispatchWorker.length, 1, 'error_type 缺失不重派')
+    assert.ok(st.guidance.includes('self'), '既有降级指引')
+    assert.equal(readDispatchRecord(sb, 'c1'), null)
+    // 其它 error_type（如 timeout）→ 也不重派
+    const cli2 = makeMockClient({ finalStatus: 'failed' })
+    cli2.listWorkers = async () => [{ id: 'w-1', status: 'failed', error_type: 'timeout' }]
+    await runReviewDispatch({ mode: 'create', cwd: sb, specBase: sb, changeName: 'c1', stage: 'plan', client: cli2, probe: OK_PROBE })
+    const st2 = await runReviewDispatch({ mode: 'status', cwd: sb, specBase: sb, changeName: 'c1', client: cli2 })
+    assert.equal(st2.state, 'failed')
+    assert.equal(cli2.calls.dispatchWorker.length, 1, 'error_type=timeout 不重派')
+  } finally { rmSync(sb, { recursive: true, force: true }) }
+})
+
+test('重派 dispatchWorker 抛错 → 不抛穿，回落 failed + 降级指引且记录已清', async () => {
+  const sb = makeSpecBase()
+  try {
+    const cli = makeMockClient()
+    cli.listWorkers = async () => [{ id: 'w-1', status: 'failed', error_type: 'provider_error' }]
+    let n = 0
+    cli.dispatchWorker = async () => {
+      n += 1
+      if (n === 1) return { workerId: 'w-1', status: 'queued' }
+      throw new Error('dispatch boom')
+    }
+    await runReviewDispatch({ mode: 'create', cwd: sb, specBase: sb, changeName: 'c1', stage: 'plan', client: cli, probe: OK_PROBE })
+    const st = await runReviewDispatch({ mode: 'status', cwd: sb, specBase: sb, changeName: 'c1', client: cli })
+    assert.equal(st.ok, false)
+    assert.equal(st.state, 'failed')
+    assert.ok(st.guidance.includes('self'), '既有降级指引')
+    assert.equal(readDispatchRecord(sb, 'c1'), null, '不残留半重派记录')
+  } finally { rmSync(sb, { recursive: true, force: true }) }
+})
+
+test('重派未返回 workerId → 不抛穿，回落 failed + 降级指引且记录已清', async () => {
+  const sb = makeSpecBase()
+  try {
+    const cli = makeMockClient()
+    cli.listWorkers = async () => [{ id: 'w-1', status: 'failed', error_type: 'provider_error' }]
+    let n = 0
+    cli.dispatchWorker = async () => {
+      n += 1
+      return n === 1 ? { workerId: 'w-1', status: 'queued' } : {}
+    }
+    await runReviewDispatch({ mode: 'create', cwd: sb, specBase: sb, changeName: 'c1', stage: 'plan', client: cli, probe: OK_PROBE })
+    const st = await runReviewDispatch({ mode: 'status', cwd: sb, specBase: sb, changeName: 'c1', client: cli })
+    assert.equal(st.ok, false)
+    assert.equal(st.state, 'failed')
+    assert.ok(st.guidance.includes('self'))
+    assert.equal(readDispatchRecord(sb, 'c1'), null)
+  } finally { rmSync(sb, { recursive: true, force: true }) }
+})
