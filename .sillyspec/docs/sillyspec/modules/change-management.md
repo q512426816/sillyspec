@@ -62,6 +62,17 @@ updated_at: 2026-08-24T00:40:00+08:00
 - **`extractTitleFromResult` 不再截到首个标点**：旧口径迫使 agent 避开标点写标题（「A，B」被截成「A」）；现原样保留，仅超 80 字在就近标点/空格处断句（前 40 字内找不到边界才硬截 80 + …）。
 - **软归属（2026-09-10 用户反馈）**：`--file-notes` 括注只落声明文件，同模块测试文件漏声明时审计行有提示但文件行不自动补齐（连续两批手工核对）。现 `flipEntryInContent` 接 `softFiles`（auditQuickCompletion 经 `matchSameModuleTestFiles`（`run/shared.js`，stem 相等或「声明 stem+分隔符」前缀）判定的窗口内未声明测试文件），补入文件行 bullet 带 `（软归属·同模块测试，未声明）` 括注；`--file-notes` 已显式括注的不重复加；无 fileNotes 时单行格式升级 bullet（标记放不进单行）。审计面拆分：软归属文件单列 `🔍 软归属：…已补入文件行（若属并行会话改动请手工剔除）`，`⚖️ 归属切分` 只列真未知——防两行自相矛盾。**硬归属口径不变**（声明即归属，2026-08-18 误归属修复）：softTestFiles 不进 attributedFiles，错认可由 🔍 行追溯剔除。既有边界：全新未跟踪目录 porcelain 折叠成 `?? dir/` 目录 token 时拿不到文件级路径，软归属无从匹配（折叠是审计既有口径）。
 
+## MASTER status --json 结构化错误契约（2026-12-22-master-session-auto-takeover）
+
+`src/master-cli.js` 的 `runStatusCommand`（`master status --json`）在父包解析失败时输出结构化错误（exit 1 保持、stderr 中文提示保留）：
+
+- 无活跃 MASTER（`resolveParentId` 扫描无 `master.json`）→ stdout `{"ok":false,"error":{"code":"no_active_master"}}`；
+- 多活跃 MASTER → stdout `{"ok":false,"error":{"code":"multiple_active_masters","candidates":[{"parentId","revision","digest"}]}}`（candidates 读各父包 `master.json` 的 `active.revision/digest`）；
+- 快照 `integrationBranches[]` 每项新增 `mainHead`（默认分支当前 tip，取自 `git rev-parse refs/heads/<defBranch>`）；
+- 快照 `joint` 有效分支为 `{valid:true, acceptedAt, digest}`（读 `joint-acceptance.json` 的 `current.acceptedAt/current.digest`）；无效分支保持 `{valid:false, reason}` 且不带两字段。
+
+消费方：daemon `_runMasterCommand` 既有 `structured` 透传（零逻辑改动）；backend `master_router._rpc_master_snapshot` 归一 `detectError` / candidates 并透传快照字段。契约单测 `test/master-status-json-contract.test.mjs` 四形态（无 / 多 / 单+联验有效 / 联验无效）。
+
 ## 变更索引（表格，初始为空）
 | 日期 | 变更名 | 摘要 |
 |------|--------|------|

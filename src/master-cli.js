@@ -89,8 +89,24 @@ function resolveParentId({ explicit = null, specBase } = {}) {
     if (existsSync(join(changesDir, e.name, 'master.json'))) cands.push(e.name)
   }
   if (cands.length === 1) return cands[0]
-  if (cands.length === 0) throw new Error('未找到含 master.json 的父包（可显式 --change <父包>）')
-  throw new Error(`发现多个含 master.json 的父包（${cands.join('、')}）——请显式 --change <父包>`)
+  if (cands.length === 0) {
+    const err = new Error('未找到含 master.json 的父包（可显式 --change <父包>）')
+    err.code = 'no_active_master'
+    throw err
+  }
+  const candidates = cands.map((name) => {
+    const m = readJsonSafe(join(changesDir, name, 'master.json')) || {}
+    const active = m && typeof m === 'object' && m.active && typeof m.active === 'object' ? m.active : {}
+    return {
+      parentId: name,
+      revision: Number.isInteger(active.revision) ? active.revision : 0,
+      digest: typeof active.digest === 'string' ? active.digest : null,
+    }
+  })
+  const err = new Error(`发现多个含 master.json 的父包（${cands.join('、')}）——请显式 --change <父包>`)
+  err.code = 'multiple_active_masters'
+  err.candidates = candidates
+  throw err
 }
 
 // readMasterReposFile 已迁至 master-branch-ops.js 导出（2026-12-18-master-worktree-delivery-routing task-01，
@@ -362,10 +378,13 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     let behindMain = null
     let diverged = null
     const defBranch = rr ? resolveDefaultBranch(rr) : null
+    const mainHead = rr && defBranch
+      ? (gitOut(rr, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + defBranch]) || null)
+      : null
     if (rr && defBranch && tip) {
       const behind = Number(gitOut(rr, ['rev-list', '--count', `${name}..${defBranch}`]))
       const ahead = Number(gitOut(rr, ['rev-list', '--count', `${defBranch}..${name}`]))
-      if (Number.isFinite(behind) && gitOut(rr, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + defBranch])) behindMain = behind
+      if (Number.isFinite(behind) && mainHead) behindMain = behind
       if (behindMain !== null && Number.isFinite(ahead)) diverged = behind > 0 && ahead > 0
     }
     const baseOrphaned = Boolean(rr && b.base && tip && !isAncestor(rr, b.base, tip))
@@ -375,6 +394,7 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       name,
       base: b.base ?? null,
       tip,
+      mainHead,
       createdAt: b.createdAt ?? null,
       owned,
       baseOrphaned,
@@ -482,7 +502,16 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
   else if (!jointRaw.current) joint = { valid: false, reason: 'missing' }
   else if (jointRoundOnly) joint = { valid: false, reason: 'stale_round' }
   else if (!summary.jointCurrentValid) joint = { valid: false, reason: 'stale' }
-  else joint = { valid: true }
+  else {
+    // 2026-12-22-master-session-auto-takeover（D-007@v3 / D-008@v3）：有效时透传真实联验锚
+    // （joint-acceptance.json current.acceptedAt / digest）；无效分支不带两字段。
+    const cur = jointRaw.current && typeof jointRaw.current === 'object' ? jointRaw.current : {}
+    joint = {
+      valid: true,
+      acceptedAt: typeof cur.acceptedAt === 'string' && cur.acceptedAt ? cur.acceptedAt : null,
+      digest: typeof cur.digest === 'string' && cur.digest ? cur.digest : null,
+    }
+  }
 
   return {
     project: master.project ?? summary.project ?? null,
@@ -1334,11 +1363,17 @@ async function runStatusCommand(args, ctx) {
     return 1
   }
   const specBase = ctx.specBase
+  const asJson = parsed.json || ctx.json === true
   let snapshot
   try {
     snapshot = await buildMasterSnapshot({ cwd: ctx.dir, specBase, parentId: parsed.change })
   } catch (e) {
     console.error(`❌ ${e.message}`)
+    if (asJson && (e.code === 'no_active_master' || e.code === 'multiple_active_masters')) {
+      const error = { code: e.code }
+      if (Array.isArray(e.candidates)) error.candidates = e.candidates
+      printJsonOut({ ok: false, error })
+    }
     return 1
   }
   if (parsed.push) {
@@ -1353,7 +1388,6 @@ async function runStatusCommand(args, ctx) {
       snapshot.warnings = [...(snapshot.warnings || []), `push_failed:${e && e.message ? e.message : String(e)}`]
     }
   }
-  const asJson = parsed.json || ctx.json === true
   if (asJson) {
     process.stdout.write(JSON.stringify(snapshot, null, 2) + '\n')
     return 0
