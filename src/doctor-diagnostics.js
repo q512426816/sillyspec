@@ -37,6 +37,8 @@ import { readDocTrackingFromRepo, DOC_TRACKING_DEFAULT } from './config-schema.j
 import jsYaml from 'js-yaml';
 import { pruneTimestampedEntries } from './runtime-hygiene.js';
 import { CHECK_SEVERITY } from './constants.js';
+import { getVersion } from './version.js';
+import { checkInstructionFreshness } from './instruction-freshness.js';
 import { readGateSnapshotLedger, selectStaleSnapshots } from './run/gate-snapshot-ledger.js'
 import { checkPlatformManaged, isSelfReferentialSpecRoot, PLATFORM_MANAGED_FILENAME, QUICK_SID_RE, resolveRuntimeRoot } from './run/shared.js';
 import { readFrictionLedger } from './friction-ledger.js'
@@ -914,6 +916,47 @@ export function detectInjectionBudget(cwd) {
   return oversized.length === 0
     ? { ...dim, pass: true, severity: CHECK_SEVERITY.PASSED }
     : { ...dim, pass: false, severity: CHECK_SEVERITY.WARNING };
+}
+
+// ── Agent 指引版本新鲜度（2026-12-24-agent-instructions-refresh）──────────────────
+// 动机：指引只在 init 时写入，npm 升级后无发现点——消费仓 AGENTS.md 停在旧版缺 micro 选道行，
+// 用户原话「走极简变更」时 Agent 看不到 --micro。WARN 只读；修复动作给专用刷新命令
+// （init --refresh-instructions：同目录备份 + 节级合并，仓特定节保留，不触发安装副作用）。
+/**
+ * 指引版本落后检测（只读 WARN）：AGENTS.md / CLAUDE.md 头注释版本 vs 当前包版本。
+ * outdated / legacy-full（CLAUDE.md 旧完整态无 @AGENTS.md）→ WARNING + 修复动作；全部当前 → PASSED；
+ * 无指引文件（非 init 仓）→ 跳过不误报。
+ */
+export function detectInstructionFreshness(cwd) {
+  const dim = { name: 'instruction_freshness', label: 'Agent 指引版本新鲜度', safe_actions: [] };
+  let r;
+  try {
+    r = checkInstructionFreshness({ projectDir: cwd, currentVersion: getVersion() });
+  } catch (e) {
+    return { ...dim, pass: false, severity: CHECK_SEVERITY.WARNING, findings: [`指引版本检查异常：${(e && e.message) || e}`] };
+  }
+  const present = r.entries.filter((e) => e.exists);
+  if (present.length === 0) {
+    return { ...dim, pass: true, severity: null, findings: ['无 AGENTS.md / CLAUDE.md 指引（非 init 仓或未安装，跳过）'] };
+  }
+  const findings = [];
+  for (const e of r.entries) {
+    if (e.state === 'outdated') findings.push(`${e.file} 指引为 v${e.existingVersion}（当前 CLI v${e.currentVersion}）——缺少新版指引能力（如 micro 极简变更选道）`);
+    else if (e.state === 'legacy-full') findings.push(`${e.file} 为旧版完整态（v${e.existingVersion}，无 @AGENTS.md 导入）——Claude Code 读不到 AGENTS.md 单源`);
+    else if (e.state === 'unmarked') findings.push(`${e.file} 无 SillySpec 版本标记（用户自有指引；重跑 init 会追加受管段）`);
+  }
+  const actionable = r.entries.filter((e) => e.state === 'outdated' || e.state === 'legacy-full');
+  if (actionable.length === 0) {
+    return { ...dim, pass: true, severity: CHECK_SEVERITY.PASSED, findings: [`指引版本与当前 CLI 一致（v${getVersion()}）${findings.length > 0 ? '；' + findings.join('；') : ''}`] };
+  }
+  if (actionable.some((e) => e.state === 'outdated')) {
+    dim.safe_actions.push({ action: 'sillyspec init --refresh-instructions（同目录自动备份旧文件；模板同名节以新版本为准，仓特定章节保留；不触发 skills 复制等安装副作用）', risk: 'low' });
+  }
+  if (actionable.some((e) => e.state === 'legacy-full')) {
+    dim.safe_actions.push({ action: 'CLAUDE.md 迁移为 @AGENTS.md 指针：备份后把 CLAUDE.md 改为「<!-- SillySpec v' + getVersion() + ' — 指针 -->」+ 空行 + @AGENTS.md（仓特定章节可保留在指针文件内）；或保持现状并由 AGENTS.md 消费方（Codex/OpenCode）承担', risk: 'medium' });
+  }
+  dim.findings = findings;
+  return { ...dim, pass: false, severity: CHECK_SEVERITY.WARNING };
 }
 
 /**
@@ -1855,6 +1898,8 @@ export async function runDoctorDiagnostics({ cwd }) {
   const docBloat = detectDocBloat(authoritySpecDir);
   // 常驻注入面体积预算（2026-11-04-doctor-injection-budget，WARN 只读可观测）
   const injectionBudget = detectInjectionBudget(cwd);
+  // 指引版本新鲜度（2026-12-24-agent-instructions-refresh）：AGENTS.md/CLAUDE.md 落后于 CLI 版本 → WARN + 刷新命令
+  const instructionFreshness = detectInstructionFreshness(cwd);
   const repoNativeChain = detectRepoNativeChain(cwd, pointer);
   // P2-2-②：file-lifecycle 文档欠账（git behind 事实计算，治「改了生命周期代码忘同步文档」）
   const lifecycleDoc = detectLifecycleDocStaleness(cwd);
@@ -1898,7 +1943,7 @@ export async function runDoctorDiagnostics({ cwd }) {
   const archiveCommitResidue = detectArchiveCommitResidue(cwd)
   // 2026-11-27-changes-dir-platform-default FR-04：存量仓 doc_tracking 迁移指引（advisory）
   const docTrackingMigration = detectDocTrackingMigration(cwd)
-  const dimensions = [multiDb, pointerHealth, changesSplit, retiredVerify, changeDb, executeMismatch, docBloat, injectionBudget, repoNativeChain, lifecycleDoc, worktreeHealth, crossWorktreeHealth, buildEnv, mcpEndpoints, applyManifestDrift, selfMaintenanceTax, archiveIntegrity, ceremonyShadow, gateSnapshotLeak, knowledgeGraphIntegrity, knowledgeDuplicateIds, mergeDriverRegistered, localYamlIntegrity, archiveCommitResidue, docTrackingMigration];
+  const dimensions = [multiDb, pointerHealth, changesSplit, retiredVerify, changeDb, executeMismatch, docBloat, injectionBudget, instructionFreshness, repoNativeChain, lifecycleDoc, worktreeHealth, crossWorktreeHealth, buildEnv, mcpEndpoints, applyManifestDrift, selfMaintenanceTax, archiveIntegrity, ceremonyShadow, gateSnapshotLeak, knowledgeGraphIntegrity, knowledgeDuplicateIds, mergeDriverRegistered, localYamlIntegrity, archiveCommitResidue, docTrackingMigration];
 
   return {
     dimensions,
