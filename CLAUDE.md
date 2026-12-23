@@ -19,6 +19,7 @@
    成功标准：
    - <可验证标准>"
    ```
+   - **极简变更（micro）**：仅用户显式授权 `--micro`（同 `--turbo` 纪律，禁止 agent 自行启用）——`sillyspec flow start --micro --change <名> --input "<...>"`（`--authorized "<原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 干活 → `sillyspec flow done --change <名>`；两次调用、只产 tasks.md（无三件规格文档）、验证通过自动翻格 `auto_ticked`；`task tick` 对 micro 拒绝；冻结 diff 命中风险信号 / 测试文件 / 越界 / patch unavailable 自动升档 v3 并继承证据（补 design 四节后 flow approve 再收口）。
 5. **执行顺序**：文档 → 读代码 → 写测试 → 写实现 → 跑测试 → 验收 → 更新文档（轻量道即：FR 绑定+design 四节+用户批准先于动码，读代码探究不算动码）。测试按层适用：纯逻辑先写测试，行为契约断言用户可见行为，视觉样式与纯配置/文档不写测试（记「不适用：理由」，验收靠规范与人工）。
 6. **判规模选档**：≤3 文件、范围明确走轻量变更；多阶段 / 架构级走完整流程。
 7. **代码先行不补流程（倒推 B 模式）**：代码若已先写好，**不回头补 brainstorm/plan 装样子**——用 `flow start --input "<已做改动＋成功标准>"` → `flow done` 收尾，把已落盘改动如实登记为变更级归档。

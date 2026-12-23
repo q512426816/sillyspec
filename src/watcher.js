@@ -450,6 +450,47 @@ export function inferEvents(prev, next) {
 }
 
 /**
+ * 写入层 task-done 去重（父包 D-010@v1 / 2026-12-21-micro-spec-core）：采样跳（inferEvents 产出的
+ * 无 source task-done）若被 CLI 精确事件（source task-tick）覆盖则剔除——① 已有同跳精确事件
+ * （from→to 相同）；② 或精确事件的连续序列覆盖该采样跳的计数区间（如 CLI 0→1、1→2 覆盖采样 0→2）。
+ * 非 task-done / 已带 source 的事件原样保留；未被精确事件覆盖的采样跳（首现带已勾等）照发。
+ */
+export function dedupeSampledTaskDone(events, priorEvents = []) {
+  const parse = (e) => {
+    const m = /^checked (\d+)→(\d+)$/.exec(String((e && e.detail) || ''));
+    return m ? { from: Number(m[1]), to: Number(m[2]) } : null;
+  };
+  const precise = [];
+  for (const e of priorEvents || []) {
+    if (!e || e.kind !== 'task-done' || e.source !== 'task-tick') continue;
+    if (e.stage != null && e.stage !== 'tasks') continue;
+    const r = parse(e);
+    if (r) precise.push(r);
+  }
+  const sameJump = new Set(precise.map((r) => `${r.from}→${r.to}`));
+  const coveredByChain = (from, to) => {
+    const seen = new Set([from]);
+    const queue = [from];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const r of precise) {
+        if (r.from !== cur) continue;
+        if (r.to === to) return true;
+        if (!seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
+      }
+    }
+    return false;
+  };
+  return (events || []).filter((e) => {
+    if (!e || e.kind !== 'task-done' || e.source) return true;
+    const r = parse(e);
+    if (!r || r.to <= r.from) return true;
+    if (sameJump.has(`${r.from}→${r.to}`)) return false;
+    return !coveredByChain(r.from, r.to);
+  });
+}
+
+/**
  * 事件序列 → 阶段墙钟拆账（纯函数）：每 stage 首末事件时间差，按首事件时序输出。
  */
 export function aggregateStageTiming(events) {
@@ -1111,7 +1152,15 @@ export async function runWatcherFromEnv(env = process.env, opts = {}) {
         break;
       }
     }
-    const events = inferEvents(prev, snap);
+    let events = inferEvents(prev, snap);
+    // 写入层 task-done 去重（父包 D-010@v1 / 2026-12-21-micro-spec-core）：采样跳被已有 CLI
+    // 精确事件（source task-tick）覆盖则不发——读最新事件流判同跳 / 覆盖区间；读失败 fail-open。
+    if (events.some((e) => e && e.kind === 'task-done' && !e.source)) {
+      try {
+        const prior = readWatcherEvents({ runtimeRoot, change: changeName }).events;
+        events = dedupeSampledTaskDone(events, prior);
+      } catch { /* 读流失败：照发采样事件（节奏门另有 source 去重兜底） */ }
+    }
     // 回补标记：水位续观测的首拍 diff 事件即停机期间变更的补发（消费即复位，幂等）
     if (backfillPending) {
       for (const e of events) e.backfill = true;

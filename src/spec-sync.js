@@ -284,6 +284,8 @@ function _hashBuffer(buf) {
  * 返回 { path, absPath, mtimeMs } 列表；path 已统一为 POSIX。
  * 不收集目录项（只关心文件）；命中排除规则的路径直接跳过不递归。
  */
+// 2026-12-21-micro-spec-core：micro 极简变更（只产 tasks.md + close-receipt.md，无三件规格文档）同样经
+// 本通用树遍历同步——无四件套前置假设（缺三件容错：同步 tasks.md / close-receipt.md / flow-state）。
 export function walkSpecTree(specRoot) {
   const out = [];
   if (!existsSync(specRoot)) return out;

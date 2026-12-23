@@ -91,6 +91,11 @@ function manualItem(kind, rest, note) {
  * @returns {{enabled: boolean, items: Array<{kind:string, symbol:string, path?:string, verdict:'done'|'drift'|'manual', hits?:string[], note?:string}>}}
  */
 export function reconcileContract({ designText, anchor, cwd }) {
+  // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：micro_anchor 无 designQuestions 契约节 →
+  // 跳过对账（enabled:false；调用方留痕）。合法锚仍按既有代别判定。
+  if (anchor && typeof anchor === 'object' && !anchor.designQuestions && typeof anchor.title === 'string' && Array.isArray(anchor.criteria)) {
+    return { enabled: false, items: [] }
+  }
   if (!isContractFormatGeneration(anchor)) return { enabled: false, items: [] }
   const text = String(designText || '').replace(/\r\n/g, '\n')
   const lines = text.split('\n')

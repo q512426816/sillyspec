@@ -28,6 +28,7 @@ import { collectModuleMaps, normalizeMapPath } from './module-resolve.js'
 import { computeDocsDebt } from './docs-debt.js'
 import { anchorBackfillCandidate } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
+import { readGitStatusZ, readGitNameOnlyZ } from './git-helper.js'
 import { withReceipt } from './write-claims.js'
 import { computeOwnershipDigest, ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy } from './change-ownership.js'
 
@@ -274,10 +275,47 @@ export function renderThinDocsDebt({ specBase, projectRoot, changedFiles } = {})
   return out
 }
 
+/** 验证证据表（2026-12-21-micro-spec-core）：名称 / 来源 / required / repo / cwd / 命令 / exit / 耗时 / 输出指纹 / 日志路径。 */
+function fmtEvidenceTable(items) {
+  const rows = Array.isArray(items) ? items : []
+  const esc = (v) => String(v ?? '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  const L = [
+    '| 名称 | 来源 | required | repo | cwd | 命令 | exit | 耗时 | 输出指纹 | 日志路径 |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+  ]
+  for (const it of rows) {
+    if (!it) continue
+    const dur = typeof it.durationMs === 'number' ? `${it.durationMs}ms` : '—'
+    const sha = it.outputSha256 ? String(it.outputSha256).slice(0, 12) : '—'
+    L.push(`| ${esc(it.name)} | ${esc((it.sources || []).join(','))} | ${it.required === true ? 'true' : 'false'} | ${esc(it.repo)} | ${esc(it.cwd)} | \`${esc(it.command)}\` | ${it.exitCode ?? '—'} | ${dur} | ${sha} | ${esc(it.logPath || '—')} |`)
+  }
+  return L
+}
+
+function fmtMetaLine(meta) {
+  if (!meta) return '- **meta**：—'
+  const cv = meta.codeVersion || {}
+  return `- **meta**：planHash=${meta.planHash || '—'}｜codeVersion.head=${cv.head || '—'}｜patchSha256=${cv.patchSha256 || '—'}｜dirtyFaceHash=${cv.dirtyFaceHash || '—'}｜anchorHash=${meta.anchorHash || '—'}｜checksConfigHash=${meta.checksConfigHash || '—'}`
+}
+
+function fmtSubstepTimings(t) {
+  const entries = Array.isArray(t)
+    ? t.map((x, i) => [x && x.name ? x.name : String(i), x && (x.durationMs ?? x.ms)])
+    : Object.entries(t || {})
+  const L = ['| 子步 | 耗时 |', '|---|---|']
+  for (const [k, v] of entries) {
+    const ms = typeof v === 'number' ? v : (v && typeof v === 'object' ? (v.durationMs ?? v.ms) : null)
+    L.push(`| ${String(k).replace(/\|/g, '\\|')} | ${typeof ms === 'number' ? `${ms}ms` : '—'} |`)
+  }
+  return L
+}
+
 /**
  * verify-result 机器回执（归档前合成，随变更目录留档）。
+ * 2026-12-21-micro-spec-core：可选入参 verifyPlan（含 items / meta / sufficiency）、substepTimings、
+ * micro（{ anchor, diffstat, diffClip }）——v3 追加「验证证据」节；micro 输出需求 / 变更 / 验证 / 风险 / 交付五节。
  */
-export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null }) {
+export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null, verifyPlan = null, substepTimings = null, micro = null }) {
   const sha = patchMeta && patchMeta.patchSha256 ? patchMeta.patchSha256.slice(0, 12) : null
   // 空面跨仓冻结（2026-10-19-thin-empty-face-cross-repo-freeze）：JSON-only 留档没有顶级
   // patchSha256，但 scopeAudit.repos[] 内有跨仓 patch 正文——回执须如实报「跨仓 N 仓」，
@@ -300,7 +338,54 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
   const headNote = head && baseline && head === baseline
     ? '（等于基线——交付代码尚未提交，冻结面以交付留档实际内容为准：change.patch 或 change-patch.json repos[]）'
     : ''
-  return [
+  const fade = `${baseline ? baseline.slice(0, 10) : '?'}..${head ? head.slice(0, 10) : '?'}${headNote}`
+  if (micro) {
+    const anchor = micro.anchor || {}
+    const crit = Array.isArray(anchor.criteria) && anchor.criteria.length > 0 ? anchor.criteria.join('；') : '未声明（验收依据仅推断面）'
+    const scope = Array.isArray(anchor.scope) && anchor.scope.length > 0 ? anchor.scope.join('、') : '未声明'
+    const lines = [
+      '---',
+      'author: flow-machine-draft',
+      `created_at: ${generatedAt}`,
+      '---',
+      `# 验证回执（flow · micro）— ${change}`,
+      '',
+      '## 需求',
+      `- **标题**：${anchor.title || '—'}`,
+      `- **需求原文**：${String(anchor.input || '—').replace(/\r?\n/g, ' ')}`,
+      `- **成功标准**：${crit}`,
+      `- **范围声明**：${scope}`,
+      `- **做法**：${anchor.approach || '—'}`,
+      `- **风险声明**：${anchor.risk || '—'}`,
+      '',
+      '## 变更',
+      `- **基线..收口时 HEAD**：${fade}`,
+      ...(micro.diffstat ? [`- **diffstat**：${micro.diffstat}`] : []),
+      ...(micro.diffClip ? ['', '```diff', String(micro.diffClip), '```'] : []),
+      '',
+      '## 验证',
+      `- **实测面**：${gateSummary || '—'}`,
+      '',
+      '**验证证据表**：',
+      ...fmtEvidenceTable(verifyPlan && verifyPlan.items),
+      '',
+      `- **sufficiency**：${(verifyPlan && verifyPlan.sufficiency) || '—'}`,
+      fmtMetaLine(verifyPlan && verifyPlan.meta),
+      ...(substepTimings ? ['', '**子步计时**：', ...fmtSubstepTimings(substepTimings)] : []),
+      '',
+      '## 风险',
+      `- **独立评审**：${reviewLine}`,
+      `- **风险复核**：${micro.riskNote || '—'}`,
+      '',
+      '## 交付',
+      `- **交付冻结**：${freezeLine}`,
+      `- **测试绑定**：${traceCount > 0 ? `${traceCount} 行（test-trace.json，已随发号提升）` : '0（无锚行）'}`,
+      `- **生成**：${generatedAt}（机器合成，勿手改；明细见 flow-telemetry.jsonl / change-patch.json）`,
+      '',
+    ]
+    return lines.join('\n')
+  }
+  const lines = [
     `---`,
     `author: flow-machine-draft`,
     `created_at: ${generatedAt}`,
@@ -308,14 +393,30 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
     `# 验证回执（flow）— ${change}`,
     ``,
     `- **结论**：PASS（flow done 2/2 协议调用收口）`,
-    `- **基线..收口时 HEAD**：${baseline ? baseline.slice(0, 10) : '?'}..${head ? head.slice(0, 10) : '?'}${headNote}`,
+    `- **基线..收口时 HEAD**：${fade}`,
     `- **实测面**：${gateSummary || '—'}`,
     `- **独立评审**：${reviewLine}`,
     `- **测试绑定**：${traceCount > 0 ? `${traceCount} 行（test-trace.json，已随发号提升）` : '0（无锚行）'}`,
     `- **交付冻结**：${freezeLine}`,
     `- **生成**：${generatedAt}（机器合成，勿手改；明细见 flow-telemetry.jsonl / change-patch.json）`,
     ``,
-  ].join('\n')
+  ]
+  if (verifyPlan || substepTimings) {
+    lines.push('## 验证证据')
+    lines.push(...fmtEvidenceTable(verifyPlan && verifyPlan.items))
+    if (verifyPlan) {
+      lines.push('')
+      lines.push(`- **sufficiency**：${verifyPlan.sufficiency || '—'}`)
+      lines.push(fmtMetaLine(verifyPlan.meta))
+    }
+    if (substepTimings) {
+      lines.push('')
+      lines.push('**子步计时**：')
+      lines.push(...fmtSubstepTimings(substepTimings))
+    }
+    lines.push('')
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -562,8 +663,8 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
     // 仅在四信号零命中时介入（有任一信号时以信号口径为准，不叠加）。
     let declaredSignal = false
     if (own.length === 0 && Array.isArray(declaredPaths) && declaredPaths.length > 0) {
-      const winDiff = execFileSync('git', ['diff', '--name-only', `${freezeHead}..HEAD`], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true })
-      const winSet = new Set(String(winDiff || '').split('\n').map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean))
+      const winDiff = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${freezeHead}..HEAD`], { timeout: 30000 })
+      const winSet = new Set((winDiff || []).map((l) => l.replace(/\\/g, '/')).filter(Boolean))
       const hits = [...new Set(declaredPaths.map((p) => String(p).replace(/\\/g, '/')))].filter((p) => winSet.has(p))
       if (hits.length > 0) {
         declaredSignal = true
@@ -671,22 +772,17 @@ export function collectDeletedFace(cwd, baseline) {
   const okBaseline = baseline && /^[0-9a-f]{4,40}$/i.test(baseline)
   try {
     if (okBaseline) {
-      const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=D', `${baseline}..HEAD`], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true })
-      for (const l of String(out).split('\n')) {
-        const p = l.trim().replace(/^"|"$/g, '').replace(/\\/g, '/')
-        if (p) deleted.add(p)
-      }
+      const files = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', '--diff-filter=D', `${baseline}..HEAD`], { timeout: 30000 })
+      if (files) for (const p of files) if (p) deleted.add(p)
     }
   } catch { /* 已提交删除源失败 → 只靠工作树源 */ }
   try {
-    const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true })
-    for (const line of String(out).split('\n')) {
-      if (!line || line.length < 4) continue
-      if (!/D/.test(line.slice(0, 2))) continue // XY 任一为 D（未 stage 删除「 D」/已 stage「D 」/删+增「AD」）
-      const p = line.slice(3).trim().replace(/^"|"$/g, '')
-      const arrow = p.indexOf(' -> ')
-      const path = (arrow !== -1 ? p.slice(arrow + 4) : p).replace(/\\/g, '/')
-      if (path) deleted.add(path)
+    const entries = readGitStatusZ(cwd, { timeout: 30000 })
+    if (entries) for (const entry of entries) {
+      // XY 任一为 D（未 stage 删除「 D」/已 stage「D 」/删+增「AD」）；rename 取新路径
+      if (entry.x === 'D' || entry.y === 'D') {
+        if (entry.path) deleted.add(entry.path)
+      }
     }
   } catch { /* 工作树删除源失败 → 只靠已提交源 */ }
   return deleted
@@ -697,17 +793,12 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
     && !isToolGovernancePath(f)
   let dirty = []
   try {
-    // -uall（2026-10-08-thin-done-dirty-gate-and-paren-attribution）：全新目录会折叠成
-    // `dir/` token（porcelain 缺省形态）——readFileSync(目录) 静默 skip，--freeze-dirty
-    // 声称并入却漏目录内交付文件（dg-freeze 夹具实证 src/ 折叠）。逐文件展开与
-    // scope-audit/flow.js 状态采集口径对齐。
-    const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true })
-    for (const line of String(out).split('\n')) {
-      if (!line || line.length < 4) continue
-      const p = line.slice(3).trim().replace(/^"|"$/g, '')
-      const arrow = p.indexOf(' -> ')
-      const path = (arrow !== -1 ? p.slice(arrow + 4) : p).replace(/\\/g, '/')
-      if (deliverable(path) && !dirty.includes(path)) dirty.push(path)
+    // NUL 分隔 -z --untracked-files=all：逐文件展开防目录折叠，且中文/空格/特殊字符路径
+    // 不受 core.quotepath 引号转义影响（P0-1 r3：与 dirtyFaceHash 同源机器解析）。
+    const entries = readGitStatusZ(cwd, { timeout: 30000 })
+    for (const entry of entries || []) {
+      const path = entry && typeof entry.path === 'string' ? entry.path : ''
+      if (path && deliverable(path) && !dirty.includes(path)) dirty.push(path)
     }
   } catch { /* git 失败零 dirty 面 */ }
   // 已知残渣前缀剔除（2026-10-23-dirty-gate-ignore，单一源）：仓主显式声明的残渣面

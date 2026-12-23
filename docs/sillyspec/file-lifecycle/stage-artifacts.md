@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-06-04 16:25:42
-updated_at: 2026-12-19T17:40:00+08:00
+updated_at: 2026-12-22T10:00:00+08:00
 ---
 
 # 阶段与变更产物
@@ -197,3 +197,10 @@ verify 阶段的探针骨架（`verify-probes --init`）、`run.js` 完成链（
 - flow done 在 patch 后 review 前执行 `risk-recheck` 子步：按冻结 diff 信号复核展开集合；遗漏补答登记 `supplemented` 后失效前置子步（ledger 实测不重跑）并立即中止，下轮真正重验后收敛；`--accept-risk-gap "<理由>"` 仅豁免 risk-recheck 缺失并审计，不可越过审批/基线/补答范围/低确定性门；risk-recheck 与归档前置守卫按最新落盘状态判定；基线漂移清空 `spec_approved` 后，`flow approve` 以当前正文建立新基线（旧基线入 `spec_baseline_history`）。
 - 多任务引导：一次写全 tasks.md 任务队列、`[blocked-by: ...]`、`--with-tasks`；完成一格立即 `sillyspec task tick --change <名> --task task-NN`；tasks.md 始终是唯一进度源（不新增 JSONL）。
 - 引导与回退细节见 `assets/command-cards/flow.md` 与 `.claude/skills/sillyspec-flow/SKILL.md`。
+
+## micro 极简变更产物（2026-12-21-micro-spec-core）
+
+- 工作文档仅 `tasks.md`（标题 / 范围 / 做法 / 风险 / 验收 / 任务行；生成后不手写三件规格文档）；归档件 = `tasks.md` + `close-receipt.md`（五节：需求 / 变更 / 验证 / 风险 / 交付 + 验证证据表 + 子步计时）+ `change-patch.json` + `flow-state.yaml`。
+- `flow-state.yaml` micro 新字段：`mode: micro`、`micro_anchor{title,input,criteria[],scope[],approach,risk,checks[]}`、`approval{channel: user-instruction|confirm, by, at, quote}`、`spec_baseline`（对象 kind: micro，无 blocks）、`auto_ticked: true`、`autopilot_ticked: N`、`verify_plan{items,meta,sufficiency}`、`risk_recheck{status: done|escalated, mode: micro}`、`escalated_from_micro`（升档后）、`probes{skipped:true, reason:'micro-exempt'}`。
+- 升档后：flow-state 删 `mode`、draft-ledger `schemaVersion` 4→3 并删 `mode`，`redraftMissingArtifacts` 补 proposal.md / requirements.md / design.md v3 骨架；重新 `flow approve` 后按 v3 收口。
+- `redraftMissingArtifacts` 对 draft-ledger `schemaVersion: 4` 恒 no-op（不补三件）；`verifyFlowDrafts` 对 schemaVersion 4 分派 `verifyMicro`（仅结构校验）。

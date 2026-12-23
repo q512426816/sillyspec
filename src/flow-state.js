@@ -19,3 +19,186 @@ export function readFlowState(changeDir) {
     return null
   }
 }
+
+/**
+ * 证据 meta 四元组比对（verify-plan revalidateVerifyEvidence 与统一评估共用）：实质分量
+ * 任一漂移即失效（时间戳 / 日志路径不在 meta 内，非实质漂移自然不失效）。
+ */
+export function compareVerifyEvidenceMeta(metaNow, metaStored) {
+  const drift = []
+  if (!metaStored || typeof metaStored !== 'object') return { valid: false, drift: ['meta_stored_missing'] }
+  if (!metaNow || typeof metaNow !== 'object') return { valid: false, drift: ['meta_now_missing'] }
+  const eq = (a, b) => (a ?? null) === (b ?? null)
+  if (!eq(metaNow.planHash, metaStored.planHash)) drift.push('planHash')
+  if (!eq(metaNow.anchorHash, metaStored.anchorHash)) drift.push('anchorHash')
+  if (!eq(metaNow.checksConfigHash, metaStored.checksConfigHash)) drift.push('checksConfigHash')
+  const a = metaNow.codeVersion || {}
+  const b = metaStored.codeVersion || {}
+  if (!eq(a.head, b.head)) drift.push('codeVersion.head')
+  if (!eq(a.patchSha256, b.patchSha256)) drift.push('codeVersion.patchSha256')
+  if (!eq(a.dirtyFaceHash, b.dirtyFaceHash)) drift.push('codeVersion.dirtyFaceHash')
+  return { valid: drift.length === 0, drift }
+}
+
+/**
+ * 计划项身份投影（P0-2 r3）：统一比较当前预期计划项与持久化证据项的字段集。
+ * 只取可判定身份字段（name/sources/required/repo/cwd/command/dedupKey/presetStatus），
+ * 证据与预期计划经同一投影后逐项对账。
+ */
+function projectVerifyPlanItem(it) {
+  if (!it || typeof it !== 'object') return null
+  const sources = Array.isArray(it.sources)
+    ? [...new Set(it.sources.filter((s) => typeof s === 'string'))].sort()
+    : []
+  return {
+    name: typeof it.name === 'string' ? it.name : '',
+    sources,
+    required: it.required === true,
+    repo: it.repo ?? 'main',
+    cwd: it.cwd ?? '',
+    command: it.command ?? '',
+    dedupKey: it.dedupKey ?? '',
+    presetStatus: it.presetStatus ?? null,
+  }
+}
+
+/** 计划对象 / items 数组 → 规范化预期项列表（落盘 expected_items 与对账共用）。 */
+export function projectVerifyPlanItems(planOrItems) {
+  const list = Array.isArray(planOrItems)
+    ? planOrItems
+    : (planOrItems && Array.isArray(planOrItems.items) ? planOrItems.items : [])
+  return list.map(projectVerifyPlanItem).filter(Boolean)
+}
+
+function reconcileVerifyPlanItems(expectedItems, evidenceItems) {
+  const reasons = []
+  const exp = expectedItems.map(projectVerifyPlanItem).filter(Boolean)
+  const ev = evidenceItems.map(projectVerifyPlanItem)
+  const used = new Array(ev.length).fill(false)
+  const keyOf = (x) => JSON.stringify(x)
+  for (const e of exp) {
+    const k = keyOf(e)
+    const exact = ev.findIndex((x, i) => !used[i] && x && keyOf(x) === k)
+    if (exact !== -1) { used[exact] = true; continue }
+    const sameDedup = ev.findIndex((x, i) => !used[i] && x && e.dedupKey && x.dedupKey === e.dedupKey && x.name === e.name)
+    if (sameDedup !== -1) {
+      const x = ev[sameDedup]
+      reasons.push(x.required !== e.required ? `required_downgrade:${e.name}` : `item_identity_mismatch:${e.name}`)
+      used[sameDedup] = true
+      continue
+    }
+    const sameName = ev.findIndex((x, i) => !used[i] && x && x.name === e.name)
+    if (sameName !== -1) {
+      reasons.push(`item_identity_mismatch:${e.name}`)
+      used[sameName] = true
+      continue
+    }
+    reasons.push(`plan_item_missing:${e.name}`)
+  }
+  for (let i = 0; i < ev.length; i++) {
+    if (used[i] || !ev[i]) continue
+    const x = ev[i]
+    const matchesExpected = exp.some((e) => keyOf(e) === keyOf(x))
+    reasons.push(matchesExpected ? `plan_item_duplicate:${x.name}` : `plan_item_unexpected:${x.name}`)
+  }
+  return reasons
+}
+
+/**
+ * 统一验证证据有效性判定（2026-12-22 返修 P0-3；P0-2 r3 增预期计划逐项对账）：
+ * 首次登记 / 断点恢复 / 缓存复用 / 归档守卫共同使用，单点定义于 Layer 安全的本模块。
+ *
+ * 判据（全部满足才 ok）：
+ * - verify_plan 为非空 items 数组且 meta.planHash 在场（结构可信，不凭 gate_summary 文本）
+ * - 每项形态合法（name 非空、status ∈ executed|skipped|failed）；executed 必须 exitCode===0
+ * - 零 failed 项；全部 required 项 executed ∧ exitCode 0
+ * - 至少一项 executed ∧ exitCode 0（零执行 / 全 skipped 不得视为充分）
+ * - sufficiency === 'sufficient'
+ * - **预期计划逐项对账**：expectedPlan（或持久化 expected_items）与 items 的
+ *   {name,sources,required,repo,cwd,command,dedupKey,presetStatus} 多重集完全一致；
+ *   缺失强制项/重复/替换/required 降级/身份不匹配均拒绝，无预期计划快照亦 fail-closed
+ * - 提供 metaNow 时四元组一致（实质漂移即失效）；无 metaNow 仅做结构/状态判定
+ * @returns {{ ok: boolean, reasons: string[], executedPassed: number, skippedCount: number, failedCount: number }}
+ */
+export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPlan = null } = {}) {
+  const vp = verifyPlan
+  if (!vp || typeof vp !== 'object' || !Array.isArray(vp.items) || vp.items.length === 0) {
+    return { ok: false, reasons: ['verify_plan_missing'], executedPassed: 0, skippedCount: 0, failedCount: 0 }
+  }
+  const reasons = []
+  if (!vp.meta || typeof vp.meta !== 'object' || typeof vp.meta.planHash !== 'string' || !vp.meta.planHash) reasons.push('meta_missing')
+  let executedPassed = 0
+  let skippedCount = 0
+  let failedCount = 0
+  for (let i = 0; i < vp.items.length; i++) {
+    const it = vp.items[i]
+    if (!it || typeof it !== 'object' || typeof it.name !== 'string' || !it.name.trim() || !['executed', 'skipped', 'failed'].includes(it.status)) {
+      reasons.push(`item_corrupt:${i}`)
+      continue
+    }
+    if (it.status === 'failed') {
+      failedCount++
+      reasons.push(`item_failed:${it.name}`)
+    } else if (it.status === 'skipped') {
+      skippedCount++
+    } else if (it.status === 'executed') {
+      if (it.exitCode === 0) executedPassed++
+      else reasons.push(`item_invalid_exit:${it.name}`)
+    }
+    if (it.required === true && !(it.status === 'executed' && it.exitCode === 0)) {
+      reasons.push(`required_item_failed:${it.name}`)
+    }
+  }
+  // P0-2 r3：当前预期验证计划与持久化证据逐项身份对账（不能只信已有 items + meta.planHash）。
+  const expectedSource = expectedPlan != null
+    ? expectedPlan
+    : (Array.isArray(vp.expected_items) ? { items: vp.expected_items } : null)
+  if (!expectedSource) {
+    reasons.push('expected_plan_missing')
+  } else {
+    const expectedList = Array.isArray(expectedSource)
+      ? expectedSource
+      : (expectedSource && Array.isArray(expectedSource.items) ? expectedSource.items : null)
+    if (!expectedList) reasons.push('expected_plan_missing')
+    else if (expectedList.length === 0) reasons.push('expected_plan_empty')
+    else {
+      if (!Array.isArray(expectedSource) && Array.isArray(expectedSource.errors) && expectedSource.errors.length > 0) {
+        reasons.push('expected_plan_errors')
+      }
+      if (!Array.isArray(expectedSource) && typeof expectedSource.planHash === 'string' && expectedSource.planHash
+        && typeof vp.meta?.planHash === 'string' && vp.meta.planHash && expectedSource.planHash !== vp.meta.planHash) {
+        reasons.push('plan_hash_mismatch')
+      }
+      reasons.push(...reconcileVerifyPlanItems(expectedList, vp.items))
+    }
+  }
+  if (executedPassed === 0) reasons.push('sufficiency_insufficient')
+  if (vp.sufficiency !== 'sufficient') reasons.push('sufficiency_insufficient')
+  if (metaNow != null) {
+    const r = compareVerifyEvidenceMeta(metaNow, vp.meta)
+    if (!r.valid) for (const d of r.drift) reasons.push(`meta_drift:${d}`)
+  }
+  const uniq = [...new Set(reasons)]
+  return { ok: uniq.length === 0, reasons: uniq, executedPassed, skippedCount, failedCount }
+}
+
+/**
+ * gate run 在场谓词（2026-12-21-micro-spec-core D-031@v1；2026-12-22 P0-3 返修统一判据）：
+ * verify_plan 经统一证据评估为有效（非空 items、无 failed/损坏、required 全绿、至少一项
+ * executed ∧ exit 0、sufficiency === sufficient、meta.planHash 在场）——failed/缺失/损坏/
+ * 不充分证据不得被自动勾选豁免。
+ */
+export function hasGateRun(st) {
+  return Boolean(st && evaluateVerifyEvidence({ verifyPlan: st.verify_plan }).ok)
+}
+
+/**
+ * micro 自动翻格豁免共享谓词（D-031@v1）：单点定义于 Layer 安全的本模块（仅依赖
+ * node:fs / node:path / js-yaml）——哨兵 / flow-review / flow-micro / flow.js 共用，不各处手写。
+ * 精确式：(st.mode === 'micro' || Boolean(st.escalated_from_micro)) && st.auto_ticked === true && hasGateRun(st)。
+ * 豁免粒度 = change 级（父包 R-07 口径）。
+ */
+export function isMicroAutoTicked(st) {
+  if (!st || typeof st !== 'object') return false
+  return (st.mode === 'micro' || Boolean(st.escalated_from_micro)) && st.auto_ticked === true && hasGateRun(st)
+}

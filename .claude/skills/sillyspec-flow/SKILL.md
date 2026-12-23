@@ -74,6 +74,13 @@ CLI 亲自实测（测试面按变更动态推断——本变更测试 ∪ FR �
 - 轻量→完整转道是用户决策：征得用户同意后带 `--upgrade-thick` 重启；轻量变更实测失败自动升厚
 - 流程状态、断点要求、收尾动作以 CLI 输出为准，不要自行编造或跳过
 
+## micro 极简变更（`--micro`，2026-12-21-micro-spec-core）
+
+用户显式授权 `--micro` 时走极简模式（仅用户显式授权可用，同 `--turbo` 纪律，禁止 agent 自行启用）：
+- `sillyspec flow start --micro --change <名> --input "<标题；动机；成功标准…>"`（可选 `--scope <a,b>` / `--approach` / `--risk` / `--check <name>` / `--verify "<cmd>"` / `--authorized "<用户原话摘要>"` / `--auto-name`）——只产 tasks.md（无 proposal/requirements/design）；`--authorized` 零点击（approval.channel=user-instruction），否则 `flow approve --user-confirmed` 单击确认（channel=confirm）。
+- 干活 → `sillyspec flow done --change <名>`（第二次调用）：统一验证计划三源执行；通过后自动翻格 tasks.md（auto_ticked；`task tick` 对 micro 拒绝）；close-receipt 五节 + 验证证据表。
+- 冻结 diff 命中风险信号 / 测试文件 / 越界声明范围 / patch unavailable → 自动升档 v3（escalated_from_micro，继承证据）；补 design 四节后 `flow approve` 再收口。
+
 ## 用户指令
 $ARGUMENTS
 

@@ -31,7 +31,7 @@ import { join, relative, dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import yaml from 'js-yaml'
-import { git, gitQuiet, gitRead } from './git-helper.js'
+import { git, gitQuiet, gitRead, readGitStatusZ, readGitNameOnlyZ, parseGitStatusZ } from './git-helper.js'
 import { scopeTelemetryRefs } from './knowledge-graph.js'
 // 防复潮过滤单一源（2026-11-12-freeze-decision-recall FR-03）：两处注入面共用谓词，
 // 防「改一处漏一处」的口径漂移。
@@ -47,7 +47,7 @@ import { runHunkAttributionGate, readHunkGate, renderHunkAttributionLines } from
 // （progress.js 同步投影也要读；叶子化避免 progress.js 为读一个状态文件拉入本协议整条
 // 依赖链——评审 P3 勘误：非静态循环依赖，本文件 import 闭包实测不达 progress.js）；
 // re-export 保持 `import('../flow.js')`（run/command.js 既有动态引用）导出面不变。
-import { FLOW_STATE_FILE, readFlowState } from './flow-state.js'
+import { FLOW_STATE_FILE, readFlowState, isMicroAutoTicked, projectVerifyPlanItems } from './flow-state.js'
 // 交付边界（2026-12-14-delivery-boundary-review task-05 / FR-01、FR-04）：消费 task-01/02 共享底座——均为 fs/path 叶子方向，
 // 静态 import 不引入环；本文件不长出第二套裁决解析（拆分确认统一经完整道 complete.js 的 parseDeliveryDecision）。
 import { readProposal, readBoundaryLedger, detectLegacyMasterConflict, diffDelivery } from './delivery-boundary.js'
@@ -440,19 +440,11 @@ function changedFilesSinceBaseline(cwd, baselineCommit) {
     if (p && !p.replace(/\\/g, '/').startsWith('.sillyspec/')) files.add(p)
   }
   if (baselineCommit) {
-    const d = gitQuiet(cwd, ['diff', '--name-only', `${baselineCommit}..HEAD`])
-    if (d) for (const l of String(d).split('\n')) if (l.trim()) addIfDeliverable(l.trim())
+    const diffs = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${baselineCommit}..HEAD`])
+    if (diffs) for (const p of diffs) addIfDeliverable(p)
   }
-  const s = gitQuiet(cwd, ['status', '--porcelain'])
-  if (s) {
-    for (const line of String(s).split('\n')) {
-      if (!line || line.length < 4) continue
-      const p = line.slice(3).trim().replace(/^"|"$/g, '')
-      const arrow = p.indexOf(' -> ')
-      const path = arrow !== -1 ? p.slice(arrow + 4) : p
-      addIfDeliverable(path)
-    }
-  }
+  const entries = readGitStatusZ(cwd)
+  if (entries) for (const entry of entries) addIfDeliverable(entry.path)
   return [...files]
 }
 
@@ -494,14 +486,12 @@ function newestMtime(p, budget = { left: 2000 }, statFn = statSync) {
 export function filterPreChangeUntracked(cwd, files, birthTs, opts = {}) {
   if (!Array.isArray(files) || files.length === 0) return Array.isArray(files) ? files : []
   if (typeof birthTs !== 'number' || !Number.isFinite(birthTs)) return files
-  const s = gitQuiet(cwd, ['status', '--porcelain'])
-  if (!s) return files
+  const entries = readGitStatusZ(cwd)
+  if (!entries) return files
   const untracked = new Set()
-  for (const line of String(s).split('\n')) {
-    if (!line || line.length < 4) continue
-    if (!line.startsWith('??')) continue
-    const p = line.slice(3).trim().replace(/^"|"$/g, '')
-    if (p) untracked.add(p.replace(/\\/g, '/'))
+  for (const entry of entries) {
+    if (entry.x !== '?' || entry.y !== '?') continue
+    if (entry.path) untracked.add(entry.path.replace(/\\/g, '/'))
   }
   if (untracked.size === 0) return files
   const statFn = typeof opts.statFn === 'function' ? opts.statFn : statSync
@@ -948,9 +938,9 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
         degradedGit = true
         console.warn(`⚠️ flow diff ${which} 采集 git 读失败（${err || '未知错误'}）——展示面可能不完整`)
       }
-      const committedRes = gitRead(cwd, ['diff', '--name-only', `${baseline}..HEAD`])
-      if (!committedRes.ok) degrade('已提交面', committedRes.error)
-      const committedRaw = committedRes.ok ? committedRes.value.split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean) : []
+      const committedList = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${baseline}..HEAD`])
+      if (committedList === null) degrade('已提交面', 'git diff --name-only -z 失败')
+      const committedRaw = (committedList || []).map((s) => s.replace(/\\/g, '/')).filter(Boolean)
       const { filterCommittedFace } = await import('./flow-parity.js')
       let _declaredFace = []
       try {
@@ -963,17 +953,15 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
       // dirty 面（含 untracked）：porcelain 全列，交付规则同冻结面（.sillyspec/ 剔、.sillyspec/docs/ 保、ownPrefix 剔）
       // ⚠ 行不可 trim——porcelain 前导状态码含空格（' M x'）；git() 默认整段 trim 会吃掉首行
       // 前导空格（实测 ' M work.txt' → 'M work.txt' → slice(3) 错位吃路径首字符），须 trim:false
-      const porRes = gitRead(cwd, ['status', '--porcelain', '-uall'], { trim: false })
+      const porRes = gitRead(cwd, ['status', '--porcelain=v1', '-z', '-uall'], { trim: false })
       if (!porRes.ok) degrade('脏面', porRes.error)
-      const por = porRes.ok ? porRes.value.split('\n').filter((s) => s.length >= 4) : []
+      const por = porRes.ok ? parseGitStatusZ(porRes.value) : []
       const dirtyState = new Map() // path -> 'dirty' | 'untracked'
-      for (const line of por) {
-        const xy = line.slice(0, 2)
-        const raw = line.slice(3).trim()
-        const path = toPosix(raw.includes(' -> ') ? raw.split(' -> ').pop() : raw)
+      for (const entry of por) {
+        const path = toPosix(entry.path || '')
         if (!path || path.startsWith(ownPrefix)) continue
         if (path.startsWith('.sillyspec/') && !path.startsWith('.sillyspec/docs/')) continue
-        dirtyState.set(path, xy === '??' ? 'untracked' : 'dirty')
+        dirtyState.set(path, entry.x === '?' && entry.y === '?' ? 'untracked' : 'dirty')
       }
       const face = [...new Set([...committed, ...dirtyState.keys()])]
       // 累计口径 numstat：baseline → 工作树（无 HEAD 上限，含未提交；untracked 不入 git diff 单独算）
@@ -1224,7 +1212,7 @@ async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, ap
   })
 }
 
-export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null }) {
+export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], authorized = null }) {
   // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
   // local.yaml 是 init 的职责面——flow start 在此拒绝，不让 agent 在错误的测试配置上走完全程
@@ -1241,7 +1229,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     console.error(`❌ --doc-protocol 取值非法：${docProtocolFlag}（合法：v3|v2）`)
     process.exit(2)
   }
-  const effectiveDocProtocol = docProtocolFlag || cfg.docProtocol || 'v3'
+  const effectiveDocProtocol = micro ? 'v3' : (docProtocolFlag || cfg.docProtocol || 'v3')
   if (cfg.mode === 'legacy') {
     console.error('❌ 本仓显式配置 flow.mode=legacy——走既有流程：sillyspec run <stage> --change <名>')
     console.error('   切回轻量跑道（2026-09-25 起缺省即 thin）：local.yaml 删掉 mode: legacy 或改为 mode: thin')
@@ -1537,7 +1525,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 重入与 adopt 路径在上方分支早退，不受此门影响。CLI 只产信号，选择权归用户/agent。
   {
     const { extractSuccessCriteria } = await import('./flow-draft.js')
-    if (!input || extractSuccessCriteria(input).length === 0) {
+    if (!input || (!micro && extractSuccessCriteria(input).length === 0)) {
       console.error(`❓ 需求不够清晰（--input ${input ? '在场但「成功标准」条目提取 0 条' : '缺失'}）——轻量跑道假定输入已含决策，两选一：`)
       console.error(`   ① 头脑风暴预段（需求不明时推荐）：sillyspec run brainstorm --change ${change}`)
       console.error(`      人机交互探索需求、出 design/决策/原型；完成后回来 sillyspec flow start --change ${change}，产物自动收编续跑轻量变更`)
@@ -1609,6 +1597,34 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   const changeTitle = _st.title
+  // micro 结构化声明权威锚（2026-12-21-micro-spec-core D-001@v1）：title / input / criteria /
+  // scope（--scope 逗号条 + --input 路径 token 同口径并入）/ approach / risk / checks（named + ad-hoc）。
+  let microAnchor = null
+  if (micro) {
+    let _criteria = []
+    try {
+      const { extractSuccessCriteria } = await import('./flow-draft.js')
+      _criteria = extractSuccessCriteria(input) || []
+    } catch { _criteria = [] }
+    const _scopeRaw = typeof scope === 'string' ? scope.split(',').map((s) => s.trim()).filter(Boolean) : (Array.isArray(scope) ? scope : [])
+    const _scope = [...new Set([..._scopeRaw, ...extractInputPaths(input)])]
+    const _chkCfg = readChecksConfigFromLocal(specBase)
+    const _namedChecks = (Array.isArray(checks) ? checks : []).filter(Boolean).map((name) => {
+      const cfg = _chkCfg[name]
+      const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
+      return { name: String(name), source: 'named', command: cmd }
+    })
+    const _adHocChecks = (Array.isArray(verifyCmds) ? verifyCmds : []).filter(Boolean).map((cmd, i) => ({ name: `ad-hoc-${i + 1}`, source: 'ad-hoc', command: String(cmd) }))
+    microAnchor = {
+      title: changeTitle,
+      input: typeof input === 'string' ? input : '',
+      criteria: _criteria,
+      scope: _scope,
+      approach: typeof approach === 'string' ? approach : '',
+      risk: typeof risk === 'string' ? risk : '',
+      checks: [..._namedChecks, ..._adHocChecks],
+    }
+  }
   pm.initChange(cwd, change, { title: changeTitle })
   console.log(`🏷️ 变更标题：${changeTitle}（面板显示用；须 10-30 字、建议 ~20 字，重入 flow start --title 可改）`)
   try {
@@ -1654,6 +1670,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}),
     baseline_commit: baseline,
     doc_protocol: effectiveDocProtocol,
+    ...(micro ? { mode: 'micro', micro_anchor: microAnchor } : {}),
     substeps: {},
   })
 
@@ -1688,12 +1705,37 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 全件机器起草（R7 切片三 / FR-07：工件回填轮=0——治理工件 CLI 写，agent 只裁例外）。
   // 任务卡分岔（用户裁定#3）：默认 thin+直写零任务卡；--thick/--with-tasks 才生成任务卡。
   let drafted = []
-  try {
-    const { draftAll } = await import('./flow-draft.js')
-    const r = draftAll({ changeDir, change, input, withTasks: thick || withTasks, runtimeRoot, protocol: effectiveDocProtocol })
-    drafted = r.written
-  } catch (e) {
-    console.warn(`⚠️ 机器起草失败（轻量工件面降级为 flow done 默认验收；best-effort 不阻断）: ${(e && e.message) || e}`)
+  if (micro) {
+    try {
+      const { draftMicroTasks, writeMicroDraftLedger, buildMicroSpecBaseline } = await import('./flow-micro.js')
+      const tasksMd = draftMicroTasks({ change, anchor: microAnchor })
+      writeAtomicSync(join(changeDir, 'tasks.md'), tasksMd)
+      writeMicroDraftLedger({ runtimeRoot, change, anchor: microAnchor })
+      drafted = ['tasks.md']
+      const _by = process.env.SILLYSPEC_SESSION_ID || 'flow'
+      const _baselineObj = buildMicroSpecBaseline({ tasksMd, microAnchor, by: _by, source: 'start' })
+      const _mpatch = { spec_baseline: _baselineObj }
+      if (typeof authorized === 'string' && authorized.trim()) {
+        const _at = new Date().toISOString()
+        _mpatch.spec_approved = true
+        _mpatch.spec_approved_at = _at
+        _mpatch.spec_approved_by = _by
+        _mpatch.spec_approved_channel = 'user-confirmed'
+        _mpatch.approval = { channel: 'user-instruction', by: _by, at: _at, quote: authorized.trim().slice(0, 300) }
+      }
+      writeFlowState(changeDir, _mpatch)
+      console.log(`⚡ micro 极简变更（mode: micro）：仅起草 tasks.md + micro_anchor（无三件规格文档）${_mpatch.spec_approved ? '；--authorized 零点击审批留痕（user-instruction）' : '；审批：--authorized 或 flow approve 单击确认'}`)
+    } catch (e) {
+      console.warn(`⚠️ micro 起草失败（best-effort）: ${(e && e.message) || e}`)
+    }
+  } else {
+    try {
+      const { draftAll } = await import('./flow-draft.js')
+      const r = draftAll({ changeDir, change, input, withTasks: thick || withTasks, runtimeRoot, protocol: effectiveDocProtocol })
+      drafted = r.written
+    } catch (e) {
+      console.warn(`⚠️ 机器起草失败（轻量工件面降级为 flow done 默认验收；best-effort 不阻断）: ${(e && e.message) || e}`)
+    }
   }
 
   // route-hindsight 首版快照（FR-02 后门，2026-09-28-unclear-req-to-brainstorm）：机器稿起草
@@ -2029,7 +2071,26 @@ export async function autoFillRequirementBindings({ runtimeRoot, changeDir }) {
   }
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null }) {
+/** local.yaml checks 段读取（2026-12-21-micro-spec-core；缺省 / 坏配置按空对象——未配置零行为变化）。 */
+function readChecksConfigFromLocal(specBase) {
+  try {
+    const p = join(specBase, 'local.yaml')
+    if (!existsSync(p)) return {}
+    const doc = yaml.load(readFileSync(p, 'utf8'))
+    const c = doc && typeof doc === 'object' ? doc.checks : null
+    return c && typeof c === 'object' && !Array.isArray(c) ? c : {}
+  } catch { return {} }
+}
+
+/** local.yaml test_strategy 读取（micro 充分性/跳过策略透传用）。 */
+function readTestStrategyFromLocal(specBase) {
+  try {
+    const m = /^test_strategy:\s*['"]?([a-zA-Z-]+)['"]?/m.exec(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
+    return m ? m[1] : null
+  } catch { return null }
+}
+
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [] }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
   // ownership 快照单次解析（2026-12-18-shared-repo-change-ownership task-04）：冻结面 filterCommittedFace/
@@ -2127,6 +2188,19 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         try { invalidateSpecDependentResults(changeDir, '基线完整性失败', { clearRiskState: false }) } catch (e) { console.error(`❌ 基线完整性失败且旧结果隔离失败：${e?.message || e}`); process.exit(1) }
         console.error('❌ v3 spec_baseline 完整性失败（审批有效性前置门，先于所有缓存跳过）：')
         for (const v of integEarly.violations) console.error(`   - ${v}`)
+        process.exit(1)
+      }
+    }
+    if (latestEarly.mode === 'micro' && latestEarly.spec_baseline) {
+      const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+      let _tasksNow = ''
+      try { _tasksNow = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 拦 */ }
+      const _bNow = buildMicroSpecBaseline({ tasksMd: _tasksNow, microAnchor: latestEarly.micro_anchor || {}, by: latestEarly.spec_baseline.recorded_by || 'flow', source: latestEarly.spec_baseline.source || 'start' })
+      const _sb = latestEarly.spec_baseline
+      if (_sb.tasks_head_sha256 !== _bNow.tasks_head_sha256 || _sb.anchor_sha256 !== _bNow.anchor_sha256) {
+        writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
+        try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移', { clearRiskState: false }) } catch { /* best-effort */ }
+        console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；重新 flow approve 建立新基线后重跑')
         process.exit(1)
       }
     }
@@ -2262,8 +2336,167 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } catch { /* 切分失败 fail-closed 保留全量 */ }
     return files
   }
+  // micro 证据 meta 现值复算（D-020@v2 / P0-2 P1-1 P1-2 返修）：plan 由「本次 --check 选择 ∪
+  // 项目强制项（checks.<name>.required:true）」+ 执行前解析的实际 inferred 命令构成；dirtyFaceHash
+  // 绑定 dirty 代码文件实际内容（非路径列表）；meta 四元组用于漂移判定。
+  const computeMicroMetaNow = async () => {
+    const { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace } = await import('./verify-plan.js')
+    const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
+    const anchor = st.micro_anchor || {}
+    const allChecks = readChecksConfigFromLocal(specBase)
+    const selectedNames = (Array.isArray(anchor.checks) ? anchor.checks : [])
+      .filter((c) => c && c.source === 'named' && typeof c.name === 'string')
+      .map((c) => c.name)
+    const _sel = resolveChecksSelection({ checksConfig: allChecks, selectedNames })
+    const checksConfig = _sel.effective
+    const adHoc = [...new Set([
+      ...((Array.isArray(anchor.checks) ? anchor.checks : []).filter((c) => c && c.source === 'ad-hoc' && typeof c.command === 'string').map((c) => c.command)),
+      ...(Array.isArray(verifyCmds) ? verifyCmds.filter((s) => typeof s === 'string' && s.trim()) : []),
+    ])]
+    const _changedForPlan = await attributedChangedFiles()
+    const inferred = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles: _changedForPlan })
+    const plan = buildVerifyPlan({ inferred, checksConfig, adHoc, cwd })
+    if (_sel.errors.length > 0) plan.errors = [..._sel.errors, ...plan.errors]
+    const head = (() => { try { const h = gitQuiet(cwd, ['rev-parse', 'HEAD']); return typeof h === 'string' && h.trim() ? h.trim() : null } catch { return null } })()
+    const dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
+    const meta = bindVerifyEvidenceMeta({
+      plan, head, patchSha256: null, dirtyFaceHash,
+      anchorHash: sha256Text(JSON.stringify(st.micro_anchor || {})),
+      checksConfigHash: digestChecksConfig(checksConfig),
+    })
+    return { plan, inferred, checksConfig, adHoc, meta }
+  }
+  // 统一验证计划 inferred 角色结果 → gate 预计算注入（P0-3 / task-02 返修）：合入 named/ad-hoc
+  // shell 的 inferred test/lint 命令已由计划执行（或确实 skipped），gate 侧不得重跑同命令；
+  // 传入真实状态后 gate 仍照常跑 metrics / 路由等侧门（未配 checks 判定不变）。
+  const buildPrecomputedInferredRoles = (inferred, evidence) => {
+    const entries = Array.isArray(inferred) ? inferred : []
+    const list = Array.isArray(evidence) ? evidence : []
+    const roles = {}
+    for (const ent of entries) {
+      if (!ent || (ent.name !== 'test' && ent.name !== 'lint')) continue
+      if (ent.presetStatus === 'skipped') {
+        roles[ent.name] = {
+          status: 'skipped', exitCode: null, durationMs: 0,
+          command: null, reason: ent.presetReason || '未实测',
+        }
+        continue
+      }
+      const resolved = Array.isArray(ent.resolvedCommands) && ent.resolvedCommands.length > 0
+        ? ent.resolvedCommands
+        : (typeof ent.command === 'string' && ent.command ? [ent.command] : [])
+      if (resolved.length === 0) continue
+      const joined = resolved.length === 1 ? resolved[0] : resolved.join(' && ')
+      const matches = list.filter((e) => e && (e.command === joined || resolved.includes(e.command)))
+      if (matches.length === 0) {
+        roles[ent.name] = { status: 'skipped', exitCode: null, durationMs: 0, command: null, reason: '验证计划未产生该角色证据' }
+        continue
+      }
+      const failed = matches.find((e) => e.status === 'failed' || (e.status === 'executed' && e.exitCode !== 0))
+      if (failed) {
+        roles[ent.name] = {
+          status: 'failed',
+          exitCode: typeof failed.exitCode === 'number' ? failed.exitCode : 1,
+          durationMs: typeof failed.durationMs === 'number' ? failed.durationMs : 0,
+          command: failed.command || joined,
+          reason: failed.error || failed.reason || `exit ${failed.exitCode}`,
+        }
+      } else {
+        const passed = matches.find((e) => e.status === 'executed' && e.exitCode === 0)
+        if (passed) {
+          roles[ent.name] = {
+            status: 'passed', exitCode: 0,
+            durationMs: typeof passed.durationMs === 'number' ? passed.durationMs : 0,
+            command: passed.command || joined, reason: null,
+          }
+        } else {
+          roles[ent.name] = {
+            status: 'skipped', exitCode: null,
+            durationMs: typeof matches[0].durationMs === 'number' ? matches[0].durationMs : 0,
+            command: matches[0].command || null,
+            reason: matches[0].reason || 'skipped',
+          }
+        }
+      }
+    }
+    return Object.keys(roles).length > 0 ? roles : null
+  }
+  // 混合通道预计算（D-041 返修）：adapter role 交给 gate 实跑；其余（preset skipped 或已合入
+  // named/ad-hoc shell 并由统一计划先前执行）从已执行证据映射 precomputedRoles，防同命令重复执行。
+  const buildGatePrecomputedRoles = (inferred, plan, evidence) => {
+    const items = Array.isArray(plan) ? plan : (plan && Array.isArray(plan.items) ? plan.items : [])
+    const adapterCommands = new Set(items
+      .filter((i) => i && i.execChannel === 'adapter' && typeof i.command === 'string')
+      .map((i) => i.command))
+    const nonAdapterEntries = (Array.isArray(inferred) ? inferred : []).filter((ent) => {
+      if (!ent || (ent.name !== 'test' && ent.name !== 'lint')) return false
+      if (ent.presetStatus === 'skipped') return true
+      const resolved = Array.isArray(ent.resolvedCommands) && ent.resolvedCommands.length > 0
+        ? ent.resolvedCommands
+        : (typeof ent.command === 'string' && ent.command ? [ent.command] : [])
+      if (resolved.length === 0) return true
+      const joined = resolved.length === 1 ? resolved[0] : resolved.join(' && ')
+      return !(adapterCommands.has(joined) || resolved.some((c) => adapterCommands.has(c)))
+    })
+    return buildPrecomputedInferredRoles(nonAdapterEntries, evidence)
+  }
+  // micro 证据失效回滚（P0-2/P0-3）：旧证据与依赖它的下游子步一律作废（含 patch/review 等），
+  // 自动勾选回滚，确保后续重验与重建冻结补丁——不复用陈旧 patch/证据。
+  const invalidateMicroEvidenceState = async (reason) => {
+    let unticked = false
+    try {
+      const { untickTasksMd } = await import('./flow-micro.js')
+      const tp = join(changeDir, 'tasks.md')
+      const md = readFileSync(tp, 'utf8')
+      const back = untickTasksMd({ tasksMd: md })
+      if (back !== md) { writeAtomicSync(tp, back); unticked = true }
+    } catch { /* best-effort */ }
+    const _clears = ['ledger', 'patch', 'risk-recheck', 'review', 'probes', 'distill', 'archive']
+    const _patchSub = {}
+    for (const k of _clears) _patchSub[k] = null
+    writeFlowState(changeDir, {
+      substeps: _patchSub,
+      auto_ticked: null,
+      autopilot_ticked: null,
+      verify_plan: null,
+      gate_summary: null,
+      risk_recheck: null,
+    })
+    if (st.substeps) for (const k of _clears) st.substeps[k] = null
+    st.auto_ticked = null
+    st.verify_plan = null
+    st.risk_recheck = null
+    console.log(`⚠️ ${reason}——ledger 及下游失效 + auto_ticked 回滚${unticked ? '（tasks.md 已还原）' : ''}，本轮重跑`)
+  }
+  // micro 证据漂移复验（序 0 入口预检，P0-2/P0-3）：统一评估（结构 + 状态 + 充分性 + meta 四元组）
+  // 任一无效（failed/缺失/损坏/不充分/内容漂移）→ 失效重跑；auto_ticked 不能豁免真实性。
+  if (st.mode === 'micro' && st.substeps?.ledger === 'done') {
+    let _evEarly = null
+    try {
+      const { evaluateVerifyEvidence } = await import('./flow-state.js')
+      const { plan, meta } = await computeMicroMetaNow()
+      _evEarly = evaluateVerifyEvidence({ verifyPlan: st.verify_plan, metaNow: meta, expectedPlan: plan })
+    } catch (e) {
+      _evEarly = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
+    }
+    if (!_evEarly.ok) await invalidateMicroEvidenceState(`micro 验证证据失效（${_evEarly.reasons.join('、')}）`)
+  }
   let markDir = changeDir
-  const mark = (k) => { writeFlowState(markDir, { substeps: { [k]: 'done' } }); doneList.push(k) }
+  // 子步计时（micro 收据「各子步计时」MUST，仅 micro 写 flow-state 字段——v3 零新增字段）：每步耗时=距
+  // 上一 mark 的墙钟毫秒；已 done 跳过的步骤沿用持久化值。
+  let _substepClockAt = Date.now()
+  const _substepTimings = { ...(st.substep_timings && typeof st.substep_timings === 'object' ? st.substep_timings : {}) }
+  const mark = (k) => {
+    const _nowMs = Date.now()
+    if (st.mode === 'micro') {
+      _substepTimings[k] = Math.max(0, _nowMs - _substepClockAt)
+      writeFlowState(markDir, { substeps: { [k]: 'done' }, substep_timings: { ..._substepTimings } })
+    } else {
+      writeFlowState(markDir, { substeps: { [k]: 'done' } })
+    }
+    _substepClockAt = _nowMs
+    doneList.push(k)
+  }
   // 契约对账 items（2026-11-29-flow-entry-table-acceptance）：contract 子步算出后供 acceptance
   // 子步验收清单并入「需人判」行（断点续时从本子步重算，不持久化中间态）。
   let contractItemsForAcceptance = []
@@ -2496,8 +2729,35 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   }
 
   // ② ledger：P2 账本对账+亲测（runQuickTestLintGate 同源：账本优先→真跑→recordTestLedger 落账）
+  // micro 断点续补勾（D-017@v2）：ledger 已 done 时以 verify_plan.items + meta 四元组一致性为唯一依据
+  // 幂等补勾；证据不可补勾则 ledger 失效重跑。
+  let _microIdempotentTick = false
+  if (st.mode === 'micro' && st.substeps?.ledger === 'done') {
+    let _evBp = null
+    try {
+      const { evaluateVerifyEvidence } = await import('./flow-state.js')
+      const { plan, meta } = await computeMicroMetaNow()
+      _evBp = evaluateVerifyEvidence({ verifyPlan: st.verify_plan, metaNow: meta, expectedPlan: plan })
+    } catch (e) {
+      _evBp = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
+    }
+    const cur = readFlowState(changeDir) || {}
+    if (!_evBp.ok) {
+      // P0-3：auto_ticked 已置位也不能豁免失效/失败/损坏/不充分证据——一律失效重跑
+      await invalidateMicroEvidenceState(`micro ledger 已 done 但证据不可用（${_evBp.reasons.join('、')}）`)
+    } else if (!cur.auto_ticked) {
+      _microIdempotentTick = true
+    }
+  }
   if (st.substeps?.ledger === 'done') {
     skip('ledger')
+    if (_microIdempotentTick) {
+      try {
+        const { autoTickAfterGate } = await import('./flow-micro.js')
+        const _t = autoTickAfterGate({ changeName: change, cwd, specBase, runtimeRoot })
+        console.log(`♻️ micro 幂等补勾：verify_plan.items + meta 一致 → 补勾 ${_t.total} 格 + auto_ticked`)
+      } catch { /* best-effort */ }
+    }
     // 实测面回填（2026-09-25-thin-r16-patches 修复③：断点续跑收口的回执不失忆——review 回填同族）
     if (!gateSummaryText) {
       try {
@@ -2508,6 +2768,98 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   } else {
     const { runQuickTestLintGate } = await import('./run/quick-audit.js')
     const changedFiles = await attributedChangedFiles()
+    if (st.mode === 'micro') {
+      // micro 收口 ledger 子步固定序（D-017@v2 / D-018@v2 / D-028@v1 / D-029@v1）：
+      // 充分性预判 → runVerifyPlan 执行 → required 非零/不可执行阻断 → 后置充分性判定 →
+      // 证据 + meta 四元组先写 flow-state → substeps.ledger=done → 自动翻格 → 后置完成态校验。
+      const { runVerifyPlan, assessVerifySufficiency } = await import('./verify-plan.js')
+      const { verifyPlanRunnerAdapter } = await import('./run/quick-audit.js')
+      const { autoTickAfterGate } = await import('./flow-micro.js')
+      const _meta = await computeMicroMetaNow()
+      const _testStrategy = readTestStrategyFromLocal(specBase)
+      const _plan = _meta.plan
+      // 强制验证不静默降级（FR-03）：--check 未知名（start 时未解析到命令）或 named / ad-hoc 不可解析 → 阻断。
+      const _missingNamed = (Array.isArray(st.micro_anchor?.checks) ? st.micro_anchor.checks : []).filter((c) => c && c.source === 'named' && !(typeof c.command === 'string' && c.command.trim()))
+      if (_missingNamed.length > 0) {
+        console.error(`❌ 显式验证项不可解析（named）——阻断收口：${_missingNamed.map((c) => `--check ${c.name}（local.yaml checks 无此项或未配置 command）`).join('、')}`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      if (Array.isArray(_plan.errors) && _plan.errors.length > 0) {
+        console.error('❌ 显式验证项不可解析（named / ad-hoc）——阻断收口：')
+        for (const e of _plan.errors) console.error(`   - ${e}`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      const _runnable = _testStrategy === 'skip' ? _plan.items.filter((i) => i.required === true) : _plan.items
+      if (_runnable.length === 0) {
+        console.error('❌ 验证不充分（micro）：验证计划无可执行项（零项 / 全部将被 skip 跳过）——补充 --verify / --check 或升档 v3 后重跑')
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      let _gate = null
+      const _runner = verifyPlanRunnerAdapter({
+        cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
+        onGate: (g) => { _gate = g },
+        precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_meta.inferred, _plan, evidence),
+      })
+      const _evidence = await runVerifyPlan(_plan, {
+        cwd, changeName: change, runner: _runner,
+        ...(_testStrategy === 'skip' ? { testStrategy: 'skip' } : {}),
+      })
+      // P0-3 / task-05 返修：零 runner 调用（inferred 全 skipped 或合入 shell）时 gate 仍须执行——
+      // metrics / 路由等侧门不得静默跳过；已执行/已跳过的 test/lint 通过 precomputedRoles 注入防重复执行。
+      if (!_gate) {
+        _gate = await _runner.ensureGate({ precomputedRoles: buildPrecomputedInferredRoles(_meta.inferred, _evidence) })
+      }
+      const _failedRequired = _evidence.filter((e) => e.required === true && e.status !== 'executed')
+      if (_failedRequired.length > 0) {
+        console.error(`❌ micro 验证失败（显式验证项非零 / 不可执行）——阻断收口：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      // 统一验证计划「全绿」硬门（B-01）：任一验证项失败（含非 required 的 inferred test/lint）或底层
+      // gate.action==='fail'（metrics 等未入计划的失败面）即阻断——不得由「另有通过项」凑出 sufficient。
+      const _failedAny = _evidence.filter((e) => e.status === 'failed')
+      if (_failedAny.length > 0 || (_gate && _gate.action === 'fail')) {
+        const _failedNames = _failedAny.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`)
+        if (_failedAny.length === 0 && _gate) {
+          const _gf = Array.isArray(_gate.failed) && _gate.failed.length > 0 ? _gate.failed.join('+') : (_gate.reason || '未知')
+          _failedNames.push(`门禁 FAIL：${_gf}`)
+        }
+        console.error(`❌ micro 验证失败（统一验证计划非全绿——任一验证项失败即阻断收口）：${_failedNames.join('、')}`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      const _suf = assessVerifySufficiency(_evidence)
+      if (!_suf.sufficient) {
+        console.error(`❌ 验证不充分（micro）：${_suf.reason || '无 executed 且 exit 0 的验证项'}——补充 --verify / --check 或升档 v3 后重跑`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      const _verifyPlanRec = { items: _evidence, meta: _meta.meta, sufficiency: 'sufficient', expected_items: projectVerifyPlanItems(_meta.plan) }
+      const { evaluateVerifyEvidence } = await import('./flow-state.js')
+      const _evFinal = evaluateVerifyEvidence({ verifyPlan: _verifyPlanRec, metaNow: _meta.meta, expectedPlan: _meta.plan })
+      if (!_evFinal.ok) {
+        console.error(`❌ micro 验证证据校验失败（${_evFinal.reasons.join('、')}）——阻断收口`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      writeFlowState(changeDir, {
+        verify_plan: _verifyPlanRec,
+        gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}`,
+      })
+      mark('ledger')
+      const _tick = autoTickAfterGate({ changeName: change, cwd, specBase, runtimeRoot })
+      const { isMicroAutoTicked } = await import('./flow-state.js')
+      const _stAfter = readFlowState(changeDir) || {}
+      if (!isMicroAutoTicked(_stAfter)) {
+        console.error('❌ micro 自动翻格后完成态校验失败（isMicroAutoTicked 不成立）——阻断')
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      console.log(`✅ micro 验证通过并自动翻格：勾 ${_tick.checked} 格（共 ${_tick.total}）——哨兵/全勾门按共享谓词豁免（完成证据 = 该 gate run）`)
+    } else {
     // 哨兵断言（2026-09-25-sentinel-wiring）：tasks.md 全勾但零完成证据（区间提交消息标题与正文
     // 均无 task-NN token 且无对应 review.json）→ 拒收——L0 硬门接线，两道收口同一哨兵（quick 侧同判）。
     let _sentinelNonMirrorTasks = null // 镜像豁免面外的任务数（null=哨兵未跑；0=纯镜像任务面——节奏 advisory 静默）
@@ -2794,9 +3146,59 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 下方 fmt 对 null 显示 '—'，带形态才输出「skipped — 跳过原因」，审计可见；
     // 对齐 quick-audit env 逃生门 skip 形态先例 src/run/quick-audit.js:482）。
     // 失败升厚分支（下方 action==='fail'）turbo 下天然不触达——升厚语义不变。
-    const gate = turbo
-      ? { action: 'skip', failed: [], reason: `⚡ 极速模式（${turboLabel}）——test+lint 实测跳过（审计留痕；本次收口不含测试客观核验）`, test: { status: 'skipped', command: null, exitCode: null, durationMs: null, outputTail: null, reason: `⚡ 极速模式（${turboLabel}）——本次收口不含测试客观核验（审计留痕）`, resultPath: null }, lint: { status: 'skipped', command: null, exitCode: null, durationMs: null, outputTail: null, reason: '⚡ 极速模式——lint 实测跳过（审计留痕）', resultPath: null } }
-      : await runQuickTestLintGate({ cwd, specBase, changedFiles, changeName: change, skipSentinel: true /* flow 侧哨兵带 baseline 区间，quick 侧区间不可靠——单判不双判 */ })
+    // ②b 统一验证计划执行器（2026-12-21-micro-spec-core Phase 0 / 父包 D-021@v2）：三源（inferred 既有
+    // 动态子集推断经 runner 适配器 × named local.yaml checks × ad-hoc --verify 临时项）经
+    // buildVerifyPlan → runVerifyPlan 单通道编排；未配置 checks / 未带 --verify 时行为与旧版逐字
+    // 一致（test_strategy skip 等策略仍由 runQuickTestLintGate 内部处理）。turbo 跳过语义不变。
+    let gate = null
+    let _verifyPlanRecord = null
+    if (turbo) {
+      gate = { action: 'skip', failed: [], reason: `⚡ 极速模式（${turboLabel}）——test+lint 实测跳过（审计留痕；本次收口不含测试客观核验）`, test: { status: 'skipped', command: null, exitCode: null, durationMs: null, outputTail: null, reason: `⚡ 极速模式（${turboLabel}）——本次收口不含测试客观核验（审计留痕）`, resultPath: null }, lint: { status: 'skipped', command: null, exitCode: null, durationMs: null, outputTail: null, reason: '⚡ 极速模式——lint 实测跳过（审计留痕）', resultPath: null } }
+    } else {
+      const { verifyPlanRunnerAdapter } = await import('./run/quick-audit.js')
+      const { buildVerifyPlan, runVerifyPlan, assessVerifySufficiency, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace } = await import('./verify-plan.js')
+      const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
+      // P1-1：v3/完整道无 --check 选择时仅项目强制项（checks.<name>.required:true）进 named 源；
+      // 其余 checks 定义是能力目录不得被隐式执行。P1-2：inferred 执行前解析为实际命令再进 plan 去重。
+      const _checksSel = resolveChecksSelection({ checksConfig: readChecksConfigFromLocal(specBase), selectedNames: [] })
+      const checksConfig = _checksSel.effective
+      const _verifyAdHoc = Array.isArray(verifyCmds) ? verifyCmds.filter((s) => typeof s === 'string' && s.trim()) : []
+      const _inferredEntries = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles })
+      const _plan = buildVerifyPlan({
+        inferred: _inferredEntries,
+        checksConfig,
+        adHoc: _verifyAdHoc,
+        cwd,
+      })
+      if (_checksSel.errors.length > 0) _plan.errors = [..._checksSel.errors, ..._plan.errors]
+      if (_plan.errors.length > 0) {
+        console.error('❌ 显式验证项不可解析（named / ad-hoc）——阻断收口：')
+        for (const e of _plan.errors) console.error(`   - ${e}`)
+        reportMidFail('ledger')
+        process.exit(1)
+      }
+      const _runner = verifyPlanRunnerAdapter({
+        cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
+        onGate: (g) => { gate = g },
+        precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_inferredEntries, _plan, evidence),
+      })
+      const _evidence = await runVerifyPlan(_plan, { cwd, changeName: change, runner: _runner })
+      if (!gate) {
+        gate = await _runner.ensureGate({ precomputedRoles: buildPrecomputedInferredRoles(_inferredEntries, _evidence) })
+      }
+      if (!gate) gate = { action: 'pass', failed: [], reason: '验证计划执行器完成', test: null, lint: null }
+      const _failedRequired = _evidence.filter((e) => e.required === true && e.status !== 'executed')
+      if (_failedRequired.length > 0 && gate.action !== 'fail') {
+        gate = { ...gate, action: 'fail', reason: `显式验证项失败：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}` }
+      }
+      // 证据与 meta 四元组持久化（父包 D-020@v2；v3 亦写 verify_plan / gate_summary；P0-2 内容指纹）
+      const _headNow = (() => { try { const h = gitQuiet(cwd, ['rev-parse', 'HEAD']); return typeof h === 'string' && h.trim() ? h.trim() : null } catch { return null } })()
+      const _dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
+      const _anchorHash = st.spec_baseline ? sha256Text(JSON.stringify(st.spec_baseline)) : null
+      const _meta = bindVerifyEvidenceMeta({ plan: _plan, head: _headNow, patchSha256: null, dirtyFaceHash: _dirtyFaceHash, anchorHash: _anchorHash, checksConfigHash: digestChecksConfig(checksConfig) })
+      const _suf = assessVerifySufficiency(_evidence)
+      _verifyPlanRecord = { items: _evidence, meta: _meta, sufficiency: _suf.sufficient ? 'sufficient' : 'insufficient', expected_items: projectVerifyPlanItems(_plan) }
+    }
     if (gate && gate.action === 'fail') {
       console.error(`❌ 测试门 FAIL（整单 FAIL——实测失败/超时=失败，不继续 distill/归档）：`)
       console.error(`   ${gate.reason || gate.message || JSON.stringify(gate)}`)
@@ -2855,6 +3257,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个`
     console.log(`🧾 实测面对账 — ${gateSummaryText}`)
     try { writeFlowState(changeDir, { gate_summary: gateSummaryText }) } catch { /* 存档 best-effort */ }
+    if (_verifyPlanRecord) {
+      try { writeFlowState(changeDir, { verify_plan: _verifyPlanRecord }) } catch { /* 存档 best-effort */ }
+    }
     // FR 腐烂 suspect（2026-09-25-thin-fr-inject-parity）：quick-done 钩子迁轻量道（quick 退役后
     // 原侧悬空）——归属文件面触达域的 active FR 出收口 advisory 与遥测（2026-09-29 起不落盘）。advisory 不阻断。
     try {
@@ -2882,6 +3287,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('ledger')
         process.exit(1)
       }
+    }
     }
   }
 
@@ -3121,8 +3527,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         patchOk = true
       } else {
         const ownPrefix = `.sillyspec/changes/${change}/`
-        const diffOut = gitQuiet(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`])
-        const committedRaw = String(diffOut || '').split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
+        const diffList = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${st.baseline_commit}..HEAD`])
+        const committedRaw = (diffList || []).map((s) => s.replace(/\\/g, '/')).filter(Boolean)
         // 提交面过滤抽为 flow-parity.filterCommittedFace（2026-09-27-tool-debt-cleanup：
         // +.sillyspec/docs/ 交付文档保留——模块卡漏出审计 patch 的评审 P2 修复）
         const { filterCommittedFace } = await import('./flow-parity.js')
@@ -3198,14 +3604,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         let dirtyForeign = []
         try {
           const { splitOwnVsForeignDiffFiles } = await import('./foreign-declared.js')
-          const statusOut = gitQuiet(cwd, ['status', '--porcelain'])
-          const dirtyAll = String(statusOut || '').split('\n').map((l) => {
-            if (!l || l.length < 4) return null
-            const p = line => line.slice(3).trim().replace(/^"|"$/g, '')
-            const raw = l.slice(3).trim().replace(/^"|"$/g, '')
-            const arrow = raw.indexOf(' -> ')
-            return (arrow !== -1 ? raw.slice(arrow + 4) : raw).replace(/\\/g, '/')
-          }).filter(Boolean).filter((f) => !f.startsWith('.sillyspec/'))
+          const statusEntries = readGitStatusZ(cwd) || []
+          const dirtyAll = statusEntries
+            .map((entry) => entry && typeof entry.path === 'string' ? entry.path.replace(/\\/g, '/') : '')
+            .filter((f) => f && !f.startsWith('.sillyspec/'))
           if (dirtyAll.length > 0) {
             const dirtySplit = splitOwnVsForeignDiffFiles(cwd, change, dirtyAll, { specBase })
             dirtyForeign = dirtySplit.foreign
@@ -3235,6 +3637,18 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const { collectFreezeFiles } = await import('./flow-parity.js')
           freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: _declaredFace, ownership: ownershipSnap, freezeDirty })
         } catch { freeze = { files: [...committed], dirtyAdded: [], dirtyWarned: [], dirtyOutsideFace: [], dirtyForeign: [], explicitDeclared: [] } }
+        // --freeze-dirty 显式声明语义（P0-2 返修）：用户已确认 dirty 全归本变更 → 除他侧声明外，
+        // 全部 dirty 交付文件并入冻结面（不再因「无声明面/存在归属快照」被静默留在 dirtyWarned 导致
+        // 冻结补丁缺工作区内容、与已验证工作区不一致）；显式声明同时记录 freeze_dirty 内容哈希锚。
+        if (freezeDirty === true && Array.isArray(freeze.dirtyWarned) && freeze.dirtyWarned.length > 0) {
+          const _extra = freeze.dirtyWarned.filter((f) => typeof f === 'string' && f && !f.startsWith('.sillyspec/'))
+          if (_extra.length > 0) {
+            freeze.files = [...new Set([...(freeze.files || []), ..._extra])]
+            freeze.dirtyAdded = [...new Set([...(freeze.dirtyAdded || []), ..._extra])]
+            freeze.explicitDeclared = [...new Set([...(freeze.explicitDeclared || []), ..._extra])]
+            freeze.dirtyWarned = []
+          }
+        }
         if (Array.isArray(freeze.dirtyForeign) && freeze.dirtyForeign.length > 0) {
           console.log(`ℹ️ ${freeze.dirtyForeign.length} 个 dirty 文件按 ownership 判他侧（提交事实）排除——不入冻结面也不计缺口：${freeze.dirtyForeign.slice(0, 3).join('、')}${freeze.dirtyForeign.length > 3 ? ' 等' : ''}`)
         }
@@ -3748,7 +4162,37 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   } catch { /* best-effort */ }
 
   // ②b.5 risk-recheck（v3，2026-12-18-thin-flow-doc-protocol）：patch 后 review 前的硬门。
-  if (st.doc_protocol === 'v3') {
+  if (st.mode === 'micro') {
+    // micro 自动升档复核（父包 D-005@v2 / D-011@v2）：内容信号只扫 +/- 增删行；路径信号扫完整
+    // 冻结文件清单；测试文件 / 越界声明范围 / patch unavailable 升档；范围未声明 advisory。
+    let _pt = ''
+    try { _pt = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无 */ }
+    let _frozenFiles = []
+    let _hasMeta = false
+    try {
+      const mt = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8'))
+      _frozenFiles = Array.isArray(mt.files) ? mt.files : []
+      _hasMeta = true
+    } catch { /* 无 */ }
+    const _patchUnavailable = _pt === '' && !_hasMeta
+    const { evaluateMicroEscalation, escalateToV3 } = await import('./flow-micro.js')
+    const _ev = evaluateMicroEscalation({
+      patchText: _pt,
+      frozenFiles: _frozenFiles,
+      scope: Array.isArray(st.micro_anchor?.scope) ? st.micro_anchor.scope : [],
+      patchUnavailable: _patchUnavailable,
+    })
+    if (_ev.escalate) {
+      const r = await escalateToV3({ changeDir, runtimeRoot, change })
+      console.warn(`⬆️ micro 自动升档为 v3（${_ev.reasons.join('、')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
+      console.error('   已升档：补 design 四节后 flow approve（重新批准建立新基线）')
+      reportMidFail('risk-recheck')
+      process.exit(1)
+    }
+    const _scopeDeclared = Array.isArray(st.micro_anchor?.scope) && st.micro_anchor.scope.length > 0
+    writeFlowState(changeDir, { risk_recheck: { status: 'done', mode: 'micro', checkedSignals: _ev.checkedSignals, escalate: false, scope_declared: _scopeDeclared, at: new Date().toISOString() } })
+    mark('risk-recheck')
+  } else if (st.doc_protocol === 'v3') {
     let latest = readFlowState(changeDir) || st
     let riskDoneSkip = false
     if (latest.substeps?.['risk-recheck'] === 'done' && latest.risk_recheck?.status === 'done') {
@@ -3937,6 +4381,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reviewOutcome = { required: false, sampled: false, verdict: 'exempt', backfilled: true }
       }
     } catch { reviewOutcome = { required: null, verdict: 'done', backfilled: true } }
+  } else if (st.mode === 'micro' && st.review_force !== true) {
+    // micro 极简变更评审豁免（2026-12-21-micro-spec-core / 父包 D-004@v1）：默认 exempt reason=micro；
+    // review_force / 仓主策略可强制（review_force=true 走常规评审）；升档后按 v3 tier。
+    console.log('⚡ micro 极简变更：评审子步默认豁免（reason=micro）——review_force 可强制，升档后按 v3 tier')
+    reviewOutcome = { required: false, sampled: false, verdict: 'exempt', microExempt: true }
+    mark('review')
+    try { quarantineReviewJson(changeDir, 'micro 豁免评审') } catch { /* 无旧件 */ }
+    invalidateReviewEvidence(changeDir, 'micro 豁免评审')
+    writeFlowState(changeDir, { review_dispatch: null })
+    await writeReviewBinding(changeDir, { kind: 'micro', verdict: 'exempt' })
   } else if (turbo) {
     // 极速模式评审豁免（2026-10-14-thin-turbo-mode FR-02/D-001/D-002）：用户显式极速声明=
     // 风险自担留痕，跳过 classifyReviewNeed 强制豁免（telemetry src/flow.js 整对象 JSON
@@ -4214,7 +4668,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // ③ probes：thin 轻量跑无 verify-result 骨架——探针产物面（probe1-8 事实核验）由 flow done
   // 裁决自含（测试门+工件指纹）；升厚（tier=thick）时原由 run verify 探针链承接的产物面
   // 已随阶段退役（收口实测门挂 run archive 首步）。本子步记账占位：thin=not-applicable 直过。
-  if (st.substeps?.probes === 'done') { skip('probes') } else {
+  if (st.substeps?.probes === 'done') { skip('probes') } else if (st.mode === 'micro') {
+    // micro 极简变更：probes 子步跳过留痕（reason=micro-exempt；真实评审触发时照常注入）
+    console.log('⚡ micro 极简变更：probes 子步跳过（reason=micro-exempt）')
+    writeFlowState(changeDir, { probes: { skipped: true, reason: 'micro-exempt', at: new Date().toISOString() } })
+    mark('probes')
+  } else {
     if (st.tier === 'thick') console.log('ℹ️ 厚档探针链已随 verify 阶段退役（2026-11-26-verify-stage-retire）：收口实测门随 run archive 首步执行')
     // 探针 12 error 档收口拦截（2026-09-27-ui-visual-guidance：UI 视觉证据分级门——
     // 视觉降级无用户裁决留痕恒拦；ui_visual_gate=error 时缺 visual-evidence.md 亦拦；
@@ -4252,7 +4711,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 读档超时），失败不再 `|| ''` 静默空面假绿——error 档阻断收口（断点续重跑），warn/off 档
       // 显式 warn 留漏检风险后跳过该门。
       try {
-        const cg = gitRead(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`])
+        const cg = gitRead(cwd, ['diff', '--name-only', '-z', `${st.baseline_commit}..HEAD`], { trim: false })
         if (!cg.ok) {
           const msg = `已提交面不可判定（git 读失败：${cg.error || '未知错误'}）——hunk 归属门无法执法`
           if (gate === 'error') {
@@ -4262,7 +4721,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           }
           console.warn(`⚠️ ${msg}，本轮跳过（存在漏检风险）`)
         } else {
-          committedForGate = cg.value.split('\n').map((x) => x.trim().replace(/\\/g, '/')).filter(Boolean)
+          committedForGate = String(cg.value || '').split('\0').map((x) => x.replace(/\\/g, '/')).filter(Boolean)
         }
       } catch { /* 无基线等异常 → 空面，模块内降级跳过（原语义） */ }
       const hunkResult = await runHunkAttributionGate({
@@ -4396,7 +4855,34 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 归档前置守卫（v3，2026-12-18-thin-flow-doc-protocol）：先从磁盘重读最新落盘状态，且位于一切归档副作用之前。
     {
       const latestBeforeArchive = readFlowState(changeDir) || st
-      if (latestBeforeArchive.doc_protocol === 'v3') {
+      if (latestBeforeArchive.mode === 'micro') {
+        // micro 归档前置守卫（D-028@v1 / D-020@v2）：全部前置子步 done + risk_recheck done +
+        // isMicroAutoTicked + verify_plan meta 四元组复验 + micro 基线复算（同序 0）。
+        const failMicro = (msg) => {
+          console.error(`❌ 归档守卫阻断（${msg}）——未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+        const ss = latestBeforeArchive.substeps || {}
+        if (!specApprovalValid(latestBeforeArchive)) failMicro('spec 未批准/已撤销（审批有效性先于归档）')
+        if (latestBeforeArchive.spec_baseline_drift) failMicro('spec_baseline_drift=true（已批准正文被改动，需重批）')
+        for (const k of ['artifacts', 'contract', 'acceptance', 'risk-recheck', 'ledger', 'review', 'patch']) {
+          if (ss[k] !== 'done') failMicro(`前置子步 ${k} 未 done（当前=${ss[k] ?? 'pending'}）`)
+        }
+        const rr = latestBeforeArchive.risk_recheck || {}
+        if (rr.status !== 'done') failMicro(`risk_recheck.status=${rr.status ?? 'missing'}（非 done）`)
+        if (!isMicroAutoTicked(latestBeforeArchive)) failMicro('isMicroAutoTicked 不成立（auto_ticked / gate run 缺失或证据无效）')
+        // P0-3：归档守卫与首次登记/断点恢复共用统一证据评估（结构 + 状态 + 充分性 + meta 四元组）
+        const { evaluateVerifyEvidence } = await import('./flow-state.js')
+        const { plan: expectedPlan, meta } = await computeMicroMetaNow()
+        const _evArchive = evaluateVerifyEvidence({ verifyPlan: latestBeforeArchive.verify_plan, metaNow: meta, expectedPlan })
+        if (!_evArchive.ok) failMicro(`验证证据无效（${_evArchive.reasons.join('、')}）`)
+        const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+        let _tNow = ''
+        try { _tNow = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺件按漂移 */ }
+        const _bNow = buildMicroSpecBaseline({ tasksMd: _tNow, microAnchor: latestBeforeArchive.micro_anchor || {}, by: latestBeforeArchive.spec_baseline?.recorded_by || 'flow', source: latestBeforeArchive.spec_baseline?.source || 'start' })
+        if (!latestBeforeArchive.spec_baseline || latestBeforeArchive.spec_baseline.tasks_head_sha256 !== _bNow.tasks_head_sha256 || latestBeforeArchive.spec_baseline.anchor_sha256 !== _bNow.anchor_sha256) failMicro('micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）')
+      } else if (latestBeforeArchive.doc_protocol === 'v3') {
         const fail = (msg) => {
           console.error(`❌ 归档守卫阻断（${msg}）——未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
           reportMidFail('archive')
@@ -4488,10 +4974,27 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (process.env.SILLYSPEC_TEST_FAULT_INJECT === 'receipt-write-eperm') {
           const eInj = new Error('注入：收据写入 EPERM'); eInj.code = 'EPERM'; throw eInj
         }
+        const _stReceipt = (() => { try { return readFlowState(changeDir) || {} } catch { return {} } })()
         writeFileSync(receiptPath, renderVerifyReceipt({
           change, baseline: st.baseline_commit, head: typeof headNow === 'string' ? headNow.trim() : null,
           gateSummary: gateSummaryText, review: reviewOutcome, traceCount, patchMeta,
           reviewEvidenceSha256: confirmedReviewEvidence?.sha256 ?? null,
+          verifyPlan: _stReceipt.verify_plan || null,
+          substepTimings: _stReceipt.substep_timings || null,
+          micro: _stReceipt.mode === 'micro' ? {
+            anchor: _stReceipt.micro_anchor || null,
+            diffstat: (() => {
+              try {
+                const t = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8')).totals
+                if (t && typeof t.files === 'number') return `${t.files} 文件 +${t.additions ?? 0}/-${t.deletions ?? 0}`
+              } catch { /* 无冻结件 */ }
+              return null
+            })(),
+            diffClip: null,
+            riskNote: _stReceipt.risk_recheck
+              ? `风险复核已记录（见 flow-state risk_recheck）${_stReceipt.risk_recheck.scope_declared === false ? '；范围未声明（advisory）' : ''}`
+              : '—',
+          } : null,
           generatedAt: new Date().toISOString(),
         }))
         console.log('🧾 收口回执已合成：close-receipt.md（随归档留档）')
@@ -4862,6 +5365,38 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     console.error(`   （拒绝后派生授权须显式再确认——2026-10-12-approve-channel-attest）`)
     process.exit(2)
   }
+  // micro 审批分支（2026-12-21-micro-spec-core D-027@v1）：无 design.md——不读该文件，以 tasks.md +
+  // micro_anchor 写对象基线；记 approval.channel=confirm，封闭集 spec_approved_channel 不扩值（恒 user-confirmed）。
+  if (st.mode === 'micro') {
+    let approvedBy = by
+    if (!approvedBy) {
+      try {
+        const { resolveSessionIdentity } = await import('./progress.js')
+        approvedBy = (resolveSessionIdentity({ cwd }) || {}).session || 'user'
+      } catch { approvedBy = 'user' }
+    }
+    const at = new Date().toISOString()
+    const tasksPath = join(changeDir, 'tasks.md')
+    if (!existsSync(tasksPath)) {
+      console.error(`❌ micro 变更缺 tasks.md——先 sillyspec flow start --micro --change ${change} 起草`)
+      process.exit(1)
+    }
+    const tasksMd = readFileSync(tasksPath, 'utf8')
+    const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+    const baseline = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: approvedBy, source: 'approve' })
+    const patch = {
+      spec_approved: true, spec_approved_at: at, spec_approved_by: approvedBy,
+      spec_approved_channel: 'user-confirmed',
+      spec_baseline: baseline,
+      spec_baseline_drift: false,
+      approval: { channel: 'confirm', by: approvedBy, at },
+    }
+    if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
+    writeFlowState(changeDir, patch)
+    console.log(`✅ spec 断点已批准（micro · change=${change}）`)
+    console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：confirm（approval.channel；封闭集 spec_approved_channel=user-confirmed）`)
+    return
+  }
   // 批准前文档完整性校验（2026-10-19-approve-gate-tick-nudge FR-01/02）：批准=有内容的机器
   // 事实（批时文档必齐）。复用 done 门同源校验（verifyFlowDrafts 双轨）；repair:false——批准
   // 面只读，不做 design 问题行自动回填（写盘修复属 done 面）。诚实边界：本门证明「答在批前」，
@@ -5130,6 +5665,12 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     return i !== -1 && i + 1 < rest.length ? rest[i + 1] : null
   }
   const hasFlag = (name) => rest.includes(name)
+  // 可重复 flag 取值（2026-12-21-micro-spec-core：flow done --verify 可多次）——按出现序全量收集
+  const getAllFlags = (name) => {
+    const out = []
+    for (let i = 0; i < rest.length - 1; i++) if (rest[i] === name) out.push(rest[i + 1])
+    return out
+  }
   // 未知 flag 提示（2026-11-29-flow-robustness）：cmdFlow 用 getFlag/hasFlag 取已知 flag，此前
   // 拼错 flag（如 --turboo）被静默忽略、按非预期形态执行。此处按已知 flag 并集打可见 warning——
   // 与 run/push 的 exit 2 有意区分（flow flag 形态多、随版本演进，漏登记会硬拦正常用法；
@@ -5143,6 +5684,10 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--freeze-dirty', '--refreeze', '--by', '--help', '-h',
       // 2026-11-29-flow-entry-table-acceptance：契约签收 + 验收三态 + 证据
       '--accept-contract-drift', '--acceptance', '--evidence',
+      // 2026-12-21-micro-spec-core：ad-hoc 临时验证项（可多次；仅 flow done --verify 进入）
+      '--verify',
+      // 2026-12-21-micro-spec-core：micro 极简变更入口参数（健康）与自动命名
+      '--micro', '--scope', '--approach', '--risk', '--check', '--authorized', '--auto-name',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {
@@ -5195,7 +5740,21 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     } catch { /* best-effort：登记失败不影响 flow 协议面 */ }
   }
   if (sub === 'start') {
-    const change = getFlag('--change') || `${new Date().toISOString().slice(0, 10)}-flow-${Math.random().toString(16).slice(2, 6)}`
+    const isMicro = hasFlag('--micro')
+    const autoName = hasFlag('--auto-name')
+    let change = getFlag('--change')
+    if (!change) {
+      if (isMicro) {
+        if (!autoName) {
+          console.error(`❌ flow start --micro 未传 --change 且未带 --auto-name——显式命名（如 ${new Date().toISOString().slice(0, 10)}-micro-<简述>）或带 --auto-name 自动命名 <YYYY-MM-DD>-micro-<4字节hex>`)
+          process.exit(2)
+        }
+        change = `${new Date().toISOString().slice(0, 10)}-micro-${randomUUID().replace(/-/g, '').slice(0, 8)}`
+        console.log(`🏷️ --auto-name 自动命名：${change}`)
+      } else {
+        change = `${new Date().toISOString().slice(0, 10)}-flow-${Math.random().toString(16).slice(2, 6)}`
+      }
+    }
     validateChangeName(change)
     // 变更名日期前缀门禁（对齐 run/command.js 净新建门与 change-rename 门，brainstorm step6
     // 规则 CLI 化）：轻量道此前无此门，roadmap-copy-purge 实证无前缀名被照单物化入档，打乱
@@ -5227,6 +5786,14 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       prestageAck: hasFlag('--no-prestage'),
       turbo: hasFlag('--turbo'),
       docProtocol: getFlag('--doc-protocol'),
+      // 2026-12-21-micro-spec-core：micro 极简变更入口参数
+      micro: isMicro,
+      scope: getFlag('--scope'),
+      approach: getFlag('--approach'),
+      risk: getFlag('--risk'),
+      checks: getAllFlags('--check'),
+      verifyCmds: getAllFlags('--verify'),
+      authorized: getFlag('--authorized'),
       // 2026-11-30-runtime-root-passthrough：start 曾丢弃 --runtime-root，ledger 落 specBase 而
       // done/verify-drafts 从 X 读 → 校验降级。全链同源透传。
       runtimeRootOpt,
@@ -5458,7 +6025,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
           ? acceptanceRaw
           : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap') })
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), verifyCmds: getAllFlags('--verify') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；

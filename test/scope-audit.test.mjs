@@ -27,7 +27,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { computeChangeScopeAudit, renderScopeAuditTable, getFileDiff, buildFrozenPatch, collectNumstatByPath } from '../src/scope-audit.js'
+import { computeChangeScopeAudit, renderScopeAuditTable, getFileDiff, buildFrozenPatch, collectNumstatByPath, parseDiffGitHeaderPaths, parseDiffMetaPath, filterPatchForFiles } from '../src/scope-audit.js'
 
 /** git 调用：数组参数不经 shell（Windows 路径安全），stdio pipe 吞输出 */
 function sh(cwd, args) {
@@ -1537,4 +1537,80 @@ test('改进点 3：退栈排除的 planned(NEW:) 文件标 suspectedForeignDone
       assert.ok(!row2.suspectedForeignDone, '真未动（无退栈/无写盘）→ 无 suspectedForeignDone')
     } finally { cleanup(d2) }
   } finally { cleanup(d) }
+})
+
+// ── r4 返修（2026-12-23，D-044@v1）：diff 段头/元行路径解析与段过滤边界 ──────────
+// QA gap1：引号分支须解 git C-quote 八进制（\NNN 字节聚合 UTF-8）；
+// QA gap2：含空格 rename 的裸段头歧义由 ---/+++ 元行接管权威。
+
+test('r4 单元：parseDiffGitHeaderPaths 三级判定（对称/引号八进制/不对称/CRLF/非段头）', () => {
+  // ② 对称：路径含 " b/"（r4 P0 实案形态）
+  assert.deepEqual(parseDiffGitHeaderPaths('diff --git a/src/模块 b/示例.js b/src/模块 b/示例.js'), { old: 'src/模块 b/示例.js', new: 'src/模块 b/示例.js' })
+  // ① 引号 + 八进制 C-quote（\346\250\241 = 模）：unquoteGitPath 聚合 UTF-8 解码
+  assert.deepEqual(parseDiffGitHeaderPaths('diff --git "a/src/\\346\\250\\241 b/x.js" "b/src/\\346\\250\\241 b/x.js"'), { old: 'src/模 b/x.js', new: 'src/模 b/x.js' })
+  // ① 引号 + 标准转义
+  assert.deepEqual(parseDiffGitHeaderPaths('diff --git "a/x\\ty.js" "b/x\\ty.js"'), { old: 'x\ty.js', new: 'x\ty.js' })
+  // ③ 裸不对称（无空格 rename）
+  assert.deepEqual(parseDiffGitHeaderPaths('diff --git a/old.js b/new.js'), { old: 'old.js', new: 'new.js' })
+  // CRLF 剥离
+  assert.deepEqual(parseDiffGitHeaderPaths('diff --git a/z.js b/z.js\r'), { old: 'z.js', new: 'z.js' })
+  // 非段头/空值
+  assert.equal(parseDiffGitHeaderPaths('+++ b/x.js'), null)
+  assert.equal(parseDiffGitHeaderPaths(''), null)
+})
+
+test('r4 单元：parseDiffMetaPath 元行权威（TAB 终止/时间戳/dev/null/引号/CRLF）', () => {
+  assert.equal(parseDiffMetaPath('+++ b/src/模块 b/示例.js\t2026-12-23 10:00:00 +0800', '+++ '), 'src/模块 b/示例.js')
+  assert.equal(parseDiffMetaPath('--- a/x.js\t', '--- '), 'x.js')
+  assert.equal(parseDiffMetaPath('+++ /dev/null', '+++ '), null)
+  assert.equal(parseDiffMetaPath('+++ "b/\\346\\250\\241.js"', '+++ '), '模.js')
+  assert.equal(parseDiffMetaPath('+++ b/q.js\r', '+++ '), 'q.js')
+  assert.equal(parseDiffMetaPath('--- a/y.js', '+++ '), null)
+})
+
+test('r4 单元：filterPatchForFiles 段路径权威链（含空格 rename 走 +++ 元行；删除/binary 回退段头）', () => {
+  const patch = [
+    'diff --git a/dir b/old.js b/dir b/new.js', // 裸不对称含空格：段头歧义
+    'similarity index 90%',
+    '--- a/dir b/old.js\t',
+    '+++ b/dir b/new.js\t',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+    'diff --git a/del.js b/del.js', // 删除：+++ /dev/null，段头对称回退
+    'deleted file mode 100644',
+    '--- a/del.js\t',
+    '+++ /dev/null\t',
+    '@@ -1 +0,0 @@',
+    '-gone',
+    'diff --git a/bin.dat b/bin.dat', // binary：无元行，段头回退
+    'Binary files a/bin.dat and b/bin.dat differ',
+    'diff --git a/other.js b/other.js',
+    '--- a/other.js\t',
+    '+++ b/other.js\t',
+    '@@ -1 +1 @@',
+    '+x',
+  ].join('\n')
+  const out = filterPatchForFiles(patch, new Set(['dir b/new.js', 'del.js', 'bin.dat']))
+  assert.match(out, /\+new/, '含空格 rename 段由 +++ 元行权威命中')
+  assert.match(out, /-gone/, '删除段由对称段头回退命中')
+  assert.match(out, /Binary files/, 'binary 段由段头回退命中')
+  assert.doesNotMatch(out, /\+x/, '集合外段被过滤')
+})
+
+test('r4 单元：纯 rename 段（无 ---/+++ 元行）含空格路径由 rename to 行权威命中（S3 轮 2 R1 收尾）', () => {
+  const patch = [
+    'diff --git a/dir b/old name.js b/dir b/new name.js', // 纯 rename：无元行，段头歧义
+    'similarity index 100%',
+    'rename from dir b/old name.js',
+    'rename to dir b/new name.js',
+    'diff --git a/keep.js b/keep.js',
+    '--- a/keep.js\t',
+    '+++ b/keep.js\t',
+    '@@ -1 +1 @@',
+    '+k',
+  ].join('\n')
+  const out = filterPatchForFiles(patch, new Set(['dir b/new name.js']))
+  assert.match(out, /rename to dir b\/new name\.js/, '纯 rename 段由 rename to 行权威命中')
+  assert.doesNotMatch(out, /\+k/, '集合外段被过滤')
 })

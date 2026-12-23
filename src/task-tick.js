@@ -23,6 +23,7 @@ import { runtimeStatePath } from './runtime-paths.js'
 import { fenceScan } from './md-fence.js'
 import { join } from 'node:path'
 import { dirtyGapEntries, ownedWorkingFiles, resolveChangeOwnership } from './change-ownership.js'
+import { readFlowState } from './flow-state.js'
 
 /** 任务行（宽容缩进/星号有序标记，与哨兵判集行锚同口径 + 缩进容差）。 */
 const TASK_ROW_RE = /^(\s*[-*] \[)( |x|X)(\] task-(\d+):)(.*)$/
@@ -229,6 +230,14 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     }
     process.exit(2)
   }
+  // micro 极简变更：任务勾选由 flow done 验证通过后自动完成（2026-12-21-micro-spec-core FR-04）——task tick 拒绝
+  try {
+    const _st = readFlowState(join(changesRoot, changeName))
+    if (_st && _st.mode === 'micro') {
+      console.error(`❌ 变更 ${changeName} 为 micro 极简变更（mode: micro）——任务勾选由 flow done 验证通过后自动完成，task tick 拒绝`)
+      process.exit(2)
+    }
+  } catch { /* 读态失败按常规处理 */ }
   const r = tickTasksMd({ tasksMd: readFileSync(tasksPath, 'utf8'), taskId })
   if (r.unclosedFence) {
     console.warn(`⚠️ tasks.md 存在未闭合代码围栏（第 ${r.unclosedFenceLine} 行起）——围栏内任务行不计入任务集（检查围栏开合）`)

@@ -62,6 +62,21 @@ import { verifyDeliveriesDisposed } from '../master-branch-ops.js'
 import { inspectChildren, collectRelationConflicts, checkJointReportRefs, preservedQaPathFor, validateJointRecord, verifyParentQaCurrent, childEvidenceCoverage, resolveCurrentExecuteQa } from '../master-status.js'
 
 /**
+ * micro 极简变更子包归档证据（2026-12-21-micro-spec-core）：归档 flow-state mode: micro 时，
+ * 交付证据 = tasks.md + close-receipt.md（+ flow-state / change-patch），无三件规格文档。
+ * 返回 { isMicro, issues }（纯读；非 micro 恒 { isMicro: false, issues: [] }）。
+ */
+export function inspectMicroChildArchiveEvidence({ baseDir } = {}) {
+  let stText = ''
+  try { stText = readFileSync(join(baseDir, 'flow-state.yaml'), 'utf8') } catch { return { isMicro: false, issues: [] } }
+  const isMicro = /^mode:\s*micro\s*$/m.test(stText)
+  if (!isMicro) return { isMicro: false, issues: [] }
+  const issues = []
+  if (!existsSync(join(baseDir, 'tasks.md'))) issues.push('child_evidence_missing:tasks.md')
+  return { isMicro, issues }
+}
+
+/**
  * 清洗项目名：只保留 ASCII 字母/数字/横线/下划线/点，过滤中文和特殊字符。
  * - 必须含至少一个字母（拒绝纯数字 "0"/"7"/"07"，避免脏项目名落盘 projects/）
  * - 长度必须 ≥ 2（拒绝单字符 "a"/"0"）
@@ -1377,10 +1392,15 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
         })()
         // 交付证据核验：轻量须 close-receipt.md + change-patch.json；完整须四件套 + execute QA review 依据
         const evIssues = []
+        // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：无三件规格文档——证据核验接受
+        // tasks.md + close-receipt.md（+ flow-state / change-patch）；不补三件；蒸馏口径由 distill 子步自带容错。
+        const _microEv = inspectMicroChildArchiveEvidence({ baseDir })
+        const _isMicroChild = _microEv.isMicro
         if (!laneFull) {
           if (!existsSync(join(baseDir, 'flow-state.yaml'))) evIssues.push('child_evidence_missing:flow-state.yaml')
           if (!existsSync(join(baseDir, 'close-receipt.md'))) evIssues.push('child_evidence_missing:close-receipt.md')
           if (!existsSync(join(baseDir, 'change-patch.json'))) evIssues.push('child_evidence_missing:change-patch.json')
+          evIssues.push(..._microEv.issues)
         } else {
           for (const f of ['design.md', 'requirements.md', 'tasks.md']) if (!existsSync(join(baseDir, f))) evIssues.push(`child_evidence_missing:${f}`)
           const qaMarker = join(specBase, '.runtime', 'state', `current-stage-review-run-id-execute-${changeName}`)

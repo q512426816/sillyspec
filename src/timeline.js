@@ -151,6 +151,57 @@ function fmtDur(ms) {
 }
 
 /**
+ * 展示层 task-done 合并（父包 D-010@v1 / 2026-12-21-micro-spec-core）：同窗口（≤5s）同跳
+ * task-done 按 source 优先合并为一行——窗口簇内存在 task-tick 精确事件则保留首条精确事件，
+ * 否则保留最早一条；簇内其余事件剔除。非 task-done 事件原样保留。
+ */
+export function mergeTaskDoneEvents(events, windowMs = 5000) {
+  const list = Array.isArray(events) ? events : [];
+  const drop = new Set();
+  const groups = new Map();
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!e || e.kind !== 'task-done') continue;
+    const k = String(e.detail || '');
+    const arr = groups.get(k) || [];
+    arr.push(i);
+    groups.set(k, arr);
+  }
+  for (const arr of groups.values()) {
+    if (arr.length < 2) continue;
+    const sorted = [...arr].sort((a, b) => (Number(list[a].ts) || 0) - (Number(list[b].ts) || 0));
+    let cluster = [];
+    let clusterStart = null;
+    const flush = () => {
+      if (cluster.length > 1) {
+        // 按 source 优先合并：簇内存在 task-tick 精确事件才合并（保留首条精确事件，剔除其余）；
+        // 全为无 source 采样重复（旧观测双拍）不合并——保留既有断裂注语义（watcher-timeline 测试锚）。
+        const precise = cluster.find((i) => list[i].source === 'task-tick');
+        if (precise != null) {
+          for (const i of cluster) if (i !== precise) drop.add(i);
+        }
+      }
+      cluster = [];
+      clusterStart = null;
+    };
+    for (const i of sorted) {
+      const ts = Number(list[i].ts) || 0;
+      if (clusterStart == null || ts - clusterStart <= windowMs) {
+        if (clusterStart == null) clusterStart = ts;
+        cluster.push(i);
+      } else {
+        flush();
+        clusterStart = ts;
+        cluster.push(i);
+      }
+    }
+    flush();
+  }
+  if (drop.size === 0) return list;
+  return list.filter((_, i) => !drop.has(i));
+}
+
+/**
  * 合成渲染（纯函数，接线层 console.log）。
  * @param {object} args
  * @param {string} args.change 变更名
@@ -164,17 +215,19 @@ function fmtDur(ms) {
  */
 export function renderTimeline({ change, events, tasks, anchors, birthTs, tier, tickLog = null }) {
   const L = [];
+  // 展示层 task-done 合并（父包 D-010@v1）：同窗口（≤5s）同跳按 source 优先合并为一行
+  const mergedEvents = mergeTaskDoneEvents(events || []);
   L.push(`📅 ${change} — 合成时间线（${tier || 'tier 未知'}｜事件流 × tasks.md × git 提交锚）`);
   L.push('');
   L.push('── 事件时间轴 ──');
   if (birthTs != null) L.push(`${fmtHMS(birthTs)}  🁢 变更诞生（工件 frontmatter created_at）`);
-  if (!events || events.length === 0) L.push('（无事件——watcher 未观测到活动）');
-  for (const e of events || []) L.push(eventRow(e, anchors));
+  if (mergedEvents.length === 0) L.push('（无事件——watcher 未观测到活动）');
+  for (const e of mergedEvents) L.push(eventRow(e, anchors));
 
   if (tasks) {
     L.push('');
     L.push('── 任务面（勾选时刻：精确=task tick 侧车留痕｜≈=事件流顺序推断｜tasks.md 描述行 × 提交锚）──');
-    const { times, broken } = inferFlipTimes(events, tasks.length);
+    const { times, broken } = inferFlipTimes(mergedEvents, tasks.length);
     const tickMap = new Map((tickLog || []).map((r) => [String(r && r.task), Number(r && r.ts)]));
     // 断裂注按需打（2026-10-14-timeline-ticktime-anchor-scope）：侧车已覆盖全部已勾位时推断层
     // 与展示无关——watcher 重复采样（0→1 双拍）也会撞断游标，此时打断裂注是误导噪音。
@@ -197,12 +250,12 @@ export function renderTimeline({ change, events, tasks, anchors, birthTs, tier, 
     L.push('── 任务面缺失（change 目录无 tasks.md——活跃/归档双路径均未命中）──');
   }
 
-  const evN = (events || []).length;
+  const evN = mergedEvents.length;
   const commits = anchors.length;
-  const lastTs = evN > 0 ? events[events.length - 1].ts : birthTs;
+  const lastTs = evN > 0 ? mergedEvents[mergedEvents.length - 1].ts : birthTs;
   const wall = birthTs != null && lastTs != null ? Math.max(0, lastTs - birthTs) : null;
   const done = tasks ? tasks.filter((t) => t.checked).length : null;
-  const stages = aggregateStageTiming(events || []);
+  const stages = aggregateStageTiming(mergedEvents);
   L.push('');
   L.push(`墙钟：${wall != null ? fmtDur(wall) : '未知'}｜事件 ${evN} 条｜提交 ${commits}｜${tasks ? `任务 ${done}/${tasks.length} 勾选` : '任务面缺失'}`);
   if (stages.length > 0) {

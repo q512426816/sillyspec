@@ -441,7 +441,7 @@ export function mergeGateFiles(audited, declared) {
   return out
 }
 
-export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false }) {
+export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, precomputedRoles = null }) {
   if (process.env.SILLYSPEC_QUICK_TEST_GATE === 'skip') {
     return { action: 'skip', failed: [], reason: 'SILLYSPEC_QUICK_TEST_GATE=skip 显式跳过（审计留痕）', test: null, lint: null, metrics: null, metricsRoutes: null }
   }
@@ -529,6 +529,13 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   let metrics = null
   let metricsRoutes = null
   try {
+    // 调用方已通过统一验证计划执行（或确实跳过）inferred test/lint 角色时，经 precomputedRoles
+    // 注入真实结果——避免合入 named/ad-hoc 的同一命令被 gate 重复执行；metrics / 路由等侧门照常实测。
+    const _preTest = precomputedRoles && typeof precomputedRoles === 'object' ? precomputedRoles.test : null
+    const _preLint = precomputedRoles && typeof precomputedRoles === 'object' ? precomputedRoles.lint : null
+    if (_preTest) {
+      test = normalizePrecomputedRole(_preTest)
+    } else {
     // ── P2 三键账本（D-001@v1，batch3 task-01）：同码同环境免重跑（fail-closed——无记录/
     //    键不等/分量不可得=真跑，行为不变）。quick 会话名 per-change 天然隔离账本文件。──
     let testLedgerReuse = null
@@ -576,6 +583,10 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         })
       } catch { /* 记账异常不影响门禁（下次仍真跑） */ }
     }
+    }
+    if (_preLint) {
+      lint = normalizePrecomputedRole(_preLint)
+    } else {
     lint = runVerifyLintCheck({ cwd: gateCwd, specBase: gateSpecBase, timeoutMs: snapshot ? 5 * 60 * 1000 : undefined })
     // 快照 lint 超时回退主仓（2026-09-12 dogfood 两连实证：junction I/O 病态慢，3min/5min 均被
     // 超时杀——主仓 60~110s 正常。按用户建议「自动回退」而非假败/advisory：主仓复跑保硬门，
@@ -583,6 +594,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
     if (snapshot && lint.status === 'failed' && /超时/.test(String(lint.reason || ''))) {
       console.warn('⚠️ 快照 lint 超时（node_modules junction I/O 慢）→ 主仓复跑 lint（并行噪声可能混入——失败先做归属鉴定）')
       lint = runVerifyLintCheck({ cwd, specBase })
+    }
     }
     // ── 收口指标门（2026-10-29-open-metrics-gate task-03，ub-mode「确定性质量门」采纳）：
     //    commands.metrics 配置才执行，lint 同款隔离快照口径 + 超时回退主仓；非零退出计入
@@ -762,6 +774,117 @@ function copySnapshotVerifyRuns(fromSpecBase, toSpecBase) {
   }
   if (copied > 0) console.warn(`📎 快照实测证据已回拷主仓：${copied} 个 verify-runs 目录（排障读主仓 .runtime 即可）`)
   return copied
+}
+
+/** 已由统一验证计划执行/跳过的角色结果 → runQuickTestLintGate 的 test/lint 记录形态。 */
+function normalizePrecomputedRole(role) {
+  const r = role && typeof role === 'object' ? role : {}
+  const status = ['passed', 'failed', 'skipped'].includes(r.status) ? r.status : 'skipped'
+  return {
+    ...(typeof r.command === 'string' && r.command ? { command: r.command } : {}),
+    status,
+    exitCode: status === 'passed' ? (typeof r.exitCode === 'number' ? r.exitCode : 0) : (status === 'failed' ? (typeof r.exitCode === 'number' ? r.exitCode : 1) : null),
+    durationMs: typeof r.durationMs === 'number' ? r.durationMs : 0,
+    outputTail: typeof r.outputTail === 'string' ? r.outputTail : null,
+    reason: typeof r.reason === 'string' ? r.reason : null,
+    ...(r.resultPath ? { resultPath: r.resultPath } : {}),
+  }
+}
+
+/**
+ * 统一验证计划 inferred 项 runner 适配器（2026-12-21-micro-spec-core D-022@v1）：包装
+ * runQuickTestLintGate 一次调用，按项（test / lint）映射为 runVerifyPlan 的 runner 契约
+ * （{ exitCode, output, durationMs, logPath? }）。**只做结果映射**——内部动态子集推断 /
+ * 隔离快照 / 哨兵语义不变；同一计划的 test 与 lint 两项共用一次底层调用（缓存 promise）。
+ * impl 可注入供单测（默认 runQuickTestLintGate）；onGate 供调用方取回原始 gate 对象
+ * （flow.js 的 gate_summary/fail 细渲染复用同一份实测结果，不重跑）。
+ */
+export function verifyPlanRunnerAdapter({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, impl = null, onGate = null, precomputedRolesFor = null } = {}) {
+  let pending = null
+  const run = typeof impl === 'function' ? impl : runQuickTestLintGate
+  const invokeGate = (precomputedRoles = null) => {
+    if (!pending) {
+      const opts = { cwd, specBase, changedFiles, declaredFiles, changeName, skipSentinel }
+      if (precomputedRoles && typeof precomputedRoles === 'object') opts.precomputedRoles = precomputedRoles
+      pending = Promise.resolve().then(() => run(opts))
+    }
+    return pending
+  }
+  const notifyGate = (gate) => {
+    if (typeof onGate === 'function') {
+      try { onGate(gate) } catch { /* 观测回调异常不影响结果映射 */ }
+    }
+  }
+  const runner = async (item, ctx = {}) => {
+    let gate
+    let roles = null
+    if (typeof precomputedRolesFor === 'function') {
+      try {
+        roles = precomputedRolesFor({
+          item,
+          evidence: Array.isArray(ctx && ctx.evidence) ? ctx.evidence : [],
+        }) || null
+      } catch { roles = null }
+    }
+    try {
+      gate = await invokeGate(roles)
+    } catch (e) {
+      return { exitCode: 1, status: 'failed', output: String((e && e.message) || e), durationMs: 0 }
+    }
+    notifyGate(gate)
+    const name = String((item && item.name) || '');
+    const rec = name === 'lint' ? (gate && gate.lint) : (name === 'test' ? (gate && gate.test) : null);
+    const itemCmd = item && typeof item.command === 'string' ? item.command.trim() : '';
+    // 实际执行命令：计划已解析的真实命令优先；未解析占位（inferred:*）才回退 gate rec.command
+    const commandOut = itemCmd && !/^inferred:/.test(itemCmd) ? itemCmd : (rec && typeof rec.command === 'string' && rec.command.trim() ? rec.command : null);
+    if (!rec) {
+      if (gate && gate.action === 'skip') {
+        return { exitCode: null, status: 'skipped', output: String(gate.reason || 'skip'), durationMs: 0, ...(commandOut ? { command: commandOut } : {}) };
+      }
+      return { exitCode: 1, status: 'failed', output: String((gate && (gate.reason || gate.message)) || '无对应实测记录'), durationMs: 0 };
+    }
+    // P0-1：保留真实执行状态——skipped 不得映射为 executed（exitCode 0 + executed 假绿）
+    const recStatus = rec.status
+    let mappedStatus
+    if (recStatus === 'passed' || recStatus === 'executed') mappedStatus = 'executed'
+    else if (recStatus === 'skipped') mappedStatus = 'skipped'
+    else mappedStatus = 'failed'
+    const exitCode = mappedStatus === 'executed'
+      ? (typeof rec.exitCode === 'number' ? rec.exitCode : 0)
+      : (mappedStatus === 'skipped' ? null : (typeof rec.exitCode === 'number' ? rec.exitCode : 1))
+    const output = `${rec.outputTail || ''}\n${rec.reason || ''}`.trim();
+    return {
+      exitCode,
+      status: mappedStatus,
+      output,
+      ...(commandOut ? { command: commandOut } : {}),
+      ...(rec.reason ? { reason: String(rec.reason) } : {}),
+      durationMs: typeof rec.durationMs === 'number' ? rec.durationMs : 0,
+      ...(rec.resultPath ? { logPath: rec.resultPath } : {}),
+    };
+  }
+  /**
+   * P0-3 / task-02 返修：零 runner 调用（inferred 全 skipped 或合入 named/ad-hoc shell）时
+   * 仍确保底层 gate 执行（metrics / 路由等侧门不得静默跳过）；precomputedRoles 透传已由
+   * 统一验证计划执行/跳过的 test/lint 结果，避免同命令重复执行。底层调用共用 pending 缓存。
+   */
+  runner.ensureGate = async ({ precomputedRoles = null } = {}) => {
+    try {
+      const gate = await invokeGate(precomputedRoles)
+      notifyGate(gate)
+      return gate
+    } catch (e) {
+      const reason = String((e && e.message) || e)
+      const failedGate = {
+        action: 'fail', failed: ['gate'], reason: `验证门执行异常：${reason}`,
+        test: { status: 'failed', exitCode: 1, durationMs: 0, outputTail: null, reason },
+        lint: null, metrics: null, metricsRoutes: null,
+      }
+      notifyGate(failedGate)
+      return failedGate
+    }
+  }
+  return runner
 }
 
 /**

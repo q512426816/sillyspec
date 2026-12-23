@@ -27,13 +27,15 @@
  *      刻意区分）。指纹已含 commands 段原文——配置 smoke 前后指纹自动变化，代码未变不重跑。
  */
 import { createHash } from 'node:crypto'
+import yaml from 'js-yaml'
 import { runtimeStatePath } from '../runtime-paths.js'
 import { execSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { writeAtomicSync } from '../fs-atomic.js'
 import { gitQuiet } from '../git-helper.js'
-import { resolveRuntimeRoot, parsePorcelainPath } from './shared.js'
+import { readGitStatusZ, readGitNameOnlyZ } from '../git-helper.js'
+import { resolveRuntimeRoot } from './shared.js'
 import { computeEnvProfile, computeTestFaceDigest } from './test-ledger.js'
 import { resolveChangeRisk, extractExplicitRiskLevel } from '../change-risk-profile.js'
 import { loadBlastDeclarationsAllProjects } from '../blast-surface.js'
@@ -56,11 +58,9 @@ export function qualityScanRecordPath(specBase, changeName) {
 // 面同样豁免（两处口径互称同源已久，统一是收敛不是语义翻转）。
 import { isNonCodePath, computeCodeTreeKey } from './code-face-key.js'
 
-function porcelainCodeLines(porcelain) {
-  return String(porcelain || '')
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => (l.slice(3) || '').replace(/^"|"$/g, '').replace(/\\/g, '/'))
+function porcelainCodePaths(entries) {
+  return (Array.isArray(entries) ? entries : [])
+    .map((e) => (e && typeof e.path === 'string' ? e.path : ''))
     .filter((p) => p && !isNonCodePath(p))
     .sort()
 }
@@ -84,15 +84,24 @@ export function computeQualityScanFingerprint({ cwd, specBase }) {
       }
       const ts = lines.find((l) => /^test_strategy:/.test(l))
       if (ts) configText += '\n' + ts.trim()
+      // checks 段体并入指纹（2026-12-21-micro-spec-core D-026@v1 / Design Grill B-01）：段缺席时
+      // 哈希输入逐字不变（既有指纹记录值不变、复用不失效）；段在场才并入——新增 / 修改 checks
+      // 即失配重跑，passed 幂等闸不再静默跳过 named 显式验证项。
+      const cs = lines.findIndex((l) => /^checks:/.test(l))
+      if (cs !== -1) {
+        const cbody = [lines[cs]]
+        for (let i = cs + 1; i < lines.length && !/^\S/.test(lines[i]); i++) cbody.push(lines[i])
+        configText += '\n' + cbody.join('\n')
+      }
     }
   } catch { /* 读不到按空配置面处理 */ }
   // 2026-10-09-verify-reuse-friction（D-002@v1）：HEAD 分量替换为代码树内容键（ls-tree 过滤
   // 哈希，见 code-face-key.js）——纯文档提交不再击穿，代码提交必击穿；git 不可用 → null
   // （fail-closed：复用窗口关闭，语义与原 HEAD 不可用同向）。
   const treeKey = computeCodeTreeKey({ cwd })
-  const porcelain = gitQuiet(cwd, ['status', '--porcelain'])
-  if (treeKey === null || porcelain === null) return null
-  const codeLines = porcelainCodeLines(porcelain)
+  const entries = readGitStatusZ(cwd)
+  if (treeKey === null || entries === null) return null
+  const codeLines = porcelainCodePaths(entries)
   return createHash('sha256')
     .update([configText, treeKey, codeLines.join('|')].join('\n---\n'))
     .digest('hex')
@@ -237,9 +246,9 @@ export function computeRerunSignature({ cwd, specBase, dedupKey = null, env = pr
 export function computeQualityScanDirtyContentKey({ cwd }) {
   // trim:false 保 porcelain 行首状态位（git() 缺省 trim 会吃掉首行前导空格，` M x` → `M x`，
   // slice(3) 路径错位恒读不到文件——实证：fixture 单文件脏集 digest 恒 <unreadable>）
-  const porcelain = gitQuiet(cwd, ['status', '--porcelain'], { trim: false })
-  if (porcelain === null) return null
-  const paths = porcelainCodeLines(porcelain)
+  const entries = readGitStatusZ(cwd)
+  if (entries === null) return null
+  const paths = porcelainCodePaths(entries)
   const parts = []
   for (const p of paths) {
     let digest = '<unreadable>'
@@ -409,8 +418,8 @@ async function renderVerifyTestAttribution({ cwd, changeName, specBase, runtimeR
     const { collectForeignDeclaredFiles } = await import('../foreign-declared.js')
     const foreignMap = collectForeignDeclaredFiles(cwd, changeName, { specBase, runtimeRoot })
     // dirty 集提前算好：归因提示①（他者在途）与②（生成产物旧基线）共用
-    const dirty = (gitQuiet(cwd, ['diff', '--name-only', 'HEAD']) || '')
-      .split('\n').filter(Boolean).map((f) => f.replace(/\\/g, '/'))
+    const dirty = (readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', 'HEAD']) || [])
+      .filter(Boolean).map((f) => f.replace(/\\/g, '/'))
     const dirtySet = new Set(dirty)
     if (foreignMap.size > 0) {
       const hitForeign = dirty.filter((f) => foreignMap.has(f))
@@ -642,9 +651,9 @@ function renderSmokeReport(s) {
  * 脏文件时，明示实测判定面含并行 WIP——第三撞根因是「静默 fallback 看不出走了哪个口径」。 */
 function warnIfMainRepoDirtyForGate(cwd) {
   try {
-    const st = gitQuiet(cwd, ['status', '--porcelain'])
-    if (!st) return
-    const dirty = st.split('\n').map(l => parsePorcelainPath(l)).filter(p => p && !p.startsWith('.sillyspec/'))
+    const entries = readGitStatusZ(cwd)
+    if (!entries) return
+    const dirty = entries.map(e => e.path).filter(p => p && !p.startsWith('.sillyspec/'))
     if (dirty.length > 0) {
       console.warn(`⚠️ 本次实测未走隔离快照（基建不可用/变更文件集为空），判定面 = main 工作区——当前存在 ${dirty.length} 个非 .sillyspec 脏文件（${dirty.slice(0, 3).join('、')}${dirty.length > 3 ? ' 等' : ''}），并行会话 WIP 可能影响判定；失败时先做污染归属鉴定再修。`)
     }
@@ -656,6 +665,42 @@ function warnIfMainRepoDirtyForGate(cwd) {
  * 失败（test failed / lint 硬门档 failed）打印归因提示后 throw——步骤不推进，agent 修复后
  * `run archive` 复入本步重新实测（指纹随代码修复失配，--done 不会复用旧失败结果）。
  */
+/** local.yaml checks 段读取（缺省/坏配置按空对象——未配置=零行为变化）。 */
+function readChecksConfigLocal(specBase) {
+  try {
+    const p = join(specBase, 'local.yaml')
+    if (!existsSync(p)) return {}
+    const doc = yaml.load(readFileSync(p, 'utf8'))
+    const c = doc && typeof doc === 'object' ? doc.checks : null
+    return c && typeof c === 'object' && !Array.isArray(c) ? c : {}
+  } catch { return {} }
+}
+
+/**
+ * archive 首步门既有内联实测序列（2026-12-21-micro-spec-core D-026@v1）：test 实测 + 伪影分诊
+ * 回主仓对照 + lint 实测 + 快照 lint 超时回退主仓——抽为同文件局部函数（行为逐字保持），
+ * checks 适配器消费该序列结果（保留分诊 / 回退语义，不裸包 runVerifyTestCheck / runVerifyLintCheck）。
+ */
+function runArchiveInlineTestLint({ cwd, gateCwd, gateSpecBase, specBase, changeName, snap, fingerprint, reuseDecision, runVerifyTestCheck, runVerifyLintCheck, classifyTestFailureArtifact, printTest }) {
+  let testCheck = runVerifyTestCheck({ cwd: gateCwd, specBase: gateSpecBase, changeName, observability: { fingerprint, reuse_decision: reuseDecision } })
+  testCheck = applyArtifactTriageRerun({
+    testCheck,
+    classify: classifyTestFailureArtifact,
+    snap,
+    rerunInMainScope: () => runVerifyTestCheck({ cwd, specBase, changeName }),
+  })
+  if (typeof printTest === 'function') printTest(testCheck)
+  let lintCheck = runVerifyLintCheck({ cwd: gateCwd, specBase: gateSpecBase, timeoutMs: snap ? 5 * 60 * 1000 : undefined })
+  // 快照 lint 超时回退主仓（2026-09-12 dogfood 两连实证：junction I/O 病态慢，3min/5min 均被
+  // 超时杀——主仓 60~110s 正常。按用户建议「自动回退」而非假败/advisory：主仓复跑保硬门，
+  // 并行噪声混入时失败输出带归属鉴定提示）
+  if (snap && lintCheck.status === 'failed' && /超时/.test(String(lintCheck.reason || ''))) {
+    console.warn('⚠️ 快照 lint 超时（node_modules junction I/O 慢）→ 主仓复跑 lint（并行噪声可能混入——失败先做归属鉴定）')
+    lintCheck = runVerifyLintCheck({ cwd, specBase })
+  }
+  return { testCheck, lintCheck }
+}
+
 export async function runArchiveCloseGate({ cwd, specBase, changeName, platformOpts }) {
   const { runVerifyTestCheck, printVerifyTestCheck, runVerifyLintCheck, printVerifyLintCheck, shouldBlockVerifyLint, classifyTestFailureArtifact, runVerifyMetricsCheck, runVerifyMetricsRoutesCheck } = await import('../verify-postcheck.js')
   // ── RERUN 失败签名闸（r5l-forensic-verdict.md 方案 4 / 评审护栏#6 五态）──
@@ -816,23 +861,15 @@ export async function runArchiveCloseGate({ cwd, specBase, changeName, platformO
   let coverageCheck = null
   let smokeResult = null
   try {
-    testCheck = runVerifyTestCheck({ cwd: gateCwd, specBase: gateSpecBase, changeName, observability: { fingerprint: computeQualityScanFingerprint({ cwd, specBase }), reuse_decision: { layer: 'real-run', hit: false, reason: _missReasonParts.join('；') || null } } })
-    // ── 伪影分诊（ql-20260920-010 修复一 a）：失败先分诊，命中 → 主树口径单点复跑对照 ──
-    testCheck = applyArtifactTriageRerun({
-      testCheck,
-      classify: classifyTestFailureArtifact,
-      snap,
-      rerunInMainScope: () => runVerifyTestCheck({ cwd, specBase, changeName }),
+    const _inline = runArchiveInlineTestLint({
+      cwd, gateCwd, gateSpecBase, specBase, changeName, snap,
+      fingerprint: computeQualityScanFingerprint({ cwd, specBase }),
+      reuseDecision: { layer: 'real-run', hit: false, reason: _missReasonParts.join('；') || null },
+      runVerifyTestCheck, runVerifyLintCheck, classifyTestFailureArtifact,
+      printTest: printVerifyTestCheck,
     })
-    printVerifyTestCheck(testCheck)
-    lintCheck = runVerifyLintCheck({ cwd: gateCwd, specBase: gateSpecBase, timeoutMs: snap ? 5 * 60 * 1000 : undefined })
-    // 快照 lint 超时回退主仓（2026-09-12 dogfood 两连实证：junction I/O 病态慢，3min/5min 均被
-    // 超时杀——主仓 60~110s 正常。按用户建议「自动回退」而非假败/advisory：主仓复跑保硬门，
-    // 并行噪声混入时失败输出带归属鉴定提示）
-    if (snap && lintCheck.status === 'failed' && /超时/.test(String(lintCheck.reason || ''))) {
-      console.warn('⚠️ 快照 lint 超时（node_modules junction I/O 慢）→ 主仓复跑 lint（并行噪声可能混入——失败先做归属鉴定）')
-      lintCheck = runVerifyLintCheck({ cwd, specBase })
-    }
+    testCheck = _inline.testCheck
+    lintCheck = _inline.lintCheck
     // ── 收口指标门（2026-10-29-open-metrics-gate task-03）：commands.metrics 配置才执行，
     //    与 quick 道同款语义（隔离快照 + 超时回退主仓 + 非零阻断）；snap.changeFiles 是厚道
     //    快照自算的变更文件集（gate-snapshot 透出），透传注入 SILLYSPEC_CHANGE_FILES 增量门。──
@@ -891,6 +928,69 @@ export async function runArchiveCloseGate({ cwd, specBase, changeName, platformO
   }
   } finally {
     if (snap) { try { snap.cleanup() } catch {} }
+  }
+  // ── checks 显式验证项（2026-12-21-micro-spec-core D-023@v1 / D-026@v1）：checks 段为空时整段
+  // 不进执行器（行为与指纹逐字不变）；非空时三源 = inferred（经适配器映射本次既有 test/lint
+  // 实测结果，含分诊与 lint 回退）× named（checks 子进程执行，adHoc 恒空）经 buildVerifyPlan →
+  // runVerifyPlan；named 不可解析 / 不可执行 / 非零退出 → 阻断 archive 步不推进。
+  const _allChecks = readChecksConfigLocal(specBase)
+  let _checksConfig = {}
+  let _checksErrors = []
+  if (_allChecks && typeof _allChecks === 'object' && !Array.isArray(_allChecks) && Object.keys(_allChecks).length > 0) {
+    const { resolveChecksSelection } = await import('../verify-plan.js')
+    const _sel = resolveChecksSelection({ checksConfig: _allChecks, selectedNames: [] })
+    _checksConfig = _sel.effective
+    _checksErrors = _sel.errors
+  }
+  if (_checksErrors.length > 0) {
+    throw new Error(`archive 显式验证项（项目强制 checks）不可解析——本步骤未完成（进度不推进）：${_checksErrors.join('；')}`)
+  }
+  if (_checksConfig && Object.keys(_checksConfig).length > 0) {
+    const { buildVerifyPlan, runVerifyPlan } = await import('../verify-plan.js')
+    const { resolveVerifyInferredEntries } = await import('../verify-postcheck.js')
+    // P1-2：inferred 执行前解析为实际命令（与 named/ad-hoc 同键合并、证据写真实命令）；
+    // P1-1：archive 门无 --check 选择 → 仅 checks.<name>.required:true 项目强制项进 named 源。
+    const _inferredEntries = resolveVerifyInferredEntries({
+      cwd, specBase, changeName,
+      changedFiles: snap && Array.isArray(snap.changeFiles) ? snap.changeFiles : null,
+    })
+    const _plan = buildVerifyPlan({
+      inferred: _inferredEntries,
+      checksConfig: _checksConfig,
+      adHoc: [],
+      cwd,
+    })
+    if (_plan.errors.length > 0) {
+      throw new Error(`archive 显式验证项（checks）不可解析——本步骤未完成（进度不推进）：${_plan.errors.join('；')}`)
+    }
+    const _recOf = (name) => (name === 'lint' ? lintCheck : testCheck)
+    const _toEvidence = (rec) => {
+      if (!rec) return { status: 'failed', exitCode: null, output: '无对应实测结果', durationMs: 0 }
+      if (rec.status === 'passed') {
+        return { status: 'executed', exitCode: typeof rec.exitCode === 'number' ? rec.exitCode : 0, output: String(rec.reason || ''), durationMs: typeof rec.durationMs === 'number' ? rec.durationMs : 0 }
+      }
+      if (rec.status === 'skipped') {
+        return { status: 'skipped', exitCode: null, output: String(rec.reason || ''), durationMs: typeof rec.durationMs === 'number' ? rec.durationMs : 0, reason: String(rec.reason || 'skipped') }
+      }
+      return { status: 'failed', exitCode: typeof rec.exitCode === 'number' ? rec.exitCode : 1, output: String(rec.reason || ''), durationMs: typeof rec.durationMs === 'number' ? rec.durationMs : 0 }
+    }
+    const _precomputed = {}
+    for (const ent of _inferredEntries) {
+      if (!ent || ent.presetStatus === 'skipped' || typeof ent.command !== 'string' || !ent.command) continue
+      _precomputed[ent.command] = _toEvidence(_recOf(ent.name))
+    }
+    const _evidence = await runVerifyPlan(_plan, {
+      cwd: gateCwd,
+      changeName,
+      runner: async (item) => _toEvidence(_recOf(item.name)),
+      precomputedCommands: _precomputed,
+    })
+    const _failedReq = _evidence.filter((e) => e.required === true && e.status !== 'executed')
+    if (_failedReq.length > 0) {
+      throw new Error(`archive 显式验证项（checks）失败——本步骤未完成（进度不推进）：${_failedReq.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`)
+    }
+    const _named = _evidence.filter((e) => e.required === true)
+    console.log(`✅ archive 显式验证项（checks）${_named.length} 项全绿：${_named.map((e) => e.name).join('、')}`)
   }
   storeQualityScan({ specBase, cwd, changeName, testResult: testCheck, lintResult: lintCheck, smokeResult, coverageCheck, metricsResult: metricsCheck, metricsRoutesResult: metricsRoutesCheck, usedSnapshot: Boolean(snap), missReason: _missReasonParts.join('；') || null, scopeDecision: { planned: !process.env.SILLYSPEC_VERIFY_GATE_SNAPSHOT_OFF, actual: Boolean(snap) } })
   const testFailed = testCheck.status === 'failed'

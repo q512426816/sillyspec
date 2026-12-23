@@ -295,6 +295,11 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
   } catch { /* changeDir 不可判定 → 无信号（与无文件同态） */ }
   // 声明通道一票优先；档位：--review 要完整评审（L2），--no-review 直接 L0 退出（交付边界载体在场时不豁免）。
   if (reviewForce === true) return { required: true, reasons: ['显式 --review 声明（一票）'], exemptEvidence: [], sampled: false, lane: 'L2' }
+  // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：默认 exempt（reason=micro）；
+  // review_force 仍可强制（上方已判）；升档后 mode 删除按 v3 语义走后续判定。
+  if (st && st.mode === 'micro') {
+    return { required: false, reasons: [], exemptEvidence: ['micro 极简变更默认豁免（reason=micro；review_force 可强制）'], sampled: false, lane: 'L0' }
+  }
   if (reviewForce === false && !boundarySignal) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false, lane: 'L0' }
   const reasons = []
   const exemptEvidence = []

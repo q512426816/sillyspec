@@ -376,6 +376,54 @@ export function gitQuiet(cwd, args, opts = {}) {
 }
 
 /**
+ * `git status --porcelain=v1 -z --untracked-files=all` NUL 分隔机器输出 →
+ * [{ x, y, path, orig }]（rename/copy 的 path 为新路径、orig 为旧路径）。
+ * 不做 trim / 引号解码 / 八进制转义（-z 本身不转义；中文、空格、引号、换行均按原字节保留），
+ * 避免 core.quotepath 默认转义把中文路径误判为不存在/ deleted（P0-1 r3 返修）。
+ * rename/copy 记录多一个旧路径 token（先新后旧）——按 x/y 的 R/C 状态吞并第二 token。
+ */
+export function parseGitStatusZ(text) {
+  const parts = String(text || '').split('\0')
+  const out = []
+  for (let i = 0; i < parts.length; i++) {
+    const rec = parts[i]
+    if (!rec || rec.length < 3) continue
+    const x = rec[0]
+    const y = rec[1]
+    const path = rec.slice(3)
+    let orig = null
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+      orig = i + 1 < parts.length ? parts[i + 1] : null
+      i++
+    }
+    out.push({ x, y, path, orig })
+  }
+  return out
+}
+
+/**
+ * 统一 NUL 分隔 status 读取：调用方传仓库根，返回 parseGitStatusZ 结果或 null（git 失败）。
+ * P0-1 r3：所有路径判定/内容指纹/冻结面按同一机器输出源，不依赖 locale / quotepath 设置。
+ */
+export function readGitStatusZ(cwd, opts = {}) {
+  const { timeout = GIT_READ_TIMEOUT_MS } = opts
+  const r = safeGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { trim: false, timeout })
+  if (r.value == null) return null
+  return parseGitStatusZ(r.value)
+}
+
+/**
+ * 统一 NUL 分隔 name-only 读取（`git diff --name-only -z` 等机器输出）：返回路径数组或 null。
+ * 与 readGitStatusZ 同源约定：不改写路径文本（保留原始 UTF-8/空格/特殊字符）。
+ */
+export function readGitNameOnlyZ(cwd, args, opts = {}) {
+  const { timeout = GIT_READ_TIMEOUT_MS } = opts
+  const r = safeGit(cwd, args, { trim: false, timeout })
+  if (r.value == null) return null
+  return String(r.value).split('\0').filter((p) => p.length > 0)
+}
+
+/**
  * 门禁读侧超时缺省（2026-11-30-git-read-failclosed）：读档命令（status --porcelain /
  * diff --name-only / ls-files 等）在大仓/冷缓存下常超 git() 的 5s 写侧缺省——对齐仓内
  * 既有读侧显式 30000 先例（worktree.js:478-480）。仅作 gitRead 缺省，不改变 git()/gitQuiet

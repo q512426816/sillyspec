@@ -5403,6 +5403,8 @@ checkbox 行；depends_on 自动反填行内注解 "(depends_on: task-01,02)"；
       // filteredArgs，flow 族经此收到 {json} 才在真实入口下生效（status 机器可读输出 /
       // start JSON 信封同门，与 gate/derive 族「index 消费全局 flag、显式传子命令」同款形状）
       const flowMod = await import('./flow.js');
+      // 2026-12-21-micro-spec-core：flow 族参数（含 --micro / --verify / --check / --authorized / --auto-name
+      // 等）经 filteredArgs 原样透传给 cmdFlow（参数解析与文案统一在 src/flow.js cmdFlow）。
       await flowMod.cmdFlow(filteredArgs.slice(1), dir, specDir, { json });
       break;
     }

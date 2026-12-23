@@ -38,7 +38,7 @@ import { join, dirname } from 'node:path'
 import { locateQuickSessionGuard, auditQuickCompletion, resolveRuntimeRoot, collectOtherQuickSessionDeclarations, ancestorSpecDirs, isQuickMetadata } from './run/shared.js'
 import { computeGateProfile, resolveGateThresholds } from './quick-gate-profile.js'
 import { loadSpanRiskPatternsAllProjects } from './span-risk-surface.js'
-import { safeGit } from './git-helper.js'
+import { safeGit, unquoteGitPath } from './git-helper.js'
 import { parseFileChangeListDetailed, pathMatches } from './change-list.js'
 import { classifyToolScaffold, filterDeliverableFiles } from './worktree-apply.js'
 import { isToolGovernancePath } from './flow-parity.js'
@@ -299,10 +299,99 @@ function readChangePatchText(changeDir) {
 }
 
 /**
- * 冻结 patch 按段行数统计（thin 回放数据源）：`diff --git a/<old> b/<new>` 段头切分
- * （正则与 filterPatchForFiles/slicePatchForFile 同款，取 b/ 新路径），段内 +/− 前缀行计数
- * （+++ / --- 文件头与 \ 续行标记不计）；`new file mode` → new、`deleted file mode` →
- * deleted、Binary/GIT binary patch → null 档——三档与 collectNumstatByPath 口径对齐。
+ * `diff --git a/<旧> b/<新>` 段头路径解析（2026-12-22 r4 P0：路径本身含 " b/" 时
+ * 贪婪/懒惰正则均错切——贪婪回溯匹配最后一个 " b/"，路径 `src/模块 b/示例.js` 被
+ * 切成 `src/模块 b/示例.js b/src/模块` + `示例.js`，与冻结清单声明路径不等 → 整段
+ * 被过滤，冻结清单含文件而补丁缺其 diff（重放构建 exit 1）。
+ * 口径：① C-quoted 形态经 unquoteGitPath（git-helper，`\NNN` 八进制字节聚合 UTF-8 解码
+ * ——JSON.parse 解不了八进制，r4 QA gap1 印证）；② 裸形态优先对称判定（非 rename 时
+ * a/b 两侧全等，长度可解——含 " b/" 的合法路径在此命中）；③ 裸不对称回退 indexOf(" b/")
+ * ——**仅对无空格路径可靠**（git quote_c_style 不转义可打印空格，含空格 rename 段头
+ * 本质歧义，r4 QA gap2：文本 diff 段由 parseDiffMetaPath 的 ---/+++ 元行接管权威，
+ * 段头解析只作无元行段（binary 等）的回退）。行尾 \r 剥离（autocrlf 归档件）。
+ * @returns {{old: string, new: string}|null}
+ */
+export function parseDiffGitHeaderPaths(line) {
+  if (typeof line !== 'string' || !line.startsWith('diff --git ')) return null
+  const tail = line.slice('diff --git '.length).replace(/\r$/, '')
+  if (tail.startsWith('"')) {
+    const m = tail.match(/^"((?:[^"\\]|\\.)+)" "((?:[^"\\]|\\.)+)"$/)
+    if (!m) return null
+    const old = unquoteGitPath(m[1])
+    const neu = unquoteGitPath(m[2])
+    if (!old.startsWith('a/') || !neu.startsWith('b/')) return null
+    return { old: old.slice(2), new: neu.slice(2) }
+  }
+  const half = (tail.length - 5) / 2
+  if (Number.isInteger(half) && half > 0) {
+    const p = tail.slice(2, 2 + half)
+    if (tail === `a/${p} b/${p}`) return { old: p, new: p }
+  }
+  const idx = tail.indexOf(' b/')
+  if (idx > 1) return { old: tail.slice(2, idx), new: tail.slice(idx + 3) }
+  return null
+}
+
+/**
+ * `--- a/<旧>` / `+++ b/<新>` 元行路径（r4 QA gap2：段路径的**无歧义权威源**——元行以
+ * TAB 终止路径，含空格 rename 的裸段头歧义在此消解）。/dev/null（新增/删除对侧）→ null；
+ * 引号形态走 unquoteGitPath；行尾 \r 剥离。
+ * @returns {string|null} 仓根相对路径（已剥 a//b/ 前缀）
+ */
+export function parseDiffMetaPath(line, mark) {
+  if (typeof line !== 'string' || !line.startsWith(mark)) return null
+  let rest = line.slice(mark.length).replace(/\r$/, '')
+  const tab = rest.indexOf('\t')
+  if (tab >= 0) rest = rest.slice(0, tab)
+  if (!rest || rest === '/dev/null') return null
+  if (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) rest = unquoteGitPath(rest.slice(1, -1))
+  return rest.replace(/^[ab]\//, '')
+}
+
+/** `rename from/to <path>` 行路径（整行无 TAB 歧义；引号形态走 unquoteGitPath；\r 剥离）。 */
+function _renameLinePath(line, mark) {
+  let rest = line.slice(mark.length).replace(/\r$/, '')
+  if (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) rest = unquoteGitPath(rest.slice(1, -1))
+  return rest || null
+}
+
+/**
+ * patch 段扫描骨架：按 `diff --git` 段头切分并逐段缓冲，段路径权威链 =
+ * `+++ b/` 元行（parseDiffMetaPath）＞ `--- a/` 元行（删除对侧）＞ 段头解析
+ * （parseDiffGitHeaderPaths，binary 等无元行段的回退）。回调 perSection 收
+ * { lines, newPath, oldPath }（lines 含段头行；路径均为仓根相对原文，消费方自行 toPosix）。
+ */
+function scanPatchSections(patchText, perSection) {
+  let cur = null
+  const flush = () => {
+    if (cur) perSection(cur)
+    cur = null
+  }
+  for (const line of String(patchText || '').split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      flush()
+      const h = parseDiffGitHeaderPaths(line)
+      cur = { lines: [line], header: h, plusPath: null, minusPath: null, plusSeen: false, minusSeen: false, renameFrom: null, renameTo: null }
+      continue
+    }
+    if (!cur) continue
+    cur.lines.push(line)
+    // 元行只认首个（真实 meta 紧随段头；hunk 内容行可能以 "+++ "/"--- " 开头——只取首个防污染；
+    // /dev/null 也占首坑——seen 标记与 path 分离，防后续内容行再冒充元行）
+    if (!cur.plusSeen && line.startsWith('+++ ')) { cur.plusSeen = true; cur.plusPath = parseDiffMetaPath(line, '+++ ') }
+    else if (!cur.minusSeen && line.startsWith('--- ')) { cur.minusSeen = true; cur.minusPath = parseDiffMetaPath(line, '--- ') }
+    // rename from/to 行（-M 补丁流；整行无 TAB 歧义——S3 轮 2 R1：纯 rename/binary rename 段无元行时的权威源）
+    else if (cur.renameFrom === null && line.startsWith('rename from ')) cur.renameFrom = _renameLinePath(line, 'rename from ')
+    else if (cur.renameTo === null && line.startsWith('rename to ')) cur.renameTo = _renameLinePath(line, 'rename to ')
+  }
+  flush()
+}
+
+/**
+ * 冻结 patch 按段行数统计（thin 回放数据源）：段路径权威链同 scanPatchSections
+ * （+++ 元行 ＞ 段头解析），段内 +/− 前缀行计数（+++ / --- 文件头与 \ 续行标记不计）；
+ * `new file mode` → new、`deleted file mode` → deleted、Binary/GIT binary patch →
+ * null 档——三档与 collectNumstatByPath 口径对齐。
  * 自包含解析（不采 git numstat）：冻结面含 done 时点工作树件（治理工件/untracked），且不
  * 依赖 git 对象库存活。
  * @returns {Map<string, {additions: number|null, deletions: number|null, kind: 'binary'|'new'|'modified'|'deleted'}>}
@@ -310,51 +399,40 @@ function readChangePatchText(changeDir) {
 function parseFrozenPatchStats(patchText) {
   const stats = new Map()
   if (!patchText) return stats
-  let cur = null
-  const flush = () => {
-    if (cur && cur.path) {
-      stats.set(cur.path, cur.binary
-        ? { additions: null, deletions: null, kind: 'binary' }
-        : { additions: cur.additions, deletions: cur.deletions, kind: cur.kind })
+  scanPatchSections(patchText, (sec) => {
+    const path = sec.plusPath ?? sec.renameTo ?? sec.header?.new
+    if (!path) return
+    let additions = 0
+    let deletions = 0
+    let kind = 'modified'
+    let binary = false
+    for (const line of sec.lines) {
+      if (line.startsWith('new file mode')) kind = 'new'
+      else if (line.startsWith('deleted file mode')) kind = 'deleted'
+      else if (line.startsWith('Binary') || line.startsWith('GIT binary patch')) binary = true
+      else if (line.startsWith('+') && !line.startsWith('+++')) additions++
+      else if (line.startsWith('-') && !line.startsWith('---')) deletions++
     }
-    cur = null
-  }
-  for (const line of String(patchText).split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      flush()
-      const m = line.match(/^diff --git a\/(.+) b\/(.+)$/)
-      cur = m ? { path: toPosix(m[2]), additions: 0, deletions: 0, kind: 'modified', binary: false } : null
-      continue
-    }
-    if (!cur) continue
-    if (line.startsWith('new file mode')) cur.kind = 'new'
-    else if (line.startsWith('deleted file mode')) cur.kind = 'deleted'
-    else if (line.startsWith('Binary') || line.startsWith('GIT binary patch')) cur.binary = true
-    else if (line.startsWith('+') && !line.startsWith('+++')) cur.additions++
-    else if (line.startsWith('-') && !line.startsWith('---')) cur.deletions++
-  }
-  flush()
+    stats.set(toPosix(path), binary
+      ? { additions: null, deletions: null, kind: 'binary' }
+      : { additions, deletions, kind })
+  })
   return stats
 }
 
 /**
- * patch 段过滤（quick-90015473）：全量 diff 按 `diff --git a/<old> b/<new>` 段头切分，
- * 只保留 files 集合内的段——json rows（退栈归属集）与 patch 同口径，多会话仓不把并行
- * 会话改动重复冻结进每份 patch（实测 341KB 中 98% 为并行文件）。
+ * patch 段过滤（quick-90015473）：全量 diff 按段切分，只保留 files 集合内的段——
+ * json rows（退栈归属集）与 patch 同口径，多会话仓不把并行会话改动重复冻结进每份
+ * patch（实测 341KB 中 98% 为并行文件）。
+ * 段路径权威链同 scanPatchSections（r4 P0：含 " b/" 的合法路径不得被过滤；
+ * 含空格 rename 由 +++ 元行消歧）。
  */
-function filterPatchForFiles(patchText, filesSet) {
-  if (!patchText) return ''
-  const lines = patchText.split('\n')
+export function filterPatchForFiles(patchText, filesSet) {
   const out = []
-  let capturing = false
-  for (const line of lines) {
-    if (line.startsWith('diff --git ')) {
-      const m = line.match(/^diff --git a\/(.+) b\/(.+)$/)
-      const p = m ? toPosix(m[2]) : null
-      capturing = !!(p && filesSet.has(p))
-    }
-    if (capturing) out.push(line)
-  }
+  scanPatchSections(patchText, (sec) => {
+    const p = sec.plusPath ?? sec.renameTo ?? sec.header?.new
+    if (p && filesSet.has(toPosix(p))) out.push(...sec.lines)
+  })
   return out.join('\n')
 }
 
@@ -436,16 +514,12 @@ export function buildFrozenPatch(root, files, { baseRef, headRef } = {}) {
 function slicePatchForFile(patchText, filePath) {
   if (!patchText || !filePath) return null
   const norm = toPosix(filePath)
-  const lines = patchText.split('\n')
   const out = []
-  let capturing = false
-  for (const line of lines) {
-    if (line.startsWith('diff --git ')) {
-      const m = line.match(/^diff --git a\/(.+) b\/(.+)$/)
-      capturing = !!(m && (toPosix(m[2]) === norm || toPosix(m[1]) === norm))
-    }
-    if (capturing) out.push(line)
-  }
+  scanPatchSections(patchText, (sec) => {
+    const neu = sec.plusPath ?? sec.renameTo ?? sec.header?.new ?? null
+    const old = sec.minusPath ?? sec.renameFrom ?? sec.header?.old ?? null
+    if ((neu && toPosix(neu) === norm) || (old && toPosix(old) === norm)) out.push(...sec.lines)
+  })
   return out.length > 0 ? out.join('\n') : null
 }
 

@@ -26,7 +26,7 @@ import { execSync, spawnSync } from 'child_process'
 import { runtimeStatePath } from './runtime-paths.js'
 import { createHash } from 'crypto'
 import { IR_STRICT_SINCE } from './constants.js'
-import { gitQuiet } from './git-helper.js'
+import { gitQuiet, readGitStatusZ, readGitNameOnlyZ } from './git-helper.js'
 import { resolveRuntimeRoot } from './run/shared.js'
 import { isCodeFaceFile } from './run/code-face-key.js'
 import { unquoteYamlScalar } from './yaml-scalar-unquote.js'
@@ -1850,14 +1850,14 @@ export function writeTestRerunLedger({ specBase, changeName, head, inputFiles, f
 function listFilesSince({ cwd, sinceHead }) {
   const out = []
   try {
-    const diff = gitQuiet(cwd, ['diff', '--name-only', sinceHead])
-    if (diff) out.push(...diff.split('\n'))
+    const diff = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', sinceHead])
+    if (diff) out.push(...diff)
   } catch { /* diff 失败 → 空贡献 */ }
   try {
-    const untracked = gitQuiet(cwd, ['ls-files', '--others', '--exclude-standard'])
-    if (untracked) out.push(...untracked.split('\n'))
+    const untracked = readGitNameOnlyZ(cwd, ['ls-files', '--others', '--exclude-standard', '-z'])
+    if (untracked) out.push(...untracked)
   } catch { /* untracked 失败 → 空贡献 */ }
-  return [...new Set(out.map(s => s.trim().replace(/\\/g, '/')).filter(Boolean))]
+  return [...new Set(out.map(s => s.replace(/\\/g, '/')).filter(Boolean))]
 }
 
 function currentGitHead(cwd) {
@@ -2065,11 +2065,9 @@ function assertSafeRefSpec(refSpec) {
 function runGitDiffNameOnly(cwd, refSpec) {
   const ref = refSpec ? assertSafeRefSpec(refSpec) : null
   if (refSpec && !ref) return null
-  const args = ['diff', '--name-only']
+  const args = ['diff', '--name-only', '-z']
   if (ref) args.push(ref)
-  const out = gitQuiet(cwd, args, { timeout: 30 * 1000, trim: false })
-  if (out === null) return null
-  return out.split('\n').map(l => l.trim()).filter(Boolean)
+  return readGitNameOnlyZ(cwd, args, { timeout: 30 * 1000 })
 }
 
 
@@ -2163,13 +2161,12 @@ export function resolveVerifyChangedFiles(cwd, changeName, ctx = null, opts = {}
         }
       }
       if (wtGitDir) {
-        const wtStatus = gitQuiet(wtGitDir, ['status', '--porcelain', '--untracked-files=all'], { timeout: 30000, trim: false })
+        const wtEntries = readGitStatusZ(wtGitDir, { timeout: 30000 })
         // P1 修复（2026-09-07）：过滤器改 filterDeliverableFiles 口径（worktree-apply.js 同款）——
         // 此前 `.sillyspec/` 一刀切把 docs 交付物也滤掉，声明了模块文档的 task 在形态 A 下落②类假红
         // （子代理默认不 commit，形态 A 是常态）。保留 .sillyspec/docs/**（交付物），只排运行时/进度面。
-        const wtFiles = String(wtStatus || '').split('\n')
-          .map(l => l.slice(3).trim().split(' -> ').pop() || '')
-          .map(p => p.replace(/^"|"$/g, '').replace(/\\/g, '/'))
+        const wtFiles = (wtEntries || [])
+          .map((entry) => entry && typeof entry.path === 'string' ? entry.path : '')
           .filter(p => p && p !== '.sillyspec' &&
             !p.startsWith('.sillyspec/changes/') &&
             !p.startsWith('.sillyspec/.runtime/') &&
@@ -2196,9 +2193,8 @@ export function resolveVerifyChangedFiles(cwd, changeName, ctx = null, opts = {}
                 ? gitQuiet(wtGitDir, ['merge-base', wtHead, mainHead], { timeout: 15000 })
                 : null)
             if (mb) {
-              const diffOut = gitQuiet(wtGitDir, ['diff', '--name-only', mb, wtHead], { timeout: 30000 })
-              committedFiles = String(diffOut || '').split('\n')
-                .map(p => p.replace(/^"|"$/g, '').replace(/\\/g, '/').trim())
+              const diffZ = readGitNameOnlyZ(wtGitDir, ['diff', '--name-only', '-z', mb, wtHead], { timeout: 30000 })
+              committedFiles = (diffZ || [])
                 .filter(p => p && p !== '.sillyspec' &&
                   !p.startsWith('.sillyspec/changes/') &&
                   !p.startsWith('.sillyspec/.runtime/') &&
@@ -2220,9 +2216,8 @@ export function resolveVerifyChangedFiles(cwd, changeName, ctx = null, opts = {}
               ? gitQuiet(cwd, ['merge-base', wtHead, String(mainHead).trim()], { timeout: 15000 })
               : null
             if (mb) {
-              const diffOut = gitQuiet(cwd, ['diff', '--name-only', String(mb).trim(), wtHead], { timeout: 30000 })
-              committedFiles = String(diffOut || '').split('\n')
-                .map(p => p.replace(/^"|"$/g, '').replace(/\\/g, '/').trim())
+              const diffZ = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', String(mb).trim(), wtHead], { timeout: 30000 })
+              committedFiles = (diffZ || [])
                 .filter(p => p && p !== '.sillyspec' &&
                   !p.startsWith('.sillyspec/changes/') &&
                   !p.startsWith('.sillyspec/.runtime/') &&
@@ -2288,9 +2283,9 @@ export function resolveVerifyChangedFiles(cwd, changeName, ctx = null, opts = {}
         const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
         const base = meta && meta.baseHash
         if (base && /^[0-9a-f]{7,40}$/i.test(base)) {
-          const d1 = gitQuiet(wtPath, ['diff', '--name-only', base])
-          const d2 = gitQuiet(wtPath, ['ls-files', '--others', '--exclude-standard'])
-          const mergedWt = [...new Set(String(d1 || '').split(String.fromCharCode(10)).concat(String(d2 || '').split(String.fromCharCode(10))))].map(x => x.trim()).filter(x => x && x !== 'meta.json' && !x.startsWith('.sillyspec/'))
+          const d1 = readGitNameOnlyZ(wtPath, ['diff', '--name-only', '-z', base])
+          const d2 = readGitNameOnlyZ(wtPath, ['ls-files', '--others', '--exclude-standard', '-z'])
+          const mergedWt = [...new Set([...(d1 || []), ...(d2 || [])])].map(x => x.replace(/\\/g, '/')).filter(x => x && x !== 'meta.json' && !x.startsWith('.sillyspec/'))
           // 与 cross-repo-reconcile B' 档同语义：双查皆失败（d1/d2 双 null）→ 不成窗，
           // files 保持 null 回退 HEAD~1..HEAD（低报不如口径如实降级）
           if (d1 !== null || d2 !== null) files = mergedWt
@@ -4378,17 +4373,9 @@ function collectDeclaredTargetFiles(specBase, changeName) {
 
 /**
  * 解析 `git status --porcelain` 输出为文件路径列表（形态 B 的 untracked 捕获源）。
- * 与本文件 resolveVerifyChangedFiles:926-929 的 worktree status 解析同款：slice(3) 剥 XY 状态
- * 列、rename 取 -> 后新路径、剥包裹引号、反斜杠归一。
+ * 2026-12-22 r3 统一改走 `readGitStatusZ`（NUL 分隔机器输出）——中文/空格/特殊字符/重命名/删除
+ * 不再依赖 core.quotepath 引号转义解析。
  */
-function parsePorcelainFilePaths(raw) {
-  return String(raw || '').split('\n')
-    .map(l => l.slice(3).trim())
-    .map(p => (p.includes(' -> ') ? p.slice(p.lastIndexOf(' -> ') + 4) : p).trim())
-    .map(p => p.replace(/^"|"$/g, ''))
-    .map(p => p.replace(/\\/g, '/'))
-    .filter(Boolean)
-}
 
 /**
  * actual 侧解析：三源并集，覆盖 worktree 生命周期两形态（R-03：口径封装单一函数，形态判定
@@ -4520,11 +4507,11 @@ export function resolveReconcileActualFiles({ cwd, specBase, runtimeRoot, change
       }
     }
     // B2 status porcelain（untracked 全量，含 --untracked-files=all 防整目录折叠漏文件）
-    const statusRaw = gitQuiet(cwd, ['status', '--porcelain', '--untracked-files=all'], { timeout: 30 * 1000, trim: false })
-    if (statusRaw !== null) {
+    const statusEntries = readGitStatusZ(cwd, { timeout: 30 * 1000 })
+    if (statusEntries !== null) {
       statusOk = true
       sources.push('main:status-porcelain(untracked-all)')
-      let files = parsePorcelainFilePaths(statusRaw)
+      let files = statusEntries.map((e) => e && typeof e.path === 'string' ? e.path : '').filter(Boolean)
       if (files.length > 0) {
         const { own, foreign } = splitOwnVsForeignDiffFiles(cwd, changeName, files, { specBase })
         if (foreign.length > 0) {
@@ -4614,7 +4601,7 @@ export function resolveReconcileActualFiles({ cwd, specBase, runtimeRoot, change
   try {
     const eolOnlySet = new Set()
     const probePair = (dir, refs) => {
-      const plainOut = gitQuiet(dir, ['diff', '--name-only', ...refs], { timeout: 30 * 1000, trim: false })
+      const plainOut = readGitNameOnlyZ(dir, ['diff', '--name-only', '-z', ...refs], { timeout: 30 * 1000 })
       if (plainOut === null) return
       const realOut = gitQuiet(dir, ['diff', '--numstat', '--ignore-cr-at-eol', ...refs], { timeout: 30 * 1000, trim: false })
       if (realOut === null) return
@@ -4623,7 +4610,7 @@ export function resolveReconcileActualFiles({ cwd, specBase, runtimeRoot, change
         const i = l.lastIndexOf('\t')
         if (i > 0) real.add(normalizeReconcilePath(l.slice(i + 1)))
       }
-      for (const f of plainOut.split('\n').map(x => x.trim()).filter(Boolean)) {
+      for (const f of plainOut) {
         const n = normalizeReconcilePath(f)
         if (!real.has(n)) eolOnlySet.add(n)
       }
@@ -4864,18 +4851,14 @@ export function reconcileTargetFiles({ cwd, specBase = null, changeName = null, 
         const mainFace = new Set()
         // -uall：未跟踪目录缺省折叠成目录条目（?? .sillyspec/docs/<proj>/ 整目录一行）——
         // 模块卡常为新建文件，折叠形态对不上文件级声明，逐文件展开（scope-audit 同款口径）
-        const st = gitQuiet(cwd, ['status', '--porcelain', '--untracked-files=all', '--', '.sillyspec/'], { timeout: 30000, trim: false })
-        for (const line of String(st || '').split('\n')) {
-          if (!line || line.length < 4) continue
-          const p = line.slice(3).trim().replace(/^"|"$/g, '')
-          const arrow = p.indexOf(' -> ')
-          const f = (arrow !== -1 ? p.slice(arrow + 4) : p).replace(/\\/g, '/')
-          if (f) mainFace.add(pathKey(f))
+        const stEntries = readGitStatusZ(cwd, { timeout: 30000 }) || []
+        for (const ent of stEntries) {
+          const f = ent && typeof ent.path === 'string' ? ent.path : ''
+          if (f && f.startsWith('.sillyspec/')) mainFace.add(pathKey(f))
         }
         if (actual.baseAnchor) {
-          const df = gitQuiet(cwd, ['diff', '--name-only', `${actual.baseAnchor}..HEAD`, '--', '.sillyspec/'], { timeout: 30000 })
-          for (const f of String(df || '').split('\n')) {
-            const t = f.trim().replace(/\\/g, '/')
+          const df = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${actual.baseAnchor}..HEAD`, '--', '.sillyspec/'], { timeout: 30000 })
+          for (const t of df || []) {
             if (t) mainFace.add(pathKey(t))
           }
         }
@@ -5208,6 +5191,100 @@ export function printCeremonyDualRunCheck(result) {
  * renderVerifyProbesReport 的渲染形态逐条同源（行号为 2026-09-07 P3b 基线，渲染改版须
  * 同步更新此处）。统一锚定行首 ^——正文散文行内出现同形片段不算命中（G8 紧锚）。
  */
+
+/**
+ * 统一验证计划执行前解析 inferred 实际命令及执行输入（2026-12-22 返修 P1-2）：
+ * 在 buildVerifyPlan 去重前落入真实命令（commands.test / commands.lint / 动态子集 batches），
+ * 使同命令跨来源（inferred × named × ad-hoc）按六维键合并、单次执行；零执行面显式
+ * presetStatus='skipped'（供执行器保留真实 skipped，不伪造 executed——P0-1）。
+ * 纯读，不执行任何命令。返回 entries 供 buildVerifyPlan({ inferred: entries })。
+ * @param {{ cwd: string, specBase: string, changeName?: string|null, changedFiles?: string[]|null }} opts
+ * @returns {Array<object>}
+ */
+export function resolveVerifyInferredEntries({ cwd, specBase, changeName = null, changedFiles = null } = {}) {
+  const localYamlPath = join(specBase, 'local.yaml')
+  const yamlText = existsSync(localYamlPath) ? readFileSync(localYamlPath, 'utf8') : null
+  const entries = []
+  // ── test 项 ──
+  const rawStrategy = extractTestStrategy(yamlText)
+  let strategy = rawStrategy
+  if (rawStrategy === 'evidence-auto') {
+    try {
+      const r = resolveTestStrategy({ yamlText, changeDir: changeName ? join(specBase, 'changes', changeName) : null })
+      strategy = r.strategy
+    } catch { strategy = 'dynamic' }
+  }
+  if (strategy === 'module') strategy = 'dynamic'
+  if (strategy === null) strategy = 'dynamic'
+  if (rawStrategy === 'skip' || strategy === 'skip') {
+    entries.push({
+      name: 'test', command: 'inferred:test', presetStatus: 'skipped',
+      presetReason: 'test_strategy: skip（配置跳过，未实测）',
+    })
+  } else if (strategy === 'full') {
+    let command = extractTestCommand(yamlText)
+    let source = command ? 'commands.test' : null
+    if (!command) {
+      const inf = inferFullTestCommand(cwd)
+      if (inf) { command = inf.command; source = inf.source }
+    }
+    if (command) entries.push({ name: 'test', command, resolvedCommands: [command], resolveSource: source })
+    else entries.push({
+      name: 'test', command: 'inferred:test', presetStatus: 'skipped',
+      presetReason: 'commands.test 未配置且项目结构无可推断全量命令——未实测（全量覆盖请配 commands.test 或 package.json scripts.test）',
+    })
+  } else {
+    const gs = readGateScopeConfig(specBase)
+    const face = (Array.isArray(changedFiles) && changedFiles.length > 0)
+      ? changedFiles.map((f) => String(f).replace(/\\/g, '/'))
+      : (() => { try { return resolveVerifyChangedFiles(cwd, changeName, null, { includeWorkingTree: true, specBase }) || [] } catch { return [] } })()
+    let deps = []
+    try {
+      let syms = null
+      try { syms = collectTouchedExportSymbols({ cwd, changeName, specBase, changedFiles: face }) } catch { syms = null }
+      const full = discoverModuleDependentTests({ cwd, changedFiles: face, coveredCommands: [], touchedExportSymbols: syms, withAttribution: gs !== 'legacy' })
+      if (Array.isArray(full)) deps = full
+      else if (gs !== 'legacy') {
+        const split = splitDepsByHub({ deps: full.files, attribution: full.attribution, hitCountBySrc: full.hitCountBySrc, directTests: full.directTests })
+        deps = split.blocking
+      } else deps = full.files
+    } catch { deps = [] }
+    const action = decideVerifyTestAction({ strategy: 'dynamic', scopeCount: deps.length, gitUnavailable: false })
+    if (action !== 'dynamic-subset') {
+      entries.push({
+        name: 'test', command: 'inferred:test', presetStatus: 'skipped',
+        presetReason: '动态子集空（无本变更测试 / import 依赖测试）——未实测（全量覆盖可设 test_strategy: full 或补 --verify）',
+      })
+    } else {
+      let batches = []
+      try {
+        batches = buildDepsBatches({ deps: [...new Set(deps)].sort(), changedFiles: face, hits: [], cwd, priorityFiles: [], specBase }) || []
+      } catch { batches = [] }
+      const cmds = batches.filter((b) => b && !b.skip && typeof b.command === 'string' && b.command.trim()).map((b) => b.command)
+      if (cmds.length === 0) {
+        entries.push({
+          name: 'test', command: 'inferred:test', presetStatus: 'skipped',
+          presetReason: '动态子集无可执行命令（全部批次 skip）——未实测',
+        })
+      } else {
+        entries.push({
+          name: 'test',
+          command: cmds.length === 1 ? cmds[0] : cmds.join(' && '),
+          resolvedCommands: cmds,
+          resolveSource: 'dynamic-subset',
+        })
+      }
+    }
+  }
+  // ── lint 项 ──
+  const lintCmd = extractLintCommand(yamlText)
+  if (lintCmd) entries.push({ name: 'lint', command: lintCmd, resolvedCommands: [lintCmd], resolveSource: 'commands.lint' })
+  else entries.push({
+    name: 'lint', command: 'inferred:lint', presetStatus: 'skipped',
+    presetReason: 'commands.lint 未配置或 unavailable——未实测',
+  })
+  return entries
+}
 
 
 

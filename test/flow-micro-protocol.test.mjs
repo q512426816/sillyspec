@@ -1,0 +1,474 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import yaml from 'js-yaml'
+import { verifyMicro, draftMicroTasks, buildMicroSpecBaseline, writeMicroAnchor } from '../src/flow-micro.js'
+import { isMicroAutoTicked, hasGateRun, projectVerifyPlanItems } from '../src/flow-state.js'
+import { DRAFT_SCHEMA_V4, verifyFlowDrafts, redraftMissingArtifacts } from '../src/flow-draft.js'
+import { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace } from '../src/verify-plan.js'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const CLI = join(ROOT, 'src', 'index.js')
+const sha256Text = (s) => createHash('sha256').update(String(s)).digest('hex')
+
+/** Windows 文件句柄延迟（后台子进程/同步器）下 rmSync 可能 EPERM——清理 best-effort。 */
+function cleanup(dir) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best-effort */ } }
+
+function makeRepo() {
+  const cwd = mkdtempSync(join(tmpdir(), 'micro-'))
+  const run = (args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim()
+  run(['init', '-q'])
+  run(['config', 'user.email', 't@t'])
+  run(['config', 'user.name', 't'])
+  mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
+  writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node -e 0"\nchecks:\n  smoke:\n    command: "node -e 0"\n    required: true\nflow:\n  mode: thin\n')
+  writeFileSync(join(cwd, 'base.txt'), 'base\n')
+  run(['add', '.'])
+  run(['commit', '-q', '-m', 'base'])
+  return { cwd, run }
+}
+
+function cli(cwd, args) {
+  return spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, SILLYSPEC_WATCHER: '0' },
+  })
+}
+
+const INPUT_OK = '修复头部注释错字并补充对应测试说明\n\n成功标准：\n- 注释修正生效\n- 测试断言通过'
+
+test('flow start --micro：写 mode / micro_anchor / ledger schemaVersion 4，只生成 tasks.md（无三件）', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-a'
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT_OK])
+    assert.equal(r.status, 0, `start 失败：${r.stdout}\n${r.stderr}`)
+    const changeDir = join(cwd, '.sillyspec', 'changes', change)
+    const fsText = readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8')
+    assert.match(fsText, /^mode:\s*micro$/m)
+    assert.match(fsText, /^micro_anchor:/m)
+    const ledger = JSON.parse(readFileSync(join(cwd, '.sillyspec', '.runtime', 'state', `draft-ledger-${change}.json`), 'utf8'))
+    assert.equal(ledger.schemaVersion, 4)
+    assert.equal(ledger.mode, 'micro')
+    assert.ok(ledger.anchor && ledger.anchor.title)
+    const tasksMd = readFileSync(join(changeDir, 'tasks.md'), 'utf8')
+    for (const sec of ['## 范围', '## 做法', '## 风险', '## 验收']) assert.ok(tasksMd.includes(sec), sec)
+    assert.match(tasksMd, /^- \[ \] task-01: /m)
+    assert.match(tasksMd, /^- \[ \] task-02: /m)
+    for (const f of ['proposal.md', 'requirements.md', 'design.md']) assert.equal(existsSync(join(changeDir, f)), false, `${f} 不应生成`)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('flow start --micro：成功标准 0 条接受（单任务取标题）', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-b'
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '只写标题没有任何成功标准段落说明'])
+    assert.equal(r.status, 0, `start 失败：${r.stdout}\n${r.stderr}`)
+    const tasksMd = readFileSync(join(cwd, '.sillyspec', 'changes', change, 'tasks.md'), 'utf8')
+    assert.match(tasksMd, /^- \[ \] task-01: /m)
+    assert.equal((tasksMd.match(/^- \[ \] task-\d+:/gm) || []).length, 1)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('flow start --micro --auto-name：自动命名 YYYY-MM-DD-micro-<8位hex>；两者皆缺报错', () => {
+  const { cwd } = makeRepo()
+  try {
+    const r = cli(cwd, ['flow', 'start', '--micro', '--auto-name', '--input', INPUT_OK])
+    assert.equal(r.status, 0, `auto-name start 失败：${r.stdout}\n${r.stderr}`)
+    const dirs = readdirSync(join(cwd, '.sillyspec', 'changes'))
+    const hit = dirs.filter((d) => /^\d{4}-\d{2}-\d{2}-micro-[0-9a-f]{8}$/.test(d))
+    assert.equal(hit.length, 1, `期望 1 个自动命名目录，实得 ${JSON.stringify(dirs)}`)
+    assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', hit[0], 'flow-state.yaml')))
+    const miss = cli(cwd, ['flow', 'start', '--micro', '--input', INPUT_OK])
+    assert.equal(miss.status, 2)
+    assert.match(miss.stderr, /--auto-name/)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('审批口径 A：--authorized 零点击（channel user-instruction）；无 --authorized 回退 flow approve（通道 confirm，无 design.md 不 ENOENT）', () => {
+  const { cwd } = makeRepo()
+  try {
+    const c1 = '2026-09-01-micro-auth1'
+    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', c1, '--authorized', '用户说直接做这个修复', '--input', INPUT_OK])
+    assert.equal(r1.status, 0, `start 失败：${r1.stdout}\n${r1.stderr}`)
+    const fs1 = readFileSync(join(cwd, '.sillyspec', 'changes', c1, 'flow-state.yaml'), 'utf8')
+    assert.match(fs1, /^spec_approved:\s*true$/m)
+    assert.match(fs1, /channel:\s*user-instruction/)
+    assert.match(fs1, /quote:/)
+
+    const c2 = '2026-09-01-micro-auth2'
+    const r2 = cli(cwd, ['flow', 'start', '--micro', '--change', c2, '--input', INPUT_OK])
+    assert.equal(r2.status, 0, `start 失败：${r2.stdout}\n${r2.stderr}`)
+    const tmp1 = readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8')
+    assert.equal(/^spec_approved:\s*true$/m.test(tmp1), false)
+    const ap = cli(cwd, ['flow', 'approve', '--change', c2, '--user-confirmed'])
+    assert.equal(ap.status, 0, `approve 失败：${ap.stdout}\n${ap.stderr}`)
+    const fs2 = readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8')
+    assert.match(fs2, /^spec_approved:\s*true$/m)
+    assert.match(fs2, /spec_approved_channel:\s*user-confirmed/)
+    assert.match(fs2, /channel:\s*confirm/)
+    assert.match(fs2, /kind:\s*micro/)
+    assert.match(fs2, /tasks_head_sha256:\s*[0-9a-f]{64}/)
+    assert.match(fs2, /anchor_sha256:\s*[0-9a-f]{64}/)
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', c2, 'design.md')), false)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('re-entry start 不补三件（redraft 代别 4 no-op）；verifyFlowDrafts 对 schemaVersion 4 分派 verifyMicro', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-reentry'
+    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT_OK])
+    assert.equal(r1.status, 0, `start#1 失败：${r1.stdout}\n${r1.stderr}`)
+    const changeDir = join(cwd, '.sillyspec', 'changes', change)
+    const r2 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT_OK])
+    assert.equal(r2.status, 0, `start#2 失败：${r2.stdout}\n${r2.stderr}`)
+    for (const f of ['proposal.md', 'requirements.md', 'design.md']) assert.equal(existsSync(join(changeDir, f)), false, `${f} 不应被补出`)
+    const runtimeRoot = join(cwd, '.sillyspec', '.runtime')
+    const v = verifyFlowDrafts({ changeDir, change, runtimeRoot })
+    assert.equal(v.applicable, true)
+    assert.equal(v.schema, DRAFT_SCHEMA_V4)
+    assert.deepEqual(v.violations, [])
+    const rd = redraftMissingArtifacts({ changeDir, change, input: null, runtimeRoot })
+    assert.deepEqual(rd.drafted, [])
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('verifyMicro 结构校验：缺 tasks.md / 缺 anchor 报 violations；完整卡零 violations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'micro-vm-'))
+  try {
+    const empty = verifyMicro({ changeDir: dir, anchor: null })
+    assert.ok(empty.violations.some((v) => v.includes('tasks.md')))
+    assert.ok(empty.violations.some((v) => v.includes('micro_anchor')))
+    const anchor = { title: '标题', input: 'in', criteria: ['c1'], scope: [], approach: '', risk: '', checks: [] }
+    writeFileSync(join(dir, 'tasks.md'), draftMicroTasks({ change: 'c', anchor }))
+    assert.deepEqual(verifyMicro({ changeDir: dir, anchor }).violations, [])
+    assert.ok(verifyMicro({ changeDir: dir, anchor: null }).violations.some((v) => v.includes('micro_anchor')))
+    writeMicroAnchor({ changeDir: dir, anchor })
+    assert.match(readFileSync(join(dir, 'flow-state.yaml'), 'utf8'), /micro_anchor:/)
+    const bad = verifyMicro({ changeDir: dir, anchor: { title: 't' } })
+    assert.ok(bad.violations.some((v) => v.includes('criteria')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('buildMicroSpecBaseline：对象形态（kind micro / 两 sha 64 位 / 无 blocks）；共享谓词精确式', () => {
+  const b = buildMicroSpecBaseline({ tasksMd: '---\na: 1\n---\n\n# t\n', microAnchor: { title: 'x', criteria: [] }, by: 'tester', source: 'start' })
+  assert.equal(b.kind, 'micro')
+  assert.equal(b.tasks_head_sha256.length, 64)
+  assert.equal(b.anchor_sha256.length, 64)
+  assert.equal('blocks' in b, false)
+  assert.equal(b.recorded_by, 'tester')
+  const vp = { items: [{ name: 't', required: true, status: 'executed', exitCode: 0 }], expected_items: [{ name: 't', required: true }], meta: { planHash: 'p' }, sufficiency: 'sufficient' }
+  assert.equal(hasGateRun({ verify_plan: vp }), true)
+  assert.equal(hasGateRun({ verify_plan: { items: [], meta: { planHash: 'p' }, sufficiency: 'sufficient' } }), false)
+  assert.equal(hasGateRun({ verify_plan: { items: [1] } }), false)
+  assert.equal(isMicroAutoTicked({ mode: 'micro', auto_ticked: true, verify_plan: vp }), true)
+  assert.equal(isMicroAutoTicked({ escalated_from_micro: '2026-01-01', auto_ticked: true, verify_plan: vp }), true)
+  assert.equal(isMicroAutoTicked({ mode: 'micro', auto_ticked: true }), false)
+  assert.equal(isMicroAutoTicked({ auto_ticked: true, verify_plan: vp }), false)
+})
+
+test('task tick 对 micro 变更拒绝（exit 2，提示由 flow done 自动勾选）', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-tick'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    const t = cli(cwd, ['task', 'tick', '--change', change, '--task', 'task-01'])
+    assert.equal(t.status, 2, `${t.stdout}\n${t.stderr}`)
+    assert.match(t.stderr, /micro/)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('flow done micro e2e：自动翻格 + 11 子步 done + close-receipt 五节 + 归档', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-e2e'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '用户授权直接改', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
+    const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    assert.ok(existsSync(arch), '归档目录在场')
+    const st = readFileSync(join(arch, 'flow-state.yaml'), 'utf8')
+    assert.match(st, /auto_ticked:\s*true/)
+    assert.match(st, /autopilot_ticked:\s*2/)
+    for (const k of ['artifacts', 'contract', 'acceptance', 'ledger', 'patch', 'risk-recheck', 'review', 'probes', 'distill', 'archive', 'events']) {
+      assert.match(st, new RegExp(`\\b${k}: done`), `${k} should be done`)
+    }
+    const receipt = readFileSync(join(arch, 'close-receipt.md'), 'utf8')
+    for (const sec of ['## 需求', '## 变更', '## 验证', '## 风险', '## 交付']) assert.ok(receipt.includes(sec), sec)
+    assert.ok(receipt.includes('sufficiency**：sufficient'))
+    assert.ok(receipt.includes('| 名称 | 来源 | required | repo | cwd | 命令 | exit | 耗时 | 输出指纹 | 日志路径 |'))
+    // 子步计时（各子步计时 MUST 入收据）+ diffstat（change-patch.json totals）+ 范围未声明 advisory
+    assert.ok(receipt.includes('**子步计时**'), '收据含子步计时表')
+    assert.match(receipt, /\| ledger \| \d+ms \|/)
+    assert.match(receipt, /\*\*diffstat\*\*：\d+ 文件 \+/i)
+    assert.match(st, /scope_declared:\s*false/)
+    assert.ok(receipt.includes('范围未声明（advisory）'))
+    const tasksMd = readFileSync(join(arch, 'tasks.md'), 'utf8')
+    assert.equal((tasksMd.match(/^- \[x\] /gm) || []).length, 2)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('micro 收口全绿硬门（B-01）：inferred test 失败 / lint 失败 / 一红一绿均阻断不翻格；修复后重跑通过', () => {
+  const yamlWith = (testCmd, lintCmd) => `project:\n  type: generic\ntest_strategy: full\ncommands:\n  test: ${JSON.stringify(testCmd)}\n  lint: ${JSON.stringify(lintCmd)}\nflow:\n  mode: thin\n`
+  const badCases = [
+    { key: 'test-red-lint-green', test: 'node -e "process.exit(1)"', lint: 'node -e 0' },
+    { key: 'test-green-lint-red', test: 'node -e 0', lint: 'node -e "process.exit(1)"' },
+    { key: 'both-red', test: 'node -e "process.exit(1)"', lint: 'node -e "process.exit(1)"' },
+  ]
+  for (const bc of badCases) {
+    const { cwd } = makeRepo()
+    try {
+      const change = `2026-09-01-micro-${bc.key}`
+      const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+      assert.equal(s.status, 0, `${bc.key} start 失败：${s.stdout}\n${s.stderr}`)
+      writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), yamlWith(bc.test, bc.lint))
+      mkdirSync(join(cwd, 'src'), { recursive: true })
+      writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+      execFileSync('git', ['-C', cwd, 'add', 'src/a.js', '.sillyspec/local.yaml'])
+      execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+      const d = cli(cwd, ['flow', 'done', '--change', change])
+      assert.notEqual(d.status, 0, `${bc.key} 应阻断：\n${d.stdout}\n${d.stderr}`)
+      assert.match(d.stderr, /micro 验证失败/, `${bc.key}: ${d.stderr}`)
+      assert.doesNotMatch(d.stdout, /micro 验证通过并自动翻格/, `${bc.key} 不得打印通过`)
+      const changeDir = join(cwd, '.sillyspec', 'changes', change)
+      const tasksMd = readFileSync(join(changeDir, 'tasks.md'), 'utf8')
+      assert.equal((tasksMd.match(/^- \[ \] /gm) || []).length, 2, `${bc.key} 不得翻格`)
+      assert.equal((tasksMd.match(/^- \[x\] /gm) || []).length, 0)
+      assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', change)), false, `${bc.key} 不得归档`)
+      const st = readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8')
+      assert.doesNotMatch(st, /auto_ticked:\s*true/, `${bc.key} 不得写 auto_ticked`)
+      if (bc.key === 'test-red-lint-green') {
+        // 修复验证命令后重跑：收口通过并自动翻格
+        writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), yamlWith('node -e 0', 'node -e 0'))
+        execFileSync('git', ['-C', cwd, 'add', '.sillyspec/local.yaml'])
+        execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: restore commands (${change})`])
+        const d2 = cli(cwd, ['flow', 'done', '--change', change])
+        assert.equal(d2.status, 0, `修复后重跑应通过：\n${d2.stdout}\n${d2.stderr}`)
+        const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+        assert.ok(existsSync(arch), '修复后应归档')
+        assert.equal((readFileSync(join(arch, 'tasks.md'), 'utf8').match(/^- \[x\] /gm) || []).length, 2)
+      }
+    } finally {
+      cleanup(cwd)
+    }
+  }
+})
+
+test('micro --check：未知名阻断（FR-03 不静默降级）；已知名经 named 项执行并进证据表', () => {
+  // 未知名：flow start 解析不到命令 → 落空命令，flow done 阻断
+  const r1 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-check-ghost'
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'ghost', '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, `start 失败：${s.stdout}\n${s.stderr}`)
+    mkdirSync(join(r1.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r1.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r1.cwd, ['flow', 'done', '--change', change])
+    assert.notEqual(d.status, 0, `未知名应阻断：\n${d.stdout}\n${d.stderr}`)
+    assert.match(d.stderr, /显式验证项不可解析|--check ghost/)
+    const tasksMd = readFileSync(join(r1.cwd, '.sillyspec', 'changes', change, 'tasks.md'), 'utf8')
+    assert.equal((tasksMd.match(/^- \[ \] /gm) || []).length, 2)
+    assert.equal(existsSync(join(r1.cwd, '.sillyspec', 'changes', 'archive', change)), false)
+  } finally {
+    cleanup(r1.cwd)
+  }
+  // 已知名：local.yaml checks 段命名项 → named 执行并进收据证据表
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-check-ok'
+    const local = 'project:\n  type: generic\ncommands:\n  test: "node -e 0"\nchecks:\n  smoke:\n    command: "node -e 0"\nflow:\n  mode: thin\n'
+    writeFileSync(join(r2.cwd, '.sillyspec', 'local.yaml'), local)
+    execFileSync('git', ['-C', r2.cwd, 'add', '.sillyspec/local.yaml'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', 'chore: add checks smoke'])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'smoke', '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, `start 失败：${s.stdout}\n${s.stderr}`)
+    mkdirSync(join(r2.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r2.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r2.cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `已知名应通过：\n${d.stdout}\n${d.stderr}`)
+    const receipt = readFileSync(join(r2.cwd, '.sillyspec', 'changes', 'archive', change, 'close-receipt.md'), 'utf8')
+    assert.match(receipt, /\| smoke \| named \| true \|/)
+  } finally {
+    cleanup(r2.cwd)
+  }
+})
+
+/** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
+async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
+  const changeDir = join(cwd, '.sillyspec', 'changes', change)
+  const stPath = join(changeDir, 'flow-state.yaml')
+  const st = yaml.load(readFileSync(stPath, 'utf8'))
+  const specBase = join(cwd, '.sillyspec')
+  const head = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const anchor = st.micro_anchor || {}
+  const allChecks = (yaml.load(readFileSync(join(specBase, 'local.yaml'), 'utf8')) || {}).checks || {}
+  const selectedNames = (Array.isArray(anchor.checks) ? anchor.checks : []).filter((c) => c && c.source === 'named').map((c) => c.name)
+  const sel = resolveChecksSelection({ checksConfig: allChecks, selectedNames })
+  const { resolveVerifyInferredEntries } = await import('../src/verify-postcheck.js')
+  const inferred = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles: ['src/a.js'] })
+  const plan = buildVerifyPlan({ inferred, checksConfig: sel.effective, adHoc: [], cwd })
+  const meta = bindVerifyEvidenceMeta({
+    plan, head, patchSha256: null,
+    dirtyFaceHash: computeCodeDirtyFace({ cwd }).dirtyFaceHash,
+    anchorHash: sha256Text(JSON.stringify(anchor)),
+    checksConfigHash: digestChecksConfig(sel.effective),
+  })
+  st.substeps = { ...(st.substeps || {}), artifacts: 'done', contract: 'done', acceptance: 'done', ledger: 'done' }
+  st.auto_ticked = false
+  st.gate_summary = 'micro: test passed｜lint passed｜验证项 2'
+  st.verify_plan = fakeGateGreen
+    ? null
+    : {
+        items: plan.items.map((it) => ({
+          name: it.name, sources: [...(it.sources || [])], required: it.required === true,
+          repo: it.repo ?? 'main', cwd: it.cwd || cwd, command: it.command,
+          dedupKey: it.dedupKey ?? '', presetStatus: it.presetStatus ?? null,
+          exitCode: it.presetStatus === 'skipped' ? null : 0,
+          durationMs: 1, outputSha256: null, logPath: null,
+          status: it.presetStatus === 'skipped' ? 'skipped' : 'executed',
+        })),
+        expected_items: projectVerifyPlanItems(plan),
+        meta,
+        sufficiency: 'sufficient',
+      }
+  writeFileSync(stPath, yaml.dump(st))
+}
+
+test('幂等补勾 e2e：ledger 已 done 且 verify_plan+meta 一致 → 不重跑实测，直接补勾 2 格并收口', async () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-idem-tick'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    await seedMicroLedgerDone(cwd, change)
+    const d = cli(cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
+    assert.match(d.stdout, /幂等补勾/, d.stdout)
+    assert.doesNotMatch(d.stdout, /micro 验证通过并自动翻格/)
+    const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    assert.ok(existsSync(arch), '归档在场')
+    const st = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.auto_ticked, true)
+    assert.equal(st.autopilot_ticked, 2)
+    assert.equal((readFileSync(join(arch, 'tasks.md'), 'utf8').match(/^- \[x\] /gm) || []).length, 2)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('gate_summary 伪绿反例：ledger 已 done 但 verify_plan 缺失 → 不采信 gate_summary，ledger 失效重跑实测后收口', async () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-fake-green'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    await seedMicroLedgerDone(cwd, change, { fakeGateGreen: true })
+    const d = cli(cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
+    assert.match(d.stdout, /验证证据失效|证据不可补勾|ledger 失效重跑/, d.stdout)
+    const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    assert.ok(existsSync(arch), '归档在场')
+    const st = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.auto_ticked, true)
+    assert.ok(Array.isArray(st.verify_plan?.items) && st.verify_plan.items.length >= 2, '重跑实测后写回 verify_plan')
+    assert.equal((readFileSync(join(arch, 'tasks.md'), 'utf8').match(/^- \[x\] /gm) || []).length, 2)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('micro 基线漂移：tasks.md 头部块被改动 → flow done 拒收并清 spec_approved', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-base-drift'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    const tasksPath = join(cwd, '.sillyspec', 'changes', change, 'tasks.md')
+    writeFileSync(tasksPath, '<!-- tampered -->\n' + readFileSync(tasksPath, 'utf8'))
+    const d = cli(cwd, ['flow', 'done', '--change', change])
+    assert.notEqual(d.status, 0, `${d.stdout}\n${d.stderr}`)
+    assert.match(d.stderr, /micro spec_baseline 漂移/)
+    const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.spec_approved, false)
+    assert.equal(st.spec_baseline_drift, true)
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', change)), false)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('证据漂移重跑：ledger 已 done 但 meta.head 失配 → ledger 失效 + 翻格回滚 + 重跑收口', async () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-drift'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    await seedMicroLedgerDone(cwd, change)
+    const changeDir = join(cwd, '.sillyspec', 'changes', change)
+    const stPath = join(changeDir, 'flow-state.yaml')
+    const stObj = yaml.load(readFileSync(stPath, 'utf8'))
+    stObj.auto_ticked = true
+    stObj.autopilot_ticked = 2
+    stObj.verify_plan.meta.codeVersion.head = '0'.repeat(40)
+    writeFileSync(stPath, yaml.dump(stObj))
+    const d = cli(cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
+    assert.match(d.stdout, /证据漂移|验证证据失效/)
+    const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    const stAfter = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
+    const headNow = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    assert.equal(stAfter.verify_plan.meta.codeVersion.head, headNow)
+    assert.equal(stAfter.auto_ticked, true)
+    const tasksMd = readFileSync(join(arch, 'tasks.md'), 'utf8')
+    assert.equal((tasksMd.match(/^- \[x\] /gm) || []).length, 2)
+  } finally {
+    cleanup(cwd)
+  }
+})

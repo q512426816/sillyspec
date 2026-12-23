@@ -145,6 +145,35 @@ export function validateLocalYamlContent(text) {
       }
     }
   }
+  // checks 段（2026-12-21-micro-spec-core）：开放命名显式验证项——名称唯一由 YAML 映射键天然
+  // 保证（js-yaml 重复键解析直接报错）；command 必填非空字符串；timeout_ms 正整数；cwd/repo
+  // 字符串；env 键值映射。失败即阻断（显式验证项不可静默降级）。
+  if (doc.checks != null) {
+    if (kindOf(doc.checks) !== 'object') {
+      errors.push(`段「checks」必须是键值映射（名称→配置），实得 ${kindOf(doc.checks)}`)
+    } else {
+      for (const [name, raw] of Object.entries(doc.checks)) {
+        if (kindOf(raw) !== 'object') {
+          errors.push(`「checks.${name}」必须是键值映射（实得 ${kindOf(raw)}；command 必填）`)
+          continue
+        }
+        if (typeof raw.command !== 'string' || raw.command.trim() === '') {
+          errors.push(`「checks.${name}.command」必填非空字符串（显式验证项命令）`)
+        }
+        if (raw.timeout_ms != null) {
+          const t = String(raw.timeout_ms).trim()
+          if (!/^\d+$/.test(t) || Number(t) <= 0) {
+            errors.push(`「checks.${name}.timeout_ms」必须为正整数（毫秒），实得 ${JSON.stringify(raw.timeout_ms)}`)
+          }
+        }
+        for (const f of ['cwd', 'repo']) {
+          if (raw[f] != null && typeof raw[f] !== 'string') errors.push(`「checks.${name}.${f}」必须为字符串（实得 ${kindOf(raw[f])}）`)
+        }
+        if (raw.env != null && kindOf(raw.env) !== 'object') errors.push(`「checks.${name}.env」必须为键值映射（实得 ${kindOf(raw.env)}）`)
+        if (raw.required != null && typeof raw.required !== 'boolean') errors.push(`「checks.${name}.required」必须为布尔值（true=项目强制项 / false=仅能力定义，实得 ${kindOf(raw.required)}）`)
+      }
+    }
+  }
   if (checked === 0 && errors.length === 0) infos.push('local.yaml 在场但无任何已注册键（空段/仅注释）——等于零配置形态')
   return { errors, warnings, infos, keysChecked: checked }
 }

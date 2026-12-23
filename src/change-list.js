@@ -481,6 +481,8 @@ export function parseFileChangeList(designMdPath, opts) {
  * @returns {Array<{ path: string, operation: string|null, incidental: boolean, repo: string|null }>}
  */
 export function parseFileChangeListDetailed(designMdPath, opts) {
+  // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：无 design.md → 返回空集（不抛错）
+  if (!designMdPath || !existsSync(designMdPath)) return []
   return _parseFileListDetailed(designMdPath, opts)
 }
 

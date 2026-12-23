@@ -83,6 +83,19 @@ export const LOCAL_YAML_SCHEMA = {
       ],
     },
     {
+      id: 'checks',
+      title: '显式验证项（统一验证计划能力定义/选择/强制项）',
+      note: '【2026-12-21-micro-spec-core；2026-12-22 P1-1 返修】checks 段是项目可用的显式验证「能力定义」目录：本次执行只跑 `--check <name>` 选中项（micro 选择落 micro_anchor.checks）∪ 标注 `required: true` 的项目强制项；未选择的配置项不得被隐式执行（v3/完整道无 --check 时仅 required:true 强制项入 named 源）。显式验证项 required 语义（执行计划项恒必须）不变：test_strategy: skip 不覆盖、不可解析即阻断收口。flow done ledger 子步与完整流程 archive 首步门共用同一执行器（src/verify-plan.js）。未配置=空对象，行为不变。',
+      keys: [
+        { path: 'checks.<name>.command', type: 'string', optional: true, status: 'live', readers: ['buildVerifyPlan (src/verify-plan.js)', 'validateLocalYamlContent (src/config-validate.js)'], desc: '显式验证项命令（必填非空字符串，shell 原样执行）。', example: 'pnpm --dir frontend build' },
+        { path: 'checks.<name>.cwd', type: 'string', optional: true, status: 'live', readers: ['buildVerifyPlan (src/verify-plan.js)'], desc: '命令执行工作目录（仓根相对，缺省仓根）。', example: 'frontend' },
+        { path: 'checks.<name>.timeout_ms', type: 'integer', optional: true, status: 'live', readers: ['buildVerifyPlan (src/verify-plan.js)', 'runVerifyPlan (src/verify-plan.js)'], desc: '命令超时毫秒（正整数，缺省 600000）。', example: '300000' },
+        { path: 'checks.<name>.env', type: 'object', optional: true, status: 'live', readers: ['buildVerifyPlan (src/verify-plan.js)', 'runVerifyPlan (src/verify-plan.js)'], desc: '命令附加环境变量（键值映射）。', example: 'CI: "1"' },
+        { path: 'checks.<name>.repo', type: 'string', optional: true, status: 'live', readers: ['buildVerifyPlan (src/verify-plan.js)'], desc: '任务仓归属 key（缺省 main）。', example: 'main' },
+        { path: 'checks.<name>.required', type: 'boolean', optional: true, status: 'live', readers: ['resolveChecksSelection (src/verify-plan.js)'], desc: '项目强制项单独定义：true = 不经 --check 本次选择也恒入统一验证计划（项目级强制门）；缺省 false = 仅能力定义（仅 --check 选中时执行）。', example: 'true' },
+      ],
+    },
+    {
       id: 'metrics_routes',
       title: '指标门路由（多语言/monorepo）',
       note: '【2026-10-29-metrics-routes】与 commands.metrics 单命令门共存：按变更文件面 ∩ gate.paths 路径前缀路由，仅执行命中 gate（串行）；语言中立（路径集合，不枚举语言/框架）。段未配置=零变化。',
@@ -473,6 +486,17 @@ commands:
 #     command: mvn -B -f backend/pom.xml pmd:check
 #     timeout_sec: 300         # gate 级超时（缺省 180）；gate 子进程注入 SILLYSPEC_CHANGE_FILES=命中子集
   # knowledge-gate: false    # 方案步 --done 知识检索命中回显开关（缺省 true 开；false 关回显）
+
+# ── 显式验证项（checks 能力目录；本次只执行 --check 选中项 ∪ required:true 项目强制项）──
+# checks:
+#   frontend-build:
+#     command: pnpm --dir frontend build   # 必填非空字符串（shell 原样执行）
+#     cwd: frontend        # 可选：仓根相对工作目录（缺省仓根）
+#     timeout_ms: 300000   # 可选：超时毫秒（正整数，缺省 600000）
+#     env:                 # 可选：附加环境变量（键值映射）
+#       NODE_ENV: production
+#     repo: main           # 可选：任务仓归属 key（缺省 main）
+#     required: true       # 可选：项目强制项（不经 --check 也恒执行；缺省 false=仅能力定义）
 
 # ── 变更文档 git 跟踪策略（缺省 platform=不入库；想随 git 入库的仓显式 repo）──
 # changes:

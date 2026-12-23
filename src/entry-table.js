@@ -33,6 +33,8 @@ function invalidLine(raw, reason) {
  *   节存在性 violation 由调用方判（本函数不区分「节缺失」与「全豁免」——调用方按标题在场判）。
  */
 export function parseEntryTable(designText) {
+  // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：无 design / 空文本 → 不适用（空集）
+  if (!String(designText || '').trim()) return { applicable: false, rows: [], invalid: [] }
   const text = String(designText || '').replace(/\r\n/g, '\n')
   const lines = text.split('\n')
   const hIdx = lines.findIndex((l) => l.trim() === `## ${'入口与边界'}`)

@@ -333,6 +333,17 @@ function readPreservedQa(specBase, baseDir) {
 /** 归档留档 QA 副本路径（供归档守卫复制与证据路径回退共用）。 */
 export function preservedQaPathFor(childDir) { return join(childDir, PRESERVED_QA_FILE) }
 
+/**
+ * micro 极简变更子包归档态判定（2026-12-21-micro-spec-core）：归档目录 flow-state mode: micro
+ * → 子包交付证据按 micro 形态（tasks.md + close-receipt.md + change-patch；无三件规格文档）。
+ */
+export function isMicroChildArchiveDir(dir) {
+  try {
+    const st = readFlowState(dir)
+    return Boolean(st && st.mode === 'micro')
+  } catch { return false }
+}
+
 function inspectChild(specBase, child, { project = null, parentId = null, active = null } = {}) {
   const dir = String(child.dir)
   const childId = String(child.id)
@@ -382,9 +393,13 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
   const deliveryRoundId = ownership?.deliveryRoundId ?? null
   let delivered = false
   const closePatchOk = archivedExists && !activeExists && existsSync(join(archivedDir, 'close-receipt.md')) && existsSync(join(archivedDir, 'change-patch.json'))
+  // micro 极简变更子包证据（2026-12-21-micro-spec-core）：接受 micro 形态——归档件 flow-state mode: micro
+  // 时证据 = tasks.md + close-receipt.md（+ flow-state / change-patch），无三件规格文档。
+  const isMicroChild = archivedExists && isMicroChildArchiveDir(archivedDir)
   if (lane === 'lightweight') {
     if (!archivedExists) blockers.push('轻量子包滞留 changes/ 未归档，尚不可计入交付')
     if (!closePatchOk) blockers.push('轻量子包缺 close-receipt.md 或 change-patch.json')
+    if (isMicroChild && archivedExists && !existsSync(join(archivedDir, 'tasks.md'))) blockers.push('micro 子包缺 tasks.md（唯一工作文档）')
     if (!substepsDone) {
       const pending = flowState?.substeps && typeof flowState.substeps === 'object' ? Object.entries(flowState.substeps).filter(([, v]) => v !== 'done').map(([k]) => k) : []
       blockers.push(`轻量子包 flow-state 子步未全部 done${pending.length ? `（未齐：${pending.join('、')}）` : ''}`)
@@ -406,7 +421,8 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     if (!evidenceRefs.some((e) => e.path === rel)) evidenceRefs.push({ path: rel, sha256: sha256File(abs) })
   }
   if (lane === 'lightweight' && archivedExists && !activeExists) {
-    for (const f of ['flow-state.yaml', 'close-receipt.md', 'change-patch.json', 'requirements.md', 'design.md']) addEv(join(archivedDir, f))
+    const _evFiles = isMicroChild ? ['flow-state.yaml', 'tasks.md', 'close-receipt.md', 'change-patch.json'] : ['flow-state.yaml', 'close-receipt.md', 'change-patch.json', 'requirements.md', 'design.md']
+    for (const f of _evFiles) addEv(join(archivedDir, f))
   } else if (lane === 'full') {
     const d = activeExists ? activeDir : archivedDir
     for (const f of ['plan.md', 'design.md', 'requirements.md', 'tasks.md']) addEv(join(d, f))

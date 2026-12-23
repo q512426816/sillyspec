@@ -82,6 +82,8 @@ modules:
       - src/flow-preflight.js
       - src/entry-table.js
       - src/contract-reconcile.js
+      - src/verify-plan.js
+      - src/flow-micro.js
 
   progress:
     status: active

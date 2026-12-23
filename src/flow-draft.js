@@ -30,6 +30,7 @@ import { runtimeStatePath } from './runtime-paths.js'
 import { detectFileListSectionIssue } from './change-list.js'
 // 2026-11-29-flow-entry-table-acceptance：第五节入口表解析单一源（D-006@v2/D-008@v1/D-011@v1）。
 import { parseEntryTable, isEntryTableGeneration, ENTRY_TABLE_EXAMPLE_ROW } from './entry-table.js'
+import { verifyMicro } from './flow-micro.js'
 
 /** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头）。 */
 function hasNaExemptionLine(lines, start, end) {
@@ -50,6 +51,8 @@ const GUARD_NOTE = '整段改写会被 flow done 拒收'
 /** v2 ledger 代别标记（draft ledger schemaVersion === 2 → 纯 markdown 轨；缺省=1 指纹轨）。 */
 export const DRAFT_SCHEMA_V2 = 2
 export const DRAFT_SCHEMA_V3 = 3
+/** v4：micro 极简变更代别（仅 tasks.md + micro_anchor；2026-12-21-micro-spec-core）。 */
+export const DRAFT_SCHEMA_V4 = 4
 
 /**
  * design 四问单一源常量（v2）：起草端逐字写入 design.md，验收端（verifyThinDocsV2）对
@@ -1458,6 +1461,11 @@ export function verifyFlowDrafts({ changeDir, change, runtimeRoot, skipDesign = 
   if (!existsSync(ledgerPath)) return { applicable: false, violations: [] }
   let ledger
   try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) } catch { return { applicable: false, violations: [] } }
+  if (ledger.schemaVersion === DRAFT_SCHEMA_V4) {
+    // micro 代别（2026-12-21-micro-spec-core）：只做结构校验（tasks.md 在场 / 任务行 / micro_anchor 齐全）
+    const r = verifyMicro({ changeDir, anchor: ledger.anchor || null })
+    return { applicable: true, schema: DRAFT_SCHEMA_V4, violations: r.violations || [], advisories: [] }
+  }
   if (ledger.schemaVersion === DRAFT_SCHEMA_V3) {
     const r = verifyThinDocsV3({ changeDir, ledger, skipDesign, repair, specBaseline, effectiveRelevant })
     return { applicable: true, schema: DRAFT_SCHEMA_V3, ...r }
@@ -1548,13 +1556,18 @@ export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot 
   const ledgerPath = draftLedgerPath(runtimeRoot, change)
   let ledger = null
   try { ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) } catch { ledger = null }
+  // micro 代别 4 恒 no-op（D-030@v1）：不补三件、防 legacy 判定（!==V2 && !==V3）落 v1 指纹轨覆盖 tasks.md。
+  if (ledger && ledger.schemaVersion === DRAFT_SCHEMA_V4) return { drafted: [], skipped: 'micro-schema-4-noop' }
   // 双轨/三轨：v1 在途变更（ledger.schemaVersion 缺省=1）补指纹稿；v3 → v3 骨架；无 ledger 时读
   // flow-state.yaml 的 doc_protocol（仅 v3 时新建 v3），否则 v2 原路径（brainstorm 收编走旧路）。
   let flowProto = 'v2'
+  let flowIsMicro = false
   try {
     const fsText = readText(join(changeDir, 'flow-state.yaml'))
     if (/^doc_protocol\s*:\s*['"]?v3['"]?\s*$/m.test(fsText)) flowProto = 'v3'
+    if (/^mode\s*:\s*['"]?micro['"]?\s*$/m.test(fsText)) flowIsMicro = true
   } catch { /* 无 flow-state → v2 */ }
+  if (!ledger && flowIsMicro) return { drafted: [], skipped: 'micro-mode-noop' }
   const isV3 = (ledger && ledger.schemaVersion === DRAFT_SCHEMA_V3) || (!ledger && flowProto === 'v3')
   const legacy = ledger != null && ledger.schemaVersion !== DRAFT_SCHEMA_V2 && ledger.schemaVersion !== DRAFT_SCHEMA_V3
   const drafts = legacy

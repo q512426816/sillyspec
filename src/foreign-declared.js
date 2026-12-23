@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
 import { parseFileChangeListDetailed } from './change-list.js'
-import { safeGit, unquoteGitPath } from './git-helper.js'
+import { safeGit, readGitStatusZ } from './git-helper.js'
 import { parseAllowedPaths, parseTargetFiles } from './stages/plan-postcheck.js'
 
 /**
@@ -26,17 +26,11 @@ import { parseAllowedPaths, parseTargetFiles } from './stages/plan-postcheck.js'
  * @returns {Set<string>|null} null = git 调用失败（调用方 fail-closed 不过滤）
  */
 function getMainDirtySet(cwd) {
-  const r = safeGit(cwd, ['status', '--porcelain', '--untracked-files=all'], { trim: false })
-  if (r.value === null) return null
+  const entries = readGitStatusZ(cwd)
+  if (entries === null) return null
   const set = new Set()
-  for (const line of r.value.split('\n')) {
-    if (!line.trim()) continue
-    let p = line.slice(3).trim()
-    const arrow = p.lastIndexOf(' -> ')
-    if (arrow !== -1) p = p.slice(arrow + 4)
-    if (p.startsWith('"') && p.endsWith('"')) p = unquoteGitPath(p.slice(1, -1))
-    p = p.replace(/\\/g, '/')
-    if (p) set.add(p)
+  for (const entry of entries) {
+    if (entry && entry.path) set.add(entry.path)
   }
   return set
 }

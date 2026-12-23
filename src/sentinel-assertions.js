@@ -17,6 +17,7 @@
 import { join, dirname, basename } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { PAREN_SEGMENT_RE, extractChangeNames, touchedChangeDirs, commitHasTaskToken, TASK_TOKEN_LEFT_BOUNDARY, TASK_TOKEN_RIGHT_BOUNDARY } from './foreign-declared.js';
+import { readFlowState, isMicroAutoTicked } from './flow-state.js';
 
 /**
  * 判集行锚：`- [x] task-01: …`（id 行才是可验证主张；无 id 勾选行不入判——不可验证不拒收）。
@@ -224,6 +225,16 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
   }
   const claimTotal = entries.length;
   const checked = entries.filter((e) => e.checked).length;
+  // micro 自动翻格豁免（2026-12-21-micro-spec-core D-031@v1）：mode micro ∧ auto_ticked ∧ gate run 在场
+  // （升档后 escalated_from_micro 同式）→ 完成证据 = 该 gate run；不再逐格要提交 token / review.json。
+  if (changeDir) {
+    try {
+      const _st = readFlowState(changeDir);
+      if (isMicroAutoTicked(_st)) {
+        return { status: 'complete', claimTotal, checked, missing: [], microAutoTicked: true };
+      }
+    } catch { /* 读态失败按常规哨兵判（fail-closed） */ }
+  }
   const normalized = (Array.isArray(commits) ? commits : []).map(normalizeCommitInput);
   const messages = normalized.map((o) => (o.body ? `${o.subject}\n${o.body}` : o.subject));
   if (claimTotal === 0 || checked < claimTotal) {
