@@ -102,6 +102,48 @@ console.log('--- ③ 1500 行 → 不触发规模检查 ---')
   process.chdir(os.tmpdir()); fs.rmSync(d, { recursive: true, force: true })
 }
 
+// 2026-12-23-execute-closeout-friction-fixes task-02：阈值可配（local.yaml worktree.scale.maxLines / warnLines）。
+// 此前 5000 行硬编码无 flag 无配置，5835 行合法大改被一刀切 BLOCKED 只剩 --merge 提示。
+console.log('--- ④ 5500 行 + maxLines=6000 → 不 BLOCKED（降为 WARNING）---')
+{
+  const { d, base, wtDir } = setupRepo('diff5500cfg')
+  commitNLines(wtDir, 'feature.js', 5500)
+  writeMeta(wtDir, 'diff5500cfg', base)
+  writeDesignAndTask(d, 'diff5500cfg', 'feature.js')
+  fs.writeFileSync(path.join(d, '.sillyspec', 'local.yaml'), 'worktree:\n  scale:\n    maxLines: 6000\n')
+  const r = assessApplyRisk('diff5500cfg', { cwd: d })
+  assertTrue(!r.reasons.some(x => x.includes('diff 规模')), `reasons 无规模拦截（实际 reasons: ${r.reasons.join(';') || '无'}）`)
+  assertTrue(r.warnings.some(x => x.includes('diff 规模偏大') && x.includes('6000')), 'warnings 含规模偏大且带配置阈值 6000')
+  assertTrue(r.decision !== 'BLOCKED', `decision 不为 BLOCKED（实际 ${r.decision}）`)
+  process.chdir(os.tmpdir()); fs.rmSync(d, { recursive: true, force: true })
+}
+
+console.log('--- ⑤ 5500 行 + maxLines=0 / warnLines=0 → 规模面不参与判定 ---')
+{
+  const { d, base, wtDir } = setupRepo('diff5500off')
+  commitNLines(wtDir, 'feature.js', 5500)
+  writeMeta(wtDir, 'diff5500off', base)
+  writeDesignAndTask(d, 'diff5500off', 'feature.js')
+  fs.writeFileSync(path.join(d, '.sillyspec', 'local.yaml'), 'worktree:\n  scale:\n    maxLines: 0\n    warnLines: 0\n')
+  const r = assessApplyRisk('diff5500off', { cwd: d })
+  assertTrue(!r.reasons.some(x => x.includes('diff 规模')), 'reasons 无规模拦截（硬拦关闭）')
+  assertTrue(!r.warnings.some(x => x.includes('diff 规模')), 'warnings 无规模提示（提示关闭）')
+  assertTrue(r.decision === 'SAFE', `decision=SAFE（实际 ${r.decision}）`)
+  process.chdir(os.tmpdir()); fs.rmSync(d, { recursive: true, force: true })
+}
+
+console.log('--- ⑥ 缺省 BLOCKED 文案含配置键与 --check-only 预检提示 ---')
+{
+  const { d, base, wtDir } = setupRepo('diff5500hint')
+  commitNLines(wtDir, 'feature.js', 5500)
+  writeMeta(wtDir, 'diff5500hint', base)
+  writeDesignAndTask(d, 'diff5500hint', 'feature.js')
+  const r = assessApplyRisk('diff5500hint', { cwd: d })
+  assertTrue(r.reasons.some(x => x.includes('worktree.scale.maxLines')), 'BLOCKED reasons 提示配置键 worktree.scale.maxLines')
+  assertTrue(r.reasons.some(x => x.includes('--check-only')), 'BLOCKED reasons 提示 --check-only 只读预检')
+  process.chdir(os.tmpdir()); fs.rmSync(d, { recursive: true, force: true })
+}
+
 if (failed > 0) {
   console.error(`\n❌ ${failed} 项失败: ${failures.join(' | ')}`)
   process.exit(1)

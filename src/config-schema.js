@@ -221,6 +221,8 @@ export const LOCAL_YAML_SCHEMA = {
         { path: 'worktree.fallback', type: 'enum', values: ['block', 'allow'], optional: true, status: 'live', readers: ['readWorktreePolicy (src/worktree-policy.js) → WorktreeManager.create worktree add 失败分支 (src/worktree.js)'], desc: '【2026-11-23-worktree-fallback-consent】git worktree add 失败时的降级同意制：block（缺省）= fail-closed 报错（原始 stderr + 三条处置指引），execute 不启动；allow = 显式同意降级 in-place——降级会 checkout 专用分支 sillyspec/<change> 后在主仓工作区直写，meta 记 explicit/fallbackReason 留痕，worktree-guard 对显式 meta 正常授权。与 policy 段平级独立（policy 缺席不影响本键读取）。一次性同意用 run execute --allow-in-place（flag > 本键）。历史依据：2026-07-15 execute-in-place-windows-pitfalls 坑1 实锤静默降级直写主分支（全历史唯一降级事件）。', example: 'allow' },
         { path: 'worktree.scale.testPatterns', type: 'array', optional: true, status: 'live', readers: ['readWorktreePolicy (src/worktree-policy.js) → classifyChangeScale (src/worktree-delivery-routing.js) → assessApplyRisk scale 展示 (src/worktree-apply.js)'], desc: '【2026-12-18-master-worktree-delivery-routing】变更规模分类的测试文件 glob 数组（精确路径或 * 单层 / ** 多层，相对仓根，路径比较前 / 归一）：命中的文件在 assess 回执 scale.test 计数。只解释不门禁（不影响任何 assess/apply 判定）；分类来源另有 .gitattributes 属性 sillyspec-test/sillyspec-generated/linguist-generated 与 meta.supplyFiles；缺省 [] = 不按配置分类。MUST NOT 内置语言/框架/目录清单——分类依据全部来自本配置与文件属性。', example: "['test/**', '**/*.spec.ts']" },
         { path: 'worktree.scale.generatedPatterns', type: 'array', optional: true, status: 'live', readers: ['readWorktreePolicy (src/worktree-policy.js) → classifyChangeScale (src/worktree-delivery-routing.js) → assessApplyRisk scale 展示 (src/worktree-apply.js)'], desc: '【2026-12-18-master-worktree-delivery-routing】变更规模分类的生成产物 glob 数组（口径同 testPatterns）：命中的文件在 assess 回执 scale.generated 计数；与 .gitattributes 的 sillyspec-generated/linguist-generated 属性、meta.supplyFiles 供给清单共同构成「已识别的生成产物」。只解释不门禁。', example: "['**/openapi.json', 'dist/**']" },
+        { path: 'worktree.scale.maxLines', type: 'integer', optional: true, status: 'live', readers: ['readWorktreePolicy (src/worktree-policy.js) → assessApplyRisk 检查 6 BLOCKED 阈值 (src/worktree-apply.js)'], desc: '【2026-12-23-execute-closeout-friction-fixes】worktree assess 的 diff 规模硬上限（additions+deletions 超过即 BLOCKED）。缺省 5000；非负整数生效（负数/非整数回落缺省）；0 = 显式关闭硬拦（WARNING 档由 warnLines 独立控制）。applyWorktree 本体无此门——合法大改可先 --check-only 预检再调阈值。', example: '5000' },
+        { path: 'worktree.scale.warnLines', type: 'integer', optional: true, status: 'live', readers: ['readWorktreePolicy (src/worktree-policy.js) → assessApplyRisk 检查 6 WARNING 阈值 (src/worktree-apply.js)'], desc: '【2026-12-23-execute-closeout-friction-fixes】worktree assess 的 diff 规模 WARNING 下限（warnLines~maxLines 区间放行为 WARNING）。缺省 2000；非负整数生效；0 = 关闭规模 WARNING 提示。', example: '2000' },
       ],
     },
     {
@@ -552,6 +554,9 @@ dispatch:
 #                             #   另有 .gitattributes 属性 sillyspec-test/sillyspec-generated 与 meta.supplyFiles）
 #   #   testPatterns: ['test/**', '**/*.spec.ts']
 #   #   generatedPatterns: ['**/openapi.json', 'dist/**']
+#   #   maxLines: 5000        # assess diff 规模硬上限（additions+deletions 超过即 BLOCKED；非负整数生效；0=关闭硬拦；
+#   #                         #   合法大改先 worktree apply --check-only 预检再调；applyWorktree 本体无此门）
+#   #   warnLines: 2000       # assess diff 规模 WARNING 下限（warnLines~maxLines 区间放行为 WARNING；0=关闭提示）
 #   crossPlacement:          # 跨仓 worktree 按仓落位（坑 cross-wt-toolchain-split：主仓 WSL + 跨仓
 #     # urgent: /mnt/e/wt    #   Windows 盘时工具链够不着默认落位——配到跨仓工具链可达的目录）
 #                            #   ↑推荐改用 repos 条目内联（一处声明注册+落位）：

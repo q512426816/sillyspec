@@ -3218,22 +3218,38 @@ export function assessApplyRisk(changeName, { cwd } = {}) {
     }
   }
 
-  // 检查 6: diff 规模异常（两档：>5000 行 BLOCKED；2000~5000 行 WARNING——正常规模 change
+  // 检查 6: diff 规模异常（两档：>maxLines 行 BLOCKED；warnLines~maxLines 行 WARNING——正常规模 change
   // 常超 2000 行（如 +2368），单档硬拦把正常变更逼进 rescue cp 手动路径，见 ql-20260815-001 复盘）
+  // 阈值来源（2026-12-23-execute-closeout-friction-fixes task-02）：local.yaml `worktree.scale.maxLines` /
+  // `warnLines`（非负整数；缺省 5000 / 2000 与原硬编码逐字一致；0 = 显式关闭该档）——此前无 flag 无配置，
+  // 5835 行合法大改（含大段测试/HTML）被一刀切 BLOCKED 只剩 --merge 提示。
   const wtPath = meta?.worktreePath;
   const diffBase = meta?.baselineCommit || meta?.baseHash;
   let additions = 0, deletions = 0;
   if (wtPath && diffBase) {
+    let maxLines = 5000, warnLines = 2000;
+    try {
+      const scalePolicy = readWorktreePolicy(projectRoot).scale;
+      if (Number.isInteger(scalePolicy?.maxLines) && scalePolicy.maxLines >= 0) maxLines = scalePolicy.maxLines;
+      if (Number.isInteger(scalePolicy?.warnLines) && scalePolicy.warnLines >= 0) warnLines = scalePolicy.warnLines;
+    } catch { /* 策略读取失败按缺省阈值（fail-safe：宁可误报 BLOCKED，不可误放行） */ }
     try {
       const shortstat = gitQuiet(wtPath, ['diff', '--shortstat', diffBase]);
       const insMatch = shortstat?.match(/(\d+) insertion/);
       const delMatch = shortstat?.match(/(\d+) deletion/);
       additions = insMatch ? parseInt(insMatch[1]) : 0;
       deletions = delMatch ? parseInt(delMatch[1]) : 0;
-      if (additions + deletions > 5000) {
-        reasons.push(`diff 规模异常（${additions} additions + ${deletions} deletions = ${additions + deletions} 行，超过 5000 硬上限）`);
-      } else if (additions + deletions > 2000) {
-        warnings.push(`diff 规模偏大（${additions} additions + ${deletions} deletions = ${additions + deletions} 行，2000~5000 区间放行为 WARNING，请确认属正常变更规模）`);
+      if (maxLines > 0 && additions + deletions > maxLines) {
+        reasons.push(`diff 规模异常（${additions} additions + ${deletions} deletions = ${additions + deletions} 行，超过 ${maxLines} 硬上限）`);
+        if (maxLines === 5000) {
+          // 缺省阈值下的合法大改指引（配置键已存在时不再重复提示缺省值）
+          reasons.push(`确认属合法大改（如含大段测试 / 静态页 / 生成物）时：先跑 sillyspec worktree apply ${changeName} --check-only 只读预检（applyWorktree 本体无此门），再在 .sillyspec/local.yaml 的 worktree.scale.maxLines 调高阈值或置 0 关闭硬拦后重跑 assess`);
+        } else {
+          reasons.push(`阈值来自 .sillyspec/local.yaml 的 worktree.scale.maxLines=${maxLines}；可调高或置 0 关闭硬拦；先跑 sillyspec worktree apply ${changeName} --check-only 只读预检`);
+        }
+      } else if (warnLines > 0 && additions + deletions > warnLines) {
+        const rangeLabel = warnLines === 2000 && maxLines === 5000 ? '2000~5000 区间放行为 WARNING' : `${warnLines}~${maxLines > 0 ? maxLines : '∞'} 区间放行为 WARNING`;
+        warnings.push(`diff 规模偏大（${additions} additions + ${deletions} deletions = ${additions + deletions} 行，${rangeLabel}，请确认属正常变更规模）`);
       }
     } catch {}
   }

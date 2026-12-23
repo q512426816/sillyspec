@@ -27,23 +27,32 @@ import jsYaml from 'js-yaml'
  * 读 worktree.policy 段 + 平级键 worktree.fallback + worktree.scale 分类 glob。
  * @param {string} repoRoot - 主仓根（local.yaml 在 <repoRoot>/.sillyspec/local.yaml）
  * @returns {{ adoptBranch: boolean, applyOverlap: 'manual'|'force'|'skip', stashDirty: boolean, fallback: 'allow'|'block',
- *   scale: { testPatterns: string[], generatedPatterns: string[] } }}
+ *   scale: { testPatterns: string[], generatedPatterns: string[], maxLines: number, warnLines: number } }}
  *   文件缺/解析失败/段缺 → 全缺省（adoptBranch=false, applyOverlap='manual', stashDirty=false,
  *   fallback='block'）。两键独立：policy 段缺席不影响 worktree.fallback 读取，反之亦然。
  *   scale（2026-12-18-master-worktree-delivery-routing task-02 / D-002@v1）：`worktree.scale.testPatterns /
  *   generatedPatterns` 两个 glob 数组（精确路径或 `*` 单层 / `**` 多层，相对仓根），供 classifyChangeScale
  *   把变更文件归类测试/生成物——只解释不门禁；非数组/非字符串项静默忽略，缺省 [] 零行为变化。
+ *   `worktree.scale.maxLines` / `warnLines`（2026-12-23-execute-closeout-friction-fixes task-02）：assessApplyRisk
+ *   检查 6 的 diff 规模阈值（非负整数才生效；缺省 5000 / 2000 与原硬编码逐字一致；0 = 显式关闭该档）。
  */
 export function readWorktreePolicy(repoRoot) {
-  const fallback = { adoptBranch: false, applyOverlap: 'manual', stashDirty: false, fallback: 'block', scale: { testPatterns: [], generatedPatterns: [] } }
+  const fallback = { adoptBranch: false, applyOverlap: 'manual', stashDirty: false, fallback: 'block', scale: { testPatterns: [], generatedPatterns: [], maxLines: 5000, warnLines: 2000 } }
   const readGlobs = (v) => (Array.isArray(v) ? v.filter((g) => typeof g === 'string' && g) : [])
+  // 阈值读取：非负整数原样返回，其它（缺省/负数/字符串）→ null 由调用方回落缺省
+  const readThreshold = (v) => (Number.isInteger(v) && v >= 0 ? v : null)
   try {
     const text = readFileSync(join(repoRoot, '.sillyspec', 'local.yaml'), 'utf8')
     const doc = jsYaml.load(text) || {}
     const wt = doc && doc.worktree
     const fallbackKey = wt && wt.fallback === 'allow' ? 'allow' : 'block'
     const scaleRaw = wt && wt.scale && typeof wt.scale === 'object' ? wt.scale : {}
-    const scale = { testPatterns: readGlobs(scaleRaw.testPatterns), generatedPatterns: readGlobs(scaleRaw.generatedPatterns) }
+    const scale = {
+      testPatterns: readGlobs(scaleRaw.testPatterns),
+      generatedPatterns: readGlobs(scaleRaw.generatedPatterns),
+      maxLines: readThreshold(scaleRaw.maxLines) ?? 5000,
+      warnLines: readThreshold(scaleRaw.warnLines) ?? 2000,
+    }
     const policy = wt && wt.policy
     if (!policy || typeof policy !== 'object') return { ...fallback, fallback: fallbackKey, scale }
     return {
