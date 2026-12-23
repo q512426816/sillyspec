@@ -9,6 +9,8 @@ import { readDocTrackingFromRepo } from './config-schema.js';
 import { injectCommandCards } from './command-cards.js';
 import { gitQuiet } from './git-helper.js';
 import { installMergeDriver } from './merge-driver-install.js';
+import { mergeInstructionSections } from './instruction-freshness.js';
+import { writeAtomicSync } from './fs-atomic.js';
 import { renderExample } from './config-schema.js';
 // 向后兼容：getVersion 已抽到轻量 version.js（避免 index.js 为 --version 静态加载 init.js 的 inquirer 税），
 // 此处 re-export 保持 init.js 既有导出 API 不破坏（如 test/init-agents-injection.test.mjs）。
@@ -174,10 +176,12 @@ function stripLegacySmallBlock(content) {
  * - 存在无标记：追加受管段（完整模板全文）+ 版本块标记；
  *   含旧 `## SillySpec` 小段（v≤3.32.3 安装）先截除再追加（marker 迁移，防双段）
  * - 存在同版本标记：跳过（不写文件）
- * - 存在异版本标记：追加态刷新块 / 完整态仅 stderr 提示（保留用户改动）
+ * - 存在异版本标记：追加态刷新块 / 完整态仅 stderr 提示（保留用户改动）；
+ *   完整态 + opts.refreshInstructions（2026-12-24-agent-instructions-refresh）→ 同目录备份后节级合并刷新
  * @param {string} filePath - 指引文件绝对路径
+ * @param {{ refreshInstructions?: boolean }} [opts]
  */
-function injectFullInstructions(filePath) {
+function injectFullInstructions(filePath, opts = {}) {
   const version = getVersion();
   const template = readInstructionTemplate();
   if (template === null) return;
@@ -222,14 +226,27 @@ function injectFullInstructions(filePath) {
     // 4a：追加态 → 用当前版本完整受管段替换该块（块外用户内容字节保留）
     writeFileSync(filePath, content.replace(startBlockRe, managedBlock));
     console.log(chalk.green(`    ✓ ${fileName} 完整指引受管段已升级（v${existingVersion} → v${version}）`));
+  } else if (opts.refreshInstructions === true) {
+    // 4b-refresh（2026-12-24-agent-instructions-refresh）：显式刷新——同目录备份旧文件后节级合并
+    // （与新模板同名的 ## 节取新模板；标题不在新模板的仓特定节与散文原样追加），temp+rename 原子写。
+    // 备份写盘失败 → writeFileSync 抛错中止，不进入合并写入（旧文件原样）。
+    const d = new Date();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+    const backupPath = `${filePath}.bak-v${existingVersion}-${stamp}-${process.pid}`;
+    writeFileSync(backupPath, content);
+    const header = `<!-- SillySpec v${version} — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->`;
+    const merged = mergeInstructionSections({ currentText: content, templateText: template, header });
+    writeAtomicSync(filePath, merged.text);
+    console.log(chalk.green(`    ✓ ${fileName} 完整指引已刷新（v${existingVersion} → v${version}）：模板节替换 ${merged.replacedSections.length} 个、仓特定节保留 ${merged.keptSections.length} 个${merged.keptSections.length > 0 ? `（${merged.keptSections.join('、')}）` : ''}；旧文件备份 ${basename(backupPath)}`));
   } else {
-    // 4b：完整态 → 不覆盖（保留用户改动），仅 stderr 打印升级提示
-    console.error(`⚠️ [sillyspec] SillySpec 升级 v${existingVersion}→v${version}，${fileName} 未自动更新（保留你的改动）。如需采用新模板：备份后删除 ${fileName} 再跑 sillyspec init。`);
+    // 4b：完整态 → 不覆盖（保留用户改动），仅 stderr 打印升级提示 + 刷新命令
+    console.error(`⚠️ [sillyspec] SillySpec 升级 v${existingVersion}→v${version}，${fileName} 未自动更新（保留你的改动）。刷新请运行：sillyspec init --refresh-instructions（同目录自动备份旧文件；仓特定章节保留，模板同名节以新版本为准）。`);
   }
 }
 
-export function injectAgentsInstructions(projectDir) {
-  injectFullInstructions(join(projectDir, 'AGENTS.md'));
+export function injectAgentsInstructions(projectDir, opts = {}) {
+  injectFullInstructions(join(projectDir, 'AGENTS.md'), opts);
 }
 
 /**
@@ -606,9 +623,24 @@ function showSummary(version, tools, specDir) {
 // ── 主命令 ──
 
 export async function cmdInit(projectDir, options = {}) {
-  const { tool, tools: toolsOpt, interactive, specDir, noSkills = false, forceCards = false, platformOpts = null } = options;
+  const { tool, tools: toolsOpt, interactive, specDir, noSkills = false, forceCards = false, platformOpts = null, refreshInstructions = false } = options;
   const version = getVersion();
   const resolvedSpecDir = specDir ? resolve(specDir) : null;
+
+  // 专用刷新路径（2026-12-24-agent-instructions-refresh）：`init --refresh-instructions` 只刷指引文件
+  // （AGENTS.md 节级合并 + CLAUDE.md 指针头版本），不触发 .sillyspec 初始化 / skills 复制 / 命令卡 /
+  // merge driver / .gitignore 等安装副作用——已 init 过的仓重跑零风险。
+  if (refreshInstructions === true) {
+    if (!existsSync(projectDir)) {
+      console.error(`❌ [sillyspec] 目录不存在：${projectDir}`);
+      process.exit(1);
+    }
+    console.log(`🔄 刷新 Agent 指引（SillySpec v${version}）：`);
+    injectAgentsInstructions(projectDir, { refreshInstructions: true });
+    injectClaudePointer(projectDir);
+    console.log(chalk.green(`  ✅ 指引刷新检查完成（v${version}）`));
+    return;
+  }
 
   // C14c：绿地/棕地引导——必须在 doInstall 之前捕获目录状态（init 会创建 .sillyspec/AGENTS.md/
   // CLAUDE.md/.gitignore 等，事后检测会误判）；棕地（已有非隐藏源码）建议 scan，绿地（空目录）建议 brainstorm。

@@ -6,7 +6,7 @@
  * CLI 层行为见 init-tool-multi Test 5），本套件只留 AGENTS.md/CLAUDE.md 注入器用例。
  */
 import { injectAgentsInstructions, injectClaudePointer, getVersion } from '../src/init.js'
-import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync } from 'fs'
+import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync, readdirSync } from 'fs'
 import { join } from 'path'
 import os from 'os'
 
@@ -126,6 +126,9 @@ console.log('\n--- Case 4b: AGENTS.md 异版本完整态 → 不覆盖 + stderr 
   const after = readFileSync(join(root, 'AGENTS.md'), 'utf8')
   assert(after === before, '完整态升级不覆盖文件（保留用户改动）')
   assert(errs.some(e => e.includes(OLDV) && e.includes(VER) && e.includes('升级')), 'stderr 提示含旧→新版本')
+  // 2026-12-24-agent-instructions-refresh：提示改为给出刷新命令（不再建议删文件重跑）
+  assert(errs.some(e => e.includes('sillyspec init --refresh-instructions')), 'stderr 提示含刷新命令 --refresh-instructions')
+  assert(!errs.some(e => e.includes('备份后删除')), 'stderr 提示不再建议删文件重跑')
   rmSync(root, { recursive: true, force: true })
 }
 
@@ -246,6 +249,48 @@ console.log('\n--- Case 11: CLAUDE.md 旧完整态 → 不覆盖 + stderr 迁移
   const after = readFileSync(join(root, 'CLAUDE.md'), 'utf8')
   assert(after === before, '旧完整态不覆盖文件（保留用户改动）')
   assert(errs.some(e => e.includes('AGENTS.md') && e.includes('迁移')), 'stderr 提示迁移到 AGENTS.md 单源')
+  rmSync(root, { recursive: true, force: true })
+}
+
+// ── Case 12: --refresh-instructions 完整态异版本 → 同目录备份后合并刷新、重跑同版本幂等不写（2026-12-24-agent-instructions-refresh）──
+console.log('\n--- Case 12: --refresh-instructions 完整态异版本 → 同目录备份后合并刷新、重跑同版本幂等不写 ---')
+{
+  const root = makeTempProject()
+  const fullOld = `<!-- SillySpec v${OLDV} — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->\n# Agent 指引\n\n## 项目说明\n\n旧模板节内容（用户手改，刷新后应被新模板替换）\n\n## 仓特定节\n\n保留我\n`
+  writeFileSync(join(root, 'AGENTS.md'), fullOld)
+  injectAgentsInstructions(root, { refreshInstructions: true })
+  const p = join(root, 'AGENTS.md')
+  const after = readFileSync(p, 'utf8')
+  assert(after.startsWith(`<!-- SillySpec v${VER} — `), '刷新后顶部为新版本注释')
+  assert(!after.includes('旧模板节内容'), '与新模板同名的节取新模板（旧手改被替换）')
+  assert(after.includes('## 仓特定节') && after.includes('保留我'), '仓特定节原样保留')
+  assert(after.split('# Agent 指引').length - 1 === 1, '一级标题不重复')
+  assert(after.includes('改代码前必须先说明依据'), '含当前模板核心规则')
+  const baks = readdirSync(root).filter((f) => f.startsWith(`AGENTS.md.bak-v${OLDV}-`))
+  assert(baks.length === 1, '同目录备份在场（AGENTS.md.bak-v<旧版>-<时间戳>-<pid>）')
+  assert(readFileSync(join(root, baks[0]), 'utf8') === fullOld, '备份为旧文件原文')
+  // 幂等：同版本重跑不写（内容 + mtime 不变）、不再备份、无升级提示
+  const before = readFileSync(p, 'utf8')
+  const beforeMtime = statSync(p).mtimeMs
+  const errs = withConsoleErrorSpy(() => injectAgentsInstructions(root, { refreshInstructions: true }))
+  assert(readFileSync(p, 'utf8') === before, '同版本重跑内容不变')
+  assert(statSync(p).mtimeMs === beforeMtime, '同版本重跑 mtime 不变（未写文件）')
+  assert(readdirSync(root).filter((f) => f.startsWith('AGENTS.md.bak-')).length === 1, '幂等重跑不再备份')
+  assert(errs.length === 0, '同版本重跑无升级提示')
+  rmSync(root, { recursive: true, force: true })
+}
+
+// ── Case 13: 刷新产物含 micro 选道行（以当前包模板为准；2026-12-24-agent-instructions-refresh）──
+console.log('\n--- Case 13: 刷新产物含 micro 选道行与 --micro（以当前包模板为准） ---')
+{
+  const root = makeTempProject()
+  writeFileSync(join(root, 'AGENTS.md'), `<!-- SillySpec v${OLDV} — 由 sillyspec init 生成 -->\n# Agent 指引\n\n## 选道（动手前先对号入座）\n\n| 旧选道表 | 无 micro |\n`)
+  injectAgentsInstructions(root, { refreshInstructions: true })
+  const after = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+  assert(after.includes('`flow start --micro'), '刷新产物含 --micro 选道命令')
+  assert(after.includes('micro / 极简 / 不用写三件文档'), '刷新产物含 micro 触发原话')
+  assert(!after.includes('旧选道表'), '旧选道表被替换')
+  assert(!after.includes('爸爸~爸爸~') && !after.includes('multi-agent-platform'), '模板合规：不含 dogfood 内容')
   rmSync(root, { recursive: true, force: true })
 }
 

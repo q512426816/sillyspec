@@ -21,7 +21,7 @@ import { getVersion } from './version.js'
 
 export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
 
-const REFRESH_CMD = 'sillyspec init --refresh-instructions --no-skills'
+const REFRESH_CMD = 'sillyspec init --refresh-instructions'
 
 /** 头注释版本与形态：`<!-- SillySpec v<X>`；带 `START` 为追加态受管段；`@AGENTS.md` 为 CLAUDE.md 指针。 */
 export function parseInstructionState(text) {
