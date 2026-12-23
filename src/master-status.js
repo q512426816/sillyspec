@@ -1224,6 +1224,9 @@ export async function collectAndAcceptJoint({ cwd, specBase, parentId, changeDir
       `${reason}：${detail}`,
       '请在父包 execute 期间写入联合验收报告（.md 带 YAML frontmatter，或 .json 同键对象；可复用既有真实验收产物加 frontmatter），绑定当前 active 与各必需子包当前轮次后重跑 sillyspec run execute --done：',
       jointReportBindingTemplate(summary),
+      // 2026-12-23-execute-closeout-friction-fixes task-01：模板只给 frontmatter 不给落点，agent 得读源码
+      // 才知道「变更目录内任一 .md/.json 带该 frontmatter 即可被识别」——补建议路径与文件名不限说明。
+      `建议落盘：${relPosix(sb, pDir)}/joint-acceptance-report.md（文件名不限——父变更目录内任一 .md/.json 带上述 frontmatter 即可被识别；零子包父包 children 必须显式写 []）`,
     ].join('\n')
     return { ok: false, verdict: 'blocked', reasons: [reason], message: template, bindingTemplate: jointReportBindingTemplate(summary), reportIssues: issueList }
   }

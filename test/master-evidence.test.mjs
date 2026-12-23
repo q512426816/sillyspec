@@ -741,6 +741,9 @@ test('C-E10 联合验收报告结构化准入（P1-2/D-012@v1）：仅四件套�
       assert.match(acc.message, /kind: joint-acceptance-report/)
       assert.ok(acc.message.includes(p) && acc.message.includes(String(master.active.revision)) && acc.message.includes(master.active.digest), '绑定模板含 parentId/revision/digest')
       assert.ok(acc.message.includes('c-1') && acc.message.includes(round.deliveryRoundId), '绑定模板含 childId/deliveryRoundId')
+      // 2026-12-23-execute-closeout-friction-fixes task-01：缺报告消息必须给落点——建议路径 + 文件名不限说明
+      assert.ok(acc.message.includes(`建议落盘：${p}/joint-acceptance-report.md`) || acc.message.includes(`建议落盘：changes/${p}/joint-acceptance-report.md`), `缺报告消息含建议落盘路径（实际：${acc.message.split('\n').find(l => l.includes('建议落盘'))}）`)
+      assert.ok(acc.message.includes('文件名不限'), '缺报告消息说明文件名不限')
       // 四件套文件名含关键词也不算（如 acceptance.md 无 frontmatter）
       writeFileSync(join(pDir, 'acceptance-report.md'), '# 验收报告\n\n全部通过。\n')
       const acc2 = await collectAndAcceptJoint({ specBase, cwd: specBase, parentId: p })
