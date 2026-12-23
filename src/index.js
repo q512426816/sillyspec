@@ -187,6 +187,8 @@ SillySpec CLI — 规范驱动开发工具包
   --dir <path>        指定项目目录（默认当前目录）
   --spec-dir <path>   指定规范目录（默认 <项目目录>/.sillyspec）
   --tool <name>       指定工具（init 用）
+  --no-skills         init：跳过 skills 复制段
+  --refresh-instructions  init：只刷新 Agent 指引（AGENTS.md 节级合并 + 自动备份；不触发安装流程）
   --interactive, -i   交互式引导
   --version, -v       查看版本
 

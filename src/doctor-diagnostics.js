@@ -941,7 +941,7 @@ export function detectInstructionFreshness(cwd) {
   }
   const findings = [];
   for (const e of r.entries) {
-    if (e.state === 'outdated') findings.push(`${e.file} 指引为 v${e.existingVersion}（当前 CLI v${e.currentVersion}）——缺少新版指引能力（如 micro 极简变更选道）`);
+    if (e.state === 'outdated') findings.push(`${e.file} 指引头版本 v${e.existingVersion}（当前 CLI v${e.currentVersion}）——可能缺少新版指引能力（如 micro 极简变更选道）`);
     else if (e.state === 'legacy-full') findings.push(`${e.file} 为旧版完整态（v${e.existingVersion}，无 @AGENTS.md 导入）——Claude Code 读不到 AGENTS.md 单源`);
     else if (e.state === 'unmarked') findings.push(`${e.file} 无 SillySpec 版本标记（用户自有指引；重跑 init 会追加受管段）`);
   }

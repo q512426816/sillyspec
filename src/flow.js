@@ -1225,6 +1225,15 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   const cfg = readFlowConfig(specBase)
+  // 指引版本落后提示（2026-12-24-agent-instructions-refresh）：AGENTS.md 停在旧版时 Agent 看不到新版选道
+  // 能力（如 micro 极简变更）——选道入口打且只打一行提示指向刷新命令；只读 fail-safe，异常吞掉不阻断；
+  // 走 stderr 不污染 --json 的 stdout。
+  try {
+    const { instructionFreshnessHint } = await import('./instruction-freshness.js')
+    const { getVersion } = await import('./version.js')
+    const _hint = instructionFreshnessHint(cwd, { currentVersion: getVersion() })
+    if (_hint) console.warn(_hint)
+  } catch { /* 提示面不阻断选道 */ }
   if (docProtocolFlag != null && !['v3', 'v2'].includes(docProtocolFlag)) {
     console.error(`❌ --doc-protocol 取值非法：${docProtocolFlag}（合法：v3|v2）`)
     process.exit(2)

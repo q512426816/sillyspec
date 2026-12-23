@@ -122,7 +122,7 @@ export function instructionFreshnessHint(projectDir, { currentVersion = null } =
     const r = checkInstructionFreshness({ projectDir, currentVersion: version, files: ['AGENTS.md'] })
     const e = r.entries[0]
     if (!e || e.state !== 'outdated') return null
-    return `⚠️ [sillyspec] 本仓 AGENTS.md 指引为 v${e.existingVersion}（当前 CLI v${version}）：缺少新版选道能力（如 micro 极简变更）等指引——运行 ${REFRESH_CMD} 刷新（自动备份旧文件）`
+    return `⚠️ [sillyspec] 本仓 AGENTS.md 指引头版本 v${e.existingVersion}（当前 CLI v${version}）：可能缺少新版指引能力（如 micro 极简变更选道）——运行 ${REFRESH_CMD} 刷新（自动备份；模板同名节以新版为准，仓特定节保留）`
   } catch {
     return null
   }
