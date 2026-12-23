@@ -274,6 +274,65 @@ export function splitUnifiedDiffByFile(diffText, { knownPaths = null } = {}) {
   return map
 }
 
+/** rev 列表去重（保持首现顺序）；任一 rev 含换行 → null（stdin 行协议不可表达，调用方回退逐文件）。 */
+function dedupeRevs(refs) {
+  const unique = []
+  const seen = new Set()
+  for (const r of refs || []) {
+    const s = String(r)
+    if (/[\r\n]/.test(s)) return null
+    if (!seen.has(s)) { seen.add(s); unique.push(s) }
+  }
+  return unique
+}
+
+/**
+ * 批量对象内容读取（2026-12-24-change-ownership-batch-git）：一次 `git cat-file --batch` 取回全部 rev
+ * （`<sha>:<path>` / `HEAD:<path>` / `:<path>` 等任意 revision 语法）的原始字节，替代逐文件 `git show <rev>`。
+ * 返回 { ok, map }：ok=false 表示整批不可用（调用失败 / 输入含换行 / 条目数失配），调用方回退逐文件口径；
+ * map 值 Buffer|null（null = missing / 不可解析，与逐文件 show 失败同向）。二进制安全：Buffer.subarray 视图。
+ * 约束：unmerged 条目的 `:path`（cat-file 回 ambiguous）必须由调用方排除在批量之外——底层
+ * batchCatFileContent 遇 ambiguous 中断解析会把后续条目全置 null（与真 missing 不可区分）。
+ * @param {string} root 仓根（git -C 基准）
+ * @param {string[]} refs revision 语法列表
+ * @returns {{ ok: boolean, map: Map<string, Buffer|null> }}
+ */
+export function readCatFileBatch(root, refs) {
+  const unique = dedupeRevs(refs)
+  if (unique === null) return { ok: false, map: new Map() }
+  if (unique.length === 0) return { ok: true, map: new Map() }
+  let map
+  try { map = batchCatFileContent(root, unique) } catch { return { ok: false, map: new Map() } }
+  if (!(map instanceof Map) || map.size !== unique.length) return { ok: false, map: new Map() }
+  return { ok: true, map }
+}
+
+/**
+ * 批量对象 id 解析（2026-12-24-change-ownership-batch-git）：一次 `git cat-file --batch-check`（stdin 逐行 rev）
+ * 替代逐文件 `rev-parse HEAD:path`。响应按输入序回流：`<sha> <type> <size>` / `<ref> missing` / `<ref> ambiguous`。
+ * 返回 { ok, map }：ok=false 整批不可用（调用方回退逐文件）；map 值 sha|null。
+ * @param {string} root
+ * @param {string[]} refs
+ * @param {{ timeout?: number }} [opts]
+ * @returns {{ ok: boolean, map: Map<string, string|null> }}
+ */
+export function readCatFileShaBatch(root, refs, { timeout = 15000 } = {}) {
+  const unique = dedupeRevs(refs)
+  if (unique === null) return { ok: false, map: new Map() }
+  const map = new Map()
+  if (unique.length === 0) return { ok: true, map }
+  const r = safeGit(root, ['cat-file', '--batch-check'], { trim: false, timeout, input: unique.join('\n') + '\n' })
+  if (r.value === null) return { ok: false, map }
+  const out = r.value.split('\n')
+  if (out.length > 0 && out[out.length - 1] === '') out.pop()
+  if (out.length !== unique.length) return { ok: false, map }
+  for (let i = 0; i < unique.length; i++) {
+    const parts = out[i].trim().split(/\s+/)
+    map.set(unique[i], parts.length === 3 && /^[0-9a-f]{40,64}$/.test(parts[0]) ? parts[0] : null)
+  }
+  return { ok: true, map }
+}
+
 /** `git blame --line-porcelain` → Map<行号, sha>。 */
 function parseBlamePorcelain(text) {
   const map = new Map()

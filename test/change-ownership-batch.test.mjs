@@ -181,3 +181,46 @@ test('T01c：core.quotepath=true 带引号头行反转义 + 含 " b/" 子串路�
   assert.ok(spSeg != null, '含空格路径应作为独立键切出')
   assert.equal(normTail(spSeg), normTail(safeGit(r.cwd, ['diff', '--cached', '-U0', '--no-color', 'HEAD', '--', 'src/new name.js'], { trim: false }).value))
 })
+
+/** 独立通道的逐文件期望值（spawnSync，不经 safeGit）。 */
+function rawGit(cwd, args, encoding = 'utf8') {
+  return spawnSync('git', ['-C', cwd, ...args], { encoding })
+}
+
+test('T02：readCatFileBatch 与 git show 逐字节一致、missing 为 null；readCatFileShaBatch 与 rev-parse 一致', () => {
+  const r = makeRichRepo('co-batch-t02-')
+  const refs = [
+    `HEAD:src/a.js`, `${r.base}:src/a.js`, `HEAD:bin.dat`, `${r.base}:ren/old.js`, `HEAD:ren/new.js`,
+    `HEAD:nope.js`, `HEAD:src/中文.js`, `${r.base}:src/old name.js`, `:src/staged-mod.js`, `:src/new name.js`,
+    `HEAD:src/a.js`, // 重复 → 去重
+  ]
+  const { ok, map } = co.readCatFileBatch(r.cwd, refs)
+  assert.equal(ok, true, '整批应成功')
+  assert.equal(map.size, 10, '重复 ref 应去重')
+  for (const ref of [...new Set(refs)]) {
+    const got = map.get(ref)
+    const expect = rawGit(r.cwd, ['show', ref], 'buffer')
+    if (expect.status !== 0) { assert.equal(got, null, `${ref}：show 失败时批量应为 null`); continue }
+    assert.ok(Buffer.isBuffer(got), `${ref}：应为 Buffer`)
+    assert.equal(Buffer.compare(got, expect.stdout), 0, `${ref}：应与 show 逐字节一致`)
+  }
+  assert.equal(map.get('HEAD:nope.js'), null)
+  assert.equal(map.get('HEAD:bin.dat').length, 6, '二进制内容无损（6 字节）')
+  assert.equal(map.get(`HEAD:src/中文.js`).toString('utf8'), 'c1\nc2\nc3\n', '基线版本内容')
+  // sha 批量（替代逐文件 rev-parse HEAD:path）
+  const shaRefs = ['HEAD:src/a.js', 'HEAD:bin.dat', 'HEAD:nope.js', ':src/staged-mod.js', `HEAD:src/old name.js`]
+  const sha = co.readCatFileShaBatch(r.cwd, shaRefs)
+  assert.equal(sha.ok, true)
+  for (const ref of shaRefs) {
+    const rp = rawGit(r.cwd, ['rev-parse', ref])
+    assert.equal(sha.map.get(ref), rp.status === 0 ? rp.stdout.trim() : null, `${ref}：sha 应与 rev-parse 一致`)
+  }
+  // 边界：空输入 ok；含换行 ref 整批不可用（调用方回退逐文件）
+  assert.equal(co.readCatFileBatch(r.cwd, []).map.size, 0)
+  assert.equal(co.readCatFileBatch(r.cwd, ['HEAD:a\nb']).ok, false)
+  assert.equal(co.readCatFileShaBatch(r.cwd, ['HEAD:a\nb']).ok, false)
+  // 整批失败防护：非 git 目录 → ok=false
+  const notRepo = mk('co-batch-t02-norepo-')
+  assert.equal(co.readCatFileBatch(notRepo, ['HEAD:x']).ok, false)
+  assert.equal(co.readCatFileShaBatch(notRepo, ['HEAD:x']).ok, false)
+})
