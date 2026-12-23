@@ -928,20 +928,49 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const statusList = st.value === null ? [] : parseStatusZ(st.value)
   const claims = statusList.length === 0 ? { own: [], other: [] }
     : loadClaims({ stateDir, spec, change, claimSessionId, declaredList, uniqueDeclared })
-  for (const s of statusList) {
-    if (managedMetaAbs && join(root, s.path) === managedMetaAbs) continue // SillySpec 自管 meta.json 不进归属面
+  // 批量预取（2026-12-24-change-ownership-batch-git）：路径集合 = 工作区条目 ∪ 已提交侧条目（归并阶段对已提交侧文件
+  // 补算 index/work blob 也在表内）。HEAD blob sha 一次 batch-check、index 一次 ls-files 分块、工作区一次 hash-object、
+  // HEAD/:path 内容一次 cat-file、暂存/未暂存各一次全量 diff + 切分——循环内零 git。unmerged 条目的 `:path` 不进
+  // cat-file 批量（cat-file 回 ambiguous 会让底层解析中断，后续条目全置 null 与真 missing 不可区分）：该形态逐文件
+  // `show :path` 本就失败 → null，表 miss 同值。任一批不可用 → 访问器回退逐文件（null 语义与逐文件失败一致）。
+  const gitTimeout = o.gitTimeout || 15000
+  const statusVisible = statusList.filter((s) => !(managedMetaAbs && join(root, s.path) === managedMetaAbs)) // SillySpec 自管 meta.json 不进归属面
+  const isUnmerged = (s) => s.x === 'U' || s.y === 'U' || (s.x === 'A' && s.y === 'A') || (s.x === 'D' && s.y === 'D')
+  const trackedStatus = statusVisible.filter((s) => s.x !== '?')
+  const allPaths = [...new Set([...files.keys(), ...statusVisible.map((s) => s.path)])]
+  const headShaBatch = readCatFileShaBatch(root, allPaths.map((p) => `HEAD:${p}`), { timeout: gitTimeout })
+  const indexBatch = lsFilesStageBatch(root, allPaths, { timeout: gitTimeout })
+  const workBatch = hashObjectsBatch(root, allPaths, { timeout: gitTimeout })
+  const contentBatch = readCatFileBatch(root, [
+    ...trackedStatus.map((s) => `HEAD:${s.path}`),
+    ...trackedStatus.filter((s) => !isUnmerged(s)).map((s) => `:${s.path}`),
+  ])
+  // 显式 a/ b/ 前缀：覆盖用户 diff.mnemonicPrefix / noprefix 配置，切分键解析口径恒定
+  const stagedDiffFull = git(['diff', '--cached', '-U0', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', 'HEAD'], { trim: false }).value
+  const unstagedDiffFull = git(['diff', '-U0', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], { trim: false }).value
+  const statusKnown = [...statusVisible.map((s) => s.path), ...statusVisible.map((s) => s.orig).filter(Boolean)]
+  const stagedDiffs = stagedDiffFull === null ? null : splitUnifiedDiffByFile(stagedDiffFull, { knownPaths: statusKnown })
+  const unstagedDiffs = unstagedDiffFull === null ? null : splitUnifiedDiffByFile(unstagedDiffFull, { knownPaths: statusKnown })
+  const headBlobFor = (p) => (headShaBatch.ok ? headShaBatch.map.get(`HEAD:${p}`) ?? null : git(['rev-parse', `HEAD:${p}`]).value || null)
+  const indexBlobFor = (p) => (indexBatch.ok ? indexBatch.map.get(p) ?? null : indexBlobOf(p))
+  const workBlobFor = (p) => (workBatch.ok ? workBatch.map.get(p) ?? null : workBlobOf(p))
+  const bytesFor = (rev) => {
+    if (contentBatch.ok) return contentBatch.map.get(rev) ?? null
+    return showBytes(rev)
+  }
+  for (const s of statusVisible) {
     const e = entryFor(s.path)
     e.working = true
     e.staged = s.x !== '?' && s.x !== ' '
     if (!e.status) e.status = s.x !== '?' && s.x !== ' ' ? s.x : (s.y !== ' ' && s.y !== '?' ? s.y : 'A')
     if (s.orig) e.renamedFrom = s.orig
     // 文件级内容比较用 blob（字节保真）；文本仅用于锚点与可信链
-    e.blobs.head = s.x === '?' ? null : headBlobOf(s.path)
-    e.blobs.index = s.x === '?' ? null : indexBlobOf(s.path)
-    e.blobs.work = workBlobOf(s.path)
+    e.blobs.head = s.x === '?' ? null : headBlobFor(s.path)
+    e.blobs.index = s.x === '?' ? null : indexBlobFor(s.path)
+    e.blobs.work = workBlobFor(s.path)
     // 字节身份核验：原始 Buffer 无损解码后才允许文本证据（链/freeze/锚点）；有损解码（非法字节被替换）只剩 blob 比较与独占 worktree
-    const headDec = decodeText(s.x === '?' ? null : showBytes(`HEAD:${s.path}`))
-    const indexDec = decodeText(s.x === '?' ? null : showBytes(`:${s.path}`))
+    const headDec = decodeText(s.x === '?' ? null : bytesFor(`HEAD:${s.path}`))
+    const indexDec = decodeText(s.x === '?' ? null : bytesFor(`:${s.path}`))
     let workBytes = null
     try { workBytes = readFileSync(join(root, s.path)) } catch { workBytes = null }
     const workDec = decodeText(workBytes)
@@ -1029,8 +1058,8 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       e.hunks.push(hk)
       continue
     }
-    // 暂存侧：HEAD → index
-    const stagedParsed = parseDiff(git(['diff', '--cached', '-U0', '--no-color', 'HEAD', '--', s.path], { trim: false }).value)
+    // 暂存侧：HEAD → index（--no-renames 全量段与逐文件单路径 pathspec 口径一致：单路径下 rename 本就不配对）
+    const stagedParsed = parseDiff(stagedDiffs ? stagedDiffs.get(s.path) ?? null : git(['diff', '--cached', '-U0', '--no-color', 'HEAD', '--', s.path], { trim: false }).value)
     if (stagedParsed === null) {
       if (stagedChanged) {
         sideLevel('staged', headText, indexText, stagedTextEvidence) // 二进制暂存内容：按暂存侧链判定
@@ -1046,7 +1075,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
     }
     // 未暂存侧：index → worktree（index 中不存在则无此侧）
     if (indexText !== null) {
-      const unstagedParsed = parseDiff(git(['diff', '-U0', '--no-color', '--', s.path], { trim: false }).value)
+      const unstagedParsed = parseDiff(unstagedDiffs ? unstagedDiffs.get(s.path) ?? null : git(['diff', '-U0', '--no-color', '--', s.path], { trim: false }).value)
       if (unstagedParsed === null) {
         if (unstagedChanged) {
           sideLevel('unstaged', indexText, workText, unstagedTextEvidence) // 二进制工作区内容：按未暂存侧链判定
@@ -1089,19 +1118,19 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
     // 与 own hunk 锚点序列同时参与 digest——已有 hunk 不得遮蔽文件级变化；非拥有侧变化不进 digest
     for (const [side, fl] of Object.entries(e.fileLevels)) {
       if (fl.attribution !== 'own') continue
-      const blob = side === 'committed' ? (e.blobs.head ?? headBlobOf(e.path)) : side === 'staged' ? (e.blobs.index ?? indexBlobOf(e.path)) : (e.blobs.work ?? workBlobOf(e.path))
+      const blob = side === 'committed' ? (e.blobs.head ?? headBlobFor(e.path)) : side === 'staged' ? (e.blobs.index ?? indexBlobFor(e.path)) : (e.blobs.work ?? workBlobFor(e.path))
       e.fileLevelOwned[side] = blob || 'none'
     }
     // 有损 own 的 hunk 侧（byteEvidenceOnly）：字节证据入 digest——记该侧 blob，不靠有损文本锚点
     for (const h of e.hunks) {
       if (h.byteEvidenceOnly !== true || h.attribution !== 'own' || e.fileLevelOwned[h.side]) continue
-      const blob = h.side === 'staged' ? (e.blobs.index ?? indexBlobOf(e.path)) : (e.blobs.work ?? workBlobOf(e.path))
+      const blob = h.side === 'staged' ? (e.blobs.index ?? indexBlobFor(e.path)) : (e.blobs.work ?? workBlobFor(e.path))
       e.fileLevelOwned[h.side] = blob || 'none'
     }
     delete e.fileLevels
-    // 快照指纹（字节保真）：index/工作区均记 git blob sha，缺失记 null（仅已提交侧处理的条目此处补算）
-    if (e.blobs.index === null) e.blobs.index = indexBlobOf(e.path)
-    if (e.blobs.work === null) e.blobs.work = workBlobOf(e.path)
+    // 快照指纹（字节保真）：index/工作区均记 git blob sha，缺失记 null（仅已提交侧处理的条目此处补算——批量表已覆盖）
+    if (e.blobs.index === null) e.blobs.index = indexBlobFor(e.path)
+    if (e.blobs.work === null) e.blobs.work = workBlobFor(e.path)
     snap.snapshot.index[e.path] = e.blobs.index
     snap.snapshot.worktree[e.path] = e.blobs.work
     delete e.blobs
