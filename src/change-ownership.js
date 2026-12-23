@@ -333,6 +333,75 @@ export function readCatFileShaBatch(root, refs, { timeout = 15000 } = {}) {
   return { ok: true, map }
 }
 
+/** ls-files 分块 pathspec 的单块路径数上限（Windows 命令行长度保险；⌈N/64⌉ 次调用仍是常数级）。 */
+const LS_FILES_CHUNK = 64
+
+/**
+ * 批量工作区 blob sha（2026-12-24-change-ownership-batch-git）：一次 `git hash-object --stdin-paths` 替代逐文件
+ * `hash-object -- <path>`（stdin-paths 与命令行路径同款应用 .gitattributes clean filter）。
+ * 工作区不存在/非普通文件的路径预置 null 且不进 stdin（stdin-paths 对缺失文件整批 fatal）——与逐文件失败 → null 同向。
+ * 返回 { ok, map }：ok=false 整批不可用（输入含换行 / 调用失败 / 行数失配），调用方回退逐文件。
+ * @param {string} root 仓根
+ * @param {string[]} paths 仓根相对路径
+ * @param {{ timeout?: number }} [opts]
+ * @returns {{ ok: boolean, map: Map<string, string|null> }}
+ */
+export function hashObjectsBatch(root, paths, { timeout = 15000 } = {}) {
+  const unique = dedupeRevs(paths)
+  if (unique === null) return { ok: false, map: new Map() }
+  const map = new Map()
+  const present = []
+  for (const p of unique) {
+    let isFile = false
+    try { isFile = statSync(join(root, p)).isFile() } catch { isFile = false }
+    if (isFile) present.push(p)
+    else map.set(p, null)
+  }
+  if (present.length === 0) return { ok: true, map }
+  const r = safeGit(root, ['hash-object', '--stdin-paths'], { trim: false, timeout, input: present.join('\n') + '\n' })
+  if (r.value === null) return { ok: false, map: new Map() }
+  const out = r.value.split('\n')
+  if (out.length > 0 && out[out.length - 1] === '') out.pop()
+  if (out.length !== present.length) return { ok: false, map: new Map() }
+  for (let i = 0; i < present.length; i++) {
+    const s = out[i].trim()
+    map.set(present[i], /^[0-9a-f]{40,64}$/.test(s) ? s : null)
+  }
+  return { ok: true, map }
+}
+
+/**
+ * 批量 index 条目 blob sha（2026-12-24-change-ownership-batch-git）：`git ls-files -s -z -- <分块 pathspec>` 替代逐文件
+ * `ls-files -s -- <path>`。同路径多行（unmerged 多 stage）取首行——与逐文件正则取首行一致；未出现 → null。
+ * pathspec 用 `:(literal)` 禁用 glob 解释（文件名含 * ? [ 时逐文件形态会被当通配匹配到他人——批量口径取精确路径）。
+ * 返回 { ok, map }：ok=false 整批不可用（调用方回退逐文件）。
+ * @param {string} root
+ * @param {string[]} paths
+ * @param {{ timeout?: number, chunkSize?: number }} [opts]
+ * @returns {{ ok: boolean, map: Map<string, string|null> }}
+ */
+export function lsFilesStageBatch(root, paths, { timeout = 15000, chunkSize = LS_FILES_CHUNK } = {}) {
+  const unique = dedupeRevs(paths)
+  if (unique === null) return { ok: false, map: new Map() }
+  const map = new Map()
+  if (unique.length === 0) return { ok: true, map }
+  const size = Number(chunkSize) > 0 ? Number(chunkSize) : LS_FILES_CHUNK
+  for (let i = 0; i < unique.length; i += size) {
+    const chunk = unique.slice(i, i + size)
+    const r = safeGit(root, ['ls-files', '-s', '-z', '--', ...chunk.map((p) => `:(literal)${p}`)], { trim: false, timeout })
+    if (r.value === null) return { ok: false, map: new Map() }
+    for (const rec of r.value.split('\0')) {
+      if (!rec) continue
+      const m = /^(\d+) ([0-9a-f]+) (\d+)\t/.exec(rec)
+      if (!m) return { ok: false, map: new Map() } // 形态意外：整批作废回退
+      const p = rec.slice(m[0].length)
+      if (!map.has(p)) map.set(p, m[2])
+    }
+  }
+  for (const p of unique) if (!map.has(p)) map.set(p, null)
+  return { ok: true, map }
+}
+
 /** `git blame --line-porcelain` → Map<行号, sha>。 */
 function parseBlamePorcelain(text) {
   const map = new Map()

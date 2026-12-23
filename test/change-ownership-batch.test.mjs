@@ -224,3 +224,78 @@ test('T02：readCatFileBatch 与 git show 逐字节一致、missing 为 null；r
   assert.equal(co.readCatFileBatch(notRepo, ['HEAD:x']).ok, false)
   assert.equal(co.readCatFileShaBatch(notRepo, ['HEAD:x']).ok, false)
 })
+
+test('T03：hashObjectsBatch 与逐文件 hash-object 一致（含 clean filter / 缺失 → null）；lsFilesStageBatch 与逐文件 ls-files -s 首行一致（分块 / unmerged 取 stage 1）', () => {
+  const r = makeRichRepo('co-batch-t03-')
+  // clean filter 场景：.gitattributes 把 *.lf.js 规范为 LF——hash-object 对工作区 CRLF 文件应用 filter 后得 index 口径 blob
+  writeFileSync(join(r.cwd, '.gitattributes'), '*.lf.js text eol=lf\n')
+  writeFileSync(join(r.cwd, 'src', 'k.lf.js'), 'k1\r\nk2\r\n')
+  const paths = [
+    'src/a.js', 'src/b.js', 'src/中文.js', "src/it's #1.js", 'src/new name.js', 'bin2.dat', 'untracked/u.js', 'src/k.lf.js',
+    'src/sdel.txt', // staged 删除：工作区不存在 → null（与逐文件 hash-object 失败同向）
+    'src/nope.js', // 从未存在 → null
+    'src/a.js', // 重复 → 去重
+  ]
+  const h = co.hashObjectsBatch(r.cwd, paths)
+  assert.equal(h.ok, true)
+  assert.equal(h.map.size, 10, '重复路径应去重')
+  for (const p of [...new Set(paths)]) {
+    const one = safeGit(r.cwd, ['hash-object', '--', p]).value
+    assert.equal(h.map.get(p), one || null, `${p}：应与逐文件 hash-object 一致`)
+  }
+  assert.equal(h.map.get('src/sdel.txt'), null)
+  assert.equal(h.map.get('src/nope.js'), null)
+  // clean filter 生效证据：工作区 CRLF 文件的 blob == LF 规范内容的 blob
+  const lfBlob = safeGit(r.cwd, ['hash-object', '--stdin'], { input: 'k1\nk2\n' }).value
+  assert.equal(h.map.get('src/k.lf.js'), lfBlob, 'hash-object --stdin-paths 应与命令行同款应用 .gitattributes filter')
+  // ls-files 批量：index blob sha 与逐文件首行一致
+  git(r.cwd, ['add', '--', 'src/k.lf.js', '.gitattributes'])
+  const lsPaths = ['src/a.js', 'src/staged-mod.js', 'src/new name.js', "src/it's #1.js", 'bin2.dat', 'src/k.lf.js', 'untracked/u.js', 'src/sdel.txt', 'src/old name.js', 'src/nope.js']
+  const ls = co.lsFilesStageBatch(r.cwd, lsPaths)
+  assert.equal(ls.ok, true)
+  for (const p of lsPaths) {
+    const one = safeGit(r.cwd, ['ls-files', '-s', '--', p]).value
+    const m = one ? /^(\d+) ([0-9a-f]+) (\d+)\t/.exec(one) : null
+    assert.equal(ls.map.get(p), m ? m[2] : null, `${p}：index blob 应与逐文件 ls-files 首行一致`)
+  }
+  assert.equal(ls.map.get('untracked/u.js'), null)
+  assert.equal(ls.map.get('src/sdel.txt'), null)
+  // 分块：70 个 staged 文件（chunk 64）全部正确
+  mkdirSync(join(r.cwd, 'many'))
+  const many = []
+  for (let i = 0; i < 70; i++) { const p = `many/f${i}.js`; writeFileSync(join(r.cwd, 'many', `f${i}.js`), `v${i}\n`); many.push(p) }
+  git(r.cwd, ['add', '--', 'many'])
+  const manyLs = co.lsFilesStageBatch(r.cwd, many)
+  assert.equal(manyLs.ok, true)
+  for (const p of many) {
+    const one = safeGit(r.cwd, ['ls-files', '-s', '--', p]).value
+    assert.equal(manyLs.map.get(p), /^(\d+) ([0-9a-f]+) (\d+)\t/.exec(one)[2])
+  }
+  assert.equal(manyLs.map.size, 70)
+  // unmerged：merge 冲突文件 ls-files 多 stage 行 → 取首行（stage 1），与逐文件正则首行一致
+  const m = mk('co-batch-t03-merge-')
+  git(m, ['init', '-q']); git(m, ['config', 'user.email', 't@t.local']); git(m, ['config', 'user.name', 't'])
+  writeFileSync(join(m, 'c.js'), 'a\nb\nc\n'); git(m, ['add', '.']); git(m, ['commit', '-qm', 'base'])
+  git(m, ['checkout', '-q', '-b', 'side'])
+  writeFileSync(join(m, 'c.js'), 'a\nSIDE\nc\n'); git(m, ['commit', '-qam', 'side'])
+  git(m, ['checkout', '-q', 'master'])
+  writeFileSync(join(m, 'c.js'), 'a\nMAIN\nc\n'); git(m, ['commit', '-qam', 'main'])
+  const merge = spawnSync('git', ['-C', m, 'merge', 'side'], { encoding: 'utf8' })
+  assert.notEqual(merge.status, 0, '前置：应产生合并冲突')
+  const un = co.lsFilesStageBatch(m, ['c.js'])
+  assert.equal(un.ok, true)
+  const one = safeGit(m, ['ls-files', '-s', '--', 'c.js']).value
+  assert.equal(un.map.get('c.js'), /^(\d+) ([0-9a-f]+) (\d+)\t/.exec(one)[2], 'unmerged 多 stage 应取首行（stage 1）')
+  assert.equal(/^[0-7]{6} [0-9a-f]+ 1\t/.test(one), true, '前置：首行为 stage 1')
+  // 边界：空输入 ok；含换行路径整批不可用；非 git 目录 ok=false
+  assert.equal(co.hashObjectsBatch(r.cwd, []).map.size, 0)
+  assert.equal(co.lsFilesStageBatch(r.cwd, []).map.size, 0)
+  assert.equal(co.hashObjectsBatch(r.cwd, ['a\nb']).ok, false)
+  assert.equal(co.lsFilesStageBatch(r.cwd, ['a\nb']).ok, false)
+  const notRepo = mk('co-batch-t03-norepo-')
+  writeFileSync(join(notRepo, 'x.js'), 'x\n')
+  // hash-object 不需要仓库即可计算（逐文件口径在仓外同样成功）——批量须与之一致；ls-files 需要仓库 → 整批不可用
+  assert.equal(co.hashObjectsBatch(notRepo, ['x.js']).ok, true)
+  assert.equal(co.hashObjectsBatch(notRepo, ['x.js']).map.get('x.js'), safeGit(notRepo, ['hash-object', '--', 'x.js']).value)
+  assert.equal(co.lsFilesStageBatch(notRepo, ['x.js']).ok, false)
+})
