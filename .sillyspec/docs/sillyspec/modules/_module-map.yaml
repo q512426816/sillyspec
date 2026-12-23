@@ -317,6 +317,7 @@ modules:
     review_reasons: []
     paths:
       - src/init.js
+      - src/instruction-freshness.js
       - src/command-cards.js
       - src/setup.js
       - src/merge-driver-install.js

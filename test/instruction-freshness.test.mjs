@@ -89,10 +89,14 @@ test('T02：mergeInstructionSections 同名节取新模板、非模板节原样�
   // 用户自定义一级标题保留
   const r3 = fr.mergeInstructionSections({ currentText: '<!-- SillySpec v3.33.1 — 旧 -->\n# My Project\n\n## 自定义节\n内容\n', templateText: TEMPLATE, header })
   assert.ok(r3.text.includes('# My Project') && r3.text.includes('## 自定义节\n内容'), '自定义一级标题与非模板节保留')
-  // CRLF 归一：产出不含 \\r
+  // 换行风格保持：CRLF 旧文件 → CRLF 产出（仓特定节逐字含换行；避免整文件 diff）；LF 旧文件 → LF
   const r4 = fr.mergeInstructionSections({ currentText: OLD_FULL.replace(/\n/g, '\r\n'), templateText: TEMPLATE, header })
-  assert.ok(!r4.text.includes('\r'), '产出 CRLF 归一为 LF')
-  assert.equal(r4.text, r.text, 'CRLF 与 LF 输入产出一致')
+  assert.ok(!/(^|[^\r])\n/.test(r4.text), 'CRLF 旧文件产出全 CRLF（无裸 LF）')
+  assert.equal(r4.text.replace(/\r\n/g, '\n'), r.text, 'CRLF 产出归一后与 LF 产出一致（内容同、仅换行风格随旧文件）')
+  assert.ok(!r.text.includes('\r'), 'LF 旧文件产出不含 CR')
+  // 混合换行（CRLF 为主）也按 CRLF；模板本身 CRLF 而旧文件 LF → LF
+  const r5 = fr.mergeInstructionSections({ currentText: OLD_FULL.replace(/\n/g, '\r\n') + 'tail\n', templateText: TEMPLATE.replace(/\n/g, '\r\n'), header })
+  assert.ok(!/(^|[^\r])\n/.test(r5.text.replace(/tail\r?\n/, 'tail\r\n')), '混合以 CRLF 为主 → CRLF 产出')
 })
 
 test('T03：checkInstructionFreshness 五态 + instructionFreshnessHint 落后一行、当前/缺失为 null', () => {

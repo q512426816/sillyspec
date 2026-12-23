@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getVersion } from './version.js'
 
-export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
+const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
 
 const REFRESH_CMD = 'sillyspec init --refresh-instructions'
 
@@ -87,6 +87,7 @@ export function splitInstructionSections(text) {
 /**
  * 节级合并（纯函数）：新文件 = header + 新模板全文 + 旧文件中标题不在新模板的 `## ` 节（按原顺序，节内行逐字）
  * + 旧 preamble 中去掉旧头注释与「与新模板同名的一级标题」后剩余的散文（仓特定说明不丢）。
+ * 旧文件以 CRLF 为主时产出 CRLF（换行风格保持，避免整文件 diff）；否则 LF。
  * 与新模板同名的节一律取新模板（用户在模板节内的手改被替换——init.js 负责备份与替换清单输出）。
  * @param {{ currentText: string, templateText: string, header: string }} opts
  * @returns {{ text: string, keptSections: string[], replacedSections: string[] }}
@@ -106,7 +107,14 @@ export function mergeInstructionSections({ currentText, templateText, header } =
   const parts = [String(header || '').trimEnd(), String(templateText || '').replace(/\r\n/g, '\n').trimEnd()]
   if (extraProse) parts.push(extraProse)
   for (const s of kept) parts.push([`## ${s.heading}`, ...s.body].join('\n').trimEnd())
-  return { text: parts.join('\n\n') + '\n', keptSections: kept.map((s) => s.heading), replacedSections: replaced.map((s) => s.heading) }
+  let text = parts.join('\n\n') + '\n'
+  // 换行风格保持（2026-12-24 消费仓副本 dry-run 实证：CRLF 指引刷新后整文件变 LF，git diff 每行都变）——
+  // 旧文件以 CRLF 为主时产出同样 CRLF（仓特定节"原样保留"含换行风格；模板节随文件风格）
+  const src = String(currentText || '')
+  const crlfCount = (src.match(/\r\n/g) || []).length
+  const lfOnlyCount = (src.replace(/\r\n/g, '').match(/\n/g) || []).length
+  if (crlfCount > lfOnlyCount) text = text.replace(/\n/g, '\r\n')
+  return { text, keptSections: kept.map((s) => s.heading), replacedSections: replaced.map((s) => s.heading) }
 }
 
 /**
