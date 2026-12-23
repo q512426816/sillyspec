@@ -89,9 +89,9 @@ function makeRichRepo(prefix = 'co-batch-') {
   git(cwd, ['add', '--', 'src/staged-mod.js'])
   git(cwd, ['mv', 'src/old name.js', 'src/new name.js'])
   git(cwd, ['rm', '-q', '--', 'src/sdel.txt'])
-  writeFileSync(join(cwd, 'bin2.dat'), Buffer.from([1, 2, 3]))
+  writeFileSync(join(cwd, 'bin2.dat'), Buffer.from([1, 0, 3])) // 含 NUL → git 判二进制
   git(cwd, ['add', '--', 'bin2.dat'])
-  writeFileSync(join(cwd, 'bin2.dat'), Buffer.from([1, 2, 3, 4, 5]))
+  writeFileSync(join(cwd, 'bin2.dat'), Buffer.from([1, 0, 3, 4, 5]))
   writeFileSync(join(cwd, 'src', 'mix.js'), 'x1\nX2-staged\nx3\nx4\n')
   git(cwd, ['add', '--', 'src/mix.js'])
   writeFileSync(join(cwd, 'src', 'mix.js'), 'x1\nX2-staged\nx3\nX4-unstaged\n')
@@ -298,4 +298,110 @@ test('T03：hashObjectsBatch 与逐文件 hash-object 一致（含 clean filter 
   assert.equal(co.hashObjectsBatch(notRepo, ['x.js']).ok, true)
   assert.equal(co.hashObjectsBatch(notRepo, ['x.js']).map.get('x.js'), safeGit(notRepo, ['hash-object', '--', 'x.js']).value)
   assert.equal(co.lsFilesStageBatch(notRepo, ['x.js']).ok, false)
+})
+
+/** 简单仓 + N 个脏文件（staged / unstaged / untracked 轮转）+ 登记变更（baseline=base）。 */
+function makeDirtyRepo(prefix, n) {
+  const cwd = mk(prefix)
+  git(cwd, ['init', '-q'])
+  git(cwd, ['config', 'user.email', 't@t.local'])
+  git(cwd, ['config', 'user.name', 't'])
+  git(cwd, ['config', 'commit.gpgsign', 'false'])
+  mkdirSync(join(cwd, 'd'))
+  for (let i = 0; i < n; i++) writeFileSync(join(cwd, 'd', `f${i}.js`), `v${i}\n`)
+  git(cwd, ['add', '.'])
+  git(cwd, ['commit', '-qm', 'base'])
+  const base = git(cwd, ['rev-parse', 'HEAD']).trim()
+  for (let i = 0; i < n; i++) {
+    const p = `d/f${i}.js`
+    const kind = i % 3
+    if (kind === 0) { writeFileSync(join(cwd, p), `V${i}-staged\n`); git(cwd, ['add', '--', p]) }
+    else if (kind === 1) writeFileSync(join(cwd, p), `V${i}-unstaged\n`)
+    else writeFileSync(join(cwd, 'd', `u${i}.js`), `u${i}\n`) // untracked
+  }
+  const specBase = join(cwd, '.sillyspec')
+  const dir = join(specBase, 'changes', '2026-12-19-own-change')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'flow-state.yaml'), `tier: execute\nbaseline_commit: ${base}\n`)
+  return { cwd, specBase, base }
+}
+
+/** 统计一次调用期间 git-helper 经 execFileSync 发起的 git 子进程数（syncBuiltinESMExports 更新 live binding）。 */
+async function countGitCalls(fn) {
+  const cp = (await import('node:child_process')).default
+  const { syncBuiltinESMExports } = await import('node:module')
+  const orig = cp.execFileSync
+  let n = 0
+  cp.execFileSync = (...args) => { n++; return orig(...args) }
+  syncBuiltinESMExports()
+  try { await fn(); return n } finally { cp.execFileSync = orig; syncBuiltinESMExports() }
+}
+
+test('T04：git 调用次数不随脏文件数线性增长（40 文件 vs 8 文件差 ≤ 6；70 文件仅多 1 次 ls-files 分块）', async () => {
+  const run = (r) => countGitCalls(() => co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: '2026-12-19-own-change', sessionId: 's1' }))
+  const r8 = makeDirtyRepo('co-batch-t04-8-', 8)
+  const r40 = makeDirtyRepo('co-batch-t04-40-', 40)
+  const r70 = makeDirtyRepo('co-batch-t04-70-', 70)
+  const c8 = await run(r8)
+  const c40 = await run(r40)
+  const c70 = await run(r70)
+  assert.ok(c8 >= 8, `前置：计数应生效（8 文件实际 ${c8}）`)
+  assert.ok(c40 <= c8 + 6, `40 文件（${c40}）相比 8 文件（${c8}）调用次数应只差常数`)
+  assert.ok(c70 <= c8 + 6 + 1, `70 文件（${c70}）仅应多 1 次 ls-files 分块（≤64/块）`)
+  assert.ok(c40 < 60, `40 文件调用次数应远低于逐文件口径（约 5×N），实际 ${c40}`)
+})
+
+test('T05：批量化快照归属语义不变——三侧 hunk/staged 标记/blob 指纹与独立 git 一致，digest 稳定', async () => {
+  const r = makeRichRepo('co-batch-t05-')
+  const dir = join(r.specBase, 'changes', '2026-12-19-own-change')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'flow-state.yaml'), `tier: execute\nbaseline_commit: ${r.base}\n`)
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: '2026-12-19-own-change', sessionId: 's1' })
+  assert.equal(snap.legacyFallback, false)
+  assert.equal(snap.baseline, r.base)
+  assert.equal(snap.head, r.head)
+  const entry = (p) => { const f = snap.files.find((x) => x.path === p); assert.ok(f, `快照应含 ${p}`); return f }
+  const sides = (f) => f.hunks.map((h) => h.side)
+  const addedN = (h) => h.anchors.filter((a) => a.change === 'added').length
+  const removedN = (h) => h.anchors.filter((a) => a.change === 'removed').length
+  // 已提交侧：修改（1 committed hunk）/ 删除（1 hunk 全 removed）/ rename（无 hunk → file-level）/ 新增（1 hunk 全 added）/ 二进制（file-level degraded）
+  assert.deepEqual(sides(entry('src/a.js')), ['committed'])
+  const del = entry('src/del.txt'); assert.equal(del.hunks.length, 1); assert.equal(addedN(del.hunks[0]), 0); assert.ok(removedN(del.hunks[0]) > 0)
+  assert.equal(entry('ren/new.js').renamedFrom, 'ren/old.js')
+  const nc = entry('src/new-c.js'); assert.equal(nc.hunks.length, 1); assert.equal(removedN(nc.hunks[0]), 0)
+  const bin = entry('bin.dat'); assert.ok(bin.degraded && bin.degradedReasons.includes('file-level'), '二进制已提交变更应 file-level 降级')
+  // 工作区侧：混合 staged+unstaged / 纯 unstaged / 纯 staged / staged rename 新旧名 / untracked / 二进制 staged+unstaged
+  assert.deepEqual(sides(entry('src/mix.js')), ['staged', 'unstaged'])
+  assert.deepEqual(sides(entry('src/b.js')), ['unstaged'])
+  assert.deepEqual(sides(entry('src/staged-mod.js')), ['staged'])
+  const rnNew = entry('src/new name.js'); assert.deepEqual(sides(rnNew), ['staged']); assert.equal(rnNew.renamedFrom, 'src/old name.js'); assert.equal(rnNew.staged, true)
+  // status 的 rename 为单条（新名 + orig）：旧名不单独入快照（既有口径）；新名 staged hunk 为全新增（--no-renames 全量段与逐文件单路径一致）
+  assert.equal(snap.files.find((x) => x.path === 'src/old name.js'), undefined)
+  assert.equal(removedN(rnNew.hunks[0]), 0); assert.equal(addedN(rnNew.hunks[0]), 2)
+  const sd = entry('src/sdel.txt'); assert.deepEqual(sides(sd), ['staged']); assert.equal(addedN(sd.hunks[0]), 0)
+  const un = entry('untracked/u.js'); assert.deepEqual(sides(un), ['unstaged']); assert.equal(un.staged, false); assert.equal(addedN(un.hunks[0]), 2)
+  assert.deepEqual(sides(entry("src/it's #1.js")), ['unstaged'])
+  assert.deepEqual(sides(entry('src/b/x.js')), ['unstaged'])
+  const b2 = entry('bin2.dat'); assert.equal(b2.hunks.length, 0, '二进制（staged 新增 + 工作区再改）无 hunk'); assert.ok(b2.degraded && b2.degradedReasons.includes('file-level'), '二进制工作区侧应 file-level 降级')
+  assert.equal(b2.blobs === undefined, true) // blobs 在归并阶段并入 snapshot 后删除（既有口径）
+  // blob 指纹与独立 git 口径一致（index=ls-files 首行、worktree=hash-object、HEAD=rev-parse）
+  for (const p of ['src/mix.js', 'src/b.js', 'src/new name.js', 'untracked/u.js', 'bin2.dat', 'src/a.js']) {
+    const ls = safeGit(r.cwd, ['ls-files', '-s', '--', p]).value
+    assert.equal(snap.snapshot.index[p], ls ? /^(\d+) ([0-9a-f]+) (\d+)\t/.exec(ls)[2] : null, `${p} index blob`)
+    const ho = safeGit(r.cwd, ['hash-object', '--', p]).value
+    assert.equal(snap.snapshot.worktree[p], ho || null, `${p} worktree blob`)
+  }
+  // hunk 范围与锚点行号：与 git diff -U0 的 hunk 头一致（staged mix.js：-2,1 +2,1；unstaged：-4 +4）
+  const mixHunks = entry('src/mix.js').hunks
+  assert.deepEqual(mixHunks[0].oldRange, [2, 1]); assert.deepEqual(mixHunks[0].newRange, [2, 1])
+  assert.equal(addedN(mixHunks[0]), 1); assert.equal(removedN(mixHunks[0]), 1)
+  assert.deepEqual(mixHunks[1].oldRange, [4, 1]); assert.deepEqual(mixHunks[1].newRange, [4, 1]); assert.equal(addedN(mixHunks[1]), 1); assert.equal(removedN(mixHunks[1]), 1)
+  // 锚点行号取新文本坐标（added=新侧行号，removed=旧侧行号）与逐文件口径同构
+  assert.equal(mixHunks[0].anchors.find((a) => a.change === 'added').lineNo, 2)
+  assert.equal(mixHunks[0].anchors.find((a) => a.change === 'removed').lineNo, 2)
+  // digest 稳定 + 可用面
+  const snap2 = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: '2026-12-19-own-change', sessionId: 's1' })
+  assert.equal(snap2.digest, snap.digest)
+  assert.match(snap.digest, /^[0-9a-f]{64}$/)
+  assert.deepEqual(co.dirtyGapEntries(snap).ambiguous.filter((p) => !p.startsWith('.sillyspec/')).sort(), snap.files.filter((f) => f.working && !f.path.startsWith('.sillyspec/')).map((f) => f.path).sort())
 })
