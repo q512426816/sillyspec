@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync, mkdirSync, rmSync, readFileSync, existsSync, mkdtempSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { extractArtifactsForChange, verifyApiParity } from '../src/contract-matrix.js'
+import { extractArtifactsForChange, verifyApiParity, buildConsumerInjection } from '../src/contract-matrix.js'
 
 function setupChange(specBase, changeName, worktreePath, providerCode) {
   const changeDir = join(specBase, 'changes', changeName)
@@ -158,5 +158,86 @@ describe('端点契约管线', () => {
     mkdirSync(worktree, { recursive: true })
     const msg = extractArtifactsForChange({ changeDir, specBase, changeName: 'change-doc', worktreePath: worktree })
     assert.equal(msg, null, '无 provider 应返回 null（不打扰）')
+  })
+
+  // 2026-12-23-execute-closeout-friction-fixes task-03：provider artifact 扫描面按 task 卡 allowed_paths，
+  // 不再把整个 worktree 的端点挂到该 task 名下（实证：六个 provider 各得 826 条全仓端点）。
+  it('extractArtifactsForChange：provider 卡含 allowed_paths → 只扫卡内文件，不扫整个 worktree', () => {
+    const specBase = join(tmp, '.sillyspec')
+    const worktree = join(tmp, 'worktree')
+    const changeDir = setupChange(specBase, 'change-scoped', worktree, [
+      'const router = require("express").Router();',
+      'router.get("/api/users/:id", getUser);',
+    ].join('\n'))
+    // 卡外文件：含端点但不在 allowed_paths → 不得进 artifact（提取器只认 app./router. 变量名）
+    writeFileSync(join(worktree, 'other.js'), [
+      'const router = require("express").Router();',
+      'router.get("/api/other", other);',
+      'router.post("/api/other", createOther);',
+    ].join('\n'), 'utf8')
+    // 子目录文件（相对 worktree 根解析）
+    mkdirSync(join(worktree, 'sub'), { recursive: true })
+    writeFileSync(join(worktree, 'sub', 'extra.js'), 'const router = require("express").Router();\nrouter.get("/api/extra", extra);\n', 'utf8')
+    // 覆盖 task-01 卡：带 allowed_paths（routes.js + sub/extra.js）
+    writeFileSync(join(changeDir, 'tasks', 'task-01.md'), [
+      '---',
+      'id: task-01',
+      'allowed_paths:',
+      '  - routes.js',
+      '  - sub/extra.js',
+      '---',
+      '# task-01',
+      '实现后端 router，注册 API endpoint。使用 express 框架。',
+    ].join('\n'), 'utf8')
+
+    extractArtifactsForChange({ changeDir, specBase, changeName: 'change-scoped', worktreePath: worktree })
+    const artifact = join(specBase, '.runtime', 'contract-artifacts', 'change-scoped', 'task-01', 'endpoints.json')
+    assert.ok(existsSync(artifact), 'artifact 落盘')
+    const paths = JSON.parse(readFileSync(artifact, 'utf8')).endpoints.map(e => `${e.method} ${e.path}`).sort()
+    assert.deepEqual(paths, ['GET /api/extra', 'GET /api/users/{param}'], '只含 allowed_paths 文件的端点，不含 other.js')
+  })
+
+  it('extractArtifactsForChange：provider 卡 allowed_paths 全不可达 → 回落整 worktree', () => {
+    const specBase = join(tmp, '.sillyspec')
+    const worktree = join(tmp, 'worktree')
+    const changeDir = setupChange(specBase, 'change-fallback', worktree, [
+      'const router = require("express").Router();',
+      'router.get("/api/users/:id", getUser);',
+    ].join('\n'))
+    writeFileSync(join(changeDir, 'tasks', 'task-01.md'), [
+      '---',
+      'id: task-01',
+      'allowed_paths:',
+      '  - does/not/exist.py',
+      '---',
+      '# task-01',
+      '实现后端 router，注册 API endpoint。使用 express 框架。',
+    ].join('\n'), 'utf8')
+    const msg = extractArtifactsForChange({ changeDir, specBase, changeName: 'change-fallback', worktreePath: worktree })
+    assert.ok(msg && msg.includes('1/1 含端点'), `回落整 worktree 仍提到端点（实际：${msg}）`)
+    const artifact = join(specBase, '.runtime', 'contract-artifacts', 'change-fallback', 'task-01', 'endpoints.json')
+    assert.equal(JSON.parse(readFileSync(artifact, 'utf8')).endpoints.length, 1)
+  })
+
+  it('buildConsumerInjection：单 provider 60 条端点 → 只列前 50 条 + 截断说明与完整清单路径', () => {
+    const specBase = join(tmp, '.sillyspec')
+    const changeDir = join(specBase, 'changes', 'change-cap')
+    mkdirSync(join(changeDir, 'tasks'), { recursive: true })
+    const artifactDir = join(specBase, '.runtime', 'contract-artifacts', 'change-cap', 'task-01')
+    mkdirSync(artifactDir, { recursive: true })
+    const artifactFile = join(artifactDir, 'endpoints.json')
+    writeFileSync(artifactFile, JSON.stringify({
+      task: 'task-01', type: 'backend_endpoints',
+      endpoints: Array.from({ length: 60 }, (_, i) => ({ method: 'GET', path: `/api/item${i}`, source: 'routes.js', line: i })),
+    }), 'utf8')
+    const text = buildConsumerInjection(changeDir, specBase, 'task-02', [{ provider: 'task-01', consumer: 'task-02', type: 'api' }])
+    const listed = text.match(/^- \*\*GET\*\* `\/api\/item\d+`$/gm) || []
+    assert.equal(listed.length, 50, `只列 50 条（实际 ${listed.length}）`)
+    assert.ok(text.includes('共 60 条') && text.includes('已截断'), '含总数与截断说明')
+    assert.ok(text.includes(artifactFile), '含完整清单位置')
+    // 未超限不截断
+    writeFileSync(artifactFile, JSON.stringify({ endpoints: [{ method: 'GET', path: '/api/one', source: 'routes.js', line: 1 }] }), 'utf8')
+    const text2 = buildConsumerInjection(changeDir, specBase, 'task-02', [{ provider: 'task-01', consumer: 'task-02', type: 'api' }])
+    assert.ok(!text2.includes('已截断') && text2.includes('/api/one'), '未超限不截断')
   })
 })

@@ -8,9 +8,9 @@
  * 契约对账（原 verify 阶段探针 5 消费；阶段退役后 verifyApiParity 无生产调用方，保留供独立对账工具复用）：读取 artifact 做 parity check
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from 'fs'
 import { runtimeStatePath } from './runtime-paths.js'
-import { join, resolve, basename, dirname, relative, isAbsolute } from 'path'
+import { join, resolve, basename, dirname, relative, isAbsolute, extname } from 'path'
 import { gitQuiet } from './git-helper.js'
 import { splitOwnVsForeignDiffFiles } from './foreign-declared.js'
 import { parseFileChangeListDetailed } from './change-list.js'
@@ -20,6 +20,9 @@ import {
   scanMountPrefixes,
   normalizePath,
   diffApiParity,
+  extractFastApiEndpoints,
+  extractExpressEndpoints,
+  extractSpringEndpoints,
 } from './endpoint-extractor.js'
 import { parseTaskContracts, parseRepoRegistry, parseAllowedPaths } from './stages/plan-postcheck.js'
 
@@ -27,6 +30,8 @@ import { parseTaskContracts, parseRepoRegistry, parseAllowedPaths } from './stag
 
 const PROVIDER_KEYWORDS = /router|routes|endpoint|api|backend|controller|fastapi|flask|express|koa|spring/i
 const CONSUMER_KEYWORDS = /frontend|client|service|apiFetch|request|fetch|axios|http/i
+/** consumer prompt 契约注入单 provider 端点上限（超出截断并标注完整清单位置）。 */
+const CONTRACT_INJECTION_ENDPOINT_CAP = 50
 
 /**
  * 判断一个 task 文档是 provider（产出 API）还是 consumer（消费 API）
@@ -176,6 +181,60 @@ function parseTaskDependencies(registryContent) {
 // ─── Execute 阶段：后端 task 完成后提取 artifact ───────────────────────
 
 /**
+ * 按 task 卡 allowed_paths 扫描端点（2026-12-23-execute-closeout-friction-fixes task-03）。
+ *
+ * 坑的来龙去脉：extractProviderArtifact 原本 `scanBackendEndpoints(worktreePath)` 扫**整个 worktree**——
+ * 只要 task 被 plan 判为 provider，全仓 800+ 端点全部挂到它名下（2026-12-23-desktop-tray-experience
+ * 实证：task-05 托盘静态页 / task-07 invalidate 服务 / task-09、10 daemon TS 六个 provider 各得 826 条
+ * 完全相同的端点，consumer prompt 被灌 826 条无关 API）；而 CLI `endpoints extract --all-tasks`
+ * 是逐卡 allowed_paths 各自提取——两套口径分裂。
+ *
+ * 口径与 CLI --all-tasks 同源：allowed_paths 相对路径优先按 worktree 根解析（execute worktree 模式下
+ * 变更代码只在 worktree），不存在回落 cwd；目录条目走目录扫描；按 method+path 去重。
+ * 卡缺失 / 无 allowed_paths / 全部路径不可达 → 返回 null，由调用方回落整 worktree（既有夹具形态零变化）。
+ *
+ * @param {string} changeDir - changes/<name>/ 目录
+ * @param {string} taskName - task-NN
+ * @param {string} worktreePath - worktree 根（相对路径首选基）
+ * @returns {Array|null} 端点数组；无可用扫描面返回 null
+ */
+function scanEndpointsFromTaskCard(changeDir, taskName, worktreePath) {
+  if (!changeDir || !taskName) return null
+  const cardPath = join(changeDir, 'tasks', `${taskName}.md`)
+  if (!existsSync(cardPath)) return null
+  let allowed = []
+  try { allowed = parseAllowedPaths(readFileSync(cardPath, 'utf8')) } catch { allowed = [] }
+  const scoped = allowed
+    .map((p) => {
+      if (isAbsolute(p)) return existsSync(p) ? p : null
+      const inWt = join(worktreePath, p)
+      return existsSync(inWt) ? inWt : (existsSync(resolve(p)) ? resolve(p) : null)
+    })
+    .filter(Boolean)
+  if (scoped.length === 0) return null
+  const out = []
+  const seen = new Set()
+  const push = (eps) => {
+    for (const ep of eps || []) {
+      const key = `${ep.method} ${normalizePath(ep.path)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(ep)
+    }
+  }
+  for (const abs of scoped) {
+    try {
+      if (statSync(abs).isDirectory()) { push(scanBackendEndpoints(abs)); continue }
+      const ext = extname(abs).toLowerCase()
+      if (ext === '.py') push(extractFastApiEndpoints(abs))
+      else if (ext === '.js' || ext === '.ts') push(extractExpressEndpoints(abs))
+      else if (ext === '.java') push(extractSpringEndpoints(abs))
+    } catch { /* 单文件解析失败不阻断整体 */ }
+  }
+  return out
+}
+
+/**
  * 后端 task 完成后，扫描变更文件提取 endpoint artifact
  * @param {string} changeDir - changes/<name>/ 目录
  * @param {string} worktreePath - worktree 路径（扫描源码用）
@@ -196,7 +255,8 @@ export function extractProviderArtifact(changeDir, worktreePath, specBase, taskN
   }
 
   try {
-    const endpoints = scanBackendEndpoints(worktreePath)
+    // 扫描面：优先该 task 卡 allowed_paths（与 CLI --all-tasks 同口径）；卡缺失/无 allowed_paths/全不可达 → 整 worktree
+    const endpoints = scanEndpointsFromTaskCard(changeDir, taskName, worktreePath) ?? scanBackendEndpoints(worktreePath)
 
     if (endpoints.length > 0) {
       mkdirSync(artifactDir, { recursive: true })
@@ -279,9 +339,16 @@ export function buildConsumerInjection(changeDir, specBase, taskName, contracts,
 
     parts.push(`### Upstream Contract: ${contract.provider}`)
     if (endpoints.length > 0) {
+      // 注入上限（2026-12-23-execute-closeout-friction-fixes task-03）：单 provider 超 50 条只列前 50——
+      // 2026-12-23-desktop-tray-experience 实证 826 条全量注入把 Wave prompt 撑到 177KB，
+      // 且 consumer 真正需要的只是本契约面几条；完整清单仍在 artifact 文件供按需 Read。
+      const shown = endpoints.length > CONTRACT_INJECTION_ENDPOINT_CAP ? endpoints.slice(0, CONTRACT_INJECTION_ENDPOINT_CAP) : endpoints
       parts.push(`\nAvailable endpoints from **${contract.provider}**:`)
-      for (const ep of endpoints) {
+      for (const ep of shown) {
         parts.push(`- **${ep.method}** \`${ep.path}\``)
+      }
+      if (endpoints.length > shown.length) {
+        parts.push(`- …共 ${endpoints.length} 条，已截断只显示前 ${shown.length} 条；完整清单：${artifactFile}`)
       }
     } else {
       parts.push(`\n⚠️ No endpoint artifact found for ${contract.provider}. This may indicate a contract gap.`)
