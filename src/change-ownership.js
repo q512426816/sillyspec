@@ -794,21 +794,86 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
 
   // ── 已提交侧：baseline..HEAD（新增侧 blame + 删除侧逐提交反查，逐锚点归属）──
   const ns = git(['diff', '--name-status', '-z', '-M', `${baseline}..HEAD`], { trim: false })
-  for (const it of (ns.value === null ? [] : parseNameStatusZ(ns.value))) {
-    if (managedMetaAbs && join(root, it.path) === managedMetaAbs) continue // SillySpec 自管 meta.json 不进归属面（已提交侧同样排除）
+  const committedItems = ns.value === null ? [] : parseNameStatusZ(ns.value)
+  const committedVisible = committedItems.filter((it) => !(managedMetaAbs && join(root, it.path) === managedMetaAbs)) // SillySpec 自管 meta.json 不进归属面（已提交侧同样排除）
+  // 批量预取（2026-12-24-change-ownership-batch-git）：两端版本内容一次 cat-file、全量 diff 一次 + 按文件切分——
+  // 循环内零 git（blame 除外，git 无批量 blame）。任一批不可用 → 访问器回退逐文件（null 语义与逐文件失败一致）
+  const committedTexts = readCatFileBatch(root, committedVisible.flatMap((it) => [`${baseline}:${it.orig || it.path}`, `HEAD:${it.path}`]))
+  const committedDiffFull = git(['diff', '-U0', '--no-color', '-M', `${baseline}..HEAD`], { trim: false }).value
+  const committedDiffs = committedDiffFull === null ? null : splitUnifiedDiffByFile(committedDiffFull, { knownPaths: committedVisible.map((it) => it.path) })
+  const committedTextOf = (rev) => {
+    if (committedTexts.ok) { const b = committedTexts.map.get(rev); return b == null ? null : b.toString('utf8') }
+    return showText(rev)
+  }
+  const committedDiffOf = (it) => (committedDiffs
+    ? committedDiffs.get(it.path) ?? null
+    : git(['diff', '-U0', '--no-color', '-M', `${baseline}..HEAD`, '--', ...(it.orig ? [it.orig, it.path] : [it.path])], { trim: false }).value)
+  // removedKeys 预取（惰性集合的等价预判）：只有「非超帽、有 hunk 且存在删除行」的文件会触发逐提交反查——
+  // 预扫描复用同一判定确定 (sha, path) 对；再按提交去重一次 `diff -U0 --no-renames sha^ sha` 全量 + 切分
+  // （单路径 pathspec 下 rename 本就不配对，--no-renames 全量段与逐文件口径一致；root commit 无父 → 整条失败 → 键集空，同逐文件），
+  // 父版本内容一次 cat-file
+  const removedNeed = new Map() // sha → Set<path>
+  for (const it of committedVisible) {
+    const oldLines = toLines(committedTextOf(`${baseline}:${it.orig || it.path}`))
+    const newLines = toLines(committedTextOf(`HEAD:${it.path}`))
+    if (oldLines.length > maxLines || newLines.length > maxLines) continue
+    const parsed = parseDiff(committedDiffOf(it))
+    if (!parsed || parsed.length === 0 || !parsed.some((h) => h.removed.length > 0)) continue
+    for (const c of commitsTouching(it.path)) {
+      if (!removedNeed.has(c.sha)) removedNeed.set(c.sha, new Set())
+      removedNeed.get(c.sha).add(it.path)
+    }
+  }
+  const removedDiffBySha = new Map()
+  for (const sha of removedNeed.keys()) {
+    const d = git(['diff', '-U0', '--no-color', '--no-renames', `${sha}^`, sha], { trim: false }).value
+    removedDiffBySha.set(sha, d === null ? null : splitUnifiedDiffByFile(d, { knownPaths: [...removedNeed.get(sha)] }))
+  }
+  const removedPre = readCatFileBatch(root, [...removedNeed.entries()].flatMap(([sha, ps]) => [...ps].map((p) => `${sha}^:${p}`)))
+  // 本文件各提交的 removed 锚点键集（逐提交反查缓存，键 sha|path 跨文件共享）：按该提交自身 `git diff -U0 <sha>^ <sha>` 的删除行
+  // 三元锚（父版本坐标 prev|line|next + lineNo）计算——严格三元，禁止按 content+lineNo 放宽（删除溯源反例）；
+  // 不走 LCS：重复内容删除行不再因 LCS 重复内容保守丢锚点，他侧远端提交不改变 own 删除行归属（T17）
+  const removedKeysCache = new Map()
+  const removedKeysOf = (c, path) => {
+    const ck = `${c.sha}|${path}`
+    let keys = removedKeysCache.get(ck)
+    if (!keys) {
+      keys = new Set()
+      const preRef = `${c.sha}^:${path}`
+      let pre
+      if (removedPre.ok) { const b = removedPre.map.get(preRef); pre = b == null ? null : b.toString('utf8') } else pre = showText(preRef)
+      const byFile = removedDiffBySha.get(c.sha)
+      const d = byFile === undefined
+        ? git(['diff', '-U0', '--no-color', `${c.sha}^`, c.sha, '--', path], { trim: false }).value // 预取未覆盖（防御）：逐文件
+        : byFile === null ? null : byFile.get(path) ?? null
+      if (pre !== null && d !== null && !BINARY_DIFF_RE.test(d)) {
+        const preLines = toLines(pre)
+        for (const h of parseUnifiedHunks(d)) {
+          for (const rLine of h.removed) {
+            keys.add(anchorKey(anchorFor({
+              path, line: rLine.text, prevLine: preLines[rLine.lineNo - 2] || '', nextLine: preLines[rLine.lineNo] || '', lineNo: rLine.lineNo, change: 'removed',
+            })))
+          }
+        }
+      }
+      removedKeysCache.set(ck, keys)
+    }
+    return keys
+  }
+  for (const it of committedVisible) {
     const e = entryFor(it.path)
     e.status = it.status
     if (it.orig) e.renamedFrom = it.orig
     e.commits = commitsTouching(it.path).map((c) => c.sha)
-    const oldLines = toLines(showText(`${baseline}:${it.orig || it.path}`))
-    const newLines = toLines(showText(`HEAD:${it.path}`))
+    const oldLines = toLines(committedTextOf(`${baseline}:${it.orig || it.path}`))
+    const newLines = toLines(committedTextOf(`HEAD:${it.path}`))
     if (oldLines.length > maxLines || newLines.length > maxLines) {
       e.fileLevels.committed = fileLevelByCommits(it.path)
       e.degraded = true
       e.degradedReasons.push('over-max-lines')
       continue
     }
-    const parsed = parseDiff(git(['diff', '-U0', '--no-color', '-M', `${baseline}..HEAD`, '--', ...(it.orig ? [it.orig, it.path] : [it.path])], { trim: false }).value)
+    const parsed = parseDiff(committedDiffOf(it))
     if (parsed === null || parsed.length === 0) {
       // 二进制/重命名无 hunk：退化文件级并标注（hunk 级不可得 → degraded，消费面可感知）
       e.fileLevels.committed = fileLevelByCommits(it.path)
@@ -818,30 +883,6 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
     }
     const blameMap = newLines.length === 0 ? new Map()
       : parseBlamePorcelain(git(['blame', '--line-porcelain', 'HEAD', '--', it.path], { trim: false }).value || '')
-    // 本文件各提交的 removed 锚点键集（逐提交反查缓存）：按该提交自身 `git diff -U0 <sha>^ <sha>` 的删除行
-    // 三元锚（父版本坐标 prev|line|next + lineNo）计算——严格三元，禁止按 content+lineNo 放宽（删除溯源反例）；
-    // 不走 LCS：重复内容删除行不再因 LCS 重复内容保守丢锚点，他侧远端提交不改变 own 删除行归属（T17）
-    const removedKeysCache = new Map()
-    const removedKeysOf = (c) => {
-      let keys = removedKeysCache.get(c.sha)
-      if (!keys) {
-        keys = new Set()
-        const pre = showText(`${c.sha}^:${it.path}`)
-        const d = pre === null ? null : git(['diff', '-U0', '--no-color', `${c.sha}^`, c.sha, '--', it.path], { trim: false }).value
-        if (pre !== null && d !== null && !BINARY_DIFF_RE.test(d)) {
-          const preLines = toLines(pre)
-          for (const h of parseUnifiedHunks(d)) {
-            for (const rLine of h.removed) {
-              keys.add(anchorKey(anchorFor({
-                path: it.path, line: rLine.text, prevLine: preLines[rLine.lineNo - 2] || '', nextLine: preLines[rLine.lineNo] || '', lineNo: rLine.lineNo, change: 'removed',
-              })))
-            }
-          }
-        }
-        removedKeysCache.set(c.sha, keys)
-      }
-      return keys
-    }
     parsed.forEach((h, idx) => {
       const hk = buildHunk(h, idx, 'committed', it.path, oldLines, newLines)
       const ownership = new Array(hk.anchors.length).fill('ambiguous')
@@ -858,7 +899,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       h.removed.forEach((r, j) => {
         const ai = h.added.length + j
         const k = anchorKey(hk.anchors[ai])
-        const matched = commitsTouching(it.path).filter((c) => removedKeysOf(c).has(k)).map((c) => c.sha)
+        const matched = commitsTouching(it.path).filter((c) => removedKeysOf(c, it.path).has(k)).map((c) => c.sha)
         if (matched.length === 0) { ownership[ai] = null; unmatched = true; return }
         for (const s of matched) shas.add(s)
         const kinds = new Set(matched.map((s) => ownershipOf.get(s) || 'ambiguous'))
