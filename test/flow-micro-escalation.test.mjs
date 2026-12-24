@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
 import { evaluateMicroEscalation, escalateToV3, classifyTestFileEdits } from '../src/flow-micro.js'
 import { verifyFlowDrafts, DESIGN_QUESTIONS } from '../src/flow-draft.js'
+import { isContractFormatGeneration } from '../src/contract-reconcile.js'
+import { isEntryTableGeneration } from '../src/entry-table.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
 import { DECLARATION_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
@@ -144,6 +146,8 @@ test('escalateToV3：骨架回填 micro_anchor——proposal/requirements/design
     const led = JSON.parse(readFileSync(ledgerPath, 'utf8'))
     assert.equal(led.schemaVersion, 3)
     assert.deepEqual(led.anchor.designQuestions, DESIGN_QUESTIONS, 'ledger 补 v3 轨 designQuestions（升档后契约对账/入口表门同口径）')
+    assert.equal(isContractFormatGeneration(led.anchor), true, '升档后 done 契约对账启用（动词前缀代别判定）')
+    assert.equal(isEntryTableGeneration(led.anchor), true, '升档后入口表门启用（第五节代别判定）')
     assert.deepEqual(led.anchor.criteria, anchor.criteria)
     assert.ok(led.files['design.md'].text.includes(anchor.approach), 'ledger 首版即回填版（editRatio 不被污染）')
     // verify-drafts 同判定：design 结构项全过，只剩三行相关性（design）与测试绑定槽（requirements）待 agent 决策

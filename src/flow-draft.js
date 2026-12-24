@@ -436,12 +436,12 @@ function draftDesignRecordV3({ change }) {
  *   - 文件变更清单：按 scope 填 `| 修改 | <path> | micro scope 声明 |`；
  *   - 追加四维节骨架（标题 + `>` 逐字问题原文 + `>` 引导），「风险与死路」写入 risk 文本（普通行=实质作答）。
  * verifyThinDocsV3 对回填骨架：问题原文/维度节/实质作答均在场，只剩「相关性未填/依据为空」三类待 agent 决策。
- * 纯函数（同输入同输出），ledger 首版即回填版（不污染 editRatio）。
+ * 纯函数（同输入同输出），ledger 首版即回填版（不污染 editRatio）；本模块内由 redraftMissingArtifacts 消费。
  * @param {string} skeletonText draftDesignRecordV3 产出
  * @param {{ approach?: string, risk?: string, scope?: string[] }} anchor flow-state.micro_anchor
  * @returns {string}
  */
-export function applyMicroAnchorToDesignV3(skeletonText, anchor) {
+function applyMicroAnchorToDesignV3(skeletonText, anchor) {
   const a = anchor && typeof anchor === 'object' ? anchor : {}
   let text = String(skeletonText || '')
   const approach = typeof a.approach === 'string' ? a.approach.trim() : ''
