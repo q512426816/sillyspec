@@ -139,6 +139,13 @@ test('e2e：--accept-dirty-gap 签收清单持久化 flow-state（归档件可�
     const fs2 = readFileSync(join(cwd, '.sillyspec', 'changes', 'archive', cn, 'flow-state.yaml'), 'utf8')
     assert.ok(fs2.includes('accept_dirty_gap'), `签收段入 flow-state（实得片段：${fs2.slice(0, 400)}`)
     assert.ok(/files:[\s\S]*residue\/tmp-x\.js/.test(fs2), '签收文件清单入 flow-state')
+    // 锚点外置（2026-12-24-dirty-gap-anchors-file FR-01/FR-02）：完整锚点随归档落独立文件，flow-state 只存摘要
+    assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', cn, 'dirty-gap-anchors.json')), '归档目录含锚点文件')
+    assert.ok(/anchors_file: dirty-gap-anchors\.json/.test(fs2) && /summary:/.test(fs2), 'flow-state 签收段为摘要形态')
+    assert.ok(!/\n\s+hunks:/.test(fs2), 'flow-state 不再内嵌锚点')
+    assert.ok(fs2.length <= 30 * 1024, `flow-state ≤30KB（实际 ${fs2.length}）`)
+    const anchorsObj = JSON.parse(readFileSync(join(cwd, '.sillyspec', 'changes', 'archive', cn, 'dirty-gap-anchors.json'), 'utf8'))
+    assert.ok(Array.isArray(anchorsObj.hunks?.['residue/tmp-x.js']) && anchorsObj.hunks['residue/tmp-x.js'].length > 0, '锚点文件含 residue 面内 dirty 的三元锚点')
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 })
 

@@ -23,6 +23,7 @@
  * 预检不构成新失败面；全程零写盘（不落冻结件、不 mark 子步、不写 flow-state）。
  */
 import { gitQuiet } from './git-helper.js'
+import { join } from 'node:path'
 // 验收门代别判定单一源（2026-11-29-flow-entry-table-acceptance D-011/D-012）。
 import { isEntryTableGeneration as isEntryTableGenerationFn } from './entry-table.js'
 
@@ -119,7 +120,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       if (_acceptedEntryRaw && !_acceptedEntryRaw.hunks) {
         try {
           const { withAcceptedGapHunks } = await import('./flow-parity.js')
-          _acceptedEntry = withAcceptedGapHunks(_acceptedEntryRaw, pjoin(specBase, 'changes', change))
+          _acceptedEntry = withAcceptedGapHunks(_acceptedEntryRaw, join(specBase, 'changes', change))
         } catch { /* 加载面异常按原记录判定 */ }
       }
       const _accepted = Array.isArray(_acceptedEntry?.files) ? _acceptedEntry.files : null

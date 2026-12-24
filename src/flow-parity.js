@@ -534,7 +534,7 @@ export function acceptedGapCovers(accepted, file, ownership = null) {
 }
 
 /** 签收锚点外置文件名（变更目录内，随归档整目录搬迁；2026-12-24-dirty-gap-anchors-file）。 */
-export const DIRTY_GAP_ANCHORS_FILE = 'dirty-gap-anchors.json'
+const DIRTY_GAP_ANCHORS_FILE = 'dirty-gap-anchors.json'
 
 /**
  * --accept-dirty-gap 签收锚点外置写入（2026-12-24-dirty-gap-anchors-file，FR-01）：完整三元锚点写变更目录
