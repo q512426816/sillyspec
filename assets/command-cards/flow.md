@@ -22,6 +22,12 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    --check <name> / --verify "<cmd>" / --authorized "<用户原话摘要>" / --auto-name）——只产 tasks.md，
 #    flow done 验证通过自动翻格（auto_ticked）；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3。
 #    审批：--authorized 零点击，否则 flow approve --user-confirmed 单击确认；task tick 对 micro 拒绝。
+#    收口：flow done 可带 --verify "<cmd>"（可多次）/ --check <name>（named 进统一验证计划）/
+#    --scope <a,b>（收口时补充交付范围——立项时不必预知文件面；写 micro_anchor.scope + 审计留痕 +
+#    重锚 baseline，审批保留；声明后范围外 dirty 自动 advisory 免签收）。正式验证由 flow done 执行
+#    一次——开发期自测跑最小相关测试即可，不必预跑同款命令；验证失败修复后重跑同一条命令断点续。
+#    dirty 阻断且存在归属可信候选时首选提示 --scope 现成命令；--accept-dirty-gap 仅确认 dirty 全部
+#    与本变更无关时用。已授权（--authorized/autopilot）收口免归档结束问询，直接汇报收口结果。
 # ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 测试绑定行、design.md 五节作答
 #    （空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节）。第五节「入口与边界」五列表：
 #    逐行列出功能全部入口×预期行为×确定性（高=依据列注明既有依据；低=approve 前 AskUserQuestion
