@@ -533,6 +533,61 @@ export function acceptedGapCovers(accepted, file, ownership = null) {
   return files.includes(file)
 }
 
+/** 签收锚点外置文件名（变更目录内，随归档整目录搬迁；2026-12-24-dirty-gap-anchors-file）。 */
+export const DIRTY_GAP_ANCHORS_FILE = 'dirty-gap-anchors.json'
+
+/**
+ * --accept-dirty-gap 签收锚点外置写入（2026-12-24-dirty-gap-anchors-file，FR-01）：完整三元锚点写变更目录
+ * dirty-gap-anchors.json（temp + rename 原子写），返回 flow-state 用的摘要记录（at/files/by/anchors_file/
+ * anchors_sha256/summary）——不再把 hunks 内嵌 flow-state.yaml（实证 115 文件 / 5070 锚点 / 1.08MB 占 99.29%）。
+ * 判定侧经 withAcceptedGapHunks 惰性加载回 hunks，acceptedGapCovers 的三元覆盖语义零变化。
+ * @returns {{ at: string, files: string[], by: string|null, anchors_file: string, anchors_sha256: string, summary: { files: number, hunks_files: number, anchors: number } }}
+ */
+export function writeAcceptedGapAnchors({ changeDir, change, files, hunks = {}, by = null, at = null } = {}) {
+  const fileList = Array.isArray(files) ? [...files] : []
+  const hunkMap = hunks && typeof hunks === 'object' ? hunks : {}
+  const hunkFiles = Object.keys(hunkMap).filter((p) => Array.isArray(hunkMap[p]) && hunkMap[p].length > 0)
+  const anchorCount = hunkFiles.reduce((n, p) => n + hunkMap[p].length, 0)
+  const ts = at || new Date().toISOString()
+  const payload = { schemaVersion: 1, change: change || null, at: ts, by: by || null, files: fileList, hunks: Object.fromEntries(hunkFiles.map((p) => [p, hunkMap[p]])) }
+  const text = JSON.stringify(payload, null, 1) + '\n'
+  const sha256 = createHash('sha256').update(text).digest('hex')
+  writeAtomicSync(join(changeDir, DIRTY_GAP_ANCHORS_FILE), text)
+  return { at: ts, files: fileList, by: by || null, anchors_file: DIRTY_GAP_ANCHORS_FILE, anchors_sha256: sha256, summary: { files: fileList.length, hunks_files: hunkFiles.length, anchors: anchorCount } }
+}
+
+/**
+ * 签收记录惰性加载锚点（FR-02/FR-03）：旧式内嵌 hunks / 仅 files 记录原样返回（零变化、不读文件）；
+ * 含 anchors_file 的摘要记录 → 读 changeDir/anchors_file 并校验 sha256 → 返回带 hunks 的副本；
+ * 缺失 / 损坏 / sha256 不符 → console.warn 留痕并原样返回（acceptedGapCovers 走既有文件级回退——与
+ * 「ownership 不可用按文件级」同一条既有降级路径；不静默弱化）。权威门与预检两路同一函数同一口径。
+ */
+export function withAcceptedGapHunks(accepted, changeDir) {
+  if (!accepted || typeof accepted !== 'object') return accepted
+  if (accepted.hunks && typeof accepted.hunks === 'object') return accepted
+  const fileName = typeof accepted.anchors_file === 'string' && accepted.anchors_file ? accepted.anchors_file : null
+  if (!fileName || !changeDir) return accepted
+  let text
+  try {
+    text = readFileSync(join(changeDir, fileName), 'utf8')
+  } catch (e) {
+    console.warn(`⚠️ 签收锚点文件 ${fileName} 不可用（${(e && e.message) || e}）——按旧式文件级签收判定（新增 hunk 不拦；建议重跑 --accept-dirty-gap 重建）`)
+    return accepted
+  }
+  if (typeof accepted.anchors_sha256 === 'string' && createHash('sha256').update(text).digest('hex') !== accepted.anchors_sha256) {
+    console.warn(`⚠️ 签收锚点文件 ${fileName} sha256 与 flow-state 记录不符（可能被改动/错配）——按旧式文件级签收判定（新增 hunk 不拦；建议重跑 --accept-dirty-gap 重建）`)
+    return accepted
+  }
+  try {
+    const obj = JSON.parse(text)
+    if (!obj || typeof obj.hunks !== 'object' || obj.hunks === null) throw new Error('hunks 缺失')
+    return { ...accepted, hunks: obj.hunks }
+  } catch (e) {
+    console.warn(`⚠️ 签收锚点文件 ${fileName} 不可用（${(e && e.message) || e}）——按旧式文件级签收判定（新增 hunk 不拦；建议重跑 --accept-dirty-gap 重建）`)
+    return accepted
+  }
+}
+
 /**
  * patch 冻结面漂移检测（2026-10-05-disposition-refreeze-drift，主清单 P1）：处置重入审计
  * 时点错位——评审发现处置涉及代码修改后重跑 flow done，patch 子步幂等跳过让 change.patch/
