@@ -52,3 +52,25 @@ test('④ platform/never → 成功行（不入库为设计态）', () => {
     assert.ok(!line.includes('半态'), `${dt} 无半态`)
   }
 })
+
+test('⑤ 归档断点行按授权态分岔（2026-12-24-micro-agent-experience FR-07）：已授权 micro 免问询，其余逐字不变', async () => {
+  const { renderArchiveBreakpointLine } = await import('../src/flow.js')
+  assert.equal(typeof renderArchiveBreakpointLine, 'function', 'renderArchiveBreakpointLine 导出在场')
+  const ask = 'AskUserQuestion'
+  // micro + user-instruction（--authorized 零点击）→ 免结束问询
+  const l1 = renderArchiveBreakpointLine({ st: { mode: 'micro', approval: { channel: 'user-instruction' } } })
+  assert.ok(l1.includes('已按用户授权直接归档'), `授权 micro 免问询，实际：${l1}`)
+  assert.ok(!l1.includes(ask), '无问询指令')
+  // micro + autopilot → 免结束问询
+  const l2 = renderArchiveBreakpointLine({ st: { mode: 'micro', autopilot: true } })
+  assert.ok(l2.includes('已按用户授权直接归档'))
+  // 未授权 micro → 原句（行为零变化）
+  const l3 = renderArchiveBreakpointLine({ st: { mode: 'micro' } })
+  assert.ok(l3.includes(ask) && l3.includes('归档断点：全部子步完成'), `未授权 micro 保持原句，实际：${l3}`)
+  // 非 micro（即使 autopilot）→ 原句（本变更不扩普通道语义）
+  const l4 = renderArchiveBreakpointLine({ st: { mode: 'thin', autopilot: true } })
+  assert.ok(l4.includes(ask) && l4.includes('归档断点：全部子步完成'), `非 micro 保持原句，实际：${l4}`)
+  // approval 非 user-instruction 通道（flow approve 单击）→ 原句
+  const l5 = renderArchiveBreakpointLine({ st: { mode: 'micro', approval: { channel: 'confirm' } } })
+  assert.ok(l5.includes(ask), 'confirm 通道不豁免')
+})

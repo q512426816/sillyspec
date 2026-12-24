@@ -5424,7 +5424,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const { computeArchiveLanding } = await import('./run/complete-handlers.js')
     archiveLanding = computeArchiveLanding({ cwd, changeName: change, ownedDistillPaths: ownedDistill.paths })
   }
-  console.log(`📦 归档断点：全部子步完成，即将归档——agent 用 AskUserQuestion 把收口结果（子步清单+评审结论+验证回执）与选项（结束/处理遗留问题）呈现给用户。`)
+  console.log(renderArchiveBreakpointLine({ st }))
   const { renderFlowDoneTerminalLine } = await import('./run/flow-done-terminal.js')
   console.log(renderFlowDoneTerminalLine({ change, subStepsLabel: `${SUBSTEPS.length} 子步 ${doneList.join('、')}`, docTracking, archiveLanded: archiveLanding ? archiveLanding.landed : null }))
   // Git 历史整理指引（2026-09-25-thin-freeze-git-hygiene）：多轮中间提交可压扁为单提交——审计
@@ -5934,6 +5934,21 @@ export function renderMicroStartLines({ change, changeTitle, approved = false, s
     ``,
     ...digestLines,
   ]
+}
+
+/**
+ * 归档断点行按授权态分岔（2026-12-24-micro-agent-experience FR-07）。
+ * 动机：micro --authorized 零点击授权后收口仍被无条件要求「AskUserQuestion 结束问询」——
+ * 用户已明确授权直接归档时该问询无决策价值（实测等待点击 22.5 秒）。
+ * 仅 micro 变更豁免（user-instruction 或 autopilot）；非 micro 与未授权 micro 行为逐字不变。
+ */
+export function renderArchiveBreakpointLine({ st }) {
+  const authorizedMicro = st && st.mode === 'micro'
+    && ((st.approval && st.approval.channel === 'user-instruction') || st.autopilot === true)
+  if (authorizedMicro) {
+    return '📦 已按用户授权直接归档（micro + user-instruction/autopilot）——无需结束问询，直接向用户汇报收口结果。'
+  }
+  return '📦 归档断点：全部子步完成，即将归档——agent 用 AskUserQuestion 把收口结果（子步清单+评审结论+验证回执）与选项（结束/处理遗留问题）呈现给用户。'
 }
 
 /** start 详注行组（--input 可照抄形态 + 预段同意门提示）：兜底用法与帮助面共用的单一源。 */
