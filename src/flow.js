@@ -2232,6 +2232,46 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     process.exit(2)
   }
 
+  // 2026-12-24-micro-agent-experience：flow done --scope 补充交付范围（仅 micro 通道）——
+  // AI 立项时尚未查找代码、无法预知交付文件，无 scope 时 66 个 dirty 全算面内被保守阻断，
+  // 实测被文案引导 --accept-dirty-gap 签收 64 个无关文件。写入 micro_anchor.scope +
+  // scope_supplement 审计（previous/added/by/at/channel=done-flag）+ 同步重锚 spec_baseline
+  // （spec_approved 保留——用户裁决：scope 是交付面声明非需求承诺，tasks.md 需求面未动）。
+  // 必须先于下方 v3 漂移守卫执行（守卫按重锚后 baseline 比对，不放行旧 anchor 的漂移）。
+  // 内存快照同步：st 是 const 绑定锁名不锁对象——后续消费点（named 解析/计划构建/范围声明
+  // 判定/预检 dirtyOutsideFace）读新值；断点续跑同参数零新增幂等不重复审计。
+  if (typeof scopeSupplement === 'string' && scopeSupplement.trim()) {
+    if (st.mode !== 'micro') {
+      console.error('❌ --scope 补充交付范围仅 micro 极简变更通道——本变更非 micro（普通轻量道交付面以 design「文件变更清单」为声明面）')
+      process.exit(2)
+    }
+    const _addPaths = scopeSupplement.split(',').map((s) => s.trim()).filter(Boolean)
+    const _prevScope = Array.isArray(st.micro_anchor?.scope) ? st.micro_anchor.scope : []
+    const _newPaths = _addPaths.filter((p) => !_prevScope.includes(p))
+    if (_newPaths.length === 0) {
+      console.log('ℹ️ --scope 与既有声明一致（零新增）——照常收口')
+    } else {
+      const microAnchorNext = { ...(st.micro_anchor || {}), scope: [..._prevScope, ..._newPaths] }
+      const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+      let _tasksNowS = ''
+      try { _tasksNowS = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 子步拦 */ }
+      const _blS = buildMicroSpecBaseline({ tasksMd: _tasksNowS, microAnchor: microAnchorNext, by: st.spec_baseline?.recorded_by || 'flow', source: 'done-scope-supplement' })
+      const _suppRec = {
+        at: new Date().toISOString(),
+        by: process.env.SILLYSPEC_SESSION_ID || 'flow',
+        channel: 'done-flag',
+        previous: _prevScope,
+        added: _newPaths,
+      }
+      writeFlowState(changeDir, { micro_anchor: microAnchorNext, spec_baseline: _blS, scope_supplement: _suppRec })
+      st.micro_anchor = microAnchorNext
+      st.spec_baseline = _blS
+      st.scope_supplement = _suppRec
+      console.log(`📐 已补充交付范围（micro_anchor.scope 新增 ${_newPaths.length} 项，审计留痕 scope_supplement）：${_newPaths.slice(0, 5).join('、')}${_newPaths.length > 5 ? ' 等' : ''}`)
+      console.log('   spec_baseline 已同步重锚（spec_approved 保留——交付面声明补充，需求面未动）；范围外 dirty 将按 advisory 放行')
+    }
+  }
+
   // 显式拒绝（任意代别）先于所有缓存跳过：reject 后不得借旧 artifacts/contract/review 结果归档。
   if (!specApprovalValid(st) && (st.doc_protocol === 'v3' || st.spec_rejected === true)) {
     console.error(`❌ spec 断点未批准/已撤销（拒绝优先于历史 autopilot）：审批有效性先于所有缓存跳过——先 flow approve --change ${change}（或显式重新授权）后重跑`)

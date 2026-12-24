@@ -416,6 +416,52 @@ test('恢复简报带 --verify/--check：落 micro_anchor.checks 并回显，spe
   }
 })
 
+test('flow done --scope：补充交付范围写 anchor+审计+重锚不清审批；范围外 dirty advisory；非 micro 拒绝（2026-12-24-micro-agent-experience）', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-done-scope'
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    // 无关 dirty（范围外）——无 scope 时会被保守阻断
+    writeFileSync(join(r.cwd, 'unrelated.txt'), 'dirty\n')
+    // 第一轮：显式验证失败阻断（ledger 未过）——scope 已写入+审计留痕+审批保留
+    const d1 = cli(r.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e "process.exit(1)"'])
+    assert.notEqual(d1.status, 0, `验证失败应阻断：\n${d1.stdout}`)
+    assert.match(d1.stdout, /已补充交付范围/)
+    const st1 = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    assert.deepEqual(st1.micro_anchor.scope, ['src/a.js'], 'scope 落盘')
+    assert.equal(st1.spec_approved, true, '重锚不清审批（spec_approved 保留）')
+    assert.deepEqual(st1.scope_supplement.added, ['src/a.js'], '审计留痕')
+    assert.equal(st1.scope_supplement.channel, 'done-flag')
+    // 第二轮：同参数幂等零新增 + 通过（范围外 dirty 按 advisory 放行，零签收）
+    const d2 = cli(r.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
+    assert.equal(d2.status, 0, `done 应通过：\n${d2.stdout}\n${d2.stderr}`)
+    assert.match(d2.stdout, /零新增/)
+    assert.doesNotMatch(d2.stderr, /未提交交付缺口未显式处置/, '范围外 dirty 不再阻断')
+    const stArch = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', 'archive', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(stArch.mode, 'micro', '保持 micro 不升档')
+    assert.deepEqual(stArch.scope_supplement.added, ['src/a.js'], '审计留痕随归档')
+    assert.equal(stArch.accept_dirty_gap, undefined, '零签收')
+  } finally {
+    cleanup(r.cwd)
+  }
+  // 非 micro 带 --scope：用法错拒绝（exit 2），先于 spec 审批门
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-thin-done-scope'
+    cli(r2.cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+    const d = cli(r2.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js'])
+    assert.equal(d.status, 2, `非 micro 应 exit 2：\n${d.stdout}\n${d.stderr}`)
+    assert.match(d.stderr, /仅 micro/)
+  } finally {
+    cleanup(r2.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
