@@ -1491,6 +1491,14 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
             _added.push(`--verify "${cmd}"`)
           }
           if (_added.length > 0) {
+            // 2026-12-24-micro-baseline-supplement-guard FR-01/FR-02：写入前先验旧基线完整性——
+            // resume 通道与 done --scope 同源守卫（P0 实测：重入 --verify 曾重锚洗白漂移后 done 归档）
+            const _gResume = await assertMicroBaselineIntact({ changeDir, st: readFlowState(changeDir) || st })
+            if (!_gResume.ok) {
+              writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
+              console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；补充验证项不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑')
+              process.exit(1)
+            }
             const microAnchorNext = { ...curAnchor, checks: nextChecks }
             const { buildMicroSpecBaseline } = await import('./flow-micro.js')
             const _tasksNow = existsSync(join(changeDir, 'tasks.md')) ? readFileSync(join(changeDir, 'tasks.md'), 'utf8') : ''
@@ -2154,6 +2162,28 @@ function readTestStrategyFromLocal(specBase) {
   } catch { return null }
 }
 
+/**
+ * micro 旧基线完整性守卫（2026-12-24-micro-baseline-supplement-guard FR-01/FR-02）。
+ * 动机（P0 实测）：flow done --scope 与 resume --verify/--check 的补充写入点曾在 v3 门漂移
+ * 守卫之前用「当前（可能已漂移的）」anchor 重建 spec_baseline——后续守卫比对恒一致放行，
+ * 未授权需求漂移（criteria/title/input/tasks 头部）经补充参数洗进新批准基线并归档。
+ * 判定与 v3 门内联守卫单源同构：当前 tasks.md 头部 + micro_anchor 全字段构建现值 baseline，
+ * 逐 sha 比对存档 spec_baseline（anchor_sha256 全字段覆盖=「仅本次明确补充的字段允许变化」
+ * 天然成立——守卫在补充写入前跑，补充字段尚未落盘）。零写盘纯判定，漂移动作由调用方渲染。
+ */
+async function assertMicroBaselineIntact({ changeDir, st }) {
+  if (!st || st.mode !== 'micro' || !st.spec_baseline) return { ok: true }
+  const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+  let tasksMd = ''
+  try { tasksMd = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 拦 */ }
+  const now = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: 'guard', source: 'guard' })
+  const sb = st.spec_baseline
+  if (sb.tasks_head_sha256 !== now.tasks_head_sha256 || sb.anchor_sha256 !== now.anchor_sha256) {
+    return { ok: false, reason: 'tasks.md 头部块或 micro_anchor 被改动' }
+  }
+  return { ok: true }
+}
+
 export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
@@ -2260,6 +2290,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_newPaths.length === 0) {
       console.log('ℹ️ --scope 与既有声明一致（零新增）——照常收口')
     } else {
+      // 2026-12-24-micro-baseline-supplement-guard FR-01/FR-02：写入前先验旧基线完整性——
+      // 漂移在场时阻断+清审批，禁止补充参数把未授权需求漂移洗进新基线（P0 实测）
+      const _gScope = await assertMicroBaselineIntact({ changeDir, st })
+      if (!_gScope.ok) {
+        writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
+        try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（补充通道前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
+        console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；补充参数不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑')
+        process.exit(1)
+      }
       const microAnchorNext = { ...(st.micro_anchor || {}), scope: [..._prevScope, ..._newPaths] }
       const { buildMicroSpecBaseline } = await import('./flow-micro.js')
       let _tasksNowS = ''
@@ -2311,12 +2350,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
     }
     if (latestEarly.mode === 'micro' && latestEarly.spec_baseline) {
-      const { buildMicroSpecBaseline } = await import('./flow-micro.js')
-      let _tasksNow = ''
-      try { _tasksNow = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 拦 */ }
-      const _bNow = buildMicroSpecBaseline({ tasksMd: _tasksNow, microAnchor: latestEarly.micro_anchor || {}, by: latestEarly.spec_baseline.recorded_by || 'flow', source: latestEarly.spec_baseline.source || 'start' })
-      const _sb = latestEarly.spec_baseline
-      if (_sb.tasks_head_sha256 !== _bNow.tasks_head_sha256 || _sb.anchor_sha256 !== _bNow.anchor_sha256) {
+      // 2026-12-24-micro-baseline-supplement-guard：内联比对抽单源 assertMicroBaselineIntact
+      // （补充通道写入前同函数复用）——判定与漂移动作逐字不变
+      const _gDrift = await assertMicroBaselineIntact({ changeDir, st: latestEarly })
+      if (!_gDrift.ok) {
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移', { clearRiskState: false }) } catch { /* best-effort */ }
         console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；重新 flow approve 建立新基线后重跑')
