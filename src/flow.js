@@ -944,10 +944,9 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
       const { filterCommittedFace } = await import('./flow-parity.js')
       let _declaredFace = []
       try {
-        const { parseFileChangeListDetailed } = await import('./change-list.js')
-        _declaredFace = parseFileChangeListDetailed(join(activeDir, 'design.md'))
-          .map((e) => String(e.path).replace(/^NEW:/, ''))
-          .filter((p) => p && !p.startsWith('.sillyspec/'))
+        // 声明面单一源（2026-12-24-micro-scope-delivery-governance D-001@v1）：design 清单 ∪ micro_anchor.scope
+        const { resolveDeclaredDeliveryFace } = await import('./change-list.js')
+        _declaredFace = resolveDeclaredDeliveryFace({ changeDir: activeDir, st }).paths
       } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
       const committed = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: baseline, declaredPaths: _declaredFace })
       // dirty 面（含 untracked）：porcelain 全列，交付规则同冻结面（.sillyspec/ 剔、.sillyspec/docs/ 保、ownPrefix 剔）
@@ -2117,6 +2116,21 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
   // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
   let _preflightDirtyCount = null
+  // 归属快照四分量签名与 micro 分支内预检标志（2026-12-24-micro-scope-delivery-governance D-005@v2 / D-012@v1）：
+  // _preflightSig 由预检（micro 分支内或既有预检块）记录，patch 子步任何冻结计算前重算比对——任一分量漂移
+  // 重解析留痕、无签名保守重解析留痕；_microPreflightPassed 置位后既有预检块对 micro 整块跳过（防重复预检）。
+  let _preflightSig = null
+  let _microPreflightPassed = false
+  // micro 越界升档渲染（D-003@v1；升档写盘唯一入口）：micro 分支内预检与既有预检块（ledger done 续跑路径）共用。
+  // 出路仅一条——升档不可逆（escalateToV3 已删 mode、迁移 ledger 4→3），范围修正在 v3 design 清单进行；
+  // 禁止输出「编辑 micro_anchor.scope 重新 approve」类无效指引（返修 P1-2）。
+  const escalateMicroOutOfScope = async (oos) => {
+    const { escalateToV3 } = await import('./flow-micro.js')
+    const r = await escalateToV3({ changeDir, runtimeRoot, change })
+    console.warn(`⬆️ micro 自动升档为 v3（out_of_scope:${oos.files.slice(0, 3).join(',')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
+    console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${oos.files.slice(0, 5).join('、')}${oos.files.length > 5 ? ' 等' : ''}`)
+    console.error('   出路（唯一）：升档不可逆——mode 已删、ledger 已迁移 4→3，micro_anchor.scope 不再是声明面；范围修正在 v3 design「文件变更清单」进行（已按 scope 回填，含目录条目），补四节后 flow approve 再 flow done')
+  }
   if (!st) {
     console.error(`❌ ${change} 无 ${FLOW_STATE_FILE}（未参与 thin 协议）——走 run <stage> 既有流程`)
     // 归档完备恢复指引（坑 2026-11-13-flow-done-timeout-archive-half-state 建议③）：源目录被
@@ -2806,6 +2820,53 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('ledger')
         process.exit(1)
       }
+      // ── micro 分支内预检前移（2026-12-24-micro-scope-delivery-governance D-012@v1，返修 P0-1）──
+      // micro 的 ledger 子步直接 runVerifyPlan，既有收口预检块位于其后——越界与范围内 dirty 都要付一轮
+      // 完整实测才被拦。此处 runVerifyPlan 之前先跑同源预检（复用顶部快照；anchor=null 不套普通轻量验收门）：
+      //   范围内 dirty 缺口 → 阻断 exit 1（零实测；处置后重跑同一条命令从断点续）
+      //   实际交付越界（冻结面含 scope 外文件）→ escalateToV3 升档 exit 1（零实测；升档不可逆）
+      // 两类同时在场时 dirty 缺口优先阻断（可逆处置动作先于不可逆写盘；越界文件仍一并列出预告）。
+      // 通过 → 记录 _preflightSig 与 _microPreflightPassed，下方既有预检块对 micro 整块跳过（防重复预检）；
+      // ledger 已 done 的续跑不进本分支 → 走既有预检块（签名记录与比对路径不变）。
+      try {
+        const { collectCloseoutPreflight } = await import('./flow-preflight.js')
+        const _pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: null, designExists: existsSync(join(changeDir, 'design.md')), ownership: ownershipSnap })
+        _preflightDirtyCount = (_pre && typeof _pre.dirtyCount === 'number') ? _pre.dirtyCount : null
+        _preflightSig = _pre ? _pre.snapshotSig : null
+        if (_pre && Array.isArray(_pre.dirtyOutsideFace) && _pre.dirtyOutsideFace.length > 0) {
+          console.log(`ℹ️ ${_pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${_pre.dirtyOutsideFace.slice(0, 5).join('、')}${_pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
+        }
+        const _gap = _pre.findings.find((f) => f.id === 'dirty-gap')
+        const _oos = _pre.findings.find((f) => f.id === 'micro-out-of-scope')
+        if (_gap) {
+          console.error(`⛔ 收口预检未过（micro，实测未启动）——${_pre.findings.length} 项阻断条件（处置后重跑同一条命令从断点续）：`)
+          // 以下 dirty-gap 文案与下方既有预检块逐字同步（文案即契约面，防两路口径漂移）
+          console.error(`   ▸ ${_gap.count} 个未提交交付文件未入冻结面${_gap.acceptedCount > 0 ? `（增量——另有 ${_gap.acceptedCount} 个已按签收免拦）` : ''}（共享主仓无法归属）——三选一：`)
+          console.error(`⛔ 未提交交付缺口未显式处置——收口阻断（不归档；处置后重跑同一条命令从断点续）：`)
+          console.error(`   ① 接受审计缺口：flow done --change ${change} --accept-dirty-gap（缺口数随 change-patch.json 留痕，不丢证据）`)
+          console.error(`   ② 全部归属本变更：flow done --change ${change} --freeze-dirty（未提交文件全量并入冻结面）`)
+          console.error(`   ③ 先 git commit 这些文件（显式 pathspec，信息尾缀带 (${change})）后重跑——提交面自动并入`)
+          console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
+          console.error(`   ④ 已知残渣固定忽略：.sillyspec/local.yaml 加 dirty_gate_ignore: <目录前缀>（单行逗号分隔，同 module_gate_ignore）`)
+          console.error(`   ${_gap.files.slice(0, 3).join('、')}${_gap.files.length > 3 ? ' 等' : ''}`)
+          if (_gap.files.length > 0 && _gap.files.length <= 20) {
+            const quotePathspec = (p) => (/\s/.test(p) ? `"${p}"` : p)
+            const list = _gap.files.map(quotePathspec).join(' ')
+            console.error(`   📋 ③ 现成命令（pathspec=上述缺口文件全集，复制即用；消息请自拟）：`)
+            console.error(`      git add -- ${list}`)
+            console.error(`      git commit -m "<交付概括> (${change})" -- ${list}`)
+          }
+          if (_oos) console.error(`   ⚠️ 另有 ${_oos.count} 个实际交付文件在声明范围外（处置缺口后重跑将自动升档 v3）：${_oos.files.slice(0, 3).join('、')}${_oos.files.length > 3 ? ' 等' : ''}`)
+          reportMidFail('ledger')
+          process.exit(1)
+        }
+        if (_oos) {
+          await escalateMicroOutOfScope(_oos)
+          reportMidFail('ledger')
+          process.exit(1)
+        }
+        _microPreflightPassed = true
+      } catch { /* 预检 fail-safe：异常静默放行（权威门仍在 patch 子步原序兜底） */ }
       let _gate = null
       const _runner = verifyPlanRunnerAdapter({
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
@@ -3081,15 +3142,21 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     //    命中即拦在付费实测之前，全部条件+处置出路一次报全（b1ab65b2「两条修复一次给全」
     //    模式升格）。全过静默零行为变化；判定与权威门同源同旗标镜像（collectCloseoutPreflight
     //    fail-safe：异常静默放行，权威门仍在原子步原序）。
-    {
+    // micro 分支内已预检通过（D-012@v1）→ 整块跳过（防重复预检：多一次 git diff/status，无正确性影响但省调用）；
+    // ledger 已 done 的 micro 续跑不进分支 → 走本块既有路径，签名记录与比对路径不变。
+    if (!(st.mode === 'micro' && _microPreflightPassed)) {
       const { collectCloseoutPreflight } = await import('./flow-preflight.js')
       // 验收门代别判定面（D-011/D-012）：anchor 供 acceptanceRequired 同源谓词；design 在场镜像 skipDesign。
       try { closeoutAnchor = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor } catch { /* 无 ledger→存量 */ }
       closeoutDesignExists = existsSync(join(changeDir, 'design.md'))
-      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists })
+      // ownership 复用（2026-12-24-micro-scope-delivery-governance D-005@v2）：顶部快照直接传入，预检不再自解析
+      // ——同次收口无漂移恰 1 次归属解析；其余入参逐字不变。
+      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists, ownership: ownershipSnap })
       // 预检时点缺口数（2026-11-19-closeout-noise-fix 负面③）：null=预检未算（patchDone 守卫
       // 跳过/异常 fail-safe）；数值供 patch 子步权威门对比——数字增大时输出时点快照解释行。
       _preflightDirtyCount = (pre && typeof pre.dirtyCount === 'number') ? pre.dirtyCount : null
+      // 预检时点签名（D-005@v2）：patch 冻结计算前重算比对
+      _preflightSig = (pre && pre.snapshotSig) ? pre.snapshotSig : null
       // FR-01 advisory 披露（预检侧与权威门同源，2026-11-28-dirty-gate-deliverable-scope）
       if (pre && Array.isArray(pre.dirtyOutsideFace) && pre.dirtyOutsideFace.length > 0) {
         console.log(`ℹ️ ${pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${pre.dirtyOutsideFace.slice(0, 5).join('、')}${pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
@@ -3138,6 +3205,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`   ① self：用户照单自验通过 → flow done --change ${change} --acceptance self`)
             console.error(`   ② agent：用户选「让 agent 冒烟」→ agent 真跑链路并把日志/截图落盘 → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
             console.error(`   ③ skip：用户选跳过 → flow done --change ${change} --acceptance skip（留痕 flow-state.acceptance 可审计）`)
+          } else if (f.id === 'micro-out-of-scope') {
+            // micro 越界（ledger done 续跑路径走本块；首跑在 micro 分支内已拦）：渲染即升档（写盘唯一入口在闭包内）
+            await escalateMicroOutOfScope(f)
           }
         }
         // 坑 2026-12-10-flow-done-first-run-double-gate：双阻断合并处置序列——两门处置动作
@@ -3387,10 +3457,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 事实变动触发重冻结（detectPatchDrift 内判定，仅在零信号命中时介入）。
         let _declaredPaths = []
         try {
-          const { parseFileChangeListDetailed } = await import('./change-list.js')
-          _declaredPaths = parseFileChangeListDetailed(join(changeDir, 'design.md'))
-            .map((e) => String(e.path).replace(/^NEW:/, ''))
-            .filter((p) => p && !p.startsWith('.sillyspec/'))
+          // 声明面单一源（D-001@v1）：design 清单 ∪ micro_anchor.scope
+          const { resolveDeclaredDeliveryFace } = await import('./change-list.js')
+          _declaredPaths = resolveDeclaredDeliveryFace({ changeDir, st }).paths
         } catch { /* 清单缺失/不可解析 → 无声明面信号（走既有归属语义） */ }
         // ownership 口径（task-04 / FR-07）：冻结件带 ownershipDigest 且快照可用 → own 交付面 digest 比较
         //（他侧提交不触发漂移；ambiguous 提交触及 own/声明文件点名漂移）；旧冻结件缺字段 → 旧提交归属判定
@@ -3469,8 +3538,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             // 声明面（ownership 口径下归属不明提交触及 own/声明文件的判据）与 drift 子步同源解析
             let _anchorDeclared = []
             try {
-              const { parseFileChangeListDetailed: _pf } = await import('./change-list.js')
-              _anchorDeclared = _pf(join(changeDir, 'design.md')).map((e) => String(e.path).replace(/^NEW:/, '')).filter((p) => p && !p.startsWith('.sillyspec/'))
+              const { resolveDeclaredDeliveryFace } = await import('./change-list.js')
+              _anchorDeclared = resolveDeclaredDeliveryFace({ changeDir, st }).paths
             } catch { /* 清单缺失 → 空声明面 */ }
             _deliveryAnchored = _anchor ? deliveryFaceAnchoredAfter({ cwd, change, anchorSha: _anchor, changesDirPrefix: changesDirPrefixFor(cwd, specBase), ownAuthors: ownAuthorSet, ownership: ownershipSnap, declaredPaths: _anchorDeclared }) : null
           } catch { /* 锚读取/判定失败 → 走隔离（fail-safe 宁可多评） */ }
@@ -3537,6 +3606,31 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         console.log('📦 patch 留档跳过：无 git 基线（无历史仓）')
         patchOk = true
       } else {
+        // ── 归属快照四分量签名比对（2026-12-24-micro-scope-delivery-governance D-005@v2 / FR-06 / R-03 P0）──
+        // 本块 = 任何冻结计算（首次冻结 / 漂移或缺件触发的自动重冻结）的入口；幂等跳过路径不进此块（不重解析）。
+        // 实时重算 ownershipSnapshotSig 与预检时点签名比对：全部一致 → 复用顶部快照（同次收口恰 1 次归属解析）；
+        // 任一分量漂移 → 重新解析 1 次并留痕，新快照同时供 acceptedGapCovers（已签收文件实测窗口内再改 →
+        // 新 hunk 锚点不落在签收集 → 重新进缺口，不被历史签收免拦）；无预检签名（预检被 patchDone 守卫跳过的
+        // 续跑路径 / 预检异常）或签名不可得（git 失败）→ 无法证明无漂移，保守重解析 1 次并留痕（FR-06 明示例外）。
+        try {
+          if (ownershipSnap || _preflightSig) {
+            const { ownershipSnapshotSig } = await import('./flow-preflight.js')
+            const _sigNow = ownershipSnapshotSig({ cwd, specBase, ownership: ownershipSnap })
+            const _SIG_KEYS = [['head', 'head'], ['status', 'statusSha'], ['content', 'contentSha'], ['claims', 'claimsSig']]
+            const _driftParts = (_sigNow && _preflightSig) ? _SIG_KEYS.filter(([, k]) => _preflightSig[k] !== _sigNow[k]).map(([n]) => n) : []
+            if (_sigNow && _preflightSig && _driftParts.length > 0) {
+              const { resolveChangeOwnership: _reResolve } = await import('./change-ownership.js')
+              const _re = await _reResolve({ cwd, specBase, change })
+              if (_re && _re.legacyFallback !== true) ownershipSnap = _re
+              console.log(`   ℹ️ 归属快照漂移重解析（${_driftParts.join('/')}）——实测窗口内归属输入面变化，按新快照冻结与签收判定`)
+            } else if (!_sigNow || !_preflightSig) {
+              const { resolveChangeOwnership: _reResolve } = await import('./change-ownership.js')
+              const _re = await _reResolve({ cwd, specBase, change })
+              if (_re && _re.legacyFallback !== true) ownershipSnap = _re
+              console.log(`   ℹ️ 归属快照重解析（无预检签名${_sigNow ? '' : '，签名不可得'}，冻结前保守重解析）`)
+            }
+          }
+        } catch { /* 签名比对失败 fail-safe：沿用顶部快照（权威门既有路径） */ }
         const ownPrefix = `.sillyspec/changes/${change}/`
         const diffList = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${st.baseline_commit}..HEAD`])
         const committedRaw = (diffList || []).map((s) => s.replace(/\\/g, '/')).filter(Boolean)
@@ -3548,10 +3642,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // collectFreezeFiles 的交付面收窄（下方复用，不重复解析）。
         let _declaredFace = []
         try {
-          const { parseFileChangeListDetailed } = await import('./change-list.js')
-          _declaredFace = parseFileChangeListDetailed(join(changeDir, 'design.md'))
-            .map((e) => String(e.path).replace(/^NEW:/, ''))
-            .filter((p) => p && !p.startsWith('.sillyspec/'))
+          // 声明面单一源（D-001@v1）：design 清单 ∪ micro_anchor.scope——micro 的 dirty 门 / 冻结面 / 预检同一声明面
+          const { resolveDeclaredDeliveryFace } = await import('./change-list.js')
+          _declaredFace = resolveDeclaredDeliveryFace({ changeDir, st }).paths
         } catch { /* 清单缺失/不可解析 → 无声明面 → 原行为 */ }
         // 显式传 cwd/specBase/baseline（2026-11-24-token-commit-change-dir-attribution）：提交归属按仓内
         // 变更根判定，`--dir <仓>` 从仓外调用时不得落到进程 cwd。
@@ -3571,21 +3664,23 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // advisory 不阻断（多会话并行是常态，提示归因而非拒绝收口）；声明面全空（adopt 等）时
         // 降为「无声明面」提示，不指认夹带。
         try {
-          const declared = new Set()
-          const { parseFileChangeList } = await import('./change-list.js')
-          for (const p of parseFileChangeList(join(changeDir, 'design.md'))) declared.add(p)
+          // 声明面 = design 清单 ∪ micro_anchor.scope（resolveDeclaredDeliveryFace 单一源）∪ requirements 测试绑定；
+          // 匹配按 scopeEntryMatches（D-011@v1 矩阵）——目录 scope 下真实交付不误报夹带。
+          const declared = []
+          const { resolveDeclaredDeliveryFace, scopeEntryMatches } = await import('./change-list.js')
+          for (const p of resolveDeclaredDeliveryFace({ changeDir, st }).paths) declared.push(p)
           const { extractRequirementBindings } = await import('./flow-draft.js')
           const { testAnchorFile } = await import('./test-bindings.js')
           for (const row of extractRequirementBindings({ changeDir, change })) {
-            for (const t of row.tests || []) declared.add(testAnchorFile(t))
+            for (const t of row.tests || []) declared.push(testAnchorFile(t))
           }
           const deliverables = committed.filter((f) => !f.startsWith('.sillyspec/'))
-          const undeclared = deliverables.filter((f) => !declared.has(f))
-          if (declared.size > 0 && undeclared.length > 0) {
-            console.warn(`⚠️ 提交面夹带嫌疑：${undeclared.length} 个 baseline..HEAD 提交文件未被本变更声明面提及（design 文件变更清单/requirements 测试绑定）: ${undeclared.slice(0, 5).join('、')}${undeclared.length > 5 ? ' 等' : ''}`)
+          const undeclared = deliverables.filter((f) => !declared.some((d) => scopeEntryMatches(f, d)))
+          if (declared.length > 0 && undeclared.length > 0) {
+            console.warn(`⚠️ 提交面夹带嫌疑：${undeclared.length} 个 baseline..HEAD 提交文件未被本变更声明面提及（design 文件变更清单/micro scope/requirements 测试绑定）: ${undeclared.slice(0, 5).join('、')}${undeclared.length > 5 ? ' 等' : ''}`)
             console.warn(`   属并行会话在途交付 → 整文件覆盖即静默回滚风险，收口提交用显式 pathspec 隔离（AGENTS.md 规则 11）；确属本变更 → 补 design「文件变更清单」自声明后重跑 flow done`)
-          } else if (declared.size === 0 && deliverables.length > 0) {
-            console.warn(`⚠️ 本变更无任何文件声明面（design 无清单、requirements 无绑定），提交面 ${deliverables.length} 个交付文件无法归因——建议补 design「文件变更清单」自声明（冻结面归属与夹带识别的锚点）`)
+          } else if (declared.length === 0 && deliverables.length > 0) {
+            console.warn(`⚠️ 本变更无任何文件声明面（design 无清单、micro 无 scope、requirements 无绑定），提交面 ${deliverables.length} 个交付文件无法归因——建议补 design「文件变更清单」自声明（冻结面归属与夹带识别的锚点）`)
           }
         } catch { /* 声明面解析失败不阻断冻结 */ }
         // 归属分不清提示（2026-11-24-token-commit-change-dir-attribution FR-06，advisory）：窗口内
@@ -3808,12 +3903,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         //    本段整挂在非空 else 分支内从未执行，归档件永久缺 patch 且零告警；空面恰是高危形态。
         let planEntries = []
         try {
-          const { parseFileChangeListDetailed } = await import('./change-list.js')
+          // 声明面单一源（D-001@v1）：design 条目原样（detailed）∪ micro_anchor.scope 条目（{ path, repo: null } planned 行）
+          const { resolveDeclaredDeliveryFace } = await import('./change-list.js')
           // repoKeys（2026-10-10-cross-repo-patch-freeze D-002@v1）：注册仓清单传入——跨仓
           // 子段/cross-repo: 前缀条目才带 repo 标注（不传则跨仓声明全落主仓口径， thin 跨仓
           // 对账无从谈起）
           const { loadRegisteredRepoKeys } = await import('./scope-audit.js')
-          planEntries = parseFileChangeListDetailed(join(changeDir, 'design.md'), { keepSillyspecDocs: true, repoKeys: loadRegisteredRepoKeys(specBase) })
+          planEntries = resolveDeclaredDeliveryFace({ changeDir, st, detailed: true, keepSillyspecDocs: true, repoKeys: loadRegisteredRepoKeys(specBase) }).entries
         } catch { /* 清单缺失/不可解析 → 实际侧 only 快照行（无 verdict，与主链路降级同语义） */ }
         // 跨仓声明防呆（坑 design-filelist-crossrepo-prefix-silent-main）：嫌疑判定从「首段命中
         // 注册仓」放宽为「声明路径主仓不存在即点名」（仓根相对路径形态首段不命中是盲区）；
@@ -4156,15 +4252,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           // 声明的交付文件是否都在冻结面——不在=承诺改了但没交付（承诺未兑现面，advisory 不
           // 阻断——可能是范围裁剪了但 design 没同步更新）
           try {
-            const designPath = join(changeDir, 'design.md')
-            if (existsSync(designPath)) {
-              const { parseFileChangeListDetailed } = await import('./change-list.js')
-              const declared = parseFileChangeListDetailed(designPath).map((e) => String(e.path).replace(/^NEW:/, ''))
-              const frozenSet = new Set(ownFiles.map((f) => String(f).replace(/\\/g, '/')))
-              const missing = declared.filter((p) => !frozenSet.has(p) && !p.startsWith('.sillyspec/'))
-              if (missing.length > 0) {
-                console.warn(`⚠️ design 声明面自证：${missing.length} 个声明文件不在冻结面（${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' 等' : ''}）——design 说了要改但交付里没有，确认是范围裁剪（请同步更新 design 清单）还是遗漏`)
-              }
+            // 声明面单一源（D-001@v1）：design 清单 ∪ micro scope；目录条目按 scopeEntryMatches 核验（目录内任一文件入冻即兑现）
+            const { resolveDeclaredDeliveryFace, scopeEntryMatches } = await import('./change-list.js')
+            const declared = resolveDeclaredDeliveryFace({ changeDir, st }).paths
+            const frozenList = ownFiles.map((f) => String(f).replace(/\\/g, '/'))
+            const missing = declared.filter((p) => !p.startsWith('.sillyspec/') && !frozenList.some((f) => scopeEntryMatches(f, p)))
+            if (missing.length > 0) {
+              console.warn(`⚠️ design 声明面自证：${missing.length} 个声明文件不在冻结面（${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' 等' : ''}）——声明了要改（design 清单 / micro scope）但交付里没有，确认是范围裁剪（请同步更新声明）还是遗漏`)
             }
           } catch { /* 自证 best-effort */ }
           patchOk = true
@@ -4592,8 +4686,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 预消化材料包装配（2026-10-19-thin-review-material-pack）：机械抽取 FR↔测试绑定表 +
       // 冻结 patch 文件级摘要注入任务书——砍零上下文评审员的定位类读与大 patch 整吞 prefill；
       // 摘要只从冻结件本身算（不走活 git，防与评审员手里冻结面漂移）；fail-soft 零注入。
-      // 归属切分（2026-10-19-thin-review-dispatch-verbatim）：三单源——design 变更清单
-      // （parseFileChangeListDetailed）、他侧归因（splitOwnVsForeignDiffFiles，与 patch 子步
+      // 归属切分（2026-10-19-thin-review-dispatch-verbatim）：三单源——声明面（design 变更清单 ∪
+      // micro scope，resolveDeclaredDeliveryFace 单一源）、他侧归因（splitOwnVsForeignDiffFiles，与 patch 子步
       // 同源）、冻结面文件集（材料包同源解析）——砍评审员逐文件 git 考古（实测 22 次调用）。
       // 声明清单缺位/冻结面为空 → attribution=null（该子段零注入，FR 表/摘要不受影响）。
       let _attribution = null
@@ -4601,8 +4695,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const { parseFrozenPatchSummary, buildFreezeAttribution } = await import('./flow-review-pack.js')
         const _freezeFiles = parseFrozenPatchSummary(patchText).map((f) => f.path)
         if (_freezeFiles.length > 0) {
-          const { parseFileChangeListDetailed } = await import('./change-list.js')
-          const _declared = parseFileChangeListDetailed(join(changeDir, 'design.md')).map((e) => String(e.path).replace(/^NEW:/, ''))
+          // 声明面单一源（D-001@v1）：design 清单 ∪ micro_anchor.scope
+          const { resolveDeclaredDeliveryFace } = await import('./change-list.js')
+          const _declared = resolveDeclaredDeliveryFace({ changeDir, st }).paths
           if (_declared.length > 0) {
             const { splitOwnVsForeignDiffFiles } = await import('./foreign-declared.js')
             const _split = splitOwnVsForeignDiffFiles(cwd, change, _freezeFiles, { specBase })

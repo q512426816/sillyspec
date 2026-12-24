@@ -47,7 +47,7 @@ import {
   COMMIT_LOG_ARGS, changesDirPrefixFor, collectForeignDeclaredFiles, loadOwnDeclaredSet,
   parseCommitLog, partitionCommitsByOwnership,
 } from './foreign-declared.js'
-import { parseFileChangeListDetailed } from './change-list.js'
+import { parseFileChangeListDetailed, scopeEntryMatches } from './change-list.js'
 import { readFlowState } from './flow-state.js'
 import { anchorFor, isLosslessUtf8, normalizeLF, readWriteClaims, sha256Text } from './write-claims.js'
 
@@ -116,7 +116,7 @@ function parseRequirementBindings(requirementsPath) {
   return out
 }
 
-/** 某变更的声明路径集合（own 与 foreign 同来源：design 清单 ∪ taskcard allowed_paths/target_files ∪ requirements 测试绑定）。 */
+/** 某变更的声明路径集合（own 与 foreign 同来源：design 清单 ∪ taskcard allowed_paths/target_files ∪ requirements 测试绑定 ∪ micro_anchor.scope〔仅 micro，经 loadOwnDeclaredSet 并入〕）。 */
 function declaredPathsOf(specBase, runtimeRoot, changeName) {
   const set = loadOwnDeclaredSet(specBase, runtimeRoot, changeName)
   const changeDir = join(specBase, 'changes', changeName)
@@ -126,7 +126,13 @@ function declaredPathsOf(specBase, runtimeRoot, changeName) {
   try { taskcard = readdirSync(join(changeDir, 'tasks')).some((f) => /^task-\d+\.md$/.test(f)) } catch { taskcard = false }
   const req = parseRequirementBindings(join(changeDir, 'requirements.md'))
   for (const p of req) set.add(p)
-  return { set, sources: [...(designOk ? ['design'] : []), ...(taskcard ? ['taskcard'] : []), ...(req.length ? ['requirements'] : [])] }
+  // micro 声明来源标注（2026-12-24-micro-scope-delivery-governance）：scope 非空即计入 sources（声明面扩展可审计）
+  let microScope = false
+  try {
+    const st = readFlowState(changeDir)
+    microScope = Boolean(st && st.mode === 'micro' && st.micro_anchor && Array.isArray(st.micro_anchor.scope) && st.micro_anchor.scope.length > 0)
+  } catch { microScope = false }
+  return { set, sources: [...(designOk ? ['design'] : []), ...(taskcard ? ['taskcard'] : []), ...(req.length ? ['requirements'] : []), ...(microScope ? ['micro_anchor'] : [])] }
 }
 
 /**
@@ -654,6 +660,9 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const ownDeclared = own.set
   const foreignMap = collectForeignDeclarersUnified(root, change, { specBase: spec, runtimeRoot })
   const declaredList = [...ownDeclared]
+  // 声明标志匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：Set.has 精确 → scopeEntryMatches
+  // ——目录 scope（micro `src/`）与 design 目录条目下的文件 declared=true，与 own 优先 / dirty 门同判。
+  const isDeclaredPath = (p) => declaredList.length > 0 && declaredList.some((d) => scopeEntryMatches(p, d))
   const uniqueDeclared = new Set(declaredList.filter((p) => !foreignMap.has(p)))
   snap.declarations = {
     files: [...declaredList].sort(),
@@ -688,7 +697,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
     if (!e) {
       e = {
         path, status: null, attribution: 'ambiguous', basis: 'unknown',
-        declared: ownDeclared.has(path), competingDeclarers: [...(foreignMap.get(path) || [])].sort(),
+        declared: isDeclaredPath(path), competingDeclarers: [...(foreignMap.get(path) || [])].sort(),
         working: false, staged: false, claimedBy: null,
         fileLevelOwned: {}, fileLevelChain: {},
         hunks: [], commits: [], degraded: false, degradedReasons: [], fileLevels: {},

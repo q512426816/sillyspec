@@ -1,0 +1,163 @@
+diff --git a/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx b/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx
+index 4b3dd55c1..215745e5e 100644
+--- a/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx
++++ b/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx
+@@ -129 +129 @@ describe("ChangeMicroCard", () => {
+-  it("渲染验证段：证据表 10 列、sufficiency 与 meta 四元组", () => {
++  it("渲染验证段：证据表 11 列、sufficiency 与 meta 四元组", () => {
+@@ -135,0 +136 @@ describe("ChangeMicroCard", () => {
++      "结果",
+@@ -155,0 +157,59 @@ describe("ChangeMicroCard", () => {
++  it("证据表结果列按成功/失败/跳过三态着色", () => {
++    renderCard({
++      micro: {
++        ...MICRO_FULL,
++        verify: {
++          ...MICRO_FULL.verify!,
++          items: [
++            { name: "build", status: "executed", exit_code: 0, required: true },
++            { name: "lint", status: "failed", exit_code: 1, required: true },
++            { name: "e2e", status: "skipped", required: false },
++            { name: "docs", status: null, exit_code: null, required: false },
++          ],
++        },
++      },
++    });
++    const badges = screen.getAllByTestId("verify-outcome-badge");
++    expect(badges.map((b) => b.getAttribute("data-outcome"))).toEqual([
++      "passed",
++      "failed",
++      "skipped",
++      "skipped",
++    ]);
++    expect(badges.map((b) => b.textContent)).toEqual([
++      "成功",
++      "失败",
++      "跳过",
++      "跳过",
++    ]);
++    expect(badges[0]?.className).toContain("text-emerald-600");
++    expect(badges[1]?.className).toContain("text-red-600");
++    expect(badges[2]?.className).toContain("text-muted-foreground");
++  });
++
++  it("sufficiency 徽标绿红两态与验证段标题同步", () => {
++    const first = renderCard();
++    const sufficientBadges = screen.getAllByTestId("verify-sufficiency-badge");
++    expect(sufficientBadges.length).toBeGreaterThanOrEqual(2); // 标题 extra + 字段行
++    for (const badge of sufficientBadges) {
++      expect(badge.getAttribute("data-sufficiency")).toBe("sufficient");
++      expect(badge.textContent).toBe("sufficient");
++      expect(badge.className).toContain("text-emerald-600");
++    }
++    first.unmount();
++
++    renderCard({
++      micro: {
++        ...MICRO_FULL,
++        verify: { ...MICRO_FULL.verify!, sufficiency: "insufficient" },
++      },
++    });
++    const insufficientBadges = screen.getAllByTestId("verify-sufficiency-badge");
++    expect(insufficientBadges.length).toBeGreaterThanOrEqual(2);
++    for (const badge of insufficientBadges) {
++      expect(badge.getAttribute("data-sufficiency")).toBe("insufficient");
++      expect(badge.textContent).toBe("insufficient");
++      expect(badge.className).toContain("text-red-600");
++    }
++  });
++
+diff --git a/frontend/src/components/changes/detail/change-micro-card.tsx b/frontend/src/components/changes/detail/change-micro-card.tsx
+index 16f4f27a6..fcf23b873 100644
+--- a/frontend/src/components/changes/detail/change-micro-card.tsx
++++ b/frontend/src/components/changes/detail/change-micro-card.tsx
+@@ -134 +134 @@ function Section({
+-  extra?: string;
++  extra?: React.ReactNode;
+@@ -149 +149 @@ function Section({
+-        {extra ? (
++        {extra != null ? (
+@@ -157,0 +158,60 @@ function Section({
++// ── 验证结果徽标（2026-12-23-micro-card-verify-status-color）：成功绿 / 失败红 / 跳过灰 ──
++
++type VerifyTone = "passed" | "failed" | "skipped";
++
++const TONE_BADGE_CLASS: Record<VerifyTone, string> = {
++  passed:
++    "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
++  failed:
++    "border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400",
++  skipped: "border-border bg-muted text-muted-foreground",
++};
++
++const TONE_LABEL: Record<VerifyTone, string> = {
++  passed: "成功",
++  failed: "失败",
++  skipped: "跳过",
++};
++
++/** 失败优先（status=failed 或非 0 退出码）；其次 skipped / 无执行证据；其余视为成功。 */
++function verifyOutcome(it: MicroVerifyEvidenceRead): VerifyTone {
++  if (it.status === "failed" || (it.exit_code != null && it.exit_code !== 0)) {
++    return "failed";
++  }
++  if (it.status === "skipped") return "skipped";
++  if (it.status === "executed" || it.exit_code === 0) return "passed";
++  return "skipped";
++}
++
++function sufficiencyTone(value: string | null | undefined): VerifyTone {
++  if (value === "sufficient") return "passed";
++  if (value === "insufficient") return "failed";
++  return "skipped";
++}
++
++function OutcomeBadge({ outcome }: { outcome: VerifyTone }) {
++  return (
++    <span
++      data-testid="verify-outcome-badge"
++      data-outcome={outcome}
++      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE_BADGE_CLASS[outcome]}`}
++    >
++      {TONE_LABEL[outcome]}
++    </span>
++  );
++}
++
++function SufficiencyBadge({ value }: { value: string | null | undefined }) {
++  return (
++    <span
++      data-testid="verify-sufficiency-badge"
++      data-sufficiency={
++        value === "sufficient" || value === "insufficient" ? value : "unknown"
++      }
++      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE_BADGE_CLASS[sufficiencyTone(value)]}`}
++    >
++      {value == null || value === "" ? DASH : value}
++    </span>
++  );
++}
++
+@@ -159,0 +220 @@ const EVIDENCE_HEADERS = [
++  "结果",
+@@ -199,0 +261,3 @@ function EvidenceTable({ items }: { items: MicroVerifyEvidenceRead[] }) {
++              <td className="whitespace-nowrap px-2 py-1.5">
++                <OutcomeBadge outcome={verifyOutcome(it)} />
++              </td>
+@@ -400,3 +464,8 @@ export function ChangeMicroCard({
+-          verify?.sufficiency
+-            ? `sufficiency: ${verify.sufficiency}`
+-            : "待收口 / 无证据"
++          verify?.sufficiency ? (
++            <span className="inline-flex items-center gap-1.5">
++              <span>sufficiency:</span>
++              <SufficiencyBadge value={verify.sufficiency} />
++            </span>
++          ) : (
++            "待收口 / 无证据"
++          )
+@@ -420 +489,3 @@ export function ChangeMicroCard({
+-              <Field label="sufficiency">{text(verify.sufficiency)}</Field>
++              <Field label="sufficiency">
++                <SufficiencyBadge value={verify.sufficiency} />
++              </Field>

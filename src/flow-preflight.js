@@ -22,8 +22,12 @@
  * fail-safe 单向：预检异常静默放行（返回空 findings）——漏报由权威门兜底（仍在原子步原序），
  * 预检不构成新失败面；全程零写盘（不落冻结件、不 mark 子步、不写 flow-state）。
  */
-import { gitQuiet } from './git-helper.js'
+import { gitQuiet, readGitStatusZ } from './git-helper.js'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { resolveDeclaredDeliveryFace, scopeEntryMatches } from './change-list.js'
 // 验收门代别判定单一源（2026-11-29-flow-entry-table-acceptance D-011/D-012）。
 import { isEntryTableGeneration as isEntryTableGenerationFn } from './entry-table.js'
 
@@ -57,13 +61,15 @@ export function acceptanceRequired({ st, anchor, turbo = false, designExists = f
     && turbo !== true
 }
 
-export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false }) {
+export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false, ownership = undefined }) {
   const findings = []
   let dirtyCount = null
   let dirtyOutsideFace = [] // FR-01 advisory 披露面（不阻断）
+  let snapshotSig = null // 四分量签名（D-005@v2）：flow.js 冻结计算前比对，任一漂移重解析
   const patchDone = st?.substeps?.patch === 'done'
   // ── acceptance 预判（2026-11-29-flow-entry-table-acceptance D-012@v1）──
   // 与 acceptance 权威子步同源谓词（漏报由子步兜底）；零写盘；谓词异常 fail-safe 静默放行。
+  // anchor 为 null（micro 分支内调用 / 存量无 ledger）→ isEntryTableGeneration 恒 false → 不判验收门。
   try {
     if (acceptanceRequired({ st, anchor, turbo, designExists })) {
       findings.push({ id: 'acceptance' })
@@ -71,6 +77,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
   } catch { /* 预检 fail-safe：异常静默放行（权威子步仍在原序兜底） */ }
   // ── dirty-gap / orphan-face 预判（镜像 patch 子步判定链）──
   if (!patchDone && st?.baseline_commit) {
+    let ownershipSnap = null
     try {
       let exclusiveFrom = freezeDirty === true ? 'flag' : null
       if (exclusiveFrom == null) {
@@ -84,32 +91,40 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
         .split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
       // 声明优先（2026-11-30-freeze-declared-governance-face）：预检与权威门同口径，声明面
       // 一并喂给提交面过滤，避免预检冻结面/缺口计数漂移。
-      // ownership 同源（2026-12-18-shared-repo-change-ownership task-04 / T32）：预检自行解析与权威门
-      // 同参数的 ChangeOwnership 快照（声明面 / 三侧归属 / 签收三元锚点剔除同链），保证预检与正式冻结门
-      // 归属结果一致；解析失败或 legacyFallback → null，两路同回退旧口径。
-      let ownershipSnap = null
-      try {
-        const { resolveChangeOwnership } = await import('./change-ownership.js')
-        const _snap = await resolveChangeOwnership({ cwd, specBase, change })
-        if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
-      } catch { ownershipSnap = null }
+      // ownership 同源（2026-12-18-shared-repo-change-ownership task-04 / T32）→ 复用（2026-12-24-micro-scope-delivery-governance
+      // D-005@v2）：调用方传入 ownership（flow done 顶部快照，含显式 null）时直接复用不自解析——同次收口无漂移恰 1 次归属解析；
+      // 未传（undefined）保留自解析，既有调用方零影响。legacyFallback 快照 → null，两路同回退旧口径。
+      if (ownership !== undefined) {
+        ownershipSnap = (ownership && ownership.legacyFallback !== true && Array.isArray(ownership.files)) ? ownership : null
+      } else {
+        try {
+          const { resolveChangeOwnership } = await import('./change-ownership.js')
+          const _snap = await resolveChangeOwnership({ cwd, specBase, change })
+          if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
+        } catch { ownershipSnap = null }
+      }
       const { filterCommittedFace, collectFreezeFiles, scanOrphanFace, acceptedGapCovers } = await import('./flow-parity.js')
       const ownPrefix = `.sillyspec/changes/${change}/`
-      // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope）：与权威门同源——design 文件
-      // 变更清单非空时面外 dirty 不进 dirtyWarned（不预拦）；清单缺失 → 空数组 → 原 fail-closed。
-      let declaredFace = []
-      try {
-        const { parseFileChangeListDetailed } = await import('./change-list.js')
-        const { join: pjoin } = await import('node:path')
-        declaredFace = parseFileChangeListDetailed(pjoin(specBase, 'changes', change, 'design.md'))
-          .map((e) => String(e.path).replace(/^NEW:/, ''))
-          .filter((p) => p && !p.startsWith('.sillyspec/'))
-      } catch { /* 清单缺失/不可解析 → 原行为 */ }
+      // 交付面收窄（2026-11-28-dirty-gate-deliverable-scope）：与权威门同源——声明面非空时面外 dirty 不进
+      // dirtyWarned（不预拦）；声明面缺失 → 空数组 → 原 fail-closed。
+      // 声明面单一源（D-001@v1）：design 清单 ∪ micro_anchor.scope（经 resolveDeclaredDeliveryFace），micro 不再恒空集。
+      const changeDir = join(specBase, 'changes', change)
+      const declaredFace = resolveDeclaredDeliveryFace({ changeDir, st }).paths
       const committedRes = filterCommittedFace(committedRaw, ownPrefix, { cwd, specBase, baselineCommit: st.baseline_commit, declaredPaths: declaredFace, ownership: ownershipSnap, returnExcluded: true })
       const committed = committedRes.files
       const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace, ownership: ownershipSnap, freezeDirty })
       dirtyCount = freeze.dirtyWarned.length
       dirtyOutsideFace = Array.isArray(freeze.dirtyOutsideFace) ? freeze.dirtyOutsideFace : []
+      // micro 越界预判（2026-12-24-micro-scope-delivery-governance D-003@v1 / D-012@v1）：scope 非空时冻结面文件不匹配
+      // scope 者为越界——渲染层据此在实测前升档 v3（升档写盘在 flow.js；预检零写盘）。共享主仓 freeze.files =
+      // 提交面；独占 worktree（exclusive 无 --freeze-dirty）含 ownDirty 全量——范围内外未提交交付同判（R-10）。
+      const microScope = (st?.mode === 'micro' && st.micro_anchor && Array.isArray(st.micro_anchor.scope))
+        ? st.micro_anchor.scope.map((s) => String(s || '').replace(/\\/g, '/').trim().replace(/^NEW:/, '')).filter(Boolean)
+        : []
+      if (microScope.length > 0) {
+        const outside = freeze.files.filter((f) => !microScope.some((s) => scopeEntryMatches(f, s)))
+        if (outside.length > 0) findings.push({ id: 'micro-out-of-scope', files: outside, count: outside.length })
+      }
       // 已签收面剔除镜像（2026-11-19-closeout-noise-fix 负面③）：--accept-dirty-gap 持久化签收
       // 清单（flow-state accept_dirty_gap.files）在预检同款生效——已签收面不预拦，增量面照拦
       // （与 patch 子步权威门同判定链，防两路口径漂移）。签收记录带 hunks 锚点时按三元覆盖判定
@@ -138,8 +153,72 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
         } catch { /* orphan 预判 fail-safe（权威门同款不阻断） */ }
       }
     } catch { /* 预检 fail-safe：异常静默放行（权威门仍在 patch 子步原序原判定） */ }
+    // 预检时点签名（D-005@v2）：与冻结计算前的重算比对；ownership 不可得 → null（续跑冻结路径保守重解析）
+    snapshotSig = ownershipSnapshotSig({ cwd, specBase, ownership: ownershipSnap })
   }
-  return { findings, dirtyCount, dirtyOutsideFace }
+  return { findings, dirtyCount, dirtyOutsideFace, snapshotSig }
 }
 
-export default { collectCloseoutPreflight }
+/**
+ * 归属快照四分量签名（2026-12-24-micro-scope-delivery-governance D-005@v2 / FR-06 / R-03 P0）。
+ * 背景：同一次 flow done 顶部快照到 patch 子步冻结之间隔着整轮实测，HEAD / 工作区可能漂移；HEAD+status
+ * 两分量识别不了「同一 M 文件内容再变」「staged 内容变化」「claims 证据变化」→ 复用旧快照会把历史
+ * --accept-dirty-gap 签收错误复用为免拦（独立实验实证）。本函数四分量任一变化即签名变化：
+ *   - head：**实时** `git rev-parse HEAD`（禁止取快照记录的旧 head）
+ *   - statusSha：`git status --porcelain -z -uall` 全量条目（xy/path/orig）序列 sha256
+ *   - contentSha：交付 dirty 文件（status 条目按 collectFreezeFiles deliverable 同口径：剔 `.sillyspec/**`）
+ *     的 worktree 字节内容串联 + `git ls-files -s -z -- <paths>` index blob 条目 sha256
+ *     （工具治理路径不另剔——多一个敏感面方向保守；.sillyspec/ 必剔：变更目录随 flow done 写入会致恒漂移）
+ *   - claimsSig：`.runtime/state/` 下 write-claims-*.jsonl / claims-*.jsonl / cli-claims-*.json 的 name:size:mtimeMs 序列
+ * ownership 为 null / legacyFallback → null（无可复用快照，权威门自解析；调用方按保守分支处理）。
+ * git 失败 → null（fail-safe：调用方视为「无签名」保守重解析）。
+ * @param {{ cwd: string, specBase: string, ownership?: object|null }} args
+ * @returns {{ head: string, statusSha: string, contentSha: string, claimsSig: string } | null}
+ */
+export function ownershipSnapshotSig({ cwd, specBase, ownership = null } = {}) {
+  if (!ownership || ownership.legacyFallback === true || !Array.isArray(ownership.files)) return null
+  try {
+    const head = String(gitQuiet(cwd, ['rev-parse', 'HEAD']) || '').trim()
+    if (!head) return null
+    const entries = readGitStatusZ(cwd, { timeout: 30000 })
+    if (entries === null) return null
+    const sha = (s) => createHash('sha256').update(String(s), 'utf8').digest('hex')
+    const statusLines = []
+    const dirtyDeliverable = []
+    for (const e of entries) {
+      if (!e || typeof e.path !== 'string') continue
+      statusLines.push(`${e.x || ''}${e.y || ''}\0${e.path}\0${e.orig || ''}`)
+      const p = e.path.replace(/\\/g, '/')
+      if (p && !p.startsWith('.sillyspec/') && !dirtyDeliverable.includes(p)) dirtyDeliverable.push(p)
+    }
+    const contentParts = []
+    for (const p of dirtyDeliverable) {
+      let hex = '<absent>'
+      try { hex = readFileSync(join(cwd, p)).toString('hex') } catch { /* 删除态/不可读 → 占位 */ }
+      contentParts.push(`${p}\0${hex}`)
+    }
+    if (dirtyDeliverable.length > 0) {
+      try {
+        contentParts.push('ls-files\0' + execFileSync('git', ['ls-files', '-s', '-z', '--', ...dirtyDeliverable], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true }))
+      } catch { contentParts.push('ls-files\0<failed>') }
+    }
+    const claims = []
+    try {
+      const stateDir = join(specBase, '.runtime', 'state')
+      for (const f of readdirSync(stateDir)) {
+        if (!/^(?:write-claims-.*\.jsonl|claims-.*\.jsonl|cli-claims-.*\.json)$/.test(f)) continue
+        const s = statSync(join(stateDir, f))
+        claims.push(`${f}:${s.size}:${Math.floor(s.mtimeMs)}`)
+      }
+    } catch { /* state 目录缺席 → 空序列（目录出现即签名变化） */ }
+    claims.sort()
+    return {
+      head,
+      statusSha: sha(statusLines.join('\n')),
+      contentSha: sha(contentParts.join('\n')),
+      claimsSig: sha(claims.join('\n')),
+    }
+  } catch { return null }
+}
+
+export default { collectCloseoutPreflight, ownershipSnapshotSig }

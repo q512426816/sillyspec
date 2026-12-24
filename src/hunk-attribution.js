@@ -27,6 +27,8 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { scopeEntryMatches } from './change-list.js'
+import { readFlowState } from './flow-state.js'
 
 /** local.yaml 读 hunk_gate（warn|error|off，默认 warn；CRLF 容错）。 */
 export function readHunkGate(specBase) {
@@ -44,8 +46,11 @@ function normalizePath(p) {
 }
 
 /**
- * 本变更声明面（design 清单 ∪ requirements 测试绑定路径）。解析器与 flow done 既有
- * 「提交面夹带嫌疑 advisory」同源（不二算口径一致）。
+ * 本变更声明面（design 清单 ∪ requirements 测试绑定路径 ∪ micro_anchor.scope〔仅 micro〕）。解析器与
+ * flow done 既有「提交面夹带嫌疑 advisory」同源（不二算口径一致）。
+ * micro 并入（2026-12-24-micro-scope-delivery-governance D-001@v1 / D-014 执行期裁决）：无 design.md 时
+ * 声明面权威源是 flow-state.micro_anchor.scope——目录 scope 下声明面内文件保留 declared 标签、不被归入
+ * unattributed；scope 条目经 normalizePath 剥 NEW: 但**保留尾斜杠**（目录语义由 scopeEntryMatches 消费）。
  * @returns {{ declared: Set<string>, parseFailed: boolean }}
  */
 export async function collectDeclaredFace(changeDir, change) {
@@ -55,6 +60,15 @@ export async function collectDeclaredFace(changeDir, change) {
     const { parseFileChangeList } = await import('./change-list.js')
     for (const p of parseFileChangeList(join(changeDir, 'design.md'))) declared.add(normalizePath(p))
   } catch { parseFailed = true }
+  try {
+    const st = readFlowState(changeDir)
+    if (st && st.mode === 'micro' && st.micro_anchor && Array.isArray(st.micro_anchor.scope)) {
+      for (const p of st.micro_anchor.scope) {
+        const n = normalizePath(p)
+        if (n) declared.add(n)
+      }
+    }
+  } catch { /* flow-state 缺失/损坏 → 不并入 */ }
   try {
     const { extractRequirementBindings } = await import('./flow-draft.js')
     const { testAnchorFile } = await import('./test-bindings.js')
@@ -173,7 +187,11 @@ export async function runHunkAttributionGate({ cwd, specBase, changeName, baseli
 
   // ① 未归因文件（声明面全空时降为提示，不指认夹带——advisory 同口径）
   if (declared.size > 0) {
-    const undeclared = deliverables.filter((f) => !declared.has(f))
+    // 声明面匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：Set.has 精确 → scopeEntryMatches
+    // ——目录 scope（micro `src/`）/ design 目录条目下文件保留 declared 标签
+    const declaredList = [...declared]
+    const isDeclared = (f) => declaredList.some((d) => scopeEntryMatches(f, d))
+    const undeclared = deliverables.filter((f) => !isDeclared(f))
     // 他侧归因改判（提交事实，2026-10-05-hunk-gate-commit-attribution）：collectForeignDeclarations
     // 只扫活跃变更（排 archive/）——归档他侧交付落本窗口时报「未归因」，指引「pathspec 隔离/
     // 补 design 自声明」双误导（F-4 实证：他侧 546720ea 已归档交付被指为在途）。按提交 message
@@ -208,7 +226,7 @@ export async function runHunkAttributionGate({ cwd, specBase, changeName, baseli
     }
     // 声明面内文件的 hunk 级混合/他侧（ownership 可得时才判；旧口径对声明面内文件不查）
     for (const f of deliverables) {
-      if (!declared.has(f)) continue
+      if (!isDeclared(f)) continue
       const o = ownOfFile(f)
       if (!o) continue
       if (o.hasOwn && o.hasForeign) result.contended.push({ file: f, by: o.owners.length ? o.owners : o.foreignShas, byOwnership: true, hunks: o.hunks, declared: true })

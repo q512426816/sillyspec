@@ -12,9 +12,10 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
-import { parseFileChangeListDetailed } from './change-list.js'
+import { parseFileChangeListDetailed, scopeEntryMatches } from './change-list.js'
 import { safeGit, readGitStatusZ } from './git-helper.js'
 import { parseAllowedPaths, parseTargetFiles } from './stages/plan-postcheck.js'
+import { readFlowState } from './flow-state.js'
 
 /**
  * 主仓未提交文件集（staged + unstaged + untracked，rename 取新路径）。
@@ -189,6 +190,13 @@ export function loadOwnDeclaredSet(specBase, runtimeRoot, currentChangeName) {
     }
     const changeDir = join(specBase, 'changes', currentChangeName)
     try { addAll(parseFileChangeListDetailed(join(changeDir, 'design.md')).map(e => e.path)) } catch {}
+    // micro 极简变更（2026-12-24-micro-scope-delivery-governance D-001@v1）：无 design.md，交付范围
+    // 权威源是 flow-state.micro_anchor.scope——并入 own 声明集（own 优先 / 唯一声明者 / overlap-detect
+    // 自动继承）。仅 mode === 'micro' 且 scope 为非空数组；升档后 mode 已删 → 不再并入（design 清单已回填）。
+    try {
+      const st = readFlowState(changeDir)
+      if (st && st.mode === 'micro' && st.micro_anchor && Array.isArray(st.micro_anchor.scope)) addAll(st.micro_anchor.scope)
+    } catch { /* flow-state 缺失/损坏 → 不并入（声明面空 = fail-closed 原行为） */ }
     let taskFiles = []
     try { taskFiles = readdirSync(join(changeDir, 'tasks')).filter(f => /^task-\d+\.md$/.test(f)) } catch {}
     for (const tf of taskFiles) {
@@ -634,12 +642,23 @@ export function splitOwnVsForeignDiffFiles(cwd, currentChangeName, diffFiles, op
   const commitAttr = commitAttributionForChange(cwd, specBase, currentChangeName, opts.baselineCommit)
   if (foreignMap.size === 0 && !commitAttr) return { own: diffFiles, foreign: [] }
   const ownDeclared = loadOwnDeclaredSet(specBase, runtimeRoot, currentChangeName)
+  // 声明条目匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 匹配语义矩阵）：Set.has 精确 →
+  // scopeEntryMatches（精确 ∪ 尾斜杠 ∪ 无尾斜杠目录前缀）——目录 scope / design 目录条目下范围内 dirty
+  // 不因他变更精确声明同文件被抢成 foreign（own 优先）；foreign 排除对目录声明同样生效。own 优先先于 foreign。
+  const ownDeclaredList = [...ownDeclared]
+  const isOwnDeclared = (n) => ownDeclaredList.length > 0 && ownDeclaredList.some((d) => scopeEntryMatches(n, d))
+  const foreignOwnersOf = (n) => {
+    const exact = foreignMap.get(n)
+    if (exact) return exact
+    const k = [...foreignMap.keys()].find((key) => scopeEntryMatches(n, key))
+    return k ? foreignMap.get(k) : undefined
+  }
   const own = []
   const foreign = []
   for (const f of diffFiles) {
     const n = String(f).replace(/\\/g, '/')
-    if (ownDeclared.size > 0 && ownDeclared.has(n)) { own.push(f); continue } // own 优先
-    const owners = foreignMap.get(n)
+    if (isOwnDeclared(n)) { own.push(f); continue } // own 优先
+    const owners = foreignOwnersOf(n)
     if (owners) { foreign.push({ file: f, owners }); continue }
     const ce = commitAttr ? commitAttr.get(n) : null
     if (isForeignByCommit(ce, currentChangeName)) foreign.push({ file: f, owners: [...ce.owners] })

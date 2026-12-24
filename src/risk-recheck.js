@@ -8,6 +8,7 @@ import {
   PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE,
   DECLARATION_RE, ENTRY_RE, PERMISSION_RE,
 } from './risk-signals.js'
+import { scopeEntryMatches } from './change-list.js'
 
 const normalizeLf = (s) => String(s || '').replace(/\r\n/g, '\n')
 const sha256 = (s) => createHash('sha256').update(normalizeLf(s), 'utf8').digest('hex')
@@ -41,6 +42,10 @@ function diffFiles(patchText) {
   return { files: [...files], newFiles, delFiles }
 }
 
+// 目录条目形态（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：`src/` / `src/cmd/` / `src/cmd`
+// （升档回填经 normalizePath 剥尾斜杠）——最后段不含扩展名点；裸单词（`src`）不认，防说明列英文词误收。
+const DIR_ENTRY_RE = /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_-]*$/
+
 function declaredPaths(designText) {
   const lines = normalizeLf(designText).split('\n')
   const start = lines.findIndex((l) => /^##\s+文件变更清单/.test(l.trim()))
@@ -50,9 +55,11 @@ function declaredPaths(designText) {
     const row = lines[i].trim()
     if (!row.startsWith('|')) continue
     const cells = row.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
-    for (const c of cells) {
-      const p = c.replace(/`/g, '').replace(/^NEW:/, '').trim()
+    for (let ci = 0; ci < cells.length; ci++) {
+      const p = cells[ci].replace(/`/g, '').replace(/^NEW:/, '').trim()
       if (/^(?:src\/|test\/|docs\/|assets\/|\.claude\/|templates\/|[A-Za-z0-9_.-]+\/).+\.[A-Za-z0-9]+$/.test(p)) out.add(p)
+      // 目录条目只在路径列（brainstorm 模板第 2 列）认——说明列的目录样文本不入声明面
+      else if (ci === 1 && DIR_ENTRY_RE.test(p)) out.add(p)
     }
   }
   return [...out]
@@ -121,7 +128,9 @@ export function recheckRiskTriage({ designText = '', anchor = null, patchTexts =
   const add = (key, reason) => { if (!signals[key].includes(reason)) signals[key].push(reason) }
   const { files, newFiles, delFiles } = diffFiles(mainText)
   const declared = declaredPaths(designText)
-  const declaredSet = new Set(declared)
+  // 清单外信号匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：Set.has 精确 → scopeEntryMatches
+  // ——design 目录条目（含 micro 升档回填 `src/`）下目录内文件不误报「清单外文件」、不多拦一轮 --accept-risk-gap
+  const isDeclaredFile = (f) => declared.some((d) => scopeEntryMatches(f, d))
   if (newFiles.length > 0) add('contract', `新增文件：${newFiles.slice(0, 3).join('、')}`)
   if (delFiles.length > 0) add('contract', `删除文件：${delFiles.slice(0, 3).join('、')}`)
   if (repos.length > 0) {
@@ -138,7 +147,7 @@ export function recheckRiskTriage({ designText = '', anchor = null, patchTexts =
   if (IRREVERSIBLE_DDL_RE.test(mainText)) add('risks', '不可逆 DDL 命中')
   if (patchUnavailable) add('risks', '冻结 patch 不可得（fail-closed）')
   for (const f of files) {
-    if (declared.length > 0 && !declaredSet.has(f) && !f.startsWith('.sillyspec/')) add('entries', `diff 触达文件清单外文件：${f}`)
+    if (declared.length > 0 && !isDeclaredFile(f) && !f.startsWith('.sillyspec/')) add('entries', `diff 触达文件清单外文件：${f}`)
   }
   for (const r of repos) {
     const text = typeof r.patch === 'string' ? r.patch : ''

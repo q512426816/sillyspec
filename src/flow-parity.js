@@ -39,7 +39,7 @@ const activeOwnership = (ownership) => (ownership && ownership.legacyFallback !=
 import { normalizePath } from './change-list.js'
 import { readV2SectionAnswer } from './flow-review.js'
 import { DESIGN_QUESTIONS } from './flow-draft.js'
-import { pathMatches } from './change-list.js'
+import { pathMatches, scopeEntryMatches } from './change-list.js'
 import { classifyToolScaffold, filterDeliverableFiles } from './worktree-apply.js'
 import { deriveChangeTitle } from './quicklog.js'
 
@@ -701,9 +701,12 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
       const digestNow = computeOwnershipDigest(snapshot)
       const digestDrifted = digestNow !== frozenDigest
       const ownFace = new Set(snapshot.files.filter((f) => ownershipHasOwn(snapshot, f.path)).map((f) => f.path))
-      const declaredSet = new Set((Array.isArray(declaredPaths) ? declaredPaths : []).map((p) => toPosixPath(p).replace(/^NEW:/, '')))
+      // 声明面匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：Set.has 精确 → scopeEntryMatches
+      // ——目录 scope / design 目录条目（含升档回填）下归属不明提交触及目录内文件同样判漂移
+      const declaredList = (Array.isArray(declaredPaths) ? declaredPaths : []).map((p) => toPosixPath(p).replace(/^NEW:/, ''))
+      const touchesDeclared = (f) => declaredList.some((d) => scopeEntryMatches(f, d))
       const ambiguousTouches = (snapshot.commits || [])
-        .filter((c) => c && c.ownership === 'ambiguous' && (c.files || []).some((f) => ownFace.has(f) || declaredSet.has(f)))
+        .filter((c) => c && c.ownership === 'ambiguous' && (c.files || []).some((f) => ownFace.has(f) || touchesDeclared(f)))
         .map((c) => `[归属不明] ${String(c.subject || c.sha).slice(0, 80)}`)
       const ownFiles = [...ownFileSet]
       const governanceOnly = own.length > 0 && ownFiles.length > 0 && ownFiles.every((f) => f.startsWith('.sillyspec/')) && !digestDrifted
@@ -719,8 +722,10 @@ export function detectPatchDrift({ cwd, change, freezeHead, changesDirPrefix, ow
     let declaredSignal = false
     if (own.length === 0 && Array.isArray(declaredPaths) && declaredPaths.length > 0) {
       const winDiff = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${freezeHead}..HEAD`], { timeout: 30000 })
-      const winSet = new Set((winDiff || []).map((l) => l.replace(/\\/g, '/')).filter(Boolean))
-      const hits = [...new Set(declaredPaths.map((p) => String(p).replace(/\\/g, '/')))].filter((p) => winSet.has(p))
+      const winFiles = [...new Set((winDiff || []).map((l) => l.replace(/\\/g, '/')).filter(Boolean))]
+      // 窗口 diff 文件按 scopeEntryMatches 对账声明条目（目录条目下目录内文件变动同样命中）
+      const declaredEntries = [...new Set(declaredPaths.map((p) => String(p).replace(/\\/g, '/')))]
+      const hits = winFiles.filter((w) => declaredEntries.some((d) => scopeEntryMatches(w, d)))
       if (hits.length > 0) {
         declaredSignal = true
         own.push(`[声明面信号] ${hits.length} 个 design 声明文件在冻结后窗口 diff（归属四信号全失效——消息被包装层改写/裸提交形态）`)
@@ -764,12 +769,14 @@ export function deliveryFaceAnchoredAfter({ cwd, change, anchorSha, changesDirPr
     if (snapshot) {
       const bySha = new Map((snapshot.commits || []).map((c) => [String(c.sha || '').toLowerCase(), c]))
       const ownFace = new Set(snapshot.files.filter((f) => ownershipHasOwn(snapshot, f.path)).map((f) => f.path))
-      const declaredSet = new Set((Array.isArray(declaredPaths) ? declaredPaths : []).map((p) => toPosixPath(p).replace(/^NEW:/, '')))
+      // 声明面匹配同 detectPatchDrift（D-011@v1 矩阵）：目录声明下归属不明提交触及目录内文件 → 不锚定
+      const declaredList = (Array.isArray(declaredPaths) ? declaredPaths : []).map((p) => toPosixPath(p).replace(/^NEW:/, ''))
+      const touchesDeclared = (f) => declaredList.some((d) => scopeEntryMatches(f, d))
       for (const c of parseCommitLog(log)) {
         if (!c.subject) continue
         const cls = (bySha.get(String(c.sha || '').toLowerCase()) || {}).ownership
         const isOwn = cls === 'own' || (cls !== 'foreign' && isOwnCommitForChange(c, change, changesDirPrefix, ownAuthors))
-        const ambiguousTouch = cls === 'ambiguous' && (c.files || []).some((f) => ownFace.has(f) || declaredSet.has(f))
+        const ambiguousTouch = cls === 'ambiguous' && (c.files || []).some((f) => ownFace.has(f) || touchesDeclared(f))
         if (isOwn || ambiguousTouch) {
           ownCount++
           for (const f of c.files) files.push(f)
@@ -889,7 +896,10 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
   const declared = Array.isArray(declaredPaths)
     ? declaredPaths.map((p2) => String(p2).replace(/\\/g, '/').replace(/^NEW:/, '')).filter((p2) => p2 && !p2.startsWith('.sillyspec/'))
     : []
-  const inFace = (f) => declared.length > 0 && declared.includes(String(f).replace(/\\/g, '/'))
+  // 面内判定（2026-12-24-micro-scope-delivery-governance D-002@v1 / D-004@v2）：includes 精确 → scopeEntryMatches
+  // ——micro 目录 scope（`src/`）与 design 目录条目（含升档回填 `src`）下目录内 dirty 判面内（阻断）、
+  // 面外走既有 dirtyOutsideFace advisory；glob 条目不认（pathMatches 去 glob）。其余分支逐字不动。
+  const inFace = (f) => declared.some((d) => scopeEntryMatches(f, d))
   // --freeze-dirty 显式声明（ownership 口径，D-004@v4 约束 4 / FR-06）：不再「非他侧声明即全量并入」——
   // own 直接并入；ambiguous 仅声明面内（非 foreign）以 explicit-declaration 并入并随 explicitDeclared
   // 返回（调用方写 flow-state.freeze_dirty 绑定当次内容哈希/锚点；声明后新增修改重新判 ambiguous）；

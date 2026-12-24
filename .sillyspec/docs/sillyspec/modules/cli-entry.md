@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: cli-entry
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-09-29T00:00:00+08:00
+updated_at: 2026-12-24T00:00:00+08:00
 ---
 # cli-entry
 
@@ -127,3 +127,11 @@ plan-adopt-waves.js adoptPlanWaves 加 mode 参：proposal 只读产拓扑布局
 - hunk 归属门 `runHunkAttributionGate` 新增可选 `ownership`：按 `anchorOwnership` 细分「提交面无本变更 own 行 → 他侧归因（ownership）」「同文件 own 行与他侧行混合 → 跨变更竞争（ownership）」，分桶与 warn|error|off 语义不变；`flow done` probes 子步已传入快照（task-04 接入）。
 - session-pin 写入白名单（`flow start|done|approve|reject|amend-draft`、`run <stage> --done/--answer`、`task tick|done`、`review write`、`decisions add`、`worktree apply|cleanup`、`module-impact --change` 写文件；只读查询禁写）已在 `src/index.js` 命令分发层 `switch (command)` 之前接入（task-04：`sessionPinTarget(command, argv)` 白名单 → `writeSessionPin` fail-open）——此前钩子读不到 pin，claim.change 为 null，走唯一声明者规则。
 - `flow done`（task-04 接入 ownership 口径，快照不可用/未传时逐字旧行为）：顶部解析快照 → 冻结面 `filterCommittedFace(returnExcluded)` 只保留含 own 证据文件（excluded 条目带 reason：committed-by-other / no-own-evidence）；提交面补丁 `buildOwnHunkPatch` 只含 own hunk（-U0 同参数切块，逐块 patchHash/Range 校验失配 → 整文件回退留痕 `fallbackWholeFile`；`excludedHunks` / `mixedHunks`（own+foreign）/ `ambiguousHunks`（own+归属不明）/ `hunkFilteredFiles` / `applyHint: git apply --unidiff-zero` 随 ownHunkMeta 写入 change-patch.json）；dirty 门 `--freeze-dirty` 仅声明面内 ambiguous 以显式声明并入并写 `flow-state.freeze_dirty`（contentSha256 + 三元锚点）；`--accept-dirty-gap` 记 `hunks[path]` 三元锚点，新增/异位重现 hunk 重新进缺口；评审漂移按 own 交付面 `ownershipDigest` 比较（旧冻结件缺字段回退旧判定）；蒸馏写入凭证经 `withReceipt` 写 `cli-claims-<change>.json`，终态 epilogue / 归档 pathspec / narrowed add 只认台账 own 路径（`preStateTrusted && writeVerified && afterHash===磁盘`），台账缺失输出「无归属蒸馏台账」不回退前缀扫描。
+
+## Micro 范围声明消费面接线（2026-12-24-micro-scope-delivery-governance）
+
+- 声明面单一源 `resolveDeclaredDeliveryFace({ changeDir, st, detailed?, keepSillyspecDocs?, repoKeys? })`（`src/change-list.js`）= design 清单 ∪ `micro_anchor.scope`（仅 `st.mode === 'micro'` 且 scope 非空数组；升档后 mode 已删 → 仅 design 清单，回填已按 scope 写入）。`flow.js` 八处 design 直解析（flow diff / 漂移 / 锚定 / 权威门 / 夹带 advisory / scopeAudit `planEntries`〔detailed 模式〕/ design 自证 / 评审包归属摘要）全部改经本函数（`parseFileChangeList(Detailed)` 在 flow.js 内标识符归零）；`flow-preflight` 声明面同源；`hunk-attribution.collectDeclaredFace` 并入 micro scope。
+- 匹配语义 `scopeEntryMatches(file, entry)` = pathMatches 去 glob（精确 ∪ 尾斜杠目录前缀 ∪ 无尾斜杠目录前缀；独立归一不复用 normalizePath；glob 不参与 dirty 门/升档 out_of_scope，isDeclared 仍走 pathMatches 认 glob 的分叉保留）；`flow-micro.scopeMatchesPath` 退役、`evaluateMicroEscalation` out_of_scope 同源；`collectFreezeFiles.inFace` / `detectPatchDrift`·`deliveryFaceAnchoredAfter` 的 declaredSet / 夹带 advisory / `splitOwnVsForeignDiffFiles` own 优先与 foreign 排除 / `change-ownership` declared 标志 / `risk-recheck` 清单外信号（本地目录条目识别：路径列 `src/` 与 `src`）/ `flow-review-pack` 分类统一走本函数。
+- micro 分支内预检前移（`flow done` 的 micro ledger 分支 `runVerifyPlan` 之前）：`collectCloseoutPreflight({ ownership: 顶部快照, anchor: null })` 零写盘——范围内 dirty 缺口阻断 exit 1（文案与既有预检块同步）优先于越界升档；`micro-out-of-scope` finding（`freeze.files` 中不匹配 scope 者）→ 渲染层 `escalateToV3`（升档写盘唯一入口，闭包 `escalateMicroOutOfScope`；出路仅「升档不可逆，范围修正在 v3 design 清单」）；通过置 `_microPreflightPassed` 使既有预检块对 micro 整块跳过；ledger 已 done 续跑走既有预检块（该块 `micro-out-of-scope` 同渲染）。
+- 归属快照复用与四分量签名（`ownershipSnapshotSig({ cwd, specBase, ownership })`，`src/flow-preflight.js`；null/legacyFallback → null）：`head`=实时 `rev-parse HEAD`、`statusSha`=status -z 全量条目、`contentSha`=交付 dirty 文件（剔 `.sillyspec/**`）worktree 字节 + `ls-files -s -z` index blob、`claimsSig`=`.runtime/state` 下 write-claims/claims/cli-claims 文件 name:size:mtime。预检（micro 分支内或既有预检块）复用顶部快照（`collectCloseoutPreflight` 新增 `ownership` 入参，undefined 自解析 / 显式 null 或快照直接复用）并记录 `_preflightSig`；patch 冻结块入口（首次冻结与漂移重冻结）重算比对——一致复用（同次收口恰 1 次归属解析）、任一漂移重解析 1 次留痕并供 `acceptedGapCovers` 用新锚点、无签名/签名不可得保守重解析留痕（防御分支，D-016）；patch 已 done 幂等跳过不重解析。
+- 执行期事实（D-014/D-015/D-016）：hunk 归属门声明面并入 micro scope；glob-only 声明面维持既有 advisory 放行；验证后 HEAD 前进由既有归档守卫 meta_drift 保守阻断（非归档），patch 已 done 续跑新增 own 提交先踏 ledger 证据 meta_drift 失效重跑、预检重记签名。

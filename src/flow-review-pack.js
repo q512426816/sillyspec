@@ -14,6 +14,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { readFlowState } from './flow-state.js'
+import { scopeEntryMatches } from './change-list.js'
 
 /** 材料包整体体积帽（对齐 review-material-pack.js PACK_MAX_CHARS 先例——包不能成为新的全量面）。 */
 export const PACK_MAX_CHARS = 12000
@@ -128,15 +129,19 @@ function attributionLines(a) {
  */
 export function buildFreezeAttribution({ declaredFiles, freezeFiles, foreign }) {
   const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '')
-  const declared = new Set((Array.isArray(declaredFiles) ? declaredFiles : []).map(norm).filter(Boolean))
+  const declared = (Array.isArray(declaredFiles) ? declaredFiles : []).map(norm).filter(Boolean)
   const frozen = [...new Set((Array.isArray(freezeFiles) ? freezeFiles : []).map(norm).filter(Boolean))]
   const foreignList = (Array.isArray(foreign) ? foreign : [])
     .filter((f) => f && typeof f === 'object' && f.file)
     .map((f) => ({ file: norm(f.file), owners: [...new Set((Array.isArray(f.owners) ? f.owners : []).map(String).filter(Boolean))] }))
   const foreignSet = new Set(foreignList.map((f) => f.file))
+  // 声明面匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：Set.has 精确 → scopeEntryMatches
+  // ——目录 scope / design 目录条目下冻结文件不误归 declaredOut（declaredFiles 由调用方经
+  // resolveDeclaredDeliveryFace 喂入，micro 下含 scope 条目）
+  const isDeclared = (f) => declared.some((d) => scopeEntryMatches(f, d))
   return {
-    declaredIn: frozen.filter((f) => declared.has(f) && !foreignSet.has(f)),
-    declaredOut: frozen.filter((f) => !declared.has(f) && !foreignSet.has(f)),
+    declaredIn: frozen.filter((f) => isDeclared(f) && !foreignSet.has(f)),
+    declaredOut: frozen.filter((f) => !isDeclared(f) && !foreignSet.has(f)),
     foreign: foreignList,
   }
 }

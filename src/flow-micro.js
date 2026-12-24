@@ -20,6 +20,7 @@ import { readFlowState, FLOW_STATE_FILE } from './flow-state.js'
 import { tickTasksMd } from './task-tick.js'
 import { MICRO_PERMISSION_RE, IRREVERSIBLE_DDL_RE, PRIMITIVE_RE, MICRO_CONTRACT_RE, ENTRY_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
 import { splitUnifiedDiffByFile } from './diff-split.js'
+import { scopeEntryMatches } from './change-list.js'
 
 const sha256Hex = (s) => createHash('sha256').update(String(s)).digest('hex')
 
@@ -163,13 +164,10 @@ export function verifyMicro({ changeDir, st = null, anchor = null } = {}) {
   return { violations }
 }
 
-/** scope 匹配（D-001@v1）：仓根相对路径、正斜杠归一；以 `/` 结尾 = 目录前缀匹配，否则精确文件路径。 */
-function scopeMatchesPath(file, rule) {
-  const f = String(file || '').replace(/\\/g, '/')
-  const r = String(rule || '').replace(/\\/g, '/')
-  if (!r) return false
-  return r.endsWith('/') ? f.startsWith(r) : f === r
-}
+// scope 匹配（D-001@v1）退役为 scopeEntryMatches（2026-12-24-micro-scope-delivery-governance D-004@v2）：
+// 原本模块私有 scopeMatchesPath 只认「尾斜杠目录前缀 ∪ 精确」，升档回填 design 清单经 normalizePath
+// 剥成无尾斜杠 `src` 后永不命中；统一走 change-list.scopeEntryMatches（精确 ∪ 尾斜杠 ∪ 无尾斜杠目录
+// 前缀，glob 不参与）与 dirty 门 collectFreezeFiles.inFace 同判。
 
 /** 测试路径判定（范围不变）：tests?/ 与 __tests__/ 目录，或 *.test.* / *.spec.* 文件。 */
 const TEST_PATH_RE = /(^|\/)(tests?|__tests__)\//i
@@ -273,7 +271,7 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
     if (IRREVERSIBLE_PATH_RE.test(String(f))) reasons.push(`path_signal:${f}`)
   }
   if (Array.isArray(scope) && scope.length > 0) {
-    const outside = files.filter((f) => !scope.some((s) => scopeMatchesPath(f, s)))
+    const outside = files.filter((f) => !scope.some((s) => scopeEntryMatches(f, s)))
     if (outside.length > 0) reasons.push(`out_of_scope:${outside.slice(0, 3).join(',')}`)
   }
   return { escalate: reasons.length > 0, reasons, checkedSignals }

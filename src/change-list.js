@@ -1,9 +1,14 @@
 import { readFileSync, existsSync } from 'fs'
+import { join } from 'node:path'
 
 /**
  * 路径项归一化：去反引号、去行内括号注释（`src/foo.js (新增)` / `src/foo.js（说明）`）、
  * 统一为正斜杠、去首尾空白与尾部斜杠。
  * design 清单 cell 与 task allowed_paths 共用此归一化（两处写法都可能带注释/反引号）。
+ * 尾斜杠剥离即目录语义丢失点（2026-12-24-micro-scope-delivery-governance D-004@v2 注记）：
+ * `src/` 经本函数成 `src`——pathMatches 的双向无尾斜杠前缀分支（:89）对目录条目本就匹配
+ * （既有绿测试 test/design-coverage.test.mjs:101），故 pathMatches 不改；声明面 dirty 门 /
+ * 升档 out_of_scope 用 scopeEntryMatches（pathMatches 去 glob）承接两种写法。
  * @param {string} raw
  * @returns {string}
  */
@@ -67,6 +72,71 @@ export function globMatch(str, pattern) {
   }
   re += '$'
   try { return new RegExp(re).test(str) } catch { return false }
+}
+
+/**
+ * 声明面条目 → 叶子文件路径匹配（2026-12-24-micro-scope-delivery-governance D-004@v2，匹配语义
+ * 矩阵单点）：pathMatches 去 glob——精确相等 ∪ 尾斜杠目录前缀（`src/`）∪ 无尾斜杠目录前缀
+ * （`src` 匹配 `src/a.js`；file 恒为叶子路径，与 pathMatches :89 双向判定等价）。
+ * 独立归一：仅反斜杠→正斜杠、首尾空白、剥 `NEW:`、尾斜杠归一为单个——**不复用 normalizePath**
+ * （其会剥尾斜杠吞掉目录条目语义并剥括号注记；升档回填 design 清单 `src/` 经其剥成 `src` 后
+ * 由无尾斜杠分支承接，目录语义跨升档保留）。glob 字符不参与（D-004@v2：glob 不入 dirty 门 /
+ * 升档 out_of_scope；isDeclared 仍走 pathMatches 认 glob——分叉保留）。根目录条目 `/` 不匹配（保守）。
+ * 消费点：collectFreezeFiles.inFace / detectPatchDrift / deliveryFaceAnchoredAfter / 夹带 advisory /
+ * own 优先 / foreign 排除 / ownership 声明标志 / risk-recheck 清单外信号 / hunk 归属门 / 评审包分类 /
+ * evaluateMicroEscalation out_of_scope。
+ * @param {string} file 仓根相对叶子文件路径
+ * @param {string} entry 声明面条目（design 清单 cell / micro_anchor.scope 条目）
+ * @returns {boolean}
+ */
+export function scopeEntryMatches(file, entry) {
+  const f = String(file || '').replace(/\\/g, '/').trim()
+  const e = String(entry || '').replace(/\\/g, '/').trim().replace(/^NEW:/, '').replace(/\/+$/, '/')
+  if (!f || !e || e === '/') return false
+  if (e.endsWith('/')) return f.startsWith(e)
+  return f === e || f.startsWith(e + '/')
+}
+
+/**
+ * 声明面单一源（2026-12-24-micro-scope-delivery-governance D-001@v1 / FR-01）：design「文件变更清单」
+ * ∪ `micro_anchor.scope`（仅 `st.mode === 'micro'` 且 scope 为非空数组）。flow done 全部声明面消费点
+ * （预检 / 权威门冻结面 / dirty 门 / 漂移 / 锚定 / 夹带 advisory / scopeAudit / design 自证 / 评审包）
+ * 统一经本函数取面——此前各自直解析 design.md，micro 下恒空集 → collectFreezeFiles fail-closed 把
+ * 范围外 dirty 全算缺口。升档后 mode 已删 → scope 不再并入（design 清单已按 scope 回填，D-004@v2）。
+ * - `paths`：剥 NEW:、正斜杠归一、滤 `.sillyspec/`（keepSillyspecDocs=true 保留 `.sillyspec/docs/`）
+ *   ——与原七处消费点自解析 `parseFileChangeListDetailed(...).map(...).filter(...)` 口径逐字相等（U01 钉死）；
+ *   scope 条目保留尾斜杠目录语义，追加在 design 条目之后（剥尾斜杠键去重）
+ * - `detailed:true` 时 `entries`：design 条目原样（含 NEW: / operation / incidental / repo，
+ *   keepSillyspecDocs / repoKeys 透传）∪ scope 条目 `{ path, operation:null, incidental:false, repo:null }`
+ * - `sources`：'design' | 'micro_anchor' 子集（design 清单解析出任意条目即含 design）
+ * @param {{ changeDir: string, st?: object|null, keepSillyspecDocs?: boolean, repoKeys?: string[]|null, detailed?: boolean }} args
+ * @returns {{ paths: string[], entries?: Array<object>, sources: string[] }}
+ */
+export function resolveDeclaredDeliveryFace({ changeDir, st = null, keepSillyspecDocs = false, repoKeys = null, detailed = false } = {}) {
+  const designEntries = changeDir
+    ? parseFileChangeListDetailed(join(changeDir, 'design.md'), { keepSillyspecDocs, repoKeys })
+    : []
+  const normEntry = (p) => String(p || '').replace(/\\/g, '/').trim().replace(/^NEW:/, '')
+  const keepPath = (p) => Boolean(p) && (!p.startsWith('.sillyspec/') || (keepSillyspecDocs && p.startsWith('.sillyspec/docs/')))
+  const paths = designEntries.map((e) => normEntry(e.path)).filter(keepPath)
+  const scopeRaw = (st && st.mode === 'micro' && st.micro_anchor && Array.isArray(st.micro_anchor.scope))
+    ? st.micro_anchor.scope
+    : []
+  const scopePaths = scopeRaw.map(normEntry).filter((p) => keepPath(p) && p !== '/')
+  const seen = new Set(paths.map((p) => p.replace(/\/+$/, '')))
+  const scopeAdded = []
+  for (const p of scopePaths) {
+    const key = p.replace(/\/+$/, '')
+    if (seen.has(key)) continue
+    seen.add(key)
+    paths.push(p)
+    scopeAdded.push(p)
+  }
+  const sources = [...(designEntries.length > 0 ? ['design'] : []), ...(scopeRaw.length > 0 ? ['micro_anchor'] : [])]
+  const entries = detailed
+    ? [...designEntries, ...scopeAdded.map((p) => ({ path: p, operation: null, incidental: false, repo: null }))]
+    : undefined
+  return { paths, entries, sources }
 }
 
 /**

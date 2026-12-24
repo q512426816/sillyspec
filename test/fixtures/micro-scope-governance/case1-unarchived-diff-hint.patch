@@ -1,0 +1,14 @@
+diff --git a/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx b/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx
+index ba598e647..4b3dd55c1 100644
+--- a/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx
++++ b/frontend/src/components/changes/detail/__tests__/change-micro-card.test.tsx
+@@ -169 +169 @@ describe("ChangeMicroCard", () => {
+-    expect(screen.getByText(/收口归档后可查看差异/)).toBeTruthy();
++    expect(screen.getByText(/变更归档后即可查看代码差异/)).toBeTruthy();
+diff --git a/frontend/src/components/changes/detail/change-micro-card.tsx b/frontend/src/components/changes/detail/change-micro-card.tsx
+index 00f6b82fa..16f4f27a6 100644
+--- a/frontend/src/components/changes/detail/change-micro-card.tsx
++++ b/frontend/src/components/changes/detail/change-micro-card.tsx
+@@ -390 +390 @@ export function ChangeMicroCard({
+-              收口归档后可查看差异（在途变更 diff 尚未冻结）
++              变更归档后即可查看代码差异
