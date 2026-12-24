@@ -331,12 +331,29 @@ export function untickTasksMd({ tasksMd, taskIds = null } = {}) {
 }
 
 /**
- * 升档动作（D-005@v2 / D-030@v1）：flow-state 写 escalated_from_micro、删 mode、清 spec_approved；
- * draft-ledger 4→3 并删 mode；**先迁移再补件**——redraftMissingArtifacts 按 v3 轨补 v3 骨架。
+ * 从 micro_anchor 合成 flow start --input 形态文本（2026-12-24-micro-escalation-governance FR-03）：
+ * `<title>；<input 原话>` + 成功标准逐行（原话已含成功标准段则不重复追加，起草器自行提取）。
+ */
+function synthesizeInputFromAnchor(a) {
+  const title = typeof a.title === 'string' ? a.title.trim() : ''
+  const body = typeof a.input === 'string' ? a.input.trim() : ''
+  const criteria = Array.isArray(a.criteria) ? a.criteria.map((c) => String(c).trim()).filter(Boolean) : []
+  const head = (title && body && !body.startsWith(title)) ? `${title}；${body}` : (body || title)
+  const lines = [head || '（micro 升档继承：anchor 无标题与原话）']
+  if (criteria.length > 0 && !/成功标准\s*[：:]/.test(body)) lines.push('', '成功标准：', ...criteria.map((c) => `- ${c}`))
+  return lines.join('\n')
+}
+
+/**
+ * 升档动作（D-005@v2 / D-030@v1；2026-12-24-micro-escalation-governance 骨架回填）：flow-state 写 escalated_from_micro、
+ * 删 mode、清 spec_approved；draft-ledger 4→3、删 mode、补 v3 轨 designQuestions 锚（升档后契约对账/入口表门与
+ * 常规 v3 同口径）；**先迁移再补件**——redraftMissingArtifacts 以 micro_anchor 合成 input + microAnchor 回填 v3 骨架
+ * （title/input/criteria/scope/approach/risk 不再丢）。anchor 缺失/损坏 → 回落空骨架（best-effort）。
  */
 export async function escalateToV3({ changeDir, runtimeRoot, change } = {}) {
   const at = new Date().toISOString()
   const cur = readFlowState(changeDir) || {}
+  const anchor = cur.micro_anchor && typeof cur.micro_anchor === 'object' ? cur.micro_anchor : null
   delete cur.mode
   const next = {
     tier: 'thin',
@@ -348,23 +365,24 @@ export async function escalateToV3({ changeDir, runtimeRoot, change } = {}) {
     updatedAt: at,
   }
   writeAtomicSync(join(changeDir, FLOW_STATE_FILE), yaml.dump(next, { lineWidth: 120 }) + '\n')
-  const ledgerPath = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
-  if (existsSync(ledgerPath)) {
-    try {
-      const led = JSON.parse(readFileSync(ledgerPath, 'utf8'))
-      if (led && led.schemaVersion === 4) {
-        led.schemaVersion = 3
-        delete led.mode
-        // redraftMissingArtifacts 需 ledger.files / amendments 在场（缺则补空壳，防写口 throw）
-        if (!led.files || typeof led.files !== 'object') led.files = {}
-        if (!Array.isArray(led.amendments)) led.amendments = []
-        writeAtomicSync(ledgerPath, JSON.stringify(led, null, 2) + '\n')
-      }
-    } catch { /* ledger 损坏留给后续 */ }
-  }
   try {
-    const { redraftMissingArtifacts } = await import('./flow-draft.js')
-    redraftMissingArtifacts({ changeDir, change, input: null, runtimeRoot })
+    const { redraftMissingArtifacts, DESIGN_QUESTIONS } = await import('./flow-draft.js')
+    // ledger 迁移需在 redraft 之前（schemaVersion 4 时 redraft 恒 no-op）；补 v3 轨 designQuestions 锚
+    const ledgerPath = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
+    if (existsSync(ledgerPath)) {
+      try {
+        const led = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+        if (led && led.schemaVersion === 4) {
+          led.schemaVersion = 3
+          delete led.mode
+          led.anchor = { ...(led.anchor || {}), ...(anchor ? { criteria: anchor.criteria } : {}), designQuestions: DESIGN_QUESTIONS }
+          if (!led.files || typeof led.files !== 'object') led.files = {}
+          if (!Array.isArray(led.amendments)) led.amendments = []
+          writeAtomicSync(ledgerPath, JSON.stringify(led, null, 2) + '\n')
+        }
+      } catch { /* ledger 损坏留给后续 */ }
+    }
+    redraftMissingArtifacts({ changeDir, change, input: anchor ? synthesizeInputFromAnchor(anchor) : null, runtimeRoot, microAnchor: anchor })
   } catch { /* best-effort */ }
   return { migrated: true, at }
 }

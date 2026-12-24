@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
 import { evaluateMicroEscalation, escalateToV3, classifyTestFileEdits } from '../src/flow-micro.js'
+import { verifyFlowDrafts, DESIGN_QUESTIONS } from '../src/flow-draft.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
 import { DECLARATION_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
@@ -89,6 +90,74 @@ test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + l
     assert.equal(led.schemaVersion, 3)
     assert.equal('mode' in led, false)
     for (const f of ['proposal.md', 'requirements.md', 'design.md']) assert.ok(existsSync(join(changeDir, f)), `${f} 应补出`)
+    // 无 micro_anchor 内容（approach/risk 为空）→ 普通骨架，不含升档继承注记
+    assert.ok(!readFileSync(join(changeDir, 'design.md'), 'utf8').includes('升档继承（micro 做法声明）'), '空 anchor 不回填 approach')
+  } finally {
+    rmSync(specBase, { recursive: true, force: true })
+  }
+})
+
+test('escalateToV3：骨架回填 micro_anchor——proposal/requirements/design 含 title/input/criteria/scope/approach/risk，四维节逐字原文在场，verify-drafts 结构通过', async () => {
+  const specBase = mkdtempSync(join(tmpdir(), 'micro-esc-backfill-'))
+  try {
+    const change = '2026-09-01-micro-bf'
+    const changeDir = join(specBase, 'changes', change)
+    mkdirSync(changeDir, { recursive: true })
+    const anchor = {
+      title: '变更卡片验证状态着色修正',
+      input: '变更卡片验证状态着色修正；动机：验证结果色与状态不一致。\n\n成功标准：\n- 着色与验证状态一致\n- 既有组件测试通过',
+      criteria: ['着色与验证状态一致', '既有组件测试通过'],
+      scope: ['frontend/src/components/card.tsx', 'frontend/src/__tests__/card.test.tsx'],
+      approach: '在 OutcomeBadge 内按 verifyOutcome 映射色调，测试同步断言。',
+      risk: '内部辅助函数命名与既有导出冲突。',
+      checks: [],
+    }
+    writeFileSync(join(changeDir, 'flow-state.yaml'), yaml.dump({ tier: 'thin', legacy_fallback: false, mode: 'micro', micro_anchor: anchor, spec_approved: true, substeps: { artifacts: 'done', ledger: 'done' }, auto_ticked: true }))
+    const tasksText = '---\nauthor: t\n---\n\n# 任务清单\n\n- [x] task-01: 做事\n'
+    writeFileSync(join(changeDir, 'tasks.md'), tasksText)
+    const runtimeRoot = join(specBase, '.runtime')
+    const ledgerPath = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
+    mkdirSync(dirname(ledgerPath), { recursive: true })
+    writeFileSync(ledgerPath, JSON.stringify({ schemaVersion: 4, mode: 'micro', change, anchor }, null, 2))
+    const r = await escalateToV3({ changeDir, runtimeRoot, change })
+    assert.equal(r.migrated, true)
+    // proposal：title + 原话动机 + 成功标准
+    const proposal = readFileSync(join(changeDir, 'proposal.md'), 'utf8')
+    assert.ok(proposal.includes(anchor.title), 'proposal 含 title')
+    assert.ok(proposal.includes('验证结果色与状态不一致'), 'proposal 含 input 原话')
+    assert.ok(proposal.includes(anchor.criteria[0]) && proposal.includes(anchor.criteria[1]), 'proposal 含成功标准')
+    // requirements：FR 标题锚 = criteria 逐字
+    const req = readFileSync(join(changeDir, 'requirements.md'), 'utf8')
+    assert.ok(req.includes(`### FR-01: ${anchor.criteria[0]}`) && req.includes(`### FR-02: ${anchor.criteria[1]}`), 'requirements FR 标题来自 criteria')
+    // design：approach / 风险自判预填 / scope 清单 / 四维节逐字原文 / risk 初稿
+    const design = readFileSync(join(changeDir, 'design.md'), 'utf8')
+    assert.ok(design.includes(`升档继承（micro 做法声明）：${anchor.approach}`), 'design 做法概述含 approach')
+    assert.ok(design.includes('| 风险与死路 | 相关 | micro 风险声明升档继承'), '风险自判表预填风险与死路=相关')
+    for (const p of anchor.scope) assert.ok(design.includes(`| 修改 | ${p} | micro scope 声明 |`), `清单含 scope ${p}`)
+    for (const s of DESIGN_QUESTIONS.sections.filter((x) => x.key !== 'approach')) {
+      assert.ok(design.includes(`## ${s.heading}`), `含维度节 ${s.heading}`)
+      for (const q of s.lines) assert.ok(design.includes(`> ${q}`), `含逐字问题原文：${q.slice(0, 24)}…`)
+    }
+    assert.ok(design.includes(`${anchor.risk}（升档继承自 micro 风险声明`), '风险与死路节含 risk 初稿（普通行=实质作答）')
+    // tasks.md 不被覆盖；ledger 首版即回填版 + 补 v3 轨 designQuestions 锚
+    assert.equal(readFileSync(join(changeDir, 'tasks.md'), 'utf8'), tasksText, 'tasks.md 原样')
+    const led = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+    assert.equal(led.schemaVersion, 3)
+    assert.deepEqual(led.anchor.designQuestions, DESIGN_QUESTIONS, 'ledger 补 v3 轨 designQuestions（升档后契约对账/入口表门同口径）')
+    assert.deepEqual(led.anchor.criteria, anchor.criteria)
+    assert.ok(led.files['design.md'].text.includes(anchor.approach), 'ledger 首版即回填版（editRatio 不被污染）')
+    // verify-drafts 同判定：design 结构项全过，只剩三行相关性（design）与测试绑定槽（requirements）待 agent 决策
+    const v = verifyFlowDrafts({ changeDir, change, runtimeRoot, repair: false })
+    assert.equal(v.applicable, true)
+    assert.equal(v.schema, 3)
+    const designViol = v.violations.filter((s) => s.startsWith('design'))
+    const designJoined = designViol.join('\n')
+    for (const bad of ['缺少问题原文', '未作答', '缺少相关维度节', '重复受管标题', '块被修改', '块缺失']) assert.ok(!designJoined.includes(bad), `design 结构违规不应出现：${bad}（实际：${designJoined}）`)
+    for (const viol of designViol) assert.ok(/相关性未填|依据为空/.test(viol), `design 只允许待 agent 决策的相关性行：${viol}`)
+    assert.equal(designViol.length, 1, `design 待填项应合并为一条风险自判 invalid（实际 ${designViol.length}）：${designJoined}`)
+    assert.equal((designJoined.match(/相关性未填/g) || []).length, 3, '恰三维度相关性待填')
+    assert.equal((designJoined.match(/依据为空/g) || []).length, 3, '恰三维度依据待填')
+    for (const viol of v.violations.filter((s) => !s.startsWith('design'))) assert.ok(/测试绑定未作答/.test(viol), `requirements 只允许测试绑定槽待填：${viol}`)
   } finally {
     rmSync(specBase, { recursive: true, force: true })
   }

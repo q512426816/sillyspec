@@ -428,6 +428,57 @@ function draftDesignRecordV3({ change }) {
   ].join('\n')
 }
 
+/**
+ * 升档骨架回填（2026-12-24-micro-escalation-governance，FR-03）：micro 自动升档时 micro_anchor 已有
+ * title/input/criteria/scope/approach/risk，v3 骨架不该是空模板。在 draftDesignRecordV3 骨架上：
+ *   - 做法概述：写入 approach（普通行=实质作答，带升档继承注记）；
+ *   - 风险自判表：「风险与死路」预填「相关 | micro 风险声明升档继承」，其余三行留空待 agent 判定；
+ *   - 文件变更清单：按 scope 填 `| 修改 | <path> | micro scope 声明 |`；
+ *   - 追加四维节骨架（标题 + `>` 逐字问题原文 + `>` 引导），「风险与死路」写入 risk 文本（普通行=实质作答）。
+ * verifyThinDocsV3 对回填骨架：问题原文/维度节/实质作答均在场，只剩「相关性未填/依据为空」三类待 agent 决策。
+ * 纯函数（同输入同输出），ledger 首版即回填版（不污染 editRatio）。
+ * @param {string} skeletonText draftDesignRecordV3 产出
+ * @param {{ approach?: string, risk?: string, scope?: string[] }} anchor flow-state.micro_anchor
+ * @returns {string}
+ */
+export function applyMicroAnchorToDesignV3(skeletonText, anchor) {
+  const a = anchor && typeof anchor === 'object' ? anchor : {}
+  let text = String(skeletonText || '')
+  const approach = typeof a.approach === 'string' ? a.approach.trim() : ''
+  const risk = typeof a.risk === 'string' ? a.risk.trim() : ''
+  const scope = Array.isArray(a.scope) ? a.scope.map((p) => String(p).trim()).filter(Boolean) : []
+  // 做法概述：引导行之后插入 approach
+  const guide = '本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。'
+  if (approach && text.includes(guide)) {
+    text = text.replace(guide, `${guide}\n\n升档继承（micro 做法声明）：${approach}`)
+  }
+  // 风险自判表：风险与死路预填相关
+  text = text.replace('| 风险与死路 |  |  |', '| 风险与死路 | 相关 | micro 风险声明升档继承（下方「风险与死路」节已预填，请复核展开） |')
+  // 文件变更清单：scope 行
+  if (scope.length > 0) {
+    const rows = scope.map((p) => `| 修改 | ${p} | micro scope 声明 |`).join('\n')
+    text = text.replace('| 操作 | 文件路径 | 说明 |\n|---|---|---|\n', `| 操作 | 文件路径 | 说明 |\n|---|---|---|\n${rows}\n`)
+  }
+  // 四维节骨架（逐字问题原文来自 DESIGN_QUESTIONS 单一源）
+  const sections = DESIGN_QUESTIONS.sections.filter((s) => s.key !== 'approach')
+  const tail = []
+  for (const s of sections) {
+    tail.push(`## ${s.heading}`, '')
+    for (const q of s.lines) tail.push(`> ${q}`)
+    tail.push('')
+    if (s.key === 'risks') {
+      tail.push(risk ? `${risk}（升档继承自 micro 风险声明，请复核展开）` : '（升档继承：micro 风险声明为空，请作答最大风险与放弃的方案）', '')
+    } else if (s.key === 'contract') {
+      tail.push('> （升档继承：按上方文件变更清单补动词前缀契约行，或写「无接口变更」）', '')
+    } else if (s.key === 'boundaries') {
+      tail.push('> （升档继承：逐问作答；答不了即设计缺口）', '')
+    } else if (s.key === 'entries') {
+      tail.push('> （升档继承：按实际操作入口逐行列出，或写「不适用：<理由>」单行）', '')
+    }
+  }
+  return text.replace(/\n+$/, '\n') + tail.join('\n')
+}
+
 function draftTasksV3({ change, criteria, withTasks }) {
   return draftTasksV2({ change, criteria, withTasks })
 }
@@ -604,7 +655,9 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
         if (d.key === 'entries') {
           const { rows, invalid } = parseEntryTable(dText)
           for (const inv of invalid) violations.push(`design「${heading}」入口表无效行：${inv}`)
-          if (rows.length === 0 && !hasNaExemptionLine(lines, hIdx, end)) violations.push(`design「${heading}」未作答——至少一行有效入口表或「不适用：<理由>」`)
+          // 「未作答」只对有效相关维度判（2026-12-24-micro-escalation-governance）：风险自判表判「不相关」的预置节
+          // 无需作答；「相关性未填」已由风险自判 invalid 独立拦截——不放松任何门
+          if (rows.length === 0 && eff.includes(d.key) && !hasNaExemptionLine(lines, hIdx, end)) violations.push(`design「${heading}」未作答——至少一行有效入口表或「不适用：<理由>」`)
         } else {
           const qList = sec ? sec.lines : []
           for (const q of qList) {
@@ -612,7 +665,7 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
           }
           const qSet = new Set(qList)
           const substantive = secLines.some((l) => { const t = l.trim(); return t && !qSet.has(t) && !t.startsWith('>') && !/^\d+[.、)]\s.*[？?]/.test(t) })
-          if (!substantive) violations.push(`design「${heading}」未作答——问题原文下方至少一行实质作答`)
+          if (!substantive && eff.includes(d.key)) violations.push(`design「${heading}」未作答——问题原文下方至少一行实质作答`) // 同上：仅有效相关维度要求实质作答
         }
       }
       const flHead = lines.findIndex((l) => /^##\s+文件变更清单/.test(l.trim()))
@@ -1531,8 +1584,10 @@ export function verifyDesignRecordFilled({ changeDir }) {
  * （agent 已填槽/已 amend 段零影响）、ledger 合并（新文件段落入账，既有段与 amendments 原样）。
  * criteria 来源：input 显式 > 既有 proposal 的 proposal-criteria 机器段回提（input 缺省不退化
  * 为兜底单行）> 空（draft 各自兜底）。
+ * microAnchor（2026-12-24-micro-escalation-governance）：micro 自动升档时传入 flow-state.micro_anchor，
+ * v3 design 骨架经 applyMicroAnchorToDesignV3 回填（首版即回填版，ledger 不被 editRatio 污染）；缺省 null 零影响。
  */
-export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot }) {
+export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot, microAnchor = null }) {
   // criteria 回提：input 显式 > 既有 proposal 机器段（轻量变更自产，指纹保证原文可信）> proposal
   // 手写「成功标准」节（brainstorm 预段产物，adopt 路径）> 空（draft 各自兜底）
   let criteria = input ? extractSuccessCriteria(input) : null
@@ -1581,7 +1636,7 @@ export function redraftMissingArtifacts({ changeDir, change, input, runtimeRoot 
       ? [
           { file: 'proposal.md', make: () => ({ text: draftProposalV3({ change, input, criteria: crit }) }) },
           { file: 'requirements.md', make: () => ({ text: draftRequirementsV3({ change, criteria: crit }) }) },
-          { file: 'design.md', make: () => ({ text: draftDesignRecordV3({ change }) }) },
+          { file: 'design.md', make: () => ({ text: microAnchor ? applyMicroAnchorToDesignV3(draftDesignRecordV3({ change }), microAnchor) : draftDesignRecordV3({ change }) }) },
           { file: 'tasks.md', make: () => ({ text: draftTasksV3({ change, criteria: crit, withTasks }) }) },
         ]
       : [
