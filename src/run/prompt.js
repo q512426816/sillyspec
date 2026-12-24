@@ -20,6 +20,9 @@
  */
 import { dirname, join } from 'node:path'
 import { timedAsync } from '../timing.js'
+import { needsUserQuestion, resumeHint } from '../ask-resume.js'
+import { describeReuseRule } from '../verify-reuse.js'
+import { stageOutputHint, readOrderHint } from '../output-slim.js'
 import { runtimeStatePath } from '../runtime-paths.js'
 import { existsSync, readFileSync, mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -2157,6 +2160,10 @@ ${maskVolatileForGuide(guideTemplate)}
     console.log('- 变更目录改名用 `sillyspec change-rename <旧名> <新名>`：mv/rename 会漏改进度库引用，导致变更失联。')
     console.log('- 变更产物文档一律用 CLI 骨架命令生成（fourpiece-init / design-init / taskcard / module-impact）——骨架已预填 author/created_at/generated_by 元数据，勿删勿手拼 frontmatter；仅从零手写的补充文档才需手填 author（git 用户名）与 created_at（精确到秒）')
     console.log('- 执行构建/测试前必须先读 local.yaml，优先使用其中配置的命令、路径和环境变量；未配置时才使用默认值')
+    console.log('- **黑盒使用**：禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。')
+    console.log('- **输出精简与读码顺序**：' + stageOutputHint(null) + ' ' + readOrderHint())
+    console.log('- **验证证据复用**：' + describeReuseRule())
+    console.log('- **问询与恢复**：仅需求不明确/方案取舍/设计审批/风险豁免才询问；已批准任务完成/已授权归档后是否结束/既定计划下一张任务卡/已明确授权下一阶段操作无需询问（已批准任务完成判定：' + (needsUserQuestion('approved-task-done') ? '需询问' : '无需询问') + '）；跨会话恢复跑 ' + resumeHint('<名>') + '（或 sillyspec next）')
     console.log('- **输出纪律（上下文卫生；R12 对撞实测均轮 134K vs 其他轮 181-234K）**：预计输出超过 ~50 行的命令（pytest / vitest / npm test / uv sync / 全量 JSON 等）一律重定向落盘 `.sillyspec/.runtime/logs/<名>.log 2>&1`，只回看 `tail -n 50` 判断结果；需要细节时 grep 该日志。禁止把命令全量输出读进上下文——长输出逐轮回放是 token 膨胀主源（CLI noAI 步的输出截断同理，勿整段复述）。')
   }
   // 平台模式 + 路径规则（安全关键，每步注入；step1+ 起带精简标题，不复述通用铁律）

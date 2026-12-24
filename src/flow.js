@@ -47,7 +47,7 @@ import { runHunkAttributionGate, readHunkGate, renderHunkAttributionLines } from
 // （progress.js 同步投影也要读；叶子化避免 progress.js 为读一个状态文件拉入本协议整条
 // 依赖链——评审 P3 勘误：非静态循环依赖，本文件 import 闭包实测不达 progress.js）；
 // re-export 保持 `import('../flow.js')`（run/command.js 既有动态引用）导出面不变。
-import { FLOW_STATE_FILE, readFlowState, isMicroAutoTicked, projectVerifyPlanItems } from './flow-state.js'
+import { FLOW_STATE_FILE, readFlowState, isMicroAutoTicked, projectVerifyPlanItems, resolveFlowPhase } from './flow-state.js'
 // 交付边界（2026-12-14-delivery-boundary-review task-05 / FR-01、FR-04）：消费 task-01/02 共享底座——均为 fs/path 叶子方向，
 // 静态 import 不引入环；本文件不长出第二套裁决解析（拆分确认统一经完整道 complete.js 的 parseDeliveryDecision）。
 import { readProposal, readBoundaryLedger, detectLegacyMasterConflict, diffDelivery } from './delivery-boundary.js'
@@ -57,6 +57,20 @@ import { withStrictLock } from './delivery-lock.js'
 export { FLOW_STATE_FILE, readFlowState }
 
 const SUBSTEPS = ['artifacts', 'ledger', 'patch', 'review', 'probes', 'distill', 'archive', 'events']
+
+/**
+ * 阻断点结构化尾块（2026-12-24-agent-blackbox-contract task-04 / D-005@v1 / D-019@v1）：既有 console.error 散文
+ * 原位保留（多行出路口与修复指引含既有测试断言短语），统一七段（⛔ 阻断 [code] / 当前阶段 / 阻断原因 / 缺失条件 /
+ * 下一步 / 完成后 / 是否需要用户决策）追加其后并置 emitted（主入口兜底不再重复）；next_actions / resume_command 由
+ * cli-result.resolveRecovery 按当前真实状态现算（D-001@v1，不在此硬编码恢复命令）；退出码仍由调用方既有 process.exit(N)
+ * 决定（码表 exit 与之一致，D-015@v1 按命令面分码：flow 面 change_missing=1）。尾块失败不影响既有阻断。
+ */
+async function emitFlowBlock(opts) {
+  try {
+    const { block } = await import('./cli-result.js')
+    await block({ command: opts.command || 'flow done', change: opts.change, stage: 'flow', task: opts.task || null, reasonCode: opts.reasonCode, reason: opts.reason || '', missing: opts.missing || [], requiresUser: opts.requiresUser ?? null, cwd: opts.cwd }, { json: Boolean(opts.json) })
+  } catch { /* 结构化尾块失败不影响既有阻断输出与退出码 */ }
+}
 
 /** 原子写 flow-state（patch 合并，幂等）。 */
 export function writeFlowState(changeDir, patch) {
@@ -994,6 +1008,7 @@ async function cmdFlowDiff({ change, cwd, specBase, json = false }) {
   if (mode === null) {
     console.error(`❌ 变更「${change}」不存在（活跃 flow-state 与归档 change-patch.json 均未找到）`)
     console.error('   修复：sillyspec status 查变更列表核对拼写/日期前缀；归档变更名与归档目录名逐字一致')
+    await emitFlowBlock({ change, command: 'flow diff', reasonCode: 'change_missing', reason: '变更不存在（活跃 flow-state 与归档 change-patch.json 均未找到）', missing: ['活跃 flow-state.yaml', '归档 change-patch.json'], json, cwd })
     process.exit(1)
   }
   const totals = mode === 'archived' && archivedTotals
@@ -2229,6 +2244,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     console.warn(`⬆️ micro 自动升档为 v3（out_of_scope:${oos.files.slice(0, 3).join(',')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
     console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${oos.files.slice(0, 5).join('、')}${oos.files.length > 5 ? ' 等' : ''}`)
     console.error('   出路（唯一）：升档不可逆——mode 已删、ledger 已迁移 4→3，micro_anchor.scope 不再是声明面；范围修正在 v3 design「文件变更清单」进行（已按 scope 回填，含目录条目），补四节后 flow approve 再 flow done')
+    await emitFlowBlock({ change, reasonCode: 'escalated_v3', reason: `实际交付越界（micro）——冻结面含 ${oos.count} 个 scope 范围外文件，已自动升档为 v3`, missing: ['补 design 四节后重新 flow approve（用户动作）', ...oos.files.slice(0, 5)] })
   }
   if (!st) {
     console.error(`❌ ${change} 无 ${FLOW_STATE_FILE}（未参与 thin 协议）——走 run <stage> 既有流程`)
@@ -2336,6 +2352,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 显式拒绝（任意代别）先于所有缓存跳过：reject 后不得借旧 artifacts/contract/review 结果归档。
   if (!specApprovalValid(st) && (st.doc_protocol === 'v3' || st.spec_rejected === true)) {
     console.error(`❌ spec 断点未批准/已撤销（拒绝优先于历史 autopilot）：审批有效性先于所有缓存跳过——先 flow approve --change ${change}（或显式重新授权）后重跑`)
+    await emitFlowBlock({ change, reasonCode: 'spec_not_approved', reason: 'spec 断点未批准/已撤销（拒绝优先于历史 autopilot）', missing: ['spec 批准留痕：flow approve 或显式重新授权'] })
     process.exit(1)
   }
   // v3 审批/缓存结果有效性前置门：位于所有子步缓存跳过判断之前。审批被撤销、基线被破坏、
@@ -2344,6 +2361,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     let latestEarly = readFlowState(changeDir) || st
     if (!specApprovalValid(latestEarly)) {
       console.error(`❌ spec 断点未批准/已撤销：审批有效性先于所有缓存跳过——先 sillyspec flow approve --change ${change}（或 autopilot）后重跑`)
+      await emitFlowBlock({ change, reasonCode: 'spec_not_approved', reason: 'spec 断点未批准/已撤销：审批有效性先于所有缓存跳过', missing: ['spec 批准留痕：flow approve 或 autopilot 显式豁免'] })
       process.exit(1)
     }
     const { validateSpecBaselineIntegrity, computeSupplementDigest, draftLedgerPath } = await import('./flow-draft.js')
@@ -2370,6 +2388,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移', { clearRiskState: false }) } catch { /* best-effort */ }
         console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；重新 flow approve 建立新基线后重跑')
+        await emitFlowBlock({ change, reasonCode: 'baseline_drift', reason: 'micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved', missing: ['按当前正文重新批准建立新基线（flow approve）'] })
         process.exit(1)
       }
     }
@@ -2781,6 +2800,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (adoptedDesign) console.log('ℹ️ 头脑风暴预段设计在场——豁免 design 约束门（adopted_from=brainstorm）')
       if (!specApprovalValid(st)) {
         console.error('❌ spec 断点未批准：批准是动码前置义务——先 sillyspec flow approve --change ' + change + '（或用户显式 --autopilot）')
+        await emitFlowBlock({ change, reasonCode: 'spec_not_approved', reason: 'spec 断点未批准：批准是动码前置义务', missing: ['spec 批准留痕（flow approve 或用户显式 --autopilot）'] })
         reportMidFail('artifacts')
         process.exit(1)
       }
@@ -2811,6 +2831,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         console.error(`   补批通道（留痕可审计）：用 AskUserQuestion 把 FR 条目+design 四节摘要与选项（批准/需要调整/否决）呈现给用户，用户批准后由用户运行：`)
         console.error(`     sillyspec flow approve --change ${change} [--user-confirmed|--self-approved]`)
         console.error(`   或用户显式豁免（须用户授权，非 agent 自选）：重跑 flow start --change ${change} --autopilot（声明留痕）`)
+        await emitFlowBlock({ change, reasonCode: 'spec_not_approved', reason: 'spec 断点未批准：批准是动码前置义务（不是收口补救动作）——本变更缺方案确认留痕', missing: ['方案确认留痕：用户运行 flow approve，或用户显式 --autopilot 豁免'] })
         reportMidFail('artifacts')
         process.exit(1)
       }
@@ -3055,6 +3076,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           if (_oos) console.error(`   ⚠️ 另有 ${_oos.count} 个实际交付文件在声明范围外（处置缺口后重跑将自动升档 v3）：${_oos.files.slice(0, 3).join('、')}${_oos.files.length > 3 ? ' 等' : ''}`)
           // 2026-12-24-micro-agent-experience：验证计划空与 dirty 缺口同轮并报（一轮列全，不分多轮暴露）
           if (_planInsufficient) _renderPlanInsufficient()
+          await emitFlowBlock({ change, reasonCode: _gap ? 'dirty_gap' : 'gate_failed', reason: `收口预检未过（micro，实测未启动）——${_pre.findings.length} 项阻断条件，见上方逐项清单`, missing: _pre.findings.map((f) => f.id === 'dirty-gap' ? `${f.count} 个未提交交付文件未入冻结面` : String(f.id || '预检项')) })
           reportMidFail('ledger')
           process.exit(1)
         }
@@ -3423,6 +3445,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (_ids.has('dirty-gap') && _ids.has('acceptance')) {
           console.error(`   💡 双阻断处置序列（处置后一次重跑即终跑）：① 先按上方现成命令提交交付面（或 dirty 三选一）→ ② 用 AskUserQuestion 呈验收清单三选一（与断点②合并为同一次询问，不连续问两次）→ ③ flow done --change ${change} --acceptance <self|agent|skip> 重跑`)
         }
+        await emitFlowBlock({ change, reasonCode: _ids.has('dirty-gap') ? 'dirty_gap' : (_ids.has('acceptance') ? 'acceptance_required' : 'gate_failed'), reason: `收口预检未过——${pre.findings.length} 项阻断条件，见上方逐项清单`, missing: pre.findings.map((f) => f.id === 'dirty-gap' ? `${f.count} 个未提交交付文件未入冻结面` : String(f.id || '预检项')) })
         reportMidFail('patch')
         process.exit(1)
       }
@@ -3597,6 +3620,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         console.error(`   ① self → flow done --change ${change} --acceptance self`)
         console.error(`   ② agent → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
         console.error(`   ③ skip → flow done --change ${change} --acceptance skip`)
+        await emitFlowBlock({ change, reasonCode: 'acceptance_required', reason: '验收门（独立子步）：清单未记录，三选一（self / agent / skip）后带 flag 重跑', missing: ['验收清单记录：flow done --acceptance <self|agent|skip>（与断点②合并为同一次询问）'] })
         reportMidFail('acceptance')
         process.exit(1)
       }
@@ -4044,6 +4068,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`   ③ 先 git commit 这些文件（显式 pathspec，信息尾缀带 (${change})）后重跑——提交面自动并入`)
             console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
             console.error(`   ④ 已知残渣固定忽略：.sillyspec/local.yaml 加 dirty_gate_ignore: <目录前缀>（单行逗号分隔，同 module_gate_ignore）`)
+            await emitFlowBlock({ change, reasonCode: 'dirty_gap', reason: '未提交交付缺口未显式处置——收口阻断', missing: [`${freeze.dirtyWarned?.length ?? '若干'} 个未提交交付文件未入冻结面（见上方清单）`] })
             reportMidFail('patch')
             process.exit(1)
           }
@@ -4564,15 +4589,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 前置完整性校验（审批有效性/基线完整有序/重复受管标题）先于 lowGate、补答登记与 accept-risk-gap
         if (latest.substeps?.artifacts !== 'done' || latest.substeps?.contract !== 'done') {
           console.error('❌ risk-recheck 前置校验：artifacts/contract 尚未完成——先修复后重跑')
-          reportMidFail('risk-recheck'); process.exit(1)
+          await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
         }
         if (!specApprovalValid(latest)) {
           console.error('❌ risk-recheck 前置校验：spec 未批准（审批有效性失败）——重跑 flow approve 后继续')
-          reportMidFail('risk-recheck'); process.exit(1)
+          await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
         }
         if (!baseline || !baseline.blocks) {
           console.error('❌ risk-recheck 前置校验：v3 缺少 spec_baseline——先完成 flow approve（或有基线落盘）后重跑')
-          reportMidFail('risk-recheck'); process.exit(1)
+          await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
         }
         const integ = validateSpecBaselineIntegrity({ designText, specBaseline: baseline, designQuestions })
         if (integ.violations.length > 0) {
@@ -4580,7 +4605,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           console.error('❌ spec_baseline 完整性校验失败（已清空 spec_approved）：')
           for (const v of integ.violations) console.error(`   - ${v}`)
           console.error('   用户修复正文并重新批准建立新基线后重跑；该拦截先于 --accept-risk-gap')
-          reportMidFail('risk-recheck'); process.exit(1)
+          await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
         }
         const unregistered = integ.extraDimensions.filter((k) => !supplemented.includes(k))
         const signalsMissed = patchCheck.missed
@@ -4592,7 +4617,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           writeFlowState(changeDir, { risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest } })
           console.error('❌ risk-recheck 前置校验失败：')
           for (const v of lowGate.violations) console.error(`   - ${v}`)
-          reportMidFail('risk-recheck'); process.exit(1)
+          await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
         }
         if (unregistered.length > 0) {
           const missedKeys = new Set(signalsMissed.map((m) => m.key))
@@ -4600,7 +4625,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           if (outside.length > 0) {
             writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true, risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest, drift: true } })
             console.error(`❌ 补答范围越界：新增维度 ${outside.join('、')} 不属于当前 signalsMissed——已清空 spec_approved，重跑 flow approve 后重来`)
-            reportMidFail('risk-recheck'); process.exit(1)
+            await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
           }
           const face = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd, forApprove: true })
           if (face.violations.length > 0) {
@@ -4609,7 +4634,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             writeFlowState(changeDir, { risk_recheck: { status: 'blocked', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: patchCheck.patchIdentityReusable, missed: signalsMissed, checkedSignals: patchCheck.checkedSignals, supplemented, supplemented_digest: suppDigest } })
             console.error('❌ 补答前置校验失败：')
             for (const v of face.violations) console.error(`   - ${v}`)
-            reportMidFail('risk-recheck'); process.exit(1)
+            await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
           }
           const newSupp = [...new Set([...supplemented, ...unregistered])]
           let by = 'flow'
@@ -4661,7 +4686,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           } else if (curFresh.risk_recheck?.status === 'blocked' && curFresh.risk_recheck?.design_sha256 === D && curFresh.risk_recheck?.patch_fingerprint === P && !curFresh.spec_baseline_drift) {
             console.error('❌ risk-recheck 未通过（与上轮同摘要，直接复述）：')
             for (const m of curFresh.risk_recheck.missed || []) console.error(`   - ${m.heading}：${(m.signals || []).join('；')}`)
-            reportMidFail('risk-recheck'); process.exit(1)
+            await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
           } else if (!hadGap) {
             writeFlowState(changeDir, { risk_recheck: { status: 'done', design_sha256: D, patch_fingerprint: P, patch_identity_reusable: finalCheck.patchIdentityReusable, missed: [], checkedSignals: finalCheck.checkedSignals, supplemented, supplemented_digest: suppDigest } })
             mark('risk-recheck')
@@ -4670,13 +4695,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error('❌ risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得：')
             for (const m of finalCheck.missed) console.error(`   - ${m.heading}：${(m.signals || []).join('；')}`)
             if (finalCheck.patchUnavailable) console.error('   - 冻结 patch 不可得（fail-closed）；确需放行：--accept-risk-gap "<理由>"')
-            reportMidFail('risk-recheck'); process.exit(1)
+            await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: 'risk-recheck 阻断：存在未展开风险维度或冻结 patch 不可得（见上方逐项）', missing: ((typeof curFresh !== 'undefined' && curFresh?.risk_recheck?.missed) || (typeof finalCheck !== 'undefined' && finalCheck?.missed) || []).map((m) => String(m.heading || m.id || '风险维度')) }); reportMidFail('risk-recheck'); process.exit(1)
           }
         }
       } catch (e) {
         if (e && e.code === 'ERR_EXIT') throw e
         console.error(`❌ risk-recheck 执行异常（fail-closed）：${e?.message || e}`)
-        reportMidFail('risk-recheck'); process.exit(1)
+        await emitFlowBlock({ change, reasonCode: 'risk_gap', reason: `risk-recheck 执行异常（fail-closed）：${e?.message || e}`, missing: [] }); reportMidFail('risk-recheck'); process.exit(1)
       }
     } else {
       skip('risk-recheck')
@@ -5736,6 +5761,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
       console.error(`❌ spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）：`)
       for (const v of r.boundaryViolations) console.error(`   - ${v}`)
       console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）经专属确认/拒拆；或用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+      await emitFlowBlock({ change, command: 'flow approve', reasonCode: 'spec_not_approved', reason: `spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）`, missing: r.boundaryViolations.map(String) })
       process.exit(1)
     }
     if (r.applicable && r.violations.length > 0) {
@@ -5751,6 +5777,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
         }
       }
       console.error(`   作答齐备后重跑：sillyspec flow approve --change ${change} [--user-confirmed|--self-approved]`)
+      await emitFlowBlock({ change, command: 'flow approve', reasonCode: 'spec_not_approved', reason: 'spec 断点未批准——文档未齐（批准是动码前置，先答 spec 面再批）', missing: r.violations.map(String) })
       process.exit(1)
     }
     if (!r.applicable) {
@@ -5759,6 +5786,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
       if (r.v1EmptySlots.length > 0) {
         console.error(`❌ spec 断点未批准——design.md 有 ${r.v1EmptySlots.length} 个空 AGENT 槽（${r.v1EmptySlots.join('、')}）：每节至少一行（「不适用：<理由>」也算答）`)
         console.error(`   作答齐备后重跑：sillyspec flow approve --change ${change} [--user-confirmed|--self-approved]`)
+        await emitFlowBlock({ change, command: 'flow approve', reasonCode: 'spec_not_approved', reason: `spec 断点未批准——design.md 有 ${r.v1EmptySlots.length} 个空 AGENT 槽`, missing: r.v1EmptySlots.map(String) })
         process.exit(1)
       }
       console.log(`ℹ️ 批准校验降级放行：draft-ledger 不在此机（.runtime 机本位/存量变更）——空槽兜底校验通过`)
@@ -6232,7 +6260,17 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       } catch { /* best-effort */ }
       // 前置形态先归一（archived/dir-no-state/missing）——--json 与人类渲染共用同一判定，防两路径各算各的漂移
       const form = isArchived ? 'archived' : (existsSync(changeDir) ? 'dir-no-state' : 'missing')
-      if (json) console.log(JSON.stringify({ change, status: form }))
+      if (json) {
+        // CliResult 超集（2026-12-24-agent-blackbox-contract task-02 / D-016@v1）：旧 status 枚举原位保留，
+        // CliResult 的 status 以 result_status 给出（同键冲突不可两全，旧消费方优先）；下一步与恢复命令现算
+        const act = (description, command, requires_user = false) => ({ description, command, requires_user: requires_user })
+        const cli = form === 'archived'
+          ? { result_status: 'ok', stage: null, reason_code: null, next_actions: [act('查看全局下一步', 'sillyspec next')], resume_command: 'sillyspec next', required_reads: [], requires_user: false }
+          : form === 'dir-no-state'
+            ? { result_status: 'ok', stage: null, reason_code: null, next_actions: [act('查看该变更下一步', `sillyspec next --change ${change}`)], resume_command: `sillyspec next --change ${change}`, required_reads: [], requires_user: false }
+            : { result_status: 'blocked', stage: null, reason_code: 'change_missing', next_actions: [act('列出变更核对拼写/日期前缀', 'sillyspec status'), act('查看全局下一步', 'sillyspec next')], resume_command: 'sillyspec status', required_reads: [], requires_user: false }
+        console.log(JSON.stringify({ change, status: form, ...cli }))
+      }
       else if (form === 'archived') console.log(`📦 ${change}：已归档`)
       else if (form === 'dir-no-state') console.log(`📁 ${change}：变更目录在场但无 flow-state（可能头脑风暴预段产物，尚未进入轻量变更）`)
       else console.log(`❓ ${change}：变更不存在`)
@@ -6277,15 +6315,10 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     // 防 status 中途查询面诱导「先执行后卡点」；autopilot 是用户显式豁免、进执行段带标注）
     const specApproved = st.spec_approved === true
     const autopilotOn = st.autopilot === true
-    let phase = '① spec（填 FR + design 槽）'
-    if (designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0) {
-      phase = specApproved
-        ? '② 执行（已批准·写代码跑测试）'
-        : autopilotOn
-          ? '② 执行（autopilot 豁免·写代码跑测试）'
-          : '① spec（→ 待用户批准：摘要给用户后 flow approve）'
-    }
-    if (subDone.includes('ledger')) phase = '③ 归档（flow done 收口）'
+    // 相位推断单源（2026-12-24-agent-blackbox-contract task-02）：自内联计算提取为 flow-state.js
+    // resolveFlowPhase——flow status 与 next.js detectNextStep 同一状态同一判定；label 与原内联串逐字一致
+    const phaseInfo = resolveFlowPhase(st, { designFilled, frFilled, bindingsFilled, bindingsTotal, subDone })
+    const phase = phaseInfo.label
     // 任务心跳（2026-09-29-flow-task-heartbeat + d007-incontext 纠偏）：②执行阶段把「下一个任务」
     // 交给机器指——当场重读 tasks.md（唯一进度源）取第一个未勾行 + 进度。进度推进本身零 CLI
     // （做一件→勾一格→继续下一条，D-007 中间零协议必需交互）；本面是自愿查看/恢复面——用户
@@ -6350,6 +6383,16 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       }
     } catch { /* 验收块 fail-safe 静默——status 是查询面不拦 */ }
     if (json) {
+      // CliResult 超集（2026-12-24-agent-blackbox-contract task-02 / D-016@v1）：旧字段原位（status:'active' 枚举不变），
+      // CliResult 的 status 以 result_status 给出；next_actions / resume_command 经 resolveRecovery 按当前状态现算
+      // （与 `sillyspec next` 同源，不在此硬编码恢复命令——D-001@v1）；查询成功退出码仍 0。
+      let recovery = null
+      try {
+        const { resolveRecovery } = await import('./cli-result.js')
+        recovery = await resolveRecovery({ changeName: change, stage: st.mode === 'micro' ? 'micro' : 'flow', reasonCode: null, command: 'flow status', cwd })
+      } catch { /* 恢复现算失败不阻塞查询面：字段回落空值 */ }
+      const docsFilled = designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0
+      const needsApproval = phaseInfo.key === 'spec' && docsFilled && !specApproved && !autopilotOn
       console.log(JSON.stringify({
         change, status: 'active', phase, title: changeTitle,
         designFilled, frFilled, bindingsFilled, bindingsTotal,
@@ -6357,6 +6400,13 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         substeps: subDone, substepsTotal: SUBSTEPS.length,
         specApproved, specApprovedChannel: specApproved ? approveChannelOf(st) : null,
         ...(st.legacy_fallback ? { legacyFallback: true } : {}),
+        result_status: 'ok',
+        stage: st.mode === 'micro' ? 'micro' : 'flow',
+        reason_code: null,
+        next_actions: recovery?.next_actions || [],
+        resume_command: recovery?.resume_command || null,
+        required_reads: recovery?.required_reads || [],
+        requires_user: needsApproval,
       }))
       return
     }

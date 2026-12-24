@@ -85,6 +85,16 @@ test('① 活跃变更 --json：单对象合法 JSON，九字段齐备且与人�
     assert.equal(j.tasksChecked, 1)
     assert.equal(j.tasksTotal, 3)
     assert.deepEqual(j.substeps, [])
+    // CliResult 加法字段（2026-12-24-agent-blackbox-contract task-02 / D-016@v1）：旧 status 枚举原位，
+    // 查询成功 result_status=ok；下一步与恢复命令经 resolveRecovery 现算（与 next 同源），不得硬编码散文
+    assert.equal(j.result_status, 'ok')
+    assert.equal(j.stage, 'flow')
+    assert.equal(j.reason_code, null)
+    assert.equal(j.requires_user, false, '已批准执行段不需要用户动作')
+    assert.ok(Array.isArray(j.next_actions) && j.next_actions.length >= 1, `next_actions 应非空：${JSON.stringify(j.next_actions)}`)
+    assert.ok(typeof j.resume_command === 'string' && j.resume_command.startsWith('sillyspec '), `resume_command 应为可照抄命令：${j.resume_command}`)
+    assert.ok(j.next_actions.every((a) => typeof a.command === 'string' && a.command.startsWith('sillyspec ')))
+    assert.ok(Array.isArray(j.required_reads) && j.required_reads.every((p) => !/[\\/]src[\\/]/.test(p)), 'required_reads 不指向实现源码')
     // 同源：同 fixture 人类路径渲染出的事实值与 JSON 字段一致
     const human = await runStatus(cwd)
     assert.ok(human.includes('阶段：②'), '人类路径同判②')
@@ -143,6 +153,10 @@ test('②c 变更不存在：JSON 标记 missing 且 exit 1——与人类路径
     const j = JSON.parse(jrun.stdout.trim())
     assert.equal(j.change, miss)
     assert.equal(j.status, 'missing')
+    // CliResult 加法字段（task-02 / D-015@v1）：变更不存在在 flow 面 = change_missing（exit 1 保持，非 gate 面的 exit 2 码）
+    assert.equal(j.result_status, 'blocked')
+    assert.equal(j.reason_code, 'change_missing')
+    assert.ok(j.next_actions.some((a) => a.command === 'sillyspec status'))
     const hrun = spawnSync(process.execPath, [binCLI, 'flow', 'status', '--change', miss], { cwd, encoding: 'utf8' })
     assert.equal(hrun.status, 1, `人类路径 missing 应 exit 1，实际 ${hrun.status}`)
     assert.ok(hrun.stdout.includes('变更不存在'), '人类路径文案在场')
@@ -167,4 +181,28 @@ test('④ test:core 清单驻留：本测试文件在 package.json test:core 内
     (pkg.scripts?.['test:core'] || '').includes('test/flow-status-json.test.mjs'),
     'test:core 必须包含 test/flow-status-json.test.mjs',
   )
+})
+
+test('⑤ resolveFlowPhase 相位单源（task-02）：label 与原 flow.js 内联串逐字一致；缺省/空 state 回落 spec 初相不抛错', async () => {
+  const { resolveFlowPhase } = await import(pathToFileURL(join(ROOT, '..', 'src', 'flow-state.js')).href)
+  const docsFilled = { designFilled: true, frFilled: true, bindingsFilled: 1, bindingsTotal: 1, subDone: [] }
+  // 空/缺省 state：回落 spec 初相
+  assert.deepEqual(resolveFlowPhase(null), { key: 'spec', label: '① spec（填 FR + design 槽）' })
+  assert.deepEqual(resolveFlowPhase(undefined, {}), { key: 'spec', label: '① spec（填 FR + design 槽）' })
+  // docs 齐 + 未批准：仍停 spec 相位（待批准标签逐字一致）
+  assert.deepEqual(resolveFlowPhase({}, docsFilled), { key: 'spec', label: '① spec（→ 待用户批准：摘要给用户后 flow approve）' })
+  // docs 齐 + 已批准 / autopilot：执行段
+  assert.deepEqual(resolveFlowPhase({ spec_approved: true }, docsFilled), { key: 'execute', label: '② 执行（已批准·写代码跑测试）' })
+  assert.deepEqual(resolveFlowPhase({ autopilot: true }, docsFilled), { key: 'execute', label: '② 执行（autopilot 豁免·写代码跑测试）' })
+  // docs 不齐：spec 初相
+  assert.equal(resolveFlowPhase({ spec_approved: true }, { ...docsFilled, frFilled: false }).key, 'spec')
+  // ledger 子步完成：归档相（覆盖执行相）
+  assert.deepEqual(resolveFlowPhase({ spec_approved: true }, { ...docsFilled, subDone: ['ledger'] }), { key: 'archive', label: '③ 归档（flow done 收口）' })
+  // 与 fixture 的 flow status 输出同源：②执行标签逐字一致
+  const { cwd } = fixture()
+  try {
+    const out = await runStatus(cwd, ['--json'])
+    const j = JSON.parse(out.trim())
+    assert.equal(j.phase, '② 执行（已批准·写代码跑测试）')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
 })

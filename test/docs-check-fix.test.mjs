@@ -572,10 +572,11 @@ describe('S7 CLI 无 --fix 输出与改动前（84d498a）逐字节一致（FR-0
       assert.ok(r.stdout.includes('❌ docs check'), 'stdout 含失效计数头')
       assert.ok(r.stdout.includes('src/a.js:99'), 'stdout 含失效引用')
       assert.ok(r.stdout.includes('修复指引'), 'stdout 含修复指引')
-      // stderr 仅 ⚠️ 诊断或为空（本 fixture 无 warnings → stderr 应为空）
+      // stderr 仅 ⚠️ 诊断、或统一返回契约的「下一步」尾块（2026-12-24-agent-blackbox-contract task-03：非零退出
+      // 经 exit 钩子追加 👉 下一步 行——是契约不是报告泄漏；FR-5「报告不进 stderr」仍由下行 ❌ 头断言钉死）、或为空
       const stderrNonEmpty = r.stderr.trim().split(NL_MARK).filter(l => l.trim() !== '')
       for (const line of stderrNonEmpty) {
-        assert.ok(line.includes('⚠️') || line.trim().startsWith('⚠️'), `stderr 行须为 ⚠️ 诊断（实际：${line.slice(0, 80)}）`)
+        assert.ok(line.includes('⚠️') || line.trim().startsWith('⚠️') || line.trim().startsWith('👉 下一步：') || line.trim().startsWith('更多：'), `stderr 行须为 ⚠️ 诊断或 👉 下一步 尾块（含「更多：」help 指引行；实际：${line.slice(0, 80)}）`)
       }
       assert.ok(!r.stderr.includes('❌ docs check'), 'stderr 不含报告头（FR-5 契约）')
     } finally { try { rmSync(d, { recursive: true, force: true }) } catch {} }

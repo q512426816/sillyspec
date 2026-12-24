@@ -1138,7 +1138,17 @@ async function startChildCore(parsed, childDirName, ctx) {
   const parentDir = summary.changeDir
   const reject = async (code, message, extra = {}) => {
     await emitEvent({ type: 'child_start_rejected', reason: code })
+    // 结构化 Tail（2026-12-24-agent-blackbox-contract task-06 / FR-02 / D-008@v2）：准入 reasons → admission_* 族，
+    // 旧 ok/admitted/child/error 字段原位保留；下一步与恢复命令现算（不硬编码）
     const out = { ok: false, admitted: false, child: { id: childId, dir: childDirName, parentId }, error: { code, message }, ...extra, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) }
+    try {
+      const { buildResult, ACTION_SKELETONS } = await import('./cli-result.js')
+      const reasons = Array.isArray(extra.reasons) ? extra.reasons.map(String) : []
+      const reasonCode = code === 'admission_rejected' ? 'admission_blocked' : (code === 'parent_unavailable' || code === 'parent_not_active' || code === 'parent_defect') ? 'change_missing' : (code === 'child_repos_unregistered' || code === 'multi_repo_child_unsupported' || code === 'repo_declaration_conflict') ? 'usage_error' : 'unclassified_blocked'
+      const actions = (ACTION_SKELETONS[reasonCode] || ACTION_SKELETONS.unclassified_blocked)({ change: parentId, command: 'master start-child', stage: 'master', resume: `sillyspec master start-child ${childId} --change ${parentId}` })
+      const res = buildResult({ command: 'master start-child', change: parentId, stage: 'master', reasonCode, reason: message, missing: reasons, nextActions: actions, resumeCommand: `sillyspec master start-child ${childId} --change ${parentId}`, errors: [message] })
+      out.status = res.status; out.reason_code = res.reason_code; out.next_actions = res.next_actions; out.resume_command = res.resume_command; out.required_reads = res.required_reads; out.requires_user = false
+    } catch { /* 结构化失败不影响既有回执 */ }
     printJsonOut(out)
     return 1
   }

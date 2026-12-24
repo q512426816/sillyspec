@@ -23,6 +23,9 @@ import { runValidators, checkTransition, checkExecuteCodeEvidence } from './stag
 import { validateTaskReviews, resolveLatestExecuteRunId } from './task-review.js';
 import { runVerifyTestCheck } from './verify-postcheck.js';
 import { checkCode } from './diagnostic-codes.js';
+// CliResult 码表（2026-12-24-agent-blackbox-contract task-02）：信封 status 缺省按 codes 首码取码表 status——
+// 复用同名码（DIAGNOSTIC_CODES ∪ REASON_CODES），本模块仍只读聚合不引入恢复计算
+import { reasonMeta } from './cli-result.js';
 
 // ============ 退出码常量（D-004@v1）============
 export const EXIT_OK = 0;          // 核验通过（可含 warnings）
@@ -68,6 +71,16 @@ export function buildEnvelope({
   checks,
   data,
   codes,
+  // CliResult 加法扩展（2026-12-24-agent-blackbox-contract task-02 / interface-contract §6 加法规则）：
+  // status / reason_code 由 runGate/runDerive/runStatusOverview 按 ok+codes 同步派生；
+  // next_actions / resume_command / required_reads / requires_user 由 CLI 层 emitResult 包装时经
+  // resolveRecovery 现算补齐（本模块保持只读聚合、不引入恢复计算）。schema_version 不 bump。
+  status,
+  reasonCode,
+  nextActions,
+  resumeCommand,
+  requiredReads,
+  requiresUser,
 }) {
   const envelope = {
     schema_version: SCHEMA_VERSION,
@@ -85,6 +98,26 @@ export function buildEnvelope({
   if (checks !== undefined) envelope.checks = checks;
   if (data !== undefined) envelope.data = data;
   if (codes !== undefined) envelope.codes = codes;
+  if (status !== undefined) envelope.status = status;
+  if (reasonCode !== undefined) envelope.reason_code = reasonCode;
+  if (nextActions !== undefined) envelope.next_actions = nextActions;
+  if (resumeCommand !== undefined) envelope.resume_command = resumeCommand;
+  if (requiredReads !== undefined) envelope.required_reads = requiredReads;
+  if (requiresUser !== undefined) envelope.requires_user = requiresUser;
+
+  // status / reason_code 缺省同步派生（ok → 'ok'；否则取 codes 首码的码表 status，表外/无码回落 'blocked'）——
+  // 全部 gate / derive / progress show 信封自此带 CliResult 身份字段；恢复命令仍归 CLI 层 resolveRecovery
+  if (envelope.status === undefined) {
+    if (ok) {
+      envelope.status = 'ok';
+      envelope.reason_code = null;
+    } else {
+      const code = Array.isArray(codes) && codes.length ? codes[0] : null;
+      const meta = code ? reasonMeta(code) : null;
+      envelope.status = meta ? meta.status : 'blocked';
+      envelope.reason_code = code ?? null;
+    }
+  }
 
   return envelope;
 }

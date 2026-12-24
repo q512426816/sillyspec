@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-07-09T13:05:00+08:00
-updated_at: 2026-09-17T22:40:00+08:00
+updated_at: 2026-12-25T00:20:00+08:00
 schema_version: 1
 ---
 
@@ -417,6 +417,80 @@ docs check 的 ratchet 门：**欠账只许减少不许增加**。挂进 pre-pus
 - **变更动因**：实现侧（`machine-interface.js`）与 `run <stage> --done` 的 `checkTransition` 硬阻断对齐——旧语义下 daemon 据 gate exit 0 判「可推进」，agent 执行 `--done` 却被 runStage 硬阻断（exit 1），gate/run 判定分裂（原 change design §8 已记此漂移）。
 - **消费侧影响评估（SillyHub，2026-09-17 实证）**：`backend/app/modules/daemon/run_sync/service/gate.py` 按 `exit_code` 三分支（0 推进 / 1 打回 / 2 卡住，design §5.4），不读 `informational`、无 transition 特判、errors 按不透明串转发——**旧语义下非法转移会被 exit 0 判「推进」属错决策，新语义（exit 1 → 打回）与消费方决策模型一致且更有利**；全仓 grep 证实无按旧语义分支的隐藏消费点。
 - **实现时间线**：代码先行（2026-07-26 refactor W0-W5 期间已按参与 ok 实现，注释钉死动因），本文档 2026-09-17 对账跟改——漂移窗口内本文档 §2.3 旧描述不作为消费依据。
+
+## 10. CliResult 统一返回契约（Agent CLI Result，2026-12-24-agent-blackbox-contract）
+
+> 单一源：`src/cli-result.js`（`CliResult` 结构 + `REASON_CODES` 码表 + `renderBlockedHuman` 七段 + `emitResult` + `installResultFallback`）。本节与码表**双向 parity**（`test/cli-result.test.mjs`：`REASON_CODES` 键集合 == 本目录码集合）——单侧漂移即红。基线约定：加法式扩展，旧字段一律原位保留；`schema_version` 不 bump。
+
+### 10.1 结构字段
+
+| 字段 | 说明 |
+|---|---|
+| `status` | `ok` / `blocked` / `paused` / `needs_user` / `failed`（判定规则见 10.3） |
+| `stage` | 阶段 / 面标识（`brainstorm` / `plan` / `execute` / `archive` / `flow` / `micro` / `master` / `worktree` / `null`） |
+| `reason_code` | 10.4 码表内码或 `DIAGNOSTIC_CODES` 同名码；通过时为 `null` |
+| `reason` | 人类可读阻断原因（中文） |
+| `next_actions[]` | `{ description, command, requires_user }`——`command` 为可直接照抄执行的 CLI 命令（由 `resolveRecovery` 按当前真实状态现算） |
+| `resume_command` | 完成后/恢复的下一步命令 |
+| `required_reads[]` | 建议先读的变更目录 / docs / 知识库路径（**不得**指向 SillySpec 包根内的实现目录 `src/` / `bin/` / `packages/`） |
+| `requires_user` | 是否需要用户决策（`needs_user` / `paused` 缺省 true） |
+| 旧字段超集 | 各命令既有专有字段（`nextCommand` / `suggestion` / `resumeCommand` / `phase` / `checks` / `data` / `codes` / `ok` / `error` / `errors[]` / `warnings[]`）原位保留 |
+
+### 10.2 输出流与退出码
+
+- 人类可读阻断七段写 **stderr**：`⛔ 阻断 [码]` / 当前阶段 / 当前任务（可判定时）/ 阻断原因 / 缺失条件（逐行）/ 下一步（可照抄）/ 完成后 / 是否需要用户决策。
+- `--json`：stdout 仅一个可 `JSON.parse` 的对象（旧字段 + CliResult 字段）；兜底单行 JSON 写 **stderr** 尾行 `{"sillyspec_result":{…}}`（`--json` 模式绝不写 stdout）；`--out-file` 模式跳过兜底。
+- 退出码语义不变（以码表 `exit` 为准）：0 通过 / 1 阻断（含未知命令既有 exit 1）/ 2 用法与 DIAGNOSTIC exit-2 复用码。同义阻断跨命令面退出码不同时按命令面分码（`change_not_found` 2 / `change_missing` 1，D-015）；main catch 面（usage 2 / 其余 1）与码表 `internal_` 族 exit 2 的差异见 §9 保留语义（D-017）。
+- 例外：`flow status --json` 的既有 `status` 枚举（`active`/`archived`/`dir-no-state`/`missing`）原位保留，其 CliResult `status` 以 `result_status` 给出（D-016）。
+
+### 10.3 status 判定规则（`REASON_CODES` 每条带 `status` 字段；`buildResult` 缺省取码表值）
+
+- `--wait` 挂起 → `paused`（`requires_user=true`）
+- 解除条件是用户动作（审批 / 签收 / 裁决 / 授权）→ `needs_user`
+- 工具 / 环境 / 验证失败需先改代码或环境再重跑 → `failed`
+- 其余可按 `next_actions` 直接推进的阻断 → `blocked`
+- 通过 → `ok`
+
+### 10.4 REASON_CODES 目录（码单一源 = `src/cli-result.js`）
+
+| 码 | exit | status | 触发条件 |
+|---|---|---|---|
+| `usage_error` | 2 | blocked | 参数形态/取值错误（--help 可解） |
+| `unknown_flag` | 2 | blocked | 未识别的 flag |
+| `missing_argument` | 2 | blocked | 必填参数缺失 |
+| `invalid_change_name` | 2 | blocked | 变更名不合法（assertSafeChangeName） |
+| `unknown_command` | 1 | blocked | 顶层命令未登记（既有 exit 1 不变） |
+| `change_not_found` | 2 | blocked | 复用 DIAGNOSTIC 同名码；gate / derive / next / handoff 面：变更名在进度库无记录 |
+| `change_missing` | 1 | blocked | flow / task-tick / master 面：变更不存在（活跃 flow-state 与归档均未找到，既有 exit 1） |
+| `change_archived` | 1 | blocked | 变更已归档，归档件只读 |
+| `spec_not_approved` | 1 | needs_user | spec 断点未批准（批准是动码前置义务） |
+| `baseline_drift` | 1 | needs_user | spec_baseline 漂移，已清空 spec_approved |
+| `acceptance_required` | 1 | needs_user | 收口验收门待用户签收 |
+| `gate_failed` | 1 | blocked | 阶段收口被文档门拦截 |
+| `stage_review_missing` | 1 | blocked | 阶段评审结果未登记 |
+| `task_reviews_invalid` | 1 | blocked | 复用 DIAGNOSTIC 同名码；task review.json 缺失/schema/verdict 不合格 |
+| `test_failed` | 1 | failed | commands.test 实测失败（先改代码再重跑） |
+| `verify_lint_failed` | 1 | failed | 复用 DIAGNOSTIC 同名码；lint 实测失败（先改代码再重跑） |
+| `verify_test_failed` | 1 | failed | 复用 DIAGNOSTIC 同名码；verify-test 实测失败 |
+| `transition_blocked` | 1 | blocked | 复用 DIAGNOSTIC 同名码；阶段转换不允许（checkTransition） |
+| `artifacts_invalid` | 1 | blocked | 复用 DIAGNOSTIC 同名码；产物校验失败（runValidators） |
+| `execute_evidence_unchanged` | 1 | blocked | 复用 DIAGNOSTIC 同名码；base..head 无代码变更（checkbox ≠ implementation） |
+| `design_file_ref_invalid` | 1 | blocked | 复用 DIAGNOSTIC 同名码；design 文件清单行级核验失败 |
+| `dirty_gap` | 1 | needs_user | 未提交交付缺口未显式处置（签收归用户） |
+| `risk_gap` | 1 | blocked | risk-recheck 发现未展开的风险维度 |
+| `admission_blocked` | 1 | blocked | 子包阶段准入阻断 |
+| `dependency_blocked` | 1 | blocked | 上游子包未交付（execute 阶段依赖） |
+| `ownership_invalid` | 1 | needs_user | 变更所有权归属他会话（接管需用户裁决） |
+| `required_child_not_delivered` | 1 | blocked | 必需子包尚未交付 |
+| `escalated_v3` | 1 | needs_user | micro 升档 v3（补 design 四节后重新 approve） |
+| `escalated_full` | 1 | needs_user | 轻量升厚（恢复全量仪式含评审） |
+| `user_decision_required` | 1 | paused | --wait 挂起等待用户决策 |
+| `pointer_unreachable` | 1 | failed | 指针不可达（PointerUnreachableError） |
+| `internal_error` | 2 | failed | 复用 DIAGNOSTIC 同名码；内部异常兜底 |
+| `module_load_failed` | 2 | failed | 模块加载失败（classifyFatalError） |
+| `db_missing` | 2 | failed | 复用 DIAGNOSTIC 同名码；进度库不存在（只读契约 fail-closed） |
+| `unknown_facet` | 2 | blocked | 复用 DIAGNOSTIC 同名码；facet 不在白名单（用法错） |
+| `unclassified_blocked` | 1 | blocked | 兜底专用：未经显式接线的非零退出 |
 
 ---
 

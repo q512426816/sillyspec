@@ -95,6 +95,47 @@ console.log('--- 3b. 轻量变更（thin）优先分支：flow-state.yaml 在场
   assert(!r.next.includes('run plan') && !r.next.includes('run execute'), 'thin 不再建议 run <stage>（混跑守卫会拒）')
 }
 
+console.log('--- 3c. 轻量态相位单源（task-02）：docs 齐 + 未批准 → flow approve（用户动作）；全勾 + 已批准 → flow done ---')
+{
+  const { applyBlockedReasonCode } = await import('../src/run/next.js')
+  const dir = makeTmpDir('next-thin-phase-')
+  const name = '2026-08-21-thin-phase'
+  const changeDir = join(dir, '.sillyspec', 'changes', name)
+  mkdirSync(changeDir, { recursive: true })
+  // docs 齐（design 三槽已答 + FR + 绑定槽已填）但未批准 → 推荐 approve，并标记需用户动作与身份码
+  writeFileSync(join(changeDir, 'flow-state.yaml'), 'mode: thin\nsubsteps: {}\n')
+  writeFileSync(join(changeDir, 'design.md'), '<!--AGENT:槽1 做法概述 -->\n做法已写\n<!--AGENT:槽2 风险 -->\n风险已写\n<!--AGENT:槽3 测试 -->\n测试已写\n')
+  writeFileSync(join(changeDir, 'requirements.md'), '### FR-01: x\n\nFR-01: test/a.test.mjs「b」\n')
+  writeFileSync(join(changeDir, 'tasks.md'), '- [ ] task-01: a\n')
+  let r = detectNextStep({ cwd: dir, change: name })
+  assert(r.next.includes(`sillyspec flow approve --change ${name}`), `docs 齐未批准应推荐 approve（实际：${r.next}）`)
+  assert(r.nextCommand?.argv?.[1] === 'approve', `nextCommand 应为 approve（实际 ${JSON.stringify(r.nextCommand)}）`)
+  assert(r.requiresUser === true, 'approve 推荐须标记 requiresUser')
+  assert(r.reasonCode === 'spec_not_approved', `reasonCode 应为 spec_not_approved（实际 ${r.reasonCode}）`)
+  // 已批准 + 全勾 → flow done
+  writeFileSync(join(changeDir, 'flow-state.yaml'), 'mode: thin\nsubsteps: {}\nspec_approved: true\n')
+  writeFileSync(join(changeDir, 'tasks.md'), '- [x] task-01: a\n')
+  r = detectNextStep({ cwd: dir, change: name })
+  assert(r.next.includes(`sillyspec flow done --change ${name}`), `全勾已批准应推荐 flow done（实际：${r.next}）`)
+  assert(JSON.stringify(r.nextCommand?.argv) === JSON.stringify(['flow', 'done', '--change', name]), `nextCommand 应为 flow done（实际 ${JSON.stringify(r.nextCommand)}）`)
+  // 已批准 + 未全勾 → 恢复简报
+  writeFileSync(join(changeDir, 'tasks.md'), '- [ ] task-01: a\n')
+  r = detectNextStep({ cwd: dir, change: name })
+  assert(r.next.includes(`sillyspec flow start --change ${name}`), `执行段未全勾应推荐 flow start（实际：${r.next}）`)
+  // ledger 子步完成 → 归档相 flow done
+  writeFileSync(join(changeDir, 'flow-state.yaml'), 'mode: thin\nsubsteps: { ledger: done }\nspec_approved: true\n')
+  r = detectNextStep({ cwd: dir, change: name })
+  assert(r.next.includes(`sillyspec flow done --change ${name}`), '归档相应推荐 flow done')
+  // applyBlockedReason 词表映射到 REASON_CODES（表外回落 unclassified_blocked）
+  assert(applyBlockedReasonCode('archived') === 'change_archived', 'applyBlockedReasonCode(archived) 应为 change_archived')
+  assert(applyBlockedReasonCode('target_missing') === 'change_not_found', 'applyBlockedReasonCode(target_missing) 应为 change_not_found')
+  assert(applyBlockedReasonCode('ownership_missing') === 'ownership_invalid', 'applyBlockedReasonCode(ownership_missing) 应为 ownership_invalid')
+  assert(applyBlockedReasonCode('children_blocked') === 'dependency_blocked', 'applyBlockedReasonCode(children_blocked) 应为 dependency_blocked')
+  assert(applyBlockedReasonCode('master_not_active') === 'admission_blocked', 'applyBlockedReasonCode(master_not_active) 应为 admission_blocked')
+  assert(applyBlockedReasonCode('nope') === 'unclassified_blocked', 'applyBlockedReasonCode(nope) 应为 unclassified_blocked')
+  assert(applyBlockedReasonCode(undefined) === 'unclassified_blocked', 'applyBlockedReasonCode(undefined) 应为 unclassified_blocked')
+}
+
 console.log('--- 4. 已扫描无变更 / 绿地需求 ---')
 {
   const dir = makeTmpDir('next-')

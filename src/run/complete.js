@@ -1324,7 +1324,21 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx: _gateCtx, onPersist: () => _persist() })
     // task-04 / A5：gate 失败（stageCompleted===false）设进程退出码 1，对齐 quick 审计 blocked→exit 1 惯例。
     // 用 process.exitCode 而非 process.exit(1)：让回滚 pm._write + triggerSync 落盘完成后自然退出，保留失败现场。
-    if (_stageGatesResult?.stageCompleted === false) process.exitCode = 1
+    if (_stageGatesResult?.stageCompleted === false) {
+      process.exitCode = 1
+      // gates 失败回执的结构化尾块（2026-12-24-agent-blackbox-contract task-05 / FR-02 / D-005@v1）：三处失败路径
+      // 经返回值可选 result 字段透传，既有逐门散文已打——七段经 block 同流追加 stderr（resume_command 现算）。
+      if (_stageGatesResult.result && _stageGatesResult.result.reason_code) {
+        try {
+          const { block } = await import('../cli-result.js')
+          await block({
+            command: `run ${stageName}`, change: changeName || null, stage: stageName,
+            reasonCode: _stageGatesResult.result.reason_code, reason: _stageGatesResult.result.reason || '',
+            missing: _stageGatesResult.result.missing || [], cwd,
+          }, { json: false })
+        } catch { /* 尾块失败不改变回滚结果与退出码 */ }
+      }
+    }
     if (_stageGatesResult) return _stageGatesResult
 
     // 完整流程 change title 刷新（阶段完成时；proposal/design 已落盘，机制见 refreshChangeTitleFromArtifacts）
@@ -2555,6 +2569,7 @@ export async function waitStep(pm, progress, stageName, cwd, outputText, waitRea
       const raw = stageData.steps[currentIdx].waitOptions
       if (raw) waitOptionList = JSON.parse(raw)
     } catch { /* 解析失败按无选项处理——JSON 面宁缺勿错 */ }
+    const waitResume = `sillyspec run ${stageName} --continue --answer "你的选择"${changeName ? ` --change ${changeName}` : ''}`
     console.log(JSON.stringify({
       ok: true,
       command: 'wait',
@@ -2565,7 +2580,15 @@ export async function waitStep(pm, progress, stageName, cwd, outputText, waitRea
       question: outputText || waitReason || null,
       reason: waitReason || null,
       options: (Array.isArray(waitOptionList) ? waitOptionList : []).map((o) => ({ label: String(o), description: '' })),
-      resumeCommand: `sillyspec run ${stageName} --continue --answer "你的选择"${changeName ? ` --change ${changeName}` : ''}`,
+      resumeCommand: waitResume,
+      // CliResult 加法字段（2026-12-24-agent-blackbox-contract task-02）：暂停场景 status=paused、
+      // 恢复命令与下一步同源（旧 resumeCommand 原位保留）；required_reads 指向变更目录 tasks.md
+      status: 'paused',
+      reason_code: 'user_decision_required',
+      next_actions: [{ description: '回答挂起问题后继续', command: waitResume, requires_user: true }],
+      resume_command: waitResume,
+      required_reads: changeName ? [join(specBase, 'changes', changeName, 'tasks.md')] : [],
+      requires_user: true,
     }))
     return
   }
@@ -2855,7 +2878,21 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
     const _gateCtx = _masterAppliedNewRevision ? { ...(_contCtx || {}), masterAppliedNewRevision: true } : _contCtx
     const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps: stageData.steps, currentIdx, outputText: null, ctx: _gateCtx })
     // task-04 / A5：gate 失败（stageCompleted===false）设进程退出码 1（与 completeStep 完成分支同语义）。
-    if (_stageGatesResult?.stageCompleted === false) process.exitCode = 1
+    if (_stageGatesResult?.stageCompleted === false) {
+      process.exitCode = 1
+      // gates 失败回执的结构化尾块（2026-12-24-agent-blackbox-contract task-05 / FR-02 / D-005@v1）：三处失败路径
+      // 经返回值可选 result 字段透传，既有逐门散文已打——七段经 block 同流追加 stderr（resume_command 现算）。
+      if (_stageGatesResult.result && _stageGatesResult.result.reason_code) {
+        try {
+          const { block } = await import('../cli-result.js')
+          await block({
+            command: `run ${stageName}`, change: changeName || null, stage: stageName,
+            reasonCode: _stageGatesResult.result.reason_code, reason: _stageGatesResult.result.reason || '',
+            missing: _stageGatesResult.result.missing || [], cwd,
+          }, { json: false })
+        } catch { /* 尾块失败不改变回滚结果与退出码 */ }
+      }
+    }
     if (_stageGatesResult) return _stageGatesResult
     // 完整流程 change title 刷新（同 completeStep 完成分支，wait 解除后阶段完成也刷新）。
     refreshChangeTitleFromArtifacts(pm, cwd, specBase, changeName)

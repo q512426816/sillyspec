@@ -219,14 +219,27 @@ export function resolveTickEvidence({ evidence }) {
  * exit 0=翻格/幂等；exit 2=未知 id / 缺 tasks.md / 已归档。
  * evidence（可选）：自愿证据补录——翻格成功后追加 task-evidence.jsonl（幂等重勾零追加）。
  */
+/**
+ * task tick 阻断结构化尾块（2026-12-24-agent-blackbox-contract task-06 / FR-02）：既有 console.error 散文原位保留，
+ * 统一七段经 cli-result.block 追加 stderr；退出码仍由调用方既有 process.exit(2) 决定（TASK_TICK_EXIT 常量）。
+ */
+async function emitTickBlock(opts) {
+  try {
+    const { block } = await import('./cli-result.js')
+    await block({ command: 'task tick', change: opts.change, stage: 'flow', reasonCode: opts.reasonCode, reason: opts.reason || '', missing: opts.missing || [], cwd: opts.cwd, task: opts.task || null }, { json: false })
+  } catch { /* 尾块失败不影响既有输出与退出码 */ }
+}
+
 export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence = null }) {
   const changesRoot = join(specBase, 'changes')
   const tasksPath = join(changesRoot, changeName, 'tasks.md')
   if (!existsSync(tasksPath)) {
     if (existsSync(join(changesRoot, 'archive', changeName))) {
       console.error(`❌ 变更 ${changeName} 已归档——归档件只读，不勾选`)
+      await emitTickBlock({ change: changeName, reasonCode: 'change_archived', reason: `变更 ${changeName} 已归档——归档件只读，不勾选`, missing: ['归档变更改由 stupid 文档修订流程处理（归档件只读）'], cwd })
     } else {
       console.error(`❌ 未找到 ${tasksPath}——task tick 面向在途变更的任务注册表（确认 --change）`)
+      await emitTickBlock({ change: changeName, reasonCode: 'usage_error', reason: `未找到 ${tasksPath}——task tick 面向在途变更的任务注册表`, missing: ['确认 --change 变更名与日期前缀（sillyspec status）'], cwd })
     }
     process.exit(2)
   }
@@ -235,6 +248,7 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     const _st = readFlowState(join(changesRoot, changeName))
     if (_st && _st.mode === 'micro') {
       console.error(`❌ 变更 ${changeName} 为 micro 极简变更（mode: micro）——任务勾选由 flow done 验证通过后自动完成，task tick 拒绝`)
+      await emitTickBlock({ change: changeName, reasonCode: 'usage_error', reason: `变更 ${changeName} 为 micro 极简变更（mode: micro）——任务勾选由 flow done 验证通过后自动完成`, missing: ['对 micro 变更不要手工勾选：完成后直接跑 sillyspec flow done --change ' + changeName], cwd })
       process.exit(2)
     }
   } catch { /* 读态失败按常规处理 */ }
@@ -245,6 +259,7 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
   if (r.kind === 'unknown') {
     const ids = (r.available || []).join('、') || '（tasks.md 无任务行）'
     console.error(`❌ tasks.md 中无 ${taskId}——可选任务：${ids}`)
+    await emitTickBlock({ change: changeName, task: taskId, reasonCode: 'usage_error', reason: `tasks.md 中无 ${taskId}`, missing: [`可选任务：${ids}`], cwd })
     process.exit(2)
   }
   // 证据预解析（翻格前展开 @file——证据不先于事实：翻格失败不产生证据行）

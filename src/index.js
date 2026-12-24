@@ -13,7 +13,13 @@ import { basename, dirname, extname, join, resolve, isAbsolute, sep, relative } 
 import { safeGit, git, gitQuiet } from './git-helper.js';
 import { getVersion } from './version.js';
 // 主入口错误归类（2026-12-04-cli-defect-fixes / FR-01）：纯 node 内置依赖，静态 import 不增重路径。
-import { describeFatalError } from './cli-error.js';
+import { describeFatalError, fatalReasonCode } from './cli-error.js';
+// 统一返回契约层（2026-12-24-agent-blackbox-contract task-03）：兜底安装 / --json 面统一 emitResult / 未知命令与 main catch 结构化
+import { buildResult, emitResult, installResultFallback, resolveRecovery, ACTION_SKELETONS } from './cli-result.js';
+// main catch 尾块用的进程级上下文（task-03）：main() 解析后回填；catch 阶段拿不到 main 局部变量
+let mainCommand = null;
+let mainJson = false;
+let mainChange = null;
 import { buildFrHeaderRegex } from './knowledge-id.js'
 
 // E22（性能#2）：progress.js（拖 db.js→node:sqlite 链 ~48ms）与 run/shared.js（拖 stages 全家
@@ -32,6 +38,7 @@ SillySpec CLI — 规范驱动开发工具包
   sillyspec init [--tool <name>] [--interactive] [--dir <path>] [--spec-dir <path>]
                                       初始化（零交互，自动检测工具并安装命令模板）
   sillyspec setup [--list]            安装推荐 MCP 工具（--list 查看已安装状态）
+  sillyspec help [<命令>]             命令自描述：无参列全部命令；带命令名看用途/用法/示例/常见阻断码
 
   sillyspec run <stage> [options]     执行阶段步骤（核心命令）
   sillyspec <stage> [options]         顶层别名，等同 run <stage>
@@ -83,6 +90,8 @@ SillySpec CLI — 规范驱动开发工具包
                                       patches sidecar 一并带上；并行会话条目恢复为工作区未提交态，不夹带）
   sillyspec map <build|diff>        项目地图静态底图：build 产路由表+import 素材 JSON（stdout，
                                      零写入）；diff 按契约 §4 判定 stale 四态写 MAP-INDEX 派生块
+  sillyspec eval-report --input <日志> [--type <类型>] [--baseline <json>] [--source-root <dir>] [--json]
+                                      评估报告：读会话 JSONL 日志 → 《Agent 工作流效率评估报告》
   sillyspec worktree <cmd>     git worktree 隔离管理（execute 阶段相关）
     create <change> [--base <branch>]   创建隔离 worktree
     apply <change> [--check-only]       校验并应用变更到主工作区
@@ -223,6 +232,39 @@ async function withJsonOutput(json, fn) {
   }
 }
 
+/**
+ * 统一 --json 出口（2026-12-24-agent-blackbox-contract task-03 / FR-01）：gate / derive / progress show / next / handoff
+ * 的 --json 结果经 resolveRecovery 补齐 next_actions / resume_command / required_reads / requires_user 后走 emitResult
+ * （stdout 唯一 JSON + emitted 标记，兜底不再重复追加）。旧字段经 extra 原位保留；退出码仍以调用方既有 exitCode
+ * 为准（D-013@v1：语义不变——码表 exit 只做缺省，调用方显式码优先）。
+ */
+async function emitJsonResult(resultObj, exitCode, { change = null, stage = null, command = null, cwd = process.cwd() } = {}) {
+  const reasonCode = resultObj?.reason_code ?? resultObj?.reasonCode ?? null;
+  let recovery = null;
+  try {
+    recovery = await resolveRecovery({ changeName: change || resultObj?.change || null, stage: stage || resultObj?.stage || null, reasonCode, command: command || resultObj?.command || null, cwd });
+  } catch { /* 恢复现算失败不阻塞输出：字段回落空值 */ }
+  const status = resultObj?.status || (resultObj?.ok === false ? 'blocked' : 'ok');
+  const full = buildResult({
+    command: command || resultObj?.command || null,
+    change: change || resultObj?.change || null,
+    stage: stage || resultObj?.stage || null,
+    status,
+    reasonCode: status === 'ok' ? null : (reasonCode || 'unclassified_blocked'),
+    reason: (Array.isArray(resultObj?.errors) && resultObj.errors[0]) || resultObj?.reason || '',
+    nextActions: (Array.isArray(resultObj?.next_actions) && resultObj.next_actions.length) ? resultObj.next_actions : (recovery?.next_actions || []),
+    resumeCommand: resultObj?.resume_command || recovery?.resume_command || null,
+    requiredReads: (Array.isArray(resultObj?.required_reads) && resultObj.required_reads.length) ? resultObj.required_reads : (recovery?.required_reads || []),
+    requiresUser: resultObj?.requires_user ?? recovery?.requires_user ?? null,
+    errors: Array.isArray(resultObj?.errors) ? resultObj.errors : [],
+    warnings: Array.isArray(resultObj?.warnings) ? resultObj.warnings : [],
+    extra: { ...resultObj },
+  });
+  emitResult(full, { json: true });
+  if (exitCode !== undefined && exitCode !== null) process.exitCode = exitCode;
+  return full;
+}
+
 // quick 通道直接退役（2026-09-25-quick-channel-retire）：CLI 入口预门——拦「新会话启动形态」的
 // quick 调用。必须在 process entry 层拒绝：run/command.js 对新会话的 id 生成 / owner.json 落盘 /
 // 「📌 已建立」公告都发生在 runStage 之前，晚于此处拒绝会留幻影会话残留（违背零副作用承诺）。
@@ -339,8 +381,39 @@ async function main() {
     process.exit(0);
   }
 
-  if (args.length === 0 || args[0] === 'help' || args[0] === '--help' || args[0] === '-h') {
+  if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     printUsage();
+    process.exit(0);
+  }
+  // 命令自描述轻路径（2026-12-24-agent-blackbox-contract task-03 / FR-04）：`sillyspec help [<命令>] [--json]`
+  // 从 COMMAND_HELP 单源渲染；在未初始化目录硬拦与重路径加载之前处理——纯静态表零副作用，哪都能跑。
+  // 未知命令 exit 1 + unknown_command + 指向无参 help（与 default 分支同款语义，D-013@v1）。
+  if (args[0] === 'help') {
+    const { renderHelp, COMMAND_HELP, COMMAND_ALIASES } = await import('./command-registry.js');
+    const helpJson = args.includes('--json');
+    const helpTarget = args[1] && !String(args[1]).startsWith('-') ? String(args[1]) : null;
+    const helpCanonical = helpTarget ? (COMMAND_ALIASES[helpTarget] || helpTarget) : null;
+    const helpKnown = !helpTarget || Boolean(COMMAND_HELP[helpCanonical]);
+    const helpUnknown = () => buildResult({
+      command: 'help', change: null, reasonCode: 'unknown_command', reason: `未知命令: ${helpTarget}`,
+      nextActions: [{ description: '列出全部顶层命令', command: 'sillyspec help', requires_user: false }],
+      resumeCommand: 'sillyspec help', errors: [`未知命令: ${helpTarget}`],
+    });
+    if (helpJson) {
+      if (helpKnown) {
+        const card = helpCanonical ? COMMAND_HELP[helpCanonical] : null;
+        emitResult({ ...buildResult({ command: 'help' }), target: helpCanonical, card: card || null, commands: card ? undefined : Object.entries(COMMAND_HELP).map(([n, c]) => ({ name: n, summary: c.summary })) }, { json: true });
+      } else {
+        emitResult(helpUnknown(), { json: true });
+      }
+      process.exit(helpKnown ? 0 : 1);
+    }
+    if (!helpKnown) {
+      for (const l of renderHelp(helpTarget)) console.error(l);
+      emitResult(helpUnknown(), { json: false });
+      process.exit(1);
+    }
+    for (const l of renderHelp(helpTarget)) console.log(l);
     process.exit(0);
   }
 
@@ -466,6 +539,16 @@ async function main() {
   }
 
   const command = filteredArgs[0];
+  // 主入口兜底（2026-12-24-agent-blackbox-contract task-03 / D-004@v1 / D-013@v1）：只注册 exit 钩子——任何非零退出且
+  // 未经 emitResult 显式输出时，stderr 尾部补「下一步」（--json 为 sillyspec_result 单行，D-010@v1）；
+  // --out-file 模式跳过（D-014@v1）；安装失败不影响命令本体。
+  try {
+    const fbIdx = filteredArgs.indexOf('--change');
+    mainCommand = command || null;
+    mainJson = json;
+    mainChange = fbIdx >= 0 ? filteredArgs[fbIdx + 1] : null;
+    installResultFallback({ json, command: mainCommand, change: mainChange, outFile: Boolean(outFileRedirect) });
+  } catch { /* 兜底安装 fail-open */ }
   // 2026-11-30-command-registry：命令→变更名参数形态单源，分发前统一消毒（命令内既有断言保留，
   // 幂等双保险；拒绝经 usage 标记由 main catch 统一 exit 2）。
   {
@@ -652,6 +735,11 @@ async function main() {
       }
       break;
     }
+    case 'eval-report': {
+      const { cmdEvalReport } = await import('./eval-report.js');
+      process.exit(await cmdEvalReport(dir, filteredArgs.slice(1), { json }));
+      break;
+    }
     case 'progress': {
       const pm = new ProgressManager({ specDir: resolvePlatformSpecDir(dir, specDir) });
       const progDir = specDir ? dir : resolveEffectiveDir(dir);
@@ -676,8 +764,8 @@ async function main() {
           if (json) {
             const { runStatusOverview } = await import('./machine-interface.js');
             const { envelope, exitCode } = runStatusOverview({ cwd: progDir, specBase: resolvePlatformSpecDir(dir, specDir) });
-            console.log(JSON.stringify(envelope));
-            process.exitCode = exitCode;
+            // 统一 --json 出口（task-03）：旧 envelope 字段原位 + CliResult 字段经 resolveRecovery 补齐，退出码不变
+            await emitJsonResult(envelope, exitCode, { command: 'progress show', cwd: progDir });
             break;
           }
           pm.show(progDir, progChangeName, { all: filteredArgs.includes('--all') });
@@ -932,7 +1020,8 @@ async function main() {
       }
       const { envelope, exitCode } = await withJsonOutput(json, () => runGate(gateStage, gateChange, gateOpts));
       if (json) {
-        process.stdout.write(JSON.stringify(envelope));
+        // 统一 --json 出口（task-03）：stdout 唯一 CliResult 超集（旧 envelope 字段原位），退出码沿用 gate 既有码
+        await emitJsonResult(envelope, exitCode, { change: gateChange, stage: gateStage, command: 'gate', cwd: dir });
       } else {
         const icon = envelope.ok ? '✅' : '❌';
         console.log(`${icon} gate ${gateStage} [${gateChange}]: ${envelope.ok ? '通过' : '未通过'} (exit ${exitCode})`);
@@ -992,7 +1081,8 @@ async function main() {
       }
       const { envelope, exitCode } = await withJsonOutput(json, () => runDerive(facet, deriveChange, deriveOpts));
       if (json) {
-        process.stdout.write(JSON.stringify(envelope));
+        // 统一 --json 出口（task-03）：stdout 唯一 CliResult 超集，退出码沿用 derive 既有码
+        await emitJsonResult(envelope, exitCode, { change: deriveChange, command: 'derive', cwd: dir });
       } else {
         const icon = envelope.ok ? '✅' : '❌';
         console.log(`${icon} derive ${facet} [${deriveChange}]: ${envelope.ok ? '通过' : '未通过'} (exit ${exitCode})`);
@@ -1515,8 +1605,18 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
         process.exit(r.status === null ? 1 : r.status);
       }
       if (json) {
-        console.log(JSON.stringify({ command: 'next', ...nxResult }, null, 2));
-        if (nxResult.targetMissing) process.exit(2);
+        // 统一 --json 出口（task-03）：旧字段原位（state/next/evidence/nextCommand/applyBlockedReason…）+ CliResult 字段；
+        // 目标缺失沿用既有 exit 2（next 面 change_not_found=2，D-015@v1），其余沿用既有 exit 0；待批准推荐 → needs_user
+        const { applyBlockedReasonCode } = await import('./run/next.js');
+        const nxCode = nxResult.targetMissing || nxResult.applyBlockedReason
+          ? applyBlockedReasonCode(nxResult.applyBlockedReason)
+          : (nxResult.requiresUser && nxResult.reasonCode) ? nxResult.reasonCode : null;
+        const nxStatus = nxResult.requiresUser ? 'needs_user' : (nxResult.targetMissing || nxResult.ambiguous || (!nxResult.nextCommand && nxResult.applyBlockedReason)) ? 'blocked' : 'ok';
+        await emitJsonResult(
+          { ...nxResult, status: nxStatus, reason_code: nxCode, reason: nxStatus === 'ok' ? '' : nxResult.next },
+          nxResult.targetMissing ? 2 : 0,
+          { change: nxChangeRaw, command: 'next', cwd: dir },
+        );
         break;
       }
       if (nxResult.targetMissing) {
@@ -3547,6 +3647,12 @@ ${generated.length} 个骨架已就绪——逐节把 <!--TODO--> 替换为语�
         else console.log(`✅ wt-commit 完成：${r.shortHead}（${r.files.length} 文件，worktree=${r.worktreePath}）`);
       } catch (e) {
         console.error(`❌ wt-commit 失败：${e.message}`);
+        try {
+          const msg = String(e && e.message || e)
+          const rc = /缺少|不支持/.test(msg) ? 'usage_error' : (/pathspec|不存在/.test(msg) ? 'change_missing' : 'gate_failed')
+          const { block } = await import('./cli-result.js')
+          await block({ command: 'wt-commit', change: wtCommitChange || null, stage: 'worktree', reasonCode: rc, reason: msg, missing: [msg] }, { json: false })
+        } catch { /* 尾块失败不改变退出码 */ }
         process.exit(1);
       }
       break;
@@ -3720,7 +3826,26 @@ SillySpec worktree — git worktree 隔离管理
           // 所有权拒绝 change_ownership_denied / 结果面 ok:false+error 机器码 / 未捕获异常 apply_exception），
           // stdout 在 --json 模式只含一个 JSON 文档（内部 console.log 改道 stderr），退出码语义不变（失败 1/成功 0）。
           // 此前 errors 非空在 JSON 输出前 process.exit(1)，平台只能靠中文 stderr 正则识别业务错误。
-          const emitApplyJson = (payload, code) => { process.stdout.write(JSON.stringify(payload, null, 2) + '\n'); process.exit(code); }
+          const emitApplyJson = (payload, code) => {
+            // CliResult 超集（2026-12-24-agent-blackbox-contract task-06 / FR-02）：失败回执追加 status / reason_code /
+            // next_actions / resume_command / required_reads / requires_user（旧 ok/error/errors[] 字段原位，D-unmapped-590 形态不变）
+            let out = payload;
+            try {
+              if (payload && payload.ok === false) {
+                const ch = payload.changeName || wtName || null;
+                const rcMap = { change_ownership_denied: 'ownership_invalid', invalid_argument: 'usage_error', apply_lock_failed: 'gate_failed', multi_repo_context_failed: 'internal_error', target_branch_path_unavailable: 'admission_blocked', apply_exception: 'internal_error' };
+                const rc = rcMap[payload.error] || 'unclassified_blocked';
+                const resume = `sillyspec next${ch ? ` --change ${ch}` : ''}`;
+                const res = buildResult({
+                  command: 'worktree apply', change: ch, stage: 'worktree', reasonCode: rc, reason: String(payload.error || (payload.errors && payload.errors[0]) || 'apply 失败'),
+                  nextActions: [{ description: '查看当前进度', command: resume, requires_user: false }, { description: '查看命令用法', command: 'sillyspec help worktree', requires_user: false }],
+                  resumeCommand: resume, requiresUser: rc === 'ownership_invalid', errors: payload.errors || [],
+                });
+                out = { ...payload, status: res.status, reason_code: res.reason_code, next_actions: res.next_actions, resume_command: res.resume_command, required_reads: res.required_reads, requires_user: res.requires_user };
+              }
+            } catch { /* 字段派生失败不改变既有回执 */ }
+            process.stdout.write(JSON.stringify(out, null, 2) + '\n'); process.exit(code);
+          }
           const applyJsonBase = () => ({ ok: false, error: null, errors: [], warnings: [], conflicts: [], overlaps: [], changedFiles: [], deletedFiles: [], changeName: wtName || null, targetBranch: null, checkOnly: args.includes('--check-only') })
           /** 仅 --json 模式输出结构化失败并退出；非 --json 走调用处既有文本+exit 1（零变化）。契约：失败回执 errors[] 至少一条（命令级失败由 message 合成 `<error>：<message>`）。 */
           const applyJsonFail = (error, extra = {}) => {
@@ -4307,7 +4432,13 @@ SillySpec worktree — git worktree 隔离管理
               if (!_guardChangeOwnership(wtName, { forced: takeover }).allowed) return { __ownershipDenied: true };
               return wm.cleanup(wtName, { force: forceFlag });
             });
-            if (result && result.__ownershipDenied) process.exit(1);
+            if (result && result.__ownershipDenied) {
+              try {
+                const { block } = await import('./cli-result.js');
+                await block({ command: 'worktree cleanup', change: wtName, stage: 'worktree', reasonCode: 'ownership_invalid', reason: `变更 ${wtName} 正被其他会话持有——cleanup 拒绝（加 --takeover 显式接管）`, missing: ['--takeover 显式强制接管（重写 owner 并留痕）', '或等对方会话收尾后重试'] }, { json: false });
+              } catch { /* 尾块失败不改变退出码 */ }
+              process.exit(1);
+            }
             // 跨仓 worktree（坑 cross-repo-no-worktree-isolation）：与主仓同锁清理——跨仓 worktree
             // 注册在各跨仓仓 .git 内，但目录/meta 在主仓 .sillyspec 运行时区，同样怕并发互踩
             const { cleanupCrossWorktrees } = await import('./worktree-cross.js');
@@ -4341,6 +4472,13 @@ SillySpec worktree — git worktree 隔离管理
               }
             } else if (result.result === 'blocked') {
               console.error(`🚫 拒绝清理：有未落主仓交付变更，请先 sillyspec worktree apply ${wtName} 或 --force`);
+              try {
+                // 结构化七段尾块（2026-12-24-agent-blackbox-contract task-06 / FR-02）：managed vs uncommitted 分码
+                const { block } = await import('./cli-result.js');
+                const detailsNow = Array.isArray(result.details) ? result.details : [];
+                const managed = detailsNow.some((d) => String(d).includes('managed child not integrated'));
+                await block({ command: 'worktree cleanup', change: wtName, stage: 'worktree', reasonCode: managed ? 'admission_blocked' : 'dirty_gap', reason: managed ? 'worktree cleanup 拒绝：受管子包未集成（显式人工决策用 cleanup --force，会留痕 warning）' : 'worktree cleanup 拒绝：有未落主仓交付变更（清理即蒸发）', missing: managed ? ['先完成 execute 交付并把子包集成到集成分支', '或显式 cleanup --force（用户决策，会留痕 warning）'] : [`先落地 sillyspec worktree apply ${wtName} 或 commit 到分支`, '或显式 --force 强制清理'], requiresUser: managed }, { json: false });
+              } catch { /* 尾块失败不改变退出码 */ }
             } else if (result.result === 'partial') {
               // 坑 ghost-dir-junction-pierce：partial 残留此前落进 else 打成「未找到」，用户误以为
               // 干净、人工 rm -rf 穿透 junction——必须明示残留 + 安全清理指引
@@ -4507,7 +4645,8 @@ SillySpec worktree — git worktree 隔离管理
         process.exit(2);
       }
       if (json) {
-        console.log(JSON.stringify({
+        // 统一 --json 出口（task-03）：旧 snake_case 字段原位 + handoff 返回面的 CliResult 字段（task-02 已加），退出码沿用 0
+        await emitJsonResult({
           schema_version: 1,
           change: ho.change,
           auto_picked: ho.autoPicked,
@@ -4516,7 +4655,9 @@ SillySpec worktree — git worktree 隔离管理
           next_stage: ho.suggestion.next,
           mode: ho.suggestion.mode,
           session_id: ho.sessionId,
-        }, null, 2));
+          status: ho.status, reason_code: ho.reason_code, next_actions: ho.next_actions,
+          resume_command: ho.resume_command, required_reads: ho.required_reads, requires_user: ho.requires_user,
+        }, 0, { change: ho.change, stage: ho.currentStage, command: 'handoff', cwd: dir });
       } else {
         for (const l of ho.lines) console.log(l);
       }
@@ -6186,8 +6327,19 @@ SillySpec pull — 拉取服务器 spec 快照到本地（X2 / FR-07）
       break;
     }
     default: {
-      const topCommands = ['init', 'setup', 'run', 'progress', 'worktree', 'master', 'dispatch', 'agent-log', 'local', 'workflow', 'gate', 'derive', 'backfill-reviews', 'register-stage-review', 'modules', 'change-rename', 'change-delete', 'checkpoint', 'overlap', 'knowledge', 'platform', 'pull', 'scan', 'brainstorm', 'plan', 'execute', 'archive', 'quick', 'explore', 'status', 'doctor', 'auto', 'runtime', 'watcher', 'commit', 'push'];
-      const suggestion = didYouMean(command, topCommands);
+      // 未知命令（task-03）：建议清单改从 COMMAND_HELP 单源派生（替换硬编码 37 项）；退出码保持既有 1（D-013@v1）；
+      // 结构化尾块经 emitResult（--json 为 stdout 唯一 JSON；非 json 为 stderr 七段）并置 emitted 防兜底重复
+      const { canonicalCommands } = await import('./command-registry.js');
+      const suggestion = didYouMean(command, canonicalCommands());
+      const unknownResult = buildResult({
+        command, change: null, reasonCode: 'unknown_command', reason: `未知命令: ${command}${suggestion ? `（你是想输入「${suggestion}」吗？）` : ''}`,
+        nextActions: [{ description: '列出全部顶层命令', command: 'sillyspec help', requires_user: false }],
+        resumeCommand: 'sillyspec help', errors: [`未知命令: ${command}`],
+      });
+      if (json) {
+        await emitJsonResult({ ...unknownResult }, 1, { command, cwd: dir });
+        process.exit(1);
+      }
       console.error(`❌ 未知命令: ${command}`);
       if (command === '--status') {
         // --status 是阶段内 flag（sillyspec run <stage> --status），裸用会落到 default
@@ -6196,15 +6348,38 @@ SillySpec pull — 拉取服务器 spec 快照到本地（X2 / FR-07）
         console.error(`   你是想输入「${suggestion}」吗？`);
       }
       printUsage();
+      emitResult(unknownResult, { json: false });
       process.exit(1);
     }
   }
+}
+
+/**
+ * main catch 结构化尾块（task-03 / FR-03）：既有输出与退出码规则逐字保留，尾块按 json 形态写 stderr
+ * （--json 消费方读 stderr 尾行 sillyspec_result；非 json 七段）。退出码以既有规则为准：usage 2 / 其余 1——
+ * module_load_failed / internal_error 的码表 exit=2 为 gate/derive 面语义（复用 DIAGNOSTIC），main catch 面保持 1（D-017@v1）。
+ */
+function emitFatalTail(code, exitCode, err) {
+  try {
+    const skeleton = ACTION_SKELETONS[code];
+    const actions = skeleton ? skeleton({ change: mainChange, command: mainCommand, stage: null, resume: null }) : [];
+    const result = buildResult({
+      command: mainCommand, change: mainChange, reasonCode: code, reason: String(err?.message || err || ''),
+      nextActions: actions,
+      resumeCommand: code === 'usage_error' ? `sillyspec help ${mainCommand || ''}`.trim() : `sillyspec next${mainChange ? ` --change ${mainChange}` : ''}`,
+      errors: [String(err?.message || err || '')],
+    });
+    if (mainJson) emitResult(result, { json: true, out: (s) => writeSync(2, '{"sillyspec_result":' + s.trim() + '}\n'), err: (s) => writeSync(2, s) });
+    else emitResult(result, { json: false, out: () => {}, err: (s) => writeSync(2, s) });
+  } catch { /* 尾块失败不影响既有输出与退出码 */ }
+  process.exitCode = exitCode;
 }
 
 main().catch((err) => {
   // 平台指针失效：fail-closed，打印修复引导而非静默回退/stack trace
   if (err?.name === 'PointerUnreachableError') {
     console.error(`❌ ${err.message}`);
+    emitFatalTail(fatalReasonCode(err), 1, err);
     process.exit(1);
   }
   // message 提首行（Agent 可直接解析 stderr 首行判断成败），堆栈降级为附件；
@@ -6217,5 +6392,5 @@ main().catch((err) => {
   for (const line of fatal.detailLines) console.error(line);
   // 2026-11-30-cli-rejection-matrix：用法错误（assertSafeChangeName 等标记 usage）统一 exit 2，
   // 与显式用法错站点同码；其余运行错保持 1。
-  process.exitCode = err?.usage ? 2 : 1;
+  emitFatalTail(fatalReasonCode(err), err?.usage ? 2 : 1, err);
 });

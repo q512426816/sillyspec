@@ -20,6 +20,8 @@ sillyspec status
 # 防坑清单
 
 - 多会话并行：变更各自 --change 隔离，永不 reset 他人变更。
+- 下一步与阻断恢复：`sillyspec next --change <名> [--json]`（状态 + 下一步命令 + 依据）；阻断时 CLI 在 stderr 输出七段（当前阶段/当前任务/阻断原因/缺失条件/下一步/完成后/是否需要用户决策），`--json` 下看 stderr 尾行 `sillyspec_result` 或输出的 `next_actions` / `resume_command`——照抄执行，不自行编造。
+- 黑盒使用（原则）：禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
 - 中途停下不靠额外命令存进度——上次 --done 已落盘。
 
 # 边界声明

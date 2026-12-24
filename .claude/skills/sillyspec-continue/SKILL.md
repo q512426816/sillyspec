@@ -15,3 +15,7 @@ description: 自动判断并执行下一步
 
 ## 用户指令
 $ARGUMENTS
+
+## 黑盒使用（原则）
+
+禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。

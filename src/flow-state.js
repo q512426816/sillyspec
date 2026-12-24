@@ -202,3 +202,32 @@ export function isMicroAutoTicked(st) {
   if (!st || typeof st !== 'object') return false
   return (st.mode === 'micro' || Boolean(st.escalated_from_micro)) && st.auto_ticked === true && hasGateRun(st)
 }
+
+/**
+ * flow 相位推断单源（2026-12-24-agent-blackbox-contract task-02：从 flow.js status 内联计算提取，
+ * 供 flow status 与 next.js detectNextStep 共用——同一状态两处不再各算各的）。
+ * label 与原 flow.js 内联中文串逐字一致（人类面零变化）；key 为机器面枚举 spec|execute|archive。
+ * facts 由调用方传入现算事实（designSectionsFilled 来自 flow-review.js，本模块保持叶子性不引入它）：
+ *   { designFilled, frFilled, bindingsFilled, bindingsTotal, subDone: string[] }
+ * 相位看批准（2026-10-19-thin-order-canon）：docs 齐但未批准仍停 spec（防 status 中途查询面诱导先执行）；
+ * autopilot 是用户显式豁免、进执行段。缺省/空 state 回落 spec 初相，不抛错。
+ * @returns {{ key: 'spec'|'execute'|'archive', label: string }}
+ */
+export function resolveFlowPhase(state, facts = {}) {
+  const st = state && typeof state === 'object' ? state : {}
+  const {
+    designFilled = false, frFilled = false, bindingsFilled = 0, bindingsTotal = 0,
+    subDone = [],
+  } = facts && typeof facts === 'object' ? facts : {}
+  const specApproved = st.spec_approved === true
+  const autopilotOn = st.autopilot === true
+  let key = 'spec'
+  let label = '① spec（填 FR + design 槽）'
+  if (designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0) {
+    if (specApproved) { key = 'execute'; label = '② 执行（已批准·写代码跑测试）' }
+    else if (autopilotOn) { key = 'execute'; label = '② 执行（autopilot 豁免·写代码跑测试）' }
+    else { key = 'spec'; label = '① spec（→ 待用户批准：摘要给用户后 flow approve）' }
+  }
+  if (Array.isArray(subDone) && subDone.includes('ledger')) { key = 'archive'; label = '③ 归档（flow done 收口）' }
+  return { key, label }
+}

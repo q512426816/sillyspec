@@ -53,6 +53,8 @@ modules:
     paths:
       - src/handoff.js
       - src/index.js
+      - src/cli-result.js
+      - src/output-slim.js
       - src/cli-error.js
       - src/command-registry.js
       - src/push.js
@@ -84,6 +86,8 @@ modules:
       - src/contract-reconcile.js
       - src/verify-plan.js
       - src/flow-micro.js
+      - src/verify-reuse.js
+      - src/ask-resume.js
 
   progress:
     status: active

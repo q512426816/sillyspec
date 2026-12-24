@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: runtime
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-15T10:50:00+08:00
+updated_at: 2026-12-25T00:20:00+08:00
 ---
 # runtime
 
@@ -23,6 +23,7 @@ SQLite 数据库层 + 进度管理 + 迁移。提供 `.sillyspec/.runtime/sillys
 **附属纯函数模块 `src/facade-hint.js`**（2026-08-28 ql-20260828-004，坑 plan-facade-files-manual-backfill）：plan 完成门的「透传必经文件」候选预检（advisory，run/gates.js 接线）——以 apply Gate1 同源 allowed 集为基准，静态扫仓内 py/js/ts/java 的 import/require，亮 direct import / 同目录聚合 ≥2 两类候选，提示补 allowed_paths/design §6，防 execute 期撞 Gate1 手工回补；性能护栏（allowed > 100 或源码 > 5000 静默跳过）。
 
 ## 契约摘要
+- **resolveFlowPhase 相位单源**（2026-12-24-agent-blackbox-contract）— `src/flow-state.js` 新增导出 `resolveFlowPhase(state, facts)`（从 flow.js 内联提取，label 逐字一致）；`src/run/next.js` 轻量态 `inferChange` 按相位推荐 `flow approve` / `flow done` / `flow start`，新增导出 `applyBlockedReasonCode`（17 值历史词表 → REASON_CODES，表外回落 `unclassified_blocked`）；`src/run/complete.js` --wait --json 与 `src/handoff.js` 返回面追加 CliResult 字段；`src/run/gates.js` rollbackCompletionAndReturn 可选 `result` 透传，`src/run/complete.js` 一处 emit
 
 - **DB** (`src/db.js`) — 基于 Node.js 内置 `node:sqlite`（`DatabaseSync`，同步 API）经 `src/db-engine.js` 抽象层（方案 B，封装 DatabaseSync + 3 缺口 shim：pragma→exec / transaction→手写 SAVEPOINT / pluck→helper）绑定，提供 `init()` / `transaction()` / `getDb()` / `close()`；`init()` 经 `applyPragmas` 设 PRAGMA（journal_mode=WAL + busy_timeout=5000 + foreign_keys=ON + synchronous=NORMAL），主库→`.bak`→全新 逐级回退（`_openWithFallback`）；主库分支 tryOpen 撞并发 CHECKPOINT 瞬时失败时有限重试（复用 MAX_BUSY_RETRIES 递增退避，真损坏重试不过仍回落退/fail-loud，防吞进度语义零回归）；打开即持久化，事务提交直接落盘主库（WAL 侧车 `.db-wal`/`.db-shm`），无旧 WASM 引擎的「全库 load 到内存 → 序列化写回」模型，接口无 `query()` / `_save()`（progress.js 经 `getDb()` 拿原生 DatabaseSync 实例直接 `prepare/run`）
 - **ProgressManager** (`src/progress.js`) — 进度读写入口，通过 DB 实例操作 `project / changes / stages / steps / batch_progress / approvals` 六张表；核心读写方法已同步化（`read`/`_write` 等不再 async），`read()` 每次经 `getDb()` 直查 DB 取最新不缓存快照；支持 `read()` / `init()` / `initChange()` / `show()` / `validate()` / `reset()` / `_updatePlatformLastSync()` / `_updateApprovalStatus()` / `alignExecuteToPlan()` 等方法

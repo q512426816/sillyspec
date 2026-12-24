@@ -27,6 +27,10 @@ import { resolveSpecDir } from './shared.js'
 import { inspectMaster, checkAdmission, childFlowLaneAdmission, findActiveParentChildEntry, isManagedSkeletonScaffold } from '../master-status.js'
 import { identifyManagedRelation } from '../master-manifest.js'
 import { openDatabase } from '../db-engine.js'
+// 轻量态相位单源（2026-12-24-agent-blackbox-contract task-02）：flow status 与本模块同一状态同一判定；
+// flow-review 仅取 designSectionsFilled（闭包不触及 run/，无环）
+import { readFlowState, resolveFlowPhase } from '../flow-state.js'
+import { designSectionsFilled } from '../flow-review.js'
 
 /**
  * 数 tasks.md checkbox：返回 { checked, total }（无文件 → {checked:0,total:0}）
@@ -426,19 +430,101 @@ function inferChildChange(specBase, dir, name) {
   }
 }
 
+/**
+ * 轻量态事实（2026-12-24-agent-blackbox-contract task-02）：与 flow status 同款槽位快检——design 四节经
+ * flow-review.designSectionsFilled（判据单一源），FR / 绑定槽正则与 flow.js status 逐字一致。
+ * @returns {{ designFilled: boolean, frFilled: boolean, bindingsFilled: number, bindingsTotal: number, subDone: string[], docsFilled: boolean }}
+ */
+function flowFacts(changeDir, st) {
+  let designFilled = false, frFilled = false, bindingsFilled = 0, bindingsTotal = 0
+  try {
+    const dText = readFileSync(join(changeDir, 'design.md'), 'utf8')
+    designFilled = designSectionsFilled(dText, { st })
+  } catch { /* 无 design */ }
+  try {
+    const rText = readFileSync(join(changeDir, 'requirements.md'), 'utf8')
+    frFilled = /### FR-\d+:/.test(rText.replace(/<!--[\s\S]*?-->/g, ''))
+    if (/<!--AGENT:测试绑定FR-\d+/.test(rText)) {
+      bindingsTotal = (rText.match(/<!--AGENT:测试绑定FR-\d+/g) || []).length
+      bindingsFilled = (rText.match(/<!--AGENT:测试绑定FR-\d+[^\n]*-->\n\S/g) || []).length
+    } else {
+      const _rows = [...rText.matchAll(/^(FR-\d{2}):\s*(.*)$/gm)]
+      bindingsTotal = _rows.length
+      bindingsFilled = _rows.filter((m) => m[2].trim() && !m[2].trim().startsWith('（待填')).length
+    }
+  } catch { /* 无 requirements */ }
+  const subDone = ['artifacts', 'ledger', 'patch', 'review', 'probes', 'distill', 'archive', 'events'].filter((k) => st?.substeps?.[k] === 'done')
+  const docsFilled = designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0
+  return { designFilled, frFilled, bindingsFilled, bindingsTotal, subDone, docsFilled }
+}
+
+/**
+ * applyBlockedReason 词表 → REASON_CODES 身份码（2026-12-24-agent-blackbox-contract task-02 / D-008@v2）：
+ * 本模块历史词表 ≥13 值，与契约层码表并存不重命名——消费侧（cli-result.resolveRecovery）经此映射，
+ * 表外值回落 unclassified_blocked（parity ① 不发射表外码）。原 applyBlockedReason 字段保留。
+ */
+const APPLY_BLOCKED_REASON_TO_CODE = Object.freeze({
+  archived: 'change_archived',
+  target_missing: 'change_not_found',
+  no_target: 'change_not_found',
+  ownership_missing: 'ownership_invalid',
+  ownership_invalid: 'ownership_invalid',
+  admission_blocked: 'admission_blocked',
+  parent_admission_blocked: 'admission_blocked',
+  children_blocked: 'dependency_blocked',
+  child_not_in_active: 'admission_blocked',
+  dependency_blocked: 'dependency_blocked',
+  master_defect: 'admission_blocked',
+  master_not_active: 'admission_blocked',
+  master_unreadable: 'admission_blocked',
+  parent_master_unavailable: 'admission_blocked',
+  relation_error: 'admission_blocked',
+  unresolved_relation: 'admission_blocked',
+  managed_defect: 'admission_blocked',
+})
+
+/** @param {string|undefined} reason @returns {string} REASON_CODES 内的码（表外回落 unclassified_blocked） */
+export function applyBlockedReasonCode(reason) {
+  if (!reason) return 'unclassified_blocked'
+  return APPLY_BLOCKED_REASON_TO_CODE[reason] || 'unclassified_blocked'
+}
+
 /** 普通变更（非 MASTER 父子）：progress 行存在时用真实阶段，缺失时保持文件产物链兼容。 */
 function inferChange(changeDir, name, specBase) {
   const has = (f) => existsSync(join(changeDir, f))
   const ev = (f) => join(specBase, 'changes', name, f)
   const t = countTasks(join(changeDir, 'tasks.md'))
 
-  // 轻量变更（thin/flow）优先分支：flow-state.yaml 在场 = 轻量变更
+  // 轻量变更（thin/flow / micro）优先分支：flow-state.yaml 在场 = 轻量变更
+  // （2026-12-24-agent-blackbox-contract task-02：相位经 flow-state.resolveFlowPhase 单源，与 flow status 同判定——
+  //  docs 齐但未批准 → 推荐 approve（用户动作）；执行段 → 恢复简报；全勾或归档相 → flow done。
+  //  旧「无脑 flow start」把待批准/待收口两态都指回恢复简报，Agent 得再读一次输出才知道下一步）
   if (has('flow-state.yaml')) {
-    const state = t.total > 0 && t.checked >= t.total
-      ? `${name}：轻量变更 task 全勾，待收口`
-      : `${name}：轻量变更进行中（task ${t.checked}/${t.total}）`
+    const st = readFlowState(changeDir)
+    const facts = flowFacts(changeDir, st)
+    const ph = resolveFlowPhase(st, facts)
+    const approved = st?.spec_approved === true || st?.autopilot === true
+    const allChecked = t.total > 0 && t.checked >= t.total
+    if (ph.key === 'archive' || (allChecked && approved)) {
+      return {
+        state: `${name}：轻量变更 ${ph.label}${allChecked ? `（task ${t.checked}/${t.total}）` : ''}`,
+        next: `sillyspec flow done --change ${name}`,
+        evidence: [ev('flow-state.yaml'), ev('tasks.md')],
+        nextCommand: { argv: ['flow', 'done', '--change', name] },
+      }
+    }
+    if (ph.key === 'spec' && facts.docsFilled && !approved) {
+      return {
+        state: `${name}：轻量变更 ${ph.label}`,
+        next: `sillyspec flow approve --change ${name}（批准是动码前置义务——用户动作）`,
+        evidence: [ev('design.md'), ev('requirements.md')],
+        nextCommand: { argv: ['flow', 'approve', '--change', name] },
+        requiresUser: true,
+        reasonCode: 'spec_not_approved',
+      }
+    }
     return {
-      state,
+      state: `${name}：轻量变更进行中（${ph.label}；task ${t.checked}/${t.total}）`,
       next: `sillyspec flow start --change ${name}（恢复简报；干完跑 flow done 收口）`,
       evidence: [ev('flow-state.yaml'), ev('tasks.md')],
       nextCommand: { argv: ['flow', 'start', '--change', name] },

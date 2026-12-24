@@ -65,6 +65,14 @@ console.log('--- Case 1: --wait --json → 唯一 JSON 对象、退出码与文�
     assert(typeof obj.question === 'string' && obj.question.length > 0, 'JSON question 非空')
     assert(Array.isArray(obj.options) && obj.options.length === 3 && obj.options[0].label === '方案A' && 'description' in obj.options[0], `options 结构化 3 项含 label/description（实际 ${JSON.stringify(obj.options)}）`)
     assert(typeof obj.resumeCommand === 'string' && obj.resumeCommand.includes('--continue'), 'resumeCommand 指 --continue')
+    // CliResult 加法字段（2026-12-24-agent-blackbox-contract task-02）：暂停场景 status=paused、reason_code=user_decision_required、
+    // resume_command 与旧 resumeCommand 同源、next_actions[0].command 可照抄、required_reads 指向变更目录 tasks.md（非实现源码）
+    assert(obj.status === 'paused', `status 应为 paused（实际 ${obj.status}）`)
+    assert(obj.reason_code === 'user_decision_required', `reason_code 应为 user_decision_required（实际 ${obj.reason_code}）`)
+    assert(obj.requires_user === true, '暂停场景 requires_user=true')
+    assert(obj.resume_command === obj.resumeCommand, 'resume_command 与旧 resumeCommand 同源同值')
+    assert(Array.isArray(obj.next_actions) && obj.next_actions[0]?.command === obj.resumeCommand && obj.next_actions[0]?.requires_user === true, 'next_actions[0] 为回答后继续命令')
+    assert(Array.isArray(obj.required_reads) && obj.required_reads.length === 1 && /[\\/]changes[\\/][^\\/]+[\\/]tasks\.md$/.test(obj.required_reads[0]), `required_reads 指向变更目录 tasks.md（实际 ${JSON.stringify(obj.required_reads)}）`)
   }
 }
 

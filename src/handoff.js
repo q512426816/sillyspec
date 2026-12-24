@@ -217,6 +217,23 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
     }
   } catch { /* handoffAt 盖章 best-effort */ }
 
+  // CliResult 加法字段（2026-12-24-agent-blackbox-contract task-02）：交接场景 ok + resume_command + required_reads；
+  // 旧 suggestion / lines[] 原位不动；恢复命令与粘贴块同源（同一字符串，不各写一份）
+  const resumeCommand = suggestion.next === 'flow'
+    ? `sillyspec flow start --change ${target}`
+    : suggestion.next ? `sillyspec run ${suggestion.next} --change ${target}` : null;
+  const changeDirForReads = join(specRoot, 'changes', target);
+  const requiredReads = ['tasks.md', 'decisions.md']
+    .map((f) => join(changeDirForReads, f))
+    .filter((p) => existsSync(p));
+  let cliFields = { status: 'ok', reason_code: null, next_actions: [], resume_command: resumeCommand, required_reads: requiredReads, requires_user: false };
+  try {
+    // 经契约层构造（required_reads 实现路径过滤单源；旧字段经 extra 原位保留）
+    const { buildResult: buildCliResult } = await import('./cli-result.js');
+    const built = buildCliResult({ command: 'handoff', change: target, stage: currentStage || null, resumeCommand, requiredReads, extra: { ok: true } });
+    cliFields = { status: built.status, reason_code: built.reason_code, next_actions: built.next_actions, resume_command: built.resume_command, required_reads: built.required_reads, requires_user: built.requires_user };
+  } catch { /* 契约层不可用时回落裸字段（交接块本体不受影响） */ }
+
   return {
     ok: true,
     change: target,
@@ -227,5 +244,6 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
     sessionId,
     truncated,
     lines,
+    ...cliFields,
   };
 }

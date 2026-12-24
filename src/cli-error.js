@@ -34,6 +34,20 @@ export function classifyFatalError(err) {
   return 'business'
 }
 
+/**
+ * 主入口致命错误 → CliResult reason_code（2026-12-24-agent-blackbox-contract task-03 / FR-03）：
+ * usage 标记 → usage_error；PointerUnreachableError → pointer_unreachable；加载类 → module_load_failed；
+ * 其余业务异常 → internal_error。退出码仍由 main catch 既有规则决定（usage 2 / 其余 1，D-013@v1 语义不变）。
+ * @returns {'usage_error'|'pointer_unreachable'|'module_load_failed'|'internal_error'}
+ */
+export function fatalReasonCode(err) {
+  if (!err) return 'internal_error'
+  if (err.usage) return 'usage_error'
+  if (err.name === 'PointerUnreachableError') return 'pointer_unreachable'
+  if (classifyFatalError(err) === 'module-load') return 'module_load_failed'
+  return 'internal_error'
+}
+
 function tryRealpath(p) {
   try { return realpathSync(p) } catch { return null }
 }

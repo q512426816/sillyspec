@@ -281,6 +281,24 @@ export function shouldAutoAdvance(result) {
 /**
  * sillyspec run <stage> 主命令
  */
+
+/**
+ * run 族阻断/用法错结构化尾块（2026-12-24-agent-blackbox-contract task-05 / FR-02 / D-019@v1）：
+ * 既有 console.error 散文原位保留，统一七段经 cli-result.block 追加 stderr（--json 模式走 stdout 唯一 JSON）；
+ * next_actions / resume_command 由 resolveRecovery 按当前真实状态现算；退出码仍由调用方既有 process.exit(N) 决定。
+ * 尾块失败不影响既有输出与退出码。
+ */
+async function emitRunBlock(opts) {
+  try {
+    const { block } = await import('../cli-result.js')
+    await block({
+      command: opts.command || 'run', change: opts.change || null, stage: opts.stage || null,
+      reasonCode: opts.reasonCode, reason: opts.reason || '', missing: opts.missing || [],
+      requiresUser: opts.requiresUser ?? null, cwd: opts.cwd,
+    }, { json: Boolean(opts.json) })
+  } catch { /* 尾块失败不影响既有用法错/阻断输出与退出码 */ }
+}
+
 export async function runCommand(args, cwd, specDir = null, opts = {}) {
   // 原始 cwd 快照（下方 cwd 纠正前）：agent 在子目录启动时，其会话 transcript 挂在子目录
   // 对应的 harness 项目目录下，agent-log 探测须用原始 cwd（纠正后的是项目根，探测会扑空）
@@ -293,6 +311,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
   if (opts.json && !args.includes('--wait')) {
     console.error('❌ run <stage> 暂不支持 --json（静默吞是 bug，故显式拒绝；--wait 场景除外）。')
     console.error('   查事实用 gate/derive（支持 --json envelope）；run 输出人类可读 prompt 供 agent 直接执行。')
+    await emitRunBlock({ command: 'run', reasonCode: 'usage_error', reason: 'run <stage> 暂不支持 --json（--wait 场景除外）', missing: ['去掉 --json，或改用 --wait --json / gate / derive --json'], cwd, json: false })
     process.exit(2) // 用法错 → exit 2
   }
   // 解析参数
@@ -314,6 +333,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
   if (!stageName) {
     console.error('❌ 请指定阶段，例如: sillyspec run brainstorm')
     console.error(`可选: ${Object.keys(stageRegistry).join(', ')}, auto`)
+    await emitRunBlock({ command: 'run', reasonCode: 'missing_argument', reason: '缺少阶段参数（run <stage>）', missing: [`阶段名：${Object.keys(stageRegistry).join(' / ')} / auto`], cwd })
     process.exit(2) // 用法错 → exit 2
   }
 
@@ -329,11 +349,13 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     console.error('❌ verify 阶段已退役：完整流程现为 brainstorm → plan → execute → archive 四阶段。')
     console.error('   下一步：execute 完成后运行 sillyspec run archive --change <变更名>（收口实测门随归档执行）。')
     console.error('   存量在途：进度停在 verify 的旧变更请运行 sillyspec doctor --change <变更名>，走 legacy 盖戳后归档。')
+    await emitRunBlock({ command: 'run', stage: stageName, reasonCode: 'usage_error', reason: 'verify 阶段已退役：完整流程现为 brainstorm → plan → execute → archive 四阶段', missing: ['改用 sillyspec run archive --change <变更名> 收口归档'], cwd })
     process.exit(2)
   }
   if (!stageRegistry[stageName] && stageName !== 'auto') {
     console.error(`❌ 未知阶段: ${stageName}`)
     console.error(`可选: ${Object.keys(stageRegistry).join(', ')}, auto`)
+    await emitRunBlock({ command: 'run', stage: stageName, reasonCode: 'invalid_change_name', reason: `未知阶段: ${stageName}`, missing: [`合法阶段：${Object.keys(stageRegistry).join(' / ')} / auto`], cwd })
     process.exit(2) // 用法错 → exit 2
   }
 
@@ -806,6 +828,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
           if (suggestion) console.error(`   你是想输入「${suggestion}」吗？`)
           else console.error(`已知参数: ${[...knownFlags].sort().join(', ')}`)
         }
+        await emitRunBlock({ command: 'run', stage: stageName, reasonCode: 'unknown_flag', reason: `未知参数: ${f}`, missing: [`合法参数见 sillyspec help run（当前阶段 ${stageName}）`], cwd, json: Boolean(opts.json) })
         process.exit(2) // 用法错 → exit 2
       }
       // F2: 只有吃值的 flag 才跳下一个 token。布尔 flag（--done 等）不能 i++——
@@ -1958,6 +1981,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
       } else {
         console.error(`   提示: 使用 --skip-approval 绕过（需明确意图）`)
       }
+      await emitRunBlock({ command: 'run', change: effectiveChange || null, stage: stageName, reasonCode: 'transition_blocked', reason: `阶段转换不允许: ${prevStage || '(起始)'} → ${stageName}（${transition.reason || '前置未完成'}）`, missing: [`${stageName} 的前置阶段 ${prevStage || '(起始)'} 未完成，或转换条件未满足`], cwd, json: Boolean(opts.json) })
       if (!isSkipApproval) {
         process.exit(1)
       }

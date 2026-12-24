@@ -140,6 +140,34 @@ console.log('--- run <stage> 退出码三段契约（W1-A 用法/环境错 → e
     `--version stdout 含版本号（实际 ${r.stdout.slice(0, 40)}）`)
 }
 
+console.log('--- 未知命令与 main catch 结构化（2026-12-24-agent-blackbox-contract task-03）：exit 1 保持 + 下一步尾块 ---')
+{
+  const d = makeRepo()
+  // 非 json：既有「未知命令」文案原位 + stderr 七段尾块（下一步=sillyspec help），退出码保持既有 1（D-013@v1）
+  let r = runSilly(['bogus-cmd'], { cwd: d })
+  assert(r.status === 1, `未知命令 → exit 1 保持（实际 ${r.status}）`)
+  assert(r.stderr.includes('未知命令'), `stderr 保留既有「未知命令」文案（实际 ${r.stderr.slice(0, 120)}）`)
+  assert(r.stderr.includes('下一步') && r.stderr.includes('sillyspec help'), `stderr 尾块含下一步 sillyspec help（实际 ${r.stderr.slice(-200)}）`)
+  // --json：stdout 唯一 JSON，reason_code=unknown_command、next_actions[0]=sillyspec help，退出码 1
+  r = runSilly(['bogus-cmd', '--json'], { cwd: d })
+  assert(r.status === 1, `未知命令 --json → exit 1 保持（实际 ${r.status}）`)
+  let j = null
+  try { j = JSON.parse(r.stdout) } catch { }
+  assert(j !== null, `--json stdout 可整体 JSON.parse（实际头 120：${r.stdout.slice(0, 120)}）`)
+  if (j) {
+    assert(j.reason_code === 'unknown_command' && j.status === 'blocked', `--json reason_code=unknown_command（实际 ${j.reason_code}/${j.status}）`)
+    assert(Array.isArray(j.next_actions) && j.next_actions[0]?.command === 'sillyspec help', `--json next_actions[0]=sillyspec help（实际 ${JSON.stringify(j.next_actions)}）`)
+    assert(typeof j.resume_command === 'string' && j.resume_command.startsWith('sillyspec '), '--json resume_command 可照抄')
+  }
+  // main catch 用法错（注册表命令的变更名消毒拒绝）：exit 2 保持 + stderr 尾块 [usage_error] 指向 help
+  r = runSilly(['derive', 'artifacts', '--change', '../bad/name'], { cwd: d })
+  assert(r.status === 2, `用法错 → exit 2 保持（实际 ${r.status}）`)
+  assert(r.stderr.includes('usage_error') && r.stderr.includes('sillyspec help'), `main catch 尾块 [usage_error] 指向 help（实际 ${r.stderr.slice(-200)}）`)
+  // 兜底不改码：成功命令 exit 0 且 stderr 无尾块
+  r = runSilly(['--version'])
+  assert(r.status === 0 && !r.stderr.includes('sillyspec_result') && !r.stderr.includes('下一步'), '成功路径不触发兜底尾块')
+}
+
 for (const d of tmpRoots) { try { rmSync(d, { recursive: true, force: true }) } catch {} }
 
 console.log(`\n${'='.repeat(50)}`)

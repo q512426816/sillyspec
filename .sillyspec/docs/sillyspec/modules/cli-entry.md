@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: cli-entry
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-24T00:00:00+08:00
+updated_at: 2026-12-25T00:20:00+08:00
 ---
 # cli-entry
 
@@ -27,6 +27,7 @@ CLI 入口域——bin 垫片与 src/index.js 命令分发（子命令懒加载�
 CLI 入口 + 命令分发 + 阶段执行引擎。`bin/sillyspec.js` 是 shebang 入口，`src/index.js` 负责命令路由（init / setup / progress / run / …），`src/run.js` 是 `sillyspec run` 的核心执行引擎，管理步骤流转、审批门禁、自动模式。不负责数据库层实现（委托 ProgressManager/DB）。
 
 ## 契约摘要
+- **src/cli-result.js**（2026-12-24-agent-blackbox-contract）— 统一返回契约层单源：`CliResult` 结构（status/stage/reason_code/reason/next_actions/resume_command/required_reads/requires_user + 旧字段超集）、`REASON_CODES` 36 码（含 status·exit）、`renderBlockedHuman` 七段（stderr）/`renderOkTail`、`emitResult`（json stdout 唯一 JSON + emitted 标记）、`block`、`resolveRecovery`（恢复命令按当前状态现算）、`installResultFallback`（仅 `process.on('exit')` 钩子兜底，不包装 exit；stderr 单行 `sillyspec_result`）；`src/command-registry.js` 新增 `COMMAND_HELP`（63 顶层命令卡）/`COMMAND_ALIASES`/`canonicalCommands`/`renderHelp`（`sillyspec help [<命令>] [--json]`）；未知命令 exit 1 保持；`src/cli-error.js` 新增 `fatalReasonCode`；main catch / gate / derive / progress show / next / handoff / flow status / --wait --json 统一 CliResult 输出；flow 族 24 处 + run 族 6 处 + task-tick + worktree apply 回执接入七段/结构字段
 
 - **src/index.js** — `main()` 解析 `process.argv`，路由到 `cmdInit` / `cmdSetup` / ProgressManager 子命令 / `runCommand`；支持 `--dir`、`--tool`、`--interactive`、`--json` 等全局选项
 - **src/run.js** — `runCommand(args, cwd)` 为核心入口；`runStage()` 执行单个阶段的所有步骤；`runAutoMode()` 连续推进 brainstorm→plan→execute→verify；`completeStep()` / `skipStep()` 管理步骤状态变更

@@ -562,7 +562,7 @@ export function rollbackStageCompletion(stageData, steps, currentIdx) {
  * 漏写 triggerSync / 写错 return 结构导致行为分裂。返回 nextPendingIdx=currentIdx，
  * 让上层走「完成但不推进」分支，--done 被拒、agent 修复产物后重跑。
  */
-function rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, friction) {
+function rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, friction, result = undefined) {
   // friction 尾参（friction-signal-hint task-02）：gate 失败摩擦埋点标签 {type, detail}——各调用点
   // 按所属 gate 段传来源标签（审查两段走 review_rejected），未传兜底通用 gate-cascade。
   // recordFrictionEvent 自带静默降级（非法类型/写失败返回 null），不影响回滚/返回语义。
@@ -571,7 +571,8 @@ function rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx,
   progress.lastActive = new Date().toLocaleString('zh-CN', { hour12: false })
   pm._write(cwd, progress, changeName)
   triggerSync(cwd, changeName, platformOpts)
-  return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx }
+  // result 为可选结构化回执（2026-12-24-agent-blackbox-contract task-05 / FR-02）：缺省 undefined 时返回形态与旧版逐字一致
+  return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx, ...(result ? { result } : {}) }
 }
 
 // ════════ 仪式档位摩擦升档（2026-09-18-ceremony-risk-pricing task-03 / D-008）════════
@@ -978,7 +979,7 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
     docGateFailures.forEach((f, i) => console.error(`   ${i + 1}. ${f.label}`))
     console.error(`   （各门明细见上方对应 ❌/⚠️ 段落）`)
     const firstFail = docGateFailures[0]
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: firstFail.type, detail: firstFail.detail })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: firstFail.type, detail: firstFail.detail }, { reason_code: 'gate_failed', reason: `${stageName} 收口被 ${docGateFailures.length} 道纯文档门拦截`, missing: docGateFailures.map((f) => String(f.label || f.id || '文档门')) })
   }
 
   // ── 仪式档位摩擦升档检查点（task-03 / D-008，design 生命周期契约表「阶段门升档」行）──
@@ -1351,7 +1352,7 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
       if (_admChild.managed && !_admChild.allowed) {
         console.error(`\n❌ 子包阶段准入阻断（master-admission）：${(_admChild.reasons || []).join('；')}`)
         console.error(`   ${_admChild.next || '请先满足父子关系/冻结/依赖条件后重跑 --done'}`)
-        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-admission' })
+        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-admission' }, { reason_code: 'admission_blocked', reason: `子包阶段准入阻断（master-admission）：${(_admChild.reasons || []).join('；')}`, missing: (_admChild.reasons || []).map(String) })
       }
     }
     const _masterApplyRes = await runMasterApplyOnCompletion({ stageName, cwd, changeName, specBase, ctx })
@@ -1421,7 +1422,7 @@ export async function runBoundaryStageGate({ stageName, cwd, changeName, platfor
     console.error(`\n❌ 交付边界阶段门阻断（${detail}）：阶段不得收口——`)
     for (const l of lines) console.error('   ' + l)
     console.error('   出路：按上方错误码处置（重新专属确认 / 人工核实账本 / 修正提案）后重跑 --done；不得手改账本绕过。')
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-' + detail })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-' + detail }, { reason_code: 'admission_blocked', reason: `交付边界阶段门阻断（${detail}）`, missing: lines.map(String) })
   }
   const inject = { masterSubmitter: masterSubmitter ?? null, moduleUrl }
   // D-015@v1：阶段门同样前置状态一致性核验（问题类型 × 合法裁决 × 既有批准基线 × 复评冻结态）

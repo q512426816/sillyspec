@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: machine-interface
 author: qinyi
 created_at: 2026-07-09T14:20:00+08:00
-updated_at: 2026-09-17T22:45:00+08:00
+updated_at: 2026-12-25T00:20:00+08:00
 ---
 
 # machine-interface
@@ -18,6 +18,7 @@ updated_at: 2026-09-17T22:45:00+08:00
 SillyHub driver 模式的机器接口层。把 SillySpec 门控与事实核验从人类可读输出流抽象成可程序化消费的统一 JSON envelope + 退出码契约（0/1/2）。**只读聚合既有策略引擎，不新增校验逻辑**（design §2 方案 B：独立模块单点封装）。
 
 ## 契约摘要
+- **buildEnvelope 加法扩展**（2026-12-24-agent-blackbox-contract）：新增可选 `status` / `reason_code` / `next_actions` / `resume_command` / `required_reads` / `requires_user` 字段；`status` 与 `reason_code` 在缺省时按 `ok` + `codes[0]` 从 `REASON_CODES ∪ DIAGNOSTIC_CODES` 派生；`schema_version` 不变、旧字段不动——仍只读聚合
 
 - `sillyspec gate <stage> --change <name> [--json]`：聚合门控（回答「该阶段此刻能否标记完成」，一次调用出综合结论 + checks 数组）
 - `sillyspec derive <facet> --change <name> [--json]`：单项事实核验，facet ∈ {execute-evidence, verify-test, task-reviews, artifacts}
