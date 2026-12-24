@@ -921,17 +921,19 @@ export function detectInjectionBudget(cwd) {
 // ── Agent 指引版本新鲜度（2026-12-24-agent-instructions-refresh）──────────────────
 // 动机：指引只在 init 时写入，npm 升级后无发现点——消费仓 AGENTS.md 停在旧版缺 micro 选道行，
 // 用户原话「走极简变更」时 Agent 看不到 --micro。WARN 只读；修复动作给专用刷新命令
-// （init --refresh-instructions：同目录备份 + 节级合并，仓特定节保留，不触发安装副作用）。
+// （init --refresh-instructions：全入口刷新——AGENTS.md 节级合并 / CLAUDE.md 旧完整态迁移 / skills / 命令卡，
+// 同目录备份，仓特定节与手改保留，不触发安装副作用）。2026-12-24-instruction-capability-sync 起按清单
+// 逐入口（深档：skills/卡 sha 先行，手改优先于过期）。
 /**
- * 指引版本落后检测（只读 WARN）：AGENTS.md / CLAUDE.md 头注释版本 vs 当前包版本。
- * outdated / legacy-full（CLAUDE.md 旧完整态无 @AGENTS.md）→ WARNING + 修复动作；全部当前 → PASSED；
- * 无指引文件（非 init 仓）→ 跳过不误报。
+ * 指引新鲜度检测（只读 WARN）：AGENTS.md / CLAUDE.md 头注释版本、各在场落点 skills 的 SKILL.md 锚、带锚卡版本 vs 当前包版本。
+ * outdated / unanchored（skills 无锚）/ legacy-full（CLAUDE.md 旧完整态无独占行 @AGENTS.md）→ WARNING + 修复动作；
+ * modified（手改）→ 列入 findings 供人工核对（不算过期）；全部当前 → PASSED；无指引文件（非 init 仓）→ 跳过不误报。
  */
 export function detectInstructionFreshness(cwd) {
   const dim = { name: 'instruction_freshness', label: 'Agent 指引版本新鲜度', safe_actions: [] };
   let r;
   try {
-    r = checkInstructionFreshness({ projectDir: cwd, currentVersion: getVersion() });
+    r = checkInstructionFreshness({ projectDir: cwd, currentVersion: getVersion(), deep: true });
   } catch (e) {
     return { ...dim, pass: false, severity: CHECK_SEVERITY.WARNING, findings: [`指引版本检查异常：${(e && e.message) || e}`] };
   }
@@ -943,18 +945,14 @@ export function detectInstructionFreshness(cwd) {
   for (const e of r.entries) {
     if (e.state === 'outdated') findings.push(`${e.file} 指引头版本 v${e.existingVersion}（当前 CLI v${e.currentVersion}）——可能缺少新版指引能力（如 micro 极简变更选道）`);
     else if (e.state === 'legacy-full') findings.push(`${e.file} 为旧版完整态（v${e.existingVersion}，无 @AGENTS.md 导入）——Claude Code 读不到 AGENTS.md 单源`);
+    else if (e.state === 'unanchored') findings.push(`${e.file} 无版本锚（旧版 init 复制件）——刷新后进入三态幂等`);
+    else if (e.state === 'modified') findings.push(`${e.file} 正文与锚记录不符（用户手改）——刷新会跳过并保留改动，--force-cards 才覆盖`);
     else if (e.state === 'unmarked') findings.push(`${e.file} 无 SillySpec 版本标记（用户自有指引；重跑 init 会追加受管段）`);
   }
-  const actionable = r.entries.filter((e) => e.state === 'outdated' || e.state === 'legacy-full');
-  if (actionable.length === 0) {
+  if (!r.outdated) {
     return { ...dim, pass: true, severity: CHECK_SEVERITY.PASSED, findings: [`指引版本与当前 CLI 一致（v${getVersion()}）${findings.length > 0 ? '；' + findings.join('；') : ''}`] };
   }
-  if (actionable.some((e) => e.state === 'outdated')) {
-    dim.safe_actions.push({ action: 'sillyspec init --refresh-instructions（同目录自动备份旧文件；模板同名节以新版本为准，仓特定章节保留；不触发 skills 复制等安装副作用）', risk: 'low' });
-  }
-  if (actionable.some((e) => e.state === 'legacy-full')) {
-    dim.safe_actions.push({ action: 'CLAUDE.md 迁移为 @AGENTS.md 指针：备份后把 CLAUDE.md 改为「<!-- SillySpec v' + getVersion() + ' — 指针 -->」+ 空行 + @AGENTS.md（仓特定章节可保留在指针文件内）；或保持现状并由 AGENTS.md 消费方（Codex/OpenCode）承担', risk: 'medium' });
-  }
+  dim.safe_actions.push({ action: 'sillyspec init --refresh-instructions（全入口刷新：AGENTS.md 节级合并 / CLAUDE.md 旧完整态自动迁移为指针 / skills / 命令卡；同目录自动备份；仓特定节与手改保留；不触发安装副作用；加 --prune-retired 清理退役件）', risk: 'low' });
   dim.findings = findings;
   return { ...dim, pass: false, severity: CHECK_SEVERITY.WARNING };
 }

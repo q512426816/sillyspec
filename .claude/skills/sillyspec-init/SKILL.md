@@ -1,6 +1,6 @@
 ---
 name: sillyspec:init
-description: 绿地项目初始化 — 深度提问、调研、需求文档、路线图
+description: 绿地项目初始化 — 深度提问、调研、需求文档、路线图；含已 init 仓升级后刷新指引（sillyspec init --refresh-instructions）
 ---
 
 ## 交互规范
@@ -18,6 +18,17 @@ description: 绿地项目初始化 — 深度提问、调研、需求文档、�
 - **`/sillyspec:init`（本 skill）** — 绿地项目的需求文档生成流程（深度提问 → REQUIREMENTS.md → ROADMAP.md → PROJECT.md），不写代码、不装依赖
 
 两者用途不同、不冲突：可先用本 skill 搞清需求，再用 CLI `sillyspec init` 装工具。
+
+### 已 init 过的仓：升级后刷新指引（CLI）
+
+npm 升级 sillyspec 后，仓里的 AGENTS.md / CLAUDE.md / `.claude`·`.codex` 等工具目录下的 `sillyspec-*` skills / 命令卡不会自动跟进（新旧能力对不上：例如用户要求「极简变更」而旧指引没有 micro 选道行）。每条 sillyspec 命令在指引落后时会向 stderr 提示一行；`sillyspec doctor` 列出全部过期入口。刷新命令：
+
+```bash
+sillyspec init --refresh-instructions                    # 全入口刷新：AGENTS.md 节级合并 / CLAUDE.md 旧完整态迁移 / skills / 命令卡
+sillyspec init --refresh-instructions --prune-retired    # 额外把包内已不存在的受管 skill 目录 / 命令卡先备份再删除（默认只报告）
+```
+
+规则：模板同名节以新版为准，仓特定节（标题不在模板的 `## ` 节）原样保留；刷新前在同目录备份为 `*.bak-v<旧版>-<时间>-<pid>`（核对后可删或加 .gitignore）；skills 的 SKILL.md 尾部带版本锚，用户手改正文（锚 sha 不符）会被跳过并警告，`--force-cards` 才覆盖；`--no-skills` 只刷指引不动 skills；同版本重跑幂等零写入。
 
 你现在是 SillySpec 的项目初始化器。
 

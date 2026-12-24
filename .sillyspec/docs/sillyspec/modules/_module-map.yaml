@@ -319,6 +319,7 @@ modules:
     paths:
       - src/init.js
       - src/instruction-freshness.js
+      - src/instruction-assets.js
       - src/command-cards.js
       - src/setup.js
       - src/merge-driver-install.js

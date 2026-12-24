@@ -7,8 +7,10 @@ import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { createHash } from 'crypto'
 import { writeAtomicSync } from './fs-atomic.js'
+import { INSTRUCTION_TARGETS } from './instruction-assets.js'
 
-export const COMMAND_CARD_TARGETS = { zcode: '.zcode/commands/sillyspec', claude: '.claude/commands/sillyspec' }
+// 落点映射单源迁至 instruction-assets.js（2026-12-24-instruction-capability-sync，D-008@v1）；此处 re-export 保持既有导入方零改动
+export const COMMAND_CARD_TARGETS = INSTRUCTION_TARGETS.card
 // flow=轻量变更默认道入口卡（2026-09-25-quick-channel-retire 配套：quick 退役后快道首次有卡）
 // run-verify 已移除（2026-11-29-verify-retire-template-cards）：verify 阶段注销后 run verify 被
 // VALID_STAGES 拦截，再向用户项目注入该卡等于投放指向不存在命令的指路（与删除 .claude/skills/sillyspec-verify 同哲学）。

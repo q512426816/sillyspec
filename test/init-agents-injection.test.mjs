@@ -20,6 +20,7 @@ function assert(condition, msg) {
 
 const VER = getVersion()
 const OLDV = '0.0.0-test' // 保证异于当前版本
+const REPO_ROOT = join(import.meta.dirname, '..')
 // v≤3.32.3 旧小段注入产物（AGENTS.md 追加态受管块 / injectInstructions 写入内容）
 const LEGACY_SMALL = `# My Project\n\n自己的规范说明。\n\n## SillySpec — 规范驱动开发\n\n在执行开发任务时，遵循以下规范：\n\n### 代码规范\n- 写代码前先读取 \`.sillyspec/docs/<project>/scan/CONVENTIONS.md\`（代码风格）和 \`.sillyspec/docs/<project>/scan/ARCHITECTURE.md\`（架构）\n- 调用已有方法前，用 grep 确认方法存在，不许编造\n- 遵循 \`.sillyspec/docs/<project>/scan/CONVENTIONS.md\` 中的代码风格\n\n### 工作流程\n- 读取 sillyspec.db 确认当前阶段（使用 \`sillyspec progress show\`）\n- 各阶段产出文件位于 \`.sillyspec/changes/<变更名>/\` 下\n`
 
@@ -292,6 +293,80 @@ console.log('\n--- Case 13: 刷新产物含 micro 选道行与 --micro（以当�
   assert(!after.includes('旧选道表'), '旧选道表被替换')
   assert(!after.includes('爸爸~爸爸~') && !after.includes('multi-agent-platform'), '模板合规：不含 dogfood 内容')
   rmSync(root, { recursive: true, force: true })
+}
+
+// ── Case 14（2026-12-24-instruction-capability-sync task-04）：init 全量路径 skills 走清单引擎——带锚 / 幂等 / 手改保护 / --force-cards ──
+console.log('\n--- Case 14: init 全量路径 skills 三态（e2e cmdInit） ---')
+{
+  const { spawnSync } = await import('child_process')
+  const CLI = join(REPO_ROOT, 'src', 'index.js')
+  const env = { ...process.env, SILLYSPEC_WATCHER: '0', NO_COLOR: '1' }
+  const root = makeTempProject()
+  const run = (args) => spawnSync(process.execPath, [CLI, 'init', '--tool', 'claude', ...args, '--dir', root], { encoding: 'utf8', env })
+  const skillMd = join(root, '.claude', 'skills', 'sillyspec-flow', 'SKILL.md')
+  let r = run([])
+  assert(existsSync(skillMd), 'init 后 sillyspec-flow/SKILL.md 在场')
+  const VER = getVersion()
+  assert(new RegExp(`sillyspec-skill: v${VER.replace(/\./g, '\\.')}`).test(readFileSync(skillMd, 'utf8')), '全量路径 skills 带当前版本尾锚')
+  const mt1 = statSync(skillMd).mtimeMs
+  r = run([])
+  assert(statSync(skillMd).mtimeMs === mt1, '同版本重跑 init：SKILL.md mtime 不变（no-op）')
+  const edited = readFileSync(skillMd, 'utf8').replace('## 何时使用', '## 何时使用（本地手改）')
+  writeFileSync(skillMd, edited)
+  r = run([])
+  assert(readFileSync(skillMd, 'utf8') === edited, '手改后重跑 init：内容不被覆盖（手改保护，R-01）')
+  assert(/手改/.test(r.stdout + r.stderr), 'init 输出含手改跳过警告')
+  r = run(['--force-cards'])
+  assert(!readFileSync(skillMd, 'utf8').includes('本地手改'), '--force-cards 覆盖手改 skill')
+  rmSync(root, { recursive: true, force: true })
+}
+
+// ── Case 15：injectClaudePointer 独占行判定——散文提及 @AGENTS.md 的旧完整态不被误判为指针态（D-003@v2）──
+console.log('\n--- Case 15: CLAUDE.md 独占行指针判定 ---')
+{
+  const root = makeTempProject()
+  const errSpy = console.error; let errText = ''
+  console.error = (s) => { errText += String(s) + '\n' }
+  try {
+    writeFileSync(join(root, 'CLAUDE.md'), `<!-- SillySpec v${OLDV} — 旧版完整态 -->\n# Claude Code 指引\n\n本仓曾用 @AGENTS.md 导入。\n`)
+    injectClaudePointer(root)
+    const after = readFileSync(join(root, 'CLAUDE.md'), 'utf8')
+    assert(!after.includes(`<!-- SillySpec v${getVersion()}`), '散文提及 @AGENTS.md 不被当作指针态刷版本号（仍走旧完整态提示分支）')
+    assert(/旧版完整 CLAUDE\.md/.test(errText) && /--refresh-instructions/.test(errText), '提示文案给刷新命令')
+    writeFileSync(join(root, 'CLAUDE.md'), `<!-- SillySpec v${OLDV} — 指针 -->\n\n@AGENTS.md\n`)
+    injectClaudePointer(root)
+    assert(readFileSync(join(root, 'CLAUDE.md'), 'utf8').includes(`<!-- SillySpec v${getVersion()} — 指针`), '独占行指针态：版本号刷新')
+  } finally { console.error = errSpy }
+  rmSync(root, { recursive: true, force: true })
+}
+
+// ── Case 16：init --refresh-instructions 全入口 e2e——--prune-retired 透传删除退役件 + --no-skills 跳过 skills ──
+console.log('\n--- Case 16: --refresh-instructions e2e（prune / no-skills） ---')
+{
+  const { spawnSync } = await import('child_process')
+  const { cpSync, renameSync } = await import('fs')
+  const CLI = join(REPO_ROOT, 'src', 'index.js')
+  const FIX = join(REPO_ROOT, 'test', 'fixtures', 'instruction-legacy-consumer')
+  const env = { ...process.env, SILLYSPEC_WATCHER: '0', NO_COLOR: '1' }
+  const mk = () => { const d = makeTempProject(); cpSync(FIX, d, { recursive: true }); renameSync(join(d, 'zcode'), join(d, '.zcode')); return d }
+  const run = (args) => spawnSync(process.execPath, [CLI, 'init', '--refresh-instructions', ...args, '--dir', d], { encoding: 'utf8', env })
+  let d = mk()
+  let r = run([])
+  assert(existsSync(join(d, '.claude', 'skills', 'sillyspec-quick')), '默认不删退役件（sillyspec-quick 仍在包内非退役——改验 verify）')
+  assert(existsSync(join(d, '.zcode', 'skills', 'sillyspec-verify')), '默认不删退役 skill verify')
+  assert(/退役受管件 3 个/.test(r.stdout), '输出退役清单 3 项')
+  r = run(['--prune-retired'])
+  assert(!existsSync(join(d, '.zcode', 'skills', 'sillyspec-verify')), '--prune-retired 删除退役 skill')
+  assert(readdirSync(join(d, '.zcode', 'skills')).some((f) => f.startsWith('sillyspec-verify.bak-vunknown-')), '退役件备份在场')
+  assert(!existsSync(join(d, '.claude', 'commands', 'sillyspec', 'run-quick.md')) && !existsSync(join(d, '.zcode', 'commands', 'sillyspec', 'run-verify.md')), '两张退役卡删除')
+  assert(/@AGENTS\.md/m.test(readFileSync(join(d, 'CLAUDE.md'), 'utf8')), 'CLAUDE.md 旧完整态迁移为指针')
+  assert(/## 完成汇报格式/.test(readFileSync(join(d, 'AGENTS.md'), 'utf8')), 'AGENTS.md 仓特定节保留')
+  rmSync(d, { recursive: true, force: true })
+  d = mk()
+  r = run(['--no-skills'])
+  assert(!/sillyspec-skill:/.test(readFileSync(join(d, '.claude', 'skills', 'sillyspec-flow', 'SKILL.md'), 'utf8')), '--no-skills 跳过 skills（flow 未写锚）')
+  assert(/退役受管件/.test(r.stdout), '退役扫描不受 --no-skills 影响（在场即扫）')
+  rmSync(d, { recursive: true, force: true })
 }
 
 // ── 结果 ──

@@ -35,11 +35,13 @@ test('① .zcode 在场 → zcode 进发现列表', () => {
   assert.ok(tools.includes('claude') === false || tools.includes('zcode'), '共存不互斥')
 })
 
-test('② skillToolDirs 含 zcode 映射（源级钉）', () => {
+test('② skills 落点映射含 zcode（契约搬迁重锚：skillToolDirs → INSTRUCTION_TARGETS.skill 单源，2026-12-24-instruction-capability-sync）', async () => {
+  // 钉的意图不变——zcode → .zcode/skills 落点不丢（坑 init-skills-sync-no-zcode）；位置随 D-008@v1 单源迁入 instruction-assets.js
+  const { INSTRUCTION_TARGETS } = await import('../src/instruction-assets.js')
+  assert.equal(INSTRUCTION_TARGETS.skill.zcode, '.zcode/skills', 'zcode → .zcode/skills 映射在场（单源）')
+  for (const t of ['claude', 'codex', 'openclaw', 'opencode']) assert.ok(INSTRUCTION_TARGETS.skill[t], `${t} 落点在场`)
   const src = readFileSync(join(REPO_ROOT, 'src', 'init.js'), 'utf8')
-  const m = src.match(/const skillToolDirs = \{[^}]+\}/)
-  assert.ok(m, 'skillToolDirs 块在源内')
-  assert.match(m[0], /zcode:\s*'\.zcode\/skills'/, 'zcode → .zcode/skills 映射在场')
+  assert.ok(!/const skillToolDirs = \{/.test(src), 'init.js 不再硬编码落点表（防双写回潮，改读 INSTRUCTION_TARGETS）')
 })
 
 test('③ 既有六信号发现零变化', () => {

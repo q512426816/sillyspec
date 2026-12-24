@@ -10,6 +10,7 @@ import { injectCommandCards } from './command-cards.js';
 import { gitQuiet } from './git-helper.js';
 import { installMergeDriver } from './merge-driver-install.js';
 import { mergeInstructionSections } from './instruction-freshness.js';
+import { INSTRUCTION_TARGETS, listInstructionAssets, syncSkill, POINTER_LINE_RE } from './instruction-assets.js';
 import { writeAtomicSync } from './fs-atomic.js';
 import { renderExample } from './config-schema.js';
 // 向后兼容：getVersion 已抽到轻量 version.js（避免 index.js 为 --version 静态加载 init.js 的 inquirer 税），
@@ -287,10 +288,11 @@ export function injectClaudePointer(projectDir) {
   // 状态 3：同版本 → 跳过（幂等，不写）
   if (existingVersion === version) return;
 
-  // 状态 4：异版本。区分指针态（含 @AGENTS.md）/ 旧完整态（无导入行）。
-  if (!content.includes('@AGENTS.md')) {
+  // 状态 4：异版本。区分指针态（独占行 `@AGENTS.md`，D-003@v2——散文提及不算）/ 旧完整态（无导入行）。
+  // 本函数走非 refresh 的 init 全量路径：旧完整态仍只提示不迁移（迁移由 --refresh-instructions 的引擎 syncPointer 承担）。
+  if (!POINTER_LINE_RE.test(content)) {
     // 4b：旧完整态 → 不覆盖，提示迁移到 AGENTS.md 单源
-    console.error(`⚠️ [sillyspec] 检测到旧版完整 CLAUDE.md（v${existingVersion}）。当前方案以 AGENTS.md 为内容源、CLAUDE.md 仅作 @AGENTS.md 指针；为保留你的改动未自动迁移。如需迁移：备份后删除 CLAUDE.md 再跑 sillyspec init。`);
+    console.error(`⚠️ [sillyspec] 检测到旧版完整 CLAUDE.md（v${existingVersion}）。当前方案以 AGENTS.md 为内容源、CLAUDE.md 仅作 @AGENTS.md 指针；为保留你的改动未自动迁移。如需迁移：sillyspec init --refresh-instructions（自动备份后迁移为指针 + 仓特定节保留）。`);
     return;
   }
   // 4a：指针态 → 仅刷新标记行中的版本号（指针无用户语义内容，不动其余字节）
@@ -527,37 +529,50 @@ async function doInstall(projectDir, tools, subprojects = [], specDir = null, op
     injectClaudePointer(projectDir);
   }
 
-  // 复制 skills 到各工具目录（--no-skills 可跳过：platform init 等场景勿污染项目内工具目录）
+  // 复制 skills 到各工具目录（--no-skills 可跳过：platform init 等场景勿污染项目内工具目录）。
+  // 2026-12-24-instruction-capability-sync 起走清单引擎 syncSkill：落点映射单源 INSTRUCTION_TARGETS.skill
+  // （含 zcode——坑 init-skills-sync-no-zcode 的落点登记保留在此表），三态——新装写锚 / 无锚旧复制件整目录
+  // 备份后覆盖 / 完好旧版更新 / 手改（锚 sha 不符）警告跳过（--force-cards 覆盖）；同版本 no-op 不动 mtime。
+  // copyDirSync 本体保留在本文件（test/init-zcode-skills 源级钉）并经参数注入供 writer 使用。
   if (noSkills) {
     console.log(chalk.dim('    ⏭️ 已跳过 skills 复制（--no-skills）'));
     return;
   }
-  const skillToolDirs = {
-    claude: '.claude/skills',
-    codex: '.codex/skills',
-    openclaw: '.openclaw/skills',
-    opencode: '.opencode/skills',
-    // zcode（坑 init-skills-sync-no-zcode，2026-10-08 实证：命令卡面有落点、技能复制面漏——
-    // .zcode/skills 已在场时 detectTools 不发现 + 显式 --tool zcode 也拿不到技能，双层缺口）
-    zcode: '.zcode/skills',
+  const skillAssets = listInstructionAssets().filter((a) => a.kind === 'skill');
+  if (skillAssets.length === 0) {
+    console.log(chalk.yellow('    ⚠ 包内无 sillyspec-* skills（npm 包缺 .claude/skills/），跳过同步'));
+    return;
   }
-  const skillsSource = join(__dirname, '..', '.claude', 'skills');
-  if (existsSync(skillsSource)) {
-    const sillyspecSkills = readdirSync(skillsSource).filter(f => f.startsWith('sillyspec-') && statSync(join(skillsSource, f)).isDirectory());
-    if (sillyspecSkills.length > 0) {
-      for (const [tool, dir] of Object.entries(skillToolDirs)) {
-        if (!tools.includes(tool)) continue
-        const targetDir = join(projectDir, dir)
-        mkdirSync(targetDir, { recursive: true })
-        for (const skill of sillyspecSkills) {
-          copyDirSync(join(skillsSource, skill), join(targetDir, skill))
-        }
-        console.log(chalk.green(`    ✓ ${TOOL_LABELS[tool]} skills 已同步 (${sillyspecSkills.length} 个)`))
-      }
-    }
-  } else {
-    console.log(chalk.yellow('    ⚠ 未找到 skills 目录（npm 包内无 .claude/skills/），跳过同步'));
+  for (const [tool, dir] of Object.entries(INSTRUCTION_TARGETS.skill)) {
+    if (!tools.includes(tool)) continue
+    mkdirSync(join(projectDir, dir), { recursive: true })
+    const results = skillAssets.map((asset) => syncSkill({ projectDir, tool, asset, version: getVersion(), force: forceCards, copyDir: copyDirSync }))
+    const skipped = results.filter((r) => r.action === 'skipped')
+    for (const s of skipped) console.warn(`    ⚠️ [skills] ${basename(s.target)}：${s.detail}`)
+    console.log(chalk.green(`    ✓ ${TOOL_LABELS[tool]} skills 已同步 (${skillAssets.length} 个${skipped.length ? `，${skipped.length} 个手改保留未覆盖` : ''})`))
   }
+}
+
+/** 刷新引擎结果汇总（cmdInit --refresh-instructions 专用输出面）。 */
+function printRefreshSummary(r) {
+  let kept = 0
+  for (const x of r.results) {
+    if (x.action === 'kept') { kept++; continue }
+    if (x.action === 'warning') { console.warn(`    ⚠️ [卡] ${x.detail}`); continue }
+    if (x.action === 'skipped') { console.warn(`    ⏭️ ${x.kind}${x.name ? ' ' + x.name : ''}${x.tool ? '@' + x.tool : ''} ${x.target ? basename(x.target) : ''}：${x.detail}`); continue }
+    const label = x.kind === 'card' ? `命令卡 ${x.target}` : `${x.kind}${x.name ? ' ' + x.name : ''}${x.tool ? '@' + x.tool : ''} ${x.target ? basename(x.target) : ''}`
+    console.log(`    ✓ ${label} → ${x.action}${x.backupPath ? `（备份 ${basename(x.backupPath)}）` : ''}${x.detail && x.action !== 'synced' ? `：${x.detail}` : ''}`)
+  }
+  console.log(chalk.dim(`    · kept ${kept} 项（已是当前版本，未写）`))
+  if (r.retired.length > 0) {
+    console.log(chalk.yellow(`    🗑️ 退役受管件 ${r.retired.length} 个（包内已不存在；默认只报告，加 --prune-retired 备份后删除）：`))
+    for (const x of r.retired) console.log(chalk.yellow(`       - ${x.tool}: …/${basename(x.path)}`))
+  }
+  for (const p of r.pruned) {
+    if (p.backupPath) console.log(`    🗑️ 已删除退役件 …/${basename(p.path)}（备份 ${basename(p.backupPath)}）`)
+    else console.warn(`    ⚠️ 退役件删除失败留痕 …/${basename(p.path)}：${p.error}`)
+  }
+  if (r.results.some((x) => x.backupPath) || r.pruned.some((p) => p.backupPath)) console.log(chalk.dim('    💡 备份文件 *.bak-v* 核对后可删除或加入 .gitignore'))
 }
 
 // ── 安装完成总结 ──
@@ -623,21 +638,33 @@ function showSummary(version, tools, specDir) {
 // ── 主命令 ──
 
 export async function cmdInit(projectDir, options = {}) {
-  const { tool, tools: toolsOpt, interactive, specDir, noSkills = false, forceCards = false, platformOpts = null, refreshInstructions = false } = options;
+  const { tool, tools: toolsOpt, interactive, specDir, noSkills = false, forceCards = false, platformOpts = null, refreshInstructions = false, pruneRetired = false } = options;
   const version = getVersion();
   const resolvedSpecDir = specDir ? resolve(specDir) : null;
 
-  // 专用刷新路径（2026-12-24-agent-instructions-refresh）：`init --refresh-instructions` 只刷指引文件
-  // （AGENTS.md 节级合并 + CLAUDE.md 指针头版本），不触发 .sillyspec 初始化 / skills 复制 / 命令卡 /
-  // merge driver / .gitignore 等安装副作用——已 init 过的仓重跑零风险。
+  // 专用刷新路径（2026-12-24-agent-instructions-refresh；2026-12-24-instruction-capability-sync 扩为全入口）：
+  // `init --refresh-instructions` 走清单引擎 refreshInstructionAssets——AGENTS.md 节级合并 / CLAUDE.md 旧完整态
+  // 迁移 / skills 三态 / 命令卡 / 退役检测（--prune-retired 备份后删）；不触发 .sillyspec 初始化 / merge driver /
+  // .gitignore 等安装副作用——已 init 过的仓重跑零风险。tools = detectTools（在场工具目录即视为已安装）∪ 显式 --tool。
   if (refreshInstructions === true) {
     if (!existsSync(projectDir)) {
       console.error(`❌ [sillyspec] 目录不存在：${projectDir}`);
       process.exit(1);
     }
     console.log(`🔄 刷新 Agent 指引（SillySpec v${version}）：`);
-    injectAgentsInstructions(projectDir, { refreshInstructions: true });
-    injectClaudePointer(projectDir);
+    const requested = [...(Array.isArray(toolsOpt) && toolsOpt.length > 0 ? toolsOpt : []), ...(tool ? [tool] : [])];
+    for (const t of requested) {
+      if (!VALID_TOOLS.includes(t)) { console.error(`❌ 未知工具: ${t}（支持: ${VALID_TOOLS.join(', ')}）`); process.exit(1); }
+    }
+    const tools = [...new Set([...detectTools(projectDir), ...requested])];
+    const { refreshInstructionAssets } = await import('./instruction-assets.js');
+    const r = await refreshInstructionAssets({
+      projectDir, tools, pruneRetired, noSkills, force: forceCards, version,
+      copyDir: copyDirSync,
+      injectAgents: (dir, o) => injectAgentsInstructions(dir, o),
+      injectCommandCards,
+    });
+    printRefreshSummary(r);
     console.log(chalk.green(`  ✅ 指引刷新检查完成（v${version}）`));
     return;
   }

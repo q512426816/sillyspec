@@ -1,0 +1,45 @@
+// instruction-content.test.mjs — 指引内容面断言（2026-12-24-instruction-capability-sync task-06）
+// 防复潮：源头缺口（skills 零 micro）与「测试文件即升档」旧口径回到任一消费入口。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const PKG = resolve(import.meta.dirname, '..')
+const read = (rel) => readFileSync(join(PKG, rel), 'utf8')
+const OLD_ESCALATION = /风险信号\/测试文件\/越界/
+
+test('sillyspec-flow SKILL.md：description 含 micro 触发词，正文含 micro 选道段且钉「仅用户显式授权 / 禁止自行启用」，体积在压缩截断线内', () => {
+  const s = read('.claude/skills/sillyspec-flow/SKILL.md')
+  const desc = s.match(/^description:\s*(.+)$/m)?.[1] || ''
+  for (const kw of ['极简变更', '走 micro', '不用写三件文档']) assert.ok(desc.includes(kw), `description 应含触发词「${kw}」`)
+  assert.match(s, /^## micro 极简变更选道/mu, '应含 micro 选道段')
+  assert.ok(s.includes('flow start --micro'), '应给出 --micro 命令形态')
+  assert.ok(s.includes('仅用户显式授权') && s.includes('禁止 agent 自行启用'), '钉显式授权纪律')
+  assert.ok(Buffer.byteLength(s, 'utf8') <= 20_000, `SKILL.md ≤20000 字节压缩截断线（实际 ${Buffer.byteLength(s, 'utf8')}）`)
+})
+
+test('sillyspec-init SKILL.md：含「升级后刷新指引」段——--refresh-instructions / --prune-retired / --no-skills / --force-cards 作用 skills / 备份', () => {
+  const s = read('.claude/skills/sillyspec-init/SKILL.md')
+  assert.match(s, /升级后刷新指引/u)
+  for (const kw of ['init --refresh-instructions', '--prune-retired', '--no-skills', '--force-cards', '.bak-v']) assert.ok(s.includes(kw), `应含「${kw}」`)
+})
+
+test('升档口径：模板与命令卡不再出现「风险信号/测试文件/越界」并列即升档旧表述，改为测试弱化判定（D-005@v1）', () => {
+  for (const rel of ['templates/agents-instruction.md', 'assets/command-cards/flow.md']) {
+    const s = read(rel)
+    assert.ok(!OLD_ESCALATION.test(s), `${rel} 不应含旧口径「风险信号/测试文件/越界」`)
+    assert.ok(s.includes('测试弱化'), `${rel} 应含弱化口径`)
+    assert.ok(s.includes('同步修改既有断言不升档'), `${rel} 应明示同步修改断言不升档`)
+  }
+})
+
+test('模板与卡仍含 micro 选道行与 --micro 禁自启纪律；四文件不出现消费项目名（C7）', () => {
+  const files = ['.claude/skills/sillyspec-flow/SKILL.md', '.claude/skills/sillyspec-init/SKILL.md', 'templates/agents-instruction.md', 'assets/command-cards/flow.md']
+  for (const rel of files) {
+    const s = read(rel)
+    assert.ok(!/multi-agent-platform|qinyi/i.test(s), `${rel} 不应出现消费项目名 / 用户名`)
+  }
+  const tpl = read('templates/agents-instruction.md')
+  assert.ok(tpl.includes('--micro') && tpl.includes('禁止 agent 自行启用'), '模板 micro 行含纪律')
+})

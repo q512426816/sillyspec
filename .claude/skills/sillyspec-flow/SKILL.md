@@ -1,6 +1,6 @@
 ---
 name: sillyspec:flow
-description: 轻量变更（默认快道）——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
+description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」时走 micro 档（仅用户原话触发，禁止 agent 自行启用）。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
 ---
 
 ## 交互规范
@@ -14,6 +14,21 @@ description: 轻量变更（默认快道）——需求明确的小/中改动。
 - 代码已先写好需要收尾（倒推 B 模式）：`--input` 如实登记已做改动＋成功标准，不回头补流程装样子
 - 需求不清晰 → CLI 会在 flow start 处拦下给两选一（头脑风暴预段 / 确认输入已含决策）；或直接先走 `/sillyspec:brainstorm`，完成后 `flow start` 收编续跑（design 以头脑风暴版为准）
 - 大改动（跨模块取舍 / 需要 Wave 计划编排 / 设计期人机对抗）→ 不走本 skill，走完整流程（四阶段 brainstorm → plan → execute → archive）
+
+## micro 极简变更选道（仅用户显式授权）
+
+**触发判据**：用户原话含「极简变更 / 走 micro / micro / 不用写三件文档 / 不用写规格文档」类显式授权 **且** 需求明确（改什么、成功标准说得清）。**仅用户显式授权才带 `--micro`**（同 `--turbo` 纪律，禁止 agent 自行启用）；用户没说、只是改动小，仍走普通轻量变更。用户授权了却没带 `--micro` 时 CLI 会在 `flow start` 处提示——按提示改用 micro 重跑即可，不要忽略。
+
+```bash
+sillyspec flow start --micro --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文概括>；动机
+
+成功标准：
+- <可验证标准>"
+```
+
+两次调用收口：`flow start --micro` →（`--authorized "<用户原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名>`。只产 tasks.md（无三件规格文档），验证通过自动翻格（auto_ticked，`task tick` 对 micro 拒绝）。
+
+**自动升档 v3 并继承证据的判据**（升档后补 design 四节再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项、`--auto-name` 自动命名。
 
 ## 协议链与顺序纪律
 
@@ -74,21 +89,5 @@ CLI 亲自实测（测试面按变更动态推断——本变更测试 ∪ FR �
 - 轻量→完整转道是用户决策：征得用户同意后带 `--upgrade-thick` 重启；轻量变更实测失败自动升厚
 - 流程状态、断点要求、收尾动作以 CLI 输出为准，不要自行编造或跳过
 
-## micro 极简变更（`--micro`，2026-12-21-micro-spec-core）
-
-用户显式授权 `--micro` 时走极简模式（仅用户显式授权可用，同 `--turbo` 纪律，禁止 agent 自行启用）：
-- `sillyspec flow start --micro --change <名> --input "<标题；动机；成功标准…>"`（可选 `--scope <a,b>` / `--approach` / `--risk` / `--check <name>` / `--verify "<cmd>"` / `--authorized "<用户原话摘要>"` / `--auto-name`）——只产 tasks.md（无 proposal/requirements/design）；`--authorized` 零点击（approval.channel=user-instruction），否则 `flow approve --user-confirmed` 单击确认（channel=confirm）。
-- 干活 → `sillyspec flow done --change <名>`（第二次调用）：统一验证计划三源执行；通过后自动翻格 tasks.md（auto_ticked；`task tick` 对 micro 拒绝）；close-receipt 五节 + 验证证据表。
-- 冻结 diff 命中风险信号 / 测试文件 / 越界声明范围 / patch unavailable → 自动升档 v3（escalated_from_micro，继承证据）；补 design 四节后 `flow approve` 再收口。
-
 ## 用户指令
 $ARGUMENTS
-
-## 轻量道文档协议 v3（2026-12-18-thin-flow-doc-protocol）
-
-- 新变更默认 `doc_protocol: v3`；`--doc-protocol v2` 或 local.yaml `doc_protocol: v2` 可回退；v1/v2 存量校验零影响。
-- design：做法概述 + 风险自判表（4 维度「相关/不相关 + 依据」；四维全不相关可写单行「全部不相关：<依据>」）；相关维度按需展开，补答仅追加维度节。
-- requirements：FR 标题锚 + `- 行为规定：复用成功标准原文`（仅成功标准可判定时允许，含糊标准改写含强度词 MUST/必须/禁止/SHOULD 行为句）；测试绑定必填。
-- flow done 在 patch 后 review 前执行 `risk-recheck` 子步：按冻结 diff 信号复核展开集合；遗漏补答登记 `supplemented` 后失效前置子步（ledger 实测不重跑）并立即中止，下轮真正重验后收敛；`--accept-risk-gap "<理由>"` 仅豁免 risk-recheck 缺失并审计，不可越过审批/基线/补答范围/低确定性门；risk-recheck 与归档前置守卫按最新落盘状态判定；基线漂移清空 `spec_approved` 后，`flow approve` 以当前正文建立新基线（旧基线入 `spec_baseline_history`）。
-- 多任务引导：一次写全 tasks.md 任务队列、`[blocked-by: ...]`、`--with-tasks`；完成一格立即 `sillyspec task tick --change <名> --task task-NN`；tasks.md 始终是唯一进度源（不新增 JSONL）。
-- 引导与回退细节见 `assets/command-cards/flow.md` 与 `.claude/skills/sillyspec-flow/SKILL.md`。

@@ -67,7 +67,8 @@ test('T01：detectInstructionFreshness——落后 WARNING 带修复命令 / 当
     assert.equal(d.pass, false)
     assert.equal(d.severity, CHECK_SEVERITY.WARNING)
     assert.match(d.findings.join('\n'), /旧版完整态/)
-    assert.ok(d.safe_actions.some((a) => /迁移为 @AGENTS\.md 指针/.test(a.action) && a.risk === 'medium'), 'legacy-full 给迁移指引')
+    assert.ok(d.safe_actions.some((a) => /sillyspec init --refresh-instructions/.test(a.action) && /自动迁移/.test(a.action) && a.risk === 'low'), 'legacy-full 由 refresh 自动迁移（D-003@v2，取代手动迁移指引）')
+    assert.ok(!d.safe_actions.some((a) => /迁移为 @AGENTS\.md 指针：备份后/.test(a.action)), '不再给手动迁移步骤')
   } finally { rmSync(legacy, { recursive: true, force: true }) }
 
   // 无标记用户自有指引：不算落后（PASSED），findings 提示

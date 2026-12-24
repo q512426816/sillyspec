@@ -188,7 +188,8 @@ SillySpec CLI — 规范驱动开发工具包
   --spec-dir <path>   指定规范目录（默认 <项目目录>/.sillyspec）
   --tool <name>       指定工具（init 用）
   --no-skills         init：跳过 skills 复制段
-  --refresh-instructions  init：只刷新 Agent 指引（AGENTS.md 节级合并 + 自动备份；不触发安装流程）
+  --refresh-instructions  init：只刷新 Agent 指引（全入口：AGENTS.md 节级合并 / CLAUDE.md 旧完整态迁移 / skills / 命令卡；自动备份；不触发安装流程）
+  --prune-retired        init 配合 --refresh-instructions：包内已不存在的受管 skill 目录 / 命令卡先备份再删除（默认只报告）
   --interactive, -i   交互式引导
   --version, -v       查看版本
 
@@ -361,6 +362,8 @@ async function main() {
   let noSkills = false;
   // init 专属：--refresh-instructions 只刷新 Agent 指引文件（2026-12-24-agent-instructions-refresh）
   let refreshInstructions = false;
+  // init 专属：--prune-retired 配合 refresh 把退役受管件备份后删除（2026-12-24-instruction-capability-sync，D-006@v1）
+  let pruneRetired = false;
   // 平台模式 flag（init 落平台指针用；非 init 命令时忽略——runCommand 自行解析 filteredArgs）
   let platformWorkspaceId = null;
   let platformRuntimeRoot = null;
@@ -396,6 +399,9 @@ async function main() {
     } else if (args[i] === '--refresh-instructions') {
       // init 专属：只刷新 Agent 指引文件（专用路径，不走安装流程）
       refreshInstructions = true;
+    } else if (args[i] === '--prune-retired') {
+      // init 专属：退役受管件备份后删除（吞进变量，不透传 filteredArgs；键名 pruneRetired 跨任务钉死）
+      pruneRetired = true;
     } else if (args[i] === '--workspace-id' && args[i + 1] && !args[i + 1].startsWith('--')) {
       // 平台模式专属 flag（init 落平台指针用；--runtime-root/--scan-run-id 保持在
       // filteredArgs 由 runCommand 解析，init 侧只需要 workspaceId 作为平台信号 + runtimeRoot）
@@ -588,6 +594,19 @@ async function main() {
     dir = uninitGate.anchor;
   }
 
+  // ── 指引新鲜度全局提示（2026-12-24-instruction-capability-sync，D-012@v1）──
+  // 非 init 命令在 dir 完成 cwd/worktree 锚定后、分发前：指引落后（AGENTS.md 旧版 / CLAUDE.md 旧完整态 /
+  // skills 无锚或旧版 / 命令卡旧版）→ stderr 恰一行指向刷新命令——发现点从 flow start 单点前移到每条命令。
+  // --out-file 模式整体静默：其收集器接管 stdout/stderr，催修行会混入平台消费产物。任何异常吞掉不阻断。
+  if (command !== 'init' && !outFileRedirect) {
+    try {
+      const { instructionFreshnessHint } = await import('./instruction-freshness.js');
+      const { getVersion: _gv } = await import('./version.js');
+      const _hint = instructionFreshnessHint(dir, { currentVersion: _gv() });
+      if (_hint) console.error(_hint);
+    } catch { /* 提示面不阻断命令 */ }
+  }
+
   // ── session-pin 写入白名单（2026-12-18-shared-repo-change-ownership task-04 / FR-03 / D-003@v4）──
   // 仅「变更写入类命令」把本会话最近操作的变更写入 session-pin（PreToolUse 钩子据此绑定 claim.change，
   // resolver 仅在 change 绑定成立或唯一声明者时认领）；只读查询（status / progress show / flow status|diff /
@@ -607,7 +626,7 @@ async function main() {
 
   switch (command) {
     case 'init':
-      await (await import('./init.js')).cmdInit(dir, { tool, tools: toolValues.length > 0 ? toolValues : null, interactive, specDir, noSkills, forceCards, refreshInstructions, platformOpts: (platformWorkspaceId || platformRuntimeRoot) ? { workspaceId: platformWorkspaceId, runtimeRoot: platformRuntimeRoot } : null });
+      await (await import('./init.js')).cmdInit(dir, { tool, tools: toolValues.length > 0 ? toolValues : null, interactive, specDir, noSkills, forceCards, refreshInstructions, pruneRetired, platformOpts: (platformWorkspaceId || platformRuntimeRoot) ? { workspaceId: platformWorkspaceId, runtimeRoot: platformRuntimeRoot } : null });
       break;
     case 'setup':
       const setupList = filteredArgs.includes('--list') || filteredArgs.includes('-l');

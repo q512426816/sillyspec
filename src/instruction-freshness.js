@@ -1,87 +1,158 @@
 /**
- * instruction-freshness.js — Agent 指引（AGENTS.md / CLAUDE.md）版本新鲜度与节级合并
- * （2026-12-24-agent-instructions-refresh）。
+ * instruction-freshness.js — Agent 指引新鲜度（只读）与节级合并（2026-12-24-agent-instructions-refresh；
+ * 2026-12-24-instruction-capability-sync 扩展为按清单逐入口）。
  *
  * 背景：指引只在 `sillyspec init` 时写入；npm 升级后既无发现点（无 update 命令、doctor 不查版本落后、
  * 日常命令不比对），init 对完整态异版本又只提示「删文件重跑」（会丢仓特定节）——消费仓 AGENTS.md 停在
  * 旧版，用户原话「走极简变更」时 Agent 看不到 micro 选道行。
  *
- * 本模块是 Layer 0 叶模块（仅 fs/path + version.js）：
+ * 本模块是 Layer 0 叶模块（fs/path + instruction-assets.js 常量；写盘归 init.js / instruction-assets.js writer）：
  *   - parseInstructionState：头注释三态（managed 追加态 / full 完整态 / unmarked 无标记）+ @AGENTS.md 指针识别
- *   - checkInstructionFreshness：逐文件 state ∈ missing | current | outdated | unmarked | legacy-full
- *   - splitInstructionSections：按行首 `## ` 切节，``` / ~~~ 围栏内不切
- *   - mergeInstructionSections：节级合并——与新模板同名的节取新模板，标题不在新模板的节（仓特定节）
- *     与去头/去同名一级标题后的散文 preamble 原样保留、追加在新模板之后
- *   - instructionFreshnessHint：AGENTS.md 版本落后时的一行提示文案（flow start 入口），否则 null
- * 写盘 / 备份 / 版本升级由 init.js 负责（本模块纯读纯算）。
+ *   - checkInstructionFreshness({ deep })：按清单逐入口判定——AGENTS.md 版本头 / CLAUDE.md 指针态（独占行判定，先判
+ *     指针态再判版本，D-003@v2）/ 各在场落点 skills 的 SKILL.md 锚（无锚 unanchored / 版本≠当前 outdated /
+ *     深档 sha≠锚 modified）/ 带锚卡版本。浅档只比锚版本（全局钩子用）；深档同 writer 一样 sha 先行
+ *     （手改优先于 outdated，D-012@v1）。outdated 谓词 = outdated ∪ unanchored ∪ legacy-full；modified 归 doctor。
+ *   - mergeInstructionSections：节级合并（与新模板同名的节取新模板，仓特定节与散文原样保留追加）——零变化
+ *   - instructionFreshnessHint：全局命令入口提示（2026-12-24-instruction-capability-sync 起：多入口摘要，stderr 一行）
+ *   - microAuthorizationHint：flow start 防呆——用户原话含 micro 授权信号但未带 --micro 时提示（不自动启用）
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { getVersion } from './version.js'
+import { INSTRUCTION_TARGETS, BAK_EXCLUDE_RE, SKILL_PREFIX, SKILL_ANCHOR_RE, CARD_ANCHOR_RE, POINTER_LINE_RE, skillTreeSha, splitInstructionSections, listInstructionAssets } from './instruction-assets.js'
+
+export { splitInstructionSections } from './instruction-assets.js'
 
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
-
 const REFRESH_CMD = 'sillyspec init --refresh-instructions'
+const MICRO_SIGNAL_RE = /极简变更|走\s*micro|不用写三件文档/
 
-/** 头注释版本与形态：`<!-- SillySpec v<X>`；带 `START` 为追加态受管段；`@AGENTS.md` 为 CLAUDE.md 指针。 */
+/** 头注释版本与形态：`<!-- SillySpec v<X>`；带 `START` 为追加态受管段；`@AGENTS.md` 为 CLAUDE.md 指针（独占行）。 */
 export function parseInstructionState(text) {
   const t = String(text || '')
   const m = /<!-- SillySpec v(\S+)/.exec(t)
-  const claudePointer = /@AGENTS\.md/.test(t)
+  const claudePointer = POINTER_LINE_RE.test(t)
   if (!m) return { present: true, version: null, mode: 'unmarked', claudePointer }
   const managed = /<!-- SillySpec v\S+\s+START/.test(t)
   return { present: true, version: m[1], mode: managed ? 'managed' : 'full', claudePointer }
 }
 
+const canonicalCard = (raw) => raw.replace(/\r\n/g, '\n').replace(/\s+$/, '') + '\n'
+
 /**
- * 指引新鲜度（只读）：AGENTS.md / CLAUDE.md 逐文件判定。
- * legacy-full = CLAUDE.md 完整态且无 `@AGENTS.md` 导入（Claude Code 读不到 AGENTS.md；init 不自动迁移）。
- * @param {{ projectDir: string, currentVersion: string, files?: string[] }} opts
- * @returns {{ entries: Array<{ file: string, exists: boolean, state: string, mode?: string, existingVersion: string|null, currentVersion: string }>, outdated: boolean }}
+ * 指引新鲜度（只读）：按清单逐入口判定（AGENTS.md / CLAUDE.md / 各在场落点 skills / 带锚卡）。
+ * legacy-full = CLAUDE.md 有版本标记但无独占行 `@AGENTS.md`（不论版本是否等于当前）。
+ * @param {{ projectDir: string, currentVersion: string, files?: string[], deep?: boolean }} opts
+ * @returns {{ entries: Array<{ file: string, kind: string, tool?: string, exists: boolean, state: string, mode?: string, existingVersion: string|null, currentVersion: string }>, outdated: boolean, summary: string }}
  */
-export function checkInstructionFreshness({ projectDir, currentVersion, files = INSTRUCTION_FILES } = {}) {
+export function checkInstructionFreshness({ projectDir, currentVersion, files = INSTRUCTION_FILES, deep = false } = {}) {
   const entries = []
   for (const f of files || []) {
     const abs = join(projectDir, f)
-    if (!existsSync(abs)) { entries.push({ file: f, exists: false, state: 'missing', existingVersion: null, currentVersion }); continue }
+    const kind = f === 'AGENTS.md' ? 'instruction' : 'pointer'
+    if (!existsSync(abs)) { entries.push({ file: f, kind, exists: false, state: 'missing', existingVersion: null, currentVersion }); continue }
     let text
-    try { text = readFileSync(abs, 'utf8') } catch { entries.push({ file: f, exists: true, state: 'unreadable', existingVersion: null, currentVersion }); continue }
+    try { text = readFileSync(abs, 'utf8') } catch { entries.push({ file: f, kind, exists: true, state: 'unreadable', existingVersion: null, currentVersion }); continue }
     const st = parseInstructionState(text)
     let state
     if (st.version === null) state = 'unmarked'
-    else if (st.version === currentVersion) state = 'current'
     else if (f === 'CLAUDE.md' && !st.claudePointer) state = 'legacy-full'
-    else state = 'outdated'
-    entries.push({ file: f, exists: true, state, mode: st.mode, existingVersion: st.version, currentVersion })
+    else state = st.version === currentVersion ? 'current' : 'outdated'
+    entries.push({ file: f, kind, exists: true, state, mode: st.mode, existingVersion: st.version, currentVersion })
   }
-  return { entries, outdated: entries.some((e) => e.state === 'outdated' || e.state === 'legacy-full') }
+  // skills：各在场落点目录下的 sillyspec-*（跳过 .bak-v；只判包内清单内的受管名——退役件归退役检测报告，
+  // 不算过期，否则刷新到当前版本后退役件仍触发催促提示永不消音）
+  let managedSkillNames = null
+  let managedCardNames = null
+  try {
+    const assets = listInstructionAssets()
+    managedSkillNames = new Set(assets.filter((a) => a.kind === 'skill').map((a) => a.name))
+    managedCardNames = new Set(assets.filter((a) => a.kind === 'card').map((a) => a.name))
+  } catch { /* 清单不可读 → 不按名过滤（保守全判） */ }
+  for (const [tool, relDir] of Object.entries(INSTRUCTION_TARGETS.skill)) {
+    const dir = join(projectDir, relDir)
+    if (!existsSync(dir)) continue
+    for (const d of readdirSync(dir, { withFileTypes: true })) {
+      if (!d.isDirectory() || !d.name.startsWith(SKILL_PREFIX) || BAK_EXCLUDE_RE.test(d.name)) continue
+      if (managedSkillNames && !managedSkillNames.has(d.name)) continue
+      const rel = `${relDir}/${d.name}/SKILL.md`
+      const skillDir = join(dir, d.name)
+      const skillMd = join(skillDir, 'SKILL.md')
+      if (!existsSync(skillMd)) { entries.push({ file: rel, kind: 'skill', tool, exists: false, state: 'missing', existingVersion: null, currentVersion }); continue }
+      const m = SKILL_ANCHOR_RE.exec(readFileSync(skillMd, 'utf8').replace(/\r\n/g, '\n'))
+      let state
+      if (!m) state = 'unanchored'
+      else if (deep) state = skillTreeSha(skillDir).sha !== m[2] ? 'modified' : (m[1] === currentVersion ? 'current' : 'outdated')
+      else state = m[1] === currentVersion ? 'current' : 'outdated'
+      entries.push({ file: rel, kind: 'skill', tool, exists: true, state, existingVersion: m ? m[1] : null, currentVersion })
+    }
+  }
+  // cards：各在场落点目录下带锚卡（无锚外来卡不受管，不判）
+  for (const [tool, relDir] of Object.entries(INSTRUCTION_TARGETS.card)) {
+    const dir = join(projectDir, relDir)
+    if (!existsSync(dir)) continue
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.md') || BAK_EXCLUDE_RE.test(f)) continue
+      if (managedCardNames && !managedCardNames.has(f.replace(/\.md$/, ''))) continue
+      let text
+      try { text = readFileSync(join(dir, f), 'utf8') } catch { continue }
+      const m = CARD_ANCHOR_RE.exec(text)
+      if (!m) continue
+      let state = m[1] === currentVersion ? 'current' : 'outdated'
+      if (deep && state === 'current' && createHash('sha256').update(canonicalCard(text.slice(0, m.index)), 'utf8').digest('hex') !== m[2]) state = 'modified'
+      entries.push({ file: `${relDir}/${f}`, kind: 'card', tool, exists: true, state, existingVersion: m[1], currentVersion })
+    }
+  }
+  const outdated = entries.some((e) => e.state === 'outdated' || e.state === 'unanchored' || e.state === 'legacy-full')
+  return { entries, outdated, summary: summarizeFreshness(entries, currentVersion) }
+}
+
+function summarizeFreshness(entries, currentVersion) {
+  const pick = (k) => entries.filter((e) => e.kind === k)
+  const instr = pick('instruction').find((e) => e.exists)
+  const parts = []
+  if (instr && instr.state === 'outdated') parts.push(`AGENTS.md v${instr.existingVersion}`)
+  if (instr && instr.state === 'unmarked') parts.push('AGENTS.md 无版本标记')
+  const legacy = pick('pointer').find((e) => e.state === 'legacy-full')
+  if (legacy) parts.push(`CLAUDE.md 旧完整态 v${legacy.existingVersion}`)
+  const skills = pick('skill')
+  const unanchored = skills.filter((e) => e.state === 'unanchored').length
+  const sOutdated = skills.filter((e) => e.state === 'outdated').length
+  if (unanchored) parts.push(`skills ${unanchored} 个无版本锚`)
+  if (sOutdated) parts.push(`skills ${sOutdated} 个旧版`)
+  const cOutdated = pick('card').filter((e) => e.state === 'outdated').length
+  if (cOutdated) parts.push(`命令卡 ${cOutdated} 个旧版`)
+  return parts.length ? `（当前 CLI v${currentVersion}）：${parts.join('、')}` : ''
 }
 
 /**
- * 按行首 `## ` 切节（CRLF 归一 LF；``` / ~~~ 围栏内的行不参与切分——仓特定节内代码块里的 `## ` 不是节）。
- * 一级标题 `# ` 与头部注释归 preamble。
- * @returns {{ preamble: string[], sections: Array<{ heading: string, body: string[] }> }}
+ * 全局命令入口提示（只读、fail-safe 由调用方兜底）：任一入口 outdated ∪ unanchored ∪ legacy-full → 恰一行文案；
+ * 否则 null。浅档只比锚版本（每 skill 读 1 个 SKILL.md）。
+ * @param {string} projectDir
+ * @param {{ currentVersion?: string }} [opts] 缺省取当前包版本
+ * @returns {string|null}
  */
-export function splitInstructionSections(text) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
-  const preamble = []
-  const sections = []
-  let cur = null
-  let fence = null
-  const sink = () => (cur ? cur.body : preamble)
-  for (const line of lines) {
-    const fm = /^\s*(`{3,}|~{3,})/.exec(line)
-    if (fence) {
-      sink().push(line)
-      if (fm && fm[1][0] === fence[0] && fm[1].length >= fence.length) fence = null
-      continue
-    }
-    if (fm) { fence = fm[1]; sink().push(line); continue }
-    const hm = /^## (.+?)\s*$/.exec(line)
-    if (hm) { cur = { heading: hm[1], body: [] }; sections.push(cur); continue }
-    sink().push(line)
+export function instructionFreshnessHint(projectDir, { currentVersion = null } = {}) {
+  try {
+    const version = currentVersion || getVersion()
+    const r = checkInstructionFreshness({ projectDir, currentVersion: version, deep: false })
+    if (!r.outdated) return null
+    return `⚠️ [sillyspec] 本仓指引落后于 CLI v${version}${r.summary}——可能缺少新版指引能力（如 micro 极简变更选道）；运行 ${REFRESH_CMD} 刷新（全入口：AGENTS.md / CLAUDE.md / skills / 命令卡；自动备份，仓特定节与手改保留）`
+  } catch {
+    return null
   }
-  return { preamble, sections }
+}
+
+/**
+ * flow start 防呆（D-004@v1）：用户原话含 micro 授权信号但未带 --micro → 一行提示；仅提示、不自动启用、不阻断。
+ * @param {string} input
+ * @param {{ micro?: boolean }} [opts]
+ * @returns {string|null}
+ */
+export function microAuthorizationHint(input, { micro = false } = {}) {
+  if (micro || !input || !MICRO_SIGNAL_RE.test(String(input))) return null
+  return '⚠️ [sillyspec] --input 含 micro 授权信号（「极简变更 / 走 micro / 不用写三件文档」）但未带 --micro：若用户已显式授权极简变更，可改用 flow start --micro 重跑；禁止自行替用户启用。'
 }
 
 /**
@@ -117,23 +188,4 @@ export function mergeInstructionSections({ currentText, templateText, header } =
   return { text, keptSections: kept.map((s) => s.heading), replacedSections: replaced.map((s) => s.heading) }
 }
 
-/**
- * flow start 入口提示（只读、fail-safe 由调用方兜底）：AGENTS.md 版本落后于 CLI → 恰一行文案；其余 → null。
- * 只看 AGENTS.md（跨工具通用指引源）；CLAUDE.md 口径归 doctor 维度。
- * @param {string} projectDir
- * @param {{ currentVersion?: string }} [opts] 缺省取当前包版本
- * @returns {string|null}
- */
-export function instructionFreshnessHint(projectDir, { currentVersion = null } = {}) {
-  try {
-    const version = currentVersion || getVersion()
-    const r = checkInstructionFreshness({ projectDir, currentVersion: version, files: ['AGENTS.md'] })
-    const e = r.entries[0]
-    if (!e || e.state !== 'outdated') return null
-    return `⚠️ [sillyspec] 本仓 AGENTS.md 指引头版本 v${e.existingVersion}（当前 CLI v${version}）：可能缺少新版指引能力（如 micro 极简变更选道）——运行 ${REFRESH_CMD} 刷新（自动备份；模板同名节以新版为准，仓特定节保留）`
-  } catch {
-    return null
-  }
-}
-
-export default { parseInstructionState, checkInstructionFreshness, splitInstructionSections, mergeInstructionSections, instructionFreshnessHint }
+export default { parseInstructionState, checkInstructionFreshness, instructionFreshnessHint, microAuthorizationHint, mergeInstructionSections }

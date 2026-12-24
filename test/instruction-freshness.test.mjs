@@ -135,3 +135,75 @@ test('T03：checkInstructionFreshness 五态 + instructionFreshnessHint 落后�
   const h0 = fr.instructionFreshnessHint(dir)
   assert.ok(h0 === null || h0.includes('sillyspec init --refresh-instructions'), '缺省版本取当前包版本不抛')
 })
+
+// ───────────── 2026-12-24-instruction-capability-sync：按清单逐入口 / 两档深度 / 独占行 / micro 防呆 ─────────────
+import { formatSkillAnchor, skillTreeSha } from '../src/instruction-assets.js'
+
+const mkSkill = (dir, name, body, anchor = null) => { mkdirSync(join(dir, '.claude', 'skills', name), { recursive: true }); writeFileSync(join(dir, '.claude', 'skills', name, 'SKILL.md'), body + (anchor ? '\n' + anchor : '') + '\n') }
+const cardWithAnchor = (dir, f, body, ver, sha) => { mkdirSync(join(dir, '.claude', 'commands', 'sillyspec'), { recursive: true }); writeFileSync(join(dir, '.claude', 'commands', 'sillyspec', f), body + `<!-- sillyspec-card: v${ver} sha256=${sha} -->\n`) }
+
+test('T04：skills 入口三态——无锚 unanchored / 旧版 outdated / 当前 current；.bak-v 目录与无锚外来卡不判；hint 摘要多入口', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fr-skills-'))
+  try {
+    writeFileSync(join(dir, 'AGENTS.md'), '<!-- SillySpec v4.0.1 — x -->\n# Agent 指引\n')
+    mkSkill(dir, 'sillyspec-flow', 'a\n')                                             // 无锚 → unanchored
+    mkSkill(dir, 'sillyspec-doctor', 'b\n', formatSkillAnchor('3.0.0', 'b'.repeat(64), 1)) // 旧版 → outdated（浅档不验 sha）
+    mkSkill(dir, 'sillyspec-status', 'c\n', formatSkillAnchor('4.0.1', 'c'.repeat(64), 1)) // 当前 → current
+    mkSkill(dir, 'sillyspec-status.bak-v4.0.0-20260101-000000-1', 'bak\n')               // 备份目录不判
+    mkdirSync(join(dir, '.claude', 'commands', 'sillyspec'), { recursive: true })
+    writeFileSync(join(dir, '.claude', 'commands', 'sillyspec', 'foreign.md'), 'no anchor\n') // 无锚外来卡不判
+    cardWithAnchor(dir, 'flow.md', 'card\n', '3.0.0', 'd'.repeat(64))                 // 旧版卡 → outdated
+    const r = fr.checkInstructionFreshness({ projectDir: dir, currentVersion: '4.0.1' })
+    const by = (f) => r.entries.find((e) => e.file === f)
+    assert.equal(by('AGENTS.md').state, 'current')
+    assert.equal(by('.claude/skills/sillyspec-flow/SKILL.md').state, 'unanchored')
+    assert.equal(by('.claude/skills/sillyspec-doctor/SKILL.md').state, 'outdated')
+    assert.equal(by('.claude/skills/sillyspec-status/SKILL.md').state, 'current')
+    assert.equal(by('.claude/commands/sillyspec/flow.md').state, 'outdated')
+    assert.ok(!r.entries.some((e) => e.file.includes('.bak-v')), '备份目录不入选')
+    assert.ok(!r.entries.some((e) => e.file.includes('foreign')), '无锚外来卡不入选')
+    assert.equal(r.outdated, true)
+    assert.match(r.summary, /skills 1 个无版本锚、skills 1 个旧版、命令卡 1 个旧版/)
+    const h = fr.instructionFreshnessHint(dir, { currentVersion: '4.0.1' })
+    assert.ok(h && h.split('\n').length === 1 && /refresh-instructions/.test(h) && /skills 1 个无版本锚/.test(h), 'hint 恰一行含多入口摘要')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('T05：深档 sha 先行——锚版本当前但正文改 → modified（不算过期）；锚版本旧但正文完好 → outdated；浅档不读 sha', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fr-deep-'))
+  try {
+    writeFileSync(join(dir, 'AGENTS.md'), '<!-- SillySpec v4.0.1 — x -->\n# Agent 指引\n')
+    mkSkill(dir, 'sillyspec-flow', 'original\n', formatSkillAnchor('4.0.1', 'e'.repeat(64), 1)) // 锚 sha 与正文不符（伪手改）
+    mkSkill(dir, 'sillyspec-doctor', 'b\n')                                                     // 先无锚，算真实聚合 sha 再写旧版锚
+    const shaB = skillTreeSha(join(dir, '.claude', 'skills', 'sillyspec-doctor')).sha
+    mkSkill(dir, 'sillyspec-doctor', 'b\n', formatSkillAnchor('3.0.0', shaB, 1))                 // 完好旧版
+    const shallow = fr.checkInstructionFreshness({ projectDir: dir, currentVersion: '4.0.1', deep: false })
+    assert.equal(shallow.entries.find((e) => e.file === '.claude/skills/sillyspec-flow/SKILL.md').state, 'current', '浅档只比版本')
+    const deep = fr.checkInstructionFreshness({ projectDir: dir, currentVersion: '4.0.1', deep: true })
+    assert.equal(deep.entries.find((e) => e.file === '.claude/skills/sillyspec-flow/SKILL.md').state, 'modified', '深档 sha 不符 → modified（手改优先于过期）')
+    assert.equal(deep.entries.find((e) => e.file === '.claude/skills/sillyspec-doctor/SKILL.md').state, 'outdated', '完好旧版 → outdated')
+    assert.equal(deep.outdated, true)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('T06：CLAUDE.md 散文提及 @AGENTS.md 不是指针态——版本等于当前仍判 legacy-full；独占行才是指针态', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fr-pointer-'))
+  try {
+    writeFileSync(join(dir, 'CLAUDE.md'), '<!-- SillySpec v4.0.1 — 旧版完整态 -->\n# Claude Code 指引\n\n本仓曾用 @AGENTS.md 导入。\n')
+    const r = fr.checkInstructionFreshness({ projectDir: dir, currentVersion: '4.0.1' })
+    assert.equal(r.entries.find((e) => e.file === 'CLAUDE.md').state, 'legacy-full', '版本等于当前也应 legacy-full（先判指针态）')
+    assert.equal(r.outdated, true)
+    writeFileSync(join(dir, 'CLAUDE.md'), '<!-- SillySpec v4.0.1 — 指针 -->\n\n@AGENTS.md\n')
+    assert.equal(fr.checkInstructionFreshness({ projectDir: dir, currentVersion: '4.0.1' }).entries.find((e) => e.file === 'CLAUDE.md').state, 'current')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('T07：microAuthorizationHint——命中授权信号且未带 --micro 给一行；带了 / 未命中 / 空输入为 null', () => {
+  const hit = fr.microAuthorizationHint('走极简变更：把这个文案改了', { micro: false })
+  assert.ok(hit && hit.includes('flow start --micro') && hit.includes('禁止自行'), '提示含改用命令与纪律')
+  assert.equal(fr.microAuthorizationHint('走极简变更：把这个文案改了', { micro: true }), null, '已带 --micro 不提示')
+  assert.equal(fr.microAuthorizationHint('直接改个小 bug', { micro: false }), null)
+  assert.equal(fr.microAuthorizationHint('', { micro: false }), null)
+  assert.ok(fr.microAuthorizationHint('不用写三件文档，直接上', {}), '「不用写三件文档」触发')
+  assert.ok(fr.microAuthorizationHint('这个走 micro 就行', {}), '「走 micro」触发')
+})

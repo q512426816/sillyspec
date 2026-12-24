@@ -1225,14 +1225,14 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   const cfg = readFlowConfig(specBase)
-  // 指引版本落后提示（2026-12-24-agent-instructions-refresh）：AGENTS.md 停在旧版时 Agent 看不到新版选道
-  // 能力（如 micro 极简变更）——选道入口打且只打一行提示指向刷新命令；只读 fail-safe，异常吞掉不阻断；
-  // 走 stderr 不污染 --json 的 stdout。
+  // 指引新鲜度提示已迁至全局命令入口（src/index.js main，2026-12-24-instruction-capability-sync D-012@v1）——
+  // 此处不再单点输出 AGENTS.md 落后提示，防双提示。
+  // micro 授权信号防呆（D-004@v1）：用户原话含显式授权信号但未带 --micro → stderr 恰一行提示；
+  // 仅提示、不自动启用、不阻断（禁止 agent 自行启用 --micro 的纪律不变）。
   try {
-    const { instructionFreshnessHint } = await import('./instruction-freshness.js')
-    const { getVersion } = await import('./version.js')
-    const _hint = instructionFreshnessHint(cwd, { currentVersion: getVersion() })
-    if (_hint) console.warn(_hint)
+    const { microAuthorizationHint } = await import('./instruction-freshness.js')
+    const _mh = microAuthorizationHint(input, { micro })
+    if (_mh) console.error(_mh)
   } catch { /* 提示面不阻断选道 */ }
   if (docProtocolFlag != null && !['v3', 'v2'].includes(docProtocolFlag)) {
     console.error(`❌ --doc-protocol 取值非法：${docProtocolFlag}（合法：v3|v2）`)
