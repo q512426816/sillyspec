@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
-import { evaluateMicroEscalation, escalateToV3 } from '../src/flow-micro.js'
+import { evaluateMicroEscalation, escalateToV3, classifyTestFileEdits } from '../src/flow-micro.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
 import { DECLARATION_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
@@ -147,4 +147,78 @@ test('MICRO_CONTRACT_RE / MICRO_PERMISSION_RE：内部 type/function 声明不�
     assert.equal(MICRO_PERMISSION_RE.test(s), true, `权限原语应命中：${s}`)
   }
   assert.equal(PERMISSION_RE.test('+const role = useRole()'), true, '原 PERMISSION_RE 常量与行为不变（risk-recheck 消费面）')
+})
+
+// ── 2026-12-24-micro-escalation-governance：测试文件策略 + 收窄信号接入 ──
+/** git diff 段构造器（-U0 形态）。 */
+const segMod = (p, body) => `diff --git a/${p} b/${p}\nindex 1111111..2222222 100644\n--- a/${p}\n+++ b/${p}\n${body}`
+const segAdd = (p, body) => `diff --git a/${p} b/${p}\nnew file mode 100644\nindex 0000000..2222222\n--- /dev/null\n+++ b/${p}\n${body}`
+const segDel = (p, body) => `diff --git a/${p} b/${p}\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/${p}\n+++ /dev/null\n${body}`
+const segRen = (o, n, body) => `diff --git a/${o} b/${n}\nsimilarity index 90%\nrename from ${o}\nrename to ${n}\nindex 1111111..2222222 100644\n--- a/${o}\n+++ b/${n}\n${body}`
+const T = 'src/__tests__/card.test.tsx'
+const BIZ = 'src/components/card.tsx'
+
+test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例净减 / 断言净减 / skip-only-todo-xfail 标记升档；新增 / 删除 / 重命名 / 不可切分保守升档', () => {
+  // 无弱化：同步断言值 + 新增一个用例
+  const ok = classifyTestFileEdits({ files: [T], patchText: segMod(T, '@@ -10 +10 @@\n-  expect(x).toBe(1)\n+  expect(x).toBe(2)\n@@ -20,0 +21 @@\n+  it("renders new", () => {})\n') })
+  assert.equal(ok.escalate, false)
+  assert.deepEqual(ok.clearedFiles, [T])
+  assert.ok(ok.checkedSignals.includes(`test_edit_checked:${T}`))
+  // 用例净减
+  const fewerCases = classifyTestFileEdits({ files: [T], patchText: segMod(T, '@@ -20 +19,0 @@\n-  it("old", () => {})\n') })
+  assert.equal(fewerCases.escalate, true)
+  assert.ok(fewerCases.checkedSignals.some((s) => s.startsWith(`test_file:weakened:${T}:`) && s.includes('cases-net-decrease')))
+  // 断言净减（删 2 加 1）
+  const fewerAsserts = classifyTestFileEdits({ files: [T], patchText: segMod(T, '@@ -10,2 +10 @@\n-  expect(a).toBe(1)\n-  expect(b).toBe(2)\n+  expect(a).toBe(1)\n') })
+  assert.equal(fewerAsserts.escalate, true)
+  assert.ok(fewerAsserts.checkedSignals.some((s) => s.includes('asserts-net-decrease')))
+  // 标记（+ 行）
+  for (const marker of ['+  it.skip("x", () => {})', '+  test.only("x", () => {})', '+  it.todo("x")', '+  it.fails("x", () => {})', '+@pytest.mark.skip(reason="x")', '+def test_y():', '+xit("x", () => {})']) {
+    const m = classifyTestFileEdits({ files: [T], patchText: segMod(T, `@@ -20,0 +21 @@\n${marker}\n`) })
+    if (marker === '+def test_y():') { assert.equal(m.escalate, false, `新增 python 用例不是弱化：${marker}`); continue }
+    assert.equal(m.escalate, true, `弱化标记应升档：${marker}`)
+  }
+  // 新增 / 删除 / 重命名测试文件 → 升档
+  assert.equal(classifyTestFileEdits({ files: ['test/new.test.mjs'], patchText: segAdd('test/new.test.mjs', '@@ -0,0 +1 @@\n+test("a", () => {})\n') }).escalate, true)
+  assert.equal(classifyTestFileEdits({ files: ['test/old.test.mjs'], patchText: segDel('test/old.test.mjs', '@@ -1 +0,0 @@\n-test("a", () => {})\n') }).escalate, true)
+  assert.equal(classifyTestFileEdits({ files: ['test/renamed.test.mjs'], patchText: segRen('test/orig.test.mjs', 'test/renamed.test.mjs', '@@ -1 +1 @@\n-test("a", () => {})\n+test("a2", () => {})\n') }).escalate, true)
+  // 不可切分（无 diff --git 头）→ 保守升档
+  assert.equal(classifyTestFileEdits({ files: [T], patchText: '+const x = 1\n' }).escalate, true)
+  // 段缺失（清单含测试路径但 patch 无该段）→ 保守升档
+  assert.equal(classifyTestFileEdits({ files: [T], patchText: segMod('src/other.tsx', '+x\n') }).escalate, true)
+  // 无测试文件 → 不升档、零留痕
+  const none = classifyTestFileEdits({ files: [BIZ], patchText: segMod(BIZ, '+x\n') })
+  assert.equal(none.escalate, false)
+  assert.deepEqual(none.checkedSignals, [])
+})
+
+test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测试断言 + 组件内新增 type/function 不升档；export 声明仍升档；放行测试文件的行不进内容信号', () => {
+  // 2026-12-23-micro-card-verify-status-color 真实 patch 形态：业务文件新增内部 type/function + 测试同步断言
+  const biz = segMod(BIZ, '@@ -1,0 +2,3 @@\n+type VerifyTone = "passed" | "failed" | "skipped";\n+function verifyOutcome(x) { return x }\n+function OutcomeBadge() { return null }\n')
+  const tst = segMod(T, '@@ -10 +10 @@\n-  expect(tone).toBe("x")\n+  expect(tone).toBe("passed")\n')
+  const scope = [BIZ, T]
+  const ok = evaluateMicroEscalation({ patchText: biz + tst, frozenFiles: [BIZ, T], scope })
+  assert.equal(ok.escalate, false, `真实形态应留在 micro：${JSON.stringify(ok.reasons)}`)
+  assert.ok(ok.checkedSignals.includes(`test_edit_checked:${T}`))
+  assert.ok(ok.checkedSignals.includes('DECLARATION_RE:micro-narrow'), '内容信号标注 micro 收窄实现')
+  // 业务文件出现导出声明 → 仍升档（reason 类别名沿用 DECLARATION_RE，既有消费面/断言按类别名匹配）
+  const exp = segMod(BIZ, '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
+  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: [BIZ, T], scope })
+  assert.equal(r2.escalate, true)
+  assert.ok(r2.reasons.includes('content_signal:DECLARATION_RE'))
+  // 放行测试文件的行不进内容信号：断言里出现 permission（权限原语词）不击穿放行；业务文件含裸 role 不升档
+  const tstPerm = segMod(T, '@@ -10 +10 @@\n-  expect(permission).toBe(false)\n+  expect(permission).toBe(true)\n')
+  const bizRole = segMod(BIZ, '@@ -1,0 +2 @@\n+const role = useRole();\n')
+  const r3 = evaluateMicroEscalation({ patchText: bizRole + tstPerm, frozenFiles: [BIZ, T], scope })
+  assert.equal(r3.escalate, false, `裸 role 与放行测试行的 permission 词不应升档：${JSON.stringify(r3.reasons)}`)
+  // 业务文件出现权限原语 → 升档（类别名 PERMISSION_RE）
+  const bizPerm = segMod(BIZ, '@@ -1,0 +2 @@\n+authorize(user);\n')
+  assert.ok(evaluateMicroEscalation({ patchText: bizPerm + tst, frozenFiles: [BIZ, T], scope }).reasons.includes('content_signal:PERMISSION_RE'))
+  // 不可切分 patch + 测试文件 → 精确 touches_test_files（既有断言口径）
+  const r4 = evaluateMicroEscalation({ patchText: '+const x = 1\n', frozenFiles: [T], scope: [] })
+  assert.ok(r4.reasons.includes('touches_test_files'))
+  // 可切分但测试文件被删除 → 仍是精确 touches_test_files
+  const r5 = evaluateMicroEscalation({ patchText: segDel(T, '@@ -1 +0,0 @@\n-test("a", () => {})\n'), frozenFiles: [T], scope })
+  assert.ok(r5.reasons.includes('touches_test_files'))
+  assert.ok(r5.checkedSignals.some((s) => s.startsWith(`test_file:deleted:${T}`)))
 })

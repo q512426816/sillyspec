@@ -18,7 +18,8 @@ import { writeAtomicSync } from './fs-atomic.js'
 import { runtimeStatePath } from './runtime-paths.js'
 import { readFlowState, FLOW_STATE_FILE } from './flow-state.js'
 import { tickTasksMd } from './task-tick.js'
-import { PERMISSION_RE, IRREVERSIBLE_DDL_RE, PRIMITIVE_RE, DECLARATION_RE, ENTRY_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
+import { MICRO_PERMISSION_RE, IRREVERSIBLE_DDL_RE, PRIMITIVE_RE, MICRO_CONTRACT_RE, ENTRY_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
+import { splitUnifiedDiffByFile } from './diff-split.js'
 
 const sha256Hex = (s) => createHash('sha256').update(String(s)).digest('hex')
 
@@ -170,10 +171,65 @@ function scopeMatchesPath(file, rule) {
   return r.endsWith('/') ? f.startsWith(r) : f === r
 }
 
+/** 测试路径判定（范围不变）：tests?/ 与 __tests__/ 目录，或 *.test.* / *.spec.* 文件。 */
+const TEST_PATH_RE = /(^|\/)(tests?|__tests__)\//i
+const TEST_FILE_RE = /\.(test|spec)\.[A-Za-z0-9]+$/
+const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || TEST_FILE_RE.test(String(f))
+/** 用例声明行（js 系 test/it（含 .each 等链式）/ python test_ 函数）。 */
+const CASE_LINE_RE = /^\s*(?:test|it)(?:\.\w+)*\s*\(|^\s*(?:async\s+)?def\s+test_\w*\s*\(/
+/** 非空断言行（expect( / assert / assert.xxx( / python assert 语句）。 */
+const ASSERT_LINE_RE = /\bexpect\s*\(|^\s*assert\b|\bassert\.\w+\s*\(/
+/** 弱化标记（只看 + 行）：跳过/独跑/待办/预期失败类。 */
+const WEAKEN_MARK_RE = /\b(?:\.skip\b|\.only\b|\.todo\b|\.fails?\b|\.skipIf\b|\.runIf\b|\bxit\b|\bxdescribe\b|\bxtest\b|pytest\.mark\.(?:skip|skipif|xfail)|@unittest\.skip|@pytest\.mark\.skip\b|pytest\.skip\s*\()/
+
 /**
- * micro 自动升档判据（父包 D-005@v2）：内容信号只扫 +/- 增删行（上下文行不命中）；路径信号扫完整
- * 冻结文件清单（含新增 / 删除 / 重命名）；测试文件 / 越界声明范围 / patch unavailable 升档；
- * 范围未声明 = advisory（不升档，显式豁免）；禁止按文件数 / 行数 / 语言 / 框架 / 业务词硬编码。
+ * 测试文件策略（2026-12-24-micro-escalation-governance，用户裁决边界）：按文件切分冻结 patch 后——
+ *   段缺失 / 新增 / 删除 / 重命名 → 升档（保守）；
+ *   修改 → 弱化判定：用例数净减少、非空断言行净减少、+ 行含 skip/only/todo/fail/xfail/skipif 标记 → 升档；
+ *   无弱化（如同步既有断言值、新增用例）→ 不升档，记入 clearedFiles（其 +/- 行不再参与内容信号扫描——
+ *   否则 python `def test_` / 断言里的权限原语词会击穿放行）。
+ * 留痕：checkedSignals 记 `test_file:<kind>:<path>[:<weak>]` 或 `test_edit_checked:<path>`。
+ * @returns {{ escalate: boolean, checkedSignals: string[], clearedFiles: string[] }}
+ */
+export function classifyTestFileEdits({ patchText = '', files = [], split = undefined } = {}) {
+  const out = { escalate: false, checkedSignals: [], clearedFiles: [] }
+  const all = Array.isArray(files) ? files : []
+  const list = all.filter(isTestPath)
+  if (list.length === 0) return out
+  const text = String(patchText || '')
+  let map = split
+  if (map === undefined) map = text.includes('diff --git ') ? splitUnifiedDiffByFile(text, { knownPaths: all }) : null
+  for (const f of list) {
+    const seg = map ? map.get(f) : undefined
+    if (!map || seg === undefined) { out.escalate = true; out.checkedSignals.push(`test_file:unresolvable:${f}`); continue }
+    if (/^new file mode /m.test(seg)) { out.escalate = true; out.checkedSignals.push(`test_file:added:${f}`); continue }
+    if (/^deleted file mode /m.test(seg)) { out.escalate = true; out.checkedSignals.push(`test_file:deleted:${f}`); continue }
+    if (/^rename from /m.test(seg)) { out.escalate = true; out.checkedSignals.push(`test_file:renamed:${f}`); continue }
+    const added = []
+    const removed = []
+    for (const line of seg.split('\n')) {
+      if (/^\+\+\+|^---/.test(line)) continue
+      if (line[0] === '+') added.push(line.slice(1))
+      else if (line[0] === '-') removed.push(line.slice(1))
+    }
+    const count = (arr, re) => arr.reduce((n, l) => n + (re.test(l) ? 1 : 0), 0)
+    const weak = []
+    if (count(added, CASE_LINE_RE) < count(removed, CASE_LINE_RE)) weak.push('cases-net-decrease')
+    if (count(added, ASSERT_LINE_RE) < count(removed, ASSERT_LINE_RE)) weak.push('asserts-net-decrease')
+    if (added.some((l) => WEAKEN_MARK_RE.test(l))) weak.push('skip-only-todo-marker')
+    if (weak.length > 0) { out.escalate = true; out.checkedSignals.push(`test_file:weakened:${f}:${weak.join('+')}`) }
+    else { out.clearedFiles.push(f); out.checkedSignals.push(`test_edit_checked:${f}`) }
+  }
+  return out
+}
+
+/**
+ * micro 自动升档判据（父包 D-005@v2；2026-12-24-micro-escalation-governance 治理）：内容信号只扫 +/- 增删行
+ * （上下文行不命中；已判定无弱化的测试文件行不参与）；路径信号扫完整冻结文件清单（含新增 / 删除 / 重命名）；
+ * 测试文件按 classifyTestFileEdits 分流（升档时 reason 保持精确 `touches_test_files`，细节入 checkedSignals）；
+ * 越界声明范围 / patch unavailable 升档；范围未声明 = advisory；禁止按文件数 / 行数 / 语言 / 框架 / 业务词硬编码。
+ * 内容信号实现用 micro 收窄信号（MICRO_CONTRACT_RE / MICRO_PERMISSION_RE，D-001@v1）：reason 类别名沿用
+ * DECLARATION_RE / PERMISSION_RE（消费面与既有断言按类别名匹配），checkedSignals 以 `:micro-narrow` 标注实现。
  */
 export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scope = [], patchUnavailable = false } = {}) {
   const reasons = []
@@ -181,29 +237,40 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
   if (patchUnavailable) reasons.push('patch_unavailable')
   const files = Array.isArray(frozenFiles) ? frozenFiles : []
   if (!Array.isArray(frozenFiles)) reasons.push('frozen_face_unresolvable')
+  const text = String(patchText || '')
+  const split = text.includes('diff --git ') ? splitUnifiedDiffByFile(text, { knownPaths: files }) : null
+  const testPolicy = classifyTestFileEdits({ patchText: text, files, split })
+  if (testPolicy.escalate) reasons.push('touches_test_files')
+  checkedSignals.push(...testPolicy.checkedSignals)
+  const cleared = new Set(testPolicy.clearedFiles)
   const changedLines = []
-  for (const line of String(patchText || '').split(/\r?\n/)) {
-    if (/^\+\+\+|^---/.test(line)) continue
+  const take = (line) => {
+    if (/^\+\+\+|^---/.test(line)) return
     if (/^[+-]/.test(line)) changedLines.push(line.slice(1))
+  }
+  if (split) {
+    for (const [p, seg] of split) {
+      if (cleared.has(p)) continue
+      for (const line of seg.split('\n')) take(line)
+    }
+  } else {
+    for (const line of text.split(/\r?\n/)) take(line)
   }
   const contentText = changedLines.join('\n')
   const contentSignals = [
-    ['PERMISSION_RE', PERMISSION_RE],
-    ['IRREVERSIBLE_DDL_RE', IRREVERSIBLE_DDL_RE],
-    ['PRIMITIVE_RE', PRIMITIVE_RE],
-    ['DECLARATION_RE', DECLARATION_RE],
-    ['ENTRY_RE', ENTRY_RE],
+    ['PERMISSION_RE', MICRO_PERMISSION_RE, 'micro-narrow'],
+    ['IRREVERSIBLE_DDL_RE', IRREVERSIBLE_DDL_RE, null],
+    ['PRIMITIVE_RE', PRIMITIVE_RE, null],
+    ['DECLARATION_RE', MICRO_CONTRACT_RE, 'micro-narrow'],
+    ['ENTRY_RE', ENTRY_RE, null],
   ]
-  for (const [name, re] of contentSignals) {
-    checkedSignals.push(name)
+  for (const [name, re, note] of contentSignals) {
+    checkedSignals.push(note ? `${name}:${note}` : name)
     if (re.test(contentText)) reasons.push(`content_signal:${name}`)
   }
   checkedSignals.push('IRREVERSIBLE_PATH_RE')
   for (const f of files) {
     if (IRREVERSIBLE_PATH_RE.test(String(f))) reasons.push(`path_signal:${f}`)
-  }
-  if (files.some((f) => /(^|\/)(tests?|__tests__)\//.test(String(f)) || /\.(test|spec)\.[A-Za-z0-9]+$/.test(String(f)))) {
-    reasons.push('touches_test_files')
   }
   if (Array.isArray(scope) && scope.length > 0) {
     const outside = files.filter((f) => !scope.some((s) => scopeMatchesPath(f, s)))
