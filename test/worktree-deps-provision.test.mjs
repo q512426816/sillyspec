@@ -57,6 +57,20 @@ console.log('--- lockfileHash ---')
   const d5 = mkTmp('lh5')
   writeFileSync(join(d5, 'pnpm-lock.yaml'), 'lockversion: 6.0\npackages: []\n')
   assert(lockfileHash(d5) === h1, '相同 lockfile 内容产生相同 hash（快路径判定基础）')
+
+  // 行尾归一（2026-12-24 事故：Windows 主仓 package-lock.json 是 CRLF、git worktree 检出是 LF，
+  // 同内容异字节 hash → 永判 main-drift，junction 快路径永不命中，被迫走 npm ci 慢路）
+  const dCrlf = mkTmp('lh-crlf')
+  writeFileSync(join(dCrlf, 'package-lock.json'), '{\r\n  "lockfileVersion": 1\r\n}\r\n')
+  const dLf = mkTmp('lh-lf')
+  writeFileSync(join(dLf, 'package-lock.json'), '{\n  "lockfileVersion": 1\n}\n')
+  assert(lockfileHash(dCrlf) === lockfileHash(dLf), '同内容 CRLF 与 LF 锁文件返回相同 hash（行尾归一）')
+  const dLfChanged = mkTmp('lh-lf-changed')
+  writeFileSync(join(dLfChanged, 'package-lock.json'), '{\n  "lockfileVersion": 2\n}\n')
+  assert(lockfileHash(dLf) !== lockfileHash(dLfChanged), '归一后锁文件内容变化仍返回不同 hash')
+  const dCr = mkTmp('lh-cr')
+  writeFileSync(join(dCr, 'package-lock.json'), '{\r  "lockfileVersion": 1\r}\r')
+  assert(lockfileHash(dCr) === lockfileHash(dLf), '单 CR 行尾同归一为 LF（同 hash）')
 }
 
 // ── provisionDeps: generic → n/a ──

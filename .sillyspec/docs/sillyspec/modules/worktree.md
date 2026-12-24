@@ -20,7 +20,7 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 
 **worktree-apply.js** 提供 `applyWorktree()` 函数，负责将 worktree 中的变更安全地应用回主工作区。它执行冲突检测（检查主工作区和 worktree 是否修改了相同文件），支持仅检查模式（checkOnly）和实际应用模式。应用时使用 `git diff` 生成补丁并通过 `git apply` 应用。
 
-**worktree-deps.js** 提供 `provisionDeps()` 依赖供给引擎。在 `create()` 的 baseline overlay 之后调用，让 worktree 立即可构建/测试：lockfile 一致时 junction/symlink 主 checkout 的 node_modules（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。供给结果（depsStatus 等）写入 meta.json，供 execute 阶段的验证硬门读取。供给可失败，但失败状态可观测、可由 doctor 重试（doctor --fix 走 `_doctorReprovision`：先解 node_modules junction（**解链失败 fail-loud 阻断，不调 provisionDeps，D-002@v1**）再 `provisionDeps(force=true)` 强制重供，绕过 tryLink 幂等短路，修 deps-main-drift 等主仓 lockfile 漂移场景）。另导出 H1 `checkDepsFreshness(meta, wtPath, mainCwd)`，统一 doctor 与 execute 入口的 deps 新鲜度判定（status 含新增 `main-drift`）。
+**worktree-deps.js** 提供 `provisionDeps()` 依赖供给引擎。在 `create()` 的 baseline overlay 之后调用，让 worktree 立即可构建/测试：lockfile 一致时 junction/symlink 主 checkout 的 node_modules（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。供给结果（depsStatus 等）写入 meta.json，供 execute 阶段的验证硬门读取。供给可失败，但失败状态可观测、可由 doctor 重试（doctor --fix 走 `_doctorReprovision`：先解 node_modules junction（**解链失败 fail-loud 阻断，不调 provisionDeps，D-002@v1**）再 `provisionDeps(force=true)` 强制重供，绕过 tryLink 幂等短路，修 deps-main-drift 等主仓 lockfile 漂移场景）。另导出 H1 `checkDepsFreshness(meta, wtPath, mainCwd)`，统一 doctor 与 execute 入口的 deps 新鲜度判定（status 含新增 `main-drift`）。`lockfileHash` 哈希前换行归一（CRLF/CR→LF）：Windows 主仓 CRLF 与 worktree 检出 LF 同内容同 hash，不误判 main-drift。重供给调用方（`gates.js enforceDepsGate` 的 --done 重供给、`stage.js ensureDepsFreshness` 的 execute 入口自检）在调 `provisionDeps` 前先 `unlinkNodeModulesLinks` 解 worktree node_modules 链接（in-place-fallback 跳过；解链失败 fail-loud 不供给），防 npm ci 经 junction 穿透洗残主仓 node_modules（2026-12-24-deps-gate-hash-unlink）。
 
 **git-helper.js** 是统一公共 git 调用入口（safeGit + git + gitQuiet：execFileSync 数组形式不经 shell，统一带 `-c safe.directory=<cwd>` 与 `-C cwd` 前缀、默认 timeout 5s 可覆盖、默认 trim；读侧另有 `gitRead`（缺省 30s，返回 {ok,value}）与 `GIT_READ_TIMEOUT_MS`；`safeGit` 与 `git()` 均支持 `retryOnTimeout:true`——ETIMEDOUT 用 2× timeout 重试一次，非超时错误不重试，2026-12-03 起 git() 补齐与 safeGit 对称），worktree 链（worktree.js/worktree-apply.js 全部 git 调用）与 run 层（run/shared.js re-export）共用，消除两套实现口径分裂。2026-08-16 补录进 _module-map v2 paths，卡上原「待升 v2 补录 git-helper.js」needs_review 项闭环。
 
@@ -84,7 +84,7 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 |-----------|------|------|
 | `provisionDeps(worktreePath, mainCwd, opts?)` | 依赖供给：junction/symlink 快路径 + install 兜底，返回 deps 状态对象；`force:true` 绕过 lockfile 一致快路径（及 tryLink 幂等短路）强制走 install 分支重装，供 doctor --fix 修主仓 lockfile 漂移 | `worktreePath, mainCwd, { specBase?, timeout?, force? }` |
 | `checkDepsFreshness(meta, wtPath, mainCwd)` | H1 统一 deps 判定（doctor 与 execute 入口自检共用）。返回 `{ status, detail, wtHash?, mainHash?, metaLockHash? }`，status ∈ `fresh` / `missing` / `stale` / `main-drift` / `failed`；`main-drift` = worktree 与主仓 lockfile 不一致（主仓更新过、worktree 未跟） | `meta, wtPath, mainCwd` |
-| `lockfileHash(dir)` | 取首个命中 lockfile 的 sha256 前 16 位（无则 hash package.json） | `dir` |
+| `lockfileHash(dir)` | 取首个命中 lockfile 的 sha256 前 16 位（无则 hash package.json）；哈希前换行归一（CRLF/CR→LF，Windows 主仓与 worktree 检出同 hash） | `dir` |
 
 ## meta.json 依赖字段（provisionDeps 写入）
 
@@ -110,7 +110,7 @@ execute 验证硬门（`run.js completeStep` execute 分支）读 `depsStatus`�
 ## 关键数据流
 
 1. **创建流**: WorktreeManager.create → 验证 changeName → 创建分支 → git worktree add → fetch origin → merge default branch → **baseline overlay** → **provisionDeps（依赖供给）** → 写 meta.json
-2. **重入自检流**: execute 入口 → 读 meta → depsStatus 缺失/node_modules 丢失/lockfile 变化 → 触发 provisionDeps 重供给 → 更新 meta
+2. **重入自检流**: execute 入口 → 读 meta → depsStatus 缺失/node_modules 丢失/lockfile 变化 → 先解 worktree node_modules 链接（`unlinkNodeModulesLinks`，in-place 跳过）→ 触发 provisionDeps 重供给 → 更新 meta
 3. **应用流**: applyWorktree → 检查 worktree 存在 → git diff 生成文件列表 → **guard 相交预检（活跃 quick 会话 allowedFiles ∩ 落盘集，三分支：--force 放行留 overlapForced / autoApply 软跳过 / 否则 fail-closed）** → 冲突检测 → 生成补丁 → git apply（--3way；merge 写回批末 git add 进暂存）→ 处理未跟踪文件 → **成功尾声 writeApplyManifest 落 apply-manifest.json 指纹（三出口统一）** → **8.5 归档锚点回写（2026-10-12-close-trace-freeze-integrity FR-03）：reAnchorChangePatch best-effort 回写该变更（活跃/归档侧）change-patch.json 悬空锚为主仓可解析锚——merge 路径即刻生效，patch 路径 agent 提交前 no-op 留给 doctor/patch-reanchor 补位；失败仅 warnings 不阻断**
 4. **清理流**: WorktreeManager.cleanup → **fail-closed 保护检查（D-001@v1：有未落主仓交付变更 → 返回 `result:'blocked'` 拒绝清理，需显式 `force:true` 绕过；apply 后自动 cleanup 与 execute reset 内部自动传 force 跳过）** → git worktree remove --force → git branch -D → rmSync 工作目录
 5. **健康检查流**: WorktreeManager.doctor → 扫描 meta + 文件系统 → 检出 deps-missing/stale/failed/**deps-main-drift**（+ 孤儿/过期；deps-main-drift 探主仓 lockfile 与 worktree 不一致，靠 H1 `checkDepsFreshness` 统一判定；`--change <名>` 仅扫指定变更）→ --fix 时 `_doctorReprovision` 解链（**失败 fail-loud 阻断，不调 provisionDeps，D-002@v1**）+ `provisionDeps(force=true)` 重供给

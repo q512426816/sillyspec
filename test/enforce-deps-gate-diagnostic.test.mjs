@@ -23,10 +23,10 @@
 import { WorktreeManager } from '../src/worktree.js'
 import { ProgressManager } from '../src/progress.js'
 import { runCommand } from '../src/run.js'
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'fs'
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync, lstatSync, symlinkSync } from 'fs'
 import { join, resolve } from 'path'
 import { tmpdir } from 'os'
-import { spawnSync } from 'child_process'
+import { spawnSync, execFileSync } from 'child_process'
 import { fileURLToPath, pathToFileURL } from 'url'
 
 let failed = 0
@@ -344,6 +344,134 @@ console.log('\n--- (B3) 重供给失败仍阻断：nodejs 坏清单 → exit 1 +
   assert(res.status === 1, `B3: 重供给失败 → 门 exit=1（实际 exit=${res.status}）`)
   assert(/重供给/.test(combined), 'B3: 输出含「重供给」重试路径日志')
   assert(/doctor\s+--fix|依赖未就绪/.test(combined), 'B3: 阻断输出含 doctor --fix 修复指引')
+}
+
+// ════════════════════════════════════════════════════════════
+// (B4) 重供给前解 junction（2026-12-24 事故：npm ci 经 worktree node_modules junction
+//      穿透洗残主仓 node_modules——主仓 .bin 全空、roadhog 等半删）：
+//      enforceDepsGate 重供给调用 provisionDeps 前须先解链——worktree/node_modules 指向
+//      主仓的 junction/symlink 被解除，坏锁清单让 install 确定性失败，门维持阻断 exit 1，
+//      主仓依赖哨兵完好。
+// ════════════════════════════════════════════════════════════
+console.log('\n--- (B4) enforceDepsGate 重供给前解 junction，主仓 node_modules 完好 ---')
+{
+  const cwd = mkTmp('b4-cwd')
+  const specDir = mkTmp('b4-spec')
+  const changeName = 'b4-change'
+  const wm = new WorktreeManager({ cwd })
+  const wtPath = wm.getWorktreePath(changeName)
+  mkdirSync(wtPath, { recursive: true })
+  // 主仓真实 node_modules + 哨兵文件
+  mkdirSync(join(cwd, 'node_modules'), { recursive: true })
+  writeFileSync(join(cwd, 'node_modules', '.main-sentinel'), 'keep')
+  // worktree node_modules 链接 → 主仓 node_modules（模拟 junction 快路径供给后的状态）
+  const wtNm = join(wtPath, 'node_modules')
+  if (process.platform === 'win32') {
+    execFileSync('cmd.exe', ['/c', 'mklink', '/J', wtNm, join(cwd, 'node_modules')], { stdio: ['pipe', 'pipe', 'pipe'] })
+  } else {
+    symlinkSync(join(cwd, 'node_modules'), wtNm, 'dir')
+  }
+  // 锁清单 hash 不一致 → 重供给落 install 分支；坏 package.json 让 install 快速失败
+  writeFileSync(join(cwd, 'package-lock.json'), '{\n  "lockfileVersion": 1\n}\n')
+  writeFileSync(join(wtPath, 'package-lock.json'), '{\n  "lockfileVersion": 2\n}\n')
+  writeFileSync(join(wtPath, 'package.json'), '{invalid-json-forces-install-failure')
+  writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({
+    worktreePath: wtPath,
+    mode: 'native',
+    branch: `sillyspec/${changeName}`,
+    baseHash: 'deadbeef',
+    depsStatus: 'failed',
+    depsMethod: 'install',
+    depsError: 'test forced failure',
+    depsLockHash: 'deadbeef',
+  }, null, 2) + '\n')
+
+  const gatesUrl = JSON.stringify(pathToFileURL(join(repoRoot, 'src', 'run', 'gates.js')).href)
+  const helper = [
+    `const { enforceDepsGate } = await import(${gatesUrl})`,
+    `await enforceDepsGate('execute', ${JSON.stringify(cwd)}, ${JSON.stringify(changeName)}, null, null, 0, ${JSON.stringify(specDir)}, {}, async () => {})`,
+    `process.exit(0)`,
+  ].join('\n')
+  const helperPath = join(cwd, '_b4-helper.mjs')
+  writeFileSync(helperPath, helper, 'utf8')
+  const res = spawnSync(process.execPath, [helperPath], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000 })
+  const combined = (res.stdout || '') + (res.stderr || '')
+  assertEqual(res.status, 1, 'B4: 重供给失败仍阻断 exit=1')
+  let wtNmIsLink = false
+  try { wtNmIsLink = lstatSync(wtNm).isSymbolicLink() } catch { wtNmIsLink = false }
+  assert(!wtNmIsLink, 'B4: 重供给前已解除 worktree node_modules 链接（不残留指向主仓的 junction/symlink）')
+  assert(existsSync(join(cwd, 'node_modules', '.main-sentinel')), 'B4: 主仓 node_modules 依赖文件完好未被洗')
+  assert(/解除.*node_modules.*链接/.test(combined), 'B4: 输出含解链日志')
+}
+
+// ════════════════════════════════════════════════════════════
+// (B5) ensureDepsFreshness（execute 入口自检重供给）同款解链 / in-place 跳过 / 真实目录不误删
+// ════════════════════════════════════════════════════════════
+console.log('\n--- (B5) ensureDepsFreshness 重供给前解链 / in-place 跳过 / 真实目录不误删 ---')
+{
+  const { ensureDepsFreshness } = await import('../src/run/stage.js')
+  const linkNodeModules = (target, linkPath) => {
+    if (process.platform === 'win32') execFileSync('cmd.exe', ['/c', 'mklink', '/J', linkPath, target], { stdio: ['pipe', 'pipe', 'pipe'] })
+    else symlinkSync(target, linkPath, 'dir')
+  }
+  const isLink = (p) => { try { return lstatSync(p).isSymbolicLink() } catch { return false } }
+
+  // B5a: wt node_modules 是指向主仓的 junction + 锁清单不一致 + 坏 package.json
+  {
+    const cwd = mkTmp('b5a-cwd')
+    const specDir = mkTmp('b5a-spec')
+    const changeName = 'b5a-change'
+    const wm = new WorktreeManager({ cwd })
+    const wtPath = wm.getWorktreePath(changeName)
+    mkdirSync(wtPath, { recursive: true })
+    mkdirSync(join(cwd, 'node_modules'), { recursive: true })
+    writeFileSync(join(cwd, 'node_modules', '.main-sentinel'), 'keep')
+    linkNodeModules(join(cwd, 'node_modules'), join(wtPath, 'node_modules'))
+    writeFileSync(join(cwd, 'package-lock.json'), '{\n  "lockfileVersion": 1\n}\n')
+    writeFileSync(join(wtPath, 'package-lock.json'), '{\n  "lockfileVersion": 2\n}\n')
+    writeFileSync(join(wtPath, 'package.json'), '{invalid-json-forces-install-failure')
+    const meta = {
+      worktreePath: wtPath, mode: 'native', branch: `sillyspec/${changeName}`,
+      baseHash: 'deadbeef', depsStatus: 'failed', depsMethod: 'install', depsError: 'forced', depsLockHash: 'deadbeef',
+    }
+    writeFileSync(join(wtPath, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
+    await ensureDepsFreshness(cwd, changeName, specDir, meta)
+    assert(!isLink(join(wtPath, 'node_modules')), 'B5a: 入口自检重供给前已解链（worktree node_modules 不再是指向主仓的链接）')
+    assert(existsSync(join(cwd, 'node_modules', '.main-sentinel')), 'B5a: 主仓 node_modules 完好')
+    const metaAfter = wm.getMeta(changeName)
+    assertEqual(metaAfter?.depsStatus, 'failed', 'B5a: 重供给失败写回 depsStatus=failed')
+  }
+
+  // B5b: in-place-fallback 模式跳过解链（worktreePath === cwd；用户外置共享目录链接不应被解）
+  {
+    const cwd = mkTmp('b5b-cwd')
+    const external = mkTmp('b5b-external')
+    mkdirSync(join(external, 'node_modules'), { recursive: true })
+    writeFileSync(join(external, 'node_modules', '.marker'), 'keep')
+    linkNodeModules(join(external, 'node_modules'), join(cwd, 'node_modules'))
+    writeFileSync(join(cwd, 'package-lock.json'), '{\n  "lockfileVersion": 1\n}\n')
+    writeFileSync(join(cwd, 'package.json'), '{"name":"inplace"}')
+    const meta = { worktreePath: cwd, mode: 'in-place-fallback', depsStatus: 'failed', depsError: 'forced', depsLockHash: 'deadbeef' }
+    await ensureDepsFreshness(cwd, 'b5b-change', mkTmp('b5b-spec'), meta)
+    assert(isLink(join(cwd, 'node_modules')), 'B5b: in-place-fallback 跳过解链（node_modules 链接保留）')
+    assert(existsSync(join(external, 'node_modules', '.marker')), 'B5b: 链接目标未被删')
+  }
+
+  // B5c: worktree/node_modules 是真实目录（非链接）→ 不误删内容
+  {
+    const cwd = mkTmp('b5c-cwd')
+    const wtPath = new WorktreeManager({ cwd }).getWorktreePath('b5c-change')
+    mkdirSync(wtPath, { recursive: true })
+    mkdirSync(join(wtPath, 'node_modules', 'real-pkg'), { recursive: true })
+    writeFileSync(join(wtPath, 'node_modules', 'real-pkg', 'index.js'), 'x')
+    mkdirSync(join(cwd, 'node_modules'), { recursive: true })
+    writeFileSync(join(cwd, 'package-lock.json'), '{\n  "lockfileVersion": 1\n}\n')
+    writeFileSync(join(wtPath, 'package-lock.json'), '{\n  "lockfileVersion": 2\n}\n')
+    writeFileSync(join(wtPath, 'package.json'), '{invalid-json-forces-install-failure')
+    const meta = { worktreePath: wtPath, mode: 'native', depsStatus: 'failed', depsError: 'forced', depsLockHash: 'deadbeef' }
+    await ensureDepsFreshness(cwd, 'b5c-change', mkTmp('b5c-spec'), meta)
+    assert(existsSync(join(wtPath, 'node_modules', 'real-pkg', 'index.js')), 'B5c: 真实目录 node_modules 不被误删')
+  }
 }
 
 // ════════════════════════════════════════════════════════════

@@ -411,6 +411,16 @@ export async function enforceDepsGate(stageName, cwd, changeName, step, steps, c
     try { wtPath = wm.getWorktreePath(changeName) } catch { /* meta 缺失走物理目录判定 */ }
     if (wtPath && existsSync(wtPath)) {
       try {
+        // 重供给前先解 worktree node_modules 链接（坑 install 穿主仓，2026-12-24 事故实证）：
+        // provisionDeps 走 install 兜底时 npm ci 会先清 node_modules——若 worktree/node_modules 是指向
+        // 主仓的 junction/symlink，清理穿透把主仓依赖洗残（实测 .bin 全空、roadhog 半删）。与 doctor --fix
+        // （_doctorReprovision）同款先解链；in-place-fallback 无共享链接语义跳过。解链抛错 fail-loud：
+        // 进下方 catch 维持阻断（不调 provisionDeps，D-002@v1 同口径）。
+        if (meta?.mode !== 'in-place-fallback') {
+          const { unlinkNodeModulesLinks } = await import('../worktree.js')
+          const removed = unlinkNodeModulesLinks(wtPath, meta)
+          if (removed > 0) console.log(`   deps 门控：重供给前解除 ${removed} 个 worktree node_modules 链接（防 install 穿透主仓）`)
+        }
         const { provisionDeps } = await import('../worktree-deps.js')
         console.log(`🔄 deps 门控：depsStatus=${depsStatus || 'unknown'}，阻断前按 --done 重试路径重供给一次（与 doctor --fix 同款）...`)
         const deps = provisionDeps(wtPath, cwd, { specBase }) || {}

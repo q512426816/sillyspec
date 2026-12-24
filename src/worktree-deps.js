@@ -147,11 +147,21 @@ export function lockfileHash(dir) {
     for (const mf of eco.manifests) {
       const p = join(dir, mf);
       if (existsSync(p)) {
-        return createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 16);
+        return createHash('sha256').update(normalizeManifestBytes(readFileSync(p))).digest('hex').slice(0, 16);
       }
     }
   }
   return null;
+}
+
+/**
+ * 依赖清单换行归一：CRLF / CR → LF（latin1 1:1 字节映射，非换行字节原样不动）。
+ * 2026-12-24 事故实证：Windows 主仓 package-lock.json 是 CRLF、git worktree 检出是 LF——同内容
+ * 原始字节 sha256 不同（7d77… vs df22…）→ checkDepsFreshness 永判 main-drift、provisionDeps 的
+ * junction 快路径永不命中，被迫走 npm ci 慢路并失败。归一后同一清单跨工作区同 hash。
+ */
+function normalizeManifestBytes(buf) {
+  return Buffer.from(buf.toString('latin1').replace(/\r\n?/g, '\n'), 'latin1');
 }
 
 /** 命中目录下的 lockfile 文件名（用于判断 nodejs 子类）*/

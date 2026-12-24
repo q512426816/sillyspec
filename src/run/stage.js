@@ -6,7 +6,7 @@
  *     executeRunId 固定、scanProfile 裁剪、quick baseline 录入、plan design 契约校验、noAI 步骤代理）
  *   - autoDetectChange：唯一变更目录时自动设置 currentChange（runStage 私有）
  *   - executePlanPostcheck：noAI planPostcheck 步骤代理（runStage 私有）
- *   - ensureDepsFreshness：execute 入口已存在 worktree 时 deps 自检重供给（runStage 私有）
+ *   - ensureDepsFreshness：execute 入口已存在 worktree 时 deps 自检重供给（export 供单测；原 runStage 私有）
  *
  * 安全锚：run.js 始终 barrel。runStage 由 run.js import 回来（无 test 直接 import，无需 re-export）。
  * checkApproval（runStage + runAutoMode 共用）已先下沉 shared.js（Step8a），避免 command/stage 环依赖。
@@ -918,7 +918,7 @@ async function executePlanPostcheck(cwd, platformOpts, progress) {
  *   - status === fresh → 跳过
  *   行为与原内联 noStatus/missing/stale 三判定等价（provisionDeps 调用 / meta 写回不变），新增 main-drift 触发。
  */
-async function ensureDepsFreshness(cwd, changeName, specBase, worktreeMeta) {
+export async function ensureDepsFreshness(cwd, changeName, specBase, worktreeMeta) {
   if (!worktreeMeta || !worktreeMeta.worktreePath) return
   const { provisionDeps, checkDepsFreshness } = await import('../worktree-deps.js')
   const wtPath = worktreeMeta.worktreePath
@@ -928,9 +928,19 @@ async function ensureDepsFreshness(cwd, changeName, specBase, worktreeMeta) {
   console.log(`🔄 worktree deps 自检：${reason}（depsStatus=${worktreeMeta.depsStatus || 'unknown'}），重新供给...`)
   let deps = {}
   try {
+    // 重供给前先解 worktree node_modules 链接（坑 install 穿主仓，2026-12-24 事故实证）：
+    // provisionDeps 走 install 兜底时 npm ci 会先清 node_modules——worktree/node_modules 若是指向主仓的
+    // junction/symlink，清理穿透把主仓依赖洗残（实测 .bin 全空、roadhog 半删）。与 doctor --fix
+    // （_doctorReprovision）同款先解链；in-place-fallback 无共享链接语义跳过。解链抛错进下方 catch
+    // 记 failed（fail-loud 不再供给，D-002@v1 同口径）。
+    if (worktreeMeta.mode !== 'in-place-fallback') {
+      const { unlinkNodeModulesLinks } = await import('../worktree.js')
+      const removed = unlinkNodeModulesLinks(wtPath, worktreeMeta)
+      if (removed > 0) console.log(`   deps 自检重供给前解除 ${removed} 个 worktree node_modules 链接（防 install 穿透主仓）`)
+    }
     deps = provisionDeps(wtPath, cwd, { specBase }) || {}
   } catch (e) {
-    deps = { depsStatus: 'failed', depsError: `provisionDeps crashed: ${e.message}` }
+    deps = { depsStatus: 'failed', depsError: `重供给前解链/供给失败: ${e.message}` }
   }
   try {
     const { WorktreeManager } = await import('../worktree.js')

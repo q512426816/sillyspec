@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-06-04 16:25:42
-updated_at: 2026-11-30
+updated_at: 2026-12-24
 ---
 
 # Worktree 与 Hook 门禁
@@ -53,7 +53,7 @@ sillyspec/<change-name>
 9. 创建普通 worktree 后，**只读检测** base（主仓库 HEAD）与 `origin/<默认分支>` 的落后/分叉状态，报告风险 + 对齐命令，写 `syncDiagnostic` 到 meta。**不自动 fetch+ff、不阻断 create**（对齐 origin 的动作留给用户/agent）。
 9.5. **同名分支冲突决策菜单**（2026-08-24 坑 worktree-user-branch-conflict）：`sillyspec/<change>` 分支已存在时不再只报 Run cleanup first——三选一菜单（遗留分支确认作废后删 / `--adopt-branch` 收编 / 换变更名）；`--adopt-branch`（`worktree create` flag 或 `run execute --change X --adopt-branch`）检出既有分支为工作分支，`baseHash = baselineCommit = 分支 HEAD`（分支存量归 baseline 不计交付 diff），`meta.adoptedBranch` 留审计。幽灵目录自动清理不再盲删同名分支（只 prune）。
 10. 主工作区已有 staged/unstaged/untracked 变更时，会 overlay 到 worktree，并创建 baseline checkpoint commit。checkpoint 提交信息正文自 2026-08-24（坑 baseline-checkpoint-opaque-carriage）列出夹带的主仓并行在途文件清单（封顶 30 行，与 `meta.baselineFiles` 同源，标注「逐任务归因时排除」）——`git log` 一眼可辨，无需人肉 diff 区分。
-11. **依赖供给**（change `2026-06-28-worktree-deps-provision`）：baseline overlay 后调用 `provisionDeps(worktreePath, mainCwd)`（`src/worktree-deps.js`）——lockfile 一致时 junction/symlink 主 checkout 的 `node_modules`（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。结果写入 meta（`depsStatus` 等字段）。**供给失败不阻断 create**，只记 `depsStatus=failed`，交由 execute 验证硬门阻断。
+11. **依赖供给**（change `2026-06-28-worktree-deps-provision`）：baseline overlay 后调用 `provisionDeps(worktreePath, mainCwd)`（`src/worktree-deps.js`）——lockfile 一致时 junction/symlink 主 checkout 的 `node_modules`（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。结果写入 meta（`depsStatus` 等字段）。**供给失败不阻断 create**，只记 `depsStatus=failed`，交由 execute 验证硬门阻断。`lockfileHash` 哈希前换行归一（CRLF/CR→LF）：Windows 主仓 CRLF 与 worktree 检出 LF 同内容同 hash，不误判 main-drift（2026-12-24-deps-gate-hash-unlink）。
 
 ## `meta.json`
 
@@ -173,7 +173,7 @@ sillyspec worktree create <change-name>
 2. 否则判断 wave 级 opt-out（`isCurrentWaveAllNoDepsVerify`）：仅当前 wave（如 `Wave 2 执行`）内**全部** task 的 `tasks/task-NN.md` frontmatter `no_deps_verify: true` 才跳门。非 wave 步骤（确认执行范围/acceptance/suffix）恒过门。
 3. 不达标 → step 置 `blocked` + `process.exit(1)` 拒绝 `--done`，提示 `sillyspec worktree doctor --fix` 或手动 install。
 
-execute **入口自检**：已存在 worktree（`create()` short-circuit 不供给）时，入口校验 `depsStatus` 缺失 / `node_modules` 丢失（missing）/ `lockfileHash` 变化（stale）→ 触发 `provisionDeps` 重供给并更新 meta，再交门判定。
+execute **入口自检**：已存在 worktree（`create()` short-circuit 不供给）时，入口校验 `depsStatus` 缺失 / `node_modules` 丢失（missing）/ `lockfileHash` 变化（stale）→ 触发 `provisionDeps` 重供给并更新 meta，再交门判定。入口自检（`stage.js ensureDepsFreshness`）与 --done 门控重供给（`gates.js enforceDepsGate`）在调 `provisionDeps` 前先 `unlinkNodeModulesLinks` 解 worktree node_modules 链接（in-place 跳过；解链失败 fail-loud 不供给）——防 npm ci 经 junction 穿透洗残主仓 node_modules（2026-12-24-deps-gate-hash-unlink）。
 
 ### doctor editable-install 越界检查（2026-08-25 坑 worktree-editable-install-escape）
 
