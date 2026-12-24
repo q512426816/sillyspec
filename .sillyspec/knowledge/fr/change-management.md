@@ -669,3 +669,59 @@ created_at: 2026-09-27T13:23:17.271Z
   confirmed_at: null
   source_change: 2026-12-02-land-two-pitfall-fixes
   status: active
+
+## FR-change-management-040 `micro_anchor.scope` 成为 Micro 的有效声明范围——预检、冻结、dirty 门、漂移检测、交付锚定、夹带 advisory、own/foreign 声明集消费同一解析函数 `resolveDeclaredDeliveryFace`（design 清单 ∪ micro scope）；非 micro 变更输出与原 design 清单解析逐字相等；无 scope 时声明面仍为空、fail-closed 保守策略逐字不变
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-001@v1、D-004@v2、D-008@v1、D-011@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-01
+最近确认：d19804b2
+
+## FR-change-management-041 范围外 dirty 自动 advisory——scope 非空且交付 dirty 文件不在 scope 内时进 `dirtyOutsideFace`，不进 `dirtyWarned`、不触发阻断、不写 `accept_dirty_gap` / `dirty-gap-anchors.json`，归档目录不含范围外文件名清单；2 文件交付 + 115 范围外 dirty 一次 `flow done` 归档且保持 `mode: micro`
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-002@v1、D-006@v1、D-008@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-02
+最近确认：d19804b2
+
+## FR-change-management-042 声明面匹配语义收敛为 pathMatches 去 glob——精确相等 ∪ 尾斜杠目录前缀 ∪ 双向无尾斜杠目录前缀（`src` 匹配 `src/a.js`），glob 字符不参与 dirty 门与升档 `out_of_scope` 判定；`collectFreezeFiles.inFace` 与 `evaluateMicroEscalation` 共用 `scopeEntryMatches`；micro 目录 scope 升档回填 design 清单（`src/` 经 normalizePath 剥成 `src`）后目录语义保留，Micro→v3 贯通重新解析范围内 dirty 仍判面内；`pathMatches` 不改（其目录条目匹配为既有行为，追加钉测试防退化）
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-004@v2、D-008@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-03
+最近确认：d19804b2
+
+## FR-change-management-043 实际交付越界在实测前自动升档——micro ledger 分支内（`runVerifyPlan` 之前）的专属预检对 scope 非空的变更计算 `freeze.files` 中不匹配 scope 的文件集，非空 → 渲染层调用 `escalateToV3` 并 exit 1；验证脚本零执行（独立计数器）、flow-state 含 `escalated_from_micro` 且无 `mode`、不归档、stderr 不含普通轻量验收门渲染；越界文件不静默丢弃；出路文案仅「升档不可逆，范围修正在 v3 design 清单进行」，不含编辑 micro_anchor.scope 的无效指引
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-003@v1、D-012@v1、D-008@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-04
+最近确认：d19804b2
+
+## FR-change-management-044 保护面不变——scope 内 dirty 未提交修改照拦且 finding 只列面内文件；同文件他侧未提交 hunk 不混入冻结补丁（显式 `--accept-dirty-gap` 处置后补丁重放 == 已提交内容）；ownership foreign/ambiguous 分流、`--accept-dirty-gap` / `--freeze-dirty` 默认值与语义零变化
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-006@v1、D-008@v1、D-011@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-05
+最近确认：d19804b2
+
+## FR-change-management-045 归属快照单次解析与四分量漂移失效——`collectCloseoutPreflight` 接收顶部快照不再自解析；冻结计算前比对 `{ head（实时 rev-parse）, statusSha, contentSha（交付 dirty 文件 worktree 内容 + index blob）, claimsSig（归属证据文件） }`，全部一致复用、任一漂移重解析 1 次并留痕；重解析后的新快照供签收覆盖判定——已签收文件在实测窗口内再改须重新进缺口而非被历史签收免拦；同一次 flow done 内确定性注入（改已签收文件 / 改 staged / 新增提交保持 clean）三变体均触发重解析；有预检签名的路径无漂移恰 1 次归属解析；无预检签名（预检异常/签名不可得）时冻结前保守重解析 1 次并留痕（防御分支；head 漂移在现实链路先触发验证证据 meta_drift 失效重跑，D-016）；patch 已 done 且未重冻结的幂等跳过路径不重解析
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-005@v2、D-012@v1、D-008@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-06
+最近确认：d19804b2
+
+## FR-change-management-046 真实 CLI 回归与度量——场景：115 范围外 dirty 一次归档 / 范围内冲突（含 UU）零实测阻断 / 越界零实测升档 / 同文件他侧 hunk 不混入 / 目录 scope own 优先 / 干净基线重放一致 / 无 scope 保守 / 同进程注入漂移三变体 / 断点续跑漂移 / Micro→v3 贯通；关联仓两案例真实 `-U0` 补丁在隔离临时仓重放（完整两文件 scope 成功路径 + 原始声明范围对照：案例一原始单文件 scope → 零实测升档不归档，案例二历史 v3 形态 + 115 范围外 → 一次归档）；四项度量（墙钟耗时 / `GIT_TRACE2_EVENT` start 事件数 / 验证脚本独立 hits 计数 / 归档目录字节，验证执行次数以独立计数器为准）；正式测试自包含不依赖关联仓；独立实测证据落 `replay-evidence.md`；`cli-entry.md` 与 `core-engine.md` 消费面接线段同步
+变更：2026-12-24-micro-scope-delivery-governance
+状态：active
+摘要：（无场景名）
+依据决策：D-013@v1、D-007@v1、D-008@v1
+全文：.sillyspec/changes/archive/2026-12-24-micro-scope-delivery-governance/requirements.md#FR-07
+最近确认：d19804b2
