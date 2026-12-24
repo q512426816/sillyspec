@@ -20,6 +20,10 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** Windows 文件句柄延迟（CLI 子进程/同步器刚退出）下 rmSync 可能 EPERM——清理 best-effort，不让清理失败伪装成用例失败（2026-12-24-baseline-red-debt）。 */
+function cleanup(p) { try { rmSync(p, { recursive: true, force: true }) } catch { /* best-effort */ } }
+
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 const { reconcileModuleDocs } = await import('../src/flow-parity.js')
@@ -75,7 +79,7 @@ test('① 结构化返回：modules: 包层命中 + docTouched 仓根相对判�
   assert.match(text, new RegExp(`✓ core（2 文件）——文档 docs/demo/modules/core.md 已同步`))
   assert.match(text, new RegExp(`⚠️ ui（1 文件）`))
   assert.match(text, /未登记模块图的交付目录（src\/ui（1 文件））/)
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 test('② 无模块图 / 零命中向后兼容：空数组形态，不抛错', () => {
@@ -87,7 +91,7 @@ test('② 无模块图 / 零命中向后兼容：空数组形态，不抛错', (
   assert.deepEqual(zeroHit.modules, [], '零命中=modules 空数组')
   assert.deepEqual(zeroHit.uncoveredDirs, [{ dir: 'lib', files: 1 }])
   assert.deepEqual(zeroHit.moduleMaps, ['docs/demo/modules/_module-map.yaml'], '图在场=moduleMaps 非空')
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 test('③ 子项目前缀（project 名=仓库顶层目录 → paths 相对该子目录）+ doc 缺失标记', () => {
@@ -111,7 +115,7 @@ test('③ 子项目前缀（project 名=仓库顶层目录 → paths 相对该�
     { id: 'svc', files: 1, doc: 'docs/app/modules/svc.md', docTouched: false, docMissing: true },
   ], 'app/src/a.js 命中（前缀 app/ 生效）；根层 src/stray.js 不命中')
   assert.deepEqual(rec.uncoveredDirs, [{ dir: 'src', files: 1 }])
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 /* ───── 集成：真跑 flow done，锁 change-patch.json 落盘三键（FR-01） ───── */
@@ -171,7 +175,7 @@ test('④ 集成：flow done 后归档件 change-patch.json 落盘模块对账�
   writeFileSync(join(cwd, 'src', 'core', 'a.js'), 'export const a = 1\n')
   writeFileSync(join(cwd, '.sillyspec', 'docs', 'demo', 'modules', 'core.md'), '# core\na=1\n')
   run(['add', 'src/core/a.js', '.sillyspec/docs/demo/modules/core.md'])
-  run(['commit', '-q', '-m', 'feat: core 变更（task-01）（task-02）'])
+  run(['commit', '-q', '-m', `feat: core 变更 (${change} task-01/task-02)`]) // 哨兵证据配对格式（2026-12-24-baseline-red-debt）
   fillDesignSlots(cwd, change)
   const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(s2.status, 0, `done 失败: ${s2.stdout}\n${s2.stderr}`)
@@ -184,7 +188,7 @@ test('④ 集成：flow done 后归档件 change-patch.json 落盘模块对账�
   ], 'FR-01：受影响模块结构化落盘（文档随变更更新→docTouched true）')
   assert.deepEqual(meta.uncoveredDirs, [], '全命中=未登记空数组（键恒在场）')
   assert.deepEqual(meta.moduleMaps, ['docs/demo/modules/_module-map.yaml'])
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 test('⑤ buildFrozenPatch fail-closed：diff 采集失败返回 null，不落伪 patch（评审 P1 清偿）', () => {
@@ -204,5 +208,5 @@ test('⑤ buildFrozenPatch fail-closed：diff 采集失败返回 null，不落�
   run(['config', 'core.bare', 'true'])
   assert.equal(buildFrozenPatch(cwd, ['a.txt'], { baseRef: base }), null,
     'diff 失败 fail-closed——不再静默跳过 tracked 段拼出 patchStatus ok 的伪完整件')
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })

@@ -19,6 +19,10 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** Windows 文件句柄延迟（CLI 子进程/同步器刚退出）下 rmSync 可能 EPERM——清理 best-effort，不让清理失败伪装成用例失败（2026-12-24-baseline-red-debt）。 */
+function cleanup(p) { try { rmSync(p, { recursive: true, force: true }) } catch { /* best-effort */ } }
+
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 const {
@@ -89,7 +93,7 @@ test('① draftAll v2 形态（纯 markdown 零标记+ledger v2 锚）+任务卡
   draftAll({ changeDir: cd2, change: 'c2', input: INPUT_WITH_CRITERIA, withTasks: true, runtimeRoot: rt2 })
   const cards = readdirSync(join(cd2, 'tasks')).filter((f) => f.endsWith('.md'))
   assert.equal(cards.length, 2, '两条成功标准→两张卡')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
   rmSync(dirname(cd2), { recursive: true, force: true })
 })
 
@@ -118,7 +122,7 @@ test('⑦ 设计记录槽位门：空槽拒收清单/作答与不适用放行/�
   const r3 = verifyDesignRecordFilled({ changeDir })
   assert.equal(r3.emptySlots.length, 1, '零槽=骨架缺失被点名')
   assert.match(r3.emptySlots[0], /骨架缺失/)
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑧ 幂等补起草：缺哪补哪/已存在不碰/ledger 合并/criteria 从 proposal 成功标准节回提', () => {
@@ -147,7 +151,7 @@ test('⑧ 幂等补起草：缺哪补哪/已存在不碰/ledger 合并/criteria 
   // 再跑一遍 → 零补件（幂等）
   const r2 = redraftMissingArtifacts({ changeDir, change: 'c1', input: null, runtimeRoot })
   assert.deepEqual(r2.drafted, [], '全在场零补件')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑧b 双轨：v1 在途 ledger（schemaVersion 缺省）补件走指纹稿，不被 v2 混染', () => {
@@ -167,7 +171,7 @@ test('⑧b 双轨：v1 在途 ledger（schemaVersion 缺省）补件走指纹稿
   const ledgerAfter = JSON.parse(readFileSync(draftLedgerPath(runtimeRoot, 'c1'), 'utf8'))
   assert.equal(ledgerAfter.schemaVersion, undefined, 'v1 ledger 代别不被改写')
   assert.ok('requirements.md' in ledgerAfter.files, 'v1 件落入账（requirements v1 本就零指纹段——FR 区 agent 书写面）')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑩ 测试绑定三件（v2 纯文本行）：起草带行/行位门/绑定行提取（含 v1 槽位门回归）', () => {
@@ -214,7 +218,7 @@ test('⑩ 测试绑定三件（v2 纯文本行）：起草带行/行位门/绑�
   const rows1 = extractRequirementBindings({ changeDir, change: 'c1' })
   assert.equal(rows1.length, 1, 'v1 提取：仅已答槽产行')
   assert.equal(rows1[0].anchor, 'FR-02')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑬ 编号条目不劫持（v2 FR-03）：成功标准节条目优先；复合条目不再拆分；draftAll 锚=节条目原文', () => {
@@ -243,7 +247,7 @@ test('⑬ 编号条目不劫持（v2 FR-03）：成功标准节条目优先；�
   const reqs = readFileSync(join(changeDir, 'requirements.md'), 'utf8')
   assert.match(reqs, /### FR-01: 上述 1-5 全部实现且定向测试全绿/, 'FR 锚=节条目原文')
   assert.equal((reqs.match(/^FR-\d{2}: （待填/gm) || []).length, 2, '节条目数→2 行绑定')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑫ ensureBindingSlots：按 requirements 实际 FR 编号追加纯文本行/幂等/无文件与既有节 no-op', () => {
@@ -261,7 +265,7 @@ test('⑫ ensureBindingSlots：按 requirements 实际 FR 编号追加纯文本�
   assert.match(text, /^FR-05: （待填/m)
   const r2 = ensureBindingSlots({ changeDir })
   assert.equal(r2.appended, false, '二次调用幂等 no-op（纯文本节在场即停）')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('② extractSuccessCriteria：节内条目与无节回退列表行', () => {
@@ -302,7 +306,7 @@ test('③④ v1 指纹三态拒收与 AGENT 槽放行（存量在途变更轨道
   writeFileSync(p, '# 整份重写\n无标记\n')
   const v2 = verifyFlowDrafts({ changeDir, change: 'c1', runtimeRoot }).violations
   assert.ok(v2.some((x) => /标记缺失/.test(x)), '标记删除拒收')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑤ amend 留痕（v1 轨）：重锚后放行+amendments 审计+首版 body 未覆盖', () => {
@@ -322,7 +326,7 @@ test('⑤ amend 留痕（v1 轨）：重锚后放行+amendments 审计+首版 bo
   assert.equal(after.amendments.length, 1, 'amendment 审计在案')
   assert.equal(after.files['proposal.md']['proposal-motivation'].body, firstBody, '首版 body 永存未被 amend 覆盖')
   assert.equal(verifyFlowDrafts({ changeDir, change: 'c1', runtimeRoot }).violations.length, 0, '重锚后放行')
-  rmSync(root, { recursive: true, force: true })
+  cleanup(root)
 })
 
 test('⑥ 轻量跑道 e2e（v2）：spec 断点机器门——未批准拒收 / flow approve 后放行', () => {
@@ -343,7 +347,7 @@ test('⑥ 轻量跑道 e2e（v2）：spec 断点机器门——未批准拒收 /
   // agent 干活（代码文件）+治理面正文作答（v2：FR 行为句/design 四节/绑定行——全部写正文）
   writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
   // 全勾硬门夹具配套：token 提交（autopilot 自动勾两格）
-  g(['add', 'work.js']); g(['commit', '-q', '-m', 'work (task-01) (task-02)'])
+  g(['add', 'work.js']); g(['commit', '-q', '-m', `work (${change} task-01/task-02)`]) // 哨兵证据配对格式（2026-12-24-baseline-red-debt）
   const fill = (f, fn) => writeFileSync(join(changeDir, f), fn(readFileSync(join(changeDir, f), 'utf8')))
   fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险|逐行列出)([^\n]*)$/gm, '$&\n不适用：e2e 夹具一行答'))
   fill('requirements.md', (t) => t
@@ -362,7 +366,7 @@ test('⑥ 轻量跑道 e2e（v2）：spec 断点机器门——未批准拒收 /
 
   const r = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(r.status, 0, `flow done 应过（正文作答=合法书写+已批准）: ${r.stdout}\n${r.stderr}`)
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 test('⑥b autopilot 豁免：start 声明 --autopilot 后免断点批准直接放行', () => {
@@ -380,7 +384,7 @@ test('⑥b autopilot 豁免：start 声明 --autopilot 后免断点批准直接�
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
   assert.match(readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8'), /autopilot: true/, 'autopilot 声明留痕')
   writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
-  g(['add', 'work.js']); g(['commit', '-q', '-m', 'work (task-01) (task-02)'])
+  g(['add', 'work.js']); g(['commit', '-q', '-m', `work (${change} task-01/task-02)`]) // 哨兵证据配对格式（2026-12-24-baseline-red-debt）
   const fill = (f, fn) => writeFileSync(join(changeDir, f), fn(readFileSync(join(changeDir, f), 'utf8')))
   fill('design.md', (t) => t.replace(/^(本变更怎么解决问题|动哪些函数|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险|逐行列出)([^\n]*)$/gm, '$&\n不适用：e2e 夹具一行答'))
   fill('requirements.md', (t) => t
@@ -388,7 +392,7 @@ test('⑥b autopilot 豁免：start 声明 --autopilot 后免断点批准直接�
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：e2e 夹具——无独立测试面'))
   const r = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(r.status, 0, `autopilot 豁免后 flow done 直接放行: ${r.stdout}\n${r.stderr}`)
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 test('⑥c flow approve 对不存在变更 exit 2（评审 P3 清偿：行为面断言锁定）', () => {
@@ -398,7 +402,7 @@ test('⑥c flow approve 对不存在变更 exit 2（评审 P3 清偿：行为面
   const r = cli(['flow', 'approve', '--change', '2026-09-01-not-exist'])
   assert.equal(r.status, 2, `不存在变更应 exit 2（实际 ${r.status}）`)
   assert.match(r.stderr, /变更不存在/, '指错文案在场（approve 在 flow start 之后运行）')
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })
 
 // ── ⑦ v2 摘录保真（2026-10-04-thin-docs-v2 FR-03：截断/劈句变形退役）──────────────────
@@ -415,7 +419,7 @@ test('⑦a 长标准不截断（全文入 ### FR-NN: 标题锚与 tasks 镜像�
     assert.ok(reqs.includes(`### FR-01: ${long}`), 'FR 标题锚保留全文')
     const tasks = readFileSync(join(changeDir, 'tasks.md'), 'utf8')
     assert.ok(tasks.includes(`- [ ] task-01: ${long}`), 'tasks 镜像行保留全文（clipTaskText 截断退役）')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup(root) }
 })
 
 test('⑦b GWT 骨架预填退役：requirements 无机器 When/Then 行；分隔符不再劈句', () => {
@@ -431,7 +435,7 @@ test('⑦b GWT 骨架预填退役：requirements 无机器 When/Then 行；分�
     // 分隔符句式：标准原文整条入标题锚（不劈 When/Then）
     assert.ok(reqs.includes('### FR-02: 点击变更中心→列表刷新'), '→ 句式整条保留')
     assert.ok(reqs.includes('### FR-03: 勾选复选框则按钮激活'), '则 句式整条保留')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup(root) }
 })
 
 test('⑧ splitGwtSeparator 直测：括号深度感知三态（导出消费——22e-b 死导出清偿）', async () => {
@@ -467,7 +471,7 @@ test('⑨ v2 骨架含第五节表头无数据行（FR-01）+ contract 指引含
     // ledger anchor 含 entries 快照
     const ledger = JSON.parse(readFileSync(join(runtimeRoot, 'state', 'draft-ledger-c1.json'), 'utf8'))
     assert.ok(ledger.anchor.designQuestions.sections.some((s) => s.key === 'entries'), 'anchor 含 entries')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup(root) }
 })
 
 test('⑩ entries 节零作答拒收 / 全不适用通过 / 无效行 violations（FR-02）', () => {
@@ -487,7 +491,7 @@ test('⑩ entries 节零作答拒收 / 全不适用通过 / 无效行 violations
     writeFileSync(designPath, base + '\n| a | b | 高 | FR-01 |\n')
     v = verifyFlowDrafts({ changeDir, change: 'c1', runtimeRoot, repair: false })
     assert.ok(v.violations.some((x) => x.includes('入口表无效行') && x.includes('列数为 4≠5')), '无效行拒收')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup(root) }
 })
 
 test('⑪ 存量 anchor（无 entries）跳过第五节校验（FR-13 / D-011 fail-closed）', () => {
@@ -506,7 +510,7 @@ test('⑪ 存量 anchor（无 entries）跳过第五节校验（FR-13 / D-011 fa
     writeFileSync(designPath, readFileSync(designPath, 'utf8') + '\n## 入口与边界\n\n| a | b | 高 | FR-01 | — |\n')
     const v2 = verifyFlowDrafts({ changeDir, change: 'c1', runtimeRoot, repair: false })
     assert.ok(!v2.violations.some((x) => x.includes('入口与边界')), '手加节不误拦')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup(root) }
 })
 
 test('⑫ 无 ledger（回退常量）形态：entries 节被剔除不校验（D-011 回退路径 fail-closed）', () => {
@@ -517,5 +521,5 @@ test('⑫ 无 ledger（回退常量）形态：entries 节被剔除不校验（D
     rmSync(join(runtimeRoot, 'state', 'draft-ledger-c1.json'))
     const v = verifyFlowDrafts({ changeDir, change: 'c1', runtimeRoot, repair: false })
     assert.ok(!v.violations.some((x) => x.includes('入口与边界')), '回退形态零第五节校验')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup(root) }
 })

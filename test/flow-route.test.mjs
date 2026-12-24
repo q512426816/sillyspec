@@ -18,6 +18,10 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** Windows 文件句柄延迟（CLI 子进程/同步器刚退出）下 rmSync 可能 EPERM——清理 best-effort，不让清理失败伪装成用例失败（2026-12-24-baseline-red-debt）。 */
+function cleanup(p) { try { rmSync(p, { recursive: true, force: true }) } catch { /* best-effort */ } }
+
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 const { computeEditRatio } = await import('../src/flow-draft.js')
@@ -99,7 +103,7 @@ test('②③ 阈值两侧：大改 route_hint=thick + advisory 测绿轻量过+�
   writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
   // 全勾硬门夹具配套：token 提交（autopilot 自动勾 task-01）——路由面用例不测任务门
   execFileSync('git', ['add', 'work.js'], { cwd, stdio: 'pipe' })
-  execFileSync('git', ['commit', '-q', '-m', 'work (task-01)'], { cwd, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-q', '-m', `work (${change} task-01)`], { cwd, stdio: 'pipe' }) // 哨兵证据配对格式（2026-12-24-baseline-red-debt）
   fillDesignSlots(cwd, change)
   assert.equal(cli(['flow', 'approve', '--change', change]).status, 0, 'spec 断点批准')
   const done = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
@@ -108,7 +112,7 @@ test('②③ 阈值两侧：大改 route_hint=thick + advisory 测绿轻量过+�
   const telemetry = readFileSync(join(cwd, '.sillyspec', '.runtime', 'temp', 'flow-telemetry.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   const rec = telemetry.find((r) => r.change === change)
   assert.ok(rec && rec.protocolCalls === 2 && rec.routeHint === 'thick' && rec.editRatio > 0.5, `遥测四列记一笔: ${JSON.stringify(rec)}`)
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 
   // 小改（≤0.25）→ 无 route_hint
   const s2 = makeRepo('flow:\n  mode: thin\n')
@@ -131,11 +135,11 @@ test('④ enforcement=block：route_hint=thick 阻断 flow done exit 1', () => {
   writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
   // 全勾硬门夹具配套：token 提交（block 档断言的是路由门文案，须先过任务门）
   execFileSync('git', ['add', 'work.js'], { cwd, stdio: 'pipe' })
-  execFileSync('git', ['commit', '-q', '-m', 'work (task-01)'], { cwd, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-q', '-m', `work (${change} task-01)`], { cwd, stdio: 'pipe' }) // 哨兵证据配对格式（2026-12-24-baseline-red-debt）
   fillDesignSlots(cwd, change)
   assert.equal(cli(['flow', 'approve', '--change', change]).status, 0, 'spec 断点批准')
   const done = cli(['flow', 'done', '--acceptance', 'skip', '--change', change])
   assert.equal(done.status, 1, 'block 档应阻断')
   assert.match(done.stdout + done.stderr, /edit_ratio_enforcement=block/)
-  rmSync(cwd, { recursive: true, force: true })
+  cleanup(cwd)
 })

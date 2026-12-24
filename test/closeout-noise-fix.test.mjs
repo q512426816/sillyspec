@@ -19,6 +19,10 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectDeletedFace } from '../src/flow-parity.js'
 
+/** Windows 文件句柄延迟（CLI 子进程/同步器刚退出）下 rmSync 可能 EPERM——清理 best-effort，不让清理失败伪装成用例失败（2026-12-24-baseline-red-debt）。 */
+function cleanup(p) { try { rmSync(p, { recursive: true, force: true }) } catch { /* best-effort */ } }
+
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
@@ -61,7 +65,7 @@ function setupThinChange(cwd, cn, { extraYaml = '', testCmd = 'node exit0.js', b
   writeFileSync(join(cwd, 'src', 'work.js'), 'export const a = 1\n')
   writeFileSync(join(cwd, 'ev.txt'), 'tick evidence\n')
   run(['add', 'ev.txt', 'src/work.js'])
-  run(['commit', '-q', '-m', `work (${cn}) (task-01)`])
+  run(['commit', '-q', '-m', `work (${cn} task-01)`]) // 哨兵证据配对格式：变更名与 task token 同一括号段（2026-12-24-baseline-red-debt）
   return { run, env, base }
 }
 
@@ -89,7 +93,7 @@ test('collectDeletedFace：已提交/未stage/已stage 删除并集，非删除�
     const face2 = collectDeletedFace(dir, 'deadbeef') // 坏 baseline：diff 源失败只采工作树源
     assert.ok(face2.has('b.js') && face2.has('c.js'), '坏 baseline 工作树源照采（fail-safe）')
     assert.ok(!face2.has('a.js'), '坏 baseline 已提交删除源缺席（diff 起不来）')
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally { cleanup(dir) }
 })
 
 // ── ② e2e：删除交付不再误报「疑似跨仓」；真跨仓形态照常点名 ──────────────────
@@ -109,7 +113,7 @@ test('e2e：design 声明删除交付（已提交删除）→ 无「疑似跨仓
     assert.ok(outOf(d).includes('不按跨仓嫌疑点名'), `删除交付 ℹ️ 行在场（尾部：${d.stdout.split('\n').slice(-8).join(' | ')}）`)
     assert.ok(!outOf(d).includes('疑似跨仓声明'), '删除交付不再误报疑似跨仓')
     assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', cn)), '归档完成')
-  } finally { rmSync(cwd, { recursive: true, force: true }) }
+  } finally { cleanup(cwd) }
 })
 
 test('e2e 负例：声明路径盘上不存在且非删除面 → 「疑似跨仓」点名照常（不误放）', () => {
@@ -123,7 +127,7 @@ test('e2e 负例：声明路径盘上不存在且非删除面 → 「疑似跨�
     assert.equal(d.status, 0, `flow done 失败:\n${outOf(d)}\n${d.stderr}`)
     assert.ok(outOf(d).includes('疑似跨仓声明'), '非删除面的缺路径照常点名（warn 不阻断）')
     assert.ok(outOf(d).includes('src/never-in-repo.js'), '点名含具体路径')
-  } finally { rmSync(cwd, { recursive: true, force: true }) }
+  } finally { cleanup(cwd) }
 })
 
 // ── ③a e2e：--accept-dirty-gap 签收持久化 + 断点续跑免拦/增量拦截 ────────────
@@ -146,7 +150,7 @@ test('e2e：--accept-dirty-gap 签收清单持久化 flow-state（归档件可�
     assert.ok(fs2.length <= 30 * 1024, `flow-state ≤30KB（实际 ${fs2.length}）`)
     const anchorsObj = JSON.parse(readFileSync(join(cwd, '.sillyspec', 'changes', 'archive', cn, 'dirty-gap-anchors.json'), 'utf8'))
     assert.ok(Array.isArray(anchorsObj.hunks?.['residue/tmp-x.js']) && anchorsObj.hunks['residue/tmp-x.js'].length > 0, '锚点文件含 residue 面内 dirty 的三元锚点')
-  } finally { rmSync(cwd, { recursive: true, force: true }) }
+  } finally { cleanup(cwd) }
 })
 
 test('e2e：预置签收清单 → 已签收面免拦收口完成；新增缺口（不在清单）仍拦并报增量', () => {
@@ -170,7 +174,7 @@ test('e2e：预置签收清单 → 已签收面免拦收口完成；新增缺口
     assert.equal(d2.status, 0, `免拦收口失败:\n${d2.stdout}\n${d2.stderr}`)
     assert.ok(outOf(d2).includes('按签收免拦'), '签收免拦留痕行在场')
     assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', cn)), '归档完成')
-  } finally { rmSync(cwd, { recursive: true, force: true }) }
+  } finally { cleanup(cwd) }
 })
 
 // ── ③b e2e：实测窗口内 dirty 面新增 → 「时点快照」解释行 ────────────────────
@@ -191,5 +195,5 @@ test('e2e：实测命令落脏文件 → 预检 0/权威门 N → 「时点快�
     assert.ok(outOf(d).includes('时点快照'), `解释行在场（尾部：${outOf(d).split('\n').slice(-12).join(' | ')}）`)
     assert.ok(outOf(d).includes('实测前）0 个') && outOf(d).includes('实测后）1 个'), '预检/权威门两时点数字披露')
     assert.ok(outOf(d).includes('非口径漂移'), '口径语义说明在场')
-  } finally { rmSync(cwd, { recursive: true, force: true }) }
+  } finally { cleanup(cwd) }
 })
