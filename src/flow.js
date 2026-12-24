@@ -5597,8 +5597,8 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  * test/flow-help-flag 对两者做双向相等断言：子命令增删旗标须同步改这里。
  */
 const FLOW_SUBCOMMAND_USAGE = {
-  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--json]',
-  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--acceptance <self|agent|skip>] [--evidence <路径>]',
+  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--json]',
+  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
   diff: 'sillyspec flow diff --change <名> [--json]',

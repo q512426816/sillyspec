@@ -151,9 +151,11 @@ console.log('\n=== Test 4: 平台模式 prompt 注入 ===')
   run(`node "${binCLI}" init "${projectDir}" --spec-dir "${specDir}"`)
   
   // execute 阶段会自动创建 worktree，在非 git 环境下会失败，跳过
+  // verify 已退役（完整流程现为 brainstorm → plan → execute → archive 四阶段，2026-12-24-baseline-red-debt 同步）；
+  // archive 无变更不可渲染——三阶段已覆盖「run 子命令在 spec-dir 下渲染 specDir 路径」的测试意图
   // quick 已退役（2026-09-25-quick-channel-retire）：新会话被拒，quick 阶段改夹具预置
   // 在途会话（guard 落分离 specDir）后续跑渲染，验证同一平台模式 prompt 注入
-  const stages = ['scan', 'brainstorm', 'plan', 'verify']
+  const stages = ['scan', 'brainstorm', 'plan']
   for (const stage of stages) {
     const output = run(`node "${binCLI}" --dir "${projectDir}" --spec-dir "${specDir}" run ${stage} --skip-approval --input "spec-dir 测试"`)
     assert(output.includes('平台模式'), `${stage}: 包含平台模式指令`)
