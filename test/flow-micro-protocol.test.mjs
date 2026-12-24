@@ -369,6 +369,53 @@ test('flow done --check：收口时补充 named 项进统一验证计划（2026-
   }
 })
 
+test('恢复简报带 --verify/--check：落 micro_anchor.checks 并回显，spec_approved 保留（2026-12-24-micro-agent-experience）', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-resume-verify'
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    // resume 带 --verify/--check：落盘 + 回显（原静默丢弃——AI 跑 flow start --verify 必然空转）
+    const s2 = cli(r.cwd, ['flow', 'start', '--change', change, '--verify', 'node -e 0', '--check', 'smoke'])
+    assert.equal(s2.status, 0, s2.stderr)
+    assert.match(s2.stdout, /恢复简报已补验证项/)
+    assert.match(s2.stdout, /--verify "node -e 0"/)
+    const st = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    const ckx = st.micro_anchor.checks
+    assert.ok(ckx.some((c) => c.source === 'ad-hoc' && c.command === 'node -e 0'), 'ad-hoc 项落盘')
+    assert.ok(ckx.some((c) => c.source === 'named' && c.name === 'smoke' && c.command === 'node -e 0'), 'named 项落盘且解析到命令')
+    assert.equal(st.spec_approved, true, 'spec_approved 保留（重锚不清审批）')
+    // 幂等：同参数再跑零新增
+    const s3 = cli(r.cwd, ['flow', 'start', '--change', change, '--verify', 'node -e 0', '--check', 'smoke'])
+    assert.match(s3.stdout, /零新增/)
+    // done 一次通过：补充的验证项进统一验证计划执行
+    mkdirSync(join(r.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r.cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `done 应通过：\n${d.stdout}\n${d.stderr}`)
+    const receipt = readFileSync(join(r.cwd, '.sillyspec', 'changes', 'archive', change, 'close-receipt.md'), 'utf8')
+    // named(smoke) 与 ad-hoc 命令相同 → 计划按命令去重合并为一项，sources 双来源
+    assert.match(receipt, /\| ad-hoc-1 \| ad-hoc,named \|/)
+  } finally {
+    cleanup(r.cwd)
+  }
+  // 非 micro 变更：回显去向，不写声明面
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-thin-resume-verify'
+    cli(r2.cwd, ['flow', 'start', '--change', change, '--input', INPUT_OK])
+    const s2 = cli(r2.cwd, ['flow', 'start', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(s2.status, 0, s2.stderr)
+    assert.match(s2.stdout, /不入声明面/)
+    const st2 = yaml.load(readFileSync(join(r2.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st2.micro_anchor, undefined, '非 micro 不落 micro_anchor')
+  } finally {
+    cleanup(r2.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)

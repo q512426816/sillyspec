@@ -1460,6 +1460,53 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       writeFlowState(changeDir, { autopilot: true })
       console.log(`🤖 已声明 autopilot：spec 断点人审豁免（用户显式声明留痕）`)
     }
+    // 2026-12-24-micro-agent-experience：resume 带 --verify/--check 落盘（原静默丢弃——AI 跑
+    // flow start --verify 恢复原变更必然空转，被迫读源码找 done 用法）。仅 micro 变更写
+    // micro_anchor.checks（named 解析 + ad-hoc 续号，按 name/command 去重合并），anchor 变化
+    // 同步重锚 spec_baseline（spec_approved 保留——交付面声明补充，需求面未动，同 done --scope
+    // 裁决口径）；非 micro 变更回显去向（验证项是 done 时临时参数，不入声明面）。
+    const _resumeVerify = (Array.isArray(verifyCmds) ? verifyCmds : []).filter((s) => typeof s === 'string' && s.trim())
+    const _resumeChecks = (Array.isArray(checks) ? checks : []).filter((n) => typeof n === 'string' && n.trim())
+    if (_resumeVerify.length > 0 || _resumeChecks.length > 0) {
+      if (st.mode === 'micro') {
+        try {
+          const curAnchor = { ...((readFlowState(changeDir) || {}).micro_anchor || {}) }
+          const prevChecks = Array.isArray(curAnchor.checks) ? curAnchor.checks : []
+          const _chkCfgR = readChecksConfigFromLocal(specBase)
+          const nextChecks = [...prevChecks]
+          const _added = []
+          for (const name of _resumeChecks) {
+            if (prevChecks.some((c) => c && c.source === 'named' && c.name === name)) continue
+            const cfg = _chkCfgR[name]
+            const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
+            nextChecks.push({ name: String(name), source: 'named', command: cmd })
+            _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+          }
+          const _adhocBase = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
+          let _adhocI = 0
+          for (const cmd of _resumeVerify) {
+            if (prevChecks.some((c) => c && c.source === 'ad-hoc' && c.command === cmd)) continue
+            _adhocI++
+            nextChecks.push({ name: `ad-hoc-${_adhocBase + _adhocI}`, source: 'ad-hoc', command: String(cmd) })
+            _added.push(`--verify "${cmd}"`)
+          }
+          if (_added.length > 0) {
+            const microAnchorNext = { ...curAnchor, checks: nextChecks }
+            const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+            const _tasksNow = existsSync(join(changeDir, 'tasks.md')) ? readFileSync(join(changeDir, 'tasks.md'), 'utf8') : ''
+            writeFlowState(changeDir, {
+              micro_anchor: microAnchorNext,
+              spec_baseline: buildMicroSpecBaseline({ tasksMd: _tasksNow, microAnchor: microAnchorNext, by: process.env.SILLYSPEC_SESSION_ID || 'flow', source: 'resume' }),
+            })
+            console.log(`✅ 恢复简报已补验证项（micro_anchor.checks 新增 ${_added.length} 项）：${_added.join('、')}——flow done 时自动进统一验证计划，无需重新立项`)
+          } else {
+            console.log('ℹ️ --verify/--check 与既有声明一致（零新增）——flow done 时照常执行')
+          }
+        } catch (e) { console.warn(`⚠️ 验证项补写失败（不阻断恢复简报）: ${(e && e.message) || e}`) }
+      } else {
+        console.log('ℹ️ 非 micro 变更的 --verify/--check 不入声明面——收口时带：sillyspec flow done --change <名> --verify "<命令>"（可多次）/ --check <名>')
+      }
+    }
     // 变更标题补写（2026-09-29 title=中文概括；2026-10-16-short-change-title 提炼 ≤30；
     // 2026-10-16-title-range-gate 硬区间 10-30）——存量在途变更 title 空/缺失时的回填通道：
     // 显式 --title 恒生效（重入改标题）且必须合区间（超界 exit 2，参数面最易修正）；提炼补写
