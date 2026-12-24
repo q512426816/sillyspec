@@ -742,6 +742,35 @@ test('补充守卫复核返修：手删 baseline fail-closed + approach/risk 漂
   } finally {
     cleanup(r1.cwd)
   }
+  // 未批准态缺基线：守卫放行（审批门兜底）→ 补充落盘且基线用真实 tasks.md 构建（非空哈希）
+  // ——增量复核返修场景：放行分支携带 tasksMd，拒绝门随后拦截不归档
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-guard-unapproved'
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r2.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r2.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const stPath = join(r2.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    const st = yaml.load(readFileSync(stPath, 'utf8'))
+    delete st.spec_baseline
+    st.spec_approved = false // 未批准态（手改模拟）
+    delete st.approval
+    writeFileSync(stPath, yaml.dump(st))
+    const d = cli(r2.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
+    assert.notEqual(d.status, 0, '未批准态缺基线：补充可落盘但拒绝门必拦（不归档）')
+    assert.match(d.stderr, /未批准|撤销/)
+    const stAfter = yaml.load(readFileSync(stPath, 'utf8'))
+    assert.deepEqual(stAfter.micro_anchor.scope, ['src/a.js'], '守卫放行：补充落盘（无漂移可洗）')
+    const tasksHead = readFileSync(join(r2.cwd, '.sillyspec', 'changes', change, 'tasks.md'), 'utf8')
+    const realSha = createHash('sha256').update(/^---\n[\s\S]*?\n---\n?/.exec(tasksHead.replace(/\r\n/g, '\n'))[0]).digest('hex')
+    assert.equal(stAfter.spec_baseline.tasks_head_sha256, realSha, '重锚基线用真实 tasks.md（非空哈希工件）')
+    assert.equal(existsSync(join(r2.cwd, '.sillyspec', 'changes', 'archive', change)), false, '不归档')
+  } finally {
+    cleanup(r2.cwd)
+  }
   // approach/risk 字段漂移（anchor_sha256 全字段 canonical 覆盖）
   const drifts = [
     { key: 'approach', apply: (st) => { st.micro_anchor.approach = '偷换的做法' } },

@@ -2176,23 +2176,24 @@ function readTestStrategyFromLocal(specBase) {
  */
 async function assertMicroBaselineIntact({ changeDir, st }) {
   if (!st || st.mode !== 'micro') return { ok: true }
+  const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+  // tasks.md 读取先于一切早退（增量复核返修：放行分支也携带 tasksMd——防写入点回退空串
+  // 产出「空哈希基线」瞬态工件）；返回值供写入点复用（TOCTOU 返修：判定与重锚输入同源）
+  let tasksMd = ''
+  try { tasksMd = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 拦 */ }
   // 2026-12-24 独立复核返修：已批准态基线缺失 fail-closed——CLI 自身产出恒为「批准与 baseline
   // 同一 patch」，缺失+批准有效仅经手改可达（与 P0 同权限级威胁模型）；flow approve 恒可重建
   // baseline，无死锁。未批准态缺失放行（后续审批有效性门必拦）。
   if (!st.spec_baseline) {
     return specApprovalValid(st)
       ? { ok: false, reason: 'spec_baseline 缺失（已批准态基线不在场——疑似手改，fail-closed）' }
-      : { ok: true }
+      : { ok: true, tasksMd }
   }
-  const { buildMicroSpecBaseline } = await import('./flow-micro.js')
-  let tasksMd = ''
-  try { tasksMd = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 拦 */ }
   const now = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: 'guard', source: 'guard' })
   const sb = st.spec_baseline
   if (sb.tasks_head_sha256 !== now.tasks_head_sha256 || sb.anchor_sha256 !== now.anchor_sha256) {
-    return { ok: false, reason: 'tasks.md 头部块或 micro_anchor 被改动' }
+    return { ok: false, reason: 'spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）' }
   }
-  // 返回已读 tasksMd 供写入点复用（独立复核 TOCTOU 返修：消除守卫-写入间二次读窗口）
   return { ok: true, tasksMd }
 }
 
