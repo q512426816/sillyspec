@@ -1496,12 +1496,15 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
             const _gResume = await assertMicroBaselineIntact({ changeDir, st: readFlowState(changeDir) || st })
             if (!_gResume.ok) {
               writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
-              console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；补充验证项不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑')
+              // 独立复核返修：resume 通道补缓存隔离（与 done 侧两通道动作一致——防重批后复用漂移期旧结果）
+              try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（resume 补充前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
+              console.error(`❌ micro ${_gResume.reason}——已清空 spec_approved；补充验证项不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑`)
               process.exit(1)
             }
             const microAnchorNext = { ...curAnchor, checks: nextChecks }
             const { buildMicroSpecBaseline } = await import('./flow-micro.js')
-            const _tasksNow = existsSync(join(changeDir, 'tasks.md')) ? readFileSync(join(changeDir, 'tasks.md'), 'utf8') : ''
+            // tasksMd 复用守卫已读值（TOCTOU 返修：守卫判定与重锚输入同源）
+            const _tasksNow = _gResume.tasksMd || ''
             writeFlowState(changeDir, {
               micro_anchor: microAnchorNext,
               spec_baseline: buildMicroSpecBaseline({ tasksMd: _tasksNow, microAnchor: microAnchorNext, by: process.env.SILLYSPEC_SESSION_ID || 'flow', source: 'resume' }),
@@ -2172,7 +2175,15 @@ function readTestStrategyFromLocal(specBase) {
  * 天然成立——守卫在补充写入前跑，补充字段尚未落盘）。零写盘纯判定，漂移动作由调用方渲染。
  */
 async function assertMicroBaselineIntact({ changeDir, st }) {
-  if (!st || st.mode !== 'micro' || !st.spec_baseline) return { ok: true }
+  if (!st || st.mode !== 'micro') return { ok: true }
+  // 2026-12-24 独立复核返修：已批准态基线缺失 fail-closed——CLI 自身产出恒为「批准与 baseline
+  // 同一 patch」，缺失+批准有效仅经手改可达（与 P0 同权限级威胁模型）；flow approve 恒可重建
+  // baseline，无死锁。未批准态缺失放行（后续审批有效性门必拦）。
+  if (!st.spec_baseline) {
+    return specApprovalValid(st)
+      ? { ok: false, reason: 'spec_baseline 缺失（已批准态基线不在场——疑似手改，fail-closed）' }
+      : { ok: true }
+  }
   const { buildMicroSpecBaseline } = await import('./flow-micro.js')
   let tasksMd = ''
   try { tasksMd = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 拦 */ }
@@ -2181,7 +2192,8 @@ async function assertMicroBaselineIntact({ changeDir, st }) {
   if (sb.tasks_head_sha256 !== now.tasks_head_sha256 || sb.anchor_sha256 !== now.anchor_sha256) {
     return { ok: false, reason: 'tasks.md 头部块或 micro_anchor 被改动' }
   }
-  return { ok: true }
+  // 返回已读 tasksMd 供写入点复用（独立复核 TOCTOU 返修：消除守卫-写入间二次读窗口）
+  return { ok: true, tasksMd }
 }
 
 export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null }) {
@@ -2296,13 +2308,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (!_gScope.ok) {
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（补充通道前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
-        console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；补充参数不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑')
+        console.error(`❌ micro ${_gScope.reason}——已清空 spec_approved；补充参数不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑`)
         process.exit(1)
       }
       const microAnchorNext = { ...(st.micro_anchor || {}), scope: [..._prevScope, ..._newPaths] }
       const { buildMicroSpecBaseline } = await import('./flow-micro.js')
-      let _tasksNowS = ''
-      try { _tasksNowS = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺 tasks.md → artifacts 子步拦 */ }
+      // tasksMd 复用守卫已读值（TOCTOU 返修：守卫判定与重锚输入同源，无二次读窗口）
+      const _tasksNowS = _gScope.tasksMd || ''
       const _blS = buildMicroSpecBaseline({ tasksMd: _tasksNowS, microAnchor: microAnchorNext, by: st.spec_baseline?.recorded_by || 'flow', source: 'done-scope-supplement' })
       const _suppRec = {
         at: new Date().toISOString(),

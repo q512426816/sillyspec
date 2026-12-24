@@ -715,6 +715,62 @@ test('64 个无关 dirty 与合法 --scope 补充并存一次归档零签收（2
   }
 })
 
+test('补充守卫复核返修：手删 baseline fail-closed + approach/risk 漂移 + 未批准态补充被拒（2026-12-24-micro-baseline-supplement-guard 独立复核）', () => {
+  // 手删 spec_baseline（已批准态）→ 守卫 fail-closed，--scope 不得以漂移 anchor 重建基线
+  const r1 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-guard-no-baseline'
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r1.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r1.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const stPath = join(r1.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    const st = yaml.load(readFileSync(stPath, 'utf8'))
+    delete st.spec_baseline // 手删基线（CLI 自身不可达态，与 P0 同权限级威胁模型）
+    st.micro_anchor.criteria = ['删基线后偷改'] // 叠加漂移
+    writeFileSync(stPath, yaml.dump(st))
+    const d = cli(r1.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
+    assert.notEqual(d.status, 0, '已批准态基线缺失必须 fail-closed 阻断')
+    assert.match(d.stderr, /spec_baseline 缺失/)
+    const stAfter = yaml.load(readFileSync(stPath, 'utf8'))
+    assert.equal(stAfter.spec_approved, false, '清空 spec_approved')
+    assert.deepEqual(stAfter.micro_anchor.scope, [], '补充零写入')
+    assert.equal(stAfter.spec_baseline, undefined, '不得以漂移 anchor 重建基线')
+    assert.equal(existsSync(join(r1.cwd, '.sillyspec', 'changes', 'archive', change)), false, '不归档')
+  } finally {
+    cleanup(r1.cwd)
+  }
+  // approach/risk 字段漂移（anchor_sha256 全字段 canonical 覆盖）
+  const drifts = [
+    { key: 'approach', apply: (st) => { st.micro_anchor.approach = '偷换的做法' } },
+    { key: 'risk', apply: (st) => { st.micro_anchor.risk = '隐瞒的风险' } },
+  ]
+  for (const d of drifts) {
+    const r = makeRepo()
+    try {
+      const change = `2026-09-01-micro-guard-${d.key}`
+      const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+      assert.equal(s.status, 0, s.stderr)
+      mkdirSync(join(r.cwd, 'src'), { recursive: true })
+      writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
+      execFileSync('git', ['-C', r.cwd, 'add', 'src/a.js'])
+      execFileSync('git', ['-C', r.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+      const stPath = join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+      const st = yaml.load(readFileSync(stPath, 'utf8'))
+      d.apply(st)
+      writeFileSync(stPath, yaml.dump(st))
+      const dd = cli(r.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
+      assert.notEqual(dd.status, 0, `${d.key} 漂移必须阻断`)
+      const stAfter = yaml.load(readFileSync(stPath, 'utf8'))
+      assert.deepEqual(stAfter.micro_anchor.scope, [], `${d.key}：补充零写入`)
+    } finally {
+      cleanup(r.cwd)
+    }
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
