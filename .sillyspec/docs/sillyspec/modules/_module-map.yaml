@@ -114,6 +114,7 @@ modules:
       - src/task-tick.js
       - src/write-claims.js
       - src/change-ownership.js
+      - src/diff-split.js
       - src/md-fence.js
       - src/checkpoint.js
       - src/machine-draft.js

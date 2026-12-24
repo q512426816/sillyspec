@@ -15,4 +15,13 @@ export const ENTRY_RE = /(?:router\.(?:get|post|put|delete|patch)|\bapp\.(?:get|
 
 export const PERMISSION_RE = /\b(?:permission|permissions|auth|authz|authorize|role|roles|acl|rbac|policy|policies|grant|revoke)\b/i
 
-export default { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE, DECLARATION_RE, ENTRY_RE, PERMISSION_RE }
+// ── micro 专用收窄信号（2026-12-24-micro-escalation-governance，D-001@v1）──────────────────
+// micro 升档只看「对外契约」与「权限原语」：前端组件内新增 type X / function f()、useAuth/role 字样不再触发；
+// 上面两个共享常量（DECLARATION_RE / PERMISSION_RE）与 risk-recheck 的 v3 补答判定零变化。
+// 收窄口径：声明 = export（含 default / 列表 re-export）/ module.exports / exports.x = / public·protected 类 /
+// python 公开 def（非下划线）/ Go 导出 func（首字母大写）；权限 = 去掉裸 auth / role（用户裁决）。
+export const MICRO_CONTRACT_RE = /\b(?:export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|interface|type|enum)\b|export\s*\{|module\.exports\b|exports\.\w+\s*=|public\s+(?:class|interface|enum)\s+[A-Za-z_]|protected\s+(?:class|interface|enum)\s+[A-Za-z_]|def\s+[A-Za-z]\w*\s*\(|func\s+[A-Z]\w*\s*\()/m
+
+export const MICRO_PERMISSION_RE = /\b(?:permission|permissions|authz|authorize|acl|rbac|policy|policies|grant|revoke)\b/i
+
+export default { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE, DECLARATION_RE, ENTRY_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE }

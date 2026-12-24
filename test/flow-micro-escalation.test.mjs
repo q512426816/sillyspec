@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
 import { evaluateMicroEscalation, escalateToV3 } from '../src/flow-micro.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
+import { DECLARATION_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
@@ -125,4 +126,25 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
   } finally {
     cleanup(cwd)
   }
+})
+
+test('MICRO_CONTRACT_RE / MICRO_PERMISSION_RE：内部 type/function 声明不命中、导出与公开声明命中；DECLARATION_RE / PERMISSION_RE 原样', () => {
+  // 上级实证的前端组件内部实现（2026-12-23-micro-card-verify-status-color 真实 patch）不再触发
+  for (const s of ['+type VerifyTone = "passed" | "failed" | "skipped";', '+function verifyOutcome(x) {', '+function OutcomeBadge() {', '+const x = 1', '+interface Inner { a: number }', '+def _private():', '+func helper() {']) {
+    assert.equal(MICRO_CONTRACT_RE.test(s), false, `内部声明不应命中：${s}`)
+  }
+  // 原 DECLARATION_RE 对内部 function/type 声明仍命中——risk-recheck（v3 非 micro）口径零变化
+  assert.equal(DECLARATION_RE.test('+function verifyOutcome(x) {'), true, '原 DECLARATION_RE 对内部 function 仍命中')
+  assert.equal(DECLARATION_RE.test('+type VerifyTone = "passed"'), true, '原 DECLARATION_RE 对内部 type 仍命中')
+  for (const s of ['+export function f() {}', '+export default function App() {', '+export const a = 1', '+export type Foo = string', '+export { a, b }', '+module.exports = x', '+exports.foo = bar', '+public class Foo', '+def public_fn():', '+func Exported() {']) {
+    assert.equal(MICRO_CONTRACT_RE.test(s), true, `导出/公开声明应命中：${s}`)
+  }
+  // 权限：裸 auth/role 不命中（用户裁决 D-001@v1）；权限原语命中；原 PERMISSION_RE 对裸 role 仍命中
+  for (const s of ['+const role = useRole()', "+const auth = 'x'", '+<div role="button">', '+const userRole = role']) {
+    assert.equal(MICRO_PERMISSION_RE.test(s), false, `裸 role/auth 不应命中：${s}`)
+  }
+  for (const s of ['+permission.can("edit")', '+authorize(user)', '+const acl = []', '+policy.check()', '+grant(x)', '+revoke(x)']) {
+    assert.equal(MICRO_PERMISSION_RE.test(s), true, `权限原语应命中：${s}`)
+  }
+  assert.equal(PERMISSION_RE.test('+const role = useRole()'), true, '原 PERMISSION_RE 常量与行为不变（risk-recheck 消费面）')
 })
