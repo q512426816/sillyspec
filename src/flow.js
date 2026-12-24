@@ -1493,7 +1493,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           if (_added.length > 0) {
             // 2026-12-24-micro-baseline-supplement-guard FR-01/FR-02：写入前先验旧基线完整性——
             // resume 通道与 done --scope 同源守卫（P0 实测：重入 --verify 曾重锚洗白漂移后 done 归档）
-            const _gResume = await assertMicroBaselineIntact({ changeDir, st: readFlowState(changeDir) || st })
+            const _gResume = await assertMicroBaselineIntactOrDie({ changeDir, st: readFlowState(changeDir) || st })
             if (!_gResume.ok) {
               writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
               // 独立复核返修：resume 通道补缓存隔离（与 done 侧两通道动作一致——防重批后复用漂移期旧结果）
@@ -2174,7 +2174,7 @@ function readTestStrategyFromLocal(specBase) {
  * 逐 sha 比对存档 spec_baseline（anchor_sha256 全字段覆盖=「仅本次明确补充的字段允许变化」
  * 天然成立——守卫在补充写入前跑，补充字段尚未落盘）。零写盘纯判定，漂移动作由调用方渲染。
  */
-async function assertMicroBaselineIntact({ changeDir, st }) {
+async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
   if (!st || st.mode !== 'micro') return { ok: true }
   const { buildMicroSpecBaseline } = await import('./flow-micro.js')
   // tasks.md 读取先于一切早退（增量复核返修：放行分支也携带 tasksMd——防写入点回退空串
@@ -2305,7 +2305,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } else {
       // 2026-12-24-micro-baseline-supplement-guard FR-01/FR-02：写入前先验旧基线完整性——
       // 漂移在场时阻断+清审批，禁止补充参数把未授权需求漂移洗进新基线（P0 实测）
-      const _gScope = await assertMicroBaselineIntact({ changeDir, st })
+      const _gScope = await assertMicroBaselineIntactOrDie({ changeDir, st })
       if (!_gScope.ok) {
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（补充通道前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
@@ -2363,9 +2363,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
     }
     if (latestEarly.mode === 'micro' && latestEarly.spec_baseline) {
-      // 2026-12-24-micro-baseline-supplement-guard：内联比对抽单源 assertMicroBaselineIntact
+      // 2026-12-24-micro-baseline-supplement-guard：内联比对抽单源 assertMicroBaselineIntactOrDie
       // （补充通道写入前同函数复用）——判定与漂移动作逐字不变
-      const _gDrift = await assertMicroBaselineIntact({ changeDir, st: latestEarly })
+      const _gDrift = await assertMicroBaselineIntactOrDie({ changeDir, st: latestEarly })
       if (!_gDrift.ok) {
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移', { clearRiskState: false }) } catch { /* best-effort */ }
