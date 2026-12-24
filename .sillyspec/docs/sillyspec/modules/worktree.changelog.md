@@ -44,3 +44,4 @@ ql-20260911-030-bad4 | hasUnappliedChanges 无 meta 改保守 true（对齐 dir 
 | 2026-12-17 | 2026-12-17-worktree-pitfall-closeout | 工具仓四组未提交修复归属核对并分组落库 |
 | 2026-12-23 | 2026-12-23-execute-closeout-friction-fixes | 修复 execute 收口三处工具摩擦；2026-12-23-desktop-tray-experi… |
 | 2026-12-24 | 2026-12-24-deps-gate-hash-unlink | 修复依赖哈希行尾差异与门控重供给洗主仓；worktree 依赖清单哈希按原始字节计算，Windows… |
+| 2026-12-24 | 2026-12-24-deps-gate-hardening | worktree 依赖门控加固与失败可诊断 |
