@@ -3,10 +3,11 @@
  * 覆盖 FR-01/02/03/05：lockfileHash + provisionDeps（junction 快路径 / install 兜底判定 / generic→n/a）
  * change 2026-06-28-worktree-deps-provision
  */
-import { provisionDeps, lockfileHash } from '../src/worktree-deps.js'
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'fs'
+import { provisionDeps, lockfileHash, extractInstallErrorLines, depsRetryCooldown, DEPS_RETRY_COOLDOWN_MS } from '../src/worktree-deps.js'
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync, symlinkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import { execFileSync } from 'child_process'
 
 let failed = 0
 let passed = 0
@@ -223,6 +224,73 @@ console.log('\n--- provisionDeps: generic 无 modules 块 → 仍 n/a ---')
   const r = provisionDeps(wt, main, {})
   assert(r.depsStatus === 'n/a', `无 modules 块的 generic → n/a（实际 ${r.depsStatus}）`)
   assert(!Array.isArray(r.depsModules), '无 modules 块时不输出 depsModules')
+}
+
+// ── FR-01：install 失败摘要（跳过 npm warn 噪声）+ 失败冷却判定 ──
+console.log('\n--- extractInstallErrorLines / depsRetryCooldown（FR-01/FR-04）---')
+{
+  const raw = [
+    'npm warn deprecated foo@1.0.0: blah',
+    'npm warn old lockfile This is a one-time fix-up, please be patient...',
+    'npm ERR! code ETARGET',
+    'npm ERR! notarget No matching version found for @babel/parser@^7.29.17.',
+    'npm ERR! notarget In most cases you or one of your dependencies are requesting',
+    'npm warn deprecated bar@2.0.0: tail noise',
+  ].join('\n')
+  const lines = extractInstallErrorLines(raw)
+  assert(lines.some(l => /ETARGET/.test(l)), 'extractInstallErrorLines 命中 ETARGET 错误行')
+  assert(lines.every(l => !/^npm warn/.test(l)), 'extractInstallErrorLines 跳过 npm warn 噪声')
+  const linesNpm8 = extractInstallErrorLines('npm error code ETARGET\nnpm error notarget No matching version\nnpm warn x')
+  assert(linesNpm8.some(l => /npm error code ETARGET/.test(l)), 'extractInstallErrorLines 兼容 npm error（npm 8+）格式')
+  const fallback = extractInstallErrorLines('first line\nsecond line\nthird line\nfourth line')
+  assert(fallback.length === 3 && fallback[2] === 'fourth line', '无错误行时回退末 3 非空行')
+
+  const now = Date.parse('2026-12-24T04:00:00Z')
+  assert(DEPS_RETRY_COOLDOWN_MS === 10 * 60 * 1000, 'DEPS_RETRY_COOLDOWN_MS = 10 分钟')
+  const recent = new Date(now - 60 * 1000).toISOString()
+  const old = new Date(now - 11 * 60 * 1000).toISOString()
+  assert(depsRetryCooldown({ depsFailedAt: recent }, now).coolingDown === true, '1 分钟前失败 → 冷却中')
+  assert(depsRetryCooldown({ depsFailedAt: old }, now).coolingDown === false, '11 分钟前失败 → 冷却已过可重试')
+  assert(depsRetryCooldown({}, now).coolingDown === false, '无 depsFailedAt → 不冷却')
+  assert(depsRetryCooldown({ depsFailedAt: 'not-a-date' }, now).coolingDown === false, '非法时间戳 → 不冷却（不阻断）')
+}
+
+// ── FR-02：provisionDeps install 前检测 node_modules 链接 → fail-loud 拒绝 ──
+console.log('\n--- provisionDeps: node_modules 为链接 → fail-loud 拒绝 install（FR-02）---')
+{
+  const main = mkTmp('linkguard-main')
+  const wt = mkTmp('linkguard-wt')
+  mkdirSync(join(main, 'node_modules'))
+  writeFileSync(join(main, 'node_modules', '.main-sentinel'), 'keep')
+  writeFileSync(join(main, 'package-lock.json'), 'lock-A')
+  writeFileSync(join(main, 'package.json'), '{"name":"main"}')
+  writeFileSync(join(wt, 'package-lock.json'), 'lock-B-different')
+  writeFileSync(join(wt, 'package.json'), '{invalid-json-forces-install-failure')
+  if (process.platform === 'win32') {
+    execFileSync('cmd.exe', ['/c', 'mklink', '/J', join(wt, 'node_modules'), join(main, 'node_modules')], { stdio: ['pipe', 'pipe', 'pipe'] })
+  } else {
+    symlinkSync(join(main, 'node_modules'), join(wt, 'node_modules'), 'dir')
+  }
+  const r = provisionDeps(wt, main, { timeout: 5000 })
+  assert(r.depsStatus === 'failed', `链接态 → failed（实际 ${r.depsStatus}）`)
+  assert(/链接/.test(r.depsError || ''), `depsError 说明拒绝在链接上 install（实际 ${(r.depsError || '').slice(0, 80)}）`)
+  assert(existsSync(join(main, 'node_modules', '.main-sentinel')), '主仓 node_modules 哨兵完好（未穿透洗）')
+}
+
+// ── FR-01：install 失败 depsError 摘要 + 完整日志落盘 ──
+console.log('\n--- provisionDeps: install 失败摘要 + 全文日志落盘（FR-01）---')
+{
+  const main = mkTmp('errlog-main')
+  const wt = mkTmp('errlog-wt')
+  writeFileSync(join(main, 'package-lock.json'), '{"lockfileVersion":2}')
+  writeFileSync(join(wt, 'package-lock.json'), '{"lockfileVersion":1}')
+  writeFileSync(join(wt, 'package.json'), '{invalid-json-forces-install-failure')
+  const r = provisionDeps(wt, main, { timeout: 30000 })
+  assert(r.depsStatus === 'failed', `坏 package.json → install 失败 failed（实际 ${r.depsStatus}）`)
+  assert(/failed \(cwd/.test(r.depsError || ''), 'depsError 含命令失败行')
+  const m = /（完整日志: ([^）]+)）/.exec(r.depsError || '')
+  assert(!!m && existsSync(m[1].trim()), '完整日志文件确实落盘')
+  assert(existsSync(join(main, '.sillyspec', '.runtime', 'logs')), '日志落 <mainCwd>/.sillyspec/.runtime/logs')
 }
 
 cleanup()

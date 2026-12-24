@@ -398,6 +398,22 @@ export async function enforceDepsGate(stageName, cwd, changeName, step, steps, c
   // wave 级 opt-out（先于重供给：无需 deps 能力的 wave 不花 install 成本）
   if (isCurrentWaveAllNoDepsVerify(step?.name, changeDir)) return true
 
+  // ── 非法 depsStatus 显式报错（2026-12-24 事故：agent 手改 meta.json 写 depsStatus=ready，
+  //    门控既不认也不报、静默再次触发重供给）──
+  const VALID_DEPS_STATUSES = ['linked', 'installed', 'n/a', 'failed', 'missing', 'stale']
+  const rawDepsStatus = meta && meta.depsStatus ? String(meta.depsStatus) : null
+  const invalidDepsStatus = !!rawDepsStatus && !VALID_DEPS_STATUSES.includes(rawDepsStatus)
+  if (invalidDepsStatus) {
+    console.error(`❌ deps 门控：meta.depsStatus=${rawDepsStatus} 非法（合法值：${VALID_DEPS_STATUSES.join(' | ')}）——meta.json 由 CLI 自管，勿手改；用 sillyspec worktree doctor --fix 按实态校正后重试 --done。`)
+  }
+  // ── 重供给失败冷却退避（2026-12-24 事故四连 npm ci）：同一失败不随每次 --done 重复供给 ──
+  const { depsRetryCooldown } = await import('../worktree-deps.js')
+  const depsCooldown = depsRetryCooldown(meta)
+  if (!invalidDepsStatus && depsCooldown.coolingDown) {
+    console.error(`⏸️ deps 门控：上次重供给失败于 ${depsCooldown.failedAt}（冷却中，约 ${Math.ceil(depsCooldown.remainingMs / 60000)} 分钟后可重试；doctor --fix 不受限）——跳过本轮重供给。`)
+    if (meta && meta.depsError) console.error(`   上次失败原因：${meta.depsError}`)
+  }
+
   // ── --done 重供给重试（坑 deps-gate-manual-retry-ineffective，2026-09-15 wp 会话实证）──
   // 阻断提示承诺「在 worktree 内手动安装依赖后重试」，但 manual install 不改 meta.depsStatus，
   // failed 态直读 meta 永不翻绿 → 重试 --done 必撞同一堵墙，唯一出路 doctor --fix（wp 会话
@@ -406,7 +422,7 @@ export async function enforceDepsGate(stageName, cwd, changeName, step, steps, c
   // 重跑 --done 即等效 doctor --fix；marker 型生态（nodejs）手动安装补齐 node_modules 后
   // 重供给的 install 也能自然通过。仍失败则维持阻断，不无限重试。
   let depsStatus = meta?.depsStatus
-  if (wm && changeName) {
+  if (!invalidDepsStatus && !depsCooldown.coolingDown && wm && changeName) {
     let wtPath = null
     try { wtPath = wm.getWorktreePath(changeName) } catch { /* meta 缺失走物理目录判定 */ }
     if (wtPath && existsSync(wtPath)) {
@@ -425,6 +441,13 @@ export async function enforceDepsGate(stageName, cwd, changeName, step, steps, c
         console.log(`🔄 deps 门控：depsStatus=${depsStatus || 'unknown'}，阻断前按 --done 重试路径重供给一次（与 doctor --fix 同款）...`)
         const deps = provisionDeps(wtPath, cwd, { specBase }) || {}
         meta = { ...meta, ...deps }
+        if (depsOk(meta.depsStatus)) {
+          delete meta.depsError
+          delete meta.depsFailedAt
+        } else {
+          // 记失败时刻：冷却窗口内不再随每次 --done 重复触发供给（2026-12-24 事故）
+          meta.depsFailedAt = new Date().toISOString()
+        }
         writeAtomicSync(join(wtPath, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
         depsStatus = meta.depsStatus
         console.log(`   重供给完成：depsStatus=${depsStatus || 'unknown'}${meta.depsError ? `（${meta.depsError}）` : ''}`)
@@ -439,7 +462,9 @@ export async function enforceDepsGate(stageName, cwd, changeName, step, steps, c
     steps[currentIdx].status = 'blocked'
     // 阻断原因持久化（坑 deps-gate-blocked-invisible）：--status/诊断时可见，不依赖阻断当刻的
     // stderr（跨进程即失忆）。completed 时由 completeStep 主流程覆盖整个步骤行，残留字段不外泄。
-    steps[currentIdx].blockReason = `deps 门控阻断（depsStatus=${depsStatus || 'unknown'}）：worktree doctor --fix 修复后重试 --done`
+    steps[currentIdx].blockReason = invalidDepsStatus
+      ? `deps 门控阻断（非法 depsStatus=${rawDepsStatus}）：合法值 ${VALID_DEPS_STATUSES.join('/')}；worktree doctor --fix 校正后重试 --done`
+      : `deps 门控阻断（depsStatus=${depsStatus || 'unknown'}）：worktree doctor --fix 修复后重试 --done`
   }
   // ── 诊断分支（Phase 2，G2/R3 修正：判定基于物理目录而非 !meta）──
   // getMeta 对"目录不存在"与"meta 损坏"都返回 null，后者会误判终态 → 用物理目录存在性判定。
@@ -471,7 +496,7 @@ export async function enforceDepsGate(stageName, cwd, changeName, step, steps, c
     console.error(`   修复：sillyspec doctor --align-execute-progress${changeName ? ` --change ${changeName}` : ''} 按 plan.md 对齐进度`)
     console.error(`   或：  sillyspec worktree create ${changeName || '<change>'} 重建 worktree 继续跑`)
   } else {
-    console.error(`   原因：依赖未就绪（depsStatus=${depsStatus || 'unknown'}），不得在无构建/测试能力时声称完成。`)
+    console.error(`   原因：依赖未就绪（depsStatus=${depsStatus || 'unknown'}${invalidDepsStatus ? `，非法值；合法值：${VALID_DEPS_STATUSES.join(' | ')}` : ''}），不得在无构建/测试能力时声称完成。`)
     console.error(`   修复：sillyspec worktree doctor --fix${changeName ? ` --change ${changeName}` : ''}`)
     console.error('   或在 worktree 内手动安装依赖后重试。')
     if (meta?.depsError) {

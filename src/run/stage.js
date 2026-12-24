@@ -920,10 +920,16 @@ async function executePlanPostcheck(cwd, platformOpts, progress) {
  */
 export async function ensureDepsFreshness(cwd, changeName, specBase, worktreeMeta) {
   if (!worktreeMeta || !worktreeMeta.worktreePath) return
-  const { provisionDeps, checkDepsFreshness } = await import('../worktree-deps.js')
+  const { provisionDeps, checkDepsFreshness, depsRetryCooldown } = await import('../worktree-deps.js')
   const wtPath = worktreeMeta.worktreePath
   const fresh = checkDepsFreshness(worktreeMeta, wtPath, cwd)
   if (fresh.status === 'fresh') return
+  // 重供给失败冷却退避（2026-12-24 事故：失败后每次 --done 都重跑 npm ci）——窗口内跳过并回显上次原因
+  const cooldown = depsRetryCooldown(worktreeMeta)
+  if (cooldown.coolingDown) {
+    console.log(`⏸️ worktree deps 自检：上次供给失败于 ${cooldown.failedAt}（冷却中，约 ${Math.ceil(cooldown.remainingMs / 60000)} 分钟后可重试；doctor --fix 不受限）——跳过重供给${worktreeMeta.depsError ? `；上次失败原因：${worktreeMeta.depsError}` : ''}`)
+    return
+  }
   const reason = fresh.detail || fresh.status
   console.log(`🔄 worktree deps 自检：${reason}（depsStatus=${worktreeMeta.depsStatus || 'unknown'}），重新供给...`)
   let deps = {}
@@ -946,6 +952,13 @@ export async function ensureDepsFreshness(cwd, changeName, specBase, worktreeMet
     const { WorktreeManager } = await import('../worktree.js')
     const metaPath = join(new WorktreeManager({ cwd }).getWorktreePath(changeName), 'meta.json')
     const updated = { ...worktreeMeta, ...deps }
+    if (['linked', 'installed', 'n/a'].includes(updated.depsStatus)) {
+      delete updated.depsError
+      delete updated.depsFailedAt
+    } else {
+      // 记失败时刻：冷却窗口内再次进自检不再重复触发供给
+      updated.depsFailedAt = new Date().toISOString()
+    }
     writeAtomicSync(metaPath, JSON.stringify(updated, null, 2) + '\n')
     console.log(`✅ deps 重新供给完成：depsStatus=${deps.depsStatus}`)
   } catch (e) {

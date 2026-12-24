@@ -475,6 +475,129 @@ console.log('\n--- (B5) ensureDepsFreshness 重供给前解链 / in-place 跳过
 }
 
 // ════════════════════════════════════════════════════════════
+// (B5d) ensureDepsFreshness 冷却期内跳过重供给（FR-04）
+// ════════════════════════════════════════════════════════════
+console.log('\n--- (B5d) ensureDepsFreshness 冷却期内跳过重供给 ---')
+{
+  const { ensureDepsFreshness } = await import('../src/run/stage.js')
+  const cwd = mkTmp('b5d-cwd')
+  const wtPath = new WorktreeManager({ cwd }).getWorktreePath('b5d-change')
+  mkdirSync(wtPath, { recursive: true })
+  const failedAt = new Date().toISOString()
+  writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({
+    worktreePath: wtPath, mode: 'native', depsStatus: 'failed', depsError: '上次失败哨兵', depsFailedAt: failedAt,
+  }, null, 2) + '\n')
+  const meta = { worktreePath: wtPath, mode: 'native', depsStatus: 'failed', depsError: '上次失败哨兵', depsFailedAt: failedAt }
+  await ensureDepsFreshness(cwd, 'b5d-change', mkTmp('b5d-spec'), meta)
+  const after = new WorktreeManager({ cwd }).getMeta('b5d-change')
+  assertEqual(after?.depsStatus, 'failed', 'B5d: 冷却期内 ensureDepsFreshness 跳过重供给（depsStatus 不被改写）')
+  assertEqual(after?.depsFailedAt, failedAt, 'B5d: depsFailedAt 未被刷新（未执行供给）')
+}
+
+// ════════════════════════════════════════════════════════════
+// (B6) 非法 depsStatus（如手改 ready）显式报错列合法值，不静默触发重供给（FR-03）
+// ════════════════════════════════════════════════════════════
+console.log('\n--- (B6) 非法 depsStatus 显式报错并列出合法值，不静默触发重供给 ---')
+{
+  const cwd = mkTmp('b6-cwd')
+  const specDir = mkTmp('b6-spec')
+  const changeName = 'b6-change'
+  const wm = new WorktreeManager({ cwd })
+  const wtPath = wm.getWorktreePath(changeName)
+  mkdirSync(wtPath, { recursive: true })
+  writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({
+    worktreePath: wtPath, mode: 'native', branch: `sillyspec/${changeName}`, baseHash: 'deadbeef',
+    depsStatus: 'ready', depsMethod: 'manual', depsError: null, depsLockHash: null,
+  }, null, 2) + '\n')
+
+  const gatesUrl = JSON.stringify(pathToFileURL(join(repoRoot, 'src', 'run', 'gates.js')).href)
+  const helper = [
+    `const { enforceDepsGate } = await import(${gatesUrl})`,
+    `await enforceDepsGate('execute', ${JSON.stringify(cwd)}, ${JSON.stringify(changeName)}, null, null, 0, ${JSON.stringify(specDir)}, {}, async () => {})`,
+    `process.exit(0)`,
+  ].join('\n')
+  const helperPath = join(cwd, '_b6-helper.mjs')
+  writeFileSync(helperPath, helper, 'utf8')
+  const res = spawnSync(process.execPath, [helperPath], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 })
+  const combined = (res.stdout || '') + (res.stderr || '')
+  assertEqual(res.status, 1, 'B6: 非法 depsStatus → 门阻断 exit=1')
+  assert(/非法/.test(combined) && /ready/.test(combined), 'B6: 输出显式报错非法值 ready')
+  assert(/合法值/.test(combined) && /linked/.test(combined) && /installed/.test(combined) && /n\/a/.test(combined),
+    'B6: 输出列出合法值集合')
+  assert(!/重供给完成/.test(combined), 'B6: 不静默触发重供给')
+  const metaAfter = wm.getMeta(changeName)
+  assertEqual(metaAfter?.depsStatus, 'ready', 'B6: meta 未被改写为 n/a（未走供给）')
+}
+
+// ════════════════════════════════════════════════════════════
+// (B7) 重供给失败冷却退避：冷却期内不重复供给且回显上次失败原因（FR-04）
+// ════════════════════════════════════════════════════════════
+console.log('\n--- (B7) 重供给失败冷却退避：冷却期内不重复供给且回显上次失败原因 ---')
+{
+  const cwd = mkTmp('b7-cwd')
+  const specDir = mkTmp('b7-spec')
+  const changeName = 'b7-change'
+  const wm = new WorktreeManager({ cwd })
+  const wtPath = wm.getWorktreePath(changeName)
+  mkdirSync(wtPath, { recursive: true })
+  const failedAt = new Date().toISOString()
+  writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({
+    worktreePath: wtPath, mode: 'native', branch: `sillyspec/${changeName}`, baseHash: 'deadbeef',
+    depsStatus: 'failed', depsMethod: 'install', depsLockHash: 'deadbeef',
+    depsError: 'npm ERR! code ETARGET 上次失败原因哨兵', depsFailedAt: failedAt,
+  }, null, 2) + '\n')
+
+  const gatesUrl = JSON.stringify(pathToFileURL(join(repoRoot, 'src', 'run', 'gates.js')).href)
+  const helper = [
+    `const { enforceDepsGate } = await import(${gatesUrl})`,
+    `await enforceDepsGate('execute', ${JSON.stringify(cwd)}, ${JSON.stringify(changeName)}, null, null, 0, ${JSON.stringify(specDir)}, {}, async () => {})`,
+    `process.exit(0)`,
+  ].join('\n')
+  const helperPath = join(cwd, '_b7-helper.mjs')
+  writeFileSync(helperPath, helper, 'utf8')
+  const res = spawnSync(process.execPath, [helperPath], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 })
+  const combined = (res.stdout || '') + (res.stderr || '')
+  assertEqual(res.status, 1, 'B7: 冷却期内仍阻断 exit=1')
+  assert(/冷却/.test(combined), 'B7: 输出含冷却退避提示')
+  assert(/上次失败原因/.test(combined) && /ETARGET/.test(combined), 'B7: 回显上次失败原因')
+  assert(!/重供给完成/.test(combined), 'B7: 冷却期内未再次触发供给')
+  const metaAfter = wm.getMeta(changeName)
+  assertEqual(metaAfter?.depsFailedAt, failedAt, 'B7: depsFailedAt 未被刷新（未执行供给）')
+}
+{
+  // B7b: 冷却窗口已过 → 恢复重供给；成功清 depsFailedAt / depsError
+  const cwd = mkTmp('b7b-cwd')
+  const specDir = mkTmp('b7b-spec')
+  const changeName = 'b7b-change'
+  const wm = new WorktreeManager({ cwd })
+  const wtPath = wm.getWorktreePath(changeName)
+  mkdirSync(wtPath, { recursive: true })
+  writeFileSync(join(wtPath, 'meta.json'), JSON.stringify({
+    worktreePath: wtPath, mode: 'native', branch: `sillyspec/${changeName}`, baseHash: 'deadbeef',
+    depsStatus: 'failed', depsMethod: 'install', depsLockHash: null,
+    depsError: '老失败哨兵', depsFailedAt: '2000-01-01T00:00:00.000Z',
+  }, null, 2) + '\n')
+
+  const gatesUrl = JSON.stringify(pathToFileURL(join(repoRoot, 'src', 'run', 'gates.js')).href)
+  const helper = [
+    `const { enforceDepsGate } = await import(${gatesUrl})`,
+    `const r = await enforceDepsGate('execute', ${JSON.stringify(cwd)}, ${JSON.stringify(changeName)}, null, null, 0, ${JSON.stringify(specDir)}, {}, async () => {})`,
+    `console.log('GATE_RETURN:' + r)`,
+    `process.exit(0)`,
+  ].join('\n')
+  const helperPath = join(cwd, '_b7b-helper.mjs')
+  writeFileSync(helperPath, helper, 'utf8')
+  const res = spawnSync(process.execPath, [helperPath], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000 })
+  const combined = (res.stdout || '') + (res.stderr || '')
+  assertEqual(res.status, 0, 'B7b: 冷却窗口已过 → 恢复供给并放行（exit 0）')
+  assert(/重供给完成/.test(combined), 'B7b: 冷却过了重新触发供给')
+  const metaAfter = wm.getMeta(changeName)
+  assertEqual(metaAfter?.depsStatus, 'n/a', 'B7b: 重供给成功写回 depsStatus=n/a')
+  assertEqual(metaAfter?.depsFailedAt, undefined, 'B7b: 成功供给清 depsFailedAt')
+  assertEqual(metaAfter?.depsError, undefined, 'B7b: 成功供给清 depsError')
+}
+
+// ════════════════════════════════════════════════════════════
 // (C) 正当收尾放行（坑 deps-gate-cleanup-order，2026-08-28 实证）：worktree 已在
 //     apply / execute 空变更 cleanup 时正当清理（meta 随之消失）→ 重试 --done 不再被
 //     拦「worktree 不可用」逼 doctor --align。凭据：apply-pathspec-<change>.txt（apply

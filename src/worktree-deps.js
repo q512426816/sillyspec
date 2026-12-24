@@ -13,7 +13,7 @@
  * node 校验与 java 校验各说各话。新生态补一行表项即可；表外项目落 generic → n/a 不阻断。
  */
 
-import { existsSync, readFileSync, realpathSync, lstatSync, readdirSync, readlinkSync, unlinkSync } from 'fs';
+import { existsSync, readFileSync, realpathSync, lstatSync, readdirSync, readlinkSync, unlinkSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname, isAbsolute, relative, resolve as resolvePath, sep as pathSep } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
@@ -21,6 +21,38 @@ import { createHash } from 'crypto';
 
 const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock'];
 const DEFAULT_TIMEOUT_MS = 300 * 1000;
+
+/** 依赖供给失败后的重试冷却窗口（防每次 --done 都重跑 npm ci：2026-12-24 事故四连供给） */
+export const DEPS_RETRY_COOLDOWN_MS = 10 * 60 * 1000;
+
+/**
+ * 重供给失败冷却判定（纯函数）。meta.depsFailedAt 记录上次供给失败时刻；
+ * 冷却窗口内跳过再次供给（调用方负责打印上次失败原因并放行 doctor --fix 逃生口）。
+ * @param {object} meta - worktree meta（读 depsFailedAt）
+ * @param {number} [nowMs] - 当前时间戳（测试注入）
+ * @returns {{ coolingDown: boolean, remainingMs: number, failedAt: string|null }}
+ */
+export function depsRetryCooldown(meta, nowMs = Date.now()) {
+  const failedAt = meta && meta.depsFailedAt ? String(meta.depsFailedAt) : null;
+  const at = failedAt ? Date.parse(failedAt) : NaN;
+  if (!Number.isFinite(at)) return { coolingDown: false, remainingMs: 0, failedAt: null };
+  const remainingMs = at + DEPS_RETRY_COOLDOWN_MS - nowMs;
+  return { coolingDown: remainingMs > 0, remainingMs: Math.max(0, remainingMs), failedAt };
+}
+
+/**
+ * 从 install 输出（stderr+stdout）提炼真实错误摘要行——跳过 npm warn 噪声
+ * （2026-12-24 事故：depsError 塞 10KB npm warn 尾，真正 ETARGET 被淹没/截掉）。
+ * @param {string} raw
+ * @returns {string[]} ≤5 行摘要（每条 ≤300 字符）；无错误行回退末 3 非空行
+ */
+export function extractInstallErrorLines(raw) {
+  const lines = String(raw || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const errRe = /^npm (?:ERR!|error)|ETARGET|ENOTFOUND|ECONNREFUSED|EACCES|EPERM|ENOENT|notarget|No matching version|error code/i;
+  const hits = lines.filter(l => errRe.test(l));
+  const picked = hits.length ? hits.slice(-5) : lines.slice(-3);
+  return picked.map(l => (l.length > 300 ? l.slice(0, 300) + '…' : l));
+}
 
 /**
  * 生态清单表——deps 链路「按语言判断」的单一事实源。每项声明：
@@ -315,7 +347,7 @@ const SHELL_METACHARS = /[;&|<>$`\n]/;
 const WIN_SHELL_METACHARS = /[;&|<>$`\n%]/;
 const CD_SEGMENT_RE = /^cd\s+([^\s]+)$/;
 
-function tryInstall(cmd, cwd, timeout) {
+function tryInstall(cmd, cwd, timeout, opts = {}) {
   const trimmed = String(cmd || '').trim();
   if (!trimmed) {
     return { ok: false, error: 'install 命令为空' };
@@ -360,15 +392,39 @@ function tryInstall(cmd, cwd, timeout) {
         execFileSync(argv[0], argv.slice(1), { cwd: curCwd, timeout, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       }
     } catch (e) {
-      const raw = e.killed ? `timeout after ${timeout}ms` : ((e.stderr && e.stderr.toString()) || e.message);
+      // 2026-12-24 事故：旧实现把 e.stderr 原样塞 depsError——npm warn 噪声 10KB，真正错误
+      // （npm ERR!/npm error/ETARGET）被淹没；超时/信号退出时 e.stderr 也只剩 warn 且原因丢失。
+      // 修法：原因归类 + 摘要行（extractInstallErrorLines）+ 全文落 .runtime 日志。
+      const stderrText = e.stderr ? e.stderr.toString() : '';
+      const stdoutText = e.stdout ? e.stdout.toString() : '';
+      const outputText = [stderrText, stdoutText].filter(Boolean).join('\n');
+      const timedOut = e.killed === true || e.code === 'ETIMEDOUT';
+      const reason = timedOut
+        ? `timeout after ${timeout}ms`
+        : (e.signal ? `signal ${e.signal}`
+          : (e.status != null ? `exit code ${e.status}`
+            : (e.code || 'spawn failed')));
+      const summaryLines = timedOut ? [] : extractInstallErrorLines(outputText || e.message || '');
+      const summary = summaryLines.join(' | ');
+      let logPath = null;
+      if (outputText && opts.logDir) {
+        try {
+          mkdirSync(opts.logDir, { recursive: true });
+          logPath = join(opts.logDir, `deps-install-${Date.now()}.log`);
+          writeFileSync(logPath, `# cmd: ${seg}\n# cwd: ${curCwd}\n# reason: ${reason}\n\n${outputText}\n`, 'utf8');
+        } catch { logPath = null; }
+      }
       // 命令找不到 → 追加 PATH 定向指引（坑 deps-tool-not-on-path-failed-loop，2026-08-27 实证）：
       // CLI 子进程继承调用方 shell 的 PATH，无 mvn/gradle 等工具链的环境里 install 必败，裸报
       // "'mvn' 不是内部或外部命令" 让人误以为是项目配置问题。指引换环境重跑 doctor --fix。
       const notFoundRe = /is not recognized|不是内部或外部命令|command not found|no such file or directory|ENOENT/i;
-      const hint = (!e.killed && notFoundRe.test(raw))
+      const hint = (!e.killed && notFoundRe.test(outputText || e.message || ''))
         ? `（工具 ${argv[0]} 不在当前 shell 的 PATH——CLI 子进程继承调用方环境。请在含该工具链的环境重跑 sillyspec worktree doctor --fix --change <变更名>，或把工具目录加入 PATH 后重试）`
         : '';
-      return { ok: false, error: `${seg} failed (cwd ${curCwd}): ${raw}${hint}` };
+      return {
+        ok: false,
+        error: `${seg} failed (cwd ${curCwd}, ${reason})${summary ? `: ${summary}` : ''}${logPath ? `（完整日志: ${logPath}）` : ''}${hint}`,
+      };
     }
   }
   return { ok: true };
@@ -573,6 +629,18 @@ export function provisionDeps(worktreePath, mainCwd, opts = {}) {
       }
     }
     if (!linked) {
+      // 纵深防御（2026-12-24 事故）：worktree/node_modules 若仍是指向主仓的链接（调用方漏解链
+      // 或手工调用 provisionDeps），install（npm ci）会先清 node_modules 并穿透洗残主仓——
+      // 拒绝在链接上 install，fail-loud（不依赖调用方先解链自保）。
+      const wtNodeModules = join(worktreePath, 'node_modules');
+      let wtNmIsLink = false;
+      try { wtNmIsLink = lstatSync(wtNodeModules).isSymbolicLink(); } catch { /* 不存在 */ }
+      if (wtNmIsLink) {
+        result = {
+          depsStatus: 'failed', depsMethod: null, depsSource: null, depsLockHash: wtHash,
+          depsError: 'worktree node_modules 为符号链接（junction/symlink）：拒绝在其上执行 install（npm 会先清目录、穿透写坏链接目标）。请先解除链接（sillyspec worktree doctor --fix 会先解链）后重试。',
+        };
+      } else {
       // 兜底：install
       // ql-20260915-003 修复①（坑 junction-foreign-ownership）防再犯：install 在 worktree cwd
       // 执行，若 main node_modules 内残留指向**本次 worktree** 的外来 junction，包管理器会经
@@ -592,10 +660,12 @@ export function provisionDeps(worktreePath, mainCwd, opts = {}) {
           }
         } catch { /* 清扫自身异常 fail-open，交 install 自然暴露问题 */ }
       }
-      const installResult = tryInstall(installCmd, worktreePath, timeout);
+      const logDir = mainCwd ? join(mainCwd, '.sillyspec', '.runtime', 'logs') : null;
+      const installResult = tryInstall(installCmd, worktreePath, timeout, { logDir });
       result = installResult.ok
         ? { depsStatus: 'installed', depsMethod: 'install', depsSource: 'install', depsLockHash: wtHash }
         : { depsStatus: 'failed', depsMethod: null, depsSource: null, depsLockHash: wtHash, depsError: installResult.error };
+      }
     }
     // ── 结果后验证（坑 provision-silent-fake-installed，2026-08-21 Windows 实证；
     //    坑 provision-monorepo-subpackage-fake-installed，2026-08-22 复发：pnpm monorepo

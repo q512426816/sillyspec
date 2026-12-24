@@ -2064,7 +2064,7 @@ export class WorktreeManager {
       // 也进 fixed 数组，CLI 打 ✅ 误导「已修好」）。
       const hasDepError = deps.depsStatus === 'failed' || !!deps.depsError;
       const merged = { ...meta, ...deps };
-      if (!hasDepError) delete merged.depsError;
+      if (!hasDepError) { delete merged.depsError; delete merged.depsFailedAt; }
       writeMetaAtomic(metaPath, merged);
       const msg = `re-provisioned ${name}: depsStatus=${deps.depsStatus}` + (deps.depsError ? `；⚠️ ${deps.depsError}` : '');
       return hasDepError ? { ok: false, msg } : { ok: true, msg };

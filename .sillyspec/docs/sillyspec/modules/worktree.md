@@ -1,11 +1,11 @@
 ---
 author: qinyi
 created_at: 2026-06-01T09:05:00
-updated_at: 2026-12-19T02:30:00+08:00
+updated_at: 2026-12-24T12:10:00+08:00
 ---
 
 # worktree
-> 最后更新：2026-12-18
+> 最后更新：2026-12-24
 > 最近变更：2026-12-03-closeout-guidance-polish（git-helper.js 抛错版 `git()` 补 `opts.retryOnTimeout`——ETIMEDOUT 用 2× timeout 重试一次，默认 false 向后兼容，与 safeGit 既有选项同语义；消费方 checkpoint.js 写侧 CP_W）/ 2026-10-12-close-trace-freeze-integrity（FR-03 归档锚点回写：新模块 src/patch-reanchor.js `reAnchorChangePatch`——worktree 内收口的 change-patch.json 记 worktree 本地 SHA，apply 重放回主仓后悬空；按「提交主题含变更名」归属推导主仓锚点区间回写 baseline/head/scopeAudit.baseAnchor + change.patch 重冻结 + patchSha256 重锚，原锚降级 worktreeBaseline/worktreeHead 溯源；apply 成功尾声（8.5 步）best-effort 自动回写，doctor 归档完整性与顶层命令 `sillyspec patch-reanchor --change <名>` 补位；fail-closed：无归属提交/拓扑不一致/零重叠不改写）/ 2026-09-14-change-ownership-guards（放行相交过滤 D-003@v1：review 声明只承认与 allow 面相交文件，外来声明剔除进 violations + `result.reviewOverdeclaredFiles`；applyWorktree checkOnly 被归档收口门复用探测未 apply 交付面——接线见 runtime 卡）/ 2026-09-14-apply-conflict-hardening（merge 写回批末 git add + 三出口统一 writeApplyManifest + rescue # 指引行 + guard 相交预检三分支/--force/autoApply）/ ql-20260908-008（meta.json BOM 容错 + apply allowlist 平台模式读 specRoot——resolveApplyAllowSet/collectReviewDeclaredFiles 加 specBase/runtimeRoot 参 + 指针静默回退） / 2026-08-19-reopen-and-execute-batch-guard（W3 apply 锚点默认 merge-base + --base 回退 + 冲突列表 stderr 解析）/ 2026-08-16-state-split-fixes（#2 applyByMerge merge 前预对齐 baseline 并行文件：preAlignBase
 > 模块路径：src/worktree.js, src/worktree-apply.js, src/worktree-delivery-routing.js, src/worktree-target-apply.js, src/worktree-deps.js, src/git-helper.js
 
@@ -20,7 +20,7 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 
 **worktree-apply.js** 提供 `applyWorktree()` 函数，负责将 worktree 中的变更安全地应用回主工作区。它执行冲突检测（检查主工作区和 worktree 是否修改了相同文件），支持仅检查模式（checkOnly）和实际应用模式。应用时使用 `git diff` 生成补丁并通过 `git apply` 应用。
 
-**worktree-deps.js** 提供 `provisionDeps()` 依赖供给引擎。在 `create()` 的 baseline overlay 之后调用，让 worktree 立即可构建/测试：lockfile 一致时 junction/symlink 主 checkout 的 node_modules（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。供给结果（depsStatus 等）写入 meta.json，供 execute 阶段的验证硬门读取。供给可失败，但失败状态可观测、可由 doctor 重试（doctor --fix 走 `_doctorReprovision`：先解 node_modules junction（**解链失败 fail-loud 阻断，不调 provisionDeps，D-002@v1**）再 `provisionDeps(force=true)` 强制重供，绕过 tryLink 幂等短路，修 deps-main-drift 等主仓 lockfile 漂移场景）。另导出 H1 `checkDepsFreshness(meta, wtPath, mainCwd)`，统一 doctor 与 execute 入口的 deps 新鲜度判定（status 含新增 `main-drift`）。`lockfileHash` 哈希前换行归一（CRLF/CR→LF）：Windows 主仓 CRLF 与 worktree 检出 LF 同内容同 hash，不误判 main-drift。重供给调用方（`gates.js enforceDepsGate` 的 --done 重供给、`stage.js ensureDepsFreshness` 的 execute 入口自检）在调 `provisionDeps` 前先 `unlinkNodeModulesLinks` 解 worktree node_modules 链接（in-place-fallback 跳过；解链失败 fail-loud 不供给），防 npm ci 经 junction 穿透洗残主仓 node_modules（2026-12-24-deps-gate-hash-unlink）。
+**worktree-deps.js** 提供 `provisionDeps()` 依赖供给引擎。在 `create()` 的 baseline overlay 之后调用，让 worktree 立即可构建/测试：lockfile 一致时 junction/symlink 主 checkout 的 node_modules（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。供给结果（depsStatus 等）写入 meta.json，供 execute 阶段的验证硬门读取。供给可失败，但失败状态可观测、可由 doctor 重试（doctor --fix 走 `_doctorReprovision`：先解 node_modules junction（**解链失败 fail-loud 阻断，不调 provisionDeps，D-002@v1**）再 `provisionDeps(force=true)` 强制重供，绕过 tryLink 幂等短路，修 deps-main-drift 等主仓 lockfile 漂移场景）。另导出 H1 `checkDepsFreshness(meta, wtPath, mainCwd)`，统一 doctor 与 execute 入口的 deps 新鲜度判定（status 含新增 `main-drift`）。`lockfileHash` 哈希前换行归一（CRLF/CR→LF）：Windows 主仓 CRLF 与 worktree 检出 LF 同内容同 hash，不误判 main-drift。重供给调用方（`gates.js enforceDepsGate` 的 --done 重供给、`stage.js ensureDepsFreshness` 的 execute 入口自检）在调 `provisionDeps` 前先 `unlinkNodeModulesLinks` 解 worktree node_modules 链接（in-place-fallback 跳过；解链失败 fail-loud 不供给），防 npm ci 经 junction 穿透洗残主仓 node_modules（2026-12-24-deps-gate-hash-unlink）。2026-12-24-deps-gate-hardening 续修：`depsError` 改为真实错误摘要（`extractInstallErrorLines` 提炼 npm error/ETARGET 行，不再塞 10KB npm warn）+ 完整输出落 `<mainCwd>/.sillyspec/.runtime/logs/deps-install-<ts>.log`；`provisionDeps` install 兜底前自检 `worktree/node_modules` 为链接即 fail-loud 拒绝（纵深防御）；`enforceDepsGate` 对非法 `depsStatus` 显式报错列合法值、不静默重供给；重供给失败写 `depsFailedAt`，`depsRetryCooldown` 10 分钟冷却窗口内 gates/stage 跳过重复供给并回显上次失败原因（成功清 `depsError`/`depsFailedAt`）。
 
 **git-helper.js** 是统一公共 git 调用入口（safeGit + git + gitQuiet：execFileSync 数组形式不经 shell，统一带 `-c safe.directory=<cwd>` 与 `-C cwd` 前缀、默认 timeout 5s 可覆盖、默认 trim；读侧另有 `gitRead`（缺省 30s，返回 {ok,value}）与 `GIT_READ_TIMEOUT_MS`；`safeGit` 与 `git()` 均支持 `retryOnTimeout:true`——ETIMEDOUT 用 2× timeout 重试一次，非超时错误不重试，2026-12-03 起 git() 补齐与 safeGit 对称），worktree 链（worktree.js/worktree-apply.js 全部 git 调用）与 run 层（run/shared.js re-export）共用，消除两套实现口径分裂。2026-08-16 补录进 _module-map v2 paths，卡上原「待升 v2 补录 git-helper.js」needs_review 项闭环。
 
@@ -82,9 +82,12 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 ### src/worktree-deps.js
 | 函数/常量 | 说明 | 参数 |
 |-----------|------|------|
-| `provisionDeps(worktreePath, mainCwd, opts?)` | 依赖供给：junction/symlink 快路径 + install 兜底，返回 deps 状态对象；`force:true` 绕过 lockfile 一致快路径（及 tryLink 幂等短路）强制走 install 分支重装，供 doctor --fix 修主仓 lockfile 漂移 | `worktreePath, mainCwd, { specBase?, timeout?, force? }` |
+| `provisionDeps(worktreePath, mainCwd, opts?)` | 依赖供给：junction/symlink 快路径 + install 兜底，返回 deps 状态对象；`force:true` 绕过 lockfile 一致快路径（及 tryLink 幂等短路）强制走 install 分支重装，供 doctor --fix 修主仓 lockfile 漂移。install 兜底前自检 `worktree/node_modules` 为链接 → fail-loud 返回 failed 不执行 install；install 失败 depsError = 错误摘要 + 完整日志路径（日志落 `<mainCwd>/.sillyspec/.runtime/logs/deps-install-<ts>.log`） | `worktreePath, mainCwd, { specBase?, timeout?, force? }` |
 | `checkDepsFreshness(meta, wtPath, mainCwd)` | H1 统一 deps 判定（doctor 与 execute 入口自检共用）。返回 `{ status, detail, wtHash?, mainHash?, metaLockHash? }`，status ∈ `fresh` / `missing` / `stale` / `main-drift` / `failed`；`main-drift` = worktree 与主仓 lockfile 不一致（主仓更新过、worktree 未跟） | `meta, wtPath, mainCwd` |
 | `lockfileHash(dir)` | 取首个命中 lockfile 的 sha256 前 16 位（无则 hash package.json）；哈希前换行归一（CRLF/CR→LF，Windows 主仓与 worktree 检出同 hash） | `dir` |
+| `extractInstallErrorLines(raw)` | 从 install 输出提炼真实错误摘要行（npm error/ERR!/ETARGET… ≤5 行、跳过 npm warn；无命中回退末 3 行） | `raw` |
+| `depsRetryCooldown(meta, nowMs?)` | 重供给失败冷却判定：`{ coolingDown, remainingMs, failedAt }`（`depsFailedAt` + `DEPS_RETRY_COOLDOWN_MS` 窗口） | `meta, nowMs?` |
+| `DEPS_RETRY_COOLDOWN_MS` | 重供给失败冷却窗口常量 10 分钟 | — |
 
 ## meta.json 依赖字段（provisionDeps 写入）
 
@@ -95,7 +98,8 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 | `depsSource` | main-checkout \| install \| null | 依赖来源 |
 | `depsLockHash` | sha16 \| null | 供给时的 lockfile/package.json hash |
 | `depsCheckedAt` | ISO8601 | 上次供给时间 |
-| `depsError` | string? | 仅 failed 时填 |
+| `depsError` | string? | 仅 failed 时填（`2026-12-24-deps-gate-hardening` 起为错误摘要 + 完整日志路径） |
+| `depsFailedAt` | ISO8601? | 上次重供给失败时刻；冷却窗口内 gates/stage 跳过重复供给，成功供给（含 doctor --fix）清除 |
 
 execute 验证硬门（`run.js completeStep` execute 分支）读 `depsStatus`：非 `{linked, installed, n/a}` 且非 wave 级 `no_deps_verify` opt-out 时拒绝 `--done`（step 置 `blocked` + exit 1）。
 
@@ -105,6 +109,8 @@ execute 验证硬门（`run.js completeStep` execute 分支）读 `depsStatus`�
 
 - **worktree 已 cleanup（终态）**：判定基于物理目录 `!existsSync(WorktreeManager.getWorktreePath(changeName))`（非 `!meta`——`getMeta` 对「目录不存在」和「meta 损坏」都返回 null，用 `!meta` 会把后者误判为终态，R3）。终态提示指向 `sillyspec doctor --align-execute-progress --change <name>`（按 plan.md 对齐 execute 派生戳）或 `sillyspec worktree create <change>`（重建 worktree 继续跑）。
 - **worktree 存在但 depsStatus 不达标**（`meta` 非空、目录在）：维持原提示 `sillyspec worktree doctor --fix` 重供给。
+- **非法 depsStatus**（如 `ready`，`2026-12-24-deps-gate-hardening`）：显式 stderr 报错并列出合法值 `linked|installed|n/a|failed|missing|stale`，跳过重供给直接阻断 exit 1（不静默触发 provisionDeps）。
+- **重供给冷却退避**：上次供给失败 `depsFailedAt` 起 10 分钟内 gates/stage 跳过重供给并回显上次失败原因；`doctor --fix` 不受冷却限制，成功供给清 `depsError`/`depsFailedAt`。
 - **fail-loud 块**：拒绝时 stderr 输出显眼阻断块 `❌ ── deps 门控阻断（本次 --done 未完成，进度未推进）──`，明确标注进度未推进，避免被上一次 `completeStep` 的 stdout 残留掩盖。仅改拒绝侧 stderr，不动成功侧 stdout（D-005@v1）。
 
 ## 关键数据流
