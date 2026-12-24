@@ -2098,7 +2098,7 @@ function readTestStrategyFromLocal(specBase) {
   } catch { return null }
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [] }) {
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
   // ownership 快照单次解析（2026-12-18-shared-repo-change-ownership task-04）：冻结面 filterCommittedFace/
@@ -2367,9 +2367,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
     const anchor = st.micro_anchor || {}
     const allChecks = readChecksConfigFromLocal(specBase)
-    const selectedNames = (Array.isArray(anchor.checks) ? anchor.checks : [])
-      .filter((c) => c && c.source === 'named' && typeof c.name === 'string')
-      .map((c) => c.name)
+    // 2026-12-24-micro-agent-experience：done --check <名> 与 start 时 anchor 声明同名合并去重——
+    // 未知名经 resolveChecksSelection.errors → plan.errors 走既有「named 不可解析阻断」门
+    const selectedNames = [...new Set([
+      ...(Array.isArray(anchor.checks) ? anchor.checks : [])
+        .filter((c) => c && c.source === 'named' && typeof c.name === 'string')
+        .map((c) => c.name),
+      ...(Array.isArray(namedChecks) ? namedChecks.filter((n) => typeof n === 'string' && n.trim()) : []),
+    ])]
     const _sel = resolveChecksSelection({ checksConfig: allChecks, selectedNames })
     const checksConfig = _sel.effective
     const adHoc = [...new Set([
@@ -5694,8 +5699,8 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  * test/flow-help-flag 对两者做双向相等断言：子命令增删旗标须同步改这里。
  */
 const FLOW_SUBCOMMAND_USAGE = {
-  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--json]',
-  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>]',
+  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--check <名>] [--verify "<命令>"] [--json]',
+  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
   diff: 'sillyspec flow diff --change <名> [--json]',
@@ -6142,7 +6147,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
           ? acceptanceRaw
           : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), verifyCmds: getAllFlags('--verify') })
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；

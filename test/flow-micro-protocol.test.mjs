@@ -328,6 +328,47 @@ test('micro --check：未知名阻断（FR-03 不静默降级）；已知名经 
   }
 })
 
+test('flow done --check：收口时补充 named 项进统一验证计划（2026-12-24-micro-agent-experience）', () => {
+  // 已知名：start 未声明，done 时补充——named 项执行并进收据证据表（原被 KNOWN_FLOW_FLAGS 放行后静默丢弃）
+  const r1 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-done-check'
+    const local = 'project:\n  type: generic\ncommands:\n  test: "node -e 0"\nchecks:\n  smoke:\n    command: "node -e 0"\nflow:\n  mode: thin\n'
+    writeFileSync(join(r1.cwd, '.sillyspec', 'local.yaml'), local)
+    execFileSync('git', ['-C', r1.cwd, 'add', '.sillyspec/local.yaml'])
+    execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', 'chore: add checks smoke'])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, `start 失败：${s.stdout}\n${s.stderr}`)
+    mkdirSync(join(r1.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r1.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r1.cwd, ['flow', 'done', '--change', change, '--check', 'smoke'])
+    assert.equal(d.status, 0, `done --check 已知名应通过：\n${d.stdout}\n${d.stderr}`)
+    const receipt = readFileSync(join(r1.cwd, '.sillyspec', 'changes', 'archive', change, 'close-receipt.md'), 'utf8')
+    assert.match(receipt, /\| smoke \| named \| true \|/)
+  } finally {
+    cleanup(r1.cwd)
+  }
+  // 未知名：阻断不静默降级（与 start --check 未知名同门）
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-done-check-ghost'
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r2.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r2.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r2.cwd, ['flow', 'done', '--change', change, '--check', 'ghost'])
+    assert.notEqual(d.status, 0, `done --check 未知名应阻断：\n${d.stdout}\n${d.stderr}`)
+    assert.match(d.stderr, /显式验证项不可解析/)
+    assert.equal(existsSync(join(r2.cwd, '.sillyspec', 'changes', 'archive', change)), false)
+  } finally {
+    cleanup(r2.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)

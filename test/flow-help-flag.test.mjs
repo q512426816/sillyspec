@@ -35,10 +35,12 @@ function cmdFlowRegion() {
   return flowSrc.slice(start, next === -1 ? undefined : next)
 }
 
-/** cmdFlow 实际消费的旗标集合（getFlag/hasFlag 调用点）。 */
+/** cmdFlow 实际消费的旗标集合（getFlag/hasFlag/getAllFlags 调用点）。
+ *  2026-12-24-micro-agent-experience：补 getAllFlags——--verify/--check 正由它消费（可重复旗标），
+ *  旧正则只扫 getFlag/hasFlag 导致消费面漏提、断言绿而用法表漂移漏网（实测 AI 读源码找 --verify）。 */
 function consumedFlags() {
   const out = new Set()
-  for (const m of cmdFlowRegion().matchAll(/(?:getFlag|hasFlag)\('(--[a-z-]+)'\)/g)) out.add(m[1])
+  for (const m of cmdFlowRegion().matchAll(/(?:getFlag|hasFlag|getAllFlags)\('(--[a-z-]+)'\)/g)) out.add(m[1])
   return [...out].sort()
 }
 
@@ -128,6 +130,15 @@ test('用法内容：八个子命令与代码内实际消费旗标齐备，含 -
   const consumed = consumedFlags()
   assert.ok(consumed.length >= 20, `消费面提取正常（实际 ${consumed.length} 个旗标）`)
   assert.deepEqual(listedFlags(lines), consumed)
+
+  // 2026-12-24-micro-agent-experience：--verify/--check 经 getAllFlags 消费（旧提取器盲区）——
+  // 消费面必须含它们，且用法表 done 行必须列出（AI 不读源码即可发现收口验证参数）
+  for (const f of ['--verify', '--check']) {
+    assert.ok(consumed.includes(f), `消费面提取含 getAllFlags 消费的 ${f}`)
+    assert.ok(lines.some((l) => l.startsWith('  sillyspec flow done ') && l.includes(f)), `done 用法行列出 ${f}`)
+  }
+  assert.ok(lines.some((l) => l.startsWith('  sillyspec flow done ') && l.includes('--scope')), 'done 用法行列出 --scope（micro 收口补充交付范围）')
+  assert.ok(lines.some((l) => l.startsWith('  sillyspec flow start ') && l.includes('--verify') && l.includes('--check')), 'start 用法行列出 --verify/--check')
 })
 
 test('目标定位：start 目标输出照抄详注，非 start 目标不输出', async () => {
