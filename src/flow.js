@@ -1884,7 +1884,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `   | 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |，如 | 新建会话 | 分屏组保持 | 高 | FR-xxx | — |；`,
     `   确定性：高=有既有 FR/文档/代码依据并在依据列注明，低=待用户裁决（approve 拒批——用 AskUserQuestion 问用户落 decisions.md D-xxx 后依据列引用该编号）；无行为入口写「不适用：<理由>」。`,
     `🧾 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断）：- 新增 \`sym\` @src/path.js、- 删除 \`sym\` @src/path.js、- 改签名 \`old(params)\` → \`new(params)\` @src/path.js、- 行为：<自由文本>；无契约变更写「无接口变更」。`,
-    `🫸 验收门预告（收口时）：首次 flow done 会渲染「验收清单」拦下——先 flow status 预呈现清单，用 AskUserQuestion 呈用户三选一（self=用户照单自验 / agent=agent 冒烟附证据 / skip=留痕跳过）后带 --acceptance <态> 重跑。`,
+    `🫸 验收门预告（收口时）：首次 flow done 会渲染「验收清单」拦下——与断点②收口确认合并为同一次 AskUserQuestion（不连续问两次）：先 flow status 预呈现清单，一次问清（测试结果+清单+选项 self=用户照单自验 / agent=agent 冒烟附证据 / skip=留痕跳过 / 继续修），选定后首轮直接带 --acceptance <态> 跑 flow done。`,
     ...crossRepoHintLines,
     `📜 requirements 每条 FR = 标题锚 + 行为句 + 按需场景块（#### 场景：名 + Given/When/Then）；`,
     `   测试绑定节每条 FR 一行 \`FR-NN: test/路径「用例」\`（无测试面写「不适用：理由」）。`,
@@ -1924,7 +1924,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `      无 flag 按 unattested 留痕（审计面无法区分用户确认与自批）——2026-10-12-approve-channel-attest。`,
     `      方案错了返工最贵；批准是动码前置义务（未批准且未声明 --autopilot 时 flow done 亦拒收——2026-10-04-thin-docs-v2）；`,
     `      用户否掉方案 → flow reject --change ${change} --reason <理由>（拒后批准须显式通道再确认）。`,
-    `   ② 执行断点：写完代码跑完测试后，用 AskUserQuestion 把测试结果（过了几个/挂了什么）与选项（确认收口/继续修/有问题）呈现给用户，`,
+    `   ② 执行断点：写完代码跑完测试后，用 AskUserQuestion 把测试结果（过了几个/挂了什么）与选项（确认收口/继续修/有问题）呈现给用户——验收门适用时与验收清单三选一合并为同一次 AskUserQuestion（先 flow status --change ${change} 预呈现清单，一次问清测试结果+清单+选项 self/agent/skip/继续修，选定后首轮直接 flow done --acceptance <态>），不再另起第二次问询；`,
     `      等用户选择再跑收口；汇报顺带对账执行期用户决策（decisions 条目列一下，无则说明无）。`,
     `   ③ 归档断点：flow done 跑完后（无论过/拒），用 AskUserQuestion 把结果（归档成功/被什么拦了）呈现给用户（选项：结束/处理遗留问题）。`,
     `   用户明确说「直接跑完/不用问我」→ 重跑 flow start --change ${change} --autopilot 声明豁免（用户显式授权、留痕——非 agent 自选补救通道），`,
@@ -3134,7 +3134,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             st.acceptance_rendered_at = new Date().toISOString()
             console.error(`   ▸ 验收清单未记录——三选一后带 flag 重跑：`)
             console.error(`⛔ 验收门（self 闸门，D-001@v1）：收口前把「入口 × 预期行为」清单交用户验收——阻断（不归档；处置后重跑同一条命令从断点续）：`)
-            console.error(`   ① self：你（agent）用 AskUserQuestion 呈现上述清单，用户照单自验后 → flow done --change ${change} --acceptance self`)
+            console.error(`   💡 与断点②收口确认合并为同一次 AskUserQuestion（不连续问两次）：先 flow status --change ${change} 预呈现上述清单，一次问清测试结果+清单+选项（①/②/③ 或继续修），选定后首轮直接带 --acceptance <态> 重跑`)
+            console.error(`   ① self：用户照单自验通过 → flow done --change ${change} --acceptance self`)
             console.error(`   ② agent：用户选「让 agent 冒烟」→ agent 真跑链路并把日志/截图落盘 → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
             console.error(`   ③ skip：用户选跳过 → flow done --change ${change} --acceptance skip（留痕 flow-state.acceptance 可审计）`)
           }
@@ -3144,7 +3145,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // 再问验收：--freeze-dirty 在共享主仓会卷并行会话脏文件，顺序不能倒），首跑即终跑。
         const _ids = new Set(pre.findings.map((x) => x.id))
         if (_ids.has('dirty-gap') && _ids.has('acceptance')) {
-          console.error(`   💡 双阻断处置序列（处置后一次重跑即终跑）：① 先按上方现成命令提交交付面（或 dirty 三选一）→ ② 用 AskUserQuestion 呈验收清单三选一 → ③ flow done --change ${change} --acceptance <self|agent|skip> 重跑`)
+          console.error(`   💡 双阻断处置序列（处置后一次重跑即终跑）：① 先按上方现成命令提交交付面（或 dirty 三选一）→ ② 用 AskUserQuestion 呈验收清单三选一（与断点②合并为同一次询问，不连续问两次）→ ③ flow done --change ${change} --acceptance <self|agent|skip> 重跑`)
         }
         reportMidFail('patch')
         process.exit(1)
@@ -3316,6 +3317,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         renderAcceptanceChecklist(accAnchor)
         writeFlowState(changeDir, { acceptance_rendered_at: new Date().toISOString() })
         console.error(`⛔ 验收门（独立子步）：清单未记录，三选一后带 flag 重跑：`)
+        console.error(`   💡 与断点②收口确认合并为同一次 AskUserQuestion（不连续问两次）：先 flow status --change ${change} 预呈现清单，一次问清测试结果+清单+选项`)
         console.error(`   ① self → flow done --change ${change} --acceptance self`)
         console.error(`   ② agent → flow done --change ${change} --acceptance agent --evidence <证据路径>`)
         console.error(`   ③ skip → flow done --change ${change} --acceptance skip`)
@@ -5988,7 +5990,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         if (needNow) {
           const dTextStatus = readFileSync(join(changeDir, 'design.md'), 'utf8')
           const { applicable, rows } = peFn(dTextStatus)
-          acceptanceLines.push(`   验收：⬜ 未记录（收口时渲染清单并拦——可用 AskUserQuestion 先呈用户）`)
+          acceptanceLines.push(`   验收：⬜ 未记录（收口时渲染清单并拦——先用本命令预呈现清单，与断点②收口确认合并为同一次 AskUserQuestion，不连续问两次）`)
           if (!applicable && rows.length === 0) {
             const n = Array.isArray(anchorStatus?.criteria) ? anchorStatus.criteria.length : 0
             acceptanceLines.push(`     ☐ 入口表全豁免，验收面=成功标准 ${n} 条`)
