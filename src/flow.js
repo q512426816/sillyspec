@@ -2947,14 +2947,43 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const _gap = _pre.findings.find((f) => f.id === 'dirty-gap')
         const _oos = _pre.findings.find((f) => f.id === 'micro-out-of-scope')
         if (_gap) {
+          // 2026-12-24-micro-agent-experience：scope 未声明时从归属可信提交（消息带 (change)）提取
+          // 候选交付面——有候选时 --scope 现成命令为第一出路（原「快速通道默认选①」文案正是
+          // 64 个无关 dirty 被 --accept-dirty-gap 签收的直接诱因）。仅扫当前仓归属提交，不给全
+          // dirty 列表；--scope 仍是显式 agent 动作（只提示不自动写，审计面与 --accept-dirty-gap 同级）。
+          const _scopeDeclaredNow = Array.isArray(st.micro_anchor?.scope) && st.micro_anchor.scope.length > 0
+          let _scopeCandidates = []
+          if (!_scopeDeclaredNow) {
+            try {
+              const _logOut = gitQuiet(cwd, ['log', '--name-only', '--pretty=format:%H%x09%s', `${st.baseline_commit}..HEAD`])
+              if (typeof _logOut === 'string' && _logOut.trim()) {
+                const _cset = new Set()
+                let _owned = false
+                for (const _ln of _logOut.split('\n')) {
+                  if (/^[0-9a-f]{40}\t/.test(_ln)) { _owned = _ln.includes(`(${change})`); continue }
+                  const _f = _ln.trim()
+                  if (_owned && _f) _cset.add(_f)
+                }
+                _scopeCandidates = [..._cset].filter((f) => existsSync(join(cwd, f)))
+              }
+            } catch { /* 候选提取 best-effort：失败按无候选走既有文案 */ }
+          }
           console.error(`⛔ 收口预检未过（micro，实测未启动）——${_pre.findings.length} 项阻断条件（处置后重跑同一条命令从断点续）：`)
-          // 以下 dirty-gap 文案与下方既有预检块逐字同步（文案即契约面，防两路口径漂移）
+          // 以下 dirty-gap 文案与下方既有预检块逐字同步（文案即契约面，防两路口径漂移；
+          // 候选 scope 行与降级快速通道行是 micro 专属增量——普通轻量道无 --scope 通道不适用）
           console.error(`   ▸ ${_gap.count} 个未提交交付文件未入冻结面${_gap.acceptedCount > 0 ? `（增量——另有 ${_gap.acceptedCount} 个已按签收免拦）` : ''}（共享主仓无法归属）——三选一：`)
           console.error(`⛔ 未提交交付缺口未显式处置——收口阻断（不归档；处置后重跑同一条命令从断点续）：`)
           console.error(`   ① 接受审计缺口：flow done --change ${change} --accept-dirty-gap（缺口数随 change-patch.json 留痕，不丢证据）`)
           console.error(`   ② 全部归属本变更：flow done --change ${change} --freeze-dirty（未提交文件全量并入冻结面）`)
           console.error(`   ③ 先 git commit 这些文件（显式 pathspec，信息尾缀带 (${change})）后重跑——提交面自动并入`)
-          console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
+          if (_scopeCandidates.length > 0) {
+            console.error(`   ⭐ 首选（声明交付范围，范围外 dirty 自动 advisory 放行——零签收）：`)
+            console.error(`      sillyspec flow done --change ${change} --scope "${_scopeCandidates.join(',')}" --verify "<验证命令>"`)
+            console.error(`      （候选来自本变更归属提交：${_scopeCandidates.slice(0, 5).join('、')}${_scopeCandidates.length > 5 ? ' 等' : ''}）`)
+            console.error(`   💡 --accept-dirty-gap 降为确认 dirty 全部与本变更无关时才用；交付面内文件务必先提交或 --freeze-dirty`)
+          } else {
+            console.error(`   💡 快速通道（默认选①）：dirty 全属自己本地工作且与本变更交付面无关时直接 --accept-dirty-gap；交付面内文件务必先提交或 --freeze-dirty`)
+          }
           console.error(`   ④ 已知残渣固定忽略：.sillyspec/local.yaml 加 dirty_gate_ignore: <目录前缀>（单行逗号分隔，同 module_gate_ignore）`)
           console.error(`   ${_gap.files.slice(0, 3).join('、')}${_gap.files.length > 3 ? ' 等' : ''}`)
           if (_gap.files.length > 0 && _gap.files.length <= 20) {

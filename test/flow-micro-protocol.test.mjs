@@ -525,6 +525,34 @@ test('阻断提示带完整命令 + 验证计划空与 dirty 缺口首轮并报�
   }
 })
 
+test('dirty 阻断有归属可信候选时 --scope 命令为第一出路；照抄命令一次通过零签收（2026-12-24-micro-agent-experience）', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-scope-hint'
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    writeFileSync(join(r.cwd, 'unrelated.txt'), 'dirty\n') // 无关 dirty（scope 未声明 → 保守阻断）
+    const d = cli(r.cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.notEqual(d.status, 0, `scope 未声明应阻断：\n${d.stdout}`)
+    // 候选来自归属提交（src/a.js）——首选 --scope 现成命令，快速通道文案降级
+    assert.match(d.stderr, /首选（声明交付范围/, '--scope 为第一出路')
+    assert.match(d.stderr, new RegExp(`sillyspec flow done --change ${change} --scope "src/a.js" --verify "<验证命令>"`), '现成命令含归属提交候选')
+    assert.doesNotMatch(d.stderr, /快速通道（默认选①）/, '误签收诱因文案在有候选时不渲染')
+    // 照抄首选命令（补真实验证命令）→ 一次通过，零签收
+    const d2 = cli(r.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
+    assert.equal(d2.status, 0, `照抄 --scope 命令应通过：\n${d2.stdout}\n${d2.stderr}`)
+    const stArch = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', 'archive', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(stArch.accept_dirty_gap, undefined, '零签收')
+    assert.deepEqual(stArch.scope_supplement.added, ['src/a.js'])
+  } finally {
+    cleanup(r.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
