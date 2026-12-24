@@ -1760,6 +1760,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 全件机器起草（R7 切片三 / FR-07：工件回填轮=0——治理工件 CLI 写，agent 只裁例外）。
   // 任务卡分岔（用户裁定#3）：默认 thin+直写零任务卡；--thick/--with-tasks 才生成任务卡。
   let drafted = []
+  let _microApproved = false
   if (micro) {
     try {
       const { draftMicroTasks, writeMicroDraftLedger, buildMicroSpecBaseline } = await import('./flow-micro.js')
@@ -1777,9 +1778,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         _mpatch.spec_approved_by = _by
         _mpatch.spec_approved_channel = 'user-confirmed'
         _mpatch.approval = { channel: 'user-instruction', by: _by, at: _at, quote: authorized.trim().slice(0, 300) }
+        _microApproved = true
       }
       writeFlowState(changeDir, _mpatch)
-      console.log(`⚡ micro 极简变更（mode: micro）：仅起草 tasks.md + micro_anchor（无三件规格文档）${_mpatch.spec_approved ? '；--authorized 零点击审批留痕（user-instruction）' : '；审批：--authorized 或 flow approve 单击确认'}`)
     } catch (e) {
       console.warn(`⚠️ micro 起草失败（best-effort）: ${(e && e.message) || e}`)
     }
@@ -1888,7 +1889,15 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 多目标/取舍出路指引（纯文本，不注入 Markup；fail-soft 零输出不阻断 start）
   let freshScopeLines = []
   try { const { draftScopeGuidanceLines } = await import('./flow-draft.js'); freshScopeLines = draftScopeGuidanceLines({ input: typeof input === 'string' ? input : null }) } catch { /* 指引 fail-soft */ }
-  const lines = [
+  const lines = micro
+    // 2026-12-24-micro-agent-experience FR-01：micro 专属精简输出——普通轻量道仪式指令
+    // （spec 断点/design 五节红线/三断点纪律/task tick/评审定档）与 micro 机制冲突，整块不渲染
+    ? renderMicroStartLines({
+        change, changeTitle, approved: _microApproved, scope: microAnchor?.scope || [],
+        capLines: freshCapFacts.lines, digestLines: digest.lines, specBase,
+        boundaryLines: await flowBoundarySelfCheckLines({ changeDir, cwd, specBase }),
+      })
+    : [
     `🏃 flow start（${thick ? 'thick 厚档（--thick 显式声明，人声明不做启发式）' : 'thin 轻量跑道'}）: ${change}`,
     // 变更身份行（2026-11-15-change-key-visibility）：key+名称嵌行内 + 必须转述指令——
     // 用户痛点：创建变更后 agent 直接干活，用户不知道创建的变更名
@@ -5892,6 +5901,39 @@ export function flowHelpLines(target) {
     for (const l of flowStartDetailLines()) lines.push(l.replace(/^      /, ''));
   }
   return lines;
+}
+
+/**
+ * micro 立项输出精简渲染（2026-12-24-micro-agent-experience FR-01）。
+ * 动机：micro 立项此前复用普通轻量道全量输出（实测 7876 字符，含 spec 断点①/design 五节
+ * 红线/三断点纪律/task tick/评审定档等与 micro 机制冲突的仪式指令——AI 需自行调和）。
+ * 只渲染 micro 专属指引（三步收口 + done --verify/--scope 用法 + 正式验证单次执行指引）；
+ * 能力事实/边界自检/知识摘要行保留（防重复检索），材料只列 tasks.md 与 flow-state。
+ */
+export function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
+  return [
+    `🏃 flow start（micro 极简变更）: ${change}`,
+    renderChangeIdentityLine(change, changeTitle),
+    `══════════════════════════════════════`,
+    `⚡ micro 极简变更（mode: micro）：仅起草 tasks.md + micro_anchor（无三件规格文档）${approved ? '；--authorized 零点击审批留痕（user-instruction）' : '；审批：--authorized 或 flow approve 单击确认'}`,
+    ``,
+    `【你要做的】三步收口（无 spec 断点/无三断点/无独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`,
+    `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
+    `   ② 提交交付（显式 pathspec，消息尾缀带 (${change})）——未提交且未声明范围时收口拦 dirty 缺口；`,
+    `   ③ 收口：sillyspec flow done --change ${change} --verify "<实际验证命令>"（--verify 可多次；或 --check <local.yaml checks 项名>）`,
+    `      · 交付范围可在收口时补充：--scope "路径,路径"（声明后范围外 dirty 自动 advisory 免签收）——立项时不必预知文件面${Array.isArray(scope) && scope.length > 0 ? `；本次已声明 ${scope.length} 项` : ''}。`,
+    ``,
+    ...capLines,
+    ...(capLines.length > 0 ? [''] : []),
+    ...boundaryLines,
+    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change} --verify "<验证命令>"`,
+    ``,
+    `材料路径（按需 Read）：`,
+    `  - ${join(specBase, 'changes', change, 'tasks.md')}`,
+    `  - ${join(specBase, 'changes', change, 'flow-state.yaml')}`,
+    ``,
+    ...digestLines,
+  ]
 }
 
 /** start 详注行组（--input 可照抄形态 + 预段同意门提示）：兜底用法与帮助面共用的单一源。 */

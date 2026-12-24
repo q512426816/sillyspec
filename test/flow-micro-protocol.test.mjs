@@ -553,6 +553,30 @@ test('dirty 阻断有归属可信候选时 --scope 命令为第一出路；照�
   }
 })
 
+test('flow start --micro 输出零普通仪式指令且含 done 用法（2026-12-24-micro-agent-experience FR-01）', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-lean-output'
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    const out = s.stdout
+    // 普通轻量道仪式指令零出现（与 micro 机制冲突——实测 7876 字符全量输出）
+    for (const kw of ['design 五节', '三断点纪律', '独立评审定档', '收口拒收红线', 'task tick --change', '验收门预告', '接口契约节动词前缀', 'spec 断点【机器门】']) {
+      assert.ok(!out.includes(kw), `micro 输出不得含仪式指令「${kw}」`)
+    }
+    // micro 专属指引在场
+    assert.match(out, /⚡ micro 极简变更/, '⚡ 身份行')
+    assert.match(out, new RegExp(`sillyspec flow done --change ${change} --verify "<实际验证命令>"`), 'done --verify 用法')
+    assert.match(out, /--scope "路径,路径"/, '收口补 scope 指引')
+    assert.match(out, /不必预跑同款命令/, '正式验证单次执行指引（治验证重复）')
+    assert.match(out, /零点击审批留痕/, '--authorized 审批态回显')
+    // 字符量量级：≤2000（原 7876）
+    assert.ok(out.length <= 2000, `micro 输出应精简（实际 ${out.length} 字符）`)
+  } finally {
+    cleanup(r.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
