@@ -9,6 +9,8 @@ description: 用于按 plan 执行代码实现。适合用户说"开始写代码
 - 按 plan.md 的 Wave 分组和 Task 逐步实现代码
 - 遵循 design.md + 模块文档 + CONVENTIONS.md
 
+> 📚 本技能的细节面按需现读（`references/`，2026-12-24 起 SKILL.md 只留全程骨架）：评审门契约 → `references/review-gates.md`；跨仓 task → `references/cross-repo-tasks.md`；worktree 子命令/交付分流/apply 并发 → `references/worktree-commands.md`。**到对应步骤再读，不要预先加载。**
+
 ## 多变更说明
 
 项目有多个活跃变更（`.sillyspec/changes/` 下有多个目录）时，所有 `sillyspec run` 命令需加 `--change <变更名>` 指定操作目标；只有一个变更时可省略（CLI 自动检测）。
@@ -64,74 +66,17 @@ execute 前缀步「加载上下文」的 `--done` 会硬校验符号影响面�
 - 🔧 **骨架生成**：`sillyspec symbol-impact --change <变更名>` 从 tasks.md 生成逐 task `<!--TODO-->` 骨架（撞 gate 时 CLI 也会自动落一份），逐行替换为结论即可；**未替换的 TODO 占位会被 gate 拒绝**（骨架不能直接过门）。
 - 文件缺失或未覆盖全部 task → `--done` 被阻断（进度不推进），补全后重跑即可。
 
-### Task Review Gate
+### 评审门（Task Review Gate + Stage Review Gate）
 
-execute 完成时，每个 task 必须有 `review.json` 且 verdict 通过，否则阻断完成。**例外**：task 在 `tasks/task-XX.md` frontmatter 声明 `low_risk: true`（type-only / 机械迁移等低逻辑风险）时，缺 review.json 只发 warning 不阻断。`cannot_verify` 的 task 必须在归档前由独立复核升级（verify 阶段已退役，归档是最后一道完成度注视）。
+execute 完成时**每个 task 必须有 `review.json` 且 verdict 通过**（`low_risk: true` 的 task 缺失只 warning），整个阶段另需一个 **stage 级 acceptance `review.json`**。两道门的路径/字段/CLI 代算规则见 `references/review-gates.md`——**到 `--done` 撞门或产出 review 时现读**。首选命令式写入，不要手拼 JSON：
 
-#### task 级 review.json 契约（CLI 硬校验）
+```bash
+sillyspec review write --change <变更名> --task task-NN --spec pass --quality pass --notes "评审备注"   # task 级
+sillyspec register-stage-review --change <变更名> --stage execute                                     # stage 级（卡住/缺 marker 时）
+sillyspec backfill-reviews --change <变更名> --adopt                                                   # 手写后一键代填 mechanics
+```
 
-- 路径：`.sillyspec/.runtime/execute-runs/<execute-run-id>/tasks/task-XX/review.json`（目录不存在需先建）。
-- `execute-run-id` 取自**第一次** `--done` prompt 输出（形如 `exec-2026-07-28-112833`），也写在 marker 文件 `.runtime/current-execute-run-id-<变更名>`。多个 run 时 gate 读最新 marker。
-- 字段（`schemaVersion:1`）：
-
-  ```json
-  {
-    "schemaVersion": 1,
-    "task": "task-01",
-    "base": "<git-base-commit-hash>",
-    "head": "<git-head-commit-hash>",
-    "changedFiles": ["src/..."],
-    "specVerdict": "pass",        // pass | fail | cannot_verify
-    "qualityVerdict": "pass",     // pass | fail | cannot_verify
-    "reviewerNotes": "...",
-    "requiredEvidence": []        // cannot_verify 时必须非空
-  }
-  ```
-
-- `base` / `head` 必须是**真实 git commit**（`git rev-parse --verify`），否则判伪造并阻断。`changedFiles` 与实际 `git diff base..head` 完全不相交也判伪造。base..head 空 commit diff 但 working-tree 有未提交改动 → 视为有效改动（warning 不阻断）。
-
-> 🔧 **首选命令式写入（2026-09-07 起）——不要手拼 JSON**：
->
-> ```bash
-> sillyspec review write --change <变更名> --task task-NN --spec pass --quality pass --notes "评审备注"
-> ```
->
-> verdict/notes/evidence 由你给；`schemaVersion`/路径目录/`execute-run-id`/`base`/`head`/`changedFiles`/`diffPaths` 全由 CLI 从 git + task 卡代算，写完即过 schema。`cannot_verify` 必须加 `--evidence "..."`；归属切片为空（改了声明外文件 / 纯验证任务）时 CLI 会报错列出 diff 候选——确认后用 `--changed-files <a,b>` 显式给出（纯验证任务 `--changed-files ""` 空覆盖 + evidence 披露）；已存在的 review 拒覆盖，`--force` 越过。
->
-> 手写整文件仍是兼容路径：mechanics 字段勿手算——可瞎填占位（如 `"base": "TODO"`），写完跑 `sillyspec backfill-reviews --change <变更名> --adopt` 一键重算代填（verdict 原样保留）；gate 拦下 mechanics 错误时也跑同一条命令修复。
-
-- 后端 router task 另需产出 API 端点清单：`sillyspec endpoints extract --change <变更名> --task <task-NN>`（CLI 静态扫描 FastAPI/Express/Spring 路由装饰器生成 endpoints.json，sillyspec validate-artifacts 契约面校验消费（原 verify 探针 5 已随阶段退役）；扫描面默认取 task 卡 allowed_paths ∪ design 清单，也可 `--dir`/`--files` 显式指定）。勿手扫装饰器手写——易漏 endpoint。
-
-### Stage Review Gate（execute 末尾的 acceptance review.json）
-
-execute 还有**第二道**独立的 stage 级审查：除逐 task review.json 外，整个 execute 阶段完成还需一个 stage 级 `review.json`（在 "完成确认"/acceptance 步骤产出）。CLI `Stage Review Gate` 硬校验其 schema 与 `docHash` 真实性。
-
-- 路径：`.sillyspec/.runtime/stage-reviews/execute-<run-id>/review.json`——**目录名 = `execute-` + marker 值原样**（run-id 本身已带 `review-` 前缀：marker 值 `review-2026-10-15-001431` → 目录 `execute-review-2026-10-15-001431`。勿再拼一层 review-，也勿拿 marker 值当完整目录名）。目录可能不存在需手建；run-id 由该步 `--done` prompt 输出指定；marker 文件 `.runtime/current-stage-review-run-id-execute-<变更名>`。
-- **run-id / marker 由 CLI 自动生成注入**（review step prompt 渲染时 echo 完整目录路径 + 写 marker；撞 gate 报缺 review.json 时 gate 也 echo 完整路径 + 写 marker）。直接用 CLI 给的路径写 review.json，**勿手算 run-id、勿手写 marker**。卡住时用 `sillyspec register-stage-review --change <名> --stage execute` 一步生成。
-- 字段（`schemaVersion:1`，`reviewType=acceptance` —— 区别于 brainstorm/plan 的 `"design"`）：
-
-  ```json
-  {
-    "schemaVersion": 1,
-    "reviewType": "acceptance",
-    "reviewedFiles": ["changes/<变更名>/design.md", "<可选追加 git diff 涉及的源码>"],
-    "docHash": "<sha256(reviewedFiles[0] 文件内容，hex)>",
-    "specVerdict": "pass",       // pass | fail | cannot_verify
-    "qualityVerdict": "pass",    // pass | fail | cannot_verify
-    "checklist": [               // 扁平数组（非按层嵌套！），逐条对照 design 章节 + FR/NFR/决策核验代码
-      { "item": "FR-01 排序", "result": "pass", "note": "..." }   // result: pass | gap | fail
-    ],
-    "requiredEvidence": [],      // cannot_verify 时必填非空
-    "reviewerNotes": "..."
-  }
-  ```
-
-- `docHash` = `sha256(主审查文档内容)`（hex）—— execute 主审查文档是 `design.md`，即 `reviewedFiles[0]`。CLI 会重算 sha256 比对，不符判伪造（fail-closed）；找不到主文档也 fail。**docHash 可先占位（如 "TODO"）勿手算**——改 design.md 后跑 `sillyspec register-stage-review --change <变更名> --stage execute --refresh-hash` 一键重算代填（verdict 保留；design 改版多阶段联动加 --all）。忘跑也不会被拦：gate 检测到「仅 docHash 失配」时自动机械重算放行（verdict 保留 + 审计行留痕）；schema/verdict 错误照常 fail-closed。
-- `tier=independent` 时必须由独立 QA 子代理产出该 review.json（独立上下文，不共享实现者分析）；`tier=self`（变更 ≤3 文件）降级为当前 agent 自审。
-- **审查范围分级**（tier=independent 时省重复消耗）：Task Review Gate 已产出 review.json 且 specVerdict/qualityVerdict 双 pass 的 task，QA 子代理只抽查（读 1-2 个核心 diff 文件抽验 reviewerNotes 与实际改动相符）；fail/cannot_verify/缺失的 task 全量重审。三项始终必查：跨 task 交界、design.md 整体对照、组装行为（全量测试/构建/启动）——task review 只看单 task diff，覆盖不到这三项。
-- 该 acceptance review 同时覆盖"代码审查"视角，后续代码审查步骤仅需轻量复审。
-
-> 运行时 CLI 会把精确 schema 表 + 完整 JSON 示例 + docHash 算法注入到该步 prompt。本段为常驻摘要；以你实际收到的注入版契约为权威逐字模板。
+`cannot_verify` 的 task 必须在归档前由独立复核升级（verify 阶段已退役，归档是最后一道完成度注视）。
 
 ## 派发模式（SillyHub MCP，可选）
 
@@ -143,69 +88,18 @@ execute 还有**第二道**独立的 stage 级审查：除逐 task review.json �
 
 ## 跨仓 task（一个 change 改多个仓库）
 
-单个 change 的 task 可以分散到主仓 + 多个跨仓仓实现（典型场景：dogfood 自指、monorepo 多包仓、共享库 + 调用方联合改造）。**单仓 change 不需要任何跨仓配置**（所有 task 不写 `repo:` 即走原流程，零回归）。
-
-### 跨仓 task 配置（plan 阶段产出，execute 阶段消费）
-
-- **task 卡片 `repo:` 字段**：跨仓 task 在 `tasks/task-NN.md` frontmatter 写 `repo: <key>`（缺省='main'=主仓 task，不写即主仓）。
-- **local.yaml `repos:` 段**：跨仓仓路径注册（`main` 不用注册，隐式=当前项目）。**用命令注册，勿手编 YAML**：`sillyspec local register-repo <key> <跨仓仓根路径>`（execute 启动报缺注册时报错文案里就带这条命令）。手写格式参考：
-  ```yaml
-  repos:
-    shared-lib: ../shared-lib
-    tool-repo: C:/path/to/your/tool-repo
-  ```
-  task 卡 `repo:` 引用的 key 必须在此注册，否则 execute 启动 fail-closed 阻断（跨仓 apply 走错仓=数据所有权事故，配置错误不降级）。
-- **跨仓 task 的 `allowed_paths`**：指**相对跨仓仓根**的路径（非主仓根）。
-
-### workdir 切换（execute 派发子代理时）
-
-- **主仓 task**：子代理 workdir = 主仓 worktree 路径（CLI 自动创建的隔离 worktree）。
-- **跨仓 task**：子代理 workdir = 跨仓仓根目录（**直接在跨仓仓主干工作区改+commit，不经主仓 worktree、不建分支**）。commit 到跨仓仓主干即落盘。
-- 同一个 Wave 内允许混合主仓 + 跨仓 task。默认每 task 独立子代理（各传各的 workdir，Wave prompt 注入 per-task workdir 表，按表选）；同 Wave 内满足**文件正交 / 无契约链 / 组 ≤3** 三个条件的 task 可合并为一个 batch 子代理串行实现——batch 只合并实现，task 审查、review.json 产出与 checkbox 勾选仍归主 agent（子代理返回后逐 task 进行）。
-
-### 跨仓 task 的双锡点（CLI 写入，子代理不改）
-
-- `base_commit`：CLI 派发跨仓 task 前实时 `git -C <跨仓仓根> rev-parse HEAD` 落盘到 task 卡 frontmatter（锁 base，防同 Wave 多 task 改同跨仓仓时 HEAD 推进致 diff 漂移）。
-- `head_commit`：**同样由 CLI 自动落盘**——execute `--done` 时 CLI 实时 `git -C <跨仓仓根> rev-parse HEAD` 幂等写入 task 卡（已存在不覆盖，你手写的精确锚点优先）。你无需手跑 rev-parse。review.json 的 base/head 无需手算，跑 `sillyspec backfill-reviews --change <变更名> --adopt` 从 task 卡锡点一键代填。
-- review.json 的 `base`/`head` 取这两个锡点（非瞬时 HEAD）。
-
-### 跨仓 task 的 review.json
-
-- 路径仍写主仓 `.sillyspec/.runtime/execute-runs/<run-id>/tasks/task-XX/review.json`（review 统一存主仓）。
-- 加 `repo: <key>` 字段标该 task 所属仓（缺省='main'）。
-- `base`/`head` 是**跨仓仓的 commit**（取 task 卡锡点），CLI 据此在跨仓仓根跑 git 校验。
-
-### 跨仓 task apply = no-op
-
-跨仓 task 的代码由子代理直接 commit 到跨仓仓主干（commit 即落地），主仓 `worktree apply` 对跨仓 task **不打 patch、不 cleanup**——只校验 `review.head` 是跨仓仓真实 commit。主仓 task 走原 apply 路径不变。
+task 卡 frontmatter 写 `repo: <key>` 即跨仓 task（缺省 'main'=主仓）；跨仓仓用 `sillyspec local register-repo <key> <仓根>` 注册（execute 启动 fail-closed 校验）。跨仓 task 子代理直接在跨仓仓主干改+commit，不经主仓 worktree；`base/head` 由 CLI 写 task 卡锚点。**单仓 change 不需要任何跨仓配置**。配置格式 / workdir 切换 / review.json / apply no-op 细节见 `references/cross-repo-tasks.md`——**到 plan 产跨仓卡或派发跨仓 task 时现读**。
 
 ## worktree 子命令（execute 相关）
 
 ```bash
 sillyspec worktree apply <变更名>              # 校验并应用 worktree 变更到主工作区（MASTER 受管子包会被守卫拒绝并指路 --target-branch）
-sillyspec worktree apply <变更名> --check-only # 只检查不应用
-sillyspec worktree apply <变更名> --skip-overlap # 主仓有并行在途变更时：跳过重叠文件，只应用非重叠子集
-sillyspec worktree apply <变更名> --target-branch <分支> --repo <仓> --expect-tip <tip> --expect-round <轮次> --check-only --json  # MASTER 受管子包：集成分支只读预检
-sillyspec worktree apply <变更名> --target-branch <分支> --repo <仓> --expect-tip <tip> --expect-round <轮次> --json               # MASTER 受管子包：正式交付到集成分支（写 integrated[]）
-sillyspec worktree assess <变更名> [--json]    # 风险审计：按交付目标分流——普通变更 SAFE/WARNING 自动 apply；MASTER 受管子包只做集成分支预检不写入；--json 只读结构化
+sillyspec worktree assess <变更名> [--json]    # 风险审计：按 Delivery 行分流（ordinary 自动 apply / integration_branch 只预检 / defect 禁动）
 sillyspec worktree list                        # 列出所有活跃 worktree
-sillyspec worktree meta <变更名>               # 读取 worktree meta.json
 sillyspec worktree cleanup <变更名>            # 清理 worktree（受管子包未集成前拒绝；显式人工决策用 --force 并留痕）
-sillyspec worktree doctor [--fix]              # 健康检查 + 修复
 ```
 
-**交付目标分流（`Delivery:` 行，2026-12-18-master-worktree-delivery-routing）**：assess 输出 `Delivery: ordinary | integration_branch | bootstrap_direct | defect`，CLI 按 master-ownership.json 与父包账本判定，**不要按变更名猜**。
-- **ordinary / bootstrap_direct**：原契约——SAFE/WARNING 自动 apply + cleanup。
-- **integration_branch（MASTER 受管子包）**：交付目标是集成分支 `sillyspec/master/<父包>`，**不走普通 apply**（守卫 fail-closed 拒绝）。assess 只预检不写入，按输出的命令执行：先带 `--check-only --json` 预检，通过后去掉 `--check-only` 正式交付；参数 `--expect-tip/--expect-round` 取自 assess 输出（真实账本），不要手拼。**轮次未签发/已失效（roundState=pending/invalidated/cancelled）时不可 apply**——先 `sillyspec run execute --done`，由父包签发 deliveryRoundId 后再预检/交付。**未集成前不要 cleanup**。
-- **defect**：归属/目标账本异常——禁止 apply 与 cleanup，人工核实 `master-ownership.json` 与父包 `master.json / master-repos.json / master-branch.json`。
-- 规模：`Scale:` 行按测试/生成物/其他/未分类计数（来源 `local.yaml worktree.scale.*` glob、`.gitattributes` 属性 `sillyspec-test/sillyspec-generated`、`meta.supplyFiles`）；普通变更 >5000 行仍 BLOCKED，受管子包规模只作 WARNING。
-
-**apply 并发要点（多 agent 仓库）**：
-- **主仓互斥锁**：apply / worktree cleanup / 归档收尾共用主仓级互斥锁（`.sillyspec/.runtime/main-repo.lock`，10 分钟 stale）——两会话并发对主仓的写操作会报「主仓互斥锁被占用（持有者: pid=…, change=…, 操作=…）」并退出，等对方完成重试即可；确认持有进程已崩溃时按报错里的路径删锁。等待时长可用 env `SILLYSPEC_MAIN_REPO_LOCK_TIMEOUT_MS` 调短。
-- **`--skip-overlap`**：主仓有与本次变更**同文件**的未提交改动（并行会话在途变更）时，默认整批拦截；带 `--skip-overlap` 则只应用非重叠子集，重叠文件安全留在 worktree（不覆盖主仓在途改动），输出后续指引——主仓提交/stash 后重新 apply 只补剩余文件，或确认放弃后 `cleanup --force`。优先用这条路，别再走 rescue 手动 cp。
-- **`--merge` 冲突保留现场**：--merge 遇真冲突不再直接 abort——主仓保留 merge-in-progress（冲突标记 + MERGE_HEAD），按提示编辑冲突文件 → `git add` → `git commit` 完成合并即可（无需重跑 apply）；`git merge --abort` 可放弃。若主仓有未提交改动会被合并覆盖，git 会拒绝启动合并（无现场），按提示先 commit/stash 或改用 `--skip-overlap`。
-- **派生产物基线漂移提示**：apply 输出若警告「N 个变更文件在 worktree 基线后主仓已有新提交」——多 agent 并发仓中并行变更可能已把新内容合入主仓，你 worktree 里生成的产物（api-types/generated 等）是旧基线版本，apply 会覆盖已合入内容；**apply 后必须在新基线重跑一次生成命令**（如 gen:types）再验证。
-- **worktree 目录残留清理**：apply/cleanup 输出若提示「部分清理残留」——Windows 下**勿直接 rm -rf**（会穿透 node_modules junction 删主仓依赖）：先 `cmd /c rmdir "<worktree>\node_modules"` 解链（含子模块 junction）再删目录，或跑 `sillyspec worktree doctor --fix`。
+完整子命令清单、**交付目标分流**（`Delivery:` 行按 master-ownership.json 判定，不要按变更名猜）、apply 并发要点（主仓互斥锁 / `--skip-overlap` / `--merge` 冲突现场 / 派生产物基线漂移 / Windows junction 残留清理）见 `references/worktree-commands.md`——**到 apply / assess / cleanup 步或撞锁撞重叠时现读**。
 
 ## 阶段流转
 
