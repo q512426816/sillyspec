@@ -113,7 +113,15 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       // 清单（flow-state accept_dirty_gap.files）在预检同款生效——已签收面不预拦，增量面照拦
       // （与 patch 子步权威门同判定链，防两路口径漂移）。签收记录带 hunks 锚点时按三元覆盖判定
       //（task-04 / T31、T32：新增或异位重现 hunk 仍进缺口，与权威门同函数）。
-      const _acceptedEntry = st?.accept_dirty_gap && typeof st.accept_dirty_gap === 'object' ? st.accept_dirty_gap : null
+      const _acceptedEntryRaw = st?.accept_dirty_gap && typeof st.accept_dirty_gap === 'object' ? st.accept_dirty_gap : null
+      // 锚点外置惰性加载（2026-12-24-dirty-gap-anchors-file）：与权威门同一函数同一口径
+      let _acceptedEntry = _acceptedEntryRaw
+      if (_acceptedEntryRaw && !_acceptedEntryRaw.hunks) {
+        try {
+          const { withAcceptedGapHunks } = await import('./flow-parity.js')
+          _acceptedEntry = withAcceptedGapHunks(_acceptedEntryRaw, pjoin(specBase, 'changes', change))
+        } catch { /* 加载面异常按原记录判定 */ }
+      }
       const _accepted = Array.isArray(_acceptedEntry?.files) ? _acceptedEntry.files : null
       const _gaps = _accepted ? freeze.dirtyWarned.filter((f) => !acceptedGapCovers(_acceptedEntry, f, ownershipSnap)) : freeze.dirtyWarned
       if (_gaps.length > 0 && !freezeDirty && !acceptDirtyGap && !turbo) {

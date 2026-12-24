@@ -3697,7 +3697,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           // 三元锚点覆盖（2026-12-18-shared-repo-change-ownership task-04 / FR-06 / T31）：签收记录带
           // hunks[path] 时，当前工作区 hunk 锚点须全部落在签收集内才算已签收——新增 hunk 或撤销后
           // 异位重现（同内容同上下文、lineNo 不同）重新进入缺口；旧式仅 files 清单按文件级判定。
-          const _acceptedEntry = st && st.accept_dirty_gap && typeof st.accept_dirty_gap === 'object' ? st.accept_dirty_gap : null
+          const _acceptedEntryRaw = st && st.accept_dirty_gap && typeof st.accept_dirty_gap === 'object' ? st.accept_dirty_gap : null
+          // 锚点外置惰性加载（2026-12-24-dirty-gap-anchors-file）：摘要记录先回填 hunks 再判定——三元覆盖语义零变化；
+          // 锚点文件缺失/损坏时 withAcceptedGapHunks 原样返回走既有文件级回退并 warn 留痕
+          let _acceptedEntry = _acceptedEntryRaw
+          if (_acceptedEntryRaw && !_acceptedEntryRaw.hunks) {
+            try {
+              const { withAcceptedGapHunks } = await import('./flow-parity.js')
+              _acceptedEntry = withAcceptedGapHunks(_acceptedEntryRaw, changeDir)
+            } catch { /* 加载面异常按原记录判定 */ }
+          }
           const _accepted = _acceptedEntry && Array.isArray(_acceptedEntry.files) ? _acceptedEntry.files : null
           let _gaps = freeze.dirtyWarned
           if (_accepted) {
@@ -3739,18 +3748,20 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             // 双 flag 同给时 --freeze-dirty 优先（exclusive 路径 dirtyWarned 恒空，本分支不进
             // ——设计接口契约已披露；无告警代码即无死代码，二轮评审 P3 清偿）
             try {
-              // 签收锚点记录（T31）：工作区 hunk 三元锚点随签收入 flow-state，重跑按三元键比对
+              // 签收锚点记录（T31）：工作区 hunk 三元锚点随签收入档，重跑按三元键比对——
+              // 锚点外置（2026-12-24-dirty-gap-anchors-file）：完整锚点写变更目录 dirty-gap-anchors.json，
+              // flow-state.accept_dirty_gap 只存摘要（实证旧式内嵌 115 文件 1.08MB 占 99.29%）；内存对象仍挂 hunks 供本轮后续用
               const _hunks = {}
               if (ownershipSnap) {
                 const { workingHunkAnchors } = await import('./change-ownership.js')
                 for (const f of freeze.dirtyWarned) { const a = workingHunkAnchors(ownershipSnap, f); if (a.length > 0) _hunks[f] = a }
               }
-              writeFlowState(changeDir, { accept_dirty_gap: { at: new Date().toISOString(), files: freeze.dirtyWarned, by: process.env.SILLYSPEC_SESSION_ID || null, ...(Object.keys(_hunks).length > 0 ? { hunks: _hunks } : {}) } })
-              st.accept_dirty_gap = st.accept_dirty_gap || {}
-              st.accept_dirty_gap.files = freeze.dirtyWarned
-              if (Object.keys(_hunks).length > 0) st.accept_dirty_gap.hunks = _hunks
+              const { writeAcceptedGapAnchors } = await import('./flow-parity.js')
+              const _record = writeAcceptedGapAnchors({ changeDir, change, files: freeze.dirtyWarned, hunks: _hunks, by: process.env.SILLYSPEC_SESSION_ID || null })
+              writeFlowState(changeDir, { accept_dirty_gap: _record })
+              st.accept_dirty_gap = { ..._record, ...(Object.keys(_hunks).length > 0 ? { hunks: _hunks } : {}) }
             } catch { /* 签收留痕 best-effort：写失败不阻断收口（本轮 flag 仍生效） */ }
-            console.warn(`⚠️ --accept-dirty-gap：显式接受 ${freeze.dirtyWarned.length} 个未提交交付文件不进冻结面（签收清单持久化 flow-state accept_dirty_gap——重跑已签收面免拦；缺口数随 change-patch.json acceptedDirtyGap 留痕）`)
+            console.warn(`⚠️ --accept-dirty-gap：显式接受 ${freeze.dirtyWarned.length} 个未提交交付文件不进冻结面（签收清单持久化 flow-state accept_dirty_gap 摘要 + 变更目录 ${'dirty-gap-anchors.json'} 锚点——重跑已签收面免拦；缺口数随 change-patch.json acceptedDirtyGap 留痕）`)
           }
           }
         }
