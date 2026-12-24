@@ -5910,7 +5910,7 @@ export function flowHelpLines(target) {
  * 只渲染 micro 专属指引（三步收口 + done --verify/--scope 用法 + 正式验证单次执行指引）；
  * 能力事实/边界自检/知识摘要行保留（防重复检索），材料只列 tasks.md 与 flow-state。
  */
-export function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
+function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
   return [
     `🏃 flow start（micro 极简变更）: ${change}`,
     renderChangeIdentityLine(change, changeTitle),
