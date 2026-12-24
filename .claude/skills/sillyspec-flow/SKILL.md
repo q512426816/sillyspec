@@ -66,7 +66,7 @@ sillyspec flow done --change <变更名>
 
 CLI 亲自实测（测试面按变更动态推断——本变更测试 ∪ FR 关联回归 ∪ import 依赖，runner 自项目结构推断；lint 走 `local.yaml` 的 `commands.lint`；实测失败中断于对应子步、断点续，修好重跑即可）；按危险证据定档独立评审；patch 留档变更级归档。
 
-**验收门（首次 done 会拦）**：渲染「验收清单」（入口表逐行 ☐ 入口 → 预期行为，契约需人判行并入）后阻断——先 `flow status --change <名>` 预呈现清单，用 AskUserQuestion 呈用户三选一：① 用户照单自验 → `--acceptance self`；② 用户选让 agent 冒烟 → agent 真跑链路留证据 → `--acceptance agent --evidence <日志/截图路径>`（evidence 空零写盘 exit 2）；③ 用户选跳过 → `--acceptance skip`（flow-state.acceptance 留痕可审计）。turbo 变更自动留痕 mode=skip by=turbo 不拦。存量在途变更（anchor 无 entries）零影响。
+**验收门（首次 done 会拦）**：渲染「验收清单」（入口表逐行 ☐ 入口 → 预期行为，契约需人判行并入）后阻断——**与断点②收口确认合并为同一次 AskUserQuestion（不连续问两次）**：先 `flow status --change <名>` 预呈现清单，一次把测试结果+清单+选项呈给用户：① 用户照单自验 self → `--acceptance self`；② 用户选让 agent 冒烟 → agent 真跑链路留证据 → `--acceptance agent --evidence <日志/截图路径>`（evidence 空零写盘 exit 2）；③ 用户选跳过 → `--acceptance skip`（flow-state.acceptance 留痕可审计）；④ 继续修（暂不收口）；选定后首轮直接 `flow done --acceptance <态>`。turbo 变更自动留痕 mode=skip by=turbo 不拦。存量在途变更（anchor 无 entries）零影响。
 
 ## 边界
 

@@ -37,3 +37,16 @@ test('入口表与契约格式横幅引导（2026-11-29-flow-entry-table-accepta
   assert.ok(src.includes('先 flow status 预呈现清单'), 'status 预呈现指引')
   assert.ok(!src.includes('design.md 四节（做法/接口契约/边界并发四问/风险）每节至少一行'), '旧四节红线措辞退场')
 })
+
+test('收口单次问询口径（2026-12-24-closeout-single-ask FR-01/FR-03）', () => {
+  const src = readFileSync(join(ROOT, '..', 'src', 'flow.js'), 'utf8')
+  assert.ok(src.includes('与断点②收口确认合并为同一次 AskUserQuestion'), '源码含合并单次问询口径')
+  assert.ok(src.includes('不连续问两次'), '源码含不连续问两次语义')
+  assert.ok(src.includes('self/agent/skip/继续修'), '源码含四选项覆盖')
+  const card = readFileSync(join(ROOT, '..', 'assets', 'command-cards', 'flow.md'), 'utf8')
+  assert.ok(card.includes('合并为同一次'), '命令卡含合并口径')
+  assert.ok(card.includes('不连续问两次'), '命令卡含不连续问两次语义')
+  const skill = readFileSync(join(ROOT, '..', '.claude', 'skills', 'sillyspec-flow', 'SKILL.md'), 'utf8')
+  assert.ok(skill.includes('合并为同一次 AskUserQuestion'), 'SKILL 含合并口径')
+  assert.ok(skill.includes('不连续问两次'), 'SKILL 含不连续问两次语义')
+})

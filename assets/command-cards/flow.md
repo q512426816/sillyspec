@@ -38,9 +38,10 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    交付代码显式 pathspec 提交（patch 冻结面=baseline..HEAD 提交面，未提交不进审计件）
 # ④ 收口（CLI 亲自实测 test/lint + 独立评审定档 + 契约对账 + 验收门 + patch 留档；--turbo 自动跳过实测与重仪式门）：
 sillyspec flow done --change <变更名>
-#    验收门（首次 done 会拦）：渲染验收清单（入口 ☐ 行+契约需人判行）后阻断——先 flow status
-#    预呈现清单，AskUserQuestion 呈用户三选一：self=用户照单自验 / agent=agent 冒烟带
-#    --evidence <路径>（空则零写盘 exit 2）/ skip=留痕跳过，带 --acceptance <态> 重跑续接；
+#    收口问询单次化：断点②执行断点（测试结果+确认收口/继续修/有问题）与验收门三选一合并为同一次
+#    AskUserQuestion（不连续问两次）——验收门适用时先 flow status 预呈现验收清单，一次问清：
+#    测试结果+清单+选项（self=用户照单自验 / agent=agent 冒烟带 --evidence <路径>（空则零写盘 exit 2）/
+#    skip=留痕跳过 / 继续修），选定后首轮直接 flow done --acceptance <态> 续接；
 #    契约偏离阻断时按提示 --accept-contract-drift 签收（flow-state 留痕可审计）
 # 断点恢复 / 随时查进度：
 sillyspec flow status --change <变更名>

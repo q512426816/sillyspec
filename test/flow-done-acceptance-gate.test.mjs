@@ -155,6 +155,8 @@ test('⑦a 预检拦截渲染清单 + rendered_at 留痕；⑦b --acceptance ski
   assert.ok(out1.includes('☐ CLI 命令'), '入口行渲染')
   assert.ok(out1.includes('self 闸门'), 'self 闸门文案在场')
   assert.ok(out1.includes('--acceptance self'), '三态指引在场')
+  assert.ok(out1.includes('与断点②收口确认合并为同一次 AskUserQuestion'), '预检阻断含合并单次问询提示')
+  assert.ok(out1.includes('不连续问两次'), '不连续问两次提示')
   const st1 = readFlowStateAny(base, cn)
   assert.ok(st1.includes('acceptance_rendered_at'), 'rendered_at 留痕 flow-state')
   // 第二轮带 --acceptance skip → 写盘续跑
@@ -265,6 +267,7 @@ test('⑧a status 渲染验收清单零写盘；⑧b 已记录态显示记录行
   const o1 = s1.stdout + s1.stderr
   assert.ok(o1.includes('验收：⬜ 未记录'), `未记录态在场（输出：${o1.slice(0, 500)}）`)
   assert.ok(o1.includes('☐ CLI 命令'), '清单入口行渲染')
+  assert.ok(o1.includes('与断点②收口确认合并为同一次 AskUserQuestion'), 'status 未记录行含合并问询提示')
   // 零写盘断言：status 后 flow-state 无 acceptance_rendered_at
   const stBefore = readFileSync(join(base, 'flow-state.yaml'), 'utf8')
   assert.ok(!stBefore.includes('acceptance_rendered_at'), 'status 零写盘（不写 rendered_at）')

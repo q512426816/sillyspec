@@ -40,6 +40,11 @@ test('① 简报含三断点纪律', () => {
   // 2026-11-08-flow-askuser-confirm：三断点均要求 AskUserQuestion 征询，不用纯文字等回复
   assert.match(s.stdout, /AskUserQuestion/, '断点纪律要求工具问询')
   assert.match(s.stdout, /不要用纯文字提问等回复/, '纯文字提问被禁止')
+  // 2026-12-24-closeout-single-ask：断点②与验收门预告合并为同一次 AskUserQuestion
+  assert.match(s.stdout, /与断点②收口确认合并为同一次 AskUserQuestion/, '验收门预告合并口径')
+  assert.match(s.stdout, /不连续问两次/, '不连续问两次语义')
+  assert.match(s.stdout, /合并为同一次 AskUserQuestion（先 flow status/, '断点②合并口径')
+  assert.match(s.stdout, /self\/agent\/skip\/继续修/, '选项覆盖 self/agent/skip/继续修')
   rmSync(cwd, { recursive: true, force: true })
 })
 
