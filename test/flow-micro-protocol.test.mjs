@@ -577,6 +577,62 @@ test('flow start --micro 输出零普通仪式指令且含 done 用法（2026-12
   }
 })
 
+test('micro 补充前旧基线守卫：criteria 漂移 × done --scope 直通/resume --verify 双通道阻断并清审批（2026-12-24-micro-baseline-supplement-guard FR-01/FR-02）', () => {
+  // 场景 A（直通）：漂移后直接 flow done --scope ——修复前错误归档（P0 实测 exit 0 + 收据含被改标准）
+  const r1 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-guard-direct'
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r1.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r1.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    // 需求漂移：未授权改 criteria
+    const stPath = join(r1.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    const st = yaml.load(readFileSync(stPath, 'utf8'))
+    st.micro_anchor.criteria = ['注释修正生效-被篡改']
+    writeFileSync(stPath, yaml.dump(st))
+    const d = cli(r1.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
+    assert.notEqual(d.status, 0, `漂移在场时补充通道必须阻断（修复前错误归档）：\n${d.stdout}`)
+    assert.match(d.stderr, /漂移/, '按既有漂移守卫文案阻断')
+    const stAfter = yaml.load(readFileSync(stPath, 'utf8'))
+    assert.equal(stAfter.spec_approved, false, '清空 spec_approved')
+    assert.equal(stAfter.spec_baseline_drift, true, 'drift 留痕')
+    assert.deepEqual(stAfter.micro_anchor.scope, [], '补充零写入（scope 不得落盘）')
+    assert.equal(existsSync(join(r1.cwd, '.sillyspec', 'changes', 'archive', change)), false, '不归档')
+  } finally {
+    cleanup(r1.cwd)
+  }
+  // 场景 B（resume）：漂移后重入 flow start --verify ——修复前重锚洗白后 done 归档
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-guard-resume'
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r2.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r2.cwd, 'src', 'b.js'), 'const b = 1\n')
+    execFileSync('git', ['-C', r2.cwd, 'add', 'src/b.js'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const stPath = join(r2.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    const st = yaml.load(readFileSync(stPath, 'utf8'))
+    st.micro_anchor.criteria = ['测试断言通过-被篡改']
+    writeFileSync(stPath, yaml.dump(st))
+    const s2 = cli(r2.cwd, ['flow', 'start', '--change', change, '--verify', 'node -e 0'])
+    assert.notEqual(s2.status, 0, `resume 补充通道必须阻断：\n${s2.stdout}`)
+    assert.match(s2.stderr, /漂移/)
+    const stAfter = yaml.load(readFileSync(stPath, 'utf8'))
+    assert.equal(stAfter.spec_approved, false, '清空 spec_approved')
+    assert.equal((stAfter.micro_anchor.checks || []).some((c) => c.source === 'ad-hoc'), false, '补充零写入（checks 不得落盘）')
+    // 洗白未发生：后续 done 仍被审批门拦（无归档通道）
+    const d = cli(r2.cwd, ['flow', 'done', '--change', change])
+    assert.notEqual(d.status, 0, '漂移+清审批后 done 不得归档')
+    assert.equal(existsSync(join(r2.cwd, '.sillyspec', 'changes', 'archive', change)), false)
+  } finally {
+    cleanup(r2.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
