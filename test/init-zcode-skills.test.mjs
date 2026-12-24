@@ -12,7 +12,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync as existsSyncSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,4 +50,20 @@ test('③ 既有六信号发现零变化', () => {
   const d = fx([])
   writeFileSync(join(d, 'AGENTS.md'), '# x\n')
   assert.deepEqual(detectTools(d), ['codex'])
+})
+
+test('④ 技能 references/ 子目录随技能递归复制（2026-12-24-baseline-red-debt，SKILL.md 拆分前提）', () => {
+  // 源级钉：copyDirSync 对子目录递归（退化为只复制顶层会让 references/ 到不了消费仓，拆分后 SKILL 指引断链）
+  const src = readFileSync(join(REPO_ROOT, 'src', 'init.js'), 'utf8')
+  const m = src.match(/function copyDirSync\(src, dst\) \{[\s\S]*?\n\}/)
+  assert.ok(m, 'copyDirSync 函数体在源内')
+  assert.match(m[0], /entry\.isDirectory\(\)\)\s*\{\s*copyDirSync\(srcPath, dstPath\)/, '子目录递归复制')
+  // 源级钉：sillyspec-execute 的三个拆分件在场，SKILL.md 指引引用它们且体积在压缩截断线内
+  const skillDir = join(REPO_ROOT, '.claude', 'skills', 'sillyspec-execute')
+  const skill = readFileSync(join(skillDir, 'SKILL.md'), 'utf8')
+  for (const f of ['review-gates.md', 'cross-repo-tasks.md', 'worktree-commands.md']) {
+    assert.ok(existsSyncSync(join(skillDir, 'references', f)), `拆分件 references/${f} 在场`)
+    assert.ok(skill.includes(`references/${f}`), `SKILL.md 指引引用 references/${f}`)
+  }
+  assert.ok(Buffer.byteLength(skill, 'utf8') <= 20_000, `SKILL.md ≤20000 字节压缩截断线（实际 ${Buffer.byteLength(skill, 'utf8')}）`)
 })
