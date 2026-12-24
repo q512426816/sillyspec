@@ -2894,23 +2894,39 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _testStrategy = readTestStrategyFromLocal(specBase)
       const _plan = _meta.plan
       // 强制验证不静默降级（FR-03）：--check 未知名（start 时未解析到命令）或 named / ad-hoc 不可解析 → 阻断。
+      // 2026-12-24-micro-agent-experience：阻断提示带完整可执行命令（复制即用，AI 不必读源码找参数）。
       const _missingNamed = (Array.isArray(st.micro_anchor?.checks) ? st.micro_anchor.checks : []).filter((c) => c && c.source === 'named' && !(typeof c.command === 'string' && c.command.trim()))
       if (_missingNamed.length > 0) {
         console.error(`❌ 显式验证项不可解析（named）——阻断收口：${_missingNamed.map((c) => `--check ${c.name}（local.yaml checks 无此项或未配置 command）`).join('、')}`)
+        console.error('   处置（复制即用）：')
+        console.error(`   · 在 .sillyspec/local.yaml checks.<名> 补 command 后重跑同一条命令；`)
+        console.error(`   · 或改用临时验证项：sillyspec flow done --change ${change} --verify "<实际验证命令>"`)
         reportMidFail('ledger')
         process.exit(1)
       }
       if (Array.isArray(_plan.errors) && _plan.errors.length > 0) {
         console.error('❌ 显式验证项不可解析（named / ad-hoc）——阻断收口：')
         for (const e of _plan.errors) console.error(`   - ${e}`)
+        console.error('   处置（复制即用）：')
+        console.error(`   · 修正上述项后重跑同一条命令；或换临时验证项：sillyspec flow done --change ${change} --verify "<实际验证命令>"`)
         reportMidFail('ledger')
         process.exit(1)
       }
+      // 2026-12-24-micro-agent-experience：验证计划空不在此处先行 exit——继续跑下方预检，
+      // 与 dirty 缺口同轮并报（实测「验证不充分拦一轮、dirty 又拦一轮」是 flow done 跑 4 次的
+      // 结构性原因）；预检放行后仍在验证执行前由 try 块后兜底拦截。
       const _runnable = _testStrategy === 'skip' ? _plan.items.filter((i) => i.required === true) : _plan.items
+      let _planInsufficient = null
       if (_runnable.length === 0) {
-        console.error('❌ 验证不充分（micro）：验证计划无可执行项（零项 / 全部将被 skip 跳过）——补充 --verify / --check 或升档 v3 后重跑')
-        reportMidFail('ledger')
-        process.exit(1)
+        _planInsufficient = _testStrategy === 'skip'
+          ? '验证计划无 required 项（test_strategy: skip 下推断项全被跳过）'
+          : '验证计划无可执行项（零项 / 全部将被 skip 跳过）'
+      }
+      const _renderPlanInsufficient = () => {
+        console.error(`⛔ 验证不充分（micro，实测未启动）：${_planInsufficient}——补充显式验证项后重跑（无需重新立项）：`)
+        console.error(`   sillyspec flow done --change ${change} --verify "<实际验证命令>"`)
+        console.error('   （--verify 可多次；或 --check <local.yaml checks 项名>；项目常设强制项用 .sillyspec/local.yaml checks.<名>.required: true）')
+        console.error('   提示：正式验证由 flow done 执行一次即可——开发期自测跑最小相关测试，不必预跑同款命令')
       }
       // ── micro 分支内预检前移（2026-12-24-micro-scope-delivery-governance D-012@v1，返修 P0-1）──
       // micro 的 ledger 子步直接 runVerifyPlan，既有收口预检块位于其后——越界与范围内 dirty 都要付一轮
@@ -2949,6 +2965,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             console.error(`      git commit -m "<交付概括> (${change})" -- ${list}`)
           }
           if (_oos) console.error(`   ⚠️ 另有 ${_oos.count} 个实际交付文件在声明范围外（处置缺口后重跑将自动升档 v3）：${_oos.files.slice(0, 3).join('、')}${_oos.files.length > 3 ? ' 等' : ''}`)
+          // 2026-12-24-micro-agent-experience：验证计划空与 dirty 缺口同轮并报（一轮列全，不分多轮暴露）
+          if (_planInsufficient) _renderPlanInsufficient()
           reportMidFail('ledger')
           process.exit(1)
         }
@@ -2959,6 +2977,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         }
         _microPreflightPassed = true
       } catch { /* 预检 fail-safe：异常静默放行（权威门仍在 patch 子步原序兜底） */ }
+      // 兜底：预检放行（或 fail-safe 异常）但验证计划空——验证执行前仍拦（可逆处置优先于实测）
+      if (_planInsufficient) {
+        _renderPlanInsufficient()
+        reportMidFail('ledger')
+        process.exit(1)
+      }
       let _gate = null
       const _runner = verifyPlanRunnerAdapter({
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
@@ -2995,7 +3019,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
       const _suf = assessVerifySufficiency(_evidence)
       if (!_suf.sufficient) {
-        console.error(`❌ 验证不充分（micro）：${_suf.reason || '无 executed 且 exit 0 的验证项'}——补充 --verify / --check 或升档 v3 后重跑`)
+        console.error(`❌ 验证不充分（micro）：${_suf.reason || '无 executed 且 exit 0 的验证项'}——补充显式验证项后重跑（无需重新立项）：`)
+        console.error(`   sillyspec flow done --change ${change} --verify "<实际验证命令>"`)
+        console.error('   （--verify 可多次；或 --check <local.yaml checks 项名>）')
         reportMidFail('ledger')
         process.exit(1)
       }

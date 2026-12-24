@@ -462,6 +462,69 @@ test('flow done --scope：补充交付范围写 anchor+审计+重锚不清审批
   }
 })
 
+test('阻断提示带完整命令 + 验证计划空与 dirty 缺口首轮并报（2026-12-24-micro-agent-experience）', () => {
+  // local.yaml 无 commands/checks + test_strategy: skip → 验证计划空
+  const localSkip = 'project:\n  type: generic\ntest_strategy: skip\nflow:\n  mode: thin\n'
+  // 场景 1：计划空 + 范围内 dirty → 一轮同报两类，提示含完整 flow done 命令
+  const r1 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-first-round'
+    writeFileSync(join(r1.cwd, '.sillyspec', 'local.yaml'), localSkip)
+    execFileSync('git', ['-C', r1.cwd, 'add', '.sillyspec/local.yaml'])
+    execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', 'chore: skip strategy'])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r1.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
+    writeFileSync(join(r1.cwd, 'src', 'dirty-gap.js'), 'const d = 1\n') // 范围内未提交（scope 空=全算面内）
+    const d = cli(r1.cwd, ['flow', 'done', '--change', change])
+    assert.notEqual(d.status, 0, `应阻断：\n${d.stdout}`)
+    assert.match(d.stderr, /未提交交付缺口/, 'dirty 缺口在报')
+    assert.match(d.stderr, /验证不充分/, '验证计划空同轮并报（不再分两轮暴露）')
+    assert.match(d.stderr, new RegExp(`sillyspec flow done --change ${change} --verify "<实际验证命令>"`), '提示带完整可执行命令')
+  } finally {
+    cleanup(r1.cwd)
+  }
+  // 场景 2：干净树纯计划空 → 兜底拦截（预检放行后仍拦）+ 命令
+  const r2 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-plan-empty'
+    writeFileSync(join(r2.cwd, '.sillyspec', 'local.yaml'), localSkip)
+    execFileSync('git', ['-C', r2.cwd, 'add', '.sillyspec/local.yaml'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', 'chore: skip strategy'])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r2.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r2.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r2.cwd, ['flow', 'done', '--change', change])
+    assert.notEqual(d.status, 0, `计划空应阻断：\n${d.stdout}`)
+    assert.match(d.stderr, /验证不充分/)
+    assert.match(d.stderr, /无需重新立项/)
+    assert.match(d.stderr, new RegExp(`sillyspec flow done --change ${change} --verify`))
+  } finally {
+    cleanup(r2.cwd)
+  }
+  // 场景 3：named 不可解析提示带处置命令
+  const r3 = makeRepo()
+  try {
+    const change = '2026-09-01-micro-named-cmd'
+    const s = cli(r3.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(r3.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r3.cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', r3.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r3.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    const d = cli(r3.cwd, ['flow', 'done', '--change', change, '--check', 'ghost'])
+    assert.notEqual(d.status, 0)
+    assert.match(d.stderr, /处置（复制即用）/, 'named 不可解析提示带处置命令')
+    assert.match(d.stderr, new RegExp(`sillyspec flow done --change ${change} --verify`))
+  } finally {
+    cleanup(r3.cwd)
+  }
+})
+
 /** 种子：模拟 ledger 已 done 的断点（或仅 gate_summary 伪绿的 ledger done）供幂等补勾/伪绿反例 e2e。 */
 async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) {
   const changeDir = join(cwd, '.sillyspec', 'changes', change)
