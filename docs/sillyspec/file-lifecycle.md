@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-05-31 11:00:00
-updated_at: 2026-12-24（2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示；前序 2026-12-21-micro-spec-core：micro 极简变更协议——mode: micro / 只产 tasks.md + close-receipt 五节 / 自动翻格 auto_ticked）
+updated_at: 2026-12-25（2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
 ---
 
 # SillySpec 文件生命周期
@@ -116,7 +116,7 @@ updated_at: 2026-12-24（2026-12-24-instruction-capability-sync：受管指引�
 全部受管指引入口由 `src/instruction-assets.js` 单源枚举（`listInstructionAssets`：`templates/agents-instruction.md` → AGENTS.md、CLAUDE.md 指针、`.claude/skills/sillyspec-*`、`assets/command-cards/*.md`），init 复制 / `init --refresh-instructions` / 新鲜度检查 / doctor 四处消费同一清单。刷新与全量 init 共用三态 writer：
 
 - **skills 尾锚**：消费仓各工具落点（`INSTRUCTION_TARGETS.skill`：claude / codex / openclaw / opencode / zcode）下 `sillyspec-*/SKILL.md` 末行带 `<!-- sillyspec-skill: v<版本> sha256=<目录全部 .md 聚合 sha> files=<n> -->`——**复制时追加，包源目录不带**（dogfood 仓 source==target 刷新零写零备份）。三态：有锚即算目标目录聚合 sha——等于锚记录且与新资产相同 no-op（mtime 不动）；等于锚记录但资产不同 updated；不等于锚记录（用户手改，无论版本）跳过并警告，`--force-cards` 才覆盖；无锚旧复制件整目录备份后覆盖。只改 `references/*.md` 的版本也触发更新。
-- **命令卡锚**：既有 `<!-- sillyspec-card: v<版本> sha256=… -->`（`command-cards.js`）零变化，纳入同一引擎。
+- **命令卡锚**：既有 `<!-- sillyspec-card: v<版本> sha256=<正文 sha> -->`（`command-cards.js`）：正文与包资产一致时——锚版本等于当前 version → no-op（mtime 不动）；锚版本旧 → 仅回写锚行版本（updated，正文逐字节不变）；正文与资产不同 → 覆盖。锚缺失（外来同名）或正文与锚 sha 不符（用户手改）→ 跳过并警告，`--force-cards` 才覆盖。
 - **CLAUDE.md 旧完整态迁移**：有版本标记但无独占行 `@AGENTS.md` → 刷新时备份后改为「指针头 + `@AGENTS.md` + 不在 AGENTS.md 模板的仓特定节」；不带 `--refresh-instructions` 的 init 仍只提示。
 - **备份文件** `<path>.bak-v<旧版本|unknown>-<yyyyMMdd-HHmmss>-<pid>`：AGENTS.md / CLAUDE.md 同目录文件备份；skill 目录同级整目录备份（`sillyspec-<name>.bak-vunknown-…`）；退役件同款。**不自动清理**——核对后可删除或加入 `.gitignore`；清单枚举 / 三态扫描 / 退役检测一律跳过名字匹配 `.bak-v` 的条目（防备份被当资产发往消费仓、退役检测永不收敛）。
 - **退役受管件**：落点目录内 `sillyspec-*` 目录名不在包内清单、带 `sillyspec-card` 锚的卡名不在清单 → 刷新输出「退役受管件 N 个」清单（doctor 同报）；默认只报告，`init --refresh-instructions --prune-retired` 先备份后删除（一轮收敛）。

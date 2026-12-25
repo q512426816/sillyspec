@@ -64,3 +64,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-24 | 2026-12-24-micro-agent-experience | micro 极简变更 Agent 交互体验优化。动机：2026-12-24 两次真实需求重放（一行文… |
 | 2026-12-25 | 2026-12-25-intelligent-change-routing | 用户提案新增 intelligent-change-routing 专项：当前选道规则禁止 AI 自… |
 | 2026-12-25 | 2026-12-25-routing-auth-flag-guard | 路由授权参数互斥守卫与档案第三节修正；实测会话中 agent 同时传 --authorized 与 … |
+| 2026-12-25 | 2026-12-25-card-anchor-version-refresh | 修复命令卡纯版本变刷新 no-op 不一致；4.0.2 指引刷新发现：命令卡 writer 对「正文… |

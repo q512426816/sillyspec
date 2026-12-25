@@ -3314,3 +3314,48 @@ created_at: 2026-09-20T18:20:21.442Z
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-09
 最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+## FR-setup-193 injectCommandCards 在同内容不同版本时重写锚行版本（updated），同版本仍 no-op（mtime 不变）
+变更：2026-12-25-card-anchor-version-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-card-anchor-version-refresh/requirements.md#FR-01
+最近确认：07c4e7177ea02062b82a0a6d0bc7dcee2e71819a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-card-anchor-version-refresh:flow:测试绑定FR-01
+  tests: test/command-cards.test.mjs「同参重跑 no-op（skipped=」 | test/command-cards.test.mjs「纯版本变内容同 → 锚版本回写（updated）正文不变」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-card-anchor-version-refresh
+  status: active
+
+## FR-setup-194 command-cards 测试更新并新增纯版本变断言；相关指引测试通过
+变更：2026-12-25-card-anchor-version-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-card-anchor-version-refresh/requirements.md#FR-02
+最近确认：07c4e7177ea02062b82a0a6d0bc7dcee2e71819a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-card-anchor-version-refresh:flow:测试绑定FR-02
+  tests: test/command-cards.test.mjs「纯版本变内容同 → 锚版本回写（updated）正文不变」 | test/instruction-freshness.test.mjs「T04：skills 入口三态」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-card-anchor-version-refresh
+  status: active
+
+## FR-setup-195 文档（file-lifecycle 等）与注释同步说明新语义
+变更：2026-12-25-card-anchor-version-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-card-anchor-version-refresh/requirements.md#FR-03
+最近确认：07c4e7177ea02062b82a0a6d0bc7dcee2e71819a

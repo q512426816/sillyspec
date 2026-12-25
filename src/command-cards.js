@@ -36,7 +36,7 @@ export function readCardAssets() {
 /**
  * 三态四分支注入（判据源唯一=尾部锚行；frontmatter 不承载管理面）：
  *  1 目标不存在 → 写（正文+锚行）
- *  2 锚行在且剥离重算正文 sha 一致（完好）：与包资产一致 → no-op（mtime 不动）；不一致（CLI 更新）→ 覆盖
+ *  2 锚行在且剥离重算正文 sha 一致（完好）：与包资产一致且锚版本当前 → no-op（mtime 不动）；与包资产一致但锚版本旧 → 仅回写锚行版本（updated，正文不变）；与包资产不一致（CLI 更新）→ 覆盖
  *  3 锚行缺失（外来同名文件）或重算 sha 不符（用户手改正文）→ warn 跳过，force 才覆盖
  * @returns {Promise<{written:string[], updated:string[], skipped:string[], warnings:string[]}>}（元素为相对目标目录的卡名）
  */
@@ -67,7 +67,10 @@ export async function injectCommandCards(projectDir, { tools = [], force = false
       }
       const bodyNow = canonical(landed.slice(0, m.index))
       if (sha256(bodyNow) === m[2]) {
-        if (bodyNow === body) { skipped.push(name); continue } // 完好且同资产：no-op（mtime 不动）
+        if (bodyNow === body) {
+          if (m[1] === version) { skipped.push(name); continue } // 完好且同资产同版本：no-op（mtime 不动）
+          writeAtomicSync(file, out); updated.push(name); continue // 完好且同资产但锚版本旧：仅回写锚行版本（正文逐字节不变）
+        }
         writeAtomicSync(file, out); updated.push(name); continue // 完好且新资产：版本更新
       }
       if (force) { writeAtomicSync(file, out); updated.push(name); warnings.push(`${tool}/${name}：手改正文被 --force 覆盖（原改动已丢）`) }

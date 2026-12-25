@@ -49,9 +49,13 @@ t(r2.warnings.length === 0, `no-op 零警告（完好文件勿误判手改——
 t(statSync(f1).mtimeMs === stat.mtimeMs, 'mtime 不动')
 t(readFileSync(f1).toString() === before, '内容零变化')
 
-// ── 5. 内容更新覆盖（分支 2b：完好但内容旧——纯版本号变内容同应 no-op，先钉语义）──
+// ── 5. 纯版本变 → 仅回写锚版本（正文不变）；内容更新覆盖（分支 2b）──
+const fPre = readFileSync(join(proj, COMMAND_CARD_TARGETS.zcode, 'flow.md'), 'utf8')
 const r3a = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.10' })
-t(r3a.updated.length === 0 && r3a.skipped.length === N, '纯版本变内容同 → no-op（内容 sha 才是判据）')
+t(r3a.updated.length === N && r3a.skipped.length === 0, `纯版本变内容同 → 锚版本回写（updated=${r3a.updated.length}/${N}）`)
+const fPost = readFileSync(join(proj, COMMAND_CARD_TARGETS.zcode, 'flow.md'), 'utf8')
+t(fPost.includes('v9.9.10') && !fPost.includes('v9.9.9'), '纯版本变内容同 → 锚版本更新为当前 version')
+t(fPost.slice(0, fPost.match(/<!-- sillyspec-card/).index) === fPre.slice(0, fPre.match(/<!-- sillyspec-card/).index), '纯版本变内容同 → 正文逐字节不变')
 const fFlow = join(proj, COMMAND_CARD_TARGETS.zcode, 'flow.md')
 const curLanded = readFileSync(fFlow, 'utf8')
 const curBody = curLanded.slice(0, curLanded.match(/<!-- sillyspec-card/).index)
@@ -66,7 +70,7 @@ t(readFileSync(fFlow, 'utf8').includes('v9.9.10') && !readFileSync(fFlow, 'utf8'
 
 // ── 6. 手改正文 → 跳过；force → 覆盖（分支 3）──
 writeFileSync(fFlow, readFileSync(fFlow, 'utf8').replace('# 何时用', '# 何时用（用户手改）'), 'utf8')
-const r4 = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.11' })
+const r4 = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.10' })
 t(r4.updated.length === 0 && r4.skipped.includes('flow') && r4.warnings.some((w) => w.includes('手改')), '手改正文被跳过并 warn')
 const r5 = await injectCommandCards(proj, { tools: ['zcode'], version: '9.9.11', force: true })
 t(r5.updated.includes('flow'), 'force 覆盖手改文件')

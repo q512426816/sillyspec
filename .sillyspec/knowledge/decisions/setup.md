@@ -321,3 +321,12 @@ supersedes：D-007@v1
 文件：.claude/commands/sillyspec/flow.md, .claude/commands/sillyspec/push.md, .claude/commands/sillyspec/run-archive.md, .claude/commands/sillyspec/run-brainstorm.md, .claude/commands/sillyspec/run-execute.md, .claude/commands/sillyspec/run-plan.md, .claude/commands/sillyspec/status.md, .claude/skills/sillyspec-archive/SKILL.md, .claude/skills/sillyspec-auto/SKILL.md, .claude/skills/sillyspec-brainstorm/SKILL.md, .claude/skills/sillyspec-commit/SKILL.md, .claude/skills/sillyspec-config/SKILL.md, .claude/skills/sillyspec-continue/SKILL.md, .claude/skills/sillyspec-diagnose/SKILL.md, .claude/skills/sillyspec-doctor/SKILL.md, .claude/skills/sillyspec-execute/SKILL.md, .claude/skills/sillyspec-explore/SKILL.md, .claude/skills/sillyspec-export/SKILL.md, .claude/skills/sillyspec-flow/SKILL.md, .claude/skills/sillyspec-init/SKILL.md
 最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
 理由：dogfood 仓 .claude/skills 源=目标被 source==target 守卫整体 kept，锚版本停在 v4.0.1；命令卡 writer 对「正文 sha 一致同资产」走 no-op（钉死语义：内容 sha 才是判据）不刷版本号，而 freshness 浅档按版本强判——本变更手工把源 skills 尾锚与 .claude/.zcode 命令卡尾锚的 v4.0.1 文本改为 v4.0.2（正文与 sha 不变），提示清零；CLI 侧「卡片纯版本变 no-op vs freshness 版本强判」的不一致记为后续变更候选
+
+## D-setup-024@v1 2026-12-25-card-anchor-version-refresh——2026-12-25 指引刷新到 v4.0.2 时发现：`injectCommandCards`（src/command-cards.js）分支 2a 在「目标
+状态：implemented
+变更：2026-12-25-card-anchor-version-refresh
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-25-card-anchor-version-refresh/design.md
+文件：docs/sillyspec/file-lifecycle.md, src/command-cards.js, test/command-cards.test.mjs
+最近确认：07c4e7177ea02062b82a0a6d0bc7dcee2e71819a
+理由：2026-12-25 指引刷新到 v4.0.2 时发现：`injectCommandCards`（src/command-cards.js）分支 2a 在「目标卡正文 sha 与锚行一致、且与包资产完全同内容」时一律 no-op（skipped），即便锚行版本 `v4.0.1` ≠ 当前 CLI `4.0.2` 也跳过；而 `instruction-freshness` 浅档对命令卡按 `m[1] === currentVersion` 强判 outdated → CLI 升级后 `init --refresh-instructions` 无法把命令卡锚版本刷到当前版本，落后提示永不消除（本仓 4.0.2 刷新实测 12 张卡旧版正是此因，消费仓升级同样会遇到）。 修法：`src/command-cards.js` 分支 2a 增加版本判定——`bodyNow === body && m[1] === version` → skipped（no-op，mtime 不动保持）；`bodyNow === body && m[1] !== version` → `writeAtomicSync(file, out)` 仅回写锚行版本（正文逐字节不变，sha 不变）并 `updated.push(name)`。同步更新 src/command-cards.js 头注释、docs/sillyspec/file-lifecycle.md 命令卡条目与 test/command-cards.test.mjs case 5（原「纯版本变内容同 → no-op」改为 updated 且正文不变、锚版本更新）。
