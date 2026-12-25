@@ -2385,6 +2385,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             pm, cwd, specBase, changeName: change,
             srcDir: changeDir, destDir: archivedDir,
             skipPlanCheck: true,
+            // 四轮评审 P1：终裁恢复模式下闸门仍会跑（worktree meta 仍在），--skip-apply 归档的恢复
+            // 必须带 skipApply（按归档 flow-state 的 skip_apply 意图派生），否则在闸门被 exit 1 拦死。
+            skipApply: readFlowState(archivedDir)?.skip_apply === true,
             confirmedReviewEvidence: pend.evidence,
             resumeFinalize: true,
           })

@@ -1550,6 +1550,15 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
   // （meta 缺失/in-place/native）或零交付面 → 零行为变化。探测用 applyWorktree checkOnly
   // （只读零写盘，Gate 全收集不落盘、不短路）。
   try {
+    // 2026-12-25-thin-managed-skip-apply（四轮评审 P1）：终裁恢复模式（resumeFinalize）下 srcDir 已搬走——
+    // 闸门按归档侧 skip-apply.record.json 派生 skipApply（重入未必再带旗标），留痕写入落点按
+    // resumeFinalize ? destDir : srcDir（归档侧已存在则不重写，冻结件保持原字节）。
+    const _gateSkipApply = skipApply || (resumeFinalize === true && existsSync(join(destDir, 'skip-apply.record.json')))
+    const writeSkipApplyRecord = (obj) => {
+      const p = join(resumeFinalize ? destDir : srcDir, 'skip-apply.record.json')
+      if (resumeFinalize && existsSync(p)) return
+      writeFileSync(p, JSON.stringify(obj, null, 2) + '\n')
+    }
     const { WorktreeManager } = await import('../worktree.js')
     const wmGate = new WorktreeManager({ cwd })
     const gateMeta = wmGate.getMeta(changeName)
@@ -1570,16 +1579,16 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
       if (_lane === DELIVERY_LANE.INTEGRATION_BRANCH || _lane === DELIVERY_LANE.DEFECT) {
         if (_lane === DELIVERY_LANE.DEFECT) {
           const _defects = _routing ? _routing.defects.join('、') : 'identification_failed'
-          if (!skipApply) {
+          if (!_gateSkipApply) {
             console.error(`❌ 归档失败：受管关系/交付目标账本异常（${_defects}）——禁止归档、apply 与 cleanup；请人工核实 master-ownership.json 与父包账本`)
             console.error(`   确认无需处理（纯探索性变更等）: 轻量跑道 sillyspec flow done --change ${changeName} --skip-apply；完整流程 sillyspec run archive --done --confirm --skip-apply（显式跳过并留痕归档记录）`)
             process.exit(1)
           }
           // 对抗审查返修（A gap2）：defect + --skip-apply 与 integration_branch / ordinary 同款留痕（此前零输出零记录）
           console.warn(`⚠️  已按 --skip-apply 跳过受管关系异常检查（defects: ${_defects}）——留痕归档记录`)
-          writeFileSync(join(srcDir, 'skip-apply.record.json'), JSON.stringify({ schemaVersion: 1, change: changeName, flag: '--skip-apply', skippedAt: new Date().toISOString(), deliverableCount: null, deliverableFiles: [], managedChild: { childId: _routing?.childId ?? null, targetBranch: null, round: null }, routingDefect: _routing?.defects ?? ['identification_failed'], note: '归档时显式跳过受管关系异常检查（--skip-apply）：归属/目标账本异常未处理，本记录随归档包留存供审计' }, null, 2) + '\n')
+          writeSkipApplyRecord({ schemaVersion: 1, change: changeName, flag: '--skip-apply', skippedAt: new Date().toISOString(), deliverableCount: null, deliverableFiles: [], managedChild: { childId: _routing?.childId ?? null, targetBranch: null, round: null }, routingDefect: _routing?.defects ?? ['identification_failed'], note: '归档时显式跳过受管关系异常检查（--skip-apply）：归属/目标账本异常未处理，本记录随归档包留存供审计' })
         } else if (!_routing.alreadyIntegrated) {
-          if (!skipApply) {
+          if (!_gateSkipApply) {
             console.error(`❌ 归档失败：受管子包 ${_routing.childId} 尚未集成到 ${_routing.targetBranch?.name || '集成分支'}（roundState=${_routing.roundState ?? 'none'} deliveryRoundId=${_routing.deliveryRoundId ?? '无'}）——归档会清理 worktree，交付将失去进集成分支的通道`)
             console.error(`   先完成目标分支预检与正式交付: sillyspec worktree assess ${changeName}${_routing.readyForApply ? `；预检: sillyspec worktree apply ${changeName} --target-branch ${_routing.targetBranch.name} --repo ${_routing.targetBranch.repo} --expect-tip ${_routing.targetBranch.tip} --expect-round ${_routing.deliveryRoundId} --check-only --json` : ''}`)
             if (!_routing.readyForApply) console.error(`   轮次未签发/已失效：先完成 run execute --done 由父包签发 deliveryRoundId；禁止 apply 与 cleanup`)
@@ -1589,7 +1598,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
             process.exit(1)
           }
           console.warn(`⚠️  已按 --skip-apply 跳过受管子包未集成检查（${_routing.childId} → ${_routing.targetBranch?.name}）——留痕归档记录`)
-          writeFileSync(join(srcDir, 'skip-apply.record.json'), JSON.stringify({ schemaVersion: 1, change: changeName, flag: '--skip-apply', skippedAt: new Date().toISOString(), deliverableCount: null, deliverableFiles: [], managedChild: { childId: _routing.childId, targetBranch: _routing.targetBranch?.name ?? null, round: _routing.deliveryRoundId ?? null }, note: '归档时显式跳过受管子包未集成检查（--skip-apply）：交付物未确认进集成分支，本记录随归档包留存供审计' }, null, 2) + '\n')
+          writeSkipApplyRecord({ schemaVersion: 1, change: changeName, flag: '--skip-apply', skippedAt: new Date().toISOString(), deliverableCount: null, deliverableFiles: [], managedChild: { childId: _routing.childId, targetBranch: _routing.targetBranch?.name ?? null, round: _routing.deliveryRoundId ?? null }, note: '归档时显式跳过受管子包未集成检查（--skip-apply）：交付物未确认进集成分支，本记录随归档包留存供审计' })
         }
         // alreadyIntegrated → 放行（已落地集成分支，归档门无未 apply 面）
       } else {
@@ -1597,7 +1606,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
       const face = (checkApply && Array.isArray(checkApply.changedFiles)) ? checkApply.changedFiles : []
       if (face.length > 0) {
         const facePreview = `${face.slice(0, 5).join('、')}${face.length > 5 ? ' 等' : ''}`
-        if (!skipApply) {
+        if (!_gateSkipApply) {
           console.error(`❌ 归档失败：worktree 存在未 apply 的交付面（${face.length} 个文件：${facePreview}）`)
           console.error(`   归档会清理 worktree（目录+分支+meta），交付物将失去进主仓的通道，形成「归档完成但交付物未进主仓」悬空态。`)
           console.error(`   先 apply 再归档: sillyspec worktree apply ${changeName}`)
@@ -1605,7 +1614,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
           process.exit(1)
         }
         console.warn(`⚠️  已按 --skip-apply 跳过未 apply 交付面检查（${face.length} 个文件未确认落地主仓：${facePreview}）——留痕归档记录`)
-        writeFileSync(join(srcDir, 'skip-apply.record.json'), JSON.stringify({
+        writeSkipApplyRecord({
           schemaVersion: 1,
           change: changeName,
           flag: '--skip-apply',
@@ -1613,7 +1622,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
           deliverableCount: face.length,
           deliverableFiles: face,
           note: '归档时显式跳过未 apply 交付面检查（--skip-apply）：交付物未确认进主仓，本记录随归档包留存供审计',
-        }, null, 2) + '\n')
+        })
       }
       } // ordinary / bootstrap_direct 分支闭合（task-07 交付路径分流 else）
     }
