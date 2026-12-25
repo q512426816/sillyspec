@@ -14,6 +14,8 @@ import { makeTempRepo, buildParentViaRealCli, deliverChildLightweight, deliverCh
 import { verifyJointBeforeArchive, checkAdmission, inspectMaster } from '../src/master-status.js'
 import { verifyDeliveriesDisposed, assessBranchDelivery, pendingKeyOf, loadMasterBranch, writeMasterBranch } from '../src/master-branch-ops.js'
 import { verifyAndExecuteProtectedArchive, closeSingleQuickLinkedChange } from '../src/run/complete-handlers.js'
+import { readFlowState } from '../src/flow.js'
+import { DESIGN_QUESTIONS } from '../src/flow-draft.js'
 
 const PARENT = '2026-12-19-gate-parent', PREFIX = '2026-12-19-gate'
 const BR = `sillyspec/master/${PARENT}`
@@ -554,5 +556,216 @@ test('轻量受管子包 --skip-apply 恢复：搬迁后 cancel 前中断 → �
     assert.match(String(own2.cancelReason || ''), /skip-apply/, 'cancel 原因留痕指向 skip-apply')
     const fsAfter = readFileSync(fsPath, 'utf8')
     assert.match(fsAfter, /^(\s+)archive: done$/m); assert.match(fsAfter, /^(\s+)events: done$/m)
+  } finally { cleanupRepo(repo) }
+})
+
+// ── 2026-12-25-thin-managed-skip-apply 五轮评审 P1 补测：v3 真实评审 + --skip-apply 终裁恢复分支 ──
+// 五轮 P1：pend.ok 终裁恢复分支（src/flow.js:2390 按归档 flow-state 派生 skipApply、src/flow.js:2397-2401
+// 消费 recoverSkipApplyRound 返回值 fail-closed）与 resumeFinalize 闸门派生（src/run/complete-handlers.js:1556-1561
+// 按归档侧 skip-apply.record.json 派生 _gateSkipApply、留痕落 destDir 且已存在不重写）无任何用例覆盖——
+// 旧用例 --doc-protocol v2，identifyPendingFinalize（doc_protocol==='v3' 前置）恒 ok:false，pend.ok 恒不可达。
+// 以下以 v3 真实评审轻量子包覆盖三条：① pend.ok 恢复补做轮次冻结；② 闸门按归档 record 派生放行；
+// ③ 轮次冻结失败 fail-closed 且人工处置后可重入收敛。
+
+const V3_INPUT = '轻量受管子包终裁恢复测试\n\n动机说明\n\n成功标准：\n- 新增 multiply 导出必须返回两参数乘积'
+
+/** v3 轻量受管子包：真实评审绑定 + --skip-apply 归档留痕 + 轮次 cancelled（返回 archDir 供恢复态构造）。 */
+async function archiveV3ManagedChildSkipApply(repo, { fn = 'multiply', testFile = 'test/multiply.test.mjs', expr = 'a * b', expected = 6, testName = 'multiply 返回乘积' } = {}) {
+  const { cwd, specBase } = repo
+  const proposal = {
+    schemaVersion: 1, mode: 'split-proposal',
+    sourceRefs: [{ id: 'A0', text: '评估交付' }],
+    items: [{ id: 'i-a0', sourceRef: 'A0', acceptance: 'A0 独立验收', disposition: 'split-child', targetChildId: 'c-a' }],
+    children: [{ id: 'c-a', dir: `${PREFIX}-child-a`, required: false, responsibility: '评估', acceptanceRefs: ['i-a0'] }],
+    dependencies: [], contracts: [],
+  }
+  const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, proposal })
+  const child = built.childDirs[0]
+  const cd = join(specBase, 'changes', child)
+  // 集成分支账本 + worktree meta（归档门触发前置：INTEGRATION_BRANCH lane + worktree 在场）
+  let r = cli(cwd, ['master', 'branch', 'create', '--change', PARENT])
+  assert.equal(r.status, 0, r.out.slice(-400))
+  const wtDir = join(specBase, '.runtime', 'worktrees', child)
+  mkdirSync(wtDir, { recursive: true })
+  const head0 = git(cwd, ['rev-parse', 'HEAD'])
+  writeFileSync(join(wtDir, 'meta.json'), JSON.stringify({ changeName: child, branch: `sillyspec/${child}`, worktreePath: wtDir, baseBranch: 'main', baseHash: head0, actualBaseHash: head0, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: new Date().toISOString() }))
+  // master 子包占位骨架无 doc_protocol（adopt 轨按 v2 起草）→ 清掉骨架以 fresh start 立 v3（保留 CLI 写出的归属凭据）
+  const ownRaw = readFileSync(join(cd, 'master-ownership.json'), 'utf8')
+  writeFileSync(join(specBase, 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: node -e 0\nflow:\n  mode: thin\n')
+  rmSync(cd, { recursive: true, force: true })
+  r = cli(cwd, ['flow', 'start', '--change', child, '--input', V3_INPUT, '--review'])
+  assert.equal(r.status, 0, r.out.slice(-500))
+  mkdirSync(cd, { recursive: true })
+  writeFileSync(join(cd, 'master-ownership.json'), ownRaw)
+  const contractQ = DESIGN_QUESTIONS.sections.find((s) => s.key === 'contract').lines[0]
+  writeFileSync(join(cd, 'design.md'), `---
+author: test-fixture
+---
+# 设计记录（Design Record）— ${child}
+
+## 做法概述
+
+新增 ${fn} 导出并附单测。
+
+## 风险自判
+
+| 维度 | 相关性 | 依据 |
+|---|---|---|
+| 接口契约 | 相关 | 新增 ${fn} 导出（app.js 声明变化）+ 新增测试文件 |
+| 边界与并发（盲维四问——每问必答，答不了即设计缺口） | 不相关 | 纯乘法函数无并发/状态 |
+| 风险与死路 | 不相关 | 无不可逆/权限/DDL 面 |
+| 入口与边界 | 相关 | 新增可调用导出入口，声明路径覆盖 |
+
+## 文件变更清单
+
+| 操作 | 文件路径 | 说明 |
+|---|---|---|
+| 修改 | app.js | 新增 ${fn} 导出 |
+| 新增 | ${testFile} | 单测 |
+
+## 接口契约
+
+${contractQ}
+
+- 新增 \`${fn}\` @app.js
+
+## 入口与边界
+
+| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |
+|---|---|---|---|---|
+| require('../app.js').${fn} | 返回两参数乘积 | 高 | FR-01；app.js 导出 | 无 |
+`)
+  writeFileSync(join(cd, 'requirements.md'), `---
+author: test-fixture
+---
+# 需求规格（Requirements）— ${child}
+
+## 功能需求
+
+### FR-01: 新增 ${fn} 导出必须返回两参数乘积
+
+- 行为规定：新增 ${fn} 导出必须返回两参数乘积
+
+## 测试绑定（每条 FR 至少一行——\`FR-NN: test/路径「用例名」\`；空行/待填在 flow done 拒收）
+
+FR-01: ${testFile}「${testName}」
+`)
+  writeFileSync(join(cd, 'tasks.md'), `---
+author: test-fixture
+---
+# 任务注册表（Tasks）— ${child}
+
+- [x] task-01: 新增 ${fn} 导出与单测
+`)
+  r = cli(cwd, ['flow', 'approve', '--change', child, '--user-confirmed'])
+  assert.equal(r.status, 0, 'v3 flow approve：' + r.out.slice(-800))
+  writeChildCode(repo, { fn, testFile, expr, expected, testName, change: child })
+  // 首跑：评审子步派发（v3 真实评审须回写 reviewDispatchId）
+  r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'skip'])
+  const dispatch = readFlowState(cd)?.review_dispatch
+  assert.ok(dispatch?.id, 'v3 真实评审必须派发：' + r.out.slice(-600))
+  writeFileSync(join(cd, 'review.json'), JSON.stringify({ schemaVersion: 1, change: child, reviewer: 'test-fixture', verdict: 'PASS', findings: [], reviewDispatchId: dispatch.id }, null, 2) + '\n')
+  // 第二跑：评审登记（review_binding real PASS + review-evidence.json）→ 归档门未集成阻断
+  r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'skip'])
+  assert.equal(r.status, 1, '未集成受管子包必须阻断：' + r.out.slice(-500))
+  assert.match(r.out, /尚未集成到/)
+  assert.match(r.out, /flow done --change \S+ --skip-apply/, '提示必须含轻量跑道执行通道')
+  // 第三跑：--skip-apply → 归档留痕 + 轮次终态冻结 cancelled
+  r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'skip', '--skip-apply'])
+  assert.equal(r.status, 0, r.out.slice(-800))
+  const archDir = join(specBase, 'changes', 'archive', child)
+  assert.ok(existsSync(archDir), '已归档')
+  const ownA = JSON.parse(readFileSync(join(archDir, 'master-ownership.json'), 'utf8'))
+  assert.equal(ownA.roundState, 'cancelled', 'skip-apply 归档后轮次终态冻结')
+  assert.ok(existsSync(join(archDir, 'skip-apply.record.json')), '留痕记录随归档包')
+  assert.equal(readFlowState(archDir)?.review_binding?.review_kind, 'real', 'v3 真实评审绑定随归档')
+  return { child, cd, archDir }
+}
+
+/** 模拟「已搬迁但终裁未完成」pend 可恢复态：archive/events 未标 done + ownership 回 delivered（cancel 未执行）。 */
+function rewindArchivedToPendingFinalize(archDir) {
+  const fsPath = join(archDir, 'flow-state.yaml')
+  const raw = readFileSync(fsPath, 'utf8')
+  assert.match(raw, /^skip_apply: true$/m, '归档 flow-state 带 skip_apply 恢复标记')
+  writeFileSync(fsPath, raw.replace(/^(\s+)archive: done$/m, '$1archive: pending').replace(/^(\s+)events: done$/m, '$1events: pending'))
+  const ownP = join(archDir, 'master-ownership.json')
+  const own = JSON.parse(readFileSync(ownP, 'utf8'))
+  assert.equal(own.roundState, 'cancelled')
+  delete own.cancelledAt; delete own.cancelReason
+  own.roundState = 'delivered'
+  writeFileSync(ownP, JSON.stringify(own, null, 2) + '\n')
+  return { fsPath, ownP, own }
+}
+
+test('轻量受管子包 v3 终裁恢复（pend.ok）：重入 flow done 按归档 skip_apply 补做轮次冻结、过闸且归档留痕不重写', async () => {
+  const repo = makeTempRepo('thin-v3-pend-')
+  try {
+    const { child, archDir } = await archiveV3ManagedChildSkipApply(repo)
+    const recPath = join(archDir, 'skip-apply.record.json')
+    const recRaw = readFileSync(recPath, 'utf8')
+    const { ownP, own } = rewindArchivedToPendingFinalize(archDir)
+    // 重入（不带 --skip-apply）：归档在场 + 终裁未完 → pend.ok 自动恢复终裁 → 补做轮次冻结
+    const r = cli(repo.cwd, ['flow', 'done', '--change', child])
+    assert.equal(r.status, 0, r.out.slice(-1200))
+    assert.match(r.out, /自动恢复终裁/, '必须走 pend.ok 终裁恢复分支')
+    assert.match(r.out, /补做 --skip-apply 轮次冻结/, 'pend 分支消费 recoverSkipApplyRound 并补做 cancel')
+    const own2 = JSON.parse(readFileSync(ownP, 'utf8'))
+    assert.equal(own2.roundState, 'cancelled', '补做轮次冻结：roundState=cancelled')
+    assert.equal(own2.deliveryRoundId, own.deliveryRoundId, '冻结对象为同一轮次')
+    const fsAfter = readFileSync(join(archDir, 'flow-state.yaml'), 'utf8')
+    assert.match(fsAfter, /^\s+archive: done$/m); assert.match(fsAfter, /^\s+events: done$/m)
+    assert.equal(readFileSync(recPath, 'utf8'), recRaw, 'resumeFinalize 既有留痕不重写（冻结件原字节）')
+    // 父包门无毒化：cancelled 轮次不进 round_delivery_missing
+    const ms = cli(repo.cwd, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(ms.status, 0, ms.out.slice(-400))
+    assert.doesNotMatch(ms.out, /round_delivery_missing/)
+  } finally { cleanupRepo(repo) }
+})
+
+test('轻量受管子包 v3 终裁恢复：skip_apply 标记缺失时闸门按归档侧 skip-apply.record.json 派生放行且留痕不重写', async () => {
+  const repo = makeTempRepo('thin-v3-pend-gate-')
+  try {
+    const { child, archDir } = await archiveV3ManagedChildSkipApply(repo)
+    const recPath = join(archDir, 'skip-apply.record.json')
+    const recRaw = readFileSync(recPath, 'utf8')
+    const { fsPath } = rewindArchivedToPendingFinalize(archDir)
+    // 去掉归档 flow-state 的 skip_apply 标记 → flow.js 派生 skipApply=false，闸门必须按归档侧 record 派生
+    writeFileSync(fsPath, readFileSync(fsPath, 'utf8').replace(/^skip_apply: true\n/m, ''))
+    const r = cli(repo.cwd, ['flow', 'done', '--change', child])
+    assert.equal(r.status, 0, '闸门必须按归档侧 skip-apply.record.json 派生 skipApply：' + r.out.slice(-1200))
+    assert.doesNotMatch(r.out, /尚未集成到/, '派生生效：不得以未集成阻断')
+    assert.match(r.out, /自动恢复终裁/, '走 pend.ok 终裁恢复分支')
+    assert.match(readFileSync(fsPath, 'utf8'), /^\s+archive: done$/m, '恢复分支补标 archive done')
+    assert.equal(readFileSync(recPath, 'utf8'), recRaw, 'resumeFinalize 不重写既有 skip-apply 留痕')
+  } finally { cleanupRepo(repo) }
+})
+
+test('轻量受管子包 v3 终裁恢复 fail-closed：轮次冻结失败 exit 1 不标 done；消除已集成拦截后重入补做收敛', async () => {
+  const repo = makeTempRepo('thin-v3-pend-fail-')
+  try {
+    const { child, archDir } = await archiveV3ManagedChildSkipApply(repo)
+    const { fsPath, ownP, own } = rewindArchivedToPendingFinalize(archDir)
+    // 注入「当前轮次已集成」→ cancelChildDeliveryRound 必拒 cancel_child_integrated
+    const pdir = join(repo.specBase, 'changes', PARENT)
+    const head = git(repo.cwd, ['rev-parse', 'HEAD'])
+    const mb = loadMasterBranch(pdir, PARENT)
+    mb.branches[0].integrated.push({ childId: 'c-a', deliveryRoundId: own.deliveryRoundId, repo: 'main', commit: head, at: 'x' })
+    writeMasterBranch(pdir, mb)
+    let r = cli(repo.cwd, ['flow', 'done', '--change', child])
+    assert.equal(r.status, 1, '轮次冻结失败必须 fail-closed exit 1：' + r.out.slice(-800))
+    assert.match(r.out, /轮次冻结失败/)
+    assert.equal(JSON.parse(readFileSync(ownP, 'utf8')).roundState, 'delivered', '冻结失败不得假称 cancelled')
+    const fsFail = readFileSync(fsPath, 'utf8')
+    assert.doesNotMatch(fsFail, /^\s+archive: done$/m, '失败不得标 archive done')
+    assert.doesNotMatch(fsFail, /^\s+events: done$/m, '失败不得标 events done')
+    // 人工处置（回退集成记录）后重入：同一状态可收敛，幂等补做
+    const mb2 = loadMasterBranch(pdir, PARENT)
+    mb2.branches[0].integrated = mb2.branches[0].integrated.filter((i) => !(i.childId === 'c-a' && i.deliveryRoundId === own.deliveryRoundId))
+    writeMasterBranch(pdir, mb2)
+    r = cli(repo.cwd, ['flow', 'done', '--change', child])
+    assert.equal(r.status, 0, r.out.slice(-1200))
+    assert.match(r.out, /补做 --skip-apply 轮次冻结/)
+    assert.equal(JSON.parse(readFileSync(ownP, 'utf8')).roundState, 'cancelled')
+    assert.match(readFileSync(fsPath, 'utf8'), /^\s+archive: done$/m)
   } finally { cleanupRepo(repo) }
 })
