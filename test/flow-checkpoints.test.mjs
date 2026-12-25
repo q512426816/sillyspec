@@ -41,10 +41,13 @@ test('① 简报含三断点纪律', () => {
   assert.match(s.stdout, /AskUserQuestion/, '断点纪律要求工具问询')
   assert.match(s.stdout, /不要用纯文字提问等回复/, '纯文字提问被禁止')
   // 2026-12-24-closeout-single-ask：断点②与验收门预告合并为同一次 AskUserQuestion
-  assert.match(s.stdout, /与断点②收口确认合并为同一次 AskUserQuestion/, '验收门预告合并口径')
-  assert.match(s.stdout, /不连续问两次/, '不连续问两次语义')
-  assert.match(s.stdout, /合并为同一次 AskUserQuestion（先 flow status/, '断点②合并口径')
-  assert.match(s.stdout, /self\/agent\/skip\/继续修/, '选项覆盖 self/agent/skip/继续修')
+  // 2026-12-25-agent-efficiency-review-fix FR-04 相位化：断点②展开与验收门预告移至执行相块（首次 flow done 入口渲染），首进横幅只给指针
+  const d = cli(['flow', 'done', '--change', '2026-09-01-fc-1'])
+  assert.match(d.stdout, /与断点②收口确认合并为同一次 AskUserQuestion/, '验收门预告合并口径（执行相块）')
+  assert.match(d.stdout, /不连续问两次/, '不连续问两次语义（执行相块）')
+  assert.match(d.stdout, /合并为同一次 AskUserQuestion（先 flow status/, '断点②合并口径（执行相块）')
+  assert.match(d.stdout, /self\/agent\/skip\/继续修/, '选项覆盖 self/agent/skip/继续修（执行相块）')
+  assert.match(s.stdout, /执行相规则/, '首进横幅给执行相规则指针')
   rmSync(cwd, { recursive: true, force: true })
 })
 

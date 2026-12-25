@@ -10,7 +10,7 @@ import yaml from 'js-yaml'
 import { verifyMicro, draftMicroTasks, buildMicroSpecBaseline, writeMicroAnchor } from '../src/flow-micro.js'
 import { isMicroAutoTicked, hasGateRun, projectVerifyPlanItems } from '../src/flow-state.js'
 import { DRAFT_SCHEMA_V4, verifyFlowDrafts, redraftMissingArtifacts } from '../src/flow-draft.js'
-import { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace } from '../src/verify-plan.js'
+import { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace, computeDepsFingerprint } from '../src/verify-plan.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
@@ -570,8 +570,8 @@ test('flow start --micro 输出零普通仪式指令且含 done 用法（2026-12
     assert.match(out, /--scope "路径,路径"/, '收口补 scope 指引')
     assert.match(out, /不必预跑同款命令/, '正式验证单次执行指引（治验证重复）')
     assert.match(out, /零点击审批留痕/, '--authorized 审批态回显')
-    // 字符量量级：≤2000（原 7876）
-    assert.ok(out.length <= 2000, `micro 输出应精简（实际 ${out.length} 字符）`)
+    // 字符量量级：≤3000（原 7876 → 2026-12-24 精简至 ≤2000 → 2026-12-25 FR-04 九条硬规则全形态恒在 +≈740 字符，预算重基线；仪式指令零出现断钉不变）
+    assert.ok(out.length <= 3000, `micro 输出应精简（实际 ${out.length} 字符）`)
   } finally {
     cleanup(r.cwd)
   }
@@ -814,11 +814,13 @@ async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) 
   const { resolveVerifyInferredEntries } = await import('../src/verify-postcheck.js')
   const inferred = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles: ['src/a.js'] })
   const plan = buildVerifyPlan({ inferred, checksConfig: sel.effective, adHoc: [], cwd })
+  // 2026-12-25-agent-efficiency-review-fix FR-03：CLI 真实落盘的 meta 含 depsHash（computeDepsFingerprint）——种子镜像同口径，否则对账判漂移
   const meta = bindVerifyEvidenceMeta({
     plan, head, patchSha256: null,
     dirtyFaceHash: computeCodeDirtyFace({ cwd }).dirtyFaceHash,
     anchorHash: sha256Text(JSON.stringify(anchor)),
     checksConfigHash: digestChecksConfig(sel.effective),
+    depsHash: computeDepsFingerprint({ cwd }),
   })
   st.substeps = { ...(st.substeps || {}), artifacts: 'done', contract: 'done', acceptance: 'done', ledger: 'done' }
   st.auto_ticked = false

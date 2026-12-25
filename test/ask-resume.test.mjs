@@ -48,12 +48,37 @@ test('FR-03 问询与恢复原则在 prompt / 模板 / 文档同源在场', () =
   assert.ok(rm.includes('问询与恢复') && rm.includes('验证证据复用') && rm.includes('输出精简与读码顺序'), 'README 铁律镜像行在场')
 })
 
-test('FR-04 prompt.js 既有铁律行零删除（加法注入核对）', () => {
-  const t = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8')
+test('FR-04 既有铁律行零删除（加法注入核对；2026-12-25 分栏后文案单源=prompt.js ∪ output-slim.js）', () => {
+  // 2026-12-25-agent-efficiency-review-fix：铁律文案本体迁入 output-slim.js（hardRuleLines），prompt.js 渲染时注入——
+  // 「零删除」口径=两文件并集仍含每一条既有铁律行（渲染在场由 test/stage-output-slim-render.test.mjs 七形态断言）。
+  const t = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8') + readFileSync(join(ROOT, '..', 'src', 'output-slim.js'), 'utf8')
   for (const line of [
     '文档优先：代码产出必须先有对应的设计/规范文档支撑。',
     '**验证证据复用**',
   ]) {
     assert.ok(t.includes(line), `既有铁律行仍在：${line.slice(0, 20)}`)
+  }
+})
+
+// ───────────────────────── 2026-12-25-agent-efficiency-review-fix FR-05：归档结束问询授权谓词（D-007@v2） ─────────────────────────
+
+test('FR-05 archiveEndAuthorized：autopilot ∨ approval.channel=user-instruction → true；confirm/缺省/null → false', () => {
+  assert.equal(typeof M.archiveEndAuthorized, 'function', 'archiveEndAuthorized 导出在场（task-05）')
+  assert.equal(M.archiveEndAuthorized({ autopilot: true }), true)
+  assert.equal(M.archiveEndAuthorized({ mode: 'v3', approval: { channel: 'user-instruction' } }), true)
+  assert.equal(M.archiveEndAuthorized({ mode: 'micro', approval: { channel: 'user-instruction' } }), true)
+  assert.equal(M.archiveEndAuthorized({ mode: 'v3', autopilot: true, approval: { channel: 'confirm' } }), true, 'autopilot 优先')
+  assert.equal(M.archiveEndAuthorized({ mode: 'v3', approval: { channel: 'confirm' } }), false, 'confirm 是 spec 批准通道非归档授权')
+  assert.equal(M.archiveEndAuthorized({ mode: 'v3' }), false)
+  assert.equal(M.archiveEndAuthorized({}), false)
+  assert.equal(M.archiveEndAuthorized(null), false)
+})
+
+test('FR-05 needsUserQuestion 第二参：authorized-archive-end 授权→false；显式 authorized:false→true（单参既有语义不变 → false）；其余 key 不受 authorized 影响', () => {
+  assert.equal(needsUserQuestion('authorized-archive-end', { authorized: true }), false, '已授权归档后是否结束 → 无需询问（真实路径谓词单源）')
+  assert.equal(needsUserQuestion('authorized-archive-end', { authorized: false }), true, '未授权保持询问')
+  assert.equal(needsUserQuestion('authorized-archive-end'), false, '单参既有语义不变（4 类无需询问）')
+  for (const k of ['design-approval', 'risk-waiver', 'requirement-ambiguous', 'unknown']) {
+    assert.equal(needsUserQuestion(k, { authorized: true }), true, `${k} 属用户决策点——授权态不豁免`)
   }
 })

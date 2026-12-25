@@ -69,7 +69,7 @@ sillyspec flow status --change <变更名>
 
 # 边界声明
 
-本卡不含步骤内容——干活与收口的具体指令由 `flow start` / `flow done` 按当前状态实时渲染（含三断点纪律、评审任务书、FR 对账）。本卡只管入口与防坑。
+本卡不含步骤内容——干活与收口的具体指令由 `flow start` / `flow done` 按当前状态与相位实时渲染（首进横幅给 spec 相：断点①/红线/任务面；执行相规则（断点②/交付纪律/验收门/评审定档/冻结面）在 `flow approve` 输出、首次 `task tick` 回显与首次 `flow done` 入口渲染；归档断点行按授权态分岔）。本卡只管入口与防坑。
 
 ## 轻量道文档协议 v3（2026-12-18-thin-flow-doc-protocol）
 

@@ -344,6 +344,14 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     ? `｜下一任务：${r.next.id} ${r.next.desc.slice(0, 40)}${r.next.desc.length > 40 ? '…' : ''}${r.next.blockedBy ? `（等 ${r.next.blockedBy.join('/')}…）` : ''}`
     : `｜🎉 ${r.total}/${r.total} 全勾——可收口：sillyspec flow done --change ${changeName}`
   console.log(`${r.kind === 'ticked' ? '✅ 已勾' : 'ℹ️ 已是勾选态（幂等跳过写盘）'}（${r.checked}/${r.total}）${nextTip}`)
+  // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：execute 相块三落点之二——首次勾选（0→1）回显交付纪律三行 + 指针
+  if (r.kind === 'ticked' && r.checked === 1) {
+    try {
+      const { deliveryDisciplineLines } = await import('./flow.js')
+      for (const l of deliveryDisciplineLines(changeName)) console.log(l)
+      console.log('   📋 断点②/验收门预告/评审定档/冻结面规则：首次 flow done 入口按相位渲染（flow approve 输出亦含）')
+    } catch { /* 相位块 fail-soft */ }
+  }
   if (r.kind === 'ticked') {
     // 勾选随交付入库教学（2026-10-17-tick-timing-source，坑 tick-timing-squash-blindspot 根因 1/3
     // 断链处）：翻格后给现成提交命令——pathspec 含 tasks.md 与侧车（勾选修改与任务交付同一提交

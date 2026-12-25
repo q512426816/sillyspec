@@ -16,7 +16,7 @@
  * 本模块只给纯函数与执行器，不做模式门控——门控在调用方（flow done ledger 子步）。
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, statSync, existsSync, readdirSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { readGitStatusZ } from './git-helper.js'
@@ -225,11 +225,36 @@ function runShellItem({ item, cwd, changeName, limit }) {
  * @param {{ cwd?: string, timeoutMs?: number, runner?: Function|null, testStrategy?: string|null, changeName?: string }} opts
  * @returns {Promise<Array<object>>} VerifyEvidence[]
  */
-export async function runVerifyPlan(plan, { cwd = '', timeoutMs = 600000, runner = null, testStrategy = null, changeName = 'change', precomputedCommands = null } = {}) {
+export async function runVerifyPlan(plan, { cwd = '', timeoutMs = 600000, runner = null, testStrategy = null, changeName = 'change', precomputedCommands = null, reusableEvidence = null } = {}) {
   const items = Array.isArray(plan) ? plan : (plan?.items || [])
   const out = []
+  let itemIndex = -1
   for (const item of items) {
+    itemIndex += 1
     const itemCwd = item.cwd || cwd || ''
+    // 跨轮按项复用（2026-12-25-agent-efficiency-review-fix FR-03，D-005@v2）：五条件满足的既有证据直接产出（reused:true），
+    // 顺序先于同轮 precomputedCommands 与真执行；不传 reusableEvidence 时逐字旧逻辑。
+    const reusable = reusableEvidence && typeof reusableEvidence === 'object' ? reusableEvidence[itemIndex] : null
+    if (reusable && reusable.reused === true && reusable.status === 'executed' && reusable.exitCode === 0) {
+      out.push({
+        name: item.name,
+        sources: [...(item.sources || [])],
+        required: item.required === true,
+        repo: item.repo ?? 'main',
+        cwd: itemCwd,
+        command: item.command,
+        dedupKey: item.dedupKey ?? '',
+        presetStatus: item.presetStatus ?? null,
+        exitCode: reusable.exitCode,
+        durationMs: typeof reusable.durationMs === 'number' ? reusable.durationMs : 0,
+        outputSha256: reusable.outputSha256 || null,
+        logPath: reusable.logPath || null,
+        status: 'executed',
+        reused: true,
+        reusedFrom: reusable.reusedFrom || null,
+      })
+      continue
+    }
     // 策略跳过只作用于非 required 的 inferred-only 项（父包 D-018@v2：显式项不被 skip 覆盖）
     const inferredOnly = (item.sources || []).every((s) => s === 'inferred')
     if (testStrategy === 'skip' && item.required !== true && inferredOnly) {
@@ -360,8 +385,29 @@ export function digestChecksConfig(checksConfig) {
   return sha256Hex(JSON.stringify(checksConfig && typeof checksConfig === 'object' ? sortShallow(checksConfig) : {}))
 }
 
-/** 证据四元组（父包 D-020@v2）：planHash / codeVersion / anchorHash / checksConfigHash。 */
-export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, dirtyFaceHash = null, anchorHash = null, checksConfigHash = null } = {}) {
+/** 依赖清单指纹（2026-12-25-agent-efficiency-review-fix FR-03，D-005@v2）：根目录依赖清单存在者内容 sha256 聚合；无清单 → 'none'。 */
+const DEPS_MANIFESTS = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'requirements.txt', 'requirements-dev.txt', 'pyproject.toml', 'uv.lock', 'go.mod', 'go.sum', 'Cargo.toml', 'Cargo.lock', 'pom.xml', 'build.gradle', 'build.gradle.kts']
+export function computeDepsFingerprint({ cwd = '' } = {}) {
+  const root = cwd || process.cwd()
+  const parts = []
+  for (const name of DEPS_MANIFESTS) {
+    const p = join(root, name)
+    if (!existsSync(p)) continue
+    try { parts.push(`${name}:${sha256Hex(readFileSync(p))}`) } catch { /* 不可读按缺席 */ }
+  }
+  let names = []
+  try { names = readdirSync(root) } catch { return 'none' /* 根目录不可读按无清单（fail-open 仅影响复用判定：depsHash 'none' 恒等不触发漂移） */ }
+  for (const name of names) {
+    if (/^requirements-.*\.txt$/.test(name) && !DEPS_MANIFESTS.includes(name)) {
+      try { parts.push(`${name}:${sha256Hex(readFileSync(join(root, name)))}`) } catch { /* 不可读按缺席 */ }
+    }
+  }
+  if (parts.length === 0) return 'none'
+  return sha256Hex(parts.sort().join('\n'))
+}
+
+/** 证据四元组（父包 D-020@v2）：planHash / codeVersion / anchorHash / checksConfigHash；depsHash（2026-12-25 FR-03 依赖指纹分量，写入 verify_plan.meta）。 */
+export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, dirtyFaceHash = null, anchorHash = null, checksConfigHash = null, depsHash = null } = {}) {
   const items = Array.isArray(plan) ? plan : (plan?.items || [])
   const planHash = (plan && !Array.isArray(plan) && typeof plan.planHash === 'string' && plan.planHash) || canonicalPlanHash(items)
   return {
@@ -369,6 +415,7 @@ export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, 
     codeVersion: { head: head ?? null, patchSha256: patchSha256 ?? null, dirtyFaceHash: dirtyFaceHash ?? null },
     anchorHash: anchorHash ?? null,
     checksConfigHash: checksConfigHash ?? null,
+    depsHash: depsHash ?? null,
   }
 }
 

@@ -80,9 +80,9 @@ Agent 每个 step 实际收到的提示词**不只有 prompt 正文**。`outputS
 - 变更目录改名用 `sillyspec change-rename <旧名> <新名>`：mv/rename 会漏改进度库引用，导致变更失联。
 - 文档类型文件（.md/.yaml/.json 等）头部必须包含 author（git 用户名）和 created_at（精确到秒）
 - 执行构建/测试前必须先读 local.yaml，优先使用其中配置的命令、路径和环境变量；未配置时才使用默认值
-- **黑盒使用**：禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
+- **黑盒使用**（2026-12-25 起文案单源 `src/output-slim.js` hardRuleLines，prompt.js 渲染注入）：禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
 - **验证证据复用**：相同代码内容 / 相同验证命令及运行环境 / 相同验证输入与覆盖范围 / 已有可信成功证据 / 未发生影响结果的依赖变化 五条件全部成立时才复用已有成功证据；发生漂移只重跑受影响项；独立全量门（pre-push / CI）始终保留。
-- **输出精简与读码顺序**：按当前阶段给该给的信息；业务源码阅读顺序：任务卡/用户需求 → 模块知识与已有事实 → 相关符号/接口/调用关系 → 目标代码片段 → 必要时扩大；禁止无目的全仓扫读。
+- **输出精简与读码顺序**（`stageOutputHint(stageName)` 收真实阶段键；铁律分栏：九条硬规则全阶段恒在，阶段栏 `stageRuleLines(stage)` brainstorm=骨架命令 / plan=骨架命令+输出纪律 / execute·archive=local.yaml 构建+验证复用+输出纪律；2026-12-25 返修）：按当前阶段给该给的信息；业务源码阅读顺序：任务卡/用户需求 → 模块知识与已有事实 → 相关符号/接口/调用关系 → 目标代码片段 → 必要时扩大；禁止无目的全仓扫读。
 - **问询与恢复**：仅需求不明确/方案取舍/设计审批/风险豁免才询问；已批准任务完成、已授权归档后是否结束、既定计划下一张任务卡、已明确授权下一阶段操作无需询问；跨会话恢复跑 `sillyspec next --change <名>`。
 
 ### 完成后执行命令模板（根据 wait 配置；2026-11-14-wait-ask-tool-and-selfcheck-output 起含提问方式指引，auto 模式除外）

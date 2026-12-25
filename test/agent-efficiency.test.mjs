@@ -17,6 +17,8 @@ const {
   buildEvalReport,
   renderEvalReportJson,
   renderEvalReportMarkdown,
+  EVAL_REPORT_SCHEMA_VERSION,
+  EVAL_REPORT_USAGE,
 } = await import(pathToFileURL(join(ROOT, '..', 'src', 'eval-report.js')).href)
 
 const T = (sec) => `2026-12-24T10:00:${String(sec).padStart(2, '0')}.000Z`
@@ -46,7 +48,7 @@ function sampleEntries() {
     assistant(4, [{ type: 'tool_use', id: 'u3', name: 'Bash', input: { command: 'node --test test/a.test.mjs' } }], { input_tokens: 100, output_tokens: 10 }),
     toolResult(5, 'u3', 'pass'),
     assistant(6, [{ type: 'tool_use', id: 'u4', name: 'Bash', input: { command: 'sillyspec bogus --x' } }], { input_tokens: 50, output_tokens: 5 }),
-    toolResult(7, 'u4', '参数错误: --x', true),
+    toolResult(7, 'u4', '⛔ 阻断 [usage_error]\n当前阶段 —\n阻断原因 参数形态错误', true),
     { type: 'assistant', timestamp: T(8), message: { content: [{ type: 'text', text: 'done' }] } },
     { type: 'user', timestamp: T(9), message: { content: 'thanks' } },
   ]
@@ -81,8 +83,9 @@ test('parseSessionLogDir：递归读取 .jsonl 并合并', () => {
 })
 
 test('buildEvalReport：字段汇总与异常行为计数', () => {
-  const report = buildEvalReport({ entries: sampleEntries(), changeType: 'v3' })
-  assert.equal(report.schemaVersion, 1)
+  // 2026-12-25 FR-02：验证命令识别改为项目派生（不再内置词表）——本用例显式提供派生集；badParams 素材改为契约标记信号
+  const report = buildEvalReport({ entries: sampleEntries(), changeType: 'v3', derivedVerification: { commands: ['node --test test/a.test.mjs'], plansByChange: {} } })
+  assert.equal(report.schemaVersion, 2)
   assert.equal(report.changeType, 'v3')
   assert.equal(report.durationMs, 9000)
   assert.equal(report.userWaitMs, 1000)
@@ -129,4 +132,9 @@ test('renderEvalReportJson / Markdown：输出可读且 JSON 可解析', () => {
   assert.ok(md.includes('# Agent 工作流效率评估报告'))
   assert.ok(md.includes('变更类型：micro'))
   assert.ok(md.includes('异常行为'))
+})
+
+test('导出常量契约：EvalReport schemaVersion=2（2026-12-25 FR-01 升版）与 EVAL_REPORT_USAGE 非空（引用方：tests）', () => {
+  assert.equal(EVAL_REPORT_SCHEMA_VERSION, 2)
+  assert.ok(typeof EVAL_REPORT_USAGE === 'string' && EVAL_REPORT_USAGE.length > 0)
 })

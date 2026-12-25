@@ -1374,6 +1374,19 @@ async function runStatusCommand(args, ctx) {
   }
   const specBase = ctx.specBase
   const asJson = parsed.json || ctx.json === true
+  // 2026-12-25-agent-efficiency-review-fix FR-04：master 形态按阶段精简——只给子包状态/下一可启动子包/联验事实 + 九条硬规则恒在
+  //（人类可读面在快照成功/失败路径皆渲染；--json 面不渲染）
+  if (!asJson) {
+    const { stageOutputHint, hardRuleLines, inquiryRuleLine, readOrderHint } = await import('./output-slim.js')
+    const { needsUserQuestion } = await import('./ask-resume.js')
+    console.log(`📋 ${stageOutputHint('master')}`)
+    console.log('⚠️ 铁律（全形态恒在）：')
+    for (const l of hardRuleLines({
+      inquiryLine: inquiryRuleLine({ needsQuestion: needsUserQuestion('approved-task-done'), resumeHintText: `sillyspec next --change ${parsed.change || '<父包>'}` }),
+      slimLine: '- **输出精简与读码顺序**：' + stageOutputHint('master') + ' ' + readOrderHint(),
+      pathLine: '- **路径规则**：子包变更文件写入各子包目录（changes/<子包>/），父包文件写入父包目录；不写源码目录',
+    })) console.log(l)
+  }
   let snapshot
   try {
     snapshot = await buildMasterSnapshot({ cwd: ctx.dir, specBase, parentId: parsed.change })

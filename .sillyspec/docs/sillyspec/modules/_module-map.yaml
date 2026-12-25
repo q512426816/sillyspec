@@ -55,6 +55,9 @@ modules:
       - src/index.js
       - src/cli-result.js
       - src/output-slim.js
+      - src/eval-report.js
+      - test/eval-report-platform-export.test.mjs
+      - test/stage-output-slim-render.test.mjs
       - src/cli-error.js
       - src/command-registry.js
       - src/push.js
@@ -88,6 +91,7 @@ modules:
       - src/flow-micro.js
       - src/verify-reuse.js
       - src/ask-resume.js
+      - test/micro-verify-reuse-e2e.test.mjs
 
   progress:
     status: active

@@ -42,17 +42,84 @@ test('FR-03 复用规则在 prompt / agents-instruction / 文档同源在场', (
     assert.ok(t.includes('独立全量门'), `${f} 含独立全量门`)
     assert.ok(t.includes('相同验证命令及运行环境') || t.includes('验证证据复用'), `${f} 含复用五条件说明`)
   }
-  const p = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8')
-  assert.ok(p.includes('verify-reuse.js') && p.includes('describeReuseRule'), 'prompt.js 引用单源注入复用规则')
+  // 2026-12-25 分栏：阶段栏（含验证证据复用行）由 output-slim.js stageRuleLines 经 describeReuseRule 单源生成，prompt.js 渲染时注入
+  const p = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8') + readFileSync(join(ROOT, '..', 'src', 'output-slim.js'), 'utf8')
+  assert.ok(p.includes('verify-reuse.js') && p.includes('describeReuseRule'), 'prompt.js ∪ output-slim.js 引用单源注入复用规则')
   assert.ok(p.includes('验证证据复用'), 'prompt.js 铁律行标题在场')
 })
 
-test('FR-04 既有铁律行零删除（加法注入核对）', () => {
-  const t = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8')
+test('FR-04 既有铁律行零删除（加法注入核对；2026-12-25 分栏后文案单源=prompt.js ∪ output-slim.js）', () => {
+  const t = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8') + readFileSync(join(ROOT, '..', 'src', 'output-slim.js'), 'utf8')
   for (const line of [
     '文档优先：代码产出必须先有对应的设计/规范文档支撑。',
     '**输出纪律（上下文卫生；R12 对撞实测均轮 134K vs 其他轮 181-234K）**',
   ]) {
     assert.ok(t.includes(line), `既有铁律行仍在：${line.slice(0, 20)}`)
   }
+})
+
+// ───────────────────────── 2026-12-25-agent-efficiency-review-fix FR-03：按项复用接入实际执行路径（D-005@v2） ─────────────────────────
+
+const META = { planHash: 'p-old', codeVersion: { head: 'h1', patchSha256: null, dirtyFaceHash: 'f1' }, anchorHash: 'a1', checksConfigHash: 'c1', depsHash: 'd1' }
+const ITEM = (name, command, over = {}) => ({ name, sources: ['ad-hoc'], required: true, repo: 'main', cwd: '/r', command, dedupKey: `k-${command}`, presetStatus: null, exitCode: 0, durationMs: 5, outputSha256: 'sha-' + command, logPath: null, status: 'executed', ...over })
+const priorPlan = { items: [ITEM('ad-hoc-1', 'node A.js'), ITEM('ad-hoc-2', 'node B.js')], meta: META, sufficiency: 'sufficient' }
+
+test('FR-03 planVerifyReuse：计划 A/B→A/C 时 A 复用（reused:true 带原证据与 reusedFrom），C 无匹配不复用；每项经 canReuseEvidence 单源', () => {
+  const { planVerifyReuse, evaluateReuseChecks, itemIdentity } = M
+  assert.equal(typeof planVerifyReuse, 'function', 'planVerifyReuse 导出在场')
+  assert.equal(typeof evaluateReuseChecks, 'function', 'evaluateReuseChecks 导出在场')
+  assert.equal(typeof itemIdentity, 'function', 'itemIdentity 导出在场')
+  const expected = [{ ...ITEM('ad-hoc-1', 'node A.js'), exitCode: undefined, outputSha256: undefined, status: undefined }, { ...ITEM('ad-hoc-2', 'node C.js'), exitCode: undefined, outputSha256: undefined, status: undefined }]
+  const r = planVerifyReuse({ priorVerifyPlan: priorPlan, expectedPlan: { items: expected }, metaNow: META })
+  assert.ok(r.reusable[0], 'A 可复用')
+  assert.equal(r.reusable[0].reused, true)
+  assert.equal(r.reusable[0].outputSha256, 'sha-node A.js', '复用携带原可信证据')
+  assert.equal(r.reusable[0].reusedFrom.name, 'ad-hoc-1')
+  assert.equal(r.reusable[0].name, 'ad-hoc-1', '复用项以预期项身份产出（对账用）')
+  assert.equal(r.reusable[1], undefined, 'C 无既有证据不复用')
+  assert.deepEqual(r.decisions.map((d) => [d.name, d.reused]), [['ad-hoc-1', true], ['ad-hoc-2', false]])
+  // 身份投影排除 name（位置标签）：同命令不同序号仍同款
+  assert.deepEqual(itemIdentity(ITEM('ad-hoc-1', 'node A.js')), itemIdentity(ITEM('ad-hoc-9', 'node A.js')))
+})
+
+test('FR-03 evaluateReuseChecks 五条件 fail-closed：任一不满足即不可复用（code / env / scope / trust / deps），缺省即 false', () => {
+  const { evaluateReuseChecks } = M
+  const exp = { ...ITEM('ad-hoc-1', 'node A.js') }
+  const base = () => evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: META })
+  assert.equal(base().reusable, true, '全满足 → 可复用')
+  assert.deepEqual(base().reasons, [])
+  const cases = [
+    ['codeSame', { metaNow: { ...META, codeVersion: { head: 'h2', patchSha256: null, dirtyFaceHash: 'f1' } } }],
+    ['commandAndEnvSame', { metaNow: { ...META, checksConfigHash: 'c2' } }],
+    ['inputAndScopeSame', { metaNow: { ...META, anchorHash: 'a2' } }],
+    ['trustedPassedEvidence', { priorItem: ITEM('ad-hoc-1', 'node A.js', { exitCode: 1 }) }],
+    ['trustedPassedEvidence', { priorItem: ITEM('ad-hoc-1', 'node A.js', { outputSha256: null }) }],
+    ['depsUnchanged', { priorMeta: { ...META, depsHash: undefined } }],
+    ['depsUnchanged', { metaNow: { ...META, depsHash: undefined } }],
+    ['inputAndScopeSame', { expectedItem: { ...exp, command: 'node Z.js' } }],
+  ]
+  for (const [key, over] of cases) {
+    const r = evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: META, ...over })
+    assert.equal(r.reusable, false, `${key} 不满足 → 不复用（over=${JSON.stringify(over).slice(0, 60)}）`)
+    assert.ok(r.reasons.includes(key), `reasons 含 ${key}`)
+    assert.equal(r.checks[key], false)
+  }
+  assert.equal(evaluateReuseChecks({}).reusable, false, '缺省即 false')
+  assert.equal(evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: {}, expectedItem: exp, metaNow: {} }).reusable, false, 'codeVersion 双缺 → codeSame false（独立评审 B-003 守卫）')
+})
+
+test('FR-03 runVerifyPlan(reusableEvidence)：命中项不执行直接产出 reused 证据，未命中项真执行（adapter runner 计数）', async () => {
+  const { runVerifyPlan } = await import(pathToFileURL(join(ROOT, '..', 'src', 'verify-plan.js')).href)
+  const { planVerifyReuse } = M
+  const expected = [ITEM('ad-hoc-1', 'node A.js'), ITEM('ad-hoc-2', 'node C.js')].map((it) => ({ ...it, execChannel: 'adapter' }))
+  const r = planVerifyReuse({ priorVerifyPlan: priorPlan, expectedPlan: { items: expected }, metaNow: META })
+  let ran = 0
+  const out = await runVerifyPlan({ items: expected }, { runner: async () => { ran++; return { exitCode: 0, output: 'ok' } }, reusableEvidence: r.reusable })
+  assert.equal(ran, 1, '仅 C 真执行')
+  assert.equal(out[0].reused, true, 'A 复用')
+  assert.equal(out[0].exitCode, 0)
+  assert.equal(out[1].status, 'executed')
+  assert.equal(out[1].reused, undefined, 'C 非复用')
+  const out2 = await runVerifyPlan({ items: expected }, { runner: async () => ({ exitCode: 0, output: 'ok' }) })
+  assert.equal(out2[0].reused, undefined, '不传 reusableEvidence 逐字旧逻辑（零复用）')
 })

@@ -37,6 +37,8 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
   if (!eq(a.head, b.head)) drift.push('codeVersion.head')
   if (!eq(a.patchSha256, b.patchSha256)) drift.push('codeVersion.patchSha256')
   if (!eq(a.dirtyFaceHash, b.dirtyFaceHash)) drift.push('codeVersion.dirtyFaceHash')
+  // 2026-12-25-agent-efficiency-review-fix FR-03（D-005@v2）：依赖指纹分量——stored 缺席视为漂移（fail-closed，旧记录一次性重跑后即带 depsHash）
+  if (!eq(metaNow.depsHash, metaStored.depsHash)) drift.push('depsHash')
   return { valid: drift.length === 0, drift }
 }
 
@@ -45,7 +47,7 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
  * 只取可判定身份字段（name/sources/required/repo/cwd/command/dedupKey/presetStatus），
  * 证据与预期计划经同一投影后逐项对账。
  */
-function projectVerifyPlanItem(it) {
+export function projectVerifyPlanItem(it) {
   if (!it || typeof it !== 'object') return null
   const sources = Array.isArray(it.sources)
     ? [...new Set(it.sources.filter((s) => typeof s === 'string'))].sort()

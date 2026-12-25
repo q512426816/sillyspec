@@ -54,8 +54,10 @@ test('FR-03 原则句在提示词 / 模板 / 文档 / 命令卡同源在场', ()
   assert.ok(sink)
 })
 
-test('FR-04 src/run/prompt.js 既有铁律行零删除（加法注入核对）', () => {
-  const t = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8')
+test('FR-04 既有铁律行零删除（加法注入核对；2026-12-25 分栏后文案单源=prompt.js ∪ output-slim.js）', () => {
+  // 2026-12-25-agent-efficiency-review-fix：铁律文案本体迁入 output-slim.js（hardRuleLines/stageRuleLines），prompt.js 渲染时注入——
+  // 「零删除」口径=两文件并集仍含每一条既有铁律行（渲染在场由 test/stage-output-slim-render.test.mjs 七形态断言）。
+  const t = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8') + readFileSync(join(ROOT, '..', 'src', 'output-slim.js'), 'utf8')
   for (const line of [
     '文档优先：代码产出必须先有对应的设计/规范文档支撑。',
     '执行构建/测试前必须先读 local.yaml，优先使用其中配置的命令、路径和环境变量；未配置时才使用默认值',

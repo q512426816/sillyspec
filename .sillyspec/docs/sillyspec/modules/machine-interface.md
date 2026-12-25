@@ -18,6 +18,7 @@ updated_at: 2026-12-25T00:20:00+08:00
 SillyHub driver 模式的机器接口层。把 SillySpec 门控与事实核验从人类可读输出流抽象成可程序化消费的统一 JSON envelope + 退出码契约（0/1/2）。**只读聚合既有策略引擎，不新增校验逻辑**（design §2 方案 B：独立模块单点封装）。
 
 ## 契约摘要
+- **EvalReport schemaVersion 2**（2026-12-25-agent-efficiency-review-fix FR-01/FR-02，D-003@v1/D-004@v2）：输入分发 `parseSessionInput`（本地 JSONL ∪ SillyHub 导出 full.json，目录递归跳 `.`/attachments）；报告字段追加 `inputValid` / `inputSources[{kind,path,logs,toolCalls}]` / `verificationFailures` / `blockedCli` / `toolNames` / `timeRangeMs` / `crossCheck{agree,diffs,other}`（追加式，旧字段不变）；verdict 三态 `pass | fail | needs_human_review`；**无有效输入不得 pass**（空目录 / 非日志目录 / 零 tool_use 零用户轮 → `fail` + `blockReason no_valid_input` + exit 2）；分类只认结构化信号（`⛔ 阻断 [code]` 契约首行 / `sillyspec_result.reason_code` / exit 2 形态 → 查 REASON_CODES 真实码表分族），不依赖封闭语言/框架词表；验证命令来自项目自声明源 ∪ SillySpec verify_plan 记录；不确定行为（isError 无契约标记 / 平台导出 is_error 缺席 / 同族参数不同 / 导出截断 / Token 双源不一致）→ 人工复核（既不 pass 也不 fail）；`--cross-check` 交叉验证不一致 → diffs + 人工复核。
 - **buildEnvelope 加法扩展**（2026-12-24-agent-blackbox-contract）：新增可选 `status` / `reason_code` / `next_actions` / `resume_command` / `required_reads` / `requires_user` 字段；`status` 与 `reason_code` 在缺省时按 `ok` + `codes[0]` 从 `REASON_CODES ∪ DIAGNOSTIC_CODES` 派生；`schema_version` 不变、旧字段不动——仍只读聚合
 
 - `sillyspec gate <stage> --change <name> [--json]`：聚合门控（回答「该阶段此刻能否标记完成」，一次调用出综合结论 + checks 数组）

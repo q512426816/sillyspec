@@ -193,6 +193,10 @@ function invalidateSpecDependentResults(changeDir, reason, { clearRiskState = fa
  *  无 channel 字段时归一 unattested-legacy（2026-10-12 之前真批/自批不可区分的留痕形态），
  *  autopilot 是用户显式豁免通道非批准。三态封闭集（user-confirmed/agent-self/unattested）是
  *  治理域（谁在主张批准），不承载内容语义——开放内容走 spec_rejected_reason 自由文本。 */
+// 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：铁律分栏单源（九条硬规则全形态恒在）
+import { stageOutputHint, readOrderHint, hardRuleLines, inquiryRuleLine } from './output-slim.js'
+import { needsUserQuestion, archiveEndAuthorized } from './ask-resume.js'
+
 export function approveChannelOf(st) {
   const s = st || {}
   if (s.autopilot) return 'autopilot'
@@ -2004,6 +2008,13 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `   无 → 继续轻量跑道。纯提示不阻断——不设声明 flag、不拦流程（选错了还有事后闭环指标兜底）。`,
     ``,
     `【协议调用 1/2（本次）】change 已建 + 基线锚定（baseline_commit=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）${withTasks ? ' + 任务卡模式（--with-tasks：中间自愿用 task done，收尾仍 flow done）' : ''}`,
+    // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：九条硬规则全形态恒在（分栏单源 output-slim.js）
+    `⚠️ 铁律（全形态恒在）：`,
+    ...hardRuleLines({
+      inquiryLine: inquiryRuleLine({ needsQuestion: needsUserQuestion('approved-task-done'), resumeHintText: `sillyspec next --change ${change}` }),
+      slimLine: '- **输出精简与读码顺序**：' + stageOutputHint('v3') + ' ' + readOrderHint(),
+      pathLine: `- **路径规则**：所有变更文件必须写入 ${join(specBase, 'changes', change)}/ 目录（材料清单见下方；不要自己拼路径）`,
+    }),
     ``,
     // 顺序正典（2026-10-19-thin-order-canon）：行动句必须是顺序句——实证（artifact 时间戳
     // 还原+跨仓 14 例抽样）agent 跟从【你要做的】首义行动，旧句「直接干活」把动码提前、
@@ -2025,22 +2036,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `   | 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |，如 | 新建会话 | 分屏组保持 | 高 | FR-xxx | — |；`,
     `   确定性：高=有既有 FR/文档/代码依据并在依据列注明，低=待用户裁决（approve 拒批——用 AskUserQuestion 问用户落 decisions.md D-xxx 后依据列引用该编号）；无行为入口写「不适用：<理由>」。`,
     `🧾 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断）：- 新增 \`sym\` @src/path.js、- 删除 \`sym\` @src/path.js、- 改签名 \`old(params)\` → \`new(params)\` @src/path.js、- 行为：<自由文本>；无契约变更写「无接口变更」。`,
-    `🫸 验收门预告（收口时）：首次 flow done 会渲染「验收清单」拦下——与断点②收口确认合并为同一次 AskUserQuestion（不连续问两次）：先 flow status 预呈现清单，一次问清（测试结果+清单+选项 self=用户照单自验 / agent=agent 冒烟附证据 / skip=留痕跳过 / 继续修），选定后首轮直接带 --acceptance <态> 跑 flow done。`,
     ...crossRepoHintLines,
     `📜 requirements 每条 FR = 标题锚 + 行为句 + 按需场景块（#### 场景：名 + Given/When/Then）；`,
     `   测试绑定节每条 FR 一行 \`FR-NN: test/路径「用例」\`（无测试面写「不适用：理由」）。`,
-    `📦 冻结面在 flow done 时点采集（baseline..HEAD 提交面）：未提交交付文件——会话专属 worktree 自动并入；`,
-    `   共享主仓可带 --freeze-dirty 显式声明并入；git 中间提交归档后用 sillyspec push 压扁并推送`,
-    `   （审计真相在 change.patch 冻结件 sha256 锚定，不依赖 git 历史形态）。`,
-    `⚖️ 独立评审定档（flow done 按危险证据判，不看文件数）：高危承诺词/盲维实质作答/diff 危险`,
-    `   原语/决策密度任一命中即需评审（届时会收到评审任务书，起子代理产出 review.json）；豁免`,
-    `   也有 1/4 抽查采样。要强制/豁免可重启时带 --review / --no-review${reviewForce === true ? '（本变更已声明 --review）' : reviewForce === false ? '（本变更已声明 --no-review）' : ''}。`,
-    `⚠️ 交付纪律（按仓形态，2026-11-28-dirty-gate-deliverable-scope）：提交不是唯一路径——`,
-    `   · 会话专属 worktree：未提交交付自动并入冻结面，无需提交；`,
-    `   · 共享主仓未提交交付：三选一（收口提示会给出——--accept-dirty-gap 接受缺口 / --freeze-dirty 全归属 / 显式 pathspec 提交），`,
-    `     dirty 全在 design 交付面外时自动 advisory 放行；`,
-    `   · tasks.md 一并显式 pathspec 提交仅当 .sillyspec 可入库（勾选证据进 git 历史——R19 实证；task tick 回显会给现成命令）；`,
-    `     .sillyspec 被 gitignore 的仓：勾选证据走 task-ticks.jsonl / review.json 侧车，禁止 git add 被忽略路径（git 会以 paths are ignored 拒绝）。`,
     `✅ 任务面归你（工作分解契约，2026-10-07-thin-tasks-v3）：tasks.md 是你的工作队列——机器种子按真实实现路径改写`,
     `   （每行=可独立完成并当场验证的一步：做什么+怎么验证；增删改随意，保持 \`- [ ] task-NN:\` 行形态）；`,
     `   执行循环：对每个未勾行 Working on task N/M → 做一件 → 测试绿后当场勾这一格 → 下一行——CLI 以 checkbox 为进度状态机`,
@@ -2054,10 +2052,10 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `   flow status --change ${change} 为自愿查看/恢复面（恢复时给下一任务指针与进度）。`,
     // ADR 三条件门（mattpocock-absorb 票04，domain-modeling 三条件门吸收）：决策记录防通胀——
     // 缺任一条件建议跳过；提示词纪律不设机器硬拦（三条件是语义判断，CLI 不代判）。
-    `💡 执行期用户插入决策方向（有实现影响、约束后续变更的取舍/否决/定调）→ 当场 sillyspec decisions add --change ${change} --id D-001 --title "…" 落盘（只留会话=收口档案不可见、跨变更复潮无防）；改变承诺面的同步 design/tasks 对应节。`,
-    `   记录门槛三条件（缺一建议跳过——防决策记录通胀，纯提示不设硬拦）：难逆（改主意成本高） + 无上下文会惊讶（未来读者会问为什么） + 真权衡（存在真替代品）。`,
     ``,
-    `🛑 三断点纪律（顺序纪律：①未过不动码；②③为汇报点——用户没说「全跑完」就必须在每个断点向用户汇报并等确认）：`,
+    (autopilot === true || ((existsSync(join(changeDir, FLOW_STATE_FILE)) ? readFlowState(changeDir) : null) || {}).autopilot === true)
+      ? `🛑 三断点纪律：本变更已声明 autopilot（用户显式「直接跑完/不用问我」）——①②③人审全免（agent 自主跑到底，归档后直接汇报收口结果）：`
+      : `🛑 三断点纪律（相位化渲染）：① spec 断点【机器门】未过不动码（见下）；② 执行断点 / ③ 归档断点为汇报点——其展开规则在 flow approve 输出与首次 flow done 入口按相位渲染（用户没说「全跑完」时到点必须汇报并等确认）：`,
     `   ① spec 断点【机器门】：填完 FR 区和 design 四节后，用 AskUserQuestion 把摘要（FR 条目+盲维作答+方案概述）与选项（批准开始实现/需要调整/否决）呈现给用户——不要用纯文字提问等回复；`,
     `      起草完先自查：sillyspec flow verify-drafts --change ${change}（与批准门同判定——自查通过再请批准，用户一次过）；`,
     `      用户在 AskUserQuestion 中确认批准后请其运行 sillyspec flow approve --change ${change}（批准留痕）再动手写代码——`,
@@ -2065,9 +2063,6 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     `      无 flag 按 unattested 留痕（审计面无法区分用户确认与自批）——2026-10-12-approve-channel-attest。`,
     `      方案错了返工最贵；批准是动码前置义务（未批准且未声明 --autopilot 时 flow done 亦拒收——2026-10-04-thin-docs-v2）；`,
     `      用户否掉方案 → flow reject --change ${change} --reason <理由>（拒后批准须显式通道再确认）。`,
-    `   ② 执行断点：写完代码跑完测试后，用 AskUserQuestion 把测试结果（过了几个/挂了什么）与选项（确认收口/继续修/有问题）呈现给用户——验收门适用时与验收清单三选一合并为同一次 AskUserQuestion（先 flow status --change ${change} 预呈现清单，一次问清测试结果+清单+选项 self/agent/skip/继续修，选定后首轮直接 flow done --acceptance <态>），不再另起第二次问询；`,
-    `      等用户选择再跑收口；汇报顺带对账执行期用户决策（decisions 条目列一下，无则说明无）。`,
-    `   ③ 归档断点：flow done 跑完后（无论过/拒），用 AskUserQuestion 把结果（归档成功/被什么拦了）呈现给用户（选项：结束/处理遗留问题）。`,
     `   用户明确说「直接跑完/不用问我」→ 重跑 flow start --change ${change} --autopilot 声明豁免（用户显式授权、留痕——非 agent 自选补救通道），`,
     `   ①②③人审全免（agent 自主跑到底）。`,
     `   随时可查进度：sillyspec flow status --change ${change}`,
@@ -2075,8 +2070,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       ? [...buildUiGuidanceLines(specBase), '']
       : []),
     ``,
-    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
-    `  测试对账：P2 账本优先，无记录 CLI 亲测（fail-closed：实测失败/超时=整单 FAIL exit≠0；中断重入断点续）。`,
+    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}（首次入口渲染执行相规则：断点②/交付纪律/验收门预告/评审定档/冻结面——不在此重复）`,
     ``,
     `材料路径清单（稳定前缀，按需 Read）：`,
     ...materials.map((p) => `  - ${p}`),
@@ -2276,6 +2270,14 @@ async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
 export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
+  // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：execute 相块三落点之三——首次 flow done（substeps 全空）入口
+  // 渲染执行相规则（断点②/交付纪律/验收门预告/评审定档/冻结面）；重入（任一子步已标记）不重印；micro 不适用（自有精简横幅）。
+  try {
+    const _subs = st && st.substeps && typeof st.substeps === 'object' ? st.substeps : {}
+    if (st && st.mode !== 'micro' && !Object.values(_subs).some((v) => v)) {
+      for (const _l of executePhaseLines(change, { authorized: archiveEndAuthorized(st) })) console.log(_l)
+    }
+  } catch { /* 相位块渲染 fail-soft，不影响收口主流程 */ }
   // ownership 快照单次解析（2026-12-18-shared-repo-change-ownership task-04）：冻结面 filterCommittedFace/
   // collectFreezeFiles、hunk 归属门、评审漂移 detectPatchDrift/deliveryFaceAnchoredAfter 共用同一快照——
   // 预检（flow-preflight）自行解析同参数快照，保证预检与权威门归属一致（T32）。解析失败或
@@ -2589,7 +2591,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 项目强制项（checks.<name>.required:true）」+ 执行前解析的实际 inferred 命令构成；dirtyFaceHash
   // 绑定 dirty 代码文件实际内容（非路径列表）；meta 四元组用于漂移判定。
   const computeMicroMetaNow = async () => {
-    const { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace } = await import('./verify-plan.js')
+    const { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace, computeDepsFingerprint } = await import('./verify-plan.js')
     const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
     const anchor = st.micro_anchor || {}
     const allChecks = readChecksConfigFromLocal(specBase, cwd)
@@ -2617,6 +2619,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       plan, head, patchSha256: null, dirtyFaceHash,
       anchorHash: sha256Text(JSON.stringify(st.micro_anchor || {})),
       checksConfigHash: digestChecksConfig(checksConfig),
+      depsHash: computeDepsFingerprint({ cwd }),
     })
     return { plan, inferred, checksConfig, adHoc, meta }
   }
@@ -2724,12 +2727,24 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   }
   // micro 证据漂移复验（序 0 入口预检，P0-2/P0-3）：统一评估（结构 + 状态 + 充分性 + meta 四元组）
   // 任一无效（failed/缺失/损坏/不充分/内容漂移）→ 失效重跑；auto_ticked 不能豁免真实性。
+  // 2026-12-25-agent-efficiency-review-fix FR-03（D-005@v2）：跨轮按项复用——整单失效前先用既有证据按预期计划逐项算可复用集
+  //（五条件 fail-closed，src/verify-reuse.js planVerifyReuse），ledger 子步执行时仅跑不可复用项；对账语义与独立全量门不变。
+  let _pendingReuse = null
+  let _priorVerifyPlan = null
   if (st.mode === 'micro' && st.substeps?.ledger === 'done') {
     let _evEarly = null
     try {
       const { evaluateVerifyEvidence } = await import('./flow-state.js')
       const { plan, meta } = await computeMicroMetaNow()
       _evEarly = evaluateVerifyEvidence({ verifyPlan: st.verify_plan, metaNow: meta, expectedPlan: plan })
+      if (!_evEarly.ok) {
+        _priorVerifyPlan = st.verify_plan
+        const { planVerifyReuse } = await import('./verify-reuse.js')
+        _pendingReuse = planVerifyReuse({ priorVerifyPlan: _priorVerifyPlan, expectedPlan: plan, metaNow: meta })
+        const reusedNames = _pendingReuse.decisions.filter((d) => d.reused).map((d) => d.name)
+        const rerunNames = _pendingReuse.decisions.filter((d) => !d.reused).map((d) => d.name)
+        console.log(`♻️ 验证证据按项复用（计划/环境漂移只重跑受影响项）：可复用 ${reusedNames.length}/${_pendingReuse.decisions.length}${reusedNames.length ? `（${reusedNames.join('、')}）` : ''}；重跑 ${rerunNames.length}${rerunNames.length ? `（${rerunNames.join('、')}）` : ''}`)
+      }
     } catch (e) {
       _evEarly = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
     }
@@ -2994,6 +3009,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const { evaluateVerifyEvidence } = await import('./flow-state.js')
       const { plan, meta } = await computeMicroMetaNow()
       _evBp = evaluateVerifyEvidence({ verifyPlan: st.verify_plan, metaNow: meta, expectedPlan: plan })
+      if (!_evBp.ok && !_pendingReuse) {
+        _priorVerifyPlan = st.verify_plan
+        const { planVerifyReuse } = await import('./verify-reuse.js')
+        _pendingReuse = planVerifyReuse({ priorVerifyPlan: _priorVerifyPlan, expectedPlan: plan, metaNow: meta })
+      }
     } catch (e) {
       _evBp = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
     }
@@ -3163,7 +3183,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _evidence = await runVerifyPlan(_plan, {
         cwd, changeName: change, runner: _runner,
         ...(_testStrategy === 'skip' ? { testStrategy: 'skip' } : {}),
+        ...(_pendingReuse && _pendingReuse.reusable && Object.keys(_pendingReuse.reusable).length > 0 ? { reusableEvidence: _pendingReuse.reusable } : {}),
       })
+      const _reusedCount = _evidence.filter((e) => e && e.reused === true).length
+      if (_reusedCount > 0) console.log(`♻️ 本轮复用既有验证证据 ${_reusedCount} 项（reused:true，五条件全满足；reusedFrom 见 verify_plan.items）`);
       // P0-3 / task-05 返修：零 runner 调用（inferred 全 skipped 或合入 shell）时 gate 仍须执行——
       // metrics / 路由等侧门不得静默跳过；已执行/已跳过的 test/lint 通过 precomputedRoles 注入防重复执行。
       if (!_gate) {
@@ -3206,7 +3229,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
       writeFlowState(changeDir, {
         verify_plan: _verifyPlanRec,
-        gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}`,
+        gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}`,
       })
       mark('ledger')
       const _tick = autoTickAfterGate({ changeName: change, cwd, specBase, runtimeRoot })
@@ -5918,6 +5941,8 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   }
   if (patch.spec_rejected_superseded_at) console.log(`   已翻越既有拒绝记录（superseded_at=${patch.spec_rejected_superseded_at}，拒绝理由保留于 spec_rejected_reason）`)
   console.log(`   批准是动码前置义务：若尚未动码，现在可以开始写码；若已动码，本次属超期补批（留痕可审计）。flow done 断点门已满足。撤销：sillyspec flow reject --change ${change} --reason <理由>`)
+  // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：execute 相块三落点之一（用户运行 approve 时可见）；③ 行按授权态（FR-05）
+  for (const _l of executePhaseLines(change, { authorized: archiveEndAuthorized(st) })) console.log(_l)
 }
 
 /**
@@ -6055,6 +6080,12 @@ function renderMicroStartLines({ change, changeTitle, approved = false, scope = 
     renderChangeIdentityLine(change, changeTitle),
     `══════════════════════════════════════`,
     `⚡ micro 极简变更（mode: micro）：仅起草 tasks.md + micro_anchor（无三件规格文档）${approved ? '；--authorized 零点击审批留痕（user-instruction）' : '；审批：--authorized 或 flow approve 单击确认'}`,
+    `⚠️ 铁律（全形态恒在）：`,
+    ...hardRuleLines({
+      inquiryLine: inquiryRuleLine({ needsQuestion: needsUserQuestion('approved-task-done'), resumeHintText: `sillyspec next --change ${change}` }),
+      slimLine: '- **输出精简与读码顺序**：' + stageOutputHint('micro') + ' ' + readOrderHint(),
+      pathLine: `- **路径规则**：本变更文件写入 ${join(specBase, 'changes', change)}/（tasks.md / flow-state.yaml）；源码改动写源码目录`,
+    }),
     ``,
     `【你要做的】三步收口（无 spec 断点/无三断点/无独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`,
     `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
@@ -6076,16 +6107,62 @@ function renderMicroStartLines({ change, changeTitle, approved = false, scope = 
 }
 
 /**
+ * 交付纪律三行（execute 相块子集；task-03 首勾回显与 executePhaseLines 共用单源）。
+ */
+export function deliveryDisciplineLines(change) {
+  return [
+    `⚠️ 交付纪律（按仓形态，2026-11-28-dirty-gate-deliverable-scope）：提交不是唯一路径——`,
+    `   · 会话专属 worktree：未提交交付自动并入冻结面，无需提交；`,
+    `   · 共享主仓未提交交付：三选一（收口提示会给出——--accept-dirty-gap 接受缺口 / --freeze-dirty 全归属 / 显式 pathspec 提交），`,
+    `     dirty 全在 design 交付面外时自动 advisory 放行；`,
+    `   · tasks.md 一并显式 pathspec 提交仅当 .sillyspec 可入库（勾选证据进 git 历史——R19 实证；task tick 回显会给现成命令）；`,
+    `     .sillyspec 被 gitignore 的仓：勾选证据走 task-ticks.jsonl / review.json 侧车，禁止 git add 被忽略路径（git 会以 paths are ignored 拒绝）。`,
+  ]
+}
+
+/**
+ * 执行相规则块（2026-12-25-agent-efficiency-review-fix FR-04，D-006@v2）：从 v3 首进横幅按相位移出——
+ * 三落点：flow approve 成功输出 ∪ 首次 task tick 回显（交付纪律三行+指针）∪ 首次 flow done（substeps 全空）入口。
+ * 行文案逐字沿用原横幅（只移位不改写）；映射表见 docs/sillyspec/agent-output-slim.md。
+ */
+function executePhaseLines(change, { reviewForce = null, authorized = false } = {}) {
+  return [
+    `📋 执行相规则（批准后 → flow done；按相位渲染，首进横幅不再重复）：`,
+    `🛑 ② 执行断点（汇报点）：写完代码跑完测试后，用 AskUserQuestion 把测试结果（过了几个/挂了什么）与选项（确认收口/继续修/有问题）呈现给用户——验收门适用时与验收清单三选一合并为同一次 AskUserQuestion（先 flow status --change ${change} 预呈现清单，一次问清测试结果+清单+选项 self/agent/skip/继续修，选定后首轮直接 flow done --acceptance <态>），不再另起第二次问询；`,
+    `      等用户选择再跑收口；汇报顺带对账执行期用户决策（decisions 条目列一下，无则说明无）。`,
+    `🫸 验收门预告（收口时）：首次 flow done 会渲染「验收清单」拦下——与断点②收口确认合并为同一次 AskUserQuestion（不连续问两次）：先 flow status 预呈现清单，一次问清（测试结果+清单+选项 self=用户照单自验 / agent=agent 冒烟附证据 / skip=留痕跳过 / 继续修），选定后首轮直接带 --acceptance <态> 跑 flow done。`,
+    ...deliveryDisciplineLines(change),
+    `📦 冻结面在 flow done 时点采集（baseline..HEAD 提交面）：未提交交付文件——会话专属 worktree 自动并入；`,
+    `   共享主仓可带 --freeze-dirty 显式声明并入；git 中间提交归档后用 sillyspec push 压扁并推送`,
+    `   （审计真相在 change.patch 冻结件 sha256 锚定，不依赖 git 历史形态）。`,
+    `⚖️ 独立评审定档（flow done 按危险证据判，不看文件数）：高危承诺词/盲维实质作答/diff 危险`,
+    `   原语/决策密度任一命中即需评审（届时会收到评审任务书，起子代理产出 review.json）；豁免`,
+    `   也有 1/4 抽查采样。要强制/豁免可重启时带 --review / --no-review${reviewForce === true ? '（本变更已声明 --review）' : reviewForce === false ? '（本变更已声明 --no-review）' : ''}。`,
+    `💡 执行期用户插入决策方向（有实现影响、约束后续变更的取舍/否决/定调）→ 当场 sillyspec decisions add --change ${change} --id D-001 --title "…" 落盘（只留会话=收口档案不可见、跨变更复潮无防）；改变承诺面的同步 design/tasks 对应节。`,
+    `   记录门槛三条件（缺一建议跳过——防决策记录通胀，纯提示不设硬拦）：难逆（改主意成本高） + 无上下文会惊讶（未来读者会问为什么） + 真权衡（存在真替代品）。`,
+    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
+    `  测试对账：P2 账本优先，无记录 CLI 亲测（fail-closed：实测失败/超时=整单 FAIL exit≠0；中断重入断点续）。`,
+    authorized
+      ? `📦 归档断点③：本变更已授权（autopilot / user-instruction）——归档后无需结束问询，直接向用户汇报收口结果。`
+      : `📦 归档断点③：flow done 跑完后用 AskUserQuestion 呈现结果与选项（结束/处理遗留问题）——归档断点行按授权态渲染。`,
+  ]
+}
+
+/**
  * 归档断点行按授权态分岔（2026-12-24-micro-agent-experience FR-07）。
  * 动机：micro --authorized 零点击授权后收口仍被无条件要求「AskUserQuestion 结束问询」——
  * 用户已明确授权直接归档时该问询无决策价值（实测等待点击 22.5 秒）。
  * 仅 micro 变更豁免（user-instruction 或 autopilot）；非 micro 与未授权 micro 行为逐字不变。
  */
 export function renderArchiveBreakpointLine({ st }) {
-  const authorizedMicro = st && st.mode === 'micro'
-    && ((st.approval && st.approval.channel === 'user-instruction') || st.autopilot === true)
-  if (authorizedMicro) {
-    return '📦 已按用户授权直接归档（micro + user-instruction/autopilot）——无需结束问询，直接向用户汇报收口结果。'
+  // 2026-12-25-agent-efficiency-review-fix FR-05（D-007@v2）：授权谓词单源 archiveEndAuthorized（micro/v3 同口径），
+  // 经 needsUserQuestion('authorized-archive-end', { authorized }) 分岔；micro 授权句逐字保持，v3 授权态同免结束问询。
+  const authorized = archiveEndAuthorized(st)
+  if (!needsUserQuestion('authorized-archive-end', { authorized })) {
+    if (st && st.mode === 'micro') {
+      return '📦 已按用户授权直接归档（micro + user-instruction/autopilot）——无需结束问询，直接向用户汇报收口结果。'
+    }
+    return '📦 已按用户授权直接归档（autopilot / user-instruction 授权）——无需结束问询，直接向用户汇报收口结果。'
   }
   return '📦 归档断点：全部子步完成，即将归档——agent 用 AskUserQuestion 把收口结果（子步清单+评审结论+验证回执）与选项（结束/处理遗留问题）呈现给用户。'
 }
@@ -6385,6 +6462,12 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     // resolveFlowPhase——flow status 与 next.js detectNextStep 同一状态同一判定；label 与原内联串逐字一致
     const phaseInfo = resolveFlowPhase(st, { designFilled, frFilled, bindingsFilled, bindingsTotal, subDone })
     const phase = phaseInfo.label
+    // 2026-12-25-agent-efficiency-review-fix FR-04：执行/归档相位给执行相规则指针（横幅首进不再含；跨会话恢复由此找回）
+    const phaseRulePointer = (phase.startsWith('②') || phase.startsWith('③'))
+      ? [`   📋 执行相规则（断点②/交付纪律/验收门预告/评审定档/冻结面）：flow approve 输出或首次 flow done 入口按相位渲染；跨会话恢复可重看本面`]
+      : []
+    // 2026-12-25-agent-efficiency-review-fix FR-05：归档相授权态提示（needsApproval 是 spec 相批准信号，不动）
+    if (phase.startsWith('③') && archiveEndAuthorized(st)) phaseRulePointer.push('   📦 已授权（autopilot / user-instruction）：归档后无需结束问询，直接汇报收口结果')
     // 任务心跳（2026-09-29-flow-task-heartbeat + d007-incontext 纠偏）：②执行阶段把「下一个任务」
     // 交给机器指——当场重读 tasks.md（唯一进度源）取第一个未勾行 + 进度。进度推进本身零 CLI
     // （做一件→勾一格→继续下一条，D-007 中间零协议必需交互）；本面是自愿查看/恢复面——用户
@@ -6484,6 +6567,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       `   design 槽：${designFilled ? '✅ 已填' : '⬜ 未填'}｜FR 区：${frFilled ? '✅ 已填' : '⬜ 未填'}｜绑定槽：${bindingsFilled}/${bindingsTotal}`,
       hasTasks ? `   任务勾选：${tasksChecked}/${tasksTotal}` : null,
       ...(heartbeat || []),
+      ...phaseRulePointer,
       `   子步：${subDone.length}/${SUBSTEPS.length}${subDone.length > 0 ? `（${subDone.join('、')}）` : ''}`,
       subLeft.length > 0 ? `   待办：${subLeft.join('、')}` : '',
       ...acceptanceLines,

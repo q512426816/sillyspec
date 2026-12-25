@@ -255,7 +255,8 @@ test('FR-05 黑盒原则在场（task-07）：agents-instruction 模板 / run/pr
   const { readFileSync } = await import('node:fs')
   const files = ['templates/agents-instruction.md', 'src/run/prompt.js', '.claude/skills/sillyspec-flow/SKILL.md', '.claude/skills/sillyspec-continue/SKILL.md', '.claude/skills/sillyspec-resume/SKILL.md', 'assets/command-cards/status.md']
   for (const f of files) {
-    const t = readFileSync(join(ROOT, '..', f), 'utf8')
+    // 2026-12-25-agent-efficiency-review-fix：铁律文案本体迁入 src/output-slim.js（hardRuleLines），prompt.js 渲染时注入——黑盒原则句口径=prompt.js ∪ output-slim.js
+    const t = readFileSync(join(ROOT, '..', f), 'utf8') + (f === 'src/run/prompt.js' ? readFileSync(join(ROOT, '..', 'src/output-slim.js'), 'utf8') : '')
     assert.ok(t.includes('禁止读取 SillySpec 实现源码'), `${f} 含原则句「禁止读取 SillySpec 实现源码」`)
     assert.ok(t.includes('sillyspec help'), `${f} 含 help 依据`)
     assert.ok(t.includes('sillyspec next'), `${f} 含 next 依据`)

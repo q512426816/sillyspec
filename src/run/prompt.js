@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path'
 import { timedAsync } from '../timing.js'
 import { needsUserQuestion, resumeHint } from '../ask-resume.js'
 import { describeReuseRule } from '../verify-reuse.js'
-import { stageOutputHint, readOrderHint } from '../output-slim.js'
+import { stageOutputHint, readOrderHint, hardRuleLines, stageRuleLines } from '../output-slim.js'
 import { runtimeStatePath } from '../runtime-paths.js'
 import { existsSync, readFileSync, mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -2151,20 +2151,14 @@ ${maskVolatileForGuide(guideTemplate)}
   // 每步重复 ~800B 纯耗 context。但【平台写入规则 + 路径规则】是安全关键（防写错目录/绕过 Write），
   // 且依赖 changeName/platformOpts，必须【每步注入】（context 压缩丢失会让 agent 越界写源码）。
   if (stepIndex === firstRenderableIdx) {
+    // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2，复潮 C3 D-002@v1）：铁律分栏——九条硬规则全形态恒在
+    //（问询/精简/路径三行由本处注入运行时判定），阶段相关栏只给该阶段该给的信息（stageRuleLines）。
     console.log(`\n### ⚠️ 铁律`)
-    console.log('- 文档优先：代码产出必须先有对应的设计/规范文档支撑。')
-    console.log('- 聚焦本步骤：只执行本步骤描述的操作并完整做完；自行扩展或跳步会破坏状态机推进，后续步骤再做后续事。')
-    console.log('- 已完成步骤视为只读：需修订用 `sillyspec run <stage> --reopen --from-step N` 回退重做，直接回头改会让进度记录与产物脱节。')
-    console.log('- CLI 子命令以本 prompt 或上一条 --done 输出的字面为准；不确定时停下问用户，猜测命令会让状态机推进到错误位置。')
-    console.log('- 本步骤产物落盘后立即执行 prompt 末尾的 --done：CLI 据此校验产出并推进状态机；不跑则进度永远停在本步。')
-    console.log('- 变更目录改名用 `sillyspec change-rename <旧名> <新名>`：mv/rename 会漏改进度库引用，导致变更失联。')
-    console.log('- 变更产物文档一律用 CLI 骨架命令生成（fourpiece-init / design-init / taskcard / module-impact）——骨架已预填 author/created_at/generated_by 元数据，勿删勿手拼 frontmatter；仅从零手写的补充文档才需手填 author（git 用户名）与 created_at（精确到秒）')
-    console.log('- 执行构建/测试前必须先读 local.yaml，优先使用其中配置的命令、路径和环境变量；未配置时才使用默认值')
-    console.log('- **黑盒使用**：禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。')
-    console.log('- **输出精简与读码顺序**：' + stageOutputHint(null) + ' ' + readOrderHint())
-    console.log('- **验证证据复用**：' + describeReuseRule())
-    console.log('- **问询与恢复**：仅需求不明确/方案取舍/设计审批/风险豁免才询问；已批准任务完成/已授权归档后是否结束/既定计划下一张任务卡/已明确授权下一阶段操作无需询问（已批准任务完成判定：' + (needsUserQuestion('approved-task-done') ? '需询问' : '无需询问') + '）；跨会话恢复跑 ' + resumeHint('<名>') + '（或 sillyspec next）')
-    console.log('- **输出纪律（上下文卫生；R12 对撞实测均轮 134K vs 其他轮 181-234K）**：预计输出超过 ~50 行的命令（pytest / vitest / npm test / uv sync / 全量 JSON 等）一律重定向落盘 `.sillyspec/.runtime/logs/<名>.log 2>&1`，只回看 `tail -n 50` 判断结果；需要细节时 grep 该日志。禁止把命令全量输出读进上下文——长输出逐轮回放是 token 膨胀主源（CLI noAI 步的输出截断同理，勿整段复述）。')
+    const _inquiry = '- **问询与恢复**：仅需求不明确/方案取舍/设计审批/风险豁免才询问；已批准任务完成/已授权归档后是否结束/既定计划下一张任务卡/已明确授权下一阶段操作无需询问（已批准任务完成判定：' + (needsUserQuestion('approved-task-done') ? '需询问' : '无需询问') + '）；跨会话恢复跑 ' + resumeHint(changeName || '<名>') + '（或 sillyspec next）'
+    const _slim = '- **输出精简与读码顺序**：' + stageOutputHint(stageName) + ' ' + readOrderHint()
+    for (const _l of hardRuleLines({ inquiryLine: _inquiry, slimLine: _slim })) console.log(_l)
+    console.log('- **路径规则**：所有变更文件写入变更目录（路径见下方「路径与平台规则」）；平台模式下只能写 spec 根下对应子目录。')
+    for (const _l of stageRuleLines(stageName)) console.log(_l)
   }
   // 平台模式 + 路径规则（安全关键，每步注入；step1+ 起带精简标题，不复述通用铁律）
   if (platformOpts?.specRoot || platformOpts?.runtimeRoot || changeName) {

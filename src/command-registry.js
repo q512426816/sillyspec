@@ -96,6 +96,7 @@ export const COMMAND_HELP = Object.freeze({
   'backfill-reviews': { summary: '补登记既有评审产物', usage: 'sillyspec backfill-reviews --change <名> [--adopt]', example: 'sillyspec backfill-reviews --change 2026-12-24-demo' },
   workspace: { summary: '工作区注册/列表', usage: 'sillyspec workspace <register|list> [...]', example: 'sillyspec workspace list' },
   'scan-fix-leak': { summary: 'scan 修复面（跨仓知识泄漏）', usage: 'sillyspec scan-fix-leak [--dry-run]', example: 'sillyspec scan-fix-leak --dry-run' },
+  'eval-report': { summary: 'Agent 工作流效率评估报告：读会话 JSONL 或 SillyHub 导出 full.json 目录，输出 toolCalls/Token/异常行为/人工复核/交叉验证；无有效输入 verdict=fail exit 2', usage: 'sillyspec eval-report --input <会话日志文件或目录> [--type <类型>] [--baseline <json>] [--source-root <dir>] [--project-root <dir>] [--cross-check <jsonl|dir>] [--json]', example: 'sillyspec eval-report --input <导出目录> --json', codes: ['usage_error'] },
   next: { summary: '状态探测与下一步：输出状态 + 下一步命令 + 依据；--json 含 next_actions / resume_command', usage: 'sillyspec next [--change <名>] [--apply] [--json]', example: 'sillyspec next --change 2026-12-24-demo --json', codes: ['change_not_found', 'ownership_invalid', 'dependency_blocked'] },
   commit: { summary: '提交建议（只建议不执行）', usage: 'sillyspec commit [--change <名>]', example: 'sillyspec commit' },
   'verify-probes': { summary: '探针核验', usage: 'sillyspec verify-probes --change <名>', example: 'sillyspec verify-probes --change 2026-12-24-demo' },

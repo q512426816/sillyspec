@@ -649,3 +649,31 @@ test('P0-2 r3 反例：evaluateVerifyEvidence 逐项对账当前预期计划—�
   assert.equal(evaluateVerifyEvidence({ verifyPlan: { ...vpSnap, items: vpSnap.items.slice(1) }, metaNow: meta }).ok, false, '持久化 expected_items 对账缺失项')
   assert.equal(evaluateVerifyEvidence({ verifyPlan: { items: ev, meta, sufficiency: 'sufficient' }, metaNow: meta }).ok, false, '无预期计划快照不得放行')
 })
+
+// ───────────────────────── 2026-12-25-agent-efficiency-review-fix FR-03：depsHash 入 meta 并入对账（D-005@v2） ─────────────────────────
+
+test('FR-03 bindVerifyEvidenceMeta(depsHash) 写入 meta；compareVerifyEvidenceMeta depsHash 分量：stored 缺席=漂移、在场相等=通过、不等=漂移', async () => {
+  const VP = await import('../src/verify-plan.js')
+  const FS = await import('../src/flow-state.js')
+  const { compareVerifyEvidenceMeta } = FS
+  assert.equal(typeof VP.computeDepsFingerprint, 'function', 'computeDepsFingerprint 导出在场')
+  const m1 = VP.bindVerifyEvidenceMeta({ plan: [], head: 'h', dirtyFaceHash: 'd', anchorHash: 'a', checksConfigHash: 'c', depsHash: 'd1' })
+  assert.equal(m1.depsHash, 'd1', 'depsHash 写入 meta')
+  const m2 = VP.bindVerifyEvidenceMeta({ plan: [], head: 'h', dirtyFaceHash: 'd', anchorHash: 'a', checksConfigHash: 'c', depsHash: 'd1' })
+  assert.equal(compareVerifyEvidenceMeta(m2, m1).valid, true, 'depsHash 相等 → 通过')
+  const old = { ...m1 }; delete old.depsHash
+  const r = compareVerifyEvidenceMeta(m2, old)
+  assert.equal(r.valid, false); assert.ok(r.drift.includes('depsHash'), `stored 缺席=漂移 fail-closed（drift=${JSON.stringify(r.drift)}）`)
+  const m3 = { ...m1, depsHash: 'd2' }
+  assert.equal(compareVerifyEvidenceMeta(m3, m1).valid, false, 'depsHash 不等=漂移')
+  // computeDepsFingerprint：无清单 → 'none'；有清单随内容变化
+  const dir = mkdtempSync(join(tmpdir(), 'deps-'))
+  try {
+    assert.equal(VP.computeDepsFingerprint({ cwd: dir }), 'none', '无依赖清单 → none')
+    writeFileSync(join(dir, 'package.json'), '{"name":"x"}')
+    const f1 = VP.computeDepsFingerprint({ cwd: dir })
+    assert.notEqual(f1, 'none')
+    writeFileSync(join(dir, 'package.json'), '{"name":"y"}')
+    assert.notEqual(VP.computeDepsFingerprint({ cwd: dir }), f1, '清单内容变化 → 指纹变化')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
