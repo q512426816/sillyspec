@@ -507,3 +507,52 @@ test('轻量受管子包他路集成收口死路修复：无旗标阻断（提�
     assert.doesNotMatch(ms.out, /round_delivery_missing/, 'cancelled 轮次被联验轮检查跳过')
   } finally { cleanupRepo(repo) }
 })
+
+// 评审 P1 恢复反例（2026-12-25 快评 finding）：归档搬迁完成但 cancel 前中断的窄窗口——
+// 归档 flow-state 带 skip_apply 标记 + 归档 ownership 仍 delivered + archive/events 未标 done
+// → 重入 flow done 走归档在场恢复分支补做 cancelChildDeliveryRound（幂等）并补标子步 done。
+test('轻量受管子包 --skip-apply 恢复：搬迁后 cancel 前中断 → 重入 flow done 按 skip_apply 标记补做 cancel 并补标 done', async () => {
+  const repo = makeTempRepo('thin-skip-apply-recover-')
+  try {
+    const proposal = {
+      schemaVersion: 1, mode: 'split-proposal',
+      sourceRefs: [{ id: 'A0', text: '评估交付' }],
+      items: [{ id: 'i-a0', sourceRef: 'A0', acceptance: 'A0 独立验收', disposition: 'split-child', targetChildId: 'c-a' }],
+      children: [{ id: 'c-a', dir: `${PREFIX}-child-a`, required: false, responsibility: '评估', acceptanceRefs: ['i-a0'] }],
+      dependencies: [], contracts: [],
+    }
+    const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, proposal })
+    const child = built.childDirs[0]
+    const { cwd, specBase } = repo
+    const bc = cli(cwd, ['master', 'branch', 'create', '--change', PARENT])
+    assert.equal(bc.status, 0, bc.out.slice(-400))
+    const wtDir = join(specBase, '.runtime', 'worktrees', child)
+    mkdirSync(wtDir, { recursive: true })
+    const head = git(cwd, ['rev-parse', 'HEAD'])
+    writeFileSync(join(wtDir, 'meta.json'), JSON.stringify({ changeName: child, branch: `sillyspec/${child}`, worktreePath: wtDir, baseBranch: 'main', baseHash: head, actualBaseHash: head, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: new Date().toISOString() }))
+    const smoke = await prepareThinChildForDone(repo, child)
+    let r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke, '--skip-apply'])
+    assert.equal(r.status, 0, r.out.slice(-800))
+    const archDir = join(specBase, 'changes', 'archive', child)
+    const fsPath = join(archDir, 'flow-state.yaml')
+    // 模拟崩溃窗口状态：archive/events 未标 done（标记在 cancel 之后才写）；ownership 回 delivered（cancel 未执行）
+    const fsText = readFileSync(fsPath, 'utf8')
+    assert.match(fsText, /^(skip_apply|skip-apply): true$/m, 'skip_apply 恢复标记随归档 flow-state 落盘')
+    writeFileSync(fsPath, fsText.replace(/^(\s+)archive: done$/m, '$1archive: pending').replace(/^(\s+)events: done$/m, '$1events: pending'))
+    const ownP = join(archDir, 'master-ownership.json')
+    const ownBack = JSON.parse(readFileSync(ownP, 'utf8'))
+    delete ownBack.cancelledAt; delete ownBack.cancelReason
+    ownBack.roundState = 'delivered'
+    writeFileSync(ownP, JSON.stringify(ownBack, null, 2) + '\n')
+
+    // 重入（不需要再带 --skip-apply：按归档 flow-state 的 skip_apply 标记恢复）
+    r = cli(cwd, ['flow', 'done', '--change', child])
+    assert.equal(r.status, 0, r.out.slice(-800))
+    assert.match(r.out, /补做 --skip-apply 轮次冻结/, '恢复输出应含补做留痕')
+    const own2 = JSON.parse(readFileSync(ownP, 'utf8'))
+    assert.equal(own2.roundState, 'cancelled', '恢复补做 cancel：roundState=cancelled')
+    assert.match(String(own2.cancelReason || ''), /skip-apply/, 'cancel 原因留痕指向 skip-apply')
+    const fsAfter = readFileSync(fsPath, 'utf8')
+    assert.match(fsAfter, /^(\s+)archive: done$/m); assert.match(fsAfter, /^(\s+)events: done$/m)
+  } finally { cleanupRepo(repo) }
+})

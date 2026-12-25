@@ -1585,7 +1585,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
             if (!_routing.readyForApply) console.error(`   轮次未签发/已失效：先完成 run execute --done 由父包签发 deliveryRoundId；禁止 apply 与 cleanup`)
             // 2026-12-25-thin-managed-skip-apply：处方双通道化——轻量跑道（flow-state 在场）用 flow done --skip-apply
             //（cancel 当轮 + 留痕归档）；完整流程保留 run archive 通道。此前轻量跑道跑 run archive 会被轻量跑道门拒（死路实证）。
-            console.error(`   确认无需 apply（轻量跑道: sillyspec flow done --change ${changeName} --skip-apply——轮次终态冻结 cancelled + 留痕归档；完整流程: sillyspec run archive --done --confirm --skip-apply）`)
+            console.error(`   确认无需 apply（轻量跑道: sillyspec flow done --change ${changeName} --skip-apply——轮次终态冻结 cancelled + 留痕归档；完整流程: sillyspec run archive --done --confirm --skip-apply）——⚠️ required 子包慎用：冻结后父包按未交付阻断`)
             process.exit(1)
           }
           console.warn(`⚠️  已按 --skip-apply 跳过受管子包未集成检查（${_routing.childId} → ${_routing.targetBranch?.name}）——留痕归档记录`)
