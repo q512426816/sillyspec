@@ -769,3 +769,73 @@ test('轻量受管子包 v3 终裁恢复 fail-closed：轮次冻结失败 exit 1
     assert.match(readFileSync(fsPath, 'utf8'), /^\s+archive: done$/m)
   } finally { cleanupRepo(repo) }
 })
+
+// ── 2026-12-25-thin-skip-apply-pre-cancelled（FR-01/02/03）：cancel-child 先行处置、再补归档 ──
+// 死路实证（C3 2026-12-21-micro-sample-eval，2026-12-25 实测）：轮次已 cancelled 后 flow done --skip-apply
+// 被归档子步 issueChildDeliveryRound 拒（child_cancelled_terminal 签发失败中止归档），且终写守卫只认 delivered
+// ——上一变更只覆盖「归档时才 cancel」。修复：--skip-apply 对已 cancelled 轮次不重签发直接留痕归档；
+// 守卫仅 archiveCtx.skipApply 显式在场时接受 cancelled（其余路径零放宽）。
+test('轻量受管子包 --skip-apply 先 cancel 后归档：不重签发直接留痕归档，守卫仅旗标下接受 cancelled', async () => {
+  const repo = makeTempRepo('thin-skip-pre-cancel-')
+  try {
+    const proposal = {
+      schemaVersion: 1, mode: 'split-proposal',
+      sourceRefs: [{ id: 'A0', text: '评估交付' }],
+      items: [{ id: 'i-a0', sourceRef: 'A0', acceptance: 'A0 独立验收', disposition: 'split-child', targetChildId: 'c-a' }],
+      children: [{ id: 'c-a', dir: `${PREFIX}-child-a`, required: false, responsibility: '评估', acceptanceRefs: ['i-a0'] }],
+      dependencies: [], contracts: [],
+    }
+    const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, proposal })
+    const child = built.childDirs[0]
+    const { cwd, specBase } = repo
+    const bc = cli(cwd, ['master', 'branch', 'create', '--change', PARENT])
+    assert.equal(bc.status, 0, bc.out.slice(-400))
+    const wtDir = join(specBase, '.runtime', 'worktrees', child)
+    mkdirSync(wtDir, { recursive: true })
+    const head = git(cwd, ['rev-parse', 'HEAD'])
+    writeFileSync(join(wtDir, 'meta.json'), JSON.stringify({ changeName: child, branch: `sillyspec/${child}`, worktreePath: wtDir, baseBranch: 'main', baseHash: head, actualBaseHash: head, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: new Date().toISOString() }))
+    const smoke = await prepareThinChildForDone(repo, child)
+    // 首跑无旗标：归档门阻断（未集成），轮次已签发 delivered
+    let r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke])
+    assert.notEqual(r.status, 0); assert.match(r.out, /尚未集成到/)
+    const ownP = join(specBase, 'changes', child, 'master-ownership.json')
+    const own1 = JSON.parse(readFileSync(ownP, 'utf8'))
+    assert.equal(own1.roundState, 'delivered', '归档门阻断前轮次已签发')
+    // cancel-child 先行处置（真实 CLI）：终态冻结
+    r = cli(cwd, ['master', 'cancel-child', child, '--change', PARENT, '--reason', '他路集成先行冻结（测试）', '--expect-round', own1.deliveryRoundId, '--json'])
+    assert.equal(r.status, 0, r.out.slice(-400))
+    const own2 = JSON.parse(readFileSync(ownP, 'utf8'))
+    assert.equal(own2.roundState, 'cancelled')
+    // 无旗标重入：签发仍拒（零放宽），并新增一行 --skip-apply 处方
+    r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke])
+    assert.equal(r.status, 1, r.out.slice(-600))
+    assert.match(r.out, /child_cancelled_terminal/)
+    assert.match(r.out, /flow done --change \S+ --skip-apply/, '签发被拒须指路 --skip-apply 留痕归档')
+    assert.ok(existsSync(join(specBase, 'changes', child)), '未带旗标不得归档')
+    // 守卫直调负例：archiveCtx 无 skipApply → cancelled 仍拒（其余归档路径零放宽）
+    const srcDir = join(specBase, 'changes', child), destDir = join(specBase, 'changes', 'archive', child)
+    await assert.rejects(
+      () => verifyAndExecuteProtectedArchive({ pm: built.pm, cwd, specBase, changeName: child, srcDir, destDir, archiveCtx: { parentId: PARENT, childId: 'c-a', project: own2.project, deliveryRoundId: own2.deliveryRoundId, lane: 'lightweight' } }),
+      (e) => Array.isArray(e.reasons) && e.reasons.includes('child_round_not_delivered'),
+      '守卫无 skipApply 时仍只认 delivered',
+    )
+    assert.ok(existsSync(srcDir), '守卫拒绝：目录零移动')
+    // --skip-apply：不重签发直接留痕归档；cancel 幂等确认不覆写既有 cancelReason/cancelledAt
+    r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke, '--skip-apply'])
+    assert.equal(r.status, 0, r.out.split('\n').filter((l) => /❌|⛔/.test(l)).slice(0, 8).join(' | ') || r.out.slice(-800))
+    assert.match(r.out, /已终态冻结/, '归档子步须声明不重新签发（沿用既有轮次）')
+    assert.doesNotMatch(r.out, /交付轮次签发：/, '不得签发新轮次')
+    assert.ok(existsSync(destDir), '已归档')
+    const rec = JSON.parse(readFileSync(join(destDir, 'skip-apply.record.json'), 'utf8'))
+    assert.equal(rec.managedChild.childId, 'c-a')
+    assert.equal(rec.managedChild.round, own2.deliveryRoundId, '留痕绑定既有轮次')
+    const own3 = JSON.parse(readFileSync(join(destDir, 'master-ownership.json'), 'utf8'))
+    assert.equal(own3.roundState, 'cancelled')
+    assert.equal(own3.deliveryRoundId, own2.deliveryRoundId, '同一轮次（不重签发）')
+    assert.equal(own3.cancelReason, own2.cancelReason, '幂等确认不覆写原 cancelReason')
+    assert.equal(own3.cancelledAt, own2.cancelledAt, 'cancelledAt 不被刷新')
+    const ms = cli(cwd, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(ms.status, 0, ms.out.slice(-400))
+    assert.doesNotMatch(ms.out, /round_delivery_missing/, 'cancelled 轮次不毒化父包门')
+  } finally { cleanupRepo(repo) }
+})

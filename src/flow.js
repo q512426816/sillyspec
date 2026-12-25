@@ -5577,17 +5577,27 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         }
         try {
           const { issueChildDeliveryRound } = await import('./master-status.js')
-          const round = issueChildDeliveryRound({ childDir: changeDir, specBase, project: _ownDone.project, parentId: _ownDone.parentId, childId: _ownDone.childId })
-          _archiveCtx = { parentId: _ownDone.parentId, childId: _ownDone.childId, project: _ownDone.project, deliveryRoundId: round.deliveryRoundId, roundSeq: round.roundSeq, lane: 'lightweight', reused: Boolean(round.reused) }
-          // T2 2026-12-16-sillyspec-worktree-target-branch D-015@v1：close-trace（change-patch.json）写入早于本签发——
-          // 签发后回填 deliveryRoundId（长期证据机制 D-034③ 的 thin 半边；失败只 warn，不阻断签发/归档）
-          try {
-            const { backfillChangePatchRound } = await import('./flow-parity.js')
-            if (!backfillChangePatchRound(changeDir, round.deliveryRoundId)) console.warn(`   ⚠️ change-patch.json.deliveryRoundId 回填未生效（文件缺失/损坏）——apply --target-branch 的 thin 证据将判 round_unbound`)
-          } catch (e) { console.warn(`   ⚠️ change-patch.json.deliveryRoundId 回填异常：${e.message || e}`) }
-          console.log(`✅ 轻量子包交付轮次签发：${_ownDone.childId} ${round.deliveryRoundId}（roundSeq=${round.roundSeq}${round.reused ? ' 滞留重试复用' : ''}）`)
+          if (skipApply && _ownDone.roundState === 'cancelled' && _ownDone.deliveryRoundId) {
+            // 2026-12-25-thin-skip-apply-pre-cancelled（FR-01）：cancel-child 先行处置、再补归档——轮次已终态
+            // 冻结（cancelled 不可重签发）时按 --skip-apply 直接以既有轮次留痕归档（归档后 cancel 幂等确认）。
+            // 未带旗标不走本分支（下方签发仍被 child_cancelled_terminal 拒——零放宽）。
+            _archiveCtx = { parentId: _ownDone.parentId, childId: _ownDone.childId, project: _ownDone.project, deliveryRoundId: _ownDone.deliveryRoundId, roundSeq: _ownDone.roundSeq, lane: 'lightweight', reused: true, preCancelled: true, skipApply: true }
+            console.log(`♻️ 轻量子包轮次已终态冻结（roundState=cancelled，${_ownDone.childId} ${_ownDone.deliveryRoundId}）——按 --skip-apply 留痕归档，不重新签发`)
+          } else {
+            const round = issueChildDeliveryRound({ childDir: changeDir, specBase, project: _ownDone.project, parentId: _ownDone.parentId, childId: _ownDone.childId })
+            _archiveCtx = { parentId: _ownDone.parentId, childId: _ownDone.childId, project: _ownDone.project, deliveryRoundId: round.deliveryRoundId, roundSeq: round.roundSeq, lane: 'lightweight', reused: Boolean(round.reused), skipApply: Boolean(skipApply) }
+            // T2 2026-12-16-sillyspec-worktree-target-branch D-015@v1：close-trace（change-patch.json）写入早于本签发——
+            // 签发后回填 deliveryRoundId（长期证据机制 D-034③ 的 thin 半边；失败只 warn，不阻断签发/归档）
+            try {
+              const { backfillChangePatchRound } = await import('./flow-parity.js')
+              if (!backfillChangePatchRound(changeDir, round.deliveryRoundId)) console.warn(`   ⚠️ change-patch.json.deliveryRoundId 回填未生效（文件缺失/损坏）——apply --target-branch 的 thin 证据将判 round_unbound`)
+            } catch (e) { console.warn(`   ⚠️ change-patch.json.deliveryRoundId 回填异常：${e.message || e}`) }
+            console.log(`✅ 轻量子包交付轮次签发：${_ownDone.childId} ${round.deliveryRoundId}（roundSeq=${round.roundSeq}${round.reused ? ' 滞留重试复用' : ''}）`)
+          }
         } catch (e) {
           console.error(`❌ 轻量子包交付轮次签发失败（${e.code || e.message}）：${e.message || e}——签发失败中止归档，不得带未签发归属文件移入 archive/`)
+          // 2026-12-25-thin-skip-apply-pre-cancelled：轮次已 cancelled 的死路口指路（签发对终态恒拒，留痕归档走旗标）
+          if (e && e.code === 'child_cancelled_terminal') console.error(`   轮次已终态冻结（cancelled 不可重签发）——确认留痕归档请带旗标：sillyspec flow done --change ${change} --skip-apply（不重签发，归档后 cancel 幂等确认）`)
           reportMidFail('archive')
           process.exit(1)
         }
@@ -5629,7 +5639,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           reportMidFail('archive')
           process.exit(1)
         }
-        console.log(`✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 已终态冻结（roundState=cancelled，不毒化父包联验/合并门）`)
+        console.log(_archiveCtx.preCancelled
+          ? `✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 此前已终态冻结（幂等确认，cancelReason 不覆写；不毒化父包联验/合并门）`
+          : `✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 已终态冻结（roundState=cancelled，不毒化父包联验/合并门）`)
       } catch (e) {
         console.error(`❌ 轻量子包 --skip-apply 轮次冻结异常（${e.code || e.message}）：${e.message || e}——归档已落盘但轮次未冻结，请人工处置`)
         reportMidFail('archive')

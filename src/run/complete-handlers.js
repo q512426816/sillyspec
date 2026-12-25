@@ -1378,7 +1378,11 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
           if (e instanceof ArchiveGuardError) throw e
           throw new ArchiveGuardError(['ownership_parent_unverified'], `父包侧核验异常（${e && e.code ? e.code : e.message}）——fail-closed 禁止归档`)
         }
-        if (curOwn.roundState !== 'delivered' || !curOwn.deliveryRoundId) throw new ArchiveGuardError(['child_round_not_delivered'], `子包 ${own.childId} 尚未签发有效 deliveryRoundId（roundState=${curOwn.roundState}）——禁止归档`)
+        // 2026-12-25-thin-skip-apply-pre-cancelled（FR-02）：--skip-apply 显式留痕归档接受已终态冻结（cancelled）的轮次
+        //（cancel-child 先行处置、再补归档形态）；archiveCtx.skipApply 缺省/false 时仍只认 delivered——pending/invalidated 一律拒。
+        const _roundArchivable = curOwn.roundState === 'delivered'
+          || (Boolean(archiveCtx && archiveCtx.skipApply === true) && curOwn.roundState === 'cancelled')
+        if (!_roundArchivable || !curOwn.deliveryRoundId) throw new ArchiveGuardError(['child_round_not_delivered'], `子包 ${own.childId} 尚未签发有效 deliveryRoundId（roundState=${curOwn.roundState}）——禁止归档`)
         if (archiveCtx && archiveCtx.deliveryRoundId && archiveCtx.deliveryRoundId !== curOwn.deliveryRoundId) throw new ArchiveGuardError(['child_round_mismatch'], `归档上下文 deliveryRoundId=${archiveCtx.deliveryRoundId} ≠ 归属记录 ${curOwn.deliveryRoundId}`)
         if (archiveCtx && archiveCtx.parentId && archiveCtx.parentId !== curOwn.parentId) throw new ArchiveGuardError(['ownership_mismatch'], '归档上下文 parentId 与归属记录不一致')
         // 路径身份按真实完成事实（Wave 7 对抗审查 P2-D：与 inspectChild 同源——flow-state 残留不改 run 路径身份，终写守卫不得按「flow-state 在场」放行完整子包）；
