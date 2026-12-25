@@ -57,12 +57,20 @@
    用户授权了却没带 --micro 时 CLI 会在 flow start 处提示——按提示改用 micro 重跑，不要忽略。
 ```
 
+## 新文案（替换「三、micro 极简变更」末行「走偏红旗」）
+
+> 2026-12-25 实测（Mac mini 会话 77676706）：档案「走偏红旗」行仍写「跑 flow approve」为走偏，但 auto 选 `--micro` 须经 `flow approve` 由用户单击确认——自相矛盾；且实测 agent 未问用户即在写完提交后自跑 `flow approve` 自批。整行替换为：
+
+```
+- 走偏红旗（出现即回到对应节的路径）：micro 立项后补写 requirements/design、手工 task tick；auto 选 --micro 未经用户确认就自行跑 flow approve（agent 自批）或带 --authorized；用户显式 --authorized 零点击路径再跑 flow approve；为搞清参数读 CLI 源码；手工跑完与 --verify 相同的测试再收口；归档后再问「是否结束」（已授权免问）。
+```
+
 ## 替换与验证步骤（摘要）
 
 1. 按 `multi-agent-platform/docs/agent-profile-sillyspec-express-system-prompt.md` 第三节步骤 1 导出生产库当前原文备份；
-2. 将原文中「一、定级与选道」整段替换为上方新文案、「三、micro 极简变更」的「1. 立项」段替换为上方第三节新文案（其余段落逐字保留，不改动）；
+2. 将原文中「一、定级与选道」整段替换为上方新文案、「三、micro 极简变更」的「1. 立项」段替换为上方第三节新文案、「走偏红旗」行整行替换为上方新文案（其余段落逐字保留，不改动）；
 3. 用带 `version` / `updated_at` 漂移校验的 UPDATE 写回并 `RETURNING version, length(system_prompt)`；
 4. 回读 `SELECT` 与定稿逐字 diff 核对；
-5. 用该档案**新建**一个会话发一条消息，查 `agent_run_logs.channel='session_header'` 的 `systemPrompt` 含新段关键字（如 `route-basis` / `智能选道默认开启` / `--authorized 与 --route-basis 互斥`），且不含旧句「一律走 --no-review」形态的唯一开关表述。
+5. 用该档案**新建**一个会话发一条消息，查 `agent_run_logs.channel='session_header'` 的 `systemPrompt` 含新段关键字（如 `route-basis` / `智能选道默认开启` / `--authorized 与 --route-basis 互斥` / `未经用户确认就自行跑 flow approve`），且不含旧句「一律走 --no-review」形态的唯一开关表述与旧「走偏红旗」全文。
 
 > 注：已有会话不受影响（resume 重新注入创建时快照）；档案每轮注入占 system prompt，扩写前评估长度。

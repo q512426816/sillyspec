@@ -167,3 +167,4 @@
 | 2026-12-25 | 2026-12-25-workspace-bootstrap-consistency | 统一工作区配置解析并修初始化帮助与脱敏；新工作区首个变更 flow start 报 local.ya… |
 | 2026-12-25 | 2026-12-25-intelligent-change-routing | 用户提案新增 intelligent-change-routing 专项：当前选道规则禁止 AI 自… |
 | 2026-12-25 | 2026-12-25-routing-auth-flag-guard | 路由授权参数互斥守卫与档案第三节修正；实测会话中 agent 同时传 --authorized 与 … |
+| 2026-12-25 | 2026-12-25-micro-approve-channel-attest | 修复 micro 分支 approve 通道留痕与档案红旗文案矛盾；Mac mini 会话实测：au… |

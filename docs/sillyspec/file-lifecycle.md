@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-05-31 11:00:00
-updated_at: 2026-12-25（2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
+updated_at: 2026-12-25（2026-12-25-micro-approve-channel-attest：micro approve 通道三态留痕 unattested/agent-self/user-confirmed；前序 2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
 ---
 
 # SillySpec 文件生命周期
@@ -489,7 +489,7 @@ execute --done 批量完成（2026-07-28，`run/complete.js`）
 ## micro 极简变更协议（2026-12-21-micro-spec-core）
 
 - 入口：`flow start --micro`（`mode: micro` + `micro_anchor` 结构化声明权威源 + draft-ledger `schemaVersion: 4`）；只起草唯一工作文档 `tasks.md`（标题 / 范围 / 做法 / 风险 / 验收 / 任务行），**不生成** proposal.md / requirements.md / design.md（归档不补三件）。
-- 审批：`--authorized` ∧ `--micro` → `spec_approved: true` + `approval.channel: user-instruction` 零点击；否则 `flow approve --user-confirmed`（`approval.channel: confirm`，封闭集 `spec_approved_channel` 不扩值）；`spec_baseline` 为对象 `{ kind: 'micro', tasks_head_sha256, anchor_sha256, recorded_at, recorded_by, source }`（无 blocks）。
+- 审批：`--authorized` ∧ `--micro` → `spec_approved: true` + `approval.channel: user-instruction` 零点击；否则 `flow approve`（`approval.channel: confirm`；`spec_approved_channel` 按显式 attest 通道：`--user-confirmed` → user-confirmed、`--self-approved` → agent-self、无 flag → unattested 并警示；有 flag 时写 `spec_attested_by`）；`spec_baseline` 为对象 `{ kind: 'micro', tasks_head_sha256, anchor_sha256, recorded_at, recorded_by, source }`（无 blocks）。
 - 收口：`flow done` micro 固定序（充分性预判 → 统一验证计划执行 → 证据与 `verify_plan.meta` 四元组先写 flow-state → 自动翻格 `auto_ticked: true` + `autopilot_ticked` → 后置完成态校验共享谓词 `isMicroAutoTicked`）；close-receipt 五节（需求 / 变更 / 验证 / 风险 / 交付）+ 验证证据表 + 子步计时；`task tick` 对 micro 拒绝；`redraftMissingArtifacts` 对代别 4 no-op。
 - 验证：`src/verify-plan.js` 三源（inferred 经 runner 适配器 × local.yaml `checks` named × `--verify` ad-hoc）单通道执行；archive 首步门 checks 非空接入、指纹并入 checks 段；充分性硬门仅 micro。
 - 升档：冻结 diff 命中风险信号（±行内容 / 完整清单路径 / 测试文件 / 越界 / patch unavailable）→ `escalated_from_micro`、删 `mode`、清 `spec_approved`、ledger 4→3 并补 v3 骨架；补 design 四节后重新 `flow approve`。

@@ -1455,3 +1455,12 @@ supersedes：D-006@v1
 理由：落选：需改 index.js 全部命令出口写侧车（触碰退出码/返回契约回归面），侧车仅覆盖新版 CLI 会话、对历史平台导出无增益（C2/C4 仍需 A 的适配器），并发多进程写侧车新增故障面。
 否决理由：改动面扩到全命令出口且回归风险高，而对历史导出评估零增益
 复潮条件：平台把结构化行为事件作为导出原生字段（或 CLI 侧车成为平台原生能力）且退出码契约有 e2e 全覆盖时
+
+## D-cli-entry-126@v1 2026-12-25-micro-approve-channel-attest——Mac mini 会话 77676706（2026-12-25 07:48–07:52 UTC）实测：auto 选 micro（`--route-basis`）
+状态：implemented
+变更：2026-12-25-micro-approve-channel-attest
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-25-micro-approve-channel-attest/design.md
+文件：docs/sillyspec/agent-profile-intelligent-routing.md, docs/sillyspec/file-lifecycle.md, src/flow.js, test/flow-micro-protocol.test.mjs, test/intelligent-routing.test.mjs
+最近确认：4d950b1534f2f9a9858257476670b75aaf6e6bac
+理由：Mac mini 会话 77676706（2026-12-25 07:48–07:52 UTC）实测：auto 选 micro（`--route-basis`）后，agent 在写完并提交 README 后才自行执行 `sillyspec flow approve --change …`（无任何通道 flag、无 AskUserQuestion 问用户）。`src/flow.js` `cmdFlowApprove` 的 micro 分支不看 `channelFlag`，恒写 `spec_approved_channel: 'user-confirmed'`、`approval.channel: 'confirm'` 并打印「通道：confirm」，留痕看上去像用户已确认——auto micro 的「须经 flow approve 由用户单击确认」实际无机器约束，agent 自批会被记成用户确认。另平台档案「走偏红旗」行仍把「跑 flow approve」列为走偏，与同一档案「auto 选 micro 仍须 flow approve 由用户单击确认」自相矛盾。 修法两处： ① `src/flow.js` micro 分支对齐普通轻量分支的 attest 三态：`--user-confirmed` → `spec_approved_channel='user-confirmed'`、`spec_attested_by=approvedBy`；`--self-approved` → `'agent-self'`、`spec_attested_by=approvedBy` + 自批警示与 `flow reject` 撤销指引；无 flag → `'unattested'`、`spec_attested_by=null` + 未声明通道警示（仍照常批准，不破坏既有无 flag 调用）。`approval.channel` 保持 `'confirm'`（`archiveEndAuthorized` 只认 `user-instruction`，语义零变化）；两 flag 互斥沿用命令层既有 exit 2。同步更新 src/flow.js 注释与 `docs/sillyspec/file-lifecycle.md` 审批行。 ② `docs/sillyspec/agent-profile-intelligent-routing.md` 增加「走偏红旗」行修正文案（auto micro 未经用户确认自行 flow approve / 带 --authorized 才是红旗；用户显式 --authorized 零点击路径不跑 flow approve；其余原句保留），按该文档步骤更新生产库档案 v9→v10 并新建会话核验 session_header（ops 动作，不在本仓交付面）。

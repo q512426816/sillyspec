@@ -176,8 +176,11 @@ test('auto micro 未 approve 时 spec_approved 为假且 flow approve 后为真'
 
     const r2 = cli(cwd, ['flow', 'approve', '--change', change])
     assert.equal(r2.status, 0, `flow approve 失败: ${r2.stdout}\n${r2.stderr}`)
+    assert.match(r2.stderr, /未带 attest 通道/, '无 flag approve 输出警示')
     const st2 = stateOf(cwd, change)
     assert.equal(st2?.spec_approved, true, 'flow approve 后 spec_approved 为真')
+    assert.equal(st2?.spec_approved_channel, 'unattested', '无 flag micro approve 记 unattested（不再恒记 user-confirmed）')
+    assert.equal(st2?.approval?.channel, 'confirm', 'approval.channel 保持 confirm')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
@@ -262,4 +265,11 @@ test('档案建议文档含第三节双路径替换文案', () => {
   assert.match(doc, /flow approve/, '含自动选道须 flow approve 单击确认')
   assert.match(doc, /用户显式授权/, '含用户显式授权路径')
   assert.match(doc, /智能选道自动选择/, '含自动选道路径')
+})
+
+test('档案建议文档含走偏红旗修正文案', () => {
+  const doc = readFileSync(join(ROOT, 'docs/sillyspec/agent-profile-intelligent-routing.md'), 'utf8')
+  assert.match(doc, /走偏红旗/, '含走偏红旗替换段')
+  assert.match(doc, /未经用户确认就自行跑 flow approve/, '明确 auto micro 自批为红旗')
+  assert.match(doc, /用户显式 --authorized 零点击路径再跑 flow approve/, '显式 --authorized 路径不跑 flow approve')
 })

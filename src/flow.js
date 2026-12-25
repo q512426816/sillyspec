@@ -5812,7 +5812,8 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     process.exit(2)
   }
   // micro 审批分支（2026-12-21-micro-spec-core D-027@v1）：无 design.md——不读该文件，以 tasks.md +
-  // micro_anchor 写对象基线；记 approval.channel=confirm，封闭集 spec_approved_channel 不扩值（恒 user-confirmed）。
+  // micro_anchor 写对象基线；记 approval.channel=confirm；spec_approved_channel 按显式 attest 通道留痕
+  // （2026-12-25-micro-approve-channel-attest：--user-confirmed / --self-approved / 无 flag=unattested+警示，不再恒记 user-confirmed）。
   if (st.mode === 'micro') {
     let approvedBy = by
     if (!approvedBy) {
@@ -5830,17 +5831,29 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     const tasksMd = readFileSync(tasksPath, 'utf8')
     const { buildMicroSpecBaseline } = await import('./flow-micro.js')
     const baseline = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: approvedBy, source: 'approve' })
+    const channel = channelFlag === 'user-confirmed' ? 'user-confirmed'
+      : channelFlag === 'self-approved' ? 'agent-self' : 'unattested'
     const patch = {
       spec_approved: true, spec_approved_at: at, spec_approved_by: approvedBy,
-      spec_approved_channel: 'user-confirmed',
+      spec_approved_channel: channel,
       spec_baseline: baseline,
       spec_baseline_drift: false,
       approval: { channel: 'confirm', by: approvedBy, at },
     }
+    if (channelFlag) patch.spec_attested_by = approvedBy
+    else patch.spec_attested_by = null
     if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
     writeFlowState(changeDir, patch)
+    const chLabel = channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
+      : channelFlag === 'self-approved' ? 'agent-self（agent 自批如实声明）' : 'unattested（未声明通道）'
     console.log(`✅ spec 断点已批准（micro · change=${change}）`)
-    console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：confirm（approval.channel；封闭集 spec_approved_channel=user-confirmed）`)
+    console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：${chLabel}（approval.channel=confirm）`)
+    if (!channelFlag) {
+      console.warn(`⚠️ 本次批准未带 attest 通道（--user-confirmed / --self-approved）——按 unattested 留痕，评审/审计无法区分用户确认与 agent 自批。`)
+    }
+    if (channelFlag === 'self-approved') {
+      console.warn(`⚠️ agent 自批留痕：如用户实际未确认，请撤销——sillyspec flow reject --change ${change} --reason <理由>`)
+    }
     return
   }
   // 批准前文档完整性校验（2026-10-19-approve-gate-tick-nudge FR-01/02）：批准=有内容的机器

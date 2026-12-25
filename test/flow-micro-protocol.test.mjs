@@ -130,6 +130,63 @@ test('审批口径 A：--authorized 零点击（channel user-instruction）；�
   }
 })
 
+test('micro approve 通道 attest：三态留痕与警示', () => {
+  const { cwd } = makeRepo()
+  const readSt = (change) => yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+  try {
+    // ① 无 flag → unattested + spec_attested_by null + 警示，approval.channel 仍 confirm
+    const c1 = '2026-09-01-micro-chan1'
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', c1, '--input', INPUT_OK]).status, 0)
+    const a1 = cli(cwd, ['flow', 'approve', '--change', c1])
+    assert.equal(a1.status, 0, `无 flag approve 应成功：${a1.stdout}\n${a1.stderr}`)
+    assert.match(a1.stderr, /未带 attest 通道/)
+    assert.match(a1.stderr, /unattested/)
+    const s1 = readSt(c1)
+    assert.equal(s1.spec_approved, true)
+    assert.equal(s1.spec_approved_channel, 'unattested')
+    assert.equal(s1.spec_attested_by, null)
+    assert.equal(s1.approval?.channel, 'confirm')
+
+    // ② --self-approved → agent-self + 自批警示 + 撤销指引
+    const c2 = '2026-09-01-micro-chan2'
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', c2, '--input', INPUT_OK]).status, 0)
+    const a2 = cli(cwd, ['flow', 'approve', '--change', c2, '--self-approved'])
+    assert.equal(a2.status, 0, `--self-approved approve 应成功：${a2.stdout}\n${a2.stderr}`)
+    assert.match(a2.stderr, /agent 自批留痕/)
+    assert.match(a2.stderr, /flow reject/)
+    const s2 = readSt(c2)
+    assert.equal(s2.spec_approved_channel, 'agent-self')
+    assert.ok(s2.spec_attested_by, '有通道写 spec_attested_by')
+    assert.equal(s2.approval?.channel, 'confirm')
+
+    // ③ --user-confirmed → user-confirmed + attested_by，无未声明通道警示
+    const c3 = '2026-09-01-micro-chan3'
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', c3, '--input', INPUT_OK]).status, 0)
+    const a3 = cli(cwd, ['flow', 'approve', '--change', c3, '--user-confirmed'])
+    assert.equal(a3.status, 0, `--user-confirmed approve 应成功：${a3.stdout}\n${a3.stderr}`)
+    assert.doesNotMatch(a3.stderr, /未带 attest 通道/)
+    const s3 = readSt(c3)
+    assert.equal(s3.spec_approved_channel, 'user-confirmed')
+    assert.ok(s3.spec_attested_by, '有通道写 spec_attested_by')
+    assert.equal(s3.approval?.channel, 'confirm')
+
+    // ④ 同日既有 user-confirmed 后再无 flag 批准 → unattested 且清空 spec_attested_by
+    const a4 = cli(cwd, ['flow', 'approve', '--change', c3])
+    assert.equal(a4.status, 0)
+    const s4 = readSt(c3)
+    assert.equal(s4.spec_approved_channel, 'unattested')
+    assert.equal(s4.spec_attested_by, null)
+
+    // ⑤ 双 flag 互斥 exit 2 且不改状态
+    const both = cli(cwd, ['flow', 'approve', '--change', c2, '--user-confirmed', '--self-approved'])
+    assert.equal(both.status, 2, '双 flag 互斥 exit 2')
+    assert.match(both.stderr, /互斥/)
+    assert.equal(readSt(c2).spec_approved_channel, 'agent-self', '互斥拒绝不改既有状态')
+  } finally {
+    cleanup(cwd)
+  }
+})
+
 test('re-entry start 不补三件（redraft 代别 4 no-op）；verifyFlowDrafts 对 schemaVersion 4 分派 verifyMicro', () => {
   const { cwd } = makeRepo()
   try {

@@ -14958,3 +14958,60 @@ superseded_by：FR-cli-entry-801
 - 场景：反例先行 — Given P0-1/P0-2/P0-3/P1-1/P1-2 五项；When 实现；Then 每项对应测试在修复前失败、修复后通过，并由非实现者子代理重放复核留痕
 全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-06
 最近确认：80fe94ec
+
+## FR-cli-entry-816 cmdFlowApprove micro 分支按显式通道留痕：--user-confirmed → spec_approved_channel=user-confirmed 且 spec_attested_by=批准人；--self-approved → agent-self + 撤销警示；无 flag → unattested + 警示（不再恒记 user-confirmed）；approval.channel 保持 confirm
+变更：2026-12-25-micro-approve-channel-attest
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-micro-approve-channel-attest/requirements.md#FR-01
+最近确认：4d950b1534f2f9a9858257476670b75aaf6e6bac
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-micro-approve-channel-attest:flow:测试绑定FR-01
+  tests: test/flow-micro-protocol.test.mjs「micro approve 通道 attest：三态留痕与警示」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-micro-approve-channel-attest
+  status: active
+
+## FR-cli-entry-817 新增/更新测试覆盖 micro approve 三通道与互斥，既有 micro 流程测试通过
+变更：2026-12-25-micro-approve-channel-attest
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-micro-approve-channel-attest/requirements.md#FR-02
+最近确认：4d950b1534f2f9a9858257476670b75aaf6e6bac
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-micro-approve-channel-attest:flow:测试绑定FR-02
+  tests: test/flow-micro-protocol.test.mjs「micro approve 通道 attest：三态留痕与警示」 | test/intelligent-routing.test.mjs「auto micro 未 approve 时 spec_approved 为假且 flow approve 后为真」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-micro-approve-channel-attest
+  status: active
+
+## FR-cli-entry-818 docs/sillyspec/agent-profile-intelligent-routing.md 补充「走偏红旗」行修正文案（auto micro 未经用户确认自批为红旗；显式 --authorized 路径无需 flow approve）
+变更：2026-12-25-micro-approve-channel-attest
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-micro-approve-channel-attest/requirements.md#FR-03
+最近确认：4d950b1534f2f9a9858257476670b75aaf6e6bac
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-micro-approve-channel-attest:flow:测试绑定FR-03
+  tests: test/intelligent-routing.test.mjs「档案建议文档含走偏红旗修正文案」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-micro-approve-channel-attest
+  status: active
