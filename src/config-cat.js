@@ -22,6 +22,7 @@ import { sep } from 'path'
 import { existsSync } from 'fs'
 import { join, resolve, dirname } from 'path'
 import { gitQuiet } from './git-helper.js'
+import { flatKeys } from './config-schema.js'
 
 /**
  * 解析真实 local.yaml 路径。
@@ -78,6 +79,32 @@ export function resolveLocalYaml(dir, opts = {}) {
     source: hit ? hit.source : null,
     searched: candidates.slice(0, 6).map(c => c.path),
   }
+}
+
+/**
+ * 按 config-schema 的 secret 标记对 local.yaml 文本行级打码（`sillyspec config cat` 输出用）：
+ * secret 键（如 platform.token / mcp.token / platform.url / mcp.url）的值替换为 "***"，
+ * 保留键名、缩进、注释与其它行——防凭据经 config cat 输出流入会话导出（2026-12-25 实测）。
+ * 行级解析只认两段式「顶格段名 + 缩进键」，不引入新依赖；secret 键集合由 schema 驱动。
+ */
+export function redactLocalYaml(text) {
+  if (typeof text !== 'string' || text.length === 0) return text
+  const secretPaths = new Set(flatKeys().filter((k) => k.secret === true).map((k) => k.path))
+  if (secretPaths.size === 0) return text
+  let section = null
+  return text.split('\n').map((rawLine) => {
+    const cr = rawLine.endsWith('\r') ? '\r' : ''
+    const line = cr ? rawLine.slice(0, -1) : rawLine
+    const sec = /^([A-Za-z0-9_-]+)\s*:\s*(?:#.*)?\s*$/.exec(line)
+    if (sec) { section = sec[1]; return rawLine }
+    if (/^\S/.test(line)) { section = null; return rawLine }
+    const kv = /^(\s+)([A-Za-z0-9_-]+)\s*:(\s*)(.*)$/.exec(line)
+    if (!kv) return rawLine
+    const [, indent, key] = kv
+    const path = section ? `${section}.${key}` : key
+    if (!secretPaths.has(path)) return rawLine
+    return `${indent}${key}: "***"${cr}`
+  }).join('\n')
 }
 
 /**

@@ -28,6 +28,7 @@ import { collectModuleMaps, normalizeMapPath } from './module-resolve.js'
 import { computeDocsDebt } from './docs-debt.js'
 import { anchorBackfillCandidate } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
+import { resolveLocalYaml } from './config-cat.js'
 import { readGitStatusZ, readGitNameOnlyZ } from './git-helper.js'
 import { withReceipt } from './write-claims.js'
 import { computeOwnershipDigest, ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy } from './change-ownership.js'
@@ -809,10 +810,19 @@ export function deliveryFaceAnchoredAfter({ cwd, change, anchorSha, changesDirPr
  * dirty_gate_ignore 读取（2026-10-23-dirty-gate-ignore，module_gate_ignore/readFlowConfig
  * 同款逐键正则防线）：local.yaml 单行逗号串（目录/文件前缀，posix），列表块形态不支持。
  * 三态 fail-soft——未配置/键值非法/local.yaml 不可读 → 空清单（dirty 门行为与现状逐字一致）。
+ * 定位：传 cwd 时与 `config cat` 同候选链（spec 根 → cwd 祖先链 → git common-dir，2026-12-25
+ * 新工作区实测统一），未命中/异常回落 join(specBase,'local.yaml')；不传 cwd 保持原口径。
  */
-export function readDirtyGateIgnore(specBase) {
+export function readDirtyGateIgnore(specBase, cwd = null) {
   try {
-    const raw = readFileSync(join(specBase, 'local.yaml'), 'utf8')
+    let p = join(specBase, 'local.yaml')
+    if (cwd) {
+      try {
+        const hit = resolveLocalYaml(cwd, { specBase })
+        if (hit.exists && hit.path) p = hit.path
+      } catch { /* 候选链异常 → 回落 specBase 原路径 */ }
+    }
+    const raw = readFileSync(p, 'utf8')
     const m = raw.match(/^\s*dirty_gate_ignore\s*:\s*(.+)$/m)
     if (!m) return []
     return m[1].split(',').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
@@ -866,7 +876,7 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
   // 已知残渣前缀剔除（2026-10-23-dirty-gate-ignore，单一源）：仓主显式声明的残渣面
   // （quicklog/、测试夹具运行库等）不进 dirty 冻结缺口——剔除进 dirtyIgnored 随返回值
   // 留证（权威门打 ℹ️ 留痕行）；预检（flow-preflight.js）经本函数自动同源继承。
-  const ignorePrefixes = readDirtyGateIgnore(specBase)
+  const ignorePrefixes = readDirtyGateIgnore(specBase, cwd)
   const dirtyIgnored = ignorePrefixes.length > 0 ? dirty.filter((f) => ignorePrefixes.some((pfx) => f.startsWith(pfx))) : []
   if (dirtyIgnored.length > 0) dirty = dirty.filter((f) => !dirtyIgnored.includes(f))
   // ownership 分流（2026-12-18-shared-repo-change-ownership task-04 / FR-06）：面内按快照细分 own / ambiguous /

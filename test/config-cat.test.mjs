@@ -126,7 +126,8 @@ try {
     const r = runCli(['cat'], main)
     assert(r.code === 0, `主仓 config cat 退出 0（实际 ${r.code}）`)
     assert(r.out.includes(join(main, '.sillyspec', 'local.yaml')), 'cat 输出真实路径')
-    assert(r.out.includes('http://hub.local'), 'cat 输出文件内容')
+    assert(r.out.includes('"***"'), 'cat 输出 secret 键（mcp.url/mcp.token）已打码')
+    assert(!r.out.includes('http://hub.local'), 'cat 输出不出现明文 secret 值')
   }
   {
     // 2026-10-20-cli-worktree-cwd-anchor 改钉：worktree cwd 由 exit 2 硬拦改为锚定主仓根执行
@@ -144,7 +145,8 @@ try {
     let parsed = null
     try { parsed = JSON.parse(r.out) } catch {}
     assert(parsed !== null && parsed.exists === true, 'cat --json 输出合法 JSON 且 exists=true')
-    assert(parsed !== null && String(parsed.content || '').includes('secret'), 'cat --json 含 content')
+    assert(parsed !== null && String(parsed.content || '').includes('"***"'), 'cat --json content 含 content 且 secret 已打码')
+    assert(parsed !== null && !String(parsed.content || '').includes('http://hub.local'), 'cat --json content 不出现明文 secret 值')
   }
   {
     const empty = join(base, 'empty')

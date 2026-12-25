@@ -38,6 +38,7 @@ import { scopeTelemetryRefs } from './knowledge-graph.js'
 import { isRecallRelevant, isRecallRelevantScored } from './knowledge-match.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { readDocTrackingFromRepo } from './config-schema.js'
+import { resolveLocalYaml } from './config-cat.js'
 // 变更身份行单一来源（2026-11-15-change-key-visibility）：新建横幅与 adopt 收编两处接线
 import { renderChangeIdentityLine } from './change-identity.js'
 import { resolveRuntimeRoot, triggerSync, triggerSyncTerminalStrict, assertDatedChangeName } from './run/shared.js'
@@ -210,12 +211,32 @@ function specApprovalValid(st) {
   return s.spec_approved === true
 }
 
+/** flow 侧 local.yaml 定位单一源：与 `config cat`（src/config-cat.js resolveLocalYaml）同候选链
+ * （spec 根 → cwd 祖先链 → git common-dir）。2026-12-25 新工作区实测：平台 pointer 的 specRoot
+ * 尚无 local.yaml 而仓内 `.sillyspec/local.yaml` 在场时，只直读 specBase 会误报「local.yaml
+ * 不存在」拒启（config cat 却能读到）。传了 cwd 才走候选链，未命中/异常回落 specBase 原路径
+ * （不传 cwd 的直调保持原口径，存量行为零变化）。 */
+function resolveFlowLocalYamlPath(specBase, cwd = null) {
+  if (cwd) {
+    try {
+      const hit = resolveLocalYaml(cwd, { specBase })
+      if (hit.exists && hit.path) return hit.path
+    } catch { /* 候选链异常 → 回落原口径 */ }
+  }
+  return join(specBase, 'local.yaml')
+}
+
+/** 读 flow 侧 local.yaml 文本（同 resolveFlowLocalYamlPath 口径；缺席/读失败返回空串）。 */
+function readFlowLocalYamlText(specBase, cwd = null) {
+  try { return readFileSync(resolveFlowLocalYamlPath(specBase, cwd), 'utf8') } catch { return '' }
+}
+
 /** 读 local.yaml 的 flow 配置（缺省 thin——2026-09-25-thin-default-flip 翻转：入口归一，
  * D-010@v2 实验通道定位由轻量变更加固件（设计记录/测试绑定/patch 留档/预段收编）的数据推翻；
  * 显式 mode: legacy 的仓维持旧道。文本级读同既有习惯）。 */
-export function readFlowConfig(specBase) {
+export function readFlowConfig(specBase, cwd = null) {
   try {
-    const raw = readFileSync(join(specBase, 'local.yaml'), 'utf8')
+    const raw = readFileSync(resolveFlowLocalYamlPath(specBase, cwd), 'utf8')
     const m = raw.match(/^\s*mode\s*:\s*(thin|legacy)\s*$/m)
     let mode = m ? m[1] : 'thin'
     if (/^flow\s*:\s*(thin|legacy)\s*$/m.test(raw)) mode = raw.match(/^flow\s*:\s*(thin|legacy)\s*$/m)[1]
@@ -409,10 +430,10 @@ async function currentReviewPolicy({ changeDir, st, change, specBase, cwd }) {
   let turbo = st?.turbo === true && st?.tier !== 'thick'
   if (!turbo && st?.tier !== 'thick') {
     try {
-      if (readFlowConfig(specBase).turboDocsAuto === true) {
+      if (readFlowConfig(specBase, cwd).turboDocsAuto === true) {
         const { readDirtyGateIgnore } = await import('./flow-parity.js')
         const { CODE_PATH_SEGMENT_RE, CODE_EXTENSION_RE } = await import('./run/quick-audit.js')
-        const ignorePfx = readDirtyGateIgnore(specBase)
+        const ignorePfx = readDirtyGateIgnore(specBase, cwd)
         const face = (changedFilesSinceBaseline(cwd, st?.baseline_commit) || []).filter((f) => !ignorePfx.some((p) => f.startsWith(p)))
         const docsOnly = face.length > 0 && !face.some((f) => CODE_PATH_SEGMENT_RE.test(f) || CODE_EXTENSION_RE.test(f))
         if (docsOnly) turbo = true
@@ -1231,14 +1252,14 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
   // local.yaml 是 init 的职责面——flow start 在此拒绝，不让 agent 在错误的测试配置上走完全程
   // 才在收口处发现。恢复/adopt 路径的变更目录已存在时跳过（在途变更不因配置后补而拦）。
-  const _localYaml = join(specBase, 'local.yaml')
+  const _localYaml = resolveFlowLocalYamlPath(specBase, cwd)
   if (!existsSync(_localYaml) && !existsSync(join(specBase, 'changes', change))) {
     console.error('❌ local.yaml 不存在——先跑 sillyspec init（mode/lint/known_failures 等 init 级配置的落点）。')
     console.error('   测试面无需在此配置（测试门按变更动态推断——本变更测试 ∪ import 依赖；FR 关联回归层缺省不跑归 pre-push/CI 门（2026-10-23-fr-regress-default-off），fr_regress_cap: N|all 可开启，')
     console.error('   runner 自项目结构 pyproject/package.json 推断；modules.*.test/commands.test 已退役，后者仅显式 test_strategy: full 生效）。')
     process.exit(2)
   }
-  const cfg = readFlowConfig(specBase)
+  const cfg = readFlowConfig(specBase, cwd)
   // 指引新鲜度提示已迁至全局命令入口（src/index.js main，2026-12-24-instruction-capability-sync D-012@v1）——
   // 此处不再单点输出 AGENTS.md 落后提示，防双提示。
   // micro 授权信号防呆（D-004@v1）：用户原话含显式授权信号但未带 --micro → stderr 恰一行提示；
@@ -1487,7 +1508,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         try {
           const curAnchor = { ...((readFlowState(changeDir) || {}).micro_anchor || {}) }
           const prevChecks = Array.isArray(curAnchor.checks) ? curAnchor.checks : []
-          const _chkCfgR = readChecksConfigFromLocal(specBase)
+          const _chkCfgR = readChecksConfigFromLocal(specBase, cwd)
           const nextChecks = [...prevChecks]
           const _added = []
           for (const name of _resumeChecks) {
@@ -1689,7 +1710,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     } catch { _criteria = [] }
     const _scopeRaw = typeof scope === 'string' ? scope.split(',').map((s) => s.trim()).filter(Boolean) : (Array.isArray(scope) ? scope : [])
     const _scope = [...new Set([..._scopeRaw, ...extractInputPaths(input)])]
-    const _chkCfg = readChecksConfigFromLocal(specBase)
+    const _chkCfg = readChecksConfigFromLocal(specBase, cwd)
     const _namedChecks = (Array.isArray(checks) ? checks : []).filter(Boolean).map((name) => {
       const cfg = _chkCfg[name]
       const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
@@ -1762,7 +1783,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 纯读 fail-soft：注册不可达/非 git 仓/rev-parse 失败 → 跳过该仓，绝不阻断 start。
   try {
     if (!(readFlowState(changeDir) || {}).cross_baselines) {
-      const _yamlText = existsSync(join(specBase, 'local.yaml')) ? readFileSync(join(specBase, 'local.yaml'), 'utf8') : ''
+      const _yamlText = readFlowLocalYamlText(specBase, cwd)
       if (_yamlText) {
         const { parseRepoRegistry } = await import('./stages/plan-postcheck.js')
         const { isAbsolute: _isAbs, resolve: _res } = await import('node:path')
@@ -2161,10 +2182,11 @@ export async function autoFillRequirementBindings({ runtimeRoot, changeDir }) {
   }
 }
 
-/** local.yaml checks 段读取（2026-12-21-micro-spec-core；缺省 / 坏配置按空对象——未配置零行为变化）。 */
-function readChecksConfigFromLocal(specBase) {
+/** local.yaml checks 段读取（2026-12-21-micro-spec-core；缺省 / 坏配置按空对象——未配置零行为变化；
+ * 定位走 resolveFlowLocalYamlPath：传 cwd 时与 config cat 同候选链）。 */
+function readChecksConfigFromLocal(specBase, cwd = null) {
   try {
-    const p = join(specBase, 'local.yaml')
+    const p = resolveFlowLocalYamlPath(specBase, cwd)
     if (!existsSync(p)) return {}
     const doc = yaml.load(readFileSync(p, 'utf8'))
     const c = doc && typeof doc === 'object' ? doc.checks : null
@@ -2172,10 +2194,10 @@ function readChecksConfigFromLocal(specBase) {
   } catch { return {} }
 }
 
-/** local.yaml test_strategy 读取（micro 充分性/跳过策略透传用）。 */
-function readTestStrategyFromLocal(specBase) {
+/** local.yaml test_strategy 读取（micro 充分性/跳过策略透传用；同 resolveFlowLocalYamlPath 口径）。 */
+function readTestStrategyFromLocal(specBase, cwd = null) {
   try {
-    const m = /^test_strategy:\s*['"]?([a-zA-Z-]+)['"]?/m.exec(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
+    const m = /^test_strategy:\s*['"]?([a-zA-Z-]+)['"]?/m.exec(readFileSync(resolveFlowLocalYamlPath(specBase, cwd), 'utf8'))
     return m ? m[1] : null
   } catch { return null }
 }
@@ -2489,10 +2511,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   let turboSource = turboFlag ? 'flag' : null
   if (!turbo && st.tier !== 'thick') {
     try {
-      if (readFlowConfig(specBase).turboDocsAuto === true) {
+      if (readFlowConfig(specBase, cwd).turboDocsAuto === true) {
         const { readDirtyGateIgnore } = await import('./flow-parity.js')
         const { CODE_PATH_SEGMENT_RE, CODE_EXTENSION_RE } = await import('./run/quick-audit.js')
-        const ignorePfx = readDirtyGateIgnore(specBase)
+        const ignorePfx = readDirtyGateIgnore(specBase, cwd)
         const face = (changedFilesSinceBaseline(cwd, st.baseline_commit) || [])
           .filter((f) => !ignorePfx.some((p) => f.startsWith(p)))
         const docsOnly = face.length > 0 && !face.some((f) => CODE_PATH_SEGMENT_RE.test(f) || CODE_EXTENSION_RE.test(f))
@@ -2531,7 +2553,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace } = await import('./verify-plan.js')
     const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
     const anchor = st.micro_anchor || {}
-    const allChecks = readChecksConfigFromLocal(specBase)
+    const allChecks = readChecksConfigFromLocal(specBase, cwd)
     // 2026-12-24-micro-agent-experience：done --check <名> 与 start 时 anchor 声明同名合并去重——
     // 未知名经 resolveChecksSelection.errors → plan.errors 走既有「named 不可解析阻断」门
     const selectedNames = [...new Set([
@@ -2971,7 +2993,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const { verifyPlanRunnerAdapter } = await import('./run/quick-audit.js')
       const { autoTickAfterGate } = await import('./flow-micro.js')
       const _meta = await computeMicroMetaNow()
-      const _testStrategy = readTestStrategyFromLocal(specBase)
+      const _testStrategy = readTestStrategyFromLocal(specBase, cwd)
       const _plan = _meta.plan
       // 强制验证不静默降级（FR-03）：--check 未知名（start 时未解析到命令）或 named / ad-hoc 不可解析 → 阻断。
       // 2026-12-24-micro-agent-experience：阻断提示带完整可执行命令（复制即用，AI 不必读源码找参数）。
@@ -3469,7 +3491,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
       // P1-1：v3/完整道无 --check 选择时仅项目强制项（checks.<name>.required:true）进 named 源；
       // 其余 checks 定义是能力目录不得被隐式执行。P1-2：inferred 执行前解析为实际命令再进 plan 去重。
-      const _checksSel = resolveChecksSelection({ checksConfig: readChecksConfigFromLocal(specBase), selectedNames: [] })
+      const _checksSel = resolveChecksSelection({ checksConfig: readChecksConfigFromLocal(specBase, cwd), selectedNames: [] })
       const checksConfig = _checksSel.effective
       const _verifyAdHoc = Array.isArray(verifyCmds) ? verifyCmds.filter((s) => typeof s === 'string' && s.trim()) : []
       const _inferredEntries = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles })
@@ -4157,7 +4179,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         }
         let _repoAliases = null
         try {
-          const _yamlText = existsSync(join(specBase, 'local.yaml')) ? readFileSync(join(specBase, 'local.yaml'), 'utf8') : ''
+          const _yamlText = readFlowLocalYamlText(specBase, cwd)
           if (_yamlText) {
             const { parseRepoRegistry } = await import('./stages/plan-postcheck.js')
             const _repos = parseRepoRegistry(_yamlText)
@@ -4393,7 +4415,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           let moduleGate = { block: false, dirs: [], maps: [] }
           try {
             const { evaluateModuleGate } = await import('./flow-parity.js')
-            moduleGate = evaluateModuleGate({ moduleScope, ignore: readFlowConfig(specBase).moduleGateIgnore })
+            moduleGate = evaluateModuleGate({ moduleScope, ignore: readFlowConfig(specBase, cwd).moduleGateIgnore })
           } catch { /* 门判定异常不拦（对账面空 → 无可拦事实，fail-open 同对账口径） */ }
           if (moduleGate.block && !acceptUnmapped) {
             const dirList = moduleGate.dirs.slice(0, 5).map((d) => `${d.dir}（${d.files} 文件）`).join('、') + (moduleGate.dirs.length > 5 ? ' 等' : '')
@@ -4893,7 +4915,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 平台单调用通道（2026-10-23-review-inline-dispatch）：review_inline_wait 键门控——键有效
       // 先试 inline（派发→有界等待→回收→同调用登记，missing→PASS 往返消灭）；任何失败回退
       // 现状任务书面（零治理损失）。键 off 时本分支与改动前逐字一致。
-      const flowCfg = readFlowConfig(specBase)
+      const flowCfg = readFlowConfig(specBase, cwd)
       const inlineWaitSec = flowCfg.reviewInlineWaitSeconds
       const reviewBudget = flowCfg.reviewBudget
       const lane = tier.lane || (tier.required ? 'L2' : 'L0')
@@ -5474,7 +5496,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   }
 
   // ── 切片四收口面：路由信号醒目打印 + 遥测四列记一笔（advisory 定案——只记录不判罚）──
-  const cfg = readFlowConfig(specBase)
+  const cfg = readFlowConfig(specBase, cwd)
   if (st.route_hint === 'thick') {
     console.warn(`🧭 route_hint: thick（机器稿改写比例 ${st.edit_ratio ?? '?'} > 阈值 ${cfg.editRatioThreshold}——决策覆盖度低，该走厚档；advisory 不强制，测绿已轻量档过）`)
     if (cfg.editRatioEnforcement === 'block') {
@@ -6467,7 +6489,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       process.exit(1)
     }
     // 切片四：editRatio 路由信号（D-005 advisory 定案——测绿可轻量档过；超阈提示+route_hint 落档）
-    const cfg = readFlowConfig(specBase)
+    const cfg = readFlowConfig(specBase, cwd)
     // 路由信号取段级最大改写比（任一段过半=该段决策未被输入覆盖——聚合比会被未改段稀释）；
     // 段级明细 sectionRatios 已随 amendment 入 ledger，遥测可见。
     const maxRatio = Math.max(0, ...Object.values(r.sectionRatios || {}))

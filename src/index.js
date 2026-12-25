@@ -708,9 +708,18 @@ async function main() {
   } catch { /* pin 写入 fail-open：不得影响命令本体 */ }
 
   switch (command) {
-    case 'init':
+    case 'init': {
+      // 帮助短路（2026-12-25-workspace-bootstrap-consistency FR-02）：`init --help/-h` 此前落入
+      // cmdInit 真实执行初始化（改写 AGENTS.md/CLAUDE.md/skills）——纯查询意图不得带写盘副作用。
+      // 与 `sillyspec help init` 同卡输出后退出，不进入 cmdInit。
+      if (filteredArgs.slice(1).some((a) => a === '--help' || a === '-h')) {
+        const { renderHelp } = await import('./command-registry.js');
+        for (const l of renderHelp('init')) console.log(l);
+        break;
+      }
       await (await import('./init.js')).cmdInit(dir, { tool, tools: toolValues.length > 0 ? toolValues : null, interactive, specDir, noSkills, forceCards, refreshInstructions, pruneRetired, platformOpts: (platformWorkspaceId || platformRuntimeRoot) ? { workspaceId: platformWorkspaceId, runtimeRoot: platformRuntimeRoot } : null });
       break;
+    }
     case 'setup':
       const setupList = filteredArgs.includes('--list') || filteredArgs.includes('-l');
       await (await import('./setup.js')).cmdSetup(dir, { json, list: setupList });
@@ -5925,11 +5934,11 @@ SillySpec config — local.yaml 配置键速查
       if (configSub === 'cat') {
         let specBase = null
         try { specBase = resolvePlatformSpecDir(dir, specDir) } catch { /* 平台 pointer 异常 → 走祖先链（真实 reader 各自 fail-closed，cat 只读不加重） */ }
-        const { resolveLocalYaml } = await import('./config-cat.js')
+        const { resolveLocalYaml, redactLocalYaml } = await import('./config-cat.js')
         const r = resolveLocalYaml(dir, { specBase })
         if (json) {
           const payload = { cmd: 'config cat', dir: resolve(dir), exists: r.exists, path: r.path, source: r.source, searched: r.searched }
-          if (r.exists) payload.content = readFileSync(r.path, 'utf8')
+          if (r.exists) payload.content = redactLocalYaml(readFileSync(r.path, 'utf8'))
           console.log(JSON.stringify(payload, null, 2))
           if (!r.exists) process.exitCode = 1
           break
@@ -5943,7 +5952,7 @@ SillySpec config — local.yaml 配置键速查
           break
         }
         console.log(`📄 ${r.path}（来源：${r.source}）`)
-        const content = readFileSync(r.path, 'utf8')
+        const content = redactLocalYaml(readFileSync(r.path, 'utf8'))
         process.stdout.write(content)
         if (!content.endsWith('\n')) process.stdout.write('\n')
         break;
