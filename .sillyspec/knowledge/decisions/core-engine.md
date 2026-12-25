@@ -1709,3 +1709,12 @@ supersedes：D-021@v1
 理由：我的判断（采纳 Grill A 一致性层与 B P1-2）：族清单以 design 接口定义为准（approval_ 族含 baseline_drift，新增 interaction_ 族）；复用 DIAGNOSTIC 同名码时含 verify_lint_failed（不用自造 lint_failed）与 unknown_facet，DIAGNOSTIC_CODES 表本身不动；next.js applyBlockedReason 词表（archived / target_missing / ownership_missing 等）映射到 change_archived / change_not_found / ownership_invalid，原字段保留；parity 增第三条「每个 blocked|needs_user 码在命令骨架 Map 有条目」。
 supersedes：D-008@v1
 故障面：两表并存期映射遗漏——接线点发射表外码；parity 测试与 docs-check 兜底。
+
+## D-core-engine-134@v1 2026-12-25-cli-windows-hide——`sillyspec` CLI 中有 9 处 `execFileSync('git', …)` / `spawnSync('git', …)` 未传 `wind
+状态：implemented
+变更：2026-12-25-cli-windows-hide
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-25-cli-windows-hide/design.md
+文件：src/contract-reconcile.js, src/delivery-canonical.js, src/deps-symbol-narrow.js, src/fr-index.js, src/merge-driver.js, src/worktree.js, src/write-claims.js, test/windows-hide-spawn.test.mjs
+最近确认：b2ddf3544095228edb1215f6b94b0f7bb20097fb
+理由：`sillyspec` CLI 中有 9 处 `execFileSync('git', …)` / `spawnSync('git', …)` 未传 `windowsHide: true`。Node 在 Windows 上默认 `windowsHide=false`：当父进程（如 SillyHub daemon，无自有控制台）调用 `sillyspec` CLI 时，每个这类 git 子进程都会新开一个控制台窗口并一闪而过（用户现象：桌面版时不时黑框闪现）。修法：逐处 options 对象增加 `windowsHide: true`（与 `src/git-helper.js` 既有 git 包装器一致），不动参数数组、cwd、timeout、maxBuffer、stdio 与错误语义。同步在 `test/windows-hide-spawn.test.mjs` 加静态扫描断言：这 7 个文件中每个 `execFileSync(`/`spawnSync(` 调用块都含 `windowsHide: true`。 不涉及：`src/run/*`、`verify-postcheck` 等已带 `windowsHide` 的点；POSIX-only 路径不受影响。
