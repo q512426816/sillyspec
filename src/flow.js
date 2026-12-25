@@ -2341,6 +2341,38 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (allDone) {
         console.error(`   ℹ️ 检测到归档目录已存在且 flow-state 子步全 done（${archivedDir}）——归档实际已完成，无需重跑：直接以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）；源目录不必重建`)
       } else {
+        // 2026-12-25-thin-managed-skip-apply（评审 P1×2 恢复）：归档搬迁完成但 --skip-apply 轮次冻结
+        // 中断（搬迁后、cancel 前窄窗口）——按归档 flow-state 的 skip_apply 意图 + 归档 ownership
+        // 补做 cancelChildDeliveryRound（幂等）并补标 archive/events done，解除「已签发未交付轮次」毒化。
+        // **两条归档在场恢复路径都要过它**（pend 终裁分支在 v3 真实评审配置下可能 pend.ok 为真、
+        // 先 exit(0)——第二轮评审 P1：旧序在该分支不 cancel，轮次停 delivered 仍毒化父包门）。
+        const recoverSkipApplyRound = async () => {
+          try {
+            const stA = readFlowState(archivedDir)
+            const ownP = join(archivedDir, 'master-ownership.json')
+            if (!(stA && stA.skip_apply === true && existsSync(ownP))) return false
+            const ownRec = JSON.parse(readFileSync(ownP, 'utf8'))
+            let roundOk = Boolean(ownRec && ownRec.roundState === 'cancelled')
+            if (ownRec && ownRec.roundState === 'delivered' && ownRec.deliveryRoundId) {
+              const { cancelChildDeliveryRound } = await import('./master-status.js')
+              const c = cancelChildDeliveryRound({ childDir: archivedDir, specBase, project: ownRec.project, parentId: ownRec.parentId, childId: ownRec.childId, reason: 'flow done --skip-apply 恢复：归档搬迁后轮次冻结中断补做（roundState=cancelled）', expectRound: ownRec.deliveryRoundId })
+              roundOk = c.changed === true || c.ownership?.roundState === 'cancelled'
+              if (roundOk) console.log(`♻️ 已补做 --skip-apply 轮次冻结：${ownRec.childId} ${ownRec.deliveryRoundId} → roundState=cancelled`)
+              else console.warn(`⚠️ --skip-apply 轮次冻结恢复失败（${c.code || 'cancel_failed'}）：${c.error || ''}`)
+            }
+            if (!roundOk) return false
+            writeFlowState(archivedDir, { substeps: { archive: 'done', events: 'done' } })
+            // 暂存一致性（评审 P2：与 pend 终裁恢复同口径）——repo 模式补暂存归档目录，platform/never 短路
+            try {
+              const { archiveNarrowedGitAdd } = await import('./run/complete-handlers.js')
+              archiveNarrowedGitAdd({ cwd, specBase, destDir: archivedDir, destName: change, extraDocs: null, docTracking: readDocTrackingFromRepo(cwd).value })
+            } catch (e) { console.warn(`⚠️ 恢复后归档目录重暂存失败（不阻断，提交前手动 git add 归档目录）: ${(e && e.message) || e}`) }
+            return true
+          } catch (e) {
+            console.warn(`⚠️ --skip-apply 恢复补做异常：${(e && e.message) || e}`)
+            return false
+          }
+        }
         // 可恢复终裁态（八次复核返修）：搬迁已完成但评审证据终裁失败阻断退出——归档目录
         // 快照可验证则自动续终裁并走完归档链，不要求人工搬回目录。
         const pend = identifyPendingFinalize(archivedDir)
@@ -2364,34 +2396,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             const { archiveNarrowedGitAdd } = await import('./run/complete-handlers.js')
             archiveNarrowedGitAdd({ cwd, specBase, destDir: archivedDir, destName: change, extraDocs: null, docTracking: readDocTrackingFromRepo(cwd).value })
           } catch (e) { console.warn(`⚠️ 恢复后归档目录重暂存失败（不阻断，提交前手动 git add 归档目录）: ${(e && e.message) || e}`) }
+          await recoverSkipApplyRound()
           console.log(`✅ 归档终裁恢复完成：归档证据已从可信快照确认并以精确 pathspec 暂存——核对后提交归档目录（chore(archive): ${change} 归档留档）`)
           process.exit(0)
         }
-        // 2026-12-25-thin-managed-skip-apply（评审 P1 恢复）：归档搬迁完成但 --skip-apply 轮次冻结
-        // 中断（搬迁后、cancel 前窄窗口）——按归档 flow-state 的 skip_apply 意图 + 归档 ownership
-        // 补做 cancelChildDeliveryRound（幂等）并补标 archive/events done，解除「已签发未交付轮次」毒化。
-        let skipApplyRecovered = false
-        try {
-          const stA = readFlowState(archivedDir)
-          const ownP = join(archivedDir, 'master-ownership.json')
-          if (stA && stA.skip_apply === true && existsSync(ownP)) {
-            const ownRec = JSON.parse(readFileSync(ownP, 'utf8'))
-            let roundOk = Boolean(ownRec && ownRec.roundState === 'cancelled')
-            if (ownRec && ownRec.roundState === 'delivered' && ownRec.deliveryRoundId) {
-              const { cancelChildDeliveryRound } = await import('./master-status.js')
-              const c = cancelChildDeliveryRound({ childDir: archivedDir, specBase, project: ownRec.project, parentId: ownRec.parentId, childId: ownRec.childId, reason: 'flow done --skip-apply 恢复：归档搬迁后轮次冻结中断补做（roundState=cancelled）', expectRound: ownRec.deliveryRoundId })
-              roundOk = c.changed === true || c.ownership?.roundState === 'cancelled'
-              if (roundOk) console.log(`♻️ 已补做 --skip-apply 轮次冻结：${ownRec.childId} ${ownRec.deliveryRoundId} → roundState=cancelled`)
-              else console.warn(`⚠️ --skip-apply 轮次冻结恢复失败（${c.code || 'cancel_failed'}）：${c.error || ''}`)
-            }
-            if (roundOk) {
-              writeFlowState(archivedDir, { substeps: { archive: 'done', events: 'done' } })
-              skipApplyRecovered = true
-            }
-          }
-        } catch (e) { console.warn(`⚠️ --skip-apply 恢复补做异常：${(e && e.message) || e}`) }
-        if (skipApplyRecovered) {
-          console.log(`✅ 归档恢复完成（--skip-apply）：${archivedDir} 子步补标 done——以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）`)
+        if (await recoverSkipApplyRound()) {
+          console.log(`✅ 归档恢复完成（--skip-apply）：${archivedDir} 轮次已冻结 + 子步补标 done——以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）`)
           process.exit(0)
         }
         console.error(`   ℹ️ 归档目录 ${archivedDir} 在场但子步未全 done，且不满足可恢复终裁态（${pend.reason}）——核对归档件完整性后处置（勿直接删源目录外的任何东西）`)
