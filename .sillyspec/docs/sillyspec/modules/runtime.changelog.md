@@ -144,3 +144,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-21-shadow-dispatch-disclosure-banner | 影子审查披露行改强制转述横幅
 - 2026-12-24-deps-gate-hash-unlink | 修复依赖哈希行尾差异与门控重供给洗主仓；worktree 依赖清单哈希按原始字节计算，Windows…
 - 2026-12-24-deps-gate-hardening | worktree 依赖门控加固与失败可诊断
+- 2026-12-25-thin-managed-skip-apply | 轻量受管子包他路集成收口死路修复

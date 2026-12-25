@@ -964,3 +964,12 @@ supersedes：D-005@v1
 最近确认：80fe94ec
 理由：我的判断（Grill A P1-3/B-009 修订，用户可否决）：① 三处真实渲染点均在 src/flow.js：renderArchiveBreakpointLine（flow done 尾）、横幅断点③行、flow status 输出（next_actions[].requires_user 与 requires_user=needsApproval 及人类可读「是否需要用户决策」行）——src/run/next.js 无归档 requires_user 路径，不改动；② 谓词 archiveEndAuthorized(st)=st.autopilot===true ∨ approval.channel==='user-instruction'（封闭集实测 user-instruction/confirm；confirm 为 spec 批准通道非归档授权）；③ 断点①/brainstorm 澄清/验收门/--accept-risk-gap 不动；复潮 C5 D-002@v1（否决改 wait/AskUserQuestion 判定逻辑）——复潮条件=用户 P1-2 明令。
 supersedes：D-007@v1
+
+## D-runtime-062@v1 2026-12-25-thin-managed-skip-apply——给 `flow done` 补 `--skip-apply` 旗标，打通轻量受管子包「内容已他路进集成分支」的收口死路（实证 2026-12-21-micro-
+状态：implemented
+变更：2026-12-25-thin-managed-skip-apply
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-25-thin-managed-skip-apply/design.md
+文件：docs/sillyspec/file-lifecycle.md, src/run/complete-handlers.js, test/master-delivery-archive-gate.test.mjs
+最近确认：d0c0720dac919272e5f08ef03a226b162a7eaa0b
+理由：给 `flow done` 补 `--skip-apply` 旗标，打通轻量受管子包「内容已他路进集成分支」的收口死路（实证 2026-12-21-micro-sample-eval r1-79dad83d：apply 复用判定零前轮 fail-closed、run archive 被轻量跑道门拒、flow done 无旗标、归档被拦——四路全堵，且已签发未交付轮次毒化父包 merge 门）。 选型（两案取舍）：**不**改 apply 复用判定（r8/r9 hardened 面，放宽有伪造交付记录风险，且 P3 一致性检查要求 reusedFrom 载体链——零前轮形态需同时改写者与三门核验，爆炸半径大）；**选** flow done 侧接线——归档链 `runArchiveChain(skipApply)` 的 INTEGRATION_BRANCH 留痕路径已存在（skip-apply.record.json 随归档包），缺的只是轻量跑道的旗标入口与轮次处置。 实现三点： 1. `src/flow.js` 归档子步：解析 `--skip-apply`（已知旗标表 + cmdFlowDone 透传）；受管子包带旗标时 `runArchiveChain({ skipApply: true })` 走既有留痕，**归档链完成后**对归档目录 `cancelChildDeliveryRound`（master-status.js 既有锁内实现——expectRound 绑当轮，写 roundState='cancelled'+cancelReason）。时序不可颠倒：归档终写守卫 `verifyAndExecuteProtectedArchive` 要求 roundState='delivered'（先 cancel 会被 child_round_not_delivered 拦）。未带旗标零行为变化（仍阻断）。 2. `src/run/complete-handlers.js` 未集成阻断提示修正：现处方 `run archive --skip-apply` 对轻量跑道是被跑道门拒的死建议——改为双通道提示（轻量跑道: `flow done --skip-apply`；完整流程: `run archive --done --confirm --skip-apply`）。 3. 轮次 cancel 语义：skip-apply 归档＝「子包关闭但本轮未经正式交付」，cancelled 是唯一被联验轮检查（master-branch-ops.js:564「pending/invalidated/cancelled 跳过」）与 merge 门一致跳过的终态——与手工 cancel-child 解 C3 的处置完全同构，不发明新状态。
