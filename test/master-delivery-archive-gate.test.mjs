@@ -820,6 +820,18 @@ test('轻量受管子包 --skip-apply 先 cancel 后归档：不重签发直接�
       '守卫无 skipApply 时仍只认 delivered',
     )
     assert.ok(existsSync(srcDir), '守卫拒绝：目录零移动')
+    // 守卫负例（评审 P3）：pending/invalidated 即便带 skipApply:true 仍拒——放宽只认 cancelled
+    const ownRaw2 = readFileSync(ownP, 'utf8')
+    for (const rs of ['pending', 'invalidated']) {
+      writeFileSync(ownP, JSON.stringify({ ...own2, roundState: rs }, null, 2) + '\n')
+      await assert.rejects(
+        () => verifyAndExecuteProtectedArchive({ pm: built.pm, cwd, specBase, changeName: child, srcDir, destDir, archiveCtx: { parentId: PARENT, childId: 'c-a', project: own2.project, deliveryRoundId: own2.deliveryRoundId, lane: 'lightweight', skipApply: true } }),
+        (e) => Array.isArray(e.reasons) && e.reasons.includes('child_round_not_delivered'),
+        `守卫对 ${rs} 即便带 skipApply 仍拒`,
+      )
+    }
+    writeFileSync(ownP, ownRaw2)
+    assert.ok(existsSync(srcDir), '负例全程零移动')
     // --skip-apply：不重签发直接留痕归档；cancel 幂等确认不覆写既有 cancelReason/cancelledAt
     r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke, '--skip-apply'])
     assert.equal(r.status, 0, r.out.split('\n').filter((l) => /❌|⛔/.test(l)).slice(0, 8).join(' | ') || r.out.slice(-800))
@@ -837,5 +849,15 @@ test('轻量受管子包 --skip-apply 先 cancel 后归档：不重签发直接�
     const ms = cli(cwd, ['master', 'status', '--change', PARENT, '--json'])
     assert.equal(ms.status, 0, ms.out.slice(-400))
     assert.doesNotMatch(ms.out, /round_delivery_missing/, 'cancelled 轮次不毒化父包门')
+    // 恢复反例（评审 P3）：preCancelled 归档搬迁后、子步补标前中断 → 重入按 skip_apply 标记 + cancelled 轮次幂等补标 done
+    const fsPath = join(destDir, 'flow-state.yaml')
+    const fsRaw = readFileSync(fsPath, 'utf8')
+    assert.match(fsRaw, /^skip_apply: true$/m)
+    writeFileSync(fsPath, fsRaw.replace(/^(\s+)archive: done$/m, '$1archive: pending').replace(/^(\s+)events: done$/m, '$1events: pending'))
+    r = cli(cwd, ['flow', 'done', '--change', child])
+    assert.equal(r.status, 0, r.out.slice(-800))
+    assert.match(r.out, /归档恢复完成（--skip-apply）/, '恢复分支识别 cancelled 轮次直接补标 done')
+    assert.match(readFileSync(fsPath, 'utf8'), /^\s+archive: done$/m)
+    assert.equal(JSON.parse(readFileSync(join(destDir, 'master-ownership.json'), 'utf8')).cancelReason, own2.cancelReason, '恢复不覆写 cancelReason')
   } finally { cleanupRepo(repo) }
 })

@@ -5631,17 +5631,23 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 无旗标零行为变化。
     if (skipApply && _archiveCtx) {
       try {
-        const { cancelChildDeliveryRound } = await import('./master-status.js')
-        const cancelled = cancelChildDeliveryRound({ childDir: destDir, specBase, project: _archiveCtx.project, parentId: _archiveCtx.parentId, childId: _archiveCtx.childId, reason: 'flow done --skip-apply：显式跳过 apply 留痕归档（内容已他路在场/确认无需交付）——轮次终态冻结', expectRound: _archiveCtx.deliveryRoundId })
-        // 幂等：已 cancelled（重入补做路径命中）返回 changed:false + ownership，视为已冻结
-        if (!cancelled.changed && cancelled.ownership?.roundState !== 'cancelled') {
-          console.error(`❌ 轻量子包 --skip-apply 轮次冻结失败（${cancelled.code || 'cancel_failed'}）：${cancelled.error || ''}——归档已落盘但轮次未冻结（已签发未交付轮次将阻塞父包联验/合并门），请人工处置`)
-          reportMidFail('archive')
-          process.exit(1)
+        // 2026-12-25-thin-skip-apply-pre-cancelled：归档侧轮次已 cancelled（cancel-child 先行 / 重入补做命中）
+        // → 只做幂等确认不再调 cancel——终态不可逆，且父包已归档等冻结形态下 cancelChildDeliveryRound
+        // 会返回无 ownership 的冻结结果而误报「冻结失败」。仍 delivered（含 preCancelled 后被手改回）→ 正常 cancel。
+        const ownAfter = JSON.parse(readFileSync(join(destDir, 'master-ownership.json'), 'utf8'))
+        if (ownAfter.roundState === 'cancelled' && ownAfter.deliveryRoundId === _archiveCtx.deliveryRoundId) {
+          console.log(`✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} ${_archiveCtx.preCancelled ? '此前已终态冻结（幂等确认，不重写 cancelReason）' : '已终态冻结'}（roundState=cancelled，不毒化父包联验/合并门）`)
+        } else {
+          const { cancelChildDeliveryRound } = await import('./master-status.js')
+          const cancelled = cancelChildDeliveryRound({ childDir: destDir, specBase, project: _archiveCtx.project, parentId: _archiveCtx.parentId, childId: _archiveCtx.childId, reason: 'flow done --skip-apply：显式跳过 apply 留痕归档（内容已他路在场/确认无需交付）——轮次终态冻结', expectRound: _archiveCtx.deliveryRoundId })
+          // 幂等：已 cancelled（重入补做路径命中）返回 changed:false + ownership，视为已冻结
+          if (!cancelled.changed && cancelled.ownership?.roundState !== 'cancelled') {
+            console.error(`❌ 轻量子包 --skip-apply 轮次冻结失败（${cancelled.code || 'cancel_failed'}）：${cancelled.error || ''}——归档已落盘但轮次未冻结（已签发未交付轮次将阻塞父包联验/合并门），请人工处置`)
+            reportMidFail('archive')
+            process.exit(1)
+          }
+          console.log(`✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 已终态冻结（roundState=cancelled，不毒化父包联验/合并门）`)
         }
-        console.log(_archiveCtx.preCancelled
-          ? `✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 此前已终态冻结（幂等确认，cancelReason 不覆写；不毒化父包联验/合并门）`
-          : `✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 已终态冻结（roundState=cancelled，不毒化父包联验/合并门）`)
       } catch (e) {
         console.error(`❌ 轻量子包 --skip-apply 轮次冻结异常（${e.code || e.message}）：${e.message || e}——归档已落盘但轮次未冻结，请人工处置`)
         reportMidFail('archive')
