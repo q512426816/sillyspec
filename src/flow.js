@@ -2281,7 +2281,7 @@ async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
   return { ok: true, tasksMd }
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null }) {
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null, skipApply = false }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
   // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：execute 相块三落点之三——首次 flow done（substeps 全空）入口
@@ -5546,6 +5546,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       srcDir: changeDir,
       destDir,
       skipPlanCheck: (st.born_face ?? st.tier) === 'thin',
+      skipApply: Boolean(skipApply),
       // 二档回写文件随归档窄化精确入暂存（文件级 pathspec；空数组传 null 走既有零行为）
       extraDocs: changelogAppended.length > 0 ? changelogAppended.map((p) => join(specBase, p)) : null,
       archiveCtx: _archiveCtx,
@@ -5554,6 +5555,28 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     })
     // 归档后 changeDir 已搬走——后续子步标记随归档目录走（flow-state 随变更包留存审计）
     markDir = destDir
+    // 2026-12-25-thin-managed-skip-apply（FR-01/FR-02）：--skip-apply 显式跳过 apply 留痕归档——
+    // 归档链完成后把当轮终态冻结（roundState=cancelled）：子包关闭但本轮未经正式交付，cancelled
+    // 被联验轮检查跳过（master-branch-ops.js:564 口径），不毒化父包联验/合并门。**必须在归档链之后**
+    //（归档终写守卫 verifyAndExecuteProtectedArchive 要求 roundState=delivered——归档前 cancel 会被
+    //  child_round_not_delivered 拦）；ownership 随目录搬至 destDir，故 cancel 指向归档目录。
+    // 无旗标零行为变化。
+    if (skipApply && _archiveCtx) {
+      try {
+        const { cancelChildDeliveryRound } = await import('./master-status.js')
+        const cancelled = cancelChildDeliveryRound({ childDir: destDir, specBase, project: _archiveCtx.project, parentId: _archiveCtx.parentId, childId: _archiveCtx.childId, reason: 'flow done --skip-apply：显式跳过 apply 留痕归档（内容已他路在场/确认无需交付）——轮次终态冻结', expectRound: _archiveCtx.deliveryRoundId })
+        if (!cancelled.changed) {
+          console.error(`❌ 轻量子包 --skip-apply 轮次冻结失败（${cancelled.code || 'cancel_failed'}）：${cancelled.error || ''}——归档已落盘但轮次未冻结（已签发未交付轮次将阻塞父包联验/合并门），请人工处置`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+        console.log(`✅ 轻量子包 --skip-apply：轮次 ${_archiveCtx.deliveryRoundId} 已终态冻结（roundState=cancelled，不毒化父包联验/合并门）`)
+      } catch (e) {
+        console.error(`❌ 轻量子包 --skip-apply 轮次冻结异常（${e.code || e.message}）：${e.message || e}——归档已落盘但轮次未冻结，请人工处置`)
+        reportMidFail('archive')
+        process.exit(1)
+      }
+    }
     mark('archive')
   }
 
@@ -6042,7 +6065,7 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  */
 const FLOW_SUBCOMMAND_USAGE = {
   start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
-  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>]',
+  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>] [--skip-apply]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
   diff: 'sillyspec flow diff --change <名> [--json]',
@@ -6254,6 +6277,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--micro', '--scope', '--approach', '--risk', '--check', '--authorized', '--auto-name',
       // 2026-12-25-intelligent-change-routing：路由留痕（智能选道）
       '--route-basis', '--route-by',
+      // 2026-12-25-thin-managed-skip-apply：轻量受管子包他路集成收口留痕（轮次 cancelled + skip-apply.record.json）
+      '--skip-apply',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {
@@ -6623,7 +6648,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
           ? acceptanceRaw
           : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope') })
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), skipApply: hasFlag('--skip-apply'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；

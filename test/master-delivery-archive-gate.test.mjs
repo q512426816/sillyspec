@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { makeTempRepo, buildParentViaRealCli, deliverChildLightweight, deliverChildFull, seedParentExecute, writeJointReport, parentExecuteDone, driveArchive, openPm, cleanupRepo, cli, git } from './_master-e2e-harness.mjs'
+import { makeTempRepo, buildParentViaRealCli, deliverChildLightweight, deliverChildFull, seedParentExecute, writeJointReport, parentExecuteDone, driveArchive, openPm, cleanupRepo, cli, git, writeChildCode, runSmokeEvidence } from './_master-e2e-harness.mjs'
 import { verifyJointBeforeArchive, checkAdmission, inspectMaster } from '../src/master-status.js'
 import { verifyDeliveriesDisposed, assessBranchDelivery, pendingKeyOf, loadMasterBranch, writeMasterBranch } from '../src/master-branch-ops.js'
 import { verifyAndExecuteProtectedArchive, closeSingleQuickLinkedChange } from '../src/run/complete-handlers.js'
@@ -419,5 +419,91 @@ test('r7/r8 子包重开：已联验子包轮次失效 → 旧 joint 拒（joint
     assert.equal(r.status, 0, r.out)
     assert.equal(JSON.parse(r.out).merged[0].status, 'merged')
     assert.equal(git(repo.cwd, ['show', 'HEAD:deliver.txt']), 'delivered-r1', '同内容重交付：合入的是集成分支已有内容')
+  } finally { cleanupRepo(repo) }
+})
+
+// ── 2026-12-25-thin-managed-skip-apply（FR-01/FR-02/FR-03）：轻量受管子包收口死路修复 ──
+// 死路实证（2026-12-21-micro-sample-eval r1）：内容已他路进集成分支 → apply 零前轮 fail-closed、
+// run archive 被轻量跑道门拒、flow done 无旗标、归档被拦，且已签发未交付轮次毒化父包 merge 门。
+// 修复：flow done --skip-apply → cancel 当轮 + runArchiveChain(skipApply) 既有留痕；提示双通道化。
+
+// 轻量子包推进到 flow done 之前（与 deliverChildLightweight 同款 v2 薄文档面 + 冒烟证据 + 评审）
+async function prepareThinChildForDone(repo, child, { fn = 'multiply', testFile = 'test/multiply.test.mjs', expr = 'a * b', expected = 6, fr = { title: 'multiply 导出', then: '必须返回乘积', testName: 'multiply 返回乘积' } } = {}) {
+  const { cwd, specBase } = repo
+  const cd = join(specBase, 'changes', child)
+  let r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', child, '--no-prestage'])
+  if (r.status !== 0) throw new Error('flow start failed: ' + r.out.slice(-500))
+  let d = readFileSync(join(cd, 'design.md'), 'utf8')
+  d = d.replace(/(## 做法概述\n\n(?:[^\n]*\n)*?\n)/, `$1新增 ${fn} 并导出，附单测。\n\n`)
+    .replace(/(## 接口契约\n\n(?:[^\n]*\n)*?\n)/, `$1- 新增 \`${fn}\` @app.js\n`)
+    .replace(/(## 边界与并发[^\n]*\n\n(?:[^\n]*\n)*?\n)/, '$1四问均不适用：纯函数无状态。\n\n')
+    .replace(/(## 风险与死路\n\n(?:[^\n]*\n)*?\n)/, '$1风险：无；未尝试其他方案。\n\n')
+  d = d.replace(/\s*$/, `\n| 调用 ${fn} | ${fr.then} | 高 | FR-01 | — |\n`)
+  writeFileSync(join(cd, 'design.md'), d)
+  let q = readFileSync(join(cd, 'requirements.md'), 'utf8')
+  q = q.replace(/<!--SKELETON:TODO[\s\S]*?-->\n/, '').replace('| 待子包 brainstorm 明确 | 待补充 |', '| 开发者 | 使用新函数 |')
+  q = q.replace(/### FR-01: 待子包 brainstorm 完善[^\n]*\nGiven[^\n]*\nWhen[^\n]*\nThen[^\n]*/, `### FR-01: ${fr.title}\nGiven 两个数字\nWhen 调用 ${fn}\nThen ${fr.then}`)
+  q = q.replace('- 兼容性：待子包 brainstorm 明确', '- 兼容性：既有导出不变')
+  q = q.replace(/FR-01: （待填[^\n]*/, `FR-01: ${testFile}「${fr.testName}」`)
+  writeFileSync(join(cd, 'requirements.md'), q)
+  writeFileSync(join(cd, 'tasks.md'), readFileSync(join(cd, 'tasks.md'), 'utf8').replace(/<!--SKELETON:TODO[\s\S]*?-->\n/, '').replace(/- \[ \] task-01: 待 plan 阶段展开[^\n]*/, `- [x] task-01: 新增 ${fn} 导出与单测`))
+  r = cli(cwd, ['flow', 'verify-drafts', '--change', child]); if (r.status !== 0) throw new Error('verify-drafts failed: ' + r.out.slice(-1500))
+  r = cli(cwd, ['flow', 'approve', '--change', child, '--user-confirmed']); if (r.status !== 0) throw new Error('flow approve failed: ' + r.out.slice(-300))
+  writeChildCode(repo, { fn, testFile, expr, expected, testName: fr.testName, change: child })
+  const smoke = runSmokeEvidence(repo, { testFile, child })
+  // review.json（评审子步产物；避免 review 子步先行阻断——本测试焦点=归档门）
+  const head = git(cwd, ['rev-parse', 'HEAD'])
+  writeFileSync(join(cd, 'review.json'), JSON.stringify({ schemaVersion: 1, change: child, reviewer: 'subagent', verdict: 'PASS', reviewedAgainst: head, findings: [], dimensionNotes: { 乱序: 'n/a', 并发: 'n/a', 切换: 'n/a', 作用域: 'n/a' }, reviewedAt: new Date().toISOString() }, null, 2) + '\n')
+  return smoke
+}
+
+test('轻量受管子包他路集成收口死路修复：无旗标阻断（提示含 flow done --skip-apply 通道）→ --skip-apply 归档留痕 + 轮次 cancelled → master status 无毒化', async () => {
+  const repo = makeTempRepo('thin-skip-apply-')
+  try {
+    // 单可选子包（required:false——C3 形态；cancelled 不毒化可选子包的父包门）
+    const proposal = {
+      schemaVersion: 1, mode: 'split-proposal',
+      sourceRefs: [{ id: 'A0', text: '评估交付' }],
+      items: [{ id: 'i-a0', sourceRef: 'A0', acceptance: 'A0 独立验收', disposition: 'split-child', targetChildId: 'c-a' }],
+      children: [{ id: 'c-a', dir: `${PREFIX}-child-a`, required: false, responsibility: '评估', acceptanceRefs: ['i-a0'] }],
+      dependencies: [], contracts: [],
+    }
+    const built = await buildParentViaRealCli(repo, { parent: PARENT, prefix: PREFIX, proposal })
+    const child = built.childDirs[0]
+    const { cwd, specBase } = repo
+    // 集成分支在场（死路前置：INTEGRATION_BRANCH lane；子包未集成 → 归档阻断）
+    const bc = cli(cwd, ['master', 'branch', 'create', '--change', PARENT])
+    assert.equal(bc.status, 0, bc.out.slice(-400))
+    // worktree meta 在场（真实形态：master start-child 为轻量子包建 worktree；归档门按 meta.json 触发）
+    const wtDir = join(specBase, '.runtime', 'worktrees', child)
+    mkdirSync(wtDir, { recursive: true })
+    const head = git(cwd, ['rev-parse', 'HEAD'])
+    writeFileSync(join(wtDir, 'meta.json'), JSON.stringify({ changeName: child, branch: `sillyspec/${child}`, worktreePath: wtDir, baseBranch: 'main', baseHash: head, actualBaseHash: head, baselineCommit: null, baselineHash: null, baselineFiles: [], mode: 'worktree', createdAt: new Date().toISOString() }))
+
+    const smoke = await prepareThinChildForDone(repo, child)
+
+    // ① 无旗标：归档门阻断（尚未集成），提示含轻量跑道可执行通道（flow done --skip-apply）
+    let r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke])
+    assert.notEqual(r.status, 0, '未集成受管子包必须阻断归档')
+    assert.match(r.out, /尚未集成到/)
+    assert.match(r.out, /flow done --change [^\n]*--skip-apply/, '提示必须含轻量跑道可执行通道（run archive 处方被轻量跑道门拒——r1 死路）')
+    assert.ok(existsSync(join(specBase, 'changes', child)), '阻断时留在 changes/（未搬走）')
+
+    // ② --skip-apply：归档留痕 + 轮次终态冻结 cancelled（不毒化父包门）
+    r = cli(cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke, '--skip-apply'])
+    assert.equal(r.status, 0, r.out.split('\n').filter((l) => /❌|⛔/.test(l)).slice(0, 8).join(' | ') || r.out.slice(-800))
+    const archDir = join(specBase, 'changes', 'archive', child)
+    assert.ok(existsSync(archDir), '已归档')
+    const rec = JSON.parse(readFileSync(join(archDir, 'skip-apply.record.json'), 'utf8'))
+    assert.equal(rec.flag, '--skip-apply')
+    assert.equal(rec.managedChild.childId, 'c-a', '留痕绑定受管子包')
+    const own = JSON.parse(readFileSync(join(archDir, 'master-ownership.json'), 'utf8'))
+    assert.equal(own.roundState, 'cancelled', '未交付轮次终态冻结')
+    assert.match(String(own.cancelReason || ''), /skip-apply/, 'cancel 原因留痕指向 skip-apply')
+
+    // ③ 父包门无毒化：master status 可用且无 round_delivery_missing
+    const ms = cli(cwd, ['master', 'status', '--change', PARENT, '--json'])
+    assert.equal(ms.status, 0, ms.out.slice(-400))
+    assert.doesNotMatch(ms.out, /round_delivery_missing/, 'cancelled 轮次被联验轮检查跳过')
   } finally { cleanupRepo(repo) }
 })

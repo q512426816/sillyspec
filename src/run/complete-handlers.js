@@ -1572,7 +1572,7 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
           const _defects = _routing ? _routing.defects.join('、') : 'identification_failed'
           if (!skipApply) {
             console.error(`❌ 归档失败：受管关系/交付目标账本异常（${_defects}）——禁止归档、apply 与 cleanup；请人工核实 master-ownership.json 与父包账本`)
-            console.error(`   确认无需处理（纯探索性变更等）: sillyspec run archive --done --confirm --skip-apply（显式跳过并留痕归档记录）`)
+            console.error(`   确认无需处理（纯探索性变更等）: 轻量跑道 sillyspec flow done --change ${changeName} --skip-apply；完整流程 sillyspec run archive --done --confirm --skip-apply（显式跳过并留痕归档记录）`)
             process.exit(1)
           }
           // 对抗审查返修（A gap2）：defect + --skip-apply 与 integration_branch / ordinary 同款留痕（此前零输出零记录）
@@ -1583,7 +1583,9 @@ export async function runArchiveChain({ pm, cwd, specBase, changeName, srcDir, d
             console.error(`❌ 归档失败：受管子包 ${_routing.childId} 尚未集成到 ${_routing.targetBranch?.name || '集成分支'}（roundState=${_routing.roundState ?? 'none'} deliveryRoundId=${_routing.deliveryRoundId ?? '无'}）——归档会清理 worktree，交付将失去进集成分支的通道`)
             console.error(`   先完成目标分支预检与正式交付: sillyspec worktree assess ${changeName}${_routing.readyForApply ? `；预检: sillyspec worktree apply ${changeName} --target-branch ${_routing.targetBranch.name} --repo ${_routing.targetBranch.repo} --expect-tip ${_routing.targetBranch.tip} --expect-round ${_routing.deliveryRoundId} --check-only --json` : ''}`)
             if (!_routing.readyForApply) console.error(`   轮次未签发/已失效：先完成 run execute --done 由父包签发 deliveryRoundId；禁止 apply 与 cleanup`)
-            console.error(`   确认无需 apply: sillyspec run archive --done --confirm --skip-apply（显式跳过并留痕归档记录）`)
+            // 2026-12-25-thin-managed-skip-apply：处方双通道化——轻量跑道（flow-state 在场）用 flow done --skip-apply
+            //（cancel 当轮 + 留痕归档）；完整流程保留 run archive 通道。此前轻量跑道跑 run archive 会被轻量跑道门拒（死路实证）。
+            console.error(`   确认无需 apply（轻量跑道: sillyspec flow done --change ${changeName} --skip-apply——轮次终态冻结 cancelled + 留痕归档；完整流程: sillyspec run archive --done --confirm --skip-apply）`)
             process.exit(1)
           }
           console.warn(`⚠️  已按 --skip-apply 跳过受管子包未集成检查（${_routing.childId} → ${_routing.targetBranch?.name}）——留痕归档记录`)
