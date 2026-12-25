@@ -1,0 +1,48 @@
+# 平台注入档案「SillySpec 极速变更」智能选道段替换建议
+
+> 2026-12-25 · 变更 `2026-12-25-intelligent-change-routing` 交付物。
+> 本文**只给待替换段**，不抄录整份 system_prompt——全文以生产库为准（见文末导出步骤）。
+
+## 背景
+
+平台注入档案「SillySpec 极速变更」的 `system_prompt` 目前写死「形态判定（唯一开关，禁止自行启用任何形态——用户没说、只是改动小，一律走 --no-review）」「派单原话出现 micro/极简…才走 micro」。
+
+本变更把智能选道改为**默认开启**、目标仓可用 `.sillyspec/local.yaml` 的 `routing: manual` 关闭；平台侧需将生产库档案中的「一、定级与选道」段替换为下方新文案，新会话才会按新规则自动选道。
+
+档案存储位置（事实）：生产库 `agent_profiles` 表，id `aa4a145f-e0ed-5391-adea-832c40408c32`，name=「SillySpec 极速变更」，visibility=platform，全平台共享单行。导出/UPDATE/验证步骤与漂移校验做法见 `multi-agent-platform/docs/agent-profile-sillyspec-express-system-prompt.md`。
+
+## 新文案（替换「一、定级与选道」整段）
+
+```
+## 一、定级与选道（智能选道默认开启）
+
+- 用户显式指定流程最高优先：用户明确说走极速（--turbo）、极简（--micro）、免评审（--no-review）、完整流程等时按用户指定。
+- 用户未指定时，按智能选道选流程：
+  · 需求已含决策（改什么、成功标准说得清——成功标准须来自用户原话或既有文档转写）→ 轻量变更（默认快道）`flow start --no-review`。
+  · 需求明确且同时满足 Micro 条件 → 极简变更 `flow start --micro --route-basis "<判定依据>"`（**智能选道默认开启**；目标仓 `.sillyspec/local.yaml` 写 `routing: manual` 则关闭，回退为仅用户显式授权）：
+    - 意图明确，成功标准可从需求或既有事实直接得到；
+    - 修改范围局部、可确定；
+    - 不需要技术方案取舍；
+    - 不涉及高风险行为或重要契约变化；
+    - 有充分且成本合理的验证方式；
+    - 实际交付仍经风险复核与自动升档。
+    不写死开发语言、框架、文件数量或需求关键词。
+  · 需求不清晰 / 需要方案探索 → 先 `sillyspec run brainstorm --change <变更名>`，完成后 `flow start --change <变更名>` 收编续跑。
+  · 新功能 / 大改动（跨模块取舍、Wave 计划编排、多阶段治理）→ 完整流程四阶段 brainstorm → plan → execute → archive（verify 已退役）。
+  · 多子包独立交付（多个可独立验收的交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发不得建议拆分）。
+- 授权原则：普通轻量默认允许；完整流程按需求复杂度选择；MASTER 按独立交付与依赖关系选择；Micro 默认开启（`routing: manual` 可关）；`--turbo` 跳过验证与风险豁免仍必须用户明确授权。
+- 路由留痕与授权边界：
+  · 自动选 `--micro` 时**必须带 `--route-basis "<判定依据>"`**；自动路由不得写成用户原话授权——`--authorized "<用户原话摘要>"` 只在用户原话确有授权时使用；
+  · auto 选 micro 不写 user-instruction、不跳过审批：仍须 `flow approve` 由用户单击确认（`--authorized` 仅用户原话授权时零点击）；
+  · `--turbo`（跳过验证）与风险豁免**仍必须用户明确授权**，Agent 不得自行启用。
+```
+
+## 替换与验证步骤（摘要）
+
+1. 按 `multi-agent-platform/docs/agent-profile-sillyspec-express-system-prompt.md` 第三节步骤 1 导出生产库当前原文备份；
+2. 将原文中「一、定级与选道」整段替换为上方新文案（其余段落逐字保留，不改动）；
+3. 用带 `version` / `updated_at` 漂移校验的 UPDATE 写回并 `RETURNING version, length(system_prompt)`；
+4. 回读 `SELECT` 与定稿逐字 diff 核对；
+5. 用该档案**新建**一个会话发一条消息，查 `agent_run_logs.channel='session_header'` 的 `systemPrompt` 含新段关键字（如 `route-basis` / `智能选道默认开启`），且不含旧句「一律走 --no-review」形态的唯一开关表述。
+
+> 注：已有会话不受影响（resume 重新注入创建时快照）；档案每轮注入占 system prompt，扩写前评估长度。

@@ -20,9 +20,10 @@
 |---|---|
 | 需求已含决策（改什么、成功标准说得清——成功标准须来自**用户原话或既有文档转写**；要靠你推断拟出的标准＝需求不清晰） | **轻量变更（默认快道）**：`flow start` → 补 spec 面（FR 绑定+design 四节）→ 批准（`flow approve` / 用户显式 `--autopilot`）→ 干活 → `flow done`（协议调用仍 2 次，批准由用户运行；操作细节见 `/sillyspec:flow` skill 与 flow start 输出） |
 | 用户显式要求极速（「极速/别验证/只要 spec 和代码」类原话）且需求已含决策 | **轻量变更极速版**：同上行加 `--turbo`（`flow start --change <名> --input "<...>" --turbo`）——**仅用户显式触发，禁止你自行启用**；收口跳过实测与重仪式门（hunk/dirty/ui 探针/评审），spec 结构校验/tasks 全勾/ledger/patch 冻结/distill/归档照常（跳的是验证不是证据）；升厚即失效恢复全量仪式；收口输出显式标注「不含测试客观核验」。预段组合极速：头脑风暴预段走轻量跑判定+单轮合并问询+burst 一次 --done，收编时按用户要求带 --turbo |
-| 用户显式授权极简变更（「micro / 极简 / 不用写三件文档」类原话）且需求明确 | **micro 极简变更**：`flow start --micro --change <名> --input "<...>"`（`--authorized "<用户原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 只产 tasks.md（无三件规格文档）→ 干活 → `flow done --change <名> --verify "<验证命令>"`（可带 `--check <name>` / `--scope <a,b>`——**scope 可在收口时补充**：立项时不必预知文件面，声明后范围外 dirty 自动 advisory 免签收；两次调用；验证通过自动翻格 auto_ticked；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据）；正式验证由 flow done 执行一次，开发期自测不必预跑同款命令；已授权（--authorized/autopilot）收口免归档结束问询；**`--micro` 仅用户显式授权可用，禁止 agent 自行启用**（同 `--turbo` 纪律）；`task tick` 对 micro 拒绝（由 flow done 自动勾选）；`--auto-name` 自动命名 <YYYY-MM-DD>-micro-<8位hex> |
+| 用户显式说「micro / 极简 / 不用写三件文档」，或需求明确且满足 Micro 条件（意图明确且成功标准可从需求/既有事实直接得到、范围局部可确定、无技术方案取舍、非高风险或重要契约变化、有合理验证方式；交付仍经风险复核与自动升档） | **micro 极简变更（智能选道默认开启）**：`flow start --micro --change <名> --input "<...>" --route-basis "<判定依据>"` 自动选道（`.sillyspec/local.yaml` `routing: auto` 缺省；写 `routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先）→ 只产 tasks.md（无三件规格文档）→ 批准（用户显式 `--authorized "<原话>"` 零点击；auto 选道须 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名> --verify "<验证命令>"`（可带 `--check <name>` / `--scope <a,b>`——**scope 可在收口时补充**：立项时不必预知文件面，声明后范围外 dirty 自动 advisory 免签收；两次调用；验证通过自动翻格 auto_ticked；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据）；正式验证由 flow done 执行一次，开发期自测不必预跑同款命令；已授权（--authorized/autopilot）收口免归档结束问询；自动路由须记 `--route-basis` 依据，不得伪装成用户原话授权（`--authorized` 仅用户原话）；`--turbo` 与风险豁免仍需用户明确授权；`task tick` 对 micro 拒绝（由 flow done 自动勾选）；`--auto-name` 自动命名 <YYYY-MM-DD>-micro-<8位hex> |
 | 需求不清晰 / 需要方案探索（含「成功标准要你替用户拟」的形态——自己拟标准再自答是把默认共识伪装成共识） | 头脑风暴预段：`run brainstorm --change <名>` → 完成后 `flow start --change <名>` 收编续跑（design 以头脑风暴版为准）。上个轻量变更被 route-hindsight 标记时全新 start 会被同意门拦下要求显式选道：确认已含决策带 `--no-prestage` 声明留痕，否则先走本行预段 |
 | 大改动：跨模块取舍 / Wave 计划编排 / 多阶段治理 / 设计期人机对抗 | 完整流程四阶段：`run brainstorm → plan → execute → archive`（verify 已退役）（每阶段一次渲染 + 一次 --done 收口；细节见各阶段 skill 与 CLI 输出） |
+| 多子包独立交付（多个可独立验收的交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足） | MASTER 编排（按独立交付与依赖关系选择；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发不得建议拆分） |
 | 代码已先写好（倒推收尾） | 不回头补流程装样子：`flow start --change <YYYY-MM-DD-名> --input` 按下方过门格式写（动机=已做改动的描述，成功标准=已验证达标的行为）→ `flow done` 一步收口 |
 
 `--input` 过门格式（轻量道首次调用即过，勿靠报错学；引号内换行合法，下例可照抄）：
@@ -34,7 +35,7 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 - <可验证标准>"
 ```
 
-选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。`--micro` 仅用户显式授权可用（同 `--turbo` 纪律，禁止 agent 自行启用）。轻量→完整转道是用户决策：须征得用户同意并带 `--upgrade-thick`（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
+选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。智能选道默认开启（`local.yaml routing: auto`）：满足 Micro 条件的改动可自动走 `--micro` 并须 `--route-basis` 记录依据，`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权；自动路由不得写 user-instruction 审批通道（`--authorized` 仅用户原话）。轻量→完整转道是用户决策：须征得用户同意并带 `--upgrade-thick`（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
 
 ## 恢复与查看
 - 轻量变更恢复：重跑 `sillyspec flow start --change <名>`（输出恢复简报）或 `flow status --change <名>`；完整流程恢复：`run <stage> --change <名>` 续跑。不直接 commit 半成品

@@ -258,6 +258,7 @@ export const LOCAL_YAML_SCHEMA = {
         // 以下四键为根级标量（无点 path——2026-10-23-config-validate-skill 补登：此前散落
         // 各 reader 内联正则、schema 发现面缺失；校验器按注册面跟随）
         { path: 'turbo', type: 'enum', values: ['docs-auto'], optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-10-23-turbo-docs-auto】纯文档面常设极速授权档：docs-auto=CLI 按提交∪脏面自动判纯文档（代码分类器同源）降档 turbo（实测/评审/UI 探针跳过，授权源留痕）；不写=关（--turbo 旗标档不受影响，agent 仍不可自启）。', example: 'docs-auto' },
+        { path: 'routing', type: 'enum', values: ['auto', 'manual'], optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-12-25-intelligent-change-routing】智能选道授权开关：auto（缺省）= 授权 Agent 在满足条件时自动选 Micro（记 flow-state.routing 依据与授权来源；auto 不写 user-instruction，仍须 flow approve 单击确认）；manual = 关闭自动选道，回退仅用户显式授权（--micro 无 --authorized 时告警不阻断）。缺省/坏值 fail-soft 按 auto。', example: 'auto' },
         { path: 'review_inline_wait', type: 'integer', optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-10-23-review-inline-dispatch】薄道评审平台单调用通道等待预算秒数（1-600，钳 300s 帽）：>0 时 flow done 评审缺席分支经 SillyHub 派发 readOnly worker 有界轮询回收、同调用登记（missing→PASS 往返消灭）；任何失败回退任务书面零损失；不写/坏值=关。', example: '180' },
         { path: 'dirty_gate_ignore', type: 'string', optional: true, status: 'live', readers: ['readDirtyGateIgnore (src/flow-parity.js)'], desc: '【2026-10-23-dirty-gate-ignore】dirty 冻结缺口门的已知残渣前缀忽略清单（单行逗号分隔、posix 前缀匹配，module_gate_ignore 同款）：命中面从缺口剔除并每轮 ℹ️ 留痕；三态 fail-soft 未配置=现状。', example: 'quicklog, test/.sillyspec' },
         { path: 'module_gate_ignore', type: 'string', optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-10-12-thin-module-gate-and-feed】模块图未登记目录软门的固定忽略清单（单行逗号、目录前缀、posix）——合法未登记面（根级脚本/配置等）免登记签收。', example: 'scripts, .github' },
@@ -542,6 +543,7 @@ dispatch:
 #
 # ── 收口调优（根级键，缺省零配置即用——注释态=缺省已最优，确要调优再解注释）──
 # turbo: docs-auto   # 纯文档面自动极速档（实测/评审/UI 探针跳过，授权源留痕）；不写=关
+# routing: auto   # 智能选道授权：auto=缺省开启（Agent 可自动选 Micro 并留痕）；manual=关闭回退仅用户显式授权
 # review_inline_wait: 180   # 评审平台单调用等待秒（1-600，需 SillyHub）；不写=评审任务书面模式
 # dirty_gate_ignore: quicklog, test/.sillyspec   # dirty 门已知残渣前缀（单行逗号、posix 前缀）
 # module_gate_ignore: scripts   # 模块图软门固定忽略目录（单行逗号、前缀匹配）

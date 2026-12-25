@@ -152,7 +152,7 @@ export function instructionFreshnessHint(projectDir, { currentVersion = null } =
  */
 export function microAuthorizationHint(input, { micro = false } = {}) {
   if (micro || !input || !MICRO_SIGNAL_RE.test(String(input))) return null
-  return '⚠️ [sillyspec] --input 含 micro 授权信号（「极简变更 / 走 micro / 不用写三件文档」）但未带 --micro：若用户已显式授权极简变更，可改用 flow start --micro 重跑；禁止自行替用户启用。'
+  return '⚠️ [sillyspec] --input 含 micro 授权信号（「极简变更 / 走 micro / 不用写三件文档」）但未带 --micro：若用户已显式授权极简变更，可改用 flow start --micro 重跑（带 --authorized "<原话摘要>" 留痕；智能选道自动选 micro 时带 --route-basis "<判定依据>"）。'
 }
 
 /**

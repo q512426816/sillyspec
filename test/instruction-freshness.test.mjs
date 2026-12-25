@@ -200,7 +200,7 @@ test('T06：CLAUDE.md 散文提及 @AGENTS.md 不是指针态——版本等于�
 
 test('T07：microAuthorizationHint——命中授权信号且未带 --micro 给一行；带了 / 未命中 / 空输入为 null', () => {
   const hit = fr.microAuthorizationHint('走极简变更：把这个文案改了', { micro: false })
-  assert.ok(hit && hit.includes('flow start --micro') && hit.includes('禁止自行'), '提示含改用命令与纪律')
+  assert.ok(hit && hit.includes('flow start --micro') && hit.includes('--authorized') && hit.includes('--route-basis'), '提示含改用命令与留痕参数')
   assert.equal(fr.microAuthorizationHint('走极简变更：把这个文案改了', { micro: true }), null, '已带 --micro 不提示')
   assert.equal(fr.microAuthorizationHint('直接改个小 bug', { micro: false }), null)
   assert.equal(fr.microAuthorizationHint('', { micro: false }), null)

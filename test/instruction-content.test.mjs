@@ -9,13 +9,14 @@ const PKG = resolve(import.meta.dirname, '..')
 const read = (rel) => readFileSync(join(PKG, rel), 'utf8')
 const OLD_ESCALATION = /风险信号\/测试文件\/越界/
 
-test('sillyspec-flow SKILL.md：description 含 micro 触发词，正文含 micro 选道段且钉「仅用户显式授权 / 禁止自行启用」，体积在压缩截断线内', () => {
+test('sillyspec-flow SKILL.md：description 含 micro 触发词，正文含 micro 选道段且钉智能选道新规则，体积在压缩截断线内', () => {
   const s = read('.claude/skills/sillyspec-flow/SKILL.md')
   const desc = s.match(/^description:\s*(.+)$/m)?.[1] || ''
   for (const kw of ['极简变更', '走 micro', '不用写三件文档']) assert.ok(desc.includes(kw), `description 应含触发词「${kw}」`)
   assert.match(s, /^## micro 极简变更选道/mu, '应含 micro 选道段')
   assert.ok(s.includes('flow start --micro'), '应给出 --micro 命令形态')
-  assert.ok(s.includes('仅用户显式授权') && s.includes('禁止 agent 自行启用'), '钉显式授权纪律')
+  assert.ok(s.includes('智能选道') && s.includes('--route-basis') && s.includes('routing: manual'), '钉智能选道新规则（默认开启/可关/记录依据）')
+  assert.ok(!s.includes('禁止 agent 自行启用'), '不再写旧纪律「禁止 agent 自行启用」')
   assert.ok(Buffer.byteLength(s, 'utf8') <= 20_000, `SKILL.md ≤20000 字节压缩截断线（实际 ${Buffer.byteLength(s, 'utf8')}）`)
 })
 
@@ -34,12 +35,12 @@ test('升档口径：模板与命令卡不再出现「风险信号/测试文件/
   }
 })
 
-test('模板与卡仍含 micro 选道行与 --micro 禁自启纪律；四文件不出现消费项目名（C7）', () => {
+test('模板与卡仍含 micro 选道行与智能选道新规则；四文件不出现消费项目名（C7）', () => {
   const files = ['.claude/skills/sillyspec-flow/SKILL.md', '.claude/skills/sillyspec-init/SKILL.md', 'templates/agents-instruction.md', 'assets/command-cards/flow.md']
   for (const rel of files) {
     const s = read(rel)
     assert.ok(!/multi-agent-platform|qinyi/i.test(s), `${rel} 不应出现消费项目名 / 用户名`)
   }
   const tpl = read('templates/agents-instruction.md')
-  assert.ok(tpl.includes('--micro') && tpl.includes('禁止 agent 自行启用'), '模板 micro 行含纪律')
+  assert.ok(tpl.includes('--micro') && tpl.includes('智能选道') && tpl.includes('--route-basis'), '模板 micro 行含智能选道规则与留痕要求')
 })

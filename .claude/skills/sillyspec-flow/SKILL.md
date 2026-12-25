@@ -1,6 +1,6 @@
 ---
 name: sillyspec:flow
-description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」时走 micro 档（仅用户原话触发，禁止 agent 自行启用）。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
+description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」或智能选道判定满足 Micro 条件（默认开启，local.yaml routing: manual 可关）时走 micro 档。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
 ---
 
 ## 交互规范
@@ -14,13 +14,14 @@ description: 轻量变更（默认快道）与 micro 极简变更——需求明
 - 代码已先写好需要收尾（倒推 B 模式）：`--input` 如实登记已做改动＋成功标准，不回头补流程装样子
 - 需求不清晰 → CLI 会在 flow start 处拦下给两选一（头脑风暴预段 / 确认输入已含决策）；或直接先走 `/sillyspec:brainstorm`，完成后 `flow start` 收编续跑（design 以头脑风暴版为准）
 - 大改动（跨模块取舍 / 需要 Wave 计划编排 / 设计期人机对抗）→ 不走本 skill，走完整流程（四阶段 brainstorm → plan → execute → archive）
+- 多子包独立交付（多个可独立验收交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择；仅因工作量/复杂度/文件数/模块数/上下文压力不得建议拆分）
 
-## micro 极简变更选道（仅用户显式授权）
+## micro 极简变更选道（智能选道默认开启，可关闭）
 
-**触发判据**：用户原话含「极简变更 / 走 micro / micro / 不用写三件文档 / 不用写规格文档」类显式授权 **且** 需求明确（改什么、成功标准说得清）。**仅用户显式授权才带 `--micro`**（同 `--turbo` 纪律，禁止 agent 自行启用）；用户没说、只是改动小，仍走普通轻量变更。用户授权了却没带 `--micro` 时 CLI 会在 `flow start` 处提示——按提示改用 micro 重跑即可，不要忽略。
+**触发判据**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认。不写死开发语言、框架、文件数量或需求关键词。
 
 ```bash
-sillyspec flow start --micro --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文概括>；动机
+sillyspec flow start --micro --change <YYYY-MM-DD-名> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
 
 成功标准：
 - <可验证标准>"
@@ -95,3 +96,4 @@ $ARGUMENTS
 ## 黑盒使用（原则）
 
 禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
+<!-- sillyspec-skill: v4.0.1 sha256=23f2ca8fb22e398ff573c4f18fa197a0cc4f27c1a11a8a49091395aa64f6c472 files=1 -->

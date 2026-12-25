@@ -248,6 +248,10 @@ export function readFlowConfig(specBase, cwd = null) {
     // turbo docs-auto 常设授权档（2026-10-23-turbo-docs-auto）：仓主一行声明纯文档面自动降档；
     // 逐键正则同款防线，未配置/坏值（turbo: off 等）fail-soft 恒 false
     const turboDocsAuto = /^\s*turbo\s*:\s*docs-auto\s*$/m.test(raw)
+    // 智能选道授权开关（2026-12-25-intelligent-change-routing）：auto（缺省）= 允许 Agent 自动选
+    // Micro；manual = 关闭回退仅用户显式授权。缺省/坏值 fail-soft 恒 auto。
+    const routingRaw = raw.match(/^\s*routing\s*:\s*(auto|manual)\s*$/m)
+    const routingMode = routingRaw ? routingRaw[1] : 'auto'
     // review_inline_wait（2026-10-23-review-inline-dispatch）：薄道评审平台单调用通道的等待
     // 预算秒数（1-600 正整数有效；缺省/坏值 0=off——回退现状任务书面零回归）
     const riw = raw.match(/^\s*review_inline_wait\s*:\s*([0-9]+)\s*$/m)
@@ -267,11 +271,12 @@ export function readFlowConfig(specBase, cwd = null) {
       editRatioEnforcement: en ? en[1] : 'advisory',
       moduleGateIgnore: ig ? ig[1].split(',').map((s) => s.trim()).filter(Boolean) : [],
       turboDocsAuto,
+      routingMode,
       reviewInlineWaitSeconds: riw ? Math.min(600, Math.max(0, Number(riw[1]))) : 0,
       reviewBudget,
     }
   } catch {
-    return { mode: 'thin', docProtocol: 'v3', editRatioThreshold: 0.5, editRatioEnforcement: 'advisory', moduleGateIgnore: [], turboDocsAuto: false, reviewInlineWaitSeconds: 0, reviewBudget: null }
+    return { mode: 'thin', docProtocol: 'v3', editRatioThreshold: 0.5, editRatioEnforcement: 'advisory', moduleGateIgnore: [], turboDocsAuto: false, routingMode: 'auto', reviewInlineWaitSeconds: 0, reviewBudget: null }
   }
 }
 
@@ -1247,7 +1252,7 @@ async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, ap
   })
 }
 
-export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], authorized = null }) {
+export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], authorized = null, routeBasis = null, routeBy = null }) {
   // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
   // local.yaml 是 init 的职责面——flow start 在此拒绝，不让 agent 在错误的测试配置上走完全程
@@ -1260,10 +1265,31 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   const cfg = readFlowConfig(specBase, cwd)
+  // 智能选道（2026-12-25-intelligent-change-routing D-001/D-008@v1）：local.yaml routing 开关 +
+  // 路由留痕。auto（缺省）= 授权 Agent 在满足条件时自动选 Micro；manual = 回退仅用户显式授权。
+  // auto 路径不写审批通道（不写 --authorized/spec_approved），spec 批准仍走既有 --authorized 或
+  // flow approve 单击确认；authorization 三值不得由 input 关键词正则推导。
+  const _microAuthorized = typeof authorized === 'string' && authorized.trim().length > 0
+  const _routeBasisText = typeof routeBasis === 'string' && routeBasis.trim() ? routeBasis.trim().slice(0, 500) : null
+  if (routeBy != null && !['auto', 'user'].includes(String(routeBy))) {
+    console.error(`❌ --route-by 取值非法：${routeBy}（合法：auto|user）`)
+    process.exit(2)
+  }
+  if (cfg.routingMode === 'manual') {
+    console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——Micro 仍要求用户显式授权（--authorized / flow approve），用户显式指定流程优先')
+    if (micro && !_microAuthorized) {
+      console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权（--authorized "<用户原话摘要>" 或经 flow approve 由用户单击确认）——本次不阻断')
+    }
+  } else {
+    console.log('🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual')
+    if (micro && !_microAuthorized && !_routeBasisText) {
+      console.warn('⚠️ 智能选道自动选择 --micro 未带 --route-basis——请补记判定依据（--route-basis "<依据>"；依据与授权来源须可审计）')
+    }
+  }
   // 指引新鲜度提示已迁至全局命令入口（src/index.js main，2026-12-24-instruction-capability-sync D-012@v1）——
   // 此处不再单点输出 AGENTS.md 落后提示，防双提示。
   // micro 授权信号防呆（D-004@v1）：用户原话含显式授权信号但未带 --micro → stderr 恰一行提示；
-  // 仅提示、不自动启用、不阻断（禁止 agent 自行启用 --micro 的纪律不变）。
+  // 仅提示、不自动启用、不阻断。
   try {
     const { microAuthorizationHint } = await import('./instruction-freshness.js')
     const _mh = microAuthorizationHint(input, { micro })
@@ -1286,6 +1312,18 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   const changesDir = join(specBase, 'changes')
   const changeDir = join(changesDir, change)
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+  // 智能选道路由留痕（D-003/D-005/D-008@v1）：仅 --micro 或带 --route-basis/--route-by 时写；
+  // 首写者胜（重入不覆盖）；authorization 三值 auto-default / user-declared / user-instruction
+  // 严格区分——auto 路径不写审批通道（approval/spec_approved 仍只由 --authorized 路径写）。
+  const _existingRouting = (() => { try { return (readFlowState(changeDir) || {}).routing || null } catch { return null } })()
+  const _routingRecord = (!_existingRouting && (micro || _routeBasisText || routeBy))
+    ? {
+        decided_by: (_microAuthorized || routeBy === 'user') ? 'user' : 'auto',
+        basis: _routeBasisText,
+        authorization: _microAuthorized ? 'user-instruction' : (routeBy === 'user' ? 'user-declared' : 'auto-default'),
+        recorded_at: new Date().toISOString(),
+      }
+    : null
 
   let proceedFreshEmptyDir = false
   let _flowOwn = null
@@ -1773,6 +1811,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     baseline_commit: baseline,
     doc_protocol: effectiveDocProtocol,
     ...(micro ? { mode: 'micro', micro_anchor: microAnchor } : {}),
+    ...(_routingRecord ? { routing: _routingRecord } : {}),
     substeps: {},
   })
 
@@ -5950,7 +5989,7 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  * test/flow-help-flag 对两者做双向相等断言：子命令增删旗标须同步改这里。
  */
 const FLOW_SUBCOMMAND_USAGE = {
-  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--check <名>] [--verify "<命令>"] [--json]',
+  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
   done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
@@ -6109,6 +6148,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--verify',
       // 2026-12-21-micro-spec-core：micro 极简变更入口参数（健康）与自动命名
       '--micro', '--scope', '--approach', '--risk', '--check', '--authorized', '--auto-name',
+      // 2026-12-25-intelligent-change-routing：路由留痕（智能选道）
+      '--route-basis', '--route-by',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {
@@ -6215,6 +6256,9 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       checks: getAllFlags('--check'),
       verifyCmds: getAllFlags('--verify'),
       authorized: getFlag('--authorized'),
+      // 2026-12-25-intelligent-change-routing：路由依据与来源（auto|user）
+      routeBasis: getFlag('--route-basis'),
+      routeBy: getFlag('--route-by'),
       // 2026-11-30-runtime-root-passthrough：start 曾丢弃 --runtime-root，ledger 落 specBase 而
       // done/verify-drafts 从 X 读 → 校验降级。全链同源透传。
       runtimeRootOpt,
