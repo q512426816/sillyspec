@@ -459,6 +459,9 @@ export class StageMachine {
           entry.stall = { kind: stall.kind, days: this._daysSince(data.lastActive), text: stall.text };
         }
       }
+      // 2026-12-25-sillyspec-progress-flow-fields：类型 / 编排角色 / 已升厚 / 仪式档位
+      // （计算字段，纯读 fail-open；不改既有字段与人类渲染）。
+      Object.assign(entry, overviewFlowMeta(this.pm._changePath(cwd, cn), join(specDir, '.runtime'), cn));
       list.push(entry);
     }
     const global = this.pm.readGlobal(cwd);
@@ -1001,5 +1004,63 @@ export class StageMachine {
     // ——是对本模块存量 lastActive 数据的展示职责（2026-10-06-datetime-timeago 收敛）。
     return timeAgo(ts);
   }
+}
+
+/**
+ * 变更类型 / 编排角色 / 已升厚 / 仪式档位 计算字段（2026-12-25-sillyspec-progress-flow-fields）。
+ *
+ * 纯读 fail-open（缺件 / 坏 YAML / 坏 JSON / 非法 tier 一律回落缺省值，绝不抛）；
+ * 口径与平台 side（backend resolve_flow_kind / resolve_master_role）一致：
+ *   - flow_kind：flow-state 存在且 mode==='micro' 且无 escalated_from_micro → 'micro'；
+ *     flow-state 存在其他情形（thin/thick/legacy_fallback/escalated_from_micro）→ 'thin'；
+ *     无/坏 flow-state → 'full'。
+ *   - master_role：变更目录有 master-ownership.json → 'child'；有 master.json → 'parent'；
+ *     均无 → null（子包凭据优先，与平台同口径）。
+ *   - flow_upgraded：tier==='thick' 或 legacy_fallback===true 或含 escalated_from_micro。
+ *   - ceremony_tier：读 <runtimeRoot>/state/ceremony-tier-<name>.json（旧布局 <runtimeRoot>/
+ *     ceremony-tier-<name>.json 回退），tier 仅 S0~S3 合法，components 仅取
+ *     blast/span/friction 字符串 → { tier, components? } | null。
+ *
+ * @param {string} changeDir - 变更目录绝对路径
+ * @param {string} runtimeRoot - .sillyspec/.runtime 绝对路径
+ * @param {string} changeName - 变更名
+ * @returns {{flow_kind: 'micro'|'thin'|'full', master_role: 'parent'|'child'|null, flow_upgraded: boolean, ceremony_tier: {tier: string, components?: Record<string,string>}|null}}
+ */
+export function overviewFlowMeta(changeDir, runtimeRoot, changeName) {
+  const meta = { flow_kind: 'full', master_role: null, flow_upgraded: false, ceremony_tier: null };
+  try {
+    if (existsSync(join(changeDir, 'master-ownership.json'))) meta.master_role = 'child';
+    else if (existsSync(join(changeDir, 'master.json'))) meta.master_role = 'parent';
+  } catch { /* fail-open */ }
+  let st = null;
+  try { st = readFlowState(changeDir); } catch { st = null; }
+  if (st && typeof st === 'object') {
+    const escalated = Object.prototype.hasOwnProperty.call(st, 'escalated_from_micro');
+    meta.flow_kind = st.mode === 'micro' && !escalated ? 'micro' : 'thin';
+    meta.flow_upgraded = st.tier === 'thick' || st.legacy_fallback === true || escalated;
+  }
+  try {
+    const statePath = join(runtimeRoot, 'state', `ceremony-tier-${changeName}.json`);
+    const legacyPath = join(runtimeRoot, `ceremony-tier-${changeName}.json`);
+    const filePath = existsSync(statePath) ? statePath : legacyPath;
+    if (existsSync(filePath)) {
+      const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+      const parsed = JSON.parse(raw);
+      const tier = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed.tier : null;
+      if (tier === 'S0' || tier === 'S1' || tier === 'S2' || tier === 'S3') {
+        const entryTier = { tier };
+        const rawComp = parsed.components;
+        if (rawComp && typeof rawComp === 'object' && !Array.isArray(rawComp)) {
+          const components = {};
+          for (const k of ['blast', 'span', 'friction']) {
+            if (typeof rawComp[k] === 'string') components[k] = rawComp[k];
+          }
+          if (Object.keys(components).length > 0) entryTier.components = components;
+        }
+        meta.ceremony_tier = entryTier;
+      }
+    }
+  } catch { /* fail-open */ }
+  return meta;
 }
 
