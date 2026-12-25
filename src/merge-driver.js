@@ -380,7 +380,7 @@ export function runMergeDriver({ kind, argv, cwd = process.cwd() }) {
   const res = mergeKnowledgeSections({ kind, base, ours, theirs })
   if (!res.parsed) {
     // 退回 git 默认三方文本合并：就地写 %A；冲突数 ≥1 → 1；255（错误）→ 255；其余 >1 亦按冲突 1（git driver 协议 >1 即错误）
-    const r = spawnSync('git', ['merge-file', aPath, oPath, bPath], { cwd, encoding: 'utf8' })
+    const r = spawnSync('git', ['merge-file', aPath, oPath, bPath], { cwd, encoding: 'utf8', windowsHide: true })
     const status = r.status === null || r.status === undefined ? 255 : r.status
     return status === 0 ? 0 : (status >= 255 ? 255 : 1)
   }

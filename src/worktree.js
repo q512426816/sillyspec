@@ -843,7 +843,7 @@ export class WorktreeManager {
     // 树内 merge（冲突 fail-closed 保留现场：不自动 abort、不吞错）
     let mergeFailed = null;
     try {
-      execFileSync('git', ['-C', wtPath, 'merge', '--no-edit', from], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+      execFileSync('git', ['-C', wtPath, 'merge', '--no-edit', from], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (e) {
       mergeFailed = e;
     }

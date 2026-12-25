@@ -206,7 +206,7 @@ export function namedImportEvidence(code, srcRel, symbols) {
 
 /** 缺省 git 执行（路径安全：仅本仓相对文件参数，timeout 30s 帽）。 */
 function defaultGit(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 })
+  return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000, windowsHide: true })
 }
 
 function safeDiff(run, cwd, args) {

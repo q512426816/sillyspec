@@ -58,7 +58,7 @@ const _historyIndexCache = new Map(); // archiveRoot → { sig, blocks: [{ messa
 
 function gitRefsSig(archiveRoot) {
   try {
-    return execFileSync('git', ['rev-parse', '--all'], { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trim();
+    return execFileSync('git', ['rev-parse', '--all'], { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true }).trim();
   } catch { return null; }
 }
 
@@ -70,7 +70,7 @@ function gitRefsSig(archiveRoot) {
 export function buildGitHistoryIndex(archiveRoot) {
   try {
     const out = execFileSync('git', ['log', '--all', '--name-only', '--pretty=format:%x1e%B%x1f'],
-      { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      { cwd: archiveRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
     const blocks = [];
     for (const raw of String(out).split('\x1e')) {
       if (!raw) continue;

@@ -106,7 +106,7 @@ export function resolveCanonicalRoot(cwd) {
   const base = resolve(String(cwd))
   let root = base
   try {
-    const out = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: base, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim()
+    const out = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: base, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, windowsHide: true }).trim()
     if (out) {
       const commonDir = resolve(base, out)
       root = basename(commonDir) === '.git' ? dirname(commonDir) : commonDir

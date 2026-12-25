@@ -61,7 +61,7 @@ function gitGrep(cwd, symbol, pathspecs) {
   const args = ['grep', '--untracked', '-n', '-F', '-e', symbol, '--', ...pathspecs]
   let r
   try {
-    r = spawnSync('git', args, { cwd, timeout: GREP_TIMEOUT_MS, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+    r = spawnSync('git', args, { cwd, timeout: GREP_TIMEOUT_MS, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true })
   } catch (e) {
     return { ok: false, hits: [], error: `spawn 失败:${e.message || e}` }
   }

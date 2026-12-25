@@ -626,7 +626,7 @@ export function withReceipt(path, writeFn, sink = []) {
 function headHashOf(repoRoot, relPath, fallback) {
   if (fallback !== undefined) return fallback
   try {
-    const out = execFileSync('git', ['show', `HEAD:${relPath}`], { cwd: repoRoot, encoding: 'buffer', stdio: ['ignore', 'pipe', 'ignore'] })
+    const out = execFileSync('git', ['show', `HEAD:${relPath}`], { cwd: repoRoot, encoding: 'buffer', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     return sha256Text(out)
   } catch { return null }
 }
@@ -634,7 +634,7 @@ function headHashOf(repoRoot, relPath, fallback) {
 function headNormHashOf(repoRoot, relPath, fallback) {
   if (fallback !== undefined) return fallback
   try {
-    const out = execFileSync('git', ['show', `HEAD:${relPath}`], { cwd: repoRoot, encoding: 'buffer', stdio: ['ignore', 'pipe', 'ignore'] })
+    const out = execFileSync('git', ['show', `HEAD:${relPath}`], { cwd: repoRoot, encoding: 'buffer', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     return sha256Text(normalizeLF(out.toString('utf8')))
   } catch { return null }
 }
