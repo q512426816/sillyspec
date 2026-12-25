@@ -2,6 +2,42 @@
 
 本文件记录 sillyspec 各发布版本的变更内容。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。条目源自各已归档变更的提交（Conventional Commits），括号内为来源变更名（`.sillyspec/changes/archive/` 下同名目录）或提交短哈希，可逐条对账。
 
+## [4.0.2] - 2026-12-25
+
+> 上一发布 [4.0.1]（2026-12-10）。本版累积 154 个提交（feat 42 / fix 46 / test 16 / docs 7 / perf 2 / refactor 1 / chore 40），涵盖 Micro 极简变更、智能选道、轻量道文档协议 v3、Agent 工作流效率专项（MASTER 五子包 + 合并后返修）与 MASTER 治理系列。
+
+### Added
+
+- **Micro 极简变更**（`2026-12-21-micro-flow-protocol`）：轻量道新增 `--micro` 极简档——两次协议调用、只产 tasks.md（无三件规格文档）、`flow done --verify/--check/--scope` 统一验证计划收口、验证通过自动翻格 `auto_ticked`、风险信号/越界自动升档 v3 并继承证据；配套子包 `2026-12-21-micro-spec-core`、`2026-12-21-micro-sillyhub-card`、`24a74fa5`
+- **智能选道默认开启**（`2026-12-25-intelligent-change-routing`）：local.yaml 新增 `routing: auto|manual`（缺省 auto），flow start 新增 `--route-basis` / `--route-by` 与 `flow-state.routing` 留痕（auto-default / user-declared / user-instruction），auto 选 micro 仍须 `flow approve` 单击确认；`--authorized` 与 `--route-basis` 互斥 exit 2 + 引文无 micro 信号告警（`2026-12-25-routing-auth-flag-guard`）
+- **轻量道文档协议 v3**（`2026-12-18-thin-flow-doc-protocol`）：代别增量演进（draftAll 三轨分派与 v3 生成器、FR 复用成功标准原文、design 风险自判表与按需展开）、risk-recheck 动码后冻结 diff 信号复核、spec_baseline 审批正文基线与补答 supplemented 状态机、评审派发-回收-缓存-归档四环节一致性
+- **Agent 工作流效率专项**（MASTER `2026-12-24-agent-workflow-efficiency`）：评估工具 `eval-report`（`2026-12-24-agent-eval-harness`）；黑盒契约——阻断输出结构化 `next_actions` / `resume_command`、`--json` 统一信封（`2026-12-24-agent-blackbox-contract`）；阶段输出精简与业务源码阅读顺序（`2026-12-24-agent-output-slim`）；验证证据复用治理（`2026-12-24-agent-verify-reuse`）；无决策价值问询收敛（`2026-12-24-agent-ask-resume`）；合并后独立复核返修——eval-report 平台导出适配+无输入不 pass、按项复用接入 flow done 实际验证路径等（`2026-12-25-agent-efficiency-review-fix`）
+- **MASTER 治理系列**：生命周期治理（`2026-12-14-master-lifecycle`）、交付边界账本与盲测回归（`2026-12-14-delivery-boundary-review`）、总体联验（`2026-12-14-capability-trigger-master-governance`）、集成分支编排（`2026-12-18-master-integration-reliability`）、worktree 交付路由（`2026-12-18-master-worktree-delivery-routing`）、交付边界路由（`2026-12-21-master-delivery-boundary-routing`）、同内容复用与绑定证据（`2026-12-20-master-content-reuse-and-binding-evidence`）、联验门零子包（`2026-12-21-master-joint-gate-zero-children`）、master status / branch create / start-child CLI（`99856f27`）
+- **共享仓变更归属**（`2026-12-18-shared-repo-change-ownership`）：归属事实收敛单一模块与快照、own 提交与声明口径、锚点精确三元匹配；批量 git 归属分析（`2026-12-24-change-ownership-batch-git`）
+- **Micro 可用性与体验**：Micro 范围声明面单一源与范围外 dirty 自动 advisory（`2026-12-24-micro-scope-delivery-governance`）；升档断言放行收窄与骨架回填（`2026-12-24-micro-escalation-governance`）；micro 补充参数先验旧基线守卫（`2026-12-24-micro-baseline-supplement-guard`）；`flow done --scope` / 恢复简报 / 阻断提示完整命令 / 立项输出精简（`2026-12-24-micro-agent-experience`）
+- **引导能力同步**（`2026-12-24-instruction-capability-sync`、`2026-12-24-agent-instructions-refresh`）：受管指引入口清单驱动刷新引擎、`init --refresh-instructions` 节级合并刷新与版本落后发现点
+- **工作区引导一致性**（`2026-12-25-workspace-bootstrap-consistency`）：flow 族 local.yaml 解析与 config cat 同候选链、`init --help` 短路零写盘、`config cat` secret 打码
+- **测试体验**：测试引导减负与验证口径统一（`2026-12-19-test-guidance-slimming`）、输出静默化与关键路径冒烟档（`2026-12-19-test-silent-smoke`）
+- **知识库多机协作**：确定性短哈希 UID 单一源与内置 merge driver（`2026-12-14-sillyspec-c1-c3-knowledge`）
+
+### Fixed
+
+- **autotick 提交归属与任务身份**：跨变更提交归属误勾修复（`2026-12-15-autotick-change-attribution`）、任务身份识别与行定位加固（`2026-12-15-autotick-task-identity-hardening`）、token 左右边界对称（`2026-12-15-autotick-token-right-boundary`）
+- **收口测试选择与冒烟**：收口选测漏跑修复（`2026-12-19-test-selection-review-fixes`）、冒烟复跑提示与 FR 绑定纠正（`2026-12-19-smoke-rebind-fixes`）
+- **worktree / 依赖门**：deps gate 加固与失败可诊断（`2026-12-24-deps-gate-hardening`）、依赖哈希行尾归一与重供给解 junction（`2026-12-24-deps-gate-hash-unlink`）、worktree target branch（`64561c7b`）、四组未提交修复落库（`2026-12-17-worktree-pitfall-closeout`）
+- **flow 收口摩擦**：execute 收口三处摩擦修复（`2026-12-23-execute-closeout-friction-fixes`）、收口验收门与断点二合并为单次问询（`2026-12-24-closeout-single-ask`）、dirty 签收锚点外置（`2026-12-24-dirty-gap-anchors-file`）
+- **其他修复**：docs gate 跳过 gitignore 目录文档（`2026-12-17-docs-gate-ignored-head-reader`）、契约对账裸类型名改签名误判（`2026-12-17-contract-rename-bare-type-manual`）、module-impact 矩阵 tsx 与裸路径（`2026-12-17-archive-impact-audit-tsx-paths`）、审查派发 provider_error 自动重派一次（`2026-12-22-review-dispatch-retry-on-provider-error`）、影子审查锚点与披露横幅（`2026-12-20-shadow-review-origin-anchor`、`2026-12-21-shadow-dispatch-disclosure-banner`）、自举绑定 base 字段（`2026-12-20-bootstrap-binding-base-field`）、checkpoint 影子存档忽略目录兼容（`2026-12-11-checkpoint-tracked-ignored`）、跨仓探测归属点名（`2026-12-11-cross-repo-probe-attribution`）、运行时能力事实（`2026-12-14-runtime-capability-facts`）、MASTER E2E 日期断言与夹具漂移（`2026-12-21-master-e2e-fixture-drift`）、内联评审 e2e 夹具 token（`2026-12-21-inline-e2e-fixture-task-token`）
+
+### Performance
+
+- 归属分析批量化：一次 diff 切分 / cat-file --batch / hash-object --stdin-paths，循环内零 git（`2026-12-24-change-ownership-batch-git`）
+- 测试输出静默化：通过文件仅一行摘要，失败与 --verbose 全透传（`2026-12-19-test-silent-smoke`）
+
+### Docs & Chore
+
+- 既有基线红清债：夹具提交格式改哨兵配对、过期用例修复、AGENTS 与 skills 同步（`2026-12-24-baseline-red-debt`）
+- 补齐 init 生成命令卡入库（`d3e7a92b`）、2026-12-25 归档蒸馏留档与 skills 版本锚同步（`c9a57bf0`）、docs-check-baseline 重锚 207→250（`bf40eefd`）
+
 ## [4.0.1] - 2026-12-10
 
 > 上一发布 [4.0.0]（2026-12-01）。本版累积 41 个提交（功能类约 24 条），以缺陷修复与评审/知识库能力增强为主。
