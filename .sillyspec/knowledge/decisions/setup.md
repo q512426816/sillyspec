@@ -312,3 +312,12 @@ supersedes：D-007@v1
 文件：.claude/skills/sillyspec-flow/SKILL.md, AGENTS.md, CLAUDE.md, assets/command-cards/flow.md, docs/sillyspec/agent-profile-intelligent-routing.md, src/flow.js, src/instruction-freshness.js, templates/agents-instruction.md, test/intelligent-routing.test.mjs
 最近确认：26a480eab5182c0ea04d30915c1dd52f430150f2
 理由：实测会话（pzdj，2026-12-25 04:11 UTC）中 agent 同时传 `--route-basis` 与 `--authorized "帮我编写一个 readme.md"`，flow-state 记成 `decided_by: user` / `authorization: user-instruction` 并零点击 `spec_approved=true`，违反 D-003（禁止把自动选道伪装成用户原话授权）与 D-008（auto 选 micro 不写 user-instruction、仍须 flow approve 单击确认）。根因是平台档案「三、micro 极简变更」段立项示例仍写 `--authorized "<用户原话摘要>"`，与「一、定级与选道」新规则冲突。 修法两处： ① CLI 加固（src/flow.js `cmdFlowStart`）：`--authorized` 与 `--route-basis`（或 `--route-by auto`）互斥——同时携带 exit 2 拒绝并给出双路径提示；`--authorized` 引文不含 micro 授权信号（`hasMicroSignal`：极简变更 / 走 micro / 不用写三件文档）时输出告警（不阻断，避免误伤合法表述）；`src/instruction-freshness.js` 导出 `hasMicroSignal` 供复用。 ② 文案修正：`docs/sillyspec/agent-profile-intelligent-routing.md` 增加「三、micro 极简变更」立项段替换文案（区分用户显式授权 `--authorized` 与自动选道 `--route-basis` + flow approve 两条路径，注明互斥）；仓内规则载体（AGENTS/CLAUDE/模板/skill/命令卡）补「--authorized 与 --route-basis 互斥」一句。生产库档案第三节按该文案更新并新建会话验证（ops 动作，不在本仓交付面）。
+
+## D-setup-023@v1 dogfood 源指引锚与内容未变命令卡的版本锚在本仓手工同步到 v4.0.2（不动 CLI）
+状态：implemented
+变更：2026-12-25-instruction-refresh-v402
+原编号：D-001@v1
+锚点：.claude/.zcode
+文件：.claude/commands/sillyspec/flow.md, .claude/commands/sillyspec/push.md, .claude/commands/sillyspec/run-archive.md, .claude/commands/sillyspec/run-brainstorm.md, .claude/commands/sillyspec/run-execute.md, .claude/commands/sillyspec/run-plan.md, .claude/commands/sillyspec/status.md, .claude/skills/sillyspec-archive/SKILL.md, .claude/skills/sillyspec-auto/SKILL.md, .claude/skills/sillyspec-brainstorm/SKILL.md, .claude/skills/sillyspec-commit/SKILL.md, .claude/skills/sillyspec-config/SKILL.md, .claude/skills/sillyspec-continue/SKILL.md, .claude/skills/sillyspec-diagnose/SKILL.md, .claude/skills/sillyspec-doctor/SKILL.md, .claude/skills/sillyspec-execute/SKILL.md, .claude/skills/sillyspec-explore/SKILL.md, .claude/skills/sillyspec-export/SKILL.md, .claude/skills/sillyspec-flow/SKILL.md, .claude/skills/sillyspec-init/SKILL.md
+最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
+理由：dogfood 仓 .claude/skills 源=目标被 source==target 守卫整体 kept，锚版本停在 v4.0.1；命令卡 writer 对「正文 sha 一致同资产」走 no-op（钉死语义：内容 sha 才是判据）不刷版本号，而 freshness 浅档按版本强判——本变更手工把源 skills 尾锚与 .claude/.zcode 命令卡尾锚的 v4.0.1 文本改为 v4.0.2（正文与 sha 不变），提示清零；CLI 侧「卡片纯版本变 no-op vs freshness 版本强判」的不一致记为后续变更候选

@@ -60,4 +60,4 @@ description: Bug 诊断环——纪律化排查循环。适合用户报"修 bug�
 - **广撒网修改**：tell——一次 diff 触及 3+ 处可疑点。回 Phase 3 一轮一假设
 - **假灵敏度**：tell——回归测试从没红过就直接绿。Phase 5 变异自证没做
 - **探针残留**：tell——收尾 grep `[DEBUG-` 有命中。清零再交付
-<!-- sillyspec-skill: v4.0.1 sha256=25c8836e248960d76a97a2a36b6dd901c686a0c792fc2708c46f6323daee5f3b files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=25c8836e248960d76a97a2a36b6dd901c686a0c792fc2708c46f6323daee5f3b files=1 -->

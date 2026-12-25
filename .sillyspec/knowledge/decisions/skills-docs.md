@@ -54,3 +54,12 @@
 最近确认：17dae4cb
 理由：以 design 为准：不新增命令卡，`assets/command-cards/status.md` 扩 next 行、阻断尾块说明与黑盒原则句（Grill B 开放发现 a）。其余落点（agents-instruction 模板 / run/prompt.js 铁律 / 三个 SKILL.md）不变。
 supersedes：D-007@v1
+
+## D-skills-docs-005@v1 2026-12-25-instruction-refresh-v402——4.0.2 发版后（package.json 4.0.2），CLI 的新鲜度发现点提示：本仓 AGENTS.md v4.0.1、skills 92 个旧版、命令
+状态：implemented
+变更：2026-12-25-instruction-refresh-v402
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-25-instruction-refresh-v402/design.md
+文件：.claude/commands/sillyspec/flow.md, .claude/commands/sillyspec/push.md, .claude/commands/sillyspec/run-archive.md, .claude/commands/sillyspec/run-brainstorm.md, .claude/commands/sillyspec/run-execute.md, .claude/commands/sillyspec/run-plan.md, .claude/commands/sillyspec/status.md, .claude/skills/sillyspec-archive/SKILL.md, .claude/skills/sillyspec-auto/SKILL.md, .claude/skills/sillyspec-brainstorm/SKILL.md, .claude/skills/sillyspec-commit/SKILL.md, .claude/skills/sillyspec-config/SKILL.md, .claude/skills/sillyspec-continue/SKILL.md, .claude/skills/sillyspec-diagnose/SKILL.md, .claude/skills/sillyspec-doctor/SKILL.md, .claude/skills/sillyspec-execute/SKILL.md, .claude/skills/sillyspec-explore/SKILL.md, .claude/skills/sillyspec-export/SKILL.md, .claude/skills/sillyspec-flow/SKILL.md, .claude/skills/sillyspec-init/SKILL.md
+最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
+理由：4.0.2 发版后（package.json 4.0.2），CLI 的新鲜度发现点提示：本仓 AGENTS.md v4.0.1、skills 92 个旧版、命令卡 13 个旧版，并给出刷新命令。本变更按提示执行 `sillyspec init --refresh-instructions`：AGENTS.md 走向量节级合并（模板同名节取新版、仓特定节保留、刷新前同目录备份 `AGENTS.md.bak-v4.0.1-<stamp>-<pid>`），CLAUDE.md 指针头版本照常刷新，skills 与命令卡走三态 writer 更新尾锚/卡锚到 4.0.2；所有落点由 CLI 的 `listInstructionAssets` 单源枚举。 同时核对本地残留归属：`.codex/`、`.opencode/`（其他 Agent runtime 的受管指引副本，本仓入库面为 `.claude/skills`）、`.scratch/`（会话导出分析，含敏感信息）、`AGENTS.md.bak-*` / `CLAUDE.md.bak-*`（刷新备份）——均为本地生成物/本地材料，不入库，写入 `.gitignore` 使 `git status` 回到干净态。

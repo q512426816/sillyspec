@@ -50,4 +50,4 @@ zone 语义：`manual`（人工维护，可直接信任）/ `generated`（自动
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.1 sha256=0956ec2085e685255d6cbd2894a4be5c4f9a9374e2aad8670886ce2ecdd9bb7e files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=0956ec2085e685255d6cbd2894a4be5c4f9a9374e2aad8670886ce2ecdd9bb7e files=1 -->

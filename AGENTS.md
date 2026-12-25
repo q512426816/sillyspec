@@ -1,4 +1,4 @@
-<!-- SillySpec v4.0.1 — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->
+<!-- SillySpec v4.0.2 — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->
 
 # Agent 指引
 
@@ -14,6 +14,9 @@
 
 - 不确定命令用法：`sillyspec help <命令>`（无参列全部顶层命令）；不确定下一步：`sillyspec next --change <名>`。
 - 阻断输出：stderr 七段（当前阶段 / 当前任务 / 阻断原因 / 缺失条件 / 下一步 / 完成后 / 是否需要用户决策）或 `--json` 的 `next_actions` / `resume_command`；照抄执行下一步，不要自行编造命令。
+## 输出精简与读码顺序
+- 按当前阶段给该给的信息（7 形态：micro / 普通轻量 v3 / brainstorm / plan / execute / archive / master），其他详细规则按需展开（`sillyspec help <命令>` / 提示词全文可查）。
+- 业务源码阅读顺序：任务卡/用户需求 → 模块知识与已有事实 → 相关符号/接口/调用关系 → 目标代码片段 → 必要时扩大；禁止无目的全仓扫读（先列范围再读）。
 
 ## 选道（动手前先对号入座）
 | 需求形态 | 走法 |
@@ -36,6 +39,15 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 ```
 
 选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。智能选道默认开启（`local.yaml routing: auto`）：满足 Micro 条件的改动可自动走 `--micro` 并须 `--route-basis` 记录依据，`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权；自动路由不得写 user-instruction 审批通道（`--authorized` 仅用户原话）。轻量→完整转道是用户决策：须征得用户同意并带 `--upgrade-thick`（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
+
+## 验证证据复用
+
+- 验证证据复用：相同代码内容 / 相同验证命令及运行环境 / 相同验证输入与覆盖范围 / 已有可信成功证据 / 未发生影响结果的依赖变化 五条件全部成立时才复用已有成功证据；发生漂移只重跑受影响项；独立全量门（pre-push / CI）始终保留。
+
+## 问询与恢复
+
+- 仅需求不明确、方案取舍、设计审批、风险豁免时才询问用户；已批准任务执行完成、已授权归档后是否结束、既定计划中的下一张任务卡、已明确授权的下一阶段操作均无需询问（直接续跑）。
+- 跨会话恢复/续跑：`sillyspec next --change <名>`（不看代码不猜进度）。
 
 ## 恢复与查看
 - 轻量变更恢复：重跑 `sillyspec flow start --change <名>`（输出恢复简报）或 `flow status --change <名>`；完整流程恢复：`run <stage> --change <名>` 续跑。不直接 commit 半成品

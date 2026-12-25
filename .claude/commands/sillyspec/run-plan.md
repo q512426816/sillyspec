@@ -25,4 +25,4 @@ sillyspec run plan --done --change <变更名> --output "<摘要>"
 # 边界声明
 
 本卡不含步骤内容——每步的具体指令由 `sillyspec run plan` 按当前状态实时渲染（含门禁、审查档位、产物契约）。本卡只管启动与防坑。
-<!-- sillyspec-card: v4.0.1 sha256=17fb0d136c06a9cc4113565e67f28d3f9a47345ff45e0edacdd338728f54ad5e -->
+<!-- sillyspec-card: v4.0.2 sha256=17fb0d136c06a9cc4113565e67f28d3f9a47345ff45e0edacdd338728f54ad5e -->

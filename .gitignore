@@ -10,6 +10,14 @@ node_modules/
 .idea
 .playwright-mcp/
 .zcode/
+# 其他 Agent runtime 的受管指引副本（本仓入库面为 .claude/skills 与 .claude/commands；这些副本由 init/refresh 本地生成）
+.codex/
+.opencode/
+# 本地会话导出/分析材料（含敏感信息，勿提交）
+.scratch/
+# 指引刷新同目录备份（init --refresh-instructions 自动生成）
+AGENTS.md.bak-*
+CLAUDE.md.bak-*
 
 # SQLite WAL 模式侧车文件（node:sqlite 运行时产物，勿提交）
 *.db-wal

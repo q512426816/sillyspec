@@ -65,4 +65,4 @@ CLI 已接管全部手工收集（上次 commit 时间过滤 QUICKLOG 条目、�
 - ❌ 不要自动提交，必须展示 message 让用户确认
 - ❌ 不要丢弃用户的修改
 - ✅ $ARGUMENTS 非空时展示 diff stat 后直接提交（不需手动确认）
-<!-- sillyspec-skill: v4.0.1 sha256=34ad56e9e0076ec1c57decf2ee9318225f30a3a80aaf9e6261d77537bcb4b0ca files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=34ad56e9e0076ec1c57decf2ee9318225f30a3a80aaf9e6261d77537bcb4b0ca files=1 -->

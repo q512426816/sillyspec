@@ -36,4 +36,4 @@ sillyspec push --undo                          # 推送前恢复最近一次压�
 
 本卡不含实现细节——计划、分段、锚点抬升、CAS 与推送由 `sillyspec push` 按当前仓状态实时计算。
 本卡不替代 commit：先用 `sillyspec commit` 或显式 pathspec 提交，再 push。
-<!-- sillyspec-card: v4.0.1 sha256=1c7b8c088be9790b6b9f4d2f76f750eec06f5b236278c38db5344d3a8343c75c -->
+<!-- sillyspec-card: v4.0.2 sha256=1c7b8c088be9790b6b9f4d2f76f750eec06f5b236278c38db5344d3a8343c75c -->

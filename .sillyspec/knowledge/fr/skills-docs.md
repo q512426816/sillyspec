@@ -2444,3 +2444,36 @@ created_at: 2026-10-15T01:21:44.811Z
   confirmed_at: null
   source_change: 2026-12-25-routing-auth-flag-guard
   status: active
+
+## FR-skills-docs-142 sillyspec init --refresh-instructions 执行完成，AGENTS.md / skills / 命令卡版本头刷新到 v4.0.2，后续命令不再提示指引落后
+变更：2026-12-25-instruction-refresh-v402
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-instruction-refresh-v402/requirements.md#FR-01
+最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
+
+## FR-skills-docs-143 .gitignore 增加 .codex/、.opencode/、.scratch/ 与指引刷新备份（AGENTS.md.bak-* / CLAUDE.md.bak-*）条目，git status 不再列出这些残留
+变更：2026-12-25-instruction-refresh-v402
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-instruction-refresh-v402/requirements.md#FR-02
+最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
+
+## FR-skills-docs-144 刷新后相关既有测试通过，变更经 flow done 收口归档并推送
+变更：2026-12-25-instruction-refresh-v402
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-instruction-refresh-v402/requirements.md#FR-03
+最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-instruction-refresh-v402:flow:测试绑定FR-03
+  tests: test/instruction-assets-refresh.test.mjs「真实副本首次刷新：AGENTS.md 节级合并含 micro 行且仓特定节逐字保留 + 备份；CLAUDE.md legacy-full 迁移为指针 + 备份；两落点 skills 带当前版本锚且 flow 含 micro；退役件只报告未删」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-instruction-refresh-v402
+  status: active

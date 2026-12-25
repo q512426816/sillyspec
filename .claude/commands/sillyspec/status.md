@@ -27,4 +27,4 @@ sillyspec status
 # 边界声明
 
 本卡不含步骤内容——每步的具体指令由 `sillyspec run status` 按当前状态实时渲染（含门禁、审查档位、产物契约）。本卡只管启动与防坑。
-<!-- sillyspec-card: v4.0.1 sha256=9d4273a0a83526b206aad015580700a2e166a5b423b5cc7bbe712b6717931b69 -->
+<!-- sillyspec-card: v4.0.2 sha256=9d4273a0a83526b206aad015580700a2e166a5b423b5cc7bbe712b6717931b69 -->

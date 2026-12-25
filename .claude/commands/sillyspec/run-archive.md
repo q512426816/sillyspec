@@ -24,4 +24,4 @@ sillyspec run archive --done --change <变更名> --output "<归档摘要>"
 # 边界声明
 
 本卡不含步骤内容——每步的具体指令由 `sillyspec run archive` 按当前状态实时渲染（含门禁、审查档位、产物契约）。本卡只管启动与防坑。
-<!-- sillyspec-card: v4.0.1 sha256=e4feb6ae5dda8582149174a9f6b837a20545740d8bb152272dc9a52aa1228419 -->
+<!-- sillyspec-card: v4.0.2 sha256=e4feb6ae5dda8582149174a9f6b837a20545740d8bb152272dc9a52aa1228419 -->

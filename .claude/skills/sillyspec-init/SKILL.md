@@ -191,4 +191,4 @@ git add .
 - 不安装任何依赖
 - 提问阶段一次一个问题
 - 需求必须具体，不能模糊（❌"好用" → ✅"首屏加载 < 2 秒"）
-<!-- sillyspec-skill: v4.0.1 sha256=3eec71ff6f8021d35ee191318e1fefc29789384d3cf854664060b5f29662e825 files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=3eec71ff6f8021d35ee191318e1fefc29789384d3cf854664060b5f29662e825 files=1 -->
