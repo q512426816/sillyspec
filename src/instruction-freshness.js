@@ -28,6 +28,11 @@ const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
 const REFRESH_CMD = 'sillyspec init --refresh-instructions'
 const MICRO_SIGNAL_RE = /极简变更|走\s*micro|不用写三件文档/
 
+/** 文本是否含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——flow start 守卫与防呆共用。 */
+export function hasMicroSignal(text) {
+  return MICRO_SIGNAL_RE.test(String(text || ''))
+}
+
 /** 头注释版本与形态：`<!-- SillySpec v<X>`；带 `START` 为追加态受管段；`@AGENTS.md` 为 CLAUDE.md 指针（独占行）。 */
 export function parseInstructionState(text) {
   const t = String(text || '')
@@ -151,7 +156,7 @@ export function instructionFreshnessHint(projectDir, { currentVersion = null } =
  * @returns {string|null}
  */
 export function microAuthorizationHint(input, { micro = false } = {}) {
-  if (micro || !input || !MICRO_SIGNAL_RE.test(String(input))) return null
+  if (micro || !input || !hasMicroSignal(input)) return null
   return '⚠️ [sillyspec] --input 含 micro 授权信号（「极简变更 / 走 micro / 不用写三件文档」）但未带 --micro：若用户已显式授权极简变更，可改用 flow start --micro 重跑（带 --authorized "<原话摘要>" 留痕；智能选道自动选 micro 时带 --route-basis "<判定依据>"）。'
 }
 

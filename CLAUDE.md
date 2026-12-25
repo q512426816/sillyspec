@@ -23,7 +23,7 @@
    成功标准：
    - <可验证标准>"
    ```
-   - **极简变更（micro）**：智能选道默认开启（`.sillyspec/local.yaml` `routing: auto` 缺省；写 `routing: manual` 关闭回退仅用户显式授权）——需求明确且满足条件（意图明确、范围局部可确定、无方案取舍、非高风险契约变化、有合理验证、交付仍经风险复核升档）可自动走 `--micro --route-basis "<判定依据>"`；用户显式指定流程最高优先；auto 选道不写 `--authorized`（不得伪装成用户原话授权），须 `flow approve` 用户单击确认；用户原话授权才可 `--authorized "<原话摘要>"` 零点击——`sillyspec flow start --micro --change <名> --input "<...>"` → 干活 → `sillyspec flow done --change <名>`；两次调用、只产 tasks.md（无三件规格文档）、验证通过自动翻格 `auto_ticked`；`task tick` 对 micro 拒绝；冻结 diff 命中风险信号 / 测试文件 / 越界 / patch unavailable 自动升档 v3 并继承证据（补 design 四节后 flow approve 再收口）。
+   - **极简变更（micro）**：智能选道默认开启（`.sillyspec/local.yaml` `routing: auto` 缺省；写 `routing: manual` 关闭回退仅用户显式授权）——需求明确且满足条件（意图明确、范围局部可确定、无方案取舍、非高风险契约变化、有合理验证、交付仍经风险复核升档）可自动走 `--micro --route-basis "<判定依据>"`；用户显式指定流程最高优先；auto 选道不写 `--authorized`（不得伪装成用户原话授权），须 `flow approve` 用户单击确认；用户原话授权才可 `--authorized "<原话摘要>"` 零点击（`--authorized` 与 `--route-basis` 互斥）——`sillyspec flow start --micro --change <名> --input "<...>"` → 干活 → `sillyspec flow done --change <名>`；两次调用、只产 tasks.md（无三件规格文档）、验证通过自动翻格 `auto_ticked`；`task tick` 对 micro 拒绝；冻结 diff 命中风险信号 / 测试文件 / 越界 / patch unavailable 自动升档 v3 并继承证据（补 design 四节后 flow approve 再收口）。
 5. **执行顺序**：文档 → 读代码 → 写测试 → 写实现 → 跑测试 → 验收 → 更新文档（轻量道即：FR 绑定+design 四节+用户批准先于动码，读代码探究不算动码）。测试按层适用：纯逻辑先写测试，行为契约断言用户可见行为，视觉样式与纯配置/文档不写测试（记「不适用：理由」，验收靠规范与人工）。
 6. **判规模选档**：≤3 文件、范围明确走轻量变更；多阶段 / 架构级走完整流程。
 7. **代码先行不补流程（倒推 B 模式）**：代码若已先写好，**不回头补 brainstorm/plan 装样子**——用 `flow start --input "<已做改动＋成功标准>"` → `flow done` 收尾，把已落盘改动如实登记为变更级归档。

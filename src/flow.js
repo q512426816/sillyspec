@@ -1279,6 +1279,20 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     console.error(`❌ --route-by 取值非法：${routeBy}（合法：auto|user）`)
     process.exit(2)
   }
+  // 2026-12-25-routing-auth-flag-guard：--authorized（用户原话授权）与 --route-basis/--route-by auto
+  // （智能选道自动选道）语义互斥——同时携带 exit 2 拒绝（实测 pzdj 会话误把任务原话当 micro 授权）。
+  if (_microAuthorized && (_routeBasisText || routeBy === 'auto')) {
+    console.error('❌ --authorized 与 --route-basis/--route-by auto 互斥：用户原话授权路径（--authorized "<用户原话>"）不带 --route-basis；智能选道自动选道请用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 由用户单击确认）')
+    process.exit(2)
+  }
+  if (_microAuthorized) {
+    try {
+      const { hasMicroSignal } = await import('./instruction-freshness.js')
+      if (!hasMicroSignal(authorized)) {
+        console.warn('⚠️ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——请确认用户原话确实授权极简变更；自动选道请改用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 单击确认）')
+      }
+    } catch { /* 提示面不阻断 */ }
+  }
   if (cfg.routingMode === 'manual') {
     console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——Micro 仍要求用户显式授权（--authorized / flow approve），用户显式指定流程优先')
     if (micro && !_microAuthorized) {

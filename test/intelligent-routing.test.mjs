@@ -210,3 +210,56 @@ test('规则文案载体同步含新规则', () => {
   const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8')
   assert.ok(agents.includes('--route-basis'), 'AGENTS 记录 --route-basis 留痕要求')
 })
+
+test('--authorized 与 --route-basis 互斥 exit 2', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-25-rt-mutex1'
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
+      '--authorized', '走 micro', '--route-basis', '范围局部'])
+    assert.equal(r.status, 2, `互斥应 exit 2（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /互斥/, '提示互斥')
+    assert.match(r.stderr, /--route-basis/, '提示自动选道路径')
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', change)), false, '不创建 change 目录')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('--authorized 与 --route-by auto 互斥 exit 2', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-25-rt-mutex2'
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
+      '--authorized', '走 micro', '--route-by', 'auto'])
+    assert.equal(r.status, 2, `互斥应 exit 2（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /互斥/, '提示互斥')
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', change)), false, '不创建 change 目录')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('--authorized 引文不含 micro 信号时告警不阻断', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-25-rt-warn'
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
+      '--authorized', '帮我编写一个 readme.md'])
+    assert.equal(r.status, 0, `告警不阻断（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /未含 micro 授权信号/, '输出信号告警')
+    const st = stateOf(cwd, change)
+    assert.equal(st?.routing?.authorization, 'user-instruction', '仍按 user-instruction 记录')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('档案建议文档含第三节双路径替换文案', () => {
+  const doc = readFileSync(join(ROOT, 'docs/sillyspec/agent-profile-intelligent-routing.md'), 'utf8')
+  assert.match(doc, /三、micro 极简变更/, '含第三节替换段')
+  assert.match(doc, /--authorized 与 --route-basis 互斥/, '含互斥说明')
+  assert.match(doc, /flow approve/, '含自动选道须 flow approve 单击确认')
+  assert.match(doc, /用户显式授权/, '含用户显式授权路径')
+  assert.match(doc, /智能选道自动选择/, '含自动选道路径')
+})

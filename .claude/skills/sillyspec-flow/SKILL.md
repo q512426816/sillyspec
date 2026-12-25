@@ -18,7 +18,7 @@ description: 轻量变更（默认快道）与 micro 极简变更——需求明
 
 ## micro 极简变更选道（智能选道默认开启，可关闭）
 
-**触发判据**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认。不写死开发语言、框架、文件数量或需求关键词。
+**触发判据**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认（`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
 
 ```bash
 sillyspec flow start --micro --change <YYYY-MM-DD-名> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
@@ -96,4 +96,4 @@ $ARGUMENTS
 ## 黑盒使用（原则）
 
 禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
-<!-- sillyspec-skill: v4.0.1 sha256=23f2ca8fb22e398ff573c4f18fa197a0cc4f27c1a11a8a49091395aa64f6c472 files=1 -->
+<!-- sillyspec-skill: v4.0.1 sha256=ca4f09f8f3113d5c9f5faefc72c94de4cbbf05a57604ac7f1256f228a0266d31 files=1 -->
