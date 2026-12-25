@@ -166,3 +166,10 @@
 | 2026-12-15 | 2026-12-15-autotick-task-identity-hardening | 加固自动勾选的任务身份识别与行定位；动机：独立复验实证上轮修复仍有两处同根因身份漏洞——token … |
 | 2026-12-15 | 2026-12-15-autotick-token-right-boundary | 任务 token 右边界与左边界对称加固；动机：独立复验实证 token 右边界 (?!\d) 只排… |
 | 2026-12-17 | 2026-12-17-worktree-pitfall-closeout | 工具仓四组未提交修复归属核对并分组落库 |
+| 2026-12-19 | 2026-12-19-test-selection-review-fixes | 收口选测漏跑与引导残留返修；动机：用户评审 2026-12-19 三变更发现两处实际漏测——本仓收口… |
+| 2026-12-20 | 2026-12-20-bootstrap-binding-base-field | 自举绑定补 base 字段修复合入门断层 |
+| 2026-12-21 | 2026-12-21-master-joint-gate-zero-children | MASTER 联验门支持零子包父包收口 |
+| 2026-12-23 | 2026-12-23-execute-closeout-friction-fixes | 修复 execute 收口三处工具摩擦；2026-12-23-desktop-tray-experi… |
+| 2026-12-23 | 2026-12-24-change-ownership-batch-git | 归属分析批量化消除逐文件子进程调用；动机：2026-12-23-micro-unarchived-d… |
+| 2026-12-24 | 2026-12-24-agent-instructions-refresh | Agent 指引节级合并刷新与版本落后发现点；动机：2026-12-23-micro-card-ve… |
+| 2026-12-24 | 2026-12-24-micro-escalation-governance | micro 升档治理之断言放行信号收窄与骨架回填；动机：两次真实需求 Micro 收口率 0/2。①… |

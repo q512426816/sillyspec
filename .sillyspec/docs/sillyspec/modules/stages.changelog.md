@@ -101,3 +101,4 @@
 | 2026-12-04 | 2026-12-04-knowledge-layer-root-shared | 知识分层 CLI 读取根对齐 shared 子树 |
 | 2026-12-14 | 2026-12-14-runtime-capability-facts | 2026-12-14-runtime-capability-facts |
 | 2026-12-17 | 2026-12-17-worktree-pitfall-closeout | 工具仓四组未提交修复归属核对并分组落库 |
+| 2026-12-19 | 2026-12-19-test-guidance-slimming | 测试引导减负与验证口径统一；动机：用户独立审计证实过度测试——近14天两仓新增测试占新增代码54%、… |

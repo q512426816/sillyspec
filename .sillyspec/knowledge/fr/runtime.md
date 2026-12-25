@@ -3182,3 +3182,275 @@ superseded_by：FR-cli-entry-102
   confirmed_at: null
   source_change: 2026-12-21-shadow-dispatch-disclosure-banner
   status: active
+
+## FR-runtime-184 lockfileHash 对同一锁文件的 CRLF 与 LF 换行形态返回相同哈希，内容变化仍返回不同哈希
+变更：2026-12-24-deps-gate-hash-unlink
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hash-unlink/requirements.md#FR-01
+最近确认：1bdb4ca7c942b5aae5c88737a0d74216a3b6b051
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hash-unlink:flow:测试绑定FR-01
+  tests: test/worktree-deps-provision.test.mjs「lockfileHash 行尾归一：CRLF 与 LF 同哈希、内容变化异哈希」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hash-unlink
+  status: active
+
+## FR-runtime-185 deps 门控重供给在调用 provisionDeps 前解除 worktree node_modules 链接（junction/symlink），不误删真实目录（in-place 模式跳过）
+变更：2026-12-24-deps-gate-hash-unlink
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hash-unlink/requirements.md#FR-02
+最近确认：1bdb4ca7c942b5aae5c88737a0d74216a3b6b051
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hash-unlink:flow:测试绑定FR-02
+  tests: test/enforce-deps-gate-diagnostic.test.mjs「B5: ensureDepsFreshness 重供给前解 junction，in-place 跳过、真实目录不误删」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hash-unlink
+  status: active
+
+## FR-runtime-186 相关回归测试新增并通过
+变更：2026-12-24-deps-gate-hash-unlink
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hash-unlink/requirements.md#FR-03
+最近确认：1bdb4ca7c942b5aae5c88737a0d74216a3b6b051
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hash-unlink:flow:测试绑定FR-03
+  tests: test/enforce-deps-gate-diagnostic.test.mjs「全文件通过」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hash-unlink
+  status: active
+
+## FR-runtime-187 depsError 保留真实失败原因（npm error / error code 行与 stderr 尾部），全文落 .sillyspec/.runtime 日志，meta 摘要不再只剩 npm warn 尾
+变更：2026-12-24-deps-gate-hardening
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hardening/requirements.md#FR-01
+最近确认：966371679b8d598360ea8f8a4d00ddbfa951e90b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hardening:flow:测试绑定FR-01
+  tests: test/worktree-deps-provision.test.mjs「extractInstallErrorLines 提炼 npm error/ETARGET 行并跳过 warn」 | test/worktree-deps-provision.test.mjs「provisionDeps install 失败写全文日志且 depsError 摘要含真实错误行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hardening
+  status: active
+
+## FR-runtime-188 provisionDeps 在 install 前检测 worktree node_modules 为链接（symlink/junction）时 fail-loud 拒绝安装，不穿透写主仓
+变更：2026-12-24-deps-gate-hardening
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hardening/requirements.md#FR-02
+最近确认：966371679b8d598360ea8f8a4d00ddbfa951e90b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hardening:flow:测试绑定FR-02
+  tests: test/worktree-deps-provision.test.mjs「provisionDeps install 前检测 node_modules 为链接 → fail-loud 拒绝安装（不穿透主仓）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hardening
+  status: active
+
+## FR-runtime-189 depsStatus 非法值被显式报错并列出合法值，不静默触发重供给
+变更：2026-12-24-deps-gate-hardening
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hardening/requirements.md#FR-03
+最近确认：966371679b8d598360ea8f8a4d00ddbfa951e90b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hardening:flow:测试绑定FR-03
+  tests: test/enforce-deps-gate-diagnostic.test.mjs「B6 非法 depsStatus 显式报错并列出合法值，不静默触发重供给」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hardening
+  status: active
+
+## FR-runtime-190 deps 门控重供给失败后进入退避（同一失败不随每次 --done 重复触发供给）并回显上次失败原因
+变更：2026-12-24-deps-gate-hardening
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hardening/requirements.md#FR-04
+最近确认：966371679b8d598360ea8f8a4d00ddbfa951e90b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hardening:flow:测试绑定FR-04
+  tests: test/enforce-deps-gate-diagnostic.test.mjs「B7 重供给失败冷却退避：冷却期内不重复供给且回显上次失败原因」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hardening
+  status: active
+
+## FR-runtime-191 相关回归测试新增并通过
+变更：2026-12-24-deps-gate-hardening
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-deps-gate-hardening/requirements.md#FR-05
+最近确认：966371679b8d598360ea8f8a4d00ddbfa951e90b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-deps-gate-hardening:flow:测试绑定FR-05
+  tests: test/worktree-deps-provision.test.mjs「depsRetryCooldown 窗口判定」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-deps-gate-hardening
+  status: active
+
+## FR-runtime-192 7 形态输出精简规则单源
+变更：2026-12-24-agent-output-slim
+状态：active
+摘要：规则查询
+依据决策：D-001@v1
+场景正文：
+- 场景：规则查询 — Given `src/output-slim.js` 的 `STAGE_OUTPUT_RULES`；When 传入形态（micro / v3 / brainstorm / plan / execute / archive / master）；Then MUST 返回该形态的精简输出规则句；未知形态 MUST 回落通用规则且不抛错。
+全文：.sillyspec/changes/archive/2026-12-24-agent-output-slim/requirements.md#FR-01
+最近确认：17dae4cb
+
+## FR-runtime-193 业务源码阅读范围顺序指引
+变更：2026-12-24-agent-output-slim
+状态：active
+摘要：读码顺序
+依据决策：D-001@v1
+场景正文：
+- 场景：读码顺序 — Given `readOrderHint()`；When 调用；Then MUST 返回「任务卡/用户需求 → 模块知识与已有事实 → 相关符号/接口/调用关系 → 目标代码片段 → 必要时扩大」顺序句，且禁止无目的全仓扫读。
+全文：.sillyspec/changes/archive/2026-12-24-agent-output-slim/requirements.md#FR-02
+最近确认：17dae4cb
+
+## FR-runtime-194 提示词与文档同源落点
+变更：2026-12-24-agent-output-slim
+状态：active
+摘要：原则句在场
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：原则句在场 — Given `templates/agents-instruction.md`、`src/run/prompt.js` 铁律段、`docs/sillyspec/agent-；When 渲染/读取；Then MUST 含精简输出与读码顺序原则句（测试断言在场）。
+全文：.sillyspec/changes/archive/2026-12-24-agent-output-slim/requirements.md#FR-03
+最近确认：17dae4cb
+
+## FR-runtime-195 既有输出零回归
+变更：2026-12-24-agent-output-slim
+状态：active
+摘要：既有测试
+依据决策：D-002@v1
+场景正文：
+- 场景：既有测试 — Given 既有输出/渲染测试；When 本变更落地后；Then MUST 零改动通过；`src/run/prompt.js` 仅加法注入（不删改既有行）。
+全文：.sillyspec/changes/archive/2026-12-24-agent-output-slim/requirements.md#FR-04
+最近确认：17dae4cb
+
+## FR-runtime-196 五条件复用判定单源
+变更：2026-12-24-agent-verify-reuse
+状态：active
+摘要：复用判定
+依据决策：D-001@v1
+场景正文：
+- 场景：复用判定 — Given `canReuseEvidence(checks)` 与 checks `{ codeSame, commandAndEnvSame, inputAndScop；When 五条件全为真；Then MUST 返回 true（可复用）；任一为假/缺省 MUST 返回 false，不抛错。
+全文：.sillyspec/changes/archive/2026-12-24-agent-verify-reuse/requirements.md#FR-01
+最近确认：17dae4cb
+
+## FR-runtime-197 规则文本单源
+变更：2026-12-24-agent-verify-reuse
+状态：active
+摘要：规则描述
+依据决策：D-001@v1
+场景正文：
+- 场景：规则描述 — Given `REUSE_CONDITIONS` / `describeReuseRule()`；When 读取；Then MUST 含五条件、漂移只重跑受影响项、独立全量门保留。
+全文：.sillyspec/changes/archive/2026-12-24-agent-verify-reuse/requirements.md#FR-02
+最近确认：17dae4cb
+
+## FR-runtime-198 提示词与文档同源在场
+变更：2026-12-24-agent-verify-reuse
+状态：active
+摘要：原则句在场
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：原则句在场 — Given `src/run/prompt.js`、`templates/agents-instruction.md`、`docs/sillyspec/agent-veri；When 读取；Then MUST 含复用权则句（测试断言在场）。
+全文：.sillyspec/changes/archive/2026-12-24-agent-verify-reuse/requirements.md#FR-03
+最近确认：17dae4cb
+
+## FR-runtime-199 既有实测逻辑零回归
+变更：2026-12-24-agent-verify-reuse
+状态：active
+摘要：既有测试
+依据决策：D-002@v1
+场景正文：
+- 场景：既有测试 — Given 既有 verify-postcheck 相关测试；When 变更落地；Then MUST 零改动通过；verify-postcheck.js 本体零改动。
+全文：.sillyspec/changes/archive/2026-12-24-agent-verify-reuse/requirements.md#FR-04
+最近确认：17dae4cb
+
+## FR-runtime-200 无决策价值问询的判定单源
+变更：2026-12-24-agent-ask-resume
+状态：active
+摘要：无需询问判定
+依据决策：D-001@v1
+场景正文：
+- 场景：无需询问判定 — Given `needsUserQuestion(caseKey)`；When caseKey ∈ {approved-task-done, authorized-archive-end, planned-next-task, author；Then MUST 返回 false（无需询问）；其余/未知 MUST 返回 true（保守询问）且不抛错。
+全文：.sillyspec/changes/archive/2026-12-24-agent-ask-resume/requirements.md#FR-01
+最近确认：17dae4cb
+
+## FR-runtime-201 跨会话恢复指引单源
+变更：2026-12-24-agent-ask-resume
+状态：active
+摘要：恢复命令
+依据决策：D-001@v1
+场景正文：
+- 场景：恢复命令 — Given `resumeHint(changeName)`；When 传入变更名；Then MUST 返回 `sillyspec next --change <名>`（无变更名回落 `sillyspec next`）。
+全文：.sillyspec/changes/archive/2026-12-24-agent-ask-resume/requirements.md#FR-02
+最近确认：17dae4cb
+
+## FR-runtime-202 提示词与文档同源在场
+变更：2026-12-24-agent-ask-resume
+状态：active
+摘要：原则句在场
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：原则句在场 — Given prompt.js / agents-instruction.md / docs/sillyspec/agent-ask-resume.md；When 读取；Then MUST 含问询原则句（测试断言在场）。
+全文：.sillyspec/changes/archive/2026-12-24-agent-ask-resume/requirements.md#FR-03
+最近确认：17dae4cb
+
+## FR-runtime-203 既有逻辑零回归
+变更：2026-12-24-agent-ask-resume
+状态：active
+摘要：既有测试
+依据决策：D-002@v1
+场景正文：
+- 场景：既有测试 — Given 既有 wait/问询相关测试；When 落地后；Then MUST 零改动通过；不改既有问询判定代码。
+全文：.sillyspec/changes/archive/2026-12-24-agent-ask-resume/requirements.md#FR-04
+最近确认：17dae4cb

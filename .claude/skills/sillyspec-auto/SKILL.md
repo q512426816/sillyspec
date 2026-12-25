@@ -52,3 +52,4 @@ sillyspec run auto --input "<用户需求>" [--mode <模式>]
 
 - 中断恢复：直接重跑 `sillyspec run auto`（进度已落盘，从断点续）。
 - 分类为 quick 的小变更：CLI 会提示改跑 `sillyspec run quick`，照提示执行。
+<!-- sillyspec-skill: v4.0.1 sha256=e77644d7fd4ac6c471485303f356b21ff9357171714fc2e0aec324bdbf7c2b1b files=1 -->

@@ -55,3 +55,12 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-11-30 | 2026-11-30-runtime-cleanup-blacklist | 运行时残留清理改黑名单语义 |
 | 2026-11-30 | 2026-11-30-setup-mcp-config-guard | setup 保护既有 MCP 配置 |
 | 2026-11-30 | 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码 |
+| 2026-12-19 | 2026-12-19-test-guidance-slimming | 测试引导减负与验证口径统一；动机：用户独立审计证实过度测试——近14天两仓新增测试占新增代码54%、… |
+| 2026-12-19 | 2026-12-19-test-selection-review-fixes | 收口选测漏跑与引导残留返修；动机：用户评审 2026-12-19 三变更发现两处实际漏测——本仓收口… |
+| 2026-12-23 | 2026-12-23-execute-closeout-friction-fixes | 修复 execute 收口三处工具摩擦；2026-12-23-desktop-tray-experi… |
+| 2026-12-24 | 2026-12-24-agent-instructions-refresh | Agent 指引节级合并刷新与版本落后发现点；动机：2026-12-23-micro-card-ve… |
+| 2026-12-24 | 2026-12-24-closeout-single-ask | 收口验收门与断点二合并为单次用户问询；动机与背景 |
+| 2026-12-24 | 2026-12-24-instruction-capability-sync | 受管指引入口清单单源 instruction-assets.js + 四 writer 三态（skills 尾锚聚合 sha / CLAUDE.md 旧完整态迁移 / 命令卡 / AGENTS.md）+ 退役检测 --prune-retired + init 全量路径 skills 手改保护；动机：micro 能力传不到消费仓（skills 源零 micro、refresh 只刷 AGENTS.md、发现点过晚） |
+| 2026-12-24 | 2026-12-24-micro-agent-experience | micro 极简变更 Agent 交互体验优化。动机：2026-12-24 两次真实需求重放（一行文… |
+| 2026-12-25 | 2026-12-25-intelligent-change-routing | 用户提案新增 intelligent-change-routing 专项：当前选道规则禁止 AI 自… |
+| 2026-12-25 | 2026-12-25-routing-auth-flag-guard | 路由授权参数互斥守卫与档案第三节修正；实测会话中 agent 同时传 --authorized 与 … |

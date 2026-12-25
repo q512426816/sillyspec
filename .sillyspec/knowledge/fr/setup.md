@@ -3011,3 +3011,306 @@ created_at: 2026-09-20T18:20:21.442Z
   confirmed_at: null
   source_change: 2026-11-30-setup-mcp-config-guard
   status: active
+
+## FR-setup-172 联验报告缺失的阻断消息含建议落盘路径（变更目录下 joint-acceptance-report.md）与文件名不限说明，既有 frontmatter 校验不变
+变更：2026-12-23-execute-closeout-friction-fixes
+状态：active
+摘要：零子包父包缺报告
+全文：.sillyspec/changes/archive/2026-12-23-execute-closeout-friction-fixes/requirements.md#FR-01
+最近确认：76c7ba74d3fbeeb58048ae38c5e682f4e88c4d63
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-23-execute-closeout-friction-fixes:flow:测试绑定FR-01
+  tests: test/master-evidence.test.mjs「联合验收：零子包父包缺报告 → 消息含建议落盘路径与文件名不限」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-23-execute-closeout-friction-fixes
+  status: active
+
+## FR-setup-173 local.yaml 新增 worktree.scale.maxLines（默认 5000，0 为关闭硬拦）与 warnLines（默认 2000）；assess 按配置判定，BLOCKED 文案提示该配置键与 --check-only 预检；缺省行为与现状一致
+变更：2026-12-23-execute-closeout-friction-fixes
+状态：active
+摘要：合法大改被 5000 行硬拦；关闭硬拦
+全文：.sillyspec/changes/archive/2026-12-23-execute-closeout-friction-fixes/requirements.md#FR-02
+最近确认：76c7ba74d3fbeeb58048ae38c5e682f4e88c4d63
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-23-execute-closeout-friction-fixes:flow:测试绑定FR-02
+  tests: test/worktree-apply-diff-size.test.mjs「assessApplyRisk：maxLines 调高放行 / 置 0 关闭硬拦」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-23-execute-closeout-friction-fixes
+  status: active
+
+## FR-setup-174 extractProviderArtifact 优先按该 task 卡 allowed_paths 扫描（相对 worktree 根解析），卡无 allowed_paths 回落整 worktree；buildConsumerInjection 单 provider 超过 50 条时截断并标注完整清单位置
+变更：2026-12-23-execute-closeout-friction-fixes
+状态：active
+摘要：provider 卡限定扫描面；注入截断
+全文：.sillyspec/changes/archive/2026-12-23-execute-closeout-friction-fixes/requirements.md#FR-03
+最近确认：76c7ba74d3fbeeb58048ae38c5e682f4e88c4d63
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-23-execute-closeout-friction-fixes:flow:测试绑定FR-03
+  tests: test/contract-matrix-pipeline.test.mjs「buildConsumerInjection：单 provider 60 条截断为 50 条 + 完整清单路径」 | test/contract-matrix-pipeline.test.mjs「provider 卡 allowed_paths 限定扫描面 / 无 allowed_paths 回落整 worktree」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-23-execute-closeout-friction-fixes
+  status: active
+
+## FR-setup-175 工具仓 node --test 相关测试文件通过（worktree-apply-diff-size、contract-matrix-pipeline、master-joint 相关）与 lint
+变更：2026-12-23-execute-closeout-friction-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-23-execute-closeout-friction-fixes/requirements.md#FR-04
+最近确认：76c7ba74d3fbeeb58048ae38c5e682f4e88c4d63
+
+## FR-setup-176 受管资产清单单源
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-008@v1、D-011@v1
+场景正文：
+- 场景：默认场景 — Given 包内 `templates/agents-instruction.md`、`.claude/skills/sillyspec-*/`、`assets/comma；When 调用 `listInstructionAssets()`；Then 返回 instruction / pointer / skill / card 四类条目，skill 项数 MUST 等于 `sillyspec-*` 目录数、
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-01
+最近确认：b7f1336e
+
+## FR-setup-177 CLAUDE.md 旧完整态迁移
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-003@v2
+场景正文：
+- 场景：默认场景 — Given 消费仓 CLAUDE.md 有 `<!-- SillySpec v<X>` 标记且无独占行 `@AGENTS.md`（多行模式 `^\s*@AGENTS\.md；When 运行 `init --refresh-instructions`；Then MUST 在同目录生成备份 `CLAUDE.md.bak-v<X>-<stamp>-<pid>`；新文件 MUST 为「指针头注释 + `@AGENTS.md`
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-02
+最近确认：b7f1336e
+
+## FR-setup-178 全入口刷新三态、退役检测与幂等
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-001@v2、D-002@v1、D-006@v1、D-011@v1
+场景正文：
+- 场景：默认场景 — Given 消费仓存在 AGENTS.md（异版本完整态）、CLAUDE.md、在场落点目录下的 `sillyspec-*` skills 与命令卡（含无锚行旧复制、手改、；When 运行 `init --refresh-instructions [--prune-retired] [--no-skills] [--tool <t>] [--；Then AGENTS.md 走既有节级合并；每个 `sillyspec-*` SKILL.md 尾部 MUST 带 `<!-- sillyspec-skill: v<当
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-03
+最近确认：b7f1336e
+
+## FR-setup-179 新鲜度按清单判定 + 全局入口提示
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-012@v1
+场景正文：
+- 场景：默认场景 — Given 任一非 init 的 sillyspec 命令在指引过期的仓执行；When CLI main 完成 cwd / worktree 锚定、命令分发之前；Then `checkInstructionFreshness({ deep })` 按清单逐入口返回 state（AGENTS.md 版本头 / CLAUDE.md 指
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-04
+最近确认：b7f1336e
+
+## FR-setup-180 flow start micro 授权信号防呆
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-004@v1
+场景正文：
+- 场景：默认场景 — Given `flow start` 未带 `--micro` 且 `--input` 文本命中「极简变更 / 走 micro / 不用写三件文档」；When 命令执行；Then stderr MUST 输出一行提示「检测到 micro 授权信号但未带 --micro，若用户已显式授权可改用 `flow start --micro`，禁止
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-05
+最近确认：b7f1336e
+
+## FR-setup-181 指引内容面 micro 选道与升档弱化口径
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-005@v1
+场景正文：
+- 场景：默认场景 — Given 本仓 skills 源与模板 / 命令卡（有意收窄：23 个 skill 中仅 flow / init 两个承载选道与刷新面）；When 读取 `sillyspec-flow/SKILL.md`、`sillyspec-init/SKILL.md`、`templates/agents-instruc；Then flow skill description MUST 含 micro 触发词且正文 MUST 含「micro 极简变更选道」段（仅用户显式授权、两次调用、禁止
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-06
+最近确认：b7f1336e
+
+## FR-setup-182 真实旧版副本回归
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-006@v1
+场景正文：
+- 场景：默认场景 — Given `test/fixtures/instruction-legacy-consumer/` 收录消费仓真实旧版副本（AGENTS.md v3.33.1 含仓特定节；When 测试在临时目录拷贝 fixture 并执行 `refreshInstructionAssets`；Then MUST 断言 FR-02 / FR-03 全部成功标准在真实副本上成立（含二次 prune 收敛、source==target no-op、只改 refere
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-07
+最近确认：b7f1336e
+
+## FR-setup-183 消费仓实际刷新
+变更：2026-12-24-instruction-capability-sync
+状态：active
+摘要：默认场景
+依据决策：D-007@v1
+场景正文：
+- 场景：默认场景 — Given 工具侧修复完成且本仓测试全绿；When 在消费仓根用本仓 CLI 运行 `init --refresh-instructions`（不带 `--prune-retired`）；Then MUST 回传该仓指引文件的 `git status` 变更清单与备份路径；MUST NOT 执行 git add / commit；同时核实 daemon 缓
+全文：.sillyspec/changes/archive/2026-12-24-instruction-capability-sync/requirements.md#FR-08
+最近确认：b7f1336e
+
+## FR-setup-184 flow start --micro 输出不再包含普通轻量道仪式指令（spec 断点/design 五节作答/三断点纪律/task tick/独立评审定档），只含 micro 专属指引
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-01
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-01
+  tests: test/flow-micro-protocol.test.mjs「flow start --micro 输出零普通仪式指令且含 done 用法」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-185 flow done --help 与 flow --help 用法表列全 --verify/--check/--scope，且 flow done 实际消费 --check（与 --verify 对称进统一验证计划）
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-02
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-02
+  tests: test/flow-help-flag.test.mjs「用法内容双向相等（消费面含 getAllFlags）」 | test/flow-micro-protocol.test.mjs「flow done --check 进统一验证计划」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-186 验证不充分与显式验证项不可解析的阻断提示带完整可执行命令（含变更名），复制即用无需读源码
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-03
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-03
+  tests: test/flow-micro-protocol.test.mjs「验证不充分与 named 不可解析提示带完整 flow done 命令」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-187 flow start 恢复简报对 --verify/--check 明确处置（写入 micro_anchor.checks 并回显），不静默丢弃
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-04
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-04
+  tests: test/flow-micro-protocol.test.mjs「恢复简报带 --verify/--check 落 micro_anchor.checks 并回显」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-188 flow done 支持 --scope 补充交付范围：写入 micro_anchor.scope 留痕（supplement 审计）并重锚 spec_baseline，不清空 spec_approved；越界升档与保护面语义零变化
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-05
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-05
+  tests: test/flow-micro-protocol.test.mjs「flow done --scope 补充重锚且 spec_approved 保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-189 dirty 阻断提示在存在归属可信候选文件面时以 --scope 命令为第一出路，--accept-dirty-gap 降为确认无关才用
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-06
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-06
+  tests: test/flow-micro-protocol.test.mjs「dirty 阻断有归属可信候选时 --scope 命令为第一出路」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-190 已授权（user-instruction 或 autopilot）的 micro 收口不再渲染归档结束问询指令
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-07
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-07
+  tests: test/flow-done-terminal.test.mjs「已授权 micro 归档断点行免问询渲染」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-191 验证计划不可执行与 dirty 缺口在首轮预检同轮并报，不分多轮暴露
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-08
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-agent-experience:flow:测试绑定FR-08
+  tests: test/flow-micro-protocol.test.mjs「验证计划空与 dirty 缺口首轮同轮并报」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-agent-experience
+  status: active
+
+## FR-setup-192 skills/命令卡 micro 段必须与 CLI 新输出一致，平台执行档案 micro 段建议稿必须落变更目录
+变更：2026-12-24-micro-agent-experience
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-agent-experience/requirements.md#FR-09
+最近确认：5b82028fa15007d203530c28c52d490c46571c39

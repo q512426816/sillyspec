@@ -55,3 +55,4 @@ cp 清理后的文件到该目录
 > 其他项目使用：`/sillyspec:brainstorm "你的想法"` → AI 会自动发现并建议复用此模板
 >
 > 手动查看：`ls ~/.sillyspec/templates/<change-name>/`
+<!-- sillyspec-skill: v4.0.1 sha256=b8f01613919d9fea73102d016903b7bbe9d34b6857cbcfa0a98cd6a7b3db5bf4 files=1 -->

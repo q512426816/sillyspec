@@ -2,6 +2,7 @@
 
 > 由 sillyspec modules split-changelog 自模块卡迁出；新条目继续追加到本文件，勿写回模块卡。
 
+- 2026-12-24-agent-eval-harness | 新增 `sillyspec eval-report` 子命令：读会话日志 JSONL → 《Agent 工作流效率评估报告》（src/eval-report.js：parse/build/render + 异常行为检测/基线比较/待人工复核；src/index.js 路由 + help）。
 - 2026-11-29-flow-entry-table-acceptance | 轻量道五节+双门：design v2 骨架新增第五节「入口与边界」五列表（entry-table.js parseEntryTable/isEntryTableGeneration——无 anchor fail-closed，entries 节仅替换 answered 判定）；approve 低行裁决门（低确定性行须引用 decisions.md 实际 D-xxx 或改高填依据，未裁决拒批+待裁决问题块）；done contract 子步（contract-reconcile.js 四类动词行 git grep --untracked -F -e 对账，.md 归人判，异常 fail-closed，偏离阻断可 --accept-contract-drift 签收）；done acceptance 权威子步 + 预检 acceptance finding（acceptanceRequired/isAdoptedBrainstormDesign 同源谓词，验收清单渲染，--acceptance self|agent|skip 先校验后写盘，turbo 留痕）；flow status 验收清单块（只读预呈现）；start 横幅五节+契约格式+验收预告。存量代别与 adopted brainstorm 零影响。
 - 2026-08-13-worktree-execute-loss-guard | execute 完成路径阶段级核验 warn（`handleExecuteDeliverableCheck` + `findMissingDeliverables`，聚合最新 execute run 各 task review.changedFiles 核验落盘，防空跑谎报 D-002@v1）+ 显式 worktree cleanup 命令 blocked 分支（D-001@v1）+ execute reset 清理 worktree 显式 `force:true`（D-006@v1）。
 - ql-20260816-003-8a14 | quick 关联变更存在性守卫：--change/--linked-changes 装载的 linkedChanges 逐一 existsSync 校验，幻影名 exit(2) + 三条出路文案（坑 quick-change-phantom-linked，f70c9c3 后误用仍被静默接受的剩余面）。
@@ -154,3 +155,15 @@
 | 2026-12-15 | 2026-12-15-autotick-task-identity-hardening | 加固自动勾选的任务身份识别与行定位；动机：独立复验实证上轮修复仍有两处同根因身份漏洞——token … |
 | 2026-12-17 | 2026-12-17-worktree-pitfall-closeout | 工具仓四组未提交修复归属核对并分组落库 |
 | 2026-12-17 | 2026-12-17-contract-rename-bare-type-manual | 契约对账裸类型名改签名误判修复 |
+| 2026-12-19 | 2026-12-19-test-selection-review-fixes | 收口选测漏跑与引导残留返修；动机：用户评审 2026-12-19 三变更发现两处实际漏测——本仓收口… |
+| 2026-12-24 | 2026-12-24-agent-instructions-refresh | Agent 指引节级合并刷新与版本落后发现点；动机：2026-12-23-micro-card-ve… |
+| 2026-12-24 | 2026-12-24-micro-escalation-governance | micro 升档治理之断言放行信号收窄与骨架回填；动机：两次真实需求 Micro 收口率 0/2。①… |
+| 2026-12-24 | 2026-12-24-dirty-gap-anchors-file | dirty 签收锚点外置瘦身 flow-state 存储；动机：flow done 的 --acce… |
+| 2026-12-24 | 2026-12-24-baseline-red-debt | 既有基线红清债修夹具格式与过期用例；动机：2026-12-24 Micro 可用性专项四个变更收口时… |
+| 2026-12-24 | 2026-12-24-closeout-single-ask | 收口验收门与断点二合并为单次用户问询；动机与背景 |
+| 2026-12-24 | 2026-12-24-instruction-capability-sync | 指引新鲜度发现点前移——非 init 命令在 dir 锚定后 stderr 一行提示（--out-file 静默、fail-open、只判包内清单内受管名）；index.js 解析 --prune-retired；flow.js 移单点 hint 改 micro 授权信号防呆（不自动启用）；doctor 维度深档 sha 先行 + 全入口刷新命令；动机：提示只在 flow start 过晚 |
+| 2026-12-24 | 2026-12-24-micro-agent-experience | micro 极简变更 Agent 交互体验优化。动机：2026-12-24 两次真实需求重放（一行文… |
+| 2026-12-24 | 2026-12-24-micro-baseline-supplement-guard | micro 补充参数先验旧基线防漂移洗白。动机：2026-12-24-micro-agent-exp… |
+| 2026-12-25 | 2026-12-25-workspace-bootstrap-consistency | 统一工作区配置解析并修初始化帮助与脱敏；新工作区首个变更 flow start 报 local.ya… |
+| 2026-12-25 | 2026-12-25-intelligent-change-routing | 用户提案新增 intelligent-change-routing 专项：当前选道规则禁止 AI 自… |
+| 2026-12-25 | 2026-12-25-routing-auth-flag-guard | 路由授权参数互斥守卫与档案第三节修正；实测会话中 agent 同时传 --authorized 与 … |

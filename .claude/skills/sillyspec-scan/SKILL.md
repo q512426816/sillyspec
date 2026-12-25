@@ -85,3 +85,4 @@ scan 完成后，运行 `sillyspec run brainstorm "<需求>"` 开始具体变更
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=c7acb05a8b42b1a521012fee1f008db5fbdea615044637ba4e2622c0c9c526f8 files=1 -->

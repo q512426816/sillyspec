@@ -393,3 +393,79 @@ created_at: 2026-11-21T18:58:34.350Z
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-20-shadow-review-origin-anchor/requirements.md#FR-07
 最近确认：c7b9d8bd253440ce73dc03e6055c367595c78242
+
+## FR-dispatch-022 sillyspec review-dispatch --status 遇 worker failed 且 error_type=provider_error 且 retryCount<1 → 自动 createMission + dispatchWorker 重派 1 次（同 stage/change 重建任务书，写回 record：新 missionId/workerId、retryCount=1、state in-flight），返回 ok:true state:'retrying' 与继续 --status 指引
+变更：2026-12-22-review-dispatch-retry-on-provider-error
+状态：active
+摘要：worker 因 provider_error 失败
+全文：.sillyspec/changes/archive/2026-12-22-review-dispatch-retry-on-provider-error/requirements.md#FR-01
+最近确认：0b6f0fff5eb09bfa5c01571ba01cb90b95dfe6fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-22-review-dispatch-retry-on-provider-error:flow:测试绑定FR-01
+  tests: test/review-dispatch.test.mjs「provider_error 失败 → 自动重派 1 次（新 mission/worker，retryCount=1，state retrying）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-22-review-dispatch-retry-on-provider-error
+  status: active
+
+## FR-dispatch-023 重派后仍失败（retryCount>=1）或非 provider_error 失败或 killed → 清记录走既有降级指引（行为逐字不变）
+变更：2026-12-22-review-dispatch-retry-on-provider-error
+状态：active
+摘要：重试耗尽；非 provider_error 失败
+全文：.sillyspec/changes/archive/2026-12-22-review-dispatch-retry-on-provider-error/requirements.md#FR-02
+最近确认：0b6f0fff5eb09bfa5c01571ba01cb90b95dfe6fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-22-review-dispatch-retry-on-provider-error:flow:测试绑定FR-02
+  tests: test/review-dispatch.test.mjs「重试耗尽 / 非 provider_error 失败 → 不重派，走既有降级指引」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-22-review-dispatch-retry-on-provider-error
+  status: active
+
+## FR-dispatch-024 重派自身抛错或未返回 workerId → 不抛穿，回落既有 failed + 降级指引
+变更：2026-12-22-review-dispatch-retry-on-provider-error
+状态：active
+摘要：重派 dispatchWorker 抛错
+全文：.sillyspec/changes/archive/2026-12-22-review-dispatch-retry-on-provider-error/requirements.md#FR-03
+最近确认：0b6f0fff5eb09bfa5c01571ba01cb90b95dfe6fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-22-review-dispatch-retry-on-provider-error:flow:测试绑定FR-03
+  tests: test/review-dispatch.test.mjs「重派 dispatchWorker 抛错 → 不抛穿，回落 failed + 降级指引且记录已清」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-22-review-dispatch-retry-on-provider-error
+  status: active
+
+## FR-dispatch-025 相关单测新增（重派成功 / 重试耗尽 / 非 provider_error 不重派 / 重派异常），既有 review-dispatch 用例全绿
+变更：2026-12-22-review-dispatch-retry-on-provider-error
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-22-review-dispatch-retry-on-provider-error/requirements.md#FR-04
+最近确认：0b6f0fff5eb09bfa5c01571ba01cb90b95dfe6fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-22-review-dispatch-retry-on-provider-error:flow:测试绑定FR-04
+  tests: test/review-dispatch.test.mjs「全文件回归（既有 create-status-kill 等用例全绿）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-22-review-dispatch-retry-on-provider-error
+  status: active

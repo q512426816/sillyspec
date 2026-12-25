@@ -70,7 +70,7 @@ created_at: 2026-08-23T22:40:00+08:00
 变更：2026-12-21-micro-spec-core
 原编号：D-024@v1
 锚点：NEW:src/flow-micro.js（共享谓词 isMicroAutoTicked / hasGateRun 导出位）
-最近确认：10c2c07b
+最近确认：3ab6876d
 理由：用户选方案 A（2026-12-22 AskUserQuestion「方案选择」）。消费者各加 mode 分支（缺省路径代码行零变动、逐字不变在 diff 层机械可证），非平凡合取（auto_ticked 豁免三元组、gate run 在场）由 src/flow-micro.js 导出共享谓词供消费者复用，不在各处手写；执行器 NEW src/verify-plan.js、协议 NEW src/flow-micro.js、flow.js 仅入口与子步分派接 micro 分支（ledger 固定序重排）、archive 首步门经 runner 适配器接入（D-023@v1）。方案完全对齐父包 design Phase 0-3。
 故障面：分支散落 8 处——某消费者漏分支时 micro 变更被 v3 校验以「四件缺失」拒收（父包 R-01）；由消费者测试矩阵逐消费者显式清单项拦。
 退役判据：消费者数量增长到分支维护成本反超（≥15 处或出现 ≥2 次分派遗漏事故）→ 重议中轴解析器（见 D-025@v1 复潮条件）。
@@ -80,7 +80,31 @@ created_at: 2026-08-23T22:40:00+08:00
 变更：2026-12-21-micro-spec-core
 原编号：D-025@v1
 锚点：NEW:src/flow-micro.js（落选方案的 resolveDocShape 拟落位）
-最近确认：10c2c07b
+最近确认：3ab6876d
 理由：落选。
 否决理由：每消费者改动从「加一字分支」变「改调用面」——缺省路径逐字不变不能靠 diff 机械证明、只能靠回归快照间接证明；解析器误判会同时命中全部消费者（单点失效面更大）；与父包 design Phase 2 原文有偏离需额外登记；而其集中收益在本规模（8 消费者、1 种新形态）下可由共享谓词覆盖。
 复潮条件：消费者形态判定点 ≥15 处，或出现 ≥2 次消费者分派遗漏事故，或引入第 3 种文档形态（如 thick-micro）使逐处分支数膨胀。
+
+## D-change-management-008@v1 合并后返修走后续变更，不动历史交付记录
+状态：implemented
+变更：2026-12-25-agent-efficiency-review-fix
+原编号：D-001@v1
+锚点：用户 2026-12-25 合并后独立复核返修派单原文
+最近确认：80fe94ec
+理由：用户原话：根据已归档、已合并的现实状态，走正式返修或后续变更，不得破坏历史交付记录。→ 新建后续变更 2026-12-25-agent-efficiency-review-fix 承接 P0-1/P0-2/P0-3/P1-1/P1-2；不 reopen MASTER/子包、不改 archive/ 下任何交付包。
+
+## D-change-management-009@v1 验收口径以父包原始 FR 与最高验收原则为准
+状态：implemented
+变更：2026-12-25-agent-efficiency-review-fix
+原编号：D-002@v1
+锚点：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md FR-04/FR-06/FR-07/FR-11
+最近确认：80fe94ec
+理由：用户原话：本次以父包原始 FR 和最高验收原则为准，不得仅依据子包缩减后的验收口径判定完成。父包 FR-04（按阶段精简输出 MUST 只给该阶段该给的信息）/FR-06（CLI MUST 复用证据直接通过、漂移只重跑受影响项）/FR-07（CLI MUST 无需询问即可自动继续）/FR-11（评估工具 MUST 自动生成报告、判定不了的标待人工复核）为对照基准。
+
+## D-change-management-010@v1 本轮不推送；第三层盲测返修后另行安排；未完成第三层禁止宣称最终验收通过
+状态：implemented
+变更：2026-12-25-agent-efficiency-review-fix
+原编号：D-008@v1
+锚点：用户 2026-12-25 派单原文末段
+最近确认：80fe94ec
+理由：用户原话：本轮先完成返修与复核，不推送。返修完成后再安排第三层真实自然语言派单盲测。未完成第三层前，禁止宣称专项最终验收通过。→ 本变更收口后不执行 sillyspec push；父包 acceptance-report/ROADMAP 的「最终验收通过」措辞保持「待第三层」状态，不改写历史归档包。

@@ -2055,3 +2055,392 @@ created_at: 2026-10-15T01:21:44.811Z
   confirmed_at: null
   source_change: 2026-12-03-knowledge-layering
   status: active
+
+## FR-skills-docs-118 E2E-11 的 review runId 断言改为通用日期正则 /review-\d{4}-\d{2}-\d{2}-\d{6}/，任意日期运行通过
+变更：2026-12-21-master-e2e-fixture-drift
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-e2e-fixture-drift/requirements.md#FR-01
+最近确认：b13ab73b23016d1d05e67b8f563a6cc1a4e44430
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-e2e-fixture-drift:flow:测试绑定FR-01
+  tests: test/master-lifecycle-e2e.test.mjs「E2E-11 真实 CLI（D-013@v1）：QA pass→联验→新登记 QA fail→run archive 硬阻断（目录未移动/进度未注销/原 joint 字节保留）→reopen 重验被拦→再登记 pass→新 joint（history 含旧结论）→归档成功」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-e2e-fixture-drift
+  status: active
+
+## FR-skills-docs-119 E2E-20 的初始提交清单包含 .gitattributes（存在时），子包 flow done 不再被 dirty-gap 门误拦
+变更：2026-12-21-master-e2e-fixture-drift
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-e2e-fixture-drift/requirements.md#FR-02
+最近确认：b13ab73b23016d1d05e67b8f563a6cc1a4e44430
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-e2e-fixture-drift:flow:测试绑定FR-02
+  tests: test/master-lifecycle-e2e.test.mjs「E2E-20 Wave 10 真实 CLI：父包自身阶段优先——brainstorm 真实建包后 plan=pending 时 next --change 父包推荐父包 plan（--apply 启动父包 plan 零子包进度）、plan 完成后子包推荐回归、plan reopen 回到父包 plan、必需子包全交付推荐联验、execute 完成推荐归档、显式子包提前探索保留（D-018@v1）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-e2e-fixture-drift
+  status: active
+
+## FR-skills-docs-120 复跑 master-lifecycle-e2e.test.mjs 全绿（含 E2E-11 / E2E-20），其余相关套件无回归
+变更：2026-12-21-master-e2e-fixture-drift
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-e2e-fixture-drift/requirements.md#FR-03
+最近确认：b13ab73b23016d1d05e67b8f563a6cc1a4e44430
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-e2e-fixture-drift:flow:测试绑定FR-03
+  tests: test/master-lifecycle-e2e.test.mjs「全文件回归」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-e2e-fixture-drift
+  status: active
+
+## FR-skills-docs-121 评估方案文档包含四类指标口径、样本标准、数据源映射表、报告模板、默认选道门槛与复评触发条件
+变更：2026-12-21-micro-sample-eval
+状态：active
+摘要：（无场景名）
+依据决策：D-001@v1、D-002@v2、D-003@v1、D-004@v1、D-005@v1、D-006@v1、D-007@v1
+全文：.sillyspec/changes/archive/2026-12-21-micro-sample-eval/requirements.md#FR-01
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+
+## FR-skills-docs-122 首轮条件性报告记录样本盘点结论 n=0 并给出维持默认选道现状与复评触发条件
+变更：2026-12-21-micro-sample-eval
+状态：active
+摘要：（无场景名）
+依据决策：D-001@v1、D-006@v1
+全文：.sillyspec/changes/archive/2026-12-21-micro-sample-eval/requirements.md#FR-02
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+
+## FR-skills-docs-123 默认选道决策记录为条件式且可随归档蒸馏入知识库
+变更：2026-12-21-micro-sample-eval
+状态：active
+摘要：（无场景名）
+依据决策：D-006@v1、D-008@v1、D-009@v1
+全文：.sillyspec/changes/archive/2026-12-21-micro-sample-eval/requirements.md#FR-03
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+
+## FR-skills-docs-124 本变更无源码测试配置改动（仅新增 1 个文档）
+变更：2026-12-21-micro-sample-eval
+状态：active
+摘要：（无场景名）
+依据决策：D-007@v1
+全文：.sillyspec/changes/archive/2026-12-21-micro-sample-eval/requirements.md#FR-04
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+
+## FR-skills-docs-125 根因 A：四个测试文件的夹具提交格式改为「(<变更名> task-NN)」同段配对，closeout-noise-fix 5 e2e / flow-parity ④ / flow-route ②③④ / flow-draft ⑥⑥b 全部转绿；随后移除 .sillyspec/local.yaml known_failures 中 2026-12-24-dirty-gap-anchors-file 归因的 5 条豁免，移除后 closeout-noise-fix 全绿
+变更：2026-12-24-baseline-red-debt
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-baseline-red-debt/requirements.md#FR-01
+最近确认：3c578a24b39ff15610b75ba7af1d0c8d9897bf9b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-baseline-red-debt:flow:测试绑定FR-01
+  tests: test/flow-draft.test.mjs「⑥ 轻量跑道 e2e（v2）：spec 断点机器门——未批准拒收 / flow approve 后放行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-baseline-red-debt
+  status: active
+
+## FR-skills-docs-126 根因 B：test/spec-dir.test.mjs 不再调用已退役的 run verify（改为现行四阶段命令）并转绿；test/flow-help-flag「用法内容：八个子命令与代码内实际消费旗标齐备，含 --input 照抄形态」通过（help 文本与代码消费旗标对齐）；test/doctor-injection-budget 本仓护栏通过（.claude/skills/sillyspec-execute/SKILL.md 按 references/ 拆分或阈值校准，spec 断点裁决）
+变更：2026-12-24-baseline-red-debt
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-baseline-red-debt/requirements.md#FR-02
+最近确认：3c578a24b39ff15610b75ba7af1d0c8d9897bf9b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-baseline-red-debt:flow:测试绑定FR-02
+  tests: test/doctor-injection-budget.test.mjs「本仓实跑：全部注入面在预算内（当前实态护栏）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-baseline-red-debt
+  status: active
+
+## FR-skills-docs-127 每项修改前在基线 worktree 复跑确认红因并记入 design；除根因修复必需的改动外不改既有断言语义；修改后相关测试文件全部通过且 lint 通过
+变更：2026-12-24-baseline-red-debt
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-baseline-red-debt/requirements.md#FR-03
+最近确认：3c578a24b39ff15610b75ba7af1d0c8d9897bf9b
+
+## FR-skills-docs-128 不替他会话提交蒸馏面；不推送
+变更：2026-12-24-baseline-red-debt
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-baseline-red-debt/requirements.md#FR-04
+最近确认：3c578a24b39ff15610b75ba7af1d0c8d9897bf9b
+
+## FR-skills-docs-129 flow start 横幅断点②与验收门预告明确两者合并为同一次 AskUserQuestion，选项覆盖自验 self / agent 冒烟 / 跳过 skip / 继续修
+变更：2026-12-24-closeout-single-ask
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-closeout-single-ask/requirements.md#FR-01
+最近确认：b7f1336e9745f654b0037f708963049c80e393c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-closeout-single-ask:flow:测试绑定FR-01
+  tests: test/flow-guidance.test.mjs「收口单次问询口径（2026-12-24-closeout-single-ask FR-01/FR-03）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-closeout-single-ask
+  status: active
+
+## FR-skills-docs-130 flow done 验收门阻断文案与 flow status 未记录提示均提示与断点②合并为一次问询，并用 flow status 预呈现清单
+变更：2026-12-24-closeout-single-ask
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-closeout-single-ask/requirements.md#FR-02
+最近确认：b7f1336e9745f654b0037f708963049c80e393c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-closeout-single-ask:flow:测试绑定FR-02
+  tests: test/flow-done-acceptance-gate.test.mjs「⑧a status 渲染验收清单零写盘；⑧b 已记录态显示记录行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-closeout-single-ask
+  status: active
+
+## FR-skills-docs-131 命令卡与 sillyspec-flow SKILL.md 同步单次问询口径，不再出现要求连续两次 AskUserQuestion 的表述
+变更：2026-12-24-closeout-single-ask
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-closeout-single-ask/requirements.md#FR-03
+最近确认：b7f1336e9745f654b0037f708963049c80e393c1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-closeout-single-ask:flow:测试绑定FR-03
+  tests: test/flow-guidance.test.mjs「收口单次问询口径（2026-12-24-closeout-single-ask FR-01/FR-03）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-closeout-single-ask
+  status: active
+
+## FR-skills-docs-132 相关测试用例全绿
+变更：2026-12-24-closeout-single-ask
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-closeout-single-ask/requirements.md#FR-04
+最近确认：b7f1336e9745f654b0037f708963049c80e393c1
+
+## FR-skills-docs-133 授权开关与默认行为
+变更：2026-12-25-intelligent-change-routing
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-006@v1
+场景正文：
+- 场景：默认场景 — Given 目标仓 `.sillyspec/local.yaml` 未配置 `routing` 或配置 `routing: auto` 配置 `routing: manua；When 执行 `flow start --micro ...` 命令执行；Then 允许自动选 Micro 并记录 `routing.decided_by=auto`、`authorization=auto-default`； stderr 输
+全文：.sillyspec/changes/archive/2026-12-25-intelligent-change-routing/requirements.md#FR-01
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-intelligent-change-routing:flow:测试绑定FR-01
+  tests: test/intelligent-routing.test.mjs「flow start --micro（auto）写入 routing 且 manual 无授权信号告警不阻断」 | test/intelligent-routing.test.mjs「routing 配置三态与 readFlowConfig.routingMode」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-intelligent-change-routing
+  status: active
+
+## FR-skills-docs-134 路由留痕与授权来源不可伪装
+变更：2026-12-25-intelligent-change-routing
+状态：active
+摘要：默认场景
+依据决策：D-003@v1
+场景正文：
+- 场景：默认场景 — Given 执行 `flow start` 时带 `--micro` 或 `--route-basis` / `--route-by`；When flow-state 落盘；Then 写 `routing: { decided_by, basis, authorization, recorded_at }`；
+全文：.sillyspec/changes/archive/2026-12-25-intelligent-change-routing/requirements.md#FR-02
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-intelligent-change-routing:flow:测试绑定FR-02
+  tests: test/intelligent-routing.test.mjs「--authorized 保持 user-instruction 零点击路径」 | test/intelligent-routing.test.mjs「--route-by user 无 --authorized 记 user-declared」 | test/intelligent-routing.test.mjs「flow start --micro --route-basis 写 routing 且无 user-instruction」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-intelligent-change-routing
+  status: active
+
+## FR-skills-docs-135 审批门不变
+变更：2026-12-25-intelligent-change-routing
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — Given auto 选 Micro（无 `--authorized`）；When 未执行 `flow approve` 时检查 `spec_approved`；Then `spec_approved` 仍为假、未批准门照旧阻断动码/收口；用户执行 `flow approve` 单击确认后 `spec_approved=true`
+全文：.sillyspec/changes/archive/2026-12-25-intelligent-change-routing/requirements.md#FR-03
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-intelligent-change-routing:flow:测试绑定FR-03
+  tests: test/intelligent-routing.test.mjs「auto micro 未 approve 时 spec_approved 为假且 flow approve 后为真」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-intelligent-change-routing
+  status: active
+
+## FR-skills-docs-136 规则文案与平台档案新文案建议
+变更：2026-12-25-intelligent-change-routing
+状态：active
+摘要：默认场景
+依据决策：D-004@v1
+场景正文：
+- 场景：默认场景 — Given 变更交付；When 核对规则载体；Then `AGENTS.md`、`CLAUDE.md`、`templates/agents-instruction.md`、`.claude/skills/sillys
+全文：.sillyspec/changes/archive/2026-12-25-intelligent-change-routing/requirements.md#FR-04
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-intelligent-change-routing:flow:测试绑定FR-04
+  tests: test/instruction-content.test.mjs「sillyspec-flow SKILL.md：description 含 micro 触发词，正文含 micro 选道段且钉智能选道新规则，体积在压缩截断线内」 | test/intelligent-routing.test.mjs「规则文案载体同步含新规则」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-intelligent-change-routing
+  status: active
+
+## FR-skills-docs-137 配置 schema 与示例
+变更：2026-12-25-intelligent-change-routing
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — Given config-schema 与 renderExample；When 执行 `sillyspec config schema` 或生成示例；Then `routing` 键登记为枚举 `auto|manual`（缺省 auto）且示例模板包含该键；读取遇到坏值/缺省回退 `auto`。
+全文：.sillyspec/changes/archive/2026-12-25-intelligent-change-routing/requirements.md#FR-05
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-intelligent-change-routing:flow:测试绑定FR-05
+  tests: test/intelligent-routing.test.mjs「config schema 与 renderExample 含 routing 键」 | test/intelligent-routing.test.mjs「routing 配置三态与 readFlowConfig.routingMode」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-intelligent-change-routing
+  status: active
+
+## FR-skills-docs-138 flow start 同时带 --authorized 与 --route-basis（或 --route-by auto）时 exit 2 拒绝并给出清晰提示
+变更：2026-12-25-routing-auth-flag-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-routing-auth-flag-guard/requirements.md#FR-01
+最近确认：26a480eab5182c0ea04d30915c1dd52f430150f2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-routing-auth-flag-guard:flow:测试绑定FR-01
+  tests: test/intelligent-routing.test.mjs「--authorized 与 --route-basis 互斥 exit 2」 | test/intelligent-routing.test.mjs「--authorized 与 --route-by auto 互斥 exit 2」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-routing-auth-flag-guard
+  status: active
+
+## FR-skills-docs-139 --authorized 引文不含 micro 授权信号时输出告警（不阻断）
+变更：2026-12-25-routing-auth-flag-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-routing-auth-flag-guard/requirements.md#FR-02
+最近确认：26a480eab5182c0ea04d30915c1dd52f430150f2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-routing-auth-flag-guard:flow:测试绑定FR-02
+  tests: test/intelligent-routing.test.mjs「--authorized 引文不含 micro 信号时告警不阻断」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-routing-auth-flag-guard
+  status: active
+
+## FR-skills-docs-140 平台档案「三、micro 极简变更」段与 docs/sillyspec/agent-profile-intelligent-routing.md 区分用户显式授权（--authorized）与自动选道（--route-basis + flow approve）两条路径
+变更：2026-12-25-routing-auth-flag-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-routing-auth-flag-guard/requirements.md#FR-03
+最近确认：26a480eab5182c0ea04d30915c1dd52f430150f2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-routing-auth-flag-guard:flow:测试绑定FR-03
+  tests: test/intelligent-routing.test.mjs「档案建议文档含第三节双路径替换文案」 | test/intelligent-routing.test.mjs「规则文案载体同步含新规则」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-routing-auth-flag-guard
+  status: active
+
+## FR-skills-docs-141 新增/更新测试覆盖上述守卫并通过
+变更：2026-12-25-routing-auth-flag-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-routing-auth-flag-guard/requirements.md#FR-04
+最近确认：26a480eab5182c0ea04d30915c1dd52f430150f2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-routing-auth-flag-guard:flow:测试绑定FR-04
+  tests: test/intelligent-routing.test.mjs「--authorized 与 --route-basis 互斥 exit 2」 | test/intelligent-routing.test.mjs「--authorized 引文不含 micro 信号时告警不阻断」 | test/intelligent-routing.test.mjs「档案建议文档含第三节双路径替换文案」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-routing-auth-flag-guard
+  status: active

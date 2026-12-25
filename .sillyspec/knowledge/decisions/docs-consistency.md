@@ -372,3 +372,33 @@ supersedes：D-011@v3
 理由：①renderExample 的 # knowledge: 段补 # mint_scheme: numeric 示例行（含 knowledge 首段 + mint_scheme 末段 token），config-schema 套件回绿；②detectMergeDriverRegistered 对「未启用知识库面」的仓（无 .sillyspec/knowledge、无 merge=sillyspec-* 规则、无 merge.sillyspec-*.driver 配置三者皆无）跳过不告警（pass:true, skipped:true），有知识库面或已有任一配置/规则才做三查并给 setup 指引——保护全新/临时仓 doctor exit 0 契约；merge-driver-install 测试医生用例补建 .sillyspec/knowledge 并加 fresh git 仓 skip 断言；③file-lifecycle.md 正文补「知识库多机协作文件与子命令」节（.gitattributes / merge driver 退出码 / doctor 三查 / mint_scheme / 三新子命令）。
 故障面：已有 .sillyspec/knowledge 但从未运行 setup 的仓仍报 WARNING（预期——正是需 setup 指引的目标仓）；全员未装且无 knowledge 的仓 doctor 保持退出 0（原契约）
 退役判据：若 doctor 退出码契约改为 warning 也退 1（全仓级变更），本跳过口径重审
+
+## D-runtime-055@v1 FR 漂移率回收（父包 R-10）——抽检口径与分子分母
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-005@v1
+锚点：src/flow-micro.js:178
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断：对 micro 收口样本按冻结 diff 触及的既有行为面抽样，判定是否命中既有 FR / 模块文档描述的行为——命中且未同步记一次 FR 漂移；FR 漂移率 = 漂移样本数 / 抽检样本数。抽样口径与抽检清单随报告给出；抽检样本不足门槛时只报抽检清单不下结论。
+故障面：抽检主观 → 漂移率不可复现；缓解=抽检清单与判定记录随报告留档。
+退役判据：micro 若引入 FR 轻量绑定，本条随之退役。
+
+## D-runtime-056@v1 默认选道决策门槛与复评触发条件
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-006@v1
+锚点：eval/eval.config.json:4
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断：初始拟定门槛（复评时可按真实分布校准）：① 样本量 ≥ 20 个已收口真实 micro 变更（与 eval/eval.config.json defaultSample 20 对齐），其中升档样本 ≥ 5（否则误判率不判）；② 误升档率 ≤ 20%、漏升档率 = 0；③ 额外流程耗时 p50 ≤ 10s（目标非门槛，仅记录）；④ Token 消耗较 v3 基线降幅 ≥ 30%（可观测样本口径）；⑤ FR 漂移率 ≤ 10%；⑥ 无 P0 事故（高风险改动被误放行）。全部满足 → 报告建议将 micro 设为轻量变更默认档，由用户裁决并另立变更改选道文档；任一不满足 → 维持现状（micro 需用户显式授权）。复评触发：micro 随 npm 发版上线后，满足样本量门槛或发版满 4 周（先到者为准）→ 另立评估变更执行复评。
+故障面：门槛数值是初始估计、未必符合真实分布 → 复评时校准并升级本决策版本；缓解=门槛写进报告正文可被质疑。
+退役判据：首次复评落最终选道决策后，本条降为历史门槛记录。
+
+## D-docs-consistency-027@v1 评估产物落盘方案——单文件一体（方案 A）
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-007@v1
+锚点：docs/sillyspec/cost-baseline-2026-09-18.md
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断（平台提问超时 30min 回退推荐项）：选方案 A——NEW docs/sillyspec/micro-sample-eval.md 单文件一体承载口径 + 数据源映射 + 报告模板 + 当前条件性报告；默认选道决策记录落变更 decisions.md（归档蒸馏入知识库）。理由：改动面最小（1 新文档无源码）、同 docs/sillyspec/cost-baseline-2026-09-18.md 单一基线报告先例、当前 n=0 报告内容薄无需拆分。
+故障面：单一文件混写方案与报告 → 复评易覆盖历史；缓解=报告分节标注轮次与日期，复评另立新变更追加节或另立新报告文件。
+退役判据：复评轮次增多导致单文件过长 → 拆分为方案 + 多轮报告文件。

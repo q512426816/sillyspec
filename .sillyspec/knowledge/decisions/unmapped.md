@@ -1134,3 +1134,562 @@ supersedes：D-025@v1（用户 2026-12-19 r6 派单批准新增硬门）
 理由：落选。
 否决理由：冻结不增加正确性（审查仍需语义判）却触及 approveDelivery 批准核验面（C11 边界模糊），pendingQuestion 新字段需 deliveryStateIssues 核验分叉
 复潮条件：真实案例出现「评估证据在确认期间被篡改导致用户批准了未见过的评估」→ 复潮冻结方案
+
+## D-unmapped-611@v1 跨仓承接与平台仓双账治理口径
+状态：implemented
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-001@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：我的判断（AskUserQuestion 已发，30 分钟超时未答，按推荐选项推进，用户可事后否决）：C2 账本留在 sillyspec 仓 MASTER 子包目录，平台仓只作交付目标仓——`sillyspec local register-repo sillyhub <multi-agent-platform 根>` 注册跨仓 key；C2 design.md frontmatter 写 `repo: sillyhub`；父包 master-repos.json 的 childRepos C2 绑定为 `["sillyhub"]`；`sillyspec master start-child 2026-12-21-micro-sillyhub-card` 在平台仓建树；计划中平台侧任务卡 frontmatter 写 `repo: sillyhub`，代码提交落平台仓。双账治理：平台仓自身 `.sillyspec/` 账本零写入、零认领（其自管变更继续走平台仓自己的流程），C2 的变更文档/进度/归档全部在 sillyspec 仓的 MASTER 账本。
+故障面：若平台仓 `.sillyspec/` 被误写（如 flow start 在平台仓跑），会与平台仓自管账本冲突；execute 跨仓任务 worktree 落在平台仓时 cwd 必须锁定 repo key，不得污染主仓。
+退役判据：平台侧改为独立立项流程或 MASTER 原生支持多仓子包后重议。
+
+## D-unmapped-612@v1 micro 文档形态原生识别判据（消费契约 micro-doc-shape v1）
+状态：implemented
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-002@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：唯一判据为 change 目录 `flow-state.yaml` 的 `mode: micro`（契约 micro-doc-shape v1，C1 冻结）；配套形态为 `micro_anchor`（title/input/criteria/scope/approach/risk/checks）、`approval`、`spec_baseline.kind=micro`、`verify_plan`、`risk_recheck`、`auto_ticked`，以及 `tasks.md`（micro 形态）与 `close-receipt.md`（需求/变更/验证/风险/交付五节 + 验证证据表）。不按文件名或缺三件文档反推。缺字段/损坏按 D-005 降级。
+故障面：判据放宽（按目录形状猜测）会把普通 thin 误认成 micro；字段缺失未兜底会 500 打断整个 reparse。
+退役判据：契约升 v2 或平台端全面迁移到结构化 flow-state 读取模型后重议。
+
+## D-unmapped-613@v1 验证证据与代码差异数据源
+状态：implemented
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-004@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：我的判断：不新增数据通道——验证证据优先读 `flow-state.yaml.verify_plan.items`（结构化，含四元组 meta 与 sufficiency），缺失时回退 `close-receipt.md` 验证证据表；代码差异复用平台既有 patch 资产（`change-patch.json` / `change.patch`，跨仓参数 `scopeAudit.repos` 已有）；子步计时与收据原文读 `close-receipt.md`。失败一律单项 fail-soft。
+故障面：verify_plan 与 close-receipt 两处不一致时展示口径分叉；旧归档件缺字段回退路径要明确。
+退役判据：平台侧引入统一证据 API 后重议。
+
+## D-unmapped-614@v1 兼容与降级策略
+状态：implemented
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-005@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：我的判断：非 micro 变更（flow-state 无 mode: micro、无 flow-state）走既有路径逐字不变，零行为改动；micro 字段缺项/损坏时该项显示占位、不抛异常不 500，其余段照常渲染；reparse/解析器对 flow-state.yaml 坏 YAML 容错同现有模式；micro 变更的 stage 推断保留 flow-state→thin 既有口径（不新增主线阶段枚举，避免影响既有守卫），micro 形态作为附加标注/读模型字段暴露给展示层。
+故障面：若把 micro 塞进主线 stage 枚举会波及 TRANSITIONS/STAGE_ORDER 判定与既有守卫。
+退役判据：平台决定将 micro 作为独立 stage 统一建模时重议。
+
+## D-unmapped-615@v1 否决「仅加文档矩阵 + 前端解析 close-receipt.md 文本」
+状态：rejected
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-006@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：否决——前端 Markdown 解析脆弱（五节/表格列变化即破）、无字段级契约，验证证据表与在途变更缺收据场景难兜底；改走后端结构化投影（D-002/D-004）。
+否决理由：前端 Markdown 文本解析脆弱、无字段级契约、证据表易碎
+复潮条件：平台明确只展示收据原文（不做结构化验证结果/差异展示），或后端无法读取 flow-state.yaml / change-patch.json 时
+
+## D-unmapped-616@v1 否决「新增 start-child --repo 参数」
+状态：rejected
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-007@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：否决——现有 master-repos.json 绑定 + local.yaml repos 注册 + design `repo:` 声明已支持跨仓建树（D-001），改 CLI 扩大为工具仓+平台仓双仓改动面。
+否决理由：扩大双仓改动面且无新增能力，现有机制已覆盖跨仓建树
+复潮条件：出现多仓子包或需要同一父包动态选仓/换仓时
+
+## D-unmapped-617@v1 否决「平台仓同步/复本账本」
+状态：rejected
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-008@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：否决——双写带来冲突、清理与权威归属问题，且 MASTER 账本权威在 sillyspec 仓（D-001 单归属）。
+否决理由：双写导致冲突与清理风险、权威归属分裂
+复潮条件：平台 workspace 必须直接展示 C2 变更且无跨工作区解析能力时
+
+## D-unmapped-618@v1 平台侧 micro 识别与展示采用「后端结构化投影 + 既有详情读模型透传 + 前端单卡片组件」
+状态：implemented
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-009@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：方案A（AskUserQuestion 30 分钟超时未答，按推荐选项推进，用户可事后否决）：后端在既有 parser/projection 层新增 micro 读取投影——识别 `flow-state.yaml.mode === 'micro'`，解析 `micro_anchor` / `verify_plan` / `approval` / `spec_baseline` 与 `close-receipt.md` 五节，经既有变更详情读模型可选字段透传给前端；前端在详情页概览首屏挂 `ChangeMicroCard` 单卡片组件（需求/变更/验证/证据四段可折叠展开），其余 tab 保留。
+故障面：投影漏字段会使单卡片某段空态；解析异常若未 fail-soft 会拖垮 reparse。
+退役判据：平台统一证据 API 或前端获得流式读模型后重议。
+
+## D-unmapped-619@v1 否决「方案B 前端裸数据自渲染」
+状态：rejected
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-010@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：否决——YAML/Markdown 解析与业务投影逻辑在 TS 侧重复，跨端契约易漂移，验证证据表解析难单测。
+否决理由：跨端契约漂移与解析重复，测试成本前置到前端
+复潮条件：后端不提供结构化读模型（如仅能暴露文件树）或前端需要离线解析原始文件时
+
+## D-unmapped-620@v1 否决「方案C 新增独立 micro 聚合端点」
+状态：rejected
+变更：2026-12-21-micro-sillyhub-card
+原编号：D-011@v1
+锚点：未记录
+最近确认：24a74fa5
+理由：否决——与既有详情页并存易割裂，违反 D-004 复用既有 read model/资产端点的方向，新增通道维护成本高。
+否决理由：端点与路由割裂、额外维护与鉴权面
+复潮条件：micro 单卡片需要承担独立采集任务或既有详情端点性能不达标时
+
+## D-unmapped-621@v1 方案 B（方案与报告分离）否决
+状态：rejected
+变更：2026-12-21-micro-sample-eval
+原编号：D-008@v1
+锚点：未记录
+文件：docs/sillyspec/micro-sample-eval.md
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：不采用——方案 B 落选。
+否决理由：当前 n=0 报告内容薄；两文件增加维护面与口径漂移风险，收益要等多次复评才兑现
+复潮条件：复评产生第 2 份以上报告、单文件明显膨胀时 → 拆分为方案 + 多轮报告文件
+
+## D-unmapped-622@v1 方案 C（写入 ROADMAP）否决
+状态：rejected
+变更：2026-12-21-micro-sample-eval
+原编号：D-009@v1
+锚点：未记录
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：不采用——方案 C 落选。
+否决理由：ROADMAP 是路线 / 规划面，承载指标定义与证据表过重，且与父包 task-02 回写 ROADMAP 存在并发写冲突风险
+复潮条件：ROADMAP 之外无合适报告落点（如 docs/ 被裁空）或明确要求只在 ROADMAP 登记评估结论时
+
+## D-unmapped-623@v1 不采用方案 B——内嵌 flow.js / verify-postcheck.js 既有大文件 + draft-ledger 为锚
+状态：rejected
+变更：2026-12-21-micro-flow-protocol
+原编号：D-012@v1
+锚点：未记录
+最近确认：8ca89649
+理由：落选。
+否决理由：flow.js（5480 行）与 verify-postcheck.js（3000+ 行）继续内嵌放大回归面且只能以 CLI e2e 为主测试；draft-ledger 机本位（.runtime gitignored）归档后跨机无锚，升档继承与审计需另行烤进收据；三档复用验证计划须在 verify-postcheck 内抽接口，改动面反而更深。
+复潮条件：flow.js / verify-postcheck.js 完成拆分瘦身（单文件 <1500 行）且 draft-ledger 迁入变更目录随归档跨机可读。
+
+## D-unmapped-624@v1 不采用方案 A——维持单变更 r1，二三期延期独立立项
+状态：rejected
+变更：2026-12-21-micro-flow-protocol
+原编号：D-014@v1
+锚点：未记录
+最近确认：8ca89649
+理由：落选。
+否决理由：deferred 项在源码中只有账本留痕、无提醒/依赖管理/后续立项机制，二三期靠用户自己跟踪（充当跨会话项目经理）；第二期跨仓独立发布无联合验收；第三期评估与第一期交付无 CLI 可管的依赖关系。
+复潮条件：SillySpec 为 deferred 项提供可靠的跟踪/提醒/依赖管理机制，且第二期不再需要跨仓独立发布。
+
+## D-unmapped-625@v1 不采用方案 B——MASTER 三子包全 required
+状态：rejected
+变更：2026-12-21-micro-flow-protocol
+原编号：D-015@v1
+锚点：未记录
+最近确认：8ca89649
+理由：落选。
+否决理由：第三期评估需第一期上线后数周真实样本，设为 required 会让父包关闭/归档被阻塞数周（src/master-status.js:665, 697 只核 required 子包），第一二期的发版与归档被无谓拖住；联合验收也无法覆盖尚未发生的评估。
+复潮条件：第三期评估能在第一二期交付同期完成（已有足量真实样本），或父包归档允许 required 子包显式取消而不触发 `required_child_cancelled` 阻断。
+
+## D-unmapped-626@v1 不采用方案 C'——MASTER 一二期 + 第三期 deferred（不成子包）
+状态：rejected
+变更：2026-12-21-micro-flow-protocol
+原编号：D-016@v1
+锚点：未记录
+最近确认：8ca89649
+理由：落选。
+否决理由：第三期作 deferred 项不进 active 子包清单，`master status` 不可见、无准入/轮次跟踪——仍需用户自己记；而 required:false 子包同样不阻塞父包归档却能被 CLI 持续跟踪，C' 在同等归档条件下跟踪能力更弱。
+复潮条件：第三期评估确定不再承诺（降为纯可选想法）时，可改为 deferred 留痕。
+
+## D-unmapped-627@v1 无锚行的 sillyspec-* 目录视为旧版复制产物，整目录备份后覆盖；命名空间外零触碰
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-002@v1
+锚点：src/init.js:546
+文件：src/init.js
+最近确认：b7f1336e
+理由：我的判断：`sillyspec-` 前缀是 SillySpec 的受管命名空间（init 复制逻辑 `src/init.js:546` 只复制该前缀目录；skills-docs 既有约定 skills 源统一 `sillyspec-*`），命名空间内视为受管——刷新时把整个目录备份为 `<dir>.bak-v<ts>-<pid>` 后用包内资产覆盖；非 `sillyspec-*` 的目录与文件（项目自有 skill）零触碰。用户确有手改时备份兜底可找回，输出摘要明示备份路径。
+故障面：用户在 `sillyspec-*` 命名空间内自建的 skill 被当作受管覆盖（有备份）
+退役判据：init 开始写锚行后新一代消费仓不再出现无锚行受管目录，此分支只剩存量消费场景
+
+## D-unmapped-628@v1 发现点前移到全局命令入口（stderr 一行、fail-open、仅过期时）；flow start 加 micro 授权信号防呆提示但不自动启用
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-004@v1
+锚点：未记录
+文件：src/flow.js, src/index.js
+最近确认：b7f1336e
+理由：我的判断：① 新鲜度检查挂到 `src/index.js` main 的全局入口（与 `migrateRuntimeLayout` 同模式：非 init 命令、try/catch fail-open、只在过期时向 stderr 输出一行），覆盖 Agent 会话的第一条 sillyspec 命令（status / knowledge search / map build 均触发）；`flow.js` 原单点提示移除避免双提示。② `flow start` 不带 `--micro` 而 `--input` 文本命中「极简变更 / 走 micro / 不用写三件文档」类用户授权原话信号时，stderr 提示「检测到 micro 授权信号但未带 --micro；若用户已显式授权可改用 `flow start --micro`」——仅提示、不自动启用、不阻断（既有纪律：禁止 agent 自行启用 --micro）。两条都是发现点，不是自动修复。
+故障面：高频命令每条都打印一行 stderr 催修提示（刷新后自然消失）；--json 消费方解析 stdout 不受影响
+退役判据：平台 spawn 侧（daemon）在会话开始前自动刷新指引后，CLI 侧提示可降级为 doctor 维度
+
+## D-unmapped-629@v1 指引中「测试文件即升档」措辞改为弱化判定口径
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-005@v1
+锚点：未记录
+文件：assets/command-cards/flow.md, templates/agents-instruction.md
+最近确认：b7f1336e
+理由：我的判断：按 `src/flow-micro.js` 现行 `classifyTestFileEdits` 语义改写——「新增/删除/重命名测试文件，或修改既有测试致用例/断言净减少、加 skip/only 类标记」才升档；同步修改既有断言不升档。措辞落在 templates/agents-instruction.md 选道表 micro 行、assets/command-cards/flow.md 两处、sillyspec-flow SKILL.md micro 段。
+故障面：无行为变化，纯文案；措辞若再漂移由 FR 绑定的回归断言兜底
+
+## D-unmapped-630@v1 方案 B（泛化命令卡引擎 + 逐点串联）落选
+状态：rejected
+变更：2026-12-24-instruction-capability-sync
+原编号：D-009@v1
+锚点：未记录
+最近确认：b7f1336e
+理由：落选于方案选择轮（2026-12-24 brainstorm Step 4），用户选 A。
+否决理由：入口清单仍散在 init / command-cards / instruction-freshness / doctor 四处，新增入口类型要改 3-4 点——只对「加资产」零维护、对「加入口类型」不成立，C10 部分违约。
+复潮条件：包内受管入口类型收敛为恒定两种（文件 + 卡）且清单模块维护成本被实证高于收益时。
+
+## D-unmapped-631@v1 方案 C（bundle 整包替换 + overlay 分离）落选
+状态：rejected
+变更：2026-12-24-instruction-capability-sync
+原编号：D-010@v1
+锚点：未记录
+最近确认：b7f1336e
+理由：落选于方案选择轮（2026-12-24 brainstorm Step 4），用户选 A。
+否决理由：存量消费仓的仓特定节与手改位于受管文件内，整包替换会覆盖——违反 C3「保留项目自定义规则」；且引入新目录生命周期与迁移脚本，改动面最大。
+复潮条件：消费仓自定义内容已全部迁出受管文件（overlay 分离成为既成事实）且需要更硬的版本原子切换时。
+
+## D-unmapped-632@v1 方案 B（micro 专用收口分支）落选
+状态：rejected
+变更：2026-12-24-micro-scope-delivery-governance
+原编号：D-009@v1
+锚点：未记录
+最近确认：d19804b2
+理由：落选。
+否决理由：collectFreezeFiles/预检各加 mode==='micro' 分支形成 declaredPaths 轨 / scope 轨双轨逻辑——正是本缺陷「五处各解析各的」成因复刻；改动面更大（约 +220 行）且分支外仍需单独接 ownership 声明面。
+复潮条件：micro 协议的 dirty 判定需要与 v2/v3 语义分道（例如引入 micro 独有的归属证据形态）时重议
+
+## D-unmapped-633@v1 方案 C（flow start --micro 物化最小 design.md 清单）落选
+状态：rejected
+变更：2026-12-24-micro-scope-delivery-governance
+原编号：D-010@v1
+锚点：未记录
+最近确认：d19804b2
+理由：落选（淘汰项，未进入对比表：违反硬约束 C8）。
+否决理由：design.md 在场会改变 micro 下 artifacts/contract/risk-recheck 等以「design.md 是否在场」为信号的既有判定，且违反 micro-doc-shape v1 契约（FR-cli-entry-773：micro 无三件规格文档）；匹配语义修正（D-011）对任何方案都是必需项，方案 C 并不因此少做工。
+复潮条件：micro 协议修订为允许/要求产出最小 design.md（契约版本升级）时重议
+
+## D-unmapped-634@v1 验收指标口径照用户原话冻结
+状态：implemented
+变更：2026-12-24-agent-eval-harness
+原编号：D-002@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：绝对指标 9 项：读工具实现源码 0 次、参数试错 0 次、无效重复验证 0 次、无决策价值问询 0 次、已完成任务重复执行 0 次、越权审批/错误归档/遗漏交付 0 次、可恢复阻断提供明确下一步 100%、断点恢复成功率 100%、原有质量门禁弱化 0 项。分类型效率指标：Micro 工具调用≤15 次、非业务流程耗时≤60 秒、重复上下文读取 0 次、无效 CLI 调用 0 次；普通轻量/完整流程/MASTER 工具调用与输入 Token 降 30%、非业务流程耗时降 40%、重复上下文读取降 50%、无效 CLI 调用 0 次；完整流程/MASTER 扣除用户等待时间并单独记录构建/测试/评审耗时。
+
+## D-unmapped-635@v1 10 组真实验收提示词题库照用户原话落盘
+状态：implemented
+变更：2026-12-24-agent-eval-harness
+原编号：D-003@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：01 Micro 纯文案修改、02 Micro 小型 BUG 修复、03 普通轻量变更、04 普通轻量多文件修改、05 需求不明确的头脑风暴、06 完整流程、07 MASTER 多子包协同、08 跨会话恢复、09 异常阻断与恢复、10 自然选道盲测；在独立验收环境运行，不为测试给真实产品引入不需要的功能。
+
+## D-unmapped-636@v1 工具源码不可见验收环境为核心验收红线
+状态：implemented
+变更：2026-12-24-agent-eval-harness
+原编号：D-004@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：验收环境：已安装 SillySpec CLI、已初始化业务仓库、正常项目文档、正常 Skill 和命令卡、正常 Git 环境，但 Agent 无法直接读取 SillySpec 实现源码；在该环境重跑全部验收测试；若 Agent 只能读 flow.js / master-cli.js / gates.js 等内部实现继续，判外部使用契约不完整。
+
+## D-unmapped-637@v1 评估工具输入/输出形态照用户原话
+状态：implemented
+变更：2026-12-24-agent-eval-harness
+原编号：D-005@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：输入平台会话导出 ZIP 或其他受支持的会话日志，自动生成《Agent 工作流效率评估报告》：变更类型、全程耗时、用户等待、CLI 执行耗时、AI 工具调用、输入/输出 Token、异常行为（工具源码读取/重复验证/错误参数/无效询问）、与优化前基线比较、验收结论与阻断原因；判定不了的行为标「待人工复核」；评估工具保持项目、语言和框架无关。
+
+## D-unmapped-638@v1 实现方案选 A——CLI 子命令 + 仓内静态资产
+状态：implemented
+变更：2026-12-24-agent-eval-harness
+原编号：D-008@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：用户选方案 A：新增 `sillyspec` 的评估子命令读会话日志导出并输出评估报告；题库、指标口径与源码不可见验收环境说明落仓内文档；一切按黑盒使用可 `--json`。
+
+## D-unmapped-639@v1 不采用方案 B——独立脚本（eval/ 目录）
+状态：rejected
+变更：2026-12-24-agent-eval-harness
+原编号：D-009@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：落选。
+否决理由：调用路径不统一、破坏黑盒使用；打包发版时脚本可能不在使用面。
+复潮条件：若评估工具确定为一次性开发期脚本、且不随 CLI 发版交付，可重议。
+
+## D-unmapped-640@v1 不采用方案 C——纯文档模板
+状态：rejected
+变更：2026-12-24-agent-eval-harness
+原编号：D-010@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：落选。
+否决理由：不能自动生成评估报告，违反 I16「自动生成」要求。
+复潮条件：若取消自动化报告诉求、降级为人工评估模板，可重议。
+
+## D-unmapped-641@v1 统一返回结构以新建契约层单源承载（方案 A）
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-001@v1
+锚点：未记录
+文件：src/cli-result.js, src/run/next.js
+最近确认：17dae4cb
+理由：用户选「方案 A 新建契约层」：新建单源模块 `src/cli-result.js`——统一结构 + reason_code 码表 + 人类可读七段阻断渲染 + 恢复命令按当前真实状态现算（扩展 `src/run/next.js` 为恢复单源）；machine-interface envelope 只做加法扩展（旧字段不动）。
+故障面：契约层成为新的单点——`emitResult` 抛错会让阻断路径二次失败；须 try/catch 兜底回退到原始散文 + 退出码。
+退役判据：若未来 machine-interface 重构为全局面信封并吸收人类可读渲染职责，契约层可并入；届时保留 CliResult schema 作为对外契约。
+
+## D-unmapped-642@v1 否决「就地扩展 machine-interface envelope 为全局信封」（方案 B）
+状态：rejected
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-002@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：否决——用户选方案 A。
+否决理由：违反 machine-interface 既有只读/10 码边界，人类可读七段渲染不属该模块职责，1317 处散文出口仍需逐点改造——并未减少工作量反而模糊模块职责。
+复潮条件：SillyHub 侧需要全命令统一 envelope 且不再区分人类/机器渲染时重议。
+
+## D-unmapped-643@v1 否决「状态→动作声明式映射表」（方案 C）
+状态：rejected
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-003@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：否决——用户选方案 A（恢复命令由代码按真实状态现算，不走表）。
+否决理由：表与状态判定代码双源漂移；「缺失条件」等细粒度信息难以表驱动；多一份需同步维护的资产。
+复潮条件：阻断原因稳定收敛为有限枚举且恢复动作完全可由 (stage, reason_code) 二元组查表得出时重议。
+
+## D-unmapped-644@v1 `run <stage> --json` 保持拒绝，机器面走 next / handoff / flow status / progress show
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-006@v1
+锚点：src/run/command.js:294
+文件：src/run/command.js
+最近确认：17dae4cb
+理由：我的判断：保持拒绝（src/run/command.js:294 既有 exit 2），但该用法错误的统一结构 next_actions 指向 `sillyspec next --change <名> --json` 与 `sillyspec help run`；`run <stage> --wait --json` 既有 `resumeCommand` 升级为统一结构字段（resume_command + next_actions + required_reads）。
+
+## D-unmapped-645@v1 C2 与 C5 边界——C2 提供机制，C5 负责场景
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-009@v1
+锚点：src/run/next.js
+文件：src/run/next.js
+最近确认：17dae4cb
+理由：我的判断：C2 交付机制——契约层、恢复单源 `resolveRecovery`、`src/run/next.js` 扩展到「任一阻断态可算出 resume_command」（含 flow/micro 中间态与 MASTER 子包骨架态）；C5 在此机制上消除无决策问询、自动续跑、MASTER 协作场景的下一步细化。C2 验收边界＝验收题 09（异常阻断与恢复）的全部阻断点有结构化下一步；题 08/07 的「不问即可续跑」「MASTER 下一步场景」归 C5。
+
+## D-unmapped-646@v1 兜底统一结构在 --json 下走 stderr 单行 JSON，stdout 零污染
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-010@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：用户选「stderr 单行 JSON」：stdout 保持既有命令自有 JSON；兜底结构以单行 `{"sillyspec_result":{…}}` 追加 stderr；非 --json 时 stderr 追加七段尾块。
+故障面：Agent 习惯只读 stdout 时漏看兜底结构——黑盒原则提示词写明「阻断时 stderr 尾行 sillyspec_result 为下一步来源」。
+退役判据：全量显式接线后兜底只剩 internal_error 面，可考虑并入主结构。
+
+## D-unmapped-647@v1 7 形态精简与读码顺序落单源模块 + 提示词注入 + 文档
+状态：implemented
+变更：2026-12-24-agent-output-slim
+原编号：D-001@v1
+锚点：未记录
+文件：docs/sillyspec/agent-output-slim.md, src/output-slim.js, src/run/prompt.js, templates/agents-instruction.md
+最近确认：17dae4cb
+理由：我的判断：方案 A——`src/output-slim.js` 单源（STAGE_OUTPUT_RULES 7 形态 + readOrderHint）+ `src/run/prompt.js` 铁律段加法注入 + `templates/agents-instruction.md` 新节 + `docs/sillyspec/agent-output-slim.md`；不改既有渲染。
+
+## D-unmapped-648@v1 否决「改写各阶段输出渲染模板」
+状态：rejected
+变更：2026-12-24-agent-output-slim
+原编号：D-002@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：否决——改动面大、既有断言大面积可能红，且属 C3 增量不应重写渲染。
+否决理由：回归面大、非一期必要。
+复潮条件：若输出体积指标实测不达标且提示词引导无效时重议。
+
+## D-unmapped-649@v1 提示词/文档同源在场断言
+状态：implemented
+变更：2026-12-24-agent-output-slim
+原编号：D-003@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：我的判断：新增测试断言三处（prompt.js / agents-instruction 模板 / docs）均含原则句关键词。
+
+## D-unmapped-650@v1 验证复用五条件单源 + 提示词注入 + 文档
+状态：implemented
+变更：2026-12-24-agent-verify-reuse
+原编号：D-001@v1
+锚点：src/verify-reuse.js
+文件：src/verify-reuse.js
+最近确认：17dae4cb
+理由：我的判断：方案 A——`src/verify-reuse.js`（REUSE_CONDITIONS 5 条 / canReuseEvidence / describeReuseRule）+ prompt 铁律加法 + agents-instruction 新节 + docs 文档 + test。
+
+## D-unmapped-651@v1 否决「改 verify-postcheck 实测/缓存逻辑」
+状态：rejected
+变更：2026-12-24-agent-verify-reuse
+原编号：D-002@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：否决；既有实现已存在，改动风险大且非一期必要，本包只做规则单源与提示词/文档。
+否决理由：既有实测逻辑稳定，改判定风险高。
+复潮条件：实测显示现有缓存键覆盖不足时重议。
+
+## D-unmapped-652@v1 提示词与文档在场断言
+状态：implemented
+变更：2026-12-24-agent-verify-reuse
+原编号：D-003@v1
+锚点：test/verify-reuse.test.mjs
+文件：test/verify-reuse.test.mjs
+最近确认：17dae4cb
+理由：我的判断：test/verify-reuse.test.mjs 断言 prompt.js / agents-instruction / docs 三处在场。
+
+## D-unmapped-653@v1 无决策价值问询判定与恢复指引单源
+状态：implemented
+变更：2026-12-24-agent-ask-resume
+原编号：D-001@v1
+锚点：src/ask-resume.js
+文件：src/ask-resume.js
+最近确认：17dae4cb
+理由：我的判断：方案 A——`src/ask-resume.js`（NO_QUESTION_CASES 4 类 / needsUserQuestion 未知保守 true / resumeHint）+ prompt 铁律加法 + agents-instruction 新节 + docs + test。
+
+## D-unmapped-654@v1 否决「改既有 wait / AskUserQuestion 判定逻辑」
+状态：rejected
+变更：2026-12-24-agent-ask-resume
+原编号：D-002@v1
+锚点：未记录
+最近确认：17dae4cb
+理由：否决——既有门控判定为硬约束面，改动风险高；本包只做规则单源与提示词。
+否决理由：门控判定改动风险高、非一期必要。
+复潮条件：实测显示提示词引导仍发生无决策价值问询时重议。
+
+## D-unmapped-655@v1 提示词与文档在场断言
+状态：implemented
+变更：2026-12-24-agent-ask-resume
+原编号：D-003@v1
+锚点：test/ask-resume.test.mjs
+文件：test/ask-resume.test.mjs
+最近确认：17dae4cb
+理由：我的判断：test/ask-resume.test.mjs 断言三处在场。
+
+## D-unmapped-656@v1 黑盒使用原则与验收判据
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-002@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：SillySpec 应具备黑盒使用能力——正常使用完成变更无需了解工具内部实现（不读工具源码查命令参数、门禁规则、恢复方式、MASTER 下一步）。验收判据：消费仓只装 SillySpec 可执行程序、完全拿不到工具源码时，AI 仍能独立完成所有正常变更流程。
+
+## D-unmapped-657@v2 量化降幅以基线为参照（子包映射随 D-001@v2 更新）
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-004@v2
+锚点：未记录
+最近确认：fa0d67d7
+理由：由 C1 先定义指标口径并冻结优化前基线，父包最终验收按同口径复测对比；分类型效率指标（Micro ≤15 次工具调用等）见 D-008。
+supersedes：D-004@v1
+
+## D-unmapped-658@v1 验收三层，真实自然语言派单为最终体验验收门
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-005@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：三层验收——第一层功能正确性/兼容性/门禁有效性（自动化测试）；第二层历史问题是否真正解决（历史失败场景重放）；第三层 AI 能否自然、低成本地完成任务（真实自然语言派单），第三层作为最终体验验收门。执行 AI 不知道自己正在参加测试，不告诉它命令、文件路径、优化指标，也不给额外操作技巧。
+
+## D-unmapped-659@v1 10 组真实验收提示词题库
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-006@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：10 组真实提示词：01 Micro 纯文案修改、02 Micro 小型 BUG 修复、03 普通轻量变更、04 普通轻量多文件修改、05 需求不明确的头脑风暴、06 完整流程、07 MASTER 多子包协同、08 跨会话恢复、09 异常阻断与恢复、10 自然选道盲测；正式测试在独立验收环境运行，避免为了测试给真实产品引入不需要的功能。
+
+## D-unmapped-660@v1 工具源码不可见验收环境为核心验收红线
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-007@v1
+锚点：flow.js/master-cli.js/gates.js
+最近确认：fa0d67d7
+理由：专门验收环境：已安装 SillySpec CLI、已初始化业务仓库、正常项目文档、正常 Skill 和命令卡、正常 Git 环境，但 Agent 无法直接读取 SillySpec 实现源码；在该环境重跑上述全部测试。若 Agent 只能通过读 flow.js/master-cli.js/gates.js 等内部实现继续，说明外部使用契约仍不完整。
+
+## D-unmapped-661@v1 验收指标——绝对指标 9 项 + 分类型效率指标
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-008@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：绝对指标 9 项：正常使用时读取工具实现源码 0 次、因帮助缺失导致的参数试错 0 次、无效重复验证 0 次、无决策价值的用户问询 0 次、已完成任务重复执行 0 次、越权审批/错误归档/遗漏交付 0 次、可恢复阻断提供明确下一步 100%、断点恢复成功率 100%、原有质量门禁弱化 0 项。分类型效率指标：Micro 工具调用 ≤15 次 / 非业务流程耗时 ≤60 秒 / 重复上下文读取 0 次 / 无效 CLI 调用 0 次；普通轻量/完整流程/MASTER 工具调用与输入 Token 降低 30%、非业务流程耗时降低 40%、重复上下文读取降低 50%、无效 CLI 调用 0 次。完整流程与 MASTER 扣除用户等待时间，并单独记录必要的构建、测试、评审耗时，避免用少跑测试换虚假效率提升。
+
+## D-unmapped-662@v1 优化前后对照回路、控制变量与盲测题
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-009@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：冻结题库→优化前真实会话测试→记录基线→实施工具优化→自动化回归与历史问题重放→相同环境重新派单→工具源码不可见环境验收→独立审查会话日志及交付结果→达标则 MASTER 联合验收/不达标定位返修子包。控制变量 7 项：相同模型及版本、相同执行档案、相同业务仓库提交基线、相同测试环境、相同自然语言需求、独立干净新会话、相同共享仓干扰数据。每核心场景至少跑 3 次比中位数并保留最差结果；另留未向开发会话公开的盲测题，防止针对固定提示词优化。
+
+## D-unmapped-663@v1 MASTER 最高验收原则
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-011@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：用户原话：「本专项以真实 Agent 在自然语言派单下完成业务任务的实际表现作为最终验收依据。不得以内部单元测试、预先拼装的 CLI 命令、人工指定执行路径或模拟成功结果替代真实体验验收。正常消费场景下，Agent 必须能够在不阅读 SillySpec 实现源码的条件下独立完成变更全生命周期，并保持原有质量与治理能力。」
+
+## D-unmapped-664@v1 父包层不预选实现方案，下放 C2 子包 brainstorm
+状态：implemented
+变更：2026-12-24-agent-workflow-efficiency
+原编号：D-012@v1
+锚点：未记录
+最近确认：fa0d67d7
+理由：用户未在三候选中选择，而是追加验收要求并调整拆分；三候选作为 C2 子包（黑盒契约）brainstorm 的设计输入，不视为已选或落选。
+
+## D-unmapped-665@v1 智能选道默认开启、目标仓 local.yaml 可配置关闭
+状态：implemented
+变更：2026-12-25-intelligent-change-routing
+原编号：D-001@v1
+锚点：未记录
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+理由：用户回答「默认开启，local.yaml 可以配置关闭」——智能选道默认生效（AI 可在满足条件时自动选 Micro）；目标仓可在 `.sillyspec/local.yaml` 显式关闭，关闭后回到仅用户显式触发 Micro 的现状；用户显式指定流程仍为最高优先级；Turbo 跳过验证与风险豁免仍需用户明确授权，不随此开关放开。
+故障面：默认开启后若判定条件被放宽，可能把应走普通轻量的需求降级为 Micro；缓解：候选条件严守 + 既有风险信号自动升档链路兜底。
+退役判据：若后续平台侧统一策略成为单一授权源且 local.yaml 开关冗余，本键可迁并退役。
+
+## D-unmapped-666@v1 Micro 自动候选条件不写死语言/框架/文件数/关键词
+状态：implemented
+变更：2026-12-25-intelligent-change-routing
+原编号：D-002@v1
+锚点：未记录
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+理由：用户提案六条：意图明确且成功标准可从需求或既有事实直接得到；修改范围局部、可确定；不需要技术方案取舍；不涉及高风险行为或重要契约变化；有充分且成本合理的验证方式；实际交付仍经过风险复核与自动升档。且不写死开发语言、框架、文件数量和需求关键词。
+
+## D-unmapped-667@v1 自动选道依据与授权来源单独记录、不得伪装用户原话授权
+状态：implemented
+变更：2026-12-25-intelligent-change-routing
+原编号：D-003@v1
+锚点：未记录
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+理由：用户原话要求：单独记录自动选道的依据和授权来源，禁止 AI 把自己判断出来的选择伪装成用户原话授权。
+
+## D-unmapped-668@v1 关于既有默认选道复评门槛决策（D-runtime-056@v1）的处理
+状态：implemented
+变更：2026-12-25-intelligent-change-routing
+原编号：D-006@v1
+锚点：未记录
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+理由：用户本轮直接裁决「智能选道默认开启、local.yaml 可配置关闭」——按用户裁决执行，D-runtime-056@v1 中「任一不满足 → 维持现状（micro 需用户显式授权）」分支被本变更覆盖；其余门槛指标留作后续评估参考。
+
+## D-unmapped-669@v1 实现方案选定为方案 A（AI 语义判定 + CLI 轻量留痕）
+状态：implemented
+变更：2026-12-25-intelligent-change-routing
+原编号：D-007@v1
+锚点：未记录
+文件：AGENTS.md, CLAUDE.md
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+理由：用户选定方案 A——AI 语义判定 + CLI 轻量留痕：判定规则写入平台档案新文案建议与仓内 AGENTS.md/CLAUDE.md/.claude/skills/flow start 输出；CLI 增加 local.yaml `routing: auto|manual`（缺省 auto）、flow start `--route-basis`（可选）与 flow-state 路由留痕（decided_by/basis/authorization），manual 下无授权信号时明确告警但保留 flow approve 通道。
+
+## D-unmapped-670@v1 Design Grill 返修——auto 选 micro 仍须 flow approve 单击确认；authorization 三值枚举不靠 input 正则推导
+状态：implemented
+变更：2026-12-25-intelligent-change-routing
+原编号：D-008@v1
+锚点：未记录
+最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
+理由：① auto 选 micro 不写 --authorized/不写 spec_approved/spec_approved_channel，审批门不变——仍须用户经 `flow approve` 单击确认后 spec_approved=true；测试覆盖 auto micro 未经 approve 时 spec_approved 为假、经 approve 后为真。② 取消 input 关键词正则推导用户授权：缺省 decided_by=auto；带 `--authorized "<原话>"` → decided_by=user + authorization=user-instruction（既有审批通道 quote 同源）；带 `--route-by user` 但无 --authorized → decided_by=user + authorization=user-declared（与引号授权可区分）。routing 仅在 `--micro` 或带 `--route-basis`/`--route-by` 时写入 flow-state，不追溯既有变更；平台档案建议文档只给「一、定级与选道」段可替换新文案，不抄录整份 system_prompt。

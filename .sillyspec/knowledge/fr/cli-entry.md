@@ -10969,12 +10969,15 @@ superseded_by：FR-cli-entry-767
 
 ## FR-cli-entry-578 --json 结构化输出与人类渲染同判定同退出码
 变更：2026-10-23-flow-verify-drafts
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-799
+取代链：FR-cli-entry-578 ← FR-cli-entry-799（2026-12-24-agent-blackbox-contract 承接）
+退役理由：统一 CliResult 超集承接「--json 与人类渲染同判定同退出码」并扩到全部主干命令
 摘要：fail 态 JSON
 场景正文：
 - 场景：fail 态 JSON — Given 骨架未答；When 运行 `flow verify-drafts --change <名> --json`；Then stdout 为可解析单对象、violat
 全文：.sillyspec/changes/archive/2026-10-23-flow-verify-drafts/requirements.md#FR-02
-最近确认：79f8808bb65338c6012af930f10b798f32f9e9ba
+最近确认：17dae4cb
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -10986,7 +10989,7 @@ superseded_by：FR-cli-entry-767
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-10-23-flow-verify-drafts
-  status: active
+  status: superseded
 
 ## FR-cli-entry-579 错误路径与 approve 零变化
 变更：2026-10-23-flow-verify-drafts
@@ -12114,10 +12117,13 @@ superseded_by：FR-cli-entry-767
 
 ## FR-cli-entry-639 AGENTS.md 模板与 CLI help 的用法说明与实际行为一致
 变更：2026-11-04-knowledge-search-positional
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-802
+取代链：FR-cli-entry-639 ← FR-cli-entry-802（2026-12-24-agent-blackbox-contract 承接）
+退役理由：AGENTS.md 模板与 help 一致性升级为 COMMAND_HELP 单源 + parity 钉死
 摘要：help 面一致性
 全文：.sillyspec/changes/archive/2026-11-04-knowledge-search-positional/requirements.md#FR-04
-最近确认：0a3d053e9c5d0c48732814c83a97da4be224a99c
+最近确认：17dae4cb
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -12129,7 +12135,7 @@ superseded_by：FR-cli-entry-767
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-11-04-knowledge-search-positional
-  status: active
+  status: superseded
 
 ## FR-cli-entry-640 syncSpecTreeOnly ok:false 时 platform sync 输出失败信息（含原因）且退出码非零，不再出现成功横幅
 变更：2026-11-04-sync-fail-silent-fix
@@ -13323,12 +13329,15 @@ superseded_by：FR-cli-entry-767
 
 ## FR-cli-entry-708 assertSafeChangeName 抛错标记 usage，main catch 对用法错统一 exit 2
 变更：2026-11-30-cli-rejection-matrix
-状态：active
+状态：superseded
+superseded_by：FR-cli-entry-801
+取代链：FR-cli-entry-708 ← FR-cli-entry-801（2026-12-24-agent-blackbox-contract 承接）
+退役理由：main catch 用法错 exit 2 语义不变并升级为 usage_error 统一结构 + help 指引
 摘要：穿越名
 场景正文：
 - 场景：穿越名 — Given 临时已初始化项目；When 任一使用 assertSafeChangeName 的命令收到 `--change ../evil`；Then 进程 exit 2（不再落到通用 exit 1）
 全文：.sillyspec/changes/archive/2026-11-30-cli-rejection-matrix/requirements.md#FR-01
-最近确认：2ae0eba20e7410fd49121fc1e04bca9b29b8a219
+最近确认：17dae4cb
 
 测试绑定：
 <!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
@@ -13340,7 +13349,7 @@ superseded_by：FR-cli-entry-767
   confirmed_by: null
   confirmed_at: null
   source_change: 2026-11-30-cli-rejection-matrix
-  status: active
+  status: superseded
 
 ## FR-cli-entry-709 CLI 拒绝矩阵：代表命令带穿越名全部 exit 2 且不越界写盘
 变更：2026-11-30-cli-rejection-matrix
@@ -14383,3 +14392,569 @@ superseded_by：FR-cli-entry-767
 - 场景：契约快照 — Given micro 变更完整走完 start → approve → done；When 读取 flow-state.yaml、tasks.md、close-receipt.md；Then 字段集合与节名 MUST 与契约节一致（测试以字段/节名集合断言，不断言易变值如时间戳与哈希）
 全文：.sillyspec/changes/archive/2026-12-21-micro-spec-core/requirements.md#FR-08
 最近确认：10c2c07b
+
+## FR-cli-entry-774 Micro 入口与状态模型
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景；成功标准 0 条；自动命名兜底
+依据决策：D-001@v1、D-006@v1、D-007@v1、D-011@v2
+场景正文：
+- 场景：默认场景 — Given 需求明确且用户显式授权 `--micro`；When 执行 `flow start --micro --change <名> --input "<标题；[动机][成功标准：…]" [--scope] [--appr；Then flow-state MUST 写 `mode: micro` + `tier: thin` + `doc_protocol: v3`，结构化声明 MUST 写
+- 场景：成功标准 0 条 — Given `--input` 无「成功标准」节；When `flow start --micro`；Then CLI MUST 接受（v3 路径 exit 2 行为不变），tasks.md 任务行取标题单任务；收据 MUST 标注「验收依据仅推断面」（当显式验证也为 0
+- 场景：自动命名兜底 — Given 未传 `--change` 且带 `--auto-name`；When `flow start --micro`；Then CLI MUST 生成 `<YYYY-MM-DD>-micro-<4字节hex>`；两者皆缺 MUST 报错给指引
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-01
+最近确认：8ca89649
+
+## FR-cli-entry-775 审批口径 A
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景；授权条件不满足；无有效批准收口
+依据决策：D-002@v1
+场景正文：
+- 场景：默认场景 — Given 用户原话含明确实施指令且 agent 以 `--authorized` 转述摘要，同时带 `--micro`；When `flow start --micro`；Then CLI MUST 写 `spec_approved: true` 与 `approval.channel: user-instruction`（含 by / a
+- 场景：授权条件不满足 — Given 带 `--micro` 但无 `--authorized`（用户原话未含明确实施指令，或 agent 未转述）；When `flow start --micro`；Then CLI MUST 回退单击确认路径：打印一行式摘要，agent 用 AskUserQuestion 呈「批准 / 调整 / 否决」→ `flow approve
+- 场景：无有效批准收口 — Given micro 变更无有效 approval / spec_baseline（或基线漂移）；When `flow done`；Then CLI MUST 拒收（沿用 `specApprovalValid` 门）；两路径 MUST 同口径写 `spec_baseline`（sha256(tasks
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-02
+最近确认：8ca89649
+
+## FR-cli-entry-776 统一验证计划
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景；inferred 语义保持（禁止退化为全量）；三源去重键；合并项执行通道优先序；显式验证不被 skip 覆盖
+依据决策：D-003@v1、D-011@v2、D-018@v2、D-019@v2、D-020@v2、D-021@v2
+场景正文：
+- 场景：默认场景 — Given 动态测试推断面、`local.yaml checks`（开放命名项）、`--verify` 临时项三源；When `flow done` 的 ledger 子步（micro 与 v3）或完整流程 archive 首步门；Then CLI MUST 三源全部经 `buildVerifyPlan → runVerifyPlan` 单通道执行（inferred 项 MUST 保留既有动态测试子
+- 场景：inferred 语义保持（禁止退化为全量） — Given v3 或 micro 变更面；When `buildVerifyPlan` 生成 inferred 项；Then 命令串 MUST 由既有子集推断（变更测试面 ∪ import 依赖）产出且与现状逐字一致；`inferFullTestCommand` MUST 仅用于原有全
+- 场景：三源去重键 — Given 两项命令串相同但 cwd / env / repo / 执行约束任一不同；When `buildVerifyPlan`；Then MUST NOT 合并；同键（`sha256({repo,cwd,command,env,timeoutMs,shell})`）命中多源时 MUST 合并为一项
+- 场景：合并项执行通道优先序 — Given inferred 与 ad-hoc 同键合并；When `runVerifyPlan` 执行；Then 合并项 MUST 按 ad-hoc > named > inferred 的通道优先序在主仓 cwd 以子进程 shell 执行（`execChannel: '
+- 场景：显式验证不被 skip 覆盖 — Given `local.yaml` 配置 `test_strategy: skip`；When 计划含 named / ad-hoc 项（或与 inferred 合并后的 required 项）；Then required 项 MUST 仍执行；`skip` 策略只能跳过 `required=false` 的 inferred 项
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-03
+最近确认：8ca89649
+
+## FR-cli-entry-777 零手写文档面与自动勾选
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景；首次收口固定序（前置只校验结构）；验证通过自动勾选（证据先持久化）；gate 绿后翻格前中断（反例）；归档不补三件
+依据决策：D-004@v1、D-011@v2、D-017@v2、D-020@v2
+场景正文：
+- 场景：默认场景 — Given micro 变更；When `flow start --micro`；Then CLI MUST 只生成 tasks.md（标题 / 范围 / 做法 / 风险 / 验收 / 任务行），MUST NOT 生成 proposal / requi
+- 场景：首次收口固定序（前置只校验结构） — Given micro 变更首次 `flow done`；When 进入 ② ledger 子步；Then 前置 MUST 只校验任务结构（verifyMicro：tasks.md 在场 / 任务行形态 / anchor 齐全）；哨兵证据门与全勾硬门 MUST 后置到
+- 场景：验证通过自动勾选（证据先持久化） — Given 统一验证计划全绿且 `sufficiency: sufficient`；When ledger 子步通过；Then CLI MUST **先**把证据与 `meta` 四元组持久化到 flow-state，**再**自动翻格全部任务行并记 `auto_ticked: true
+- 场景：gate 绿后翻格前中断（反例） — Given 证据已持久化、翻格未发生即中断；When 重入 `flow done`（ledger 已 done 走 skip 路径）；Then CLI MUST 以结构化 `verify_plan.items`（全部 required 项 `executed ∧ exit 0` ∧ `sufficien
+- 场景：归档不补三件 — When micro 变更归档；Then 归档链 MUST NOT 补生成三件；close-receipt MUST 含「需求 / 变更 / 验证 / 风险 / 交付」五节 + 验证证据表 + 各子步计
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-04
+最近确认：8ca89649
+
+## FR-cli-entry-778 自动升档与证据继承
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景；上下文行不命中（反例）；路径信号扫完整清单；升档后 v3 门真正生效（E2E 必验）；范围未声明
+依据决策：D-005@v2、D-011@v2
+场景正文：
+- 场景：默认场景 — Given 冻结 diff 与完整冻结文件清单；When `evaluateMicroEscalation` 复核命中：内容信号（`PERMISSION_RE` / `IRREVERSIBLE_DDL_RE` / `P；Then CLI MUST 升档：flow-state 回 v3 口径并写 `escalated_from_micro`、清空 `spec_approved`（须重新 `
+- 场景：上下文行不命中（反例） — Given 冻结 diff 的上下文行（无 +/- 前缀）含 `role` / `policy` 等词；When 复核；Then 内容信号 MUST NOT 命中；仅 +/- 行参与内容信号判定
+- 场景：路径信号扫完整清单 — Given 新增 / 删除 / 重命名文件落在 `migrations/` / `auth/` 等路径信号面，即使该文件 diff 内容无 +/- 命中；When 复核；Then 路径信号 MUST 命中并升档
+- 场景：升档后 v3 门真正生效（E2E 必验） — Given 已升档的变更；When `flow done` 且 design 四节未填；Then `verifyThinDocsV3` MUST 拒收（ledger 读回 `schemaVersion === 3`）；未重新 `flow approve` 时
+- 场景：范围未声明 — Given `--scope` 与 `--input` 路径 token 皆空；When 复核
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-05
+最近确认：8ca89649
+
+## FR-cli-entry-779 蒸馏口径
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景
+依据决策：D-008@v1
+场景正文：
+- 场景：默认场景 — Given micro 变更收口；When distill 子步
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-06
+最近确认：8ca89649
+
+## FR-cli-entry-780 时间线重复事件去重
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景
+依据决策：D-010@v1
+场景正文：
+- 场景：默认场景 — Given `task tick` 已直写 `source:'task-tick'` 的 task-done 精确事件（单格或多格连续序列）；When watcher 轮询检测到采样跳（`checked N→M`）且该跳被精确事件覆盖（同跳，或精确序列的计数区间覆盖采样区间，如 0→1、1→2 覆盖 0→2）；Then watcher MUST NOT 再发采样事件；`renderTimeline` 对同窗口同跳 MUST 按 source 优先合并为一行；节奏门 `detec
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-07
+最近确认：8ca89649
+
+## FR-cli-entry-781 MASTER 交付架构与跟踪
+变更：2026-12-21-micro-flow-protocol
+状态：active
+摘要：默认场景；第三期不阻塞归档；跨仓子包
+依据决策：D-009@v2、D-013@v1
+场景正文：
+- 场景：默认场景 — Given delivery-proposal.json r2（split-proposal）经 `delivery-reassessment` 专属确认；When 完成门固定序执行；Then CLI MUST 自动建包（子包目录、四件套骨架、父回链、`master-ownership.json`）并发布 active 清单；子包 MUST 进 act
+- 场景：第三期不阻塞归档 — Given C3 `required: false`；When 父包关闭 / 归档；Then 父包硬门 MUST 只核 required 子包（C1、C2）；C3 未交付 MUST NOT 阻塞；父包关闭 MUST 需有效联合验收，归档 MUST 需交付
+- 场景：跨仓子包 — Given C2 交付面在 multi-agent-platform；When 启动 C2；Then 承接形态 MAY 经 `register-repo` + 任务卡 `repo` 键 + `start-child --repo` 建树；平台仓双账治理 MUST
+全文：.sillyspec/changes/archive/2026-12-21-micro-flow-protocol/requirements.md#FR-08
+最近确认：8ca89649
+
+## FR-cli-entry-782 --accept-dirty-gap 签收后 flow-state.yaml 的 accept_dirty_gap 只存路径清单、签收时间/人与锚点文件引用及摘要（文件数 / hunk 数 / 锚点数 / 锚点文件 sha256），不再内嵌锚点；115 文件级签收场景 flow-state.yaml 不超过 30KB
+变更：2026-12-24-dirty-gap-anchors-file
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-dirty-gap-anchors-file/requirements.md#FR-01
+最近确认：75772a8fafa8adf97c184248518e35aafc320f0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-dirty-gap-anchors-file:flow:测试绑定FR-01
+  tests: test/dirty-gap-anchors-file.test.mjs「T01：writeAcceptedGapAnchors——锚点落独立文件、flow-state 记录只含摘要、115 文件 × 50 锚点 yaml 序列化 ≤30KB」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-dirty-gap-anchors-file
+  status: active
+
+## FR-cli-entry-783 完整三元锚点落变更目录独立文件 dirty-gap-anchors.json（随归档留痕）；签收覆盖判定的三元语义不弱化——判定前惰性加载锚点文件，新增 hunk / 撤销后异位重现仍重新进缺口；锚点文件缺失或 sha256 不符时回退旧式文件级判定并留痕 advisory
+变更：2026-12-24-dirty-gap-anchors-file
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-dirty-gap-anchors-file/requirements.md#FR-02
+最近确认：75772a8fafa8adf97c184248518e35aafc320f0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-dirty-gap-anchors-file:flow:测试绑定FR-02
+  tests: test/dirty-gap-anchors-file.test.mjs「T03：锚点文件缺失 / sha256 不符 → 回退文件级判定并 console.warn 留痕」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-dirty-gap-anchors-file
+  status: active
+
+## FR-cli-entry-784 旧式 flow-state（内嵌 hunks）零变化：既有 T13/T31 签收覆盖测试与 closeout-noise-fix 签收测试全部通过且不改断言；预检（flow-preflight）与权威门（flow.js patch 子步）走同一加载函数，两路口径一致
+变更：2026-12-24-dirty-gap-anchors-file
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-dirty-gap-anchors-file/requirements.md#FR-03
+最近确认：75772a8fafa8adf97c184248518e35aafc320f0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-dirty-gap-anchors-file:flow:测试绑定FR-03
+  tests: test/closeout-noise-fix.test.mjs「e2e：预置签收清单 → 已签收面免拦收口完成；新增缺口（不在清单）仍拦并报增量」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-dirty-gap-anchors-file
+  status: active
+
+## FR-cli-entry-785 签收门不动：不默认 --accept-dirty-gap，dirty 缺口三选一阻断语义与跨变更冲突检测（ownership foreign / ambiguous 判定）零变化
+变更：2026-12-24-dirty-gap-anchors-file
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-dirty-gap-anchors-file/requirements.md#FR-04
+最近确认：75772a8fafa8adf97c184248518e35aafc320f0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-dirty-gap-anchors-file:flow:测试绑定FR-04
+  tests: test/closeout-noise-fix.test.mjs「e2e：预置签收清单 → 已签收面免拦收口完成；新增缺口（不在清单）仍拦并报增量」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-dirty-gap-anchors-file
+  status: active
+
+## FR-cli-entry-786 消费仓不写；归档后推送统一走 sillyspec push（by-change）压扁本地未推送提交
+变更：2026-12-24-dirty-gap-anchors-file
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-dirty-gap-anchors-file/requirements.md#FR-05
+最近确认：75772a8fafa8adf97c184248518e35aafc320f0b
+
+## FR-cli-entry-787 scope/checks 补充写入之前必须先验证旧审批基线完整性（当前 tasks.md 头部与 micro_anchor 全字段对比存档 spec_baseline）
+变更：2026-12-24-micro-baseline-supplement-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-baseline-supplement-guard/requirements.md#FR-01
+最近确认：17dae4cbc7326eb30d7bb4818082a2d5f9f9da18
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-baseline-supplement-guard:flow:测试绑定FR-01
+  tests: test/flow-micro-protocol.test.mjs「micro 补充前旧基线守卫：criteria 漂移 × done --scope 直通/resume --verify 双通道阻断并清审批」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-baseline-supplement-guard
+  status: active
+
+## FR-cli-entry-788 已有需求漂移（criteria/title/input/tasks 头部任一）必须阻断并清空 spec_approved，禁止经补充参数洗白
+变更：2026-12-24-micro-baseline-supplement-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-baseline-supplement-guard/requirements.md#FR-02
+最近确认：17dae4cbc7326eb30d7bb4818082a2d5f9f9da18
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-baseline-supplement-guard:flow:测试绑定FR-02
+  tests: test/flow-micro-protocol.test.mjs「micro 补充前旧基线守卫：criteria 漂移 × done --scope 直通/resume --verify 双通道阻断并清审批」 | test/flow-micro-protocol.test.mjs「micro 补充守卫漂移面参数化：title/input/tasks 头部漂移零放行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-baseline-supplement-guard
+  status: active
+
+## FR-cli-entry-789 仅本次明确补充的 scope/checks 字段允许发生合法变化，其余字段漂移零放行
+变更：2026-12-24-micro-baseline-supplement-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-baseline-supplement-guard/requirements.md#FR-03
+最近确认：17dae4cbc7326eb30d7bb4818082a2d5f9f9da18
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-baseline-supplement-guard:flow:测试绑定FR-03
+  tests: test/flow-micro-protocol.test.mjs「micro 补充守卫漂移面参数化：title/input/tasks 头部漂移零放行」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-baseline-supplement-guard
+  status: active
+
+## FR-cli-entry-790 无漂移时正常补范围/补验证项免重新审批（既有用户裁决零回归），重复补充幂等
+变更：2026-12-24-micro-baseline-supplement-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-baseline-supplement-guard/requirements.md#FR-04
+最近确认：17dae4cbc7326eb30d7bb4818082a2d5f9f9da18
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-baseline-supplement-guard:flow:测试绑定FR-04
+  tests: test/flow-micro-protocol.test.mjs「flow done --scope：补充交付范围写 anchor+审计+重锚不清审批」 | test/flow-micro-protocol.test.mjs「恢复简报带 --verify/--check」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-baseline-supplement-guard
+  status: active
+
+## FR-cli-entry-791 64 个无关 dirty 与合法补充并存场景一次归档零签收（既有 e2e 零回归）
+变更：2026-12-24-micro-baseline-supplement-guard
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-baseline-supplement-guard/requirements.md#FR-05
+最近确认：17dae4cbc7326eb30d7bb4818082a2d5f9f9da18
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-baseline-supplement-guard:flow:测试绑定FR-05
+  tests: test/flow-micro-protocol.test.mjs「64 个无关 dirty 与合法 --scope 补充并存一次归档零签收」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-baseline-supplement-guard
+  status: active
+
+## FR-cli-entry-792 优化前基线复现与统计口径
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：基线复现
+依据决策：D-001@v1、D-006@v1
+场景正文：
+- 场景：基线复现 — Given 平台仓 2026-12-18 至 12-24 的会话窗口；When 按统一口径统计；Then MUST 复现 41 个涉及 SillySpec 变更命令的会话、11 个读过工具源码（27%）、99 次直接读取/检索工具源码的操作；样本窗口、会话筛选、计数
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-01
+最近确认：17dae4cb
+
+## FR-cli-entry-793 评估工具 eval-report
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：从会话日志生成报告
+依据决策：D-001@v1、D-005@v1、D-008@v1、D-009@v1、D-010@v1
+场景正文：
+- 场景：从会话日志生成报告 — Given 一份或多份会话日志（JSONL；平台导出 ZIP 解压后的目录亦可）；When 运行 `sillyspec eval-report --input <path> [--type <类型>] [--baseline <json>] [--js；Then MUST 输出《Agent 工作流效率评估报告》：变更类型、全程耗时、用户等待、CLI 执行耗时、AI 工具调用、输入/输出 Token、异常行为（工具源码读取
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-02
+最近确认：17dae4cb
+
+## FR-cli-entry-794 10 组真实验收提示词题库
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：题库落盘
+依据决策：D-003@v1
+场景正文：
+- 场景：题库落盘 — Given 用户 2026-12-24 给出的 10 组场景；When 执行真实自然语言派单验收；Then MUST 使用落盘题库：01 Micro 纯文案修改、02 Micro 小型 BUG 修复、03 普通轻量变更、04 普通轻量多文件修改、05 需求不明确的头脑
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-03
+最近确认：17dae4cb
+
+## FR-cli-entry-795 工具源码不可见验收环境
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：源码不可见复跑
+依据决策：D-004@v1
+场景正文：
+- 场景：源码不可见复跑 — Given 已安装 SillySpec CLI、已初始化业务仓库、正常项目文档、正常 Skill 和命令卡、正常 Git 环境；When 在 Agent 无法读取 SillySpec 实现源码的环境重跑全部验收测试；Then 全部测试 MUST 可在该环境完成；Agent 若只能通过读取实现源码继续，MUST 判外部使用契约不完整。
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-04
+最近确认：17dae4cb
+
+## FR-cli-entry-796 验收指标口径冻结
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：绝对指标；分类型效率指标
+依据决策：D-001@v1、D-002@v1
+场景正文：
+- 场景：绝对指标 — Given 最终验收；When 对照口径判定；Then MUST 包含绝对指标 9 项：读工具实现源码 0 次、参数试错 0 次、无效重复验证 0 次、无决策价值问询 0 次、已完成任务重复执行 0 次、越权审批/错
+- 场景：分类型效率指标 — Given 优化前已按同口径采集基线；When 终态复测；Then MUST 包含分类型效率指标：Micro 工具调用 ≤15 次、非业务流程耗时 ≤60 秒、重复上下文读取 0 次、无效 CLI 调用 0 次；普通轻量/完整流
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-05
+最近确认：17dae4cb
+
+## FR-cli-entry-797 验收目标细化与基线冻结
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：验收目标落盘
+依据决策：D-001@v1、D-006@v1
+场景正文：
+- 场景：验收目标落盘 — Given 用户原始验收目标与已知基线数据；When C1 交付；Then 验收目标 MUST 按绝对指标 9 项 + 分类型效率指标细化落盘；基线 MUST 固定已知数据并注明分类型基线的采集口径与复跑方式。
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-06
+最近确认：17dae4cb
+
+## FR-cli-entry-798 范围排除
+变更：2026-12-24-agent-eval-harness
+状态：active
+摘要：范围边界
+依据决策：D-007@v1
+场景正文：
+- 场景：范围边界 — Given 本 C1 子包；When 评估范围；Then Shell 调用耗时、指引分发缺陷、timeline 统计错误 MUST NOT 纳入本子包（独立处理）。
+全文：.sillyspec/changes/archive/2026-12-24-agent-eval-harness/requirements.md#FR-07
+最近确认：17dae4cb
+
+## FR-cli-entry-799 统一机器可读返回结构（父包 I3）
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：主干命令 --json 返回 CliResult；六场景映射
+依据决策：D-001@v1、D-006@v1、D-008@v2、D-010@v1、D-011@v1
+场景正文：
+- 场景：主干命令 --json 返回 CliResult — Given 流程主干命令（flow start / status / approve / reject / done、run <stage> --wait、task tic；When 命令返回（通过 / 失败 / 暂停 / 恢复 / 升档 / 交接任一场景）；Then stdout MUST 仅含一个可 `JSON.parse` 的对象，且含字段 `status`（∈ ok | blocked | paused | needs
+- 场景：六场景映射 — Given 六种返回场景；When 构造 CliResult
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-01
+最近确认：17dae4cb
+
+## FR-cli-entry-800 阻断结构化七段与恢复命令由 CLI 生成（父包 I2）
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：主干命令阻断输出；恢复命令按状态现算
+依据决策：D-001@v1、D-004@v1、D-005@v1、D-009@v1、D-012@v1、D-015@v1
+场景正文：
+- 场景：主干命令阻断输出 — Given 流程主干命令发生可恢复阻断（spec 未批准 / 基线漂移 / dirty 缺口 / 评审缺失 / gate 失败 / 准入阻断 / 任务不存在 / 变更不存在；When 命令返回（非 json）；Then stderr MUST 输出固定七段：当前阶段、当前任务（可判定时）、阻断原因、缺失条件（逐行）、下一步（可照抄命令）、完成后（可照抄命令）、是否需要用户决策；
+- 场景：恢复命令按状态现算 — Given 同一 reason_code 在不同变更状态下；When 构造 next_actions / resume_command；Then 命令参数（变更名 / 阶段 / 任务号 / 文件路径）MUST 由 CLI 按当前真实状态填充（状态真相源＝`src/run/next.js` 扩展后的状态探测
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-02
+最近确认：17dae4cb
+
+## FR-cli-entry-801 主入口全量兜底
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：非主干命令非零退出；用法错误与致命错误分类；--out-file 模式与钩子异常
+依据决策：D-004@v1、D-005@v1、D-010@v1、D-013@v1、D-014@v1
+场景正文：
+- 场景：非主干命令非零退出 — Given 任意 CLI 命令（含未显式接线命令）以非零退出码结束（`process.exit(N)` 或 `process.exitCode=N` 任一路径），且非 `-；When 进程退出；Then 非 json：stderr 尾部 MUST 追加「下一步」尾块（含 `sillyspec next --change <名>` 或 `sillyspec hel
+- 场景：用法错误与致命错误分类 — Given 参数错误（`e.usage`）、`PointerUnreachableError`、模块加载失败、未知命令、其余异常；When main catch 处理；Then `reason_code` MUST 分别为 `usage_error` / `pointer_unreachable` / `module_load_fail
+- 场景：--out-file 模式与钩子异常 — Given `--out-file` 模式，或 exit 钩子内部抛错；When 进程退出；Then 前者 MUST 跳过兜底（out 文件与 stderr 零尾块）；后者 MUST 吞掉异常且不改变退出码。
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-03
+最近确认：17dae4cb
+
+## FR-cli-entry-802 命令自描述与 help 一致性
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：help 渲染；parity
+依据决策：D-001@v1
+场景正文：
+- 场景：help 渲染 — Given `sillyspec help <命令>`；When 命令已登记（别名经归并表映射到主命令）；Then MUST 从 `src/command-registry.js` 的 `COMMAND_HELP` 单源渲染用途 / 用法 / 参数 / 退出码 / 常见阻断码
+- 场景：parity — Given `src/index.js` 顶层 switch 的命令集合；When 运行 parity 测试；Then 经 `COMMAND_ALIASES` 归并后的规范命令集合 MUST 与 `COMMAND_HELP` 键集合相等（嵌套子命令不要求登记）；新增顶层命令未登记
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-04
+最近确认：17dae4cb
+
+## FR-cli-entry-803 黑盒使用原则落提示词
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：原则写入
+依据决策：D-007@v2
+场景正文：
+- 场景：原则写入 — Given Agent 指引与阶段提示词；When 刷新或渲染；Then `templates/agents-instruction.md`（AGENTS.md 源）、`src/run/prompt.js` 铁律段、`.claude/
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-05
+最近确认：17dae4cb
+
+## FR-cli-entry-804 兼容与门禁零弱化（父包 I8 / A10）
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：旧消费方零破坏；门禁零弱化
+依据决策：D-002@v1、D-003@v1、D-006@v1、D-008@v2、D-012@v1、D-013@v1、D-015@v1
+场景正文：
+- 场景：旧消费方零破坏 — When 本变更落地后；Then 旧字段 MUST 原位保留、退出码 MUST 以码表 `exit` 为准且与改动前逐命令一致（0 通过 / 1 阻断含未知命令 / 2 用法与 DIAGNOST
+- 场景：门禁零弱化 — Given 既有 gate / admission / 审批 / dirty / 验收门判定逻辑；When 阻断点接线为结构化输出；Then 判定逻辑 MUST 零改动（只改输出形态）；`reason_code` MUST ∈ `REASON_CODES ∪ DIAGNOSTIC_CODES`（表外码
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-06
+最近确认：17dae4cb
+
+## FR-cli-entry-805 契约文档与码表单源
+变更：2026-12-24-agent-blackbox-contract
+状态：active
+摘要：契约入档
+依据决策：D-008@v2
+场景正文：
+- 场景：契约入档 — Given `docs/sillyspec/interface-contract.md`；When 本变更落地；Then MUST 新增「CliResult 统一返回契约」章节与 `REASON_CODES` 目录，且与 `src/cli-result.js` 码表双向 parit
+全文：.sillyspec/changes/archive/2026-12-24-agent-blackbox-contract/requirements.md#FR-07
+最近确认：17dae4cb
+
+## FR-cli-entry-806 flow 族读取 local.yaml 与 config cat 同候选链（spec 根 → cwd 祖先链 → git common-dir）：平台 pointer 的 specRoot 缺 local.yaml 而仓内 .sillyspec/local.yaml 存在时 flow start 可正常立项
+变更：2026-12-25-workspace-bootstrap-consistency
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-workspace-bootstrap-consistency/requirements.md#FR-01
+最近确认：46e3bb430843357e2540ec08e78d96832fd34cc3
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-workspace-bootstrap-consistency:flow:测试绑定FR-01
+  tests: test/flow-local-yaml-resolution.test.mjs「local.yaml 全缺席时 flow start 仍 exit 2 拒启」 | test/flow-local-yaml-resolution.test.mjs「平台 pointer 的 specRoot 缺 local.yaml 而仓内有 → flow start 正常立项」 | test/review-inline-dispatch.test.mjs「⑥ readFlowConfig reviewInlineWaitSeconds 三态」 | test/turbo-docs-auto.test.mjs「⑤ unit：readFlowConfig turboDocsAuto 键三态 fail-soft」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-workspace-bootstrap-consistency
+  status: active
+
+## FR-cli-entry-807 sillyspec init --help 仅输出用法并退出，不修改仓库任何文件（AGENTS.md/CLAUDE.md/skills 等零变更）
+变更：2026-12-25-workspace-bootstrap-consistency
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-workspace-bootstrap-consistency/requirements.md#FR-02
+最近确认：46e3bb430843357e2540ec08e78d96832fd34cc3
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-workspace-bootstrap-consistency:flow:测试绑定FR-02
+  tests: test/init-help-shortcircuit.test.mjs「init --help 输出用法 exit 0 且仓库文件零变更」 | test/init-help-shortcircuit.test.mjs「init -h 同样短路且在未初始化目录不创建 .sillyspec」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-workspace-bootstrap-consistency
+  status: active
+
+## FR-cli-entry-808 sillyspec config cat 文本与 --json 输出对 platform.token、mcp.token 等 secret 键打码，不出现明文
+变更：2026-12-25-workspace-bootstrap-consistency
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-workspace-bootstrap-consistency/requirements.md#FR-03
+最近确认：46e3bb430843357e2540ec08e78d96832fd34cc3
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-workspace-bootstrap-consistency:flow:测试绑定FR-03
+  tests: test/config-cat-redaction.test.mjs「config cat 文本与 --json 输出对 secret 键打码且不出现明文」 | test/config-cat.test.mjs「CLI 集成」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-workspace-bootstrap-consistency
+  status: active
+
+## FR-cli-entry-809 上述三条均有新增或更新的测试覆盖且通过
+变更：2026-12-25-workspace-bootstrap-consistency
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-workspace-bootstrap-consistency/requirements.md#FR-04
+最近确认：46e3bb430843357e2540ec08e78d96832fd34cc3
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-workspace-bootstrap-consistency:flow:测试绑定FR-04
+  tests: test/config-cat-redaction.test.mjs「config cat 文本与 --json 输出对 secret 键打码且不出现明文」 | test/flow-local-yaml-resolution.test.mjs「平台 pointer 的 specRoot 缺 local.yaml 而仓内有 → flow start 正常立项」 | test/init-help-shortcircuit.test.mjs「init --help 输出用法 exit 0 且仓库文件零变更」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-workspace-bootstrap-consistency
+  status: active
+
+## FR-cli-entry-810 eval-report 支持真实平台导出结构且无有效输入不得判 pass
+变更：2026-12-25-agent-efficiency-review-fix
+状态：active
+摘要：真实导出目录；空目录 / 零有效输入
+依据决策：D-002@v1、D-003@v1、D-009@v1
+场景正文：
+- 场景：真实导出目录 — Given SillyHub 会话导出 full 档 ZIP 解压目录（`<标题>_<id8>/full.json`，export_version=1）；When 运行 `sillyspec eval-report --input <目录> --json`；Then 报告 toolCalls=33、inputTokens=86484、outputTokens=8716，inputSources 标记 platform-exp
+- 场景：空目录 / 零有效输入 — Given 空目录、或目录内无 .jsonl 也无 full.json、或全部行不可解析、或有日志但零 tool_use 且零用户轮；When 运行 eval-report；Then verdict=fail、blockReason 含 no_valid_input、exit 2
+全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-01
+最近确认：80fe94ec
+
+## FR-cli-entry-811 评估器分类不依赖封闭词表且不确定行为进入人工复核
+变更：2026-12-25-agent-efficiency-review-fix
+状态：active
+摘要：help 误判反例；验证失败误判反例；同款验证重复漏报反例；不确定行为
+依据决策：D-002@v1、D-004@v2、D-009@v1
+场景正文：
+- 场景：help 误判反例 — Given 工具结果为 `sillyspec help flow` 正常输出，含「用法:」行、无阻断标记、无 exit 2；When 评估；Then badParams=0，verdict 不因此为 fail
+- 场景：验证失败误判反例 — Given 工具结果为 `⛔ 阻断 [gate_failed]` 或 `⛔ 阻断 [test_failed]`（isError=true）；When 评估；Then badParams=0，verificationFailures=1（test_failed 不得零披露）
+- 场景：同款验证重复漏报反例 — When 评估；Then duplicateVerifications=1
+- 场景：不确定行为 — Given isError=true 但无契约标记且非 exit 2，或平台导出 is_error 缺席的可疑命令；When 评估；Then verdict=needs_human_review 且人工复核清单列出该项
+全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-02
+最近确认：80fe94ec
+
+## FR-cli-entry-812 canReuseEvidence 接入实际验证执行路径（按项复用，漂移只重跑受影响项）
+变更：2026-12-25-agent-efficiency-review-fix
+状态：active
+摘要：ABAC→ABC 真实 CLI 反例；漂移项必重跑
+依据决策：D-002@v1、D-005@v2、D-009@v1
+场景正文：
+- 场景：ABAC→ABC 真实 CLI 反例 — When 恢复时 `flow done --verify A --verify C`；Then 实际执行序列为 A B C（A 复用不重跑、C 执行、B 不再执行），归档成功，verify_plan.items 中 A 标 reused:true
+- 场景：漂移项必重跑 — Given 既有证据 A 通过后代码内容（dirtyFaceHash）发生变化；When 再次收口；Then A MUST 重跑（codeSame 不成立不得复用）
+全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-03
+最近确认：80fe94ec
+
+## FR-cli-entry-813 七种形态真实输出按阶段精简（硬规则零弱化）并提供改前后对照
+变更：2026-12-25-agent-efficiency-review-fix
+状态：active
+摘要：铁律分栏；v3 横幅相位化
+依据决策：D-002@v1、D-006@v2、D-009@v1
+场景正文：
+- 场景：铁律分栏 — Given 渲染 brainstorm 与 execute 阶段首步；When 输出铁律；Then 两者都含全部硬规则行；brainstorm 含「骨架命令」不含「验证证据复用」阶段栏，execute 含「local.yaml 构建 / 验证证据复用 / 输出
+- 场景：v3 横幅相位化 — Given v3 首进（spec 相）；When 渲染 flow start 横幅；Then 含断点①与任务面规则，不含断点②③展开；首次 flow done（substeps 全空）入口输出含 execute 相块（断点②/交付纪律/验收门预告/评审定
+全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-04
+最近确认：80fe94ec
+
+## FR-cli-entry-814 归档结束问询按授权状态走真实路径（审批/澄清/豁免保留）
+变更：2026-12-25-agent-efficiency-review-fix
+状态：active
+摘要：已授权 v3；未授权 v3
+依据决策：D-002@v1、D-007@v2、D-009@v1
+场景正文：
+- 场景：已授权 v3 — Given v3 变更 st.autopilot=true（或 approval.channel=user-instruction）；When flow done 到归档断点、flow start 横幅、flow status/next 渲染；Then 三处均不含「AskUserQuestion … 结束」问询要求；requires_user=false
+- 场景：未授权 v3 — Given v3 变更未授权；When 同上三处渲染；Then 文案与现状逐字一致
+全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-05
+最近确认：80fe94ec
+
+## FR-cli-entry-815 返修纪律（先反例后修复、独立回归、不推送、不宣称最终验收）
+变更：2026-12-25-agent-efficiency-review-fix
+状态：active
+摘要：反例先行
+依据决策：D-001@v1、D-002@v1、D-008@v1、D-010@v1
+场景正文：
+- 场景：反例先行 — Given P0-1/P0-2/P0-3/P1-1/P1-2 五项；When 实现；Then 每项对应测试在修复前失败、修复后通过，并由非实现者子代理重放复核留痕
+全文：.sillyspec/changes/archive/2026-12-25-agent-efficiency-review-fix/requirements.md#FR-06
+最近确认：80fe94ec

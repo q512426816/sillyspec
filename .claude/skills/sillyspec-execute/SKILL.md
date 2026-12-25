@@ -122,3 +122,4 @@ execute 完成后（所有 Wave/task 完成 + Task Review Gate 通过），运�
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=a6d019a8e432bb6070dc870a1196cf6be72b36b85b2530a37473a1b878ae5833 files=4 -->

@@ -809,42 +809,158 @@ supersedes：2026-11-13-review-dispatch-origin-session FR-06
 故障面：校验与批准之间的 TOCTOU（校验通过后提案再被改）——批准前第三次校验兜底；三次共用同一纯函数零 I/O 零成本
 退役判据：无
 
-## D-runtime-050@v1 完整流程 archive 首步门的「三源」= inferred ∪ named(checks)；ad-hoc 仅经 flow done --verify 进入
-状态：implemented
-变更：2026-12-21-micro-spec-core
-原编号：D-023@v1
-锚点：src/run/archive-quality-scan.js:659
-最近确认：10c2c07b
-理由：我的判断：不新增入口。完整流程 archive 首步门的三源 = inferred（既有 test/lint 实测经适配器）∪ named（local.yaml checks）；ad-hoc 只经 flow done --verify 进入——依据父包 design「接口定义」仅列 flow 参数、「非目标」不新开顶层命令、「兼容策略」--verify 对 v3 为可选扩展不带即无行为变化。named 项在 archive 门不可解析 / 不可执行 → 阻断（父包 D-018@v2：所有模式显式项不静默降级）；充分性硬门不在 archive 门启用（父包 D-018@v2 仅 micro）。
-故障面：完整流程用户想临时加一次性验证项时无入口，只能写进 local.yaml checks（持久化）或改走 flow——可接受：完整流程文档面更重、临时项需求低，C3 评估回收。
-退役判据：出现真实「完整流程需要一次性临时验证项」案例 ≥2 → 给 run archive 加 --verify 透传并升本条 v2。
-
-## D-cli-entry-062@v1 消费者分派组织——父包定形（逐处 mode 分支 + flow-micro 导出共享谓词），缺省路径零 diff
-状态：implemented
-变更：2026-12-21-micro-spec-core
-原编号：D-024@v1
-锚点：NEW:src/flow-micro.js（共享谓词 isMicroAutoTicked / hasGateRun 导出位）
-最近确认：10c2c07b
-理由：用户选方案 A（2026-12-22 AskUserQuestion「方案选择」）。消费者各加 mode 分支（缺省路径代码行零变动、逐字不变在 diff 层机械可证），非平凡合取（auto_ticked 豁免三元组、gate run 在场）由 src/flow-micro.js 导出共享谓词供消费者复用，不在各处手写；执行器 NEW src/verify-plan.js、协议 NEW src/flow-micro.js、flow.js 仅入口与子步分派接 micro 分支（ledger 固定序重排）、archive 首步门经 runner 适配器接入（D-023@v1）。方案完全对齐父包 design Phase 0-3。
-故障面：分支散落 8 处——某消费者漏分支时 micro 变更被 v3 校验以「四件缺失」拒收（父包 R-01）；由消费者测试矩阵逐消费者显式清单项拦。
-退役判据：消费者数量增长到分支维护成本反超（≥15 处或出现 ≥2 次分派遗漏事故）→ 重议中轴解析器（见 D-025@v1 复潮条件）。
-
-## D-cli-entry-063@v1 不采用中轴 doc-shape 解析器统一消费者调用面
-状态：rejected
-变更：2026-12-21-micro-spec-core
-原编号：D-025@v1
-锚点：NEW:src/flow-micro.js（落选方案的 resolveDocShape 拟落位）
-最近确认：10c2c07b
-理由：落选。
-否决理由：每消费者改动从「加一字分支」变「改调用面」——缺省路径逐字不变不能靠 diff 机械证明、只能靠回归快照间接证明；解析器误判会同时命中全部消费者（单点失效面更大）；与父包 design Phase 2 原文有偏离需额外登记；而其集中收益在本规模（8 消费者、1 种新形态）下可由共享谓词覆盖。
-复潮条件：消费者形态判定点 ≥15 处，或出现 ≥2 次消费者分派遗漏事故，或引入第 3 种文档形态（如 thick-micro）使逐处分支数膨胀。
-
 ## D-runtime-051@v1 archive 首步门指纹纳入 checks 段体；archive 侧适配器包装抽出的内联实测序列（含分诊与回退）
 状态：implemented
 变更：2026-12-21-micro-spec-core
 原编号：D-026@v1
 锚点：src/run/archive-quality-scan.js:73
-最近确认：10c2c07b
+最近确认：3ab6876d
 理由：我的判断（grill 修正）：① 指纹计算仅在 `checks:` 段在场时把其段体并入 configText（段缺席时哈希输入逐字相同——未配 checks 的仓指纹值不变、既有复用记录不失效）→ 新增 / 修改 checks 即失配重跑，named 不被跳过；② archive 侧适配器包装 `runArchiveCloseGate` 内既有内联实测序列——先抽为同文件局部函数（行为保持、src/verify-postcheck.js 不改），适配器调该函数，不裸包 runVerifyTestCheck / runVerifyLintCheck。
 故障面：指纹漏 checks → 显式验证项被幂等复用静默跳过（违反「显式项 MUST NOT 静默降级」）；裸包实测函数丢分诊 / 回退语义。
 退役判据：若 archive 门整体迁移至 verify-plan 执行器统一路径（不再有独立 passed 幂等闸），本指纹修补随之退役。
+
+## D-cli-entry-079@v1 Git 路径解析统一采用 NUL 分隔机器输出（中文/空格/特殊字符/重命名/删除；P0-1 r3）
+状态：implemented
+变更：2026-12-21-micro-spec-core
+原编号：D-042@v1
+锚点：src/git-helper.js:378
+最近确认：3ab6876d
+理由：统一改读 NUL 分隔机器输出，不再解析默认 porcelain 的行内引号/八进制转义。src/git-helper.js 新增 `parseGitStatusZ(text)`（处理 `status --porcelain=v1 -z --untracked-files=all` 的 `XY path\0[orig\0]`，rename/copy 取新路径并保留旧路径，原样保留空格/引号/中文/换行，不 trim）、`readGitStatusZ(cwd)` 与 `readGitNameOnlyZ(cwd,args)`（`diff --name-only -z` 等）；computeCodeDirtyFace、flow changedFilesSinceBaseline / filterPreChangeUntracked / flow diff / freeze dirty split、flow-parity collectFreezeFiles / collectDeletedFace、verify-postcheck resolveVerifyChangedFiles / diff / status 面、archive-quality-scan 指纹与脏内容键、foreign-declared getMainDirtySet 统一迁移。反例：解析器单元（中文/空格/引号/rename/delete）、computeCodeDirtyFace 重命名/删除/内容漂移、中文文件真实 CLI --freeze-dirty 收口与补丁重放、断点二次修改重验重建补丁。
+故障面：中文路径在默认 core.quotepath 下变成八进制转义→stat 失败标 deleted→dirtyFaceHash 恒值；--freeze-dirty 补丁或二次修改重验与验证工作区不一致。
+退役判据：若后续统一以 Git 对象库/内容寻址直接采集变更面且不解析 porcelain 文本，本条收编为统一采集层契约。
+
+## D-runtime-052@v2 误判率口径修正——升档触发原因以重放 evaluateMicroEscalation 还原（flow-state risk_recheck 不写 reasons）
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-002@v2
+锚点：src/flow-micro.js:280
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：不写。实机探针（`src/flow-micro.js:280` escalateToV3）确认升档仅写 `risk_recheck: { status: 'escalated', mode: 'micro', at }`（不含 reasons / checkedSignals；reasons 只在 CLI console.warn 输出）；因此升档样本以 flow-state `escalated_from_micro` 非空识别，触发原因改为按冻结 patch + 冻结文件清单（change-patch.json `files`）+ `micro_anchor.scope` 重放 `evaluateMicroEscalation` 还原六类信号。
+supersedes：D-002@v1
+故障面：重放与升档当时口径若因代码演进不一致 → 触发原因分类漂移；缓解=报告记录重放所用版本/commit。
+退役判据：若未来升档时持久化 reasons（flow-state 增字段），回到直接读取。
+
+## D-runtime-053@v1 额外流程耗时口径——substep_timings 子步耗时之和，排除开发/构建/外部等待
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-003@v1
+锚点：src/flow.js:2488
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断：流程开销 = flow start→flow done 的 CLI 子步耗时之和（flow-state.yaml `substep_timings` 各键；close-receipt.md「子步计时」为同源展示），排除开发 / 构建 / 外部等待，与父包「≤10 秒为实测目标非门槛」同口径；另以 timeline.md / task-ticks.jsonl / watcher-events 时间戳交叉复核端到端墙钟时长。报告分 p50 / p90 / 总耗时；缺 substep_timings 的样本标注缺失并排除出分位统计。与 v3 基线对照仅报口径一致的可比项。
+故障面：把端到端墙钟（含人工等待/开发）当流程开销 → 指标失真；缓解=两套数分开报。
+退役判据：若 substep_timings 字段形态变更（改名/改结构），本条口径随之重定。
+
+## D-runtime-054@v1 Token 消耗口径与数据源——会话日志 usage 可观测口径，未知不伪造
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-004@v1
+锚点：src/agent-session-log.js:507
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断：从 agent 会话日志（harness transcript，如 Claude Code jsonl 的 usage 字段）逐会话汇总单变更 input+output tokens；取不到真实 usage 的样本 MUST 记 unknown 并排除出均值 / 分位，绝不估算不伪造（沿用平台 FR-03 口径）；报告 MUST 报 token 可观测覆盖率 = 有效样本 / 全部样本。基线对照取 v3 样本同法同口径。
+故障面：不同 harness 的 usage 字段形态不一 → 汇总口径漂移；缓解=报告附数据来源与 harness 清单。
+退役判据：平台侧提供统一 token 统计后，切到平台 API 口径并删本条自解析路径。
+
+## D-runtime-055@v1 FR 漂移率回收（父包 R-10）——抽检口径与分子分母
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-005@v1
+锚点：src/flow-micro.js:178
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断：对 micro 收口样本按冻结 diff 触及的既有行为面抽样，判定是否命中既有 FR / 模块文档描述的行为——命中且未同步记一次 FR 漂移；FR 漂移率 = 漂移样本数 / 抽检样本数。抽样口径与抽检清单随报告给出；抽检样本不足门槛时只报抽检清单不下结论。
+故障面：抽检主观 → 漂移率不可复现；缓解=抽检清单与判定记录随报告留档。
+退役判据：micro 若引入 FR 轻量绑定，本条随之退役。
+
+## D-runtime-056@v1 默认选道决策门槛与复评触发条件
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-006@v1
+锚点：eval/eval.config.json:4
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断：初始拟定门槛（复评时可按真实分布校准）：① 样本量 ≥ 20 个已收口真实 micro 变更（与 eval/eval.config.json defaultSample 20 对齐），其中升档样本 ≥ 5（否则误判率不判）；② 误升档率 ≤ 20%、漏升档率 = 0；③ 额外流程耗时 p50 ≤ 10s（目标非门槛，仅记录）；④ Token 消耗较 v3 基线降幅 ≥ 30%（可观测样本口径）；⑤ FR 漂移率 ≤ 10%；⑥ 无 P0 事故（高风险改动被误放行）。全部满足 → 报告建议将 micro 设为轻量变更默认档，由用户裁决并另立变更改选道文档；任一不满足 → 维持现状（micro 需用户显式授权）。复评触发：micro 随 npm 发版上线后，满足样本量门槛或发版满 4 周（先到者为准）→ 另立评估变更执行复评。
+故障面：门槛数值是初始估计、未必符合真实分布 → 复评时校准并升级本决策版本；缓解=门槛写进报告正文可被质疑。
+退役判据：首次复评落最终选道决策后，本条降为历史门槛记录。
+
+## D-docs-consistency-027@v1 评估产物落盘方案——单文件一体（方案 A）
+状态：implemented
+变更：2026-12-21-micro-sample-eval
+原编号：D-007@v1
+锚点：docs/sillyspec/cost-baseline-2026-09-18.md
+最近确认：0074b1cc8cf1cd32dfc94c88669975ef5199057a
+理由：我的判断（平台提问超时 30min 回退推荐项）：选方案 A——NEW docs/sillyspec/micro-sample-eval.md 单文件一体承载口径 + 数据源映射 + 报告模板 + 当前条件性报告；默认选道决策记录落变更 decisions.md（归档蒸馏入知识库）。理由：改动面最小（1 新文档无源码）、同 docs/sillyspec/cost-baseline-2026-09-18.md 单一基线报告先例、当前 n=0 报告内容薄无需拆分。
+故障面：单一文件混写方案与报告 → 复评易覆盖历史；缓解=报告分节标注轮次与日期，复评另立新变更追加节或另立新报告文件。
+退役判据：复评轮次增多导致单文件过长 → 拆分为方案 + 多轮报告文件。
+
+## D-cli-entry-084@v1 文档面零手写——取消三件且归档禁止补生成，tasks.md 自动生成并自动勾选
+状态：implemented
+变更：2026-12-21-micro-flow-protocol
+原编号：D-004@v1
+锚点：NEW:src/flow-micro.js
+最近确认：8ca89649
+理由：用户定稿：取消三件，归档时禁止补生成；tasks.md 由 CLI 自动生成（标题/范围/做法/风险/验收/任务行）作为唯一进度源，验证通过后自动勾选；复用 close-receipt.md 承载原始需求、实际变更、验证结果、风险复核与交付记录。
+故障面：下游消费者（FR 索引/蒸馏/平台卡片）读缺失三件报错——第一期逐消费者加 mode 分支（D-009）；第二期前平台显示过渡形态（风险登记）
+退役判据：无
+
+## D-runtime-057@v1 蒸馏口径——默认只追加模块 changelog + 变更索引，有 decisions 才蒸馏决策/知识
+状态：implemented
+变更：2026-12-21-micro-flow-protocol
+原编号：D-008@v1
+锚点：src/run/complete-handlers.js:1378
+最近确认：8ca89649
+理由：用户原则：模块 changelog 自动追加，模块正文/FR/决策/经验知识按实际影响增量更新。我的判断（口径）：micro 收口默认只追加模块 changelog + 变更索引；`decisions.md` 在场（或用户 `decisions add`）才蒸馏决策/知识；无 requirements.md 故不产 FR。
+故障面：有价值的坑未沉淀——用户可 `decisions add` 手动触发
+退役判据：无
+
+## D-cli-entry-089@v1 交付架构选方案 C——MASTER 一二期 required + 第三期 required:false 子包
+状态：implemented
+变更：2026-12-21-micro-flow-protocol
+原编号：D-013@v1
+锚点：src/delivery-boundary.js:107
+最近确认：8ca89649
+理由：用户选方案 C。独立复核结论：MASTER 三条件对完整需求全部成立——① 三期各为独立可验收交付物；② 三条独立发布回滚线；③ 单变更无法合理满足（第三期等样本数周阻塞归档；第二期跨仓独立发布）。此前 r1 把「是否需要 MASTER」建立在已缩小的第一期范围上判断（先裁剪再判拆分），确认卡未提供 MASTER 选项——本版纠正。deferred 在源码中仅留痕无跟踪（结构校验 src/run/complete.js:195、advisory src/flow.js:1095、门禁文案 src/run/prompt.js:735；归档链/收据/蒸馏/handoff 零消费），用户会被迫充当跨会话项目经理；MASTER 子包进 active 清单由 checkAdmission 全链跟踪。第三期 required:false 不阻塞父包关闭/归档（src/master-status.js:665, 697），「子包后归档场景」显式支持（src/master-status.js:472），D-014 终态保护只冻结已纳入联合验收的轮次（src/master-status.js:1344）。统一验证计划有独立价值但为 C1 硬依赖、同仓同发版——作 C1 内部 Wave，不机械拆包。
+故障面：MASTER 仪式成本（子包独立流程、集成分支、accept-joint/sync-main/merge-to-main）与跨仓注册——plan 期排期；C2 双账治理
+退役判据：若 C2/C3 均无需独立发布与跟踪（样本评估取消、平台适配并入 C1），可收回单变更
+
+## D-runtime-058@v1 2026-12-24-deps-gate-hash-unlink——两处修复： 1. **lockfileHash 行尾归一**（`src/worktree-deps.js`）：`lockfileHash()` 现对清单文件原始
+状态：implemented
+变更：2026-12-24-deps-gate-hash-unlink
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-24-deps-gate-hash-unlink/design.md
+文件：docs/sillyspec/file-lifecycle/worktree-and-guard.md, src/run/gates.js, src/run/stage.js, src/worktree-deps.js, test/enforce-deps-gate-diagnostic.test.mjs, test/worktree-deps-provision.test.mjs
+最近确认：1bdb4ca7c942b5aae5c88737a0d74216a3b6b051
+理由：两处修复： 1. **lockfileHash 行尾归一**（`src/worktree-deps.js`）：`lockfileHash()` 现对清单文件原始字节做 sha256。Windows 主仓 `package-lock.json` 常是 CRLF，而 `git worktree` 检出的是 LF——同一锁文件两侧 hash 永远不同（实测 `7d77183270751ad1` vs `df22dfc542746852`）→ `checkDepsFreshness` 判 main-drift、junction 快路径不命中，被迫走 `npm ci` 慢路。修法：哈希前把换行归一（`\r\n` / `\r` → `\n`），用 latin1 逐字节 1:1 映射（不改动非换行字节、不破坏多字节 UTF-8 内容），CRLF 与 LF 形态得同一 hash，内容变化仍得不同 hash。 2. **重供给前解 worktree node_modules 链接**（`src/run/gates.js` enforceDepsGate + `src/run/stage.js` ensureDepsFreshness）：两条重供给路径在调 `provisionDeps` 前未解 worktree 的 `node_modules` junction/symlink（doctor 的 `_doctorReprovision` 已解）。`provisionDeps` 走 install 兜底（`npm ci`）时 npm 会先清 `node_modules` 目录——若它是 junction 指向主仓 `node_modules`，清理会穿透洗残主仓依赖（2026-12-24 实测：主仓 `.bin` 全空、`roadhog` 等半删）。修法：两处调用 `provisionDeps` 前复用 `worktree.js` 既有导出 `unlinkNodeModulesLinks(wtPath, meta)`（lstat 仅链接才删、win `cmd /c rmdir` / POSIX `unlinkSync` 不跟随目标，覆盖根 + `meta.depsModules` 子模块）；`in-place-fallback` 模式跳过（worktreePath 即主仓，无共享链接语义）；解链抛错 fail-loud（gates 走既有 catch 维持阻断、不调 provisionDeps；stage 记 `depsStatus=failed`），与 D-002@v1 口径一致。
+
+## D-runtime-059@v1 2026-12-24-deps-gate-hardening——在 `2026-12-24-deps-gate-hash-unlink`（hash 行尾归一 + 两处重供给前解链）基础上补齐依赖门控剩余四处缺口： 1. **
+状态：implemented
+变更：2026-12-24-deps-gate-hardening
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-24-deps-gate-hardening/design.md
+文件：src/run/gates.js, src/run/stage.js, src/worktree-deps.js, src/worktree.js, test/enforce-deps-gate-diagnostic.test.mjs, test/worktree-deps-provision.test.mjs
+最近确认：966371679b8d598360ea8f8a4d00ddbfa951e90b
+理由：在 `2026-12-24-deps-gate-hash-unlink`（hash 行尾归一 + 两处重供给前解链）基础上补齐依赖门控剩余四处缺口： 1. **depsError 保真 + 全文落盘**（`src/worktree-deps.js`）：`tryInstall` 的 catch 现在把 `e.stderr` 原样塞进 `depsError`——npm 的 `npm warn` 噪声有 10KB，真正错误（`npm ERR!`/`npm error`/`ETARGET`）被淹没或被截掉；且未区分超时/信号退出（`e.killed`/`e.signal` 时 `e.stderr` 全是 warn 而原因丢失）。改法：新增纯函数 `extractInstallErrorLines(raw)` 从 stdout+stderr 提炼错误行（`npm ERR!`/`npm error` 行、ETARGET/ENOTFOUND/ECONNREFUSED/EACCES/EPERM/ENOENT/notarget 等语义行，最多 5 行；无命中回退末 3 非空行）；失败时把完整输出写到 `<mainCwd>/.sillyspec/.runtime/logs/deps-install-<ts>.log`，`depsError` 改为 `命令 failed (cwd ..., 原因: exit code N | timeout after Xms | signal) : <摘要行>（完整日志: <path>）`。不再把 10KB npm warn 整段塞 meta。 2. **install 前链接自保**（`src/worktree-deps.js` `provisionDeps`）：走到 install 兜底分支时，若 `worktree/node_modules` 本身是 symlink/junction（`lstatSync().isSymbolicLink()`），fail-loud 直接返回 `depsStatus: 'failed'` + 说明（拒绝在链接上跑 install，npm 先清 node_modules 会穿透洗主仓）。纵深防御——不依赖调用方先解链（gates/stage 已在 2026-12-24-deps-gate-hash-unlink 解链，doctor 亦解链；本检查兜住未来新调用点/手工调用）。 3. **非法 depsStatus 显式报错**（`src/run/gates.js` `enforceDepsGate`）：合法值集合 `['linked','installed','n/a','failed','missing','stale']`；若 `meta.depsStatus` 非空且不在集合内（如 2026-12-24 事故中手改的 `ready`），打印 `depsStatus=<值> 非法（合法值：…）——meta.json 由 CLI 自管，勿手改；用 sillyspec worktree doctor --fix 校正` 并**跳过重供给**，走既有阻断路径 exit 1。同时把非法值带入 `blockReason`。跨仓 deps 校验的提示同样带合法值。 4. **重供给失败退避 + 上次失败原因回显**（`src/worktree-deps.js` 新增 `depsRetryCooldown(meta, nowMs?)`；`src/run/gates.js`、`src/run/stage.js`、`src/worktree.js` `_doctorReprovision` 接入）：重供给结果非 ok 时在 meta 记 `depsFailedAt`（ISO）；下次门控/入口自检读 `depsRetryCooldown`：失败后 10 分钟窗口内（`DEPS_RETRY_COOLDOWN_MS`）跳过重复 `provisionDeps`，并打印 `上次失败原因：<meta.depsError 摘要>`；窗口过或 doctor --fix 成功后恢复可重试；任何成功供给（gates/stage/doctor）清掉 `depsFailedAt` 与 `depsError`。这样一次失败不会随每轮 `--done` 连环触发 npm ci（2026-12-24 实测 02:47/02:53/03:02/03:04 四轮）。
+
+## D-cli-entry-112@v1 人类可读阻断形态——显式点渲染固定七段结构，兜底点追加「下一步」尾块
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-005@v1
+锚点：src/cli-result.js:renderBlockedHuman
+最近确认：17dae4cb
+理由：我的判断：显式接线点由 `renderBlockedHuman(result)` 渲染固定七段结构，原散文语义保留为「阻断原因」文本（不改门禁判定）；未迁移点由主入口兜底在原 console.error 输出后追加统一「下一步」尾块（resume_command + help 指引），不重写原文案。
+故障面：既有测试断言阻断文案原句（如 flow.test 对「spec 断点未批准」的匹配）可能因渲染形态变化而红——迁移时保留关键短语或同步改断言为结构字段。
+
+## D-runtime-060@v2 复用接线细化：depsHash 写入 meta 并入对账、身份复用 flow-state 投影、与 precomputedCommands 划界
+状态：implemented
+变更：2026-12-25-agent-efficiency-review-fix
+原编号：D-005@v2
+锚点：src/flow-state.js:27-41（固定字段比较，追加 depsHash 安全）;src/flow-state.js:48-63（projectVerifyPlanItem）;src/verify-plan.js:273-294（precomputedCommands）;src/run/test-ledger.js:279-301（v3 账本复用现状）
+最近确认：80fe94ec
+理由：我的判断（Grill A B-006/B-007/G-007、Grill B B-001/B-004 修订，用户可否决）：① depsHash 由 bindVerifyEvidenceMeta 写入 verify_plan.meta，并作为 compareVerifyEvidenceMeta 新分量——stored 缺席视为漂移（fail-closed；在途旧记录一次性失效重跑后即带 depsHash，进度库不要求历史兼容）；② itemIdentity 复用 src/flow-state.js projectVerifyPlanItem 投影（导出复用，不另写第二套字段）；③ runVerifyPlan 顺序：跨轮 reusableEvidence → 同轮 precomputedCommands → 真执行；④ codeSame 保守纳入 head（并行会话推进 HEAD 视为漂移重跑）；⑤ v3 轻量道 P2 测试账本（src/run/test-ledger.js 三键+TTL）已有复用机制，不在本变更替换其判定（范围外登记）；复潮 C4 D-002@v1（否决改实测/缓存逻辑）——复潮条件=用户 P0-3 明令+ABAC 真实反例。
+supersedes：D-005@v1
+
+## D-runtime-061@v2 问询授权态细化：三处真实渲染点在 flow.js（status/done/横幅），approval.channel 封闭集核对
+状态：implemented
+变更：2026-12-25-agent-efficiency-review-fix
+原编号：D-007@v2
+锚点：src/flow.js:1806（approval.channel=user-instruction）;src/flow.js:5740（approval.channel=confirm）;src/flow.js:6017-6030;src/flow.js:6266-6271;src/flow.js:6409
+最近确认：80fe94ec
+理由：我的判断（Grill A P1-3/B-009 修订，用户可否决）：① 三处真实渲染点均在 src/flow.js：renderArchiveBreakpointLine（flow done 尾）、横幅断点③行、flow status 输出（next_actions[].requires_user 与 requires_user=needsApproval 及人类可读「是否需要用户决策」行）——src/run/next.js 无归档 requires_user 路径，不改动；② 谓词 archiveEndAuthorized(st)=st.autopilot===true ∨ approval.channel==='user-instruction'（封闭集实测 user-instruction/confirm；confirm 为 spec 批准通道非归档授权）；③ 断点①/brainstorm 澄清/验收门/--accept-risk-gap 不动；复潮 C5 D-002@v1（否决改 wait/AskUserQuestion 判定逻辑）——复潮条件=用户 P1-2 明令。
+supersedes：D-007@v1

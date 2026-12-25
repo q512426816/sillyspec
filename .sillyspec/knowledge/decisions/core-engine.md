@@ -1621,42 +1621,91 @@ supersedes：D-001@v1
 理由：用户发现（P2-1）。裁决：`viable` 缺失 / null / 非 boolean 一律 `master_alternative_invalid`（与 summary 空同码）；`masterNecessity.required === true && masterAlternative.viable === false` → 新错误码 `master_alternative_contradiction`（Agent 判 MASTER 必要却声明备选不可行，须二选一）。D-001@v2 其余契约不变。
 退役判据：无
 
-## D-cli-entry-062@v1 消费者分派组织——父包定形（逐处 mode 分支 + flow-micro 导出共享谓词），缺省路径零 diff
+## D-cli-entry-079@v1 Git 路径解析统一采用 NUL 分隔机器输出（中文/空格/特殊字符/重命名/删除；P0-1 r3）
 状态：implemented
 变更：2026-12-21-micro-spec-core
-原编号：D-024@v1
-锚点：NEW:src/flow-micro.js（共享谓词 isMicroAutoTicked / hasGateRun 导出位）
-最近确认：10c2c07b
-理由：用户选方案 A（2026-12-22 AskUserQuestion「方案选择」）。消费者各加 mode 分支（缺省路径代码行零变动、逐字不变在 diff 层机械可证），非平凡合取（auto_ticked 豁免三元组、gate run 在场）由 src/flow-micro.js 导出共享谓词供消费者复用，不在各处手写；执行器 NEW src/verify-plan.js、协议 NEW src/flow-micro.js、flow.js 仅入口与子步分派接 micro 分支（ledger 固定序重排）、archive 首步门经 runner 适配器接入（D-023@v1）。方案完全对齐父包 design Phase 0-3。
-故障面：分支散落 8 处——某消费者漏分支时 micro 变更被 v3 校验以「四件缺失」拒收（父包 R-01）；由消费者测试矩阵逐消费者显式清单项拦。
-退役判据：消费者数量增长到分支维护成本反超（≥15 处或出现 ≥2 次分派遗漏事故）→ 重议中轴解析器（见 D-025@v1 复潮条件）。
+原编号：D-042@v1
+锚点：src/git-helper.js:378
+最近确认：3ab6876d
+理由：统一改读 NUL 分隔机器输出，不再解析默认 porcelain 的行内引号/八进制转义。src/git-helper.js 新增 `parseGitStatusZ(text)`（处理 `status --porcelain=v1 -z --untracked-files=all` 的 `XY path\0[orig\0]`，rename/copy 取新路径并保留旧路径，原样保留空格/引号/中文/换行，不 trim）、`readGitStatusZ(cwd)` 与 `readGitNameOnlyZ(cwd,args)`（`diff --name-only -z` 等）；computeCodeDirtyFace、flow changedFilesSinceBaseline / filterPreChangeUntracked / flow diff / freeze dirty split、flow-parity collectFreezeFiles / collectDeletedFace、verify-postcheck resolveVerifyChangedFiles / diff / status 面、archive-quality-scan 指纹与脏内容键、foreign-declared getMainDirtySet 统一迁移。反例：解析器单元（中文/空格/引号/rename/delete）、computeCodeDirtyFace 重命名/删除/内容漂移、中文文件真实 CLI --freeze-dirty 收口与补丁重放、断点二次修改重验重建补丁。
+故障面：中文路径在默认 core.quotepath 下变成八进制转义→stat 失败标 deleted→dirtyFaceHash 恒值；--freeze-dirty 补丁或二次修改重验与验证工作区不一致。
+退役判据：若后续统一以 Git 对象库/内容寻址直接采集变更面且不解析 porcelain 文本，本条收编为统一采集层契约。
 
-## D-cli-entry-063@v1 不采用中轴 doc-shape 解析器统一消费者调用面
-状态：rejected
-变更：2026-12-21-micro-spec-core
-原编号：D-025@v1
-锚点：NEW:src/flow-micro.js（落选方案的 resolveDocShape 拟落位）
-最近确认：10c2c07b
-理由：落选。
-否决理由：每消费者改动从「加一字分支」变「改调用面」——缺省路径逐字不变不能靠 diff 机械证明、只能靠回归快照间接证明；解析器误判会同时命中全部消费者（单点失效面更大）；与父包 design Phase 2 原文有偏离需额外登记；而其集中收益在本规模（8 消费者、1 种新形态）下可由共享谓词覆盖。
-复潮条件：消费者形态判定点 ≥15 处，或出现 ≥2 次消费者分派遗漏事故，或引入第 3 种文档形态（如 thick-micro）使逐处分支数膨胀。
-
-## D-cli-entry-066@v1 autoTickAfterGate 逐行写精确事件 + 侧车时戳 + autopilot_ticked=N
+## D-core-engine-132@v1 2026-12-23-execute-closeout-friction-fixes——三处摩擦都出在 execute 收口链上，各自用最小改动修： - **① 联验报告缺失只给模板不给落点**：`src/master-status.js` 在 `
 状态：implemented
-变更：2026-12-21-micro-spec-core
-原编号：D-029@v1
-锚点：NEW:src/flow-micro.js（autoTickAfterGate）
-最近确认：10c2c07b
-理由：我的判断（grill 修正）：autoTickAfterGate 翻格时逐行写与 cmdTaskTick 同形的精确事件 `{ kind: 'task-done', source: 'task-tick', stage: 'tasks', detail: 'checked N→M' }`（task-tick.js:266 同款）+ `task-ticks.jsonl` 侧车逐行时戳 + 持久化 `autopilot_ticked = N`（与既有 governance-autopilot 代勾计数同字段，节奏门自动认）；micro 分支不跑 governance-autopilot 提交 token 代勾（无 token 可配对）；E2E 断言 ≥2 任务 micro 漂移重跑后收口成功。
-故障面：无精确事件 + 无 autopilot_ticked → 重跑即被节奏门判单拍跳拒收（自锁）。
-退役判据：若节奏门改为读 verify_plan 证据直判（不再依赖事件流），事件与计数留痕可简化。
+变更：2026-12-23-execute-closeout-friction-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-23-execute-closeout-friction-fixes/design.md
+文件：src/config-schema.js, src/contract-matrix.js, src/master-status.js, src/worktree-apply.js, src/worktree-policy.js, test/contract-matrix-pipeline.test.mjs, test/master-evidence.test.mjs, test/worktree-apply-diff-size.test.mjs, test/worktree-policy-scale.test.mjs, test/worktree-policy.test.mjs
+最近确认：76c7ba74d3fbeeb58048ae38c5e682f4e88c4d63
+理由：三处摩擦都出在 execute 收口链上，各自用最小改动修： - **① 联验报告缺失只给模板不给落点**：`src/master-status.js` 在 `joint_acceptance_report_missing` 分支拼 `template` 时，紧跟绑定模板追加一行「建议落盘：<父变更目录相对路径>/joint-acceptance-report.md（文件名不限……）」。只改文案，不动 `discoverJointAcceptanceReports` 的 frontmatter 解析与绑定比对——零子包父包 `children: []` 识别面与既有测试零变化。选文案而非「CLI 自动生成报告文件」：报告的 verdict 是人工判断，工具不该替用户盖章。 - **② 5000 行硬上限无开关**：`src/worktree-policy.js` 从 local.yaml `worktree.scale` 段多读两个非负整数 `maxLines` / `warnLines`（缺省 5000 / 2000，与现状逐字一致）；`src/worktree-apply.js` 检查 6 改按配置阈值判定，BLOCKED / WARNING 文案带生效阈值，BLOCKED 追加「可在 local.yaml worktree.scale.maxLines 调高或置 0」与「先跑 `worktree apply --check-only` 只读预检」提示。选「配置键」而非「CLI flag」：与 `worktree.policy.*` 选择记忆同款（按仓记忆，无人值守跑批也能一次配好）；`0` 为显式关闭（不是把默认值调大）。 - **⑤ 契约 artifact 全仓扫描噪声**：`src/contract-matrix.js` `extractProviderArtifact` 先读该 task 卡 `allowed_paths`（复用已导入的 `parseAllowedPaths`），有则只扫这些文件（相对 worktree 根解析、不存在回落 cwd、目录走目录扫描、method+path 去重），空则回落整 worktree（既有夹具形态零变化）——与 CLI `endpoints extract --all-tasks` 口径对齐。`buildConsumerInjection` 单 provider 超 50 条截断并列完整清单位置，防 826 条端点灌进子代理 prompt。
 
-## D-cli-entry-068@v1 共享谓词落位 src/flow-state.js（Layer 安全）+ isMicroAutoTicked 精确式 + change 级豁免粒度
+## D-cli-entry-084@v1 文档面零手写——取消三件且归档禁止补生成，tasks.md 自动生成并自动勾选
 状态：implemented
-变更：2026-12-21-micro-spec-core
-原编号：D-031@v1
-锚点：src/flow-state.js:1
-最近确认：10c2c07b
-理由：我的判断（grill 修正）：谓词落 src/flow-state.js（仅依赖 node:fs / node:path / js-yaml，Layer 安全，sentinel-assertions.js 同步静态 import 可行）；精确式 `isMicroAutoTicked(st) = (st.mode === 'micro' || Boolean(st.escalated_from_micro)) && st.auto_ticked === true && hasGateRun(st)`；`hasGateRun(st) = Array.isArray(st.verify_plan?.items) && st.verify_plan.items.length > 0 && Boolean(st.verify_plan?.meta?.planHash)`；豁免粒度 = change 级（父包 R-07 口径接受：升档后新增任务若未补证借继承 gate run 放行，仍受 v3 全勾门与每格证据的 evidenceComplete 要求兜底）。
-故障面：谓词放 flow-micro.js → sentinel 拉入较重依赖或形成循环；字面「升档后加」不可满足 → 升档哨兵豁免失效。
-退役判据：若 flow-state 获得更多运行时依赖（不再是 Layer 0 叶子），谓词迁出。
+变更：2026-12-21-micro-flow-protocol
+原编号：D-004@v1
+锚点：NEW:src/flow-micro.js
+最近确认：8ca89649
+理由：用户定稿：取消三件，归档时禁止补生成；tasks.md 由 CLI 自动生成（标题/范围/做法/风险/验收/任务行）作为唯一进度源，验证通过后自动勾选；复用 close-receipt.md 承载原始需求、实际变更、验证结果、风险复核与交付记录。
+故障面：下游消费者（FR 索引/蒸馏/平台卡片）读缺失三件报错——第一期逐消费者加 mode 分支（D-009）；第二期前平台显示过渡形态（风险登记）
+退役判据：无
+
+## D-cli-entry-094@v2 统一执行器保留既有动态子集推断与 runner 语义——inferFullTestCommand 仅用于全量路径
+状态：implemented
+变更：2026-12-21-micro-flow-protocol
+原编号：D-021@v2
+锚点：NEW:src/verify-plan.js
+最近确认：8ca89649
+理由：用户补充约束（2026-12-21 第 3 项）：**统一执行器必须保留既有动态测试子集推断与 runner 执行语义；`inferFullTestCommand` 仅用于原有全量路径（`test_strategy: full`），禁止统一后退化为默认全量测试**。v1「inferred 走既有 runner 适配器」保留，但删除 v1 中「命令串由 inferFullTestCommand 生成」的写法。
+supersedes：D-021@v1
+故障面：同 D-021@v1
+退役判据：同 D-021@v1
+
+## D-core-engine-133@v1 2026-12-24-change-ownership-batch-git——问题根因：`resolveChangeOwnership`（src/change-ownership.js:451-863）在「已提交侧」（L589 循环）与「
+状态：implemented
+变更：2026-12-24-change-ownership-batch-git
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-24-change-ownership-batch-git/design.md
+文件：src/change-ownership.js, test/change-ownership-batch.test.mjs
+最近确认：f0706a88ecac26e33662c5b36f26a3ccfbeced96
+理由：问题根因：`resolveChangeOwnership`（src/change-ownership.js:451-863）在「已提交侧」（L589 循环）与「工作区侧」（L682 循环）两个文件级循环内逐文件 spawn git 子进程——逐文件 `show`、`rev-parse HEAD:path`、`ls-files -s`、`hash-object`、`diff -U0 -- <file>`，删除行反查再按（提交, 文件）对调用 `show sha^:path` 与 `diff sha^ sha -- path`。Windows 每次 spawn 约 28-31ms，共享主仓 154 个 dirty 文件即 1043 次调用累计 32.6s；且 `flow done`（src/flow.js:2100-2105）、`task tick`（src/task-tick.js:355）、`flow-preflight`（src/flow-preflight.js:92）三个入口每次调用都全额支付，与变更规模完全脱钩。 方案（只换读取方式，不动任何归属判定）： 1. **hunk 来源改「一次全量 diff + 按文件切分」**：新增 `splitUnifiedDiffByFile(text)`，把 `git diff -U0` 全量输出按 `diff --git a/X b/Y` 头切成以新路径为键的段文本 Map；被 C 风格加引号的路径经既有 `unquoteGitPath`（src/git-helper.js）还原。已提交侧用 `-M baseline..HEAD` 全量（与 name-status 同算法配对 rename，段挂新名，与逐文件 `-- orig new` 一致）；工作区侧 `--cached HEAD` 与无参两次全量显式 `--no-renames`（逐文件单路径 pathspec 下 rename 本就不配对，口径一致）；删除行反查按提交去重，每提交一次 `diff -U0 --no-renames sha^ sha` 全量 + 切分。 2. **对象内容与 blob sha 改批量**：新增 `readCatFileBatch(revs)`——一次 `git cat-file --batch`，stdin 多行 rev，按协议「sha type size 换行 + size 字节 + 换行」切 Buffer（missing / ambiguous → null），替代全部逐文件 `show`（含 Buffer 形态的字节身份核验）与 `rev-parse HEAD:path`；新增 `hashObjectsBatch(paths)`——`hash-object --stdin-paths`（工作区不存在的路径预置 null、含换行路径回退逐文件）；新增 `lsFilesStageBatch(paths)`——`ls-files -s -z` 分块 pathspec（每块 ≤64 路径），同路径多行取首行，与逐文件正则取首行一致（unmerged 多 stage 语义不变）。 3. **惰性预取保持惰性**：removedKeys 仅对「非超帽、有 hunk 且存在删除行」的文件预取其触碰提交的父版本内容与单提交 diff，与现状按需调用的集合相同。 4. **fail-soft 不劣化**：批量调用失败（非 0 退出 / 超时）或解析失配（条目数与输入不等）→ 该批作废并回退逐文件口径，null 语义与现状逐文件失败一致。 5. **blame 保持逐文件**：git 无批量 blame，其次数 = 窗口内提交触碰的文件数（非 dirty 文件数），本次场景 5 次 1.9s，不在热点。 调用次数模型：常数（基础 rev-parse / log / status / name-status ≈8 + 全量 diff 3 + cat-file ≤3 + hash-object 1 + ls-files ⌈N/64⌉）+ 已提交文件数（blame）+ 含删除行的提交数（反查 diff）；随 N 的线性项被消除。 验收口径说明：主仓墙钟实测数据落 tasks.md 对应任务行括注与收口汇报（v3 协议下 design 批准后除追加维度节外冻结，不回填本文件）。
+
+## D-cli-entry-100@v1 micro_anchor.scope 成为 Micro 声明面单一源，多消费点同源解析
+状态：implemented
+变更：2026-12-24-micro-scope-delivery-governance
+原编号：D-001@v1
+锚点：src/change-list.js:resolveDeclaredDeliveryFace
+最近确认：d19804b2
+理由：用户要求 1：micro_anchor.scope 成为 Micro 的有效声明范围，预检、归属分析、冻结、dirty 门、升档判断保持一致。代码查证：现状多处各自从 design.md 解析——预检 src/flow-preflight.js:104、权威门 src/flow.js:3550、漂移检测 src/flow.js:3389、交付锚定 src/flow.js:3471、own/foreign 声明集 src/change-ownership.js:124（declaredPathsOf → src/foreign-declared.js:191 loadOwnDeclaredSet）；micro 无 design.md → 全部空集 → dirty 门 fail-closed 把范围外 dirty 全算缺口。
+故障面：scope 条目写错（路径不存在/过宽）会把面外 dirty 误判面内阻断或反之——由升档 out_of_scope 与夹带 advisory 两道既有披露兜底，不新增静默面
+退役判据：micro 协议退役或 design 清单成为 micro 必备件时，本接线随 micro_anchor 退役
+
+## D-cli-entry-105@v1 实施方案选 A——声明面单一源接线，复用既有 dirty 分流
+状态：implemented
+变更：2026-12-24-micro-scope-delivery-governance
+原编号：D-008@v1
+锚点：src/change-list.js:resolveDeclaredDeliveryFace
+最近确认：d19804b2
+理由：用户选方案 A（推荐）：新增 resolveDeclaredDeliveryFace（design 清单 ∪ micro scope），预检 / 冻结 / dirty 门 / 漂移 / 锚定 / 夹带 advisory / own 声明集统一喂入；collectFreezeFiles.inFace 改 scopeEntryMatches；预检复用顶部归属快照 + HEAD/status 签名失效；micro 越界 finding 在渲染层升档。理由：src/flow-parity.js:914 既有分流已实现 advisory 语义，根因只是入参为空（src/flow-preflight.js:104、src/flow.js:3550 从不存在的 design.md 解析）；零新门、无 scope 路径逐字不变。
+故障面：六消费点任一处漏接 helper → 口径再次分叉；以单测遍历消费点入参来源钉住
+退役判据：同 D-001
+
+## D-cli-entry-106@v1 声明面消费点的匹配语义逐点统一（own 优先 / foreign 排除 / 夹带 / 漂移 / 锚定 / 声明标志改前缀匹配）
+状态：implemented
+变更：2026-12-24-micro-scope-delivery-governance
+原编号：D-011@v1
+锚点：src/foreign-declared.js:splitOwnVsForeignDiffFiles
+最近确认：d19804b2
+理由：我的判断（审查发现，主代理采纳）：design 增「消费点匹配语义矩阵」逐点列现状/目标/理由；own 优先先于 foreign、两者均支持尾斜杠目录条目（own 用 `[...ownDeclared].some(scopeEntryMatches)`；foreign 精确 get 不中再遍历键）；夹带 advisory / 漂移 / 锚定 / 声明标志同款改 scopeEntryMatches； 增量复审补三处：risk-recheck 清单外信号（src/risk-recheck.js:141，升档回填目录条目下不误拦）、hunk 归属门（src/hunk-attribution.js:176、src/hunk-attribution.js:211）、评审包分类（src/flow-review-pack.js:138）同款对齐（我的判断，采纳复审 Q6/Q7 建议）；`filterCommittedFace.isDeclared` 保持 pathMatches（其目录条目匹配为既有行为）。既有分叉（pathMatches 双向无尾斜杠前缀 vs scopeEntryMatches 精确）保留并披露为 R-09。（修订：D-004@v2 已将 scopeEntryMatches 收敛为 pathMatches 去 glob，该分叉关闭，仅 glob 分叉保留——本条以 D-004@v2 为准。）e2e 增目录 scope 场景（own 优先回归钉）与 UU 冲突形态。
+故障面：foreign 排除支持目录条目后，他变更的宽目录声明（7 天内活跃）会把本变更未声明文件判 foreign——与声明面外 advisory 结果一致（不阻断不冻结），不新增放行面；陈旧/归档残留排除既有
+退役判据：同 D-004（design 清单结构化条目取代字符串匹配时整体退役）
+
+## D-cli-entry-113@v2 reason_code 码表治理（修订：族清单以 design 为准；复用含 verify_lint_failed / unknown_facet；applyBlockedReason 映射）
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-008@v2
+锚点：src/cli-result.js:REASON_CODES
+最近确认：17dae4cb
+理由：我的判断（采纳 Grill A 一致性层与 B P1-2）：族清单以 design 接口定义为准（approval_ 族含 baseline_drift，新增 interaction_ 族）；复用 DIAGNOSTIC 同名码时含 verify_lint_failed（不用自造 lint_failed）与 unknown_facet，DIAGNOSTIC_CODES 表本身不动；next.js applyBlockedReason 词表（archived / target_missing / ownership_missing 等）映射到 change_archived / change_not_found / ownership_invalid，原字段保留；parity 增第三条「每个 blocked|needs_user 码在命令骨架 Map 有条目」。
+supersedes：D-008@v1
+故障面：两表并存期映射遗漏——接线点发射表外码；parity 测试与 docs-check 兜底。

@@ -313,3 +313,13 @@ created_at: 2026-08-23T22:40:00+08:00
 理由：**不在本变更改**（剩余风险如实登记）：① design 非目标明确不改 `applyToTargetBranch` 前置校验链与写路径（reliability r4 定稿）；② 派单 T07 核心口径「归属缺失/损坏/目标歧义禁止静默降级至 main」已满足——该形态下主仓工作区/暂存区零变化（target-branch 是 plumbing 写集成分支，不碰 main）；③ 判定单源已把它判 defect 并在 assess/普通 apply/cleanup/归档门全链阻断，agent 按 CLI 指引不会走到正式 target-branch；手工显式带全部参数才会触达。建议：下一变更在 applyToTargetBranch 前置链加「父 master-repos.json childRepos 须登记该子包」校验（与 computeCandidateBindings 同序），或由 P3 编排层在正式 apply 前消费 assess --json 的 deliveryTarget.lane===defect 拒绝。
 故障面：账本半缺（ownership + branch 在场、repos 缺失）时手工显式 target-branch apply 可成功——不污染 main，但绕过仓映射登记；归档门仍会因 assess/就绪度 defect 阻断后续流程（lane 判定与 apply 路径口径差可见）。
 退役判据：applyToTargetBranch 前置链补 repos 登记校验时本条转 implemented 并归档。
+
+## D-cli-entry-113@v2 reason_code 码表治理（修订：族清单以 design 为准；复用含 verify_lint_failed / unknown_facet；applyBlockedReason 映射）
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-008@v2
+锚点：src/cli-result.js:REASON_CODES
+最近确认：17dae4cb
+理由：我的判断（采纳 Grill A 一致性层与 B P1-2）：族清单以 design 接口定义为准（approval_ 族含 baseline_drift，新增 interaction_ 族）；复用 DIAGNOSTIC 同名码时含 verify_lint_failed（不用自造 lint_failed）与 unknown_facet，DIAGNOSTIC_CODES 表本身不动；next.js applyBlockedReason 词表（archived / target_missing / ownership_missing 等）映射到 change_archived / change_not_found / ownership_invalid，原字段保留；parity 增第三条「每个 blocked|needs_user 码在命令骨架 Map 有条目」。
+supersedes：D-008@v1
+故障面：两表并存期映射遗漏——接线点发射表外码；parity 测试与 docs-check 兜底。

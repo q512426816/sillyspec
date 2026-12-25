@@ -152,3 +152,4 @@
 - auto-sillyspec|sillyspec → [fr/auto-sillyspec.md](fr/auto-sillyspec.md)
 - dispatch → [fr/dispatch.md](fr/dispatch.md)
 - auto-claude|claude → [fr/auto-claude.md](fr/auto-claude.md)
+- auto-backend|backend → [fr/auto-backend.md](fr/auto-backend.md)

@@ -106,3 +106,54 @@ r8 实证（2026-12-18-master-integration-reliability）：多仓合入仓 main 
 - 根因: 把「输入没变」当成「结论没变」——判定源的输入集合大于快照覆盖面
 - 识别信号: 写前复核的 sha 清单 ⊂ 判定源读取的文件集合；复核函数与判定源是两套代码
 - 防复潮: 写前复核直接调用判定源本身（sha 只做加速）；判定源新增输入项时无需改复核
+
+## 跨仓子包 start-child 拒收 execute 步 1 自动建的 main 基线树（existing_tree_not_clean）
+- 现象：execute 步 1 worktree 准备会为跨仓子包（childRepos 绑定非 main 仓键）在目标仓 R′ 自动建 `<child>--<repoKey>` 树，baseBranch=main；随后 task 里跑 `master start-child` 报 `existing_tree_not_clean`（src/master-cli.js okBase 校验要求 baseBranch===R′ 集成分支名 ∧ baselineCommit===null ∧ baseHash 是集成分支 tip 祖先）。
+- 解法：确认该树 porcelain 干净且零独有提交（HEAD==baseHash）后，`git -C <目标仓> worktree remove <树路径>` + `worktree prune`，重跑 `master start-child`——它懒建 R′ 集成分支并以 clean baseline 重建树（reused:false）。
+- 来源：task-01（2026-12-23，2026-12-21-micro-sillyhub-card）
+
+## 跨仓树双向不认：execute prep 拒收 start-child 重建的树（缺 isCross meta）
+- 现象：start-child 重建的跨仓树（分支 `sillyspec/<child>--<repoKey>`、基线=R′ 集成分支）是目标仓原生 WorktreeManager meta（无 `isCross` 字段）；后续每次 `run execute` 渲染期 `ensureCrossWorktrees`（src/worktree-cross.js）经 `getCrossWorktreeMeta` 只认 `isCross:true` 的 meta → 判「未建」→ 尝试 `git worktree add` 同路径 → fatal「already exists」。与上一条（start-child 拒 prep 的 main 基线树）合成双向死锁：先跑谁都被另一方拒。
+- 解法：给该树 meta.json 补三字段 `"isCross": true, "repoKey": "<key>", "crossRepoRoot": "<目标仓根>"`（meta 在平台仓不受 track，不脏树）；prep 即走 reused 分支。残留旧命名分支（`sillyspec/<child>` 无后缀）按 CLI 三选一菜单 ① 删除（先验证是 main 祖先零独有提交）。
+- 来源：task-05 后 execute 步 9 渲染（2026-12-23，2026-12-21-micro-sillyhub-card）；根因是两组件跨仓树契约未收敛，值得 CLI 侧统一修复。
+
+## execute acceptance 材料包对跨仓实现 diff 全盲（QA 派发须手工指路）
+- 现象：`run execute` 步 9 的评审材料包「diff 摘要」按主仓 worktree 口径计算——跨仓子包（repo: sillyhub）的实现全部在目标仓分支，材料包恒「（无）」，照包审查等于零覆盖。
+- 解法：QA 子代理 prompt 显式给出目标仓 worktree 绝对路径 + 基线..HEAD 提交清单与 `git -C` 取 diff 口径；checklist 仍可引用包内 design 热区（那是主仓口径有效的部分）。
+- 来源：task-05 后 execute 步 9（2026-12-23，2026-12-21-micro-sillyhub-card）
+
+## git diff 段头 `a/<p> b/<p>` 文本解析的三个陷阱（路径含 " b/"/八进制引号/含空格 rename）
+- 现象：`^diff --git a\/(.+) b\/(.+)$` 类正则切段头，路径本身含 " b/"（`src/模块 b/示例.js`）时贪婪回溯匹配最后一个 " b/" 错切 → 与声明清单不等 → 整段被过滤（冻结清单含文件而补丁缺内容）；引号形态的 `\346` 八进制 JSON.parse 解不了；「含空格 rename git 恒加引号」前提不成立（quote_c_style 不转义可打印空格）。
+- 解法：段路径不要只信段头——权威链 `+++ b/` 元行（TAB 终止无歧义）＞ `rename to/from` 行 ＞ `--- a/` ＞ 段头对称判定（非 rename 长度可解）；引号解码用 git-helper `unquoteGitPath`（八进制字节聚合 UTF-8）；元行只认首坑（seen 与 path 分离，`/dev/null` 占坑防 hunk 内容行冒充）。
+- 来源：2026-12-21-micro-spec-core r4（D-044@v1，src/scope-audit.js scanPatchSections）
+
+## stage review.json 的 checklist lens 只认 A/B（自由词标签会卡 refresh-hash）
+- 现象：QA 子代理按直觉给 lens 写 correctness/equivalence/test-reality 等自由词 → `register-stage-review --refresh-hash` schema 自检失败（lens 应为 A/B）。
+- 解法：派 QA 时在 prompt 里明确「lens 只填 A（首轮/设计机制视角）或 B（增量/横向对账视角）」；已写坏的用 python 归一后重跑 refresh（幂等 no-op 不动文件）。
+- 来源：2026-12-21-micro-spec-core r4 步 11（S3 两轮评审）
+
+## 跨仓契约测试必须以对端真实产物为夹具（手写理想形态＝假绿）
+- 现象：C2 后端 18 项测试全绿，用户拿 C1 真实 CLI 归档一跑详情 micro=null（pydantic 拒收 checkedSignals 字符串数组/gate_summary 字符串）——手写夹具按 design「接口定义」的理想 dict 形态构造，与对端实际输出偏差；列表徽标 ✅ 掩盖详情整卡丢失。
+- 解法：跨仓契约测试夹具必须由**对端 CLI 真跑生成**（脚本版本化入仓，禁止手改/手写理想形态），E2E 断言消费端关键面（本例：详情非空 + degraded=false + 五节 + 证据）；对端真实形态以源码锚（写入侧行号）+ 实测日志双重确认。红侧实证：撤修复测试必须红。
+- 来源：2026-12-21-micro-sillyhub-card r2（D-013@v1，用户跨仓独立复核裁定 P0）
+
+## 轻量受管子包「内容已被他路集成」的收口死路（apply 复用 fail-closed × skip-apply 被跑道门拦）
+- 现象：轻量（thin）MASTER 受管子包交付物已随 main 历史进入集成分支（他路提交，三方 blob 全等）→ `worktree apply --target-branch` 因「无上一轮载体」复用判定 fail-closed（integrated_commit_unresolved，崩溃恢复双锚亦未命中——r8 规则对零前轮正确）→ `flow done` 归档子步拦「尚未集成」→ CLI 处方 `run archive --done --confirm --skip-apply` 被轻量跑道门拒（「升厚需用户同意」）→ flow done 无 skip 旗标。四条路全堵。
+- 处置：C3 停在 delivered-未归档 limbo（required:false 不阻塞父包归档门——门只核 required）；MASTER.md 登记 blob 全等证据与 limbo 态；sync-base 冲突走 queue 卡。
+- 修复方向（CLI 侧）：① apply 复用判定增「零前轮 ∧ 交付路径 blob == tip 树 ∧ assess 零差量」可验证形态（现规则要求上一轮非空载体，未覆盖他路集成）；或 ② 轻量跑道接受 run archive --skip-apply 留痕（处方与跑道门自相矛盾）。
+- 来源：2026-12-21-micro-sample-eval r1-79dad83d（C3，2026-12-23）
+
+## tasks.md blocked-by 多值用逗号分隔会被 tick 软门误读为「未勾」
+tasks.md 行尾 `[blocked-by: task-04, task-05]` 写法中 task-04 已勾、task-05 已勾，`sillyspec task tick` 仍回显「⚠️ 被 task-04, task-05 阻塞（未勾）」。协议口径是多值**斜杠**分隔（`[blocked-by: task-04/task-05]`），逗号会被解析成带逗号的独立 token 与「task-04, task-05」整体两种误读。软门只警告不阻断翻格，但会误导人去补勾；写卡/写队列时用斜杠。（来源：2026-12-25-agent-efficiency-review-fix task-07）
+
+## 手种子 flow-state 必须镜像 CLI 真实落盘的 meta 全字段（少一个分量＝对账判漂移）
+e2e/单测里用 `bindVerifyEvidenceMeta` 手造 `verify_plan.meta` 种 ledger-done 态时，若 CLI 真实路径新增了 meta 分量（如 depsHash）而种子未带，`compareVerifyEvidenceMeta` 的 fail-closed 判定会把它当漂移 → 走「失效重跑」分支而非幂等补勾，测试在无关处红。种子 meta 要从 CLI 同一函数+同参生成（`computeDepsFingerprint({cwd})` 等），不要手拼字面量。（来源：2026-12-25-agent-efficiency-review-fix task-03）
+
+## 夹具 flow-state.yaml 用 appendFileSync 追加 `substeps:` 会造成 YAML 重复键 → CLI 读成「无 flow-state」
+flow start 写出的 flow-state.yaml 已含 `substeps: {}`；测试再 `appendFileSync('substeps:\n  ledger: done')` 形成重复键，js-yaml 抛 duplicated key → readFlowState 回 null → status/done 报「变更目录在场但无 flow-state」。造相位夹具要**替换**既有键（`replace(/^substeps:.*$/m, ...)`），不要追加同名顶层键。（来源：2026-12-25-agent-efficiency-review-fix task-05）
+
+## SillyHub 导出 full.json 评估适配三事实（tool_call 内容是 JSON 字符串 / tool_result 藏在 stdout 行的 agent_event / 不携带 is_error）
+平台会话导出 full 档：`logs[].channel=tool_call` 的 `content_redacted` 是 `{tool,args,tool_use_id,timestamp,status,success}` JSON **字符串**（不是对象）；工具结果不是独立 channel，而是 `channel=stdout ∧ metadata.agent_event.event_type==='tool_result'`（`call_id` ↔ `tool_use_id`）；`is_error` 不导出——评估器不得用 `success` 字段猜测结果对错（它表示派发/允许成功），只能把 sillyspec 命令的该类结果归「人工复核」。Token 在 `runs[].input_tokens/output_tokens`（agent_event.usage 常为 0）。任何只收 `*.jsonl` 的目录解析都会对导出目录静默评估为零并给出假 pass。（来源：2026-12-25-agent-efficiency-review-fix task-01）
+
+## 硬规则恒在 × 输出字符预算冲突时重基线预算，不删安全规则
+micro 横幅曾以「≤2000 字符」作精简预算测试；当规格要求九条安全硬规则在七形态全在场时，micro/master 必然 +≈1.1K 字符。正确处置是把预算重基线到「原精简面 + 硬规则块」（≤3000）并在断言注释写明依据，而不是把硬规则从 micro 删掉或将断言改成恒真；精简的对象是与当前阶段无关的仪式规则，不是安全规则。（来源：2026-12-25-agent-efficiency-review-fix task-04/06）

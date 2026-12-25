@@ -7264,7 +7264,9 @@
 
 ## FR-core-engine-384 A/B 对齐、原始交付保全、单目标零税与双入口漏触发防线
 变更：2026-12-14-delivery-boundary-review
-状态：active
+状态：superseded
+superseded_by：FR-core-engine-437
+取代链：FR-core-engine-384 ← FR-core-engine-437（2026-12-21-master-delivery-boundary-routing 承接）
 摘要：以已归档 A 真实接口为准消费能力事实；普通单目标与跨仓单目标零税放行；先看事实与全量来源，防止直接缩减原始范围；防止口头建议拆分未形成提案与轻量道拆分拦截
 依据决策：D-001@v1、D-003@v1、D-004@v1、D-005@v1、D-006@v1、D-007@v1、D-008@v2、D-010@v1、D-015@v1、D-016@v1
 场景正文：
@@ -7273,7 +7275,7 @@
 - 场景：先看事实与全量来源，防止直接缩减原始范围 — Given 需求含多独立验收目标（如 A0～D1），或存在子包 A 提供的能力事实（含 `unknowns` 或仅规范侧可见条目）；When `brainstorm` 到达早期规模筛查前，或轻量 `flow` 三分支读取在场 `delivery-proposal.json` / `delivery-b；Then 系统 MUST 在讨论缩减或早退前展示能力事实并要求先完整回放原始来源与验收目标；CLI MUST 机械对账原始 `sourceRefs` 全集与 `items
 - 场景：防止口头建议拆分未形成提案与轻量道拆分拦截 — Given 变更出现结构载体（在场 `delivery-proposal.json` 含 `split-proposal`/`split-child`、`delivery-；When 执行 `brainstorm` 收口或 `flow`（`adopt`/`verify-drafts`/`approve`/`done`，含断点续跑与 `--au；Then CLI MUST 拦截缺失合法 `delivery-boundary.json` 或缺匹配专属批准的推进；轻量道遇拆分态 MUST 硬拦并提示经既有 `--up
 全文：.sillyspec/changes/archive/2026-12-14-delivery-boundary-review/requirements.md#FR-01
-最近确认：c313d473
+最近确认：edf12512
 
 ## FR-core-engine-385 共享底座单源、三态物理隔离、同源白名单摘要与专属确认绑定
 变更：2026-12-14-delivery-boundary-review
@@ -7602,3 +7604,690 @@
 - 场景：无钩子声明且存在非钩子编辑者 — Given git 可用、本仓只有一个活跃变更、另有无 Hook 的编辑者改动文件；When 解析未提交 hunk；Then 无法验证锚点的 hunk 标为 ambiguous，不自动纳入本变更提交候选或冻结面，流程不报错；`--freeze-dirty` 显式声明仍可把声明面内 di
 全文：.sillyspec/changes/archive/2026-12-18-shared-repo-change-ownership/requirements.md#FR-08
 最近确认：c548adb2
+
+## FR-core-engine-408 master-cli.js 三处新写绑定均含 `base`（= 写入时默认分支 HEAD），revalidate 路径对存量无 base 绑定回填
+变更：2026-12-20-bootstrap-binding-base-field
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-bootstrap-binding-base-field/requirements.md#FR-01
+最近确认：723daf070999121793bcb38c8c7ee31cc7d5220a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-bootstrap-binding-base-field:flow:测试绑定FR-01
+  tests: test/master-cli-branch.test.mjs「branch create：命名空间/归属/baseBindings/事件/幂等复用/upsert 保留 T2 字段（main 默认分支）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-bootstrap-binding-base-field
+  status: active
+
+## FR-core-engine-409 test/master-cli-branch.test.mjs 新增断言：create/rebind/attest 绑定含 base；`assessParentDeliveries` 对 CLI 写出的自举绑定判 bound（不再 base_stale）
+变更：2026-12-20-bootstrap-binding-base-field
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-bootstrap-binding-base-field/requirements.md#FR-02
+最近确认：723daf070999121793bcb38c8c7ee31cc7d5220a
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-20-bootstrap-binding-base-field:flow:测试绑定FR-02
+  tests: test/master-cli-branch.test.mjs「自举绑定 base 字段 × 合入门回环：create 写出的绑定过 verifyCurrentRoundIntegrated；存量无 base 绑定经复用重验回填（2026-12-20-bootstrap-binding-base-field）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-20-bootstrap-binding-base-field
+  status: active
+
+## FR-core-engine-410 node --test test/master-cli-branch.test.mjs test/master-branch-ops.test.mjs test/master-cli-start-child.test.mjs 全绿；既有断言零改动语义（只增字段）
+变更：2026-12-20-bootstrap-binding-base-field
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-bootstrap-binding-base-field/requirements.md#FR-03
+最近确认：723daf070999121793bcb38c8c7ee31cc7d5220a
+
+## FR-core-engine-411 主仓真实 MASTER：重跑 rebind/attest 后 merge-to-main 不再报 round_delivery_bootstrap_base_stale
+变更：2026-12-20-bootstrap-binding-base-field
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-20-bootstrap-binding-base-field/requirements.md#FR-04
+最近确认：723daf070999121793bcb38c8c7ee31cc7d5220a
+
+## FR-core-engine-412 parseJointAcceptanceReport 接受 children: []（非数组仍拒；条目结构校验不变）
+变更：2026-12-21-master-joint-gate-zero-children
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-joint-gate-zero-children/requirements.md#FR-01
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-joint-gate-zero-children:flow:测试绑定FR-01
+  tests: test/master-evidence.test.mjs「C-E30 零子包父包（single-change-with-triage）联验」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-joint-gate-zero-children
+  status: active
+
+## FR-core-engine-413 零子包父包 + 绑定吻合的 children: [] 报告 → collectAndAcceptJoint accepted，joint-acceptance.json 落盘 requiredChildren=0，verifyJointBeforeArchive 通过
+变更：2026-12-21-master-joint-gate-zero-children
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-joint-gate-zero-children/requirements.md#FR-02
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-joint-gate-zero-children:flow:测试绑定FR-02
+  tests: test/master-evidence.test.mjs「C-E30 零子包父包（single-change-with-triage）联验」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-joint-gate-zero-children
+  status: active
+
+## FR-core-engine-414 零子包父包 + 报告带任何子包条目 → children_extra 阻断（仍拒伪造子包）
+变更：2026-12-21-master-joint-gate-zero-children
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-joint-gate-zero-children/requirements.md#FR-03
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-joint-gate-zero-children:flow:测试绑定FR-03
+  tests: test/master-evidence.test.mjs「C-E30 零子包父包（single-change-with-triage）联验」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-joint-gate-zero-children
+  status: active
+
+## FR-core-engine-415 缺报告时打印的绑定模板对零子包输出 children: []，照抄即可通过
+变更：2026-12-21-master-joint-gate-zero-children
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-joint-gate-zero-children/requirements.md#FR-04
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-joint-gate-zero-children:flow:测试绑定FR-04
+  tests: test/master-evidence.test.mjs「C-E30 零子包父包（single-change-with-triage）联验」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-joint-gate-zero-children
+  status: active
+
+## FR-core-engine-416 有子包父包行为不变：test/master-evidence.test.mjs、test/master-joint-merge-gate.test.mjs、test/master-lifecycle-e2e.test.mjs 全绿
+变更：2026-12-21-master-joint-gate-zero-children
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-21-master-joint-gate-zero-children/requirements.md#FR-05
+最近确认：a1773b013028c8e5d217fa20b4ab7a3708e84c7d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-21-master-joint-gate-zero-children:flow:测试绑定FR-05
+  tests: test/master-evidence.test.mjs | test/master-joint-merge-gate.test.mjs | test/master-lifecycle-e2e.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-21-master-joint-gate-zero-children
+  status: active
+
+## FR-core-engine-417 cancel-child 真实失效与终态冻结（派单 #1 / D-001@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-011@v1、D-015@v1
+场景正文：
+- 场景：默认场景 — Given 子包 roundState=delivered 且持有有效 deliveryRoundId；When 执行 `master cancel-child <child> --change <父包> --reason <文本> [--expect-round <r>]；Then 持 master 锁内复核 `--expect-round`（不符 `precondition_round_mismatch` 零写）→ 终态冻结守卫（父包归档
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-01
+最近确认：d95e11dc
+
+## FR-core-engine-418 revert-child 已集成子包独立回退（派单 #2 / D-002@v1 / D-016@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-002@v1、D-011@v1、D-014@v2、D-015@v1、D-016@v1
+场景正文：
+- 场景：默认场景 — Given 子包在集成分支 `branches[repo].integrated[]` 有当前轮次记录且 `lastMerge.status≠merged`；When 执行 `master branch revert-child --change <父包> --child <id> --repo <key> [--expect；Then 锁内重验 tip+round（`--expect-round` 严格对照子包当前 `deliveryRoundId`，不符 `precondition_roun
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-02
+最近确认：d95e11dc
+
+## FR-core-engine-419 status --json 透传 required（派单 #3 / D-003@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-003@v1、D-015@v1
+场景正文：
+- 场景：默认场景 — Given `master status --json`；Then `children[]` 每条含 `required: boolean`，值等于 `inspectChild().required`（`child.requir
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-03
+最近确认：d95e11dc
+
+## FR-core-engine-420 apply --target-branch 零交付四分类（派单 #4 / D-004@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-004@v1、D-008@v1
+场景正文：
+- 场景：默认场景 — Given `worktree apply <child> --target-branch <b>` 且 worktree 相对基线零交付面变更；Then 锁内先判 `integrated[]` 同 (childId, deliveryRoundId) 记录在场且 commit 为 tip 祖先 → `noop=a
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-04
+最近确认：d95e11dc
+
+## FR-core-engine-421 worktree doctor 可编排（派单 #5 / D-005@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-005@v1
+场景正文：
+- 场景：默认场景 — Given `worktree doctor [--fix] [--stale-hours N] [--change <name>] [--json]`；Then `--json` 输出 `{issues[], fixed[], unfixable[]}`；stale 判定要求 `ageHours>staleHours ∧
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-05
+最近确认：d95e11dc
+
+## FR-core-engine-422 敏感操作执行前置条件与仓范围显式化（派单 #6 / D-006@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-002@v1、D-006@v1、D-007@v1、D-008@v1、D-011@v1、D-016@v1、D-017@v2
+场景正文：
+- 场景：默认场景 — Given `sync-main | merge-to-main | drop | revert-child | revert-merge | apply --target；Then 在锁内、任何 git/账本写入前 `verifyPreconditions` 重验：不符 → `precondition_tip_mismatch` / `pr
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-06
+最近确认：d95e11dc
+
+## FR-core-engine-423 revert-merge 与 drop cleanupOnly（派单 #7 / D-007@v1 / D-017@v2）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-007@v1、D-011@v1、D-017@v2
+场景正文：
+- 场景：默认场景 — Given `master branch revert-merge --change <父包> --repo <key> --commit <sha> [--expect-；Then 锁内：`lastMerge.status==='reverted'` 时要求 `--commit === lastMerge.reverted`（原 merge
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-07
+最近确认：d95e11dc
+
+## FR-core-engine-424 apply 幂等与崩溃恢复（派单 #8 / D-008@v1 / D-014@v2 / D-015@v1 / D-016@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-004@v1、D-006@v1、D-008@v1、D-010@v1、D-011@v1、D-014@v2、D-015@v1、D-016@v1
+场景正文：
+- 场景：默认场景 — Given `worktree apply --target-branch` 临界区；Then 改为 `withMainRepoLock` 内嵌 `withStrictLock({kind:'master', key: parentId})`（锁序 mai
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-08
+最近确认：d95e11dc
+
+## FR-core-engine-425 复用边界与验证边界（统一约束 / D-009@v1 / D-010@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-001@v1、D-002@v1、D-006@v1、D-007@v1、D-008@v1、D-009@v1、D-010@v1、D-011@v1
+场景正文：
+- 场景：默认场景 — Given 全部新原语；Then 状态只写 `master-ownership.json` 与 `master-branch.json`；锁只用 `withMainRepoLock` / `wi
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-09
+最近确认：d95e11dc
+
+## FR-core-engine-426 revert 后同轮次防自动再集成与受控重新启用（D-015@v1 / 补充核实第 2 项）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-015@v1
+场景正文：
+- 场景：默认场景 — Given revert-child 已把 `(childId, deliveryRoundId)` 从 integrated[] 移除且 `revertedChild[]；When P3 `integration_pending` 重新派发 `apply --target-branch`，或用户/审批链显式执行 `master branch；Then ① CLI 硬拒：`apply --target-branch` 锁内查 tombstone → `reverted_round_requires_reinst
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-10
+最近确认：d95e11dc
+
+## FR-core-engine-427 默认分支检出保护与并发分支身份（D-017@v2 / 补充核实第 4 项 + 外部发现二）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+依据决策：D-017@v2
+场景正文：
+- 场景：默认场景 — Given `revert-merge` 与 `merge-to-main` 推进默认分支（`defBranch`）至新提交；When 默认分支当前被某工作树检出（含主仓当前检出 main）且有/无未提交改动；或工作树定位后其他会话切到相同 SHA 的其他分支/detached HEAD；Then 统一经 `advanceDefaultBranch({ repoRoot, defBranch, defHead, newCommit, casFailedCo
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-11
+最近确认：d95e11dc
+
+## FR-core-engine-428 sync-main 线性重放不重复重放已进入默认分支历史的公共提交（D-024@v1 / D-025@v1 / 2026-12-19 r5 外部复现返修）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — Given 集成分支第一父链上存在「同 SHA 已进入默认分支历史」的公共提交（main 持续推进、集成分支曾被快进/重放吸收公共提交），账本 `branches[].ba；When 执行 `master branch sync-main --change <父包> --repo <key>`（含 `--expect-tip` 锁内重验）；Then ① `linearReplayOnto` 重放集 MUST 为 `git rev-list --reverse --first-parent ^<onto> <
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-12
+最近确认：d95e11dc
+
+## FR-core-engine-429 交付处置唯一权威判定源——逐轮次区分「曾合入」与「当前交付完整合入」，drop/revert/merge/sync/快照同源消费（D-027@v1 / 2026-12-19 r6 P0 返修）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — Given 集成分支上 r1 已经 merge-to-main 合入（`lastMerge.status=merged`），之后子包签发新轮次 r2 并 apply 到集成；When 任何消费者需要判定「当前集成交付是否已处置」——`master branch drop`、`revert-child`、`merge-to-main`、`syn；Then ① 判定 MUST 来自唯一权威源 `assessBranchDelivery({repoRoot, rec})`（src/master-branch-ops.
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-13
+最近确认：d95e11dc
+
+## FR-core-engine-430 父包归档硬门与放弃交付正式审批——入口/准入/终写/自愈/旁路同源，历史 MASTER 与普通变更零约束（D-028@v1 / 用户 2026-12-19 批准）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — Given 父包为存在受管集成交付事实的 MASTER（`changes/<父包>/master-branch.json` 在场且有 `branches[]` 记录），且某；When 执行归档入口 `verifyJointBeforeArchive`（`run archive`）、准入 `checkAdmission(act=archive)；Then ① 四类入口 MUST 消费同一 `verifyDeliveriesDisposed({specBase, parentDir})`：逐仓 state ∈ {n
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-14
+最近确认：d95e11dc
+
+## FR-core-engine-431 merge-to-main 机器可读合入证据——回执 `merged[].evidence` 与账本 `lastMerge.rounds/targetTip`，P3 不得以 `lastMerge.status=merged` 补记 executed（D-029@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — When `master branch merge-to-main --change <父包> --repo <key> --json` 执行；Then ① 成功合入：账本 `lastMerge` MUST 写 `{status:'merged', commit, at, defBranch, defHeadBe
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-15
+最近确认：d95e11dc
+
+## FR-core-engine-432 合入前联合验收统一判定源——merge-to-main 须以「联验当前有效 + 必需子包精确对应 + 证据完整 + git 四元组」全部成立为前提，已归档子包不阻断，锁内写前重验（D-030@v1 / D-031@v1 / 2026-12-19 r7 P0 返修）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — When `master branch merge-to-main --change <父包> --repo <key> --json` 执行（任何允许默认分支实际推进的；Then ① 合入前 MUST 消费唯一判定源 `verifyJointForMerge({specBase, parentId, cwd})`（`src/master-
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-16
+最近确认：d95e11dc
+
+## FR-core-engine-433 当前轮次交付证据——已签发 delivered 轮次须在归属仓集成分支有当前 integrated 条目；联验/归档/幂等/drop/清理同源 fail-closed；每仓推进前完整重验（D-032@v1 / D-033@v1 / 2026-12-19 r8 P0/P1 返修）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — When 任一入口判定「联合验收有效」或「当前交付已处置」或「已合入」（merge-to-main / already_merged 幂等 / 归档门 verifyJoi；Then ① MUST 消费 `verifyCurrentRoundIntegrated({specBase, parentId, parentDir?})`：对 act
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-17
+最近确认：d95e11dc
+
+## FR-core-engine-434 复用须核验当前 tip 实际交付内容；交付提交脱链/bootstrap 跨仓绑定 fail-closed；unmanaged 显式处置（D-034@v1 / D-035@v1 / D-036@v1 / 2026-12-19 r9 P0/P1 返修；task-49 审查返修 D-037@v1 / D-038@v1 / D-039@v1）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — When `worktree apply --target-branch` 判定同内容复用、或任一入口以 integrated 当前条目作为「当前轮次已集成」证据、或 b
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-18
+最近确认：d95e11dc
+
+## FR-core-engine-435 bootstrap 证据核验统一生产契约（evidence.commit + 仓库 base + 存活性）；形态 B 同内容复用 fail-closed（D-040@v1 / D-041@v1 / 2026-12-20 r10 P0 返修）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — When bootstrapDirect 子包以 `branches[repo].baseBindings[]` 作为自举交付证据被 `verifyCurrentRoun；Then ① bootstrap 核验 MUST 消费生产契约字段：绑定 `evidence.commit`（交付证据提交）MUST 存在、在归属仓可解析且为该仓默认分支
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-19
+最近确认：d95e11dc
+
+## FR-core-engine-436 自举子包删除面判定以本子包交付面为准（D-042@v1 / 2026-12-21 r11 P1 返修）
+变更：2026-12-18-master-integration-reliability
+状态：active
+摘要：默认场景
+场景正文：
+- 场景：默认场景 — When bootstrapDirect 子包以 change-patch / apply-manifest 作为交付证据被 `evaluateLiveness` 核验存；Then ① 路径同时在 `files` 与 `deleted`（删除交付）时 MUST 由 `deleted` 循环判删除面（`blobId(defHead, f) !
+全文：.sillyspec/changes/archive/2026-12-18-master-integration-reliability/requirements.md#FR-20
+最近确认：d95e11dc
+
+## FR-core-engine-437 交付架构评估证据块结构校验
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：延期提案缺证据块；交付单元覆盖不全；延期映射不完整；延期分类与触发条件；viable 非法形态静默不展示（用户实证 P2-1）
+依据决策：D-001@v2、D-006@v1、D-012@v1
+场景正文：
+- 场景：延期提案缺证据块 — Given `delivery-proposal.json` 的 items 含 disposition 为 `deferred` 或 `cancelled` 的交付项；When `ensureDeliveryPendingQuestion` 即将挂起新问题（首次 delivery-split 或承诺级变动复评）；Then CLI MUST 抛 `BoundaryError('proposal_invalid')` 且错误明细含 `architecture_assessment_m
+- 场景：交付单元覆盖不全 — Given 证据块在场但 `deliveryUnits[].sourceRef` 未覆盖全部 `sourceRefs[].id`；When `validateArchitectureAssessment` 执行；Then MUST 返回 `delivery_units_incomplete`；`independentValue`/`governanceNeed` 非 boolea
+- 场景：延期映射不完整 — Given items 中某 `deferred` 项在 `deferrals[]` 无对应条目，或对应多条；When 校验执行；Then MUST 返回 `deferral_mapping_incomplete`
+- 场景：延期分类与触发条件 — Given `deferrals[].kind` 非 `committed-followup|excluded|optional-vision|data-dependent；When 校验执行
+- 场景：viable 非法形态静默不展示（用户实证 P2-1） — Given `masterAlternative.viable` 为字符串 `"true"`（或缺失 / null）；When `validateArchitectureAssessment` 执行；Then MUST 返回 `master_alternative_invalid`——不得放任到 `renderMasterAlternative` 的 `=== tru
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-01
+最近确认：edf12512
+
+## FR-core-engine-438 MASTER 备选信息展示、校验三处共用与裁决留痕持久化
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：viable=true 展示；确认期间改提案绕过（用户复现 P1-1）；批准前实时复核；留痕三态持久化（用户审查 P1-3）；viable=false 或存量无字段零输出
+依据决策：D-002@v1、D-009@v1、D-011@v1
+场景正文：
+- 场景：viable=true 展示 — Given 证据块 `masterAlternative.viable=true` 且 `summary` 非空；When 挂起新问题；Then question 与账本 `pendingQuestion` MUST 记 `masterAlternativeShown: true` 与 `masterAl
+- 场景：确认期间改提案绕过（用户复现 P1-1） — Given 已挂起 delivery-split 问题，等待期间提案被改为含 deferred 且无证据块的版本；When 用户以任意回答触发 `interceptDeliveryConfirmation` 且 digest 失配；Then CLI MUST 在刷新 pendingQuestion **之前**调用 `validateArchitectureAssessment`——`!ok` 则不
+- 场景：批准前实时复核 — Given digest 匹配且回答为合法 approve token，但盘上提案此刻缺证据块（①② 之后的 TOCTOU）；When `parseDeliveryDecision` 得 approve；Then CLI MUST 在调 `approveDelivery` 前再次校验——`!ok` 则 blocked 不批准、账本零写入
+- 场景：留痕三态持久化（用户审查 P1-3） — Given 挂起时 `masterAlternativeShown=true`、`masterAlternativeSummary` 非空、`masterAlternati；When 提案被批准（`approveDelivery` step1 / step3 完成）；Then 账本 `decisions[]` 的 approved 条目与 `revisions[]` 对应条目 MUST 均含三字段 `masterAlternative
+- 场景：viable=false 或存量无字段零输出 — Given `viable=false`，或存量 `pendingQuestion` 无 `masterAlternativeShown` 字段；When 渲染执行；Then MUST 零输出备选块
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-02
+最近确认：edf12512
+
+## FR-core-engine-439 存量在途延期变更兼容
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：baseline 无承诺级变动零触发；承诺级变动复评要求补齐
+依据决策：D-004@v1
+场景正文：
+- 场景：baseline 无承诺级变动零触发 — Given 变更已有批准 baseline 且当前提案相对基线无承诺级变动、无证据块；When `--wait` 路径执行 `ensureDeliveryPendingQuestion`；Then MUST NOT 调用证据块校验，返回 `question: null`（与改动前一致）
+- 场景：承诺级变动复评要求补齐 — Given 已有 baseline 的变更提案发生承诺级变动且无证据块；When 即将挂起 `delivery-reassessment`；Then MUST 抛 `proposal_invalid` 要求补齐证据块，不挂起
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-03
+最近确认：edf12512
+
+## FR-core-engine-440 提示词五步分离与分期语义
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：有序五步；三条件文本不变；实施分期与交付分期区分；分期表述语义；四方案比较与四类延期
+依据决策：D-006@v1
+场景正文：
+- 场景：有序五步 — Given `src/stages/brainstorm.js`「加载项目上下文」步「交付边界前置核对」；When 渲染；Then MUST 按序含 ①原始需求范围 ②交付单元识别 ③MASTER 编排必要性 ④本期范围与延期取舍 ⑤执行模式与规模；②的判断对象 MUST 显式为「全部原始项
+- 场景：三条件文本不变 — Given D-016@v1 三条件；When 第③步渲染；Then 三条件措辞 MUST 与改动前逐字一致（不降门槛、不增条件）；「仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发不得建议 MASTER」
+- 场景：实施分期与交付分期区分 — Given 第④步；When 渲染；Then MUST 含「实施分期（同一交付结果分步骤 / 分 Wave，统一验收）」与「交付分期（可独立验收成果 / 不同交付时间或生命周期 / 需后续依赖管理或联合验收
+- 场景：分期表述语义 — Given 第③步；When 渲染；Then MUST 含「分期表述（分三期 / 先做第一期 / 后面再做 / 单独立项）不得自动解释为拒绝 MASTER」与「用户明确『本次只做一期，其余不纳入本次整体交付
+- 场景：四方案比较与四类延期 — Given 第④步；When 渲染；Then MUST 含四方案比较要求（单变更完整承接 / 单变更 + 明确延期 / MASTER 统一管理分期实施 / MASTER 管确定性交付 + 实验性事项延期——
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-04
+最近确认：edf12512
+
+## FR-core-engine-441 审查清单第三方向、盲测矩阵与真实执行
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：brainstorm checklist 新条目；flow 审查项同步；盲测矩阵在场；盲测真实执行（用户审查 P1-4——矩阵文档 ≠ 实测）
+依据决策：D-005@v1、D-013@v1
+场景正文：
+- 场景：brainstorm checklist 新条目 — Given `REVIEW_CHECKLISTS.brainstorm`；When 读取；Then MUST 含「延期绕过 MASTER 评估」条目，核查点含：证据块在场与全覆盖 / `required=false` 的 rationale 对全部交付单元评估
+- 场景：flow 审查项同步 — Given `SCOPE_ITEM_L1` / `SCOPE_ITEM_L2`；When 读取；Then MUST 含延期绕过核查方向（证据块 / kind / viable 对照原始来源）
+- 场景：盲测矩阵在场 — Given `docs/sillyspec/flows/master-acceptance.md`；When 读取；Then MUST 含 adr-01～07 防漏触发（含 adr-07 Micro 原文重放）+ adr-08～11 边界样本 + aot01～10 防误触发回归声明；每
+- 场景：盲测真实执行（用户审查 P1-4——矩阵文档 ≠ 实测） — Given task-01～06 全部完成；When task-07 执行；Then MUST 以干净上下文子代理、隔离仓、真实 CLI 实跑 21 样本（aot01～10 + adr-01～07 + adr-08～11），每样本落盘四件证据：提
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-05
+最近确认：edf12512
+
+## FR-core-engine-442 轻量道统一前门接入证据块校验
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：轻量道含延期提案被拦（用户实测 P1-2）；轻量道无延期零触及；thin_approved 三态留痕
+依据决策：D-010@v1、D-011@v1
+场景正文：
+- 场景：轻量道含延期提案被拦（用户实测 P1-2） — Given `delivery-proposal.json` items 含 deferred 且无证据块；When `flow start` / `flow approve` / autopilot / 收口任一路径经 `flowBoundaryStructureCheck`；Then violations MUST 含「整体交付架构评估校验失败」前缀的错误明细；`recordThinLaneBoundaryOnApprove` MUST 不写
+- 场景：轻量道无延期零触及 — Given 提案 items 全 in-scope / split-child 且无证据块；When 经 `flowBoundaryStructureCheck`；Then `validateArchitectureAssessment` 返回 ok，violations 零新增，start / approve / autopilo
+- 场景：thin_approved 三态留痕 — Given 轻量道批准含延期提案（证据块合法）；When `recordThinLaneBoundaryOnApprove` 写账本；Then `thin_approved` decision MUST 记 `masterAlternativeShown`（CLI 是否在 approve 输出渲染备选块
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-07
+最近确认：edf12512
+
+## FR-core-engine-443 文档同步
+变更：2026-12-21-master-delivery-boundary-routing
+状态：active
+摘要：file-lifecycle 登记
+依据决策：D-001@v2、D-002@v1
+场景正文：
+- 场景：file-lifecycle 登记 — Given 新字段落盘；When 读取 `docs/sillyspec/file-lifecycle.md`；Then MUST 登记 `architectureAssessment`（`delivery-proposal.json` 顶层可选键，不进 manifest dige
+全文：.sillyspec/changes/archive/2026-12-21-master-delivery-boundary-routing/requirements.md#FR-06
+最近确认：edf12512
+
+## FR-core-engine-444 resolveChangeOwnership 不再在文件级或提交级循环内调用 git：已提交面与工作区面的 hunk 解析改为一次全量 diff -U0 后按文件切分，blob 读取改为批量调用（hash-object --stdin-paths / ls-files -s 全量 / cat-file --batch），对 N 个脏文件的仓库 git 子进程调用次数为常数级而非随 N 线性增长
+变更：2026-12-24-change-ownership-batch-git
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-change-ownership-batch-git/requirements.md#FR-01
+最近确认：f0706a88ecac26e33662c5b36f26a3ccfbeced96
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-change-ownership-batch-git:flow:测试绑定FR-01
+  tests: test/change-ownership-batch.test.mjs「T04：git 调用次数不随脏文件数线性增长」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-change-ownership-batch-git
+  status: active
+
+## FR-core-engine-445 批量化后归属快照的 declarations/commits/files/snapshot/digest/degraded 字段与批量化前对同一仓库态的解析结果一致，既有 test/change-ownership*.test.mjs 与 test/autotick-flow-done-attribution.test.mjs 全部通过且不修改其断言语义
+变更：2026-12-24-change-ownership-batch-git
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-change-ownership-batch-git/requirements.md#FR-02
+最近确认：f0706a88ecac26e33662c5b36f26a3ccfbeced96
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-change-ownership-batch-git:flow:测试绑定FR-02
+  tests: test/change-ownership-batch.test.mjs「T05：批量化快照归属语义与 digest 稳定」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-change-ownership-batch-git
+  status: active
+
+## FR-core-engine-446 新增回归测试：构造含多个脏文件与多个提交的 fixture 仓，断言 git 调用次数不随文件数增长，并断言 hunk 归属结果与逐文件口径逐字节一致
+变更：2026-12-24-change-ownership-batch-git
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-change-ownership-batch-git/requirements.md#FR-03
+最近确认：f0706a88ecac26e33662c5b36f26a3ccfbeced96
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-change-ownership-batch-git:flow:测试绑定FR-03
+  tests: test/change-ownership-batch.test.mjs「T03：hashObjectsBatch 与 lsFilesStageBatch 与逐文件口径一致」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-change-ownership-batch-git
+  status: active
+
+## FR-core-engine-447 对当前共享主仓（100+ 范围外 dirty 文件）实测单次 resolveChangeOwnership 墙钟不超过 2 秒（修复前约 34 秒），实测数据记入 design 执行期事实
+变更：2026-12-24-change-ownership-batch-git
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-change-ownership-batch-git/requirements.md#FR-04
+最近确认：f0706a88ecac26e33662c5b36f26a3ccfbeced96
+
+## FR-core-engine-448 cmdFlowDone 及 flow-preflight 对归属快照的消费口径不变：legacyFallback / degraded / degradedReasons 语义不变，解析失败仍回退 null 走旧口径
+变更：2026-12-24-change-ownership-batch-git
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-change-ownership-batch-git/requirements.md#FR-05
+最近确认：f0706a88ecac26e33662c5b36f26a3ccfbeced96
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-change-ownership-batch-git:flow:测试绑定FR-05
+  tests: test/autotick-flow-done-attribution.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-change-ownership-batch-git
+  status: active
+
+## FR-core-engine-449 完整态异版本的 AGENTS.md 可通过 sillyspec init --refresh-instructions 刷新到当前版本模板：与新模板同名的 ## 节以新模板为准，旧文件中标题不在新模板的 ## 节（仓特定节）必须原样保留并追加在新模板之后，刷新前必须在同目录备份旧文件，刷新后重跑同版本必须幂等不写文件
+变更：2026-12-24-agent-instructions-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-agent-instructions-refresh/requirements.md#FR-01
+最近确认：e1d4c577a351a885a89d3505bed8ba466f7b8866
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-agent-instructions-refresh:flow:测试绑定FR-01
+  tests: test/init-agents-injection.test.mjs「Case 12: --refresh-instructions 完整态异版本 → 同目录备份后合并刷新、重跑同版本幂等不写」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-agent-instructions-refresh
+  status: active
+
+## FR-core-engine-450 不带 --refresh-instructions 的 init 对完整态异版本行为不变（仍不覆盖），但提示文案必须给出 sillyspec init --refresh-instructions 命令而非「删文件重跑」；追加态 / 同版本 / 无标记三态行为零变化，既有 init 测试全部通过且不改断言
+变更：2026-12-24-agent-instructions-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-agent-instructions-refresh/requirements.md#FR-02
+最近确认：e1d4c577a351a885a89d3505bed8ba466f7b8866
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-agent-instructions-refresh:flow:测试绑定FR-02
+  tests: test/init-agents-injection.test.mjs「Case 1: AGENTS.md 无文件 → 写完整模板 + 顶部版本注释」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-agent-instructions-refresh
+  status: active
+
+## FR-core-engine-451 版本落后必须有可发现点：sillyspec doctor 对 AGENTS.md 与 CLAUDE.md 指引版本落后于 CLI 版本报 WARN 并在修复动作给出刷新命令；sillyspec flow start 入口在 AGENTS.md 版本落后时打印且仅打印一行提示，检查异常不得阻断命令
+变更：2026-12-24-agent-instructions-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-agent-instructions-refresh/requirements.md#FR-03
+最近确认：e1d4c577a351a885a89d3505bed8ba466f7b8866
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-agent-instructions-refresh:flow:测试绑定FR-03
+  tests: test/instruction-freshness.test.mjs「T03：instructionFreshnessHint——落后一行文案、当前与缺失为 null」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-agent-instructions-refresh
+  status: active
+
+## FR-core-engine-452 刷新产物以 templates/agents-instruction.md 为准必须含 micro 选道行（「micro / 极简 / 不用写三件文档」与 --micro）；最终验收用两个真实需求自然语言重放（不给执行 Agent 任何 CLI 提示）确认能正确进入 --micro，重放为人工/会话验收不进自动化断言
+变更：2026-12-24-agent-instructions-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-agent-instructions-refresh/requirements.md#FR-04
+最近确认：e1d4c577a351a885a89d3505bed8ba466f7b8866
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-agent-instructions-refresh:flow:测试绑定FR-04
+  tests: test/init-agents-injection.test.mjs「Case 13: 刷新产物含 micro 选道行与 --micro（以当前包模板为准）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-agent-instructions-refresh
+  status: active
+
+## FR-core-engine-453 CLAUDE.md 口径：指针态头版本落后照常刷头版本（既有行为）；旧完整态（无 @AGENTS.md 导入）不自动迁移，doctor 报 WARN 并给迁移指引
+变更：2026-12-24-agent-instructions-refresh
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-agent-instructions-refresh/requirements.md#FR-05
+最近确认：e1d4c577a351a885a89d3505bed8ba466f7b8866
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-agent-instructions-refresh:flow:测试绑定FR-05
+  tests: test/doctor-instruction-freshness.test.mjs「T01：detectInstructionFreshness——落后 WARNING 带修复命令 / 当前 PASSED / 无指引跳过 / legacy-full WARNING」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-agent-instructions-refresh
+  status: active
+
+## FR-core-engine-454 micro 自动升档对测试文件不再一刀切：仅「修改既有测试文件且无弱化信号」不升档；弱化信号 = 用例数净减少、非空 expect/断言行净减少、新增行含 skip/only/todo/xfail 类标记；新增 / 删除 / 重命名测试文件、或 patch 无法按文件切分时仍升档
+变更：2026-12-24-micro-escalation-governance
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-escalation-governance/requirements.md#FR-01
+最近确认：09c12285594038c0d2a189405d793dc8329d660e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-escalation-governance:flow:测试绑定FR-01
+  tests: test/flow-micro-escalation.test.mjs「classifyTestFileEdits：无弱化的既有断言修改不升档；用例净减 / 断言净减 / skip-only-todo-xfail 标记升档；新增 / 删除 / 重命名 / 不可切分保守升档」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-escalation-governance
+  status: active
+
+## FR-core-engine-455 内容信号区分内部实现与对外契约：micro 升档改用独立的收窄信号（仅导出 / 公开声明、入口、权限、不可逆 DDL 与路径原语），非导出的内部函数 / 类型声明不再触发；risk-recheck 等非 micro 消费面所用 DECLARATION_RE 与 PERMISSION_RE 常量与行为零变化
+变更：2026-12-24-micro-escalation-governance
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-escalation-governance/requirements.md#FR-02
+最近确认：09c12285594038c0d2a189405d793dc8329d660e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-escalation-governance:flow:测试绑定FR-02
+  tests: test/risk-recheck.test.mjs「已有文件内声明/入口变化触发 missed，已展开维度不报」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-escalation-governance
+  status: active
+
+## FR-core-engine-456 升档骨架回填 micro_anchor：escalateToV3 生成的 proposal / requirements / design 必须含 micro_anchor 的 title / input / criteria / scope / approach / risk（不再是空模板），design 骨架预置四维节与逐字问题原文，flow verify-drafts 对该骨架的结构检查与批准门同判定
+变更：2026-12-24-micro-escalation-governance
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-escalation-governance/requirements.md#FR-03
+最近确认：09c12285594038c0d2a189405d793dc8329d660e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-escalation-governance:flow:测试绑定FR-03
+  tests: test/flow-micro-escalation.test.mjs「escalateToV3：骨架回填 micro_anchor——proposal/requirements/design 含 title/input/criteria/scope/approach/risk，四维节逐字原文在场，verify-drafts 结构通过」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-escalation-governance
+  status: active
+
+## FR-core-engine-457 既有 micro 协议测试（flow-micro-escalation / flow-micro-protocol / flow-micro-consumers / close-receipt-micro）与 risk-recheck 相关测试全部通过，不改既有断言语义
+变更：2026-12-24-micro-escalation-governance
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-escalation-governance/requirements.md#FR-04
+最近确认：09c12285594038c0d2a189405d793dc8329d660e
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-24-micro-escalation-governance:flow:测试绑定FR-04
+  tests: test/change-ownership-batch.test.mjs「T01：splitUnifiedDiffByFile 全量切分与逐文件 diff 文本等价」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-24-micro-escalation-governance
+  status: active
+
+## FR-core-engine-458 消费仓刷新与自然语言重放验收由用户执行（D-001@v1），本变更不写消费仓
+变更：2026-12-24-micro-escalation-governance
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-24-micro-escalation-governance/requirements.md#FR-05
+最近确认：09c12285594038c0d2a189405d793dc8329d660e

@@ -112,3 +112,4 @@ brainstorm 在 `tier=independent` 规模下除 design.md 等四件套外，还�
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=61aeff11a9ae5f52b3ca9f07a0086c1751eac3ded3dbb9b1d952c92705a947e8 files=1 -->

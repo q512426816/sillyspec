@@ -209,3 +209,131 @@ author: sillyspec-fr-index
 - 场景：归档前复核 — Given r9 变更已归档合入 main（或 r9 分支含 task-53 收口的最新提交）；When 本变更 archive 前 merge main / r9 分支；Then MUST 复核 D-040 / D-041 已在 main（否则停下）；MUST 启用 P0-5（`--check-only` 对 FR-01 场景同报 `sa
 全文：.sillyspec/changes/archive/2026-12-20-master-content-reuse-and-binding-evidence/requirements.md#FR-05
 最近确认：b20bccab
+
+## FR-unmapped-750 黑盒使用与无源码可完成全流程
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：正常消费流程
+依据决策：D-002@v1、D-007@v1、D-011@v1
+场景正文：
+- 场景：正常消费流程 — Given 消费仓只安装 SillySpec 可执行程序、完全拿不到工具源码；When Agent 按正常流程完成一次变更；Then Agent MUST 在不阅读 SillySpec 实现源码的条件下独立完成变更全生命周期，且原有质量与治理能力保持；正常使用读取工具实现源码 MUST 为 0
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-01
+最近确认：fa0d67d7
+
+## FR-unmapped-751 阻断自带解决方案
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：可恢复阻断
+场景正文：
+- 场景：可恢复阻断 — Given CLI 处于阻断态（如评审结果未登记）；When 向 Agent 输出阻断说明；Then 阻断 MUST 以统一结构给出 当前阶段 / 当前任务 / 阻断原因 / 缺失条件 / 下一步 / 完成后 / 是否需要用户决策；下一步与恢复命令 MUST 由
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-02
+最近确认：fa0d67d7
+
+## FR-unmapped-752 每次 CLI 返回都告诉下一步
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：机器可读返回
+场景正文：
+- 场景：机器可读返回 — Given 任意 CLI 命令返回（通过、失败、暂停、恢复、升档、交接）；When 以 `--json` 读取；Then 返回 MUST 包含 status / stage / reason_code / reason / next_actions[] / resume_comma
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-03
+最近确认：fa0d67d7
+
+## FR-unmapped-753 按当前阶段精简输出
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：各形态输出
+场景正文：
+- 场景：各形态输出 — Given 变更属于 Micro / 普通轻量 v3 / Brainstorm / Plan / Execute / Archive / MASTER 任一形态；When 渲染当前步骤输出；Then 输出 MUST 只给该阶段该给的信息；其它详细规则 SHOULD 按需展开而非每次全量塞入。
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-04
+最近确认：fa0d67d7
+
+## FR-unmapped-754 控制业务源码阅读范围
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：源码阅读顺序
+场景正文：
+- 场景：源码阅读顺序 — Given Agent 需要读取业务源码；When 定位目标代码；Then Agent SHOULD 按 任务卡/用户需求 → 模块知识与已有事实 → 相关符号/接口/调用关系 → 目标代码片段 → 必要时扩大 的顺序阅读。
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-05
+最近确认：fa0d67d7
+
+## FR-unmapped-755 消除重复验证
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：证据复用
+依据决策：D-004@v2
+场景正文：
+- 场景：证据复用 — Given 存在已有可信成功验证证据，且代码内容 / 验证命令及运行环境 / 验证输入与覆盖范围 / 依赖均未变化；When 需要再次验证；Then CLI MUST 复用证据直接通过；发生漂移时 MUST 只重跑受影响项；独立全量门 MUST 保留。
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-06
+最近确认：fa0d67d7
+
+## FR-unmapped-756 消除无决策价值的问询
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：无需询问的节点
+场景正文：
+- 场景：无需询问的节点 — Given 已批准任务执行完成 / 已授权归档后 / 既定计划的下一张任务卡 / 已明确授权的下一阶段操作；When 流程推进到下一节点；Then CLI MUST 无需询问用户即可自动继续；真正需要用户决策的节点（需求不明确 / 方案取舍 / 设计审批 / 风险豁免）MUST 保留询问。
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-07
+最近确认：fa0d67d7
+
+## FR-unmapped-757 三层验收与真实派单最终门
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：最终验收；验收题库；工具源码不可见环境
+依据决策：D-005@v1、D-006@v1、D-007@v1
+场景正文：
+- 场景：最终验收 — Given 本专项所有子包交付完成；When 执行最终验收；Then 验收 MUST 按三层执行：自动化测试（功能/兼容/门禁）→ 历史失败场景重放 → 真实自然语言派单（最终体验验收门）；第三层执行 AI MUST 不知道自己正
+- 场景：验收题库 — Given 真实派单验收开始；When 选题执行；Then MUST 使用落盘的 10 组真实验收提示词（Micro 文案 / Micro 小 bug / 轻量变更 / 轻量多文件 / 头脑风暴 / 完整流程 / MAS
+- 场景：工具源码不可见环境 — Given 工具源码不可见验收环境（CLI/业务仓/文档/Skill/命令卡/Git 正常，Agent 不可读 SillySpec 实现源码）；When 重跑全部验收测试；Then 全部测试 MUST 可在该环境完成；Agent 若只能通过读取实现源码继续，则 MUST 判为外部使用契约不完整。
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-08
+最近确认：fa0d67d7
+
+## FR-unmapped-758 验收指标
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：绝对指标；分类型效率指标
+依据决策：D-004@v2、D-008@v1
+场景正文：
+- 场景：绝对指标 — Given 最终验收；When 评估行为；Then MUST 满足：读工具实现源码 0 次、参数试错 0 次、无效重复验证 0 次、无决策价值问询 0 次、已完成任务重复执行 0 次、越权审批/错误归档/遗漏交付
+- 场景：分类型效率指标 — Given 优化前已按同口径采集基线；When 终态复测；Then Micro MUST 达 工具调用 ≤15 次、非业务流程耗时 ≤60 秒、重复上下文读取 0 次、无效 CLI 调用 0 次；普通轻量/完整流程/MASTER
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-09
+最近确认：fa0d67d7
+
+## FR-unmapped-759 优化前后对照与盲测
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：前后对照
+依据决策：D-009@v1
+场景正文：
+- 场景：前后对照 — Given 验收题库冻结；When 执行前后对照；Then MUST 按 冻结题库 → 优化前基线 → 实施 → 自动化回归与历史重放 → 相同环境重派 → 源码不可见验收 → 独立审查 → 达标联合验收/不达标返修 回
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-10
+最近确认：fa0d67d7
+
+## FR-unmapped-760 验收评估工具化
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：会话日志评估报告
+依据决策：D-010@v1
+场景正文：
+- 场景：会话日志评估报告 — Given 输入平台会话导出日志；When 运行评估工具；Then MUST 自动生成《Agent 工作流效率评估报告》：变更类型、全程耗时、用户等待、CLI 执行耗时、工具调用、输入/输出 Token、异常行为、与基线比较、验
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-11
+最近确认：fa0d67d7
+
+## FR-unmapped-761 MASTER 拆分与父包最终验收
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：子包编排
+依据决策：D-001@v2、D-012@v1
+场景正文：
+- 场景：子包编排 — Given 用户 2026-12-24 批准 r2 拆分；When 执行专项；Then MUST 按 5 子包 C1→C2/C3/C4→C5 依赖链（execute 阶段生效）推进；父包 MUST NOT 预选实现方案而是下放 C2 子包 brai
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-12
+最近确认：fa0d67d7
+
+## FR-unmapped-762 范围排除声明
+变更：2026-12-24-agent-workflow-efficiency
+状态：active
+摘要：范围边界
+依据决策：D-003@v1
+场景正文：
+- 场景：范围边界 — Given 本 MASTER 专项；When 评估范围；Then Shell 调用耗时、指引分发缺陷、timeline 统计错误 MUST NOT 纳入本 MASTER，按独立变更处理。
+全文：.sillyspec/changes/archive/2026-12-24-agent-workflow-efficiency/requirements.md#FR-13
+最近确认：fa0d67d7

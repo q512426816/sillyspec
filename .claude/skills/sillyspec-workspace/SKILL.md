@@ -31,3 +31,4 @@ sillyspec workspace status                                                  # �
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=0ed4abda3ce43e4127c4873380c71b856bfe128da6db2ea04529610e3218ada9 files=1 -->

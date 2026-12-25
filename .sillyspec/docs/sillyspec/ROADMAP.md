@@ -4,6 +4,30 @@
 > **状态回写纪律**：每批变更归档后回写本表「状态」列（一行 Edit）；拒绝概念/否决记录一律走变更内 `decisions add`（收口蒸馏进 knowledge），不写死文档。
 > 来源：2026-11-21 mattpocock/skills 四视角调研（生态分发/架构复用/方法论盲维/提示词微设计）。
 
+## Agent 使用效率专项路线（2026-12-24-agent-workflow-efficiency，MASTER 受管）
+
+> 立项形态：MASTER 父包 + 五子包（C1 评估工具/题库/基线 → C2 黑盒契约/阻断恢复 → C3 输出精简 → C4 验证复用 → C5 问询/恢复）；状态列随各子包归档回写（2026-12-25 父包 task-03 登记）。最高验收原则：真实 Agent 自然语言派单实际表现为最终验收依据。
+
+| 期 | 子包 | 立项形态 | 依赖 | 状态 |
+|---|---|---|---|---|
+| 第一批 | C1 `2026-12-24-agent-eval-harness` | 完整流程（MASTER 受管子包，main 仓） | 无 | ✅ 已交付 archived（r1-8753a2c5；集成 89a89b21） |
+| 第二批 | C2 `2026-12-24-agent-blackbox-contract` | 完整流程（MASTER 受管子包，main 仓） | C1 | ✅ 已交付 archived（r1-528e92f8；集成 a17fde11） |
+| 第二批 | C3 `2026-12-24-agent-output-slim` | 完整流程（MASTER 受管子包，main 仓） | C1、C2 | ✅ 已交付 archived（r1-1f07d7bd；集成 d7d797aa） |
+| 第二批 | C4 `2026-12-24-agent-verify-reuse` | 完整流程（MASTER 受管子包，main 仓） | C1、C2 | ✅ 已交付 archived（r1-89aa205a；集成 0e5b40cf） |
+| 第三批 | C5 `2026-12-24-agent-ask-resume` | 完整流程（MASTER 受管子包，main 仓） | C1、C2、C3、C4 | ✅ 已交付 archived（r1-1b69b663；集成 7592ed9d） |
+| 最终 | 父包最终验收 `2026-12-24-agent-workflow-efficiency` | MASTER 父包 | C1–C5 全交付 | ✅ 已归档（merge-to-main fa0d67d7；联验 accepted；第一/二层通过，第三层真实派单门待工具源码不可见环境执行） |
+| 合并后返修 | `2026-12-25-agent-efficiency-review-fix` | 完整流程（独立变更，父包原始 FR 口径） | 父包 merge-to-main fa0d67d7 | ✅ 已归档（apply 到 main 80fe94ec 基线；P0-1 导出适配/无输入不 pass、P0-2 查表分类+项目派生+交叉验证、P0-3 按项复用接入实际执行路径 e2e ABC、P1-1 七形态分栏+实测对照、P1-2 授权谓词三处真实路径；第三层真实派单盲测待安排，不宣称专项最终验收通过） |
+
+## Micro 极简变更三期路线（2026-12-21-micro-flow-protocol，MASTER 受管）
+
+> 立项形态：MASTER 父包 + 三子包（C1/C2 完整流程、C3 轻量评估）；状态列随各子包归档回写（2026-12-23 父包 task-02 登记）。
+
+| 期 | 子包 | 立项形态 | 依赖 | 状态 |
+|---|---|---|---|---|
+| 第一期 | C1 `2026-12-21-micro-spec-core` | 完整流程（MASTER 受管子包，main 仓） | 无 | ✅ 已交付 r4-1eb145bc（集成分支 a5e3290e；r3=验证真实性两 P0 返修 D-042/D-043，r4=冻结补丁路径歧义返修 D-044） |
+| 第二期 | C2 `2026-12-21-micro-sillyhub-card` | 完整流程（跨仓子包 repo: sillyhub，双账治理 D-001@v1） | C1 契约 micro-doc-shape v1 | ✅ 已交付 r2-b1e75f9a（集成分支 7ec6dbb9；r2=真实归档双字段契约返修 D-013，真实夹具 E2E 纪律） |
+| 第三期 | C3 `2026-12-23-micro-sample-eval` | 轻量评估（required:false） | C1 交付后真实样本积累 | ⏸ 待样本（n=0 条件性报告已出，默认选道保留；不阻塞父包） |
+
 ## mattpocock/skills 吸收路线
 
 总判断：纪律拓扑两家同构（需求拷问→spec→任务图→TDD→审查→交接），差距在我们 prompt 数据源面的文本工程质量——吸收其文本工程纪律，不动机器护栏内核。**全量照搬流程形态已否决**：见 knowledge 决策 D-001（变更 2026-11-22-roadmap-loop-closure，八条不抄理由在决策正文）。
@@ -39,6 +63,8 @@
 | 推荐依据锚（决策问推荐必附一手锚，无依据降级开放问）——brainstorm 分型协议增量 | Q1 无依据推荐被用户识破实证 | 已落：随 2026-11-22-recommend-anchor-recorrect 织入 brainstorm 分型协议 |
 | 评审任务书双轴分报（Standards/Spec 并行不合并不重排） | 双轴评审抓到 2 硬违规+1 缺口且各归其位 | 评审任务书模板吸收（轻量）——⬜ 未开工 |
 | ~~A1 提取器路径锚定~~ ✅ 已交付（2026-11-22-recommend-anchor-recorrect：sanitizeDemoPath+main-guard，产物环境无关） | 票 04/05 各撞一次路径噪音 | 已落：mechanical 修复 |
+| **stage-review `--refresh-hash` 语义门缺口**（2026-12-20 T5 四轮用户复核实证）：主文档实质性修订（写入原子性 / 裁决规则 / 失败恢复语义）后，`register-stage-review --refresh-hash` 机械把旧 review 结论绑定到新 hash，gate 放行且审查正文仍停留在旧版口径（design/plan 两份 review 均出现「哈希匹配 ✅ / 正文覆盖新版 ❌」） | 用户直接读 review.json 对账：docHash 匹配但正文仍认可已被取代的「每 op 写一次」 | 轻量变更：①refresh 时按 diff 信号判级——design「总体方案 / 接口定义」节或 decisions 版本升版（supersedes 新增）命中即要求显式复审，否则 reviewerNotes 自动追加「机械对齐·语义未复审」并在 gate 输出 ⚠️；②reviewScope 增 `staleAgainst: [D-xxx@vN]` 让 coveredItems 与当前决策版本对账，版本不匹配降为 cannot_verify 级警示 |
+| **findDuplicateGlobalIds 引用扫描按组重扫（3.8s / 平台仓 126 组）**（2026-12-21 T5 Wave 3 复核 gap）：每重复组调一次 scanGlobalIdRefs 全目录重扫（≈30ms×126），doctor / CI validate 每次承担 | 复核 V6 度量实测 3.8s | 轻量变更：一次遍历按号集合批量扫描（行内 token 抽取 + Set 成员判定）→ ~30ms；scanGlobalIdRefs 单号 API 保留为批量函数的单元素特例 |
 
 ### 明确不抄清单
 

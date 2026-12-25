@@ -114,3 +114,4 @@ sillyspec run quick --files src/phone.ts,src/phone.test.ts
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=e446fd1822e5ee7bf23ed15948812853e697b648fac80a9418e2b545ad826155 files=1 -->

@@ -172,3 +172,143 @@ supersedes：D-005@v1
 理由：①renderExample 的 # knowledge: 段补 # mint_scheme: numeric 示例行（含 knowledge 首段 + mint_scheme 末段 token），config-schema 套件回绿；②detectMergeDriverRegistered 对「未启用知识库面」的仓（无 .sillyspec/knowledge、无 merge=sillyspec-* 规则、无 merge.sillyspec-*.driver 配置三者皆无）跳过不告警（pass:true, skipped:true），有知识库面或已有任一配置/规则才做三查并给 setup 指引——保护全新/临时仓 doctor exit 0 契约；merge-driver-install 测试医生用例补建 .sillyspec/knowledge 并加 fresh git 仓 skip 断言；③file-lifecycle.md 正文补「知识库多机协作文件与子命令」节（.gitattributes / merge driver 退出码 / doctor 三查 / mint_scheme / 三新子命令）。
 故障面：已有 .sillyspec/knowledge 但从未运行 setup 的仓仍报 WARNING（预期——正是需 setup 指引的目标仓）；全员未装且无 knowledge 的仓 doctor 保持退出 0（原契约）
 退役判据：若 doctor 退出码契约改为 warning 也退 1（全仓级变更），本跳过口径重审
+
+## D-cli-entry-083@v1 统一验证计划——三源共用执行器与证据模型，显式不被 skip 覆盖
+状态：implemented
+变更：2026-12-21-micro-flow-protocol
+原编号：D-003@v1
+锚点：NEW:src/verify-plan.js
+最近确认：8ca89649
+理由：用户裁决：三源——动态测试推断（既有）+ `local.yaml` 开放式命名 `checks` + 零配置临时验证项（`flow done --verify "<cmd>"`）——共用执行器与证据模型，CLI 统一解析/合并去重/绑定/执行/核验并产结构化收据；显式验证不得被 skip 策略覆盖；强制验证（命令不可解析/不可执行）不得静默降级为 skipped，直接阻断；micro / v3 / 完整变更均可复用；禁止内置语言、框架及具体项目映射。
+故障面：三源重复执行同一命令——按规范化命令串去重；临时项命令注入风险——执行走 shell 字符串并记录原文，责任在显式声明者
+退役判据：无
+
+## D-setup-010@v1 消费仓指引刷新由用户/平台会话执行，本会话仅用副本 dry-run
+状态：implemented
+变更：2026-12-24-agent-instructions-refresh
+原编号：D-001@v1
+锚点：.sillyspec/changes/2026-12-24-agent-instructions-refresh/design.md
+最近确认：e1d4c577a351a885a89d3505bed8ba466f7b8866
+理由：留给用户/平台会话在消费仓执行 sillyspec init --refresh-instructions --no-skills；本变更只用消费仓文件副本在临时目录做 dry-run 验证，不写消费仓。自然语言重放验收在刷新后由用户另起会话执行。
+
+## D-setup-011@v1 退役受管产物默认只报告，显式 --prune-retired 才备份后删除
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-006@v1
+锚点：src/instruction-assets.js:detectRetired（NEW）
+最近确认：b7f1336e
+理由：用户确认（2026-12-24 收尾一轮）：默认刷新零删除，只在输出与 doctor 维度列出退役清单；加 `--prune-retired` 时先整目录/文件备份到同目录 `.bak-v<ts>-<pid>` 再删除。
+故障面：用户忘记二次 prune → 退役产物长期留仓（输出清单持续提醒，可接受）
+
+## D-setup-012@v1 消费仓刷新后不提交，只回传 diff 面
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-007@v1
+锚点：.sillyspec/changes/2026-12-24-instruction-capability-sync/design.md:Phase 6
+最近确认：b7f1336e
+理由：用户确认（2026-12-24 收尾一轮 Q2）：只刷新不提交；回传 `git status` / diff 摘要，由用户决定何时按该仓规范提交。
+
+## D-setup-013@v1 采用方案 A——受管资产清单驱动刷新引擎
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-008@v1
+锚点：src/instruction-assets.js:listInstructionAssets（NEW）
+最近确认：b7f1336e
+理由：用户选定方案 A（2026-12-24 brainstorm Step 4）：新叶模块 `src/instruction-assets.js` 枚举包内全部受管资产（readdirSync `templates/`、`.claude/skills/sillyspec-*`、`assets/command-cards/`，不硬编码项目/语言）→ 统一清单；writer 策略表四种（instruction 节级合并 / pointer 迁移 / skill 目录尾锚行三态 / card 锚行三态）；`init` 复制、`--refresh-instructions`、freshness、doctor 四处消费同一清单。理由：C10「未来升级持续生效」是用户重点，加 skill/卡零代码进清单；本仓 `src/command-registry.js` 注册表模式是先例；B 的 sha 三态泛化被 skill-writer 吸收为实现细节。
+
+## D-setup-014@v2 skills 锚行聚合 sha 覆盖目录全部 .md、复制时剥源锚、force 沿用 --force-cards
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-001@v2
+锚点：src/instruction-assets.js:skillTreeSha（NEW）
+最近确认：b7f1336e
+理由：修订为：① 聚合 sha——剥离源 SKILL.md 既有尾锚后，对目录内全部 `.md`（含 references/，相对路径排序、CRLF 归一）计算 sha256，锚行 `<!-- sillyspec-skill: v<ver> sha256=<聚合> files=<n> -->` 仍只落 SKILL.md 尾；② 复制前剥源锚再计算，源是否带锚均可；③ force 沿用既有 `--force-cards`（`src/index.js:390-392`），语义扩展为同时作用手改 skill，不新增 `--force-skills`；④ **有锚即算聚合 sha，锚版本号只作提示、不作保护判定**（增量复审新增 P1 修正：若「锚版本≠当前直接覆盖不算 sha」，跨版本手改会被静默覆盖，与 G3 冲突保护相抵）——sha==锚记录 → 完好，按与新资产是否相同决定 no-op / 更新；sha≠锚记录 → 手改，无论版本是否变化跳过警告。「只比版本」的浅档仅限只读钩子。
+supersedes：D-001@v1
+故障面：聚合 sha 要读目录内全部文件——深档开销随文件数线性增长，浅档只比版本短路
+退役判据：同 D-001@v1
+
+## D-setup-015@v2 指针态判定收紧为独占行 @AGENTS.md；同名节内手改丢失显性化为接受风险
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-003@v2
+锚点：src/instruction-assets.js:syncPointer（NEW）
+最近确认：b7f1336e
+理由：修订为：① 指针态判定用多行模式 `^\s*@AGENTS\.md\s*$`（独占行）；② 同名节以新模板为准、节内手改丢失——显式接受（R-09）：不做逐行 diff 合并（无旧版模板基线可对照，合并不确定性强于替换），备份兜底 + 摘要逐个列出被替换节名提示核对备份。迁移路径（备份 → 指针头 + `@AGENTS.md` + 仓特定节）不变。
+supersedes：D-003@v1
+故障面：独占行判定对「`@AGENTS.md` 后带行内注释」的指针文件不识别（现有 `fullPointer` 生成形态为独占行，不受影响）
+退役判据：同 D-003@v1
+
+## D-setup-016@v1 source==target 守卫 + .bak-v 统一排除规则
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-011@v1
+锚点：src/instruction-assets.js:BAK_EXCLUDE_RE（NEW）
+最近确认：b7f1336e
+理由：① skill writer 先判 `resolve(sourceDir) === resolve(targetDir)` → no-op（action kept，detail source==target），不备份不写锚——现状 `copyDirSync` 同路径读写字节不变仅动 mtime，新行为更干净；② 新增 `BAK_EXCLUDE_RE = /\.bak-v/`，清单枚举、目标目录三态扫描、退役检测三处统一跳过；prune 备份名沿用 `.bak-v` 形态，下轮即被排除，链一轮收敛。
+故障面：用户自建目录名恰含 `.bak-v` 会被静默跳过（命名空间内概率极低，接受）
+退役判据：备份改为集中目录（如 .sillyspec/.runtime/backups/）后前缀冲突自然消失，排除规则可删
+
+## D-cli-entry-099@v1 全局钩子——挂点在 dir 锚定后、outFileRedirect 激活时静默、谓词含 unanchored、浅/深两档
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-012@v1
+锚点：src/index.js:main（钩子挂点）
+最近确认：b7f1336e
+理由：① 挂点后移至 `dir` 完成 `resolveEffectiveDir` + worktree 锚定之后、命令分发之前；② `outFileRedirect` 非空时整体静默并跳过检查；③ `outdated` 谓词 = 任一入口 `outdated ∪ unanchored ∪ legacy-full`（`modified` 归 doctor 不提示）；④ 两档深度：浅档只比锚版本（每 skill 读 1 文件）供钩子，深档版本相同时算聚合 sha 供 refresh / doctor。
+故障面：`--out-file` 模式下指引过期完全无提示（接受：该模式归平台机器消费，人读路径仍提示）
+退役判据：平台 spawn 侧自动刷新指引后钩子可降级为 doctor 维度
+
+## D-setup-017@v1 fixture 的 zcode 退役件以非点目录 zcode/ 存放，测试 setup 复制为 .zcode/
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-013@v1
+锚点：test/fixtures/instruction-legacy-consumer/zcode/skills/sillyspec-verify/SKILL.md
+最近确认：b7f1336e
+理由：我的判断：fixture 内以非点目录 `test/fixtures/instruction-legacy-consumer/zcode/` 存放两件（`skills/sillyspec-verify/SKILL.md`、`commands/sillyspec/run-verify.md`），测试 setup 把 `zcode/` 复制到临时目录并重命名为 `.zcode/`；不改 `.gitignore`（加 `!test/fixtures/**/.zcode/` 否定规则影响全局 ignore 面，且 .gitignore 不在任一 task allowed_paths）。`.claude/` 与 `.codex/` 未被忽略，fixture 保持真实落点名。
+故障面：fixture 结构与真实落点名不一致（zcode vs .zcode）——测试 setup 一行重命名消除，fixture README 级注释说明
+退役判据：本仓 .gitignore 对 test/fixtures 下点目录放开否定规则后可改回真实落点名
+
+## D-setup-018@v1 init.js skillToolDirs 源级钉随单源迁移重锚到 INSTRUCTION_TARGETS（契约搬迁重锚，非改测试通过）
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-014@v1
+锚点：test/init-zcode-skills.test.mjs:38
+最近确认：b7f1336e
+理由：我的判断：不违反——被改的是非测试逻辑的设计决策（单源迁移，D-008@v1 已审查通过），钉的意图「zcode → .zcode/skills 落点不丢（坑 init-skills-sync-no-zcode）」不变，只是锚点位置随契约搬迁：重锚为 import INSTRUCTION_TARGETS 断言 zcode 映射在场 + 反向钉「init.js 不再硬编码落点表」（防双写回潮）。copyDirSync 钉（同文件 ④ 前半）按计划零变化。
+
+## D-setup-019@v1 skill 覆盖更新前清理目标中不在源的受管 .md（残留边界）
+状态：implemented
+变更：2026-12-24-instruction-capability-sync
+原编号：D-015@v1
+锚点：src/instruction-assets.js:pruneStaleManagedFiles
+最近确认：b7f1336e
+理由：我的判断：收口修复——所有覆盖写入路径（written / backup-and-replaced / updated / force）在 copyDir 后调 pruneStaleManagedFiles(sourceDir, targetDir)：删除目标目录中相对路径不在源清单的受管 .md，非 .md 用户文件零触碰，失败留痕不抛；writeAnchoredSkill 改为锚 sha 与 files 均取目标目录实算（锚永远记录目标实际状态，自洽）。
+故障面：用户在受管 skill 目录内自建的 .md 文件（路径不在源清单）会被当残留删除——受管命名空间内接受（与 D-002 同口径）
+退役判据：skill 目录改为整体原子交换（rename 新目录替换）后显式清理不再需要
+
+## D-setup-020@v1 2026-12-24-micro-agent-experience——本变更只动 AI 与 micro 的交互面，不动 micro 治理语义（归属判定/越界升档/验证执行/冻结归档全零变化）。
+状态：implemented
+变更：2026-12-24-micro-agent-experience
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-24-micro-agent-experience/design.md
+文件：assets/command-cards/flow.md, src/flow.js, templates/agents-instruction.md, test/flow-done-terminal.test.mjs, test/flow-help-flag.test.mjs, test/flow-micro-protocol.test.mjs
+最近确认：5b82028fa15007d203530c28c52d490c46571c39
+理由：本变更只动 AI 与 micro 的交互面，不动 micro 治理语义（归属判定/越界升档/验证执行/冻结归档全零变化）。两条线： ① **参数与提示可见性修复**（FR-02/03/04/08）：`FLOW_SUBCOMMAND_USAGE`（src/flow.js:5697）补齐实际消费面——start/done 行列全 `--verify`/`--check`/`--scope`；`flow done` 接 `--check` 进统一验证计划（原被 KNOWN_FLOW_FLAGS 放行后静默丢弃，6145 只传 verifyCmds）；恢复简报分支（1433-1527）把 `--verify`/`--check` 写入 `micro_anchor.checks` 并回显（原静默丢弃——AI 跑 `flow start --verify` 必然空转）；「验证不充分/显式验证项不可解析」阻断提示（2819/2906/2807）改为带变更名的完整可执行命令（对齐 dirty-gap 提示 2846 的「现成命令复制即用」既有形态）；验证计划不可执行判定（2818）不再先行 exit——与 dirty 预检同轮收集后一并渲染。test/flow-help-flag 消费面提取器补 `getAllFlags` 盲区（`--verify`/`--check` 正由它消费，正则只扫 getFlag/hasFlag 导致断言绿而漂移漏网）。 ② **micro 专属收口通道**（FR-01/05/06/07）：flow start 输出数组（1844-1944）按 mode micro 分岔——抽 `renderMicroStartLines` 纯函数，只渲染 micro 专属指引（身份行/tasks.md 路径/干活三步/`flow done --verify` 与 `--scope` 用法/「正式验证只由 flow done 执行一次，开发期自测不必预跑同款命令」），普通轻量仪式（spec 断点①/design 五节红线/接口契约格式/三断点纪律/task tick 纪律/评审定档）整块不渲染；知识摘要与能力事实行保留（防重复检索）。`flow done --scope` 补充交付范围：写入 `micro_anchor.scope` + `scope_supplement` 审计（原值/新值/by/at/channel=done-flag）+ 同步重锚 `spec_baseline`，不清空 `spec_approved`（用户裁决 2026-12-24：scope 是交付面声明非需求承诺，tasks.md 需求面未动；越界升档仍按「实际交付 vs 补充后 scope」判定，保护面不丢）；dirty 阻断且存在归属可信候选（当前仓提交信息带变更名的文件面）时以 `--scope` 现成命令为第一出路，`--accept-dirty-gap` 降为「确认无关才用」（原「快速通道默认选①」文案正是 64 文件被误签收的直接诱因）；归档断点行（5271）按条件渲染——micro 且已授权（approval.channel 为 user-instruction 或 autopilot）时不渲染 AskUserQuestion 问询指令，蒸馏面指引补现成 git 命令。 验证重复（实测报告 P1-1）不做证据复用机制：AI 手工跑的输出不可信、不得入证据链；正解是输出指引明确「正式验证只由 `flow done --verify` 执行一次」+ 阻断轮零实测已由预检前移（D-cli-entry-109）保证。
+
+## D-setup-021@v2 黑盒使用原则落点（修订：命令卡只改 status.md，不新增卡）
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-007@v2
+锚点：templates/agents-instruction.md:1
+最近确认：17dae4cb
+理由：以 design 为准：不新增命令卡，`assets/command-cards/status.md` 扩 next 行、阻断尾块说明与黑盒原则句（Grill B 开放发现 a）。其余落点（agents-instruction 模板 / run/prompt.js 铁律 / 三个 SKILL.md）不变。
+supersedes：D-007@v1
+
+## D-setup-022@v1 2026-12-25-routing-auth-flag-guard——实测会话（pzdj，2026-12-25 04:11 UTC）中 agent 同时传 `--route-basis` 与 `--authorized "帮我编写
+状态：implemented
+变更：2026-12-25-routing-auth-flag-guard
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-25-routing-auth-flag-guard/design.md
+文件：.claude/skills/sillyspec-flow/SKILL.md, AGENTS.md, CLAUDE.md, assets/command-cards/flow.md, docs/sillyspec/agent-profile-intelligent-routing.md, src/flow.js, src/instruction-freshness.js, templates/agents-instruction.md, test/intelligent-routing.test.mjs
+最近确认：26a480eab5182c0ea04d30915c1dd52f430150f2
+理由：实测会话（pzdj，2026-12-25 04:11 UTC）中 agent 同时传 `--route-basis` 与 `--authorized "帮我编写一个 readme.md"`，flow-state 记成 `decided_by: user` / `authorization: user-instruction` 并零点击 `spec_approved=true`，违反 D-003（禁止把自动选道伪装成用户原话授权）与 D-008（auto 选 micro 不写 user-instruction、仍须 flow approve 单击确认）。根因是平台档案「三、micro 极简变更」段立项示例仍写 `--authorized "<用户原话摘要>"`，与「一、定级与选道」新规则冲突。 修法两处： ① CLI 加固（src/flow.js `cmdFlowStart`）：`--authorized` 与 `--route-basis`（或 `--route-by auto`）互斥——同时携带 exit 2 拒绝并给出双路径提示；`--authorized` 引文不含 micro 授权信号（`hasMicroSignal`：极简变更 / 走 micro / 不用写三件文档）时输出告警（不阻断，避免误伤合法表述）；`src/instruction-freshness.js` 导出 `hasMicroSignal` 供复用。 ② 文案修正：`docs/sillyspec/agent-profile-intelligent-routing.md` 增加「三、micro 极简变更」立项段替换文案（区分用户显式授权 `--authorized` 与自动选道 `--route-basis` + flow approve 两条路径，注明互斥）；仓内规则载体（AGENTS/CLAUDE/模板/skill/命令卡）补「--authorized 与 --route-basis 互斥」一句。生产库档案第三节按该文案更新并新建会话验证（ops 动作，不在本仓交付面）。

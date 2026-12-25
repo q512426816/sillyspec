@@ -154,3 +154,4 @@ plan 完成后（plan.md 通过 execute 契约校验），运行 `sillyspec run 
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=68bf2a15e5cac68acd43200f7d52d111a4034cde8768042880593a9ba957c814 files=1 -->

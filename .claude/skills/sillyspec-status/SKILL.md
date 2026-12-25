@@ -52,3 +52,4 @@ sillyspec progress check                       # 状态一致性检查
 
 ## 用户指令
 $ARGUMENTS
+<!-- sillyspec-skill: v4.0.1 sha256=9e699a78396bba089f531618a4eab6c2f79688782467dc5828f5075bfa96807f files=1 -->

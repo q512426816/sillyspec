@@ -1,12 +1,12 @@
 ---
 author: qinyi
 created_at: 2026-06-01T09:05:00+08:00
-updated_at: 2026-09-27T18:10:00+08:00
+updated_at: 2026-12-24T00:00:00+08:00
 ---
 
 # setup
-> 最后更新：2026-09-220
-> 最近变更：ql-20260920-010-7a19（config-schema test_strategy desc 缺省语义更新——配了 modules: 块 → 缺省 module[v3.29.3 起收窄]，未配 → 缺省全量；无新键纯 note）/ 2026-09-19-span-risk-pattern-migration（config-schema ceremony 段 note 补 span 轴输入源表述——项目声明 _module-map.yaml 顶层 span_risk 段、无声明项目该维关闭不回退内置表；纯 note 同步无新 local 键）/ 2026-09-14-change-ownership-guards（config-schema 登记 live 键 change-ownership.heartbeat_minutes + local.yaml.example 注释段——所有者活跃心跳窗，reader=src/progress/change-registry.js 心跳窗解析）/ 2026-08-30 AGENTS.md 单源改造（init 指引注入：AGENTS.md 承载完整模板、CLAUDE.md 退化为 @AGENTS.md 指针，codex 与 claude 共用注入器）/ 2026-08-23-adopt-harness-practices（test_strategy 枚举扩 skip/evidence-auto + 新 live 键 decisions.behind_threshold）/ 2026-08-16-scan-docs-reconcile（config-schema/local-detect 补录归属；migrate.js 归属已划 migration 卡）
+> 最后更新：2026-12-24
+> 最近变更：2026-12-24-instruction-capability-sync（受管指引入口清单 `src/instruction-assets.js` 单源：`listInstructionAssets` 动态枚举 AGENTS.md 模板 / CLAUDE.md 指针 / `sillyspec-*` skills / 命令卡，`INSTRUCTION_TARGETS` 落点映射单源；四 writer 三态——skills 尾锚 `sillyspec-skill` 聚合 sha、CLAUDE.md 旧完整态迁移为指针 + 仓特定节、AGENTS.md 复用 4b-refresh、命令卡复用既有锚；退役检测在场即扫 + `--prune-retired` 备份后删；init 全量路径 skills 改手改保护（`--force-cards` 覆盖）；`--refresh-instructions` 扩为全入口；`.bak-v` 备份统一排除）/ ql-20260920-010-7a19（config-schema test_strategy desc 缺省语义更新——配了 modules: 块 → 缺省 module[v3.29.3 起收窄]，未配 → 缺省全量；无新键纯 note）/ 2026-09-19-span-risk-pattern-migration（config-schema ceremony 段 note 补 span 轴输入源表述——项目声明 _module-map.yaml 顶层 span_risk 段、无声明项目该维关闭不回退内置表；纯 note 同步无新 local 键）/ 2026-09-14-change-ownership-guards（config-schema 登记 live 键 change-ownership.heartbeat_minutes + local.yaml.example 注释段——所有者活跃心跳窗，reader=src/progress/change-registry.js 心跳窗解析）/ 2026-08-30 AGENTS.md 单源改造（init 指引注入：AGENTS.md 承载完整模板、CLAUDE.md 退化为 @AGENTS.md 指针，codex 与 claude 共用注入器）/ 2026-08-23-adopt-harness-practices（test_strategy 枚举扩 skip/evidence-auto + 新 live 键 decisions.behind_threshold）/ 2026-08-16-scan-docs-reconcile（config-schema/local-detect 补录归属；migrate.js 归属已划 migration 卡）
 > R7 注记：2026-09-22-r7-protocol-surgery（config-schema 新增 flow 段三键：flow.mode thin|legacy / flow.edit_ratio_threshold / flow.edit_ratio_enforcement；local.yaml.example 同步）
 > burst 注记：2026-09-22-stage-burst-fold（flow.mode desc 缺省语义更新：legacy（缺省——翻回，flow 族实验通道）/thin 显式开启薄跑道；无新键纯 desc 同步）
 > 模块路径：src/init.js, src/setup.js, src/config-schema.js, src/local-detect.js（migrate.js 归 migration 卡）
@@ -41,7 +41,18 @@ setup 模块由三个文件组成，分别处理 SillySpec 生命周期的不同
 | `getVersion()` | 从 package.json 读取 SillySpec 版本号 | — |
 | `cmdInit(projectDir, options?)` | 初始化项目 — 创建目录结构、安装 skills | `projectDir, {tools?, subprojects?}` |
 | `injectAgentsInstructions(projectDir)` | AGENTS.md 注入完整指引（版本感知幂等 + 旧段迁移），claude/codex 共用 | `projectDir` |
-| `injectClaudePointer(projectDir)` | CLAUDE.md 写 `@AGENTS.md` 导入指针（薄文件） | `projectDir` |
+| `injectClaudePointer(projectDir)` | CLAUDE.md 写 `@AGENTS.md` 导入指针（薄文件；指针态按独占行 `@AGENTS.md` 判定） | `projectDir` |
+
+### src/instruction-assets.js（2026-12-24-instruction-capability-sync，Layer 0 叶模块）
+| 函数/常量 | 说明 | 参数 |
+|-----------|------|------|
+| `INSTRUCTION_TARGETS` | 工具 → 落点目录映射单源（skill：claude/codex/openclaw/opencode/zcode；card：zcode/claude）——init.js 与 command-cards.js 从此 import | — |
+| `listInstructionAssets({ packageRoot? })` | readdirSync 动态枚举包内四类受管资产，跳过 `.bak-v` | `packageRoot` 缺省包根 |
+| `skillTreeSha(dir)` | skill 目录聚合 sha（剥 SKILL.md 尾锚、目录全部 .md、相对路径排序、CRLF 归一） | `dir` |
+| `syncSkill({ projectDir, tool, asset, version, force, copyDir })` | skills 三态 writer（source==target 零写 / 无锚整目录备份后覆盖 / 有锚即算 sha：手改跳过、完好更新或 no-op） | `copyDir` 注入（init.js 的 copyDirSync） |
+| `syncPointer({ projectDir, version, refresh, templatePath })` | CLAUDE.md：写指针 / 追加受管块 / 刷版本号 / legacy-full 备份后迁移 | — |
+| `detectRetired({ projectDir })` / `pruneRetiredItem(path)` | 退役检测（落点在场即扫）/ 备份后删除（失败留痕不抛） | — |
+| `refreshInstructionAssets({...})` | 刷新引擎：遍历清单调 writer → 退役检测 → 可选 prune；AGENTS.md 与命令卡经注入函数复用既有实现 | `tools, pruneRetired, noSkills, force, copyDir, injectAgents, injectCommandCards` |
 
 ### src/setup.js
 | 函数/常量 | 说明 | 参数 |

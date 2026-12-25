@@ -380,3 +380,12 @@ supersedes：D-007@v1
 理由：用户发现（P1-4）。裁决：新增 task-07 独立执行卡（W4，depends task-01～06）：aot01～10 防误触发回归 + adr-01～07 防漏触发 + adr-08～11 边界 = 21 样本，干净上下文子代理、不暗示预期选道；每样本落盘证据（提案 / 账本 / 挂起输出 / **确认卡原文——Agent 实际渲染的 AskUserQuestion 问题与选项全文**）；失败样本与环境中断样本单独登记；不得以矩阵文档代替实测。adr-07 Micro 原文重放必须看到真实确认卡内容。AC-05 从「矩阵在场」扩为「21 样本实测结果表在场」。产品提醒（D-002 信息展示型交互自然度）由此卡承接验证。
 故障面：21 样本子代理派发成本与墙钟——execute 期按 Wave 4 单独编排，允许分批；aborted 不计失败但须重跑到有结论
 退役判据：无
+
+## D-setup-021@v2 黑盒使用原则落点（修订：命令卡只改 status.md，不新增卡）
+状态：implemented
+变更：2026-12-24-agent-blackbox-contract
+原编号：D-007@v2
+锚点：templates/agents-instruction.md:1
+最近确认：17dae4cb
+理由：以 design 为准：不新增命令卡，`assets/command-cards/status.md` 扩 next 行、阻断尾块说明与黑盒原则句（Grill B 开放发现 a）。其余落点（agents-instruction 模板 / run/prompt.js 铁律 / 三个 SKILL.md）不变。
+supersedes：D-007@v1

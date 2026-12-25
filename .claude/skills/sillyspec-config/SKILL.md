@@ -70,3 +70,4 @@ description: 用于 SillySpec local.yaml 配置引导。适合用户说"配置�
 - 禁止写 `.sillyspec/` 之外的 local.yaml（hook 拦截）；项目根没有这个文件。
 - 禁止把 token 写进 local.yaml.example 或任何可提交文件（真实 local.yaml 是 gitignored）。
 - known_failures 豁免键不用手改 yaml：`sillyspec config known-failures add|remove`（行级手术保注释）。
+<!-- sillyspec-skill: v4.0.1 sha256=858e50b4b4648c1597f5f845e97ff40ba42b75b11e304c359de61d15074aab8f files=1 -->
