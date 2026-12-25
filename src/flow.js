@@ -2350,7 +2350,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           try {
             const stA = readFlowState(archivedDir)
             const ownP = join(archivedDir, 'master-ownership.json')
-            if (!(stA && stA.skip_apply === true && existsSync(ownP))) return false
+            if (!(stA && stA.skip_apply === true && existsSync(ownP))) return 'na'
             const ownRec = JSON.parse(readFileSync(ownP, 'utf8'))
             let roundOk = Boolean(ownRec && ownRec.roundState === 'cancelled')
             if (ownRec && ownRec.roundState === 'delivered' && ownRec.deliveryRoundId) {
@@ -2360,17 +2360,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
               if (roundOk) console.log(`♻️ 已补做 --skip-apply 轮次冻结：${ownRec.childId} ${ownRec.deliveryRoundId} → roundState=cancelled`)
               else console.warn(`⚠️ --skip-apply 轮次冻结恢复失败（${c.code || 'cancel_failed'}）：${c.error || ''}`)
             }
-            if (!roundOk) return false
+            if (!roundOk) return 'failed'
             writeFlowState(archivedDir, { substeps: { archive: 'done', events: 'done' } })
             // 暂存一致性（评审 P2：与 pend 终裁恢复同口径）——repo 模式补暂存归档目录，platform/never 短路
             try {
               const { archiveNarrowedGitAdd } = await import('./run/complete-handlers.js')
               archiveNarrowedGitAdd({ cwd, specBase, destDir: archivedDir, destName: change, extraDocs: null, docTracking: readDocTrackingFromRepo(cwd).value })
             } catch (e) { console.warn(`⚠️ 恢复后归档目录重暂存失败（不阻断，提交前手动 git add 归档目录）: ${(e && e.message) || e}`) }
-            return true
+            return 'ok'
           } catch (e) {
             console.warn(`⚠️ --skip-apply 恢复补做异常：${(e && e.message) || e}`)
-            return false
+            return 'failed'
           }
         }
         // 可恢复终裁态（八次复核返修）：搬迁已完成但评审证据终裁失败阻断退出——归档目录
@@ -2388,7 +2388,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             confirmedReviewEvidence: pend.evidence,
             resumeFinalize: true,
           })
-          writeFlowState(archivedDir, { substeps: { archive: 'done', events: 'done' } })
+          // 2026-12-25-thin-managed-skip-apply（三轮评审 P1）：恢复返回值必须消费——cancel 失败时
+          // **不得**先写 done 再 exit 0（否则 ownership 仍 delivered → round_delivery_missing 永久化，
+          // 且重入命中 allDone 分支不再补做）。fail-closed exit 1 显式提示人工处置。
+          const srecPend = await recoverSkipApplyRound()
+          if (srecPend === 'failed') {
+            console.error(`❌ 归档终裁恢复后 --skip-apply 轮次冻结失败（roundState 仍 delivered 会毒化父包联验/合并门）——未标 archive/events done，fail-closed 中止；人工处置后重跑 flow done`)
+            process.exit(1)
+          }
+          if (srecPend !== 'ok') writeFlowState(archivedDir, { substeps: { archive: 'done', events: 'done' } })
           // 暂存一致性（九次复核返修 P1-2）：runArchiveChain 内的窄化暂存发生在补标之前，
           // 暂存区 flow-state 停在「待终裁」版本（工作区 AM）——repo 模式下按同口径重新
           // 暂存归档目录，保证最终暂存内容与完成状态一致；platform/never 语义不变（短路）。
@@ -2396,13 +2404,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             const { archiveNarrowedGitAdd } = await import('./run/complete-handlers.js')
             archiveNarrowedGitAdd({ cwd, specBase, destDir: archivedDir, destName: change, extraDocs: null, docTracking: readDocTrackingFromRepo(cwd).value })
           } catch (e) { console.warn(`⚠️ 恢复后归档目录重暂存失败（不阻断，提交前手动 git add 归档目录）: ${(e && e.message) || e}`) }
-          await recoverSkipApplyRound()
           console.log(`✅ 归档终裁恢复完成：归档证据已从可信快照确认并以精确 pathspec 暂存——核对后提交归档目录（chore(archive): ${change} 归档留档）`)
           process.exit(0)
         }
-        if (await recoverSkipApplyRound()) {
+        const srec = await recoverSkipApplyRound()
+        if (srec === 'ok') {
           console.log(`✅ 归档恢复完成（--skip-apply）：${archivedDir} 轮次已冻结 + 子步补标 done——以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）`)
           process.exit(0)
+        }
+        if (srec === 'failed') {
+          console.error(`❌ --skip-apply 恢复轮次冻结失败（roundState 仍 delivered，已签发未交付轮次将毒化父包联验/合并门）——fail-closed 中止（未标子步 done）；人工处置后重跑，勿手改 ownership`)
+          process.exit(1)
         }
         console.error(`   ℹ️ 归档目录 ${archivedDir} 在场但子步未全 done，且不满足可恢复终裁态（${pend.reason}）——核对归档件完整性后处置（勿直接删源目录外的任何东西）`)
       }
