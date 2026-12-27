@@ -15015,3 +15015,155 @@ superseded_by：FR-cli-entry-801
   confirmed_at: null
   source_change: 2026-12-25-micro-approve-channel-attest
   status: active
+
+## FR-cli-entry-819 轻量受管子包内容已全部在集成分支时，存在一条 CLI 正式通道完成归档收口（留痕不伪造交付记录）
+变更：2026-12-25-thin-managed-skip-apply
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-thin-managed-skip-apply/requirements.md#FR-01
+最近确认：d0c0720dac919272e5f08ef03a226b162a7eaa0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-thin-managed-skip-apply:flow:测试绑定FR-01
+  tests: test/master-delivery-archive-gate.test.mjs「轻量受管子包他路集成收口死路修复：--skip-apply 归档留痕」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-thin-managed-skip-apply
+  status: active
+
+## FR-cli-entry-820 该通道处置后，父包联验/合并门不再被该子包轮次阻塞
+变更：2026-12-25-thin-managed-skip-apply
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-thin-managed-skip-apply/requirements.md#FR-02
+最近确认：d0c0720dac919272e5f08ef03a226b162a7eaa0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-thin-managed-skip-apply:flow:测试绑定FR-02
+  tests: test/master-delivery-archive-gate.test.mjs「轻量受管子包他路集成收口死路修复：--skip-apply 归档留痕」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-thin-managed-skip-apply
+  status: active
+
+## FR-cli-entry-821 既有 apply 复用判定（r8/r9 口径）与轻量跑道升厚门零回归
+变更：2026-12-25-thin-managed-skip-apply
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-thin-managed-skip-apply/requirements.md#FR-03
+最近确认：d0c0720dac919272e5f08ef03a226b162a7eaa0b
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-thin-managed-skip-apply:flow:测试绑定FR-03
+  tests: test/master-delivery-archive-gate.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-thin-managed-skip-apply
+  status: active
+
+## FR-cli-entry-822 src 下 9 处缺失 windowsHide 的 execFileSync/spawnSync 调用均补 windowsHide: true（contract-reconcile/delivery-canonical/deps-symbol-narrow/fr-index/merge-driver/worktree/write-claims）
+变更：2026-12-25-cli-windows-hide
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-cli-windows-hide/requirements.md#FR-01
+最近确认：b2ddf3544095228edb1215f6b94b0f7bb20097fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-cli-windows-hide:flow:测试绑定FR-01
+  tests: test/windows-hide-spawn.test.mjs「7 个文件 execFileSync/spawnSync 调用均带 windowsHide」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-cli-windows-hide
+  status: active
+
+## FR-cli-entry-823 相关既有测试全部通过、无回归
+变更：2026-12-25-cli-windows-hide
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-cli-windows-hide/requirements.md#FR-02
+最近确认：b2ddf3544095228edb1215f6b94b0f7bb20097fb
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-cli-windows-hide:flow:测试绑定FR-02
+  tests: test/contract-reconcile.test.mjs | test/delivery-canonical.test.mjs | test/deps-symbol-narrow.test.mjs | test/fr-index.test.mjs | test/merge-driver.test.mjs | test/windows-hide-spawn.test.mjs「静态扫描基线」 | test/write-claims-hook.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-cli-windows-hide
+  status: active
+
+## FR-cli-entry-824 轻量受管子包轮次已 cancelled 时，flow done --skip-apply 不再签发轮次而直接留痕归档成功
+变更：2026-12-25-thin-skip-apply-pre-cancelled
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-thin-skip-apply-pre-cancelled/requirements.md#FR-01
+最近确认：f16eace454a8d729071558a9ab77755eeb3b17e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-thin-skip-apply-pre-cancelled:flow:测试绑定FR-01
+  tests: test/master-delivery-archive-gate.test.mjs「轻量受管子包 --skip-apply 先 cancel 后归档：不重签发直接留痕归档，守卫仅旗标下接受 cancelled」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-thin-skip-apply-pre-cancelled
+  status: active
+
+## FR-cli-entry-825 终写守卫仅在 --skip-apply 显式留痕归档时接受 cancelled 轮次，其余归档路径仍只认 delivered
+变更：2026-12-25-thin-skip-apply-pre-cancelled
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-thin-skip-apply-pre-cancelled/requirements.md#FR-02
+最近确认：f16eace454a8d729071558a9ab77755eeb3b17e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-thin-skip-apply-pre-cancelled:flow:测试绑定FR-02
+  tests: test/master-delivery-archive-gate.test.mjs「轻量受管子包 --skip-apply 先 cancel 后归档：不重签发直接留痕归档，守卫仅旗标下接受 cancelled」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-thin-skip-apply-pre-cancelled
+  status: active
+
+## FR-cli-entry-826 既有「归档时才 cancel」的 --skip-apply 路径与未带旗标阻断行为零回归
+变更：2026-12-25-thin-skip-apply-pre-cancelled
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-25-thin-skip-apply-pre-cancelled/requirements.md#FR-03
+最近确认：f16eace454a8d729071558a9ab77755eeb3b17e1
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-25-thin-skip-apply-pre-cancelled:flow:测试绑定FR-03
+  tests: test/archive-gate-routing.test.mjs | test/master-delivery-archive-gate.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-25-thin-skip-apply-pre-cancelled
+  status: active

@@ -169,3 +169,4 @@
 | 2026-12-25 | 2026-12-25-routing-auth-flag-guard | 路由授权参数互斥守卫与档案第三节修正；实测会话中 agent 同时传 --authorized 与 … |
 | 2026-12-25 | 2026-12-25-micro-approve-channel-attest | 修复 micro 分支 approve 通道留痕与档案红旗文案矛盾；Mac mini 会话实测：au… |
 | 2026-12-25 | 2026-12-25-cli-windows-hide | CLI子进程补隐藏窗口防黑框闪现；动机：daemon 无控制台时调用 sillyspec CLI 的… |
+| 2026-12-25 | 2026-12-25-thin-skip-apply-pre-cancelled | 已取消轮次的 skip-apply 留痕归档 |
