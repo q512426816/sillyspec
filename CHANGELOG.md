@@ -2,6 +2,34 @@
 
 本文件记录 sillyspec 各发布版本的变更内容。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。条目源自各已归档变更的提交（Conventional Commits），括号内为来源变更名（`.sillyspec/changes/archive/` 下同名目录）或提交短哈希，可逐条对账。
 
+## [4.0.3] - 2026-12-28
+
+> 上一发布 [4.0.2]（2026-12-25）。本版累积 27 个提交（feat 2 / fix 11 / perf 2 / test 3 / docs 1 / chore 1，另有 chore(archive) 流程留痕 7 个不计），涵盖 skip-apply 收口死路修复系列、ownership 快照瘦身与变更命名统一。对账区间 `137dc604..b5cea680`。
+
+### Added
+
+- **progress flow 计算字段**（`2026-12-25-sillyspec-progress-flow-fields`）：`progress show --json` 的 `changes[]` 新增 `flow_kind` / `master_role` / `flow_upgraded` / `ceremony_tier` 四计算字段。
+- **patch 子步细分计时**（`2026-12-28-ownership-snapshot-slim`）：patch 子步四段细分计时（sig/resolve/freeze/build）随 mark 落 `substep_timings`——消除 21s 计时盲区。
+
+### Fixed
+
+- **skip-apply 他路集成收口死路**（`2026-12-25-thin-managed-skip-apply`）：轻量受管子包 `flow done --skip-apply` 打通他路集成收口死路；中断恢复系列——搬迁后 cancel 前窄窗口恢复、pend 终裁分支恢复、恢复 fail-closed（cancel 失败不写 done 不 exit 0）、终裁恢复过闸门（resumeFinalize 带 skipApply + 闸门归档侧派生/落点）；补 v3 终裁恢复用例。
+- **skip-apply 已取消轮次留痕归档**（`2026-12-25-thin-skip-apply-pre-cancelled`）：对已 cancelled 轮次不重签发轮次直接留痕归档（此前 `child_cancelled_terminal` 中止归档）；归档后按归档侧 ownership 分流——已 cancelled 幂等确认不调 cancel（父包归档冻结形态不误报），终写守卫仅旗标下接受 cancelled。
+- **CLI 子进程控制台黑框**（`2026-12-25-cli-windows-hide`）：`execFileSync` / `spawnSync` 子进程补 `windowsHide`，daemon 无控制台调用时不闪黑框。
+- **micro approve 通道留痕**（`2026-12-25-micro-approve-channel-attest`）：micro 分支按显式 attest 通道留痕（`--user-confirmed` / `--self-approved` / 无 flag=unattested），修复此前恒记 `user-confirmed` 的失真；档案走偏红旗文案同步修正。
+- **命令卡版本锚回写**（`2026-12-25-card-anchor-version-refresh`）：同内容旧版本锚回写当前 version（updated），同版本仍 no-op；测试与 file-lifecycle 同步。
+- **ownership 评审 P1 修复**（`2026-12-28-ownership-snapshot-slim`）：`exclusive` / `accept_dirty_gap` 在案保留锚点，首次签收现算同构锚点（T45-T47 + e2e ⑦）。
+
+### Performance
+
+- **ownership 快照体积止血带**（`2026-12-28-ownership-snapshot-slim`）：非声明面 untracked 行锚点省略——声明面 / freeze_dirty / 他侧 claim 在场保留；`ownershipSnapshotSig` 内容分量改逐文件流式哈希——消除全文 hex 巨串（二进制安全，四分量语义不变）。
+
+### Docs & Chore
+
+- **统一变更语义化命名**（`2026-12-28-unify-change-naming`）：统一变更语义化命名规则并降级 `--auto-name` 为兼容参数。
+- **指引刷新到 v4.0.2**（`2026-12-25-instruction-refresh-v402`）：AGENTS/CLAUDE 模板节级合并、23 skills 与 7 命令卡锚同步、`.gitignore` 忽略本地残留。
+- **测试补强**：ownership 快照省略边界用例 T40-T44 与 T44 省略计数按 `proto/` 前缀精确化（`2026-12-28-ownership-snapshot-slim`）。
+
 ## [4.0.2] - 2026-12-25
 
 > 上一发布 [4.0.1]（2026-12-10）。本版累积 154 个提交（feat 42 / fix 46 / test 16 / docs 7 / perf 2 / refactor 1 / chore 40），涵盖 Micro 极简变更、智能选道、轻量道文档协议 v3、Agent 工作流效率专项（MASTER 五子包 + 合并后返修）与 MASTER 治理系列。
