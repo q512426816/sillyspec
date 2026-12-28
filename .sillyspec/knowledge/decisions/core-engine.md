@@ -1789,3 +1789,84 @@ supersedes：D-005@v1
 理由：否决：现有批准协议（D-016@v1 / E2E-15/16）在阶段收口门、flow 入口、start-child 与 status 生效；入口阻断属于扩大依赖语义，未经审批不做。
 否决理由：未经审批扩大依赖语义，会改变既有 run brainstorm/execute 可推进步骤的批准行为并破坏 E2E-15/16 契约。
 复潮条件：用户明确批准入口级依赖阻断（新协议修订）且同步更新依赖阶段文档与全部回归锚后可重新评估。
+
+## D-core-engine-140@v1 等价已应用判定采用「信号组合 + 冲突块包含核对」，不单靠 -X ours 或单靠变更名
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-001@v1
+锚点：src/master-branch-ops.js:linearReplayOnto
+最近确认：a683e3fa
+理由：我的判断（依据真实历史实验与隔离复现）：按顺序做三层信号——① 既有空 diff 等价（无冲突合并结果树 == P 树，保持既有语义）；② patch-id 等价（c 的 `git diff c^ c | git patch-id --stable` 与主分支独有提交池 `rev-list --no-merges ^<tip> <onto>` 中某提交 patch-id 相等）；③ 冲突包含核对（常规 merge-tree 报冲突时，先用 `merge-tree --write-tree --merge-base=c^ -X ours P c` 确认 ours-wins 结果树 == P 树，再用 `git merge-file --diff3` 对每个冲突文件逐冲突块核对 theirs 段（含其相对 base 的新增/删除语义）是否已被 ours 段包含：新增行须在 ours 出现、删除行须在 ours 已不存在）。三层都不满足即判真冲突 fail-closed。变更归属（commit subject 中的 change 名）只作诊断证据（`matchedChange`），不单独作为跳过依据。
+故障面：冲突块包含核对对「删除语义」判断过宽可能误跳；缓解：只用行级计数包含（新增须出现、删除须消失）且任何解析/执行失败都降级为真冲突
+退役判据：平台侧不再产生同变更不同 SHA 的重复历史且 sync-main 不再重放等价提交时，可只保留空 diff 分支
+
+## D-core-engine-141@v1 等价判定内置于 linearReplayOnto 逐提交循环，成功才 CAS 推进；全部跳过沿用既有 update-ref 到 onto
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-002@v1
+锚点：src/master-branch-ops.js:linearReplayOnto
+最近确认：a683e3fa
+理由：我的判断：判定在 `linearReplayOnto` 的逐提交重放循环内（在 merge-tree 冲突失败分支之前），所有重放/跳过结果先在内存中计算，只有全部处理成功才执行一次 CAS `update-ref`（现有线性推进语义）；任一真冲突立即返回 fail-closed（ref/账本零写，与现状一致）。全部被跳过时与既有「全部空映射」路径一致：`parent` 保持为 onto，末尾 `update-ref` 把集成分支线性推进到 onto（不 force、不改写历史对象）。不采用「先整体 merge-tree 再回推」等改写历史方案。
+故障面：全部跳过时分支 tip 移到 onto，原集成分支独有提交不再在 tip 祖先链上——依赖 `mapping` 空映射 + `replayEmpty` 维持账本锚的交付判定（见 D-004）
+退役判据：无
+
+## D-core-engine-142@v1 新增字段命名与向后兼容契约
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-003@v1
+锚点：src/master-branch-ops.js:syncMain
+最近确认：a683e3fa
+理由：我的判断：`linearReplayOnto` 返回与 `syncMain` 的 `branches[]` 条目新增（可选）字段——`skippedEquivalent: [{ commit, reason, evidence? }]`（reason ∈ `empty_diff` | `patch_id_match` | `contained_in_default_branch`）、`replayReport: [{ commit, status: 'applied'|'skipped_equivalent'|'conflict', reason?, to?, conflicts?, suggestion?, matchedChange? }]`；真冲突时 `errors[]` 仍为既有 `{repo, code:'sync_main_conflict', message, conflicts?}`, 附加 `suggestion` 与 `skippedEquivalentCount`。旧字段 `skipped[]`（原因值仍只有 `already_in_default_branch` / `squash_merged`）、`replayed[]`、`mapping[]`、`noop`、`fastForward`、`alreadyMerged` 形态与语义保持不变；等价跳过不写入 `skipped[]`。
+故障面：旧消费者若对 branches[] 做严格键白名单校验会被新字段影响——本仓既有 JSON 消费者均为宽松读取；测试断言按字段值读取
+退役判据：无
+
+## D-core-engine-143@v1 等价跳过复用 mapping 空映射与 replayEmpty 语义（不新增 replayEquivalent 字段）
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-004@v1
+锚点：src/master-branch-ops.js:syncMain
+最近确认：a683e3fa
+理由：我的判断：等价跳过时在 `mapping` 增加 `{from: c, to: parent, empty: true}`（与既有空提交映射一致），使 `syncMain` 既有 `remapEntry` 自动走 `m.empty` 分支给锚打 `replayEmpty: true`；`assessBranchDelivery` 对 `replayEmpty` 已判 merged(replay_empty)（既有逻辑），`worktree-target-apply`/`revert-child` 已把 replayEmpty 当非真实载体处理——不新增 `replayEquivalent` 字段、不改 assess/apply/revert 消费者。等价跳过不写入 `skipped[]`，因此不会触发既有 `*_anchor_not_in_replay` 警告逻辑之外的变更。
+故障面：`mapping` 条数包含等价跳过（此前只含实际重放与空映射）——映射数组语义仍是「chain 内每个重放提交的去向」，一致
+退役判据：无
+
+## D-core-engine-144@v1 变更归属仅作诊断证据，不作为跳过依据
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-005@v1
+锚点：src/master-branch-ops.js:linearReplayOnto
+最近确认：a683e3fa
+理由：我的判断：不能单独作为跳过依据（同名变更可能存在后续修复提交，或同名但内容不同）。仅从主分支独有提交与 c 的 subject 提取 change 名（正则 `YYYY-MM-DD-kebab`），在 pass/fail 诊断中标注 `matchedChange`（same-change-different-content 时提示「同变更但内容有差异」），跳过仍以 D-001 的实证信号为准。
+故障面：change 名提取正则可能误抓日期样式普通文本——只影响诊断字符串
+退役判据：无
+
+## D-core-engine-145@v1 平台侧 `merge:` 前缀 conflictId 与 opKey 不匹配只在验收报告标注，本仓不改平台
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-006@v1
+锚点：.sillyspec/changes/2026-12-28-master-sync-main-idempotent-replay/sync-main-acceptance.md:平台侧问题标注
+最近确认：a683e3fa
+理由：我的判断：不属本仓。平台侧对 sync_main 失败写的冲突 conflictId 为 `merge:<opKey>`，而 `resolve_conflict` 的 retry 调 `rearm_integration_op(constraints, conflict_id_s)` 按 `op["opKey"] == op_key` 精确匹配，故 `merge:` 前缀永远匹配不到 op → `rearmed=false`。本仓只在验收报告将此项显式标注为「平台侧问题」并附证据位置，不改平台代码。
+故障面：平台侧不修则真实父包 conflict retry 仍无效——验收报告给主控会话重跑步骤（绕开 retry：手工重派/重新入队）并提示平台侧另案修复
+退役判据：平台侧修复 `merge:` 前缀映射后删除此标注
+
+## D-core-engine-146@v1 方案选择——采用方案 A（linearReplayOnto 逐提交三层等价信号 + 冲突块包含核对）
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-007@v1
+锚点：src/master-branch-ops.js:linearReplayOnto
+最近确认：a683e3fa
+理由：用户选择方案 A：在 linearReplayOnto 逐提交循环内做三层等价信号（既有空 diff → patch-id 命中主分支独有提交池 → 冲突块级 ours 包含 theirs 核对，且 -X ours 归约树须等于父树），等价跳过写 mapping 空映射并记录 skippedEquivalent/replayReport；真冲突 fail-closed 附诊断建议。
+故障面：冲突块解析实现复杂度高——解析失败/异常一律降级真冲突 fail-closed
+退役判据：无
+
+## D-core-engine-147@v1 等价判定第四信号「同变更归属兜底」（supersedes D-005@v1）——同名 change + 文件面覆盖 + 内容贴近
+状态：implemented
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-010@v1
+锚点：src/master-branch-ops.js:classifySameChangeEquivalence
+最近确认：a683e3fa
+理由：我的判断（依据真实账本隔离克隆验证输出 + 契约 §5.2）：新增第四信号 `same_change_in_default_branch`，仅在前三信号（empty_diff / patch_id_match / contained_in_default_branch）判非等价后兜底使用；触发条件三合一：① c 的 subject 提取 change 名 X，主分支独有提交中存在同 X 提交 m；② c 改动文件全集 ⊆ 同名提交改动文件并集（文件面覆盖）；③ c 与最佳同名提交 m 逐文件对比：identical 文件比例 ≥ 0.8 且差异文件数 ≤ 1。记录 evidence { matchedChange, matchedCommit, filesCovered, identicalFiles }。这替代 D-005 的「change 名仅诊断、不得单独触发跳过」限制（D-005@v1 被本决策 supersede）；不采用 D-009 否决的「按 change 名分组 + 组级 patch-id 整组跳过」。
+supersedes：D-005@v1
+故障面：同名变更且文件面覆盖、内容 80% 接近时可能把「同名的后续不同提交」误判等价跳过——由「仅冲突路径兜底 + 文件面覆盖 + identical≥0.8 且差异≤1」三条件收窄；真冲突负例（同名异内容 1 文件全异）保持 fail-closed
+退役判据：若平台 side 不再产出「同变更不同 SHA」副本或 push/apply 引入稳定 change-id + 内容哈希可机读校验，可收紧本信号

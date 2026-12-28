@@ -1748,3 +1748,23 @@ supersedes：D-004@v1
 理由：未采用方案 C（快照与脚本落 docs/sillyspec/a0-baseline/，不新增测试文件）。
 否决理由：无机器回归断言，夹具「可独立重放」弱化为人工脚本，漂移无人发现、验收靠人工阅读。
 复潮条件：若测试套件禁用新增并发用例或 CI 成本受限。
+
+## D-unmapped-677@v1 落选方案 B——仅 `-X ours` 归约树 == 父树即判等价
+状态：rejected
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-008@v1
+锚点：未记录
+最近确认：a683e3fa
+理由：不可作为合格方案（淘汰）。
+否决理由：真冲突被 ours 吞掉也会得到「归约树 == 父树」，会把真冲突误判为等价重复并静默丢改动，违反「真冲突 fail-closed、不谎报成功」。
+复潮条件：若未来 git merge-tree 能直接输出「冲突是否为双侧同内容」的结构化信号且经多场景实测零误判，可用该信号替代自研冲突块解析。
+
+## D-unmapped-678@v1 落选方案 C——按 change 名分组 + 组级 patch-id 匹配整组跳过
+状态：rejected
+变更：2026-12-28-master-sync-main-idempotent-replay
+原编号：D-009@v1
+锚点：未记录
+最近确认：a683e3fa
+理由：不可作为合格方案（淘汰）。
+否决理由：违反 D-005（change 名只作诊断不作跳过依据）；同名变更可能含后续修复提交，squash 分组与 change 分组不一定对齐，误跳风险不可控。
+复潮条件：若平台 push 与 master apply 引入强一致的变更归属标识（如 trailler 中的稳定 change-id + 内容哈希）且可机读校验，再评估按变更归组。

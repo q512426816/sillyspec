@@ -8393,3 +8393,54 @@ superseded_by：FR-core-engine-437
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-06
 最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
+
+## FR-core-engine-465 等价已应用提交的识别与跳过（skipped_equivalent）
+变更：2026-12-28-master-sync-main-idempotent-replay
+状态：active
+摘要：主路径
+依据决策：D-001@v1、D-002@v1、D-003@v1、D-005@v1、D-007@v1、D-008@v1、D-009@v1、D-010@v1
+场景正文：
+- 场景：主路径 — Given 集成分支第一父链上的重放提交 c，其改动已等价存在于当前重放父 P（默认分支 HEAD）：① 主分支独有提交与 c 的 patch-id 相等；② c 相对 P；When 执行 `linearReplayOnto`（含 `master branch sync-main` 调用方）重放 c
+全文：.sillyspec/changes/archive/2026-12-28-master-sync-main-idempotent-replay/requirements.md#FR-01
+最近确认：a683e3fa
+
+## FR-core-engine-466 真新内容正常应用与真冲突 fail-closed 诊断
+变更：2026-12-28-master-sync-main-idempotent-replay
+状态：active
+摘要：新内容应用；真冲突
+依据决策：D-001@v1、D-003@v1、D-005@v1、D-007@v1、D-008@v1、D-010@v1
+场景正文：
+- 场景：新内容应用 — Given 提交 c 含默认分支尚未包含的新内容且与默认分支不冲突；When 重放 c
+- 场景：真冲突 — Given 提交 c 含默认分支尚未包含的新内容且与默认分支冲突（theirs 侧增删未被 ours 侧包含，或存在非 content 冲突，或等价解析异常——一律按真冲突；When 重放 c；Then MUST fail-closed 返回 `sync_main_conflict`（MUST NOT 改 ref/账本）；`conflicts[]` MUST 给
+全文：.sillyspec/changes/archive/2026-12-28-master-sync-main-idempotent-replay/requirements.md#FR-02
+最近确认：a683e3fa
+
+## FR-core-engine-467 既有正常场景行为与输出契约兼容
+变更：2026-12-28-master-sync-main-idempotent-replay
+状态：active
+摘要：无重复历史
+依据决策：D-003@v1
+场景正文：
+- 场景：无重复历史 — Given 无「同变更不同 SHA」重复历史的既有 sync-main 场景；When 重放；Then 既有行为 MUST 逐项不变：公共提交（同 SHA 已入默认分支）仍按 `skipped[]` 留痕不重放；squash 合入锚（`mergedThrough`
+全文：.sillyspec/changes/archive/2026-12-28-master-sync-main-idempotent-replay/requirements.md#FR-03
+最近确认：a683e3fa
+
+## FR-core-engine-468 不变式与交付处置一致性
+变更：2026-12-28-master-sync-main-idempotent-replay
+状态：active
+摘要：任意重放路径
+依据决策：D-002@v1、D-004@v1
+场景正文：
+- 场景：任意重放路径 — Given 任意重放路径（全部跳过 / 部分跳过 / 全部新内容 / 冲突）；When 执行完整重放；Then MUST NOT 使用 force / reset --hard / 丢弃提交；MUST NOT 重写已存在集成分支历史（仅在所有提交处理成功后一次 CAS `
+全文：.sillyspec/changes/archive/2026-12-28-master-sync-main-idempotent-replay/requirements.md#FR-04
+最近确认：a683e3fa
+
+## FR-core-engine-469 平台侧问题仅标注不改动（本仓边界）
+变更：2026-12-28-master-sync-main-idempotent-replay
+状态：active
+摘要：平台 retry 失效核查
+依据决策：D-006@v1
+场景正文：
+- 场景：平台 retry 失效核查 — Given 平台 `resolve_conflict` 的 retry 依赖 `rearm_integration_op(constraints, conflict_id_；When 用户对 `merge:` 前缀冲突选择 retry；Then 平台 `rearmed=false`（`op["opKey"] == conflict_id_s` 不成立）；本仓 MUST NOT 修改平台代码，MUST 在
+全文：.sillyspec/changes/archive/2026-12-28-master-sync-main-idempotent-replay/requirements.md#FR-05
+最近确认：a683e3fa

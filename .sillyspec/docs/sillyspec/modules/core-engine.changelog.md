@@ -175,3 +175,4 @@
 | 2026-12-24 | 2026-12-24-micro-escalation-governance | micro 升档治理之断言放行信号收窄与骨架回填；动机：两次真实需求 Micro 收口率 0/2。①… |
 | 2026-12-25 | 2026-12-25-cli-windows-hide | CLI子进程补隐藏窗口防黑框闪现；动机：daemon 无控制台时调用 sillyspec CLI 的… |
 | 2026-12-28 | 2026-12-28-ownership-snapshot-slim | ownership 快照瘦身与收口签名提速；动机与背景：pzdj 仓 micro 单文件 READM… |
+| 2026-12-28 | 2026-12-28-master-sync-main-idempotent-replay | sync-main 同变更不同 SHA 等价重放：linearReplayOnto 四层等价判定（空 diff / patch-id / 冲突块包含 / 同变更归属兜底）+ skippedEquivalent/replayReport 与真冲突诊断（suggestion/diagnosis/matchedChange）+ CLI 文本；旧字段不变 |

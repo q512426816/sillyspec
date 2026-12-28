@@ -1619,8 +1619,11 @@ async function branchOpsCommand(sub, args, ctx) {
   if (asJson) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
   } else if (sub === 'sync-main') {
-    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${Array.isArray(b.skipped) && b.skipped.length ? ` skipped=${b.skipped.length}（已在默认分支历史，不重复重放）` : ''}${b.noop ? ' noop' : ''}${b.alreadyMerged ? ' alreadyMerged' : ''}${b.fastForward ? ' fastForward' : ''}${b.delivery ? ` delivery=${b.delivery.state}${(b.delivery.pending || []).length ? ` pending=${b.delivery.pending.join(',')}` : ''}` : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
-    for (const e of result.errors || []) console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+    for (const b of result.branches || []) console.log(`${b.repo}: ${b.name} tip=${String(b.tip).slice(0, 8)} behindMain=${b.behindMain} diverged=${b.diverged} replayed=${(b.replayed || []).length}${Array.isArray(b.skipped) && b.skipped.length ? ` skipped=${b.skipped.length}（已在默认分支历史，不重复重放）` : ''}${Array.isArray(b.skippedEquivalent) && b.skippedEquivalent.length ? ` skippedEquivalent=${b.skippedEquivalent.length}（内容已等价存在于默认分支，已跳过）` : ''}${b.noop ? ' noop' : ''}${b.alreadyMerged ? ' alreadyMerged' : ''}${b.fastForward ? ' fastForward' : ''}${b.delivery ? ` delivery=${b.delivery.state}${(b.delivery.pending || []).length ? ` pending=${b.delivery.pending.join(',')}` : ''}` : ''}${Array.isArray(b.conflicts) && b.conflicts.length ? ` conflicts=${b.conflicts.join(',')}` : ''}`)
+    for (const e of result.errors || []) {
+      console.error(`❌ ${e.repo}: [${e.code}] ${e.message}`)
+      if (e.code === 'sync_main_conflict' && e.suggestion) console.error(`   → ${e.suggestion}`)
+    }
     for (const w of result.warnings || []) console.warn(`⚠️  ${w}`)
   } else if (sub === 'merge-to-main') {
     for (const m of result.merged || []) console.log(`✅ ${m.repo}: ${m.status} ${String(m.commit || '').slice(0, 8)}${m.defaultBranchMode ? ` (${m.defaultBranchMode})` : ''}${m.evidence ? ` rounds=${(m.evidence.rounds || []).map((r) => r.deliveryRoundId).join(',') || '-'} assessed=${m.evidence.assessed}` : ''}`)

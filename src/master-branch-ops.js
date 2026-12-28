@@ -15,7 +15,7 @@
  * 依赖方向：master-cli.js → 本模块（本模块不 import master-cli.js，避免循环）；命令层（syncMain /
  * mergeToMain / dropBranch / syncChildrenBases）由 task-04 追加。
  */
-import { existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve, dirname, isAbsolute, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -204,6 +204,228 @@ export function parseMergeTreeConflicts(stdout) {
   return [...set]
 }
 
+// ── sync-main 等价重放（2026-12-28-master-sync-main-idempotent-replay，D-001@v1~D-010@v1）──────
+// main 被「同变更不同 SHA」的压扁重写后，集成分支独有提交的改动可能已等价存在于默认分支。
+// 判定信号：空 diff 等价 → patch-id 命中主分支独有提交池 → 冲突块级 ours 包含 theirs 核对
+//   → 同变更归属兜底（D-010@v1 supersedes D-005@v1）。
+// 任何解析失败/异常一律降级真冲突 fail-closed。
+
+const normLineEnd = (s) => String(s || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+
+/** 提交 c 相对第一父的稳定 patch-id（无父/空 diff/失败 → ''）。 */
+function commitPatchId(repoRoot, commit) {
+  const p = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${commit}^1`])
+  if (!p) return ''
+  const diff = runGitRaw(repoRoot, ['diff', '--no-color', '--no-ext-diff', p, commit])
+  if (diff.status !== 0 || !diff.stdout) return ''
+  const pid = runGitRaw(repoRoot, ['patch-id', '--stable'], { input: diff.stdout })
+  if (pid.status !== 0) return ''
+  const first = pid.stdout.trim().split(/\s+/)[0] || ''
+  return /^[0-9a-f]{40,64}$/.test(first) ? first : ''
+}
+
+/** 从文本（commit subject/body 等）提取 change 名（YYYY-MM-DD-kebab）——诊断与同变更归属兜底（D-010@v1）共用。 */
+function extractChangeName(text) {
+  const m = /\b(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)\b/.exec(String(text || ''))
+  return m ? m[1] : null
+}
+
+/** 主分支独有提交池（`^<tip> <onto>` 非 merge）元数据：patch-id→提交索引 + change 名集合/同名提交表；惰性构建、单次重放调用内缓存。 */
+function buildMainOnlyMeta(repoRoot, tip, onto) {
+  const patchIndex = new Map()
+  const changeNames = new Set()
+  const byChange = new Map()
+  for (const m of gitOut(repoRoot, ['rev-list', '--no-merges', `^${tip}`, onto]).split(/\r?\n/).filter(Boolean)) {
+    const pid = commitPatchId(repoRoot, m)
+    if (pid && !patchIndex.has(pid)) patchIndex.set(pid, m)
+    const cn = extractChangeName(gitOut(repoRoot, ['log', '-1', '--format=%B', m]))
+    if (cn) {
+      changeNames.add(cn)
+      if (!byChange.has(cn)) byChange.set(cn, [])
+      byChange.get(cn).push(m)
+    }
+  }
+  return { patchIndex, changeNames, byChange }
+}
+
+/** 真冲突诊断（D-005@v1）：区分「同变更内容有差异」与「默认分支无同变更的新内容冲突」，附可操作建议（不含破坏性操作建议）。 */
+function buildConflictDiagnosis({ repoRoot, commit, skippedEquivalentCount, getMainOnlyMeta }) {
+  const baseHint = `已跳过 ${skippedEquivalentCount} 个等价重复提交`
+  try {
+    const changeName = extractChangeName(gitOut(repoRoot, ['log', '-1', '--format=%B', commit]))
+    const matched = changeName && getMainOnlyMeta().changeNames.has(changeName) ? changeName : null
+    if (matched) {
+      return {
+        diagnosis: 'same_change_content_differs', matchedChange: matched,
+        suggestion: `真冲突：默认分支已存在同名变更 ${matched} 但内容有差异（非等价重复；${baseHint}）——请核对冲突文件后由子包重交付或人工对齐，勿丢弃提交。`,
+      }
+    }
+    return {
+      diagnosis: 'new_content_conflict', matchedChange: null,
+      suggestion: `真冲突：默认分支尚无该提交的新内容（${baseHint}）——请核对冲突文件后由子包重交付或人工对齐，勿丢弃提交。`,
+    }
+  } catch {
+    return { diagnosis: 'new_content_conflict', matchedChange: null, suggestion: `真冲突（${baseHint}）——请核对冲突文件后由子包重交付或人工对齐，勿丢弃提交。` }
+  }
+}
+
+/** 解析 `git merge-file --diff3` 冲突块（`<<<<<<< ours / ||||||| base / ======= / >>>>>>> theirs`）。结构不完整 → null。 */
+function parseMergeFileConflictBlocks(text) {
+  const lines = normLineEnd(text).split('\n')
+  const blocks = []
+  let i = 0
+  while (i < lines.length) {
+    if (lines[i] !== '<<<<<<< ours') { i++; continue }
+    const ours = []; const base = []; const theirs = []
+    i++
+    while (i < lines.length && lines[i] !== '||||||| base' && lines[i] !== '=======') ours.push(lines[i++])
+    if (lines[i] === '||||||| base') {
+      i++
+      while (i < lines.length && lines[i] !== '=======') base.push(lines[i++])
+    }
+    if (lines[i] === '=======') {
+      i++
+      while (i < lines.length && lines[i] !== '>>>>>>> theirs') theirs.push(lines[i++])
+    }
+    if (lines[i] !== '>>>>>>> theirs') return null
+    blocks.push({ ours, base, theirs })
+    i++
+  }
+  return blocks
+}
+
+function lineCounts(lines) {
+  const m = new Map()
+  for (const l of lines) m.set(l, (m.get(l) || 0) + 1)
+  return m
+}
+
+/** 冲突块包含判定：theirs 相对 base 的新增行须已被 ours 覆盖（oursCount>=theirsCount）、删除行须已被 ours 去除（oursCount<=theirsCount）。 */
+function conflictBlockContained(block) {
+  const bc = lineCounts(block.base); const oc = lineCounts(block.ours); const tc = lineCounts(block.theirs)
+  for (const k of new Set([...bc.keys(), ...oc.keys(), ...tc.keys()])) {
+    const b = bc.get(k) || 0; const o = oc.get(k) || 0; const t = tc.get(k) || 0
+    if (t > b && o < t) return false
+    if (t < b && o > t) return false
+  }
+  return true
+}
+
+/** 解析 merge-tree 输出的 stage 行（`<mode> <blob> <stage>\t<path>`）→ Map<path,{1?,2?,3?}>。 */
+function parseMergeTreeStageBlobs(stdout) {
+  const map = new Map()
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const m = /^[0-7]{6} ([0-9a-f]{40,64}) ([123])\t(.+)$/.exec(line)
+    if (!m) continue
+    if (!map.has(m[3])) map.set(m[3], {})
+    map.get(m[3])[m[2]] = m[1]
+  }
+  return map
+}
+
+/** 同变更归属兜底信号（D-010@v1，supersedes D-005@v1）：主分支独有提交存在同名 change 提交、c 改动文件被同名提交文件面覆盖、
+ *  且与同名提交内容高度一致（identical 比例 ≥0.8 且差异文件 ≤1）→ same_change_in_default_branch。 */
+function classifySameChangeEquivalence({ repoRoot, commit, getMainOnlyMeta }) {
+  try {
+    const changeName = extractChangeName(gitOut(repoRoot, ['log', '-1', '--format=%B', commit]))
+    if (!changeName) return null
+    const matched = getMainOnlyMeta().byChange.get(changeName) || []
+    if (!matched.length) return null
+    const cp = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${commit}^1`])
+    if (!cp) return null
+    const fcRaw = runGitRaw(repoRoot, ['diff', '--name-only', cp, commit])
+    if (fcRaw.status !== 0) return null
+    const fc = String(fcRaw.stdout).split(/\r?\n/).filter(Boolean)
+    if (!fc.length) return null
+    const unionFiles = new Set()
+    let best = null
+    for (const m of matched) {
+      const mp = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${m}^1`])
+      if (!mp) continue
+      const fmRaw = runGitRaw(repoRoot, ['diff', '--name-only', mp, m])
+      if (fmRaw.status !== 0) continue
+      for (const p of String(fmRaw.stdout).split(/\r?\n/)) if (p) unionFiles.add(p)
+      const dmRaw = runGitRaw(repoRoot, ['diff', '--name-only', '--no-renames', commit, m, '--', ...fc])
+      if (dmRaw.status !== 0) continue
+      const diffSet = new Set(String(dmRaw.stdout).split(/\r?\n/).filter(Boolean))
+      const identical = fc.filter((p) => !diffSet.has(p)).length
+      if (!best || identical > best.identical) best = { matchedCommit: m, identical }
+    }
+    if (!best || !fc.every((p) => unionFiles.has(p))) return null
+    if (best.identical / fc.length >= 0.8 && (fc.length - best.identical) <= 1) {
+      return { equivalent: true, reason: 'same_change_in_default_branch', evidence: { matchedChange: changeName, matchedCommit: best.matchedCommit, filesCovered: fc.length, identicalFiles: best.identical } }
+    }
+    return null
+  } catch { return null }
+}
+
+/** 冲突文件包含核对（-X ours 归约树 === 父树 且逐冲突块 ours 包含 theirs）。非 content 冲突/缺 stage/异常 → false。 */
+function conflictFilesContained({ repoRoot, commit, mergeBase, parent, parentTree, mergeStdout, conflictFiles }) {
+  if (!conflictFiles || conflictFiles.length === 0) return false
+  // 仅接受 content/add-add 类冲突（带 "Merge conflict in" 文案）；其它 CONFLICT 形态一律非等价
+  for (const line of String(mergeStdout || '').split(/\r?\n/)) {
+    if (line.startsWith('CONFLICT ') && !/^CONFLICT \([^)]*\): Merge conflict in .+$/.test(line)) return false
+  }
+  const oursMt = runGitRaw(repoRoot, ['merge-tree', '--write-tree', `--merge-base=${mergeBase}`, '-X', 'ours', parent, commit])
+  const oursTree = String(oursMt.stdout || '').split(/\r?\n/)[0].trim()
+  if (oursMt.status !== 0 || !oursTree || oursTree !== parentTree) return false
+  const stageBlobs = parseMergeTreeStageBlobs(mergeStdout)
+  const readBlob = (sha) => { const r = runGitRaw(repoRoot, ['cat-file', 'blob', sha]); return r.status === 0 ? r.stdout : null }
+  const dir = mkdtempSync(join(tmpdir(), 'sillyspec-replay-eq-'))
+  try {
+    for (const path of conflictFiles) {
+      const st = stageBlobs.get(path)
+      if (!st || !st[2]) return false
+      const oursText = readBlob(st[2])
+      const theirsText = st[3] ? readBlob(st[3]) : ''
+      const baseText = st[1] ? readBlob(st[1]) : ''
+      if (oursText === null || theirsText === null || baseText === null) return false
+      const fO = join(dir, 'ours.txt'); const fB = join(dir, 'base.txt'); const fT = join(dir, 'theirs.txt')
+      writeFileSync(fO, oursText); writeFileSync(fB, baseText); writeFileSync(fT, theirsText)
+      const mf = runGitRaw(repoRoot, ['merge-file', '--diff3', '-p', '-L', 'ours', '-L', 'base', '-L', 'theirs', fO, fB, fT])
+      if (mf.status === 0) {
+        // 无冲突块：仅当合并输出与 ours 等价（无新增内容）才算包含
+        if (normLineEnd(mf.stdout) !== normLineEnd(oursText)) return false
+        continue
+      }
+      if (!(mf.status >= 1 && mf.status <= 127)) return false // 冲突数 1..127；其余退出码 → 异常
+      const blocks = parseMergeFileConflictBlocks(mf.stdout)
+      if (!blocks || blocks.length === 0) return false
+      if (!blocks.every(conflictBlockContained)) return false
+    }
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }) } catch { /* 临时目录清理失败不掩盖主结果 */ }
+  }
+  return true
+}
+
+/**
+ * 冲突提交 c 的等价判定（D-001@v1 + D-010@v1）：
+ * ① patch-id 命中主分支独有提交池 → patch_id_match；
+ * ② `merge-tree --merge-base=<c^1> -X ours <parent> <c>` 归约树 === parent 树，且逐冲突文件
+ *    `git merge-file --diff3` 冲突块全部满足「ours 包含 theirs」→ contained_in_default_branch；
+ * ③ 兜底：主分支同名 change 提交 + 文件面覆盖 + 内容贴近（identical 比例≥0.8 且差异文件≤1）→ same_change_in_default_branch
+ *    （覆盖 main 后续变更重写冲突块 / 轻微 lint 差异场景；D-010@v1 supersedes D-005@v1）。
+ * 任一解析失败/异常 → { equivalent:false }（真冲突 fail-closed）。
+ */
+function classifyConflictEquivalence({ repoRoot, commit, mergeBase, parent, parentTree, mergeStdout, conflictFiles, getMainOnlyMeta }) {
+  try {
+    const pid = commitPatchId(repoRoot, commit)
+    if (pid) {
+      const hit = getMainOnlyMeta().patchIndex.get(pid)
+      if (hit) return { equivalent: true, reason: 'patch_id_match', evidence: { patchId: pid, matchedCommit: hit } }
+    }
+    if (conflictFilesContained({ repoRoot, commit, mergeBase, parent, parentTree, mergeStdout, conflictFiles })) {
+      return { equivalent: true, reason: 'contained_in_default_branch', evidence: { conflictFiles: [...conflictFiles] } }
+    }
+    const sc = classifySameChangeEquivalence({ repoRoot, commit, getMainOnlyMeta })
+    if (sc) return sc
+    return { equivalent: false }
+  } catch {
+    return { equivalent: false }
+  }
+}
+
 /**
  * 把集成分支上「尚未进入默认分支历史」的提交逐个用 `git merge-tree --write-tree` 重放到 `onto`（默认分支 HEAD）
  * 之上——线性、无 merge commit、保留原 author/message；全部成功才 update-ref CAS。
@@ -220,15 +442,19 @@ export function parseMergeTreeConflicts(stdout) {
  *          | { ok: false, code: 'sync_main_base_orphaned'|'sync_main_branch_rewritten'|'sync_main_conflict'|'integration_branch_missing'|'integration_branch_cas_failed'|'replay_base_missing', ... }}
  */
 export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough = null }) {
+  const skippedEquivalent = []
+  const replayReport = []
   const tip = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
-  if (!tip) return { ok: false, code: 'integration_branch_missing', message: `集成分支不存在：${branch}` }
-  if (!base || !onto) return { ok: false, code: 'sync_main_base_orphaned', message: '缺少 base 或 onto 锚点', base, onto, tip }
+  if (!tip) return { ok: false, code: 'integration_branch_missing', message: `集成分支不存在：${branch}`, skippedEquivalent, replayReport }
+  if (!base || !onto) return { ok: false, code: 'sync_main_base_orphaned', message: '缺少 base 或 onto 锚点', base, onto, tip, skippedEquivalent, replayReport }
   if (!isAncestor(repoRoot, base, onto)) {
-    return { ok: false, code: 'sync_main_base_orphaned', message: `base ${String(base).slice(0, 8)} 不是默认分支 HEAD ${String(onto).slice(0, 8)} 的祖先（main 历史被改写？）——不改 base/tip，请用户裁决丢弃重建`, base, onto, tip }
+    return { ok: false, code: 'sync_main_base_orphaned', message: `base ${String(base).slice(0, 8)} 不是默认分支 HEAD ${String(onto).slice(0, 8)} 的祖先（main 历史被改写？）——不改 base/tip，请用户裁决丢弃重建`, base, onto, tip, skippedEquivalent, replayReport }
   }
   if (!isAncestor(repoRoot, base, tip)) {
-    return { ok: false, code: 'sync_main_branch_rewritten', message: `账本 base ${String(base).slice(0, 8)} 不是集成分支 ${branch} tip ${String(tip).slice(0, 8)} 的祖先（分支被重建/改写？）——不改 base/tip，请核实账本或 drop 后重建`, base, onto, tip }
+    return { ok: false, code: 'sync_main_branch_rewritten', message: `账本 base ${String(base).slice(0, 8)} 不是集成分支 ${branch} tip ${String(tip).slice(0, 8)} 的祖先（分支被重建/改写？）——不改 base/tip，请核实账本或 drop 后重建`, base, onto, tip, skippedEquivalent, replayReport }
   }
+  let mainOnlyMeta = null // 主分支独有提交池元数据（patch-id 索引 + change 名集合）；仅冲突判定/诊断时惰性构建、单次调用内缓存
+  const getMainOnlyMeta = () => { if (!mainOnlyMeta) mainOnlyMeta = buildMainOnlyMeta(repoRoot, tip, onto); return mainOnlyMeta }
   const splitLines = (s) => String(s || '').split(/\r?\n/).filter(Boolean)
   const chain = splitLines(gitOut(repoRoot, ['rev-list', '--reverse', '--first-parent', `${base}..${tip}`]))
   const replayable = new Set(splitLines(gitOut(repoRoot, ['rev-list', '--reverse', '--first-parent', `^${onto}`, tip])))
@@ -247,17 +473,33 @@ export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough =
   const replayed = []
   for (const c of commits) {
     const cp = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${c}^`])
-    if (!cp) return { ok: false, code: 'replay_base_missing', message: `提交 ${c.slice(0, 8)} 无父提交，无法确定重放基`, commit: c, tip, skipped }
+    if (!cp) return { ok: false, code: 'replay_base_missing', message: `提交 ${c.slice(0, 8)} 无父提交，无法确定重放基`, commit: c, tip, skipped, skippedEquivalent, replayReport }
     const mt = runGitRaw(repoRoot, ['merge-tree', '--write-tree', `--merge-base=${cp}`, parent, c])
     const tree = mt.stdout.split(/\r?\n/)[0].trim()
     const conflicts = parseMergeTreeConflicts(mt.stdout)
-    if (mt.status !== 0 || conflicts.length > 0 || !tree) {
-      return { ok: false, code: 'sync_main_conflict', commit: c, conflicts, message: mt.stderr.trim() || `重放 ${c.slice(0, 8)} 冲突`, tip, skipped }
-    }
     const parentTree = gitOut(repoRoot, ['rev-parse', `${parent}^{tree}`])
+    if (mt.status !== 0 || conflicts.length > 0 || !tree) {
+      // 冲突提交先判「已等价应用」（D-001@v1）：patch-id / 冲突块包含核对命中 → 跳过并写空映射
+      const eq = classifyConflictEquivalence({ repoRoot, commit: c, mergeBase: cp, parent, parentTree, mergeStdout: mt.stdout, conflictFiles: conflicts, getMainOnlyMeta })
+      if (eq && eq.equivalent) {
+        mapping.push({ from: c, to: parent, empty: true })
+        skippedEquivalent.push({ commit: c, reason: eq.reason, ...(eq.evidence ? { evidence: eq.evidence } : {}) })
+        replayReport.push({ commit: c, status: 'skipped_equivalent', reason: eq.reason })
+        continue
+      }
+      const diag = buildConflictDiagnosis({ repoRoot, commit: c, skippedEquivalentCount: skippedEquivalent.length, getMainOnlyMeta })
+      const reportEntry = { commit: c, status: 'conflict', conflicts, suggestion: diag.suggestion, diagnosis: diag.diagnosis, ...(diag.matchedChange ? { matchedChange: diag.matchedChange } : {}) }
+      replayReport.push(reportEntry)
+      return {
+        ok: false, code: 'sync_main_conflict', commit: c, conflicts, message: mt.stderr.trim() || `重放 ${c.slice(0, 8)} 冲突`, tip, skipped, skippedEquivalent, replayReport,
+        suggestion: diag.suggestion, diagnosis: diag.diagnosis, ...(diag.matchedChange ? { matchedChange: diag.matchedChange } : {}), skippedEquivalentCount: skippedEquivalent.length,
+      }
+    }
     if (tree === parentTree) {
       // 空提交（重放后树与父相同）：不另建提交，映射到前一新提交（映射完整性优先）
       mapping.push({ from: c, to: parent, empty: true })
+      skippedEquivalent.push({ commit: c, reason: 'empty_diff' })
+      replayReport.push({ commit: c, status: 'skipped_equivalent', reason: 'empty_diff' })
       continue
     }
     const an = gitOut(repoRoot, ['log', '-1', '--format=%an', c])
@@ -268,9 +510,14 @@ export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough =
       env: { GIT_AUTHOR_NAME: an, GIT_AUTHOR_EMAIL: ae, GIT_AUTHOR_DATE: ad }, input: msg,
     })
     const nc = ct.stdout.trim().split(/\r?\n/)[0]
-    if (ct.status !== 0 || !nc) return { ok: false, code: 'sync_main_conflict', commit: c, conflicts: [], message: ct.stderr.trim() || 'commit-tree 失败', tip, skipped }
+    if (ct.status !== 0 || !nc) {
+      const suggestion = `重放失败：生成重放提交失败（非内容冲突；已跳过 ${skippedEquivalent.length} 个等价重复提交）——请核对 git 状态后重试，勿丢弃提交。`
+      replayReport.push({ commit: c, status: 'conflict', conflicts: [], suggestion, diagnosis: 'merge_failed' })
+      return { ok: false, code: 'sync_main_conflict', commit: c, conflicts: [], message: ct.stderr.trim() || 'commit-tree 失败', tip, skipped, skippedEquivalent, replayReport, suggestion, diagnosis: 'merge_failed', skippedEquivalentCount: skippedEquivalent.length }
+    }
     mapping.push({ from: c, to: nc })
     replayed.push(nc)
+    replayReport.push({ commit: c, status: 'applied', to: nc })
     parent = nc
   }
   if (parent === tip || commits.length === 0) {
@@ -278,14 +525,14 @@ export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough =
     if (commits.length === 0 && parent !== tip && !anchorApplied) {
       // 集成分支无独有提交（或独有提交全部为空映射）：tip 直接快进到 onto（仍是线性，无 merge commit）
       const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${branch}`, parent, tip])
-      if (ur.status !== 0) return { ok: false, code: 'integration_branch_cas_failed', message: ur.stderr.trim(), tip }
-      return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, skipped, fastForward: true }
+      if (ur.status !== 0) return { ok: false, code: 'integration_branch_cas_failed', message: ur.stderr.trim(), tip, skippedEquivalent, replayReport }
+      return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, skipped, skippedEquivalent, replayReport, fastForward: true }
     }
-    return { ok: true, newTip: tip, oldTip: tip, mapping, replayed, skipped, noop: true }
+    return { ok: true, newTip: tip, oldTip: tip, mapping, replayed, skipped, skippedEquivalent, replayReport, noop: true }
   }
   const ur = runGitRaw(repoRoot, ['update-ref', `refs/heads/${branch}`, parent, tip])
-  if (ur.status !== 0) return { ok: false, code: 'integration_branch_cas_failed', message: `update-ref CAS 失败（集成分支已被并发推进）：${ur.stderr.trim()}`, newTip: parent, oldTip: tip }
-  return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, skipped }
+  if (ur.status !== 0) return { ok: false, code: 'integration_branch_cas_failed', message: `update-ref CAS 失败（集成分支已被并发推进）：${ur.stderr.trim()}`, newTip: parent, oldTip: tip, skippedEquivalent, replayReport }
+  return { ok: true, newTip: parent, oldTip: tip, mapping, replayed, skipped, skippedEquivalent, replayReport }
 }
 
 /**
@@ -1222,7 +1469,7 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
         }
         const behindMain = Number(gitOut(rr, ['rev-list', '--count', `${rec.name}..${defBranch}`]) || 0)
         const ahead = Number(gitOut(rr, ['rev-list', '--count', `${defBranch}..${rec.name}`]) || 0)
-        const info = { repo: rec.repo, name: rec.name, base: rec.base || null, tip, behind: behindMain, behindMain, diverged: behindMain > 0 && ahead > 0, replayed: [], skipped: [] }
+        const info = { repo: rec.repo, name: rec.name, base: rec.base || null, tip, behind: behindMain, behindMain, diverged: behindMain > 0 && ahead > 0, replayed: [], skipped: [], skippedEquivalent: [], replayReport: [] }
         if (isAncestor(rr, defHead, tip)) {
           // 已含默认分支全部提交：无需重放——仍透传交付处置（r6：P3 据此判断是否可 merge / 是否仍有未合入轮次）
           info.delivery = summarizeDelivery(assessBranchDelivery({ repoRoot: rr, rec, specBase }))
@@ -1268,9 +1515,18 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
         }
         const r = linearReplayOnto({ repoRoot: rr, branch: rec.name, base: rec.base, onto: defHead, mergedThrough })
         if (!r.ok) {
-          out.errors.push({ repo: rec.repo, code: r.code, message: r.message || r.code, ...(Array.isArray(r.conflicts) && r.conflicts.length ? { conflicts: r.conflicts } : {}) })
+          out.errors.push({
+            repo: rec.repo, code: r.code, message: r.message || r.code,
+            ...(Array.isArray(r.conflicts) && r.conflicts.length ? { conflicts: r.conflicts } : {}),
+            ...(r.suggestion ? { suggestion: r.suggestion } : {}),
+            ...(r.diagnosis ? { diagnosis: r.diagnosis } : {}),
+            ...(r.matchedChange ? { matchedChange: r.matchedChange } : {}),
+            ...(typeof r.skippedEquivalentCount === 'number' ? { skippedEquivalentCount: r.skippedEquivalentCount } : {}),
+          })
           if (Array.isArray(r.conflicts) && r.conflicts.length) info.conflicts = r.conflicts
           info.skipped = Array.isArray(r.skipped) ? r.skipped : []
+          info.skippedEquivalent = Array.isArray(r.skippedEquivalent) ? r.skippedEquivalent : []
+          info.replayReport = Array.isArray(r.replayReport) ? r.replayReport : []
           if (squashHint && r.code === 'sync_main_conflict') {
             const w = `branch_already_squash_merged:${rec.repo}`
             if (!out.warnings.includes(w)) out.warnings.push(w)
@@ -1319,6 +1575,8 @@ export async function syncMain({ cwd, specBase, parentId, repoKeys, expectTip = 
         info.tip = r.newTip
         info.replayed = r.mapping || []
         info.skipped = Array.isArray(r.skipped) ? r.skipped : []
+        info.skippedEquivalent = Array.isArray(r.skippedEquivalent) ? r.skippedEquivalent : []
+        info.replayReport = Array.isArray(r.replayReport) ? r.replayReport : []
         // r6：回执透传重放后的交付处置（P3 据此判定可否 merge / 是否仍有未合入轮次）
         info.delivery = summarizeDelivery(assessBranchDelivery({ repoRoot: rr, rec, specBase }))
         if (r.fastForward) info.fastForward = true
