@@ -2477,3 +2477,94 @@ created_at: 2026-10-15T01:21:44.811Z
   confirmed_at: null
   source_change: 2026-12-25-instruction-refresh-v402
   status: active
+
+## FR-skills-docs-145 平台档案建议文案、AGENTS/CLAUDE 模板、SKILL、命令卡、CLI 引导不再推荐 --auto-name，统一说明 AI 生成 YYYY-MM-DD-英文语义短语的命名规则
+变更：2026-12-28-unify-change-naming
+状态：active
+摘要：语义化命名规则在场
+场景正文：
+- 场景：语义化命名规则在场 — Given 查阅模板、AGENTS/CLAUDE、flow SKILL、命令卡、平台档案建议文案或 `flow start` 帮助；When 核对变更命名说明；Then 明确 `YYYY-MM-DD-英文语义短语`（AI 按需求生成）为所有变更类型的默认命名规则，`--auto-name` 不再被推荐。
+全文：.sillyspec/changes/archive/2026-12-28-unify-change-naming/requirements.md#FR-01
+最近确认：e2819942e8c6f98a84ea959b26575b10dac4c7b0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-unify-change-naming:flow:测试绑定FR-01
+  tests: test/instruction-content.test.mjs「变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语且不再推荐 --auto-name」 | test/intelligent-routing.test.mjs「规则文案载体同步含新规则」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-unify-change-naming
+  status: active
+
+## FR-skills-docs-146 flow start --micro 未传 --change 且未带 --auto-name 时报错引导 AI 生成语义化名称，不再提示推荐 --auto-name
+变更：2026-12-28-unify-change-naming
+状态：active
+摘要：缺 --change 报错引导
+场景正文：
+- 场景：缺 --change 报错引导 — Given 执行 `flow start --micro --input "<...>"` 且未传 `--change`、未带 `--auto-name`；When 参数校验失败；Then exit 2；stderr 提示生成 `<YYYY-MM-DD>-英文语义短语` 语义化名称后用 `--change` 传入，且不含 `--auto-name`
+全文：.sillyspec/changes/archive/2026-12-28-unify-change-naming/requirements.md#FR-02
+最近确认：e2819942e8c6f98a84ea959b26575b10dac4c7b0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-unify-change-naming:flow:测试绑定FR-02
+  tests: test/flow-help-flag.test.mjs「用法内容：八个子命令与代码内实际消费旗标齐备，含 --input 照抄形态」 | test/flow-micro-protocol.test.mjs「flow start --micro --auto-name：兼容自动命名 YYYY-MM-DD-micro-<8位hex>；缺 --change 报错引导语义化命名且不推荐 --auto-name」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-unify-change-naming
+  status: active
+
+## FR-skills-docs-147 --auto-name 参数保持向后兼容（flow start --micro --auto-name 仍可立项），现有审批、验证与升档规则不变
+变更：2026-12-28-unify-change-naming
+状态：active
+摘要：兼容路径仍可用
+场景正文：
+- 场景：兼容路径仍可用 — Given 执行 `flow start --micro --auto-name --input "<...>"`；When 立项；Then 创建 `<YYYY-MM-DD>-micro-<8位hex>` 目录并落盘 flow-state.yaml，后续审批/验证/升档流程与改动前一致。
+全文：.sillyspec/changes/archive/2026-12-28-unify-change-naming/requirements.md#FR-03
+最近确认：e2819942e8c6f98a84ea959b26575b10dac4c7b0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-unify-change-naming:flow:测试绑定FR-03
+  tests: test/flow-micro-protocol.test.mjs「flow start --micro --auto-name：兼容自动命名 YYYY-MM-DD-micro-<8位hex>；缺 --change 报错引导语义化命名且不推荐 --auto-name」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-unify-change-naming
+  status: active
+
+## FR-skills-docs-148 回归口径：用户仅输入「帮我编写一个 readme.md」时按规则自动选择 micro 并生成类似 2026-12-25-add-project-readme 的语义化名称，不生成 micro-随机字符串，不增加用户交互及 CLI 调用次数
+变更：2026-12-28-unify-change-naming
+状态：active
+摘要：仅输入需求时的默认路径
+场景正文：
+- 场景：仅输入需求时的默认路径 — Given 用户仅输入「帮我编写一个 readme.md」；When AI 按平台档案与 SKILL 选道立项；Then 选择 micro，以 AI 生成的语义化名称（形如 `2026-12-25-add-project-readme`）作为 `--change`，不询问命名、不额
+全文：.sillyspec/changes/archive/2026-12-28-unify-change-naming/requirements.md#FR-04
+最近确认：e2819942e8c6f98a84ea959b26575b10dac4c7b0
+
+## FR-skills-docs-149 相关定向测试通过（flow-micro-protocol、flow-help-flag、instruction-content、flow-order-canon 等）
+变更：2026-12-28-unify-change-naming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-unify-change-naming/requirements.md#FR-05
+最近确认：e2819942e8c6f98a84ea959b26575b10dac4c7b0
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-unify-change-naming:flow:测试绑定FR-05
+  tests: test/flow-help-flag.test.mjs「用法内容：八个子命令与代码内实际消费旗标齐备，含 --input 照抄形态」 | test/flow-micro-protocol.test.mjs「flow start --micro --auto-name：兼容自动命名 YYYY-MM-DD-micro-<8位hex>；缺 --change 报错引导语义化命名且不推荐 --auto-name」 | test/flow-order-canon.test.mjs「⑥ 模板与本仓指令文件同步 + 版本提升」 | test/instruction-content.test.mjs「变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语且不再推荐 --auto-name」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-unify-change-naming
+  status: active

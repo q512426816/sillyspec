@@ -170,3 +170,4 @@
 | 2026-12-25 | 2026-12-25-micro-approve-channel-attest | 修复 micro 分支 approve 通道留痕与档案红旗文案矛盾；Mac mini 会话实测：au… |
 | 2026-12-25 | 2026-12-25-cli-windows-hide | CLI子进程补隐藏窗口防黑框闪现；动机：daemon 无控制台时调用 sillyspec CLI 的… |
 | 2026-12-25 | 2026-12-25-thin-skip-apply-pre-cancelled | 已取消轮次的 skip-apply 留痕归档 |
+| 2026-12-28 | 2026-12-28-unify-change-naming | 统一变更语义化命名规则并修正默认推荐路径；所有变更类型（micro/普通轻量/完整流程/MASTER… |
