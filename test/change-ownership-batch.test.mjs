@@ -379,7 +379,9 @@ test('T05：批量化快照归属语义不变——三侧 hunk/staged 标记/blo
   assert.equal(snap.files.find((x) => x.path === 'src/old name.js'), undefined)
   assert.equal(removedN(rnNew.hunks[0]), 0); assert.equal(addedN(rnNew.hunks[0]), 2)
   const sd = entry('src/sdel.txt'); assert.deepEqual(sides(sd), ['staged']); assert.equal(addedN(sd.hunks[0]), 0)
-  const un = entry('untracked/u.js'); assert.deepEqual(sides(un), ['unstaged']); assert.equal(un.staged, false); assert.equal(addedN(un.hunks[0]), 2)
+  const un = entry('untracked/u.js'); assert.deepEqual(sides(un), ['unstaged']); assert.equal(un.staged, false)
+  // 2026-12-28-ownership-snapshot-slim：非声明面 untracked 行锚点省略（hunk 元数据保留）
+  assert.equal(addedN(un.hunks[0]), 0); assert.equal(un.hunks[0].anchorsOmitted, true); assert.equal(un.hunks[0].patchHash.length, 64)
   assert.deepEqual(sides(entry("src/it's #1.js")), ['unstaged'])
   assert.deepEqual(sides(entry('src/b/x.js')), ['unstaged'])
   const b2 = entry('bin2.dat'); assert.equal(b2.hunks.length, 0, '二进制（staged 新增 + 工作区再改）无 hunk'); assert.ok(b2.degraded && b2.degradedReasons.includes('file-level'), '二进制工作区侧应 file-level 降级')

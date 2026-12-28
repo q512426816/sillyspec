@@ -14,7 +14,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectCloseoutPreflight } from '../src/flow-preflight.js'
+import { collectCloseoutPreflight, ownershipSnapshotSig } from '../src/flow-preflight.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
@@ -194,4 +194,29 @@ test('⑤c collectCloseoutPreflight 产 acceptance finding（与 dirty-gap 同�
   assert.ok(!r2.findings.some((f) => f.id === 'acceptance'), '已记录→无 finding')
   const r3 = await collectCloseoutPreflight({ cwd: 'Z:/nonexistent', specBase: 'Z:/nonexistent', change: 'c1', st: {}, anchor: null, turbo: false, designExists: true })
   assert.ok(!r3.findings.some((f) => f.id === 'acceptance'), '无 anchor→无 finding（存量零影响）')
+})
+
+test('⑥ ownershipSnapshotSig 内容分量流式哈希（2026-12-28-ownership-snapshot-slim）：二进制 dirty 稳定一致、字节变则 contentSha 变、tracked 删除态占位不抛错', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'fdp-sig-'))
+  try {
+    const run = gitRepo(cwd)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'base.js'), 'base\n')
+    run(['add', '.']); run(['commit', '-q', '-m', 'base'])
+    const specBase = join(cwd, '.sillyspec')
+    const snap = { legacyFallback: false, files: [], commits: [] }
+    // 二进制 dirty 文件（非法 UTF-8 字节）——Buffer 直灌 sha256，不经文本解码
+    writeFileSync(join(cwd, 'src', 'bin.dat'), Buffer.from([0x81, 0x00, 0xff, 0x0a]))
+    const s0 = ownershipSnapshotSig({ cwd, specBase, ownership: snap })
+    const s1 = ownershipSnapshotSig({ cwd, specBase, ownership: snap })
+    assert.equal(s0.contentSha, s1.contentSha, '同内容两次签名一致（二进制安全、无解码抖动）')
+    writeFileSync(join(cwd, 'src', 'bin.dat'), Buffer.from([0x81, 0x00, 0xfe, 0x0a]))
+    const s2 = ownershipSnapshotSig({ cwd, specBase, ownership: snap })
+    assert.notEqual(s2.contentSha, s1.contentSha, '单字节变化被 content 分量捕获')
+    // tracked 文件工作区删除 → status 报 ' D'、readFileSync 失败 → '<absent>' 占位路径不抛错
+    rmSync(join(cwd, 'src', 'base.js'))
+    const s3 = ownershipSnapshotSig({ cwd, specBase, ownership: snap })
+    assert.ok(s3 && typeof s3.contentSha === 'string', '删除态占位路径签名可得')
+    assert.notEqual(s3.contentSha, s2.contentSha, '删除态进入 content 分量')
+  } finally { rmFixture(cwd) }
 })

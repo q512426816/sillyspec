@@ -388,7 +388,19 @@ function parseNameStatusZ(text) {
 }
 
 /** hunk 骨架 + 位置增强行锚（added 取新文本上下文，removed 取旧文本上下文；与钩子 computeChangedAnchors 同口径）。 */
-function buildHunk(h, idx, side, path, oldLines, newLines) {
+function buildHunk(h, idx, side, path, oldLines, newLines, { omitAnchors = false } = {}) {
+  const base = {
+    id: `h${idx}`,
+    side,
+    oldRange: [h.oldStart, h.oldLen],
+    newRange: [h.newStart, h.newLen],
+    patchHash: sha256Text(h.lines.join('\n')),
+  }
+  if (omitAnchors) {
+    // 行锚点省略形态（2026-12-28-ownership-snapshot-slim）：own 锚点只可能落在声明面（loadClaims usable 约束），
+    // 非声明面 untracked 的逐行锚点无消费价值却是快照体积主因；anchorsOmitted 显式留痕供消费面识别
+    return { ...base, anchors: [], anchorOwnership: [], byteEvidenceOnly: false, anchorsOmitted: true, attribution: 'ambiguous', basis: 'unknown', commits: [], degraded: false }
+  }
   const added = h.added.map((a) => anchorFor({
     path, line: a.text, prevLine: newLines[a.lineNo - 2] || '', nextLine: newLines[a.lineNo] || '', lineNo: a.lineNo, change: 'added',
   }))
@@ -396,11 +408,7 @@ function buildHunk(h, idx, side, path, oldLines, newLines) {
     path, line: r.text, prevLine: oldLines[r.lineNo - 2] || '', nextLine: oldLines[r.lineNo] || '', lineNo: r.lineNo, change: 'removed',
   }))
   return {
-    id: `h${idx}`,
-    side,
-    oldRange: [h.oldStart, h.oldLen],
-    newRange: [h.newStart, h.newLen],
-    patchHash: sha256Text(h.lines.join('\n')),
+    ...base,
     anchors: [...added, ...removed],
     anchorOwnership: [],
     byteEvidenceOnly: false, // 有损 own：仅字节证据（该侧 blob 入 fileLevelOwned），锚点不参与 digest
@@ -883,6 +891,8 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const stagedDiffFull = git(['diff', '--cached', '-U0', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', 'HEAD'], { trim: false }).value
   const unstagedDiffFull = git(['diff', '-U0', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], { trim: false }).value
   const statusKnown = [...statusVisible.map((s) => s.path), ...statusVisible.map((s) => s.orig).filter(Boolean)]
+  // freeze_dirty 显式声明路径集（2026-12-28-ownership-snapshot-slim：声明的 untracked 文件保留行锚点供 matchFreezeDirty 覆盖判定）
+  const freezeDirtyPaths = new Set((((flowState || {}).freeze_dirty || {}).files || []).map((f) => (f && typeof f.path === 'string' ? toPosix(f.path) : null)).filter(Boolean))
   const stagedDiffs = stagedDiffFull === null ? null : splitUnifiedDiffByFile(stagedDiffFull, { knownPaths: statusKnown })
   const unstagedDiffs = unstagedDiffFull === null ? null : splitUnifiedDiffByFile(unstagedDiffFull, { knownPaths: statusKnown })
   const headBlobFor = (p) => (headShaBatch.ok ? headShaBatch.map.get(`HEAD:${p}`) ?? null : git(['rev-parse', `HEAD:${p}`]).value || null)
@@ -987,7 +997,11 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       // untracked：整文件新增（单一未暂存侧）
       if (workLines.length === 0) continue
       const hunkIdBase = e.hunks.length
-      const hk = buildHunk({ oldStart: 0, oldLen: 0, newStart: 1, newLen: workLines.length, removed: [], added: workLines.map((t, i) => ({ lineNo: i + 1, text: t })), lines: workLines.map((t) => `+${t}`) }, hunkIdBase, 'unstaged', s.path, [], workLines)
+      // 行锚点省略判定（2026-12-28-ownership-snapshot-slim）：声明面命中 ∪ freeze_dirty 显式声明 ∪ 他侧 claim 竞争在场
+      // → 保留逐行锚点；其余省略（省略 hunk 在无 claim 场景的归属判定链与全量锚点等价——attributeHunk 分支序
+      // 仅 anyOther 检测依赖锚点逐个比对，故他侧 claim 在场时不省略）
+      const keepAnchors = isDeclaredPath(s.path) || freezeDirtyPaths.has(toPosix(s.path)) || otherClaims.length > 0
+      const hk = buildHunk({ oldStart: 0, oldLen: 0, newStart: 1, newLen: workLines.length, removed: [], added: workLines.map((t, i) => ({ lineNo: i + 1, text: t })), lines: workLines.map((t) => `+${t}`) }, hunkIdBase, 'unstaged', s.path, [], workLines, { omitAnchors: !keepAnchors })
       attributeHunk(hk, workText, !workDec.lossy)
       e.hunks.push(hk)
       continue

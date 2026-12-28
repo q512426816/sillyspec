@@ -193,9 +193,12 @@ export function ownershipSnapshotSig({ cwd, specBase, ownership = null } = {}) {
     }
     const contentParts = []
     for (const p of dirtyDeliverable) {
-      let hex = '<absent>'
-      try { hex = readFileSync(join(cwd, p)).toString('hex') } catch { /* 删除态/不可读 → 占位 */ }
-      contentParts.push(`${p}\0${hex}`)
+      // 逐文件流式哈希（2026-12-28-ownership-snapshot-slim）：不再把全文 toString('hex') 拼巨串——
+      // 930+ dirty 文件时 hex 巨串（内容×2）是内存与墙钟放大器；Buffer 直灌 sha256 二进制安全，
+      // 漂移检测语义不变（内容变 → 该文件 digest 变 → contentSha 变）。签名仅同进程比对、不持久化，无兼容面
+      let digest = '<absent>'
+      try { digest = createHash('sha256').update(readFileSync(join(cwd, p))).digest('hex') } catch { /* 删除态/不可读 → 占位 */ }
+      contentParts.push(`${p}\0${digest}`)
     }
     if (dirtyDeliverable.length > 0) {
       try {
