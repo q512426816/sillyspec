@@ -3454,3 +3454,59 @@ superseded_by：FR-cli-entry-102
 - 场景：既有测试 — Given 既有 wait/问询相关测试；When 落地后；Then MUST 零改动通过；不改既有问询判定代码。
 全文：.sillyspec/changes/archive/2026-12-24-agent-ask-resume/requirements.md#FR-04
 最近确认：17dae4cb
+
+## FR-runtime-204 统一 MASTER 状态评估，next 与 handoff 推荐一致且区分推荐/允许/前提/主控协调
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-001@v1
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-01
+最近确认：acc211bc
+
+## FR-runtime-205 handoff 启动块按目标 shell 可直接执行并保留所有权保护
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-002@v2
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-02
+最近确认：acc211bc
+
+## FR-runtime-206 父包协调期与子包实施期的合法生命周期不形成循环
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-003@v1
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-03
+最近确认：acc211bc
+
+## FR-runtime-207 start-child 既有工作树复用前完成差异归因与状态诊断
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-004@v2
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-04
+最近确认：acc211bc
+
+## FR-runtime-208 master status 对 Git 查询失败做三态区分，不把无法核验伪报为无归属/基线孤立
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-005@v2
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-05
+最近确认：acc211bc
+
+## FR-runtime-209 四阶段依赖与恢复契约真实 CLI 回归可验证
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-006@v1
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-06
+最近确认：acc211bc
+
+## FR-runtime-210 交付验收报告 master-lifecycle-acceptance.md
+变更：2026-12-28-master-lifecycle-recovery
+状态：active
+摘要：（无场景名）
+依据决策：D-007@v1
+全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-07
+最近确认：acc211bc

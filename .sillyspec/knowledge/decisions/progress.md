@@ -79,3 +79,21 @@ supersedes：D-007@v1
 锚点：src/run/next.js
 最近确认：e4564e5d
 理由：父包总体联合验收（master-acceptance.md §5）发现 F-1（P1）next 顶层下一步取字典序最前活跃变更的通用文件推断——MASTER 子包目录名排在父包之前时骨架子包被推荐 `run plan`（与同次输出父包明细行矛盾），`next --change` 被忽略；F-1b（P1）受管骨架子包 `run plan --change` 经出生未入门态 `fromBirthUntouched` 放行并写 `currentStage=plan`，随后 `run brainstorm` 被阶段转换拒绝；`next --apply` 直接正则切分含中文解释的展示串；骨架子包未经 brainstorm 仍可经 execute/archive/auto/progress/burst/恢复旁路推进。
+
+## D-core-engine-137@v1 四阶段依赖语义按既有批准协议保持，不擅自扩展到阶段入口阻断
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-006@v1
+锚点：test/master-lifecycle-e2e.test.mjs:455
+最近确认：acc211bc
+理由：我的判断：按现有批准协议与 E2E 回归，依赖约束在受管子包的阶段收口门（checkAdmission）、flow 入口、master start-child 与 master status 的 ready/readyForExecute 生效；`run brainstorm/execute` 可进入并推进步骤，但阶段不能完成、不会签发交付轮次。本次不扩大到入口阻断（属扩大依赖语义，须单独审批）；在验收报告明确登记该设计边界，并用真实 CLI 回归锚定现有语义（含 phase=brainstorm 阻断 start-child/flow start、phase=execute 仅约束 execute 收口、上游 reopen 重新约束）。
+
+## D-core-engine-139@v1 不把依赖约束扩大到 run brainstorm / run execute 阶段入口硬阻断
+状态：rejected
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-009@v1
+锚点：未记录
+最近确认：acc211bc
+理由：否决：现有批准协议（D-016@v1 / E2E-15/16）在阶段收口门、flow 入口、start-child 与 status 生效；入口阻断属于扩大依赖语义，未经审批不做。
+否决理由：未经审批扩大依赖语义，会改变既有 run brainstorm/execute 可推进步骤的批准行为并破坏 E2E-15/16 契约。
+复潮条件：用户明确批准入口级依赖阻断（新协议修订）且同步更新依赖阶段文档与全部回归锚后可重新评估。

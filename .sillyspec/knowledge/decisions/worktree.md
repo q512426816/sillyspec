@@ -323,3 +323,22 @@ created_at: 2026-08-23T22:40:00+08:00
 理由：我的判断（采纳 Grill A 一致性层与 B P1-2）：族清单以 design 接口定义为准（approval_ 族含 baseline_drift，新增 interaction_ 族）；复用 DIAGNOSTIC 同名码时含 verify_lint_failed（不用自造 lint_failed）与 unknown_facet，DIAGNOSTIC_CODES 表本身不动；next.js applyBlockedReason 词表（archived / target_missing / ownership_missing 等）映射到 change_archived / change_not_found / ownership_invalid，原字段保留；parity 增第三条「每个 blocked|needs_user 码在命令骨架 Map 有条目」。
 supersedes：D-008@v1
 故障面：两表并存期映射遗漏——接线点发射表外码；parity 测试与 docs-check 兜底。
+
+## D-worktree-023@v2 start-child 复用检查取消长耗时主仓锁，改为失败重查与目录级指令资产归因（supersedes D-004@v1）
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-004@v2
+锚点：src/master-cli.js:1239
+最近确认：acc211bc
+理由：我的判断：不包长耗时主仓锁（会被 stale 抢占且阻塞其它操作）；wm.create 失败后重查 meta 并短轮询（≤3s），占位 meta（provisioning:true）判 worktree_state_incomplete；git worktree add 自身保证不出现第二棵树。差异归因按根级 meta.json（仅路径===meta.json）与指令资产目录级判据（skill/card 目录的 SKILL.md/卡在当前或 HEAD 含尾锚，覆盖 references/** 漂移），其余一律 userChanges；git status 使用 --untracked-files=all。
+supersedes：D-004@v1
+
+## D-worktree-024@v1 不忽略全部工作树差异或自动清理重建既有树
+状态：rejected
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-010@v1
+锚点：未记录
+最近确认：acc211bc
+理由：否决：会把业务修改误当工具文件丢失，或制造第二棵执行树/破坏事故现场证据。
+否决理由：无法区分业务修改与工具生成文件，违反不覆盖用户修改与保留事故现场要求。
+复潮条件：若后续引入可验证的工作树快照/基线哈希并获用户批准，可重新评估自动恢复策略。

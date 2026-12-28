@@ -1727,3 +1727,65 @@ supersedes：D-008@v1
 文件：src/change-ownership.js, src/flow-preflight.js, test/change-ownership-batch.test.mjs, test/change-ownership.test.mjs, test/flow-done-preflight.test.mjs, test/flow-micro-protocol.test.mjs
 最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
 理由：三处热点对应三个子改动： 1. **快照瘦身**（`src/change-ownership.js` resolveChangeOwnership 的 untracked 分支）：非声明面（declaredList ∪ uniqueDeclared 均未命中）且无 `flow_state.freeze_dirty` 声明的 untracked 文件，buildHunk 不再构建逐行三元锚点——`anchors`/`anchorOwnership` 置空数组，hunk 增加 `anchorsOmitted: true` 留痕；oldRange/newRange/patchHash/attribution 照常。**保留锚点条件集**（评审轮修正，见执行期事实）：声明面 ∪ freeze_dirty 显式声明 ∪ 他侧 claim 竞争在场 ∪ `exclusiveWorktree`（hunk own 证据靠锚点进 computeOwnershipDigest）∪ `accept_dirty_gap.files` 在案（签收三元覆盖判定）∪ 首次 `--accept-dirty-gap` 签收时现算补录（flow.js 对 anchorsOmitted 文件用 `workingUntrackedAnchors` 算同构锚点入 dirty-gap-anchors.json）。依据：own 锚点只可能落在声明面文件（loadClaims `usable` 要求 path ∈ 声明面或唯一声明，src/change-ownership.js L434-441），非声明面逐行锚点是 47MB 体积与解析墙钟的主因（pzdj 实测 929 个 dirty 文件中 928 个为非声明 untracked/ambiguous，files 键 47.5MB，单文件 anchors 达 874KB）。 2. **签名流式化**（`src/flow-preflight.js` ownershipSnapshotSig）：dirty 内容分量从「每文件全文 `toString('hex')` 拼巨串再整体 sha256」改为逐文件 `createHash('sha256').update(读文件 Buffer).digest('hex')` 拼接（`${path}\0file:<digest>`）。签名仅存于 flow done 进程内存（_preflightSig，flow.js L2313）做同次收口比对、不持久化，算法调整无跨版本兼容面；四分量语义（HEAD/status/dirty 内容+index blob/claims，D-cli-entry-108@v2）不变。 3. **patch 子步可观测性**（`src/flow.js`）：签名比对、（漂移）重解析、冻结计算、own hunk 补丁构建四段各记墙钟，细分键（`patch:sig` / `patch:resolve` / `patch:freeze` / `patch:build`）随既有 mark('patch') 写入 flow-state `substep_timings` 同一 map——本轮 47s 收口中约 21s 落在子步计时盲区，先补可观测性便于后续精准治理（含 ledger 子步 3.37s 的定位）。 为什么选这个方案：省略规则的安全边界可从既有代码静态论证（digest/own 判定只消费 own 锚点；dirty 签收已有文件级 contentSha256 退化路径 L473/L1155），不改任何导出签名、不引入新依赖；相比「锚点惰性重建」（改消费面 API）与「锚点截断指纹」（仍保留逐行计算成本），本方案杠杆最大、回归面最小。
+
+## D-core-engine-136@v1 next 与 handoff 共用唯一 MASTER 状态评估并输出四类结构化字段
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-001@v1
+锚点：src/handoff.js:134
+最近确认：acc211bc
+理由：我的判断：handoff 对受管变更复用 next.js 的状态评估（detectNextStep / 同一 inspectMaster+checkAdmission），不再用线性阶段推导覆盖；评估结果追加结构化字段 allowedActions / preconditions / masterCoordinationRequired，next 与 handoff 的 --json 均透传，人工输出同步呈现。handoff 推荐命令行与 resume_command 必须取 detectNextStep.nextCommand.argv 拼出的可执行命令（不切分 next 展示串、不按 suggestion.next 拼 --change <parent>）。普通非 MASTER 变更保持既有路径零回归。
+
+## D-cli-entry-128@v2 handoff shell 适配补充自动探测优先级与兼容输出（supersedes D-002@v1）
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-002@v2
+锚点：src/handoff.js:159
+最近确认：acc211bc
+理由：我的判断：auto 探测顺序=SILLYSPEC_SHELL → SHELL/MSYSTEM 含 bash/sh → bash；否则 Windows PSModulePath 在场 → powershell，缺省 cmd；非 Windows 缺省 bash。粘贴块先给当前 shell 可直接执行的行，再用注释行列其它 shell 等价写法（含 export 字样供既有 handoff-takeover-hint 测试识别），所有权提示保留「必须保持不变」措辞并明确同一 SESSION_ID 只允许一个活跃写者；单引号按 shell 转义规则处理。
+supersedes：D-002@v1
+
+## D-stages-019@v1 父包协调期按既有协议合法化——只修推荐/文档/恢复，不新增门禁
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-003@v1
+锚点：src/run/gates.js:1776
+最近确认：acc211bc
+理由：我的判断：隔离真实 CLI 已验证父包 `run execute` 入口允许显式进入且可逐步记录协调任务证据，必需子包未交付时父包 `execute --done` / archive 仍由既有联合验收与归档门禁阻断；无需新增阶段或放宽门禁。修复集中在 next/handoff 文案与结构化字段：推荐先推进子包、同时声明父包协调任务为允许动作、列明收口前提与需主控协调的 start-child/合入动作；并在验收报告写明子包启动不消费父包任务勾选的协议边界。
+
+## D-cli-entry-129@v2 Git 探测边界精确化：不可解析对象判否定，环境故障判无法核验（supersedes D-005@v1）
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-005@v2
+锚点：src/master-cli.js:377
+最近确认：acc211bc
+理由：我的判断：probeGit 对 exit 128 且 stderr 命中 Not a valid commit name / bad object / unknown revision / not a valid object name 判 negative（保持既有 upstream_main_rewritten 等否定断言），仅 spawn error / EPERM / ETIMEDOUT / 信号 / not a git repository / dubious ownership / Permission denied / unable to access 等判 unavailable；警告命名统一 integration_base_verification_failed；master-branch-ops 既有 isAncestor fail-closed 行为留作已知边界。
+supersedes：D-005@v1
+
+## D-core-engine-137@v1 四阶段依赖语义按既有批准协议保持，不擅自扩展到阶段入口阻断
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-006@v1
+锚点：test/master-lifecycle-e2e.test.mjs:455
+最近确认：acc211bc
+理由：我的判断：按现有批准协议与 E2E 回归，依赖约束在受管子包的阶段收口门（checkAdmission）、flow 入口、master start-child 与 master status 的 ready/readyForExecute 生效；`run brainstorm/execute` 可进入并推进步骤，但阶段不能完成、不会签发交付轮次。本次不扩大到入口阻断（属扩大依赖语义，须单独审批）；在验收报告明确登记该设计边界，并用真实 CLI 回归锚定现有语义（含 phase=brainstorm 阻断 start-child/flow start、phase=execute 仅约束 execute 收口、上游 reopen 重新约束）。
+
+## D-core-engine-138@v1 不放宽父包 execute --done / 联合验收门让协调任务直接收口
+状态：rejected
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-008@v1
+锚点：未记录
+最近确认：acc211bc
+理由：否决：会跳过全部必需子包交付、父包 QA 与结构化联验报告，破坏联合验收与归档门禁强度。
+否决理由：降低门禁强度并允许未联验的父包进入归档，违背既有批准协议与任务书硬约束。
+复潮条件：仅在用户正式批准新的联合验收协议并显式豁免全量交付证据要求时重新评估（当前不满足）。
+
+## D-core-engine-139@v1 不把依赖约束扩大到 run brainstorm / run execute 阶段入口硬阻断
+状态：rejected
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-009@v1
+锚点：未记录
+最近确认：acc211bc
+理由：否决：现有批准协议（D-016@v1 / E2E-15/16）在阶段收口门、flow 入口、start-child 与 status 生效；入口阻断属于扩大依赖语义，未经审批不做。
+否决理由：未经审批扩大依赖语义，会改变既有 run brainstorm/execute 可推进步骤的批准行为并破坏 E2E-15/16 契约。
+复潮条件：用户明确批准入口级依赖阻断（新协议修订）且同步更新依赖阶段文档与全部回归锚后可重新评估。

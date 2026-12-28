@@ -389,3 +389,21 @@ supersedes：D-007@v1
 最近确认：17dae4cb
 理由：以 design 为准：不新增命令卡，`assets/command-cards/status.md` 扩 next 行、阻断尾块说明与黑盒原则句（Grill B 开放发现 a）。其余落点（agents-instruction 模板 / run/prompt.js 铁律 / 三个 SKILL.md）不变。
 supersedes：D-007@v1
+
+## D-stages-019@v1 父包协调期按既有协议合法化——只修推荐/文档/恢复，不新增门禁
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-003@v1
+锚点：src/run/gates.js:1776
+最近确认：acc211bc
+理由：我的判断：隔离真实 CLI 已验证父包 `run execute` 入口允许显式进入且可逐步记录协调任务证据，必需子包未交付时父包 `execute --done` / archive 仍由既有联合验收与归档门禁阻断；无需新增阶段或放宽门禁。修复集中在 next/handoff 文案与结构化字段：推荐先推进子包、同时声明父包协调任务为允许动作、列明收口前提与需主控协调的 start-child/合入动作；并在验收报告写明子包启动不消费父包任务勾选的协议边界。
+
+## D-core-engine-138@v1 不放宽父包 execute --done / 联合验收门让协调任务直接收口
+状态：rejected
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-008@v1
+锚点：未记录
+最近确认：acc211bc
+理由：否决：会跳过全部必需子包交付、父包 QA 与结构化联验报告，破坏联合验收与归档门禁强度。
+否决理由：降低门禁强度并允许未联验的父包进入归档，违背既有批准协议与任务书硬约束。
+复潮条件：仅在用户正式批准新的联合验收协议并显式豁免全量交付证据要求时重新评估（当前不满足）。

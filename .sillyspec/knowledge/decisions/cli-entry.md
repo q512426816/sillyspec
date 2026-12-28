@@ -1473,3 +1473,56 @@ supersedes：D-006@v1
 文件：docs/sillyspec/file-lifecycle.md, src/flow.js, src/run/complete-handlers.js, test/master-delivery-archive-gate.test.mjs
 最近确认：f16eace454a8d729071558a9ab77755eeb3b17e1
 理由：补齐 `flow done --skip-apply` 的「cancel-child 先行处置、再补归档」形态：轻量受管子包的轮次已被 `master cancel-child` 终态冻结（roundState=cancelled）后，归档子步仍按「先签发/复用轮次 → runArchiveChain → 归档后 cancel」的既有顺序走，`issueChildDeliveryRound` 对 cancelled 抛 `child_cancelled_terminal` 直接中止归档（2026-12-25 对 C3 实测 exit 1）；即便绕过签发，终写守卫 `verifyAndExecuteProtectedArchive` 也硬要求 roundState=delivered。上一变更（2026-12-25-thin-managed-skip-apply）只覆盖「归档时才 cancel」。 两处最小改动，其余零变化： 1. `src/flow.js` 归档子步：`--skip-apply` 且 ownership 已 `cancelled`（带既有 deliveryRoundId）→ **不重新签发**轮次，直接以既有轮次构造 `_archiveCtx`（`reused:true, preCancelled:true, skipApply:true`）走 `runArchiveChain(skipApply)` 留痕归档。归档链之后的轮次处置改为**先读归档侧 ownership**：已 `cancelled`（cancel-child 先行 / 重入补做命中）→ 只做幂等确认**不再调 cancel**（终态不可逆；父包已归档等冻结形态下 `cancelChildDeliveryRound` 会返回无 ownership 的冻结结果而误报失败），不覆写既有 cancelReason/cancelledAt；仍 `delivered`（含 preCancelled 后被手改回）→ 走既有 `cancelChildDeliveryRound`。未带旗标仍走既有签发路径并被 `child_cancelled_terminal` 拒（零放宽），仅补一行提示指路 `flow done --skip-apply`。 2. `src/run/complete-handlers.js` 终写守卫：`archiveCtx.skipApply === true` 时接受 `roundState === 'cancelled'`（显式留痕归档形态）；其余归档路径（run archive、自愈、无旗标）仍只认 delivered。`archiveCtx.skipApply` 由 flow done 归档子步按本次旗标写入——run archive 路径准入 `child-archive` 本就要求 delivered，不经本口。
+
+## D-core-engine-136@v1 next 与 handoff 共用唯一 MASTER 状态评估并输出四类结构化字段
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-001@v1
+锚点：src/handoff.js:134
+最近确认：acc211bc
+理由：我的判断：handoff 对受管变更复用 next.js 的状态评估（detectNextStep / 同一 inspectMaster+checkAdmission），不再用线性阶段推导覆盖；评估结果追加结构化字段 allowedActions / preconditions / masterCoordinationRequired，next 与 handoff 的 --json 均透传，人工输出同步呈现。handoff 推荐命令行与 resume_command 必须取 detectNextStep.nextCommand.argv 拼出的可执行命令（不切分 next 展示串、不按 suggestion.next 拼 --change <parent>）。普通非 MASTER 变更保持既有路径零回归。
+
+## D-cli-entry-128@v2 handoff shell 适配补充自动探测优先级与兼容输出（supersedes D-002@v1）
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-002@v2
+锚点：src/handoff.js:159
+最近确认：acc211bc
+理由：我的判断：auto 探测顺序=SILLYSPEC_SHELL → SHELL/MSYSTEM 含 bash/sh → bash；否则 Windows PSModulePath 在场 → powershell，缺省 cmd；非 Windows 缺省 bash。粘贴块先给当前 shell 可直接执行的行，再用注释行列其它 shell 等价写法（含 export 字样供既有 handoff-takeover-hint 测试识别），所有权提示保留「必须保持不变」措辞并明确同一 SESSION_ID 只允许一个活跃写者；单引号按 shell 转义规则处理。
+supersedes：D-002@v1
+
+## D-worktree-023@v2 start-child 复用检查取消长耗时主仓锁，改为失败重查与目录级指令资产归因（supersedes D-004@v1）
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-004@v2
+锚点：src/master-cli.js:1239
+最近确认：acc211bc
+理由：我的判断：不包长耗时主仓锁（会被 stale 抢占且阻塞其它操作）；wm.create 失败后重查 meta 并短轮询（≤3s），占位 meta（provisioning:true）判 worktree_state_incomplete；git worktree add 自身保证不出现第二棵树。差异归因按根级 meta.json（仅路径===meta.json）与指令资产目录级判据（skill/card 目录的 SKILL.md/卡在当前或 HEAD 含尾锚，覆盖 references/** 漂移），其余一律 userChanges；git status 使用 --untracked-files=all。
+supersedes：D-004@v1
+
+## D-cli-entry-129@v2 Git 探测边界精确化：不可解析对象判否定，环境故障判无法核验（supersedes D-005@v1）
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-005@v2
+锚点：src/master-cli.js:377
+最近确认：acc211bc
+理由：我的判断：probeGit 对 exit 128 且 stderr 命中 Not a valid commit name / bad object / unknown revision / not a valid object name 判 negative（保持既有 upstream_main_rewritten 等否定断言），仅 spawn error / EPERM / ETIMEDOUT / 信号 / not a git repository / dubious ownership / Permission denied / unable to access 等判 unavailable；警告命名统一 integration_base_verification_failed；master-branch-ops 既有 isAncestor fail-closed 行为留作已知边界。
+supersedes：D-005@v1
+
+## D-cli-entry-130@v1 平台可依赖的 CLI 状态与工作树复用契约写入验收报告
+状态：implemented
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-007@v1
+锚点：src/master-cli.js:1350
+最近确认：acc211bc
+理由：我的判断：在 master-lifecycle-acceptance.md 固化：next/handoff 的 recommended/allowedActions/preconditions/masterCoordinationRequired 字段；master status 的 verification/verificationIssues 三态字段与警告码；start-child 的 worktree 状态字段、诊断码、可重试条件；以及不修改正式父包/事故树的保守恢复建议。
+
+## D-worktree-024@v1 不忽略全部工作树差异或自动清理重建既有树
+状态：rejected
+变更：2026-12-28-master-lifecycle-recovery
+原编号：D-010@v1
+锚点：未记录
+最近确认：acc211bc
+理由：否决：会把业务修改误当工具文件丢失，或制造第二棵执行树/破坏事故现场证据。
+否决理由：无法区分业务修改与工具生成文件，违反不覆盖用户修改与保留事故现场要求。
+复潮条件：若后续引入可验证的工作树快照/基线哈希并获用户批准，可重新评估自动恢复策略。
