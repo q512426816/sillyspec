@@ -796,3 +796,55 @@ created_at: 2026-10-15T01:33:02.911Z
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-25-release-402/requirements.md#FR-05
 最近确认：137dc6041e69a19a46942ac02656a74445a10cf0
+
+## FR-release-043 package.json 与 package-lock.json 版本号升为 4.0.3
+变更：2026-12-28-release-403
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-release-403/requirements.md#FR-01
+最近确认：cce81738f2439705cb1ab92bb2ac214e4bac26c2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-release-403:flow:测试绑定FR-01
+  tests: test/quick-retired.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-release-403
+  status: active
+
+## FR-release-044 test/quick-retired.test.mjs R5 版本锚同步为 4.0.3 且该测试通过
+变更：2026-12-28-release-403
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-release-403/requirements.md#FR-02
+最近确认：cce81738f2439705cb1ab92bb2ac214e4bac26c2
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-release-403:flow:测试绑定FR-02
+  tests: test/quick-retired.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-release-403
+  status: active
+
+## FR-release-045 CHANGELOG.md 新增 4.0.3 条目并列出本版包含的变更
+变更：2026-12-28-release-403
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-release-403/requirements.md#FR-03
+最近确认：cce81738f2439705cb1ab92bb2ac214e4bac26c2
+
+## FR-release-046 npm publish 成功且 registry 查询版本为 4.0.3
+变更：2026-12-28-release-403
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-release-403/requirements.md#FR-04
+最近确认：cce81738f2439705cb1ab92bb2ac214e4bac26c2

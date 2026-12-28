@@ -64,3 +64,12 @@
 文件：CHANGELOG.md, package-lock.json, package.json, test/quick-retired.test.mjs
 最近确认：137dc6041e69a19a46942ac02656a74445a10cf0
 理由：沿用 D-release-005（4.0.1）既定做法：`npm version 4.0.2 --no-git-tag-version` 同步 package.json / package-lock.json（4.0.1 → 4.0.2，patch 升级，不产生 git tag）；同步 `test/quick-retired.test.mjs` 的 R5 版本锚；在 CHANGELOG.md 顶部插入 4.0.2 条目，内容以 `git log 056453e1..HEAD` 为唯一源整理（4.0.1 发版后累积 154 个提交：feat 42 / fix 46 / perf 2 / refactor 1 / test 16 / docs 7 / chore 40，排除 chore(archive)/chore(spec)/sillyspec-cp 流程留痕）；跑 quick-retired、lint、`npm pack --dry-run`；显式 pathspec 提交并 `sillyspec push`；最后 `npm publish`。零 src 改动。
+
+## D-release-008@v1 2026-12-28-release-403——沿用 D-release-005（4.0.1）/ D-release-007（4.0.2）既定做法：`npm version 4.0.3 --no-git-ta
+状态：implemented
+变更：2026-12-28-release-403
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-28-release-403/design.md
+文件：CHANGELOG.md, package-lock.json, package.json, test/quick-retired.test.mjs
+最近确认：cce81738f2439705cb1ab92bb2ac214e4bac26c2
+理由：沿用 D-release-005（4.0.1）/ D-release-007（4.0.2）既定做法：`npm version 4.0.3 --no-git-tag-version` 同步 package.json / package-lock.json（4.0.2 → 4.0.3，patch 升级，不产生 git tag）；同步 `test/quick-retired.test.mjs` 的 R5 版本锚；在 CHANGELOG.md 顶部插入 4.0.3 条目，内容以 `git log 137dc604..HEAD` 为唯一源整理（4.0.2 发版后累积 27 个提交：feat 2 / fix 11 / perf 2 / test 3 / docs 1 / chore 1，排除 chore(archive) 流程留痕 7 个；涵盖 thin-managed-skip-apply 中断恢复系列、thin-skip-apply-pre-cancelled、cli-windows-hide、micro-approve-channel-attest、card-anchor-version-refresh、instruction-refresh-v402、sillyspec-progress-flow-fields、ownership-snapshot-slim、unify-change-naming 共 9 个变更；区间含并行会话 2026-12-28 归档的 ownership-snapshot-slim / unify-change-naming——用户明示一并发布）；跑 quick-retired、lint、`npm pack --dry-run`；显式 pathspec 提交并 `sillyspec push`；最后 `npm publish`。零 src 改动。
