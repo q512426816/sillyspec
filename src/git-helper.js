@@ -220,6 +220,46 @@ export function gitCapture(cwd, args, opts = {}) {
   }
 }
 
+/** 对象不可解析类错误（exit 128 但判为「否定」而非环境故障）——保持历史「不存在 SHA → 不是祖先」语义。 */
+const GIT_INVALID_OBJECT_RE = /not a valid commit name|not a valid object name|bad object|unknown revision|invalid revision|ambiguous argument|needed a single revision/i
+/** Git 环境/权限/仓库不可用错误（判为 unavailable，不得伪报否定）。 */
+const GIT_ENV_UNAVAILABLE_RE = /not a git repository|dubious ownership|permission denied|unable to access|operation not permitted|index\.lock|could not open|repository not found/i
+
+/**
+ * 三态 git 探测（P0-4）：区分「exit 0=ok」「exit 1 或对象不可解析=negative」与「无法核验=unavailable」。
+ * 仅用于只读诊断/判定入口；不替代 git()/safeGit() 的既抛错/吞错契约。
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {{ timeout?: number, env?: NodeJS.ProcessEnv, input?: string|Buffer }} [opts]
+ * @returns {{ state: 'ok'|'negative'|'unavailable', value: string|null, status: number|null, reason: string|null }}
+ */
+export function probeGit(cwd, args, opts = {}) {
+  const { timeout = 5000, env, input, trim = true } = opts
+  const r = gitCapture(cwd, args, { timeout, env, ...(input === undefined ? {} : { input }) })
+  const firstLine = String(r.stderr || '').split('\n').map((l) => l.trim()).filter(Boolean)[0] || ''
+  if (r.error) {
+    const code = r.error.code || (r.signal ? `signal:${r.signal}` : 'unknown')
+    return { state: 'unavailable', value: null, status: r.status ?? null, reason: `spawn_error:${code}` }
+  }
+  if (r.signal) return { state: 'unavailable', value: null, status: r.status ?? null, reason: `signal:${r.signal}` }
+  if (r.status === 0) {
+    const raw = String(r.stdout || '')
+    return { state: 'ok', value: trim ? raw.trim() : raw, status: 0, reason: null }
+  }
+  if (r.status === 1) return { state: 'negative', value: null, status: 1, reason: firstLine || null }
+  if (r.status === 128 && GIT_INVALID_OBJECT_RE.test(r.stderr || '')) {
+    return { state: 'negative', value: null, status: 128, reason: firstLine || null }
+  }
+  if (r.status === 128 && !GIT_ENV_UNAVAILABLE_RE.test(r.stderr || '')) {
+    // 128 且非明确对象名错误：按不可核验保守处理（fail-closed）
+    return { state: 'unavailable', value: null, status: 128, reason: `exit_128${firstLine ? ':' + firstLine.slice(0, 120) : ''}` }
+  }
+  if (GIT_ENV_UNAVAILABLE_RE.test(r.stderr || '')) {
+    return { state: 'unavailable', value: null, status: r.status ?? null, reason: `exit_${r.status}${firstLine ? ':' + firstLine.slice(0, 120) : ''}` }
+  }
+  return { state: 'unavailable', value: null, status: r.status ?? null, reason: `exit_${r.status}${firstLine ? ':' + firstLine.slice(0, 120) : ''}` }
+}
+
 /**
  * 批量对象存在性判定（2026-10-21-protocol-tax task-07 / FR-07）。
  *

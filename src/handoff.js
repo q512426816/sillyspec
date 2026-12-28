@@ -91,15 +91,35 @@ export function nextStageSuggestion(currentStage, stageCompleted) {
   return { next: 'brainstorm', mode: 'resume', reason: `辅助阶段 ${STAGE_LABELS[currentStage] || currentStage} 完成——主流程变更请带 --change 续跑，或开新变更` };
 }
 
+/** 支持的 handoff 目标 shell（P0-1；pwsh 归一为 powershell）。 */
+const HANDOFF_SHELLS = Object.freeze(['auto', 'bash', 'powershell', 'pwsh', 'cmd'])
+function resolveHandoffShell(shell) {
+  const raw = String(shell || 'auto').toLowerCase()
+  if (!HANDOFF_SHELLS.includes(raw)) {
+    throw new Error(`--shell 仅支持 ${HANDOFF_SHELLS.join('|')}，收到：${shell}`)
+  }
+  if (raw !== 'auto') return raw === 'pwsh' ? 'powershell' : raw
+  const explicit = String(process.env.SILLYSPEC_SHELL || '').toLowerCase()
+  if (explicit) return explicit === 'pwsh' ? 'powershell' : explicit
+  const envShell = `${process.env.SHELL || ''} ${process.env.MSYSTEM || ''}`.toLowerCase()
+  if (/bash|sh|mingw|msys/.test(envShell)) return 'bash'
+  if (process.platform === 'win32') return process.env.PSModulePath ? 'powershell' : 'cmd'
+  return 'bash'
+}
+function shQuoteBash(s) { return `'${String(s).replace(/'/g, "'\\''")}'` }
+function shQuotePs(s) { return `'${String(s).replace(/'/g, "''")}'` }
+function toPosixPath(p) { return String(p).replace(/\\/g, '/') }
+
 /**
  * 生成交接块（human 模式行数组 / --json 由调用方取结构）。
  * @param {object} opts
  * @param {string} opts.cwd
  * @param {string} [opts.specBase] - 平台模式 specRoot；缺省 resolveSpecDir
  * @param {string} [opts.changeName] - 变更名；缺省取唯一活跃主流程变更
+ * @param {string} [opts.shell] - 目标 shell（auto|bash|powershell|cmd）
  * @returns {Promise<{ok:true, change, currentStage, stageCompleted, suggestion, sessionId, lines:string[]}|{ok:false, error:string}>}
  */
-export async function buildHandoff({ cwd, specBase, changeName } = {}) {
+export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' } = {}) {
   const specRoot = specBase || resolveSpecDir(cwd);
   const pm = new ProgressManager({ specDir: specRoot });
 
@@ -139,6 +159,31 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
   if (isThin) {
     suggestion = { next: 'flow', mode: 'resume', reason: '轻量变更（thin）——新会话重跑 flow start 看恢复简报，干完跑 flow done 收口；run <stage> 会被混跑守卫拒（升厚须用户同意带 --upgrade-thick）' };
   }
+  // 受管 MASTER 目标（P0-1/P0-2）：复用 next 的统一状态评估，不用进度库线性推导覆盖
+  const changeDirAbs = join(specRoot, 'changes', target);
+  const isManaged = existsSync(join(changeDirAbs, 'master-ownership.json')) || existsSync(join(changeDirAbs, 'master.json'));
+  let managedNext = null;
+  if (isManaged) {
+    try {
+      const { detectNextStep } = await import('./run/next.js');
+      managedNext = detectNextStep({ cwd, specDir: specRoot, change: target });
+    } catch { managedNext = null; }
+  }
+  const managedArgv = managedNext && managedNext.nextCommand && Array.isArray(managedNext.nextCommand.argv) && managedNext.nextCommand.argv.length > 0
+    ? managedNext.nextCommand.argv
+    : null;
+  const managedCommand = managedArgv ? `sillyspec ${managedArgv.join(' ')}` : null;
+  const managedStage = managedArgv
+    ? (managedArgv[0] === 'run' ? (managedArgv[1] || 'run') : managedArgv[0] === 'flow' ? 'flow' : managedArgv[0])
+    : null;
+  if (managedNext) {
+    suggestion = {
+      next: managedStage || '',
+      mode: 'resume',
+      reason: managedNext.next || managedNext.state || '受管目标下一步见 next 评估',
+    };
+  }
+  const shellResolved = resolveHandoffShell(shell);
   const sessionId = process.env.SILLYSPEC_SESSION_ID || null;
 
   const steps = Array.isArray(stageData && stageData.steps) ? stageData.steps : [];
@@ -154,20 +199,35 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
   lines.push('🔗 交接块（瘦会话模式——下一阶段/续跑在新会话执行，主会话收尾省上下文）');
   lines.push('');
   lines.push('# ── 在新会话粘贴以下内容 ──');
-  if (sessionId) lines.push(`export SILLYSPEC_SESSION_ID=${sessionId}`);
-  else lines.push('export SILLYSPEC_SESSION_ID=<本变更的会话标识——旧会话 echo $SILLYSPEC_SESSION_ID 取>');
-  lines.push(`cd ${cwd}`);
-  if (suggestion.next === 'flow') {
-    lines.push(`sillyspec flow start --change ${target}`);
-  } else if (suggestion.next) {
-    lines.push(`sillyspec run ${suggestion.next} --change ${target}`);
+  const sidText = sessionId || '<本变更的会话标识——旧会话 echo $SILLYSPEC_SESSION_ID 取>';
+  const cmdLine = isManaged && managedNext
+    ? managedCommand
+    : suggestion.next === 'flow'
+      ? `sillyspec flow start --change ${target}`
+      : suggestion.next
+        ? `sillyspec run ${suggestion.next} --change ${target}`
+        : null;
+  if (shellResolved === 'powershell') {
+    lines.push(`$env:SILLYSPEC_SESSION_ID = ${shQuotePs(sidText)}`);
+    lines.push(`Set-Location -LiteralPath ${shQuotePs(cwd)}`);
+  } else if (shellResolved === 'cmd') {
+    lines.push(`set "SILLYSPEC_SESSION_ID=${sidText}"`);
+    lines.push(`cd /d "${cwd}"`);
   } else {
-    lines.push('# （流程终态，无续跑命令）');
+    lines.push(`export SILLYSPEC_SESSION_ID=${shQuoteBash(sidText)}`);
+    lines.push(`cd ${shQuoteBash(toPosixPath(cwd))}`);
   }
+  if (cmdLine) lines.push(cmdLine);
+  else if (isManaged && managedNext) lines.push('# （当前无推荐可执行命令：见下方尚未满足前提与需主控协调动作）');
+  else lines.push('# （流程终态，无续跑命令）');
+  // 其它 shell 等价写法（注释行）：跨 shell 可复制，同时保持既有 handoff 警示测试兼容
+  lines.push(`# 其它 shell 等价：Bash  export SILLYSPEC_SESSION_ID=${shQuoteBash(sidText)} && cd ${shQuoteBash(toPosixPath(cwd))}`);
+  lines.push(`# 其它 shell 等价：PowerShell  $env:SILLYSPEC_SESSION_ID = ${shQuotePs(sidText)}; Set-Location -LiteralPath ${shQuotePs(cwd)}`);
+  lines.push(`# 其它 shell 等价：cmd  set "SILLYSPEC_SESSION_ID=${sidText}" && cd /d "${cwd}"（% 需写 %%，提示符字符需转义）`);
   // 所有权接缝预告（2026-10-21-p0-p1-hardening FR-05 / dsh z2 实证：新会话自拟新 SESSION_ID
   // 而非沿用交接块导出的旧 ID 时，首个写操作必撞 15 分钟活跃窗被迫 --takeover）：粘贴块内显式
-  // 给出出路，消「交接块没预告接管」的设计缺口。
-  lines.push('# ⚠️ 若换用新的 SILLYSPEC_SESSION_ID（不推荐，保持上方导出值即可）：首个写操作（--done/--answer 等）会撞所有权活跃窗——等窗过期自动接管，或首写带 --takeover 显式接管留痕');
+  // 给出出路，消「交接块没预告接管」的设计缺口。单写者提示：同一 ID 只允许一个活跃写者。
+  lines.push('# ⚠️ 若换用新的 SILLYSPEC_SESSION_ID（不推荐，旧会话须先停止写入）：首个写操作（--done/--answer 等）会撞所有权活跃窗——等窗过期自动接管，或首写带 --takeover 显式接管留痕');
   lines.push('# ── 交接块结束 ──');
   lines.push('');
   lines.push(`📋 ${target}：当前 ${STAGE_LABELS[currentStage] || currentStage}${steps.length > 0 ? `（步骤 ${doneSteps}/${steps.length}）` : ''}${stageCompleted ? ' ✅ 已完成' : ''}`);
@@ -196,8 +256,19 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
   } catch { /* 预览段 best-effort，不影响交接块本体 */ }
 
   lines.push(`➡️ ${suggestion.reason}`);
+  if (isManaged && managedNext) {
+    if (Array.isArray(managedNext.allowedActions) && managedNext.allowedActions.length > 0) {
+      lines.push(`✅ 允许动作：${managedNext.allowedActions.map((a) => `${a.id}${a.command ? `（${a.command}）` : ''}`).join('；')}`);
+    }
+    if (Array.isArray(managedNext.preconditions) && managedNext.preconditions.length > 0) {
+      lines.push(`⛔ 尚未满足前提：${managedNext.preconditions.map((p) => `${p.code}${p.met ? '（已满足）' : ''}`).join('；')}`);
+    }
+    if (Array.isArray(managedNext.masterCoordinationRequired) && managedNext.masterCoordinationRequired.length > 0) {
+      lines.push(`🎛️ 需主控协调：${managedNext.masterCoordinationRequired.map((m) => `${m.action}${m.command ? `（${m.command}）` : ''}`).join('；')}`);
+    }
+  }
   lines.push('💡 为什么可行：CLI prompt 自足——进度快照/模块命中/知识注入由进度库与渲染提供，新会话零背景可续跑。');
-  lines.push('⚠️ SILLYSPEC_SESSION_ID 必须保持不变（变更所有权/接管判定按此标识）；缺省降级机器级标识只拦他机。');
+  lines.push('⚠️ SILLYSPEC_SESSION_ID 必须保持不变（变更所有权/接管判定按此标识）；同一标识只允许一个活跃写者——旧会话须先停止写入，无法确认旧会话退场时改用新 ID 并按上方 --takeover 提示处理；缺省降级机器级标识只拦他机。');
 
   // handoffAt 切割凭证（R16-b 实证修正 2026-09-25）：stage.wall=hard 的墙按「前驱收口后
   // 是否执行过 handoff」判定硬续（SESSION_ID 是所有权标识非会话标识，handoff 要求新会话
@@ -219,9 +290,7 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
 
   // CliResult 加法字段（2026-12-24-agent-blackbox-contract task-02）：交接场景 ok + resume_command + required_reads；
   // 旧 suggestion / lines[] 原位不动；恢复命令与粘贴块同源（同一字符串，不各写一份）
-  const resumeCommand = suggestion.next === 'flow'
-    ? `sillyspec flow start --change ${target}`
-    : suggestion.next ? `sillyspec run ${suggestion.next} --change ${target}` : null;
+  const resumeCommand = cmdLine;
   const changeDirForReads = join(specRoot, 'changes', target);
   const requiredReads = ['tasks.md', 'decisions.md']
     .map((f) => join(changeDirForReads, f))
@@ -244,6 +313,12 @@ export async function buildHandoff({ cwd, specBase, changeName } = {}) {
     sessionId,
     truncated,
     lines,
+    shell: shellResolved,
+    recommendedCommand: cmdLine,
+    changeKind: managedNext ? (managedNext.changeKind || null) : null,
+    allowedActions: managedNext && Array.isArray(managedNext.allowedActions) ? managedNext.allowedActions : [],
+    preconditions: managedNext && Array.isArray(managedNext.preconditions) ? managedNext.preconditions : [],
+    masterCoordinationRequired: managedNext && Array.isArray(managedNext.masterCoordinationRequired) ? managedNext.masterCoordinationRequired : [],
     ...cliFields,
   };
 }

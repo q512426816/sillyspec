@@ -1641,6 +1641,15 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
         }
       }
       console.log(`   👉 下一步：${nxResult.next}`);
+      if (Array.isArray(nxResult.allowedActions) && nxResult.allowedActions.length > 0) {
+        console.log(`   ✅ 允许动作：${nxResult.allowedActions.map((a) => `${a.id || a.action || a.command}${a.command ? `（${a.command}）` : ''}${a.allowed === false ? '（当前不可用）' : ''}`).join('；')}`);
+      }
+      if (Array.isArray(nxResult.preconditions) && nxResult.preconditions.length > 0) {
+        console.log(`   ⛔ 尚未满足前提：${nxResult.preconditions.map((p) => `${p.code}${p.met ? '（已满足）' : ''}`).join('；')}`);
+      }
+      if (Array.isArray(nxResult.masterCoordinationRequired) && nxResult.masterCoordinationRequired.length > 0) {
+        console.log(`   🎛️ 需主控协调：${nxResult.masterCoordinationRequired.map((m) => `${m.action}${m.command ? `（${m.command}）` : ''}`).join('；')}`);
+      }
       if (Array.isArray(nxResult.detailLines) && nxResult.detailLines.length > 0) {
         for (const l of nxResult.detailLines) console.log(`   ${l}`);
       }
@@ -4646,9 +4655,24 @@ SillySpec worktree — git worktree 隔离管理
       // 新会话零背景可续跑，主会话按阶段收尾省肥上下文重发税。
       const hoChangeIdx = filteredArgs.indexOf('--change');
       const hoChange = hoChangeIdx >= 0 ? filteredArgs[hoChangeIdx + 1] : undefined;
+      const hoShellIdx = filteredArgs.indexOf('--shell');
+      let hoShell = 'auto';
+      if (hoShellIdx >= 0) {
+        const v = filteredArgs[hoShellIdx + 1];
+        if (!v || String(v).startsWith('--')) {
+          console.error('❌ --shell 缺少值；用法: sillyspec handoff [--change <名>] [--shell auto|bash|powershell|cmd] [--json]');
+          process.exit(2);
+        }
+        const lv = String(v).toLowerCase();
+        if (!['auto', 'bash', 'powershell', 'pwsh', 'cmd'].includes(lv)) {
+          console.error(`❌ --shell 仅支持 auto|bash|powershell|cmd，收到：${v}`);
+          process.exit(2);
+        }
+        hoShell = lv;
+      }
       const { buildHandoff } = await import('./handoff.js');
       const specRootHo = resolvePlatformSpecDir(dir, specDir) || join(dir, '.sillyspec');
-      const ho = await buildHandoff({ cwd: dir, specBase: specRootHo, changeName: hoChange });
+      const ho = await buildHandoff({ cwd: dir, specBase: specRootHo, changeName: hoChange, shell: hoShell });
       if (!ho.ok) {
         console.error(`❌ ${ho.error}`);
         process.exit(2);
@@ -4664,6 +4688,12 @@ SillySpec worktree — git worktree 隔离管理
           next_stage: ho.suggestion.next,
           mode: ho.suggestion.mode,
           session_id: ho.sessionId,
+          shell: ho.shell,
+          recommended_command: ho.recommendedCommand,
+          change_kind: ho.changeKind,
+          allowed_actions: ho.allowedActions,
+          preconditions: ho.preconditions,
+          master_coordination_required: ho.masterCoordinationRequired,
           status: ho.status, reason_code: ho.reason_code, next_actions: ho.next_actions,
           resume_command: ho.resume_command, required_reads: ho.required_reads, requires_user: ho.requires_user,
         }, 0, { change: ho.change, stage: ho.currentStage, command: 'handoff', cwd: dir });

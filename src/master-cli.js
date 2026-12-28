@@ -13,7 +13,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve, dirname, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
-import { git, gitQuiet } from './git-helper.js'
+import { git, gitQuiet, probeGit } from './git-helper.js'
 import { resolveSpecDir, assertSafeChangeName } from './run/shared.js'
 import { runMasterAdmission } from './run/gates.js'
 import { inspectMaster, isChildBrainstormIncomplete, childDeliveryTerminalGuard, validateJointRecord, ROUND_ID_RE } from './master-status.js'
@@ -21,6 +21,7 @@ import { dependencyAppliesToStage, resolveCanonicalProjectIdentity } from './del
 import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
 import { withMainRepoLock } from './worktree-apply.js'
 import { WorktreeManager } from './worktree.js'
+import { inspectExistingChildTree, inspectMissingMeta } from './worktree-reuse.js'
 import { SillyHubMcpClient } from './sillyhub-mcp/client.js'
 import { masterBranchPath, loadMasterBranch, writeMasterBranch, readMasterReposFile, syncMain, mergeToMain, dropBranch, syncChildrenBases, assessBranchDelivery, summarizeDelivery, waiveDelivery } from './master-branch-ops.js'
 import { blobId, readDeliveryEvidence, evaluateLiveness } from './master-delivery-evidence.js'
@@ -47,6 +48,24 @@ function gitOut(cwd, args) {
 function isAncestor(repoRoot, ancestor, descendant) {
   if (!repoRoot || !ancestor || !descendant) return false
   try { git(repoRoot, ['merge-base', '--is-ancestor', String(ancestor), String(descendant)]); return true } catch { return false }
+}
+
+/**
+ * 三态祖先关系（P0-4）：yes（已证明）/ no（已证明不是，含对象不可解析）/ unknown（无法核验）。
+ * 环境/权限/spawn 故障不得伪报 no（否则误报 unowned/orphaned/base_rewritten）。
+ */
+function ancestorState(repoRoot, ancestor, descendant) {
+  if (!repoRoot || !ancestor || !descendant) return { state: 'unknown', reason: 'missing_ref' }
+  const ra = probeGit(repoRoot, ['rev-parse', '--verify', '--quiet', `${ancestor}^{commit}`], { timeout: 8000 })
+  const rb = probeGit(repoRoot, ['rev-parse', '--verify', '--quiet', `${descendant}^{commit}`], { timeout: 8000 })
+  if (ra.state === 'unavailable' || rb.state === 'unavailable') {
+    return { state: 'unknown', reason: ra.reason || rb.reason || 'git_unavailable' }
+  }
+  if (ra.state === 'negative' || rb.state === 'negative') return { state: 'no', reason: 'invalid_commit' }
+  const p = probeGit(repoRoot, ['merge-base', '--is-ancestor', String(ancestor), String(descendant)], { timeout: 15000 })
+  if (p.state === 'ok') return { state: 'yes', reason: null }
+  if (p.state === 'negative') return { state: 'no', reason: p.reason || null }
+  return { state: 'unknown', reason: p.reason || 'git_unavailable' }
 }
 
 /**
@@ -200,8 +219,10 @@ function checkUpstreamAvailability({ up, upRepo, cRepo, mode, entry, repoRoots, 
       (i) => i && i.childId === up.childId && i.deliveryRoundId === up.deliveryRoundId && i.commit
     )
     if (rec) {
-      const ok = cTreeBaseline ? isAncestor(repoRoot, rec.commit, cTreeBaseline) : false
-      if (ok) return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: true }, warnings }
+      if (!cTreeBaseline) return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: false, reason: 'integrated_commit_not_in_baseline' }, warnings }
+      const anc = ancestorState(repoRoot, rec.commit, cTreeBaseline)
+      if (anc.state === 'yes') return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: true }, warnings }
+      if (anc.state === 'unknown') { warnings.push('git_verification_failed'); return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: false, reason: 'git_verification_failed' }, warnings } }
       return { check: { upstream: up.childId, repo: cRepo, mode: 'integrated', ok: false, reason: 'integrated_commit_not_in_baseline' }, warnings }
     }
   }
@@ -223,7 +244,12 @@ function checkUpstreamAvailability({ up, upRepo, cRepo, mode, entry, repoRoots, 
   if (!defHead) {
     return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'default_branch_unresolved' }, warnings }
   }
-  if (!isAncestor(repoRoot, binding.evidence.commit, defHead)) {
+  const evAnc = ancestorState(repoRoot, binding.evidence.commit, defHead)
+  if (evAnc.state === 'unknown') {
+    warnings.push('git_verification_failed')
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'git_verification_failed' }, warnings }
+  }
+  if (evAnc.state === 'no') {
     warnings.push('upstream_main_rewritten')
     return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'upstream_main_rewritten' }, warnings }
   }
@@ -242,17 +268,35 @@ function checkUpstreamAvailability({ up, upRepo, cRepo, mode, entry, repoRoots, 
   }
   // is-ancestor(base, tip)
   const tip = gitOut(repoRoot, ['rev-parse', '--verify', 'refs/heads/' + entry.name]) || entry.tip || null
-  if (!entry.base || !tip || !isAncestor(repoRoot, entry.base, tip)) {
+  if (!entry.base || !tip) {
+    warnings.push('integration_base_orphaned')
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'integration_base_orphaned' }, warnings }
+  }
+  const baseAnc = ancestorState(repoRoot, entry.base, tip)
+  if (baseAnc.state === 'unknown') {
+    warnings.push('git_verification_failed')
+    return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'git_verification_failed' }, warnings }
+  }
+  if (baseAnc.state === 'no') {
     warnings.push('integration_base_orphaned')
     return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'integration_base_orphaned' }, warnings }
   }
   if (mode === 'by-base') {
-    if (!cTreeBaseline || !isAncestor(repoRoot, entry.base, cTreeBaseline)) {
-      return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'base_not_ancestor_of_tree' }, warnings }
+    if (!cTreeBaseline) return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'base_not_ancestor_of_tree' }, warnings }
+    const treeAnc = ancestorState(repoRoot, entry.base, cTreeBaseline)
+    if (treeAnc.state === 'unknown') {
+      warnings.push('git_verification_failed')
+      return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'git_verification_failed' }, warnings }
     }
+    if (treeAnc.state === 'no') return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'base_not_ancestor_of_tree' }, warnings }
   } else {
     // cross-repo-base：is-ancestor(branches[R′].base, R′ 默认分支当前 HEAD)（禁止比较两仓 commit）
-    if (!isAncestor(repoRoot, entry.base, defHead)) {
+    const defAnc = ancestorState(repoRoot, entry.base, defHead)
+    if (defAnc.state === 'unknown') {
+      warnings.push('git_verification_failed')
+      return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'git_verification_failed' }, warnings }
+    }
+    if (defAnc.state === 'no') {
       warnings.push('upstream_main_rewritten')
       return { check: { upstream: up.childId, repo: upRepo, mode, ok: false, reason: 'upstream_main_rewritten' }, warnings }
     }
@@ -364,31 +408,64 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     }
   }
 
-  // integrationBranches（live 投影）
+  // integrationBranches（live 投影，Git 三态核验：proved/disproved/unknown——P0-4）
   const integrationBranches = []
+  const verificationIssues = []
   for (const b of branchEntries) {
     if (!b || typeof b !== 'object' || !b.repo) continue
     const rr = repoRoots[b.repo] || null
+    const repoReachable = Boolean(rr && existsSync(rr))
     const name = typeof b.name === 'string' && b.name ? b.name : integrationBranchName(parent)
-    const liveTip = rr ? gitOut(rr, ['rev-parse', '--verify', 'refs/heads/' + name]) : ''
+    const tipProbe = repoReachable ? probeGit(rr, ['rev-parse', '--verify', 'refs/heads/' + name], { timeout: 8000 }) : { state: 'unavailable', value: null, reason: 'repo_unavailable' }
+    const liveTip = tipProbe.state === 'ok' ? tipProbe.value : ''
     const tip = liveTip || (typeof b.tip === 'string' ? b.tip : null)
-    const ownerCfg = rr ? gitOut(rr, ['config', '--get', `branch.${name}.sillyspec-master-parent`]) : ''
-    const owned = Boolean(rr) && ownerCfg === parent
-    if (!owned) warnings.add('integration_branch_unowned')
+    let ownState = 'unknown'
+    let ownReason = null
+    let owned = false
+    if (!repoReachable) {
+      ownReason = 'repo_unavailable'
+    } else {
+      const op = probeGit(rr, ['config', '--get', `branch.${name}.sillyspec-master-parent`], { timeout: 8000 })
+      if (op.state === 'unavailable') { ownReason = op.reason || 'unavailable' }
+      else if (op.state === 'ok' && op.value === parent) { ownState = 'proved'; owned = true }
+      else { ownState = 'disproved'; ownReason = op.state === 'ok' ? 'owner_mismatch' : 'config_missing' }
+    }
+    if (ownState === 'disproved') warnings.add('integration_branch_unowned')
+    if (ownState === 'unknown') {
+      warnings.add('integration_branch_verification_failed')
+      verificationIssues.push({ code: 'integration_branch_verification_failed', repo: b.repo, branch: name, state: ownState, detail: ownReason })
+    }
+    let baseState = 'unknown'
+    let baseReason = null
+    let baseOrphaned = false
+    if (!repoReachable) { baseReason = 'repo_unavailable' }
+    else if (!b.base || !tip) { baseReason = 'base_or_tip_missing' }
+    else {
+      const anc = ancestorState(rr, b.base, tip)
+      if (anc.state === 'yes') { baseState = 'proved'; baseReason = null }
+      else if (anc.state === 'no') { baseState = 'disproved'; baseOrphaned = true; baseReason = anc.reason || null }
+      else { baseReason = anc.reason || 'unavailable' }
+    }
+    if (baseState === 'disproved') warnings.add('integration_base_orphaned')
+    if (baseState === 'unknown') {
+      warnings.add('integration_base_verification_failed')
+      verificationIssues.push({ code: 'integration_base_verification_failed', repo: b.repo, branch: name, state: baseState, detail: baseReason })
+    }
     let behindMain = null
     let diverged = null
-    const defBranch = rr ? resolveDefaultBranch(rr) : null
-    const mainHead = rr && defBranch
-      ? (gitOut(rr, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + defBranch]) || null)
+    const defBranch = repoReachable ? resolveDefaultBranch(rr) : null
+    const mainProbe = rr && defBranch
+      ? probeGit(rr, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + defBranch], { timeout: 8000 })
       : null
-    if (rr && defBranch && tip) {
-      const behind = Number(gitOut(rr, ['rev-list', '--count', `${name}..${defBranch}`]))
-      const ahead = Number(gitOut(rr, ['rev-list', '--count', `${defBranch}..${name}`]))
+    const mainHead = mainProbe && mainProbe.state === 'ok' ? mainProbe.value : null
+    if (rr && defBranch && tip && name) {
+      const bProbe = probeGit(rr, ['rev-list', '--count', `${name}..${defBranch}`], { timeout: 8000 })
+      const aProbe = probeGit(rr, ['rev-list', '--count', `${defBranch}..${name}`], { timeout: 8000 })
+      const behind = bProbe.state === 'ok' ? Number(bProbe.value) : NaN
+      const ahead = aProbe.state === 'ok' ? Number(aProbe.value) : NaN
       if (Number.isFinite(behind) && mainHead) behindMain = behind
       if (behindMain !== null && Number.isFinite(ahead)) diverged = behind > 0 && ahead > 0
     }
-    const baseOrphaned = Boolean(rr && b.base && tip && !isAncestor(rr, b.base, tip))
-    if (baseOrphaned) warnings.add('integration_base_orphaned')
     integrationBranches.push({
       repo: b.repo,
       name,
@@ -404,6 +481,12 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       revertedChild: Array.isArray(b.revertedChild) ? b.revertedChild : [],
       baseBindings: Array.isArray(b.baseBindings) ? b.baseBindings : [],
       lastMerge: b.lastMerge ?? null,
+      verification: {
+        repoReachable,
+        git: { state: repoReachable && tipProbe.state !== 'unavailable' ? 'ok' : 'unavailable', reason: tipProbe.state === 'unavailable' ? (tipProbe.reason || null) : null },
+        ownership: { state: ownState, reason: ownReason },
+        base: { state: baseState, reason: baseReason },
+      },
       // r6（D-027@v1 ③ / D-029@v1 ③）：交付处置同源投影——P3 patrol 据此判定「当前交付是否完整合入」，禁止再读 lastMerge.status 推断
       delivery: rr
         ? summarizeDelivery(assessBranchDelivery({ repoRoot: rr, rec: b, specBase }))
@@ -524,6 +607,7 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     readyForExecute,
     blocked,
     warnings: [...warnings],
+    verificationIssues,
     integrationBranches,
     repos: {
       registered,
@@ -1140,7 +1224,7 @@ async function startChildCore(parsed, childDirName, ctx) {
     await emitEvent({ type: 'child_start_rejected', reason: code })
     // 结构化 Tail（2026-12-24-agent-blackbox-contract task-06 / FR-02 / D-008@v2）：准入 reasons → admission_* 族，
     // 旧 ok/admitted/child/error 字段原位保留；下一步与恢复命令现算（不硬编码）
-    const out = { ok: false, admitted: false, child: { id: childId, dir: childDirName, parentId }, error: { code, message }, ...extra, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) }
+    const out = { ok: false, admitted: false, child: { id: childId, dir: childDirName, parentId }, error: { code, message, ...(extra && extra.details ? { details: extra.details } : {}) }, ...extra, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) }
     try {
       const { buildResult, ACTION_SKELETONS } = await import('./cli-result.js')
       const reasons = Array.isArray(extra.reasons) ? extra.reasons.map(String) : []
@@ -1237,29 +1321,72 @@ async function startChildCore(parsed, childDirName, ctx) {
   const wmCwd = repoRoots[repoKey] || ctx.dir
   const wmName = repoKey === 'main' ? childDirName : `${childDirName}--${repoKey}`
   const wm = new WorktreeManager({ cwd: wmCwd })
+  const wmPath = wm.getWorktreePath(wmName)
+  const expectedChildBranch = `sillyspec/${wmName}`
+  const reuseInfoOf = (meta, insp) => ({
+    path: meta.worktreePath,
+    branch: meta.branch,
+    base: branchName,
+    baselineCommit: null,
+    reused: true,
+    state: insp.state === 'reusable_tool_dirty' ? 'reused_tool_dirty' : 'reused_clean',
+    ...(insp.diagnostics && insp.diagnostics.baseBehindTip ? { baseBehindTip: true } : {}),
+    ...(insp.diagnostics && insp.diagnostics.dirty && insp.diagnostics.dirty.toolOwned.length ? { toolOwnedChanges: insp.diagnostics.dirty.toolOwned } : {}),
+    ...(repoKey !== 'main' ? { repo: repoKey } : {}),
+  })
   const existingMeta = wm.getMeta(wmName)
   let worktreeInfo
   if (existingMeta) {
-    const okBase = existingMeta.baseBranch === branchName && existingMeta.baselineCommit === null && isAncestor(wmCwd, existingMeta.baseHash, tip)
-    if (!okBase) {
-      return await reject('existing_tree_not_clean', '现有树不是 clean baseline 或基线已漂移，请重建（不静默复用）')
+    const insp = inspectExistingChildTree({ wmCwd, worktreePath: wmPath, changeName: wmName, integrationBranch: branchName, integrationTip: tip, expectedBranch: expectedChildBranch, meta: existingMeta })
+    if (insp.state === 'blocked') {
+      return await reject(insp.code || 'existing_tree_not_clean', insp.message, { details: insp.diagnostics })
     }
-    worktreeInfo = { path: existingMeta.worktreePath, branch: existingMeta.branch, base: branchName, baselineCommit: null, reused: true, ...(repoKey !== 'main' ? { repo: repoKey } : {}) }
+    worktreeInfo = reuseInfoOf(existingMeta, insp)
   } else {
-    const leftover = gitOut(wmCwd, ['rev-parse', '--verify', '--quiet', `refs/heads/sillyspec/${wmName}`])
-    if (leftover) {
-      return await reject('leftover_branch_conflict', `遗留同名分支 sillyspec/${wmName} 存在而树不存在——fail-closed：确认作废后 git branch -D，或显式走 adopt 路径`)
+    const miss = inspectMissingMeta({ wmCwd, worktreePath: wmPath, childBranch: expectedChildBranch })
+    if (miss.dirExists) {
+      return await reject('worktree_state_incomplete', `工作树目录已存在但无 meta.json（${(miss.reasons || []).join('；') || '部分创建/元数据丢失'}）——不删除不重建，请人工核实`, { details: miss })
+    }
+    if (miss.branchProbeError || miss.worktreeListError) {
+      return await reject('git_unverifiable', `无法核验遗留分支/工作树注册状态（${miss.branchProbeError || miss.worktreeListError}）——fail-closed 稍后重试`, { details: miss })
+    }
+    if (miss.registeredPath) {
+      return await reject('worktree_registered_elsewhere', `子分支 ${expectedChildBranch} 已注册在另一工作树（${miss.registeredPath}）——不创建第二棵树`, { details: miss })
+    }
+    if (miss.branchExists) {
+      return await reject('leftover_branch_conflict', `遗留同名分支 ${expectedChildBranch} 存在而树不存在——fail-closed：确认作废后 git branch -D，或显式走 adopt 路径`, { details: miss })
     }
     try {
       wm.create(wmName, { base: branchName, cleanBaseline: true })
     } catch (e) {
-      return await reject('worktree_create_failed', e.message)
+      // 并发重试：短轮询 ≤3s 等另一进程完成 provisioning 后复用其树（不制造第二棵树）
+      let recovered = null
+      const deadline = Date.now() + 3000
+      while (Date.now() <= deadline) {
+        const m = wm.getMeta(wmName)
+        if (m) {
+          const insp = inspectExistingChildTree({ wmCwd, worktreePath: wmPath, changeName: wmName, integrationBranch: branchName, integrationTip: tip, expectedBranch: expectedChildBranch, meta: m })
+          if (insp.state !== 'blocked' || insp.code !== 'worktree_state_incomplete') { recovered = { meta: m, insp }; break }
+        }
+        await new Promise((r) => setTimeout(r, 250))
+      }
+      if (recovered && recovered.insp.state !== 'blocked') {
+        worktreeInfo = reuseInfoOf(recovered.meta, recovered.insp)
+      } else if (recovered && recovered.insp.state === 'blocked') {
+        return await reject(recovered.insp.code || 'worktree_state_incomplete', recovered.insp.message, { details: recovered.insp.diagnostics })
+      } else {
+        const m2 = wm.getMeta(wmName)
+        if (m2 && m2.provisioning === true) return await reject('worktree_state_incomplete', '另一进程正在创建工作树（provisioning）——稍后重试', { details: { worktreePath: wmPath } })
+        return await reject('worktree_create_failed', e.message)
+      }
     }
-    const meta = wm.getMeta(wmName)
-    if (!meta || meta.baselineCommit !== null || !Array.isArray(meta.baselineFiles) || meta.baselineFiles.length !== 0 || meta.baseHash !== tip) {
-      return await reject('clean_baseline_selfcheck_failed', `clean baseline 自检失败：${JSON.stringify({ baselineCommit: meta && meta.baselineCommit, baselineFiles: meta && meta.baselineFiles, baseHash: meta && meta.baseHash })}`)
+    if (!worktreeInfo) {
+      const meta = wm.getMeta(wmName)
+      if (!meta || meta.baselineCommit !== null || !Array.isArray(meta.baselineFiles) || meta.baselineFiles.length !== 0 || meta.baseHash !== tip) {
+        return await reject('clean_baseline_selfcheck_failed', `clean baseline 自检失败：${JSON.stringify({ baselineCommit: meta && meta.baselineCommit, baselineFiles: meta && meta.baselineFiles, baseHash: meta && meta.baseHash })}`)
+      }
+      worktreeInfo = { path: meta.worktreePath, branch: meta.branch, base: branchName, baselineCommit: null, reused: false, state: 'created', ...(repoKey !== 'main' ? { repo: repoKey } : {}) }
     }
-    worktreeInfo = { path: meta.worktreePath, branch: meta.branch, base: branchName, baselineCommit: null, reused: false, ...(repoKey !== 'main' ? { repo: repoKey } : {}) }
   }
   const ci = summary.children.find((c) => c.dir === childDirName)
   let lifecycle = 'in_progress'

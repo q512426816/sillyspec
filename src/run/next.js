@@ -182,6 +182,32 @@ function childStageLabel(stage, kind) {
   return String(stage || '')
 }
 
+/** 受管目标结构化字段构造（P0-1/P0-2）：四类分离——推荐/允许动作/未满足前提/需主控协调。 */
+function masterAction(id, command, note, { allowed = true, requiresMasterCoordination = false } = {}) {
+  return { id, action: id, command: command || null, allowed, requiresMasterCoordination, note }
+}
+function masterCoord(action, command, reason) {
+  return { action, command: command || null, reason }
+}
+function masterPrecondition(code, met, detail) {
+  return { code, met, detail }
+}
+function parentCoordinationFields({ name, requiredUndelivered = [], recommended = null, jointReady = false, admReason = null } = {}) {
+  const allowedActions = []
+  if (recommended) allowedActions.push(recommended)
+  allowedActions.push(masterAction('parent-execute-coordination', `sillyspec run execute --change ${name}`, '父包协调期可显式进入 execute 执行协调任务并留痕；阶段收口须全部必需子包交付 + 父包 QA + 结构化联验报告', { allowed: true }))
+  allowedActions.push(masterAction('start-child', 'sillyspec master start-child <child> --json', '子包派发前由主控核对授权边界并建树/建会话', { allowed: true, requiresMasterCoordination: true }))
+  const preconditions = requiredUndelivered.map((x) => masterPrecondition(`required_child_not_delivered:${x.child.dir}`, false, `必需子包 ${x.child.dir} 未有效交付（${childStageLabel(x.info.stage, x.info.kind)}）`))
+  if (jointReady) preconditions.push(masterPrecondition('all_required_children_delivered', true, '全部必需子包已交付'))
+  else preconditions.push(masterPrecondition('parent_joint_acceptance', false, `父包联合验收未完成：需全部必需子包交付、父包 execute QA pass 与结构化联验报告（${admReason || '经 run execute --done 落盘 joint-acceptance.json'}）`))
+  const masterCoordinationRequired = [
+    masterCoord('start-child', 'sillyspec master start-child <child> --json', '子包派发/建树/建会话由主控协调（授权边界核对与审批留痕）'),
+    masterCoord('converge_master', `sillyspec master branch sync-main --change ${name}`, '子包交付合入集成分支与联验结论收敛需主控协调'),
+    masterCoord('merge_to_main', `sillyspec master branch merge-to-main --change ${name}`, '集成分支合入默认分支须经主控审批卡同意'),
+  ]
+  return { changeKind: 'master_parent', allowedActions, preconditions, masterCoordinationRequired }
+}
+
 /** 父包推断（唯一来源：inspectMaster + checkAdmission；manifest 子包顺序，不用目录字典序/文件存在性）。 */
 function inferParentChange(changeDir, name, specBase) {
   const ev = (f) => join(specBase, 'changes', name, f)
@@ -192,6 +218,10 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json')],
       nextCommand: null,
       applyBlockedReason: 'master_unreadable',
+      changeKind: 'master_parent',
+      allowedActions: [],
+      preconditions: [masterPrecondition('master_manifest_readable', false, 'master.json 不可读/损坏')],
+      masterCoordinationRequired: [],
     }
   }
   let summary
@@ -204,6 +234,10 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json')],
       nextCommand: null,
       applyBlockedReason: 'master_defect',
+      changeKind: 'master_parent',
+      allowedActions: [],
+      preconditions: [masterPrecondition('master_relation_readable', false, `关系账本异常：${(e && e.code) || 'corrupted'}`)],
+      masterCoordinationRequired: [],
     }
   }
   if (!summary.active || !Array.isArray(summary.active.children)) {
@@ -214,6 +248,10 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json')],
       nextCommand: null,
       applyBlockedReason: 'master_not_active',
+      changeKind: 'master_parent',
+      allowedActions: [],
+      preconditions: [masterPrecondition('master_active_manifest', false, `无有效 active 清单（defect=${defect}）`)],
+      masterCoordinationRequired: [],
     }
   }
   const children = summary.children || []
@@ -268,6 +306,10 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json'), progressEvidence],
       nextCommand: { argv: ['run', 'brainstorm', '--change', name] },
       detailLines: lines,
+      changeKind: 'master_parent',
+      allowedActions: [masterAction('parent-brainstorm-revision', `sillyspec run brainstorm --change ${name}`, '完成父包 brainstorm 修订')],
+      preconditions: [masterPrecondition('parent_brainstorm_revised', false, `父包 brainstorm=${brainstormStatus} 未完成`)],
+      masterCoordinationRequired: [],
     }
   }
   if (planStatus && planStatus !== 'completed') {
@@ -278,6 +320,10 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json'), progressEvidence],
       nextCommand: { argv: ['run', 'plan', '--change', name] },
       detailLines: lines,
+      changeKind: 'master_parent',
+      allowedActions: [masterAction('parent-plan', `sillyspec run plan --change ${name}`, '完成父包自身计划后再按计划推进子包')],
+      preconditions: [masterPrecondition('parent_plan_completed', false, `父包 plan=${planStatus} 未完成`)],
+      masterCoordinationRequired: [],
     }
   }
   if (executeStatus === 'completed' || archiveStatus === 'in-progress') {
@@ -287,6 +333,10 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json'), ev('joint-acceptance.json'), progressEvidence],
       nextCommand: { argv: ['run', 'archive', '--change', name] },
       detailLines: lines,
+      changeKind: 'master_parent',
+      allowedActions: [masterAction('parent-archive', `sillyspec run archive --change ${name}`, '按真实进度进入归档；需有效联合验收与交付处置核验')],
+      preconditions: [masterPrecondition('parent_joint_acceptance', true, '父包 execute 已完成（联合验收已落盘）')],
+      masterCoordinationRequired: [masterCoord('merge_to_main', `sillyspec master branch merge-to-main --change ${name}`, '交付合入默认分支须经主控审批卡同意')],
     }
   }
   // 必需/可选分列（与 checkAdmission('parent-execute') 的 required_child_not_delivered 交付契约同源）：可选子包未交付不阻塞父包推荐
@@ -306,6 +356,17 @@ function inferParentChange(changeDir, name, specBase) {
         evidence: [ev('master.json')],
         nextCommand: { argv: ['run', 'execute', '--change', name] },
         detailLines: [...lines, ...optionalLines],
+        changeKind: 'master_parent',
+        allowedActions: [masterAction('parent-joint-acceptance', `sillyspec run execute --change ${name}`, '全部必需子包已交付，可进入父包联合验收')],
+        preconditions: [
+          masterPrecondition('all_required_children_delivered', true, '全部必需子包已交付'),
+          masterPrecondition('parent_qa_review', false, '需父包 execute QA 有效且 pass（经 register-stage-review 登记）'),
+          masterPrecondition('joint_acceptance_report', false, '需结构化联验报告（kind: joint-acceptance-report）后经 run execute --done 落盘 joint-acceptance.json'),
+        ],
+        masterCoordinationRequired: [
+          masterCoord('converge_master', `sillyspec master branch sync-main --change ${name}`, '联验后经主控进行交付收敛/集成分支同步'),
+          masterCoord('merge_to_main', `sillyspec master branch merge-to-main --change ${name}`, '集成分支合入默认分支须经主控审批卡同意'),
+        ],
       }
     }
     return {
@@ -315,6 +376,10 @@ function inferParentChange(changeDir, name, specBase) {
       nextCommand: null,
       applyBlockedReason: 'parent_admission_blocked',
       detailLines: [...lines, ...optionalLines],
+      changeKind: 'master_parent',
+      allowedActions: [],
+      preconditions: (adm.reasons || []).map((r) => masterPrecondition(String(r), false, adm.next || '父包联验准入未满足')),
+      masterCoordinationRequired: [],
     }
   }
   const total = requiredUndelivered.length
@@ -336,6 +401,11 @@ function inferParentChange(changeDir, name, specBase) {
       evidence: [ev('master.json'), ...undelivered.map((x) => ev(`../${x.child.dir}`))],
       nextCommand: { argv: cmd.argv },
       detailLines: lines,
+      ...parentCoordinationFields({
+        name,
+        requiredUndelivered,
+        recommended: masterAction('dispatch-child', `sillyspec ${cmd.argv.join(' ')}`, `推荐先推进可启动子包 ${child.dir}（${info.stage || info.kind}）`),
+      }),
     }
   }
   const blockers = undelivered.flatMap((x) => x.info.blockReasons || [])
@@ -349,6 +419,16 @@ function inferParentChange(changeDir, name, specBase) {
       nextCommand: null,
       applyBlockedReason: 'dependency_blocked',
       detailLines: lines,
+      ...parentCoordinationFields({
+        name,
+        requiredUndelivered,
+        recommended: null,
+      }),
+      preconditions: [
+        ...requiredUndelivered.map((x) => masterPrecondition(`required_child_not_delivered:${x.child.dir}`, false, `必需子包 ${x.child.dir} 未有效交付（${childStageLabel(x.info.stage, x.info.kind)}）`)),
+        masterPrecondition('parent_joint_acceptance', false, '父包联合验收未完成：需全部必需子包交付、父包 execute QA pass 与结构化联验报告'),
+        ...(depOwners.length ? [masterPrecondition('upstream_delivery_pending', false, `等待上游有效交付：${upstreamDirs.join('、')}`)] : []),
+      ],
     }
   }
   return {
@@ -358,6 +438,7 @@ function inferParentChange(changeDir, name, specBase) {
     nextCommand: null,
     applyBlockedReason: 'children_blocked',
     detailLines: lines,
+    ...parentCoordinationFields({ name, requiredUndelivered, recommended: null }),
   }
 }
 
@@ -372,6 +453,10 @@ function inferChildChange(specBase, dir, name) {
       evidence: [ev('master-ownership.json')],
       nextCommand: null,
       applyBlockedReason: 'ownership_invalid',
+      changeKind: 'master_defect',
+      allowedActions: [],
+      preconditions: [masterPrecondition('child_ownership_valid', false, 'master-ownership.json 缺失或损坏')],
+      masterCoordinationRequired: [],
     }
   }
   let summary
@@ -384,6 +469,10 @@ function inferChildChange(specBase, dir, name) {
       evidence: [ev('master-ownership.json')],
       nextCommand: null,
       applyBlockedReason: 'parent_master_unavailable',
+      changeKind: 'master_defect',
+      allowedActions: [],
+      preconditions: [masterPrecondition('parent_master_readable', false, `父包 ${own.parentId} 关系账本不可读`)],
+      masterCoordinationRequired: [],
     }
   }
   const child = (summary.children || []).find((c) => c.dir === name || c.childId === own.childId)
@@ -394,6 +483,10 @@ function inferChildChange(specBase, dir, name) {
       evidence: [ev('master-ownership.json'), join(specBase, 'changes', own.parentId, 'master.json')],
       nextCommand: null,
       applyBlockedReason: 'child_not_in_active',
+      changeKind: 'master_defect',
+      allowedActions: [],
+      preconditions: [masterPrecondition('child_in_active_manifest', false, `未列入父包 ${own.parentId} 的 active 清单`)],
+      masterCoordinationRequired: [],
     }
   }
   const info = nextActionForChild(summary, child, specBase)
@@ -405,6 +498,10 @@ function inferChildChange(specBase, dir, name) {
       evidence: [ev('master-ownership.json')],
       nextCommand: null,
       applyBlockedReason: 'already_delivered',
+      changeKind: 'master_child',
+      allowedActions: [masterAction('view-parent-next', `sillyspec next --change ${own.parentId}`, '子包已交付，下一步由父包推荐统一评估')],
+      preconditions: [],
+      masterCoordinationRequired: [],
     }
   }
   if (info.blocked) {
@@ -413,12 +510,23 @@ function inferChildChange(specBase, dir, name) {
     const why = deps.length
       ? `受阻：等待上游 ${deps.join('、')} 有效交付（下一阶段 ${info.stage || '全部'}）`
       : `受阻：${reasons.join('；') || '准入未满足'}`
+    const preconditions = []
+    if (deps.length) {
+      for (const d of deps) preconditions.push(masterPrecondition(`dependency_unmet:${d}`, false, `等待上游 ${d} 有效交付（下一阶段 ${info.stage || '全部'}）`))
+    }
+    for (const p of info.problems || []) preconditions.push(masterPrecondition(String(p), false, String(p)))
+    for (const r of (info.blockReasons || []).filter((x) => !x.startsWith('dependency_unmet:'))) preconditions.push(masterPrecondition(String(r), false, info.admNext || String(r)))
+    if (preconditions.length === 0) preconditions.push(masterPrecondition('child_admission', false, info.admNext || '准入未满足'))
     return {
       state: `${name}：受管子包（${parentNote}，未交付）${childStageLabel(info.stage, info.kind)}`,
       next: `${why}${info.admNext ? `；${info.admNext}` : ''}`,
       evidence: [ev('master-ownership.json')],
       nextCommand: null,
       applyBlockedReason: 'admission_blocked',
+      changeKind: 'master_child',
+      allowedActions: [],
+      preconditions,
+      masterCoordinationRequired: [masterCoord('start-child', `sillyspec master start-child ${name} --json`, '若尚未建树/建会话需由主控协调')],
     }
   }
   const cmd = childActionCommand(name, info.stage, info.kind)
@@ -427,6 +535,10 @@ function inferChildChange(specBase, dir, name) {
     next: `${cmd.display}（${info.kind === 'flow' ? '轻量子包恢复简报；干完跑 flow done 收口' : `子包真实进度下一阶段：${info.stage}`}）`,
     evidence: [ev('master-ownership.json')],
     nextCommand: { argv: cmd.argv },
+    changeKind: 'master_child',
+    allowedActions: [masterAction('child-next', `sillyspec ${cmd.argv.join(' ')}`, `子包按真实进度推进（${info.stage || info.kind}）`)],
+    preconditions: [],
+    masterCoordinationRequired: [],
   }
 }
 
