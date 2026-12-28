@@ -262,7 +262,8 @@ test('T05：未声明未提交新文件（多活跃变更）——ambiguous，�
   assert.equal(f.hunks.length, 1)
   assert.equal(f.hunks[0].attribution, 'ambiguous')
   assert.equal(f.hunks[0].basis, 'unknown')
-  assert.equal(f.hunks[0].anchors.length, 2) // 新文件全量 added 锚点仍计算（供显式声明/签收比对）
+  assert.equal(f.hunks[0].anchors.length, 0) // 2026-12-28-ownership-snapshot-slim：非声明面 untracked 不再构建行锚点
+  assert.equal(f.hunks[0].anchorsOmitted, true)
   assert.deepEqual(co.ownedWorkingFiles(snap), [])
   const gaps = co.dirtyGapEntries(snap)
   assert.ok(gaps.ambiguous.includes('src/new.js'))
@@ -1183,4 +1184,82 @@ test('复审回归 R37（N9）：有损 own 侧以字节证据进 digest——�
   const r2 = await co.resolveChangeOwnership({ cwd: w.wtDir, specBase: w.specBase, change: CHANGE })
   assert.equal(entryOf(r2, 'src/a.js').attribution, 'own')
   assert.notEqual(r1.digest, r2.digest) // 修复前：有损文本锚点相同 → digest 不变
+})
+
+// ── 2026-12-28-ownership-snapshot-slim：非声明面 untracked 行锚点省略（FR-01/02/05）──
+// 省略规则：声明面（declaredList ∪ uniqueDeclared）与 freeze_dirty 显式声明命中 → 保留逐行锚点；
+// 其余 untracked 文件 anchors/anchorOwnership 置空 + anchorsOmitted 留痕。M 态与已提交 hunk 不受影响（T22/T01 既有面守护）。
+
+test('T40：非声明面 untracked 新文件——anchors 省略 + anchorsOmitted 留痕；hunk 元数据保留、dirty 门三流不变', async () => {
+  const r = makeRepo('co-t40-')
+  setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/a.js'] })
+  writeFileSync(file(r, 'src/new.js'), 'n1\nn2\nn3\n')
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  const f = entryOf(snap, 'src/new.js')
+  assert.equal(f.attribution, 'ambiguous')
+  assert.equal(f.working, true)
+  assert.equal(f.hunks.length, 1)
+  const h = f.hunks[0]
+  assert.equal(h.side, 'unstaged')
+  assert.deepEqual(h.newRange, [1, 3])
+  assert.equal(h.patchHash.length, 64)
+  assert.equal(h.anchors.length, 0)
+  assert.equal(h.anchorOwnership.length, 0)
+  assert.equal(h.anchorsOmitted, true)
+  // dirty 门行为不变：仍按 ambiguous 进缺口三流、不进 own 面
+  const gaps = co.dirtyGapEntries(snap)
+  assert.ok(gaps.ambiguous.includes('src/new.js'))
+  assert.deepEqual(co.ownedWorkingFiles(snap), [])
+})
+
+test('T41：声明面 untracked 新文件——逐行锚点完整保留（无 anchorsOmitted）', async () => {
+  const r = makeRepo('co-t41-')
+  setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/new.js'] })
+  writeFileSync(file(r, 'src/new.js'), 'n1\nn2\n')
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  const h = entryOf(snap, 'src/new.js').hunks[0]
+  assert.equal(h.anchors.length, 2)
+  assert.notEqual(h.anchorsOmitted, true)
+})
+
+test('T42：声明面 untracked + own claim——锚点保留且 hunk own(claim)（省略规则不触碰声明面 own 判定）', async () => {
+  const r = makeRepo('co-t42-')
+  setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/new.js'] })
+  const body = 'n1\nn2\n'
+  makeClaim(r.specBase, { sessionId: 's1', change: CHANGE, path: 'src/new.js', preText: '', postText: body })
+  writeFileSync(file(r, 'src/new.js'), body)
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE, sessionId: 's1' })
+  const f = entryOf(snap, 'src/new.js')
+  assert.equal(f.hunks[0].anchors.length, 2)
+  assert.equal(f.hunks[0].attribution, 'own')
+  assert.equal(co.ownedWorkingFiles(snap).includes('src/new.js'), true)
+})
+
+test('T43：freeze_dirty 显式声明的 untracked 文件——锚点保留（声明覆盖判定可用）', async () => {
+  const r = makeRepo('co-t43-')
+  const dir = setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/a.js'] })
+  const body = 'n1\nn2\n'
+  writeFileSync(file(r, 'src/new.js'), body)
+  writeFileSync(join(dir, 'flow-state.yaml'), `tier: execute\nbaseline_commit: ${r.base}\nfreeze_dirty:\n  files:\n    - path: src/new.js\n      contentSha256: ${wc.sha256Text(body)}\n`)
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  const h = entryOf(snap, 'src/new.js').hunks[0]
+  assert.equal(h.anchors.length, 2)
+  assert.notEqual(h.anchorsOmitted, true)
+})
+
+test('T44：批量非声明 untracked——快照体积有界（不随行数线性膨胀）；digest 与省略文件无关', async () => {
+  const r = makeRepo('co-t44-')
+  setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/a.js'] })
+  mkdirSync(join(r.cwd, 'proto'))
+  for (let i = 0; i < 60; i++) writeFileSync(file(r, `proto/p${i}.html`), Array.from({ length: 200 }, (_, j) => `<div>row ${j} 中文内容填充</div>`).join('\n') + '\n')
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  const omitted = snap.files.filter((f) => f.hunks.some((h) => h.anchorsOmitted === true))
+  assert.equal(omitted.length, 60)
+  const size = JSON.stringify(snap).length
+  // 旧形态：60 文件 × 200 行 × ~190B/锚点 ≈ 2.4MB；省略后仅元数据（量级 ~100B/文件）
+  assert.ok(size < 200 * 1024, `快照体积应有界，实际 ${size}`)
+  // digest 只由 own 证据构成：省略文件进出不改变 digest
+  for (let i = 0; i < 60; i++) rmSync(file(r, `proto/p${i}.html`))
+  const snapNoNoise = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  assert.equal(co.computeOwnershipDigest(snap), co.computeOwnershipDigest(snapNoNoise))
 })
