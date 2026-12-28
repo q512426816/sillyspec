@@ -2821,6 +2821,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 上一 mark 的墙钟毫秒；已 done 跳过的步骤沿用持久化值。
   let _substepClockAt = Date.now()
   const _substepTimings = { ...(st.substep_timings && typeof st.substep_timings === 'object' ? st.substep_timings : {}) }
+  // patch 子步内部分段计时（2026-12-28-ownership-snapshot-slim FR-04）：签名比对/重解析/冻结计算/补丁构建
+  // 四段墙钟——47s 收口实证约 21s 落在子步计时盲区；细分键（patch:sig/resolve/freeze/build）随 mark('patch')
+  // 入 substep_timings（micro 落盘，v3 thin 零新增字段不受影响），回执「子步计时」表可定位耗时段
+  const _patchSeg = {}
   const mark = (k) => {
     const _nowMs = Date.now()
     if (st.mode === 'micro') {
@@ -3995,22 +3999,29 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         try {
           if (ownershipSnap || _preflightSig) {
             const { ownershipSnapshotSig } = await import('./flow-preflight.js')
+            let _tSeg = Date.now()
             const _sigNow = ownershipSnapshotSig({ cwd, specBase, ownership: ownershipSnap })
+            _patchSeg['patch:sig'] = Date.now() - _tSeg
             const _SIG_KEYS = [['head', 'head'], ['status', 'statusSha'], ['content', 'contentSha'], ['claims', 'claimsSig']]
             const _driftParts = (_sigNow && _preflightSig) ? _SIG_KEYS.filter(([, k]) => _preflightSig[k] !== _sigNow[k]).map(([n]) => n) : []
             if (_sigNow && _preflightSig && _driftParts.length > 0) {
               const { resolveChangeOwnership: _reResolve } = await import('./change-ownership.js')
+              _tSeg = Date.now()
               const _re = await _reResolve({ cwd, specBase, change })
+              _patchSeg['patch:resolve'] = Date.now() - _tSeg
               if (_re && _re.legacyFallback !== true) ownershipSnap = _re
               console.log(`   ℹ️ 归属快照漂移重解析（${_driftParts.join('/')}）——实测窗口内归属输入面变化，按新快照冻结与签收判定`)
             } else if (!_sigNow || !_preflightSig) {
               const { resolveChangeOwnership: _reResolve } = await import('./change-ownership.js')
+              _tSeg = Date.now()
               const _re = await _reResolve({ cwd, specBase, change })
+              _patchSeg['patch:resolve'] = Date.now() - _tSeg
               if (_re && _re.legacyFallback !== true) ownershipSnap = _re
               console.log(`   ℹ️ 归属快照重解析（无预检签名${_sigNow ? '' : '，签名不可得'}，冻结前保守重解析）`)
             }
           }
         } catch { /* 签名比对失败 fail-safe：沿用顶部快照（权威门既有路径） */ }
+        const _tSegFreeze = Date.now()
         const ownPrefix = `.sillyspec/changes/${change}/`
         const diffList = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', `${st.baseline_commit}..HEAD`])
         const committedRaw = (diffList || []).map((s) => s.replace(/\\/g, '/')).filter(Boolean)
@@ -4123,6 +4134,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const { collectFreezeFiles } = await import('./flow-parity.js')
           freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: _declaredFace, ownership: ownershipSnap, freezeDirty })
         } catch { freeze = { files: [...committed], dirtyAdded: [], dirtyWarned: [], dirtyOutsideFace: [], dirtyForeign: [], explicitDeclared: [] } }
+        _patchSeg['patch:freeze'] = Date.now() - _tSegFreeze
         // --freeze-dirty 显式声明语义（P0-2 返修）：用户已确认 dirty 全归本变更 → 除他侧声明外，
         // 全部 dirty 交付文件并入冻结面（不再因「无声明面/存在归属快照」被静默留在 dirtyWarned 导致
         // 冻结补丁缺工作区内容、与已验证工作区不一致）；显式声明同时记录 freeze_dirty 内容哈希锚。
@@ -4231,8 +4243,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
               // flow-state.accept_dirty_gap 只存摘要（实证旧式内嵌 115 文件 1.08MB 占 99.29%）；内存对象仍挂 hunks 供本轮后续用
               const _hunks = {}
               if (ownershipSnap) {
-                const { workingHunkAnchors } = await import('./change-ownership.js')
-                for (const f of freeze.dirtyWarned) { const a = workingHunkAnchors(ownershipSnap, f); if (a.length > 0) _hunks[f] = a }
+                const { workingHunkAnchors, hunkAnchorsOmitted, workingUntrackedAnchors } = await import('./change-ownership.js')
+                for (const f of freeze.dirtyWarned) {
+                  let a = workingHunkAnchors(ownershipSnap, f)
+                  if (a.length === 0 && hunkAnchorsOmitted(ownershipSnap, f)) {
+                    // 2026-12-28-ownership-snapshot-slim 评审 P1 修复：省略锚点的非声明 untracked 文件首次签收，
+                    // 现算与 buildHunk 同构的三元锚点入库——签收后内容再变三元键不同 → 重入缺口（不被恒覆盖）
+                    try { a = workingUntrackedAnchors(f, readFileSync(join(cwd, f), 'utf8')) } catch { a = [] }
+                  }
+                  if (a.length > 0) _hunks[f] = a
+                }
               }
               const { writeAcceptedGapAnchors } = await import('./flow-parity.js')
               const _record = writeAcceptedGapAnchors({ changeDir, change, files: freeze.dirtyWarned, hunks: _hunks, by: process.env.SILLYSPEC_SESSION_ID || null })
@@ -4489,6 +4509,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const toPosix = (p) => String(p).replace(/\\/g, '/')
           const worktreeSet = new Set([...((freeze.dirtyAdded) || [])].map(toPosix))
           const committedFace = freeze.files.map(toPosix).filter((f) => !worktreeSet.has(f))
+          const _tSegBuild = Date.now()
           let frozenCommitted = buildFrozenPatch(cwd, committedFace, { baseRef: st.baseline_commit, headRef: headCommit })
           // ownership 口径（2026-12-18-shared-repo-change-ownership task-04 / FR-06 冻结面）：提交面补丁只含
           // own hunk（按 anchorOwnership；own+他侧确定混合 hunk 保留并留痕 mixedHunks、own+归属不明留痕
@@ -4511,6 +4532,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             } catch (e) { console.warn(`⚠️ own-hunk 补丁生成失败，回退整文件冻结补丁：${(e && e.message) || e}`) }
           }
           const frozenDir = buildFrozenPatch(cwd, [...worktreeSet], { baseRef: st.baseline_commit })
+          _patchSeg['patch:build'] = Date.now() - _tSegBuild
           const frozen = [frozenCommitted, frozenDir].filter((p) => typeof p === 'string' && p).join('\n') || null
           const stats = collectNumstatByPath(cwd, ownFiles, { baseRef: st.baseline_commit })
           let additions = 0
@@ -4648,7 +4670,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } catch (e) {
       console.warn(`⚠️ patch 留档失败（fail-soft 不阻断归档；重入 flow done 从断点重试）：${(e && e.message) || e}`)
     }
-    if (patchOk) mark('patch')
+    if (patchOk) {
+      if (Object.keys(_patchSeg).length > 0) Object.assign(_substepTimings, _patchSeg)
+      mark('patch')
+    }
   }
   // 冻结形态复核（含重入 skip 路径——上轮评审 P2：断点续跑回合不执行 patch 分支，
   // jsonOnlyFreeze 会停在 false，收口指引误报 change.patch）。直接按在场冻结件判定。

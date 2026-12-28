@@ -8291,3 +8291,105 @@ superseded_by：FR-core-engine-437
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-24-micro-escalation-governance/requirements.md#FR-05
 最近确认：09c12285594038c0d2a189405d793dc8329d660e
+
+## FR-core-engine-459 非声明面且无 freeze_dirty 声明的 untracked 文件不构建行级锚点（hunk 保留 range/patchHash/attribution，anchors 置空并留痕 anchorsOmitted），声明面文件与修改态（M）文件锚点行为不变
+变更：2026-12-28-ownership-snapshot-slim
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-01
+最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-ownership-snapshot-slim:flow:测试绑定FR-01
+  tests: test/change-ownership.test.mjs「untracked 非声明面省略行锚点 + anchorsOmitted 留痕；声明面 untracked 与 M 态文件逐行锚点保留」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-ownership-snapshot-slim
+  status: active
+
+## FR-core-engine-460 pzdj 形态场景（约 930 dirty 文件）单次 resolveChangeOwnership 快照序列化体积从 ~47MB 降至 2MB 以内，单次解析墙钟实测记入 design 执行期事实
+变更：2026-12-28-ownership-snapshot-slim
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-02
+最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-ownership-snapshot-slim:flow:测试绑定FR-02
+  tests: test/change-ownership.test.mjs「批量非声明 untracked 文件快照序列化体积有界（不随行数线性膨胀）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-ownership-snapshot-slim
+  status: active
+
+## FR-core-engine-461 ownershipSnapshotSig dirty 内容分量改为逐文件流式哈希，不再构造全文 hex 巨串；签名四分量语义（HEAD/status/dirty 内容+index blob/claims）不变
+变更：2026-12-28-ownership-snapshot-slim
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-03
+最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-ownership-snapshot-slim:flow:测试绑定FR-03
+  tests: test/flow-done-preflight.test.mjs「ownershipSnapshotSig 内容分量逐文件哈希：同输入签名一致、dirty 内容变化则 contentSha 变化」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-ownership-snapshot-slim
+  status: active
+
+## FR-core-engine-462 patch 子步内部分段计时（签名比对/重解析/冻结计算/补丁构建）落盘可回看，收口耗时段可定位
+变更：2026-12-28-ownership-snapshot-slim
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-04
+最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-ownership-snapshot-slim:flow:测试绑定FR-04
+  tests: test/flow-micro-protocol.test.mjs「flow done micro e2e：自动翻格 + 11 子步 done + close-receipt 五节 + 归档」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-ownership-snapshot-slim
+  status: active
+
+## FR-core-engine-463 既有 ownership 消费面（own 判定/digest/dirty 签收/freeze_dirty 匹配/own hunk 补丁）行为不回归，相关既有测试全绿；新增省略规则边界单测
+变更：2026-12-28-ownership-snapshot-slim
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-05
+最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-28-ownership-snapshot-slim:flow:测试绑定FR-05
+  tests: test/change-ownership-consumers.test.mjs「消费面回归（workingHunkAnchors/anchorsCoveredBy/ownershipHasOwn）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-28-ownership-snapshot-slim
+  status: active
+
+## FR-core-engine-464 micro 单文件文档交付 + 100 范围外 dirty 实测 flow done 收口耗时（扣除验证命令）≤10 秒，实测数据记入 design 执行期事实
+变更：2026-12-28-ownership-snapshot-slim
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-28-ownership-snapshot-slim/requirements.md#FR-06
+最近确认：6fb03f62ed61fb3b3a0af3ffba530b31a69f83df

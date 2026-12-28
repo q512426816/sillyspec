@@ -289,6 +289,12 @@ test('flow done micro e2e：自动翻格 + 11 子步 done + close-receipt 五节
     // 子步计时（各子步计时 MUST 入收据）+ diffstat（change-patch.json totals）+ 范围未声明 advisory
     assert.ok(receipt.includes('**子步计时**'), '收据含子步计时表')
     assert.match(receipt, /\| ledger \| \d+ms \|/)
+    // patch 子步细分计时（2026-12-28-ownership-snapshot-slim FR-04）：签名比对/冻结计算/补丁构建分段落盘可回看
+    // （patch:resolve 仅签名漂移/无预检签名的保守重解析时写入，干净 e2e 不断言恒在）
+    assert.match(receipt, /\| patch:sig \| \d+ms \|/, '收据含 patch:sig 细分计时')
+    assert.match(receipt, /\| patch:freeze \| \d+ms \|/, '收据含 patch:freeze 细分计时')
+    assert.match(receipt, /\| patch:build \| \d+ms \|/, '收据含 patch:build 细分计时')
+    assert.match(st, /patch:sig/, '细分计时键落 flow-state 可回看')
     assert.match(receipt, /\*\*diffstat\*\*：\d+ 文件 \+/i)
     assert.match(st, /scope_declared:\s*false/)
     assert.ok(receipt.includes('范围未声明（advisory）'))

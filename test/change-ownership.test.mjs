@@ -1253,7 +1253,7 @@ test('T44：批量非声明 untracked——快照体积有界（不随行数线�
   mkdirSync(join(r.cwd, 'proto'))
   for (let i = 0; i < 60; i++) writeFileSync(file(r, `proto/p${i}.html`), Array.from({ length: 200 }, (_, j) => `<div>row ${j} 中文内容填充</div>`).join('\n') + '\n')
   const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
-  const omitted = snap.files.filter((f) => f.hunks.some((h) => h.anchorsOmitted === true))
+  const omitted = snap.files.filter((f) => f.path.startsWith('proto/') && f.hunks.some((h) => h.anchorsOmitted === true))
   assert.equal(omitted.length, 60)
   const size = JSON.stringify(snap).length
   // 旧形态：60 文件 × 200 行 × ~190B/锚点 ≈ 2.4MB；省略后仅元数据（量级 ~100B/文件）
@@ -1262,4 +1262,54 @@ test('T44：批量非声明 untracked——快照体积有界（不随行数线�
   for (let i = 0; i < 60; i++) rmSync(file(r, `proto/p${i}.html`))
   const snapNoNoise = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
   assert.equal(co.computeOwnershipDigest(snap), co.computeOwnershipDigest(snapNoNoise))
+})
+
+test('T45：独占 worktree 非声明 untracked 新文件——锚点保留（exclusive 不省略）且 digest 随内容变化（评审 P1 修复）', async () => {
+  const r = makeRepo('co-t45-')
+  const wtDir = mk('co-t45-wt-')
+  git(r.cwd, ['worktree', 'add', '-q', '--detach', wtDir, 'HEAD'])
+  writeFileSync(join(wtDir, 'meta.json'), JSON.stringify({ changeName: CHANGE, baselineCommit: r.base, mode: 'worktree' }))
+  setupChange(r.specBase, CHANGE, { baseline: r.base }) // 声明面为空：独占 worktree 本身是 own 证据
+  writeFileSync(join(wtDir, 'new.js'), 'n1\nn2\n')
+  const snapA = await co.resolveChangeOwnership({ cwd: wtDir, specBase: r.specBase, change: CHANGE })
+  const f = entryOf(snapA, 'new.js')
+  assert.equal(f.attribution, 'own')
+  assert.equal(hunkAt(f, 1).basis, 'exclusive-worktree')
+  assert.equal(f.hunks[0].anchors.length, 2, 'exclusive 下保留行锚点（不省略）')
+  assert.notEqual(f.hunks[0].anchorsOmitted, true)
+  assert.equal(f.hunks[0].anchorOwnership.every((x) => x === 'own'), true)
+  // digest 含该文件 own 证据：内容变 → digest 变（省略则 own 证据消失、digest 恒同）
+  writeFileSync(join(wtDir, 'new.js'), 'n1\nn2\nextra\n')
+  const snapB = await co.resolveChangeOwnership({ cwd: wtDir, specBase: r.specBase, change: CHANGE })
+  assert.notEqual(snapB.digest, snapA.digest)
+})
+
+test('T46：accept_dirty_gap 在案 untracked 文件——锚点保留（签收三元覆盖判定可工作，评审 P1 修复）', async () => {
+  const r = makeRepo('co-t46-')
+  const dir = setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/a.js'] })
+  writeFileSync(file(r, 'dirty.txt'), 'd1\nd2\n')
+  writeFileSync(join(dir, 'flow-state.yaml'), `tier: execute\nbaseline_commit: ${r.base}\naccept_dirty_gap:\n  at: t\n  files: [dirty.txt]\n`)
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  const f = entryOf(snap, 'dirty.txt')
+  assert.equal(f.hunks[0].anchors.length, 2, '已签收在案文件保留行锚点')
+  assert.notEqual(f.hunks[0].anchorsOmitted, true)
+  assert.equal(co.workingHunkAnchors(snap, 'dirty.txt').length, 2)
+})
+
+test('T47：workingUntrackedAnchors 与快照生成的三元锚点逐字段一致（同构保证签收后三元比对可判）', async () => {
+  const r = makeRepo('co-t47-')
+  setupChange(r.specBase, CHANGE, { baseline: r.base, declared: ['src/new.js'] })
+  const body = 'x1\nx2\nx3\n'
+  writeFileSync(file(r, 'src/new.js'), body)
+  const snap = await co.resolveChangeOwnership({ cwd: r.cwd, specBase: r.specBase, change: CHANGE })
+  const viaSnap = entryOf(snap, 'src/new.js').hunks[0].anchors
+  const viaCalc = co.workingUntrackedAnchors('src/new.js', body)
+  const key = (a) => `${a.change}|${a.contentKey}|${a.contextKey}|${a.lineNo}`
+  assert.deepEqual(viaCalc.map(key), viaSnap.map(key))
+  // CRLF 文本归一后仍一致（签收现算与快照同口径）
+  const crlf = 'y1\r\ny2\r\n'
+  const viaCalcCrlf = co.workingUntrackedAnchors('src/crlf.js', crlf)
+  const snapLf = co.workingUntrackedAnchors('src/crlf.js', 'y1\ny2\n')
+  assert.deepEqual(viaCalcCrlf.map(key), snapLf.map(key))
+  assert.equal(co.hunkAnchorsOmitted(snap, 'src/new.js'), false, '声明面文件未省略')
 })

@@ -38,7 +38,7 @@ function gitRepo(dir) {
 
 /** thin 变更夹具（thin-done-dirty-gate 同款形态）：start(autopilot+--no-review) → 四问一行作答 → 单任务证据提交。
  *  leaveDirty=true 时不提交 src/work.js（留作未提交交付缺口）。 */
-function setupThinChange(cwd, cn, { leaveDirty = false } = {}) {
+function setupThinChange(cwd, cn, { leaveDirty = false, noDeclared = false } = {}) {
   const run = gitRepo(cwd)
   mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
   writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node exit0.js"\nflow:\n  mode: thin\n')
@@ -50,7 +50,7 @@ function setupThinChange(cwd, cn, { leaveDirty = false } = {}) {
   const base = join(cwd, '.sillyspec', 'changes', cn)
   writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
     .replace(/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/gm, '$&\n不适用：协议测试夹具——一行作答即合规')
-    + '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n')
+    + (noDeclared ? '' : '\n## 文件变更清单\n\n| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/work.js | 交付 |\n'))
   writeFileSync(join(base, 'requirements.md'), readFileSync(join(base, 'requirements.md'), 'utf8')
     .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
     .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面')
@@ -218,5 +218,25 @@ test('⑥ ownershipSnapshotSig 内容分量流式哈希（2026-12-28-ownership-s
     const s3 = ownershipSnapshotSig({ cwd, specBase, ownership: snap })
     assert.ok(s3 && typeof s3.contentSha === 'string', '删除态占位路径签名可得')
     assert.notEqual(s3.contentSha, s2.contentSha, '删除态进入 content 分量')
+  } finally { rmFixture(cwd) }
+})
+
+test('⑦ --accept-dirty-gap 签收省略锚点的非声明 untracked 文件：dirty-gap-anchors.json 记入现算三元锚点（评审 P1 修复）', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'pf-'))
+  const cn = '2026-09-01-pf-7'
+  try {
+    setupThinChange(cwd, cn, { leaveDirty: false, noDeclared: true })
+    writeFileSync(join(cwd, 'noise.txt'), 'z1\nz2\n') // 非声明 untracked（declared 空 → 缺口全量）→ 快照省略锚点
+    const s = doneCmd(cwd, cn, process.env)
+    const out = s.stdout + s.stderr
+    assert.ok(s.status !== 0, 'dirty 缺口应拦')
+    assert.match(out, /noise\.txt/, '缺口点名 noise.txt')
+    const s2 = doneCmd(cwd, cn, process.env, ['--accept-dirty-gap'])
+    assert.equal(s2.status, 0, `签收后收口应完成: ${(s2.stdout + s2.stderr).slice(-400)}`)
+    const anchorsFile = join(cwd, '.sillyspec', 'changes', 'archive', cn, 'dirty-gap-anchors.json')
+    assert.ok(existsSync(anchorsFile), '签收锚点外置文件在场')
+    const payload = JSON.parse(readFileSync(anchorsFile, 'utf8'))
+    assert.ok(Array.isArray(payload.hunks['noise.txt']) && payload.hunks['noise.txt'].length === 2,
+      `省略文件签收锚点应现算入库（实际 ${JSON.stringify(payload.hunks)}）`)
   } finally { rmFixture(cwd) }
 })

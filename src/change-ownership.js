@@ -893,6 +893,9 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const statusKnown = [...statusVisible.map((s) => s.path), ...statusVisible.map((s) => s.orig).filter(Boolean)]
   // freeze_dirty 显式声明路径集（2026-12-28-ownership-snapshot-slim：声明的 untracked 文件保留行锚点供 matchFreezeDirty 覆盖判定）
   const freezeDirtyPaths = new Set((((flowState || {}).freeze_dirty || {}).files || []).map((f) => (f && typeof f.path === 'string' ? toPosix(f.path) : null)).filter(Boolean))
+  // 已签收在案路径集（accept_dirty_gap.files）：保留行锚点供 acceptedGapCovers 三元覆盖判定（评审 P1 修复——
+  // 省略后 workingHunkAnchors 返回空会使 anchorsCoveredBy(recorded, []) 真空真、签收后内容再改也恒覆盖）
+  const acceptedGapPaths = new Set(((((flowState || {}).accept_dirty_gap || {}).files) || []).map(toPosix))
   const stagedDiffs = stagedDiffFull === null ? null : splitUnifiedDiffByFile(stagedDiffFull, { knownPaths: statusKnown })
   const unstagedDiffs = unstagedDiffFull === null ? null : splitUnifiedDiffByFile(unstagedDiffFull, { knownPaths: statusKnown })
   const headBlobFor = (p) => (headShaBatch.ok ? headShaBatch.map.get(`HEAD:${p}`) ?? null : git(['rev-parse', `HEAD:${p}`]).value || null)
@@ -998,9 +1001,11 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       if (workLines.length === 0) continue
       const hunkIdBase = e.hunks.length
       // 行锚点省略判定（2026-12-28-ownership-snapshot-slim）：声明面命中 ∪ freeze_dirty 显式声明 ∪ 他侧 claim 竞争在场
+      // ∪ exclusive-worktree（hunk own 证据靠锚点进 computeOwnershipDigest）∪ 已签收在案（accept_dirty_gap 三元覆盖判定）
       // → 保留逐行锚点；其余省略（省略 hunk 在无 claim 场景的归属判定链与全量锚点等价——attributeHunk 分支序
       // 仅 anyOther 检测依赖锚点逐个比对，故他侧 claim 在场时不省略）
       const keepAnchors = isDeclaredPath(s.path) || freezeDirtyPaths.has(toPosix(s.path)) || otherClaims.length > 0
+        || exclusiveWorktree || acceptedGapPaths.has(toPosix(s.path))
       const hk = buildHunk({ oldStart: 0, oldLen: 0, newStart: 1, newLen: workLines.length, removed: [], added: workLines.map((t, i) => ({ lineNo: i + 1, text: t })), lines: workLines.map((t) => `+${t}`) }, hunkIdBase, 'unstaged', s.path, [], workLines, { omitAnchors: !keepAnchors })
       attributeHunk(hk, workText, !workDec.lossy)
       e.hunks.push(hk)
@@ -1164,6 +1169,25 @@ export function workingHunkAnchors(snapshot, path) {
   return ((f && f.hunks) || []).filter((h) => h.side === 'staged' || h.side === 'unstaged').flatMap((h) => h.anchors || [])
 }
 
+/** 该文件在快照中的 hunk 是否走了锚点省略形态（anchorsOmitted）。 */
+export function hunkAnchorsOmitted(snapshot, path) {
+  const f = ((snapshot && snapshot.files) || []).find((x) => x.path === path)
+  return !!f && (f.hunks || []).some((h) => h.anchorsOmitted === true)
+}
+
+/**
+ * 省略锚点的 untracked 文件在签收/覆盖判定时的现算三元锚点（2026-12-28-ownership-snapshot-slim 评审 P1 修复）：
+ * 与 buildHunk 的 untracked 分支逐字段同构（全量 added 锚点，prevLine/nextLine 取工作区文本相邻行），
+ * 使首次 --accept-dirty-gap 签收的省略文件也带完整锚点入库——签收后内容再变时三元键不同 → 重入缺口（不被恒覆盖）。
+ */
+export function workingUntrackedAnchors(path, text) {
+  const lines = toLines(text)
+  if (lines.length === 0) return []
+  return lines.map((t, i) => anchorFor({
+    path, line: t, prevLine: lines[i - 1] || '', nextLine: lines[i + 1] || '', lineNo: i + 1, change: 'added',
+  }))
+}
+
 /**
  * 签收覆盖判定：当前锚点集合全部落在签收锚点集合内（三元键 contentKey+contextKey+lineNo 相等）才算已签收；
  * 签收集为空 → 未覆盖（无锚点记录的旧签收按文件级由调用方另行判定）。新增或异位重现的 hunk 三元键不同 → 未覆盖。
@@ -1291,4 +1315,5 @@ export default {
   resolveChangeOwnership, computeOwnershipDigest, ownedWorkingFiles, ownershipFacePaths,
   dirtyGapEntries, hunkFingerprints, readOwnershipCache, writeOwnershipCache,
   ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy, buildOwnHunkPatch,
+  hunkAnchorsOmitted, workingUntrackedAnchors,
 }
