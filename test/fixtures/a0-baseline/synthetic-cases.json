@@ -1,0 +1,169 @@
+{
+  "sourceCommit": "a1527344e407b664aba5b17ed99cbae25b9b1ef8",
+  "note": "A0 合成样本（7 类，不来自 a1527344 真实数据）——用于断言去重/身份判定语义；语义实现见 test/a0-baseline-fixture.test.mjs",
+  "cases": [
+    {
+      "kind": "no-source",
+      "description": "无来源条目（缺 change/localId/fullRef）不形成身份键，不计入「变更名+本地编号」组合",
+      "input": [
+        {
+          "id": "FR-x-001",
+          "title": "无来源条目",
+          "change": null,
+          "localId": null,
+          "fullRef": null,
+          "status": "active"
+        }
+      ],
+      "expected": {
+        "identityKey": null
+      }
+    },
+    {
+      "kind": "same-name-change",
+      "description": "同名变更两条目：change 名相同但 localId 不同，同名不构成重号",
+      "input": [
+        {
+          "id": "FR-a-001",
+          "title": "同名变更条目一",
+          "change": "2026-09-01-same-name",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-same-name/requirements.md#FR-01",
+          "status": "active"
+        },
+        {
+          "id": "FR-b-001",
+          "title": "同名变更条目二",
+          "change": "2026-09-01-same-name",
+          "localId": "FR-02",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-same-name/requirements.md#FR-02",
+          "status": "active"
+        }
+      ],
+      "expected": {
+        "distinctKeys": 2,
+        "sameChangeName": true
+      }
+    },
+    {
+      "kind": "same-title-different-content",
+      "description": "同标题不同内容两条目：标题不是身份键，不构成重号",
+      "input": [
+        {
+          "id": "FR-a-001",
+          "title": "重名标题",
+          "change": "2026-09-01-alpha",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-alpha/requirements.md#FR-01",
+          "status": "active"
+        },
+        {
+          "id": "FR-b-001",
+          "title": "重名标题",
+          "change": "2026-09-02-beta",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-02-beta/requirements.md#FR-01",
+          "status": "active"
+        }
+      ],
+      "expected": {
+        "distinctKeys": 2,
+        "sameTitle": true
+      }
+    },
+    {
+      "kind": "domain-migration",
+      "description": "迁域：同一条目（change+localId 相同）出现在两个域文件里，身份键相同（投影重复）",
+      "input": [
+        {
+          "id": "FR-a-001",
+          "title": "迁域条目",
+          "change": "2026-09-01-migrated",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-migrated/requirements.md#FR-01",
+          "status": "active"
+        },
+        {
+          "id": "FR-b-099",
+          "title": "迁域条目",
+          "change": "2026-09-01-migrated",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-migrated/requirements.md#FR-01",
+          "status": "active"
+        }
+      ],
+      "expected": {
+        "identityKeysEqual": true,
+        "key": "2026-09-01-migrated#FR-01"
+      }
+    },
+    {
+      "kind": "change-rename",
+      "description": "改名：变更改名后 change 前缀变化，身份键随之变化（需重定向而非按标题误并）",
+      "input": [
+        {
+          "id": "FR-old-001",
+          "title": "改名条目",
+          "change": "2026-09-01-old-name",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-old-name/requirements.md#FR-01",
+          "status": "active"
+        },
+        {
+          "id": "FR-new-001",
+          "title": "改名条目",
+          "change": "2026-09-05-new-name",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-05-new-name/requirements.md#FR-01",
+          "status": "active"
+        }
+      ],
+      "expected": {
+        "keysEqual": false,
+        "sameTitle": true
+      }
+    },
+    {
+      "kind": "revoke",
+      "description": "撤销：status=revoked 的条目不计入 active",
+      "input": [
+        {
+          "id": "FR-x-001",
+          "title": "撤销条目",
+          "change": "2026-09-01-revoked",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-revoked/requirements.md#FR-01",
+          "status": "revoked"
+        }
+      ],
+      "expected": {
+        "activeCount": 0
+      }
+    },
+    {
+      "kind": "replay",
+      "description": "重放：同一条目重复导入，按身份键去重后仍为 1（幂等）",
+      "input": [
+        {
+          "id": "FR-x-001",
+          "title": "重放条目",
+          "change": "2026-09-01-replay",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-replay/requirements.md#FR-01",
+          "status": "active"
+        },
+        {
+          "id": "FR-x-001",
+          "title": "重放条目",
+          "change": "2026-09-01-replay",
+          "localId": "FR-01",
+          "fullRef": ".sillyspec/changes/archive/2026-09-01-replay/requirements.md#FR-01",
+          "status": "active"
+        }
+      ],
+      "expected": {
+        "uniqueKeysAfterReplay": 1
+      }
+    }
+  ]
+}

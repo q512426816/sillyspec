@@ -1,0 +1,4723 @@
+{
+ "sourceCommit": "a1527344e407b664aba5b17ed99cbae25b9b1ef8",
+ "frozenAt": "2026-12-28",
+ "note": "只读冻结快照（a1527344 时点，22 个模块 .changelog.md sidecar，parseChangelogEntries 解析）——勿手改",
+ "moduleCount": 22,
+ "total": 768,
+ "qlPrefixCount": 114,
+ "modules": [
+  {
+   "module": "bin",
+   "entries": [
+    {
+     "name": "2026-10-07-unify-close-trace",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "printExecuteScopeAudit 双轨落盘（缺陷 thin-flow-done-no-scope-audit-snapshot 修复方向③）：execute --done 经共用 writeCloseTraceArtifacts 与 thin flow done 同一处写四件——既有 scope-audit.json/patch 形态不变（fail-soft/归档竞态判定/closedBy='execute --done' 增量键），新增 change-patch.json + change.patch（files/totals=主仓实改行投影：planned+unplanned 非 crossRepo 行；baseline=快照锚、head=当点 HEAD）；空 patchText 从「ok+空文件」收口为 failed 双标。heavy 归档的沉淀资产卡自此有数，平台侧读回退成双保险。"
+    },
+    {
+     "name": "2026-10-09-close-trace-single-set",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "printExecuteScopeAudit 单套落盘（沿共用 writeCloseTraceArtifacts 只写两件，对账面并入 scopeAudit 子对象）；printVerifyScopeDrift 快照读序改 change-patch.json.scopeAudit → 旧 scope-audit.json → .runtime 兜底——verify 漂移对比对新形态归档照常、存量归档走旧名层。"
+    }
+   ]
+  },
+  {
+   "module": "change-management",
+   "entries": [
+    {
+     "name": "2026-08-23-adopt-harness-practices",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "quicklog 根因块嵌套四子字段（D-004@v1 / task-07）：根因块内 - 现象：/- 根因：/- 护栏：/- 证据： 列表行为合法 postmortem 形态（顶层标签白名单 ^ 行首锚定，「- 」前缀不构成顶层标签、顶层四字段边界不动，旧条目回退不受影响）；buildPushPayloadFromRaw 字段块复位修复（进入 需求/根因/方案/结果 字段块关闭 inFiles/inLinked 续行模式，防嵌套子字段列表行被「文件 bullet」分支劫进 payload.files）；单行四字段切分声明只作用于单行压缩归一路径。新增回归测试 quicklog-postmortem-fields.test.mjs。"
+    },
+    {
+     "name": "ql-20260910-001-7ae6",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "quick --done 软归属：matchSameModuleTestFiles（run/shared.js）stem 匹配窗口内未声明同模块测试文件 → review.softTestFiles → flipEntryInContent（quicklog.js）补入文件行 bullet 带「软归属·同模块测试，未声明」括注；complete-handlers 审计行拆 ⚖️（真未知）/🔍（软归属单列，可追溯剔除）。硬归属口径不变（声明即归属，softTestFiles 不进 attributedFiles）。新增 test/quicklog-soft-attribution.test.mjs。"
+    },
+    {
+     "name": "ql-20260912-001-ca16",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "平台推送移出 withFileLock 临界区（allocate/appendWithId/complete 三函数：锁内只留本地写+tasks 挂载，推送+sidecar 锁外 best-effort）——临界区不再可破 30s stale 偷锁阈值，根治双写者并发丢更新复潮面"
+    },
+    {
+     "name": "ql-20260912-002-57c4",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "withFileLock 偷锁分支补超时/退避（rename 持续失败不再忙等自旋）+释放前校验 myId 持有者（不误删他人新锁）"
+    },
+    {
+     "name": "ql-20260914-003-4d6c",
+     "qlPrefix": true,
+     "order": 5,
+     "summary": "ql-ID 分配竞态根治（坑 ql-id-double-occupancy，实证 2026-09-13 007-1351 双占用）：allocateQuicklogEntry 分配查重（maxSeq 并入他者活跃会话 guard 预留——collectGuardReservedQuicklogIds 新导出，7 天僵尸不钉号 + 盘上容错扫描畸形头；全 ID 末检 200 次兜底；sessionsDir 参数经 resolveQuickSessionsDir 传入）；新导出 countQuicklogEntries（--done 占用校验：盘上同 ID ≥2 硬拦）；complete-handlers --done 他者 guard 占用同 ID 换新号完成 + 最终 ID 回写 guard.json + 条目丢失原硬拦改原 ID 补建自愈。详见 docs/sillyspec/quick-sync-block-filenotes-and-quicklog-mixed-commit.md；回归 test/quicklog-ql-id-race.test.mjs。"
+    },
+    {
+     "name": "2026-10-13-h2-repo-heading-parse",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "动机：上一变更（2026-10-13-thin-empty-face-crosscheck）收尾探针实证：跨仓告警文案推"
+    },
+    {
+     "name": "2026-10-13-declared-paren-strip",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "动机：平台仓消费方冒烟实证（multi-agent-platform 仓 docs/sillyspec/flow-dif"
+    },
+    {
+     "name": "2026-10-15-title-label-skip",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…"
+    },
+    {
+     "name": "2026-10-16-short-change-title",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "变更标题提炼为 30 字内自然断点短句"
+    },
+    {
+     "name": "2026-10-16-title-range-gate",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "变更标题强制 10 到 30 字命名"
+    },
+    {
+     "name": "2026-11-28-design-file-list-h1-heading",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "design 文件清单节兼容任意标题层级"
+    },
+    {
+     "name": "2026-12-02-land-two-pitfall-fixes",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "落库两处坑修与漏交回归测试"
+    },
+    {
+     "name": "2026-12-04-pitfall-fixes-hook-lock",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "收编两处已落盘坑修复（倒推 B 模式）：brainstorm 期 docs/ 树下数据产物被 wor…"
+    }
+   ]
+  },
+  {
+   "module": "cli-entry",
+   "entries": [
+    {
+     "name": "2026-11-29-flow-entry-table-acceptance",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "skip 先校验后写盘，turbo 留痕）；flow status 验收清单块（只读预呈现）；start 横幅五节+契约格式+验收预告。存量代别与 adopted brainstorm 零影响。"
+    },
+    {
+     "name": "2026-08-13-worktree-execute-loss-guard",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "execute 完成路径阶段级核验 warn（`handleExecuteDeliverableCheck` + `findMissingDeliverables`，聚合最新 execute run 各 task review.changedFiles 核验落盘，防空跑谎报 D-002@v1）+ 显式 worktree cleanup 命令 blocked 分支（D-001@v1）+ execute reset 清理 worktree 显式 `force:true`（D-006@v1）。"
+    },
+    {
+     "name": "ql-20260816-003-8a14",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "quick 关联变更存在性守卫：--change/--linked-changes 装载的 linkedChanges 逐一 existsSync 校验，幻影名 exit(2) + 三条出路文案（坑 quick-change-phantom-linked，f70c9c3 后误用仍被静默接受的剩余面）。"
+    },
+    {
+     "name": "ql-20260807-001-a260",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "gate/derive 顶层命令补 worktree drift 锚定：未显式 --spec-dir 时 detectWorktreeSpecDrift(resolveSpecDir(dir)) 命中即向 runGate/runDerive 传 specDriftAnchor（对齐 machine-interface 已扩展入参），execute/task-reviews marker 读主仓 .runtime（补 test/gate-derive-spec-drift.test.mjs 3 场景 e2e）。"
+    },
+    {
+     "name": "2026-08-10-worktree-apply-dirty-resilient",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "apply/assess dirty 拦截补结构化 rescue 打印段（gated on rescueCommands 非空）：`🆘 Rescue commands (N safe / M excluded)` + 逐行 cp 指令（`generateRescueCommands` 逐文件四分类），旁路 git apply，cp 后提示手动 worktree cleanup；纯 additive，`rescueCommands===null` 零影响。"
+    },
+    {
+     "name": "2026-08-10-platform-progress-sync",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "platform case 新增 `pull` 子命令（--change 单变更 / 无参先 pullList 再逐个 pull）+ `resolve` 子命令（三 flag --keep-local/--take-platform/--abort 互斥校验，多/缺均报错）+ `status` 扩展（collectStatus：落后标记 + 未决冲突列表）；stage case block（brainstorm/plan/execute/verify/archive）runCommand 前 + platform approve 前注入 `triggerPullActiveChange`/`triggerPull`（下行拉最新避免过期状态审批）；help 文本同步加 pull/resolve 行。"
+    },
+    {
+     "name": "ql-20260816-008-c809",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "auto 顶层别名补 `case 'auto':` 路由（index.js 别名组，runCommand 已支持 auto 模式）——原 usage/topCommands 列了 auto 但 switch 无 case，`sillyspec auto` 报未知命令且 did-you-mean 自指（self-audit-2026-08-16 C14）。"
+    },
+    {
+     "name": "2026-08-18-platform-map-auto-anchors",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "docs check 子命令增 --fix/--dry-run flag（BARE_FLAGS 白名单 + fixActive + applyFixes 写回 + fixReport；未知 flag exit 2 语义不变；无新 flag 时与旧版逐字节一致）。写回逻辑在 docs-consistency 模块（src/docs-check.js），本模块只记路由层。"
+    },
+    {
+     "name": "2026-08-16-state-machine-fail-open",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "状态机 fail-open 组修复（self-audit 批次②）：--done 补 checkTransition 转换守卫（含 fromStageData，D-004@v1）；status/doctor 只读短路（READONLY_AUXILIARY_STAGES，D-005@v2，不 initChange/不 seed steps/不刷 lastActive）；auxiliary 不写 currentStage（stage.js，D-003@v1）；gate 失败消费侧 `stageCompleted===false` → process.exitCode=1（D-002@v2，覆盖 rollback + scan 非平台 post-check）；brainstorm auto-create 按活跃变更数 gating（D-006@v1）；回归测试 state-machine-guards.test.mjs 29 断言。配套 docs/sillyspec/platform-interface-map.md 锚点行号重校。"
+    },
+    {
+     "name": "2026-09-07-endpoint-baseline",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "index.js endpoints case 子分发：新增 baseline 分支（--change/--spec-dir/--json；worktree 主仓锚定双保险——git-dir≠common-dir 判定 + detectWorktreeSpecDrift 恒跑兜显式副本漏锚）；extract 分支零语义变化。execute.js Step3 增基线指引一行。"
+    },
+    {
+     "name": "ql-20260908-006-5f04",
+     "qlPrefix": true,
+     "order": 11,
+     "summary": "doctor `--gc-unstamped-runs [--confirm]`：usage + case 'doctor' 接线 gcUnstampedExecuteRuns（默认 dry-run）；存量无戳 execute-runs 清扫，不进 archive 热路径。"
+    },
+    {
+     "name": "2026-09-09-plan-derived",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "adoptPlanWaves proposal 档（只读草稿 + rewritten/conflicts）"
+    },
+    {
+     "name": "ql-20260911-017-0c35",
+     "qlPrefix": true,
+     "order": 13,
+     "summary": "change-rename 入口新名日期前缀门禁（assertDatedChangeName，非日期前缀新名 exit 2；2026-09-11 实证 friction-signal-hint 重命名丢前缀被静默物化）"
+    },
+    {
+     "name": "ql-20260911-029-2892",
+     "qlPrefix": true,
+     "order": 14,
+     "summary": "紧急包小修：index.js next --apply 的 ESM __dirname ReferenceError 改 fileURLToPath；modules resolve --json 死条件改用顶层 json 变量"
+    },
+    {
+     "name": "ql-20260912-008-8eff",
+     "qlPrefix": true,
+     "order": 15,
+     "summary": "flag 值位守卫全量收口（52 三元形+解析器 5 分支）：值位为 flag 名/缺值视为未提供——--change --json 不再吞 flag"
+    },
+    {
+     "name": "2026-10-07-unify-close-trace",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "flow done 收尾留痕双轨统一（缺陷 thin-flow-done-no-scope-audit-snapshot 修复方向③）：flow-parity 新导出 writeCloseTraceArtifacts（一次写齐 change.patch/change-patch.json + scope-audit.patch/scope-audit.json 四件，同一 patchText 一次 sha256 双套同锚；空 patch 双标 failed 不落 patch 文件）与 buildThinSnapshotRows（thin 三态行纯函数：filterDeliverableFiles × pathMatches，stats 缺档 null 不出伪数据）；flow done 留档块改走共用函数（既有键结构/口径/console 前缀不变），冻结面排除面追加 scope-audit.json/patch（防重跑自嵌入）。thin/heavy 双通道留痕自此对称，读侧回退（2026-10-07-scope-audit-thin-patch-replay）退化为存量兜底；test/close-trace-unified.test.mjs 6 夹具 + flowdone-disposition-drift 增量断言。"
+    },
+    {
+     "name": "2026-10-09-close-trace-single-set",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "收口留痕单套统一（用户裁决一套留痕）：writeCloseTraceArtifacts 改只写 change.patch + change-patch.json 两件——原 scope-audit.json 对账面（mode/ok/degradedReason/baseAnchor/totals/rows/excluded/closedBy/repos）并入 change-patch.json 的 scopeAudit 子对象，顶级键原位不动（fr-index/knowledge-graph/漂移检测与平台 assets.py 等顶级字段读方零改动）；scope-audit.json/.patch 停写，读侧旧名兼容链兜存量归档（247 个不动）。flow done 留档消息改单套措辞，自嵌入排除清单四名全保留（legacy 防护——旧轮冻结件可能仍含 scope-audit.*）。"
+    },
+    {
+     "name": "2026-10-09-verify-reuse-friction",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "wt-commit 跨仓 worktree 识别（D-006@v1）——cwd 推断正则捕 <change>--<repoKey> 整段后：仅当后缀命中 repos 注册表（local.yaml）且剥出候选是已知变更目录才剥；全段命中已知变更不剥（防变更真名恰以 --repoKey 结尾误剥）；均不中原样透传（现状行为）。回归 test/wt-commit-crossrepo-infer.test.mjs。"
+    },
+    {
+     "name": "2026-10-12-close-trace-freeze-integrity",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "平台仓 2026-10-12-ws-ref-ws-name 归档暴露收口留痕三缺陷（实证核查）：①轻量道 change."
+    },
+    {
+     "name": "2026-10-12-thin-module-gate-and-feed",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "轻量变更（默认主流程）收口不产模块文档增量：未登记模块图的交付目录致 FR 蒸馏落伪域 auto-*（静默）、知识图谱模"
+    },
+    {
+     "name": "2026-10-12-approve-channel-attest",
+     "qlPrefix": false,
+     "order": 21,
+     "summary": "dogfood 实证驱动（2026-10-10~12 fire-equipment 会话复盘，子代理取证）：8 次 fl"
+    },
+    {
+     "name": "2026-10-12-review-probe-injection",
+     "qlPrefix": false,
+     "order": 22,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘）：三个生产缺陷（dva 双注册、MyBatis 别名冲"
+    },
+    {
+     "name": "2026-10-12-tick-evidence-multi-anchor",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘）：限流 429 截断会话时 task-02 的构建证据"
+    },
+    {
+     "name": "2026-10-12-cli-friction-signal",
+     "qlPrefix": false,
+     "order": 24,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘·子代理A/B取证）：a) deps 门控阻断首条只有标"
+    },
+    {
+     "name": "2026-10-12-thick-taskbook-cli",
+     "qlPrefix": false,
+     "order": 25,
+     "summary": "dogfood 实证驱动（fire-equipment 复盘·子代理C取证）：厚档阶段评审（brainstorm/pla"
+    },
+    {
+     "name": "2026-10-12-closeout-task-guidance",
+     "qlPrefix": false,
+     "order": 26,
+     "summary": "今日三次「哨兵抓收口型任务零证据」复盘结论落地（fire-dogfood-retrospective / verify-"
+    },
+    {
+     "name": "2026-10-13-design-question-autorepair",
+     "qlPrefix": false,
+     "order": 27,
+     "summary": "动机：sess_dcb57f25 实证（变更 2026-10-13-multiturn-changeid-misjudg"
+    },
+    {
+     "name": "2026-10-13-thin-empty-face-crosscheck",
+     "qlPrefix": false,
+     "order": 28,
+     "summary": "动机：multi-agent-platform 仓 docs/sillyspec/thin-done-empty-fac"
+    },
+    {
+     "name": "2026-10-13-batchtick-evidence-domain-hint",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "动机：agent dogfood 反馈两条摩擦（同会话正面评价断点续跑/评审链路）。①单拍勾选硬门证据盲：活真干完、每"
+    },
+    {
+     "name": "2026-10-13-thin-sync-stage",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "平台变更中心「进行中」列表的轻量变更不显示「轻量」徽章：CLI 对 thin 变更上行的 changes[0].curr"
+    },
+    {
+     "name": "2026-10-13-cli-pit-fix-batch",
+     "qlPrefix": false,
+     "order": 31,
+     "summary": "四例 CLI 摩擦坑修复（前会话已实证写好，倒推收尾）：①FR 域路由降级告警接专用命令 tests --redomai"
+    },
+    {
+     "name": "2026-10-13-flow-diff-cmd",
+     "qlPrefix": false,
+     "order": 32,
+     "summary": "动机：change 粒度的文件统计查询口缺失——数据两态俱在但无展示入口：归档变更有 change-patch.json"
+    },
+    {
+     "name": "2026-10-13-declared-paren-strip",
+     "qlPrefix": false,
+     "order": 33,
+     "summary": "动机：平台仓消费方冒烟实证（multi-agent-platform 仓 docs/sillyspec/flow-dif"
+    },
+    {
+     "name": "2026-10-13-extract-head-guard",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "动机：本会话自身实证——flow start --input 动机文本里出现未闭合全角左括号字面量时，续行合并的不平衡判"
+    },
+    {
+     "name": "2026-10-13-cross-repo-baseline-anchor",
+     "qlPrefix": false,
+     "order": 35,
+     "summary": "动机：thin 手工交付的跨仓对账无基线锚——collectRepoActual 四级档位里 thin 落 B 档（HE"
+    },
+    {
+     "name": "2026-10-13-sync-ledger-tombstone",
+     "qlPrefix": false,
+     "order": 36,
+     "summary": "幽灵变更事故（2026-10-13-new-change-e5a27813，multi-agent-platform 仓"
+    },
+    {
+     "name": "2026-10-14-prestage-consent-gate",
+     "qlPrefix": false,
+     "order": 37,
+     "summary": "选道双峰问题：659 个归档变更中「头脑风暴预段+轻量收编」中道仅 3 例（1.4%），其余全轻量或完整五阶段。诊断（本"
+    },
+    {
+     "name": "2026-10-14-thin-turbo-mode",
+     "qlPrefix": false,
+     "order": 38,
+     "summary": "轻量变更"
+    },
+    {
+     "name": "2026-10-14-turbo-guide-tier-copy",
+     "qlPrefix": false,
+     "order": 39,
+     "summary": "评审 P3 清偿：--turbo --thick 同给时 start 极速指引行只查 flag 不查 tier（flow"
+    },
+    {
+     "name": "2026-10-14-guide-anchor-adopt-proto",
+     "qlPrefix": false,
+     "order": 40,
+     "summary": "sess_fb51d988 实证：CLI 已把含原型分级/真码五要素的完整步骤指引落盘 step-guides（5294"
+    },
+    {
+     "name": "2026-10-14-patch-refreeze-missing-artifact",
+     "qlPrefix": false,
+     "order": 41,
+     "summary": "flow done 重入幂等跳过只认子步状态不认产物存在性：patch 子步标记 done 后若 change.patc"
+    },
+    {
+     "name": "2026-10-14-redomain-domain-arg-normalize",
+     "qlPrefix": false,
+     "order": 42,
+     "summary": "flow done 收口提示的 FR 域迁移命令照抄必败：提示语给 --from fr/auto-backend 形态（"
+    },
+    {
+     "name": "2026-10-14-timeline-ticktime-anchor-scope",
+     "qlPrefix": false,
+     "order": 43,
+     "summary": "watcher timeline 接线：loadChangeTasks 侧车 tickLog 透传 + resolveCommitAnchors 带变更名收敛锚——跨变更 task token 撞车误锚清偿，勾选时刻侧车精确值直显"
+    },
+    {
+     "name": "2026-10-14-supersedes-mislink-and-change-display",
+     "qlPrefix": false,
+     "order": 44,
+     "summary": "轻量道防复潮注入行加变更名限定（flow.js 经 decisionChangeQualifier 渲染「变更 <名>」/「变更未记录」）——同号决策条目脱离上下文可定位"
+    },
+    {
+     "name": "2026-10-14-tick-burst-sidecar-gate",
+     "qlPrefix": false,
+     "order": 45,
+     "summary": "flow done 节奏门接线：事件流检测为空时回退读 task-ticks.jsonl 侧车判突发（detectTickBurst），检出走既有 resolveBatchTickAction（证据完备=advisory+batch_ticked，零证据维持硬拒）；拒收文案来源感知（侧车时戳 vs 事件流）"
+    },
+    {
+     "name": "2026-10-14-decision-id-p2-hardening",
+     "qlPrefix": false,
+     "order": 46,
+     "summary": "轻量道防复潮段头补跨变更引用形态指引（变更名#D-xxx@vN——同号不同变更互不相干）"
+    },
+    {
+     "name": "2026-10-15-pitfall-batch-clearance",
+     "qlPrefix": false,
+     "order": 47,
+     "summary": "消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全"
+    },
+    {
+     "name": "2026-10-15-thin-inject-telemetry",
+     "qlPrefix": false,
+     "order": 48,
+     "summary": "效果评估实证：轻量道 flow start 知识注入路径（src/flow.js renderThinKnowledge"
+    },
+    {
+     "name": "2026-10-15-thin-query-slim",
+     "qlPrefix": false,
+     "order": 49,
+     "summary": "效果评估实证两处：①thin 道 flow start 知识匹配查询用整段 --input（含成功标准段的文件路径/测试"
+    },
+    {
+     "name": "2026-10-15-harvest-title-clarify",
+     "qlPrefix": false,
+     "order": 50,
+     "summary": ""
+    },
+    {
+     "name": "2026-10-15-title-label-skip",
+     "qlPrefix": false,
+     "order": 51,
+     "summary": "标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…"
+    },
+    {
+     "name": "2026-10-15-vector-switch-discoverability",
+     "qlPrefix": false,
+     "order": 52,
+     "summary": "效果评估清偿批 B1 收尾缺口（用户问出）：向量开关 knowledge.vector_search…"
+    },
+    {
+     "name": "2026-10-15-module-path-glob-match",
+     "qlPrefix": false,
+     "order": 53,
+     "summary": "用户实测发现（平台仓）：FR 沉淀持续落 auto-* 伪域（7 个域 92 条全是近两天新变更）、…"
+    },
+    {
+     "name": "2026-10-15-decision-redomain",
+     "qlPrefix": false,
+     "order": 54,
+     "summary": "用户指令：平台仓存量决策迁真域。背景：模块路径 glob 匹配失效（2026-10-15-modul…"
+    },
+    {
+     "name": "2026-10-15-ui-proto-form-config",
+     "qlPrefix": false,
+     "order": 55,
+     "summary": "四例原型形态偏档（fire-equipment/deploy-release-notes/knowl…"
+    },
+    {
+     "name": "2026-10-15-decision-anchor-backfill",
+     "qlPrefix": false,
+     "order": 56,
+     "summary": "效果评估实证（用户问「新变更图谱为何不关联代码」）：决策↔代码的图谱边唯一来源是条目「锚点：」字段，…"
+    },
+    {
+     "name": "2026-10-15-session-forensics",
+     "qlPrefix": false,
+     "order": 57,
+     "summary": "会话取证命令 sillyspec diagnose——对照 Superpowers diagnosi…"
+    },
+    {
+     "name": "2026-10-16-fix-downstream-tool-defects",
+     "qlPrefix": false,
+     "order": 58,
+     "summary": "修复 2026-10-16 下游跑流程实证的三条工具缺陷（spec 树删除被拉取复活、verify …"
+    },
+    {
+     "name": "2026-10-16-short-change-title",
+     "qlPrefix": false,
+     "order": 59,
+     "summary": "变更标题提炼为 30 字内自然断点短句"
+    },
+    {
+     "name": "2026-10-16-title-range-gate",
+     "qlPrefix": false,
+     "order": 60,
+     "summary": "变更标题强制 10 到 30 字命名"
+    },
+    {
+     "name": "2026-10-17-tick-timing-source",
+     "qlPrefix": false,
+     "order": 61,
+     "summary": "勾选时点判定换源tick时戳流"
+    },
+    {
+     "name": "2026-10-17-archive-terminal-sync-strict",
+     "qlPrefix": false,
+     "order": 62,
+     "summary": "归档终态同步强校验——文件树半态显性化"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 63,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-19-thin-order-canon",
+     "qlPrefix": false,
+     "order": 64,
+     "summary": "轻量道顺序正典与文案面统一"
+    },
+    {
+     "name": "2026-10-19-approve-gate-tick-nudge",
+     "qlPrefix": false,
+     "order": 65,
+     "summary": "批准门实校验与任务勾选现场提醒"
+    },
+    {
+     "name": "2026-10-19-thin-review-material-pack",
+     "qlPrefix": false,
+     "order": 66,
+     "summary": "轻量评审任务书预消化材料包"
+    },
+    {
+     "name": "2026-10-19-thin-empty-face-cross-repo-freeze",
+     "qlPrefix": false,
+     "order": 67,
+     "summary": "薄变更空面跨仓冻结补留档"
+    },
+    {
+     "name": "2026-10-19-undeclared-cross-repo-probe",
+     "qlPrefix": false,
+     "order": 68,
+     "summary": "未标注跨仓交付窗口探测"
+    },
+    {
+     "name": "2026-10-19-freeze-filter-tool-scaffold",
+     "qlPrefix": false,
+     "order": 69,
+     "summary": "冻结面剔除工具治理模板"
+    },
+    {
+     "name": "2026-10-19-cross-repo-face-tool-filter",
+     "qlPrefix": false,
+     "order": 70,
+     "summary": "跨仓冻结面剔模板与脱敏"
+    },
+    {
+     "name": "2026-10-19-thin-review-dispatch-verbatim",
+     "qlPrefix": false,
+     "order": 71,
+     "summary": "轻量评审任务书派发原样复制与归属切分"
+    },
+    {
+     "name": "2026-10-20-thin-user-decision-record",
+     "qlPrefix": false,
+     "order": 72,
+     "summary": "轻量道执行期用户决策当场落盘提示"
+    },
+    {
+     "name": "2026-10-20-cli-worktree-cwd-anchor",
+     "qlPrefix": false,
+     "order": 73,
+     "summary": "CLI worktree 内跑自动锚定主仓根"
+    },
+    {
+     "name": "2026-10-20-distill-abnormal-upgrade-fix",
+     "qlPrefix": false,
+     "order": 74,
+     "summary": "修复蒸馏异态升厚触发器死代码"
+    },
+    {
+     "name": "2026-10-20-proto-provenance-hardline",
+     "qlPrefix": false,
+     "order": 75,
+     "summary": "dsh 会话 sess_a6c2804d 实证（用户裁决：平台仓不应单独做事，一切由工具引导驾驭）：…"
+    },
+    {
+     "name": "2026-10-20-closeout-roundtrip-slim",
+     "qlPrefix": false,
+     "order": 76,
+     "summary": "自会话耗时画像实证（用户裁决：考虑清楚优化好）：收口往返是全量测试外第二大真实成本——①review…"
+    },
+    {
+     "name": "2026-10-21-review-rerun-scope",
+     "qlPrefix": false,
+     "order": 77,
+     "summary": "评审子代会话画像实证（用户裁决：改）：评审思考面合理、复跑面不合理——ui-proto 评审内部两轮…"
+    },
+    {
+     "name": "2026-10-21-review-dispatch-answer-salvage",
+     "qlPrefix": false,
+     "order": 78,
+     "summary": "修独立评审回收链：answer 原文兜底"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 79,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 80,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-21-known-failures-unescape",
+     "qlPrefix": false,
+     "order": 81,
+     "summary": "known_failures 三读侧 YAML 反转义对称"
+    },
+    {
+     "name": "2026-10-23-flow-verify-drafts",
+     "qlPrefix": false,
+     "order": 82,
+     "summary": "flow verify-drafts 起草自查只读命令"
+    },
+    {
+     "name": "2026-10-23-flow-done-preflight",
+     "qlPrefix": false,
+     "order": 83,
+     "summary": "flow done 收口预检一次报全"
+    },
+    {
+     "name": "2026-10-23-dirty-gate-ignore",
+     "qlPrefix": false,
+     "order": 84,
+     "summary": "dirty 门已知残渣忽略配置键"
+    },
+    {
+     "name": "2026-10-23-turbo-docs-auto",
+     "qlPrefix": false,
+     "order": 85,
+     "summary": "turbo docs-auto 常设授权档"
+    },
+    {
+     "name": "2026-10-23-review-inline-dispatch",
+     "qlPrefix": false,
+     "order": 86,
+     "summary": "评审派发平台通道单调用化"
+    },
+    {
+     "name": "2026-10-23-fr-regress-default-off",
+     "qlPrefix": false,
+     "order": 87,
+     "summary": "FR 回归层缺省关闭"
+    },
+    {
+     "name": "2026-10-23-config-validate-skill",
+     "qlPrefix": false,
+     "order": 88,
+     "summary": "config validate 与配置引导技能"
+    },
+    {
+     "name": "2026-10-23-knowledge-scope-inject",
+     "qlPrefix": false,
+     "order": 89,
+     "summary": "知识注入作用域（全部/仓库/模块/关键词）"
+    },
+    {
+     "name": "2026-10-23-push-squash",
+     "qlPrefix": false,
+     "order": 90,
+     "summary": "推送前按变更压扁本地未推送提交"
+    },
+    {
+     "name": "2026-10-23-push-review-debt",
+     "qlPrefix": false,
+     "order": 91,
+     "summary": "清偿push评审三发现：守卫测试与警示"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 92,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-10-23-push-plan-anchor-batch-perf",
+     "qlPrefix": false,
+     "order": 93,
+     "summary": "push 计划层锚点批量解析提速"
+    },
+    {
+     "name": "2026-10-24-flow-done-review-artifact-drift-loop",
+     "qlPrefix": false,
+     "order": 94,
+     "summary": "复审交付面锚定与评审开放态收敛判定；动机：倒推收编 2026-10-24 中断会话留在工作区的在途六…"
+    },
+    {
+     "name": "2026-10-28-shadow-checkpoint",
+     "qlPrefix": false,
+     "order": 95,
+     "summary": "任务勾选即影子存档，随时读档回滚"
+    },
+    {
+     "name": "2026-10-28-cp-review-debt",
+     "qlPrefix": false,
+     "order": 96,
+     "summary": "checkpoint 评审三债清偿：口径统一与链校验解耦"
+    },
+    {
+     "name": "2026-10-28-overlap-route",
+     "qlPrefix": false,
+     "order": 97,
+     "summary": "target-file 重叠事前路由：检测与分流提示"
+    },
+    {
+     "name": "2026-10-29-open-metrics-gate",
+     "qlPrefix": false,
+     "order": 98,
+     "summary": "收口开放指标门与假测试评审判据"
+    },
+    {
+     "name": "2026-11-02-knowledge-rank-denoise",
+     "qlPrefix": false,
+     "order": 99,
+     "summary": "知识检索排序与降噪：四类缺陷转绿"
+    },
+    {
+     "name": "2026-11-02-knowledge-fusion",
+     "qlPrefix": false,
+     "order": 100,
+     "summary": "检索融合与消费面 scope 键统一"
+    },
+    {
+     "name": "2026-11-02-knowledge-engine-tail",
+     "qlPrefix": false,
+     "order": 101,
+     "summary": "检索引擎遗留收尾：向量融合与图卫生"
+    },
+    {
+     "name": "2026-11-02-constraint-mechanize",
+     "qlPrefix": false,
+     "order": 102,
+     "summary": "约束力机制化：规约 00 反例与事故转写字段"
+    },
+    {
+     "name": "2026-11-02-slot4-harvest-retire",
+     "qlPrefix": false,
+     "order": 103,
+     "summary": "槽4 底稿收割源头下线"
+    },
+    {
+     "name": "2026-11-04-knowledge-search-positional",
+     "qlPrefix": false,
+     "order": 104,
+     "summary": "knowledge search 支持位置参数形态"
+    },
+    {
+     "name": "2026-11-04-sync-fail-silent-fix",
+     "qlPrefix": false,
+     "order": 105,
+     "summary": "platform sync 失败静默与慢链路全量对账修复"
+    },
+    {
+     "name": "2026-11-05-knowledge-search-observability",
+     "qlPrefix": false,
+     "order": 106,
+     "summary": "知识检索观测补盲与向量质量收口"
+    },
+    {
+     "name": "2026-11-06-knowledge-propose-body-file",
+     "qlPrefix": false,
+     "order": 107,
+     "summary": "知识提议命令支持从文件读正文"
+    },
+    {
+     "name": "2026-11-08-flow-askuser-confirm",
+     "qlPrefix": false,
+     "order": 108,
+     "summary": "轻量变更确认环节改用工具问询"
+    },
+    {
+     "name": "2026-11-08-bare-commit-attribution-narrow",
+     "qlPrefix": false,
+     "order": 109,
+     "summary": "裸提交归属判定细分收窄冻结面"
+    },
+    {
+     "name": "2026-11-09-terminal-sync-background",
+     "qlPrefix": false,
+     "order": 110,
+     "summary": "终态同步后台化三态marker补报免卡前台"
+    },
+    {
+     "name": "2026-11-09-archive-landing-visibility",
+     "qlPrefix": false,
+     "order": 111,
+     "summary": "归档落库终态可见性与 doctor 残留检查"
+    },
+    {
+     "name": "2026-11-11-deps-hub-symbol-narrow",
+     "qlPrefix": false,
+     "order": 112,
+     "summary": "枢纽模块回归面按触达导出符号收敛"
+    },
+    {
+     "name": "2026-11-11-push-shell-token-tolerance",
+     "qlPrefix": false,
+     "order": 113,
+     "summary": "push 命令容忍 shell 残留并透出完整错误"
+    },
+    {
+     "name": "2026-11-12-freeze-decision-recall",
+     "qlPrefix": false,
+     "order": 114,
+     "summary": "2026-11-12-freeze-decision-recall"
+    },
+    {
+     "name": "2026-11-15-change-key-visibility",
+     "qlPrefix": false,
+     "order": 115,
+     "summary": "变更创建时向用户展示完整 key 与名称"
+    },
+    {
+     "name": "2026-11-19-pitfall-trio-closeout",
+     "qlPrefix": false,
+     "order": 116,
+     "summary": "flow done 三坑修复倒推收编：归档自愈与冻结披露"
+    },
+    {
+     "name": "2026-11-19-closeout-noise-fix",
+     "qlPrefix": false,
+     "order": 117,
+     "summary": "收口对账降噪：删除面误报与dirty缺口口径"
+    },
+    {
+     "name": "2026-11-21-prompt-microdesign-pack",
+     "qlPrefix": false,
+     "order": 118,
+     "summary": "阶段提示词吸收微设计技巧包"
+    },
+    {
+     "name": "2026-11-22-tasks-blocked-by",
+     "qlPrefix": false,
+     "order": 119,
+     "summary": "轻量任务清单阻塞依赖行支持"
+    },
+    {
+     "name": "2026-11-24-token-commit-change-dir-attribution",
+     "qlPrefix": false,
+     "order": 120,
+     "summary": "flow done 收口提交归属收窄：无名 task 提交按触及的变更目录与作者身份判定——他侧提交不再触发假的审计时点漂移、不进冻结补丁（实证：补丁由 34 文件回到 14）；修正「提他变更名又带 task token」被误判的回归；新增「归属分不清」提示点名分不清的提交；`detectPatchDrift` / `deliveryFaceAnchoredAfter` / `filterCommittedFace` 增可选入参"
+    },
+    {
+     "name": "2026-11-26-flow-help-flag-shortcircuit",
+     "qlPrefix": false,
+     "order": 121,
+     "summary": "flow 帮助旗标短路不再误立项"
+    },
+    {
+     "name": "2026-11-27-changes-dir-platform-default",
+     "qlPrefix": false,
+     "order": 122,
+     "summary": "2026-11-27-changes-dir-platform-default"
+    },
+    {
+     "name": "2026-11-28-design-file-list-h1-heading",
+     "qlPrefix": false,
+     "order": 123,
+     "summary": "design 文件清单节兼容任意标题层级"
+    },
+    {
+     "name": "2026-11-28-spec-downstream-write-arbitration",
+     "qlPrefix": false,
+     "order": 124,
+     "summary": "spec 树下行覆盖加本地优先仲裁"
+    },
+    {
+     "name": "2026-11-28-dirty-gate-deliverable-scope",
+     "qlPrefix": false,
+     "order": 125,
+     "summary": "共享仓 dirty 门按交付面收窄放行"
+    },
+    {
+     "name": "2026-11-29-flow-robustness",
+     "qlPrefix": false,
+     "order": 126,
+     "summary": "flow 命令入口防御加固两项"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 127,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-flow-autobind-runtime-root",
+     "qlPrefix": false,
+     "order": 128,
+     "summary": "flow 自动绑定接通 runtime root"
+    },
+    {
+     "name": "2026-11-30-index-arg-sanitize",
+     "qlPrefix": false,
+     "order": 129,
+     "summary": "indo CLI 参数消毒补齐三处"
+    },
+    {
+     "name": "2026-11-30-freeze-declared-governance-face",
+     "qlPrefix": false,
+     "order": 130,
+     "summary": "冻结面声明优先与 docs 归属过滤"
+    },
+    {
+     "name": "2026-11-30-runtime-root-passthrough",
+     "qlPrefix": false,
+     "order": 131,
+     "summary": "runtime root 透传补齐"
+    },
+    {
+     "name": "2026-11-30-cli-rejection-matrix",
+     "qlPrefix": false,
+     "order": 132,
+     "summary": "CLI 拒绝矩阵与用法错退出码"
+    },
+    {
+     "name": "2026-11-30-review-open-finding",
+     "qlPrefix": false,
+     "order": 133,
+     "summary": "评审清单补开放发现项，抓更简单方案与既有覆盖"
+    },
+    {
+     "name": "2026-11-30-command-registry",
+     "qlPrefix": false,
+     "order": 134,
+     "summary": "命令变更名参数注册表单源"
+    },
+    {
+     "name": "2026-11-30-failsoft-undef-fixes",
+     "qlPrefix": false,
+     "order": 135,
+     "summary": "修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…"
+    },
+    {
+     "name": "2026-11-30-git-read-failclosed",
+     "qlPrefix": false,
+     "order": 136,
+     "summary": "门禁读侧 git 失败改不可判定不放行；审计遗留：gitQuiet() // '' 把 git 失败…"
+    },
+    {
+     "name": "2026-11-30-lint-undef-gate",
+     "qlPrefix": false,
+     "order": 137,
+     "summary": "lint 门纳入 ESLint 未声明变量检测；根因治理：本日审计 4 处 no-undef 存活的…"
+    },
+    {
+     "name": "2026-12-01-flow-done-archive-landing-semantics",
+     "qlPrefix": false,
+     "order": 138,
+     "summary": "修正 flow done 归档未落库的假成功输出"
+    },
+    {
+     "name": "2026-12-02-land-two-pitfall-fixes",
+     "qlPrefix": false,
+     "order": 139,
+     "summary": "落库两处坑修与漏交回归测试"
+    },
+    {
+     "name": "2026-12-01-flow-reject-platform-sync",
+     "qlPrefix": false,
+     "order": 140,
+     "summary": "flow reject 补平台终态上行；上轮实证工具面缺口：flow reject 只写本地 flo…"
+    },
+    {
+     "name": "2026-12-03-closeout-guidance-polish",
+     "qlPrefix": false,
+     "order": 141,
+     "summary": "收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp…"
+    },
+    {
+     "name": "2026-12-03-knowledge-layering",
+     "qlPrefix": false,
+     "order": 142,
+     "summary": "知识库三层分层CLI支持与本地检索叠加"
+    },
+    {
+     "name": "2026-12-04-review-pipeline-tiers",
+     "qlPrefix": false,
+     "order": 143,
+     "summary": "轻量评审三档化与误报收敛"
+    },
+    {
+     "name": "2026-12-04-cli-defect-fixes",
+     "qlPrefix": false,
+     "order": 144,
+     "summary": "修复 CLI 四缺陷：错误呈现、提交与归档"
+    },
+    {
+     "name": "2026-12-11-cross-repo-probe-attribution",
+     "qlPrefix": false,
+     "order": 145,
+     "summary": "跨仓探测只点名可归属本变更的仓。"
+    }
+   ]
+  },
+  {
+   "module": "core-engine",
+   "entries": [
+    {
+     "name": "2026-11-09-legacy-red-fixes",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "全量 8 预存失败归因清偿三件:①2026-11-08-project-map(2b1fd2fb)误回退 knowledge SKILL.md(撤 accept/refresh 退役/--body-file/K 形态四段模板)——git 恢复 2b1fd2fb^ 版本,knowledge 三测试 5 断言复绿;②test/.sillyspec 运行残渣(backlog-batch-e ③ MCP gate 调用 cwd=test/ 触发 mkdir-p)污染向上查找(home-guard Test5+relayout 单跑绿全量红)——③段 chdir 隔离 tmp 根治+home-guard 前置清理防护;③文案/行号锚演进同步:platform-interface-map 12 处行号锚按当前源码更新、prompt-golden 官方通道再生(quick 阶段 +821B,与 a556e117 AskUserQuestion 文案演进吻合)、thin-record 断点②断言对齐现行句。src/ 零改动"
+    },
+    {
+     "name": "ql-20260713-002-7628",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "quick 守卫两修复：(1) baseline 录入去掉 `.sillyspec/` 粗过滤，预存 untracked `.sillyspec/changes/` 不再被误判危险/新增；(2) `--done` 的 `--force-baseline`/`--allow-new` 并入 guard（原只传 `{isConfirm}` 致 flag 静默无效），并修正审计复审误导文案"
+    },
+    {
+     "name": "2026-08-08-progress-db-concurrency",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "DB 引擎换 better-sqlite3 原生 WAL 绑定（删全库 export/load 到内存模型，PM 核心读写同步化、read 取最新不缓存）；废阶段状态缓存文件双源，hook 改 queryDbFirstCell 直读 DB readonly 子进程 fail-closed"
+    },
+    {
+     "name": "ql-20260809-003-c88a",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "#5 command.js:1115 next-action.json 读路径 brainstorm/→变更根目录（self-audit#3 漏改的读端，还回 has_blocking_questions 门控）；#6 progress.js:563 initChange allStages 改用 VALID_STAGES 单一源；顺带修正 core-engine.md propose 阶段残留误述（VALID_STAGES 实为 8 个、auto 流程无 propose）"
+    },
+    {
+     "name": "2026-08-10-platform-progress-sync",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "run/shared.js 新增 `triggerPull`/`triggerPullActiveChange`（8s 熔断 SYNC_TOTAL_TIMEOUT_MS、Best Effort console.warn 不抛、未连接/平台模式跳过；activeChange 单活跃自动推导，多/无跳过），CLI 启动（stage case block runCommand 前）+ platform approve 前注入下行拉最新；配套 db.js schema v4（changes 加 last_synced_platform_ts=base_ts 乐观锁 + last_local_modified_ts=本地脏度）+ progress.js `serializeForSync`（六表完整序列化，含 approvals，changes 排除 isolation_*）+ `import`（逆运算事务原子 + 独立 sillyspec.db.pre-import-<ts>.bak，import 后脏度重置 pushed_at D-013）+ 全写入路径 `_touchLocalModified` 脏度（读路径 `run().changes>0` guard 不标脏）。"
+    },
+    {
+     "name": "ql-20260819-014-0082",
+     "qlPrefix": true,
+     "order": 6,
+     "summary": "审计 medium 批修（core-engine 侧）：db.js close() 容错（close 抛错仍置 null + warn，防后续操作已损坏句柄）；fs-atomic.js writeAtomicSync tmp 名加随机段（pid 单因子撞 Windows PID 重用）；progress.js revision=0 不再被 falsy 吞（`!= null` 判定）"
+    },
+    {
+     "name": "ql-20260828-001-b050",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "verify 测试对账通过行误判修复（坑 verify-known-failures-pass-line-false-positive）：partitionFailures 分类前按行首通过标记（✓/√/✔/PASS，剥 ANSI 色码后判定）剔除通过行——PER_TEST_FAIL_RE 的 FAILED/error:/exception 子串会命中用例名恰含这些字样的 vitest 通过行（2710 用例套件 382 个\"失败行\"中 378 假阳性，known_failures 实质失效）；PER_TEST_FAIL_RE 补 vitest ×(U+00D7) 失败标记；SUMMARY_LINE_RE 补 vitest 无冒号汇总行（Test Files/Tests + 数字）；test/verify-postcheck-known-failures.test.mjs 补 4 组回归"
+    },
+    {
+     "name": "ql-20260828-002-b3fa",
+     "qlPrefix": true,
+     "order": 8,
+     "summary": "同坑追加（真实全量输出实测）：vitest 控制台捕获噪声另三类剔除——CONSOLE_CAPTURE_RE（stdout/stderr 捕获横幅行，横幅带用例名含 failed 字样）、ENV_NOISE_RE（jsdom `Not implemented:` 警告，i 标志修大写 N 失配）、SUMMARY_LINE_RE 增 Failed Tests 分节头与 ELIFECYCLE 退出横幅；端到端：multi-agent-platform frontend 全量（2710 用例 4 真实失败）失败行 382→15，7 条语义化豁免 remaining=0"
+    },
+    {
+     "name": "2026-09-06-ir-stage-p3a",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "IR P3a：taskcard 骨架加 target_files 占位（frontmatter 字段=对账用精确文件级意图声明，NEW: 前缀表新建、禁 glob/目录前缀，与 allowed_paths 白名单语义分离）；verify-postcheck 新增 reconcileTargetFiles 纯函数——meta.json 判形态（A=resolveVerifyChangedFiles ctx:null+includeWorkingTree / B=merge-base 分支 diff ∪ status porcelain untracked（splitOwnVsForeignDiffFiles 剔并行 WIP）∪ apply-pathspec 兜底）× filterDeliverableFiles，三类差集（②missing_declared ERROR 候选/③undeclared WARNING+review.json 尽力归因），skipped/degraded 不产差集（存量零红）；test/plan-target-files.test.mjs 94→107 断言"
+    },
+    {
+     "name": "2026-09-07-ir-stage-p3b",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "IR P3b verify 侧：verify-probes 新增 buildVerifyFacts/writeVerifyFacts（--init 落 verify-facts.json 机器底稿：四探针 command+metrics，最近快照覆盖，fail-soft）+ 骨架十章节层标注后缀（人工判断/可复跑探针/确定性检查，不新增行）；verify-postcheck 新增 checkProbeConsistency（#### 子节定界+五锚点正则导出+分级判定：probe1/6 不符 ERROR、3/5 WARNING、判别子全缺+facts 在场=ERROR、HEAD 前进子案降 WARNING fail-closed）；test/verify-probes-facts.test.mjs 149 断言"
+    },
+    {
+     "name": "2026-09-07-endpoint-baseline",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "新 src/endpoint-baseline.js：captureEndpointBaseline（幂等首拍快照，复用 scanBackendEndpoints 组装；baseCommit fail-soft）+ diffEndpointSets（METHOD+normalizePath 归一集合运算，changed 独立行）；test/endpoint-baseline.test.mjs 85 断言。"
+    },
+    {
+     "name": "ql-20260907-002-b9d4",
+     "qlPrefix": true,
+     "order": 12,
+     "summary": "doctor-diagnostics D4 ghostRows 排除 quick 会话行（QUICK_SID_RE，与 stage-machine 同源）：quick-<8hex> 按设计无 changes/ 目录，进行中 quick 不再误报 ghost；cleanupGhostChanges 有意保留 quick 行归档能力（「QUICKLOG 已完成但 DB 行仍 active」收尾中断的兜底出口，代码现场注释钉住不对称设计）"
+    },
+    {
+     "name": "2026-09-08-ir-verify-facts",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "facts v2 五段+分段合并+槽段/回填（verify-facts-schema 单点新模块）；evidence 分类核验 v2（blocked 语义）；集成回执绿判据；facts 基线对比；卡补 verify-facts-schema 行"
+    },
+    {
+     "name": "2026-09-09-doctor-noai",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "三 detector（worktree 薄适配/构建环境/MCP 项目级）+ renderDoctorSummary 全新契约"
+    },
+    {
+     "name": "ql-20260910-002-9beb",
+     "qlPrefix": true,
+     "order": 15,
+     "summary": "stage-review 降级自审 CLI 侧配套（PI agent 等宿主无 Agent tool，prompt 降级条款的另一面）：isDegradedSelfReview（reviewerNotes 首行「降级：」检测）→ run/gates.js Stage Review Gate 放行留 ⚠️ 审计行；缺 review.json 报错与 gate FAILED 提示带降级出口；renderReviewJsonContract 契约文档化。新增 test/stage-review-degraded-selfreview.test.mjs（13 断言）。"
+    },
+    {
+     "name": "ql-20260910-003-2709",
+     "qlPrefix": true,
+     "order": 16,
+     "summary": "① resolveVerifyChangedFiles/generateTaskReviewDrafts worktree 并入补已提交口径（merge-base(主仓HEAD,worktreeHEAD)..wtHEAD commit diff，消「先提交则 diff 空」）；② trackVerifyResultRegression 高水位指纹（hash+mtime）检出 verify-result.md 被平台回写旧版（内容变+mtime 倒流指纹，gates verify 收尾 ⚠️ 告警 advisory）。test/verify-window-regression.test.mjs ②a/③。"
+    },
+    {
+     "name": "ql-20260910-004-b807",
+     "qlPrefix": true,
+     "order": 17,
+     "summary": "独立审查通道优先序 P1：readReviewChannelPriority（local.yaml review_dispatch.channel_priority，缺省现状序/未知忽略/self 恒垫底）+ 契约头部「审查执行通道」段按配置序渲染（platform 标注 P2 未落地暂跳过）+ reviewer.channel 审计字段（契约/示例/骨架）+ classifyReviewerChannel（gate 分支 self ⚠️ / platform ℹ️）。prompt.js 显式传 cwd 配置序。新增 test/review-channel-priority.test.mjs。"
+    },
+    {
+     "name": "2026-09-10-review-dispatch",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "src/stage-review-checklist.js 归属本模块（REVIEW_CHECKLISTS 单源+快照钉死）；stage-review.js 增平台在途区分（内联读 .runtime 记录）+ 契约 platform 描述指向 review-dispatch 命令。"
+    },
+    {
+     "name": "2026-09-11-cross-change-decision-guard",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "files」标签 + 独立 DECISION_ANCHOR_RE 锚点读入（不进 reason 回填链，X-002）；anchorFilePaths 锚点路径 token 提取兜底（D-905 实形态验证，扩展名降序排列防 jsx 截断）；新导出 matchDecisionsByFiles（file→entries 映射，查询侧与库侧双侧 POSIX 归一，空场景 {}）——供 quick 语义护栏按候选文件反查关联决策。"
+    },
+    {
+     "name": "ql-20260911-029-2892",
+     "qlPrefix": true,
+     "order": 20,
+     "summary": "紧急包小修：detectModuleDocHealth 分块正则 \\w 双重转义修正（needs_review 整文件当一块只查首模块→逐模块归因），并导出供测试"
+    },
+    {
+     "name": "ql-20260912-008-8eff",
+     "qlPrefix": true,
+     "order": 21,
+     "summary": "isPointerStale NaN 判 STALE；config-cat home 守卫大小写归一（win32）；git-helper ENOBUFS 文案由 GIT_MAX_BUFFER 推导"
+    },
+    {
+     "name": "ql-20260912-009-06b4",
+     "qlPrefix": true,
+     "order": 22,
+     "summary": "doctor lifecycle 单次多 pathspec git log（原 6 串行子进程，落后归因才退回逐路径）"
+    },
+    {
+     "name": "2026-09-14-apply-conflict-hardening",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "doctor-diagnostics 新增 apply_manifest_drift 检查维（第十二维，advisory WARNING 不改退出码）：活跃∪归档 apply-manifest.json 扫描面按 appliedAt 降序取前 5；两态内容 sha256 vs 指纹三分支（落盘面漂移/暂存面漂移/丢失），worktree 态 CRLF→LF 归一防 autocrlf 误报，approx 条目跳过 staged 比对；无 manifest skipped 零告警。消费 worktree-apply writeApplyManifest 指纹（FR-04/D-005）。新增 test/apply-conflict-hardening.test.mjs 块②"
+    },
+    {
+     "name": "2026-09-15-worktree-dual-truth-gates",
+     "qlPrefix": false,
+     "order": 24,
+     "summary": "execute 双真相门禁口径收敛（review 链面）：① 新导出 `collectWorktreeChangedFiles(cwd, changeName, meta, opts)`（task-review.js）——porcelain ∪ merge-base committed 补齐单一真相口径（in-place 退化取 cwd 保并入），generateTaskReviewDrafts 并入段与 run/complete.js prefetchDiffFileSet 双双改消费（勾选守卫 diffFileSet 并入后再剔 meta.baselineFiles 防「声明未做恰被夹带」误勾——R-07）；② attributeSuspectTasks（verify-postcheck.js）返回 Map<string,string[]> 全命中多归属（原首中即止吞同文件多 task），reconcileTargetFiles 组装 suspectTask 边界 join('、')，gates.js/archive-delta.js 下游零改动；③ runRequiredEvidenceCheckV2 逐文件核验双根化（roots=[cwd, worktree]，倒序命中根取 mtime，明细可选 root 字段；meta 缺失/in-place/损坏退单根 fail-open）——apply 前新文件不再误报「文件不存在」。resolveVerifyChangedFiles 补齐段本次未统一（R-09 已知残留，注记指向 helper 口径）。新增 test/worktree-dual-truth-gates.test.mjs 组4-5"
+    },
+    {
+     "name": "2026-09-16-friction5-hardening",
+     "qlPrefix": false,
+     "order": 25,
+     "summary": "门禁摩擦五连修（core-engine 面）：① verify-facts-schema 回执双形态解析（FR-01/D-001@v1）——RECEIPT_LINE_RE 单行管道形态逐字节保留，新增多行 YAML 条目聚合（`- claim:` 起头+缩进续行 RECEIPT_CONT_LINE_RE，字段序无关，claim/command/log 非空+exit 纯数字四字段齐才 push fail-closed），根除列错位/字段序调换/多行书写导致的回执槽 0 条误报（坑 receipt-fullwidth-parse 形态自由度收口）；② probe7-anchor-check（FR-05/D-005@v1）covered 证据锚点口径扩 `.test.` 文件名（ANCHOR_RE file:line 本体不动，对齐 stage-contract 硬门形态；裸反引号刻意不收保 advisory 增量）。新增 test/receipt-multiline-parse.test.mjs（7）+ test/probe7-anchor-testfile.test.mjs（4）"
+    },
+    {
+     "name": "ql-20260916-021-64c5",
+     "qlPrefix": true,
+     "order": 26,
+     "summary": "同阶段复审 findings 回灌（Superpowers scoped re-review 采纳①）：stage-review.js 新增 collectSameStagePriorReview（本变更最近一轮有效 review 采集——跨变更过滤/骨架轮跳过/坏 JSON 容错，checklist fail/gap→openFindings、pass→passItems、verdict=fail 无明细时 notes 合成）+ renderPriorRoundFindingsMd（未决项逐项核验修复 + pass 面勿重复报告的双向语义，各 15 条封顶）；run/prompt.js tier=independent 档注入同阶段上一轮复审基线块（拼进 {PRIOR_REVIEW_FACTS}，self 不注入——当前 agent 自带上一轮上下文）；stages/brainstorm.js Design Grill 补 {PRIOR_REVIEW_FACTS} 占位符（原仅 plan/execute 有，brainstorm 升 independent 时同享回灌）。docs/prompt 三 md 镜像逐字同步 + 占位符文档行。新增 test/stage-review-prior-round.test.mjs（31 断言）。"
+    },
+    {
+     "name": "ql-20260917-003-d9c7",
+     "qlPrefix": true,
+     "order": 27,
+     "summary": "plan.global-constraints 存在性 warning（ql-20260917-002 留账收口）：stage-contract-spec.js 清单新增 warning 条目（literal-any「全局硬约束」锚 plan.md，condition{ctxField:'planLevel', eq:'full'}）+ stage-contract.js validatePlanOutputs 读 plan.md frontmatter plan_level 传入引擎 ctx（读不到→eq 不成立→跳过，存量/旧格式/light 零误报 fail-safe；「无」占位段即可消警，段体非空不校验——execute 注入端容忍+审查目检）。新增 test/plan-global-constraints-warning.test.mjs（12 断言：清单形态/引擎四态/validator 接线）。"
+    },
+    {
+     "name": "ql-20260917-007-b35d",
+     "qlPrefix": true,
+     "order": 28,
+     "summary": "doctor 新增 D14 archive_integrity 归档完整性重扫（OpenSpec validate --archived 对标）：遍历 changes/archive 逐目录核验任务全勾+plan.md 在场+注册表不可读不静默；完成源判定含 legacy 切换（tasks 0勾+plan≥1勾→以 plan 为完成源，消 task-truth-unify 前 0/N 误报，真实仓 43→18）；WARNING advisory 只读；首扫真欠账：16 份老归档缺 plan.md + 2 份近期归档测试任务勾选簿记漏翻（ir-hardening task-09 / auto-driver task-06，测试文件俱在）；test/doctor-archive-integrity.test.mjs 23 断言"
+    },
+    {
+     "name": "ql-20260917-009-2ec3",
+     "qlPrefix": true,
+     "order": 29,
+     "summary": "D14 收尾：豁免账本 archive-integrity-exempt.yaml（16 份远古归档历史形态，账本外亮红/stale 提示/fail-safe）+ ir-hardening task-09 与 auto-driver task-06 簿记补勾（测试俱在直跑绿，留审计痕）+ pre-push advisory 露出（零阻断）+ DB 漂移核实结论（D4 ghostRows 已覆盖无缺口）；真实仓维度转绿 93 完整+16 豁免；测试 23→33 断言"
+    },
+    {
+     "name": "2026-09-18-fr-index-l1",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "FR 稳定索引 L1（L3 证据发生器）：fr-index 五导出+distill 参数化+archive 挂载+step8 注入软门+D14 四检+handover 死锁修复；自举 FR-core-engine-001..004；证伪条款/指标可算性/探针三护栏入档"
+    },
+    {
+     "name": "ql-20260918-005-435a",
+     "qlPrefix": true,
+     "order": 31,
+     "summary": "knowledge-stats 接入 FR 索引实验聚合（L3 裁决仪表盘）：四事件计数+按域 unreferenced+索引面统计+承接引用率；真实仓活视图 4 条/1 来源/率 0%（第零天）"
+    },
+    {
+     "name": "ql-20260919-003-d678",
+     "qlPrefix": true,
+     "order": 32,
+     "summary": "决策链矩阵 linker 引号失配修复：buildDecisionChainMatrix 对 task 卡 frontmatter decision_ids/requirement_ids token 归一化剥首尾成对引号（单/双都收，只放宽不收紧）——引号流式数组（合法 YAML，agent Edit 填值主流形态）此前与 decisions.md 裸 id 永不相等，矩阵静默全量 ⚠️ 未闭环/未映射（2026-09-18 回放实验五条 D 全误报实证）；引号策略裁决入档：plan-postcheck target_files 对引号显式拒绝（严格口径报错）与本 linker 剥引号宽松收有意并存——矩阵侧禁静默错优先；test/verify-quality-scan.test.mjs 引号三形态+混合+反向钉（无回指 D 仍 ⚠️）；回放归档夹具复跑五行全闭环"
+    },
+    {
+     "name": "ql-20260919-007-4e23",
+     "qlPrefix": true,
+     "order": 33,
+     "summary": "verify 0 模块命中测试兜底（2026-09-19 实测踩：test-only 变更 0 模块命中时 quick --done 的 test 门禁裸 skip 沦为「据自报告判定」虚设）：runVerifyTestCheck 零命中分支先经 discoverModuleDependentTests 探测 diff 内测试文件，有则 runModuleSubset(hits:[]) 按 deps(auto) 同款直接实测（范围仍限本次变更不回退全量），无则维持裸 skip（docs-only 等无测试面变更零变化）；0 命中诊断输出保留；module-match-portrace 9→16 断言（①-c 兜底四断言+①-b 维持 skip 反向钉）"
+    },
+    {
+     "name": "2026-09-20-redline-machine-check",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "verify-probes 探针 11 红线一致性（advisory）：runRedlineConsistencyProbe（读 <specBase>/redlines.yaml 消费者仓自持清单，缺=不适用零打扰）+ renderProbe11Lines（❌error命中/⚠️warning命中与require缺失/✅计数，statement+origin 随行）+ 顶层静态 import redlines.js（fs/js-yaml 已在模块图零增量）；fail-soft 同 8/9/10；不进 PASS 封顶（D-003 攒误报率后另案升硬门）；19/19 直测"
+    },
+    {
+     "name": "ql-20260920-010-7a19",
+     "qlPrefix": true,
+     "order": 35,
+     "summary": "verify-postcheck 伪影分诊 classifyTestFailureArtifact（四类沙箱伪影签名纯函数分类，消费侧 run/verify-quality-scan 编排主树对照）+ test_strategy 缺省收窄（modules 已配未显式 → 缺省 module，未配仓零打扰）；test/verify-artifact-triage.test.mjs 13/13"
+    },
+    {
+     "name": "2026-09-21-r5-efficiency-batch1",
+     "qlPrefix": false,
+     "order": 36,
+     "summary": "新增 assembleExecuteTaskMaterials（execute 任务材料包两段式装配：稳定段先行/24KB 截尾保锚/只摘不译/无映射零输出）——B-④，review-material-pack.js 纯增量导出，test/execute-materials.test.mjs 锁定"
+    },
+    {
+     "name": "2026-10-07-scope-audit-thin-patch-replay",
+     "qlPrefix": false,
+     "order": 37,
+     "summary": "scope-audit settled 分支 thin 冻结记录回放（缺陷 multi-agent-platform docs/sillyspec/thin-flow-done-no-scope-audit-snapshot.md 读侧清偿）：execute 快照缺失时回读 change-patch.json + change.patch 出真实三态——文件集 meta.files 过 filterDeliverableFiles、行数自冻结 patch 按段统计（parseFrozenPatchStats，new/deleted/binary 三档对齐 numstat 口径）、基点 meta.baseline；--file 经 frozenPatchPath 自动走冻结切片 + A-F01 sha256 篡改校验；回退链 execute 快照 > change-patch 回放 > 实时开放区间不变。归档 thin 变更不再恒「计划未动 +0/−0」失真（multi-agent-platform 旧归档 2026-10-07-taskboard-tasks-md 实测三计划内文件全 ✓ +218/−34）；test/scope-audit-thin-patch-replay.test.mjs 4 夹具，scope-audit 既有 58 断言零改动。"
+    },
+    {
+     "name": "2026-10-07-unify-close-trace",
+     "qlPrefix": false,
+     "order": 38,
+     "summary": "快照回放 note 通道标注：settled 分支读侧按 snap.closedBy（flow done / execute --done，2026-10-07-unify-close-trace 起收尾写侧随快照落盘）插值标注收尾通道，旧快照无键缺省 'execute --done' 兼容——thin 通道快照（flow done 双轨统一落盘）回放不再误标 execute --done；读取链与回放语义零变化。"
+    },
+    {
+     "name": "2026-10-09-close-trace-single-set",
+     "qlPrefix": false,
+     "order": 39,
+     "summary": "scope-audit 读链切单套新形态（写侧见 cli-entry 条目）：readScopeSnapshot 读序 change-patch.json.scopeAudit（顶级 patchSha256/patchStatus/savedAt 原位注入）→ 旧 scope-audit.json → .runtime 快照；getFileDiff 冻结切片 change.patch 优先、scope-audit.patch 兜存量 heavy 归档，sha 伴生件 change-patch.json 优先；execute 证据信号（C-F02 hasSnapshotFile）改判 scopeAudit 子对象在场（旧 thin 冻结件无子对象不误判预执行）；死代码 readFrozenPatch 零调用删除。三类存量形态（四件套/thin 双件/heavy 双件）回放各命中正确层级——test/scope-audit-thin-patch-replay 优先级三层用例。"
+    },
+    {
+     "name": "2026-10-09-verify-reuse-friction",
+     "qlPrefix": false,
+     "order": 40,
+     "summary": "①trace 行 repo 归属（D-005@v1）——test-bindings normalizeRow additive repo 字段（缺省不落键=主仓）；verify-probes 探针 7 卡收集携 parseRepo；verify-postcheck 悬空判定/残差执行按行 repo 经 repos 注册表换根（traceRepoRoots；未注册回退主仓且 dangling 带 repo: 前缀可见；残差 runTraceResidual 按 groups 分仓根跑）。②跨仓对账锚点 B' 档（FR-07）——cross-repo-reconcile collectRepoActual 增 worktree-baseline-window（meta.baseHash..工作树 全量窗口，多笔提交+未提交全覆盖；原 HEAD~1..HEAD 对 worktree 多笔交付假信号）；resolveVerifyChangedFiles 跨仓 diff 同款窗口。③runModuleSubset 穿 observability（复用观测）。新测试：test-bindings-crossrepo-row-resolution / cross-repo-reconcile-baseline-anchor。"
+    },
+    {
+     "name": "2026-10-12-close-trace-freeze-integrity",
+     "qlPrefix": false,
+     "order": 41,
+     "summary": "平台仓 2026-10-12-ws-ref-ws-name 归档暴露收口留痕三缺陷（实证核查）：①轻量道 change."
+    },
+    {
+     "name": "2026-10-12-tick-evidence-multi-anchor",
+     "qlPrefix": false,
+     "order": 42,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘）：限流 429 截断会话时 task-02 的构建证据"
+    },
+    {
+     "name": "2026-10-12-thick-taskbook-cli",
+     "qlPrefix": false,
+     "order": 43,
+     "summary": "dogfood 实证驱动（fire-equipment 复盘·子代理C取证）：厚档阶段评审（brainstorm/pla"
+    },
+    {
+     "name": "2026-10-12-verify-handover-hint",
+     "qlPrefix": false,
+     "order": 44,
+     "summary": "fire-equipment dogfood 复盘的 verify 枚举评估结论落地（低成本替代枚举扩展）：矩阵门已有合"
+    },
+    {
+     "name": "2026-10-13-cli-pit-fix-batch",
+     "qlPrefix": false,
+     "order": 45,
+     "summary": "四例 CLI 摩擦坑修复（前会话已实证写好，倒推收尾）：①FR 域路由降级告警接专用命令 tests --redomai"
+    },
+    {
+     "name": "2026-10-13-cross-repo-baseline-anchor",
+     "qlPrefix": false,
+     "order": 46,
+     "summary": "动机：thin 手工交付的跨仓对账无基线锚——collectRepoActual 四级档位里 thin 落 B 档（HE"
+    },
+    {
+     "name": "2026-10-14-turbo-guide-tier-copy",
+     "qlPrefix": false,
+     "order": 47,
+     "summary": "评审 P3 清偿：--turbo --thick 同给时 start 极速指引行只查 flag 不查 tier（flow"
+    },
+    {
+     "name": "2026-10-14-tdd-scope-guidance",
+     "qlPrefix": false,
+     "order": 48,
+     "summary": "指引声明 TDD 但未限定适用范围——规则 3 执行顺序与 execute/dispatch 提示词都无差别要求先写测试"
+    },
+    {
+     "name": "2026-10-14-redomain-domain-arg-normalize",
+     "qlPrefix": false,
+     "order": 49,
+     "summary": "flow done 收口提示的 FR 域迁移命令照抄必败：提示语给 --from fr/auto-backend 形态（"
+    },
+    {
+     "name": "2026-10-14-gate-verify-apiface-preflight",
+     "qlPrefix": false,
+     "order": 50,
+     "summary": "gate verify 预检的接口锚点核对消费 facts.apiFace，但其唯一生产者是 run verify --"
+    },
+    {
+     "name": "2026-10-14-timeline-ticktime-anchor-scope",
+     "qlPrefix": false,
+     "order": 51,
+     "summary": "runTaskTick 翻格成功追加 task-ticks.jsonl 侧车留痕（{ts,task,source:'task-tick'}；幂等 already 零追加；写失败仅告警不阻断翻格）——勾选时刻事实源落 change 目录随归档进 git 跨机可读，观测盲窗（watcher 后拉起）内的 CLI tick 不再丢时刻。测试锚 test/task-tick.test.mjs"
+    },
+    {
+     "name": "2026-10-14-supersedes-mislink-and-change-display",
+     "qlPrefix": false,
+     "order": 52,
+     "summary": "决策 supersedes 边同变更限定（跨变更同号不再建边，旧「退同文件首个」回退已除）+ 边改节点建齐后补挂（清偿目标晚于引用者定义时静默丢边的既有顺序依赖）；knowledge-match 新增 decisionChangeQualifier（四处决策展示行变更名限定单一实现）。实测：真实知识库老代码 27 条决策 supersedes 边全为跨变更误连 → 修复后 0"
+    },
+    {
+     "name": "2026-10-14-decision-id-p2-hardening",
+     "qlPrefix": false,
+     "order": 53,
+     "summary": "knowledge-match：parseDecisionFile 增「来源：」legacy 兜底读入（变更优先兜缺）；parseDecisionEntries 路由行按文件单解析 + 同号 legacy 条目不再互折叠（真实库对账 700 节段=700 可见，2 条 implemented 隐身条目复现）"
+    },
+    {
+     "name": "2026-10-14-decision-global-id-epoch",
+     "qlPrefix": false,
+     "order": 54,
+     "summary": "决策号 epoch 全局化（读面）：knowledge-match 标题双形态+原编号字段读入；knowledge-graph supersedes 经原编号解析同变更全局段；doctor 计数双形态（顺带修正旧正则 @\\d+ 漏 @v 恒零潜伏 bug）；knowledge-vector anchor 契约注记（等值语义不变、平台重建索引窗口降级边界）"
+    },
+    {
+     "name": "2026-10-15-pitfall-batch-clearance",
+     "qlPrefix": false,
+     "order": 55,
+     "summary": "消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全"
+    },
+    {
+     "name": "2026-10-15-graph-dangling-crossrepo-split",
+     "qlPrefix": false,
+     "order": 56,
+     "summary": "效果评估实证：knowledge graph dangling 主计数 2537 条中 2472 为跨仓强边注记（bac"
+    },
+    {
+     "name": "2026-10-15-vector-gate-tighten",
+     "qlPrefix": false,
+     "order": 57,
+     "summary": "效果评估实证：CLI 向量召回层 2026-09-29 发布时缺省 auto（有平台配置即试），但平台端 /api/sp"
+    },
+    {
+     "name": "2026-10-15-supersedes-ghost-nodes",
+     "qlPrefix": false,
+     "order": 58,
+     "summary": "效果评估实证：全图 703 决策节点 supersedes 边仅 1 条（边体系实质闲置）。根因：同号版本取代是蒸馏就地"
+    },
+    {
+     "name": "2026-10-15-rot-coverage-git-source",
+     "qlPrefix": false,
+     "order": 59,
+     "summary": "效果评估实证：fr-rot-suspect 遥测的 unknown 面长期卡死 6 个归档变更（2026-09-22-t"
+    },
+    {
+     "name": "2026-10-15-classify-surface",
+     "qlPrefix": false,
+     "order": 60,
+     "summary": "效果评估实证：knowledge classify 工具在位（uncategorized 条目归类迁移四步动作+审计遥测"
+    },
+    {
+     "name": "2026-10-15-fr-chain-l3-adjudication",
+     "qlPrefix": false,
+     "order": 61,
+     "summary": "按 2026-09-18-fr-index-l1 design 实验裁决条款（护栏①·证伪出口）执行正式裁决。观察期：e"
+    },
+    {
+     "name": "2026-10-15-graph-registry-domain-split",
+     "qlPrefix": false,
+     "order": 62,
+     "summary": "效果评估实证：图簇 _unmapped 大簇 2183 个文件节点是伪信号——本 spec 树管理多仓（projects"
+    },
+    {
+     "name": "2026-10-15-vector-switch-discoverability",
+     "qlPrefix": false,
+     "order": 63,
+     "summary": "效果评估清偿批 B1 收尾缺口（用户问出）：向量开关 knowledge.vector_search…"
+    },
+    {
+     "name": "2026-10-15-vector-capability-autodetect",
+     "qlPrefix": false,
+     "order": 64,
+     "summary": "用户设计裁决：向量开关放每仓 local.yaml 不是终态——端点部署本身就是开关，客户端应自动探…"
+    },
+    {
+     "name": "2026-10-15-module-path-glob-match",
+     "qlPrefix": false,
+     "order": 65,
+     "summary": "用户实测发现（平台仓）：FR 沉淀持续落 auto-* 伪域（7 个域 92 条全是近两天新变更）、…"
+    },
+    {
+     "name": "2026-10-15-decision-redomain",
+     "qlPrefix": false,
+     "order": 66,
+     "summary": "用户指令：平台仓存量决策迁真域。背景：模块路径 glob 匹配失效（2026-10-15-modul…"
+    },
+    {
+     "name": "2026-10-15-jsx-batch-cmd-chunk",
+     "qlPrefix": false,
+     "order": 67,
+     "summary": "verify 动态子集 js/jsx 批按命令长度分块——修 Windows「命令行太长」恒败死锁（…"
+    },
+    {
+     "name": "2026-10-15-ui-proto-form-config",
+     "qlPrefix": false,
+     "order": 68,
+     "summary": "四例原型形态偏档（fire-equipment/deploy-release-notes/knowl…"
+    },
+    {
+     "name": "2026-10-16-step-guide-dyn-completeness",
+     "qlPrefix": false,
+     "order": 69,
+     "summary": "复入附录漏收面根治——凡裸 split/join 注入点收编进 dynSegments，评审六值缺失…"
+    },
+    {
+     "name": "2026-10-16-probe7-prefill-noise-fix",
+     "qlPrefix": false,
+     "order": 70,
+     "summary": "探针 7 矩阵预填四缺陷修复（消费仓 backend-mem-polling verify 收口实证转写）：①部署/文档类条目直判 non-testable + 全条目命中卡跳过 FR 候选池注入（单格 130+ 不相干文件灌水根除）；②covered 仅测试名级命中（def test_*/it(/test(/describe( 名行），正文关键词命中封顶 partial——docstring 里 config 字样冒充验收证据的空心锚点废除；③同波次新增/修改归属测试（review changedFiles wide 口径）零字面命中→covered+待人工复核（真 covered 误标 partial 修复）；④候选>5 交人工（uncovered），归属列/提示列 5 帽折叠禁长清单。新测试 test/probe7-prefill-noise.test.mjs 6 用例；acceptance-matrix-probe/testpath-anchor 断言按新契约改写"
+    },
+    {
+     "name": "2026-10-16-ci-linux-residual-fix",
+     "qlPrefix": false,
+     "order": 71,
+     "summary": "CI test job linux 余项清偿：backlog-batch-a mock consta…"
+    },
+    {
+     "name": "2026-10-16-fix-downstream-tool-defects",
+     "qlPrefix": false,
+     "order": 72,
+     "summary": "修复 2026-10-16 下游跑流程实证的三条工具缺陷（spec 树删除被拉取复活、verify …"
+    },
+    {
+     "name": "2026-10-17-tick-timing-source",
+     "qlPrefix": false,
+     "order": 73,
+     "summary": "勾选时点判定换源tick时戳流"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 74,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-19-approve-gate-tick-nudge",
+     "qlPrefix": false,
+     "order": 75,
+     "summary": "批准门实校验与任务勾选现场提醒"
+    },
+    {
+     "name": "2026-10-19-cross-repo-face-tool-filter",
+     "qlPrefix": false,
+     "order": 76,
+     "summary": "跨仓冻结面剔模板与脱敏"
+    },
+    {
+     "name": "2026-10-20-thin-user-decision-record",
+     "qlPrefix": false,
+     "order": 77,
+     "summary": "轻量道执行期用户决策当场落盘提示"
+    },
+    {
+     "name": "2026-10-20-cli-worktree-cwd-anchor",
+     "qlPrefix": false,
+     "order": 78,
+     "summary": "CLI worktree 内跑自动锚定主仓根"
+    },
+    {
+     "name": "2026-10-21-brainstorm-proto-worktree",
+     "qlPrefix": false,
+     "order": 79,
+     "summary": "头脑风暴原型期早进工作树协议"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 80,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-deps-batch-runner-flags",
+     "qlPrefix": false,
+     "order": 81,
+     "summary": "deps 批保留运行器尾随 flag（并行恢复）"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 82,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-21-known-failures-unescape",
+     "qlPrefix": false,
+     "order": 83,
+     "summary": "known_failures 三读侧 YAML 反转义对称"
+    },
+    {
+     "name": "2026-10-23-fr-regress-cap",
+     "qlPrefix": false,
+     "order": 84,
+     "summary": "FR 回归面帽配置键"
+    },
+    {
+     "name": "2026-10-23-fr-regress-default-off",
+     "qlPrefix": false,
+     "order": 85,
+     "summary": "FR 回归层缺省关闭"
+    },
+    {
+     "name": "2026-10-23-py-runner-flags",
+     "qlPrefix": false,
+     "order": 86,
+     "summary": "py 推断运行器尾随 flag 键"
+    },
+    {
+     "name": "2026-10-23-runner-flags-generic",
+     "qlPrefix": false,
+     "order": 87,
+     "summary": "runner_flags 通用化与依赖面档位"
+    },
+    {
+     "name": "2026-10-23-knowledge-scope-inject",
+     "qlPrefix": false,
+     "order": 88,
+     "summary": "知识注入作用域（全部/仓库/模块/关键词）"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 89,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-10-28-knowledge-hits-cli-push",
+     "qlPrefix": false,
+     "order": 90,
+     "summary": "CLI 直报主通道收尾（用户拍板：本地必写+有平台配置即增量直报）：appendKnowledgeH…"
+    },
+    {
+     "name": "2026-10-26-target-files-main-docs-rescue",
+     "qlPrefix": false,
+     "order": 91,
+     "summary": "target-files 主仓治理文档救赎（假红根治）；动机：倒推收编 2026-10-27 中断会…"
+    },
+    {
+     "name": "2026-10-28-shadow-checkpoint",
+     "qlPrefix": false,
+     "order": 92,
+     "summary": "任务勾选即影子存档，随时读档回滚"
+    },
+    {
+     "name": "2026-10-28-cp-review-debt",
+     "qlPrefix": false,
+     "order": 93,
+     "summary": "checkpoint 评审三债清偿：口径统一与链校验解耦"
+    },
+    {
+     "name": "2026-10-28-overlap-route",
+     "qlPrefix": false,
+     "order": 94,
+     "summary": "target-file 重叠事前路由：检测与分流提示"
+    },
+    {
+     "name": "2026-10-29-open-metrics-gate",
+     "qlPrefix": false,
+     "order": 95,
+     "summary": "收口开放指标门与假测试评审判据"
+    },
+    {
+     "name": "2026-10-29-metrics-routes",
+     "qlPrefix": false,
+     "order": 96,
+     "summary": "指标门路由形态：路径集合多语言路由"
+    },
+    {
+     "name": "2026-11-02-knowledge-eval",
+     "qlPrefix": false,
+     "order": 97,
+     "summary": "知识检索评测面：分面基线与缺陷探针"
+    },
+    {
+     "name": "2026-11-02-knowledge-rank-denoise",
+     "qlPrefix": false,
+     "order": 98,
+     "summary": "知识检索排序与降噪：四类缺陷转绿"
+    },
+    {
+     "name": "2026-11-02-knowledge-scope-recall",
+     "qlPrefix": false,
+     "order": 99,
+     "summary": "scope 召回两跳与手工条目可达"
+    },
+    {
+     "name": "2026-11-02-knowledge-fusion",
+     "qlPrefix": false,
+     "order": 100,
+     "summary": "检索融合与消费面 scope 键统一"
+    },
+    {
+     "name": "2026-11-02-knowledge-engine-tail",
+     "qlPrefix": false,
+     "order": 101,
+     "summary": "检索引擎遗留收尾：向量融合与图卫生"
+    },
+    {
+     "name": "2026-11-02-knowledge-redomain-map",
+     "qlPrefix": false,
+     "order": 102,
+     "summary": "定向迁移与裁剪：unmapped 收敛"
+    },
+    {
+     "name": "2026-11-02-quicklog-inject-retire",
+     "qlPrefix": false,
+     "order": 103,
+     "summary": "quicklog 检索注入面下线"
+    },
+    {
+     "name": "2026-11-02-series-final-cleanup",
+     "qlPrefix": false,
+     "order": 104,
+     "summary": "全系列终审修复：底稿资格门+存量红+决策补录"
+    },
+    {
+     "name": "2026-11-02-slot4-harvest-retire",
+     "qlPrefix": false,
+     "order": 105,
+     "summary": "槽4 底稿收割源头下线"
+    },
+    {
+     "name": "2026-11-04-archive-baseline-entry",
+     "qlPrefix": false,
+     "order": 106,
+     "summary": "归档叙事基线条目机制与存量回放"
+    },
+    {
+     "name": "2026-11-04-fence-aware-task-rows",
+     "qlPrefix": false,
+     "order": 107,
+     "summary": "任务行解析围栏感知守卫防幻影任务"
+    },
+    {
+     "name": "2026-11-04-doctor-injection-budget",
+     "qlPrefix": false,
+     "order": 108,
+     "summary": "doctor 常驻注入面体积预算告警"
+    },
+    {
+     "name": "2026-11-05-knowledge-search-observability",
+     "qlPrefix": false,
+     "order": 109,
+     "summary": "知识检索观测补盲与向量质量收口"
+    },
+    {
+     "name": "2026-11-06-knowledge-body-recall",
+     "qlPrefix": false,
+     "order": 110,
+     "summary": "2026-11-06-knowledge-body-recall"
+    },
+    {
+     "name": "2026-11-07-knowledge-accept-channel",
+     "qlPrefix": false,
+     "order": 111,
+     "summary": "待审知识收口通道——proposed 可合并生效"
+    },
+    {
+     "name": "2026-11-07-knowledge-k-shape-minimal",
+     "qlPrefix": false,
+     "order": 112,
+     "summary": "K 形态最小落地——accept 质量信号与目标集扩展"
+    },
+    {
+     "name": "2026-11-08-bare-commit-attribution-narrow",
+     "qlPrefix": false,
+     "order": 113,
+     "summary": "裸提交归属判定细分收窄冻结面"
+    },
+    {
+     "name": "2026-11-09-terminal-sync-background",
+     "qlPrefix": false,
+     "order": 114,
+     "summary": "终态同步后台化三态marker补报免卡前台"
+    },
+    {
+     "name": "2026-11-09-archive-landing-visibility",
+     "qlPrefix": false,
+     "order": 115,
+     "summary": "归档落库终态可见性与 doctor 残留检查"
+    },
+    {
+     "name": "2026-11-11-deps-hub-symbol-narrow",
+     "qlPrefix": false,
+     "order": 116,
+     "summary": "枢纽模块回归面按触达导出符号收敛"
+    },
+    {
+     "name": "2026-11-12-verify-probes-md-facts-refresh",
+     "qlPrefix": false,
+     "order": 117,
+     "summary": "verify-probes 落盘时刷新 md 派生段"
+    },
+    {
+     "name": "2026-11-12-freeze-decision-recall",
+     "qlPrefix": false,
+     "order": 118,
+     "summary": "2026-11-12-freeze-decision-recall"
+    },
+    {
+     "name": "2026-11-13-probe7-existing-tests-cap",
+     "qlPrefix": false,
+     "order": 119,
+     "summary": "探针7既有用例候选行加展示帽并去重"
+    },
+    {
+     "name": "2026-11-19-pitfall-trio-closeout",
+     "qlPrefix": false,
+     "order": 120,
+     "summary": "flow done 三坑修复倒推收编：归档自愈与冻结披露"
+    },
+    {
+     "name": "2026-11-21-prompt-microdesign-pack",
+     "qlPrefix": false,
+     "order": 121,
+     "summary": "阶段提示词吸收微设计技巧包"
+    },
+    {
+     "name": "2026-11-21-verify-gate-scope-speed",
+     "qlPrefix": false,
+     "order": 122,
+     "summary": "2026-11-21-verify-gate-scope-speed"
+    },
+    {
+     "name": "2026-11-22-tasks-blocked-by",
+     "qlPrefix": false,
+     "order": 123,
+     "summary": "轻量任务清单阻塞依赖行支持"
+    },
+    {
+     "name": "2026-11-23-probe1-bracket-path-blind",
+     "qlPrefix": false,
+     "order": 124,
+     "summary": "探针1方括号路径失明修复"
+    },
+    {
+     "name": "2026-11-24-token-commit-change-dir-attribution",
+     "qlPrefix": false,
+     "order": 125,
+     "summary": "提交归属单一判定（目录规则层 + 作者身份补判）与含作者的日志解析；task tick 提交命令模板带变更名"
+    },
+    {
+     "name": "2026-11-25-freeze-face-body-attribution-and-review-base-fallback",
+     "qlPrefix": false,
+     "order": 126,
+     "summary": "冻结面读提交正文并补 review 基线回退"
+    },
+    {
+     "name": "2026-11-26-verify-skip-switch",
+     "qlPrefix": false,
+     "order": 127,
+     "summary": "验证阶段加跳过开关先止血"
+    },
+    {
+     "name": "2026-11-26-fr-anchor-underscore-domain-align",
+     "qlPrefix": false,
+     "order": 128,
+     "summary": "FR 锚与提炼域词表对齐支持下划线域名"
+    },
+    {
+     "name": "2026-11-27-changes-dir-platform-default",
+     "qlPrefix": false,
+     "order": 129,
+     "summary": "2026-11-27-changes-dir-platform-default"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 130,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-29-verify-deadcode-cleanup",
+     "qlPrefix": false,
+     "order": 131,
+     "summary": "清理 verify 退役死码：删死函数与死模板"
+    },
+    {
+     "name": "2026-11-30-deps-batches-runner-flags-wire",
+     "qlPrefix": false,
+     "order": 132,
+     "summary": "依赖批组卷接通 runner flags"
+    },
+    {
+     "name": "2026-11-30-fr-index-history-batch",
+     "qlPrefix": false,
+     "order": 133,
+     "summary": "FR 覆盖面改批量历史索引"
+    },
+    {
+     "name": "2026-11-30-deps-symbol-batch-diff",
+     "qlPrefix": false,
+     "order": 134,
+     "summary": "依赖符号收集改批量 diff"
+    },
+    {
+     "name": "2026-11-30-code-face-reverse",
+     "qlPrefix": false,
+     "order": 135,
+     "summary": "代码面判定改反向口径"
+    },
+    {
+     "name": "2026-11-30-bindings-from-text",
+     "qlPrefix": false,
+     "order": 136,
+     "summary": "绑定读取改从已读文本切段"
+    },
+    {
+     "name": "2026-11-30-knowledge-write-atomic",
+     "qlPrefix": false,
+     "order": 137,
+     "summary": "知识库写入原子化加锁与条目级幂等"
+    },
+    {
+     "name": "2026-11-30-review-open-finding",
+     "qlPrefix": false,
+     "order": 138,
+     "summary": "评审清单补开放发现项，抓更简单方案与既有覆盖"
+    },
+    {
+     "name": "2026-11-30-doctor-safe-actions",
+     "qlPrefix": false,
+     "order": 139,
+     "summary": "doctor 建议动作对象化"
+    },
+    {
+     "name": "2026-11-30-redomain-history-index",
+     "qlPrefix": false,
+     "order": 140,
+     "summary": "redomain 对账复用历史索引"
+    },
+    {
+     "name": "2026-11-30-endpoint-scan-fixes",
+     "qlPrefix": false,
+     "order": 141,
+     "summary": "端点扫描机制三处修复与提速"
+    },
+    {
+     "name": "2026-11-30-checkpoint-tick-scope",
+     "qlPrefix": false,
+     "order": 142,
+     "summary": "影子存档临时索引与快照范围治理"
+    },
+    {
+     "name": "2026-11-30-scan-postcheck-hardening",
+     "qlPrefix": false,
+     "order": 143,
+     "summary": "收紧 scan postcheck 并同步文档"
+    },
+    {
+     "name": "2026-11-30-scan-p2-cleanup",
+     "qlPrefix": false,
+     "order": 144,
+     "summary": "清理 scan 阶段剩余死检查与口径漂移"
+    },
+    {
+     "name": "2026-11-30-misc-loose-ends-sweep",
+     "qlPrefix": false,
+     "order": 145,
+     "summary": "零散项巡检留痕与文档重锚"
+    },
+    {
+     "name": "2026-11-30-failsoft-undef-fixes",
+     "qlPrefix": false,
+     "order": 146,
+     "summary": "修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…"
+    },
+    {
+     "name": "2026-12-02-knowledge-graph-cache-no-ttl",
+     "qlPrefix": false,
+     "order": 147,
+     "summary": "知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA…"
+    },
+    {
+     "name": "2026-12-03-closeout-guidance-polish",
+     "qlPrefix": false,
+     "order": 148,
+     "summary": "收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp…"
+    },
+    {
+     "name": "2026-12-03-knowledge-layering",
+     "qlPrefix": false,
+     "order": 149,
+     "summary": "知识库三层分层CLI支持与本地检索叠加"
+    },
+    {
+     "name": "2026-12-04-review-speed-transparency",
+     "qlPrefix": false,
+     "order": 150,
+     "summary": "S2 审查提速与增量覆盖面显性化"
+    },
+    {
+     "name": "2026-12-04-s3-dual-lens-review",
+     "qlPrefix": false,
+     "order": 151,
+     "summary": "S3 评审改双视角并联与分歧复核"
+    },
+    {
+     "name": "2026-12-04-cli-defect-fixes",
+     "qlPrefix": false,
+     "order": 152,
+     "summary": "修复 CLI 四缺陷：错误呈现、提交与归档"
+    },
+    {
+     "name": "2026-12-04-knowledge-layer-root-shared",
+     "qlPrefix": false,
+     "order": 153,
+     "summary": "知识分层 CLI 读取根对齐 shared 子树"
+    },
+    {
+     "name": "2026-12-10-archived-residual-overlap-false-positive",
+     "qlPrefix": false,
+     "order": 154,
+     "summary": "已归档残留目录退出重叠与竞争误报判定（两处枚举跳过 archive 正本在场的变更）"
+    },
+    {
+     "name": "2026-12-11-checkpoint-tracked-ignored",
+     "qlPrefix": false,
+     "order": 155,
+     "summary": "影子存档兼容被忽略目录下已跟踪文件。"
+    },
+    {
+     "name": "2026-12-11-cross-repo-probe-attribution",
+     "qlPrefix": false,
+     "order": 156,
+     "summary": "跨仓探测只点名可归属本变更的仓。"
+    }
+   ]
+  },
+  {
+   "module": "dashboard-components",
+   "entries": []
+  },
+  {
+   "module": "dashboard-composables",
+   "entries": []
+  },
+  {
+   "module": "dashboard-frontend",
+   "entries": []
+  },
+  {
+   "module": "dashboard-server",
+   "entries": []
+  },
+  {
+   "module": "dashboard",
+   "entries": []
+  },
+  {
+   "module": "dispatch",
+   "entries": [
+    {
+     "name": "2026-08-07-sillyhub-mcp-dispatch",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "新建派发抽象层（probe/strategy/backends×2）+ dispatch CLI 子命令 + execute buildWavePrompt 接入。双后端 fallback，无 MCP 配置零回归。SillyHub 后端为路径A stub。"
+    },
+    {
+     "name": "ql-20260812-006-d70c",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "execute 测试用例设计引导注入：新增 `templates/prompts/testcase-design.md` 单一源（6 条检查 + FIRST/金字塔/AAA 一行带过），经 `{{include: testcase-design}}` 注入 renderLocalInstruction「子代理 prompt 要点」+ renderSillyHubInstruction worker_prompt 覆写（SillyHub worker 不见 wave prompt，必须自包含）。复用 P2.2.3 include 机制（resolvePromptIncludes 运行时解析）防双写漂移。"
+    },
+    {
+     "name": "2026-09-10-review-dispatch",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "src/review-dispatch.js 归属本模块：runReviewDispatch 三链（create/status/kill）+ probe 三层前置消费 + 在途记录状态机（O_EXCL/终态即清）+ artifacts 双通道回收；D-007 显式例外与防泛化护栏落卡定位段。gate 在途区分在 stage-review.js（core-engine）。"
+    },
+    {
+     "name": "2026-10-12-review-probe-injection",
+     "qlPrefix": false,
+     "order": 4,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘）：三个生产缺陷（dva 双注册、MyBatis 别名冲"
+    },
+    {
+     "name": "2026-10-14-tdd-scope-guidance",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "TDD 分层适用引导：templates/prompts/testcase-design.md 单一源头部加「按层适用」块（纯逻辑严格先行/行为契约断用户所见/视觉样式与纯配置不写，一句话判据「当 X 发生时用户应看到/发生 Y」）——经既有 include 机制自动流入三派发路径；local-agent.js 写模式行 TDD 措辞带按层限定；机器门零改动；新增 test/tdd-scope-guidance.test.mjs。"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-21-review-dispatch-answer-salvage",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "修独立评审回收链：answer 原文兜底"
+    },
+    {
+     "name": "2026-10-23-review-inline-dispatch",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "评审派发平台通道单调用化"
+    },
+    {
+     "name": "2026-11-21-shadow-dispatch-form-respect",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "免评审形态收口不再自动派影子审查"
+    },
+    {
+     "name": "2026-11-30-review-dispatch-extract-grace",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "2026-11-30 实证——平台 worker status=completed 后 get_wo…"
+    },
+    {
+     "name": "2026-11-13-review-dispatch-origin-session",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "审查派发带会话锚点，平台会话页可见进度"
+    }
+   ]
+  },
+  {
+   "module": "docs-consistency",
+   "entries": [
+    {
+     "name": "2026-08-23-adopt-harness-practices",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "docs-check 新增决策规则族 runDecisionRules（async advisory：implemented 条目锚点存在性 + 锚定模块源码 behind 超阈值复核，decisions.behind_threshold 缺省 10；known_failures 新增 decisions.* 命名空间豁免，规则级/条目级伞形；不进 ok/invalid 阻断链、只读零写盘、无信号零输出）+ readDecisionRulesConfig；docs-debt 新导出 computeModuleBehind（单模块 behind 计数，与 moduleDebt 共用口径单一真相源，不改现有行为）；**新增源文件 src/decision-distill.js 归属本模块**（决策提炼纯函数：parseDecisions + distillIntoKnowledge，rejected 优先留痕/needsWait/域三级兜底/幂等），paths 已补进 _module-map.yaml。消费者：doctor 决策待复核步骤、verify evidence-auto 推荐链、archive decision-distill 步骤。"
+    },
+    {
+     "name": "2026-09-07-endpoint-baseline",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "archive-delta 第五源：endpointBaseline（fail-soft）+ 现算同口径 × diffEndpointSets → After「### 端点基线提示」四态（增删表/无增删/无基线降级/现算不可得）；门控与标题不动。"
+    },
+    {
+     "name": "2026-09-11-cross-change-decision-guard",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "files」标签（parseListValue 切分 + 逐项 POSIX 归一），renderBlockLines 锚点行后条件渲染「文件：」行（仅非空才渲染）——存量决策无该字段零迁移；决策→文件映射经 knowledge-match matchDecisionsByFiles 进 quick 语义护栏反查链。"
+    },
+    {
+     "name": "2026-10-13-proto-reuse-register",
+     "qlPrefix": false,
+     "order": 4,
+     "summary": "fire-equipment 实证暴露规则缝隙：用户已提供可复跑 HTML 原型时，brainstorm 原型分级无「复"
+    },
+    {
+     "name": "2026-10-13-proto-real-code",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "用户实证：brainstorm 生成的原型是手绘假 HTML，与实际前端代码栈不搭。根因是规则自相矛盾：ui-visua"
+    },
+    {
+     "name": "2026-10-14-scale-large-evidence",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "镜像误判根治（用户批准的方案原文）：给 brainstorm Step 8 的 large 判据加反判据——「跨多端/多"
+    },
+    {
+     "name": "2026-10-14-supersedes-mislink-and-change-display",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "docs-check parseDecisionEntries 加法字段 change（「变更：」行读入）+ docs-debt 触碰事实行渲染变更名限定（decisionChangeQualifier）——触碰条目同号可区分"
+    },
+    {
+     "name": "2026-10-14-decision-id-p2-hardening",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "docs-check：parseDecisionEntries 增「来源：」兜底 + isDecisionExempt 域限定键 decisions.<域>/<id>[.<kind>]（裸键兼容、导出、emit 传域——一条裸键豁免全库同号的潜伏面收窄）；decision-distill：splitKnowledgeSections 来源回退（带来源 legacy 段参与同变更匹配，重蒸馏在位更新收敛）"
+    },
+    {
+     "name": "2026-10-14-decision-global-id-epoch",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "决策号 epoch 全局化（写面）：decision-distill 新蒸馏条目发全局号 D-<域>-NNN@vN（域前缀全域 max+1 只增不复用、批内递增防撞号）+「原编号：」溯源字段（变更后/锚点前）；幂等谓词扩展（号或原编号）、多域扇出单一身份（迁域不换号）、跨文件清理同谓词；存量 legacy 零触碰（真实库副本演练 700+ 节段逐字节不变）；docs-check 标题双形态"
+    },
+    {
+     "name": "2026-10-14-decision-legacy-renumber",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "存量决策号一次性迁移（用户裁决翻「不回填」旧案）：src/decision-renumber.js 迁移工具（planRenumber/applyRenumberPlan 纯函数 + knowledge renumber --dry-run/--apply CLI）；真实库执行 701 legacy 节段→597 全局号（fanout 75 组单一身份、epoch 零触碰 1）；docs-check 读原编号 + isDecisionExempt 认原编号（消费仓旧裸键兼容）"
+    },
+    {
+     "name": "2026-10-15-module-path-glob-match",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "用户实测发现（平台仓）：FR 沉淀持续落 auto-* 伪域（7 个域 92 条全是近两天新变更）、…"
+    },
+    {
+     "name": "2026-10-15-ui-proto-form-config",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "四例原型形态偏档（fire-equipment/deploy-release-notes/knowl…"
+    },
+    {
+     "name": "2026-10-15-decision-anchor-backfill",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "效果评估实证（用户问「新变更图谱为何不关联代码」）：决策↔代码的图谱边唯一来源是条目「锚点：」字段，…"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-20-cli-worktree-cwd-anchor",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "CLI worktree 内跑自动锚定主仓根"
+    },
+    {
+     "name": "2026-10-20-decision-caliber-unify",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "决策类型状态口径单一源统一"
+    },
+    {
+     "name": "2026-10-20-distill-abnormal-upgrade-fix",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "修复蒸馏异态升厚触发器死代码"
+    },
+    {
+     "name": "2026-10-20-proto-provenance-hardline",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "dsh 会话 sess_a6c2804d 实证（用户裁决：平台仓不应单独做事，一切由工具引导驾驭）：…"
+    },
+    {
+     "name": "2026-10-21-brainstorm-proto-worktree",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "头脑风暴原型期早进工作树协议"
+    },
+    {
+     "name": "2026-10-21-known-failures-unescape",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "known_failures 三读侧 YAML 反转义对称"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 21,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-04-archive-baseline-entry",
+     "qlPrefix": false,
+     "order": 22,
+     "summary": "归档叙事基线条目机制与存量回放"
+    },
+    {
+     "name": "2026-11-12-freeze-decision-recall",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "2026-11-12-freeze-decision-recall"
+    },
+    {
+     "name": "2026-11-14-scan-incremental",
+     "qlPrefix": false,
+     "order": 24,
+     "summary": "新 src/scan-codegraph.js（探测三态/cmd-shim/形状映射）与 src/scan-incremental.js（增量计划：基线锚/归属/篇章映射/对账/软门）归本域；scan-staleness 基线语义兼容（增量收口统一 bump 后判 fresh）"
+    },
+    {
+     "name": "2026-11-19-pitfall-trio-closeout",
+     "qlPrefix": false,
+     "order": 25,
+     "summary": "flow done 三坑修复倒推收编：归档自愈与冻结披露"
+    },
+    {
+     "name": "2026-11-21-prompt-microdesign-pack",
+     "qlPrefix": false,
+     "order": 26,
+     "summary": "阶段提示词吸收微设计技巧包"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 27,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-refs-length-cap",
+     "qlPrefix": false,
+     "order": 28,
+     "summary": "引用正则加长度帽防回溯"
+    },
+    {
+     "name": "2026-11-30-knowledge-write-atomic",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "知识库写入原子化加锁与条目级幂等"
+    },
+    {
+     "name": "2026-11-30-design-facts-close-index",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "相近路径建议改一次索引共享"
+    },
+    {
+     "name": "2026-11-30-docs-symbol-cursor",
+     "qlPrefix": false,
+     "order": 31,
+     "summary": "符号锚行号改游标累计"
+    },
+    {
+     "name": "2026-11-30-docs-refs-linear",
+     "qlPrefix": false,
+     "order": 32,
+     "summary": "引用提取改按行token线性化"
+    },
+    {
+     "name": "2026-11-30-misc-loose-ends-sweep",
+     "qlPrefix": false,
+     "order": 33,
+     "summary": "零散项巡检留痕与文档重锚"
+    },
+    {
+     "name": "2026-12-03-knowledge-layering",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "知识库三层分层CLI支持与本地检索叠加"
+    }
+   ]
+  },
+  {
+   "module": "hooks",
+   "entries": [
+    {
+     "name": "ql-20260912-001-ca16",
+     "qlPrefix": true,
+     "order": 1,
+     "summary": "queryDbFirstCell 改进程内 createRequire 同步 node:sqlite（原每次 hook spawn node 子进程 100-300ms；实测 1.2ms），字符串/数值/null/fail-closed 语义全保持"
+    },
+    {
+     "name": "2026-10-15-title-label-skip",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…"
+    },
+    {
+     "name": "2026-10-16-title-range-gate",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "变更标题强制 10 到 30 字命名"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 4,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-21-brainstorm-proto-worktree",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "头脑风暴原型期早进工作树协议"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-14-scan-incremental",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "worktree-guard 新增 mode='scan-incremental' 白名单分支（增量 scan 重生成面放行/外照拦——D-006；存量 guard 与 mode='scan-refresh' 分支零改动）"
+    },
+    {
+     "name": "2026-11-23-worktree-fallback-consent",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "主仓 worktree 降级改显式同意"
+    },
+    {
+     "name": "2026-11-28-file-write-optimistic-lock",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "spec 文档写入层乐观锁 hook"
+    },
+    {
+     "name": "2026-11-28-file-guard-kill-switch",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "file-guard 补逃生阀"
+    },
+    {
+     "name": "2026-11-28-hook-non-sillyspec-passthrough",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "非 SillySpec 项目不归 hook 管"
+    },
+    {
+     "name": "2026-11-29-hook-thin-flow-passthrough",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "修复 hook 门禁误拦已批准轻量变更的源码写入；动机：multi-agent-platform 仓…"
+    },
+    {
+     "name": "2026-11-29-hook-stage-hint-readstage-fix",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "hook 阶段读取返回真实阶段名修复提示死条目；动机：上一个变更 2026-11-29-hook-t…"
+    },
+    {
+     "name": "2026-11-30-file-guard-write-rebaseline",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "写入后重记 file-guard 基线"
+    },
+    {
+     "name": "2026-11-30-thin-passthrough-parallel-execute",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "thin 放行不被并行 execute 遮蔽"
+    },
+    {
+     "name": "2026-12-03-file-guard-write-only",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "乐观锁写前校验收窄到 Write 整文件覆盖；动机：dogfood 实证并行 Edit 同一文件连环…"
+    },
+    {
+     "name": "2026-12-04-pitfall-fixes-hook-lock",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "收编两处已落盘坑修复（倒推 B 模式）：brainstorm 期 docs/ 树下数据产物被 wor…"
+    }
+   ]
+  },
+  {
+   "module": "machine-interface",
+   "entries": [
+    {
+     "name": "2026-09-21-r5-efficiency-batch3",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "P1 gate --full 只读预检档：verify/execute 补 --done 独有面（reconcile 只读+stage review 探测），默认档零变化。"
+    },
+    {
+     "name": "2026-10-14-gate-verify-apiface-preflight",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "gate verify 预检的接口锚点核对消费 facts.apiFace，但其唯一生产者是 run verify --"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-verify-reuse-large-repo",
+     "qlPrefix": false,
+     "order": 4,
+     "summary": "verify 实测复用大仓全链失效根治"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-index-arg-sanitize",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "indo CLI 参数消毒补齐三处"
+    },
+    {
+     "name": "2026-11-30-dead-code-sweep",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "死码治理切片清理与残留接线移除"
+    }
+   ]
+  },
+  {
+   "module": "migration",
+   "entries": [
+    {
+     "name": "ql-20260819-012-66fc",
+     "qlPrefix": true,
+     "order": 1,
+     "summary": "清理 modules.js 死 import DB"
+    },
+    {
+     "name": "ql-20260819-015-65fa",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "modules.js rebuild 的 git rev-parse 改 execFileSync（去 shell 注入面）"
+    },
+    {
+     "name": "2026-10-15-module-path-glob-match",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "用户实测发现（平台仓）：FR 沉淀持续落 auto-* 伪域（7 个域 92 条全是近两天新变更）、…"
+    }
+   ]
+  },
+  {
+   "module": "progress",
+   "entries": [
+    {
+     "name": "ql-20260819-012-66fc",
+     "qlPrefix": true,
+     "order": 1,
+     "summary": "updateStep completed_at 条件化 + waitAnswers JSON 损坏诊断 + 清理 makeInitialProgress/makeInitialGlobal/VALID_STAGE_STATUSES 死代码"
+    },
+    {
+     "name": "ql-20260907-002-b9d4",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "ghost 判定排除 quick 会话行（stage-machine overview/show 同源 _isGhostChange）：quick-<8hex> 按设计无 changes/ 实体目录（initChange 跳过），「active+无目录」判定对 quick 是类别错误——进行中 quick 从写库起即误报 ghost（quick-inflight-ghost-misjudge，面板清了又长）；cleanup-ghosts 侧有意保留 quick 行归档能力（收尾中断兜底）"
+    },
+    {
+     "name": "2026-09-08-ir-verify-facts",
+     "qlPrefix": false,
+     "order": 3,
+     "summary": "getStageCompletedAt 只读访问器（verifyStartAt 基准）"
+    },
+    {
+     "name": "ql-20260910-003-2709",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "getStageStartedAt（change-registry + progress.js facade 委托）：evidence mtime 窗口锚点 execute completed_at→started_at（gates 接线 started 优先 completed 兜底）——消「先提交则 diff 空、不提交则 mtime 旧」时序两难的 mtime 半边（execute 期间产的证据不再判旧）。test/verify-window-regression.test.mjs ②b。"
+    },
+    {
+     "name": "ql-20260911-017-0c35",
+     "qlPrefix": true,
+     "order": 5,
+     "summary": "initChange/renameChange 注释标注：日期前缀门禁只在 CLI 边界强制，库函数保持宽松（测试/平台工具 fixture 依赖任意名，~30 处存量）"
+    },
+    {
+     "name": "ql-20260912-003-b696",
+     "qlPrefix": true,
+     "order": 6,
+     "summary": "db._migrateAddColumn 仅吞 duplicate column（BUSY/磁盘满上抛）+.bak 恢复删伴生 -wal/-shm（防旧 WAL 回放二次损坏）"
+    },
+    {
+     "name": "ql-20260912-004-afa2",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "renameChange 检查与 UPDATE 收进同一事务+changes!==1 校验（并发重命名 0 行不再搬目录分裂）；_readActiveQuiet 改 readOnly 零副作用"
+    },
+    {
+     "name": "2026-10-13-thin-sync-stage",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "平台变更中心「进行中」列表的轻量变更不显示「轻量」徽章：CLI 对 thin 变更上行的 changes[0].curr"
+    },
+    {
+     "name": "2026-10-13-sync-ledger-tombstone",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "幽灵变更事故（2026-10-13-new-change-e5a27813，multi-agent-platform 仓"
+    },
+    {
+     "name": "2026-10-13-autocreate-atomic-claim",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "幽灵变更事故源头竞态（2026-10-13-new-change-e5a27813）：run brainstorm /"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-21-overview-thin-stage",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "总览投影补thin覆写修轻量渲染"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-23-rename-platform-tombstone",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "rename 落台账推旧名墓碑根治幽灵变更"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-04-junction-guard-rename-content",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "跨仓错绑告警与 rename op 带内容两护栏"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-complete-write-cas",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "长门写回加版本 CAS 防覆盖"
+    },
+    {
+     "name": "2026-12-01-knowledge-backflow-guard",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "查堵知识库跨仓污染回潮通道；2026-12-01-knowledge-decontam 已清 .si…"
+    }
+   ]
+  },
+  {
+   "module": "redlines",
+   "entries": [
+    {
+     "name": "2026-11-30-dead-code-sweep",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "死码治理切片清理与残留接线移除"
+    }
+   ]
+  },
+  {
+   "module": "runtime",
+   "entries": [
+    {
+     "name": "ql-20260604-001-7a4c",
+     "qlPrefix": true,
+     "order": 1,
+     "summary": "补齐平台 sync 时间与审批状态的本地写入方法，并记录 quick/archive gate 清理行为。"
+    },
+    {
+     "name": "ql-20260803-001-9c4e",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "修 reopen --done 步骤状态不同步：complete.js 阶段完成分支回填 stale→completed，completeStage SQL 扩到 IN('pending','stale')。"
+    },
+    {
+     "name": "ql-20260804-003-e439",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "_getNextSuggestion 遍历跳过 scan 且 upstream 排除 scan（根因修 plan→scan 回头路，prompt-control-debt plan-c）+ quicklog flipEntryInContent 单行四字段归一为多行（quick-①）。"
+    },
+    {
+     "name": "ql-20260804-004-3a24",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "quicklog 单行四字段归一改 splitSingleLineFields 双级扫描（字段边界严格扫描 + 顺序扫描兜底）：字段正文引用标签字样（「结果：」/正则内嵌四标签）不再被 split 任意位置误断行（quick-① 残留补丁）。"
+    },
+    {
+     "name": "ql-20260809-001-4846",
+     "qlPrefix": true,
+     "order": 5,
+     "summary": "alignExecuteToPlan 去 async 残留彻底同步化（修复 doctor align 调用方 index.js:532 未 await 致 r.ok 恒 undefined、失败也误打印「已对齐」的逻辑 bug）+ 清 src/ 5 处 gate-status 活引用注释（fs-atomic/machine-interface×2/run/gates/index）。"
+    },
+    {
+     "name": "ql-20260812-005-51cc",
+     "qlPrefix": true,
+     "order": 6,
+     "summary": "_openWithFallback 主库分支并发首开重试（2026-08-12 db-concurrency flaky 根因实证）：多进程近乎同时 new DB().init() 打开同一新建库，tryOpen 的 prepare(SELECT count(*)) 撞他者 CHECKPOINT 改写瞬时失败返 null 误判损坏 fail-loud throw；主库分支补 MAX_BUSY_RETRIES 递增退避重试，真损坏重试不过仍回落退/fail-loud。"
+    },
+    {
+     "name": "ql-20260813-001-e83f",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "auditQuickCompletion 的 git status 调用启用 retryOnTimeout + timeout 15000（safeGit 新增 retryOnTimeout 选项，ETIMEDOUT 用 2× timeout 重试一次），治机器忙时审计 git 超时误拦 blocked。"
+    },
+    {
+     "name": "ql-20260814-005-9fdd",
+     "qlPrefix": true,
+     "order": 8,
+     "summary": "completeStep 新增 noAI 步骤 --done 硬门：--done 落到 planPostcheck/scanPreflight/scanPostcheck 等 noAI step 时执行 _cliAction CLI 确定性校验（对齐 stage.js 自动执行路径），堵 agent 直 --done 绕过 executePlanPostcheck 校验的漏洞。"
+    },
+    {
+     "name": "ql-20260814-007-b94b",
+     "qlPrefix": true,
+     "order": 9,
+     "summary": "wait 选项单选强制 + status 输出区分操作目标/活跃列表：complete.js 新增 enforceWaitChoice helper（requiresWait/--done --answer 解 waiting/--continue 三条路径校验 --answer 命中 waitOptions，开放型 waitFreeAnswer 豁免）；stage-machine.js show() 多变更汇总新增「当前操作目标」行 + 目录缺失空壳 change 标注 ⚠️（防残留 default/quick-xxx 误当操作目标）。**〔2026-08-16 移除 enforceWaitChoice〕**实证误伤人工选择（AskUserQuestion 转述标签/Other 自由填值全等必失配），且防不了故意代答（读报错抄选项即过）——单选校验整道移除，--answer 接受任意非空文本，requiresWait 门与 waitOptions 展示保留；status 操作目标部分不受影响。"
+    },
+    {
+     "name": "ql-20260815-021-9886",
+     "qlPrefix": true,
+     "order": 10,
+     "summary": "坑7 修复：getOrCreateMultiRepoContext 聚合 declaredRepos 兼扫 tasks/task-NN.md 独立卡片（collectTaskCardReposFallback，plan.md 只留 checkbox、卡片全在 tasks/ 时跨仓仓仍注册进 ctx，不再误报 review 疑似伪造）；task-review 跨仓未解析降级 warning 文案补真实排查方向（repo 声明源 + local.yaml 注册，非 review 伪造）。"
+    },
+    {
+     "name": "ql-20260816-008-c809",
+     "qlPrefix": true,
+     "order": 11,
+     "summary": "engines 抬 `>=22.13.0`（package.json:16 + db-engine.js:5 注释 + README/architecture-4a 版本声明同步）：Node 官方 v22.13.0 才移除 `--experimental-sqlite` flag，原 `>=22.11.0` 虚低致 Node 22.11/22.12 全 CLI import 即崩（self-audit-2026-08-16 A1）。"
+    },
+    {
+     "name": "ql-20260816-018-4eae",
+     "qlPrefix": true,
+     "order": 12,
+     "summary": "B11 safeGit 未设 stdio stderr 裸刷（未纳入批次项，驾驭#6）：git-helper.js safeGit/git 的 execFileSync 加 stdio:['ignore','pipe','pipe']（对齐同仓其他调用点）——git 失败 stderr 不再裸刷终端，空仓跑 quick 不冒无上下文 fatal。"
+    },
+    {
+     "name": "ql-20260816-020-12e1",
+     "qlPrefix": true,
+     "order": 13,
+     "summary": "C14b scan 建议劫持第三循环（未纳入批次项，驾驭#7）：_getNextSuggestion 第三循环（in-progress 找待办步）排除 scan（第四循环 plan-c 已排除，补同根因）——scan auxiliary 恒处 STAGE_ORDER 首位中途未完成会劫持下一步。"
+    },
+    {
+     "name": "ql-20260816-025-9111",
+     "qlPrefix": true,
+     "order": 14,
+     "summary": "E22c quicklog scanExisting 有界化（未纳入批次项，性能#5）：归档文件名日期 < 今天则跳过读取（归档内条目必 ≤ 名内日期，当日 ID 分配零信息损失）——O(全历史归档) → O(当日文件)，consumer 10 归档 756KB 免全量扫描。"
+    },
+    {
+     "name": "ql-20260827-001-643a",
+     "qlPrefix": true,
+     "order": 15,
+     "summary": "MSYS 路径转换污染嗅探（坑 quick-req-msys-path-mangling）：command.js 新增 looksLikeMsysMangledPath 纯函数（盘符绝对路径开头+紧随空白与中文正文启发式）+ warnMsysMangledFlag 告警出口，接线 --output / quick 四字段参数 / --input（含位置参数描述）三处解析点——Git Bash 把 `/sessions 页…` 展开成 `<Git 安装目录>/sessions 页…` 后才传入 CLI、无感写入 QUICKLOG 标题并推送平台列表；命中 stderr 告警（点名 flag+修复指引）不阻断；test/quick-msys-path-sniff.test.mjs 纯函数 7 例 + CLI 冒烟 5 例。"
+    },
+    {
+     "name": "2026-09-06-ir-stage-p3a",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "IR P3a verify 侧接线：gates.js verify 块既有五项检查后追加 reconcileTargetFiles 调用（:677-694，动态 import 同块先例）——missing_declared→rollback 阻断、undeclared/skipped/degraded→WARNING 放行；writeReconcileRunResult 落盘 <runtimeRoot>/verify-runs/<ts>/reconcile-result.json（五状态全落、fail-soft、snake_case 对齐 test-result 先例）；envelope code 四值（reconcile_missing_declared/undeclared_file/skipped/ok）。"
+    },
+    {
+     "name": "2026-09-07-ir-stage-p3b",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "IR P3b gates 接线：verify 块 reconcile 之后追加 checkProbeConsistency 调用（:693-720）——mismatch+error→rollback 阻断、drift/skip 放行；信封 code 四值路由；独立落盘 verify-runs/<ts>/probe-consistency-result.json（snake_case，fail-soft，四状态全落）。"
+    },
+    {
+     "name": "2026-09-07-ir-stage-p3c",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "IR P3c：complete.js 步骤级钩子链（warnMissingUiPrototype 同点位 :283-313）新增 brainstorm「生成规范文件」步模块域核验——errors→exit 1（步骤保持 pending）/warnings 放行/skipped info/fail-open；prompt.js :477-506 brainstorm Step2 _facts.md 注入（{SCAN_FACTS} 占位符+双重门，15KB 截断+fail-soft，plan/execute 零误染）。"
+    },
+    {
+     "name": "2026-09-07-ir-stage-p3d",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "IR P3d：complete-handlers.js handleArchiveConfirmStep :435-459 归档移动前自动生成 delta.md（fail-soft 不阻断，提示手动补）；产物随归档目录保存。"
+    },
+    {
+     "name": "2026-09-08-ir-verify-facts",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "gates verify 收尾次序接线：backfill 先行/verifyStartAt 注入/tests 二次回填/cannot_verify 硬门 rollback；getStageCompletedAt 基准"
+    },
+    {
+     "name": "ql-20260911-017-0c35",
+     "qlPrefix": true,
+     "order": 21,
+     "summary": "变更名日期前缀门禁 CLI 化：shared.js 增 assertDatedChangeName/isDatedChangeName（豁免 default/quick-<8hex>）；run/command.js 净新建门（DB 无行+changes/ 含 archive/ 无目录→非 YYYY-MM-DD-<描述> exit 2 教学式报错；存量与归档旧名不追诉）"
+    },
+    {
+     "name": "2026-09-11-cross-change-decision-guard",
+     "qlPrefix": false,
+     "order": 22,
+     "summary": "语义护栏三件套：① 新增 src/semantic-guard.js（paths 已录 _module-map runtime 段）——collectRecentForeignDelivery（git log 双标记归因：完整变更名/ql-ID，7 天窗封顶 20 文件，currentChange 跳过）/ detectAssertionRewrites（git diff HEAD -U0 删除侧断言 token，暂存后仍见改动 Grill X-001，纯新增 hunk 不算，样例封顶 5/文件）/ renderSemanticGuardBlock（决策段∪交付段，双零空串）/ readSemanticGuardEnabled（fail-open 默认 true）；② quick step1 进场注入 buildQuickSemanticGuardInjection（run/prompt.js：开关 false 首行全停，候选=guard.allowedFiles∪porcelain 脏文件，去重封顶 20，零命中字节一致静默，fail-soft 单行降级）；③ quick --done 断言 WARNING（run/quick-audit.js）——buildSemanticGuardHits（检测∩归因交集，挂 runQuickTestLintGate 返回对象 semanticGuard 可选字段，action/failed 判定与 complete-handlers 调用方零改动）+ printQuickTestLintGate ⚠️ 点名渲染（文件+交付变更+样例行+quicklog --solution 建议，非阻断 D-001@v1）。"
+    },
+    {
+     "name": "ql-20260911-029-2892",
+     "qlPrefix": true,
+     "order": 23,
+     "summary": "紧急包小修：command.js binSelf 提为 resolveBinSelfPath()（fileURLToPath 解 URL + ../bin→../../bin 层级修正）+ knownFlags 补注册 --wait-interactive；complete.js skipStep/waitStep 谓词纳入 blocked（与 completeStep 口径对齐，deps-gate-blocked-invisible 漏同步面）"
+    },
+    {
+     "name": "ql-20260912-001-ca16",
+     "qlPrefix": true,
+     "order": 24,
+     "summary": "autoCheckPlanFromReviews 卡片读取延后到 verdict 可用后（!ok/fail 时卡片值不影响结果，持 tasks 锁期间每 task 省一次 readFileSync）"
+    },
+    {
+     "name": "ql-20260912-003-b696",
+     "qlPrefix": true,
+     "order": 25,
+     "summary": "quick --cancel 去除本地 specBase 重建遮蔽（改用外层平台感知 specBase）+guard 查找走 resolveQuickSessionsDir"
+    },
+    {
+     "name": "ql-20260912-009-06b4",
+     "qlPrefix": true,
+     "order": 26,
+     "summary": "friction-tally record/consume async 化+RMW 持锁（并发丢计数/丢条目收口）"
+    },
+    {
+     "name": "ql-20260914-004-f4c9",
+     "qlPrefix": true,
+     "order": 27,
+     "summary": "quick 单活跃变更自动关联改信号门控（坑 quick-single-change-auto-link，2026-09-14 实证误挂他者空骨架）：resolveQuickLinkedChanges 单候选也跑 quick-recommend 双信号打分，score>0 才自动关联+大声提示+返回 autoLinked 溯源（原无条件 return [activeChanges[0]]；顺带关掉单候选绕过 quick-<hex8> 会话过滤的互挂洞）；command/stage 传链 guard 落 linkedChangesAuto；closeQuickLinkedChanges 对仅被自动关联的变更 skip 归档（机器猜测非协作声明不触发破坏性归档，显式关联僵尸清理 D-002@v1/v2 契约不变）。回归 test/quick-single-change-auto-link.test.mjs 8 用例。"
+    },
+    {
+     "name": "ql-20260914-007-fcb7",
+     "qlPrefix": true,
+     "order": 28,
+     "summary": "default 系统键停物化空目录 + 辅助阶段 default 行亲和（坑 default-empty-dir-materialized + explore-done-change-default-hint，2026-09-14 用户反馈）：①initChange 对 default 同 quick-<hex8> 待遇不再建 changes/default/ 空目录（产物全在 DB，next.js 报「目录为空→清理」误导 + resolveChangeNameAuto 目录计数被搅动）；②目录停建后辅助阶段续跑锚定显式化——command.js !progress 块新增 resolveAuxiliaryDefaultAffinity（default 行有在途非 completed 且 steps>0 的本阶段 → 锚回 default，显式 --change 恒优先），done-like 幻影守卫加 !progress 前置（亲和已确证目标存在不判磁盘物化）；③守卫报错 ③ 补 explore 分支：default 在活跃列表时提示「重试加 --change default」。回归 test/default-no-dir-and-affinity.test.mjs 19 断言。"
+    },
+    {
+     "name": "2026-09-14-knowledge-loop-close",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "📚 命中知识机械注入 + 归类提议/棘轮 + hits.jsonl 遥测"
+    },
+    {
+     "name": "2026-09-16-friction5-hardening",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "门禁快照 copy 面（FR-04/D-002@v1，用户驾驭小结④）：gate-snapshot 新增 parseGateSnapshotCopy（主仓 local.yaml 轻量行扫描，块列表+inline flow 双形态）+ 导出 applyGateSnapshotCopy(cwd, snapshotRoot)——createGateSnapshot 环境目录链接段后调用，逐条规整→拒 ../绝对路径→主仓不存在 warn 跳过→overlay 已覆盖跳过→symlinkSync junction→existsSync 后验（Windows 文件 junction 假成功坑：不抛错但产不可解析重解析点）→回退递归 copy/copyFileSync→再失败 warn 不作废快照；未配置全段空转。run/gates.js probe7 advisory 文案双口径（R5）；verify-probes 回执骨架双形态示例两处（R1）。新增 test/gate-snapshot-copy.test.mjs（5）"
+    },
+    {
+     "name": "ql-20260919-004-cbd8",
+     "qlPrefix": true,
+     "order": 31,
+     "summary": "快照层回归钉（回放 2026-09-18 摩擦#5 收口核验）：createVerifyGateSnapshot native 收养态（meta 缺席、cwd 即 linked worktree）untracked 新文件内容进快照——修复链已在 e47ab3a（ql-20260918-010）resolve 层落地（native 分支 porcelain --untracked-files=all 并入），本钉补快照层端到端守卫（修复前 untracked 不进文件集→overlay 漏拷→快照内 ERR_MODULE_NOT_FOUND 裸崩）；test/verify-gate-snapshot.test.mjs 3→4，实证 tmp 仓 native worktree 复跑通过"
+    },
+    {
+     "name": "ql-20260919-006-120b",
+     "qlPrefix": true,
+     "order": 32,
+     "summary": "quick --input 启动门上移（2026-09-19 实测踩）：原位置在 flag 校验后，但 sessionId 生成/「已建立」公告与 agent-log 平台上报都在其之前——缺 --input 的拒绝路径先宣告「已建立+续用提示」再 exit(2) 留幻影会话观感，且给平台报了永不启动的 agent 日志；上移至 id 生成前（--help/-h 显式豁免保住帮助查询），拒绝路径零输出副作用。test/quick-start-input-hint.test.mjs 13→15 断言（拒绝路径无公告/无日志上报 + --help exit 0 不被拦）"
+    },
+    {
+     "name": "ql-20260920-010-7a19",
+     "qlPrefix": true,
+     "order": 33,
+     "summary": "质量扫描失败签名去重（dedupKey=指纹+known_failures 哈希，入口对账失败未变即跳过重跑，逃生阀 SILLYSPEC_VERIFY_QUALITY_SCAN_RERUN）+伪影分诊编排 applyArtifactTriageRerun（快照失败命中→主树单点对照：过=放行有据/仍挂=真失败拦截）；storeQualityScan 增 dedupKey/usedSnapshot additive 键"
+    },
+    {
+     "name": "2026-09-21-r5-efficiency-batch2",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "M1 指令指纹增量（run/prompt.js：静态段 sha256 指纹+落盘 step-guides+复入短输出，动态段永不缓存；v1 SILLYSPEC_STEP_GUIDE=1 显式开，D-001@v1）+ M2 gate 快照分叉态取 worktree 血统（gate-snapshot.js 仅③态翻转+警告对齐指引，①②态逐字节不动；batch1 假红根治，三态钉 gate-snapshot-lineage + verify-gate-snapshot 端到端复刻，D-002@v2）。"
+    },
+    {
+     "name": "2026-09-21-r5-efficiency-batch3",
+     "qlPrefix": false,
+     "order": 35,
+     "summary": "P2 测试结果记账（test-ledger 三键指纹 fail-closed+verify-test/quick 实测门双消费，账本自排除防自毁键）/ P3 归档就绪度（buildArchiveReadinessReport 纯函数+verify 收尾渲染：面探测+双草拟待确认+老化强提示）/ P4 M1 缺省开（STEP_GUIDE 未设=开，=0 逃生门，测试族迁移）。"
+    },
+    {
+     "name": "2026-09-24-gate-snapshot-lifecycle",
+     "qlPrefix": false,
+     "order": 36,
+     "summary": "门禁快照生命周期根治：账本（create 登记/双清确认后销账，active-gate-snapshots.json 原子写幂等）+ fail-closed 双守卫（isSafeSnapshotRoot 路径 / isSafeLedgerEntry 结构，账本可篡改故删除前必过）+ TTL(24h/env)×pid 三态保守判定 + 下个 create 前 best-effort 自愈回收（空结果零输出）+ createGateSnapshot 显式 runtimeRoot 形参（quick/verify 透传，禁 cwd 猜）+ doctor gate_snapshot_leak 维度（warning 级，阈值 env/24h 单源、零新增参数面）+ cleanupSnapshot 可注入清理体（rmSync 重试+非法 --quiet flag 修正+remove 失败补 prune）；实证根因：旧 cleanup 的 `git worktree remove --quiet` 非法 flag 致 remove 恒失败+rmSync 无重试+被杀无 cleanup，攒出 41 目录+2 prunable；测试 gate-snapshot-lifecycle（24 例含真实临时仓 create→cleanup/崩溃自愈/活跃零误删）+ gate-snapshot-cleanup（故障注入 4 例），均入 test:core。"
+    },
+    {
+     "name": "2026-10-09-verify-reuse-friction",
+     "qlPrefix": false,
+     "order": 37,
+     "summary": "verify 复用链路四修（multi-agent-platform tombstone 72min/13轮取证驱动）：①快照口径死循环断根（D-003@v1）——executeVerifyQualityScan 两复用闸（passed幂等/failed签名去重）移到快照创建后按实际口径 Boolean(snap) 判定，快照慢性失败 false==false 收敛命中（原计划口径恒失配 4 轮纯浪费）；②快照回退高可见（FR-02）——gate-snapshot 新增 reportGateSnapshotFallback（⚠️ 告警块+gate_snapshot_fallback 摩擦事件，null/异常同覆盖；gates.js 与质量扫描两调用点，测试 mock 缺导出防御）；③指纹代码树内容键化（D-002@v1）——新模块 run/code-face-key.js（filterCodePorcelain 迁入+isNonCodePath 单点+computeCodeTreeKey：git ls-tree -r -z 过滤哈希，整树 oid 快路径），green-cache 与质量扫描两指纹 HEAD 分量替换为树键——纯文档提交不击穿、代码提交必击穿；④复用观测落盘（FR-04）——真跑轮 test-result.json 携 fingerprint/reuse_decision，复用命中轮落 verify-runs/reuse-decisions-<change>.jsonl，质量扫描记录携 miss_reason/scope_decision；⑤纯事实门前移（D-004@v1）——required-evidence 与 target_files 对账门移到实测门前并入 R16 聚合（②类声明缺失秒级失败零测试执行；reconcileRuntimeRoot/isStrictCheck 提升补作用域）。新测试 5 文件（本模块面）：reuse-actual-scope / snapshot-fallback-visibility / code-face-key-doc-commit-survival / verify-test-result-reuse-observability / gates-verify-cheap-gates-first（全变更新增 8 个，另 3 个见 core-engine/cli-entry 卡）。"
+    },
+    {
+     "name": "2026-10-12-thin-module-gate-and-feed",
+     "qlPrefix": false,
+     "order": 38,
+     "summary": "轻量变更（默认主流程）收口不产模块文档增量：未登记模块图的交付目录致 FR 蒸馏落伪域 auto-*（静默）、知识图谱模"
+    },
+    {
+     "name": "2026-10-12-cli-friction-signal",
+     "qlPrefix": false,
+     "order": 39,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘·子代理A/B取证）：a) deps 门控阻断首条只有标"
+    },
+    {
+     "name": "2026-10-13-proto-reuse-register",
+     "qlPrefix": false,
+     "order": 40,
+     "summary": "fire-equipment 实证暴露规则缝隙：用户已提供可复跑 HTML 原型时，brainstorm 原型分级无「复"
+    },
+    {
+     "name": "2026-10-13-autocreate-atomic-claim",
+     "qlPrefix": false,
+     "order": 41,
+     "summary": "幽灵变更事故源头竞态（2026-10-13-new-change-e5a27813）：run brainstorm /"
+    },
+    {
+     "name": "2026-10-14-guide-anchor-adopt-proto",
+     "qlPrefix": false,
+     "order": 42,
+     "summary": "sess_fb51d988 实证：CLI 已把含原型分级/真码五要素的完整步骤指引落盘 step-guides（5294"
+    },
+    {
+     "name": "2026-10-14-brainstorm-auto-retire",
+     "qlPrefix": false,
+     "order": 43,
+     "summary": "用户裁决：删除 brainstorm-auto 自动道。排查实证：自动道 Step2 设计产物骨架自审为自由格式（不含原"
+    },
+    {
+     "name": "2026-10-14-timeline-ticktime-anchor-scope",
+     "qlPrefix": false,
+     "order": 44,
+     "summary": "归档时间线烤制透传：bakeArchiveTimeline 读 destDir 侧车 task-ticks.jsonl（parseTickLog）+ resolveCommitAnchors 带 changeName——精确勾选时刻与锚收敛随归档烤制面进 timeline.md"
+    },
+    {
+     "name": "2026-10-14-supersedes-mislink-and-change-display",
+     "qlPrefix": false,
+     "order": 45,
+     "summary": "决策展示面变更名限定接入两处：{DECISION_HITS}（run/prompt.js）与 knowledge-gate 回显（run/complete.js）经 decisionChangeQualifier 渲染「变更 <名>」/「变更未记录」——同号条目（D-001@v1 ×296）展示面即可区分"
+    },
+    {
+     "name": "2026-10-14-decision-id-p2-hardening",
+     "qlPrefix": false,
+     "order": 46,
+     "summary": "complete.js knowledge-gate「已回应不重弹」收紧行级共现（命中 id 与域名/变更名同行——文件级共现时自身同号 id+常见词撞车会静默吞他变更命中）；{DECISION_HITS} 段头补跨变更引用形态指引（变更名#D-xxx@vN）"
+    },
+    {
+     "name": "2026-10-15-pitfall-batch-clearance",
+     "qlPrefix": false,
+     "order": 47,
+     "summary": "消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全"
+    },
+    {
+     "name": "2026-10-15-title-label-skip",
+     "qlPrefix": false,
+     "order": 48,
+     "summary": "标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…"
+    },
+    {
+     "name": "2026-10-15-ui-proto-form-config",
+     "qlPrefix": false,
+     "order": 49,
+     "summary": "四例原型形态偏档（fire-equipment/deploy-release-notes/knowl…"
+    },
+    {
+     "name": "2026-10-15-lint-triage-path-unify",
+     "qlPrefix": false,
+     "order": 50,
+     "summary": "lint 归属降档共享 helper——接通 noAI 质量扫描路径，消同一失败两路径行为分叉"
+    },
+    {
+     "name": "2026-10-15-plan-review-focus",
+     "qlPrefix": false,
+     "order": 51,
+     "summary": "计划盲区清单与比例自检——对照 Superpowers writing-plans 的 Review…"
+    },
+    {
+     "name": "2026-10-15-decision-anchor-backfill",
+     "qlPrefix": false,
+     "order": 52,
+     "summary": "效果评估实证（用户问「新变更图谱为何不关联代码」）：决策↔代码的图谱边唯一来源是条目「锚点：」字段，…"
+    },
+    {
+     "name": "2026-10-15-session-forensics",
+     "qlPrefix": false,
+     "order": 53,
+     "summary": "会话取证命令 sillyspec diagnose——对照 Superpowers diagnosi…"
+    },
+    {
+     "name": "2026-10-16-step-guide-dyn-completeness",
+     "qlPrefix": false,
+     "order": 54,
+     "summary": "复入附录漏收面根治——凡裸 split/join 注入点收编进 dynSegments，评审六值缺失…"
+    },
+    {
+     "name": "2026-10-16-ci-linux-residual-fix",
+     "qlPrefix": false,
+     "order": 55,
+     "summary": "CI test job linux 余项清偿：backlog-batch-a mock consta…"
+    },
+    {
+     "name": "2026-10-16-fix-downstream-tool-defects",
+     "qlPrefix": false,
+     "order": 56,
+     "summary": "修复 2026-10-16 下游跑流程实证的三条工具缺陷（spec 树删除被拉取复活、verify …"
+    },
+    {
+     "name": "2026-10-16-short-change-title",
+     "qlPrefix": false,
+     "order": 57,
+     "summary": "变更标题提炼为 30 字内自然断点短句"
+    },
+    {
+     "name": "2026-10-16-title-range-gate",
+     "qlPrefix": false,
+     "order": 58,
+     "summary": "变更标题强制 10 到 30 字命名"
+    },
+    {
+     "name": "2026-10-17-archive-terminal-sync-strict",
+     "qlPrefix": false,
+     "order": 59,
+     "summary": "归档终态同步强校验——文件树半态显性化"
+    },
+    {
+     "name": "2026-10-17-strict-sync-signal-shape",
+     "qlPrefix": false,
+     "order": 60,
+     "summary": "终态强校验默认路径 signal 形状修复——套娃对象回归钉"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 61,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-19-thin-order-canon",
+     "qlPrefix": false,
+     "order": 62,
+     "summary": "轻量道顺序正典与文案面统一"
+    },
+    {
+     "name": "2026-10-20-gate-snapshot-carried-deps",
+     "qlPrefix": false,
+     "order": 63,
+     "summary": "门禁快照携带他者声明依赖自洽"
+    },
+    {
+     "name": "2026-10-20-proto-provenance-hardline",
+     "qlPrefix": false,
+     "order": 64,
+     "summary": "dsh 会话 sess_a6c2804d 实证（用户裁决：平台仓不应单独做事，一切由工具引导驾驭）：…"
+    },
+    {
+     "name": "2026-10-21-brainstorm-proto-worktree",
+     "qlPrefix": false,
+     "order": 65,
+     "summary": "头脑风暴原型期早进工作树协议"
+    },
+    {
+     "name": "2026-10-21-cli-manifest-since-cache",
+     "qlPrefix": false,
+     "order": 66,
+     "summary": "CLI 清单增量游标消费"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 67,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-verify-reuse-large-repo",
+     "qlPrefix": false,
+     "order": 68,
+     "summary": "verify 实测复用大仓全链失效根治"
+    },
+    {
+     "name": "2026-10-21-deps-batch-runner-flags",
+     "qlPrefix": false,
+     "order": 69,
+     "summary": "deps 批保留运行器尾随 flag（并行恢复）"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 70,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-21-known-failures-unescape",
+     "qlPrefix": false,
+     "order": 71,
+     "summary": "known_failures 三读侧 YAML 反转义对称"
+    },
+    {
+     "name": "2026-10-23-turbo-docs-auto",
+     "qlPrefix": false,
+     "order": 72,
+     "summary": "turbo docs-auto 常设授权档"
+    },
+    {
+     "name": "2026-10-23-push-squash",
+     "qlPrefix": false,
+     "order": 73,
+     "summary": "推送前按变更压扁本地未推送提交"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 74,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-10-23-flow-done-shared-repo-multi-session-frictions",
+     "qlPrefix": false,
+     "order": 75,
+     "summary": "flow done 归档提交未落库守卫与回归锚"
+    },
+    {
+     "name": "2026-10-28-knowledge-hits-cli-push",
+     "qlPrefix": false,
+     "order": 76,
+     "summary": "CLI 直报主通道收尾（用户拍板：本地必写+有平台配置即增量直报）：appendKnowledgeH…"
+    },
+    {
+     "name": "2026-10-28-stages-cycle-root-fix",
+     "qlPrefix": false,
+     "order": 77,
+     "summary": "断 stages 循环引用：run/shared 惰性取注册表"
+    },
+    {
+     "name": "2026-10-29-open-metrics-gate",
+     "qlPrefix": false,
+     "order": 78,
+     "summary": "收口开放指标门与假测试评审判据"
+    },
+    {
+     "name": "2026-10-29-metrics-routes",
+     "qlPrefix": false,
+     "order": 79,
+     "summary": "指标门路由形态：路径集合多语言路由"
+    },
+    {
+     "name": "2026-11-02-knowledge-rank-denoise",
+     "qlPrefix": false,
+     "order": 80,
+     "summary": "知识检索排序与降噪：四类缺陷转绿"
+    },
+    {
+     "name": "2026-11-02-knowledge-fusion",
+     "qlPrefix": false,
+     "order": 81,
+     "summary": "检索融合与消费面 scope 键统一"
+    },
+    {
+     "name": "2026-11-02-knowledge-engine-tail",
+     "qlPrefix": false,
+     "order": 82,
+     "summary": "检索引擎遗留收尾：向量融合与图卫生"
+    },
+    {
+     "name": "2026-11-02-quicklog-inject-retire",
+     "qlPrefix": false,
+     "order": 83,
+     "summary": "quicklog 检索注入面下线"
+    },
+    {
+     "name": "2026-11-02-constraint-mechanize",
+     "qlPrefix": false,
+     "order": 84,
+     "summary": "约束力机制化：规约 00 反例与事故转写字段"
+    },
+    {
+     "name": "2026-11-09-terminal-sync-background",
+     "qlPrefix": false,
+     "order": 85,
+     "summary": "终态同步后台化三态marker补报免卡前台"
+    },
+    {
+     "name": "2026-11-09-archive-landing-visibility",
+     "qlPrefix": false,
+     "order": 86,
+     "summary": "归档落库终态可见性与 doctor 残留检查"
+    },
+    {
+     "name": "2026-11-12-freeze-decision-recall",
+     "qlPrefix": false,
+     "order": 87,
+     "summary": "2026-11-12-freeze-decision-recall"
+    },
+    {
+     "name": "2026-11-14-wait-ask-tool-and-selfcheck-output",
+     "qlPrefix": false,
+     "order": 88,
+     "summary": "等待点询问工具化与方案自检入产物"
+    },
+    {
+     "name": "2026-11-15-change-key-visibility",
+     "qlPrefix": false,
+     "order": 89,
+     "summary": "变更创建时向用户展示完整 key 与名称"
+    },
+    {
+     "name": "2026-11-15-auxiliary-scan-no-stick",
+     "qlPrefix": false,
+     "order": 90,
+     "summary": "辅助阶段 scan/explore 豁免变更吸附路由"
+    },
+    {
+     "name": "2026-11-19-pitfall-trio-closeout",
+     "qlPrefix": false,
+     "order": 91,
+     "summary": "flow done 三坑修复倒推收编：归档自愈与冻结披露"
+    },
+    {
+     "name": "2026-11-21-verify-gate-scope-speed",
+     "qlPrefix": false,
+     "order": 92,
+     "summary": "2026-11-21-verify-gate-scope-speed"
+    },
+    {
+     "name": "2026-11-21-shadow-dispatch-form-respect",
+     "qlPrefix": false,
+     "order": 93,
+     "summary": "免评审形态收口不再自动派影子审查"
+    },
+    {
+     "name": "2026-11-22-recommend-anchor-recorrect",
+     "qlPrefix": false,
+     "order": 94,
+     "summary": "提问推荐带依据锚与中途纠正协议"
+    },
+    {
+     "name": "2026-11-22-include-param-primitives",
+     "qlPrefix": false,
+     "order": 95,
+     "summary": "prompt include 参数化与首批纪律原语抽取"
+    },
+    {
+     "name": "2026-11-23-worktree-fallback-consent",
+     "qlPrefix": false,
+     "order": 96,
+     "summary": "主仓 worktree 降级改显式同意"
+    },
+    {
+     "name": "2026-11-26-verify-skip-switch",
+     "qlPrefix": false,
+     "order": 97,
+     "summary": "验证阶段加跳过开关先止血"
+    },
+    {
+     "name": "2026-11-26-flow-help-flag-shortcircuit",
+     "qlPrefix": false,
+     "order": 98,
+     "summary": "flow 帮助旗标短路不再误立项"
+    },
+    {
+     "name": "2026-11-27-cli-roundtrip-merge",
+     "qlPrefix": false,
+     "order": 99,
+     "summary": "2026-11-27-cli-roundtrip-merge"
+    },
+    {
+     "name": "2026-11-27-changes-dir-platform-default",
+     "qlPrefix": false,
+     "order": 100,
+     "summary": "2026-11-27-changes-dir-platform-default"
+    },
+    {
+     "name": "2026-11-28-spec-sync-push-adaptive-timeout",
+     "qlPrefix": false,
+     "order": 101,
+     "summary": "文件树推送超时改为按块自适应并在失败时二分降级"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 102,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-runtime-cleanup-blacklist",
+     "qlPrefix": false,
+     "order": 103,
+     "summary": "运行时残留清理改黑名单语义"
+    },
+    {
+     "name": "2026-11-30-test-ledger-content-ttl",
+     "qlPrefix": false,
+     "order": 104,
+     "summary": "测试账本改内容指纹并加时效"
+    },
+    {
+     "name": "2026-11-30-prompt-substitute-literal",
+     "qlPrefix": false,
+     "order": 105,
+     "summary": "提示词注入替换改字面量"
+    },
+    {
+     "name": "2026-11-30-auto-done-stage-completed-guard",
+     "qlPrefix": false,
+     "order": 106,
+     "summary": "run auto 收口尊重阶段未完成"
+    },
+    {
+     "name": "2026-11-30-platform-pointer-atomic-write",
+     "qlPrefix": false,
+     "order": 107,
+     "summary": "平台指针三写改原子写"
+    },
+    {
+     "name": "2026-11-30-complete-write-cas",
+     "qlPrefix": false,
+     "order": 108,
+     "summary": "长门写回加版本 CAS 防覆盖"
+    },
+    {
+     "name": "2026-11-30-bgsync-lock-and-watcher-cache",
+     "qlPrefix": false,
+     "order": 109,
+     "summary": "后台同步锁加固与观测缓存"
+    },
+    {
+     "name": "2026-11-30-sync-tails-background",
+     "qlPrefix": false,
+     "order": 110,
+     "summary": "命令入口同步尾巴转后台"
+    },
+    {
+     "name": "2026-11-30-code-face-reverse",
+     "qlPrefix": false,
+     "order": 111,
+     "summary": "代码面判定改反向口径"
+    },
+    {
+     "name": "2026-11-30-runtime-root-passthrough",
+     "qlPrefix": false,
+     "order": 112,
+     "summary": "runtime root 透传补齐"
+    },
+    {
+     "name": "2026-11-30-cli-rejection-matrix",
+     "qlPrefix": false,
+     "order": 113,
+     "summary": "CLI 拒绝矩阵与用法错退出码"
+    },
+    {
+     "name": "2026-11-30-knowledge-write-atomic",
+     "qlPrefix": false,
+     "order": 114,
+     "summary": "知识库写入原子化加锁与条目级幂等"
+    },
+    {
+     "name": "2026-11-30-dead-code-sweep",
+     "qlPrefix": false,
+     "order": 115,
+     "summary": "死码治理切片清理与残留接线移除"
+    },
+    {
+     "name": "2026-11-30-scan-codegraph-chunk",
+     "qlPrefix": false,
+     "order": 116,
+     "summary": "codegraph 受影响测试参数分块"
+    },
+    {
+     "name": "2026-11-30-facade-hint-cache",
+     "qlPrefix": false,
+     "order": 117,
+     "summary": "facade 探测四重循环集合化"
+    },
+    {
+     "name": "2026-11-30-scan-perproject-expand-retire",
+     "qlPrefix": false,
+     "order": 118,
+     "summary": "删除 scan 阶段步骤展开死代码"
+    },
+    {
+     "name": "2026-11-30-scan-postcheck-hardening",
+     "qlPrefix": false,
+     "order": 119,
+     "summary": "收紧 scan postcheck 并同步文档"
+    },
+    {
+     "name": "2026-11-30-archive-commit-untracked-selfadd",
+     "qlPrefix": false,
+     "order": 120,
+     "summary": "归档提交命令自包含未跟踪文件 add"
+    },
+    {
+     "name": "2026-11-30-scan-p2-cleanup",
+     "qlPrefix": false,
+     "order": 121,
+     "summary": "清理 scan 阶段剩余死检查与口径漂移"
+    },
+    {
+     "name": "2026-11-30-scan-toolchain-fixes",
+     "qlPrefix": false,
+     "order": 122,
+     "summary": "修复 scan 工具链三处摩擦"
+    },
+    {
+     "name": "2026-11-30-archive-docs-add-precise",
+     "qlPrefix": false,
+     "order": 123,
+     "summary": "归档收尾 docs 暂存改精确清单"
+    },
+    {
+     "name": "2026-11-30-archive-impact-table-warning",
+     "qlPrefix": false,
+     "order": 124,
+     "summary": "归档 module-impact 表缺失告警"
+    },
+    {
+     "name": "2026-11-30-failsoft-undef-fixes",
+     "qlPrefix": false,
+     "order": 125,
+     "summary": "修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…"
+    },
+    {
+     "name": "2026-12-01-knowledge-backflow-guard",
+     "qlPrefix": false,
+     "order": 126,
+     "summary": "查堵知识库跨仓污染回潮通道；2026-12-01-knowledge-decontam 已清 .si…"
+    },
+    {
+     "name": "2026-12-01-flow-done-archive-landing-semantics",
+     "qlPrefix": false,
+     "order": 127,
+     "summary": "修正 flow done 归档未落库的假成功输出"
+    },
+    {
+     "name": "2026-12-01-archive-epilogue-doctracking",
+     "qlPrefix": false,
+     "order": 128,
+     "summary": "归档收尾提示按 doc_tracking 实态分支输出；动机：platform 模式（缺省）下 ar…"
+    },
+    {
+     "name": "2026-12-02-knowledge-graph-cache-no-ttl",
+     "qlPrefix": false,
+     "order": 129,
+     "summary": "知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA…"
+    },
+    {
+     "name": "2026-12-03-closeout-guidance-polish",
+     "qlPrefix": false,
+     "order": 130,
+     "summary": "收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp…"
+    }
+   ]
+  },
+  {
+   "module": "setup",
+   "entries": [
+    {
+     "name": "2026-08-23-adopt-harness-practices",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "config-schema（local.yaml 单一数据源）：test_strategy 枚举扩 skip / evidence-auto（D-005@v2——skip=真跳过留审计痕迹、evidence-auto=按 module-impact 影响面推荐组合，full/module 语义不变）；新增 live 键 decisions.behind_threshold（决策 behind 复核阈值，缺省 10，reader=readDecisionRulesConfig/src/docs-check.js）；renderExample 落盘段与示例注释同步扩；config-schema 既有测试适配。"
+    },
+    {
+     "name": "2026-09-11-cross-change-decision-guard",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "config-schema 增 semantic_guard 段（enabled：boolean optional live，默认 true，fail-open——缺键/读取异常恒 true 不拦门禁）；readers 登记引 readSemanticGuardEnabled（src/semantic-guard.js）；renderExample yaml 块同步（friction_hint 同款形态，live 键 example 防漂耦合测试覆盖）。"
+    },
+    {
+     "name": "ql-20260911-029-2892",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "紧急包小修：parseMakefileTestCommand 重写为行扫描——行内 prereq 按 make 语义回退 make test、新增 ; 同行配方、排除 test := 变量、配方边界=下一非缩进行（旧正则 \\s* 吞换行可取错命令致门禁假通过）"
+    },
+    {
+     "name": "ql-20260912-004-afa2",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "registerRepoInLocalYaml async 化+RMW 持 .local.yaml.lock（并发 register 丢条目收口）"
+    },
+    {
+     "name": "2026-09-16-friction5-hardening",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "config-schema 登记 gate_snapshot 段（FR-04/D-002@v1）：live 键 gate_snapshot.copy（array of string，optional，reader=createGateSnapshot）——门禁隔离快照的生成物/额外路径 copy 面，HEAD 快照缺 gitignored 生成物致 lint/test 环境性假败的声明式补齐通道；renderExample 示例段同步（含 ⚠️ junction 活链接写穿透警告），防漂耦合测试覆盖。未配置/空清单全段空转零行为变化。"
+    },
+    {
+     "name": "ql-20260920-010-7a19",
+     "qlPrefix": true,
+     "order": 6,
+     "summary": "config-schema test_strategy desc 缺省语义更新（配 modules → 缺省 module，v3.29.3 起；未配 → 全量）；纯 note 无新键"
+    },
+    {
+     "name": "2026-10-12-review-probe-injection",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "dogfood 实证驱动（fire-equipment 会话复盘）：三个生产缺陷（dva 双注册、MyBatis 别名冲"
+    },
+    {
+     "name": "2026-10-14-prestage-consent-gate",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "选道双峰问题：659 个归档变更中「头脑风暴预段+轻量收编」中道仅 3 例（1.4%），其余全轻量或完整五阶段。诊断（本"
+    },
+    {
+     "name": "2026-10-14-thin-turbo-mode",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "轻量变更"
+    },
+    {
+     "name": "2026-10-14-tdd-scope-guidance",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "agents-instruction 模板规则 3 加「测试按层适用」尾注（AGENTS.md/CLAUDE.md 仓实例同步）；assets/command-cards/flow.md「直接干活」行加按层限定。"
+    },
+    {
+     "name": "2026-10-14-release-3-32-9",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "发布 sillyspec@3.32.9：收编上一归档变更留痕的并行会话在途件 templates/agents-inst"
+    },
+    {
+     "name": "2026-10-15-title-label-skip",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…"
+    },
+    {
+     "name": "2026-10-15-vector-switch-discoverability",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "效果评估清偿批 B1 收尾缺口（用户问出）：向量开关 knowledge.vector_search…"
+    },
+    {
+     "name": "2026-10-15-vector-capability-autodetect",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "用户设计裁决：向量开关放每仓 local.yaml 不是终态——端点部署本身就是开关，客户端应自动探…"
+    },
+    {
+     "name": "2026-10-16-title-range-gate",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "变更标题强制 10 到 30 字命名"
+    },
+    {
+     "name": "2026-10-19-init-drop-gemini-opencode",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "init 移除 gemini/opencode 工具支持"
+    },
+    {
+     "name": "2026-10-19-thin-order-canon",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "轻量道顺序正典与文案面统一"
+    },
+    {
+     "name": "2026-10-20-scoped-verify-policy",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "用户裁决（工具侧钉口径，不靠 agent 自觉）：每变更收口手跑全量测试是重复保险费（实测 3.5-…"
+    },
+    {
+     "name": "2026-10-21-lint-to-prepush",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "收口 lint 移交 pre-push/CI 门"
+    },
+    {
+     "name": "2026-10-23-config-validate-skill",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "config validate 与配置引导技能"
+    },
+    {
+     "name": "2026-10-23-schema-registration-debt",
+     "qlPrefix": false,
+     "order": 21,
+     "summary": "schema 补登三键（平台仓 dogfood 欠账）"
+    },
+    {
+     "name": "2026-10-23-py-runner-flags",
+     "qlPrefix": false,
+     "order": 22,
+     "summary": "py 推断运行器尾随 flag 键"
+    },
+    {
+     "name": "2026-10-23-runner-flags-generic",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "runner_flags 通用化与依赖面档位"
+    },
+    {
+     "name": "2026-10-23-knowledge-scope-discoverability",
+     "qlPrefix": false,
+     "order": 24,
+     "summary": "知识作用域发现面三处引导"
+    },
+    {
+     "name": "2026-10-23-push-squash",
+     "qlPrefix": false,
+     "order": 25,
+     "summary": "推送前按变更压扁本地未推送提交"
+    },
+    {
+     "name": "2026-10-28-shadow-checkpoint",
+     "qlPrefix": false,
+     "order": 26,
+     "summary": "任务勾选即影子存档，随时读档回滚"
+    },
+    {
+     "name": "2026-10-29-open-metrics-gate",
+     "qlPrefix": false,
+     "order": 27,
+     "summary": "收口开放指标门与假测试评审判据"
+    },
+    {
+     "name": "2026-10-29-metrics-routes",
+     "qlPrefix": false,
+     "order": 28,
+     "summary": "指标门路由形态：路径集合多语言路由"
+    },
+    {
+     "name": "2026-11-04-question-typing-subagent-guard",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "提问分型与子代理豁免两处提示词修正"
+    },
+    {
+     "name": "2026-11-08-flow-askuser-confirm",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "轻量变更确认环节改用工具问询"
+    },
+    {
+     "name": "2026-11-21-verify-gate-scope-speed",
+     "qlPrefix": false,
+     "order": 31,
+     "summary": "2026-11-21-verify-gate-scope-speed"
+    },
+    {
+     "name": "2026-11-22-include-param-primitives",
+     "qlPrefix": false,
+     "order": 32,
+     "summary": "prompt include 参数化与首批纪律原语抽取"
+    },
+    {
+     "name": "2026-11-23-worktree-fallback-consent",
+     "qlPrefix": false,
+     "order": 33,
+     "summary": "主仓 worktree 降级改显式同意"
+    },
+    {
+     "name": "2026-11-26-verify-skip-switch",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "验证阶段加跳过开关先止血"
+    },
+    {
+     "name": "2026-11-27-changes-dir-platform-default",
+     "qlPrefix": false,
+     "order": 35,
+     "summary": "2026-11-27-changes-dir-platform-default"
+    },
+    {
+     "name": "2026-11-29-init-ignore-cred-bak",
+     "qlPrefix": false,
+     "order": 36,
+     "summary": "sillyspec init 项目忽略面补凭据备份"
+    },
+    {
+     "name": "2026-11-29-verify-retire-template-cards",
+     "qlPrefix": false,
+     "order": 37,
+     "summary": "verify 退役补遗，init 模板与命令卡收敛四阶段"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 38,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-29-verify-deadcode-cleanup",
+     "qlPrefix": false,
+     "order": 39,
+     "summary": "清理 verify 退役死码：删死函数与死模板"
+    },
+    {
+     "name": "2026-11-30-runtime-cleanup-blacklist",
+     "qlPrefix": false,
+     "order": 40,
+     "summary": "运行时残留清理改黑名单语义"
+    },
+    {
+     "name": "2026-11-30-setup-mcp-config-guard",
+     "qlPrefix": false,
+     "order": 41,
+     "summary": "setup 保护既有 MCP 配置"
+    },
+    {
+     "name": "2026-11-30-scan-perproject-expand-retire",
+     "qlPrefix": false,
+     "order": 42,
+     "summary": "删除 scan 阶段步骤展开死代码"
+    }
+   ]
+  },
+  {
+   "module": "sillyhub-mcp",
+   "entries": [
+    {
+     "name": "2026-08-07-sillyhub-mcp-dispatch",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "新建 SillyHubMcpClient（MCP streamable HTTP best-effort，5 方法）。被 dispatch/probe.js 消费 probeDaemon。无配置降级零回归。"
+    },
+    {
+     "name": "2026-08-10-local-yaml-generation",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "凭据读源迁移 env→local.yaml mcp 段（+ env fallback 保零回归）：新增 config.js readMcpConfig 共享 helper；client 构造加 cwd 参数经 readMcpConfig 读 mcp 段。probe/execute 改读源。"
+    },
+    {
+     "name": "ql-20260819-012-66fc",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "client.js 构造函数删除冗余 _token 赋值"
+    },
+    {
+     "name": "ql-20260819-014-0082",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "_initialize 成功后补发 notifications/initialized（MCP 2025-11-25 协议要求；FastMCP 实测不强制，best-effort 失败仅 warn 不阻断），防未来 server 强校验拒掉所有 tools/call"
+    },
+    {
+     "name": "ql-20260910-005-fb40",
+     "qlPrefix": true,
+     "order": 5,
+     "summary": "平台侧 MCP 修复（22cdf89d1）三遗留消费侧落地：① dispatchWorker 解析补 id（平台实返 {id,…}，旧解析恒 null）；② connect 经 mcp-tokens API 成对签发 gateway_url+token 覆盖写 mcp 段（scope=read+dispatch，失败降级旧口径）；③ probeSillyHub 接 get_daemon_status daemon 在线层（false→daemon-offline 不缓存，null fail-open）+ cwd 注入参数（修 dev 仓自身连平台时 no-config 测试环境泄漏）。新增 test/sillyhub-mcp-platform-fixes.test.mjs（4 组）；活体冒烟：远端 available:true + 旧 token daemonOnline:null。"
+    },
+    {
+     "name": "ql-20260912-002-57c4",
+     "qlPrefix": true,
+     "order": 6,
+     "summary": "runCli 子进程超时兜底（默认 300s env 可调）+kill+isError envelope+输出 8MB 封顶；清 callTool 死代码"
+    },
+    {
+     "name": "ql-20260912-009-06b4",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "exit 2（EXIT_UNKNOWN 合法 envelope）不再标 isError（诊断 text 不被 host 吞）"
+    },
+    {
+     "name": "2026-10-13-sync-ledger-tombstone",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "幽灵变更事故（2026-10-13-new-change-e5a27813，multi-agent-platform 仓"
+    },
+    {
+     "name": "2026-10-14-tdd-scope-guidance",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "worker_prompt 铁律第 1 条 TDD 措辞带按层限定（纯逻辑严格先行/行为契约断用户所见/样式与纯配置不写，判据见「测试用例设计」）。"
+    },
+    {
+     "name": "2026-10-15-pitfall-batch-clearance",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全"
+    },
+    {
+     "name": "2026-10-16-fix-downstream-tool-defects",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "修复 2026-10-16 下游跑流程实证的三条工具缺陷（spec 树删除被拉取复活、verify …"
+    },
+    {
+     "name": "2026-10-17-archive-terminal-sync-strict",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "归档终态同步强校验——文件树半态显性化"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-21-review-dispatch-answer-salvage",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "修独立评审回收链：answer 原文兜底"
+    },
+    {
+     "name": "2026-11-28-spec-downstream-write-arbitration",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "spec 树下行覆盖加本地优先仲裁"
+    },
+    {
+     "name": "2026-11-30-sync-localdirty-null-base",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "pull 脏度谓词兼容无同步基线"
+    },
+    {
+     "name": "2026-11-13-review-dispatch-origin-session",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "审查派发带会话锚点，平台会话页可见进度"
+    },
+    {
+     "name": "2026-12-10-archive-dir-tombstone-fallback",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "归档变更台账缺失时按归档目录补推终态；平台状态卡 draft 的根因之一：已归档变更若 DB 行被清…"
+    }
+   ]
+  },
+  {
+   "module": "stages",
+   "entries": [
+    {
+     "name": "ql-20260604-001-7a4c",
+     "qlPrefix": true,
+     "order": 1,
+     "summary": "对齐 file-lifecycle 文档与阶段实现，修复 brainstorm 步骤丢失和 archive confirm 生命周期。"
+    },
+    {
+     "name": "ql-20260617-003-c3d9",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "收紧 Grill 流程语义，合并需求澄清 pass，并增强决策 ID/record 解析。"
+    },
+    {
+     "name": "ql-20260617-004-a91f",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "缺 priority 的 unresolved/blocking decision 按 P1 阻断，并补充 parser 回归测试。"
+    },
+    {
+     "name": "ql-20260803-002-eff0",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "archive step3 sync-module-docs 加 requiresWait，--continue 确认后回到本步由 agent 写模块卡片（修 verify-archive-flow-pitfalls 坑4）。"
+    },
+    {
+     "name": "ql-20260804-003-e439",
+     "qlPrefix": true,
+     "order": 5,
+     "summary": "plan-postcheck 加 title_zh 完整性硬校验（prompt-control-debt plan-b：防子代理为压 20~40 行静默丢 frontmatter 字段）。"
+    },
+    {
+     "name": "ql-20260806-001-3e12",
+     "qlPrefix": true,
+     "order": 6,
+     "summary": "工具驾驭复盘 3 条反馈：brainstorm §6 文件变更清单加「字段数据流标注」引导（新增字段须交代 producer→consumer + 每跳归一化点）；plan related_tests 判据由「源文件是否共享」改为「既有测试断言是否失效」（覆盖 UI 文案/常量/签名等单文件场景）；stage-review review.json missing 加 .sillyspec 拼写变体检测提示（新增 src/spec-dir-typo.js）。"
+    },
+    {
+     "name": "ql-20260806-002-c4dd",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "工具驾驭复盘第二批 exec-e/f：execute.js buildWavePrompt 调度要求 item4 + acceptanceSteps「运行测试」步加「既跑 lint check 也跑 formatter（ruff format/prettier --write）」引导（只 check 不 format 会留到 commit 被 pre-commit hook 拦）；「确认 worktree 路径」步加工具链预告（先 --version 确认，缺则 uv tool install/uv sync）。"
+    },
+    {
+     "name": "ql-20260807-002-cc15",
+     "qlPrefix": true,
+     "order": 8,
+     "summary": "修复 sss.md 报告的 4 个 P0 提示词/源码一致性缺陷：verify 探针5/6 把 advisory 误写成硬门控→措辞降级为 advisory（verify-probes.md+verify.js，源码本就 advisory 不硬阻断）；review-tier 示例 ≤5→≤3（docs/prompt 5 处说明段，源码阈值=3）；archive step2 删跑不通的伪 workflow 命令；doctor step0 删悬空 else/fi；同步 docs/prompt 镜像 + 重跑 _extract。"
+    },
+    {
+     "name": "ql-20260809-005-491b",
+     "qlPrefix": true,
+     "order": 9,
+     "summary": "brainstorm「生成规范文件」step 的 proposal/requirements/tasks 模板顶部内联 author/created_at frontmatter 块（tasks 补骨架模板插到 decisions 前），消除 agent 照抄 H1 标题漏写元数据；末尾注把\"第一行标题\"改为\"标题（frontmatter 在前）\"并文件列表补 tasks；同步 docs/prompt/brainstorm.md 镜像（重跑 _extract + 正则逐字替换 step8 块）。"
+    },
+    {
+     "name": "ql-20260812-006-d70c",
+     "qlPrefix": true,
+     "order": 10,
+     "summary": "execute.js buildWavePrompt「子代理 prompt 要点」加第 5 项「测试用例设计」复制引导 + `{{include: testcase-design}}`（task 含测试代码时调度者整段复制进子代理 prompt）；单一源 templates/prompts/testcase-design.md 6 条检查（覆盖/断言/行为vs实现/契约回归/时间敏感分支/隔离确定性），复用 P2.2.3 include 机制防三处手抄漂移；同步 docs/prompt 重提取 + README include 表。"
+    },
+    {
+     "name": "ql-20260812-009-dcb9",
+     "qlPrefix": true,
+     "order": 11,
+     "summary": "verify 探针 3 加第 5 点「断言有效性抽查」（advisory persuasion 非硬门，同 full-a 集成盲区提示先例）：对核心测试抽查 ① 真实断言非空断言/getter setter ② 边界异常覆盖 ③ 测行为不测实现，与 execute testcase-design.md 6 条闭环；verify.js verify-result.md「探针结果」模板「测试覆盖」行改「测试覆盖（含断言有效性抽查）」；同步 docs/prompt 重提取 + verify.md 模板行；新增回归测试 verify-probes-assertion-quality.test.mjs 8 断言。"
+    },
+    {
+     "name": "ql-20260812-010-a950",
+     "qlPrefix": true,
+     "order": 12,
+     "summary": "quick.js step2「实现并验证」操作 3 加\"写测试时按下方「测试用例设计」检查\" + 注入 `{{include: testcase-design}}`（复用单一源、模板自带标题；quick 静态 stage 无子代理派发，include 直接在 step prompt 解析）——quick 档位（≤3 文件小改动）测试质量与 execute/verify 同闭环；同步 docs/prompt 重提取 + quick.md step2 镜像 + include 注记；新增回归测试 quick-testcase-design-include.test.mjs 8 断言。"
+    },
+    {
+     "name": "ql-20260814-006-9a30",
+     "qlPrefix": true,
+     "order": 13,
+     "summary": "review-tier tier 判定权归 plan_level（tier-plan-level 改造）：classifyReviewTier 改为确定性映射 none/light→self、full→independent，无 plan_level 阶段（brainstorm）才退文件数启发式（≤3 self）——此前 light+>3 文件被文件数强制 independent，agent 的 plan_level 自主判定被 CLI 第二套标准推翻且不透明（实证 agent 判 light 自审通过、完成时被 7 文件强制 independent review.json）。"
+    },
+    {
+     "name": "ql-20260814-007-b94b",
+     "qlPrefix": true,
+     "order": 14,
+     "summary": "brainstorm/brainstorm-auto 开放回答型 wait 步骤声明 waitFreeAnswer: true（「对话式探索与需求澄清」澄清追问），豁免 wait 选项单选强制（wait-choice-enforcement，complete.js enforceWaitChoice）——封闭单选 wait 的 --answer 必须命中 waitOptions，开放型为自由文本。**〔2026-08-16 移除〕**单选强制整道移除后 waitFreeAnswer 标记随之删除（豁免语义不再存在），wait 步骤 --answer 统一接受任意非空文本；waitOptions 保留仅作展示。"
+    },
+    {
+     "name": "ql-20260815-021-9886",
+     "qlPrefix": true,
+     "order": 15,
+     "summary": "坑6 修复：parseAllowedPaths/parseDependsOn 块正则 `[ \\t]*` 化（原 `\\s*\\n` 贪婪吃换行，标准 YAML 顶格块列表 `allowed_paths:\\n- a.js` 永远失配被静默判缺字段）+ 解析器入口统一 CRLF→LF（保护 worktree-apply/task-review 原生 readFileSync 调用方）+ allowed_paths 剥成对反引号；executePlanPostcheck 六检查改聚合输出（全部跑完一轮列出全部失败类，原失败一个抛一个）；stage-contract entry-point-wiring 复用 parseAllowedPaths 消同源漂移。"
+    },
+    {
+     "name": "ql-20260816-008-c809",
+     "qlPrefix": true,
+     "order": 16,
+     "summary": "quick.js step3 prompt 删「QUICKLOG 在 .sillyspec/（gitignore）」错句——QUICKLOG 实际 git 跟踪（.sillyspec/quicklog/，--done 后需提交），改「.sillyspec/quicklog/（git 跟踪，--done 后需提交）」；同步 docs/prompt/quick.md 镜像（self-audit-2026-08-16 D21d）。"
+    },
+    {
+     "name": "ql-20260816-011-a79a",
+     "qlPrefix": true,
+     "order": 17,
+     "summary": "D 组 plan 系（self-audit D15/D19/D21b/D21c/D21）：plan step3 module-impact 生成段补「更新结果」表骨架（与 gates 死信门控同格式，agent 不再从 gate 报错反推格式）；主 agent TaskCard 验收清单改硬校验 9 字段/规范约定 5 字段分组（三份清单同源）；plan_level 落盘 plan.md frontmatter 持久锚点（治跨步对话记忆失忆）；taskcard-rules.md 补 title/title_zh 双语同义说明（治两字段逐字节相同的仪式化）；清 generate_blueprints 代号与 archive 维护注释。"
+    },
+    {
+     "name": "ql-20260816-012-a975",
+     "qlPrefix": true,
+     "order": 18,
+     "summary": "D 组 verify 系（self-audit D16/D17/D21）：任务蓝图验收改对照 TaskCard frontmatter acceptance 列表逐条核验（原「checkbox 勾选」与 TaskCard 协议矛盾，产物正文无 checkbox）；verify-result Runtime Evidence 模板通用化（去 sillyhub 专有词，改按实际触碰组件填写，治模板教堆关键词过字面 gate 的自我拆台）；verify-probes.md 端点对账示例改通用占位；清旧 prompt 迁移史注释。"
+    },
+    {
+     "name": "ql-20260816-013-00e8",
+     "qlPrefix": true,
+     "order": 19,
+     "summary": "D 组 scan/execute/brainstorm 系（self-audit D18/D21）：scan.js:141 node -e import 内部源码命令改 sillyspec workflow check scan-docs --project 子命令 + execute.js:326 改 sillyspec worktree meta（consumer 项目不再 ERR_MODULE_NOT_FOUND，同功能 CLI 子命令已存在）；brainstorm.js step8/scan.js Step11 检查项9 数字 step 引用改 step name（P6.4 裁决漏网）。同步 _extracted + 三镜像。"
+    },
+    {
+     "name": "ql-20260816-014-4a60",
+     "qlPrefix": true,
+     "order": 20,
+     "summary": "D20 execute 指令强度收敛（纯减法）：去 5 处装饰性「（必须严格遵守）/（必须执行，不可跳过）」标题缀 + 收敛 Wave 步「必须并行+禁止串行等待」双强度为单一必须（必须 19→14、必须严格遵守 4→0）；保留全部承重 enforcement（并行/前台/Wave 字面/ID/编译纪律/lint+format）；同步 _extracted + execute.md 镜像 + 派发测试断言（旧标题字面）。"
+    },
+    {
+     "name": "2026-08-17-quick-close-linked-changes",
+     "qlPrefix": false,
+     "order": 21,
+     "summary": "quick.js step3 prompt「收尾推荐顺序」第 2 步补自动归档说明：--linked-changes 关联的真实变更 tasks.md 全勾选时 CLI 自动归档到 changes/archive/，无需再跑完整 archive 阶段；同步 file-lifecycle.md / quick.md 镜像 / sillyspec-quick SKILL.md。"
+    },
+    {
+     "name": "ql-20260817-005-4369",
+     "qlPrefix": true,
+     "order": 22,
+     "summary": "execute.js buildWavePrompt「子代理 prompt 要点」新增第 6 项「增量落盘与中断接手指引」（429/API 配额/会话中断时输出已完成清单，主代理按磁盘产物接手）和第 7 项「任务边界铁律」（严格只实现本 task allowed_paths、design 指定接入位置逐字遵守、禁止顺手实现其他 task）；同步 docs/prompt/execute.md 镜像 + execute-dispatch-integration 断言。"
+    },
+    {
+     "name": "2026-08-17-execute-batch-dispatch",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "execute batch 调度：buildWavePrompt 可选 batch（三条件≤3，只合并实现不合并审查）。"
+    },
+    {
+     "name": "ql-20260818-006-b5ae",
+     "qlPrefix": true,
+     "order": 24,
+     "summary": "quick.js step1 prompt 补「🧭 文件预声明（多 agent 并发仓库推荐）」段：--done 审计按时间窗 diff 归属、并行会话窗口文件会混入文件行，建议启动即 --files 声明（声明即归属，配套 auditQuickCompletion attributedFiles 归属切分）；同步 _extracted + quick.md 镜像 + sillyspec-quick SKILL.md --files 表行。"
+    },
+    {
+     "name": "ql-20260819-003-9d6f",
+     "qlPrefix": true,
+     "order": 25,
+     "summary": "brainstorm.js「分段展示设计」step HTML 原型生成节删三条低保真指引（关键布局结构/不需完整功能/ASCII 线框风格），改高保真两条：布局/组件/交互按真实效果呈现供 execute 直接对照复用 + 优先复用项目现有技术栈/组件库/设计 token（先查 scan 文档）；与 execute.js 原型引用注入（照原型实现不重新发明）闭环；同步 _extracted + brainstorm.md 镜像。"
+    },
+    {
+     "name": "ql-20260819-004-ce90",
+     "qlPrefix": true,
+     "order": 26,
+     "summary": "quick 轻量归档阶段闸（防误归档中途变更）：closeQuickLinkedChanges 原判定只看 tasks.md 全勾选——execute 完成后 tasks.md 必然全勾而 verify 未跑，穿插 quick 关联即被绕过 verify/archive 校验归档注销；新增 ProgressManager.getChangeStage（change-registry+facade 转发，读失败抛给上层 fail-closed），归档前查 current_stage，仅无 DB 记录或停在 scan/brainstorm（d192f89 原始 small 逃生通道场景）放行，plan/execute/verify/archive 一律 skip 提示走原流程；quick.js step3 prompt + quick.md 镜像 + SKILL.md + file-lifecycle.md 同步；test/quick-close-linked-changes.test.mjs 补 6 场景 + 新增 progress-get-change-stage.test.mjs。"
+    },
+    {
+     "name": "2026-09-06-ir-stage-p3a",
+     "qlPrefix": false,
+     "order": 27,
+     "summary": "IR P3a plan 侧：plan.js 两步（生成分级计划/生成 TaskCard）prompt 注入 target_files 填写指引（正反例+与 allowed_paths 语义区分）；plan-postcheck 新增第 7 项检查 validateTargetFiles（parseTargetFiles 严格解析拒 glob/前缀/引号/绝对路径/UNC、幻觉路径 ERROR、缺失每变更汇总一条 WARNING、design 清单与 allowed_paths 双交叉、跨仓卡剔除）+ 聚合 failures[] 接入（检查 1f）；流程产物过滤硬编码同口径（worktree-apply→plan-postcheck 既有依赖边反向 import 成环，见 knowledge）。"
+    },
+    {
+     "name": "2026-09-07-ir-stage-p3b",
+     "qlPrefix": false,
+     "order": 28,
+     "summary": "IR P3b：verify.js Step7 prompt 增两条纪律（预填探针段禁篡改——gate 重跑对比正文不符即拦；verify-facts.json 机器底稿禁手改）。"
+    },
+    {
+     "name": "2026-09-07-ir-stage-p3c",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "IR P3c：brainstorm.js 模块域指引补 NEW:写法（冒号后不加空格，核验豁免+落地后补录）；Step6 操作 2 卸责 design-init（骨架预填决策追踪表，手写路径保留）。"
+    },
+    {
+     "name": "2026-09-08-ir-verify-facts",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "verify.js step2/step7 槽位指引（证据账硬门口径 + 回执四字段）+ docs/prompt 镜像"
+    },
+    {
+     "name": "2026-09-09-plan-derived",
+     "qlPrefix": false,
+     "order": 31,
+     "summary": "Wave 违规自动修复（提案-验证-落盘）+ 合法串行静默 + plan_level 复核 warn；plan.js 审查清单补说明"
+    },
+    {
+     "name": "2026-09-09-doctor-noai",
+     "qlPrefix": false,
+     "order": 32,
+     "summary": "doctor 阶段折叠 6→3 步（noAI 诊断步/修复决策/汇总）+ 移出 READONLY 常量"
+    },
+    {
+     "name": "ql-20260911-017-0c35",
+     "qlPrefix": true,
+     "order": 33,
+     "summary": "brainstorm step6 变更名规则三处标注「CLI 已强制：不合规 exit 2」（prompt 约束升级为硬门提示）"
+    },
+    {
+     "name": "ql-20260912-002-57c4",
+     "qlPrefix": true,
+     "order": 34,
+     "summary": "verifyReviewGitEvidence 主仓 WIP 并入前剔除他者声明文件（复用 splitOwnVsForeignDiffFiles，opts 第参向后兼容）——共享仓他者 WIP 不再使 emptyDiff 伪造检测永不触发"
+    },
+    {
+     "name": "ql-20260912-003-b696",
+     "qlPrefix": true,
+     "order": 35,
+     "summary": "stage-review 四处裸写改 writeAtomicSync（崩溃不留半截 review.json）+verify-postcheck bare 值引号容忍（Windows cd \"...\" 命令不再静默 skip test 硬门）"
+    },
+    {
+     "name": "ql-20260912-004-afa2",
+     "qlPrefix": true,
+     "order": 36,
+     "summary": "parseFlowValue bare 逗号终止改键形态判别（pytest -k a,b 不截断）；known_failures 流式贪婪捕获（嵌套 ] 不清空，docs-check 复刻同口径）"
+    },
+    {
+     "name": "2026-09-14-knowledge-loop-close",
+     "qlPrefix": false,
+     "order": 37,
+     "summary": "knowledge classify/stats 子命令（动态 import）+ quick/execute prompt 知识注入段"
+    },
+    {
+     "name": "2026-09-16-friction5-hardening",
+     "qlPrefix": false,
+     "order": 38,
+     "summary": "plan-postcheck 顶层重复键硬检测（FR-02/D-004@v1）：新导出 detectDuplicateTopKeys(fmText) 纯函数（^key: 顶格锚定+CRLF 归一+1-based 行号，块列表/缩进子键/goal 折叠块天然不误报）；validatePlanFeasibility 每卡在必要字段检查前接线，重复键 error 阻断（文案含键名/次数/行号/「保留正确一处删其余」指引）——根治骨架反填 depends_on 后 agent 重复手填时 js-yaml throw 被四处 catch 静默吞字段（repo=null/契约空/命令不校验/best-effort 跳过）的入口失真。新增 test/taskcard-duplicate-key.test.mjs（4）；stages/verify.js 回执槽说明同步双形态（R1 文案面）"
+    },
+    {
+     "name": "ql-20260917-001-7cd6",
+     "qlPrefix": true,
+     "order": 39,
+     "summary": "execute 歧义裁决权限声明（Superpowers v6.3 recorded rulings 采纳⑤剩余）：「确认执行范围」步新增「歧义裁决权限」段——非破坏性歧义（可逆/局部/不越 allowed_paths/不推翻 D-xxx）主代理自行裁决+落盘主仓 decisions.md 新条目（## D-xxx@v1: 接续编号，正文=歧义/选择/理由/影响 task）+Wave 完成披露「执行期裁决 N 条」供 review/verify 对账；破坏性/不可逆（删数据/重写他人模块/改共享配置或门禁/跳过测试/扩边界/推翻决策/跨仓）--wait 停人；拿不准按破坏性（fail-closed）；重复歧义引用既有条目。buildWavePrompt 加紧凑回呼（子代理报告冲突回主代理裁决、子代理不自行记 decisions）。新增 test/execute-ambiguity-ruling.test.mjs（15 断言）；docs/prompt/execute.md 镜像同步；docs check --fix 顺带重锚 architecture-4a/platform-interface-map/prompt-control-debt 三文档 execute.js 行漂移。"
+    },
+    {
+     "name": "ql-20260917-002-5d8f",
+     "qlPrefix": true,
+     "order": 40,
+     "summary": "plan 全局硬约束段 + 实现者子代理触达（Superpowers v6.0 writing-plans 采纳④；Interfaces 半已完成——TaskCard provides/expects_from + postcheck 硬校验早已有，本项只补约束触达）：plan.js full 模板「## 任务总表/关键路径」后新增「## 全局硬约束（从 design.md 逐字抄录，绑定所有 task）」段（版本底线/依赖限制/命名文案/精确值/兼容策略/非目标边界；无跨 task 硬约束可省略）+ 汇总指引句同步；execute.js buildWavePrompt 机械提取 plan.md 该段作子代理 prompt 要点第 9 条逐字下发（「与本 task 蓝图冲突时以本段为准并上报主代理」；designHotzone 只达 Wave 协调者层，本段补齐子代理触达）——advisory：段缺/空体/坏文件零注入零阻断（对齐 hotzone 模式），超 2400 字截断。新增 test/plan-global-constraints.test.mjs（14 断言）；docs/prompt/plan.md 镜像同步；platform-interface-map 行漂移重锚。plan-postcheck 存在性校验（warning 级）留账未做。"
+    },
+    {
+     "name": "ql-20260917-004-1a8a",
+     "qlPrefix": true,
+     "order": 41,
+     "summary": "quick 流程反馈两修复：① SKILL 文档 --input 从「强烈建议」升「启动必带（agent 视角必填）」——参数表补漏带代价（CLI 启动警告劝重启白跑一轮/占位标题/平台隐藏），生命周期命令与全部典型用法示例补 --input（豁免：关联变更可自动提取标题、CI 无语义场景）；② quick.js step3「QUICKLOG 正文核对」补括注示例由 auth/captcha 仿真路径（router.py/captcha_service.py）改为带「虚构占位示例，非任何会话的真实条目」标注的 <path/to/…> 占位符并明示核对对象是本会话 <quicklog-id> 条目——多会话并行时不再可能误认成本会话条目。docs/prompt/quick.md+_extracted.json 镜像流水线同步（顺带修复 step1 知识库注入段存量漂移）。"
+    },
+    {
+     "name": "ql-20260920-011-c0d4",
+     "qlPrefix": true,
+     "order": 42,
+     "summary": "plan-postcheck Wave 拓扑守卫（assessWaveStructure 可合并相邻波对判据：≥2 → ERROR 硬拦伪并行串行链；diff=0 且波数≥5 → advisory 深链提示核 depends_on 过声明；同波共享文件分离合法豁免；不动 topoSortWaves 排序）；test/plan-wave-structure-guard.test.mjs 8/8（纯函数五态+executePlanPostcheck 集成三态）"
+    },
+    {
+     "name": "2026-09-21-r5-efficiency-batch1",
+     "qlPrefix": false,
+     "order": 43,
+     "summary": "R5 效率第 1 批三行为入 stages 域：plan 并批默认（prompt 话术+postcheck 纯增量 advisory，N≥4 阈值防 nag 环）/ execute 材料包行（assembleExecuteTaskMaterials 稳定段先行只摘不译，无映射零注入）/ 派发契约（B-⑥ 轮数纪律三行 + C-1 B1 返回契约 ≤25 行 + B2 回收瘦身，编号单调硬约束恒 9）——对账真相源零触碰；文本钉 test/dispatch-contract.test.mjs + test/execute-materials.test.mjs + test/plan-batch-advisory.test.mjs"
+    },
+    {
+     "name": "2026-09-21-r5-efficiency-batch2",
+     "qlPrefix": false,
+     "order": 44,
+     "summary": "M3 PLAN 粒度派发默认化（plan-postcheck recommendWaveGroups 导出纯函数：三条件贪心+批数护栏预算 n−min(3,n)；buildWavePrompt 推荐分组行注入+偏离披露+按组回收；判定①文案附分组；SillyHub 互斥/无 ≥2 组零注入，D-003@v1）+ M4 execution_mode 通道（plan light/full 模板键+判据话术；execute main 直写渲染分支：执行方式/工作目录/要点/调度纪律四段变体+派发段/互斥行/分组段/并发帽抑制，缺省 dispatch 逐字节零回归=黄金快照 6 形态 diff 实证，D-004@v1）。"
+    },
+    {
+     "name": "2026-10-13-h2-repo-heading-parse",
+     "qlPrefix": false,
+     "order": 45,
+     "summary": "动机：上一变更（2026-10-13-thin-empty-face-crosscheck）收尾探针实证：跨仓告警文案推"
+    },
+    {
+     "name": "2026-10-13-cli-pit-fix-batch",
+     "qlPrefix": false,
+     "order": 46,
+     "summary": "四例 CLI 摩擦坑修复（前会话已实证写好，倒推收尾）：①FR 域路由降级告警接专用命令 tests --redomai"
+    },
+    {
+     "name": "2026-10-13-proto-reuse-register",
+     "qlPrefix": false,
+     "order": 47,
+     "summary": "fire-equipment 实证暴露规则缝隙：用户已提供可复跑 HTML 原型时，brainstorm 原型分级无「复"
+    },
+    {
+     "name": "2026-10-13-proto-real-code",
+     "qlPrefix": false,
+     "order": 48,
+     "summary": "用户实证：brainstorm 生成的原型是手绘假 HTML，与实际前端代码栈不搭。根因是规则自相矛盾：ui-visua"
+    },
+    {
+     "name": "2026-10-14-tdd-scope-guidance",
+     "qlPrefix": false,
+     "order": 49,
+     "summary": "execute.js 主代理直写（execution_mode: main）任务闭环行 TDD 措辞改「按层适用」（纯逻辑先写测试再实现/行为契约断用户可见行为/样式与纯配置不写——判据见「测试用例设计」）；docs/prompt/_extracted.json 重提取。"
+    },
+    {
+     "name": "2026-10-14-scale-large-evidence",
+     "qlPrefix": false,
+     "order": 50,
+     "summary": "镜像误判根治（用户批准的方案原文）：给 brainstorm Step 8 的 large 判据加反判据——「跨多端/多"
+    },
+    {
+     "name": "2026-10-14-brainstorm-auto-retire",
+     "qlPrefix": false,
+     "order": 51,
+     "summary": "用户裁决：删除 brainstorm-auto 自动道。排查实证：自动道 Step2 设计产物骨架自审为自由格式（不含原"
+    },
+    {
+     "name": "2026-10-14-decision-legacy-renumber",
+     "qlPrefix": false,
+     "order": 52,
+     "summary": "存量决策号一次性迁移：701 legacy 节段→597 全局号+dry-run/apply 工具"
+    },
+    {
+     "name": "2026-10-15-pitfall-batch-clearance",
+     "qlPrefix": false,
+     "order": 53,
+     "summary": "消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全"
+    },
+    {
+     "name": "2026-10-15-title-label-skip",
+     "qlPrefix": false,
+     "order": 54,
+     "summary": "标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…"
+    },
+    {
+     "name": "2026-10-15-vector-switch-discoverability",
+     "qlPrefix": false,
+     "order": 55,
+     "summary": "效果评估清偿批 B1 收尾缺口（用户问出）：向量开关 knowledge.vector_search…"
+    },
+    {
+     "name": "2026-10-15-brainstorm-interaction-refine",
+     "qlPrefix": false,
+     "order": 56,
+     "summary": "头脑风暴交互精化：对照 Superpowers v7.0.0 brainstorming 重写，补齐…"
+    },
+    {
+     "name": "2026-10-15-ui-proto-form-config",
+     "qlPrefix": false,
+     "order": 57,
+     "summary": "四例原型形态偏档（fire-equipment/deploy-release-notes/knowl…"
+    },
+    {
+     "name": "2026-10-15-plan-review-focus",
+     "qlPrefix": false,
+     "order": 58,
+     "summary": "计划盲区清单与比例自检——对照 Superpowers writing-plans 的 Review…"
+    },
+    {
+     "name": "2026-10-16-title-range-gate",
+     "qlPrefix": false,
+     "order": 59,
+     "summary": "变更标题强制 10 到 30 字命名"
+    },
+    {
+     "name": "2026-10-20-cli-worktree-cwd-anchor",
+     "qlPrefix": false,
+     "order": 60,
+     "summary": "CLI worktree 内跑自动锚定主仓根"
+    },
+    {
+     "name": "2026-10-20-decision-caliber-unify",
+     "qlPrefix": false,
+     "order": 61,
+     "summary": "决策类型状态口径单一源统一"
+    },
+    {
+     "name": "2026-10-20-proto-provenance-hardline",
+     "qlPrefix": false,
+     "order": 62,
+     "summary": "dsh 会话 sess_a6c2804d 实证（用户裁决：平台仓不应单独做事，一切由工具引导驾驭）：…"
+    },
+    {
+     "name": "2026-10-21-brainstorm-proto-worktree",
+     "qlPrefix": false,
+     "order": 63,
+     "summary": "头脑风暴原型期早进工作树协议"
+    },
+    {
+     "name": "2026-10-23-knowledge-scope-discoverability",
+     "qlPrefix": false,
+     "order": 64,
+     "summary": "知识作用域发现面三处引导"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 65,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-02-knowledge-rank-denoise",
+     "qlPrefix": false,
+     "order": 66,
+     "summary": "知识检索排序与降噪：四类缺陷转绿"
+    },
+    {
+     "name": "2026-11-02-knowledge-scope-recall",
+     "qlPrefix": false,
+     "order": 67,
+     "summary": "scope 召回两跳与手工条目可达"
+    },
+    {
+     "name": "2026-11-02-knowledge-fusion",
+     "qlPrefix": false,
+     "order": 68,
+     "summary": "检索融合与消费面 scope 键统一"
+    },
+    {
+     "name": "2026-11-02-knowledge-engine-tail",
+     "qlPrefix": false,
+     "order": 69,
+     "summary": "检索引擎遗留收尾：向量融合与图卫生"
+    },
+    {
+     "name": "2026-11-02-quicklog-inject-retire",
+     "qlPrefix": false,
+     "order": 70,
+     "summary": "quicklog 检索注入面下线"
+    },
+    {
+     "name": "2026-11-04-knowledge-search-positional",
+     "qlPrefix": false,
+     "order": 71,
+     "summary": "knowledge search 支持位置参数形态"
+    },
+    {
+     "name": "2026-11-04-question-typing-subagent-guard",
+     "qlPrefix": false,
+     "order": 72,
+     "summary": "提问分型与子代理豁免两处提示词修正"
+    },
+    {
+     "name": "2026-11-05-knowledge-search-observability",
+     "qlPrefix": false,
+     "order": 73,
+     "summary": "知识检索观测补盲与向量质量收口"
+    },
+    {
+     "name": "2026-11-06-knowledge-propose-body-file",
+     "qlPrefix": false,
+     "order": 74,
+     "summary": "知识提议命令支持从文件读正文"
+    },
+    {
+     "name": "2026-11-07-knowledge-accept-channel",
+     "qlPrefix": false,
+     "order": 75,
+     "summary": "待审知识收口通道——proposed 可合并生效"
+    },
+    {
+     "name": "2026-11-07-knowledge-generated-retire",
+     "qlPrefix": false,
+     "order": 76,
+     "summary": "generated 切块死区退库"
+    },
+    {
+     "name": "2026-11-07-explore-logic-prototype",
+     "qlPrefix": false,
+     "order": 77,
+     "summary": "探索粗选件原型扩逻辑原型触发面"
+    },
+    {
+     "name": "2026-11-12-freeze-decision-recall",
+     "qlPrefix": false,
+     "order": 78,
+     "summary": "2026-11-12-freeze-decision-recall"
+    },
+    {
+     "name": "2026-11-13-brainstorm-solution-constraint-gate",
+     "qlPrefix": false,
+     "order": 79,
+     "summary": "头脑风暴方案须逐条满足约束，禁止凑数"
+    },
+    {
+     "name": "2026-11-14-wait-ask-tool-and-selfcheck-output",
+     "qlPrefix": false,
+     "order": 80,
+     "summary": "等待点询问工具化与方案自检入产物"
+    },
+    {
+     "name": "2026-11-21-prompt-microdesign-pack",
+     "qlPrefix": false,
+     "order": 81,
+     "summary": "阶段提示词吸收微设计技巧包"
+    },
+    {
+     "name": "2026-11-22-recommend-anchor-recorrect",
+     "qlPrefix": false,
+     "order": 82,
+     "summary": "提问推荐带依据锚与中途纠正协议"
+    },
+    {
+     "name": "2026-11-22-include-param-primitives",
+     "qlPrefix": false,
+     "order": 83,
+     "summary": "prompt include 参数化与首批纪律原语抽取"
+    },
+    {
+     "name": "2026-11-26-unavailable-wording-fix",
+     "qlPrefix": false,
+     "order": 84,
+     "summary": "订正收口实测门配置文案与语义"
+    },
+    {
+     "name": "2026-11-27-cli-roundtrip-merge",
+     "qlPrefix": false,
+     "order": 85,
+     "summary": "2026-11-27-cli-roundtrip-merge"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 86,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-review-open-finding",
+     "qlPrefix": false,
+     "order": 87,
+     "summary": "评审清单补开放发现项，抓更简单方案与既有覆盖"
+    },
+    {
+     "name": "2026-11-30-scan-postcheck-hardening",
+     "qlPrefix": false,
+     "order": 88,
+     "summary": "收紧 scan postcheck 并同步文档"
+    },
+    {
+     "name": "2026-11-30-scan-toolchain-fixes",
+     "qlPrefix": false,
+     "order": 89,
+     "summary": "修复 scan 工具链三处摩擦"
+    },
+    {
+     "name": "2026-12-02-knowledge-graph-cache-no-ttl",
+     "qlPrefix": false,
+     "order": 90,
+     "summary": "知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA…"
+    },
+    {
+     "name": "2026-12-03-knowledge-layering",
+     "qlPrefix": false,
+     "order": 91,
+     "summary": "知识库三层分层CLI支持与本地检索叠加"
+    },
+    {
+     "name": "2026-12-04-review-speed-transparency",
+     "qlPrefix": false,
+     "order": 92,
+     "summary": "S2 审查提速与增量覆盖面显性化"
+    },
+    {
+     "name": "2026-12-04-s3-dual-lens-review",
+     "qlPrefix": false,
+     "order": 93,
+     "summary": "S3 评审改双视角并联与分歧复核"
+    },
+    {
+     "name": "2026-12-04-knowledge-layer-root-shared",
+     "qlPrefix": false,
+     "order": 94,
+     "summary": "知识分层 CLI 读取根对齐 shared 子树"
+    }
+   ]
+  },
+  {
+   "module": "sync",
+   "entries": [
+    {
+     "name": "2026-11-09-terminal-sync-background",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "终态同步后台化免卡前台：flow done/complete/change-delete 终态强校验（原内联 max(env,45s)，多会话并行仓 change.patch MB 级时必熔断 exit 1——2026-11-09 生产实证 5.66MB×1Mbps）改走既有 detached 后台通道，前台落三态 marker（pending→bg 子进程按 sync treeOk 收敛 ok/failed，超 10min TTL 验证自愈），下一条命令消费补报（ok 静默清理/failed 🚨+自救命令）；SILLYSPEC_SYNC_BG=0 逃生阀与 spawn 失败降级保留内联旧语义（🚨+exit1 契约不变），平台 backend 零改动。新增 src/final-sync.js；测试锚 test/final-sync-marker.test.mjs（9 例）+ test/terminal-sync-strict.test.mjs 改造（15 例）"
+    },
+    {
+     "name": "ql-20260912-009-06b4",
+     "qlPrefix": true,
+     "order": 2,
+     "summary": "computeSpecOps rename 检测 O(N×M)→hash 索引；hashFiles buf 随行携带消除变更文件双读"
+    },
+    {
+     "name": "ql-20260914-007-fcb7",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "sync-noise.js 加变更级 change_deleted 回执噪音闸（syncChangeDeletedLog/Warn/noteChangeDeletedResolved，按变更名 marker 窗口）；sync() 三处回执行走闸 + 成功精清 + platform sync manual 旁路"
+    },
+    {
+     "name": "2026-09-28-archive-timeline-bake",
+     "qlPrefix": false,
+     "order": 4,
+     "summary": "归档链时间线烤制：runArchiveChain rename 后把合成时间线烤为 archive/<变更名>/timeline.md + 原始事件副本 watcher-events.jsonl（2MiB 尺寸帽，超帽只烤渲染面；fail-open 不阻断归档）——事件流机本位（.runtime gitignore）不随 .runtime 存活消失，归档包进 git 跨机可读；readWatcherEvents 增 path 直读形态（坏行容忍同语义）；watcher timeline CLI 在本机 .runtime 无事件流时回退读归档副本并注记事件来源（副本也缺失保持既有 exit 2）。测试锚 test/archive-timeline-bake.test.mjs"
+    },
+    {
+     "name": "2026-10-13-batchtick-evidence-domain-hint",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "动机：agent dogfood 反馈两条摩擦（同会话正面评价断点续跑/评审链路）。①单拍勾选硬门证据盲：活真干完、每"
+    },
+    {
+     "name": "2026-10-13-commit-guard-s3",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "动机：S3 提案机制已实证（临时仓实验：pathspec 提交时 pre-commit 钩子的 GIT_INDEX_FI"
+    },
+    {
+     "name": "2026-10-13-sync-ledger-tombstone",
+     "qlPrefix": false,
+     "order": 7,
+     "summary": "幽灵变更事故（2026-10-13-new-change-e5a27813，multi-agent-platform 仓"
+    },
+    {
+     "name": "2026-10-14-prestage-consent-gate",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "选道双峰问题：659 个归档变更中「头脑风暴预段+轻量收编」中道仅 3 例（1.4%），其余全轻量或完整五阶段。诊断（本"
+    },
+    {
+     "name": "2026-10-14-timeline-ticktime-anchor-scope",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "时间线两处数据缺陷清偿（2026-10-14-deploy-release-notes 实证）：①勾选时刻侧车留痕——timeline.js loadChangeTasks 读 change 目录 task-ticks.jsonl（坏行跳过/同任务取最早/活跃+归档双路径），renderTimeline 任务行时刻三级降级（侧车精确无≈ > 事件流推断≈ > ?），推断断裂注按需打（侧车全覆盖即不打，watcher 重复采样撞断不误报）；②提交锚按变更名收敛——resolveCommitAnchors 增 change 参算 sameChange（提交全消息含变更名，缺省恒 true 兼容），锚定只取同变更，litellm-retire 跨变更 task token 撞车误锚清偿（实测三处假锚收敛为诚实无锚）；事件时间轴 commit 行展示面不变。测试锚 test/watcher-timeline.test.mjs + test/archive-timeline-bake.test.mjs"
+    },
+    {
+     "name": "2026-10-14-tick-burst-sidecar-gate",
+     "qlPrefix": false,
+     "order": 10,
+     "summary": "sentinel-assertions 新增 detectTickBurst（task-ticks.jsonl 侧车毫秒时戳突发检测：同任务取最早/坏行跳过/60s 窗分簇/最大簇≥2、opts.windowMs 覆写），flow done 节奏门事件流空结果回退消费——CLI 收口端快连点对事件流不可见（10-07 去重豁免单格精确跳）的盲区清偿，CLI 与直接 Edit 两路径同判；回测 77 单有 CLI 勾选的归档变更检出 68 单快连点形态、9 单真渐进零误报。测试锚 test/batch-tick-gate.test.mjs"
+    },
+    {
+     "name": "2026-10-15-pitfall-batch-clearance",
+     "qlPrefix": false,
+     "order": 11,
+     "summary": "消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全"
+    },
+    {
+     "name": "2026-10-16-spec-sync-fail-alarm",
+     "qlPrefix": false,
+     "order": 12,
+     "summary": "spec-sync 失败告警升级——响应体落日志+连续失败计数升级（生产索引损坏事故后的可观测性加固…"
+    },
+    {
+     "name": "2026-10-16-fix-downstream-tool-defects",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "修复 2026-10-16 下游跑流程实证的三条工具缺陷（spec 树删除被拉取复活、verify …"
+    },
+    {
+     "name": "2026-10-17-tick-timing-source",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "勾选时点判定换源tick时戳流"
+    },
+    {
+     "name": "2026-10-17-archive-terminal-sync-strict",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "归档终态同步强校验——文件树半态显性化"
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-21-cli-manifest-since-cache",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "CLI 清单增量游标消费"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-23-rename-platform-tombstone",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "rename 落台账推旧名墓碑根治幽灵变更"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 21,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-04-sync-fail-silent-fix",
+     "qlPrefix": false,
+     "order": 22,
+     "summary": "platform sync 失败静默与慢链路全量对账修复"
+    },
+    {
+     "name": "2026-11-04-junction-guard-rename-content",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "跨仓错绑告警与 rename op 带内容两护栏"
+    },
+    {
+     "name": "2026-11-04-sync-push-chunking",
+     "qlPrefix": false,
+     "order": 24,
+     "summary": "spec 同步推送分批化根治大积压超时"
+    },
+    {
+     "name": "2026-11-07-sync-proposed-no-revive",
+     "qlPrefix": false,
+     "order": 25,
+     "summary": "同步候选复活缺陷修复——平台已审条目不再回推"
+    },
+    {
+     "name": "2026-11-08-hindsight-tasks-ratio-retire",
+     "qlPrefix": false,
+     "order": 26,
+     "summary": "route-hindsight 任务改写率指标退役"
+    },
+    {
+     "name": "2026-11-15-sentinel-evidence-channel",
+     "qlPrefix": false,
+     "order": 27,
+     "summary": "修复哨兵 review 证据通道死代码并增轻量道第三通道"
+    },
+    {
+     "name": "2026-11-28-spec-sync-push-adaptive-timeout",
+     "qlPrefix": false,
+     "order": 28,
+     "summary": "文件树推送超时改为按块自适应并在失败时二分降级"
+    },
+    {
+     "name": "2026-11-28-spec-downstream-write-arbitration",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "spec 树下行覆盖加本地优先仲裁"
+    },
+    {
+     "name": "2026-11-28-spec-sync-guard-dead-exports",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "清理 spec-sync-guard 两个未引用导出"
+    },
+    {
+     "name": "2026-11-29-verify-retire-residual-sweep",
+     "qlPrefix": false,
+     "order": 31,
+     "summary": "verify 退役残留清扫：逻辑与说明同步四阶段"
+    },
+    {
+     "name": "2026-11-30-spec-sync-delete-baseline-guard",
+     "qlPrefix": false,
+     "order": 32,
+     "summary": "spec 同步删除操作补基线守卫"
+    },
+    {
+     "name": "2026-11-30-sync-localdirty-null-base",
+     "qlPrefix": false,
+     "order": 33,
+     "summary": "pull 脏度谓词兼容无同步基线"
+    },
+    {
+     "name": "2026-11-30-sentinel-evidence-scope",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "哨兵完成证据按变更限定"
+    },
+    {
+     "name": "2026-11-30-bgsync-lock-and-watcher-cache",
+     "qlPrefix": false,
+     "order": 35,
+     "summary": "后台同步锁加固与观测缓存"
+    },
+    {
+     "name": "2026-11-30-final-sync-budget",
+     "qlPrefix": false,
+     "order": 36,
+     "summary": "终态 marker 验证同步加总预算"
+    },
+    {
+     "name": "2026-11-30-failsoft-undef-fixes",
+     "qlPrefix": false,
+     "order": 37,
+     "summary": "修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…"
+    },
+    {
+     "name": "2026-12-10-archive-dir-tombstone-fallback",
+     "qlPrefix": false,
+     "order": 38,
+     "summary": "归档变更台账缺失时按归档目录补推终态；平台状态卡 draft 的根因之一：已归档变更若 DB 行被清…"
+    }
+   ]
+  },
+  {
+   "module": "worktree",
+   "entries": [
+    {
+     "name": "2026-08-13-worktree-execute-loss-guard",
+     "qlPrefix": false,
+     "order": 1,
+     "summary": "cleanup fail-closed 保护（D-001@v1）：清理前经 hasUnappliedChanges 检查未落主仓交付变更，命中返回新增 `result:'blocked'` 拒绝清理，需显式 force 绕过；新增 findMissingDeliverables 纯函数导出（execute 阶段级核验，D-002@v1）；apply 后自动 cleanup 三处 + execute reset（run/command.js resetStage）显式 `force:true`（D-006@v1）；doctor --fix 与显式 worktree cleanup 命令 blocked 提示分支"
+    },
+    {
+     "name": "2026-06-28-worktree-deps-provision",
+     "qlPrefix": false,
+     "order": 2,
+     "summary": "依赖供给 provisionDeps + execute 验证硬门 + doctor deps 检查；修路径/分支前缀脱节"
+    },
+    {
+     "name": "ql-20260804-005-83d8",
+     "qlPrefix": true,
+     "order": 3,
+     "summary": "execute 复盘 c：apply 允许集改为 resolveApplyAllowSet（design §6 ∪ plan task allowed_paths），测试/产物文件不再误拦，越界文件仍拦"
+    },
+    {
+     "name": "ql-20260806-002-c4dd",
+     "qlPrefix": true,
+     "order": 4,
+     "summary": "exec-f：worktree-deps detectProjectType/inferInstallCommand 加 python 分支（pyproject.toml/uv.lock→uv sync，纯 requirements.txt→pip install -r），治 worktree 内 ruff/pre-commit 等二进制不供给（原无 python 分支→误判 generic→n/a）；两函数导出做纯单元测 7 断言（不真跑 uv）"
+    },
+    {
+     "name": "2026-08-05-tooling-feedback-fixes",
+     "qlPrefix": false,
+     "order": 5,
+     "summary": "doctor 加 `deps-main-drift` issue（探主仓 lockfile 漂移，靠 H1 `checkDepsFreshness`）+ `--change` 过滤 flag + `--fix` force 重装（`_doctorReprovision` 解链 + `provisionDeps(force=true)`）；`provisionDeps` 加 `force` 选项；抽 H1 `checkDepsFreshness` 统一 doctor 与 execute 入口 deps 判定"
+    },
+    {
+     "name": "2026-08-06-execute-runs-isolation",
+     "qlPrefix": false,
+     "order": 6,
+     "summary": "execute-runs/stage-reviews 与 worktree 生命周期解耦：drift 守卫补设 `platformOpts.specDriftAnchor` + 抽 `resolveRuntimeRoot`（`run/shared.js`）统一 `.runtime` 根解析（15 站点三级优先级 runtimeRoot > specDriftAnchor > 本地）；drift 场景落主仓 `.runtime`，cleanup 整目录删 worktree 不再吃 review.json，archive step1 完成度 gate 不阻断。9 处 cleanup 调用点 + rmSync 全不改（方案 A 堵源头）"
+    },
+    {
+     "name": "ql-20260807-010-9897",
+     "qlPrefix": true,
+     "order": 7,
+     "summary": "apply gate 两 bug 修复：① baseline gate 改判「排除规则下当前未提交 dirty」——原比对 meta.baselineHash，execute 启动时主仓 dirty、期间 commit 变 clean 后 hash 必变 → 永久死锁须手改 meta；② `resolveApplyAllowSet` 传 `keepSillyspecDocs=true`，模块文档 `.sillyspec/docs/` 经 design §6 清单即可覆盖——原 change-list 跳过全部 `.sillyspec/`（蓝图基础设施），与 `filterDeliverableFiles` 保留 `.sillyspec/docs/`（交付物）语义打架致模块文档永远缺清单"
+    },
+    {
+     "name": "2026-08-09-worktree-git-injection",
+     "qlPrefix": false,
+     "order": 8,
+     "summary": "git 调用收口 src/git-helper.js：worktree.js（51 处）/worktree-apply.js（26 处）删本地 git/gitQuiet helper、import 公共入口、77 调用点 + 2 裸 execSync 注入核心全 execFileSync 数组化不经 shell，消除命令注入（`;`/`$()` RCE）+ 空格拆词（apply 漏文件）；与 run/shared.js safeGit 合一单一真相源"
+    },
+    {
+     "name": "2026-08-10-worktree-apply-dirty-resilient",
+     "qlPrefix": false,
+     "order": 9,
+     "summary": "dirty 拦截时输出逐文件 rescue cp 指令（方案A）：新增 export `generateRescueCommands`（逐文件四分类 SAFE-CP/EXCLUDE-DIRTY/EXCLUDE-MISMATCH/DELETE 纯函数）+ `computeRescueDirtyFiles`（统一 dirtyFiles 口径，DRY 复用 filterDeliverableFiles 保留 .sillyspec/docs/）+ applyWorktree 返回值 additive `rescueCommands`/`deletedFiles`；step3.5 前移 hashMismatch 计算（Grill P0，baseHash=meta.baseHash，保 step4.5 拦截时 EXCLUDE-MISMATCH 可用）；step4.5/5a fail-loud 拦截决策零改动保留；index.js apply/assess 结构化 rescue 打印段；补 test/worktree-apply-rescue.test.mjs 37 断言（含 P0 时序回归锁死前移）"
+    },
+    {
+     "name": "ql-20260813-001-e83f",
+     "qlPrefix": true,
+     "order": 10,
+     "summary": "git-helper safeGit 加 retryOnTimeout 选项（ETIMEDOUT 用 2× timeout 重试一次，默认 false 向后兼容）；auditQuickCompletion 的 git status 启用（timeout 15000 + retryOnTimeout），治机器忙时审计 git 超时偏紧致 blocked 误拦；quick step3 prompt 澄清 --file-notes 只随 --done 同命令传（CLI 短进程跨 step 不透传）"
+    },
+    {
+     "name": "ql-20260912-008-8eff",
+     "qlPrefix": true,
+     "order": 11,
+     "summary": "EXCLUDE-DIRTY 合并覆写前备份在途原文至 merge-backups；chunkPaths argv 分批（diff/add/reset/getBlobHashMap）；trackedPatchFiles 判定 N+1 spawn 改单次哈希表"
+    },
+    {
+     "name": "ql-20260912-010-0b9e",
+     "qlPrefix": true,
+     "order": 12,
+     "summary": "hash-object/_lsTreeBlobs argv 分批（内联 _chunkPathsPrivate——与 worktree-apply 反向环）；_branchReviewReferences 改候选 hash 精确 merge-base 校验（缩写 hash 漏检修复）；_createBaselineCheckpoint env 展开继承+统一 git() 入口（safe.directory/timeout，git() 新增 env 选项）"
+    },
+    {
+     "name": "2026-09-14-apply-conflict-hardening",
+     "qlPrefix": false,
+     "order": 13,
+     "summary": "apply 冲突加固四件套：①mergeDirtyOverlapThreeWay 批末统一 git add（chunkPaths 分批，fail-open stagedOk 回退 approx 指纹）——消灭全链路唯一未暂存自动写点（FR-01）；②writeApplyManifest 三出口统一（patch 主路径/patch 空但 merge 面非空/applyByMerge 两提前 return）落 apply-manifest.json（staged blob sha256，result.applyManifest 透出，FR-02）；③applyWorktree 锁内 guard 相交预检三分支（--force 放行留 overlapForced / autoApply 软跳过 overlapSkipped / 否则 fail-closed exit 1，FR-03/D-002）；④rescue commands 末尾 # 指引行（落地后立即 git add 锁定，D-003）。新增 test/apply-conflict-hardening.test.mjs 四块 8 用例（真 git 临时仓）；test/worktree-apply-rescue.test.mjs A1/A2/A4 计数断言改过滤 # 行后计"
+    },
+    {
+     "name": "2026-09-15-worktree-dual-truth-gates",
+     "qlPrefix": false,
+     "order": 14,
+     "summary": "execute 双真相门禁口径收敛（worktree 面）：① `_overlayBaseline` 增第三参 changeName（缺省不切分零回归），staged/unstaged/untracked 三道经 splitOwnVsForeignDiffFiles oracle（own 优先）剔除并行会话显式声明文件（worktree 取基线 HEAD 版），隔离清单「文件←归属者」打印，meta.baselineFiles/checkpoint message 同源跟随；② applyWorktree step 2 增 detectNoOpFiles——worktree 工作区 blob（hash-object chunkPaths argv 分批）=主仓 HEAD blob（getBlobHashMap）者从 changedFiles/deletedFiles/absentAfterMerge 剔除（apply 为 no-op，warnings 列清单；失败保守不剔），apply/assess 同口径单点；③ local.yaml 新键 `worktree.supplyFiles`（精确路径+glob `*`/`**`，上限 200，越界拒绝，fail-open 不阻断 create），create step 5.9 `_supplyGeneratedFiles` 供给 gitignore 生成物，meta.supplyFiles 记录；未配置静默零变化。新增 test/worktree-dual-truth-gates.test.mjs 组1-3；troubleshooting §66（含已知边界：未声明在途文件仍可能带坏基线）"
+    },
+    {
+     "name": "2026-09-16-friction5-hardening",
+     "qlPrefix": false,
+     "order": 15,
+     "summary": "apply docs 条件白名单（FR-03/D-003@v2，用户驾驭小结③）：resolveApplyAllowSet 聚合 design §6∪allowed_paths 后——加白前快照 declaredFace（Map 附挂属性带出，3 调用点 .get() 零破坏），仅 mainSet.size>0 才 add('.sillyspec/docs/')（尾斜杠；无条件加白会翻转空清单 fail-open→docs-only 拦截面，design-grill M5）；Gate1 hasAllowList 与审计报备以 declaredFace 为口径（3c：changedFiles 中 .sillyspec/docs/ 前缀且 ∉declaredFace → warnings 报备，已声明不误报 M3），违规判定仍消费含白名单 allowSet（与 resolvePatchFiles 同源放行，无静默丢失）。连带 test/worktree-allow-list-violations / cross-repo-apply 四条 main Set deepEqual 断言补白名单条目（有意语义变更）。新增 test/apply-docs-allowlist.test.mjs（4）"
+    },
+    {
+     "name": "2026-10-09-verify-reuse-friction",
+     "qlPrefix": false,
+     "order": 16,
+     "summary": "runWtCommit 提交目标「目录事实」定向（FR-08）——cwd 已在本变更 worktree 内（主仓名或 <change>--<注册repoKey>，基座发现：wm.worktreeBase 或向上找 worktrees 目录）→ 目标=该 worktree 本体；跨仓 worktree 原按名反查主仓命名域必落「worktree 不存在」；他变更目录不吞并（归属校验后仍走原路径报错）。主仓场景与原值同目录零漂移。"
+    },
+    {
+     "name": "2026-10-12-close-trace-freeze-integrity",
+     "qlPrefix": false,
+     "order": 17,
+     "summary": "平台仓 2026-10-12-ws-ref-ws-name 归档暴露收口留痕三缺陷（实证核查）：①轻量道 change."
+    },
+    {
+     "name": "2026-10-18-runtime-relayout",
+     "qlPrefix": false,
+     "order": 18,
+     "summary": "runtime 目录分层重排与归档回收"
+    },
+    {
+     "name": "2026-10-21-brainstorm-proto-worktree",
+     "qlPrefix": false,
+     "order": 19,
+     "summary": "头脑风暴原型期早进工作树协议"
+    },
+    {
+     "name": "2026-10-21-p0-p1-hardening",
+     "qlPrefix": false,
+     "order": 20,
+     "summary": "P0/P1 硬化：评审回收链与门禁接缝修复"
+    },
+    {
+     "name": "2026-10-21-protocol-tax",
+     "qlPrefix": false,
+     "order": 21,
+     "summary": "砍协议税：心跳往返合并＋输出增量＋计时观测"
+    },
+    {
+     "name": "2026-10-23-push-squash",
+     "qlPrefix": false,
+     "order": 22,
+     "summary": "推送前按变更压扁本地未推送提交"
+    },
+    {
+     "name": "2026-10-21-knowledge-tier-denoise",
+     "qlPrefix": false,
+     "order": 23,
+     "summary": "知识库分级治理：注入去噪、缓存止血与存量清偿"
+    },
+    {
+     "name": "2026-11-11-push-shell-token-tolerance",
+     "qlPrefix": false,
+     "order": 24,
+     "summary": "push 命令容忍 shell 残留并透出完整错误"
+    },
+    {
+     "name": "2026-11-12-baseline-own-declared-skip",
+     "qlPrefix": false,
+     "order": 25,
+     "summary": "baseline 不收编本变更声明文件、归档只算提交面"
+    },
+    {
+     "name": "2026-11-16-cross-exclude-dogfood-guard",
+     "qlPrefix": false,
+     "order": 26,
+     "summary": "跨仓 exclude 追加补 dogfood 仓豁免"
+    },
+    {
+     "name": "2026-11-23-worktree-fallback-consent",
+     "qlPrefix": false,
+     "order": 27,
+     "summary": "主仓 worktree 降级改显式同意"
+    },
+    {
+     "name": "2026-11-30-worktree-cleanup-main-guard",
+     "qlPrefix": false,
+     "order": 28,
+     "summary": "worktree 清理补主仓路径硬守卫"
+    },
+    {
+     "name": "2026-11-30-worktree-cross-cleanup-fail-closed",
+     "qlPrefix": false,
+     "order": 29,
+     "summary": "跨仓 worktree 清理检测改 fail-closed"
+    },
+    {
+     "name": "2026-11-30-git-helper-error-surface",
+     "qlPrefix": false,
+     "order": 30,
+     "summary": "safeGit 错误面保留 stderr 首行"
+    },
+    {
+     "name": "2026-11-30-worktree-apply-rollback-selfcheck",
+     "qlPrefix": false,
+     "order": 31,
+     "summary": "回滚自证接通 patch 文件面"
+    },
+    {
+     "name": "2026-11-30-git-read-failclosed",
+     "qlPrefix": false,
+     "order": 32,
+     "summary": "门禁读侧 git 失败改不可判定不放行；审计遗留：gitQuiet() // '' 把 git 失败…"
+    },
+    {
+     "name": "2026-11-30-apply-batch-git",
+     "qlPrefix": false,
+     "order": 33,
+     "summary": "apply 链逐文件 git 调用改批量；审计遗留性能项：worktree-apply.js 六处逐…"
+    },
+    {
+     "name": "2026-12-03-closeout-guidance-polish",
+     "qlPrefix": false,
+     "order": 34,
+     "summary": "收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp…"
+    },
+    {
+     "name": "2026-12-04-cli-defect-fixes",
+     "qlPrefix": false,
+     "order": 35,
+     "summary": "修复 CLI 四缺陷：错误呈现、提交与归档"
+    }
+   ]
+  }
+ ]
+}

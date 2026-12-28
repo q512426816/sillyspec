@@ -1693,3 +1693,58 @@ supersedes：D-004@v1
 锚点：未记录
 最近确认：bf049387677fdeb1332c8475fed88a1ef530e851
 理由：① auto 选 micro 不写 --authorized/不写 spec_approved/spec_approved_channel，审批门不变——仍须用户经 `flow approve` 单击确认后 spec_approved=true；测试覆盖 auto micro 未经 approve 时 spec_approved 为假、经 approve 后为真。② 取消 input 关键词正则推导用户授权：缺省 decided_by=auto；带 `--authorized "<原话>"` → decided_by=user + authorization=user-instruction（既有审批通道 quote 同源）；带 `--route-by user` 但无 --authorized → decided_by=user + authorization=user-declared（与引号授权可区分）。routing 仅在 `--micro` 或带 `--route-basis`/`--route-by` 时写入 flow-state，不追溯既有变更；平台档案建议文档只给「一、定级与选道」段可替换新文案，不抄录整份 system_prompt。
+
+## D-unmapped-671@v1 三项 11 月旧变更只做逐项处置登记，不归档/不删除/不清理
+状态：implemented
+变更：2026-12-28-mm-t0-tool-baseline-fixture
+原编号：D-002@v1
+锚点：docs/sillyspec/a0-tool-baseline-report.md:1
+最近确认：639003b4c674a73a21603470e9acf9161c45488a
+理由：父包引用的 12-14 讨论稿 §3.1 明示「逐项记录保留、已覆盖或取消的依据。不要批量归档、清零或删除」——只出具逐项登记（判定 + 依据 + 证据），不动这三个目录与 flow-state。
+
+## D-unmapped-672@v1 在途改动归属核实只读登记，不代提交不改写工作区
+状态：implemented
+变更：2026-12-28-mm-t0-tool-baseline-fixture
+原编号：D-003@v1
+锚点：docs/sillyspec/a0-tool-baseline-report.md:1
+最近确认：639003b4c674a73a21603470e9acf9161c45488a
+理由：父包任务书要求「归属核实」与「在途改动归属核实（checkpoint NUL b3439129、双阻断 f93b9470、set-base 8f751c7d）」，讨论稿 §3.1 明示「平台仓及其他会话的工作区改动不混入」「未验证的结果不得登记为完成」——只核实归属/入库状态并登记证据，不修改、不提交、不回退这些提交及涉及文件。
+
+## D-unmapped-673@v1 2403 FR / 768 索引行以 a1527344 快照为唯一冻结口径
+状态：implemented
+变更：2026-12-28-mm-t0-tool-baseline-fixture
+原编号：D-005@v1
+锚点：docs/sillyspec/a0-tool-baseline-report.md:1
+最近确认：639003b4c674a73a21603470e9acf9161c45488a
+理由：12-14 讨论稿 §3.3：本次工具仓基准为 `a1527344`；2403 条 FR 仅有 2400 个「变更名+本地编号」组合（三组真实重号：2026-09-25-fr-agent-writable 的 FR-01、2026-09-26-full-autopilot-parity 的 FR-02 与 FR-03）；22 个模块索引解析到 768 条、其中 114 条带历史 ql- 前缀；该数字只用于固定样本，其他仓库动态盘点；另设无来源、同名变更、同标题不同内容、迁域、改名、撤销、重放样本。
+
+## D-unmapped-674@v1 采纳方案 A（冻结快照 + 重放测试 + docs 结论），supersede D-004 落点
+状态：implemented
+变更：2026-12-28-mm-t0-tool-baseline-fixture
+原编号：D-006@v1
+锚点：test/a0-baseline-fixture.test.mjs
+文件：docs/sillyspec/a0-tool-baseline-report.md, test/a0-baseline-fixture.test.mjs
+最近确认：639003b4c674a73a21603470e9acf9161c45488a
+理由：采用推荐方案 A——AskUserQuestion 等待 30 分钟无用户回答（工具提示超时 fallback 按推荐选项继续），用户事后可改选。落点修正 D-004：结论改落 `docs/sillyspec/a0-tool-baseline-report.md`（git 跟踪面），依据 `.gitignore:52` 忽略 `.sillyspec/changes/*` 且各 worktree 的 `.sillyspec/` 独立，变更目录产物 T2/T3 不可见；夹具仍落 `test/fixtures/a0-baseline/` + `test/a0-baseline-fixture.test.mjs`。
+故障面：报告若只留变更目录，T2/T3 worktree 读不到结论路径
+退役判据：若后续 A1 契约冻结引入统一 fixture 规范，可迁移路径引用
+
+## D-unmapped-675@v1 方案 B（git 对象直读）落选
+状态：rejected
+变更：2026-12-28-mm-t0-tool-baseline-fixture
+原编号：D-007@v1
+锚点：未记录
+最近确认：639003b4c674a73a21603470e9acf9161c45488a
+理由：未采用方案 B（git show a1527344 读历史对象复算，不落数据快照）。
+否决理由：测试运行期依赖 .git 深层历史与 git 调用，浅克隆/CI 缺 a1527344 即重放失败，跨平台慢且不稳定。
+复潮条件：若 CI 保证完整 git 历史或明确禁止落历史数据快照文件。
+
+## D-unmapped-676@v1 方案 C（快照 + docs 内嵌重放，无自动测试）落选
+状态：rejected
+变更：2026-12-28-mm-t0-tool-baseline-fixture
+原编号：D-008@v1
+锚点：未记录
+最近确认：639003b4c674a73a21603470e9acf9161c45488a
+理由：未采用方案 C（快照与脚本落 docs/sillyspec/a0-baseline/，不新增测试文件）。
+否决理由：无机器回归断言，夹具「可独立重放」弱化为人工脚本，漂移无人发现、验收靠人工阅读。
+复潮条件：若测试套件禁用新增并发用例或 CI 成本受限。
