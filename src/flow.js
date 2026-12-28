@@ -6141,7 +6141,7 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  * test/flow-help-flag 对两者做双向相等断言：子命令增删旗标须同步改这里。
  */
 const FLOW_SUBCOMMAND_USAGE = {
-  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
+  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name 仅兼容] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
   done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>] [--skip-apply]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
@@ -6302,6 +6302,7 @@ function flowStartDetailLines() {
     '',
     '      成功标准：',
     '      - <可验证标准>"',
+    '      命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）：变更名由 AI 根据实际需求生成 <YYYY-MM-DD>-英文语义短语（kebab-case，如 2026-12-25-add-project-readme），流程类型由元数据表达不占名称；--auto-name 仅保留向后兼容（自动生成 <YYYY-MM-DD>-micro-<8位hex>），不再推荐',
     '      预段同意门被拦时（上个轻量变更被 route-hindsight 标记「疑似该走预段未走」）：确认需求已含决策加 --no-prestage；不清晰则先 run brainstorm --change <名>，完成后回来 flow start 收编（标记自动消费）',
   ];
 }
@@ -6414,7 +6415,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     if (!change) {
       if (isMicro) {
         if (!autoName) {
-          console.error(`❌ flow start --micro 未传 --change 且未带 --auto-name——显式命名（如 ${new Date().toISOString().slice(0, 10)}-micro-<简述>）或带 --auto-name 自动命名 <YYYY-MM-DD>-micro-<4字节hex>`)
+          const today = new Date().toISOString().slice(0, 10)
+          console.error(`❌ flow start --micro 未传 --change——请根据实际需求生成语义化变更名 <YYYY-MM-DD>-英文语义短语（kebab-case，如 ${today}-add-project-readme）后用 --change 传入`)
           process.exit(2)
         }
         change = `${new Date().toISOString().slice(0, 10)}-micro-${randomUUID().replace(/-/g, '').slice(0, 8)}`

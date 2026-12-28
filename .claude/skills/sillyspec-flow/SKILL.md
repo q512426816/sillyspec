@@ -21,7 +21,7 @@ description: 轻量变更（默认快道）与 micro 极简变更——需求明
 **触发判据**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认（`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
 
 ```bash
-sillyspec flow start --micro --change <YYYY-MM-DD-名> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
+sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
 
 成功标准：
 - <可验证标准>"
@@ -29,7 +29,7 @@ sillyspec flow start --micro --change <YYYY-MM-DD-名> --route-basis "<判定依
 
 两次调用收口：`flow start --micro` →（`--authorized "<用户原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名>`。只产 tasks.md（无三件规格文档），验证通过自动翻格（auto_ticked，`task tick` 对 micro 拒绝）。
 
-**自动升档 v3 并继承证据的判据**（升档后补 design 四节再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项、`--auto-name` 自动命名。
+**自动升档 v3 并继承证据的判据**（升档后补 design 四节再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
 
 ## 协议链与顺序纪律
 
@@ -96,4 +96,4 @@ $ARGUMENTS
 ## 黑盒使用（原则）
 
 禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
-<!-- sillyspec-skill: v4.0.2 sha256=ca4f09f8f3113d5c9f5faefc72c94de4cbbf05a57604ac7f1256f228a0266d31 files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=4665c020a290f349679510da29fa26a773080a418f1f488fa763f895e0687020 files=1 -->

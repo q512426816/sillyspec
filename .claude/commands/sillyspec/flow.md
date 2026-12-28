@@ -21,7 +21,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    micro 变体：智能选道默认开启（local.yaml routing: auto；写 routing: manual 关闭回退仅用户显式授权）——
 #    满足 Micro 条件（意图明确/范围局部可确定/无方案取舍/非高风险契约变化/有合理验证）时 flow start 带
 #    --micro --route-basis "<判定依据>" 自动选道；用户显式指定流程最高优先（可加 --scope <a,b> / --approach /
-#    --risk / --check <name> / --verify "<cmd>" / --authorized "<用户原话摘要>" / --auto-name）——只产
+#    --risk / --check <name> / --verify "<cmd>" / --authorized "<用户原话摘要>"）——变更名由 AI 按需求生成 <YYYY-MM-DD>-英文语义短语（kebab-case，简短可检索，如 2026-12-25-add-project-readme），所有变更类型（micro / 轻量 / 完整流程 / MASTER）一致，流程类型由元数据表达不占名称；--auto-name 仅兼容保留不再推荐——只产
 #    tasks.md，flow done 验证通过自动翻格（auto_ticked）；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3。
 #    审批：--authorized 零点击（仅用户原话；auto 不得伪装 user-instruction），否则 flow approve --user-confirmed
 #    单击确认；--turbo 与风险豁免仍需用户明确授权；task tick 对 micro 拒绝。
@@ -79,4 +79,4 @@ sillyspec flow status --change <变更名>
 - flow done 在 patch 后 review 前执行 `risk-recheck` 子步：按冻结 diff 信号复核展开集合；遗漏补答登记 `supplemented` 后失效前置子步（ledger 实测不重跑）并立即中止，下轮真正重验后收敛；`--accept-risk-gap "<理由>"` 仅豁免 risk-recheck 缺失并审计，不可越过审批/基线/补答范围/低确定性门；risk-recheck 与归档前置守卫按最新落盘状态判定；基线漂移清空 `spec_approved` 后，`flow approve` 以当前正文建立新基线（旧基线入 `spec_baseline_history`）。
 - 多任务引导：一次写全 tasks.md 任务队列、`[blocked-by: ...]`、`--with-tasks`；完成一格立即 `sillyspec task tick --change <名> --task task-NN`；tasks.md 始终是唯一进度源（不新增 JSONL）。
 - 引导与回退细节见 `assets/command-cards/flow.md` 与 `.claude/skills/sillyspec-flow/SKILL.md`。
-<!-- sillyspec-card: v4.0.2 sha256=5f83b8835b9c4dcd4ad51129d18d1c0a398324ff1a95c41fe4393d83fb8b4ed0 -->
+<!-- sillyspec-card: v4.0.2 sha256=f161484ce104218512b790648ebd1dbf38df1c4229cde7b98e8172f853b78540 -->

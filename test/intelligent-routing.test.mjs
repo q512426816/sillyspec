@@ -265,6 +265,9 @@ test('档案建议文档含第三节双路径替换文案', () => {
   assert.match(doc, /flow approve/, '含自动选道须 flow approve 单击确认')
   assert.match(doc, /用户显式授权/, '含用户显式授权路径')
   assert.match(doc, /智能选道自动选择/, '含自动选道路径')
+  assert.ok(doc.includes('2026-12-25-add-project-readme'), '含语义化命名示例')
+  assert.ok(doc.includes('英文语义短语'), '含统一语义化命名规则')
+  assert.ok(!doc.includes('--auto-name'), '不推荐 --auto-name')
 })
 
 test('档案建议文档含走偏红旗修正文案', () => {

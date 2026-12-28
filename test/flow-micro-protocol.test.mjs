@@ -82,7 +82,7 @@ test('flow start --micro：成功标准 0 条接受（单任务取标题）', ()
   }
 })
 
-test('flow start --micro --auto-name：自动命名 YYYY-MM-DD-micro-<8位hex>；两者皆缺报错', () => {
+test('flow start --micro --auto-name：兼容自动命名 YYYY-MM-DD-micro-<8位hex>；缺 --change 报错引导语义化命名且不推荐 --auto-name', () => {
   const { cwd } = makeRepo()
   try {
     const r = cli(cwd, ['flow', 'start', '--micro', '--auto-name', '--input', INPUT_OK])
@@ -93,7 +93,10 @@ test('flow start --micro --auto-name：自动命名 YYYY-MM-DD-micro-<8位hex>�
     assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', hit[0], 'flow-state.yaml')))
     const miss = cli(cwd, ['flow', 'start', '--micro', '--input', INPUT_OK])
     assert.equal(miss.status, 2)
-    assert.match(miss.stderr, /--auto-name/)
+    assert.match(miss.stderr, /未传 --change/, '报错提示缺 --change')
+    assert.match(miss.stderr, /YYYY-MM-DD/, '报错引导语义化变更名格式')
+    assert.match(miss.stderr, /英文语义短语/, '报错引导英文语义短语命名')
+    assert.doesNotMatch(miss.stderr, /--auto-name/, '报错不得推荐 --auto-name')
   } finally {
     cleanup(cwd)
   }

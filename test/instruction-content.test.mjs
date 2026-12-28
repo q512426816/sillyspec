@@ -35,6 +35,28 @@ test('升档口径：模板与命令卡不再出现「风险信号/测试文件/
   }
 })
 
+test('变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语且不再推荐 --auto-name', () => {
+  const files = [
+    'templates/agents-instruction.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    '.claude/CLAUDE.md',
+    '.claude/skills/sillyspec-flow/SKILL.md',
+    'assets/command-cards/flow.md',
+    'docs/sillyspec/agent-profile-intelligent-routing.md',
+  ]
+  for (const rel of files) {
+    const s = read(rel)
+    assert.ok(s.includes('YYYY-MM-DD'), `${rel} 含 YYYY-MM-DD 命名格式`)
+    assert.ok(s.includes('英文语义短语'), `${rel} 含英文语义短语命名规则`)
+    assert.ok(!/--auto-name[`\s]*自动命名\s*<YYYY-MM-DD>-micro/.test(s), `${rel} 不再以 --auto-name 自动命名作为推荐`)
+    assert.ok(!/--micro --auto-name/.test(s), `${rel} 不再出现 --micro --auto-name 推荐示例`)
+  }
+  const doc = read('docs/sillyspec/agent-profile-intelligent-routing.md')
+  assert.ok(doc.includes('2026-12-25-add-project-readme'), '平台档案建议文案含语义化命名示例')
+  assert.ok(!doc.includes('--auto-name'), '平台档案建议文案不再出现 --auto-name')
+})
+
 test('模板与卡仍含 micro 选道行与智能选道新规则；四文件不出现消费项目名（C7）', () => {
   const files = ['.claude/skills/sillyspec-flow/SKILL.md', '.claude/skills/sillyspec-init/SKILL.md', 'templates/agents-instruction.md', 'assets/command-cards/flow.md']
   for (const rel of files) {

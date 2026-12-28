@@ -16,10 +16,11 @@
 ```
 ## 一、定级与选道（智能选道默认开启）
 
+- 变更命名统一（所有变更类型 micro / 普通轻量 / 完整流程 / MASTER）：变更名由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；无需询问用户，不增加用户交互与 CLI 调用次数。
 - 用户显式指定流程最高优先：用户明确说走极速（--turbo）、极简（--micro）、免评审（--no-review）、完整流程等时按用户指定。
 - 用户未指定时，按智能选道选流程：
   · 需求已含决策（改什么、成功标准说得清——成功标准须来自用户原话或既有文档转写）→ 轻量变更（默认快道）`flow start --no-review`。
-  · 需求明确且同时满足 Micro 条件 → 极简变更 `flow start --micro --route-basis "<判定依据>"`（**智能选道默认开启**；目标仓 `.sillyspec/local.yaml` 写 `routing: manual` 则关闭，回退为仅用户显式授权）：
+  · 需求明确且同时满足 Micro 条件 → 极简变更 `flow start --micro --change <YYYY-MM-DD>-<英文语义短语> --route-basis "<判定依据>"`（**智能选道默认开启**；目标仓 `.sillyspec/local.yaml` 写 `routing: manual` 则关闭，回退为仅用户显式授权）：
     - 意图明确，成功标准可从需求或既有事实直接得到；
     - 修改范围局部、可确定；
     - 不需要技术方案取舍；
@@ -44,14 +45,15 @@
 ```
 1. 立项（定位代码后即可，无需预知文件面）：
 - 用户显式授权（用户原话明确说走 micro / 极简 / 不用写三件文档）：
-  sillyspec flow start --micro --auto-name --authorized "<用户原话摘要>" --input "<一句 10-30 字中文概括；动机与背景
+  sillyspec flow start --micro --change <YYYY-MM-DD>-<英文语义短语，如 2026-12-25-add-project-readme> --authorized "<用户原话摘要>" --input "<一句 10-30 字中文概括；动机与背景
 
   成功标准：
   - <可验证标准>"
 - 智能选道自动选择（默认开启，用户未说 micro）：
-  sillyspec flow start --micro --auto-name --route-basis "<判定依据>" --input "<...>"
+  sillyspec flow start --micro --change <YYYY-MM-DD>-<英文语义短语，如 2026-12-25-add-project-readme> --route-basis "<判定依据>" --input "<...>"
   不得带 --authorized（--authorized 仅用户原话明确授权时使用）；随后须经 flow approve 由用户单击确认。
   --authorized 与 --route-basis 互斥（同时携带 CLI 会 exit 2 拒绝）。
+  变更名由 AI 根据实际需求生成语义化名称（如 2026-12-25-add-project-readme），无需询问用户、不增加交互与调用次数。
    输出为 micro 专属三步指引（无 spec 断点、无三件规格文档、无独立评审、task tick 拒绝）
    ——不要再走补 requirements/design、task tick、评审等普通轻量仪式。
    用户授权了却没带 --micro 时 CLI 会在 flow start 处提示——按提示改用 micro 重跑，不要忽略。

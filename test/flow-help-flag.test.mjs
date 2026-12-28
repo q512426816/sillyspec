@@ -125,6 +125,9 @@ test('用法内容：八个子命令与代码内实际消费旗标齐备，含 -
   }
   assert.ok(text.includes(INPUT_FORM_HEAD), 'start 的 --input 照抄形态在场')
   assert.ok(text.includes('--no-prestage'), '预段同意门提示在场')
+  assert.ok(text.includes('变更名由 AI 根据实际需求生成'), '统一命名规则详注在场')
+  assert.ok(text.includes('英文语义短语') && text.includes('2026-12-25-add-project-readme'), '命名规则含语义化格式与示例')
+  assert.ok(!/--micro --auto-name/.test(text), '帮助不再以 --micro --auto-name 作为推荐示例')
 
   // 双向相等：用法列出的旗标 == cmdFlow 实际消费的旗标（不多列、不漏列）
   const consumed = consumedFlags()
