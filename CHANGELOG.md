@@ -2,6 +2,24 @@
 
 本文件记录 sillyspec 各发布版本的变更内容。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。条目源自各已归档变更的提交（Conventional Commits），括号内为来源变更名（`.sillyspec/changes/archive/` 下同名目录）或提交短哈希，可逐条对账。
 
+## [4.0.4] - 2026-12-29
+
+> 上一发布 [4.0.3]（2026-12-28）。本版落地「最小充分流程原则」选道体系——文案阶梯重排、CLI routing 全流程留痕、事后信号（仅留痕提醒不阻断）、brainstorm 收编 `--micro`、CLI 投影字段与平台 parser 单路径投影展示（跨仓 sillyhub）；来源变更 `2026-12-29-minimum-sufficient-routing`。
+
+### Added
+
+- **最小充分流程选道阶梯**（`2026-12-29-minimum-sufficient-routing`）：模板 / flow SKILL / 命令卡 / 平台档案建议稿重排为 micro 优先 → 轻量 → 完整流程 → MASTER 阶梯，补流程充分性判断维度与禁止单独理由清单、D-007@v1 分档理由协议与 frontmatter `routing` 块 YAML 契约；CLAUDE.md / `.claude/CLAUDE.md` 迁移为 `@AGENTS.md` 指针（保留仓特定节）；quick SKILL 补已退役标注。
+- **CLI routing 全流程留痕**：`flow start` 全模式（含 adopt）首写者胜写入 `routing{decided_by, selected, basis, authorization, recorded_at}`（resume 不补写）；`--route-basis` / `--route-by user` 全流程化与互斥约束；非 micro 自动选道无 basis 弱提示合并既有常驻行（stdout 同通道）；`--authorized` micro 词表告警收窄到 `--micro`。
+- **升档审计落盘**：`escalateToV3` 落 `risk_recheck.escalate_reasons[]` 与 `escalated_to: v3`（越界预检合成 `out_of_scope:<files>`）；失败升厚与 distill 异态升厚写 `escalated_to: thick`；`routing.selected` 保持立项值不改写。
+- **事后信号 `thin-but-micro-shaped`**：`flow done` risk-recheck 对「自动选 thin 无依据且交付呈 micro 形态」八条件判定留痕 `route-hindsight.json`（reasons + 一次性 `reminded_at` 提醒、单槽写入保护、乐观并发重读比对）；仅提醒不阻断（exit 0），既有 brainstorm 同意门按 reasons 分流。
+- **brainstorm 收编 `--micro`**：adopt 支持 `--micro`——从 proposal/design 产物合成 `micro_anchor`、flow-state 迁 `mode: micro`、draft-ledger 对齐 `schemaVersion: 4`（既有条目保留）、brainstorm 四件套不删不覆盖且按 micro 语义收口；恢复简报按 micro 模式渲染；`--upgrade-thick` 失实指引修正为 `run <stage>` 入口。
+- **CLI 投影字段**：`serializeForSync` 与 `flow status --json` 旁读 flow-state 透出 `routing` / `mode` / `escalate_reasons`（只增字段，无块 fail-soft）。
+- **平台侧（sillyhub 仓同变更）**：change parser 从 flow-state routing 块与 decisions.md / MASTER.md frontmatter 解析选道投影写入 `changes.stages["routing"]`（parser 文档行单路径、flow-state 优先/冲突告警、行锁 RMW 不抹心跳子键）；详情/列表输出 routing 字段与前端「选道依据」卡（三态展示）；平台纪律段与预置档案阶梯化同步；daemon 心跳白名单有意不扩。
+
+### Docs & Chore
+
+- 提示词镜像再生（`docs/prompt/_extracted.json` + `docs/prompt/brainstorm.md`）；`docs/sillyspec/file-lifecycle.md` 登记 flow-state 新键 / route-hindsight 新 reason / frontmatter routing 块；模块 changelog 三处（cli-entry / setup / stages）追加本变更条目。
+
 ## [4.0.3] - 2026-12-28
 
 > 上一发布 [4.0.2]（2026-12-25）。本版累积 27 个提交（feat 2 / fix 11 / perf 2 / test 3 / docs 1 / chore 1，另有 chore(archive) 流程留痕 7 个不计），涵盖 skip-apply 收口死路修复系列、ownership 快照瘦身与变更命名统一。对账区间 `137dc604..b5cea680`。

@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-05-31 11:00:00
-updated_at: 2026-12-25（2026-12-25-thin-skip-apply-pre-cancelled：轮次已 cancelled 的 --skip-apply 补归档——不重签发 + 终写守卫仅旗标下接受 cancelled；前序 2026-12-25-thin-managed-skip-apply：轻量受管子包 flow done --skip-apply——归档链后 cancel 当轮 + 阻断提示双通道化；前序 2026-12-25-micro-approve-channel-attest：micro approve 通道三态留痕 unattested/agent-self/user-confirmed；前序 2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
+updated_at: 2026-12-29（2026-12-29-minimum-sufficient-routing：flow-state routing 全模式留痕（selected/decided_by 收紧/basis/authorization）；escalated_to（v3|thick）+ risk_recheck.escalate_reasons；route-hindsight 新 reason thin-but-micro-shaped + reminded_at；adopt --micro（mode/micro_anchor/ledger 4 对齐/四件套保留）；decisions.md/MASTER.md frontmatter routing 块；serializeForSync 与 flow status --json 旁读投影）；前序 2026-12-25（2026-12-25-thin-skip-apply-pre-cancelled：轮次已 cancelled 的 --skip-apply 补归档——不重签发 + 终写守卫仅旗标下接受 cancelled；前序 2026-12-25-thin-managed-skip-apply：轻量受管子包 flow done --skip-apply——归档链后 cancel 当轮 + 阻断提示双通道化；前序 2026-12-25-micro-approve-channel-attest：micro approve 通道三态留痕 unattested/agent-self/user-confirmed；前序 2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
 ---
 
 # SillySpec 文件生命周期
@@ -495,3 +495,12 @@ execute --done 批量完成（2026-07-28，`run/complete.js`）
 - 验证：`src/verify-plan.js` 三源（inferred 经 runner 适配器 × local.yaml `checks` named × `--verify` ad-hoc）单通道执行；archive 首步门 checks 非空接入、指纹并入 checks 段；充分性硬门仅 micro。
 - 升档：冻结 diff 命中风险信号（±行内容 / 完整清单路径 / 测试文件 / 越界 / patch unavailable）→ `escalated_from_micro`、删 `mode`、清 `spec_approved`、ledger 4→3 并补 v3 骨架；补 design 四节后重新 `flow approve`。
 - 时间线去重：task-done 写入层按跳去重 + `renderTimeline` 同窗口合并。
+
+## 最小充分流程选道留痕、事后信号与收编 --micro（2026-12-29-minimum-sufficient-routing）
+
+- `flow-state.yaml` 新增顶层键（additive）：`routing{decided_by: user|auto, selected: micro|thin|thick, basis: string|null, authorization: user-instruction|user-declared|auto-default, recorded_at}`——`flow start` 全模式（含 adopt）always 首写者胜写入，resume 不补写（旧协议无 routing 块豁免不破）；`--authorized` → user/user-instruction，`--route-by user` → user/user-declared（stderr 回显声明通道行），否则 auto/auto-default；`--authorized` 与 `--route-basis` / `--route-by auto` 互斥 exit 2；非 micro 自动选道无 basis 弱提示合并既有常驻行（stdout 同通道、不阻断）。
+- 升档审计键：`escalated_to: v3|thick`（micro→v3 升档 + thin 失败升厚 + distill 异态升厚三写点）与 `risk_recheck.escalate_reasons[]`（micro→v3 原因；越界预检合成 `out_of_scope:<files>`）；`routing.selected` 不随升档改写。
+- 收编 `--micro`（adopt）：写 `mode: micro` + `micro_anchor`（title/input/criteria/scope/approach/risk/checks，从 proposal/design 产物合成）；`draft-ledger-<change>.json` 对齐 `schemaVersion: 4` + `mode: micro` + anchor（既有 files/amendments 保留，幂等）；brainstorm 四件套（proposal/requirements/design/tasks/decisions）不删不覆盖；审批照常（`--authorized` 零点击 / auto 须 `flow approve`）；`spec_baseline` 按 micro 对象重建（recorded_by.source='adopt'）；升档退化时不从 anchor 重建覆盖既有文档；重入走恢复简报并渲染 `mode=micro`。
+- `route-hindsight.json` 新 reason `thin-but-micro-shaped`：flow done risk-recheck 子步八条件判定命中后写入（单槽写入规则：pending brainstorm 槽跳过 / 空或 micro 槽正常写 / 同变更双信号 reasons 合并）；下一次 `flow start` 一次性 stderr 提醒后写 `reminded_at`（exit 0 不阻断）；含 brainstorm 类 reasons 的混合标记走同意门按 reasons 分流（brainstorm 类优先）；写前重读比对乐观并发（残余 TOCTOU 登记 R-14）。
+- `decisions.md` / `MASTER.md` frontmatter 新增 `routing` 块（五键同形，selected: full | master）——完整流程 / MASTER 的选道结构化载体（工具仓 gate 存在性提示与平台 parser 读取同形契约）；无块存量只提示不阻断。
+- CLI 投影：`serializeForSync` 的 `changes[]` 与 `flow status --json` 顶层新增 `routing{decided_by,selected,basis}` / `mode` / `escalate_reasons[]`（旁读 flow-state，无块 fail-soft null/[]）；平台展示链不依赖该投影（平台多仓 parser 单路径读 flow-state routing 块 / frontmatter routing 块写 `changes.stages["routing"]`）。

@@ -102,3 +102,4 @@
 | 2026-12-14 | 2026-12-14-runtime-capability-facts | 2026-12-14-runtime-capability-facts |
 | 2026-12-17 | 2026-12-17-worktree-pitfall-closeout | 工具仓四组未提交修复归属核对并分组落库 |
 | 2026-12-19 | 2026-12-19-test-guidance-slimming | 测试引导减负与验证口径统一；动机：用户独立审计证实过度测试——近14天两仓新增测试占新增代码54%、… |
+- 2026-12-29-minimum-sufficient-routing | brainstorm.js 早期规模筛查与 Step 8 出口加 micro 档判定（澄清后重新判断最小充分档，不因经历过 brainstorm 必然进更重流程；scale=small 细分满足 micro 准入优先 flow start --micro --route-basis 收编 / 否则轻量收编；四件套不删不覆盖契约）；prompt 镜像同步 docs/prompt/brainstorm.md。

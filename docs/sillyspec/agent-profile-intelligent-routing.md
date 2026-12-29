@@ -81,7 +81,8 @@
 2. 将原文中「一、定级与选道」整段替换为上方阶梯版新文案、「三、micro 极简变更」的「1. 立项」段替换为上方第三节新文案、「走偏红旗」行整行替换为上方新文案（其余段落逐字保留，不改动）；
 3. 用带 `version` / `updated_at` 漂移校验的 UPDATE 写回并 `RETURNING version, length(system_prompt)`；
 4. 回读 `SELECT` 与定稿逐字 diff 核对；
-5. 用该档案**新建**一个会话发一条消息，查 `agent_run_logs.channel='session_header'` 的 `systemPrompt` 含新段关键字（如 `最小充分流程原则` / `必须优先` / `route-basis` / `基础判定` / `不得单独` / `未经用户确认就自行跑 flow approve`），且不含旧句「一律走 --no-review」形态的唯一开关表述、旧「默认」标签与旧「走偏红旗」全文。
-6. 平台展示面（`routing` 投影与详情页选道依据卡）走 parser 文档行单路径——验收以利益相关测试（四反例 pytest）为准；**与本档案替换无耦合**，档案刷新成功与否不依赖平台代码部署次序。
+5. 用该档案**新建**一个会话发一条消息，查 `agent_run_logs.channel='session_header'` 的 `systemPrompt` 含新段关键字（如 `最小充分流程原则` / `最小充分阶梯` / `必须优先` / `route-basis` / `选道细则见目标仓 AGENTS.md` / `不得单独`），且不含旧句「一律走 --no-review」形态的唯一开关表述、旧「默认快道」标签与旧「走偏红旗」全文。
+6. 平台展示面（`changes.stages["routing"]` 投影与详情页「选道依据」卡）走 parser 文档行单路径——验收以 `backend/app/modules/change/tests/test_routing_projection.py`（四反例 + full/master 归档解析 + 双源优先级）与 `frontend/src/components/changes/__tests__/routing-card.test.tsx` 为准；消费仓指引刷新（`sillyspec init --refresh-instructions`）与本档案替换**不依赖平台代码部署次序**；平台纪律段（`discipline_prompt.py`）阶梯句与档案为同口径副本（各自独立部署），验收时分别核对。
+7. 已授权收口后按前一步核对结果登记生产库档案版本与刷新时间（未执行生产 UPDATE 时如实标记未完成，不得记为验收通过）。
 
 > 注：已有会话不受影响（resume 重新注入创建时快照）；档案每轮注入占 system prompt，扩写前评估长度。
