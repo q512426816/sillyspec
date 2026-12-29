@@ -52,6 +52,11 @@ console.log('\n--- A. FR-01 自适应超时 ---')
 
   process.env.SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS = '90000'
   assert(resolvePushTimeoutMs(2 * 1024 * 1024) === 90_000, 'env 显式配置优先，覆盖自适应值')
+  // 2026-12-29-spec-sync-scope-and-adaptive-timeout FR-01：env 只作下限，不得把
+  // 巨型单 op 块（35MB base64 约 1108s 自适应）的超时压到 90s 以下
+  const bigBlock = resolvePushTimeoutMs(35 * 1024 * 1024)
+  assert(bigBlock > 90_000 && bigBlock >= 1_000_000, `env=90000 不得压低 35MB 块自适应超时（实得 ${bigBlock}ms）`)
+  assert(resolvePushTimeoutMs(35 * 1024 * 1024) === bigBlock, '重复调用结果稳定')
   if (saved === undefined) delete process.env.SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS
   else process.env.SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS = saved
 }
