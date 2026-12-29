@@ -198,6 +198,16 @@ test('⑤ resolveFlowPhase 相位单源（task-02）：label 与原 flow.js 内�
   assert.equal(resolveFlowPhase({ spec_approved: true }, { ...docsFilled, frFilled: false }).key, 'spec')
   // ledger 子步完成：归档相（覆盖执行相）
   assert.deepEqual(resolveFlowPhase({ spec_approved: true }, { ...docsFilled, subDone: ['ledger'] }), { key: 'archive', label: '③ 归档（flow done 收口）' })
+  // 2026-12-29 D-018@v2：升档后未批准——ledger 虽在 micro 阶段已 done，仍回 spec 相位等用户批准（收敛验收实测 next 误指 flow done）
+  const esc = { escalated_from_micro: '2026-12-29T00:00:00Z', spec_approved: false }
+  const escLedger = { ...docsFilled, subDone: ['ledger'] }
+  assert.equal(resolveFlowPhase(esc, escLedger).key, 'spec', '升档未批准：不得被 ledger done 覆盖成归档相')
+  assert.match(resolveFlowPhase(esc, escLedger).label, /升档 v3·待用户批准：flow approve --user-confirmed/)
+  assert.match(resolveFlowPhase(esc, { subDone: ['ledger'] }).label, /升档 v3·补 design 四节与 FR 绑定后 flow approve --user-confirmed/, 'spec 未齐时标签指向补四节')
+  assert.equal(resolveFlowPhase({ ...esc, spec_approved: true }, escLedger).key, 'archive', '升档后已批准 → 归档相不受影响')
+  assert.equal(resolveFlowPhase({ ...esc, autopilot: true }, escLedger).key, 'archive', '升档后 autopilot → 归档相不受影响')
+  assert.equal(resolveFlowPhase({ mode: 'micro' }, { ...docsFilled, subDone: [] }).key, 'execute', '未升档 micro（无 escalated_from_micro）走 micro 执行相')
+  assert.equal(resolveFlowPhase({ mode: 'micro' }, escLedger).key, 'archive', '未升档 micro ledger done → 归档相（既有行为不变）')
   // 与 fixture 的 flow status 输出同源：②执行标签逐字一致
   const { cwd } = fixture()
   try {

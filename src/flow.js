@@ -2109,7 +2109,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     ? renderMicroStartLines({
         change, changeTitle, scope: microAnchor?.scope || [],
         checks: microAnchor?.checks || [],
-        capLines: freshCapFacts.lines, digestLines: digest.lines, specBase,
+        capLines: freshCapFacts.lines, digestLines: digest.lines, specBase, cwd,
         boundaryLines: await flowBoundarySelfCheckLines({ changeDir, cwd, specBase }),
       })
     : [
@@ -2439,6 +2439,17 @@ function readChecksConfigFromLocal(specBase, cwd = null) {
   } catch { return {} }
 }
 
+/** 读 local.yaml 的 commands 节（test/lint/metrics；2026-12-29 D-018@v2：micro 立项按项目实际配置渲染可用验证方式）。 */
+function readCommandsFromLocal(specBase, cwd = null) {
+  try {
+    const p = resolveFlowLocalYamlPath(specBase, cwd)
+    if (!existsSync(p)) return {}
+    const doc = yaml.load(readFileSync(p, 'utf8'))
+    const c = doc && typeof doc === 'object' ? doc.commands : null
+    return c && typeof c === 'object' && !Array.isArray(c) ? c : {}
+  } catch { return {} }
+}
+
 /** local.yaml test_strategy 读取（micro 充分性/跳过策略透传用；同 resolveFlowLocalYamlPath 口径）。 */
 function readTestStrategyFromLocal(specBase, cwd = null) {
   try {
@@ -2515,14 +2526,27 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 出路仅一条——升档不可逆（escalateToV3 已删 mode、迁移 ledger 4→3），范围修正在 v3 design 清单进行；
   // 禁止输出「编辑 micro_anchor.scope 重新 approve」类无效指引（返修 P1-2）。
   const escalateMicroOutOfScope = async (oos) => {
-    const { escalateToV3 } = await import('./flow-micro.js')
-    // 越界预检不调用 evaluateMicroEscalation——reasons 自行合成（与 console 输出同口径）
+    const { escalateToV3, evaluateMicroEscalation } = await import('./flow-micro.js')
+    // 越界预检 reasons 以 out_of_scope 为主（与 console 输出同口径）；2026-12-29 D-018@v2 收敛验收实测：
+    // 越界先于内容信号短路时用户只看到 scope 问题（公共导出改名只报 out_of_scope，agent 误以为补 scope 可回 micro）
+    // ——对已提交面 best-effort 补扫内容/路径/测试信号并集报出（scope 传空=不重复报越界）；失败保持原行为。
     const _oosReasons = [`out_of_scope:${(oos.files || []).slice(0, 3).join(',')}`]
+    try {
+      if (st?.baseline_commit) {
+        const _face = changedFilesSinceBaseline(cwd, st.baseline_commit) || []
+        const _diff = gitQuiet(cwd, ['diff', '--no-color', `${st.baseline_commit}..HEAD`], { trim: false })
+        if (_diff && _face.length > 0) {
+          const _ev = evaluateMicroEscalation({ patchText: _diff, frozenFiles: _face, scope: [], patchUnavailable: false })
+          for (const _r of _ev.reasons) if (!_r.startsWith('out_of_scope:') && !_oosReasons.includes(_r)) _oosReasons.push(_r)
+        }
+      }
+    } catch { /* 补扫 best-effort：失败仅报越界 */ }
+    const _extraNote = _oosReasons.length > 1 ? `（同时命中：${_oosReasons.slice(1).join('、')}——即使补全 scope 也不满足 Micro 条件）` : ''
     const r = await escalateToV3({ changeDir, runtimeRoot, change, reasons: _oosReasons })
-    console.warn(`⬆️ micro 自动升档为 v3（out_of_scope:${oos.files.slice(0, 3).join(',')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
-    console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${oos.files.slice(0, 5).join('、')}${oos.files.length > 5 ? ' 等' : ''}`)
-    console.error('   出路（唯一）：升档不可逆——mode 已删、ledger 已迁移 4→3，micro_anchor.scope 不再是声明面；范围修正在 v3 design「文件变更清单」进行（已按 scope 回填，含目录条目），补四节后 flow approve 再 flow done')
-    await emitFlowBlock({ change, reasonCode: 'escalated_v3', reason: `实际交付越界（micro）——冻结面含 ${oos.count} 个 scope 范围外文件，已自动升档为 v3`, missing: ['补 design 四节后重新 flow approve（用户动作）', ...oos.files.slice(0, 5)] })
+    console.warn(`⬆️ micro 自动升档为 v3（${_oosReasons.join('、')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
+    console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${oos.files.slice(0, 5).join('、')}${oos.files.length > 5 ? ' 等' : ''}${_extraNote}`)
+    console.error('   出路（唯一）：升档不可逆——mode 已删、ledger 已迁移 4→3，micro_anchor.scope 不再是声明面；范围修正在 v3 design「文件变更清单」进行（已按 scope 回填，含目录条目），补四节后 flow approve --user-confirmed 再 flow done')
+    await emitFlowBlock({ change, reasonCode: 'escalated_v3', reason: `实际交付越界（micro）——冻结面含 ${oos.count} 个 scope 范围外文件，已自动升档为 v3${_extraNote}`, missing: ['补 design 四节后 flow approve --user-confirmed（用户动作）', ...oos.files.slice(0, 5)] })
   }
   if (!st) {
     console.error(`❌ ${change} 无 ${FLOW_STATE_FILE}（未参与 thin 协议）——走 run <stage> 既有流程`)
@@ -6404,10 +6428,42 @@ export function flowHelpLines(target) {
  * 只渲染 micro 专属指引（三步收口 + done --verify/--scope 用法 + 正式验证单次执行指引）；
  * 能力事实/边界自检/知识摘要行保留（防重复检索），材料只列 tasks.md 与 flow-state。
  */
-function renderMicroStartLines({ change, changeTitle, scope = [], checks = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
+function renderMicroStartLines({ change, changeTitle, scope = [], checks = [], capLines = [], digestLines = [], boundaryLines = [], specBase, cwd = null }) {
   const checkLines = (Array.isArray(checks) ? checks : []).map((c) => c && c.source === 'named'
     ? `   · --check ${c.name}${c.command ? ` → ${c.command}` : '（未解析到命令——核对 local.yaml checks）'}`
     : `   · --verify "${c?.command || ''}"`)
+  // 2026-12-29 D-018@v2（收敛验收实测：local.yaml 无 checks 节的仓 agent 猜用 --check test/--check lint 被阻断）
+  // ——按项目实际配置渲染可用验证方式与推荐收口命令，不再给「--check <checks 项名>」泛化提示。
+  const _checksCfg = cwd ? readChecksConfigFromLocal(specBase, cwd) : {}
+  const _cmds = cwd ? readCommandsFromLocal(specBase, cwd) : {}
+  const _namedNames = Object.keys(_checksCfg || {}).filter((n) => _checksCfg[n] && typeof _checksCfg[n] === 'object')
+  const _inferred = []
+  if (typeof _cmds?.test === 'string' && _cmds.test !== 'unavailable') _inferred.push(`test → ${_cmds.test}`)
+  if (typeof _cmds?.lint === 'string' && _cmds.lint !== 'unavailable') _inferred.push(`lint → ${_cmds.lint}`)
+  let verifyLines
+  if (checkLines.length > 0) {
+    verifyLines = [...checkLines, ...(_namedNames.length > 0 ? [`   · 本项目 checks 命名项可用：${_namedNames.slice(0, 6).map((n) => `--check ${n}${_checksCfg[n].required ? '(必)' : ''}`).join('、')}`] : []), ...(_inferred.length > 0 ? [`   · 自动推断项（无需传参）：${_inferred.join('；')}`] : [])]
+  } else if (_namedNames.length > 0) {
+    verifyLines = [
+      `   · 本项目 checks 命名项（--check <名>；required 项自动进计划）：${_namedNames.slice(0, 6).map((n) => `--check ${n}${_checksCfg[n].required ? '(必)' : ''}${_checksCfg[n].command ? ` → ${_checksCfg[n].command}` : ''}`).join('、')}`,
+      ...(_inferred.length > 0 ? [`   · 自动推断项（无需传参，按变更测试面动态子集）：${_inferred.join('；')}`] : []),
+      `   · 额外临时验证：--verify "<命令>"（可多次）`,
+    ]
+  } else if (_inferred.length > 0) {
+    verifyLines = [
+      `   · 自动推断项（无需传参，按变更测试面动态子集）：${_inferred.join('；')}`,
+      `   · 本项目 local.yaml 未配置 checks 命名项——不要用 --check test / --check lint（显式验证项不可解析会阻断收口）；额外验证用 --verify "<命令>"`,
+      `   · 变更面不在自动项范围时（如纯文档）flow done 会提示验证计划空——届时追加 --verify "<命令>"`,
+    ]
+  } else {
+    verifyLines = [`   · 本项目未配置 commands.test/lint 与 checks——flow done 时必须 --verify "<实际验证命令>"（可多次）`]
+  }
+  const _hasNamed = _namedNames.length > 0
+  const _doneTail = checkLines.length > 0
+    ? ` --verify "<实际验证命令>"（--verify 可多次；或 --check <名>）`
+    : _hasNamed
+      ? ` [--check <名>...]（命名项见上；required 项自动进计划；额外验证 --verify "<命令>"）`
+      : ` --verify "<实际验证命令>"（本项目自动推断项已配置时变更面在范围内可省略；flow done 提示验证计划空再追加）`
   return [
     `🏃 flow start（micro 极简变更）: ${change}`,
     renderChangeIdentityLine(change, changeTitle),
@@ -6423,19 +6479,20 @@ function renderMicroStartLines({ change, changeTitle, scope = [], checks = [], c
     ``,
     `🧭 调查纪律：先定位目标业务文件与直接关联测试；依据足够即停止扩展调查；只有发现具体依赖、矛盾或风险才扩大阅读；禁止与本次需求无关的治理、整理和文档建设。`,
     `🧪 预计验证项（正式验证由 flow done 执行；开发期不要预跑同款命令）：`,
-    ...(checkLines.length > 0 ? checkLines : [`   · （未声明 --verify/--check；flow done 时必须提供验证命令）`]),
+    ...verifyLines,
     `📦 收口纪律：只交付本次需求相关文件；发现工具缺陷只在收口汇报中说明，不在本变更内创建/提交无关文档。`,
     ``,
     `【你要做的】三步收口（无 spec 断点/无三断点/无独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`,
     `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
     `   ② 提交交付（显式 pathspec，消息尾缀带 (${change})）——未提交且未声明范围时收口拦 dirty 缺口；`,
-    `   ③ 收口：sillyspec flow done --change ${change} --verify "<实际验证命令>"（--verify 可多次；或 --check <local.yaml checks 项名>）`,
+    `   ③ 收口：sillyspec flow done --change ${change}${_doneTail}`,
     `      · 交付范围可在收口时补充：--scope "路径,路径"（声明后范围外 dirty 自动 advisory 免签收）——立项时不必预知文件面${Array.isArray(scope) && scope.length > 0 ? `；本次已声明 ${scope.length} 项` : ''}。`,
+    `      · scope 尽量覆盖全部交付文件（含会同步的文档/测试）：收口时实际交付超出声明范围会不可逆升档 v3。`,
     ``,
     ...capLines,
     ...(capLines.length > 0 ? [''] : []),
     ...boundaryLines,
-    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change} --verify "<验证命令>"`,
+    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}${_doneTail}`,
     ``,
     `材料路径（按需 Read）：`,
     `  - ${join(specBase, 'changes', change, 'tasks.md')}`,

@@ -175,3 +175,6 @@
 | 2026-12-25 | 2026-12-25-thin-skip-apply-pre-cancelled | 已取消轮次的 skip-apply 留痕归档 |
 | 2026-12-28 | 2026-12-28-unify-change-naming | 统一变更语义化命名规则并修正默认推荐路径；所有变更类型（micro/普通轻量/完整流程/MASTER… |
 | 2026-12-28 | 2026-12-28-ownership-snapshot-slim | ownership 快照瘦身与收口签名提速；动机与背景：pzdj 仓 micro 单文件 READM… |
+
+- 2026-12-29 `2026-12-29-minimum-sufficient-routing`（收敛验收修正 D-018@v2）：`flow start --micro` 验证指引按 local.yaml checks/commands 渲染；`next`/`flow status` 升档未批准相位指向 `flow approve --user-confirmed`；越界预检升档 reasons 并集内容信号。涉及 src/flow.js、src/flow-state.js、src/run/next.js。
+

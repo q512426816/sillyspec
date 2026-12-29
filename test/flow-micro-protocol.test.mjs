@@ -594,7 +594,9 @@ test('flow start --micro 输出零普通仪式指令且含 done 用法（2026-12
     }
     // micro 专属指引在场
     assert.match(out, /⚡ micro 极简变更/, '⚡ 身份行')
-    assert.match(out, new RegExp(`sillyspec flow done --change ${change} --verify "<实际验证命令>"`), 'done --verify 用法')
+    // 2026-12-29 D-018@v2：收口命令按项目实际配置渲染——夹具有 checks.smoke(required) → 命名项形态
+    assert.match(out, new RegExp(`sillyspec flow done --change ${change} \\[--check <名>\\.\\.\\.\\]`), 'done 用法（命名项形态）')
+    assert.match(out, /--check smoke\(必\)/, 'required 命名项列出')
     assert.match(out, /--scope "路径,路径"/, '收口补 scope 指引')
     assert.match(out, /不必预跑同款命令/, '正式验证单次执行指引（治验证重复）')
     assert.match(out, /无需规格审批/, 'Micro 免审批直行提示')
@@ -1076,4 +1078,44 @@ test('change-delete 后同名重建被拒绝（禁止删除变更绕过流程）
     assert.equal(again.status, 2, '同名 deleted 变更必须拒绝复用')
     assert.match(again.stderr, /已被删除|禁止同名重建/)
   } finally { cleanup(cwd) }
+})
+
+
+test('micro 立项验证指引按项目实际配置渲染（D-018@v2）：有 checks 列命名项；无 checks 明示勿用 --check test/lint 并列自动推断项；全无则要求 --verify', () => {
+  // 形态 A：夹具默认 local.yaml（checks.smoke required + commands.test）→ 列命名项与自动推断项
+  {
+    const { cwd } = makeRepo()
+    try {
+      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-micro-hint-a', '--input', INPUT_OK])
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /checks 命名项/, '有 checks 节时列命名项')
+      assert.match(r.stdout, /--check smoke\(必\)/, 'required 命名项标（必）')
+      assert.match(r.stdout, /自动推断项（无需传参，按变更测试面动态子集）：test → node -e 0/, 'commands.test 作为自动推断项列出')
+      assert.doesNotMatch(r.stdout, /--check <local\.yaml checks 项名>/, '不再给泛化 --check 占位')
+    } finally { cleanup(cwd) }
+  }
+  // 形态 B：无 checks、有 commands.test+lint（平台仓形态）→ 明示勿用 --check test/lint
+  {
+    const { cwd, run } = makeRepo()
+    try {
+      writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: nodejs\ncommands:\n  test: "cd frontend && pnpm exec vitest run src"\n  lint: "cd frontend && pnpm exec next lint --dir src"\nflow:\n  mode: thin\n')
+      run(['add', '.sillyspec/local.yaml']); run(['commit', '-q', '-m', 'cfg'])
+      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-micro-hint-b', '--input', INPUT_OK])
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /未配置 checks 命名项——不要用 --check test \/ --check lint/, '无 checks 时明示勿猜命名项')
+      assert.match(r.stdout, /自动推断项.*test → cd frontend && pnpm exec vitest run src.*lint → cd frontend && pnpm exec next lint --dir src/, 'test/lint 命令逐字列出')
+      assert.match(r.stdout, /变更面不在自动项范围时.*验证计划空/, '提示纯文档变更需追加 --verify')
+    } finally { cleanup(cwd) }
+  }
+  // 形态 C：无 checks、无 commands → 必须提供 --verify
+  {
+    const { cwd, run } = makeRepo()
+    try {
+      writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\nflow:\n  mode: thin\n')
+      run(['add', '.sillyspec/local.yaml']); run(['commit', '-q', '-m', 'cfg'])
+      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-micro-hint-c', '--input', INPUT_OK])
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /未配置 commands\.test\/lint 与 checks——flow done 时必须 --verify/, '全无配置时明确要求 --verify')
+    } finally { cleanup(cwd) }
+  }
 })

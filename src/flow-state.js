@@ -223,16 +223,25 @@ export function resolveFlowPhase(state, facts = {}) {
   } = facts && typeof facts === 'object' ? facts : {}
   const specApproved = st.spec_approved === true
   const autopilotOn = st.autopilot === true
+  // 2026-12-29 D-018@v2：升档后未批准态——ledger 虽在 micro 阶段已 done，仍须回到 spec 断点等用户批准，
+  // 不得被下方归档判定覆盖成「③ 归档」（收敛验收实测：next 指向 flow done 而非 approve）。
+  const escalatedUnapproved = st.escalated_from_micro != null && st.escalated_from_micro !== false && st.mode !== 'micro' && !specApproved && !autopilotOn
+  const specFilled = designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0
   let key = 'spec'
   let label = '① spec（填 FR + design 槽）'
   if (st.mode === 'micro' && !st.escalated_from_micro) {
     // 2026-12-29 D-017@v1：Micro 免规格审批直接实施
     key = 'execute'; label = '② 执行（Micro 免审批·直接实施）'
-  } else if (designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0) {
+  } else if (escalatedUnapproved) {
+    key = 'spec'
+    label = specFilled
+      ? '① spec（升档 v3·待用户批准：flow approve --user-confirmed）'
+      : '① spec（升档 v3·补 design 四节与 FR 绑定后 flow approve --user-confirmed）'
+  } else if (specFilled) {
     if (specApproved) { key = 'execute'; label = '② 执行（已批准·写代码跑测试）' }
     else if (autopilotOn) { key = 'execute'; label = '② 执行（autopilot 豁免·写代码跑测试）' }
     else { key = 'spec'; label = '① spec（→ 待用户批准：摘要给用户后 flow approve）' }
   }
-  if (Array.isArray(subDone) && subDone.includes('ledger')) { key = 'archive'; label = '③ 归档（flow done 收口）' }
+  if (Array.isArray(subDone) && subDone.includes('ledger') && !escalatedUnapproved) { key = 'archive'; label = '③ 归档（flow done 收口）' }
   return { key, label }
 }

@@ -32,6 +32,8 @@
 
 ### Fixed
 
+- **Micro 收敛验收修正**（`2026-12-29-minimum-sufficient-routing`，D-018@v2）：micro 立项验证指引按项目 local.yaml `checks`/`commands` 实际配置渲染可用方式与推荐收口命令（无 checks 时明示勿用 `--check test/lint`，全无配置要求 `--verify`）；升档后未批准态 `next`/`flow status` 相位回 spec 并指向 `flow approve --user-confirmed`（不再误指 `flow done`）；越界预检升档对已提交面补扫内容信号，`escalate_reasons` 并集报出（防「补 scope 可回 micro」误判）。
+
 - **skip-apply 他路集成收口死路**（`2026-12-25-thin-managed-skip-apply`）：轻量受管子包 `flow done --skip-apply` 打通他路集成收口死路；中断恢复系列——搬迁后 cancel 前窄窗口恢复、pend 终裁分支恢复、恢复 fail-closed（cancel 失败不写 done 不 exit 0）、终裁恢复过闸门（resumeFinalize 带 skipApply + 闸门归档侧派生/落点）；补 v3 终裁恢复用例。
 - **skip-apply 已取消轮次留痕归档**（`2026-12-25-thin-skip-apply-pre-cancelled`）：对已 cancelled 轮次不重签发轮次直接留痕归档（此前 `child_cancelled_terminal` 中止归档）；归档后按归档侧 ownership 分流——已 cancelled 幂等确认不调 cancel（父包归档冻结形态不误报），终写守卫仅旗标下接受 cancelled。
 - **CLI 子进程控制台黑框**（`2026-12-25-cli-windows-hide`）：`execFileSync` / `spawnSync` 子进程补 `windowsHide`，daemon 无控制台调用时不闪黑框。

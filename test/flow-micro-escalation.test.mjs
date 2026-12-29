@@ -428,3 +428,43 @@ test('distill 异态升厚路径写 escalated_to: thick', () => {
     cleanup(cwd)
   }
 })
+
+
+test('越界预检升档 reasons 并集内容信号（D-018@v2）：scope 外文件 + 既有导出改名 → escalate_reasons 同含 out_of_scope 与 DECLARATION_RE；next 指向 approve --user-confirmed', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-09-01-micro-oos-union'
+    // 既有公共导出（立项前已存在）
+    writeFileSync(join(cwd, 'lib.js'), 'export function oldName() { return 1 }\n')
+    execFileSync('git', ['-C', cwd, 'add', 'lib.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', 'lib'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '越界并集内容信号升档验收标题\n\n成功标准：\n- reasons 同含越界与声明信号', '--route-basis', '局部改动', '--scope', 'lib.js'])
+    assert.equal(s.status, 0, s.stderr)
+    // 改既有导出（内容信号）+ 新增 scope 外文件（越界）→ 同一提交
+    writeFileSync(join(cwd, 'lib.js'), 'export function newName() { return 1 }\n')
+    mkdirSync(join(cwd, 'docs'), { recursive: true })
+    writeFileSync(join(cwd, 'docs', 'x.md'), 'x\n')
+    execFileSync('git', ['-C', cwd, 'add', 'lib.js', 'docs/x.md'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat: rename + doc (${change})`])
+    const d = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(d.status, 1, `应升档 exit 1：${d.stdout}\n${d.stderr}`)
+    const out = d.stdout + d.stderr
+    assert.match(out, /自动升档/, '升档发生')
+    const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    const reasons = st.risk_recheck?.escalate_reasons || []
+    assert.ok(reasons.some((r) => String(r).startsWith('out_of_scope:')), `越界原因在场：${reasons}`)
+    assert.ok(reasons.includes('content_signal:DECLARATION_RE'), `内容信号并集报出（不得被越界短路）：${reasons}`)
+    assert.match(out, /同时命中：[^\n]*DECLARATION_RE/, 'console 明示同时命中')
+    assert.match(out, /即使补全 scope 也不满足 Micro 条件/, '告知补 scope 不可回 micro')
+    // 升档后 next 指向 approve --user-confirmed（不得指向 flow done）
+    const nx = cli(cwd, ['next', '--change', change])
+    assert.equal(nx.status, 0, nx.stderr)
+    // spec 未填时下一步是恢复简报（填四节），相位标签须指向升档后显式确认，不得误报归档相 / flow done
+    const nxOut = nx.stdout + nx.stderr
+    assert.match(nxOut, /升档 v3·补 design 四节与 FR 绑定后 flow approve --user-confirmed/, '相位标签指向升档后显式确认')
+    assert.doesNotMatch(nxOut, /③ 归档/, '不得误报归档相')
+    assert.match(nxOut.split('\n').filter((l) => l.includes('下一步')).join('\n'), /flow start --change 2026-09-01-micro-oos-union/, 'spec 未填时下一步是恢复简报（填四节）')
+  } finally {
+    cleanup(cwd)
+  }
+})

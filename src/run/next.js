@@ -626,11 +626,15 @@ function inferChange(changeDir, name, specBase) {
       }
     }
     if (ph.key === 'spec' && facts.docsFilled && !approved) {
+      // 2026-12-29 D-018@v2：升档后 approve 必须带 --user-confirmed（无通道/--self-approved exit 2）——next 指引照抄即可用
+      const _esc = st?.escalated_from_micro != null && st?.escalated_from_micro !== false && st?.mode !== 'micro'
       return {
         state: `${name}：轻量变更 ${ph.label}`,
-        next: `sillyspec flow approve --change ${name}（批准是动码前置义务——用户动作）`,
+        next: _esc
+          ? `sillyspec flow approve --change ${name} --user-confirmed（升档后须用户显式确认；禁止无通道 / --self-approved）`
+          : `sillyspec flow approve --change ${name}（批准是动码前置义务——用户动作）`,
         evidence: [ev('design.md'), ev('requirements.md')],
-        nextCommand: { argv: ['flow', 'approve', '--change', name] },
+        nextCommand: { argv: ['flow', 'approve', '--change', name, ...(_esc ? ['--user-confirmed'] : [])] },
         requiresUser: true,
         reasonCode: 'spec_not_approved',
       }
