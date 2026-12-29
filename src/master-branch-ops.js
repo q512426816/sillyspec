@@ -471,13 +471,28 @@ export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough =
   let parent = onto
   const mapping = []
   const replayed = []
-  for (const c of commits) {
+  // 树等价短路（2026-12-29 r13 / D-001@v1）：当前重放位置树 === 分支 tip 树 → 剩余提交累积净效果为零，
+  // 整体判已等价应用（reason tree_equivalent）——覆盖「同变更多次迭代被 push 压扁成一笔」形态下
+  // 逐提交重放必在初版迭代撞伪冲突、而两树早已相同（git diff <onto> <branch> 为空）的场景。
+  // idx=0（parent=onto）即「重放前整体树检查」；idx>0 覆盖前缀真实 applied 后树回到 tip 树的迭代抵消形态。
+  // 优先于 merge-tree 与 r12 四信号执行；rev-parse 异常/空值不短路（fail-closed 走既有逐提交路径）。
+  const tipTree = gitOut(repoRoot, ['rev-parse', `${tip}^{tree}`])
+  for (let idx = 0; idx < commits.length; idx++) {
+    const c = commits[idx]
+    const parentTree = gitOut(repoRoot, ['rev-parse', `${parent}^{tree}`])
+    if (tipTree && parentTree && tipTree === parentTree) {
+      for (const rest of commits.slice(idx)) {
+        mapping.push({ from: rest, to: parent, empty: true })
+        skippedEquivalent.push({ commit: rest, reason: 'tree_equivalent' })
+        replayReport.push({ commit: rest, status: 'skipped_equivalent', reason: 'tree_equivalent' })
+      }
+      break // parent 不动；ref 移动沿既有尾部三态逻辑（CAS update-ref / noop / 锚保护不变，D-002@v1）
+    }
     const cp = gitOut(repoRoot, ['rev-parse', '--verify', '--quiet', `${c}^`])
     if (!cp) return { ok: false, code: 'replay_base_missing', message: `提交 ${c.slice(0, 8)} 无父提交，无法确定重放基`, commit: c, tip, skipped, skippedEquivalent, replayReport }
     const mt = runGitRaw(repoRoot, ['merge-tree', '--write-tree', `--merge-base=${cp}`, parent, c])
     const tree = mt.stdout.split(/\r?\n/)[0].trim()
     const conflicts = parseMergeTreeConflicts(mt.stdout)
-    const parentTree = gitOut(repoRoot, ['rev-parse', `${parent}^{tree}`])
     if (mt.status !== 0 || conflicts.length > 0 || !tree) {
       // 冲突提交先判「已等价应用」（D-001@v1）：patch-id / 冲突块包含核对命中 → 跳过并写空映射
       const eq = classifyConflictEquivalence({ repoRoot, commit: c, mergeBase: cp, parent, parentTree, mergeStdout: mt.stdout, conflictFiles: conflicts, getMainOnlyMeta })

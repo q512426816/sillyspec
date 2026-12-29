@@ -176,3 +176,4 @@
 | 2026-12-25 | 2026-12-25-cli-windows-hide | CLI子进程补隐藏窗口防黑框闪现；动机：daemon 无控制台时调用 sillyspec CLI 的… |
 | 2026-12-28 | 2026-12-28-ownership-snapshot-slim | ownership 快照瘦身与收口签名提速；动机与背景：pzdj 仓 micro 单文件 READM… |
 | 2026-12-28 | 2026-12-28-master-sync-main-idempotent-replay | sync-main 同变更不同 SHA 等价重放：linearReplayOnto 四层等价判定（空 diff / patch-id / 冲突块包含 / 同变更归属兜底）+ skippedEquivalent/replayReport 与真冲突诊断（suggestion/diagnosis/matchedChange）+ CLI 文本；旧字段不变 |
+| 2026-12-29 | 2026-12-29-master-sync-main-tree-equivalence-shortcut | sync-main 树等价短路：linearReplayOnto 循环内每提交前比对 parent 树与分支 tip 树（缓存），相同则剩余提交整体 tree_equivalent 空映射跳过并终止循环——覆盖「同变更多次迭代被 push 压扁成一笔、逐提交重放必撞初版迭代伪冲突而两树早已相同」形态（2026-12-29 07:30 平台 patrol sync_main:sillyspec 真实现场）；优先于 r12 四信号、ref/锚/CAS 沿既有尾部三态、树不等价零行为变化；CLI 文本补 tree_equivalent 说明 |
