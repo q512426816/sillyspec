@@ -728,12 +728,31 @@ export class ProgressManager {
     // 平台读侧 is_thin 判定三分支全不命中（实证：进行中轻量变更无徽章）。仅覆写载荷，
     // 本地 DB 行不动；归档（status=archived，行已翻 'archive'）与升厚（tier=thick）不
     // 覆写；flow-state 缺失/损坏 readFlowState→null 按行值上行（fail-open 现状行为）。
-    if (
-      changeRow.status === 'active' &&
-      readFlowState(this._changePath(cwd, changeName))?.tier === 'thin'
-    ) {
+    const flowStateForSync = (() => {
+      try { return readFlowState(this._changePath(cwd, changeName)); } catch { return null; }
+    })();
+    if (changeRow.status === 'active' && flowStateForSync?.tier === 'thin') {
       changeProj.current_stage = 'thin';
     }
+    // 2026-12-29-minimum-sufficient-routing task-05（FR-06 / D-009@v1）：选道投影旁读 flow-state
+    // （与 tier 旁读同路径、只增字段不改不删；服务本地消费面）。无 flow-state / 无 routing 块
+    // fail-soft：routing=null / mode=null / escalate_reasons=[]，不抛错。
+    const routingRawSync =
+      flowStateForSync && flowStateForSync.routing && typeof flowStateForSync.routing === 'object'
+        ? flowStateForSync.routing
+        : null;
+    const escalateReasonsSync = Array.isArray(flowStateForSync?.risk_recheck?.escalate_reasons)
+      ? flowStateForSync.risk_recheck.escalate_reasons.map((r) => String(r))
+      : [];
+    changeProj.routing = routingRawSync
+      ? {
+          decided_by: routingRawSync.decided_by ?? null,
+          selected: routingRawSync.selected ?? null,
+          basis: routingRawSync.basis ?? null,
+        }
+      : null;
+    changeProj.mode = typeof flowStateForSync?.mode === 'string' ? flowStateForSync.mode : null;
+    changeProj.escalate_reasons = escalateReasonsSync;
 
     // 2. project 全局单行（只投影稳定字段 name/schema_version；created_at/updated_at 是本地库元数据，
     //    同步无意义且破坏 round-trip 跨库等值——与 changes 排除 created_at 同理，B2）

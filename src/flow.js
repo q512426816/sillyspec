@@ -6872,8 +6872,23 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       } catch { /* 恢复现算失败不阻塞查询面：字段回落空值 */ }
       const docsFilled = designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0
       const needsApproval = phaseInfo.key === 'spec' && docsFilled && !specApproved && !autopilotOn
+      const _statusRouting = st.routing && typeof st.routing === 'object'
+        ? {
+            decided_by: st.routing.decided_by ?? null,
+            selected: st.routing.selected ?? null,
+            basis: st.routing.basis ?? null,
+          }
+        : null
+      const _statusEscalations = Array.isArray(st.risk_recheck?.escalate_reasons)
+        ? st.risk_recheck.escalate_reasons.map(String)
+        : []
       console.log(JSON.stringify({
         change, status: 'active', phase, title: changeTitle,
+        // 2026-12-29-minimum-sufficient-routing task-05（FR-06 / D-009@v1）：选道投影（只增不删；
+        // 无 routing 块 / 非 micro fail-soft：routing=null / mode=null / escalate_reasons=[]）
+        routing: _statusRouting,
+        mode: typeof st.mode === 'string' ? st.mode : null,
+        escalate_reasons: _statusEscalations,
         designFilled, frFilled, bindingsFilled, bindingsTotal,
         tasksChecked, tasksTotal,
         substeps: subDone, substepsTotal: SUBSTEPS.length,

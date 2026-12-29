@@ -21,7 +21,8 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { readFlowState } from '../src/flow.js'
+import { readFlowState, writeFlowState } from '../src/flow.js'
+import { ProgressManager } from '../src/progress.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
@@ -557,5 +558,89 @@ test('adopt --micro 四件套在场时 flow done 按 micro 语义收口（评审
     assert.ok(existsSync(join(arch, 'proposal.md')))
   } finally {
     rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+
+// ── 2026-12-29-minimum-sufficient-routing task-05：CLI 投影字段（serializeForSync + flow status --json） ──
+
+test('serializeForSync 补 routing/mode/escalate_reasons：旧字段不变，升档原因透出', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-proj-sync'
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT, '--route-basis', '局部文案修正'])
+    assert.equal(r.status, 0, `flow start 失败: ${r.stdout}\n${r.stderr}`)
+    const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })
+    const payload = pm.serializeForSync(cwd, change)
+    assert.ok(payload && payload.changes && payload.changes.length === 1, '六表 payload 在场')
+    const ch = payload.changes[0]
+    assert.deepEqual(ch.routing, { decided_by: 'auto', selected: 'micro', basis: '局部文案修正' }, 'routing 投影')
+    assert.equal(ch.mode, 'micro', 'mode 投影')
+    assert.deepEqual(ch.escalate_reasons, [], 'escalate_reasons 缺省空数组')
+    // 旧字段逐字保留
+    assert.equal(ch.name, change)
+    assert.equal(ch.status, 'active')
+    assert.equal(ch.current_stage, 'thin', '既有 thin 投影不变')
+    assert.ok(typeof ch.title === 'string' && ch.title.length > 0, 'title 旧字段在')
+    for (const k of ['last_active', 'last_synced_platform_ts', 'last_local_modified_ts', 'owner_session']) {
+      assert.ok(k in ch, `旧字段 ${k} 仍在`)
+    }
+    // 升档原因旁读
+    writeFlowState(join(cwd, '.sillyspec', 'changes', change), {
+      risk_recheck: { status: 'escalated', escalate_reasons: ['touched_test_files', 'out_of_scope:src/x.js'] },
+    })
+    const payload2 = pm.serializeForSync(cwd, change)
+    assert.deepEqual(payload2.changes[0].escalate_reasons, ['touched_test_files', 'out_of_scope:src/x.js'])
+  } finally {
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
+  }
+})
+
+test('serializeForSync 无 routing 块旧 flow-state fail-soft（null / 空数组，不抛错）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-proj-old'
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--input', INPUT])
+    assert.equal(r.status, 0, r.stderr)
+    writeFlowState(join(cwd, '.sillyspec', 'changes', change), { routing: null, mode: null, risk_recheck: null })
+    const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })
+    const ch = pm.serializeForSync(cwd, change).changes[0]
+    assert.equal(ch.routing, null, 'routing fail-soft null')
+    assert.equal(ch.mode, null, 'mode fail-soft null')
+    assert.deepEqual(ch.escalate_reasons, [], 'escalate_reasons fail-soft 空数组')
+  } finally {
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
+  }
+})
+
+test('flow status --json 同路径透出 routing/mode/escalate_reasons（micro 与 thin 双态）', () => {
+  const cwd = makeRepo()
+  try {
+    const microChange = '2026-12-29-proj-status-micro'
+    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', microChange, '--input', INPUT, '--route-basis', '局部修正'])
+    assert.equal(r1.status, 0, `micro start 失败: ${r1.stdout}\n${r1.stderr}`)
+    const s1 = cli(cwd, ['flow', 'status', '--change', microChange, '--json'])
+    assert.equal(s1.status, 0, `status --json 失败: ${s1.stdout}\n${s1.stderr}`)
+    const j1 = JSON.parse(s1.stdout.slice(s1.stdout.indexOf('{')))
+    assert.deepEqual(j1.routing, { decided_by: 'auto', selected: 'micro', basis: '局部修正' })
+    assert.equal(j1.mode, 'micro')
+    assert.deepEqual(j1.escalate_reasons, [])
+    // 既有字段不受影响
+    assert.equal(j1.change, microChange)
+    assert.equal(j1.status, 'active')
+    assert.ok(typeof j1.phase === 'string' && j1.phase.length > 0)
+    assert.equal(j1.stage, 'micro')
+
+    const thinChange = '2026-12-29-proj-status-thin'
+    const r2 = cli(cwd, ['flow', 'start', '--change', thinChange, '--input', INPUT, '--route-basis', '需求已含决策'])
+    assert.equal(r2.status, 0, `thin start 失败: ${r2.stdout}\n${r2.stderr}`)
+    const s2 = cli(cwd, ['flow', 'status', '--change', thinChange, '--json'])
+    assert.equal(s2.status, 0, s2.stderr)
+    const j2 = JSON.parse(s2.stdout.slice(s2.stdout.indexOf('{')))
+    assert.deepEqual(j2.routing, { decided_by: 'auto', selected: 'thin', basis: '需求已含决策' })
+    assert.equal(j2.mode, null)
+    assert.equal(j2.stage, 'flow')
+  } finally {
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
