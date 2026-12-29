@@ -6463,7 +6463,9 @@ function renderMicroStartLines({ change, changeTitle, scope = [], checks = [], c
     ? ` --verify "<实际验证命令>"（--verify 可多次；或 --check <名>）`
     : _hasNamed
       ? ` [--check <名>...]（命名项见上；required 项自动进计划；额外验证 --verify "<命令>"）`
-      : ` --verify "<实际验证命令>"（本项目自动推断项已配置时变更面在范围内可省略；flow done 提示验证计划空再追加）`
+      : _inferred.length > 0
+        ? ` --verify "<实际验证命令>"（本项目自动推断项已配置：变更面在其范围内时 --verify 可省略；flow done 提示验证计划空再追加）`
+        : ` --verify "<实际验证命令>"（可多次）`
   return [
     `🏃 flow start（micro 极简变更）: ${change}`,
     renderChangeIdentityLine(change, changeTitle),
