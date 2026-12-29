@@ -1,15 +1,15 @@
 /**
  * test/knowledge-mint-scheme.test.mjs — mint_scheme 开关 / 发号分派 / 写前查重 / FR 身份对齐
- * （2026-12-14-sillyspec-c1-c3-knowledge task-03；D-002 / D-008 / D-009 / D-011@v4 / D-013@v2）
+ * （2026-12-14-sillyspec-c1-c3-knowledge task-03；2026-12-29-default-mint-scheme-hash 缺省翻 hash）
  *
  * 防范的失败场景（每条独立）：
- * 1. 缺省（无 local.yaml / numeric）发号与现状不一致——numeric 分支必须逐字节同现状
+ * 1. 缺省（无 local.yaml）发号未走哈希尾——缺省必须为 hash（多机不撞号根）；显式 numeric 分支必须逐字节同现状
  * 2. hash 模式非确定性或形态不合规——同输入两次运行同号、8 位小写 base36
  * 3. hash 模式在场同号被静默覆盖——他变更已持同号时必须拒写（fail-closed）
  * 4. numeric↔hash 切换后重跑为同条目发第二个号——复用谓词形态无关，切换后必须复用原号
  * 5. FR 幂等按「变更名＋标题」——改标题重跑为同局部号发第二个全局号（本仓 3 组 / 平台仓 146·156 存量漏洞）
- * 6. config-validate 对 hash 值不提醒平台 P3 未落地（新条目在平台检索隐身）
- * 7. readMintScheme 非法值/缺省误判为 hash
+ * 6. config-validate 对 hash 值仍告警（hash 已是缺省）+ 缺省/非法值误判
+ * 7. readMintScheme 非法值/缺省误判为 numeric
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -34,20 +34,31 @@ const decMd = (id, title) => `# Decisions\n\n## ${id} ${title}\n- type: architec
 const reqMd = (local, title) => `# R\n\n### ${local}: ${title}\n#### 场景：默认\n`
 const heads = (kr, kind, domain) => existsSync(join(kr, kind, `${domain}.md`)) ? readFileSync(join(kr, kind, `${domain}.md`), 'utf8').split('\n').filter((l) => l.startsWith('## ')) : []
 
-test('readMintScheme：缺省 numeric；hash / numeric 显式；非法值归 numeric', () => {
-  const a = mk('ms-a'); assert.equal(readMintScheme(a.knowledgeRoot), 'numeric')
+test('readMintScheme：缺省 hash；hash / numeric 显式；非法值归 hash', () => {
+  const a = mk('ms-a'); assert.equal(readMintScheme(a.knowledgeRoot), 'hash')
   writeFileSync(join(a.specBase, 'local.yaml'), 'knowledge:\n  mint_scheme: hash\n')
   assert.equal(readMintScheme(a.knowledgeRoot), 'hash')
   writeFileSync(join(a.specBase, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
   assert.equal(readMintScheme(a.knowledgeRoot), 'numeric')
   writeFileSync(join(a.specBase, 'local.yaml'), 'knowledge:\n  mint_scheme: bogus\n')
-  assert.equal(readMintScheme(a.knowledgeRoot), 'numeric', '非法值 fail-soft 归 numeric（config-validate 报错）')
-  writeFileSync(join(a.specBase, 'local.yaml'), 'other:\n  mint_scheme: hash\n')
-  assert.equal(readMintScheme(a.knowledgeRoot), 'numeric', '非 knowledge 段不读')
+  assert.equal(readMintScheme(a.knowledgeRoot), 'hash', '非法值 fail-soft 归 hash 缺省（config-validate 报错）')
+  writeFileSync(join(a.specBase, 'local.yaml'), 'other:\n  mint_scheme: numeric\n')
+  assert.equal(readMintScheme(a.knowledgeRoot), 'hash', '非 knowledge 段不读（numeric 不被误读）')
 })
 
-test('numeric 缺省：distill / indexRequirements 发号形态与现状一致（数字尾 padStart(3)）', () => {
-  const f = mk('ms-num')
+test('缺省 hash：distill / indexRequirements 发确定性哈希尾（无 local.yaml）', () => {
+  const f = mk('ms-default-hash')
+  const c = f.mkChange('chg-default', reqMd('FR-07', '己'), decMd('D-011@v1', '己决策'))
+  const expD = `D-unmapped-${mintHashId('chg-default', 'decision', 'D-011')}`
+  const expF = `FR-unmapped-${mintHashId('chg-default', 'fr', 'FR-07')}`
+  const r1 = distillIntoKnowledge(c, f.knowledgeRoot, 'h1', null)
+  assert.ok(r1.written.some((w) => w.id === `${expD}@v1`), `缺省发决策哈希尾（实际 ${JSON.stringify(r1.written.map((w) => w.id))}）`)
+  const r2 = indexRequirements({ changeDir: c, knowledgeRoot: f.knowledgeRoot, headHash: 'h1' })
+  assert.equal(r2.written[0].id, expF, `缺省发 FR 哈希尾（实际 ${r2.written[0] && r2.written[0].id}）`)
+})
+
+test('显式 numeric：发号形态与现状一致（数字尾 padStart(3)）', () => {
+  const f = mk('ms-num', 'numeric')
   const c = f.mkChange('chg-num', reqMd('FR-01', '甲'), decMd('D-001@v1', '甲决策'))
   const r1 = distillIntoKnowledge(c, f.knowledgeRoot, 'h1', null)
   assert.ok(r1.written.some((w) => /^D-unmapped-001@v1$/.test(w.id)), `决策数字尾（实际 ${JSON.stringify(r1.written.map((w) => w.id))}）`)
@@ -90,7 +101,7 @@ test('hash 模式写前全域在场查重：他变更已持同号 → 拒写报�
 })
 
 test('numeric↔hash 双向切换：同变更重跑复用原号不发新号', () => {
-  const f = mk('ms-switch')
+  const f = mk('ms-switch', 'numeric')
   const c = f.mkChange('chg-sw', reqMd('FR-07', '丁'), decMd('D-011@v1', '丁决策'))
   distillIntoKnowledge(c, f.knowledgeRoot, 'h1', null)
   indexRequirements({ changeDir: c, knowledgeRoot: f.knowledgeRoot, headHash: 'h1' })
@@ -129,7 +140,7 @@ test('FR 身份对齐（D-013@v2）：同变更同局部号改标题重跑 → �
 })
 
 test('P1-3 FR 身份对齐：无锚存量不按标题静默判已索引——身份不明显式 warning，重跑走 (变更名, 局部号) 口径', () => {
-  const f = mk('ms-frnoanchor')
+  const f = mk('ms-frnoanchor', 'numeric')
   const c = f.mkChange('chg-noanchor', reqMd('FR-07', '无锚存量'))
   indexRequirements({ changeDir: c, knowledgeRoot: f.knowledgeRoot, headHash: 'h1' })
   // 抹掉全文锚行模拟存量无锚形态（平台仓 2 条）
@@ -142,7 +153,7 @@ test('P1-3 FR 身份对齐：无锚存量不按标题静默判已索引——身
 })
 
 test('P1-3 FR 身份对齐：无锚存量同标题不同局部号 → 不得按标题静默过滤（FR-08 必须索引）', () => {
-  const f = mk('ms-frtitle')
+  const f = mk('ms-frtitle', 'numeric')
   const c = f.mkChange('chg-title', reqMd('FR-07', '同一标题'))
   indexRequirements({ changeDir: c, knowledgeRoot: f.knowledgeRoot, headHash: 'h1' })
   // 抹掉全文锚模拟存量无锚（旧实现此时把「同一标题」记入标题键 → 同标题 FR-08 被静默过滤）
@@ -156,10 +167,10 @@ test('P1-3 FR 身份对齐：无锚存量同标题不同局部号 → 不得按�
   assert.equal(all.length, 3, `原 1 条 + 未索引判定后补 2 条（FR-07 身份未知重发 + FR-08 新发）；实际 ${JSON.stringify(all)}`)
 })
 
-test('config-validate：knowledge.mint_scheme 登记为 enum；hash 值 warn；越界值 error', () => {
+test('config-validate：knowledge.mint_scheme 登记为 enum；hash 值零 warn；越界值 error', () => {
   const ok = validateLocalYamlContent('knowledge:\n  mint_scheme: hash\n')
   assert.equal(ok.errors.length, 0)
-  assert.ok(ok.warnings.some((w) => w.includes('mint_scheme') && w.includes('P3')), `hash 值 warn（实际 ${JSON.stringify(ok.warnings)}）`)
+  assert.ok(!ok.warnings.some((w) => w.includes('mint_scheme')), `hash 值零 warn（实际 ${JSON.stringify(ok.warnings)}）`)
   const num = validateLocalYamlContent('knowledge:\n  mint_scheme: numeric\n')
   assert.ok(!num.warnings.some((w) => w.includes('mint_scheme')), 'numeric 值零 warn')
   const bad = validateLocalYamlContent('knowledge:\n  mint_scheme: bogus\n')

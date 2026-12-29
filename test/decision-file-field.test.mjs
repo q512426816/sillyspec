@@ -21,6 +21,14 @@ import { matchDecisionsByFiles, parseDecisionEntries } from '../src/knowledge-ma
 
 const tmpRoots = []
 function mk(p) { const d = mkdtempSync(join(tmpdir(), p)); tmpRoots.push(d); return d }
+/** 带 local.yaml 的临时知识库（2026-12-29-default-mint-scheme-hash：显式 numeric 保留本文件数字号断言） */
+function mkKb(p) {
+  const d = mk(p)
+  const kb = join(d, '.sillyspec', 'knowledge')
+  mkdirSync(kb, { recursive: true })
+  writeFileSync(join(d, '.sillyspec', 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
+  return kb
+}
 test.after(() => { for (const d of tmpRoots) { try { rmSync(d, { recursive: true, force: true }) } catch {} } })
 
 /** 固定变更名建 change 目录（basename 即变更名 → 「变更：」行内容确定，字节级断言可用） */
@@ -50,7 +58,7 @@ test('验收1：有文件字段条目渲染精确「文件：src/a.js, src/b.js�
   assert.ok(e, '条目可解析')
   assert.deepEqual(e.files, ['src/a.js', 'src/b.js'], '解析侧 entry.files 为字符串数组')
 
-  const k = mk('dff-k1-')
+  const k = mkKb('dff-k1-')
   distillIntoKnowledge(changeDir, k, 'deadbeef')
   const content = readFileSync(join(k, 'decisions', 'unmapped.md'), 'utf8')
   const lines = content.split('\n')
@@ -75,7 +83,7 @@ test('验收2：无文件字段条目渲染输出与改动前字节级一致（�
     '',
   ].join('\n') + '\n'
   const changeDir = mkChange('legacy-no-files', md)
-  const k = mk('dff-k2-')
+  const k = mkKb('dff-k2-')
   distillIntoKnowledge(changeDir, k, 'cafe1234')
   const content = readFileSync(join(k, 'decisions', 'unmapped.md'), 'utf8')
   const expected = [
@@ -116,7 +124,7 @@ test('验收3+4：files 反斜杠归一 POSIX；全角分隔符切分', () => {
   assert.deepEqual(d3.files, ['src/foo.js'], 'files: src\\foo.js → src/foo.js（反斜杠归一）')
   assert.deepEqual(d4.files, ['a.js', 'b.js', 'c.js'], 'a.js，b.js、c.js → 3 项（全角分隔符切分）')
 
-  const k = mk('dff-k3-')
+  const k = mkKb('dff-k3-')
   distillIntoKnowledge(changeDir, k, 'beef5678')
   const content = readFileSync(join(k, 'decisions', 'unmapped.md'), 'utf8')
   assert.ok(content.includes('\n文件：src/foo.js\n'), '反斜杠条目渲染归一后的精确行')
@@ -131,7 +139,7 @@ test('验收5：同条目二次归档不新增空「文件：」行，内容字�
     '',
   ].join('\n') + '\n'
   const changeDir = mkChange('idem-files', md)
-  const k = mk('dff-k5-')
+  const k = mkKb('dff-k5-')
   distillIntoKnowledge(changeDir, k, 'abc0001')
   const c1 = readFileSync(join(k, 'decisions', 'unmapped.md'), 'utf8')
   assert.ok(!/^文件：/m.test(c1), '一次归档无「文件：」行')

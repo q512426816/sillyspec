@@ -478,7 +478,7 @@ execute --done 批量完成（2026-07-28，`run/complete.js`）
 
 ### knowledge.mint_scheme（local.yaml 配置键）
 
-- `.sillyspec/local.yaml` 的 `knowledge.mint_scheme`：enum `numeric`（缺省，发号逐字节同现状）|`hash`（确定性 8 位小写 base36 哈希尾，写前全域在场查重拒写）。config-validate 对 hash 值 warn（平台 P3 双读未落地前检索隐身）；读侧双形态（数字尾 / 哈希尾）常开；local.yaml.example 的 knowledge 段已登记该键。
+- `.sillyspec/local.yaml` 的 `knowledge.mint_scheme`：enum `hash`（缺省，确定性 8 位小写 base36 哈希尾，写前全域在场查重拒写；2026-12-29-default-mint-scheme-hash 翻缺省）|`numeric`（显式回退，全域扫描 max+1 数字尾，发号逐字节同现状）。无 local.yaml / 无该键 / 非法值按缺省 `hash`；config-validate 不再对 hash warn；读侧双形态（数字尾 / 哈希尾）常开；local.yaml.example 的 knowledge 段已登记该键。
 
 ### knowledge 子命令产物
 

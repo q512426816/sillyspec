@@ -51,3 +51,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-03 | 2026-12-03-knowledge-layering | 知识库三层分层CLI支持与本地检索叠加 |
 | 2026-12-17 | 2026-12-17-docs-gate-ignored-head-reader | docs gate 跳过 gitignore 目录文档 |
 | 2026-12-17 | 2026-12-17-archive-impact-audit-tsx-paths | module-impact 矩阵路径识别补 tsx 与裸路径 |
+| 2026-12-29 | 2026-12-29-default-mint-scheme-hash | 知识库发号缺省从 numeric 翻为 hash 防多机撞号；背景：c1-c3 已交付哈希发号与 m… |

@@ -33,6 +33,8 @@ const tmpRoots = []
 function makeTmpDir(prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   tmpRoots.push(dir)
+  // 2026-12-29-default-mint-scheme-hash：本文件断言数字号语境 → 显式 numeric
+  writeFileSync(join(dir, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
   return dir
 }
 

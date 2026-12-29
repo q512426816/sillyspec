@@ -66,3 +66,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-25 | 2026-12-25-routing-auth-flag-guard | 路由授权参数互斥守卫与档案第三节修正；实测会话中 agent 同时传 --authorized 与 … |
 | 2026-12-25 | 2026-12-25-card-anchor-version-refresh | 修复命令卡纯版本变刷新 no-op 不一致；4.0.2 指引刷新发现：命令卡 writer 对「正文… |
 | 2026-12-28 | 2026-12-28-unify-change-naming | 统一变更语义化命名规则并修正默认推荐路径；所有变更类型（micro/普通轻量/完整流程/MASTER… |
+| 2026-12-29 | 2026-12-29-default-mint-scheme-hash | 知识库发号缺省从 numeric 翻为 hash 防多机撞号；背景：c1-c3 已交付哈希发号与 m… |

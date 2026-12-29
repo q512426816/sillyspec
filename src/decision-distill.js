@@ -721,10 +721,10 @@ export function assertNotSharedGlobalTarget(targetPath) {
 }
 
 /**
- * 读 local.yaml `knowledge.mint_scheme`（D-008，2026-12-14-sillyspec-c1-c3-knowledge）：发号方案开关。
- * 'hash' = 确定性哈希尾（mintHashId）；'numeric' / 缺省 / 非法值 = 现状数字尾（numeric 分支逐字节同现状，
- * 非法值归 numeric——config-validate 负责报错）。local.yaml 位于 knowledgeRoot 的上级（spec 根），
- * 平台模式下 spec 根 local.yaml 同样在场。只读 fail-soft：无文件 = 未表态 = numeric。
+ * 读 local.yaml `knowledge.mint_scheme`（2026-12-29-default-mint-scheme-hash 翻缺省）：发号方案开关。
+ * 'hash' = 确定性哈希尾（mintHashId，缺省）；'numeric' = 现状数字尾（显式配置才走，逐字节同现状；
+ * 非法值归 hash 缺省——config-validate 负责报错）。local.yaml 位于 knowledgeRoot 的上级（spec 根），
+ * 平台模式下 spec 根 local.yaml 同样在场。只读 fail-soft：无文件 = 未表态 = hash。
  * @param {string} knowledgeRoot knowledge 目录绝对路径
  * @returns {'numeric'|'hash'}
  */
@@ -737,10 +737,10 @@ export function readMintScheme(knowledgeRoot) {
       if (top) { inKnowledge = top[1] === 'knowledge'; continue }
       if (!inKnowledge) continue
       const kv = line.match(/^\s+mint_scheme\s*:\s*(\S+)/)
-      if (kv) return kv[1].replace(/^["']|["']$/g, '').toLowerCase() === 'hash' ? 'hash' : 'numeric' // 剥 YAML 引号（Wave 3 复核 gap）
+      if (kv) return kv[1].replace(/^["']|["']$/g, '').toLowerCase() === 'numeric' ? 'numeric' : 'hash' // 剥 YAML 引号（Wave 3 复核 gap）
     }
-  } catch { /* 无 local.yaml = 未表态 = numeric */ }
-  return 'numeric'
+  } catch { /* 无 local.yaml = 未表态 = hash（缺省） */ }
+  return 'hash'
 }
 
 export function distillIntoKnowledge(changeDir, knowledgeRoot, headHash, moduleIndex = null, opts = {}) {

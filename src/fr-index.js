@@ -591,7 +591,7 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
   const dirtyDomains = new Set();
   const primaryDomain = domains[0];
   const st = ensureDomain(primaryDomain);
-  // 发号方案（D-008）：local.yaml knowledge.mint_scheme——numeric 缺省逐字节同现状；hash 为确定性哈希尾
+  // 发号方案（2026-12-29-default-mint-scheme-hash 翻缺省）：local.yaml knowledge.mint_scheme——缺省 hash 确定性哈希尾；显式 numeric 逐字节同现状
   const mint = { scheme: readMintScheme(knowledgeRoot), changeName, localNumber: '', issued: new Set() };
   for (const fr of frsToIndex) {
     mint.localNumber = extractFrLocalId({ origin: fr.local }) ?? String(fr.local || '');

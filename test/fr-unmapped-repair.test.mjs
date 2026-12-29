@@ -41,6 +41,7 @@ test('① 写入路径钉：indexRequirements 产出经解析 preamble 零孤立
     ].join('\n'))
     const knowledgeRoot = join(tmp, 'knowledge')
     mkdirSync(knowledgeRoot, { recursive: true })
+    writeFileSync(join(tmp, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n') // 2026-12-29-default-mint-scheme-hash：显式 numeric 保留数字号断言
     const r = indexRequirements({ changeDir, knowledgeRoot, headHash: 'abc', deliverableFiles: ['docs/orphan/x.md'] })
     assert.ok(r.written.length > 0, `应写入条目: ${JSON.stringify(r)}`)
     for (const w of r.written) {

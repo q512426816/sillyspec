@@ -26,6 +26,8 @@ function mkChange(root, name, entriesMd) {
 }
 function mkKnowledge(root, files) {
   const knowledgeRoot = join(root, 'knowledge')
+  // 2026-12-29-default-mint-scheme-hash：本文件断言数字号 max+1 语义 → 显式 numeric
+  writeFileSync(join(root, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
   mkdirSync(join(knowledgeRoot, 'decisions'), { recursive: true })
   for (const [f, c] of Object.entries(files || { 'unmapped.md': '# 决策知识 — unmapped\n' })) {
     writeFileSync(join(knowledgeRoot, 'decisions', f), c)
@@ -108,6 +110,7 @@ test('③ 存量零触碰：无关蒸馏后 legacy 节段逐字节不变（真�
   try {
     cpSync(real, join(root, 'knowledge'), { recursive: true })
     const knowledgeRoot = join(root, 'knowledge')
+    writeFileSync(join(root, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
     const before = readAll(knowledgeRoot) // 文件级快照（新蒸馏只追加段——前缀保持不变）
     const changeDir = mkChange(root, '2026-99-99-epoch-sample', [
       '# 决策记录', '', '## D-001: epoch 样例决策', '- 类型：architecture', '- 状态：accepted', '',

@@ -55,6 +55,7 @@ console.log('=== 决策提炼：跨变更同号共存（变更名限定）===\n'
 {
   const root = mkTmp('root')
   const knowledgeRoot = join(root, 'knowledge')
+  writeFileSync(join(root, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
   const changeA = join(root, 'changes', '2026-08-28-alpha')
   const changeB = join(root, 'changes', '2026-08-28-beta')
 

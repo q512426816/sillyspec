@@ -3359,3 +3359,60 @@ created_at: 2026-09-20T18:20:21.442Z
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-25-card-anchor-version-refresh/requirements.md#FR-03
 最近确认：07c4e7177ea02062b82a0a6d0bc7dcee2e71819a
+
+## FR-setup-49ix540u 未配置 knowledge.mint_scheme 时发号缺省走 hash（mintHashId 确定性哈希尾），显式配置 numeric 的仓行为不变
+变更：2026-12-29-default-mint-scheme-hash
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-29-default-mint-scheme-hash/requirements.md#FR-01
+最近确认：291aee487c9933fa3b33330548a9f6b146bc4fe9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-29-default-mint-scheme-hash:flow:测试绑定FR-01
+  tests: test/knowledge-mint-scheme.test.mjs「显式 numeric：发号形态与现状一致（数字尾 padStart(3)）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-29-default-mint-scheme-hash
+  status: active
+
+## FR-setup-1347fbmm config-schema 缺省说明、config-validate 提示与相关文档同步更新
+变更：2026-12-29-default-mint-scheme-hash
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-29-default-mint-scheme-hash/requirements.md#FR-02
+最近确认：291aee487c9933fa3b33330548a9f6b146bc4fe9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-29-default-mint-scheme-hash:flow:测试绑定FR-02
+  tests: test/knowledge-mint-scheme.test.mjs「config-validate：knowledge.mint_scheme 登记为 enum；hash 值零 warn；越界值 error」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-29-default-mint-scheme-hash
+  status: active
+
+## FR-setup-3702r4di 相关测试全绿（含缺省 hash 与显式 numeric 回归）
+变更：2026-12-29-default-mint-scheme-hash
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-29-default-mint-scheme-hash/requirements.md#FR-03
+最近确认：291aee487c9933fa3b33330548a9f6b146bc4fe9
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-29-default-mint-scheme-hash:flow:测试绑定FR-03
+  tests: test/knowledge-mint-scheme.test.mjs「hash 模式：distill / indexRequirements 发确定性哈希尾，两次运行同号」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-29-default-mint-scheme-hash
+  status: active
