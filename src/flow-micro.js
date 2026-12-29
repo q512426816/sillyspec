@@ -241,31 +241,45 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
   if (testPolicy.escalate) reasons.push('touches_test_files')
   checkedSignals.push(...testPolicy.checkedSignals)
   const cleared = new Set(testPolicy.clearedFiles)
+  // 2026-12-29 D-018@v1：区分新增与既有改动，避免局部 export function 误升档。
+  // 声明信号：修改/删除既有导出/接口/入口声明 → 升档；新增导出仅在公共入口/barrel/API 路径升档。
+  const PUBLIC_SURFACE_RE = /(^|\/)(index|public-api|barrel|api|routes?|router|__init__)\.(?:[cm]?[jt]sx?|py)$|(^|\/)(api|routes?|public)\//i
   const changedLines = []
-  const take = (line) => {
+  const removedDeclLines = []
+  const addedDeclPublic = []
+  const take = (line, file = '') => {
     if (/^\+\+\+|^---/.test(line)) return
-    if (/^[+-]/.test(line)) changedLines.push(line.slice(1))
+    if (!/^[+-]/.test(line)) return
+    const sign = line[0]
+    const body = line.slice(1)
+    if (file && cleared.has(file)) return
+    changedLines.push(body)
+    if (sign === '-') {
+      if (MICRO_CONTRACT_RE.test(body)) removedDeclLines.push(body)
+    } else if (PUBLIC_SURFACE_RE.test(String(file)) && MICRO_CONTRACT_RE.test(body)) {
+      addedDeclPublic.push(body)
+    }
   }
   if (split) {
     for (const [p, seg] of split) {
-      if (cleared.has(p)) continue
-      for (const line of seg.split('\n')) take(line)
+      for (const line of seg.split('\n')) take(line, p)
     }
   } else {
-    for (const line of text.split(/\r?\n/)) take(line)
+    for (const line of text.split(/\r?\n/)) take(line, '')
   }
   const contentText = changedLines.join('\n')
   const contentSignals = [
     ['PERMISSION_RE', MICRO_PERMISSION_RE, 'micro-narrow'],
     ['IRREVERSIBLE_DDL_RE', IRREVERSIBLE_DDL_RE, null],
     ['PRIMITIVE_RE', PRIMITIVE_RE, null],
-    ['DECLARATION_RE', MICRO_CONTRACT_RE, 'micro-narrow'],
     ['ENTRY_RE', ENTRY_RE, null],
   ]
   for (const [name, re, note] of contentSignals) {
     checkedSignals.push(note ? `${name}:${note}` : name)
     if (re.test(contentText)) reasons.push(`content_signal:${name}`)
   }
+  checkedSignals.push('DECLARATION_RE:micro-narrow')
+  if (removedDeclLines.length > 0 || addedDeclPublic.length > 0) reasons.push('content_signal:DECLARATION_RE')
   checkedSignals.push('IRREVERSIBLE_PATH_RE')
   for (const f of files) {
     if (IRREVERSIBLE_PATH_RE.test(String(f))) reasons.push(`path_signal:${f}`)
@@ -366,6 +380,8 @@ export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [
     risk_recheck: { ...(cur.risk_recheck || {}), status: 'escalated', mode: 'micro', at, escalate_reasons: escalateReasons },
     updatedAt: at,
   }
+  // 2026-12-29 D-017@v1/D-018：升档后整体失效旧审批证据，不得残留 trusted/approval 造成自相矛盾
+  for (const k of ['spec_approved_at', 'spec_approved_by', 'spec_approved_channel', 'spec_approved_trusted', 'spec_attested_by', 'approval', 'approval_nonces']) delete next[k]
   writeAtomicSync(join(changeDir, FLOW_STATE_FILE), yaml.dump(next, { lineWidth: 120 }) + '\n')
   try {
     const { redraftMissingArtifacts, DESIGN_QUESTIONS } = await import('./flow-draft.js')

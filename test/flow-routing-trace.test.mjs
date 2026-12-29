@@ -23,13 +23,11 @@ import { fileURLToPath } from 'node:url'
 
 import { readFlowState, writeFlowState } from '../src/flow.js'
 import { ProgressManager } from '../src/progress.js'
-import { generateApprovalKeyPair, signApprovalToken } from '../src/approval-token.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
-const APPROVAL_KEYS = generateApprovalKeyPair()
-const BASE_YAML = `project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_public_key: "${APPROVAL_KEYS.publicKey}"\n`
+const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n'
 const INPUT = '修正文档措辞并更新说明内容\n成功标准：\n- README 措辞与现状一致'
 const RESIDENT = '🧭 智能选道：默认开启（local.yaml routing: auto）'
 const HINT_TAIL = '——未记录选道依据：满足 micro 准入的话本变更宜优先 --micro；下一变更可带 --route-basis（本次已写 routing 块，首写者胜不可补写）'
@@ -61,9 +59,6 @@ function stateOf(cwd, change) {
   return readFlowState(join(cwd, '.sillyspec', 'changes', change))
 }
 
-function tokenFor(cwd, change) {
-  return signApprovalToken({ change, specDigest: stateOf(cwd, change)?.spec_baseline?.anchor_sha256, privateKey: APPROVAL_KEYS.privateKey })
-}
 
 test('七态矩阵：micro 带 basis 常驻行照旧且无追加弱提示', () => {
   const cwd = makeRepo()
@@ -404,7 +399,7 @@ test('adopt --micro：flow-state 迁 micro + anchor 合成 + routing selected mi
     assert.equal(st.routing.decided_by, 'auto')
     assert.equal(st.routing.basis, '澄清后需求明确、范围局部可确定')
     assert.ok(st.spec_baseline && st.spec_baseline.kind === 'micro', 'spec_baseline 建立（auto 选道须审批）')
-    assert.ok(!st.spec_approved, 'auto 选 micro 未自动批准（须 flow approve 用户单击）')
+    assert.notEqual(st.spec_approved, true, 'Micro 免审批不写 spec_approved')
     // 四件套不删不覆盖
     for (const [f, text] of Object.entries(files)) {
       assert.equal(readFileSync(join(dir, f), 'utf8'), text, `${f} 原样保留`)
@@ -440,7 +435,7 @@ test('adopt 不带 --micro 回归：thin 收编行为不变（无 mode/micro_anc
   }
 })
 
-test('adopt --micro --authorized：零点击审批留痕（user-instruction）且 routing decided_by user', () => {
+test('adopt --micro --authorized：routing 记录 user-instruction，不写批准字段', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-29-adopt-mic-auth'
@@ -448,9 +443,8 @@ test('adopt --micro --authorized：零点击审批留痕（user-instruction）�
     const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--authorized', '用户说这个走 micro 极简变更'])
     assert.equal(r.status, 0, `adopt --micro --authorized 失败: ${r.stdout}\n${r.stderr}`)
     const st = stateOf(cwd, change)
-    assert.equal(st.spec_approved, true, '--authorized 零点击审批')
-    assert.equal(st.spec_approved_channel, 'user-confirmed')
-    assert.equal(st.approval?.channel, 'user-instruction')
+    assert.notEqual(st.spec_approved, true, 'Micro 免审批不写 spec_approved')
+    assert.equal(st.approval, undefined, 'Micro 不写 approval/quote')
     assert.equal(st.routing.decided_by, 'user')
     assert.equal(st.routing.authorization, 'user-instruction')
   } finally {
@@ -458,22 +452,21 @@ test('adopt --micro --authorized：零点击审批留痕（user-instruction）�
   }
 })
 
-test('adopt --micro 自动选道：平台 token 确认后 spec_approved 建立', () => {
+test('adopt --micro 自动选道：Micro 免规格审批，不写批准字段且 flow approve 无写盘', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-29-adopt-mic-approve'
     seedBrainstorm(cwd, change)
     const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '结构局部可确定'])
     assert.equal(r.status, 0, r.stderr)
-    assert.ok(!stateOf(cwd, change).spec_approved, '未批准')
-    const bare = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
-    assert.equal(bare.status, 2, 'auto micro 裸自批应拒绝')
-    const a = cli(cwd, ['flow', 'approve', '--change', change, '--approval-token', tokenFor(cwd, change)])
-    assert.equal(a.status, 0, `flow approve 失败: ${a.stdout}\n${a.stderr}`)
     const st = stateOf(cwd, change)
-    assert.equal(st.spec_approved, true)
-    assert.equal(st.approval?.channel, 'platform-token')
-    assert.equal(st.spec_approved_channel, 'platform-token')
+    assert.notEqual(st.spec_approved, true, 'Micro 不写 spec_approved')
+    assert.equal(st.approval, undefined, 'Micro 不写 approval')
+    const before = JSON.stringify(st)
+    const ap = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
+    assert.equal(ap.status, 0, `${ap.stdout}\n${ap.stderr}`)
+    assert.match(ap.stdout, /无需规格审批/)
+    assert.equal(JSON.stringify(stateOf(cwd, change)), before, 'approve 零写盘')
   } finally {
     try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }

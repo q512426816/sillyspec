@@ -34,7 +34,7 @@
 - 授权原则：普通轻量默认允许；完整流程按需求复杂度选择；MASTER 按独立交付与依赖关系选择；Micro 默认开启（`routing: manual` 可关）；`--turbo` 跳过验证与风险豁免仍必须用户明确授权。
 - 路由留痕与授权边界：
   · 自动选 `--micro` 时**必须带 `--route-basis "<判定依据>"`**；自动路由不得写成用户原话授权——`--authorized "<用户原话摘要>"` 只在用户原话确有授权时使用；
-  · auto 选 micro 不写 user-instruction、不跳过审批：仍须 `flow approve` 由用户单击确认（`--authorized` 仅用户原话授权时零点击）；
+  · Micro 免规格审批：符合 Micro 条件的明确实施需求直接实施（无需 flow approve/--user-confirmed/--authorized）；routing 保留真实记录、不伪造用户批准；
   · `--turbo`（跳过验证）与风险豁免**仍必须用户明确授权**，Agent 不得自行启用。
 - 自动选重的理由协议（D-007@v1）：自动选 thin 时 `flow start` 带 `--route-basis "<一句真实理由>"`（CLI 非阻断——缺失仅一行弱提示 exit 0）；自动选完整流程 / MASTER 时理由写进 decisions.md / MASTER.md frontmatter routing 块的 basis 字段（无 flag 可带）。不新增独立文档或模型调用。frontmatter 样例：
   routing:
@@ -58,7 +58,7 @@
   - <可验证标准>"
 - 智能选道自动选择（默认开启，用户未说 micro）：
   sillyspec flow start --micro --change <YYYY-MM-DD>-<英文语义短语，如 2026-12-25-add-project-readme> --route-basis "<判定依据>" --input "<...>"
-  不得带 --authorized（--authorized 仅用户原话明确授权时使用）；随后须经 flow approve 由用户单击确认。
+  不得带 --authorized（--authorized 仅用户原话明确授权时作 routing 记录）；Micro 免规格审批，直接实施，无需 flow approve。
   --authorized 与 --route-basis 互斥（同时携带 CLI 会 exit 2 拒绝）。
   变更名由 AI 根据实际需求生成语义化名称（如 2026-12-25-add-project-readme），无需询问用户、不增加交互与调用次数。
    输出为 micro 专属三步指引（无 spec 断点、无三件规格文档、无独立评审、task tick 拒绝）
@@ -71,7 +71,7 @@
 > 2026-12-25 实测（Mac mini 会话 77676706）：档案「走偏红旗」行仍写「跑 flow approve」为走偏，但 auto 选 `--micro` 须经 `flow approve` 由用户单击确认——自相矛盾；且实测 agent 未问用户即在写完提交后自跑 `flow approve` 自批。整行替换为：
 
 ```
-- 走偏红旗（出现即回到对应节的路径）：micro 立项后补写 requirements/design、手工 task tick；auto 选 --micro 未经用户确认就自行跑 flow approve（agent 自批）或带 --authorized；用户显式 --authorized 零点击路径再跑 flow approve；为搞清参数读 CLI 源码；手工跑完与 --verify 相同的测试再收口；归档后再问「是否结束」（已授权免问）。
+- 走偏红旗（出现即回到对应节的路径）：micro 立项后补写 requirements/design、手工 task tick；Micro 无需 flow approve/--authorized；禁止伪造 spec_approved/approval/user-confirmed/platform-token；禁止为绕过升档删除变更/同名重建/改数据库；为搞清参数读 CLI 源码；手工跑完与 --verify 相同的测试再收口；归档后再问「是否结束」（已授权免问）。
   注：brainstorm 收编 --micro（`adopted_from: brainstorm`）场景下 brainstorming 产出的规格文档**不适用**本红旗——规格文档是澄清成果，不删不覆盖，micro 语义照常。
 ```
 

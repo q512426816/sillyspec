@@ -225,7 +225,10 @@ export function resolveFlowPhase(state, facts = {}) {
   const autopilotOn = st.autopilot === true
   let key = 'spec'
   let label = '① spec（填 FR + design 槽）'
-  if (designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0) {
+  if (st.mode === 'micro' && !st.escalated_from_micro) {
+    // 2026-12-29 D-017@v1：Micro 免规格审批直接实施
+    key = 'execute'; label = '② 执行（Micro 免审批·直接实施）'
+  } else if (designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0) {
     if (specApproved) { key = 'execute'; label = '② 执行（已批准·写代码跑测试）' }
     else if (autopilotOn) { key = 'execute'; label = '② 执行（autopilot 豁免·写代码跑测试）' }
     else { key = 'spec'; label = '① spec（→ 待用户批准：摘要给用户后 flow approve）' }

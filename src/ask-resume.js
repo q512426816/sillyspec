@@ -42,6 +42,8 @@ export function needsUserQuestion(caseKey, { authorized = null } = {}) {
 export function archiveEndAuthorized(st) {
   if (!st || typeof st !== 'object') return false
   if (st.autopilot === true) return true
+  // 2026-12-29 D-017@v1：Micro 免规格审批直接执行——未升档 micro 默认已授权自动归档汇报
+  if (st.mode === 'micro' && !st.escalated_from_micro) return true
   return Boolean(st.approval && typeof st.approval === 'object' && st.approval.channel === 'user-instruction')
 }
 

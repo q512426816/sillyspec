@@ -2,6 +2,7 @@
 
 > 由 sillyspec modules split-changelog 自模块卡迁出；新条目继续追加到本文件，勿写回模块卡。
 
+- 2026-12-29 最终裁决 | Micro 免规格审批直接执行（D-017@v1）：删审批 token/Ed25519/凭据文件/--approval-token，flow start micro 不写批准字段、flow approve micro 无写盘、flow done micro 免规格审批门与自动归档免问询；Hook 未升档 micro 放行；升档清旧审批并需显式用户确认；scope/验证计划/调查收口纪律保留；平台端点删除与免审批投影
 - 2026-12-29-minimum-sufficient-routing（返修 task-12~16）| Micro 体验返修：auto-selected micro 审批改平台签发 --approval-token（HMAC 绑定 change+spec digest+exp+nonce，禁止裸自批）；flow start/status 前置展示预计验证项；scope 自动候选仅保留真实路径；Micro 调查/收口纪律文案同步。
 - 2026-12-29-minimum-sufficient-routing | 最小充分流程选道 CLI 面：flow start 全模式写 routing 块（decided_by/selected/basis/authorization/recorded_at，首写者胜、resume 不补写）+ --route-basis/--route-by 全流程化与互斥 + 非 micro 无 basis 弱提示合并常驻行 + --authorized micro 词表告警收窄；escalateToV3 落 escalate_reasons/escalated_to（v3|thick）；route-hindsight 新 reason thin-but-micro-shaped（八条件 / 单槽写入保护 / 一次性提醒 / 乐观并发 / 同意门按 reasons 分流）；adopt --micro（anchor 合成 / ledger schemaVersion 4 对齐 / 四件套不删不覆盖 / 恢复简报 micro 渲染 / --upgrade-thick 入口修正）；serializeForSync 与 flow status --json 透出 routing/mode/escalate_reasons。
 - 2026-12-24-agent-eval-harness | 新增 `sillyspec eval-report` 子命令：读会话日志 JSONL → 《Agent 工作流效率评估报告》（src/eval-report.js：parse/build/render + 异常行为检测/基线比较/待人工复核；src/index.js 路由 + help）。

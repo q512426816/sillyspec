@@ -27,10 +27,10 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    单击确认；--turbo 与风险豁免仍需用户明确授权；task tick 对 micro 拒绝。
 #    收口：flow done 可带 --verify "<cmd>"（可多次）/ --check <name>（named 进统一验证计划）/
 #    --scope <a,b>（收口时补充交付范围——立项时不必预知文件面；写 micro_anchor.scope + 审计留痕 +
-#    重锚 baseline，审批保留；声明后范围外 dirty 自动 advisory 免签收）。正式验证由 flow done 执行
+#    重锚 baseline，免审批/基线重锚；声明后范围外 dirty 自动 advisory 免签收）。正式验证由 flow done 执行
 #    一次——开发期自测跑最小相关测试即可，不必预跑同款命令；验证失败修复后重跑同一条命令断点续。
 #    dirty 阻断且存在归属可信候选时首选提示 --scope 现成命令；--accept-dirty-gap 仅确认 dirty 全部
-#    与本变更无关时用。已授权（--authorized/autopilot）收口免归档结束问询，直接汇报收口结果。
+#    与本变更无关时用。Micro 免审批自动归档免结束问询，直接汇报收口结果。
 # ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 测试绑定行、design.md 五节作答
 #    （空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节）。第五节「入口与边界」五列表：
 #    逐行列出功能全部入口×预期行为×确定性（高=依据列注明既有依据；低=approve 前 AskUserQuestion
@@ -63,7 +63,7 @@ sillyspec flow status --change <变更名>
 - 触及 src/test 的改动 flow done 会亲自实测 local.yaml 的 test/lint（实测失败阻断收口，修好重跑即可）——想省一轮就先自跑。
 - 轻量→完整转道是用户决策：征得同意带 `--upgrade-thick` 重启；实测失败自动升厚。
 - 极速模式（--turbo）触发判据：仅用户显式极速原话（「极速/别验证/只要 spec 和代码」类）才携带——你不得自行启用（实证核验是默认价值，fast 是用户让渡的例外）；跳过面只覆盖验证仪式，spec 面与证据面（patch/distill）全保留；收口输出会显式标注「本次收口不含测试客观核验」。预段组合极速：头脑风暴预段走轻量跑判定（需求已收敛直书结论）+ 单轮合并问询 + burst 一次 --done，收编时若用户要求极速则 start 带 --turbo。
-- micro 极简变更（--micro）触发判据：智能选道默认开启（local.yaml `routing: auto` 缺省）——需求明确且满足 Micro 条件可自动携带，须以 `--route-basis` 记录判定依据，auto 不写 user-instruction（须 `flow approve` 单击确认；--authorized 与 --route-basis 互斥）；`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权。零手写三件、flow done 验证通过自动勾选、命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据。不写死开发语言、框架、文件数量或需求关键词。
+- micro 极简变更（--micro）触发判据：智能选道默认开启（local.yaml `routing: auto` 缺省）——需求明确且满足 Micro 条件可自动携带，须以 `--route-basis` 记录判定依据，auto 不写 user-instruction（Micro 免规格审批直接实施；--authorized 与 --route-basis 互斥）；`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权。零手写三件、flow done 验证通过自动勾选、命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据。不写死开发语言、框架、文件数量或需求关键词。
 - 多子包独立交付（满足三条件：多个可独立验收交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择）；仅因工作量/复杂度/文件数/模块数/上下文压力不得建议拆分。
 - 显式 pathspec 提交（`git commit -m "..." -- 文件…`），禁 git add -A。
 

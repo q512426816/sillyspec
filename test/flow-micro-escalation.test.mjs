@@ -72,10 +72,12 @@ test('evaluateMicroEscalation：上下文行不命中；±行内容信号 / 完�
   // 上下文行（无 +/-）含 role/policy 等词 → 不命中
   const ctx = ' context role policy permission auth\n+const x = 1\n'
   assert.equal(evaluateMicroEscalation({ patchText: ctx, frozenFiles: ['src/a.js'], scope: [] }).escalate, false)
-  // + 增删行命中内容信号（DECLARATION_RE）
-  const decl = evaluateMicroEscalation({ patchText: '+export function f() {}\n', frozenFiles: ['src/a.js'], scope: [] })
+  // 公共入口路径新增导出声明命中内容信号（DECLARATION_RE）；普通实现文件内新增 export 不单独升档（D-018@v1）
+  const decl = evaluateMicroEscalation({ patchText: segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function f() {}\n'), frozenFiles: ['src/index.ts'], scope: [] })
   assert.ok(decl.escalate)
   assert.ok(decl.reasons.some((r) => r.includes('DECLARATION_RE')))
+  const innerExport = evaluateMicroEscalation({ patchText: segMod('src/components/X.tsx', '@@ -1,0 +2 @@\n+export function verifyOutcome() {}\n'), frozenFiles: ['src/components/X.tsx'], scope: [] })
+  assert.equal(innerExport.escalate, false, '普通实现文件新增内部 export 不单独升档')
   // 路径信号扫完整冻结文件清单（即使 diff 内容无 +/- 命中）
   const pathHit = evaluateMicroEscalation({ patchText: '+const x = 1\n', frozenFiles: ['migrations/001.sql'], scope: [] })
   assert.ok(pathHit.reasons.some((r) => r.startsWith('path_signal:')))
@@ -206,8 +208,8 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
     const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', '修复测试流程中的一个小问题示例'])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
-    writeFileSync(join(cwd, 'src', 'a.js'), 'export const a = 1\n')
-    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    writeFileSync(join(cwd, 'src', 'index.js'), 'export const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/index.js'])
     execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat: x (${change})`])
     const d = cli(cwd, ['flow', 'done', '--change', change])
     assert.equal(d.status, 1, `应升档 exit 1：${d.stdout}\n${d.stderr}`)
@@ -310,9 +312,13 @@ test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测�
   assert.equal(ok.escalate, false, `真实形态应留在 micro：${JSON.stringify(ok.reasons)}`)
   assert.ok(ok.checkedSignals.includes(`test_edit_checked:${T}`))
   assert.ok(ok.checkedSignals.includes('DECLARATION_RE:micro-narrow'), '内容信号标注 micro 收窄实现')
-  // 业务文件出现导出声明 → 仍升档（reason 类别名沿用 DECLARATION_RE，既有消费面/断言按类别名匹配）
-  const exp = segMod(BIZ, '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
-  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: [BIZ, T], scope })
+  // 普通实现文件新增内部 export（Round4 复刻：export function verifyOutcome）→ 不单独升档（D-018@v1）
+  const internalExp = segMod(BIZ, '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
+  const rInner = evaluateMicroEscalation({ patchText: internalExp + tst, frozenFiles: [BIZ, T], scope })
+  assert.equal(rInner.escalate, false, `内部 export 不应误升档：${JSON.stringify(rInner.reasons)}`)
+  // 公共入口文件新增导出声明 → 仍升档（reason 类别名沿用 DECLARATION_RE）
+  const exp = segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
+  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: ['src/index.ts', T], scope: ['src/index.ts', T] })
   assert.equal(r2.escalate, true)
   assert.ok(r2.reasons.includes('content_signal:DECLARATION_RE'))
   // 放行测试文件的行不进内容信号：断言里出现 permission（权限原语词）不击穿放行；业务文件含裸 role 不升档

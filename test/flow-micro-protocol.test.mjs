@@ -8,7 +8,6 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
 import { verifyMicro, draftMicroTasks, buildMicroSpecBaseline, writeMicroAnchor } from '../src/flow-micro.js'
-import { generateApprovalKeyPair, signApprovalToken } from '../src/approval-token.js'
 import { isMicroAutoTicked, hasGateRun, projectVerifyPlanItems } from '../src/flow-state.js'
 import { DRAFT_SCHEMA_V4, verifyFlowDrafts, redraftMissingArtifacts } from '../src/flow-draft.js'
 import { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace, computeDepsFingerprint } from '../src/verify-plan.js'
@@ -27,7 +26,7 @@ function makeRepo() {
   run(['config', 'user.email', 't@t'])
   run(['config', 'user.name', 't'])
   mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
-  writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), `project:\n  type: generic\ncommands:\n  test: \"node -e 0\"\nchecks:\n  smoke:\n    command: \"node -e 0\"\n    required: true\nflow:\n  mode: thin\napproval_public_key: \"${APPROVAL_KEYS.publicKey}\"\n`)
+  writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), `project:\n  type: generic\ncommands:\n  test: \"node -e 0\"\nchecks:\n  smoke:\n    command: \"node -e 0\"\n    required: true\nflow:\n  mode: thin\n`)
   writeFileSync(join(cwd, 'base.txt'), 'base\n')
   run(['add', '.'])
   run(['commit', '-q', '-m', 'base'])
@@ -43,13 +42,6 @@ function cli(cwd, args) {
   })
 }
 
-/** 平台签发审批 token 的测试同款（绑定当前 micro spec 基线摘要）。 */
-function approvalTokenFor(cwd, change, { digest = null, privateKey = APPROVAL_KEYS.privateKey, ttlSec = 600, nonce = null } = {}) {
-  const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
-  return signApprovalToken({ change, specDigest: digest || st?.spec_baseline?.anchor_sha256, privateKey, ttlSec, nonce })
-}
-
-const APPROVAL_KEYS = generateApprovalKeyPair()
 const INPUT_OK = '修复头部注释错字并补充对应测试说明\n\n成功标准：\n- 注释修正生效\n- 测试断言通过'
 
 test('flow start --micro：写 mode / micro_anchor / ledger schemaVersion 4，只生成 tasks.md（无三件）', () => {
@@ -110,84 +102,51 @@ test('flow start --micro --auto-name：兼容自动命名 YYYY-MM-DD-micro-<8位
   }
 })
 
-test('审批口径 A：--authorized 零点击（channel user-instruction）；auto micro 裸自批拒绝、平台 token 通过', () => {
+test('Micro 免规格审批：--authorized 仅 routing 记录不写批准字段；flow approve 无写盘 exit 0；flow done 通过', () => {
   const { cwd } = makeRepo()
   try {
     const c1 = '2026-09-01-micro-auth1'
     const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', c1, '--authorized', '用户说走 micro，直接做这个修复', '--input', INPUT_OK])
     assert.equal(r1.status, 0, `start 失败：${r1.stdout}\n${r1.stderr}`)
-    const fs1 = readFileSync(join(cwd, '.sillyspec', 'changes', c1, 'flow-state.yaml'), 'utf8')
-    assert.match(fs1, /^spec_approved:\s*true$/m)
-    assert.match(fs1, /channel:\s*user-instruction/)
-    assert.match(fs1, /quote:/)
+    const st1 = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', c1, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st1.routing?.decided_by, 'user')
+    assert.equal(st1.routing?.authorization, 'user-instruction')
+    assert.notEqual(st1.spec_approved, true, 'Micro 不写 spec_approved')
+    assert.equal(st1.approval, undefined, 'Micro 不写 approval/quote')
 
-    const c2 = '2026-09-01-micro-auth2'
+    const c2 = '2026-09-01-micro-noapprove'
     const r2 = cli(cwd, ['flow', 'start', '--micro', '--change', c2, '--input', INPUT_OK])
     assert.equal(r2.status, 0, `start 失败：${r2.stdout}\n${r2.stderr}`)
-    const tmp1 = readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8')
-    assert.equal(/^spec_approved:\s*true$/m.test(tmp1), false)
-    const bare = cli(cwd, ['flow', 'approve', '--change', c2, '--user-confirmed'])
-    assert.equal(bare.status, 2, `auto micro 裸 --user-confirmed 应拒绝：${bare.stdout}\n${bare.stderr}`)
-    assert.match(bare.stderr, /禁止 agent 自批/)
-    const afterBare = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8'))
-    assert.notEqual(afterBare.spec_approved, true, '拒绝零写入')
-
-    const token = approvalTokenFor(cwd, c2)
-    const ap = cli(cwd, ['flow', 'approve', '--change', c2, '--approval-token', token])
-    assert.equal(ap.status, 0, `token approve 失败：${ap.stdout}\n${ap.stderr}`)
-    const fs2 = readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8')
-    assert.match(fs2, /^spec_approved:\s*true$/m)
-    assert.match(fs2, /spec_approved_channel:\s*platform-token/)
-    assert.match(fs2, /channel:\s*platform-token/)
-    assert.match(fs2, /token_id:/)
-    assert.match(fs2, /kind:\s*micro/)
-    assert.match(fs2, /tasks_head_sha256:\s*[0-9a-f]{64}/)
-    assert.match(fs2, /anchor_sha256:\s*[0-9a-f]{64}/)
-    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', c2, 'design.md')), false)
+    const before = readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8')
+    const ap = cli(cwd, ['flow', 'approve', '--change', c2, '--user-confirmed'])
+    assert.equal(ap.status, 0, `micro approve 应为无害 no-op：${ap.stdout}\n${ap.stderr}`)
+    assert.match(ap.stdout, /无需规格审批/)
+    assert.equal(readFileSync(join(cwd, '.sillyspec', 'changes', c2, 'flow-state.yaml'), 'utf8'), before, 'approve 零写盘')
+    const st2 = yaml.load(before)
+    assert.equal(st2.spec_approved, undefined)
+    assert.match(JSON.stringify(st2.spec_baseline), /tasks_head_sha256/)
   } finally {
     cleanup(cwd)
   }
 })
 
-test('micro approve 审批凭据：错 change/错 digest/过期/重放均拒绝；非 auto 存量通道兼容', () => {
+test('Micro 状态兼容：旧 spec_approved/approval 可读；flow done 不要求批准；升档后需显式确认', () => {
   const { cwd } = makeRepo()
-  const readSt = (change) => yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
   try {
-    const c1 = '2026-09-01-micro-token1'
+    const c1 = '2026-09-01-micro-legacy-ok'
     assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', c1, '--input', INPUT_OK]).status, 0)
-
-    const wrongChange = signApprovalToken({ change: '2026-09-01-other', specDigest: readSt(c1).spec_baseline.anchor_sha256, privateKey: APPROVAL_KEYS.privateKey })
-    const a1 = cli(cwd, ['flow', 'approve', '--change', c1, '--approval-token', wrongChange])
-    assert.equal(a1.status, 2, '错 change token 应拒绝')
-    assert.match(a1.stderr, /change_mismatch/)
-
-    const wrongDigest = signApprovalToken({ change: c1, specDigest: 'f'.repeat(64), privateKey: APPROVAL_KEYS.privateKey })
-    const a2 = cli(cwd, ['flow', 'approve', '--change', c1, '--approval-token', wrongDigest])
-    assert.equal(a2.status, 2, '错 spec digest token 应拒绝')
-    assert.match(a2.stderr, /spec_digest_mismatch/)
-
-    const expired = signApprovalToken({ change: c1, specDigest: readSt(c1).spec_baseline.anchor_sha256, privateKey: APPROVAL_KEYS.privateKey, now: Date.now() - 7_200_000 })
-    const a3 = cli(cwd, ['flow', 'approve', '--change', c1, '--approval-token', expired])
-    assert.equal(a3.status, 2, '过期 token 应拒绝')
-    assert.match(a3.stderr, /expired/)
-
-    const token = approvalTokenFor(cwd, c1)
-    const ok = cli(cwd, ['flow', 'approve', '--change', c1, '--approval-token', token])
-    assert.equal(ok.status, 0, `有效 token 应通过：${ok.stdout}\n${ok.stderr}`)
-    assert.equal(readSt(c1).spec_approved_channel, 'platform-token')
-
-    const replay = cli(cwd, ['flow', 'approve', '--change', c1, '--approval-token', token])
-    assert.equal(replay.status, 2, '同 nonce 重放应拒绝')
-    assert.match(replay.stderr, /重放/)
-    assert.equal(readSt(c1).spec_approved_channel, 'platform-token', '重放拒绝不改既有状态')
-
-    const both = cli(cwd, ['flow', 'approve', '--change', c1, '--approval-token', token, '--user-confirmed'])
-    assert.equal(both.status, 2, 'token 与声明通道互斥')
-    assert.match(both.stderr, /互斥/)
-
-    const self = cli(cwd, ['flow', 'approve', '--change', c1, '--self-approved'])
-    assert.equal(self.status, 2, 'auto micro 禁止 --self-approved')
-    assert.equal(readSt(c1).spec_approved_channel, 'platform-token', '自批拒绝不改既有状态')
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${c1})`])
+    const p1 = join(cwd, '.sillyspec', 'changes', c1, 'flow-state.yaml')
+    const st = yaml.load(readFileSync(p1, 'utf8'))
+    st.spec_approved = true
+    st.spec_approved_channel = 'user-confirmed'
+    st.approval = { channel: 'confirm', by: 'legacy', at: new Date().toISOString() }
+    writeFileSync(p1, yaml.dump(st))
+    const d = cli(cwd, ['flow', 'done', '--change', c1, '--verify', 'node -e 0'])
+    assert.equal(d.status, 0, `旧 micro 带批准应可收口：${d.stdout}\n${d.stderr}`)
   } finally {
     cleanup(cwd)
   }
@@ -453,7 +412,7 @@ test('恢复简报带 --verify/--check：落 micro_anchor.checks 并回显，spe
     const ckx = st.micro_anchor.checks
     assert.ok(ckx.some((c) => c.source === 'ad-hoc' && c.command === 'node -e 0'), 'ad-hoc 项落盘')
     assert.ok(ckx.some((c) => c.source === 'named' && c.name === 'smoke' && c.command === 'node -e 0'), 'named 项落盘且解析到命令')
-    assert.equal(st.spec_approved, true, 'spec_approved 保留（重锚不清审批）')
+    assert.notEqual(st.spec_approved, true, 'Micro 免审批不写批准字段')
     // 幂等：同参数再跑零新增
     const s3 = cli(r.cwd, ['flow', 'start', '--change', change, '--verify', 'node -e 0', '--check', 'smoke'])
     assert.match(s3.stdout, /零新增/)
@@ -503,7 +462,7 @@ test('flow done --scope：补充交付范围写 anchor+审计+重锚不清审批
     assert.match(d1.stdout, /已补充交付范围/)
     const st1 = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
     assert.deepEqual(st1.micro_anchor.scope, ['src/a.js'], 'scope 落盘')
-    assert.equal(st1.spec_approved, true, '重锚不清审批（spec_approved 保留）')
+    assert.notEqual(st1.spec_approved, true, 'Micro 免审批不写批准字段')
     assert.deepEqual(st1.scope_supplement.added, ['src/a.js'], '审计留痕')
     assert.equal(st1.scope_supplement.channel, 'done-flag')
     // 第二轮：同参数幂等零新增 + 通过（范围外 dirty 按 advisory 放行，零签收）
@@ -638,7 +597,7 @@ test('flow start --micro 输出零普通仪式指令且含 done 用法（2026-12
     assert.match(out, new RegExp(`sillyspec flow done --change ${change} --verify "<实际验证命令>"`), 'done --verify 用法')
     assert.match(out, /--scope "路径,路径"/, '收口补 scope 指引')
     assert.match(out, /不必预跑同款命令/, '正式验证单次执行指引（治验证重复）')
-    assert.match(out, /零点击审批留痕/, '--authorized 审批态回显')
+    assert.match(out, /无需规格审批/, 'Micro 免审批直行提示')
     assert.match(out, /调查纪律：先定位目标业务文件与直接关联测试/, 'Micro 调查范围收敛纪律')
     assert.match(out, /预计验证项/, '验证计划前置展示')
     assert.match(out, /收口纪律：只交付本次需求相关文件/, 'Micro 收口行为收敛纪律')
@@ -780,7 +739,7 @@ test('64 个无关 dirty 与合法 --scope 补充并存一次归档零签收（2
     assert.doesNotMatch(d.stderr, /未提交交付缺口/, '范围外 dirty 不阻断')
     const stArch = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', 'archive', change, 'flow-state.yaml'), 'utf8'))
     assert.equal(stArch.accept_dirty_gap, undefined, '零签收')
-    assert.equal(stArch.spec_approved, true, '合法补充不清审批')
+    assert.notEqual(stArch.spec_approved, true, 'Micro 免审批不写批准字段')
     assert.deepEqual(stArch.scope_supplement.added, ['src/a.js'])
   } finally {
     cleanup(r.cwd)
@@ -832,13 +791,12 @@ test('补充守卫复核返修：手删 baseline fail-closed + approach/risk 漂
     delete st.approval
     writeFileSync(stPath, yaml.dump(st))
     const d = cli(r2.cwd, ['flow', 'done', '--change', change, '--scope', 'src/a.js', '--verify', 'node -e 0'])
-    assert.notEqual(d.status, 0, '未批准态缺基线：补充可落盘但拒绝门必拦（不归档）')
-    assert.match(d.stderr, /未批准|撤销/)
+    assert.notEqual(d.status, 0, 'Micro 缺基线必须 fail-closed 阻断（免审批不豁免基线守卫）')
+    assert.match(d.stderr, /spec_baseline 缺失/)
+    assert.match(d.stderr, /flow start --change/)
     const stAfter = yaml.load(readFileSync(stPath, 'utf8'))
-    assert.deepEqual(stAfter.micro_anchor.scope, ['src/a.js'], '守卫放行：补充落盘（无漂移可洗）')
-    const tasksHead = readFileSync(join(r2.cwd, '.sillyspec', 'changes', change, 'tasks.md'), 'utf8')
-    const realSha = createHash('sha256').update(/^---\n[\s\S]*?\n---\n?/.exec(tasksHead.replace(/\r\n/g, '\n'))[0]).digest('hex')
-    assert.equal(stAfter.spec_baseline.tasks_head_sha256, realSha, '重锚基线用真实 tasks.md（非空哈希工件）')
+    assert.deepEqual(stAfter.micro_anchor.scope, [], '补充零写入')
+    assert.equal(stAfter.spec_baseline, undefined, '不得以漂移/缺失基线重建')
     assert.equal(existsSync(join(r2.cwd, '.sillyspec', 'changes', 'archive', change)), false, '不归档')
   } finally {
     cleanup(r2.cwd)
@@ -1061,46 +1019,33 @@ test('flow status 渲染预计验证项（正式验证由 flow done 执行；开
   }
 })
 
-test('flow done 审批门：auto micro 旧裸批准（user-confirmed/confirm）视为无效，必须平台 token 或用户原话授权', () => {
+test('Micro 基线漂移恢复：flow start 重入重锚（不要求 flow approve）后 flow done 通过', () => {
   const r = makeRepo()
   try {
-    const change = '2026-09-01-micro-legacy-bare-approve'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--title', '旧裸批准无效回归测试', '--route-basis', '局部修复，成功标准可直接判定', '--input', INPUT_OK])
+    const change = '2026-09-01-micro-reanchor'
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--title', 'Micro 基线重锚恢复测试', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     const fsPath = join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
-    const st = yaml.load(readFileSync(fsPath, 'utf8'))
-    st.spec_approved = true
-    st.spec_approved_at = new Date().toISOString()
-    st.spec_approved_by = 'legacy-agent'
-    st.spec_approved_channel = 'user-confirmed'
-    st.approval = { channel: 'confirm', by: 'legacy-agent', at: new Date().toISOString() }
-    writeFileSync(fsPath, yaml.dump(st))
+    const st0 = yaml.load(readFileSync(fsPath, 'utf8'))
+    // 模拟漂移：改 micro_anchor（anchor_sha256 失配）
+    const stDrift = yaml.load(readFileSync(fsPath, 'utf8'))
+    stDrift.micro_anchor.criteria = [...(stDrift.micro_anchor.criteria || []), '漂移新增标准']
+    writeFileSync(fsPath, yaml.dump(stDrift))
+    mkdirSync(join(r.cwd, 'src'), { recursive: true })
+    writeFileSync(join(r.cwd, 'src', 'a.js'), 'export const a = 1\n')
+    execFileSync('git', ['-C', r.cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', r.cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
     const blocked = cli(r.cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
-    assert.equal(blocked.status, 1, `旧裸批准应被收口门拒绝：${blocked.stdout}\n${blocked.stderr}`)
-    assert.match(blocked.stderr, /spec 断点未批准|spec 未批准/)
-    const after = yaml.load(readFileSync(fsPath, 'utf8'))
-    assert.equal(after.substeps?.artifacts === 'done', false, '被拒不得推进子步')
-  } finally {
-    cleanup(r.cwd)
-  }
-})
-
-
-test('approval token 运行时文件：平台写入后 flow approve 无 flag 通过并记 platform-token', () => {
-  const r = makeRepo()
-  try {
-    const change = '2026-09-01-micro-token-file'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--title', '平台凭据文件交付回归', '--route-basis', '局部修复，成功标准可直接判定', '--input', INPUT_OK])
-    assert.equal(s.status, 0, s.stderr)
-    const token = approvalTokenFor(r.cwd, change)
-    const dir = join(r.cwd, '.sillyspec', '.runtime', 'state')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `approval-token-${change}.json`), JSON.stringify({ token }))
-    const ap = cli(r.cwd, ['flow', 'approve', '--change', change])
-    assert.equal(ap.status, 0, `${ap.stdout}\n${ap.stderr}`)
-    const st = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
-    assert.equal(st.spec_approved_channel, 'platform-token')
-    assert.equal(st.approval?.channel, 'platform-token')
+    assert.equal(blocked.status, 1, '漂移先阻断')
+    assert.match(blocked.stderr, /flow start --change/, '提示 flow start 重锚而非 flow approve')
+    // flow start 重入重锚（免审批）
+    const re = cli(r.cwd, ['flow', 'start', '--change', change])
+    assert.equal(re.status, 0, re.stderr)
+    assert.match(re.stdout, /重锚|恢复简报/)
+    const st1 = yaml.load(readFileSync(fsPath, 'utf8'))
+    assert.equal(st1.spec_baseline_drift, false)
+    assert.ok(st1.spec_baseline?.anchor_sha256)
+    assert.notEqual(st1.spec_approved, true, '不写批准字段')
   } finally {
     cleanup(r.cwd)
   }

@@ -21,13 +21,11 @@ import { fileURLToPath } from 'node:url'
 
 import { readFlowConfig, readFlowState } from '../src/flow.js'
 import { flatKeys, renderExample } from '../src/config-schema.js'
-import { generateApprovalKeyPair, signApprovalToken } from '../src/approval-token.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
-const APPROVAL_KEYS = generateApprovalKeyPair()
-const BASE_YAML = `project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_public_key: "${APPROVAL_KEYS.publicKey}"\n`
+const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n'
 
 function makeRepo(extraYaml = '') {
   const cwd = mkdtempSync(join(tmpdir(), 'route-t-'))
@@ -131,7 +129,7 @@ test('flow start --micro --route-basis 写 routing 且无 user-instruction', () 
   }
 })
 
-test('--authorized 保持 user-instruction 零点击路径', () => {
+test('--authorized 记录 routing user-instruction，不写 Micro 批准字段（D-017@v1）', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-25-rt-auth'
@@ -141,10 +139,8 @@ test('--authorized 保持 user-instruction 零点击路径', () => {
     const st = stateOf(cwd, change)
     assert.equal(st?.routing?.decided_by, 'user')
     assert.equal(st?.routing?.authorization, 'user-instruction')
-    assert.equal(st?.spec_approved, true, '--authorized 零点击批准')
-    assert.equal(st?.spec_approved_channel, 'user-confirmed')
-    assert.equal(st?.approval?.channel, 'user-instruction')
-    assert.match(String(st?.approval?.quote || ''), /走 micro/)
+    assert.notEqual(st?.spec_approved, true, 'Micro 免审批不写 spec_approved')
+    assert.equal(st?.approval, undefined, 'Micro 不写 approval')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
@@ -165,7 +161,7 @@ test('--route-by user 无 --authorized 记 user-declared', () => {
   }
 })
 
-test('auto micro 未 approve 时 spec_approved 为假；裸自批拒绝、平台 token 后为真', () => {
+test('auto micro 免规格审批：不写 spec_approved；flow approve 无写盘 exit 0', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-25-rt-approve'
@@ -173,19 +169,12 @@ test('auto micro 未 approve 时 spec_approved 为假；裸自批拒绝、平台
       '--route-basis', '满足六条件'])
     assert.equal(r1.status, 0, `flow start 失败: ${r1.stdout}\n${r1.stderr}`)
     const st1 = stateOf(cwd, change)
-    assert.notEqual(st1?.spec_approved, true, 'auto micro 未 approve → spec_approved 为假')
+    assert.notEqual(st1?.spec_approved, true, 'Micro 免审批不写 spec_approved')
     assert.equal(st1?.routing?.authorization, 'auto-default')
-
-    const bare = cli(cwd, ['flow', 'approve', '--change', change])
-    assert.equal(bare.status, 2, 'auto micro 裸自批应拒绝')
-    assert.match(bare.stderr, /禁止 agent 自批/)
-    const token = signApprovalToken({ change, specDigest: st1?.spec_baseline?.anchor_sha256, privateKey: APPROVAL_KEYS.privateKey })
-    const r2 = cli(cwd, ['flow', 'approve', '--change', change, '--approval-token', token])
-    assert.equal(r2.status, 0, `flow approve 失败: ${r2.stdout}\n${r2.stderr}`)
-    const st2 = stateOf(cwd, change)
-    assert.equal(st2?.spec_approved, true, 'flow approve 后 spec_approved 为真')
-    assert.equal(st2?.spec_approved_channel, 'platform-token', '平台 token 记 platform-token')
-    assert.equal(st2?.approval?.channel, 'platform-token', 'approval.channel 记 platform-token')
+    const r2 = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
+    assert.equal(r2.status, 0, `${r2.stdout}\n${r2.stderr}`)
+    assert.match(r2.stdout, /无需规格审批/)
+    assert.equal(stateOf(cwd, change)?.spec_approved, undefined)
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
@@ -281,8 +270,9 @@ test('档案建议文档含第三节双路径替换文案', () => {
 test('档案建议文档含走偏红旗修正文案', () => {
   const doc = readFileSync(join(ROOT, 'docs/sillyspec/agent-profile-intelligent-routing.md'), 'utf8')
   assert.match(doc, /走偏红旗/, '含走偏红旗替换段')
-  assert.match(doc, /未经用户确认就自行跑 flow approve/, '明确 auto micro 自批为红旗')
-  assert.match(doc, /用户显式 --authorized 零点击路径再跑 flow approve/, '显式 --authorized 路径不跑 flow approve')
+  assert.match(doc, /Micro 无需 flow approve\/--authorized/, 'Micro 免审批免 flow approve 口径')
+  assert.match(doc, /禁止伪造 spec_approved\/approval\/user-confirmed\/platform-token/, '禁止伪造批准记录红旗')
+  assert.match(doc, /禁止为绕过升档删除变更\/同名重建\/改数据库/, '禁止删库重建绕升档红旗')
 })
 
 test('文案阶梯重排：四载体 micro 描述前置且「默认快道」消失；判断维度/禁止理由/逻辑判断句在场', () => {

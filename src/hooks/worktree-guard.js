@@ -171,9 +171,12 @@ function readFlowStateForHook(projectRoot, changeName) {
   }
 }
 
-/** tier=thin 且 spec_approved=true（flow approve 留痕）或 autopilot=true（用户显式 --autopilot 等价批准）。 */
+/** tier=thin 且可实施：Micro 免规格审批（未升档 mode: micro）或 spec_approved=true 或 autopilot=true。
+ *  升档后 mode 被删除且 escalated_from_micro 在场 → 不命中（回到 v3 未批准拦截）。 */
 function isThinApprovedState(st) {
-  return !!st && st.tier === 'thin' && (st.spec_approved === true || st.autopilot === true)
+  if (!st || st.tier !== 'thin') return false
+  if (st.mode === 'micro' && !st.escalated_from_micro) return true
+  return st.spec_approved === true || st.autopilot === true
 }
 
 /**
