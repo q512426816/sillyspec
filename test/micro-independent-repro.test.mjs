@@ -118,7 +118,7 @@ test('P0-1 反例：inferred runner skipped 不得映射为 executed；零执行
   const { cwd, git } = makeRepo({ yamlText: localYaml({ testStrategy: 'full', commands: { test: 'unavailable', lint: 'unavailable' } }) })
   try {
     const change = '2026-12-21-micro-skips'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK]).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK]).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
     const d = cli(cwd, ['flow', 'done', '--change', change])
@@ -132,7 +132,7 @@ test('P0-1 反例：默认动态子集空（零执行）不得判充分归档', 
   const { cwd, git } = makeRepo({ withCheck: false })
   try {
     const change = '2026-12-21-micro-none'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK]).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK]).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
     const d = cli(cwd, ['flow', 'done', '--change', change])
@@ -158,7 +158,7 @@ test('P0-2 反例：--freeze-dirty 冻结补丁必须包含被验证的脏工作
   const { cwd, git } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build' } } }) })
   try {
     const change = '2026-12-21-micro-freeze'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 2\n')
     commitAll(cwd, git, change)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n') // dirty：验证通过的工作区
@@ -195,7 +195,7 @@ test('r4 反例：路径含 " b/" 的合法文件冻结补丁不得被段头解�
   })
   try {
     const change = '2026-12-21-micro-edgeb'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd, specialPath), 'const s = 1\n') // dirty：路径含 " b/"（空格+非 ASCII）
     const d = cli(cwd, ['flow', 'done', '--change', change, '--freeze-dirty'])
     assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
@@ -218,7 +218,7 @@ test('P0-2 反例：同文件二次修改（断点重试）必须按内容漂移
   const { cwd } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build' } } }) })
   try {
     const change = '2026-12-21-micro-dirty'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n') // dirty
     const d0 = cli(cwd, ['flow', 'done', '--change', change, '--freeze-dirty'], { SILLYSPEC_TEST_FAULT_INJECT: 'archive-move-eperm' })
     assert.notEqual(d0.status, 0, '注入归档移动失败应中断')
@@ -237,7 +237,7 @@ test('P0-2 反例：断点重试同文件改为另一通过内容 → 旧补丁�
   const { cwd } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build' } } }) })
   try {
     const change = '2026-12-21-micro-retry-dirty'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     const d0 = cli(cwd, ['flow', 'done', '--change', change, '--freeze-dirty'], { SILLYSPEC_TEST_FAULT_INJECT: 'archive-move-eperm' })
     assert.notEqual(d0.status, 0)
@@ -260,7 +260,7 @@ test('P0-3/task-05 反例：inferred 全 skipped 时 metrics 侧门不得静默�
   try {
     const change = '2026-12-21-micro-metrics-gate'
     const mark = join(cwd, '.sillyspec', 'metrics-hit.txt')
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--verify', 'node -e 0'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--verify', 'node -e 0'])
     assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
@@ -285,7 +285,7 @@ test('P0-3/task-02 反例：inferred 合入 named shell 后 metrics 侧门仍执
   try {
     const change = '2026-12-21-micro-merged-metrics'
     const mark = join(cwd, '.sillyspec', 'metrics-hit.txt')
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build'])
     assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
@@ -326,7 +326,7 @@ test('P1-2 混合通道反例（micro）：inferred test adapter + inferred lint
   try {
     const change = '2026-12-21-micro-mixed-dup'
     const mark = join(cwd, '.sillyspec', 'role-hits.txt')
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--verify', 'node role.cjs lint'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--verify', 'node role.cjs lint'])
     assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
@@ -360,7 +360,7 @@ test('P0-3 反例：verify_plan 被篡改为 failed 后断点恢复不得被 aut
   const { cwd, git } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build' } } }) })
   try {
     const change = '2026-12-21-micro-recheck'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
     const d0 = cli(cwd, ['flow', 'done', '--change', change], { SILLYSPEC_TEST_FAULT_INJECT: 'archive-move-eperm' })
@@ -385,7 +385,7 @@ test('P1-1 反例：--check 不得隐式执行未选择的 checks；required 项
   const { cwd: cwd1, git: git1 } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build' }, unused: { command: 'node check.cjs other' } } }) })
   try {
     const change = '2026-12-21-micro-selection'
-    assert.equal(cli(cwd1, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd1, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd1, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd1, git1, change)
     const d = cli(cwd1, ['flow', 'done', '--change', change])
@@ -398,7 +398,7 @@ test('P1-1 反例：--check 不得隐式执行未选择的 checks；required 项
   const { cwd: cwd2, git: git2 } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build', required: true }, unused: { command: 'node check.cjs other' } } }) })
   try {
     const change = '2026-12-21-micro-mandatory'
-    assert.equal(cli(cwd2, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK]).status, 0)
+    assert.equal(cli(cwd2, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK]).status, 0)
     writeFileSync(join(cwd2, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd2, git2, change)
     const d = cli(cwd2, ['flow', 'done', '--change', change])
@@ -415,7 +415,7 @@ test('P1-2 反例：commands.test 与 named check 同命令 → 解析实际命�
   })
   try {
     const change = '2026-12-21-micro-twice'
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build']).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
     const d = cli(cwd, ['flow', 'done', '--change', change])
@@ -437,7 +437,7 @@ test('P1-1/config 读取失败态：local.yaml 损坏 → checks 读取 fail-sof
   const { cwd, git } = makeRepo({ yamlText: localYaml({ testStrategy: 'skip', checks: { build: { command: 'node check.cjs build' } } }) })
   try {
     const change = '2026-12-21-micro-bad-yaml'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--verify', 'node -e 0'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--verify', 'node -e 0'])
     assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
     writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'checks:\n  build: [broken\n')
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -512,7 +512,7 @@ test('P0-1 r3 反例：中文文件名 --freeze-dirty 真 CLI 收口，证据指
   try {
     const change = '2026-12-21-micro-cn-dirty'
     const hit = join(cwd, '.sillyspec', 'cn-hit.txt')
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build'], { MICRO_CN_HIT: hit })
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build'], { MICRO_CN_HIT: hit })
     assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
     writeFileSync(join(cwd, 'src', '示例 文件.js'), 'const a = 1\n')
     const d = cli(cwd, ['flow', 'done', '--change', change, '--freeze-dirty'], { MICRO_CN_HIT: hit })
@@ -552,7 +552,7 @@ test('P0-1 r3 反例：中文文件断点二次修改必须按内容漂移失效
   try {
     const change = '2026-12-21-micro-cn-resume'
     const hit = join(cwd, '.sillyspec', 'cn-hit.txt')
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK, '--check', 'build'], { MICRO_CN_HIT: hit }).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK, '--check', 'build'], { MICRO_CN_HIT: hit }).status, 0)
     writeFileSync(join(cwd, 'src', '示例 文件.js'), 'const a = 1\n')
     const d0 = cli(cwd, ['flow', 'done', '--change', change, '--freeze-dirty'], { MICRO_CN_HIT: hit, SILLYSPEC_TEST_FAULT_INJECT: 'archive-move-eperm' })
     assert.notEqual(d0.status, 0, '注入归档移动失败应中断')
@@ -591,7 +591,7 @@ test('P0-2 r3 反例：缺失强制检查项的持久化 verify_plan 不得复�
   try {
     const change = '2026-12-21-micro-recheck'
     const hit = join(cwd, '.sillyspec', 'p0-hit.txt')
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', INPUT_OK]).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro test fixture', '--input', INPUT_OK]).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     commitAll(cwd, git, change)
     const d0 = cli(cwd, ['flow', 'done', '--change', change], { MICRO_P0_HIT: hit, SILLYSPEC_TEST_FAULT_INJECT: 'archive-move-eperm' })

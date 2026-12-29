@@ -114,7 +114,7 @@ test('审批口径 A：--authorized 零点击（channel user-instruction）；au
   const { cwd } = makeRepo()
   try {
     const c1 = '2026-09-01-micro-auth1'
-    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', c1, '--authorized', '用户说直接做这个修复', '--input', INPUT_OK])
+    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', c1, '--authorized', '用户说走 micro，直接做这个修复', '--input', INPUT_OK])
     assert.equal(r1.status, 0, `start 失败：${r1.stdout}\n${r1.stderr}`)
     const fs1 = readFileSync(join(cwd, '.sillyspec', 'changes', c1, 'flow-state.yaml'), 'utf8')
     assert.match(fs1, /^spec_approved:\s*true$/m)
@@ -255,7 +255,7 @@ test('task tick 对 micro 变更拒绝（exit 2，提示由 flow done 自动勾�
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-tick'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     const t = cli(cwd, ['task', 'tick', '--change', change, '--task', 'task-01'])
     assert.equal(t.status, 2, `${t.stdout}\n${t.stderr}`)
@@ -269,7 +269,7 @@ test('flow done micro e2e：自动翻格 + 11 子步 done + close-receipt 五节
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-e2e'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '用户授权直接改', '--input', INPUT_OK])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro，用户授权直接改', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -319,7 +319,7 @@ test('micro 收口全绿硬门（B-01）：inferred test 失败 / lint 失败 / 
     const { cwd } = makeRepo()
     try {
       const change = `2026-09-01-micro-${bc.key}`
-      const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+      const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
       assert.equal(s.status, 0, `${bc.key} start 失败：${s.stdout}\n${s.stderr}`)
       writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), yamlWith(bc.test, bc.lint))
       mkdirSync(join(cwd, 'src'), { recursive: true })
@@ -359,7 +359,7 @@ test('micro --check：未知名阻断（FR-03 不静默降级）；已知名经 
   const r1 = makeRepo()
   try {
     const change = '2026-09-01-micro-check-ghost'
-    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'ghost', '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'ghost', '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, `start 失败：${s.stdout}\n${s.stderr}`)
     mkdirSync(join(r1.cwd, 'src'), { recursive: true })
     writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -382,7 +382,7 @@ test('micro --check：未知名阻断（FR-03 不静默降级）；已知名经 
     writeFileSync(join(r2.cwd, '.sillyspec', 'local.yaml'), local)
     execFileSync('git', ['-C', r2.cwd, 'add', '.sillyspec/local.yaml'])
     execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', 'chore: add checks smoke'])
-    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'smoke', '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'smoke', '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, `start 失败：${s.stdout}\n${s.stderr}`)
     mkdirSync(join(r2.cwd, 'src'), { recursive: true })
     writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -406,7 +406,7 @@ test('flow done --check：收口时补充 named 项进统一验证计划（2026-
     writeFileSync(join(r1.cwd, '.sillyspec', 'local.yaml'), local)
     execFileSync('git', ['-C', r1.cwd, 'add', '.sillyspec/local.yaml'])
     execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', 'chore: add checks smoke'])
-    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, `start 失败：${s.stdout}\n${s.stderr}`)
     mkdirSync(join(r1.cwd, 'src'), { recursive: true })
     writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -423,7 +423,7 @@ test('flow done --check：收口时补充 named 项进统一验证计划（2026-
   const r2 = makeRepo()
   try {
     const change = '2026-09-01-micro-done-check-ghost'
-    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r2.cwd, 'src'), { recursive: true })
     writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -442,7 +442,7 @@ test('恢复简报带 --verify/--check：落 micro_anchor.checks 并回显，spe
   const r = makeRepo()
   try {
     const change = '2026-09-01-micro-resume-verify'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     // resume 带 --verify/--check：落盘 + 回显（原静默丢弃——AI 跑 flow start --verify 必然空转）
     const s2 = cli(r.cwd, ['flow', 'start', '--change', change, '--verify', 'node -e 0', '--check', 'smoke'])
@@ -489,7 +489,7 @@ test('flow done --scope：补充交付范围写 anchor+审计+重锚不清审批
   const r = makeRepo()
   try {
     const change = '2026-09-01-micro-done-scope'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r.cwd, 'src'), { recursive: true })
     writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -541,7 +541,7 @@ test('阻断提示带完整命令 + 验证计划空与 dirty 缺口首轮并报�
     writeFileSync(join(r1.cwd, '.sillyspec', 'local.yaml'), localSkip)
     execFileSync('git', ['-C', r1.cwd, 'add', '.sillyspec/local.yaml'])
     execFileSync('git', ['-C', r1.cwd, 'commit', '-q', '-m', 'chore: skip strategy'])
-    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r1.cwd, 'src'), { recursive: true })
     writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -561,7 +561,7 @@ test('阻断提示带完整命令 + 验证计划空与 dirty 缺口首轮并报�
     writeFileSync(join(r2.cwd, '.sillyspec', 'local.yaml'), localSkip)
     execFileSync('git', ['-C', r2.cwd, 'add', '.sillyspec/local.yaml'])
     execFileSync('git', ['-C', r2.cwd, 'commit', '-q', '-m', 'chore: skip strategy'])
-    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r2.cwd, 'src'), { recursive: true })
     writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -579,7 +579,7 @@ test('阻断提示带完整命令 + 验证计划空与 dirty 缺口首轮并报�
   const r3 = makeRepo()
   try {
     const change = '2026-09-01-micro-named-cmd'
-    const s = cli(r3.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r3.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r3.cwd, 'src'), { recursive: true })
     writeFileSync(join(r3.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -598,7 +598,7 @@ test('dirty 阻断有归属可信候选时 --scope 命令为第一出路；照�
   const r = makeRepo()
   try {
     const change = '2026-09-01-micro-scope-hint'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r.cwd, 'src'), { recursive: true })
     writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -626,7 +626,7 @@ test('flow start --micro 输出零普通仪式指令且含 done 用法（2026-12
   const r = makeRepo()
   try {
     const change = '2026-09-01-micro-lean-output'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     const out = s.stdout
     // 普通轻量道仪式指令零出现（与 micro 机制冲突——实测 7876 字符全量输出）
@@ -654,7 +654,7 @@ test('micro 补充前旧基线守卫：criteria 漂移 × done --scope 直通/re
   const r1 = makeRepo()
   try {
     const change = '2026-09-01-micro-guard-direct'
-    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r1.cwd, 'src'), { recursive: true })
     writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -680,7 +680,7 @@ test('micro 补充前旧基线守卫：criteria 漂移 × done --scope 直通/re
   const r2 = makeRepo()
   try {
     const change = '2026-09-01-micro-guard-resume'
-    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r2.cwd, 'src'), { recursive: true })
     writeFileSync(join(r2.cwd, 'src', 'b.js'), 'const b = 1\n')
@@ -714,7 +714,7 @@ test('micro 补充守卫漂移面参数化：title/input/tasks 头部漂移零�
     const r = makeRepo()
     try {
       const change = `2026-09-01-micro-guard-${d.key}`
-      const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+      const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
       assert.equal(s.status, 0, `${d.key} start 失败：${s.stderr}`)
       mkdirSync(join(r.cwd, 'src'), { recursive: true })
       writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -743,7 +743,7 @@ test('micro 补充守卫漂移面参数化：title/input/tasks 头部漂移零�
   const r3 = makeRepo()
   try {
     const change = '2026-09-01-micro-guard-tasks-head'
-    const s = cli(r3.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r3.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r3.cwd, 'src'), { recursive: true })
     writeFileSync(join(r3.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -766,7 +766,7 @@ test('64 个无关 dirty 与合法 --scope 补充并存一次归档零签收（2
   const r = makeRepo()
   try {
     const change = '2026-09-01-micro-guard-64dirty'
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r.cwd, 'src'), { recursive: true })
     writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -792,7 +792,7 @@ test('补充守卫复核返修：手删 baseline fail-closed + approach/risk 漂
   const r1 = makeRepo()
   try {
     const change = '2026-09-01-micro-guard-no-baseline'
-    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r1.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r1.cwd, 'src'), { recursive: true })
     writeFileSync(join(r1.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -819,7 +819,7 @@ test('补充守卫复核返修：手删 baseline fail-closed + approach/risk 漂
   const r2 = makeRepo()
   try {
     const change = '2026-09-01-micro-guard-unapproved'
-    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(r2.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(r2.cwd, 'src'), { recursive: true })
     writeFileSync(join(r2.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -852,7 +852,7 @@ test('补充守卫复核返修：手删 baseline fail-closed + approach/risk 漂
     const r = makeRepo()
     try {
       const change = `2026-09-01-micro-guard-${d.key}`
-      const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+      const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
       assert.equal(s.status, 0, s.stderr)
       mkdirSync(join(r.cwd, 'src'), { recursive: true })
       writeFileSync(join(r.cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -919,7 +919,7 @@ test('幂等补勾 e2e：ledger 已 done 且 verify_plan+meta 一致 → 不重�
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-idem-tick'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -945,7 +945,7 @@ test('gate_summary 伪绿反例：ledger 已 done 但 verify_plan 缺失 → 不
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-fake-green'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
@@ -970,7 +970,7 @@ test('micro 基线漂移：tasks.md 头部块被改动 → flow done 拒收并�
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-base-drift'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     const tasksPath = join(cwd, '.sillyspec', 'changes', change, 'tasks.md')
     writeFileSync(tasksPath, '<!-- tampered -->\n' + readFileSync(tasksPath, 'utf8'))
@@ -990,7 +990,7 @@ test('证据漂移重跑：ledger 已 done 但 meta.head 失配 → ledger 失�
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-drift'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', INPUT_OK])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')

@@ -15,7 +15,7 @@
 - **brainstorm 收编 `--micro`**：adopt 支持 `--micro`——从 proposal/design 产物合成 `micro_anchor`、flow-state 迁 `mode: micro`、draft-ledger 对齐 `schemaVersion: 4`（既有条目保留）、brainstorm 四件套不删不覆盖且按 micro 语义收口；恢复简报按 micro 模式渲染；`--upgrade-thick` 失实指引修正为 `run <stage>` 入口。
 - **CLI 投影字段**：`serializeForSync` 与 `flow status --json` 旁读 flow-state 透出 `routing` / `mode` / `escalate_reasons`（只增字段，无块 fail-soft）。
 - **平台侧（sillyhub 仓同变更）**：change parser 从 flow-state routing 块与 decisions.md / MASTER.md frontmatter 解析选道投影写入 `changes.stages["routing"]`（parser 文档行单路径、flow-state 优先/冲突告警、行锁 RMW 不抹心跳子键）；详情/列表输出 routing 字段与前端「选道依据」卡（三态展示）；平台纪律段与预置档案阶梯化同步；daemon 心跳白名单有意不扩。
-- **Micro 体验返修（第一批真实体验测试后）**：auto-selected micro 审批改为平台签发 `--approval-token`（Ed25519 公钥签名绑定 change + spec digest + exp + nonce（CLI 仅持公钥防 agent 伪造）；禁止裸 `--user-confirmed`/`--self-approved` 自批；平台新增用户权限保护的签发端点）；Micro 调查/收口纪律（先目标文件+直接测试、依据足够即停、禁止无关治理/文档）；`flow start`/`flow status` 前置展示预计验证项并明确不预跑同款命令；scope 自动候选仅保留真实存在路径（消除 `executed/skipped/failed`、`react/display-name`、`MarkdownText/pre` 误判）。
+- **Micro 体验返修（第一批真实体验测试后）**：auto-selected micro 审批改为平台签发 `--approval-token`（Ed25519 公钥签名绑定 change + spec digest + exp + nonce（CLI 仅持公钥防 agent 伪造）；禁止裸 `--user-confirmed`/`--self-approved` 自批；平台新增用户权限保护的签发端点）；Micro 调查/收口纪律（先目标文件+直接测试、依据足够即停、禁止无关治理/文档）；`flow start`/`flow status` 前置展示预计验证项并明确不预跑同款命令；scope 自动候选仅保留真实存在路径（消除 `executed/skipped/failed`、`react/display-name`、`MarkdownText/pre` 误判）；`--micro --authorized` 引文必须含 micro 流程授权信号（任务原话冒充流程授权 exit 2 零写入），`flow approve` 拒绝 `--authorized`。
 
 ### Docs & Chore
 

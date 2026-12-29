@@ -203,7 +203,7 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
   const cwd = makeRepo()
   try {
     const change = '2026-09-01-micro-esc'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', '修复测试流程中的一个小问题示例'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', '修复测试流程中的一个小问题示例'])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
     writeFileSync(join(cwd, 'src', 'a.js'), 'export const a = 1\n')

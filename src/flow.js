@@ -1315,15 +1315,17 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   if (_microAuthorized) {
-    // 全流程推广裁决（2026-12-29-minimum-sufficient-routing）：hasMicroSignal 词表告警仅在
-    // --micro 场景启用——非 micro 的 --authorized 不做词表告警（避免合法 thin/full 授权原话误报）
+    // P0 审批真实性（2026-12-29-minimum-sufficient-routing D-012@v1）：--micro --authorized 的
+    // 引文必须真的含 micro 流程授权信号；禁止拿任务原话（如「帮我修一下」）冒充用户流程授权
+    // 走零点击自批。非 micro 的 --authorized 不做 micro 词表校验（避免误伤 thin/full 原话）。
     if (micro) {
       try {
         const { hasMicroSignal } = await import('./instruction-freshness.js')
         if (!hasMicroSignal(authorized)) {
-          console.warn('⚠️ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——请确认用户原话确实授权极简变更；自动选道请改用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 单击确认）')
+          console.error('❌ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——不能用任务原话冒充用户流程授权；自动选道请改用 --route-basis "<判定依据>" 并等待平台签发审批凭据')
+          process.exit(2)
         }
-      } catch { /* 提示面不阻断 */ }
+      } catch { /* import 异常不阻断（极罕见）；正常路径已硬拦 */ }
     }
   }
   if (routeBy === 'user') {
@@ -6778,6 +6780,10 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     const userConfirmed = hasFlag('--user-confirmed')
     const selfApproved = hasFlag('--self-approved')
     const approvalToken = getFlag('--approval-token') || null
+    if (getFlag('--authorized')) {
+      console.error('❌ flow approve 不接受 --authorized（--authorized 仅用于 flow start 的用户原话零点击授权）；自动选道审批请用平台签发的凭据（--approval-token 或运行时状态文件）')
+      process.exit(2)
+    }
     if (userConfirmed && selfApproved) {
       console.error('❌ --user-confirmed 与 --self-approved 互斥（一次只能声明一个 attest 通道）')
       process.exit(2)

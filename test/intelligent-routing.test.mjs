@@ -252,16 +252,15 @@ test('--authorized 与 --route-by auto 互斥 exit 2', () => {
   }
 })
 
-test('--authorized 引文不含 micro 信号时告警不阻断', () => {
+test('--authorized 引文不含 micro 信号时 exit 2 且零写入（禁止任务原话冒充流程授权）', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-25-rt-warn'
     const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
       '--authorized', '帮我编写一个 readme.md'])
-    assert.equal(r.status, 0, `告警不阻断（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
-    assert.match(r.stderr, /未含 micro 授权信号/, '输出信号告警')
-    const st = stateOf(cwd, change)
-    assert.equal(st?.routing?.authorization, 'user-instruction', '仍按 user-instruction 记录')
+    assert.equal(r.status, 2, `应硬拦（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /未含 micro 授权信号/, '输出信号拒收')
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', change)), false, '不创建 change 目录')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
