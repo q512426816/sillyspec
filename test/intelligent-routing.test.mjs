@@ -21,11 +21,12 @@ import { fileURLToPath } from 'node:url'
 
 import { readFlowConfig, readFlowState } from '../src/flow.js'
 import { flatKeys, renderExample } from '../src/config-schema.js'
+import { signApprovalToken } from '../src/approval-token.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
-const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n'
+const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_token_secret: "test-approval-secret"\n'
 
 function makeRepo(extraYaml = '') {
   const cwd = mkdtempSync(join(tmpdir(), 'route-t-'))
@@ -163,7 +164,7 @@ test('--route-by user 无 --authorized 记 user-declared', () => {
   }
 })
 
-test('auto micro 未 approve 时 spec_approved 为假且 flow approve 后为真', () => {
+test('auto micro 未 approve 时 spec_approved 为假；裸自批拒绝、平台 token 后为真', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-25-rt-approve'
@@ -174,13 +175,16 @@ test('auto micro 未 approve 时 spec_approved 为假且 flow approve 后为真'
     assert.notEqual(st1?.spec_approved, true, 'auto micro 未 approve → spec_approved 为假')
     assert.equal(st1?.routing?.authorization, 'auto-default')
 
-    const r2 = cli(cwd, ['flow', 'approve', '--change', change])
+    const bare = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(bare.status, 2, 'auto micro 裸自批应拒绝')
+    assert.match(bare.stderr, /禁止 agent 自批/)
+    const token = signApprovalToken({ change, specDigest: st1?.spec_baseline?.anchor_sha256, secret: 'test-approval-secret' })
+    const r2 = cli(cwd, ['flow', 'approve', '--change', change, '--approval-token', token])
     assert.equal(r2.status, 0, `flow approve 失败: ${r2.stdout}\n${r2.stderr}`)
-    assert.match(r2.stderr, /未带 attest 通道/, '无 flag approve 输出警示')
     const st2 = stateOf(cwd, change)
     assert.equal(st2?.spec_approved, true, 'flow approve 后 spec_approved 为真')
-    assert.equal(st2?.spec_approved_channel, 'unattested', '无 flag micro approve 记 unattested（不再恒记 user-confirmed）')
-    assert.equal(st2?.approval?.channel, 'confirm', 'approval.channel 保持 confirm')
+    assert.equal(st2?.spec_approved_channel, 'platform-token', '平台 token 记 platform-token')
+    assert.equal(st2?.approval?.channel, 'platform-token', 'approval.channel 记 platform-token')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }

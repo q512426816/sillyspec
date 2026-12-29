@@ -1,7 +1,8 @@
-# cli-entry 变更索引
+﻿# cli-entry 变更索引
 
 > 由 sillyspec modules split-changelog 自模块卡迁出；新条目继续追加到本文件，勿写回模块卡。
 
+- 2026-12-29-minimum-sufficient-routing（返修 task-12~16）| Micro 体验返修：auto-selected micro 审批改平台签发 --approval-token（HMAC 绑定 change+spec digest+exp+nonce，禁止裸自批）；flow start/status 前置展示预计验证项；scope 自动候选仅保留真实路径；Micro 调查/收口纪律文案同步。
 - 2026-12-29-minimum-sufficient-routing | 最小充分流程选道 CLI 面：flow start 全模式写 routing 块（decided_by/selected/basis/authorization/recorded_at，首写者胜、resume 不补写）+ --route-basis/--route-by 全流程化与互斥 + 非 micro 无 basis 弱提示合并常驻行 + --authorized micro 词表告警收窄；escalateToV3 落 escalate_reasons/escalated_to（v3|thick）；route-hindsight 新 reason thin-but-micro-shaped（八条件 / 单槽写入保护 / 一次性提醒 / 乐观并发 / 同意门按 reasons 分流）；adopt --micro（anchor 合成 / ledger schemaVersion 4 对齐 / 四件套不删不覆盖 / 恢复简报 micro 渲染 / --upgrade-thick 入口修正）；serializeForSync 与 flow status --json 透出 routing/mode/escalate_reasons。
 - 2026-12-24-agent-eval-harness | 新增 `sillyspec eval-report` 子命令：读会话日志 JSONL → 《Agent 工作流效率评估报告》（src/eval-report.js：parse/build/render + 异常行为检测/基线比较/待人工复核；src/index.js 路由 + help）。
 - 2026-11-29-flow-entry-table-acceptance | 轻量道五节+双门：design v2 骨架新增第五节「入口与边界」五列表（entry-table.js parseEntryTable/isEntryTableGeneration——无 anchor fail-closed，entries 节仅替换 answered 判定）；approve 低行裁决门（低确定性行须引用 decisions.md 实际 D-xxx 或改高填依据，未裁决拒批+待裁决问题块）；done contract 子步（contract-reconcile.js 四类动词行 git grep --untracked -F -e 对账，.md 归人判，异常 fail-closed，偏离阻断可 --accept-contract-drift 签收）；done acceptance 权威子步 + 预检 acceptance finding（acceptanceRequired/isAdoptedBrainstormDesign 同源谓词，验收清单渲染，--acceptance self|agent|skip 先校验后写盘，turbo 留痕）；flow status 验收清单块（只读预呈现）；start 横幅五节+契约格式+验收预告。存量代别与 adopted brainstorm 零影响。

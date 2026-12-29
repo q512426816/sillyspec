@@ -27,12 +27,14 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    --micro --route-basis "<判定依据>" 自动选道；用户显式指定流程最高优先（可加 --scope <a,b> / --approach /
 #    --risk / --check <name> / --verify "<cmd>" / --authorized "<用户原话摘要>"）——变更名由 AI 按需求生成 <YYYY-MM-DD>-英文语义短语（kebab-case，简短可检索，如 2026-12-25-add-project-readme），所有变更类型（micro / 轻量 / 完整流程 / MASTER）一致，流程类型由元数据表达不占名称；--auto-name 仅兼容保留不再推荐——只产
 #    tasks.md，flow done 验证通过自动翻格（auto_ticked）；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3。
-#    审批：--authorized 零点击（仅用户原话；auto 不得伪装 user-instruction），否则 flow approve --user-confirmed
-#    单击确认；--turbo 与风险豁免仍需用户明确授权；task tick 对 micro 拒绝。
+#    审批：--authorized 零点击（仅用户原话；auto 不得伪装 user-instruction），否则平台签发
+#    --approval-token（禁止裸 --user-confirmed/--self-approved 自批）；--turbo 与风险豁免仍需用户明确授权；task tick 对 micro 拒绝。
 #    收口：flow done 可带 --verify "<cmd>"（可多次）/ --check <name>（named 进统一验证计划）/
 #    --scope <a,b>（收口时补充交付范围——立项时不必预知文件面；写 micro_anchor.scope + 审计留痕 +
 #    重锚 baseline，审批保留；声明后范围外 dirty 自动 advisory 免签收）。正式验证由 flow done 执行
 #    一次——开发期自测跑最小相关测试即可，不必预跑同款命令；验证失败修复后重跑同一条命令断点续。
+#    调查纪律：先目标业务文件与直接关联测试、依据足够即停、具体依赖/矛盾/风险才扩读，禁止无关治理/整理/文档建设；
+#    收口只交付本次需求相关文件，发现工具缺陷仅汇报不另建文档。
 #    dirty 阻断且存在归属可信候选时首选提示 --scope 现成命令；--accept-dirty-gap 仅确认 dirty 全部
 #    与本变更无关时用。已授权（--authorized/autopilot）收口免归档结束问询，直接汇报收口结果。
 # ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 测试绑定行、design.md 五节作答

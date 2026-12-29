@@ -30,6 +30,7 @@ import { runtimeStatePath, runtimeTempPath } from './runtime-paths.js'
 import { join, relative, dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
+import { verifyApprovalToken, approvalTokenId } from './approval-token.js'
 import yaml from 'js-yaml'
 import { git, gitQuiet, gitRead, readGitStatusZ, readGitNameOnlyZ, parseGitStatusZ } from './git-helper.js'
 import { scopeTelemetryRefs } from './knowledge-graph.js'
@@ -204,15 +205,32 @@ export function approveChannelOf(st) {
   return s.spec_approved ? 'unattested-legacy' : 'none'
 }
 
+/** auto-selected micro（自动选道）判定：审批必须来自可信通道（2026-12-29 D-012@v1）。 */
+function isAutoSelectedMicro(st) {
+  const s = st || {}
+  return s.mode === 'micro' && (s?.routing?.authorization === 'auto-default' || s?.routing?.decided_by === 'auto')
+}
+
+/** auto-selected micro 的可信批准通道：平台签发 token 或用户原话 --authorized（user-instruction）。 */
+function hasTrustedAutoMicroApproval(st) {
+  const s = st || {}
+  if (s.spec_approved_channel === 'platform-token' || s.approval?.channel === 'platform-token') return true
+  if (s.approval?.channel === 'user-instruction') return true
+  return false
+}
+
 /**
  * 统一审批有效性判定：未被显式重新授权覆盖的拒绝优先于历史 autopilot。
  * 显式覆盖 = flow approve 带通道写入 spec_rejected_superseded_at；历史 autopilot 不能覆盖拒绝。
+ * auto-selected micro：裸 user-confirmed/agent-self/unattested 不算有效批准（须平台 token 或用户原话授权）。
  */
 function specApprovalValid(st) {
   const s = st || {}
   if (s.spec_rejected === true && !s.spec_rejected_superseded_at) return false
   if (s.autopilot === true) return true
-  return s.spec_approved === true
+  if (s.spec_approved !== true) return false
+  if (isAutoSelectedMicro(s) && !hasTrustedAutoMicroApproval(s)) return false
+  return true
 }
 
 /** flow 侧 local.yaml 定位单一源：与 `config cat`（src/config-cat.js resolveLocalYaml）同候选链
@@ -233,6 +251,16 @@ function resolveFlowLocalYamlPath(specBase, cwd = null) {
 /** 读 flow 侧 local.yaml 文本（同 resolveFlowLocalYamlPath 口径；缺席/读失败返回空串）。 */
 function readFlowLocalYamlText(specBase, cwd = null) {
   try { return readFileSync(resolveFlowLocalYamlPath(specBase, cwd), 'utf8') } catch { return '' }
+}
+
+/** 审批 token 共享密钥（2026-12-29-minimum-sufficient-routing D-012@v1）：
+ *  env SILLYSPEC_APPROVAL_TOKEN_SECRET 优先，回落 local.yaml approval_token_secret；
+ *  两处均缺 → null（auto-selected micro 拒绝裸自批；非 auto 存量通道不受影响）。 */
+function readApprovalTokenSecret(specBase, cwd = null) {
+  const env = process.env.SILLYSPEC_APPROVAL_TOKEN_SECRET
+  if (typeof env === 'string' && env.trim()) return env.trim()
+  const m = readFlowLocalYamlText(specBase, cwd).match(/^\s*approval_token_secret\s*:\s*['"]?([^'"\n#]+)['"]?\s*$/m)
+  return m ? m[1].trim() : null
 }
 
 /** 读 local.yaml 的 flow 配置（缺省 thin——2026-09-25-thin-default-flip 翻转：入口归一，
@@ -1842,7 +1870,13 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       _criteria = extractSuccessCriteria(input) || []
     } catch { _criteria = [] }
     const _scopeRaw = typeof scope === 'string' ? scope.split(',').map((s) => s.trim()).filter(Boolean) : (Array.isArray(scope) ? scope : [])
-    const _scope = [...new Set([..._scopeRaw, ...extractInputPaths(input)])]
+    // 2026-12-29-minimum-sufficient-routing D-015@v1：显式 --scope 与 --input 自动候选分离——
+    // 自动候选仅保留当前工作树真实存在的路径（executed/skipped/failed、react/display-name、
+    // MarkdownText/pre 等技术术语/枚举样文本不再污染 scope）；显式声明原样保留。
+    const _autoScope = extractInputPaths(input).filter((p) => {
+      try { return existsSync(join(cwd, p)) } catch { return false }
+    })
+    const _scope = [...new Set([..._scopeRaw, ..._autoScope])]
     const _chkCfg = readChecksConfigFromLocal(specBase, cwd)
     const _namedChecks = (Array.isArray(checks) ? checks : []).filter(Boolean).map((name) => {
       const cfg = _chkCfg[name]
@@ -2075,6 +2109,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // （spec 断点/design 五节红线/三断点纪律/task tick/评审定档）与 micro 机制冲突，整块不渲染
     ? renderMicroStartLines({
         change, changeTitle, approved: _microApproved, scope: microAnchor?.scope || [],
+        checks: microAnchor?.checks || [],
         capLines: freshCapFacts.lines, digestLines: digest.lines, specBase,
         boundaryLines: await flowBoundarySelfCheckLines({ changeDir, cwd, specBase }),
       })
@@ -6081,7 +6116,7 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
  * 诚实边界：同机 agent 仍可谎报 --user-confirmed（与 --by 同界）——通道的价值是必留痕+
  * 可区分+评审抽查兜底，非防伪；强凭据属平台层课题（CLI 直连用户问询），不在此层伪造。
  */
-async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = null, runtimeRootOpt = null }) {
+async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = null, runtimeRootOpt = null, approvalToken = null }) {
   const changeDir = join(specBase, 'changes', change)
   if (!existsSync(changeDir)) {
     console.error(`❌ 变更不存在：${change}（flow approve 在 flow start 之后运行）`)
@@ -6103,7 +6138,17 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     }
   }
   const st = readFlowState(changeDir) || {}
-  if (st.spec_rejected && !st.spec_rejected_superseded_at && !channelFlag) {
+  // P0 审批真实性（2026-12-29-minimum-sufficient-routing D-012@v1）：auto-selected micro
+  // 禁止裸 --user-confirmed / --self-approved / 无通道自批——必须带平台签发的绑定 token。
+  const _autoSelected = st?.mode === 'micro' && (st?.routing?.authorization === 'auto-default' || st?.routing?.decided_by === 'auto')
+  if (_autoSelected && !approvalToken) {
+    console.error('❌ 自动选道变更禁止 agent 自批：--user-confirmed / --self-approved / 无通道都不足以证明用户已批准')
+    console.error('   请由平台签发绑定当前变更与 spec 基线的审批 token，再运行：')
+    console.error(`   sillyspec flow approve --change ${change} --approval-token <token>`)
+    console.error('   （用户原话授权请在 flow start --authorized "<原话>" 一次性声明；agent 不得自行补写）')
+    process.exit(2)
+  }
+  if (st.spec_rejected && !st.spec_rejected_superseded_at && !channelFlag && !approvalToken) {
     console.error(`❌ 本变更存在未翻越的拒绝记录（spec_rejected，reason=${String(st.spec_rejected_reason || '?').slice(0, 80)}）——拒绝后的批准必须显式声明通道：`)
     console.error(`   用 AskUserQuestion 征得用户重新确认后：sillyspec flow approve --change ${change} --user-confirmed（agent 转述用户确认）`)
     console.error(`   agent 自批如实声明：sillyspec flow approve --change ${change} --self-approved`)
@@ -6130,20 +6175,48 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     const tasksMd = readFileSync(tasksPath, 'utf8')
     const { buildMicroSpecBaseline } = await import('./flow-micro.js')
     const baseline = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: approvedBy, source: 'approve' })
-    const channel = channelFlag === 'user-confirmed' ? 'user-confirmed'
+    let tokenInfo = null
+    if (approvalToken) {
+      const secret = readApprovalTokenSecret(specBase, cwd)
+      if (!secret) {
+        console.error('❌ 审批 token 校验缺少共享密钥：设置 SILLYSPEC_APPROVAL_TOKEN_SECRET 或 local.yaml approval_token_secret')
+        process.exit(2)
+      }
+      const v = verifyApprovalToken({ token: approvalToken, change, specDigest: baseline?.anchor_sha256 || null, secret })
+      if (!v.ok) {
+        console.error(`❌ 审批 token 校验失败（${v.reason}）——要求平台签发、绑定当前变更与当前 spec 基线、未过期且未使用`)
+        process.exit(2)
+      }
+      const usedNonces = Array.isArray(st.approval_nonces) ? st.approval_nonces : []
+      if (usedNonces.includes(String(v.payload.nonce))) {
+        console.error('❌ 审批 token 已使用（nonce 重放拒绝）')
+        process.exit(2)
+      }
+      tokenInfo = { nonce: String(v.payload.nonce), tokenId: approvalTokenId(approvalToken), digest: baseline?.anchor_sha256 || null, usedNonces }
+    }
+    const channel = tokenInfo ? 'platform-token'
+      : channelFlag === 'user-confirmed' ? 'user-confirmed'
       : channelFlag === 'self-approved' ? 'agent-self' : 'unattested'
     const patch = {
       spec_approved: true, spec_approved_at: at, spec_approved_by: approvedBy,
       spec_approved_channel: channel,
       spec_baseline: baseline,
       spec_baseline_drift: false,
-      approval: { channel: 'confirm', by: approvedBy, at },
+      approval: {
+        channel: tokenInfo ? 'platform-token' : 'confirm', by: approvedBy, at,
+        ...(tokenInfo ? { token_id: tokenInfo.tokenId, spec_digest: tokenInfo.digest } : {}),
+      },
     }
-    if (channelFlag) patch.spec_attested_by = approvedBy
+    if (tokenInfo) {
+      patch.spec_approved_trusted = true
+      patch.spec_attested_by = approvedBy
+      patch.approval_nonces = [...tokenInfo.usedNonces, tokenInfo.nonce].slice(-100)
+    } else if (channelFlag) patch.spec_attested_by = approvedBy
     else patch.spec_attested_by = null
     if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
     writeFlowState(changeDir, patch)
-    const chLabel = channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
+    const chLabel = tokenInfo ? 'platform-token（平台签发绑定凭据）'
+      : channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
       : channelFlag === 'self-approved' ? 'agent-self（agent 自批如实声明）' : 'unattested（未声明通道）'
     console.log(`✅ spec 断点已批准（micro · change=${change}）`)
     console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：${chLabel}（approval.channel=confirm）`)
@@ -6400,7 +6473,10 @@ export function flowHelpLines(target) {
  * 只渲染 micro 专属指引（三步收口 + done --verify/--scope 用法 + 正式验证单次执行指引）；
  * 能力事实/边界自检/知识摘要行保留（防重复检索），材料只列 tasks.md 与 flow-state。
  */
-function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
+function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], checks = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
+  const checkLines = (Array.isArray(checks) ? checks : []).map((c) => c && c.source === 'named'
+    ? `   · --check ${c.name}${c.command ? ` → ${c.command}` : '（未解析到命令——核对 local.yaml checks）'}`
+    : `   · --verify "${c?.command || ''}"`)
   return [
     `🏃 flow start（micro 极简变更）: ${change}`,
     renderChangeIdentityLine(change, changeTitle),
@@ -6412,6 +6488,11 @@ function renderMicroStartLines({ change, changeTitle, approved = false, scope = 
       slimLine: '- **输出精简与读码顺序**：' + stageOutputHint('micro') + ' ' + readOrderHint(),
       pathLine: `- **路径规则**：本变更文件写入 ${join(specBase, 'changes', change)}/（tasks.md / flow-state.yaml）；源码改动写源码目录`,
     }),
+    ``,
+    `🧭 调查纪律：先定位目标业务文件与直接关联测试；依据足够即停止扩展调查；只有发现具体依赖、矛盾或风险才扩大阅读；禁止与本次需求无关的治理、整理和文档建设。`,
+    `🧪 预计验证项（正式验证由 flow done 执行；开发期不要预跑同款命令）：`,
+    ...(checkLines.length > 0 ? checkLines : [`   · （未声明 --verify/--check；flow done 时必须提供验证命令）`]),
+    `📦 收口纪律：只交付本次需求相关文件；发现工具缺陷只在收口汇报中说明，不在本变更内创建/提交无关文档。`,
     ``,
     `【你要做的】三步收口（无 spec 断点/无三断点/无独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`,
     `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
@@ -6554,6 +6635,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--micro', '--scope', '--approach', '--risk', '--check', '--authorized', '--auto-name',
       // 2026-12-25-intelligent-change-routing：路由留痕（智能选道）
       '--route-basis', '--route-by',
+      // 2026-12-29-minimum-sufficient-routing D-012@v1：平台签发审批凭据
+      '--approval-token',
       // 2026-12-25-thin-managed-skip-apply：轻量受管子包他路集成收口留痕（轮次 cancelled + skip-apply.record.json）
       '--skip-apply',
     ])
@@ -6680,12 +6763,17 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     // attest 通道（2026-10-12-approve-channel-attest）：互斥二选一，无 flag=unattested（留痕+警示）
     const userConfirmed = hasFlag('--user-confirmed')
     const selfApproved = hasFlag('--self-approved')
+    const approvalToken = getFlag('--approval-token') || null
     if (userConfirmed && selfApproved) {
       console.error('❌ --user-confirmed 与 --self-approved 互斥（一次只能声明一个 attest 通道）')
       process.exit(2)
     }
+    if (approvalToken && (userConfirmed || selfApproved)) {
+      console.error('❌ --approval-token 与 --user-confirmed/--self-approved 互斥（平台凭据已是用户确认，不再叠加声明通道）')
+      process.exit(2)
+    }
     await reportAgentLog(change, sub)
-    return cmdFlowApprove({ change, cwd, specBase, by: getFlag('--by') || null, channelFlag: userConfirmed ? 'user-confirmed' : (selfApproved ? 'self-approved' : null), runtimeRootOpt })
+    return cmdFlowApprove({ change, cwd, specBase, by: getFlag('--by') || null, channelFlag: userConfirmed ? 'user-confirmed' : (selfApproved ? 'self-approved' : null), runtimeRootOpt, approvalToken })
   }
   if (sub === 'reject') {
     const change = getFlag('--change')
@@ -6861,6 +6949,17 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         }
       }
     } catch { /* 验收块 fail-safe 静默——status 是查询面不拦 */ }
+    const _verifyPlan = Array.isArray(st.micro_anchor?.checks) ? st.micro_anchor.checks : []
+    const _verifyPlanLines = st.mode === 'micro'
+      ? [
+          `   预计验证项（正式验证由 flow done 执行；开发期不要预跑同款命令）：`,
+          ...(_verifyPlan.length > 0
+            ? _verifyPlan.map((c) => c?.source === 'named'
+              ? `     · --check ${c.name}${c.command ? ` → ${c.command}` : '（未解析到命令——核对 local.yaml checks）'}`
+              : `     · --verify "${c?.command || ''}"`)
+            : [`     · （未声明 --verify/--check；flow done 时必须提供验证命令）`]),
+        ]
+      : []
     if (json) {
       // CliResult 超集（2026-12-24-agent-blackbox-contract task-02 / D-016@v1）：旧字段原位（status:'active' 枚举不变），
       // CliResult 的 status 以 result_status 给出；next_actions / resume_command 经 resolveRecovery 按当前状态现算
@@ -6889,6 +6988,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         routing: _statusRouting,
         mode: typeof st.mode === 'string' ? st.mode : null,
         escalate_reasons: _statusEscalations,
+        verify_plan: _verifyPlan.map((c) => ({ name: c?.name || null, source: c?.source || null, command: c?.command || null })),
         designFilled, frFilled, bindingsFilled, bindingsTotal,
         tasksChecked, tasksTotal,
         substeps: subDone, substepsTotal: SUBSTEPS.length,
@@ -6912,6 +7012,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       `   design 槽：${designFilled ? '✅ 已填' : '⬜ 未填'}｜FR 区：${frFilled ? '✅ 已填' : '⬜ 未填'}｜绑定槽：${bindingsFilled}/${bindingsTotal}`,
       hasTasks ? `   任务勾选：${tasksChecked}/${tasksTotal}` : null,
       ...(heartbeat || []),
+      ..._verifyPlanLines,
       ...phaseRulePointer,
       `   子步：${subDone.length}/${SUBSTEPS.length}${subDone.length > 0 ? `（${subDone.join('、')}）` : ''}`,
       subLeft.length > 0 ? `   待办：${subLeft.join('、')}` : '',

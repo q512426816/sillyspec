@@ -26,7 +26,7 @@ description: 最小充分流程选道——micro 极简变更优先（满足 Mic
 
 ## micro 极简变更选道（智能选道默认开启，可关闭）
 
-**触发判据（第一优先）**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认（`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
+**触发判据（第一优先）**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须平台签发 `--approval-token`（禁止裸 `--user-confirmed` / `--self-approved` 自批；`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
 
 ```bash
 sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
@@ -35,7 +35,9 @@ sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-ba
 - <可验证标准>"
 ```
 
-两次调用收口：`flow start --micro` →（`--authorized "<用户原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名>`。只产 tasks.md（无三件规格文档），验证通过自动翻格（auto_ticked，`task tick` 对 micro 拒绝）。
+两次调用收口：`flow start --micro` →（`--authorized "<用户原话摘要>"` 零点击；否则平台签发 `--approval-token`，禁止裸自批）→ 干活 → `flow done --change <名>`。只产 tasks.md（无三件规格文档），验证通过自动翻格（auto_ticked，`task tick` 对 micro 拒绝）。
+
+**Micro 执行纪律**：先定位目标业务文件与直接关联测试；依据足够即停止扩展调查；只有发现具体依赖、矛盾或风险才扩大阅读；禁止与本次需求无关的治理、整理和文档建设。收口只交付本次需求相关文件；发现工具缺陷只在收口汇报中说明，由用户另开变更。
 
 **自动升档 v3 并继承证据的判据**（升档后补 design 四节再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
 

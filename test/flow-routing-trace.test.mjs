@@ -23,11 +23,12 @@ import { fileURLToPath } from 'node:url'
 
 import { readFlowState, writeFlowState } from '../src/flow.js'
 import { ProgressManager } from '../src/progress.js'
+import { signApprovalToken } from '../src/approval-token.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
-const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n'
+const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_token_secret: "test-approval-secret"\n'
 const INPUT = '修正文档措辞并更新说明内容\n成功标准：\n- README 措辞与现状一致'
 const RESIDENT = '🧭 智能选道：默认开启（local.yaml routing: auto）'
 const HINT_TAIL = '——未记录选道依据：满足 micro 准入的话本变更宜优先 --micro；下一变更可带 --route-basis（本次已写 routing 块，首写者胜不可补写）'
@@ -57,6 +58,10 @@ function cli(cwd, args) {
 
 function stateOf(cwd, change) {
   return readFlowState(join(cwd, '.sillyspec', 'changes', change))
+}
+
+function tokenFor(cwd, change) {
+  return signApprovalToken({ change, specDigest: stateOf(cwd, change)?.spec_baseline?.anchor_sha256, secret: 'test-approval-secret' })
 }
 
 test('七态矩阵：micro 带 basis 常驻行照旧且无追加弱提示', () => {
@@ -452,7 +457,7 @@ test('adopt --micro --authorized：零点击审批留痕（user-instruction）�
   }
 })
 
-test('adopt --micro 自动选道：flow approve 单击确认后 spec_approved 建立', () => {
+test('adopt --micro 自动选道：平台 token 确认后 spec_approved 建立', () => {
   const cwd = makeRepo()
   try {
     const change = '2026-12-29-adopt-mic-approve'
@@ -460,12 +465,14 @@ test('adopt --micro 自动选道：flow approve 单击确认后 spec_approved �
     const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '结构局部可确定'])
     assert.equal(r.status, 0, r.stderr)
     assert.ok(!stateOf(cwd, change).spec_approved, '未批准')
-    const a = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
+    const bare = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
+    assert.equal(bare.status, 2, 'auto micro 裸自批应拒绝')
+    const a = cli(cwd, ['flow', 'approve', '--change', change, '--approval-token', tokenFor(cwd, change)])
     assert.equal(a.status, 0, `flow approve 失败: ${a.stdout}\n${a.stderr}`)
     const st = stateOf(cwd, change)
     assert.equal(st.spec_approved, true)
-    assert.equal(st.approval?.channel, 'confirm')
-    assert.equal(st.spec_approved_channel, 'user-confirmed')
+    assert.equal(st.approval?.channel, 'platform-token')
+    assert.equal(st.spec_approved_channel, 'platform-token')
   } finally {
     try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }

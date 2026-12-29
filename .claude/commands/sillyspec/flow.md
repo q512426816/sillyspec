@@ -23,7 +23,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    --micro --route-basis "<判定依据>" 自动选道；用户显式指定流程最高优先（可加 --scope <a,b> / --approach /
 #    --risk / --check <name> / --verify "<cmd>" / --authorized "<用户原话摘要>"）——变更名由 AI 按需求生成 <YYYY-MM-DD>-英文语义短语（kebab-case，简短可检索，如 2026-12-25-add-project-readme），所有变更类型（micro / 轻量 / 完整流程 / MASTER）一致，流程类型由元数据表达不占名称；--auto-name 仅兼容保留不再推荐——只产
 #    tasks.md，flow done 验证通过自动翻格（auto_ticked）；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3。
-#    审批：--authorized 零点击（仅用户原话；auto 不得伪装 user-instruction），否则 flow approve --user-confirmed
+#    审批：--authorized 零点击（仅用户原话；auto 不得伪装 user-instruction），否则平台签发 --approval-token（禁止裸自批）
 #    单击确认；--turbo 与风险豁免仍需用户明确授权；task tick 对 micro 拒绝。
 #    收口：flow done 可带 --verify "<cmd>"（可多次）/ --check <name>（named 进统一验证计划）/
 #    --scope <a,b>（收口时补充交付范围——立项时不必预知文件面；写 micro_anchor.scope + 审计留痕 +
