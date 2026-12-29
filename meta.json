@@ -1,11 +1,11 @@
 {
   "name_zh": "worktree 元数据",
-  "changeName": "2026-09-11-cross-change-decision-guard",
-  "branch": "sillyspec/2026-09-11-cross-change-decision-guard",
+  "changeName": "2026-12-29-minimum-sufficient-routing",
+  "branch": "sillyspec/2026-12-29-minimum-sufficient-routing",
   "baseBranch": "main",
-  "baseHash": "42aa9927f71b78c903709fadd681d71719855d66",
-  "worktreePath": "C:\\Users\\qinyi\\IdeaProjects\\sillyspec\\.sillyspec\\.runtime\\worktrees\\2026-09-11-cross-change-decision-guard",
+  "baseHash": "92a8b64e8046e32463928c51fce7d8ab5e0651e3",
+  "worktreePath": "C:\\Users\\qinyi\\IdeaProjects\\sillyspec\\.sillyspec\\.runtime\\worktrees\\2026-12-29-minimum-sufficient-routing",
   "mode": "worktree",
-  "createdAt": "2026-09-11T06:50:20.659Z",
+  "createdAt": "2026-12-29T01:52:52.462Z",
   "provisioning": true
 }
