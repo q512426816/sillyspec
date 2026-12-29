@@ -53,24 +53,24 @@ test('④ platform/never → 成功行（不入库为设计态）', () => {
   }
 })
 
-test('⑤ 归档断点行按授权态分岔（2026-12-24-micro-agent-experience FR-07）：已授权 micro 免问询，其余逐字不变', async () => {
+test('⑤ 归档断点行按授权态分岔（D-017@v1)：Micro 免审批免问询，升档后仍需问询，非 micro 按授权态', async () => {
   const { renderArchiveBreakpointLine } = await import('../src/flow.js')
   assert.equal(typeof renderArchiveBreakpointLine, 'function', 'renderArchiveBreakpointLine 导出在场')
   const ask = 'AskUserQuestion'
-  // micro + user-instruction（--authorized 零点击）→ 免结束问询
-  const l1 = renderArchiveBreakpointLine({ st: { mode: 'micro', approval: { channel: 'user-instruction' } } })
-  assert.ok(l1.includes('已按用户授权直接归档'), `授权 micro 免问询，实际：${l1}`)
-  assert.ok(!l1.includes(ask), '无问询指令')
-  // micro + autopilot → 免结束问询
-  const l2 = renderArchiveBreakpointLine({ st: { mode: 'micro', autopilot: true } })
-  assert.ok(l2.includes('已按用户授权直接归档'))
-  // 未授权 micro → 原句（行为零变化）
-  const l3 = renderArchiveBreakpointLine({ st: { mode: 'micro' } })
-  assert.ok(l3.includes(ask) && l3.includes('归档断点：全部子步完成'), `未授权 micro 保持原句，实际：${l3}`)
-  // 非 micro（即使 autopilot）→ 原句（本变更不扩普通道语义）
-  const l4 = renderArchiveBreakpointLine({ st: { mode: 'thin', autopilot: true } })
-  assert.ok(l4.includes(ask) && l4.includes('归档断点：全部子步完成'), `非 micro 保持原句，实际：${l4}`)
-  // approval 非 user-instruction 通道（flow approve 单击）→ 原句
-  const l5 = renderArchiveBreakpointLine({ st: { mode: 'micro', approval: { channel: 'confirm' } } })
-  assert.ok(l5.includes(ask), 'confirm 通道不豁免')
+  // 未升档 micro（无 approval/spec_approved，D-017 新语义）→ 免规格审批直接归档，免结束问询
+  const l1 = renderArchiveBreakpointLine({ st: { mode: 'micro' } })
+  assert.ok(l1.includes('已按用户授权直接归档') || l1.includes('直接归档'), `Micro 免审批免问询，实际：${l1}`)
+  assert.ok(!l1.includes(ask), 'Micro 输出无问询指令')
+  const l2 = renderArchiveBreakpointLine({ st: { mode: 'micro', approval: { channel: 'user-instruction' } } })
+  assert.ok(!l2.includes(ask))
+  const l3 = renderArchiveBreakpointLine({ st: { mode: 'micro', approval: { channel: 'confirm' } } })
+  assert.ok(!l3.includes(ask), '旧 confirm 记录不改变 Micro 免审批')
+  // 升档后（mode 已删 + escalated_from_micro）→ 仍需归档断点问询/确认
+  const l4 = renderArchiveBreakpointLine({ st: { tier: 'thin', escalated_from_micro: '2026-12-29T00:00:00Z' } })
+  assert.ok(l4.includes(ask) && l4.includes('归档断点：全部子步完成'), `升档后需按 v3 问询，实际：${l4}`)
+  // 非 micro autopilot → 已授权免问询；普通 thin 未授权 → 问询
+  const l5 = renderArchiveBreakpointLine({ st: { mode: 'thin', autopilot: true } })
+  assert.ok(!l5.includes(ask), 'autopilot 已授权免问询')
+  const l6 = renderArchiveBreakpointLine({ st: { mode: 'thin' } })
+  assert.ok(l6.includes(ask), '普通 thin 未授权仍需问询')
 })

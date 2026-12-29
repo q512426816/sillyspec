@@ -1050,3 +1050,30 @@ test('Micro 基线漂移恢复：flow start 重入重锚（不要求 flow approv
     cleanup(r.cwd)
   }
 })
+
+
+test('Micro 审批清理回归：无 approval-token 依赖，启动不提示平台审批凭据', () => {
+  assert.equal(existsSync(join(ROOT, 'src', 'approval-token.js')), false, 'approval-token.js 已删除')
+  assert.equal(existsSync(join(ROOT, 'test', 'approval-token.test.mjs')), false, 'approval-token 测试已删除')
+  const { cwd } = makeRepo()
+  try {
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-micro-clean', '--input', INPUT_OK])
+    assert.equal(r.status, 0, r.stderr)
+    assert.doesNotMatch(r.stdout + r.stderr, /approval-token|平台签发|Ed25519/i)
+    assert.match(r.stdout, /无需规格审批/)
+  } finally { cleanup(cwd) }
+})
+
+test('change-delete 后同名重建被拒绝（禁止删除变更绕过流程）', () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-deleted-reuse'
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT_OK]).status, 0)
+    // 模拟 DB 行 status=deleted（change-delete --confirm 等价形态）
+    const del = cli(cwd, ['change-delete', change, '--confirm'])
+    if (del.status !== 0) { assert.fail(`change-delete 失败：${del.stdout}\n${del.stderr}`) }
+    const again = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT_OK])
+    assert.equal(again.status, 2, '同名 deleted 变更必须拒绝复用')
+    assert.match(again.stderr, /已被删除|禁止同名重建/)
+  } finally { cleanup(cwd) }
+})

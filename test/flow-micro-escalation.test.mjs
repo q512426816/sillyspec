@@ -231,6 +231,12 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
     const d2 = cli(cwd, ['flow', 'done', '--change', change])
     assert.equal(d2.status, 1)
     assert.match(d2.stdout + d2.stderr, /spec (断点)?未批准|spec 断点已撤销/)
+    // 升档后禁止 unattested / --self-approved 批准通道
+    const noFlag = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(noFlag.status, 2, '升档后无通道 approve 必须拒绝（防自批）')
+    assert.match(noFlag.stderr, /升档后必须先由用户确认|禁止无通道/)
+    const selfAp = cli(cwd, ['flow', 'approve', '--change', change, '--self-approved'])
+    assert.equal(selfAp.status, 2, '升档后 --self-approved 必须拒绝')
     // design 未填 → flow approve（v3 verifyThinDocsV3）拒收
     const ap = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
     assert.equal(ap.status, 1, `${ap.stdout}\n${ap.stderr}`)

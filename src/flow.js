@@ -1297,7 +1297,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 智能选道（2026-12-25-intelligent-change-routing D-001/D-008@v1）：local.yaml routing 开关 +
   // 路由留痕。auto（缺省）= 授权 Agent 在满足条件时自动选 Micro；manual = 回退仅用户显式授权。
   // auto 路径不写审批通道（不写 --authorized/spec_approved），spec 批准仍走既有 --authorized 或
-  // flow approve 单击确认；authorization 三值不得由 input 关键词正则推导。
+  // Micro 免规格审批直接实施（D-017@v1）；authorization 三值不得由 input 关键词正则推导。
   const _microAuthorized = typeof authorized === 'string' && authorized.trim().length > 0
   const _routeBasisText = typeof routeBasis === 'string' && routeBasis.trim() ? routeBasis.trim().slice(0, 500) : null
   if (routeBy != null && !['auto', 'user'].includes(String(routeBy))) {
@@ -1318,7 +1318,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       try {
         const { hasMicroSignal } = await import('./instruction-freshness.js')
         if (!hasMicroSignal(authorized)) {
-          console.error('❌ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——不能用任务原话冒充用户流程授权；自动选道请改用 --route-basis "<判定依据>" 并等待平台签发审批凭据')
+          console.error('❌ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——不能用任务原话冒充用户流程授权；自动选道请改用 --route-basis "<判定依据>"（Micro 免规格审批，直接实施，无需 flow approve）')
           process.exit(2)
         }
       } catch { /* import 异常不阻断（极罕见）；正常路径已硬拦 */ }
@@ -1329,7 +1329,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     console.error('🧭 声明通道：确认用户原话含流程指定（--route-by user → decided_by: user / authorization: user-declared）')
   }
   if (cfg.routingMode === 'manual') {
-    console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——Micro 仍要求用户显式授权（--authorized / flow approve），用户显式指定流程优先')
+    console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——仅用户显式指定 Micro（--authorized / 用户原话）时自动选道，用户显式指定流程优先；Micro 仍免规格审批')
     if (micro && !_microAuthorized) {
       console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权（--authorized "<用户原话摘要>" 或经 flow approve 由用户单击确认）——本次不阻断')
     }
@@ -2718,7 +2718,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移', { clearRiskState: false }) } catch { /* best-effort */ }
         console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；运行 sillyspec flow start --change ${change} 重锚基线后重跑（Micro 免审批）')
-        await emitFlowBlock({ change, reasonCode: 'baseline_drift', reason: 'micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved', missing: ['按当前正文重新批准建立新基线（flow approve）'] })
+        await emitFlowBlock({ change, reasonCode: 'baseline_drift', reason: 'micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved', missing: ['运行 sillyspec flow start --change <名> 重锚基线（Micro 免审批）'] })
         process.exit(1)
       }
     }

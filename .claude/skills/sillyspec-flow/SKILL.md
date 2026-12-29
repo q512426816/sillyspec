@@ -26,7 +26,7 @@ description: 最小充分流程选道——micro 极简变更优先（满足 Mic
 
 ## micro 极简变更选道（智能选道默认开启，可关闭）
 
-**触发判据（第一优先）**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须平台签发 `--approval-token`（禁止裸 `--user-confirmed` / `--self-approved` 自批；`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
+**触发判据（第一优先）**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；Micro 免规格审批直接实施（无需 flow approve / --approval-token / --user-confirmed；`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
 
 ```bash
 sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
