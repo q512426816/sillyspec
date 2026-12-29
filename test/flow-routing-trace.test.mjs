@@ -16,7 +16,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -276,6 +276,285 @@ test('--thick 立项 selected=thick 且弱提示照常（无 basis）', () => {
     assert.equal(rt.selected, 'thick')
     assert.equal(rt.decided_by, 'auto')
     assert.ok(r.stdout.includes(HINT_TAIL), 'thick 自动选无 basis 同样追加弱提示')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+
+// ── 2026-12-29-minimum-sufficient-routing task-04：brainstorm 收编 --micro 七面契约 ─────────────
+
+function seedBrainstorm(cwd, change, over = {}) {
+  const dir = join(cwd, '.sillyspec', 'changes', change)
+  mkdirSync(dir, { recursive: true })
+  const files = {
+    'proposal.md': over.proposal ?? `---
+author: agent
+created_at: "2026-12-29 01:00:00"
+generated_by: sillyspec-brainstorm
+change: ${change}
+routing:
+  decided_by: auto
+  selected: full
+  basis: "跨模块取舍需要设计期人机对抗"
+  authorization: auto-default
+  recorded_at: "2026-12-29T01:00:00Z"
+---
+# 头脑风暴方案标题演示
+
+## 动机
+
+需求原文：修复小问题并确认说明一致。
+
+## 成功标准
+
+- 行为 A 生效
+- 行为 B 通过
+
+## 不在范围内
+
+- 无关重构
+`,
+    'design.md': over.design ?? `---
+author: agent
+created_at: "2026-12-29 01:00:00"
+scale: small
+---
+# 设计记录
+
+## 总体方案
+做法一句话说明
+
+## 文件变更清单
+
+| 操作 | 路径 | 说明 |
+|---|---|---|
+| 修改 | src/a.js | 主逻辑 |
+
+## 风险登记
+
+- 风险一：影响范围有限
+`,
+    'requirements.md': over.requirements ?? `---
+author: agent
+created_at: "2026-12-29 01:00:00"
+---
+# 需求（Requirements）
+
+## FR-01 行为一
+- 行为规定：系统必须执行行为一。
+`,
+    'decisions.md': over.decisions ?? `---
+author: agent
+created_at: "2026-12-29 01:00:00"
+change: ${change}
+routing:
+  decided_by: auto
+  selected: full
+  basis: "需要方案探索"
+  authorization: auto-default
+  recorded_at: "2026-12-29T01:00:00Z"
+---
+# 决策记录
+
+## D-001@v1 方案选择
+- 决策：走完整流程
+`,
+    'tasks.md': over.tasks ?? `---
+author: agent
+created_at: "2026-12-29 01:00:00"
+---
+# 任务清单（Tasks）
+
+- [ ] task-01: 修改 src/a.js
+`,
+  }
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text)
+  return { dir, files }
+}
+
+const ledgerPathOf = (cwd, change) => join(cwd, '.sillyspec', '.runtime', 'state', `draft-ledger-${change}.json`)
+
+test('adopt --micro：flow-state 迁 micro + anchor 合成 + routing selected micro + 四件套不删不覆盖 + ledger schemaVersion 4', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-micro'
+    const { dir, files } = seedBrainstorm(cwd, change)
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '澄清后需求明确、范围局部可确定'])
+    assert.equal(r.status, 0, `adopt --micro 失败: ${r.stdout}\n${r.stderr}`)
+    assert.ok(r.stdout.includes('micro 极简跑道') || r.stdout.includes('micro 极简'), '收编输出标 micro 跑道')
+    const st = stateOf(cwd, change)
+    assert.equal(st.mode, 'micro', 'mode=micro')
+    assert.equal(st.adopted_from, 'brainstorm', 'adopted_from=brainstorm')
+    assert.ok(st.micro_anchor, 'micro_anchor 在场')
+    assert.equal(st.micro_anchor.title, '头脑风暴方案标题演示', 'title 取方案标题')
+    assert.ok(st.micro_anchor.input.includes('需求原文'), 'input 取需求原文')
+    assert.deepEqual(st.micro_anchor.criteria, ['行为 A 生效', '行为 B 通过'], 'criteria 取成功标准节')
+    assert.ok(st.micro_anchor.scope.includes('src/a.js'), 'scope 取 design 文件变更清单')
+    assert.ok(st.micro_anchor.approach.includes('做法一句话说明'), 'approach 取总体方案')
+    assert.ok(st.micro_anchor.risk.includes('风险一'), 'risk 取风险登记摘要')
+    assert.equal(st.routing.selected, 'micro', 'routing selected=micro')
+    assert.equal(st.routing.decided_by, 'auto')
+    assert.equal(st.routing.basis, '澄清后需求明确、范围局部可确定')
+    assert.ok(st.spec_baseline && st.spec_baseline.kind === 'micro', 'spec_baseline 建立（auto 选道须审批）')
+    assert.ok(!st.spec_approved, 'auto 选 micro 未自动批准（须 flow approve 用户单击）')
+    // 四件套不删不覆盖
+    for (const [f, text] of Object.entries(files)) {
+      assert.equal(readFileSync(join(dir, f), 'utf8'), text, `${f} 原样保留`)
+    }
+    const led = JSON.parse(readFileSync(ledgerPathOf(cwd, change), 'utf8'))
+    assert.equal(led.schemaVersion, 4)
+    assert.equal(led.mode, 'micro')
+    assert.equal(led.anchor.title, '头脑风暴方案标题演示')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('adopt 不带 --micro 回归：thin 收编行为不变（无 mode/micro_anchor，routing selected thin）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-thin'
+    const { dir, files } = seedBrainstorm(cwd, change)
+    const r = cli(cwd, ['flow', 'start', '--change', change])
+    assert.equal(r.status, 0, `adopt thin 失败: ${r.stdout}\n${r.stderr}`)
+    const st = stateOf(cwd, change)
+    assert.equal(st.mode, undefined, '无 mode')
+    assert.equal(st.micro_anchor, undefined, '无 micro_anchor')
+    assert.equal(st.routing.selected, 'thin')
+    assert.equal(st.adopted_from, 'brainstorm')
+    for (const [f, text] of Object.entries(files)) {
+      // thin 收编既有行为：ensureBindingSlots 给 requirements.md 追加测试绑定槽（仅请求绑定面）
+      if (f === 'requirements.md') continue
+      assert.equal(readFileSync(join(dir, f), 'utf8'), text, `${f} 原样保留`)
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('adopt --micro --authorized：零点击审批留痕（user-instruction）且 routing decided_by user', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-mic-auth'
+    seedBrainstorm(cwd, change)
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--authorized', '用户说这个走 micro 极简变更'])
+    assert.equal(r.status, 0, `adopt --micro --authorized 失败: ${r.stdout}\n${r.stderr}`)
+    const st = stateOf(cwd, change)
+    assert.equal(st.spec_approved, true, '--authorized 零点击审批')
+    assert.equal(st.spec_approved_channel, 'user-confirmed')
+    assert.equal(st.approval?.channel, 'user-instruction')
+    assert.equal(st.routing.decided_by, 'user')
+    assert.equal(st.routing.authorization, 'user-instruction')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('adopt --micro 自动选道：flow approve 单击确认后 spec_approved 建立', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-mic-approve'
+    seedBrainstorm(cwd, change)
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '结构局部可确定'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(!stateOf(cwd, change).spec_approved, '未批准')
+    const a = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
+    assert.equal(a.status, 0, `flow approve 失败: ${a.stdout}\n${a.stderr}`)
+    const st = stateOf(cwd, change)
+    assert.equal(st.spec_approved, true)
+    assert.equal(st.approval?.channel, 'confirm')
+    assert.equal(st.spec_approved_channel, 'user-confirmed')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('adopt --micro ledger 对齐保留既有条目；重入幂等（routing/ledger 不重复写）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-mic-ledger'
+    seedBrainstorm(cwd, change)
+    const lp = ledgerPathOf(cwd, change)
+    mkdirSync(join(cwd, '.sillyspec', '.runtime', 'state'), { recursive: true })
+    writeFileSync(lp, JSON.stringify({
+      schemaVersion: 2, change, generatedAt: '2026-01-01T00:00:00.000Z',
+      files: { 'proposal.md': { text: '既有条目' } }, amendments: [{ at: 'old', note: '保留' }],
+    }, null, 2) + '\n')
+    const r1 = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '试点'])
+    assert.equal(r1.status, 0, r1.stderr)
+    const led1 = JSON.parse(readFileSync(lp, 'utf8'))
+    assert.equal(led1.schemaVersion, 4, 'schemaVersion 对齐 4')
+    assert.equal(led1.mode, 'micro')
+    assert.deepEqual(led1.files, { 'proposal.md': { text: '既有条目' } }, '既有 files 条目保留')
+    assert.deepEqual(led1.amendments, [{ at: 'old', note: '保留' }], '既有 amendments 保留')
+    assert.equal(led1.generatedAt, '2026-01-01T00:00:00.000Z', 'generatedAt 保留')
+    const ledRaw1 = readFileSync(lp, 'utf8')
+    const st1 = stateOf(cwd, change)
+    // 断点重入
+    const r2 = cli(cwd, ['flow', 'start', '--change', change])
+    assert.equal(r2.status, 0, `重入失败: ${r2.stdout}\n${r2.stderr}`)
+    assert.ok(r2.stdout.includes('恢复简报'), '走恢复简报')
+    assert.ok(r2.stdout.includes('mode=micro'), '恢复简报按 micro 模式渲染')
+    assert.ok(r2.stdout.includes('收编自头脑风暴'), '恢复简报注明收编来源')
+    assert.equal(readFileSync(lp, 'utf8'), ledRaw1, '重入不重写 ledger')
+    assert.deepEqual(stateOf(cwd, change).routing, st1.routing, '重入不重写 routing')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('adopt --micro 升档退化路径：清 mode + 记升档原因但不从 anchor 重建覆盖四件套', async () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-mic-escalate'
+    const { dir, files } = seedBrainstorm(cwd, change)
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '试点'])
+    assert.equal(r.status, 0, r.stderr)
+    const { escalateToV3 } = await import('../src/flow-micro.js')
+    const runtimeRoot = join(cwd, '.sillyspec', '.runtime')
+    const res = await escalateToV3({ changeDir: dir, runtimeRoot, change, reasons: ['touched_test_files', 'out_of_scope:src/x.js'] })
+    assert.equal(res.migrated, true)
+    const st = stateOf(cwd, change)
+    assert.equal(st.mode, undefined, 'mode 清除')
+    assert.ok(st.escalated_from_micro, 'escalated_from_micro 在场')
+    assert.equal(st.escalated_to, 'v3')
+    assert.deepEqual(st.risk_recheck.escalate_reasons, ['touched_test_files', 'out_of_scope:src/x.js'])
+    assert.equal(st.routing.selected, 'micro', 'selected 不被升档改写')
+    for (const [f, text] of Object.entries(files)) {
+      assert.equal(readFileSync(join(dir, f), 'utf8'), text, `${f} 升档不从 anchor 重建覆盖`)
+    }
+    const led = JSON.parse(readFileSync(ledgerPathOf(cwd, change), 'utf8'))
+    assert.equal(led.schemaVersion, 3, 'ledger 迁移 4→3')
+    assert.equal(led.mode, undefined)
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('adopt --micro 四件套在场时 flow done 按 micro 语义收口（评审豁免、自动翻格、归档）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-12-29-adopt-mic-done'
+    seedBrainstorm(cwd, change)
+    const s = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--authorized', '用户说走 micro 极简', '--input', '修复小问题并确认说明一致'])
+    assert.equal(s.status, 0, `adopt 失败: ${s.stdout}\n${s.stderr}`)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: adopt micro done (${change})`])
+    const d = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e "0"'])
+    assert.equal(d.status, 0, `flow done 失败: ${d.stdout}\n${d.stderr}`)
+    const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    assert.ok(existsSync(arch), '归档目录在场')
+    const st = stateOf(cwd, change) || readFlowState(arch)
+    assert.equal(st.mode, 'micro')
+    assert.equal(st.auto_ticked, true, 'micro 语义自动翻格')
+    const receipt = readFileSync(join(arch, 'close-receipt.md'), 'utf8')
+    for (const sec of ['## 需求', '## 变更', '## 验证', '## 风险', '## 交付']) assert.ok(receipt.includes(sec), sec)
+    // 四件套仍在归档目录且未被覆盖
+    assert.ok(existsSync(join(arch, 'design.md')))
+    assert.ok(existsSync(join(arch, 'proposal.md')))
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }

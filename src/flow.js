@@ -1205,7 +1205,7 @@ async function flowBoundaryGateCheck({ changeDir, change, cwd = null, specBase =
     const idIssue = flowBoundaryIdentityIssue({ changeDir, cwd, specBase })
     if (idIssue) return { violations: [`project_identity_mismatch：${idIssue}——历史账本不得充当当前运行环境身份证明，请在原项目目录操作或人工核实账本/提案归属`], advisories: [] }
     const r = flowBoundaryStructureCheck({ changeDir, change, inspect })
-    if (inspect.splitState) r.violations.push(`交付边界拆分态（${inspect.describe}）：轻量道不承载拆分审批——须经完整 brainstorm 的 CLI 专属确认/拒拆，或由用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+    if (inspect.splitState) r.violations.push(`交付边界拆分态（${inspect.describe}）：轻量道不承载拆分审批——须经完整 brainstorm 的 CLI 专属确认/拒拆，或由用户显式决定转厚：sillyspec run brainstorm --change ${change} --upgrade-thick`)
     if (inspect.pending) r.violations.push(`交付边界待确认/复评未裁决（pendingQuestion=${inspect.ledger?.pendingQuestion?.questionId ?? '无'}，reassessment=${inspect.ledger?.reassessment?.status ?? 'none'}）——轻量道不消费拆分/修订确认，回完整道受控裁决或 --upgrade-thick`)
     if (inspect.state === 'triage') r.advisories.push('交付取舍（deferred/cancelled）随 flow approve 批准记入 delivery-boundary.json（single-change-with-triage）')
     // 轻量道 MASTER 备选输出（D-011@v1 / D-002@v1）：证据块 masterAlternative.viable === true 时把备选块并入 triage advisory
@@ -1429,7 +1429,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           const _bb = await flowBoundaryInspect({ changeDir })
           if (_bb.splitState || _bb.pending) {
             console.error(`❌ 头脑风暴产物含交付拆分态/待确认问题（${_bb.describe}）——轻量道不承载拆分审批，拒绝收编为单变更：`)
-            console.error(`   出路：① 回完整流程（sillyspec run brainstorm --change ${change}）经 CLI 专属确认（approve token / 「不拆」/「拒绝修订」）后，拆分态按完整四阶段走、拒拆态再 flow start 收编；② 确需转厚由用户显式决定：sillyspec flow start --change ${change} --upgrade-thick。`)
+            console.error(`   出路：① 回完整流程（sillyspec run brainstorm --change ${change}）经 CLI 专属确认（approve token / 「不拆」/「拒绝修订」）后，拆分态按完整四阶段走、拒拆态再 flow start 收编；② 确需转厚由用户显式决定：sillyspec run brainstorm --change ${change} --upgrade-thick。`)
             process.exit(2)
           }
         }
@@ -1449,16 +1449,51 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         } catch { /* 消费 best-effort */ }
         const head = gitQuiet(cwd, ['rev-parse', 'HEAD'])
         const baseline = typeof head === 'string' && head.trim() ? head.trim() : null
+        // task-04（2026-12-29-minimum-sufficient-routing D-001@v1）：adopt --micro 收编——从 brainstorm 产物合成
+        // micro_anchor；四件套不删不覆盖（后续 redraftMissingArtifacts 以 ledger schemaVersion 4 恒 no-op 保护）。
+        const _adoptMicroAnchor = micro ? await buildAdoptMicroAnchor({ changeDir, change, input, title: titleFlag }) : null
         writeFlowState(changeDir, { tier: 'thin', born_face: 'thin', adopted_from: _isMasterSkeleton ? 'master-skeleton' : 'brainstorm', review_force: reviewForce, baseline_commit: baseline, substeps: {},
           // 极速模式留痕（2026-10-14-thin-turbo-mode D-005）：--turbo 用户显式触发声明性落盘；
           // flow done 读态以 turbo && tier!=='thick' 判定（D-007 升厚即失效）
-          ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}) })
+          ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}),
+          ...(micro ? { mode: 'micro', micro_anchor: _adoptMicroAnchor } : {}),
+          ...(_routingRecord ? { routing: _routingRecord } : {}) })
+        let _adoptMicroApproved = false
+        if (micro) {
+          try {
+            const { draftMicroTasks, buildMicroSpecBaseline } = await import('./flow-micro.js')
+            const _tasksPath = join(changeDir, 'tasks.md')
+            if (!existsSync(_tasksPath)) {
+              writeAtomicSync(_tasksPath, draftMicroTasks({ change, anchor: _adoptMicroAnchor }))
+              console.log('📌 收编补生成 micro 唯一工作文档：tasks.md（brainstorm 未产）')
+            }
+            const _led = alignAdoptMicroLedger({ runtimeRoot, change, anchor: _adoptMicroAnchor })
+            if (_led.written) console.log(`🧾 收编 ledger 对齐：draft-ledger schemaVersion 4 + mode: micro${_led.preserved ? '（既有条目保留）' : ''}`)
+            const _tasksMdNow = readFileSync(_tasksPath, 'utf8')
+            const _by = process.env.SILLYSPEC_SESSION_ID || 'flow'
+            const _mpatch = { spec_baseline: buildMicroSpecBaseline({ tasksMd: _tasksMdNow, microAnchor: _adoptMicroAnchor, by: _by, source: 'adopt' }) }
+            if (typeof authorized === 'string' && authorized.trim()) {
+              const _at = new Date().toISOString()
+              _mpatch.spec_approved = true
+              _mpatch.spec_approved_at = _at
+              _mpatch.spec_approved_by = _by
+              _mpatch.spec_approved_channel = 'user-confirmed'
+              _mpatch.approval = { channel: 'user-instruction', by: _by, at: _at, quote: authorized.trim().slice(0, 300) }
+              _adoptMicroApproved = true
+            }
+            writeFlowState(changeDir, _mpatch)
+          } catch (e) {
+            console.warn(`⚠️ 收编 micro 初始化失败（best-effort）: ${(e && e.message) || e}`)
+          }
+        }
         try {
           const { redraftMissingArtifacts, ensureBindingSlots } = await import('./flow-draft.js')
           const r = redraftMissingArtifacts({ changeDir, change, input: null, runtimeRoot })
           if (r.drafted.length > 0) console.log(`📌 收编补生成缺失机器稿：${r.drafted.join('、')}（brainstorm 未产的工件机器补齐，criteria 从 proposal 成功标准回提；已存在文件未动）`)
-          const b = ensureBindingSlots({ changeDir })
-          if (b.appended) console.log(`📌 收编追加测试绑定槽 ${b.slots} 枚（brainstorm requirements 无绑定面——动码前作答，flow done 校验）`)
+          if (!micro) {
+            const b = ensureBindingSlots({ changeDir })
+            if (b.appended) console.log(`📌 收编追加测试绑定槽 ${b.slots} 枚（brainstorm requirements 无绑定面——动码前作答，flow done 校验）`)
+          }
         } catch (e) { console.warn(`⚠️ 收编补件失败（best-effort）: ${(e && e.message) || e}`) }
         // route-hindsight 首版快照（收编时点=redraftMissingArtifacts 首次落盘后）：adopt 的
         // design 是头脑风暴产物、机器只补缺件——快照取收编时点内容，此后 agent 改写计入指标。
@@ -1502,7 +1537,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         // 运行时能力事实（2026-12-14-runtime-capability-facts FR-03）：独立采集，知识异常不吞事实
         const adoptCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
         console.log([
-          `🧲 头脑风暴产物已收编进轻量跑道: ${change}（adopted_from=${_isMasterSkeleton ? 'master-skeleton' : 'brainstorm'}，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
+          `🧲 头脑风暴产物已收编进${micro ? ' micro 极简' : '轻量'}跑道: ${change}（adopted_from=${_isMasterSkeleton ? 'master-skeleton' : 'brainstorm'}${micro ? '，mode=micro，四件套保留不删不覆盖' : ''}，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
           // 极速指引行（2026-10-14-thin-turbo-mode FR-01）：--turbo 在场才输出，缺省路径逐字不变
           ...(turbo ? [`⚡ 极速模式（用户显式触发）：只产 spec+代码，收口自动跳过实测与重仪式门（必留面照常）；本次收口不含测试客观核验`] : []),
           `══════════════════════════════════════`,
@@ -1513,17 +1548,27 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           prototypePaths.length > 0
             ? `🖼️ 原型在场（${prototypePaths.length} 个 HTML）：实现前必看，界面/交互/流程按原型对齐；有出入以 design.md 承诺为准并在回复中说明。`
             : null,
-          `【你要做的】① spec 阶段先定稿任务面：把 tasks.md 改写为工作分解（每行=可独立完成并当场验证的一步：做什么+怎么验证；全 \`- [ ]\`——代码开动前工作队列先存在）；`,
-          `🛑 断点①（机器门）：spec 面（任务面+测试绑定槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
-          `② 执行走任务循环：对 tasks.md 每个 pending 行——展示「Working on task N/M: <任务>」→ 做 → 测试绿后当场勾一格（\`- [ ]\`→\`- [x]\`：sillyspec task tick --change ${change} --task task-NN 或直接 Edit）→ 下一行；全勾后 flow done（收口硬门拒单拍多格勾选）。design/decisions 是本变更的承诺锚（flow done 豁免 design 四节槽，以其为准）。`,
-          `requirements 测试绑定槽（收编追加）每条 FR 至少一行作答；写码前作答（动码前，与任务面定稿同批）。`,
-          `✅ 任务面归你（工作分解契约）：tasks.md 是你的工作队列（机器种子可增删改，保持 \`- [ ] task-NN:\` 行形态）——CLI 以 checkbox 为进度状态机（task tick/flow status 实时读它），TodoWrite 类工具不替代；`,
-          `   勾选是收口证据面（逐格核提交 token/review.json）：做一件 → 勾一格（task tick 即时回显进度与下一任务）→ 继续下一条，勿攒一把勾；勾选修改与任务交付同一提交入库（pathspec 带上本变更 tasks.md——task tick 回显给现成命令）；`,
-          `   任务拟法：收口/推送/发布类动作不单列 task（协议自身承担，成功标准照写 requirements）；确需单列的，勾选前先有消息预埋 task-NN token 的交付提交（回执类证据写进提交消息）。`,
-          `   flow status --change ${change} 为自愿查看/恢复面（非协议必需，D-007 中间零必需交互；恢复时给下一任务指针与进度）。`,
-          `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的 tasks.md 勾选证据走侧车（勿 git add 被忽略路径）。`,
-          ``,
-          `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
+          ...(micro ? [
+            `【你要做的】micro 三步收口（无 spec 断点/无三断点/无独立评审——四件套保留不删不覆盖，按 micro 语义收口；验证通过自动翻格，task tick 对 micro 拒绝）：`,
+            `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
+            `   ② 提交交付（显式 pathspec，消息尾缀带 (${change})）——未声明范围时收口拦 dirty 缺口；`,
+            `   ③ 收口：sillyspec flow done --change ${change} --verify "<实际验证命令>"（--verify 可多次；或 --check <local.yaml checks 项名>）`,
+            `      · 审批：${_adoptMicroApproved ? '--authorized 零点击审批留痕（user-instruction）' : `未批准——动码前用 AskUserQuestion 呈请批准 → sillyspec flow approve --change ${change}`}`,
+            `      · 交付范围可在收口时补充：--scope "路径,路径"（声明后范围外 dirty 自动 advisory 免签收）`,
+            `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的勾选证据走侧车（勿 git add 被忽略路径）。`,
+          ] : [
+            `【你要做的】① spec 阶段先定稿任务面：把 tasks.md 改写为工作分解（每行=可独立完成并当场验证的一步：做什么+怎么验证；全 \`- [ ]\`——代码开动前工作队列先存在）；`,
+            `🛑 断点①（机器门）：spec 面（任务面+测试绑定槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
+            `② 执行走任务循环：对 tasks.md 每个 pending 行——展示「Working on task N/M: <任务>」→ 做 → 测试绿后当场勾一格（\`- [ ]\`→\`- [x]\`：sillyspec task tick --change ${change} --task task-NN 或直接 Edit）→ 下一行；全勾后 flow done（收口硬门拒单拍多格勾选）。design/decisions 是本变更的承诺锚（flow done 豁免 design 四节槽，以其为准）。`,
+            `requirements 测试绑定槽（收编追加）每条 FR 至少一行作答；写码前作答（动码前，与任务面定稿同批）。`,
+            `✅ 任务面归你（工作分解契约）：tasks.md 是你的工作队列（机器种子可增删改，保持 \`- [ ] task-NN:\` 行形态）——CLI 以 checkbox 为进度状态机（task tick/flow status 实时读它），TodoWrite 类工具不替代；`,
+            `   勾选是收口证据面（逐格核提交 token/review.json）：做一件 → 勾一格（task tick 即时回显进度与下一任务）→ 继续下一条，勿攒一把勾；勾选修改与任务交付同一提交入库（pathspec 带上本变更 tasks.md——task tick 回显给现成命令）；`,
+            `   任务拟法：收口/推送/发布类动作不单列 task（协议自身承担，成功标准照写 requirements）；确需单列的，勾选前先有消息预埋 task-NN token 的交付提交（回执类证据写进提交消息）。`,
+            `   flow status --change ${change} 为自愿查看/恢复面（非协议必需，D-007 中间零必需交互；恢复时给下一任务指针与进度）。`,
+            `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的 tasks.md 勾选证据走侧车（勿 git add 被忽略路径）。`,
+            ``,
+            `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
+          ]),
           ``,
           `材料路径清单（按需 Read）：`,
           ...materials.map((p) => `  - ${p}`),
@@ -2138,6 +2183,90 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
 /** 恢复简报：盘面状态（checkbox/提交/账本/dirty files）→ 做到哪、剩什么、下一步。
  * title（2026-10-06-resume-title）：进度库登记的变更标题（string|null）——仅非空时在头两行后渲染。
  * factsLines（2026-12-14-runtime-capability-facts FR-03）：当次运行时能力事实（只读刷新），先于「下一步」渲染。 */
+/**
+ * 从 brainstorm 产物合成 micro_anchor（2026-12-29-minimum-sufficient-routing task-04 D-001@v1）：
+ * title=方案标题（proposal/design H1）、input=需求原文（proposal 动机/首节）、criteria=成功标准
+ * （proposal 成功标准节）、scope=design 文件变更清单、approach=方案核心思路、risk=风险登记摘要。
+ * 四件套缺失/缺节时逐项降级为空（micro 允许空 criteria / 无 scope），绝不抛错。
+ */
+async function buildAdoptMicroAnchor({ changeDir, change, input = null, title = null }) {
+  const rd = (f) => { try { return readFileSync(join(changeDir, f), 'utf8') } catch { return '' } }
+  const stripFm = (x) => String(x || '').replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
+  const h1 = (x) => { const m = stripFm(x).match(/^\s*#\s+(.+?)\s*$/m); return m ? m[1].trim() : '' }
+  const sectionBody = (x, re) => {
+    const lines = stripFm(x).replace(/\r\n/g, '\n').split('\n')
+    const idx = lines.findIndex((l) => re.test(l))
+    if (idx === -1) return ''
+    const lvl = (lines[idx].match(/^(#{1,6})/) || ['', '##'])[1].length
+    const out = []
+    for (let i = idx + 1; i < lines.length; i++) {
+      const h = lines[i].match(/^(#{1,6})\s/)
+      if (h && h[1].length <= lvl) break
+      out.push(lines[i])
+    }
+    return out.join('\n').trim()
+  }
+  const summarize = (text, n = 6) => String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, n).join('\n')
+  const proposal = rd('proposal.md')
+  const design = rd('design.md')
+  const titleStr = (typeof title === 'string' && title.trim()) || h1(proposal) || h1(design) || change
+  let inputStr = typeof input === 'string' && input.trim() ? input.trim() : ''
+  if (!inputStr && proposal) {
+    const motive = sectionBody(proposal, /^#{1,6}\s*(?:\d+[.)]\s*)?(动机|背景|需求|关键问题)/)
+    const body = stripFm(proposal).replace(/^#\s+.*\n?/m, '').trim()
+    inputStr = (motive || body || '').trim()
+  }
+  if (!inputStr) inputStr = titleStr
+  let criteria = []
+  try {
+    const parseBullets = (body) => String(body || '').split('\n').map((l) => l.trim())
+      .filter((l) => /^[-*•]/.test(l) || /^\d+[.)、]\s+/.test(l))
+      .map((l) => l.replace(/^(?:[-*•]|\d+[.)、])\s*/, '').trim())
+      .filter(Boolean)
+    const propSection = sectionBody(proposal, /^#{1,6}\s*(?:\d+[.)]\s*)?(成功标准|验收标准|验收|acceptance)/i)
+    criteria = parseBullets(propSection)
+    if (criteria.length === 0 && proposal) {
+      const { extractSuccessCriteria } = await import('./flow-draft.js')
+      const fromProp = extractSuccessCriteria(proposal, { numberedChannel: false })
+      criteria = Array.isArray(fromProp) ? fromProp : []
+    }
+    if (criteria.length === 0 && design) {
+      criteria = parseBullets(sectionBody(design, /^#{1,6}\s*(?:\d+[.)]\s*)?(成功标准|验收标准|验收|acceptance)/i))
+    }
+  } catch { criteria = [] }
+  let scope = []
+  try {
+    const { parseFileChangeList } = await import('./change-list.js')
+    scope = [...parseFileChangeList(join(changeDir, 'design.md'))]
+  } catch { scope = [] }
+  const approach = summarize(sectionBody(design, /^#{1,6}\s*(?:\d+[.)]\s*)?(总体方案|方案|做法|设计目标)/))
+  const risk = summarize(sectionBody(design, /^#{1,6}\s*(?:\d+[.)]\s*)?(风险登记|风险|风险与对策)/), 4)
+  return { title: titleStr, input: inputStr, criteria, scope, approach, risk, checks: [] }
+}
+
+/**
+ * 收编 micro 的 draft-ledger 对齐（task-04 七面契约之 2）：schemaVersion 4 + mode micro + anchor；
+ * 既有条目（files/amendments/generatedAt 等）保留不重置；已对齐则幂等跳过零写入。
+ */
+function alignAdoptMicroLedger({ runtimeRoot, change, anchor }) {
+  const p = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
+  let prev = null
+  try { prev = JSON.parse(readFileSync(p, 'utf8')) } catch { prev = null }
+  if (prev && typeof prev === 'object' && prev.schemaVersion === 4 && prev.mode === 'micro' && prev.anchor) {
+    return { written: false, idempotent: true }
+  }
+  const merged = { ...(prev && typeof prev === 'object' ? prev : {}), schemaVersion: 4, mode: 'micro', change, anchor: anchor || {} }
+  if (prev && typeof prev === 'object') {
+    if (prev.generatedAt) merged.generatedAt = prev.generatedAt
+    if (!merged.files || typeof merged.files !== 'object') merged.files = {}
+    if (!Array.isArray(merged.amendments)) merged.amendments = []
+  } else {
+    merged.generatedAt = new Date().toISOString()
+  }
+  writeAtomicSync(p, JSON.stringify(merged, null, 2) + '\n')
+  return { written: true, preserved: Boolean(prev) }
+}
+
 function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines = [], title = null, factsLines = [] }) {
   const done = []
   const left = []
@@ -2154,9 +2283,10 @@ function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, 
   const dirty = changedFilesSinceBaseline(cwd, st.baseline_commit).length
   const hasLedger = existsSync(runtimeStatePath(runtimeRoot, `archive-quality-scan-${change}.json`))
   console.log([
-    `🔁 flow start 恢复简报（重入）: ${change}（tier=${st.tier}${st.legacy_fallback ? '，legacy_fallback=true 混跑回退中' : ''}）`,
+    `🔁 flow start 恢复简报（重入）: ${change}（tier=${st.tier}${st.mode === 'micro' ? '，mode=micro（极简变更）' : ''}${st.legacy_fallback ? '，legacy_fallback=true 混跑回退中' : ''}）`,
     `══════════════════════════════════════════════════════`,
     ...(title ? [`- 标题：${title}`] : []),
+    ...(st.mode === 'micro' ? [`- 模式：micro 极简变更${st.adopted_from === 'brainstorm' ? '（收编自头脑风暴，四件套保留不删不覆盖）' : ''}——flow done 按 micro 语义收口（无独立评审；验证通过自动翻格），task tick 对 micro 拒绝`] : []),
     `- 做到哪：任务勾选 ${checked}/${total}；基线以来提交 ${commits} 个；变更/dirty 文件 ${dirty} 个；P2 质量扫描记录 ${hasLedger ? '在场' : '无'}。`,
     `- 六子步标记：${done.length ? `已完成 ${done.join('/')}` : '（无）'}${left.length ? `；待办 ${left.join('/')}` : '；全部完成'}`,
     // 顺序正典（2026-10-19-thin-order-canon）：恢复面带批准状态——重入时 agent 只看简报，
@@ -2946,7 +3076,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_bg.violations.length > 0) {
       console.error(`❌ 交付边界复核拒收（flow done 前置，独立于续跑/autopilot/v1 轨；${_bg.violations.length} 处）：`)
       for (const v of _bg.violations) console.error(`   - ${v}`)
-      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）或用户显式 --upgrade-thick；结构非法修 delivery-proposal.json；账本损坏人工核实（勿手改绕过）。`)
+      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）或用户显式 run <stage> --upgrade-thick；结构非法修 delivery-proposal.json；账本损坏人工核实（勿手改绕过）。`)
       reportMidFail('boundary')
       process.exit(1)
     }
@@ -6040,7 +6170,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     if (Array.isArray(r.boundaryViolations) && r.boundaryViolations.length > 0 && !(r.applicable && r.violations.length > 0)) {
       console.error(`❌ spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）：`)
       for (const v of r.boundaryViolations) console.error(`   - ${v}`)
-      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）经专属确认/拒拆；或用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）经专属确认/拒拆；或用户显式决定转厚：sillyspec run brainstorm --change ${change} --upgrade-thick`)
       await emitFlowBlock({ change, command: 'flow approve', reasonCode: 'spec_not_approved', reason: `spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）`, missing: r.boundaryViolations.map(String) })
       process.exit(1)
     }
