@@ -1286,12 +1286,20 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
   if (_microAuthorized) {
-    try {
-      const { hasMicroSignal } = await import('./instruction-freshness.js')
-      if (!hasMicroSignal(authorized)) {
-        console.warn('⚠️ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——请确认用户原话确实授权极简变更；自动选道请改用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 单击确认）')
-      }
-    } catch { /* 提示面不阻断 */ }
+    // 全流程推广裁决（2026-12-29-minimum-sufficient-routing）：hasMicroSignal 词表告警仅在
+    // --micro 场景启用——非 micro 的 --authorized 不做词表告警（避免合法 thin/full 授权原话误报）
+    if (micro) {
+      try {
+        const { hasMicroSignal } = await import('./instruction-freshness.js')
+        if (!hasMicroSignal(authorized)) {
+          console.warn('⚠️ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——请确认用户原话确实授权极简变更；自动选道请改用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 单击确认）')
+        }
+      } catch { /* 提示面不阻断 */ }
+    }
+  }
+  if (routeBy === 'user') {
+    // 声明通道回显（R-06 缓解）：--route-by user 由 agent 声明「用户原话指定了流程」，与用户原话授权通道可审计区分
+    console.error('🧭 声明通道：确认用户原话含流程指定（--route-by user → decided_by: user / authorization: user-declared）')
   }
   if (cfg.routingMode === 'manual') {
     console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——Micro 仍要求用户显式授权（--authorized / flow approve），用户显式指定流程优先')
@@ -1299,7 +1307,15 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权（--authorized "<用户原话摘要>" 或经 flow approve 由用户单击确认）——本次不阻断')
     }
   } else {
-    console.log('🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual')
+    const _residentLine = '🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual'
+    // 弱提示（2026-12-29-minimum-sufficient-routing D-001@v1）：thin/thick 自动选且无 basis 时
+    // 与既有常驻行同通道（stdout console.log）合并为一行——既有信息逐字保留、不新增行、不阻断
+    const _needBasisHint = !micro && !_routeBasisText && !(_microAuthorized || routeBy === 'user')
+    if (_needBasisHint) {
+      console.log(_residentLine + '——未记录选道依据：满足 micro 准入的话本变更宜优先 --micro；下一变更可带 --route-basis（本次已写 routing 块，首写者胜不可补写）')
+    } else {
+      console.log(_residentLine)
+    }
     if (micro && !_microAuthorized && !_routeBasisText) {
       console.warn('⚠️ 智能选道自动选择 --micro 未带 --route-basis——请补记判定依据（--route-basis "<依据>"；依据与授权来源须可审计）')
     }
@@ -1330,13 +1346,16 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   const changesDir = join(specBase, 'changes')
   const changeDir = join(changesDir, change)
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
-  // 智能选道路由留痕（D-003/D-005/D-008@v1）：仅 --micro 或带 --route-basis/--route-by 时写；
-  // 首写者胜（重入不覆盖）；authorization 三值 auto-default / user-declared / user-instruction
-  // 严格区分——auto 路径不写审批通道（approval/spec_approved 仍只由 --authorized 路径写）。
+  // 智能选道路由留痕（2026-12-29-minimum-sufficient-routing：全模式 always 写——plain thin 也留痕；
+  // 首写者胜（重入不覆盖）；resume 路径早退不补写（旧协议豁免不破）；
+  // authorization 三值 auto-default / user-declared / user-instruction 严格区分——auto 路径不写审批
+  // 通道（approval/spec_approved 仍只由 --authorized 路径写）；selected 记立项档位，升档不改写。
+  const _routingSelected = micro ? 'micro' : (thick ? 'thick' : 'thin')
   const _existingRouting = (() => { try { return (readFlowState(changeDir) || {}).routing || null } catch { return null } })()
-  const _routingRecord = (!_existingRouting && (micro || _routeBasisText || routeBy))
+  const _routingRecord = !_existingRouting
     ? {
         decided_by: (_microAuthorized || routeBy === 'user') ? 'user' : 'auto',
+        selected: _routingSelected,
         basis: _routeBasisText,
         authorization: _microAuthorized ? 'user-instruction' : (routeBy === 'user' ? 'user-declared' : 'auto-default'),
         recorded_at: new Date().toISOString(),
