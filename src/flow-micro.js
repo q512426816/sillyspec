@@ -348,18 +348,22 @@ function synthesizeInputFromAnchor(a) {
  * 常规 v3 同口径）；**先迁移再补件**——redraftMissingArtifacts 以 micro_anchor 合成 input + microAnchor 回填 v3 骨架
  * （title/input/criteria/scope/approach/risk 不再丢）。anchor 缺失/损坏 → 回落空骨架（best-effort）。
  */
-export async function escalateToV3({ changeDir, runtimeRoot, change } = {}) {
+export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [] } = {}) {
   const at = new Date().toISOString()
   const cur = readFlowState(changeDir) || {}
   const anchor = cur.micro_anchor && typeof cur.micro_anchor === 'object' ? cur.micro_anchor : null
   delete cur.mode
+  // 升档原因落盘（2026-12-29-minimum-sufficient-routing task-02 FR-03）：审计面可查为何升档；
+  // routing.selected 保持立项值不改写（D-006@v1/v2）
+  const escalateReasons = Array.isArray(reasons) ? reasons.map((r) => String(r)) : []
   const next = {
     tier: 'thin',
     ...cur,
     escalated_from_micro: at,
+    escalated_to: 'v3',
     spec_approved: false,
     spec_baseline_drift: false,
-    risk_recheck: { ...(cur.risk_recheck || {}), status: 'escalated', mode: 'micro', at },
+    risk_recheck: { ...(cur.risk_recheck || {}), status: 'escalated', mode: 'micro', at, escalate_reasons: escalateReasons },
     updatedAt: at,
   }
   writeAtomicSync(join(changeDir, FLOW_STATE_FILE), yaml.dump(next, { lineWidth: 120 }) + '\n')

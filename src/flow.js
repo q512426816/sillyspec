@@ -2336,7 +2336,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 禁止输出「编辑 micro_anchor.scope 重新 approve」类无效指引（返修 P1-2）。
   const escalateMicroOutOfScope = async (oos) => {
     const { escalateToV3 } = await import('./flow-micro.js')
-    const r = await escalateToV3({ changeDir, runtimeRoot, change })
+    // 越界预检不调用 evaluateMicroEscalation——reasons 自行合成（与 console 输出同口径）
+    const _oosReasons = [`out_of_scope:${(oos.files || []).slice(0, 3).join(',')}`]
+    const r = await escalateToV3({ changeDir, runtimeRoot, change, reasons: _oosReasons })
     console.warn(`⬆️ micro 自动升档为 v3（out_of_scope:${oos.files.slice(0, 3).join(',')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
     console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${oos.files.slice(0, 5).join('、')}${oos.files.length > 5 ? ' 等' : ''}`)
     console.error('   出路（唯一）：升档不可逆——mode 已删、ledger 已迁移 4→3，micro_anchor.scope 不再是声明面；范围修正在 v3 design「文件变更清单」进行（已按 scope 回填，含目录条目），补四节后 flow approve 再 flow done')
@@ -3723,7 +3725,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         }
       } catch { /* lint 件套 best-effort */ }
       // 失败触发升级（R7 切片四 / FR-10 / 护栏#4：不依赖 agent 主动）——剩余流程按厚档走
-      writeFlowState(changeDir, { tier: 'thick', upgrade_reason: `verify 实测失败（${gate.reason || 'test fail'}）——失败自动升厚` })
+      writeFlowState(changeDir, { tier: 'thick', escalated_to: 'thick', upgrade_reason: `verify 实测失败（${gate.reason || 'test fail'}）——失败自动升厚` })
       resetThinStageRowOnUpgrade(cwd, change, specBase)
       console.error('   ⬆️ 已自动升厚档（tier=thick）：重入修复后剩余流程按厚档语义（归档不跳过 plan.md 校验）')
       reportMidFail('ledger')
@@ -4724,7 +4726,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       patchUnavailable: _patchUnavailable,
     })
     if (_ev.escalate) {
-      const r = await escalateToV3({ changeDir, runtimeRoot, change })
+      const r = await escalateToV3({ changeDir, runtimeRoot, change, reasons: _ev.reasons })
       console.warn(`⬆️ micro 自动升档为 v3（${_ev.reasons.join('、')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
       console.error('   已升档：补 design 四节后 flow approve（重新批准建立新基线）')
       reportMidFail('risk-recheck')
@@ -5343,7 +5345,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       for (const r of (res && res.receipts) || []) distillReceipts.push({ ...r, source: 'decision-distill' })
       const abnormal = isDistillAbnormal(res)
       if (abnormal) {
-        writeFlowState(changeDir, { tier: 'thick', upgrade_reason: `distill 异态（needsWait=${res.needsWait}）——升厚留人工裁决` })
+        writeFlowState(changeDir, { tier: 'thick', escalated_to: 'thick', upgrade_reason: `distill 异态（needsWait=${res.needsWait}）——升厚留人工裁决` })
         resetThinStageRowOnUpgrade(cwd, change, specBase)
         console.warn(`⚠️ distill 异态 → 已升厚档（tier=thick）。剩余流程按厚档走 run <stage> 完整仪式；归档子步仍将执行（厚档语义不跳过 plan.md 校验）。`)
       }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +40,34 @@ function cli(cwd, args) {
   })
 }
 
+
+/** v2 起草槽作答（照抄 flow-protocol 夹具约定）——design 五节 + FR 行为句 + 测试绑定行。 */
+function fillDesignSlotsV2(cwd, change) {
+  const base = join(cwd, '.sillyspec', 'changes', change)
+  const dp = join(base, 'design.md')
+  const rp = join(base, 'requirements.md')
+  const dText = readFileSync(dp, 'utf8')
+  if (/<!--AGENT:槽\d+/.test(dText)) {
+    writeFileSync(dp, dText.replace(/(<!--AGENT:槽\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——一行作答即合规'))
+    writeFileSync(rp, readFileSync(rp, 'utf8')
+      .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 协议测试夹具行为\nGiven 轻量变更在跑\nWhen flow done 执行\nThen 全部子步通过')
+      .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——无独立测试面'))
+  } else {
+    const lines = dText.split('\n')
+    const out = []
+    for (const ln of lines) {
+      out.push(ln)
+      if (/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/.test(ln)) {
+        out.push('不适用：协议测试夹具——一行作答即合规')
+      }
+    }
+    writeFileSync(dp, out.join('\n'))
+    writeFileSync(rp, readFileSync(rp, 'utf8')
+      .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
+      .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
+  }
+}
+
 test('evaluateMicroEscalation：上下文行不命中；±行内容信号 / 完整清单路径信号 / 测试文件 / 越界 / patchUnavailable', () => {
   // 上下文行（无 +/-）含 role/policy 等词 → 不命中
   const ctx = ' context role policy permission auth\n+const x = 1\n'
@@ -73,6 +101,7 @@ test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + l
     const microAnchor = { title: '标题', input: '输入', criteria: [], scope: [], approach: '', risk: '', checks: [] }
     writeFileSync(join(changeDir, 'flow-state.yaml'), yaml.dump({
       tier: 'thin', legacy_fallback: false, mode: 'micro', micro_anchor: microAnchor,
+      routing: { decided_by: 'auto', selected: 'micro', basis: 'b', authorization: 'auto-default', recorded_at: 't' },
       spec_approved: true, spec_baseline: { kind: 'micro', tasks_head_sha256: 'a', anchor_sha256: 'b' },
       substeps: { artifacts: 'done', ledger: 'done' }, auto_ticked: true,
     }))
@@ -81,13 +110,16 @@ test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + l
     const ledgerPath = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
     mkdirSync(dirname(ledgerPath), { recursive: true })
     writeFileSync(ledgerPath, JSON.stringify({ schemaVersion: 4, mode: 'micro', change, anchor: microAnchor }, null, 2))
-    const r = await escalateToV3({ changeDir, runtimeRoot, change })
+    const r = await escalateToV3({ changeDir, runtimeRoot, change, reasons: ['content_signal:ENTRY_RE', 'touches_test_files'] })
     assert.equal(r.migrated, true)
     const st = yaml.load(readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8'))
     assert.equal('mode' in st, false)
     assert.ok(st.escalated_from_micro)
     assert.equal(st.spec_approved, false)
+    assert.equal(st.escalated_to, 'v3', 'escalated_to 落盘 v3')
     assert.equal(st.risk_recheck.status, 'escalated')
+    assert.deepEqual(st.risk_recheck.escalate_reasons, ['content_signal:ENTRY_RE', 'touches_test_files'], 'escalate_reasons 数组落盘')
+    assert.equal(st.routing.selected, 'micro', 'routing.selected 保持立项值不被改写')
     const led = JSON.parse(readFileSync(ledgerPath, 'utf8'))
     assert.equal(led.schemaVersion, 3)
     assert.equal('mode' in led, false)
@@ -185,6 +217,10 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
     assert.equal('mode' in st, false)
     assert.ok(st.escalated_from_micro)
     assert.equal(st.spec_approved, false)
+    assert.equal(st.escalated_to, 'v3', 'escalated_to: v3 落盘')
+    assert.ok(Array.isArray(st.risk_recheck.escalate_reasons) && st.risk_recheck.escalate_reasons.length > 0, 'escalate_reasons 数组落盘')
+    assert.ok((d.stdout + d.stderr).includes(st.risk_recheck.escalate_reasons[0]), 'reasons 与 console 输出一致')
+    assert.equal(st.routing?.selected, 'micro', 'selected 保持立项值不被改写')
     const led = JSON.parse(readFileSync(runtimeStatePath(join(cwd, '.sillyspec', '.runtime'), `draft-ledger-${change}.json`), 'utf8'))
     assert.equal(led.schemaVersion, 3)
     assert.equal('mode' in led, false)
@@ -294,4 +330,89 @@ test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测�
   const r5 = evaluateMicroEscalation({ patchText: segDel(T, '@@ -1 +0,0 @@\n-test("a", () => {})\n'), frozenFiles: [T], scope })
   assert.ok(r5.reasons.includes('touches_test_files'))
   assert.ok(r5.checkedSignals.some((s) => s.startsWith(`test_file:deleted:${T}`)))
+})
+
+// ── 2026-12-29-minimum-sufficient-routing task-02：escalated_to: thick 两条升厚路径 ──
+
+test('失败升厚路径写 escalated_to: thick 且 routing.selected 不改写', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'micro-thick-'))
+  try {
+    const run = (args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString().trim()
+    run(['init', '-q'])
+    run(['config', 'user.email', 't@t'])
+    run(['config', 'user.name', 't'])
+    mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
+    writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n')
+    writeFileSync(join(cwd, 'base.txt'), 'base\n')
+    run(['add', '.'])
+    run(['commit', '-q', '-m', 'base'])
+    const change = '2026-12-29-fail-upgrade'
+    const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--no-review', '--change', change, '--input', '轻量变更实测失败自动升厚留痕用例\n成功标准：\n- 失败升厚写 escalated_to thick'])
+    assert.equal(s.status, 0, `start 失败: ${s.stdout}\n${s.stderr}`)
+    writeFileSync(join(cwd, 'work.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('flip', () => { assert.ok(false, '故意失败') })\n")
+    run(['add', 'work.test.mjs'])
+    run(['commit', '-q', '-m', `work (${change} task-01)`])
+    fillDesignSlotsV2(cwd, change)
+    const ap = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(ap.status, 0, `approve 失败: ${ap.stdout}\n${ap.stderr}`)
+    delete process.env.NODE_TEST_CONTEXT
+    const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
+    assert.equal(d.status, 1, `实测失败应 exit 1: ${d.stdout}\n${d.stderr}`)
+    const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.tier, 'thick', '失败自动升厚 tier=thick')
+    assert.equal(st.escalated_to, 'thick', '失败升厚路径写 escalated_to: thick')
+    assert.match(String(st.upgrade_reason || ''), /失败自动升厚/)
+    assert.equal(st.routing?.selected, 'thin', 'selected 保持立项值')
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('distill 异态升厚路径写 escalated_to: thick', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'micro-distill-'))
+  try {
+    const run = (args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString().trim()
+    run(['init', '-q'])
+    run(['config', 'user.email', 't@t'])
+    run(['config', 'user.name', 't'])
+    mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
+    writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n')
+    writeFileSync(join(cwd, 'base.txt'), 'base\n')
+    run(['add', '.'])
+    run(['commit', '-q', '-m', 'base'])
+    const change = '2026-12-29-distill-upgrade'
+    const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--no-review', '--change', change, '--input', '蒸馏异态自动升厚留痕用例标题\n成功标准：\n- 蒸馏异态写 escalated_to thick'])
+    assert.equal(s.status, 0, `start 失败: ${s.stdout}\n${s.stderr}`)
+    // 缺字段 rejected 否决 → distill needsWait 非空（异态）
+    writeFileSync(join(cwd, '.sillyspec', 'changes', change, 'decisions.md'), [
+      '# 决策记录', '',
+      '## D-001@v1 缺字段的否决',
+      '- 状态：rejected',
+      '- 类型：architecture',
+      '- 模块域：core-engine',
+      '- 答案：某方案被否', '',
+    ].join('\n') + '\n')
+    writeFileSync(join(cwd, 'work.txt'), 'done\n')
+    run(['add', 'work.txt'])
+    run(['commit', '-q', '-m', `work (${change} task-01)`])
+    fillDesignSlotsV2(cwd, change)
+    const ap = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(ap.status, 0, `approve 失败: ${ap.stdout}\n${ap.stderr}`)
+    delete process.env.NODE_TEST_CONTEXT
+    const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
+    const srcDir = join(cwd, '.sillyspec', 'changes', change)
+    let stateDir = srcDir
+    if (!existsSync(join(srcDir, 'flow-state.yaml'))) {
+      const arch = join(cwd, '.sillyspec', 'changes', 'archive')
+      const hit = existsSync(arch) ? readdirSync(arch).find((n) => n.includes(change)) : null
+      if (hit) stateDir = join(arch, hit)
+    }
+    assert.ok(existsSync(join(stateDir, 'flow-state.yaml')), `flow-state 可读（done status=${d.status}）: ${d.stdout}\n${d.stderr}`)
+    const st = yaml.load(readFileSync(join(stateDir, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.tier, 'thick', '蒸馏异态升厚 tier=thick')
+    assert.equal(st.escalated_to, 'thick', '蒸馏异态路径写 escalated_to: thick')
+    assert.match(String(st.upgrade_reason || ''), /distill 异态/)
+  } finally {
+    cleanup(cwd)
+  }
 })
