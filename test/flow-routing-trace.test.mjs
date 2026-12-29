@@ -69,7 +69,7 @@ test('七态矩阵：micro 带 basis 常驻行照旧且无追加弱提示', () =
     assert.ok(!r.stdout.includes(HINT_TAIL), '带 basis 不追加弱提示')
     assert.ok(!r.stderr.includes('未带 --route-basis'), '带 basis 无缺失警告')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -82,7 +82,7 @@ test('七态矩阵：micro 无 basis 既有警告照旧且不加弱提示', () =
     assert.ok(!r.stdout.includes(HINT_TAIL), 'micro 不加 thin 弱提示')
     assert.match(r.stderr, /自动选择 --micro 未带 --route-basis/, '既有警告照旧')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -97,7 +97,7 @@ test('七态矩阵：thin 自动选无 basis 常驻行原文保留 + 追加一�
     assert.ok(lines[0].includes(HINT_TAIL), '追加弱提示一句（同 stdout 同通道合并）')
     assert.ok(lines[0].includes('用户显式指定流程优先；关闭写 routing: manual'), '既有信息不删')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -116,7 +116,7 @@ test('七态矩阵：thin/thick 带 basis 或 decided_by user 常驻行照旧', 
     assert.ok(r2.stdout.includes(RESIDENT), '常驻行在场')
     assert.ok(!r2.stdout.includes(HINT_TAIL), 'decided_by user 无弱提示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -130,7 +130,7 @@ test('七态矩阵：manual 保持既有文案且不含 --micro 选道建议句'
     assert.ok(!/宜优先 --micro/.test(r.stdout), 'manual 不含 --micro 选道建议句')
     assert.ok(!r.stdout.includes('下一变更可带 --route-basis'), 'manual 不含 --route-basis 出路句')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -141,7 +141,7 @@ test('七态矩阵：配置坏值 fail-soft 按 auto（同 auto 行）', () => {
     assert.equal(r.status, 0, `坏值配置失败: ${r.stdout}\n${r.stderr}`)
     assert.ok(r.stdout.includes(RESIDENT) && r.stdout.includes(HINT_TAIL), '坏值按 auto 输出弱提示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -154,7 +154,7 @@ test('七态矩阵：配置读取失败 fail-soft 按 auto（local.yaml 不可�
     assert.equal(r.status, 0, `读取失败配置应 fail-soft 不阻断: ${r.stdout}\n${r.stderr}`)
     assert.ok(r.stdout.includes(RESIDENT) && r.stdout.includes(HINT_TAIL), '读取失败按 auto 输出弱提示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -172,7 +172,7 @@ test('plain flow start 落盘 routing 块（auto/thin/auto-default/null）', () 
     assert.equal(rt.basis, null, 'basis 为空')
     assert.ok(typeof rt.recorded_at === 'string' && rt.recorded_at.length > 0, 'recorded_at 在场')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -189,7 +189,7 @@ test('--route-basis 全流程留痕：thin 带 basis 记 basis 与 selected', ()
     assert.equal(rt.authorization, 'auto-default')
     assert.equal(rt.basis, '需求已含决策、范围局部')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -206,7 +206,7 @@ test('--route-by user 声明通道：thin 记 user/user-declared 且 stderr 回�
     assert.match(r.stderr, /声明通道：确认用户原话含流程指定/, 'stderr 回显声明通道')
     assert.ok(!r.stdout.includes(HINT_TAIL), 'decided_by user 无弱提示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -224,7 +224,7 @@ test('非 micro --authorized：user/user-instruction 留痕且不做 micro 词�
     assert.ok(!r.stderr.includes('未含 micro 授权信号'), '非 micro 的 --authorized 不做 micro 词表告警')
     assert.ok(!r.stdout.includes(HINT_TAIL), 'decided_by user 无弱提示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -245,7 +245,7 @@ test('--authorized 与 --route-basis / --route-by auto 互斥 exit 2 回归', ()
     assert.match(r2.stderr, /互斥/)
     assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', c2)), false, '不创建 change 目录')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -263,7 +263,7 @@ test('首写者胜：resume 重入不覆盖既有 routing 块', () => {
     const after = stateOf(cwd, change)?.routing
     assert.deepEqual(after, first, 'resume 不补写/不覆盖 routing 块')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -278,7 +278,7 @@ test('--thick 立项 selected=thick 且弱提示照常（无 basis）', () => {
     assert.equal(rt.decided_by, 'auto')
     assert.ok(r.stdout.includes(HINT_TAIL), 'thick 自动选无 basis 同样追加弱提示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -408,7 +408,7 @@ test('adopt --micro：flow-state 迁 micro + anchor 合成 + routing selected mi
     assert.equal(led.mode, 'micro')
     assert.equal(led.anchor.title, '头脑风暴方案标题演示')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -430,7 +430,7 @@ test('adopt 不带 --micro 回归：thin 收编行为不变（无 mode/micro_anc
       assert.equal(readFileSync(join(dir, f), 'utf8'), text, `${f} 原样保留`)
     }
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -448,7 +448,7 @@ test('adopt --micro --authorized：零点击审批留痕（user-instruction）�
     assert.equal(st.routing.decided_by, 'user')
     assert.equal(st.routing.authorization, 'user-instruction')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -467,7 +467,7 @@ test('adopt --micro 自动选道：flow approve 单击确认后 spec_approved �
     assert.equal(st.approval?.channel, 'confirm')
     assert.equal(st.spec_approved_channel, 'user-confirmed')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -501,7 +501,7 @@ test('adopt --micro ledger 对齐保留既有条目；重入幂等（routing/led
     assert.equal(readFileSync(lp, 'utf8'), ledRaw1, '重入不重写 ledger')
     assert.deepEqual(stateOf(cwd, change).routing, st1.routing, '重入不重写 routing')
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -529,7 +529,7 @@ test('adopt --micro 升档退化路径：清 mode + 记升档原因但不从 anc
     assert.equal(led.schemaVersion, 3, 'ledger 迁移 4→3')
     assert.equal(led.mode, undefined)
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 
@@ -557,7 +557,7 @@ test('adopt --micro 四件套在场时 flow done 按 micro 语义收口（评审
     assert.ok(existsSync(join(arch, 'design.md')))
     assert.ok(existsSync(join(arch, 'proposal.md')))
   } finally {
-    rmSync(cwd, { recursive: true, force: true })
+    try { rmSync(cwd, { recursive: true, force: true }) } catch { /* win 句柄延迟 best-effort */ }
   }
 })
 

@@ -39,8 +39,6 @@ test('变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语�
   const files = [
     'templates/agents-instruction.md',
     'AGENTS.md',
-    'CLAUDE.md',
-    '.claude/CLAUDE.md',
     '.claude/skills/sillyspec-flow/SKILL.md',
     'assets/command-cards/flow.md',
     'docs/sillyspec/agent-profile-intelligent-routing.md',
@@ -51,6 +49,11 @@ test('变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语�
     assert.ok(s.includes('英文语义短语'), `${rel} 含英文语义短语命名规则`)
     assert.ok(!/--auto-name[`\s]*自动命名\s*<YYYY-MM-DD>-micro/.test(s), `${rel} 不再以 --auto-name 自动命名作为推荐`)
     assert.ok(!/--micro --auto-name/.test(s), `${rel} 不再出现 --micro --auto-name 推荐示例`)
+  }
+  // 2026-12-29-minimum-sufficient-routing task-06：CLAUDE.md / .claude/CLAUDE.md 迁移为 @AGENTS.md 指针
+  // ——命名规则正文在 AGENTS.md，指针文件只校验指向（防双写漂移）。
+  for (const rel of ['CLAUDE.md', '.claude/CLAUDE.md']) {
+    assert.match(read(rel), /(^|\n)@AGENTS\.md\b/, `${rel} 应指向 @AGENTS.md（命名规则正文在 AGENTS.md）`)
   }
   const doc = read('docs/sillyspec/agent-profile-intelligent-routing.md')
   assert.ok(doc.includes('2026-12-25-add-project-readme'), '平台档案建议文案含语义化命名示例')
