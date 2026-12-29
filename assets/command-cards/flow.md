@@ -1,10 +1,14 @@
 ---
 name: sillyspec:flow
-description: 轻量变更（默认快道）：需求明确的小/中改动——flow start → 补 spec 面 → 批准 → 干活 → flow done
+description: 最小充分流程选道——micro 极简变更优先（满足 Micro 条件或用户显式 micro）→ 轻量变更（micro 不满足时，需 FR 绑定+design 规格约束）：flow start → 补 spec 面 → 批准 → 干活 → flow done
 ---
 # 何时用
 
-需求已含决策的改动：改什么、成功标准说得清（能列 1-3 条可验证标准），且成功标准来自用户原话/既有文档转写——要靠你替用户拟标准＝需求不清晰，先走 brainstorm（完成后 flow start 收编续跑）；跨模块取舍/Wave 编排/设计期人机对抗走完整四阶段（run-brainstorm 等卡；verify 已退役）。
+按**最小充分流程阶梯**判断（一次逻辑判断，不得逐级创建变更试错）：满足 Micro 条件**必须优先** micro；不满足再普通轻量；还不够再完整流程；确有多个独立交付单元才 MASTER。更重的流程必须有具体的额外治理需要。
+判断维度：需求确定性与成功标准 / 范围可确定性 / 未决技术方案取舍 / 重要行为或契约变化 / 风险可控 / 验证方式成本合理 / 任务依赖编排 / 独立交付单元。
+不得单独作为选更重流程的理由：文件数、语言/框架、技术关键词、需要写测试、普通边界情况、多文件/多模块、AI 主观觉得复杂、担心之后可能升档、上下文压力。
+
+micro 不满足时（需 FR 绑定+design 规格约束），需求已含决策的改动（改什么、成功标准说得清，且成功标准来自用户原话/既有文档转写——要靠你替用户拟标准＝需求不清晰，先走 brainstorm 完成后 flow start 收编续跑）走本卡轻量协议链；跨模块取舍/Wave 编排/设计期人机对抗走完整四阶段（run-brainstorm 等卡；verify 已退役）。
 
 # 生命周期速查
 
@@ -58,10 +62,11 @@ sillyspec flow status --change <变更名>
 
 # 防坑清单
 
+- 自动选重的理由协议（D-007@v1）：自动选 thin 时 `flow start` 带 `--route-basis "<一句真实理由>"`（CLI 非阻断——缺失仅一行弱提示 exit 0）；自动选完整流程 / MASTER 时理由写进 decisions.md / MASTER.md frontmatter `routing` 块的 `basis` 字段（完整流程 / MASTER 不经 flow start，无 flag 可带）。
 - --input 的「成功标准：」必须独立成行，其后每行一条 `- <可验证标准>`——格式不对 CLI 会拦下给两选一（头脑风暴预段 / 确认输入已含决策），照提示走即可。
 - 预段同意门：上个轻量变更被 route-hindsight 标记「疑似该走预段未走」时，全新 start 会被拦下要求显式选道——确认需求已含决策（成功标准来自用户原话/文档转写）加 `--no-prestage` 声明留痕；要靠你拟标准就走 brainstorm 预段，完成后收编（标记自动消费）。
 - 触及 src/test 的改动 flow done 会亲自实测 local.yaml 的 test/lint（实测失败阻断收口，修好重跑即可）——想省一轮就先自跑。
-- 轻量→完整转道是用户决策：征得同意带 `--upgrade-thick` 重启；实测失败自动升厚。
+- 轻量→完整转道是用户决策：征得同意后以 `sillyspec run <stage> --change <名> --upgrade-thick` 进入完整流程（同意门留痕，无 flag 拒跑）；实测失败自动升厚。
 - 极速模式（--turbo）触发判据：仅用户显式极速原话（「极速/别验证/只要 spec 和代码」类）才携带——你不得自行启用（实证核验是默认价值，fast 是用户让渡的例外）；跳过面只覆盖验证仪式，spec 面与证据面（patch/distill）全保留；收口输出会显式标注「本次收口不含测试客观核验」。预段组合极速：头脑风暴预段走轻量跑判定（需求已收敛直书结论）+ 单轮合并问询 + burst 一次 --done，收编时若用户要求极速则 start 带 --turbo。
 - micro 极简变更（--micro）触发判据：智能选道默认开启（local.yaml `routing: auto` 缺省）——需求明确且满足 Micro 条件可自动携带，须以 `--route-basis` 记录判定依据，auto 不写 user-instruction（须 `flow approve` 单击确认；--authorized 与 --route-basis 互斥）；`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权。零手写三件、flow done 验证通过自动勾选、命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据。不写死开发语言、框架、文件数量或需求关键词。
 - 多子包独立交付（满足三条件：多个可独立验收交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择）；仅因工作量/复杂度/文件数/模块数/上下文压力不得建议拆分。

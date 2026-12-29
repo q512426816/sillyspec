@@ -197,7 +197,7 @@ test('config schema 与 renderExample 含 routing 键', () => {
 
 test('规则文案载体同步含新规则', () => {
   const files = [
-    'AGENTS.md', 'CLAUDE.md', 'templates/agents-instruction.md',
+    'AGENTS.md', 'templates/agents-instruction.md',
     '.claude/skills/sillyspec-flow/SKILL.md', 'assets/command-cards/flow.md',
     'docs/sillyspec/agent-profile-intelligent-routing.md',
   ]
@@ -207,6 +207,10 @@ test('规则文案载体同步含新规则', () => {
     const text = readFileSync(p, 'utf8')
     assert.match(text, /routing/, `${f} 提及 routing 开关`)
     assert.match(text, /智能选道|自动选|可自动/, `${f} 含智能选道/自动选规则`)
+  }
+  // CLAUDE.md 单源指针（2026-12-29-minimum-sufficient-routing：迁移为 @AGENTS.md 指针，规则内容单源在 AGENTS.md）
+  for (const f of ['CLAUDE.md', '.claude/CLAUDE.md']) {
+    assert.match(readFileSync(join(ROOT, f), 'utf8'), /^@AGENTS\.md$/m, `${f} 为 AGENTS.md 单源指针`)
   }
   const flowSkill = readFileSync(join(ROOT, '.claude/skills/sillyspec-flow/SKILL.md'), 'utf8')
   assert.ok(!flowSkill.includes('禁止 agent 自行启用') && !flowSkill.includes('仅用户原话触发'), 'flow SKILL 不再写旧规则「仅用户原话触发/禁止 agent 自行启用」')
@@ -275,4 +279,45 @@ test('档案建议文档含走偏红旗修正文案', () => {
   assert.match(doc, /走偏红旗/, '含走偏红旗替换段')
   assert.match(doc, /未经用户确认就自行跑 flow approve/, '明确 auto micro 自批为红旗')
   assert.match(doc, /用户显式 --authorized 零点击路径再跑 flow approve/, '显式 --authorized 路径不跑 flow approve')
+})
+
+test('文案阶梯重排：四载体 micro 描述前置且「默认快道」消失；判断维度/禁止理由/逻辑判断句在场', () => {
+  const carriers = [
+    'templates/agents-instruction.md',
+    'docs/sillyspec/agent-profile-intelligent-routing.md',
+    '.claude/skills/sillyspec-flow/SKILL.md',
+    'assets/command-cards/flow.md',
+  ]
+  for (const f of carriers) {
+    const text = readFileSync(join(ROOT, f), 'utf8')
+    assert.ok(!text.includes('默认快道'), `${f} 不再出现「默认快道」`)
+    assert.ok(text.includes('最小充分'), `${f} 含最小充分流程原则`)
+    const microIdx = text.indexOf('micro')
+    const thinIdx = text.indexOf('轻量变更')
+    assert.ok(microIdx >= 0 && thinIdx >= 0 && microIdx < thinIdx, `${f} micro 描述前置（micro@${microIdx} < 轻量变更@${thinIdx}）`)
+    for (const kw of ['文件数', '上下文压力', '不得单独']) assert.ok(text.includes(kw), `${f} 含禁止单独理由「${kw}」`)
+  }
+  const tpl = readFileSync(join(ROOT, 'templates/agents-instruction.md'), 'utf8')
+  assert.ok(tpl.includes('必须优先'), '模板含「必须优先」')
+  assert.ok(tpl.includes('不得逐级创建变更试错'), '模板含一次逻辑判断/不试错句')
+  for (const kw of ['需求确定性与成功标准', '范围可确定性', '未决技术方案取舍', '重要行为或契约变化', '风险可控', '验证方式成本合理', '任务依赖编排', '独立交付单元']) {
+    assert.ok(tpl.includes(kw), `模板判断维度「${kw}」`)
+  }
+})
+
+test('分档理由协议句（D-007@v1）+ frontmatter gate 提示 + quick 退役标注 + --upgrade-thick 入口一致', () => {
+  for (const f of ['templates/agents-instruction.md', '.claude/skills/sillyspec-flow/SKILL.md', 'assets/command-cards/flow.md', 'docs/sillyspec/agent-profile-intelligent-routing.md']) {
+    const text = readFileSync(join(ROOT, f), 'utf8')
+    assert.ok(text.includes('--route-basis'), `${f} 含 thin 档 --route-basis 理由句`)
+    assert.ok(/frontmatter/i.test(text) && text.includes('basis'), `${f} 含 full/master 档 frontmatter basis 载体句`)
+  }
+  for (const f of ['templates/agents-instruction.md', '.claude/skills/sillyspec-flow/SKILL.md', 'assets/command-cards/flow.md']) {
+    assert.ok(readFileSync(join(ROOT, f), 'utf8').includes('run <stage> --change <名> --upgrade-thick'), `${f} 含 --upgrade-thick 实际入口（run <stage>）`)
+  }
+  const promptSrc = readFileSync(join(ROOT, 'src', 'run', 'prompt.js'), 'utf8')
+  assert.ok(promptSrc.includes('decisions.md 建议 frontmatter 补 routing 块'), 'prompt.js 四件套 validator 含 decisions.md routing 块存在性提示')
+  const scaffoldSrc = readFileSync(join(ROOT, 'src', 'change-scaffold.js'), 'utf8')
+  assert.ok(scaffoldSrc.includes('selected: master'), 'change-scaffold MASTER.md 模板含 routing.selected=master')
+  const quick = readFileSync(join(ROOT, '.claude/skills/sillyspec-quick/SKILL.md'), 'utf8')
+  assert.ok(quick.includes('已退役'), 'quick skill 带退役标注')
 })

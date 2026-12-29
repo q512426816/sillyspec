@@ -1,4 +1,4 @@
-<!-- SillySpec v4.0.2 — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->
+<!-- SillySpec v4.0.3 — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->
 
 # Agent 指引
 
@@ -19,15 +19,58 @@
 - 业务源码阅读顺序：任务卡/用户需求 → 模块知识与已有事实 → 相关符号/接口/调用关系 → 目标代码片段 → 必要时扩大；禁止无目的全仓扫读（先列范围再读）。
 
 ## 选道（动手前先对号入座）
+
+**最小充分流程原则**：未指定流程时按「最小充分阶梯」判断——满足 Micro 条件**必须优先** micro；不满足再普通轻量；还不够再完整流程；确有多个独立交付单元且需要分别验收/发布/回滚/治理才 MASTER。**更重的流程必须有具体的额外治理需要。**
+
 | 需求形态 | 走法 |
 |---|---|
-| 需求已含决策（改什么、成功标准说得清——成功标准须来自**用户原话或既有文档转写**；要靠你推断拟出的标准＝需求不清晰） | **轻量变更（默认快道）**：`flow start` → 补 spec 面（FR 绑定+design 四节）→ 批准（`flow approve` / 用户显式 `--autopilot`）→ 干活 → `flow done`（协议调用仍 2 次，批准由用户运行；操作细节见 `/sillyspec:flow` skill 与 flow start 输出） |
+| 用户显式说「micro / 极简 / 不用写三件文档」，或满足 Micro 条件（意图明确且成功标准可从需求或既有事实直接得到、范围局部可确定、无技术方案取舍、非高风险或重要契约变化、有合理验证方式） | **micro 极简变更（第一优先，智能选道默认开启）**：`flow start --micro --change <名> --input "<...>" --route-basis "<判定依据>"` 自动选道（`.sillyspec/local.yaml` `routing: auto` 缺省；写 `routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先）→ 只产 tasks.md（无三件规格文档）→ 批准（用户显式 `--authorized "<原话>"` 零点击；auto 选道须 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名> --verify "<验证命令>"`（可带 `--check <name>` / `--scope <a,b>`——**scope 可在收口时补充**：立项时不必预知文件面，声明后范围外 dirty 自动 advisory 免签收；两次调用；验证通过自动翻格 auto_ticked；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据）；正式验证由 flow done 执行一次，开发期自测不必预跑同款命令；已授权（--authorized/autopilot）收口免归档结束问询；自动路由须记 `--route-basis` 依据，不得伪装成用户原话授权（`--authorized` 仅用户原话；`--authorized` 与 `--route-basis` 互斥）；`--turbo` 与风险豁免仍需用户明确授权；`task tick` 对 micro 拒绝（由 flow done 自动勾选） |
+| micro 不满足时（需 FR 绑定+design 规格约束）：需求已含决策（改什么、成功标准说得清——成功标准须来自**用户原话或既有文档转写**；要靠你推断拟出的标准＝需求不清晰） | **轻量变更**：`flow start` → 补 spec 面（FR 绑定+design 四节）→ 批准（`flow approve` / 用户显式 `--autopilot`）→ 干活 → `flow done`（协议调用仍 2 次，批准由用户运行；操作细节见 `/sillyspec:flow` skill 与 flow start 输出） |
 | 用户显式要求极速（「极速/别验证/只要 spec 和代码」类原话）且需求已含决策 | **轻量变更极速版**：同上行加 `--turbo`（`flow start --change <名> --input "<...>" --turbo`）——**仅用户显式触发，禁止你自行启用**；收口跳过实测与重仪式门（hunk/dirty/ui 探针/评审），spec 结构校验/tasks 全勾/ledger/patch 冻结/distill/归档照常（跳的是验证不是证据）；升厚即失效恢复全量仪式；收口输出显式标注「不含测试客观核验」。预段组合极速：头脑风暴预段走轻量跑判定+单轮合并问询+burst 一次 --done，收编时按用户要求带 --turbo |
-| 用户显式说「micro / 极简 / 不用写三件文档」，或需求明确且满足 Micro 条件（意图明确且成功标准可从需求/既有事实直接得到、范围局部可确定、无技术方案取舍、非高风险或重要契约变化、有合理验证方式；交付仍经风险复核与自动升档） | **micro 极简变更（智能选道默认开启）**：`flow start --micro --change <名> --input "<...>" --route-basis "<判定依据>"` 自动选道（`.sillyspec/local.yaml` `routing: auto` 缺省；写 `routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先）→ 只产 tasks.md（无三件规格文档）→ 批准（用户显式 `--authorized "<原话>"` 零点击；auto 选道须 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名> --verify "<验证命令>"`（可带 `--check <name>` / `--scope <a,b>`——**scope 可在收口时补充**：立项时不必预知文件面，声明后范围外 dirty 自动 advisory 免签收；两次调用；验证通过自动翻格 auto_ticked；命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据）；正式验证由 flow done 执行一次，开发期自测不必预跑同款命令；已授权（--authorized/autopilot）收口免归档结束问询；自动路由须记 `--route-basis` 依据，不得伪装成用户原话授权（`--authorized` 仅用户原话；`--authorized` 与 `--route-basis` 互斥）；`--turbo` 与风险豁免仍需用户明确授权；`task tick` 对 micro 拒绝（由 flow done 自动勾选） |
-| 需求不清晰 / 需要方案探索（含「成功标准要你替用户拟」的形态——自己拟标准再自答是把默认共识伪装成共识） | 头脑风暴预段：`run brainstorm --change <名>` → 完成后 `flow start --change <名>` 收编续跑（design 以头脑风暴版为准）。上个轻量变更被 route-hindsight 标记时全新 start 会被同意门拦下要求显式选道：确认已含决策带 `--no-prestage` 声明留痕，否则先走本行预段 |
+| 需求不清晰 / 需要方案探索（含「成功标准要你替用户拟」的形态——自己拟标准再自答是把默认共识伪装成共识） | 头脑风暴预段：`run brainstorm --change <名>` → 完成后 `flow start --change <名>` 收编续跑（design 以头脑风暴版为准）；**澄清后重新判断最小充分档，不因经历过 brainstorm 必然进更重流程**（满足 Micro 准入可 `flow start --micro --route-basis ...` 收编）。上个轻量变更被 route-hindsight 标记时全新 start 会被同意门拦下要求显式选道：确认已含决策带 `--no-prestage` 声明留痕，否则先走本行预段 |
 | 大改动：跨模块取舍 / Wave 计划编排 / 多阶段治理 / 设计期人机对抗 | 完整流程四阶段：`run brainstorm → plan → execute → archive`（verify 已退役）（每阶段一次渲染 + 一次 --done 收口；细节见各阶段 skill 与 CLI 输出） |
 | 多子包独立交付（多个可独立验收的交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足） | MASTER 编排（按独立交付与依赖关系选择；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发不得建议拆分） |
 | 代码已先写好（倒推收尾） | 不回头补流程装样子：`flow start --change <YYYY-MM-DD-名> --input` 按下方过门格式写（动机=已做改动的描述，成功标准=已验证达标的行为）→ `flow done` 一步收口 |
+
+### 如何判断流程是否足够
+
+按最小充分原则逐项判断——**需求是否真的需要更重流程提供的额外治理**：
+- 需求确定性与成功标准：成功标准能否从需求直接判定
+- 范围可确定性：修改范围能否局部确定
+- 未决技术方案取舍：是否存在需要比较取舍的未决方案
+- 重要行为或契约变化：是否改变对外契约或关键行为
+- 风险可控：是否高风险或不可逆
+- 验证方式成本合理：是否有成本合理的验证方式
+- 任务依赖编排：是否需要 Wave / 多任务依赖编排
+- 独立交付单元：是否需要分别交付/验收/发布/回滚/治理
+
+以下**不得单独**作为选更重流程的理由（它们只描述技术形态，不构成额外治理需要）：
+- 文件数、语言/框架、技术关键词
+- 需要写测试
+- 普通边界情况
+- 多文件、多模块
+- AI 主观觉得复杂
+- 担心之后可能升档
+- 上下文压力
+
+**选道是一次逻辑判断，不得逐级创建变更试错**（不许先建一个轻量变更试试再决定升不升）。
+
+### 自动选重的理由协议（D-007@v1）
+
+- 自动选 thin：`flow start` 带 `--route-basis "<一句真实理由>"`（CLI 非阻断——缺失仅 stdout 一行弱提示 exit 0）
+- 自动选完整流程 / MASTER：理由写进 `decisions.md` / `MASTER.md` frontmatter `routing` 块的 `basis` 字段（完整流程 / MASTER 不经 flow start，无 flag 可带）
+- 不新增独立文档或模型调用
+
+完整流程 / MASTER 的 decisions.md / MASTER.md frontmatter 结构化 routing 块（与平台解析同形，逐字 YAML 样例）：
+
+```yaml
+routing:
+  decided_by: auto        # user 仅经用户确认方案选择轮；agent 自选一律 auto
+  selected: full          # 完整流程固定 full；MASTER.md 用 master
+  basis: "<一句真实理由>"
+  authorization: auto-default   # user-instruction | user-declared | auto-default
+  recorded_at: "<ISO 时间>"
+```
 
 `--input` 过门格式（轻量道首次调用即过，勿靠报错学；引号内换行合法，下例可照抄）：
 
@@ -40,7 +83,7 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 
 **变更命名统一**：所有变更类型（micro / 普通轻量 / 完整流程 / MASTER）的变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（小写英文 kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留（自动生成 `<YYYY-MM-DD>-micro-<8位hex>`）、不再推荐，禁止作为默认路径。
 
-选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。智能选道默认开启（`local.yaml routing: auto`）：满足 Micro 条件的改动可自动走 `--micro` 并须 `--route-basis` 记录依据，`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权；自动路由不得写 user-instruction 审批通道（`--authorized` 仅用户原话）。轻量→完整转道是用户决策：须征得用户同意并带 `--upgrade-thick`（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
+选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。智能选道默认开启（`local.yaml routing: auto`）：满足 Micro 条件的改动**优先**自动走 `--micro` 并须 `--route-basis` 记录依据，`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权；自动路由不得写 user-instruction 审批通道（`--authorized` 仅用户原话）。轻量→完整转道是用户决策：须征得用户同意后以 `sillyspec run <stage> --change <名> --upgrade-thick` 进入完整流程（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
 
 ## 验证证据复用
 
