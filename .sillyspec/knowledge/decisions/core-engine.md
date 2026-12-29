@@ -1870,3 +1870,39 @@ supersedes：D-005@v1
 supersedes：D-005@v1
 故障面：同名变更且文件面覆盖、内容 80% 接近时可能把「同名的后续不同提交」误判等价跳过——由「仅冲突路径兜底 + 文件面覆盖 + identical≥0.8 且差异≤1」三条件收窄；真冲突负例（同名异内容 1 文件全异）保持 fail-closed
 退役判据：若平台 side 不再产出「同变更不同 SHA」副本或 push/apply 引入稳定 change-id + 内容哈希可机读校验，可收紧本信号
+
+## D-core-engine-148@v1 树等价短路判定位置——重放循环内每提交处理前比对 `parent^{tree} === tip^{tree}`
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+原编号：D-001@v1
+锚点：src/master-branch-ops.js:474
+最近确认：926b38bf
+理由：检查放在 `linearReplayOnto` 逐提交循环内、每个提交处理之前：取 `parent^{tree}` 与循环前缓存的 `tipTree` 比对，相同 → 剩余未处理提交（含当前）全部判 `tree_equivalent` 空映射跳过并终止循环。idx=0 时 parent=onto，天然等价于「重放前整体树检查」（2026-12-29 07:30 真实现场：工具仓集成分支 6cbbb627 与 main 926b38bf 两树相同，第一个提交前即命中，6 个独有提交整体跳过，不会走到 d3282358 的逐提交冲突）；idx>0 时覆盖「前缀提交真实 applied 后树恰好等于 tip 树」的迭代抵消形态。优先于 merge-tree 与四信号执行（一次 `rev-parse ^{tree}` 开销最小、判定最强——树 id 相等是精确相等不是启发式）；树不等价时走既有逐提交判定，四信号与真冲突 fail-closed 原样保留。
+退役判据：若未来重放模型改为非逐提交线性（如批量 merge-tree），本判定位置需重新设计。
+
+## D-core-engine-149@v1 短路后的 ref 移动与锚语义完全沿既有尾部逻辑，不新增 ref 操作分支
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+原编号：D-002@v1
+锚点：src/master-branch-ops.js:523
+最近确认：926b38bf
+理由：我的判断：短路只改变「提交条目的判定结果」（跳过+空映射+parent 不动），ref 移动完全复用既有尾部逻辑——parent!==tip 时末尾 CAS `update-ref` 把分支线性推进到 parent（含派单要求的 fast-forward/update-ref 到 onto 场景：全部跳过时 parent===onto）；`commits.length===0 && anchorApplied` 时既有 noop 保护（D-026@v1 ④ 锚失祖保护）原样生效，不新增任何分支。锚存在且切片后提交全部被短路跳过时沿 r12 等价跳过同型行为（推进到 onto），锚缺失时 syncMain 既有 `remapEntry`/「链上锚缺失不设锚」处理（src/master-branch-ops.js:1500）自动承接——不为树等价另造锚语义。CAS 语义不变：无 force、无 reset、并发推进时 `integration_branch_cas_failed` 零写。
+退役判据：不适用（兼容性约定随线性重放模型存续）。
+
+## D-core-engine-150@v1 `tree_equivalent` 条目字段形态与旧字段兼容
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+原编号：D-003@v1
+锚点：src/master-branch-ops.js:501
+最近确认：926b38bf
+理由：我的判断：`mapping.push({from: c, to: parent, empty: true})`（与既有等价跳过同型 → `replayEmpty` → `assessBranchDelivery` merged(replay_empty) 语义自动继承，不产生 anchor 警告）；`skippedEquivalent.push({commit, reason: 'tree_equivalent'})`（不带 evidence，与 empty_diff 同型——reason 本身自明：当前重放位置树==分支 tip 树）；`replayReport.push({commit, status: 'skipped_equivalent', reason: 'tree_equivalent'})`。旧字段 `skipped[]`/`replayed[]`/`conflicts[]`/`noop`/`fastForward`/`behindMain`/`diverged` 形态与取值口径不变；`skippedEquivalent.reason` 新增枚举值 `tree_equivalent` 为附加（旧消费者忽略即可）。成功短路路径 `errors=[]`、`conflicts` 天然为空。CLI 文本沿既有 `skippedEquivalent=N` 行，为 tree_equivalent 增补一句可读说明（树已与默认分支一致）。
+退役判据：不适用（字段契约随 r12 契约族存续）。
+
+## D-core-engine-151@v1 方案选定——循环内树等价短路（唯一满足全部硬约束的方案）
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+原编号：D-004@v1
+锚点：src/master-branch-ops.js:474
+最近确认：926b38bf
+理由：采用方案 A「循环内每提交处理前比对 parent^{tree}===tip^{tree}，命中则剩余提交整体空映射跳过」。硬约束：C1 树等价时 sync-main 必须成功（ok=true、conflicts=[]、分支 CAS 推进到 onto，无 force/drop/reset）；C2 覆盖重放前与重放中两个位置；C3 逐提交留痕（reason tree_equivalent）且旧字段兼容（空映射→replayEmpty→assess 继承）；C4 树不等价场景四信号与真冲突 fail-closed 原样；C5 mergedThrough 锚/CAS/noop 既有语义不变。方案 A 逐条全 ✓（C1：idx=0 命中→parent=onto→尾部 CAS；C2：循环内检查天然覆盖两位置；C3：D-003@v1 字段形态；C4：树不等价不进短路分支，既有路径逐项不变；C5：D-002@v1 ref/锚沿既有尾部逻辑）。自检：合格方案穷尽后仅 1 个（淘汰项见 D-005@v1/D-006@v1）；方案 A 与淘汰项在「检查位置/检查时机」取舍轴上位置实质不同；核心思路+落点+成本+失败模式齐备。成本：src/master-branch-ops.js 一处循环内检查（约 15 行）+ 测试 + 文档。失败模式：rev-parse ^{tree} 异常/空值 → 不短路（fail-closed 走既有路径）。
+退役判据：不适用（方案选择记录）。

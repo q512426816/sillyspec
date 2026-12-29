@@ -8444,3 +8444,58 @@ superseded_by：FR-core-engine-437
 - 场景：平台 retry 失效核查 — Given 平台 `resolve_conflict` 的 retry 依赖 `rearm_integration_op(constraints, conflict_id_；When 用户对 `merge:` 前缀冲突选择 retry；Then 平台 `rearmed=false`（`op["opKey"] == conflict_id_s` 不成立）；本仓 MUST NOT 修改平台代码，MUST 在
 全文：.sillyspec/changes/archive/2026-12-28-master-sync-main-idempotent-replay/requirements.md#FR-05
 最近确认：a683e3fa
+
+## FR-core-engine-470 树等价短路的判定与整体跳过
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+状态：active
+摘要：重放前整体树等价（真实现场形态）；重放中树等价（迭代抵消形态）；判定优先级与开销
+依据决策：D-001@v1、D-003@v1、D-004@v1
+场景正文：
+- 场景：重放前整体树等价（真实现场形态） — Given 集成分支 tip 树与 onto（默认分支 HEAD）树相同（如「同变更多次迭代被 push 压扁成一笔」：分支留迭代链、main 是终版 squash，逐提交；When 执行 `linearReplayOnto`（含 `master branch sync-main` 调用方）；Then 在第一个重放提交处理前 MUST 命中树等价短路：全部重放集提交判等价跳过（不执行 merge-tree、不进冲突路径）；MUST 返回 `ok:true`；`
+- 场景：重放中树等价（迭代抵消形态） — Given 重放进行中，前缀提交经等价跳过或真实 applied 后，当前重放位置（parent）树恰好等于分支 tip 树（剩余提交累积净效果为零）；When 处理下一提交前；Then MUST 命中同一短路：当前及其后剩余提交整体判 `tree_equivalent` 跳过并终止循环；最终 newTip 的树 MUST 等于原分支 tip 树
+- 场景：判定优先级与开销 — Given 任意重放调用；When 树等价检查执行；Then MUST 优先于 merge-tree 与 r12 四信号执行（每提交至多一次 `rev-parse ^{tree}`，tip 树单次调用内缓存）；`rev-p
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-01
+最近确认：926b38bf
+
+## FR-core-engine-471 ref 移动沿既有 CAS 语义与锚保护
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+状态：active
+摘要：短路后分支推进；mergedThrough 锚交互
+依据决策：D-002@v1、D-004@v1
+场景正文：
+- 场景：短路后分支推进 — Given 树等价短路命中且重放集非空；When `linearReplayOnto` 收尾；Then ref 移动 MUST 完全复用既有尾部三态逻辑：`parent !== tip` 时末尾一次 CAS `update-ref`（old=tip）线性推进——全
+- 场景：mergedThrough 锚交互 — Given `mergedThrough` 锚存在；When 短路命中；Then 既有锚语义 MUST 不变：`commits.length===0 && anchorApplied` 的 noop 保护（D-026@v1 ④ 锚失祖保护）原
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-02
+最近确认：926b38bf
+
+## FR-core-engine-472 树不等价场景零行为变化（兼容不变式）
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+状态：active
+摘要：两树不全等
+依据决策：D-002@v1、D-003@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：两树不全等 — Given 分支 tip 树与 onto 树不同（含 r12 四信号能判的等价跳过、真新内容 applied、真冲突 fail-closed 全部既有构型）；When 执行重放；Then 检查 MUST NOT 命中、行为逐项不变：r12 四信号与真冲突诊断原样；`noop` / `fastForward` / `alreadyMerged` 语
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-03
+最近确认：926b38bf
+
+## FR-core-engine-473 留痕字段与账本处置一致性
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+状态：active
+摘要：tree_equivalent 条目与账本锚；CLI 输出
+依据决策：D-003@v1、D-004@v1
+场景正文：
+- 场景：tree_equivalent 条目与账本锚 — Given 树等价跳过的提交；When 结果透传与账本重映射；Then `skippedEquivalent[]` 条目 MUST 为 `{commit, reason: 'tree_equivalent'}`（与 empty_di
+- 场景：CLI 输出 — Given `master branch sync-main` 命中树等价；When 输出文本与 --json；Then 文本行 MUST 含 `skippedEquivalent=N` 与 tree_equivalent 可读说明（分支树已与默认分支一致）；`--json` MU
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-04
+最近确认：926b38bf
+
+## FR-core-engine-474 隔离复验与真实父包操作步骤（本仓边界）
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+状态：active
+摘要：隔离 clone 复验；验收报告交付
+依据决策：D-004@v1
+场景正文：
+- 场景：隔离 clone 复验 — Given 修复完成（2026-12-29 真实现场：main=926b38bf / 集成分支=6cbbb627，两树 04462253…）；When 以 `git clone --shared --no-checkout` 隔离副本构造真实 SHA 形态执行修复后 CLI `master branch syn；Then MUST `ok:true`、`skippedEquivalent` 6 条全 `tree_equivalent`、克隆内分支推进到 onto、`rev-lis
+- 场景：验收报告交付 — When 本变更收口；Then 验收报告 `sync-main-tree-equivalence-acceptance.md` MUST 落变更目录，含：根因证据、修复契约、验收命令与结果、提
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-05
+最近确认：926b38bf

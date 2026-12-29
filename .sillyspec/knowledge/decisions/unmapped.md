@@ -1768,3 +1768,23 @@ supersedes：D-004@v1
 理由：不可作为合格方案（淘汰）。
 否决理由：违反 D-005（change 名只作诊断不作跳过依据）；同名变更可能含后续修复提交，squash 分组与 change 分组不一定对齐，误跳风险不可控。
 复潮条件：若平台 push 与 master apply 引入强一致的变更归属标识（如 trailler 中的稳定 change-id + 内容哈希）且可机读校验，再评估按变更归组。
+
+## D-unmapped-679@v1 落选——仅前置整体树检查（循环外一次 diff/树比对后直接推进 ref）
+状态：rejected
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+原编号：D-005@v1
+锚点：未记录
+最近确认：926b38bf
+理由：淘汰。仅满足 C1/C4/C5，违反 C2（不覆盖「重放中」形态：前缀提交真实 applied 后树回到 tip 树的迭代抵消场景仍会逐提交撞冲突）与 C3 的逐提交留痕面（整体跳过若不逐条列 skippedEquivalent/replayReport，则 syncMain 的 remapEntry 对 integrated/priorRounds 键找不到映射 → `integrated_anchor_not_in_replay` 误警告）。
+否决理由：检查位置只在循环外，覆盖面与留痕完整性均欠——重放中形态仍失败，整体跳过丢逐提交映射。
+复潮条件：若重放模型改为非逐提交线性（无中间重放位置概念），前置单点检查即足。
+
+## D-unmapped-680@v1 落选——树等价作为第五信号仅挂冲突路径（撞冲突后才检查）
+状态：rejected
+变更：2026-12-29-master-sync-main-tree-equivalence-shortcut
+原编号：D-006@v1
+锚点：未记录
+最近确认：926b38bf
+理由：淘汰。满足 C1/C3/C4/C5，违反 C2 的 clean 路径面——树等价命中前的 clean 非空中间提交（迭代抵消场景中本应整体跳过的后缀链）会先被 applied 产生多余重放提交甚至中途冲突，短路时机太晚。
+否决理由：检查时机在冲突之后，clean 路径的中间迭代提交已被 applied——链上多噪声提交且可能提前撞真冲突失败。
+复潮条件：若逐提交重放开销成为瓶颈且实测证明 clean 中间提交不产生多余重放，可重议为惰性信号。
