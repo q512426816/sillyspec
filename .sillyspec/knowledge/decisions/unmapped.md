@@ -1808,3 +1808,23 @@ supersedes：D-004@v1
 理由：淘汰。只改 lifecycle 判定无法让 stage/progress/lane/blockers/tasks 等字段反映子仓真实状态（它们来自 inspectChild 的 progress/flowState 读取），stage 仍 null、progress 仍空、blockers 仍报骨架未启动。
 否决理由：仅改判定层，stage/progress/blockers 等字段仍失真，不满足 C2。
 复潮条件：若未来 inspectChild 已做状态聚合而只需微调 lifecycle 文案与门控，可重议。
+
+## D-unmapped-468q4adg@v1 落选——3-way merge 归约树比较（merge-tree -X ours 结果 === onto 树）
+状态：rejected
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-005@v1
+锚点：未记录
+最近确认：e0b7bbfa
+理由：淘汰。回归 r12 D-008 rejected：`-X ours` 单判在真冲突时也会归约为 ours 树（把 theirs 真新内容静默丢弃）→ 误跳真冲突；历史现场也未必能 clean 归约。
+否决理由：-X ours 归约树可等于 onto 树却含真冲突（r12 已否决），不满足 C2。
+复潮条件：若同时叠加冲突块「theirs 已被 ours 包含」行级包含核验（r12 signal B 已实现）且证明不误跳，可重议。
+
+## D-unmapped-4fiq3v9h@v1 落选——按 change 名/文件内容相似度做近似等价（启发式）
+状态：rejected
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-006@v1
+锚点：未记录
+最近确认：e0b7bbfa
+理由：淘汰。近似判定（相似度阈值/同 change 名）在内容略有差异时同样可能误跳真冲突或漏判；且需维护阈值，判定不精确不满足 C2。
+否决理由：启发式等价不可靠（误跳真冲突/阈值漂移），不满足 C2 精确性。
+复潮条件：若引入可验证的内容级「包含」证明（非相似度）且无歧义，可重议。

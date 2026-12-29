@@ -8552,3 +8552,45 @@ superseded_by：FR-core-engine-437
 - 场景：文档与报告 — When 收口归档；Then `core-engine.md` 追加 r14 增量契约行 + changelog 追加本变更行；验收报告 `cross-repo-child-status-a
 全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-05
 最近确认：92a8b64e
+
+## FR-core-engine-1ldai63p 历史树精确匹配短路
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：main 前进后分支内容已在 main 历史；当前树相等（r13 原路径）
+依据决策：D-001@v1、D-002@v1、D-004@v1
+场景正文：
+- 场景：main 前进后分支内容已在 main 历史 — Given 集成分支 tip 树 === onto 可达历史某提交的树（如 926b38bf 是 main 祖先且 tree(926b38bf)===tree(6cbbb6；When 执行 `linearReplayOnto` / `master branch sync-main`；Then 在第一次重放提交前 MUST 命中短路：`commits.slice(idx)` 整体判 `tree_equivalent`——mapping 空映射栈 `{f
+- 场景：当前树相等（r13 原路径） — Given tip 树 === 当前 parent 树（r13 原判据）；Then 行为 MUST 与 r13 逐项一致（reason `tree_equivalent`；无证据字段亦可）
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-01
+最近确认：e0b7bbfa
+
+## FR-core-engine-2jeg1ssc fail-closed 与严格相等边界
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：无历史同树；git log 异常
+依据决策：D-003@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：无历史同树 — Given 两树不等且 onto 可达历史中无 tree===tipTree 的提交；Then MUST NOT 短路（走既有逐提交路径）；真冲突仍 `sync_main_conflict` fail-closed 零写；不得用 `-X ours` 归约树
+- 场景：git log 异常 — Given `git log --format=%H %T <onto>` 退出非 0 / 输出空 / 解析异常；Then `tipTreeHistoryMatch` MUST 为 null → 不短路（走既有逐提交路径）
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-02
+最近确认：e0b7bbfa
+
+## FR-core-engine-1h6a0m9a 字段兼容与文档
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：旧字段与 CLI
+依据决策：D-002@v1
+场景正文：
+- 场景：旧字段与 CLI — Given 任意命中/未命中路径；Then 旧字段（skipped/replayed/mapping/noop/fastForward/behindMain/diverged/conflicts）MUST
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-03
+最近确认：e0b7bbfa
+
+## FR-core-engine-1xxxcvg1 测试与回归
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：隔离仓测试
+依据决策：D-004@v1
+场景正文：
+- 场景：隔离仓测试 — Given 扩 test/master-sync-main-tree-equivalence.test.mjs；Then MUST 覆盖历史树包含命中（复刻现场：main 祖先同树 + 之后叠新提交）+ 无历史同树负例；既有 5 用例 + r12 13 + branch-ops/c
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-04
+最近确认：e0b7bbfa

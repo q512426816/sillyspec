@@ -1942,3 +1942,39 @@ supersedes：D-005@v1
 最近确认：92a8b64e
 理由：选定方案 A：`inspectChild` 内解析一次「有效 specBase」（跨仓→子仓 `.sillyspec`，否则父 specBase），后续所有变更面读取统一走该有效 specBase；父 ownership/identity 仍读父 specBase。硬约束 C1 子仓归档后父快照识别 delivered；C2 子仓进行中识别 in_progress 与 stage（progress 来自子仓 DB）；C3 路径缺失明确诊断不伪报；C4 历史账本/非跨仓零变化；C5 不扩大依赖语义/不改平台。方案 A 全 ✓。失败模式：跨仓判定不中（childRepos 缺失）→ 回退旧行为（不崩）；子仓元数据损坏 → 沿用既有 flowState/qa 读取的容错（null）。
 退役判据：不适用（方案选择记录）。
+
+## D-core-engine-03hz015g@v1 广义树等价——判定从「parent 树精确相等」扩为「tip 树 ∈ onto 可达历史树集合 ∪ {parent 树}」
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-001@v1
+锚点：src/master-branch-ops.js:480
+最近确认：e0b7bbfa
+理由：把树等价判定集合扩为「onto 可达历史中某提交的树」+「当前 parent 树」：循环前一次 `git log --format=%T <onto>` 扫 ≤tip 树是否在历史树集合（可通过 `git log --format=%H %T <onto>` 同时得匹配 commit 供 evidence）；命中则在首次迭代（idx=0）即触发与 r13 同一短路：commits.slice(idx) 整体 tree_equivalent 空映射跳过 + 尾部既有 CAS update-ref 推进分支到 onto。**精确 tree-id 相等**（不是相似度启发式）；仅命中历史时在 skippedEquivalent 条目加 `evidence: { matchedCommit }`（可选字段，failed closed，旧消费者忽略即可）。
+退役判据：若重放模型不再按 tree 等价短路判定（如改为三方合并归约），本判定可随 r13 一起退役。
+
+## D-core-engine-2ljfend0@v1 复用 r13 字段/交互语义，不新增 reason
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-002@v1
+锚点：src/master-branch-ops.js:485
+最近确认：e0b7bbfa
+理由：复用 r13：reason 仍 `tree_equivalent`（skippedEquivalent[] 与 replayReport[] 同 r13）；仅 history 命中（tip 树 !== parent 树）时给 skippedEquivalent 条目加 evidence `{ matchedCommit }`（可选）；ref 移动/锚/CAS/尾部三态完全沿用既有（全部跳过时 parent===onto，末尾 CAS update-ref 线性推进到 onto，无 force）；旧字段（skipped/replayed/mapping/noop/fastForward/behindMain/diverged/conflicts）形态与口径不变；CLI 文本无需改（既有 skippedEquivalent=N 与 tree_equivalent 说明照旧）。
+退役判据：不适用（字段契约随 r13 契约族存续）。
+
+## D-core-engine-1nbml1mi@v1 方案选定——历史树精确匹配（方案 A，唯一满足硬约束且不误跳）
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-004@v1
+锚点：src/master-branch-ops.js:480
+最近确认：e0b7bbfa
+理由：选方案 A「tip 树 ∈ onto 可达历史树集合（精确 tree oid 相等）」：现场即 tree(926b38bf)==tree(6cbbb627)，该 commit 是 main 祖先 → 判定成立且精确无可争议。硬约束：C1 main 前进后 sync-main 须再次成功（ok:true、skippedEquivalent 全 tree_equivalent、tip→onto、无 force）；C2 不误跳真冲突（仅精确 tree oid）；C3 既有 r13/r12 行为与旧字段零变化；C4 无 schema/账本变化。方案 A 全 ✓；方案 B、C 见 D-005@v1、D-006@v1。
+退役判据：不适用（方案选择记录）。
+
+## D-core-engine-1fzjm4wd@v1 执行期裁决——历史树匹配由「循环前预检」改为「冲突路径 r12 四信号之后兜底」（且要求 replayed.length===0）
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-007@v1
+锚点：src/master-branch-ops.js:521
+最近确认：e0b7bbfa
+理由：改放冲突路径 classifyConflictEquivalence（r12 四信号）判不出之后、且 replayed.length === 0（此前无 applied 提交、parent 仍为 onto）时：命中即对 commits.slice(idx) 整体 tree_equivalent 空映射跳过（附 evidence.matchedCommit）并 break。理由：预检会抢先命中 r12 既有 fixture（main 历史含同树提交）→ 把 patch_id_match/contained_in_default_branch 的 reason 改为 tree_equivalent，致 r12 4 用例失败（不可改既有测试放水）；兜底位置保留 r12 分类覆盖率与语义，且真实现场（main 前进后）仍命中（639003b4 empty_diff、8881e9e9 contained 之后 d3282358 冲突→兜底→剩余 4 条 tree_equivalent）。
+退役判据：若将来统一 reason 语义并接受改 r12 断言，可重议预检位置。

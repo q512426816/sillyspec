@@ -477,6 +477,21 @@ export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough =
   // idx=0（parent=onto）即「重放前整体树检查」；idx>0 覆盖前缀真实 applied 后树回到 tip 树的迭代抵消形态。
   // 优先于 merge-tree 与 r12 四信号执行；rev-parse 异常/空值不短路（fail-closed 走既有逐提交路径）。
   const tipTree = gitOut(repoRoot, ['rev-parse', `${tip}^{tree}`])
+  // 广义树等价兜底（2026-12-29 r15 / D-001@v1）：分支 tip 树 === onto 可达历史中某提交的树（如 main 前进后
+  // 曾达同树）→ 分支内容已全部在默认分支历史（无独有内容）。在冲突路径 r12 四信号（patch-id/冲突块包含/
+  // 同变更归属）判不出时作为兜底信号（不抢占既有 r12 分类）；要求此前无 applied 提交（parent 仍为 onto）。
+  // 精确 tree-id 相等；git log 失败/输出空 → tipTreeHistoryMatch=null 不短路（fail-closed 走既有逐提交路径）。
+  let tipTreeHistoryMatch = null
+  if (tipTree) {
+    const lg = runGitRaw(repoRoot, ['log', '--format=%H %T', onto])
+    if (lg.status === 0) {
+      for (const line of String(lg.stdout || '').split(/\r?\n/)) {
+        const sp = line.indexOf(' ')
+        if (sp <= 0) continue
+        if (line.slice(sp + 1).trim() === tipTree) { tipTreeHistoryMatch = line.slice(0, sp).trim(); break }
+      }
+    }
+  }
   for (let idx = 0; idx < commits.length; idx++) {
     const c = commits[idx]
     const parentTree = gitOut(repoRoot, ['rev-parse', `${parent}^{tree}`])
@@ -501,6 +516,16 @@ export function linearReplayOnto({ repoRoot, branch, base, onto, mergedThrough =
         skippedEquivalent.push({ commit: c, reason: eq.reason, ...(eq.evidence ? { evidence: eq.evidence } : {}) })
         replayReport.push({ commit: c, status: 'skipped_equivalent', reason: eq.reason })
         continue
+      }
+      // 广义树等价兜底（2026-12-29 r15 / D-001@v1）：r12 四信号判不出时，若分支 tip 树 === onto 可达历史中
+      // 某提交的树（main 前进后曾达同树）且此前无 applied 提交（parent 仍为 onto）→ 剩余整体 tree_equivalent 跳过。
+      if (tipTreeHistoryMatch && replayed.length === 0) {
+        for (const rest of commits.slice(idx)) {
+          mapping.push({ from: rest, to: parent, empty: true })
+          skippedEquivalent.push({ commit: rest, reason: 'tree_equivalent', evidence: { matchedCommit: tipTreeHistoryMatch } })
+          replayReport.push({ commit: rest, status: 'skipped_equivalent', reason: 'tree_equivalent' })
+        }
+        break
       }
       const diag = buildConflictDiagnosis({ repoRoot, commit: c, skippedEquivalentCount: skippedEquivalent.length, getMainOnlyMeta })
       const reportEntry = { commit: c, status: 'conflict', conflicts, suggestion: diag.suggestion, diagnosis: diag.diagnosis, ...(diag.matchedChange ? { matchedChange: diag.matchedChange } : {}) }
