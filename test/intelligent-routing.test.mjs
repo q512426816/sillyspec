@@ -21,12 +21,13 @@ import { fileURLToPath } from 'node:url'
 
 import { readFlowConfig, readFlowState } from '../src/flow.js'
 import { flatKeys, renderExample } from '../src/config-schema.js'
-import { signApprovalToken } from '../src/approval-token.js'
+import { generateApprovalKeyPair, signApprovalToken } from '../src/approval-token.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
-const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_token_secret: "test-approval-secret"\n'
+const APPROVAL_KEYS = generateApprovalKeyPair()
+const BASE_YAML = `project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_public_key: "${APPROVAL_KEYS.publicKey}"\n`
 
 function makeRepo(extraYaml = '') {
   const cwd = mkdtempSync(join(tmpdir(), 'route-t-'))
@@ -178,7 +179,7 @@ test('auto micro 未 approve 时 spec_approved 为假；裸自批拒绝、平台
     const bare = cli(cwd, ['flow', 'approve', '--change', change])
     assert.equal(bare.status, 2, 'auto micro 裸自批应拒绝')
     assert.match(bare.stderr, /禁止 agent 自批/)
-    const token = signApprovalToken({ change, specDigest: st1?.spec_baseline?.anchor_sha256, secret: 'test-approval-secret' })
+    const token = signApprovalToken({ change, specDigest: st1?.spec_baseline?.anchor_sha256, privateKey: APPROVAL_KEYS.privateKey })
     const r2 = cli(cwd, ['flow', 'approve', '--change', change, '--approval-token', token])
     assert.equal(r2.status, 0, `flow approve 失败: ${r2.stdout}\n${r2.stderr}`)
     const st2 = stateOf(cwd, change)

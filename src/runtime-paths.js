@@ -31,6 +31,7 @@ const STATE_FAMILIES = [
   { prefix: 'sync-docs-lastpush-', ext: '.json' },
   { prefix: 'draft-ledger-', ext: '.json' },
   { prefix: 'route-hindsight-baseline-', ext: '.json' },
+  { prefix: 'approval-token-', ext: '.json' },
   { prefix: 'watcher-events-', ext: '.jsonl' },
   { prefix: 'watcher-stage-timing-', ext: '.json' },
   { prefix: 'watcher-last-snapshot-', ext: '.json' },

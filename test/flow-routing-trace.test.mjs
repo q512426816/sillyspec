@@ -23,12 +23,13 @@ import { fileURLToPath } from 'node:url'
 
 import { readFlowState, writeFlowState } from '../src/flow.js'
 import { ProgressManager } from '../src/progress.js'
-import { signApprovalToken } from '../src/approval-token.js'
+import { generateApprovalKeyPair, signApprovalToken } from '../src/approval-token.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
-const BASE_YAML = 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_token_secret: "test-approval-secret"\n'
+const APPROVAL_KEYS = generateApprovalKeyPair()
+const BASE_YAML = `project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\napproval_public_key: "${APPROVAL_KEYS.publicKey}"\n`
 const INPUT = '修正文档措辞并更新说明内容\n成功标准：\n- README 措辞与现状一致'
 const RESIDENT = '🧭 智能选道：默认开启（local.yaml routing: auto）'
 const HINT_TAIL = '——未记录选道依据：满足 micro 准入的话本变更宜优先 --micro；下一变更可带 --route-basis（本次已写 routing 块，首写者胜不可补写）'
@@ -61,7 +62,7 @@ function stateOf(cwd, change) {
 }
 
 function tokenFor(cwd, change) {
-  return signApprovalToken({ change, specDigest: stateOf(cwd, change)?.spec_baseline?.anchor_sha256, secret: 'test-approval-secret' })
+  return signApprovalToken({ change, specDigest: stateOf(cwd, change)?.spec_baseline?.anchor_sha256, privateKey: APPROVAL_KEYS.privateKey })
 }
 
 test('七态矩阵：micro 带 basis 常驻行照旧且无追加弱提示', () => {

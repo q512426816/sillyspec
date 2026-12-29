@@ -253,13 +253,14 @@ function readFlowLocalYamlText(specBase, cwd = null) {
   try { return readFileSync(resolveFlowLocalYamlPath(specBase, cwd), 'utf8') } catch { return '' }
 }
 
-/** 审批 token 共享密钥（2026-12-29-minimum-sufficient-routing D-012@v1）：
- *  env SILLYSPEC_APPROVAL_TOKEN_SECRET 优先，回落 local.yaml approval_token_secret；
- *  两处均缺 → null（auto-selected micro 拒绝裸自批；非 auto 存量通道不受影响）。 */
-function readApprovalTokenSecret(specBase, cwd = null) {
-  const env = process.env.SILLYSPEC_APPROVAL_TOKEN_SECRET
+/** 审批 token 验签公钥（2026-12-29-minimum-sufficient-routing D-012@v1）：
+ *  env SILLYSPEC_APPROVAL_PUBLIC_KEY 优先，回落 local.yaml approval_public_key；
+ * 只含公钥（Ed25519 验签用），agent 无法据此伪造签名；两处均缺 → null
+ * （auto-selected micro 拒绝裸自批；非 auto 存量通道不受影响）。 */
+function readApprovalPublicKey(specBase, cwd = null) {
+  const env = process.env.SILLYSPEC_APPROVAL_PUBLIC_KEY
   if (typeof env === 'string' && env.trim()) return env.trim()
-  const m = readFlowLocalYamlText(specBase, cwd).match(/^\s*approval_token_secret\s*:\s*['"]?([^'"\n#]+)['"]?\s*$/m)
+  const m = readFlowLocalYamlText(specBase, cwd).match(/^\s*approval_public_key\s*:\s*['"]?([^'"\n#]+)['"]?\s*$/m)
   return m ? m[1].trim() : null
 }
 
@@ -6138,17 +6139,30 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     }
   }
   const st = readFlowState(changeDir) || {}
+  // 平台/可信通道交付凭据（2026-12-29 D-012@v1）：除 --approval-token 外，也接受
+  // 平台在运行时状态写入的 approval-token-<change>.json（{token}）；agent 无法伪造签名。
+  let resolvedApprovalToken = approvalToken
+  if (!resolvedApprovalToken) {
+    try {
+      const _rr = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+      const _tp = runtimeStatePath(_rr, `approval-token-${change}.json`)
+      if (existsSync(_tp)) {
+        const _tj = JSON.parse(readFileSync(_tp, 'utf8'))
+        resolvedApprovalToken = typeof _tj === 'string' ? _tj : (_tj && typeof _tj.token === 'string' ? _tj.token : null)
+      }
+    } catch { /* 缺/坏文件 → 无凭据（auto-selected 仍拒绝裸自批） */ }
+  }
   // P0 审批真实性（2026-12-29-minimum-sufficient-routing D-012@v1）：auto-selected micro
   // 禁止裸 --user-confirmed / --self-approved / 无通道自批——必须带平台签发的绑定 token。
   const _autoSelected = st?.mode === 'micro' && (st?.routing?.authorization === 'auto-default' || st?.routing?.decided_by === 'auto')
-  if (_autoSelected && !approvalToken) {
+  if (_autoSelected && !resolvedApprovalToken) {
     console.error('❌ 自动选道变更禁止 agent 自批：--user-confirmed / --self-approved / 无通道都不足以证明用户已批准')
-    console.error('   请由平台签发绑定当前变更与 spec 基线的审批 token，再运行：')
+    console.error('   请由平台/用户在可信通道确认（平台写入绑定凭据后重试本命令），或显式传入平台签发的 token：')
     console.error(`   sillyspec flow approve --change ${change} --approval-token <token>`)
     console.error('   （用户原话授权请在 flow start --authorized "<原话>" 一次性声明；agent 不得自行补写）')
     process.exit(2)
   }
-  if (st.spec_rejected && !st.spec_rejected_superseded_at && !channelFlag && !approvalToken) {
+  if (st.spec_rejected && !st.spec_rejected_superseded_at && !channelFlag && !resolvedApprovalToken) {
     console.error(`❌ 本变更存在未翻越的拒绝记录（spec_rejected，reason=${String(st.spec_rejected_reason || '?').slice(0, 80)}）——拒绝后的批准必须显式声明通道：`)
     console.error(`   用 AskUserQuestion 征得用户重新确认后：sillyspec flow approve --change ${change} --user-confirmed（agent 转述用户确认）`)
     console.error(`   agent 自批如实声明：sillyspec flow approve --change ${change} --self-approved`)
@@ -6176,13 +6190,13 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     const { buildMicroSpecBaseline } = await import('./flow-micro.js')
     const baseline = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: approvedBy, source: 'approve' })
     let tokenInfo = null
-    if (approvalToken) {
-      const secret = readApprovalTokenSecret(specBase, cwd)
-      if (!secret) {
-        console.error('❌ 审批 token 校验缺少共享密钥：设置 SILLYSPEC_APPROVAL_TOKEN_SECRET 或 local.yaml approval_token_secret')
+    if (resolvedApprovalToken) {
+      const publicKey = readApprovalPublicKey(specBase, cwd)
+      if (!publicKey) {
+        console.error('❌ 审批 token 校验缺少验签公钥：设置 SILLYSPEC_APPROVAL_PUBLIC_KEY 或 local.yaml approval_public_key')
         process.exit(2)
       }
-      const v = verifyApprovalToken({ token: approvalToken, change, specDigest: baseline?.anchor_sha256 || null, secret })
+      const v = verifyApprovalToken({ token: resolvedApprovalToken, change, specDigest: baseline?.anchor_sha256 || null, publicKey })
       if (!v.ok) {
         console.error(`❌ 审批 token 校验失败（${v.reason}）——要求平台签发、绑定当前变更与当前 spec 基线、未过期且未使用`)
         process.exit(2)
@@ -6192,7 +6206,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
         console.error('❌ 审批 token 已使用（nonce 重放拒绝）')
         process.exit(2)
       }
-      tokenInfo = { nonce: String(v.payload.nonce), tokenId: approvalTokenId(approvalToken), digest: baseline?.anchor_sha256 || null, usedNonces }
+      tokenInfo = { nonce: String(v.payload.nonce), tokenId: approvalTokenId(resolvedApprovalToken), digest: baseline?.anchor_sha256 || null, usedNonces }
     }
     const channel = tokenInfo ? 'platform-token'
       : channelFlag === 'user-confirmed' ? 'user-confirmed'
