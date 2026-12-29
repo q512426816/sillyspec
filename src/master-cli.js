@@ -525,6 +525,9 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       lifecycle = 'invalidated'
     } else if (c.roundState === 'delivered' && ROUND_ID_RE.test(String(c.deliveryRoundId ?? '')) && c.identityOk !== false) {
       lifecycle = 'delivered'
+    } else if (c.crossRepo && c.crossRepo.available === true && c.delivered === true) {
+      // 跨仓子包交付（2026-12-29 r14 / D-002@v1）：父 ownership 非终态 + 子仓真实 specBase 证据齐备 → delivered
+      lifecycle = 'delivered'
     } else if (isChildBrainstormIncomplete(c)) {
       lifecycle = 'skeleton'
     } else {

@@ -1788,3 +1788,23 @@ supersedes：D-004@v1
 理由：淘汰。满足 C1/C3/C4/C5，违反 C2 的 clean 路径面——树等价命中前的 clean 非空中间提交（迭代抵消场景中本应整体跳过的后缀链）会先被 applied 产生多余重放提交甚至中途冲突，短路时机太晚。
 否决理由：检查时机在冲突之后，clean 路径的中间迭代提交已被 applied——链上多噪声提交且可能提前撞真冲突失败。
 复潮条件：若逐提交重放开销成为瓶颈且实测证明 clean 中间提交不产生多余重放，可重议为惰性信号。
+
+## D-unmapped-681@v1 落选——把子仓状态文件同步/镜像进父 specBase（写同步方案）
+状态：rejected
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-005@v1
+锚点：未记录
+最近确认：92a8b64e
+理由：淘汰。需在父 specBase 复制/镜像子仓 changes/ 与 DB 的实时状态——引入双写双源漂移（子仓继续演进后父镜像过期）、status 本应只读无副作用、且跨仓证据（close-receipt/sha256）在父镜像无法保真。
+否决理由：写同步引入双源漂移与只读契约破坏，历史镜像易失真。
+复潮条件：若未来平台要求离线快照且无法在 status 时跨仓直读，可重议为只读缓存+校验和。
+
+## D-unmapped-682@v1 落选——只改 master-cli 生命周期判定（不动 inspectChild 读源）
+状态：rejected
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-006@v1
+锚点：未记录
+最近确认：92a8b64e
+理由：淘汰。只改 lifecycle 判定无法让 stage/progress/lane/blockers/tasks 等字段反映子仓真实状态（它们来自 inspectChild 的 progress/flowState 读取），stage 仍 null、progress 仍空、blockers 仍报骨架未启动。
+否决理由：仅改判定层，stage/progress/blockers 等字段仍失真，不满足 C2。
+复潮条件：若未来 inspectChild 已做状态聚合而只需微调 lifecycle 文案与门控，可重议。

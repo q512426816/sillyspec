@@ -8499,3 +8499,56 @@ superseded_by：FR-core-engine-437
 - 场景：验收报告交付 — When 本变更收口；Then 验收报告 `sync-main-tree-equivalence-acceptance.md` MUST 落变更目录，含：根因证据、修复契约、验收命令与结果、提
 全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-05
 最近确认：926b38bf
+
+## FR-core-engine-475 跨仓子包有效 specBase 解析与读面切换
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：跨仓子包读子仓 specBase；父 specBase 保留归属与身份
+依据决策：D-001@v1、D-004@v1
+场景正文：
+- 场景：跨仓子包读子仓 specBase — When `inspectChild` / `master status` 读取该子包状态；Then MUST 以子仓 `.sillyspec` 为「有效 specBase」读取变更面：`changes/<dir>` / `changes/archive/<di
+- 场景：父 specBase 保留归属与身份 — Given 同上跨仓子包；When 读取 ownership/identity；Then MUST 仍从父 specBase 的子包目录读 `master-ownership.json`（roundState/deliveryRoundId 权威）；
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-01
+最近确认：92a8b64e
+
+## FR-core-engine-476 跨仓子包交付正式信号与 lifecycle
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：子仓归档后父快照识别 delivered；缺证据不放行；子仓进行中识别 in_progress 与 stage
+依据决策：D-002@v1、D-004@v1
+场景正文：
+- 场景：子仓归档后父快照识别 delivered — Given 跨仓子包在子仓真实 specBase 已归档且证据齐备（lightweight：archive 目录 + flow-state 子步全 done + close；When `master status` 产出快照；Then 该 child MUST `delivered===true`、`lifecycle==='delivered'`（master-cli lifecycle 判
+- 场景：缺证据不放行 — Given 跨仓子包归档证据不全（缺 close-receipt / change-patch / flow-state 未全 done）或 identity 失败或父 r；Then `delivered` MUST 为 false（不得伪报）；依赖 `dependency_unmet:<上游>` 的 phase 门禁规则 MUST 不变（`
+- 场景：子仓进行中识别 in_progress 与 stage — Given 跨仓子包在子仓 `.sillyspec/changes/<dir>` 处于 active，子仓进度库有行（如 current_stage=brainstorm）；When `master status`；Then child `lifecycle==='in_progress'`、`stage` === 子仓 DB current_stage、`progress.curr
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-02
+最近确认：92a8b64e
+
+## FR-core-engine-477 fail-closed 诊断与历史账本兼容
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：跨仓路径不可达；无跨仓上下文回退旧行为
+依据决策：D-003@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：跨仓路径不可达 — Given `childRepos[childId]` 含非 main 仓 key 但 `repoRoots[repoKey]` 未注册 / 路径不存在 / 子仓 `.si；When `inspectChild`；Then MUST `blockers` 含 `cross_repo_specbase_unavailable:<repo>:<path>`、`delivered` MU
+- 场景：无跨仓上下文回退旧行为 — Given 无 `master-repos.json` / `childRepos` 无该 child / 无 repoRoots；When `inspectChild`；Then 行为 MUST 与变更前逐项一致（只读父 specBase）；非跨仓子包零变化
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-03
+最近确认：92a8b64e
+
+## FR-core-engine-478 测试与兼容回归
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：隔离双仓 CLI 测试
+场景正文：
+- 场景：隔离双仓 CLI 测试 — Given 新增 `test/master-cross-repo-child-status.test.mjs`（真实隔离双仓：父仓 + 子仓 + 工作树）；Then MUST 覆盖：子仓归档→父快照 delivered；子仓进行中→in_progress+stage；路径缺失诊断；非跨仓/历史账本零变化；且既有回归面（mas
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-04
+最近确认：92a8b64e
+
+## FR-core-engine-479 文档与验收报告
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：文档与报告
+依据决策：D-004@v1
+场景正文：
+- 场景：文档与报告 — When 收口归档；Then `core-engine.md` 追加 r14 增量契约行 + changelog 追加本变更行；验收报告 `cross-repo-child-status-a
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-05
+最近确认：92a8b64e

@@ -14,7 +14,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { writeAtomicSync } from './fs-atomic.js'
 import yaml from 'js-yaml'
 import { readMaster, classifyDefect, resolveParentDir, identifyManagedRelation } from './master-manifest.js'
-import { verifyDeliveriesDisposed, verifyCurrentRoundIntegrated } from './master-branch-ops.js'
+import { verifyDeliveriesDisposed, verifyCurrentRoundIntegrated, readMasterReposFile } from './master-branch-ops.js'
+import { parseRepoRegistry } from './stages/plan-postcheck.js'
 import { findChildOwnershipForParent } from './master-relations.js'
 import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES, computeManifestDigest } from './delivery-canonical.js'
 import { withStrictLock, withStrictLockSync } from './delivery-lock.js'
@@ -344,31 +345,77 @@ export function isMicroChildArchiveDir(dir) {
   } catch { return false }
 }
 
-function inspectChild(specBase, child, { project = null, parentId = null, active = null } = {}) {
+/** 跨仓子包「真实 specBase」解析（2026-12-29 r14 / D-001@v1）：master-repos.json childRepos[childId] 含非 main 仓 key
+ *  → 仓根 = repoRoots[repoKey]（父 specBase local.yaml repos 注册）→ <repoRoot>/.sillyspec。
+ *  无跨仓上下文 / 非跨仓 → crossRepo=null、effectiveSpecBase=父 specBase（旧行为零变化）。 */
+function resolveChildSpecBase({ specBase, childId, repoRoots = null, childRepos = null } = {}) {
+  if (!childRepos || typeof childRepos !== 'object' || !Array.isArray(childRepos[childId])) return { crossRepo: null, effectiveSpecBase: specBase }
+  const otherKey = childRepos[childId].find((k) => typeof k === 'string' && k && k !== 'main') || null
+  if (!otherKey) return { crossRepo: null, effectiveSpecBase: specBase }
+  const repoRoot = repoRoots && typeof repoRoots === 'object' ? (repoRoots[otherKey] || null) : null
+  const crossRepoSpecBase = repoRoot ? join(repoRoot, '.sillyspec') : null
+  const available = Boolean(crossRepoSpecBase && isDir(crossRepoSpecBase))
+  return { crossRepo: { repo: otherKey, specBase: crossRepoSpecBase, available }, effectiveSpecBase: available ? crossRepoSpecBase : specBase }
+}
+
+/** 跨仓聚合默认上下文（inspectChildren ctx 缺省时自加载，2026-12-29 r14 / D-001@v1）：repoRoots 读 specBase/local.yaml
+ *  的 repos:；childRepos 读父包目录 master-repos.json。读失败 → null（回退旧行为，不抛）。 */
+function loadChildAggregationContext({ specBase, parentId }) {
+  let repoRoots = null
+  try {
+    const reg = parseRepoRegistry(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
+    if (reg && typeof reg.forEach === 'function') {
+      const roots = { main: dirname(specBase) }
+      for (const [key, p] of reg.entries()) {
+        if (!key || typeof p !== 'string' || !p) continue
+        roots[key] = isAbsolute(p) ? resolve(p) : resolve(dirname(specBase), p)
+      }
+      repoRoots = roots
+    }
+  } catch { repoRoots = null }
+  let childRepos = null
+  try {
+    const parentDir = resolveParentDir(specBase, parentId, { allowArchivedParent: true }).dir
+    const rf = readMasterReposFile(parentDir)
+    if (rf && rf.valid && rf.data && typeof rf.data === 'object' && rf.data.childRepos && typeof rf.data.childRepos === 'object') childRepos = rf.data.childRepos
+  } catch { childRepos = null }
+  return { repoRoots, childRepos }
+}
+
+function inspectChild(specBase, child, { project = null, parentId = null, active = null, repoRoots = null, childRepos = null } = {}) {
   const dir = String(child.dir)
   const childId = String(child.id)
-  const activeDir = join(specBase, 'changes', dir)
-  const archivedDir = join(specBase, 'changes', 'archive', dir)
+  // 跨仓子包：变更面读子仓真实 specBase（D-001@v1）；父 specBase 仍保留 ownership/identity。
+  const { crossRepo, effectiveSpecBase } = resolveChildSpecBase({ specBase, childId, repoRoots, childRepos })
+  const activeDir = join(effectiveSpecBase, 'changes', dir)
+  const archivedDir = join(effectiveSpecBase, 'changes', 'archive', dir)
   const activeExists = isDir(activeDir)
   const archivedExists = isDir(archivedDir)
   // 活动与归档目录并存 → 不拼接证据（task-10 / D-010@v1）：证据只取活动目录，缺件即冲突，不回落归档目录
   const baseDir = activeExists ? activeDir : (archivedExists ? archivedDir : null)
   const flowState = baseDir ? readFlowState(baseDir) : null
-  const progress = readProgressFacts(specBase, dir)
+  const progress = readProgressFacts(effectiveSpecBase, dir)
   const tasks = readTasksFacts(baseDir)
+  // ownership 读父 specBase 子包目录（跨仓时父骨架持 master-ownership.json；非跨仓 ownBaseDir=baseDir 原样）
+  let ownBaseDir = baseDir
+  if (crossRepo) {
+    const parentActive = join(specBase, 'changes', dir)
+    const parentArchived = join(specBase, 'changes', 'archive', dir)
+    ownBaseDir = isDir(parentActive) ? parentActive : (isDir(parentArchived) ? parentArchived : null)
+  }
   // Wave 9 / D-017@v1：活动/归档目录均缺失（目录缺失子包）时不得对 null 调 path.join 抛错——fail-closed 仍按缺归属处理
-  const own = baseDir ? readOwnershipFrom(baseDir) : { exists: false, record: null, reason: 'missing' }
+  const own = ownBaseDir ? readOwnershipFrom(ownBaseDir) : { exists: false, record: null, reason: 'missing' }
   const ownership = own.record
   const ownershipIssue = own.exists && !own.record ? `master-ownership.json 损坏（${own.reason}）` : (!own.exists ? '缺 master-ownership.json' : null)
   // execute QA：活动子包以当前有效登记为准（Wave 7 对抗审查 P2-E：与终写守卫同源——marker 回拨/指向他人评审/类型错误在入口即不计 pass，
   // 登记缺失才算「缺评审」）；已归档子包的 runtime 取证随归档回收，改读归档目录内留档副本 execute-qa-review.json（task-12）
   let runtimeQa = null
   if (activeExists) {
-    const curQa = resolveCurrentExecuteQa(specBase, dir)
+    const curQa = resolveCurrentExecuteQa(effectiveSpecBase, dir)
     if (curQa.state === 'ok') runtimeQa = { path: curQa.qa.path, relPath: curQa.qa.relPath, sha256: curQa.qa.sha256, pass: curQa.qa.pass, specVerdict: curQa.qa.specVerdict, qualityVerdict: curQa.qa.qualityVerdict }
     else if (curQa.state !== 'missing') runtimeQa = { path: null, relPath: `.runtime/state/current-stage-review-run-id-execute-${dir}`, sha256: '0'.repeat(64), pass: false, specVerdict: null, qualityVerdict: null, registrationState: curQa.state, registrationReasons: curQa.reasons }
   }
-  const preservedQa = (!activeExists && archivedExists) ? readPreservedQa(specBase, archivedDir) : null
+  const preservedQa = (!activeExists && archivedExists) ? readPreservedQa(effectiveSpecBase, archivedDir) : null
   const qaReview = runtimeQa || preservedQa
   const rState0 = ownership?.roundState ?? null
   const dbExecuteCompleted = Boolean(progress && Array.isArray(progress.stages) && progress.stages.some((s) => s.stage === 'execute' && s.status === 'completed'))
@@ -386,11 +433,15 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
   else if (executeCompleted || qaReview || runPathStarted) { lane = 'full'; laneReason = 'run_path' }
   else if (flowState) { lane = 'lightweight'; laneReason = 'flow_in_progress' }
   const blockers = []
+  if (crossRepo && !crossRepo.available) blockers.push(`cross_repo_specbase_unavailable:${crossRepo.repo}:${crossRepo.specBase || 'repo_unregistered'}`)
   if (ownershipIssue) blockers.push(ownershipIssue)
   const identity = verifyChildOwnershipIdentity(specBase, child, own, { project, parentId, active, activeExists, archivedExists })
   for (const c of identity.conflicts) blockers.push(c)
   const rState = ownership?.roundState ?? null
   const deliveryRoundId = ownership?.deliveryRoundId ?? null
+  // 跨仓子包交付判据（2026-12-29 r14 / D-002@v1）：父 ownership 非终态 + 子仓真实 specBase 证据齐备
+  // （与既有 lightweight/full 证据同源）；roundState/deliveryRoundId 仍读父 ownership 原样透出（不改写）。
+  const crossRepoDeliverable = Boolean(crossRepo && crossRepo.available && identity.ok && rState !== 'cancelled' && rState !== 'invalidated')
   let delivered = false
   const closePatchOk = archivedExists && !activeExists && existsSync(join(archivedDir, 'close-receipt.md')) && existsSync(join(archivedDir, 'change-patch.json'))
   // micro 极简变更子包证据（2026-12-21-micro-spec-core）：接受 micro 形态——归档件 flow-state mode: micro
@@ -405,19 +456,21 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
       blockers.push(`轻量子包 flow-state 子步未全部 done${pending.length ? `（未齐：${pending.join('、')}）` : ''}`)
     }
     delivered = Boolean(identity.ok && rState === 'delivered' && deliveryRoundId && archivedExists && closePatchOk && substepsDone)
+      || Boolean(crossRepoDeliverable && archivedExists && closePatchOk && substepsDone)
   } else if (lane === 'full') {
     if (!executeCompleted) blockers.push('完整子包 execute 阶段未 completed')
     if (!qaReview) blockers.push('缺 execute QA review.json')
     else if (qaReview.registrationState) blockers.push(`execute QA 当前登记无效（${(qaReview.registrationReasons || []).join('、')}）`)
     else if (!qaReview.pass) blockers.push(`execute QA review 未 pass（spec=${qaReview.specVerdict} quality=${qaReview.qualityVerdict}）`)
     delivered = Boolean(identity.ok && rState === 'delivered' && deliveryRoundId && executeCompleted && qaReview?.pass)
+      || Boolean(crossRepoDeliverable && executeCompleted && qaReview?.pass)
   } else {
     blockers.push('子包尚未进入轻量或完整流程（骨架未启动）')
   }
   const evidenceRefs = []
   const addEv = (abs) => {
     if (!abs || !existsSync(abs)) return
-    const rel = relPosix(specBase, abs)
+    const rel = relPosix(effectiveSpecBase, abs)
     if (!evidenceRefs.some((e) => e.path === rel)) evidenceRefs.push({ path: rel, sha256: sha256File(abs) })
   }
   if (lane === 'lightweight' && archivedExists && !activeExists) {
@@ -442,6 +495,7 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     executeCompleted, qaReview: qaReview ? { path: qaReview.relPath, sha256: qaReview.sha256, pass: qaReview.pass, specVerdict: qaReview.specVerdict, qualityVerdict: qaReview.qualityVerdict, ...(qaReview.registrationState ? { registrationState: qaReview.registrationState, registrationReasons: qaReview.registrationReasons } : {}) } : null,
     tasks, progress: progress ? { currentStage: progress.currentStage, stages: progress.stages } : null,
     evidenceRefs, blockers,
+    crossRepo,
   }
 }
 
@@ -454,12 +508,18 @@ function safeReadJoint(specBase, parentDir, parentId) {
   return { exists: true, current: j.current ?? null, history: Array.isArray(j.history) ? j.history : [], corrupted: false, path: p, raw: j }
 }
 
-/** 全部 active 子包真实进度/身份/证据派生（inspectMaster 与归档锁内重验共用，task-10 同源）。 */
-export function inspectChildren(specBase, parentId, master, { project = null } = {}) {
+/** 全部 active 子包真实进度/身份/证据派生（inspectMaster 与归档锁内重验共用，task-10 同源）。
+ *  跨仓子包聚合上下文（repoRoots/childRepos）缺省时自加载（2026-12-29 r14 / D-001@v1），读失败回退旧行为。 */
+export function inspectChildren(specBase, parentId, master, { project = null, repoRoots = null, childRepos = null } = {}) {
   const active = master?.active ?? null
   const children = []
   if (active && Array.isArray(active.children)) {
-    for (const ch of active.children) children.push(inspectChild(specBase, ch, { project: project ?? master?.project ?? null, parentId, active }))
+    if (!repoRoots || !childRepos) {
+      const auto = loadChildAggregationContext({ specBase, parentId })
+      if (!repoRoots) repoRoots = auto.repoRoots
+      if (!childRepos) childRepos = auto.childRepos
+    }
+    for (const ch of active.children) children.push(inspectChild(specBase, ch, { project: project ?? master?.project ?? null, parentId, active, repoRoots, childRepos }))
   }
   return children
 }
@@ -497,7 +557,7 @@ export function inspectMaster(parentId, revision = null, ctx = {}) {
   // master-manifest.js:identifyManagedRelation 派生（含活动与已归档子包归属证据，task-09 / D-009@v1）；此处不再内联扫描。
   const active = master?.active ?? null
   const pending = master?.pending ?? null
-  const children = inspectChildren(specBase, parentId, master, { project: ctx.project ?? master?.project ?? null })
+  const children = inspectChildren(specBase, parentId, master, { project: ctx.project ?? master?.project ?? null, repoRoots: ctx.repoRoots ?? null, childRepos: ctx.childRepos ?? null })
   // orphan 检测（task-10 / D-010@v1）：指向本父包却不在 active 清单的归属凭据（活动或归档）——不得计入交付、不得联验/归档
   const relationConflicts = collectRelationConflicts(specBase, parentId, active)
   const joint = safeReadJoint(specBase, changeDir, parentId)
@@ -1273,7 +1333,6 @@ async function collectBranchAnchors({ cwd, specBase, parentId, changeDir }) {
     if (!Array.isArray(mb.branches) || mb.branches.length === 0) return anchors
     const roots = { main: resolve(cwd || dirname(specBase)) }
     try {
-      const { parseRepoRegistry } = await import('./stages/plan-postcheck.js')
       const reg = parseRepoRegistry(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
       if (reg && typeof reg.forEach === 'function') {
         for (const [key, p] of reg.entries()) {

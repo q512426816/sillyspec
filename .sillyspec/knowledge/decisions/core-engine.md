@@ -1906,3 +1906,39 @@ supersedes：D-005@v1
 最近确认：926b38bf
 理由：采用方案 A「循环内每提交处理前比对 parent^{tree}===tip^{tree}，命中则剩余提交整体空映射跳过」。硬约束：C1 树等价时 sync-main 必须成功（ok=true、conflicts=[]、分支 CAS 推进到 onto，无 force/drop/reset）；C2 覆盖重放前与重放中两个位置；C3 逐提交留痕（reason tree_equivalent）且旧字段兼容（空映射→replayEmpty→assess 继承）；C4 树不等价场景四信号与真冲突 fail-closed 原样；C5 mergedThrough 锚/CAS/noop 既有语义不变。方案 A 逐条全 ✓（C1：idx=0 命中→parent=onto→尾部 CAS；C2：循环内检查天然覆盖两位置；C3：D-003@v1 字段形态；C4：树不等价不进短路分支，既有路径逐项不变；C5：D-002@v1 ref/锚沿既有尾部逻辑）。自检：合格方案穷尽后仅 1 个（淘汰项见 D-005@v1/D-006@v1）；方案 A 与淘汰项在「检查位置/检查时机」取舍轴上位置实质不同；核心思路+落点+成本+失败模式齐备。成本：src/master-branch-ops.js 一处循环内检查（约 15 行）+ 测试 + 文档。失败模式：rev-parse ^{tree} 异常/空值 → 不短路（fail-closed 走既有路径）。
 退役判据：不适用（方案选择记录）。
+
+## D-core-engine-152@v1 跨仓子包「真实 specBase」定位与读面切换——inspectChild 对跨仓子包改读子仓 specBase
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-001@v1
+锚点：src/master-status.js:347
+最近确认：92a8b64e
+理由：由 `childRepos[childId]` 中非 `main` 仓 key 判「跨仓」；仓根 = `repoRoots[repoKey]`；**真实 specBase = `<repoRoot>/.sillyspec`**。`inspectChild` 对跨仓子包把「变更面」读源切到该真实 specBase：activeDir/archivedDir/flowState/tasks/progress(`readProgressFacts(childSpecBase, dir)`)/QA(`resolveCurrentExecuteQa(childSpecBase, dir)`)/evidenceRefs(`relPosix(childSpecBase, abs)`)。**父 specBase 仍保留**：`master-ownership.json` 的读取（归属凭据/轮次权威）+ `verifyChildOwnershipIdentity`（对父 active 清单核验）+ parent 关系。通路：buildMasterSnapshot 把 `{repoRoots, childRepos}` 经 inspectMaster ctx 传入 inspectChildren→inspectChild（缺失时回落旧行为，见 D-003@v1）。不新增外部依赖、不改账本。
+退役判据：若未来跨仓子包统一改在父 specBase 走全流程（子仓仅作 worktree），本归集读源可退役。
+
+## D-core-engine-153@v1 跨仓子包「交付正式信号」——父 ownership 无终态 + 子仓真实 specBase 归档证据齐备即判 delivered
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-002@v1
+锚点：src/master-status.js:407
+最近确认：92a8b64e
+理由：① **roundState/deliveryRoundId 的权威仍是父 specBase 子包目录的 `master-ownership.json`**（`issueChildDeliveryRound` 语义不变：既有签发点是子仓 flow done 归档子步（src/flow.js:5612）与 run execute --done（src/run/gates.js:1787），两者都要求 changeDir 有 master-ownership.json——跨仓子包真实 changeDir 在子仓、无此文件，故历史 T0–T4 从未签发（roundState=pending）。**本变更不改写父 ownership 文件**，也不新增签发命令；「跨仓签轮入口」作为平台侧配合项写入验收报告契约（平台侧可经 master 动作/编排发起，CLI 侧签发语义保持 `issueChildDeliveryRound` 不变）。② **跨仓子包 delivered 判据（本变更新增，与既有 lightweight/full 证据判据同源、均基于子仓真实 specBase）**：`crossRepo && identity.ok && 父 roundState ∉ {cancelled, invalidated} && 子仓证据齐备`——lightweight（子仓 flow-state 子步全 done + archived + close-receipt + change-patch）或 full（execute completed + QA pass）；满足则 `delivered: true` 且快照 lifecycle 判 `delivered`。roundState/deliveryRoundId 字段仍原样透出（pending/null 不改写）。③ **integrated[]**：写**父 `master-branch.json` 对应 `repo=<跨仓 repo>` 的分支条目**（既有 `upsertIntegratedRecord` 字段形态 `{childId, deliveryRoundId, repo, commit, at}`，src/worktree-target-apply.js:192-217）——跨仓子包交付落地仓即该 repo 的集成分支；无签发轮次时不伪造 integrated 记录（当前不写）。④ 依赖语义不变：`dependency_unmet` 只看 `fromChild.delivered`（src/master-status.js:761），本变更不触碰 `dependencyAppliesToStage` 与 phase 门禁（brainstorm/execute 阶段规则原样）。
+退役判据：若平台侧补齐跨仓子包父签轮次入口并完成历史补签，crossRepo 归档证据即 delivered 的分支可收窄为「roundState=delivered 单一判据」。
+
+## D-core-engine-154@v1 fail-closed 诊断与历史账本兼容
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-003@v1
+锚点：src/master-status.js:355
+最近确认：92a8b64e
+理由：① 无 `childRepos` 上下文或其不含该 childId（旧调用方、历史账本缺 master-repos.json）→ 完全回退既有行为（只读父 specBase），零变化。② 跨仓但子仓仓根未注册/路径不存在/子仓 specBase 目录缺失 → **fail-closed 不伪报**：不按子仓读证据也不把父骨架当真实进度报「骨架未启动」？—— 折中：保留既有 blockers 计算但追加明确诊断 `cross_repo_specbase_unavailable:<repo>:<path>`，且不产生 delivered=true；inspectChild 结果附 `crossRepo: { repo, specBase, available: false }`。③ 正常可用时附 `crossRepo: { repo, specBase, available: true }`。④ 非跨仓子包零行为变化（同函数同分支原样）。⑤ `inspectMaster` 的其它调用方（gates/next）无 repoRoots/childRepos 时同样回退旧行为，不因缺 ctx 崩。
+退役判据：不适用（兼容性约定随跨仓子包形态存续）。
+
+## D-core-engine-155@v1 方案选定——inspectChild 一侧切换「有效 specBase」单一读源（方案 A）
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-004@v1
+锚点：src/master-status.js:347
+最近确认：92a8b64e
+理由：选定方案 A：`inspectChild` 内解析一次「有效 specBase」（跨仓→子仓 `.sillyspec`，否则父 specBase），后续所有变更面读取统一走该有效 specBase；父 ownership/identity 仍读父 specBase。硬约束 C1 子仓归档后父快照识别 delivered；C2 子仓进行中识别 in_progress 与 stage（progress 来自子仓 DB）；C3 路径缺失明确诊断不伪报；C4 历史账本/非跨仓零变化；C5 不扩大依赖语义/不改平台。方案 A 全 ✓。失败模式：跨仓判定不中（childRepos 缺失）→ 回退旧行为（不崩）；子仓元数据损坏 → 沿用既有 flowState/qa 读取的容错（null）。
+退役判据：不适用（方案选择记录）。
