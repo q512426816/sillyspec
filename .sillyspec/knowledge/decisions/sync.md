@@ -119,3 +119,12 @@
 理由：我的判断（用户 2026-12-21「同意…原独立评审意见的处置方向」整体认可后 confirmed）：双保险——写入层 `watcher` 落事件前读最新事件流，已有同跳（`checked N→M`）且 `source: 'task-tick'` 的事件则不再发采样事件；展示层 `renderTimeline` 对同窗口（≤5s）同跳 task-done 事件按 source 优先（task-tick 精确事件优先）合并渲染。
 故障面：watcher 重启后重读旧快照——按 from→to 跳判重而非仅时间窗
 退役判据：无
+
+## D-sync-0q3eson2@v1 2026-12-29-spec-sync-scope-and-adaptive-timeout——2026-12-29 生产取证（multi-agent-platform 工作区，daemon.log + 云端 slow.request 日志 + 本地 10
+状态：implemented
+变更：2026-12-29-spec-sync-scope-and-adaptive-timeout
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-29-spec-sync-scope-and-adaptive-timeout/design.md
+文件：src/spec-sync.js, test/spec-sync-change-scope.test.mjs, test/sync-push-adaptive-timeout.test.mjs
+最近确认：602285830c13ddb6c9ffa20dfe05dc0cc79c87c5
+理由：2026-12-29 生产取证（multi-agent-platform 工作区，daemon.log + 云端 slow.request 日志 + 本地 10MB 上传探针）：用户机器持久化环境变量 `SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS=90000` 把 `resolvePushTimeoutMs` 的按块字节自适应预算压成 90s；当天新归档的 `changes/archive/<另一个变更>/change.patch` 27MB（base64 后约 35MB）作为单个 op 上传实测需 153s → 每次 `platform sync` 都在 90s 被客户端 AbortSignal 掐断（服务端记 400），全树 73 ops 积压卡死 30 分钟；且 `platform sync --change <名>` 的 spec 树同步实际走全树 diff（`syncSpecTree` 的 `changeName` 只用于日志/冲突归因），一个变更的同步会被其它变更的巨大文件拖死。 改法（全部集中在 `src/spec-sync.js`，零新增文件）： 1. **env 只当预算下限**：`resolvePushTimeoutMs(chunkBytes)` 的合法 env 值从「绝对覆盖」改为 `max(env, 自适应值)`——自适应公式不变（`max(30s, 15s + chunkBytes÷32KB/s)`），纯无参调用仍 30s；不再允许旧 env（如 90000）把巨型块的时间预算压低到算出来的需要量以下。 2. **changeName 范围过滤**：`syncSpecTreeImpl` 在 `computeSpecOps` / `dropFollowServerUpdates` / `filterStaleUpdates` 之后、`ops.length===0` 早退之前，若 `changeName` 非空，仅保留「该变更自有目录（`changes/<名>/...` 与 `changes/archive/<名>/...`）」+「非 `changes/` 顶层的共享路径（knowledge/docs/quicklog/…）」的 ops；其它变更目录的 ops 丢弃。`changeName=null` 的全树入口（`platform sync` 不带 `--change`）行为不变。 3. **测试**：新增 `test/spec-sync-change-scope.test.mjs`（范围过滤 + 全树不滤），并在 `test/sync-push-adaptive-timeout.test.mjs` 增加「env 压不低超大块自适应」断言（既有断言不弱化）。
