@@ -1362,6 +1362,14 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       }
     : null
 
+  // 事后信号一次性提醒（2026-12-29-minimum-sufficient-routing task-03 / D-003@v2）：thin-but-micro-shaped
+  // 标记 → stderr 一行提醒，exit 0 不阻断（MUST NOT exit 2）。挂载在 resume 早退分支之前（fresh 与 resume 共用）。
+  try {
+    const { consumeRoutingHindsightReminder } = await import('./route-hindsight.js')
+    const _rRemind = consumeRoutingHindsightReminder({ specBase })
+    if (_rRemind) console.warn(_rRemind)
+  } catch { /* 提醒 best-effort 不阻断 */ }
+
   let proceedFreshEmptyDir = false
   let _flowOwn = null
   if (existsSync(changeDir)) {
@@ -1725,14 +1733,19 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 在 adopt 分支消费标记。读取 fail-open（读不到=无门），消费失败不阻断（下次再声明一次）。
   if (!proceedFreshEmptyDir) {
     let prestageMark = null
+    let _hasBrainstormReason = false
     try {
-      const { readHindsightMark } = await import('./route-hindsight.js')
+      const { readHindsightMark, hindsightMarkHasBrainstormReason } = await import('./route-hindsight.js')
       prestageMark = readHindsightMark({ specBase })
+      _hasBrainstormReason = hindsightMarkHasBrainstormReason(prestageMark)
     } catch { /* 标记读取 fail-open */ }
-    if (prestageMark) {
+    // 仅 micro 类标记（thin-but-micro-shaped）不属同意门——走一次性提醒通道（上方 consumeRoutingHindsightReminder），
+    // 同意门 exit 2 既有行为零变化（2026-12-29-minimum-sufficient-routing task-03 D-003@v2）；混合标记 brainstorm 类优先
+    if (prestageMark && _hasBrainstormReason) {
       if (!prestageAck) {
         const _why = Array.isArray(prestageMark.reasons) && prestageMark.reasons.length > 0
-          ? prestageMark.reasons.join('；') : '过程形态超阈'
+          ? prestageMark.reasons.map((r) => (r === 'thin-but-micro-shaped' ? '交付呈 micro 形态且未记录选道依据（事后信号）' : r)).join('；')
+          : '过程形态超阈'
         console.error(`❓ 预段选道同意门：上个轻量变更「${prestageMark.change}」被 route-hindsight 标记「疑似该走头脑风暴预段未走」（${_why}）。本次全新 start 须显式选道（声明即过——标记是过程形态信号非定罪）：`)
         console.error(`   ① 确认需求已含决策（成功标准来自用户原话或既有文档转写，而非你的推断）：sillyspec flow start --change ${change} --input "<原输入>" --no-prestage（声明留痕 flow-state.prestage_ack，标记消费）`)
         console.error(`   ② 需求不清晰或需方案探索：sillyspec run brainstorm --change ${change}（完成后回来 flow start 收编，标记自动消费）`)
@@ -4902,6 +4915,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } else {
       skip('risk-recheck')
     }
+    // 事后信号判定（2026-12-29-minimum-sufficient-routing task-03 FR-04 / D-003@v2）：risk-recheck 收口时点
+    // 评估 thin-but-micro-shaped（只留痕+下次 start 一次性提醒，MUST NOT 阻断；异常 fail-open 不标）
+    try {
+      const { markRoutingHindsight } = await import('./route-hindsight.js')
+      const _routingMode = readFlowConfig(specBase, cwd).routingMode
+      const _mr = markRoutingHindsight({ cwd, specBase, change, routingMode: _routingMode })
+      if (_mr && _mr.marked) {
+        console.log('ℹ️ 事后信号：本变更自动选了 thin 但交付呈 micro 形态且未记录选道依据——已留痕（下次 flow start 一行提醒，不阻断）')
+      }
+    } catch { /* 事后信号 best-effort 不阻断 */ }
   }
 
   // ②c review：危险证据定档的独立评审（2026-09-25-thin-review-slice）。定档=证据累积制

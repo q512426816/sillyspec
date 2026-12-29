@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   computeHindsightMetrics, markHindsight, readHindsightHint, readHindsightMark, snapshotBaseline, HINDSIGHT_THRESHOLDS,
+  evaluateRoutingHindsight, markRoutingHindsight, consumeRoutingHindsightReminder, rewriteHindsightMarkIfUnchanged, ROUTING_HINDSIGHT_REASON,
 } from '../src/route-hindsight.js'
 
 const CHANGE = '2026-09-28-c-x'
@@ -261,4 +262,135 @@ test('⑤ design 面不归一：checkbox 形态差异仍计改写（口径与修
   const m = computeHindsightMetrics({ changeDir, reviewJson: null, flowState: null })
   assert.equal(m.designRewriteRatio, 0.5, `design checkbox 行差异照计 1/2（实测 ${m.designRewriteRatio}）`)
   rmSync(root, { recursive: true, force: true })
+})
+
+// ── 2026-12-29-minimum-sufficient-routing task-03：事后信号 thin-but-micro-shaped（八条件 + 写入规则 + 提醒 + 乐观并发） ──
+
+const RT_SEG = (p, body) => `diff --git a/${p} b/${p}\nindex 1111111..2222222 100644\n--- a/${p}\n+++ b/${p}\n${body}`
+const RT_SMALL_PATCH = RT_SEG('src/a.js', '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n')
+const rtState = (over = {}) => ({
+  tier: 'thin',
+  routing: { decided_by: 'auto', selected: 'thin', basis: null, authorization: 'auto-default', recorded_at: 't' },
+  ...over,
+})
+
+test('FR-04 八条件正例：auto thin 无 basis + 小 diff（非测试 ≤2 文件 ≤80 行且无信号）→ 匹配', () => {
+  const r = evaluateRoutingHindsight({ flowState: rtState(), routingMode: 'auto', patchText: RT_SMALL_PATCH, frozenFiles: ['src/a.js'] })
+  assert.equal(r.match, true, JSON.stringify(r))
+  assert.equal(ROUTING_HINDSIGHT_REASON, 'thin-but-micro-shaped')
+})
+
+test('FR-04 六则排除反例 + selected/escalated/basis 排除：全部不匹配', () => {
+  const base = { routingMode: 'auto', patchText: RT_SMALL_PATCH, frozenFiles: ['src/a.js'] }
+  const cases = [
+    ['mode: micro 在场', { flowState: rtState({ mode: 'micro' }) }],
+    ['escalated_from_micro 非空', { flowState: rtState({ escalated_from_micro: '2026-12-29T00:00:00Z' }) }],
+    ['decided_by 为 user', { flowState: rtState({ routing: { decided_by: 'user', selected: 'thin', basis: null } }) }],
+    ['routing: manual 配置', { flowState: rtState(), routingMode: 'manual' }],
+    ['patch unavailable', { flowState: rtState(), patchText: '', frozenFiles: null }],
+    ['routing 块缺失', { flowState: rtState({ routing: undefined }) }],
+    ['selected: thick 不标', { flowState: rtState({ routing: { decided_by: 'auto', selected: 'thick', basis: null } }) }],
+    ['escalated_to: thick 不标', { flowState: rtState({ escalated_to: 'thick' }) }],
+    ['basis 非空不标', { flowState: rtState({ routing: { decided_by: 'auto', selected: 'thin', basis: '需求已含决策' } }) }],
+  ]
+  for (const [label, override] of cases) {
+    const r = evaluateRoutingHindsight({ ...base, ...override })
+    assert.equal(r.match, false, `排除反例应不匹配：${label}`)
+  }
+})
+
+test('FR-04 diff 形态反例：>2 非测试文件 / >80 行 / 契约信号 / 路径信号 → 不匹配；测试文件行不计', () => {
+  const p2 = RT_SEG('src/a.js', '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n') + RT_SEG('src/b.js', '@@ -1 +1 @@\n-const b = 1\n+const b = 2\n') + RT_SEG('src/c.js', '@@ -1 +1 @@\n-const c = 1\n+const c = 2\n')
+  assert.equal(evaluateRoutingHindsight({ flowState: rtState(), patchText: p2, frozenFiles: ['src/a.js', 'src/b.js', 'src/c.js'] }).match, false, '3 个非测试文件不匹配')
+  const many = RT_SEG('src/a.js', '@@ -1 +1,81 @@\n' + Array.from({ length: 81 }, (_, i) => `+const x${i} = ${i}`).join('\n') + '\n')
+  assert.equal(evaluateRoutingHindsight({ flowState: rtState(), patchText: many, frozenFiles: ['src/a.js'] }).match, false, '>80 行不匹配')
+  const contract = RT_SEG('src/a.js', '@@ -1 +1 @@\n-const a = 1\n+export function f() {}\n')
+  assert.equal(evaluateRoutingHindsight({ flowState: rtState(), patchText: contract, frozenFiles: ['src/a.js'] }).match, false, '契约信号命中不匹配')
+  const pathSig = RT_SEG('migrations/001.sql', '@@ -1 +1 @@\n-a\n+b\n')
+  assert.equal(evaluateRoutingHindsight({ flowState: rtState(), patchText: pathSig, frozenFiles: ['migrations/001.sql'] }).match, false, '路径信号命中不匹配')
+  // 测试文件行不计入非测试 diff（大测试夹具 + 小业务改动仍匹配）
+  const withTest = RT_SMALL_PATCH + RT_SEG('test/a.test.mjs', '@@ -1 +1,100 @@\n' + Array.from({ length: 100 }, (_, i) => `+const t${i} = ${i}`).join('\n') + '\n')
+  assert.equal(evaluateRoutingHindsight({ flowState: rtState(), patchText: withTest, frozenFiles: ['src/a.js', 'test/a.test.mjs'] }).match, true, '测试文件行不计入非测试 diff')
+})
+
+function makeRoutingChangeDir({ change = '2026-12-29-rt-sig', patch = RT_SMALL_PATCH, files = ['src/a.js'], flowState = rtState() } = {}) {
+  const specBase = mkdtempSync(join(tmpdir(), 'rh-route-'))
+  const changeDir = join(specBase, 'changes', change)
+  mkdirSync(changeDir, { recursive: true })
+  writeFileSync(join(changeDir, 'flow-state.yaml'), JSON.stringify(flowState))
+  writeFileSync(join(changeDir, 'change.patch'), patch)
+  writeFileSync(join(changeDir, 'change-patch.json'), JSON.stringify({ files }))
+  return { specBase, changeDir, change }
+}
+
+test('markRoutingHindsight：八条件成立落盘标记（reasons 含 thin-but-micro-shaped）；单槽写入规则三则', () => {
+  const { specBase, change } = makeRoutingChangeDir()
+  const r = markRoutingHindsight({ specBase, change, routingMode: 'auto', flowState: rtState(), patchText: RT_SMALL_PATCH, frozenFiles: ['src/a.js'] })
+  assert.equal(r.marked, true, JSON.stringify(r))
+  const mark = readHindsightMark({ specBase })
+  assert.equal(mark.change, change)
+  assert.ok(mark.reasons.includes(ROUTING_HINDSIGHT_REASON), 'reasons 含 thin-but-micro-shaped')
+  assert.equal(readHindsightHint({ specBase }), null, '仅 micro 类标记不渲染「疑似该走预段未走」提示')
+
+  // 规则①：pending brainstorm 类标记（他变更）在场 → 跳过写入
+  markHindsight({ cwd: specBase, specBase, change: 'other-change', metrics: { designRewriteRatio: 0.8 } })
+  const skipped = markRoutingHindsight({ specBase, change, routingMode: 'auto', flowState: rtState(), patchText: RT_SMALL_PATCH, frozenFiles: ['src/a.js'] })
+  assert.equal(skipped.marked, false)
+  assert.equal(skipped.skipped, 'pending-brainstorm')
+  assert.equal(readHindsightMark({ specBase }).change, 'other-change', 'pending brainstorm 标记不被覆盖')
+
+  // 规则②：micro 槽正常写（覆盖他变更 micro 槽）
+  writeFileSync(join(specBase, '.runtime', 'route-hindsight.json'), JSON.stringify({ change: 'prev-micro', marked_at: 't', metrics: {}, reasons: [ROUTING_HINDSIGHT_REASON] }, null, 2) + '\n')
+  const over = markRoutingHindsight({ specBase, change, routingMode: 'auto', flowState: rtState(), patchText: RT_SMALL_PATCH, frozenFiles: ['src/a.js'] })
+  assert.equal(over.marked, true)
+  assert.equal(readHindsightMark({ specBase }).change, change, 'micro 槽被新 micro 标记覆盖')
+
+  // 规则③：同一变更双信号 reasons 合并（micro 先写 → markHindsight 合并）
+  markHindsight({ cwd: specBase, specBase, change, metrics: { designRewriteRatio: 0.8 } })
+  const merged = readHindsightMark({ specBase })
+  assert.equal(merged.change, change)
+  assert.ok(merged.reasons.includes(ROUTING_HINDSIGHT_REASON), '保留 micro reason')
+  assert.ok(merged.reasons.some((x) => String(x).includes('design')), '含 brainstorm reason')
+  rmSync(specBase, { recursive: true, force: true })
+})
+
+test('一次性提醒：首次 consume 返回含变更名与 --micro 的行并写 reminded_at，二次 null', () => {
+  const { specBase, change } = makeRoutingChangeDir()
+  markRoutingHindsight({ specBase, change, routingMode: 'auto', flowState: rtState(), patchText: RT_SMALL_PATCH, frozenFiles: ['src/a.js'] })
+  const first = consumeRoutingHindsightReminder({ specBase })
+  assert.ok(typeof first === 'string' && first.includes(change) && first.includes('--micro'), `首次提醒: ${first}`)
+  assert.ok(readHindsightMark({ specBase }).reminded_at, 'reminded_at 持久化')
+  assert.equal(consumeRoutingHindsightReminder({ specBase }), null, '二次不重复提醒')
+  rmSync(specBase, { recursive: true, force: true })
+})
+
+test('混合标记分流：brainstorm+micro 双 reasons → 提醒通道不消费（走同意门 brainstorm 类优先）', () => {
+  const { specBase } = makeRoutingChangeDir()
+  mkdirSync(join(specBase, '.runtime'), { recursive: true })
+  writeFileSync(join(specBase, '.runtime', 'route-hindsight.json'), JSON.stringify({
+    change: 'mix', marked_at: 't',
+    metrics: { designRewriteRatio: 0.8 }, reasons: ['design 机器稿改写比 0.8 > 0.5', ROUTING_HINDSIGHT_REASON],
+  }))
+  assert.equal(consumeRoutingHindsightReminder({ specBase }), null, '混合标记不走提醒通道')
+  const hint = readHindsightHint({ specBase })
+  assert.ok(hint && hint.includes('设计') === false && hint.includes('micro'), '提示文案渲染 micro 原因')
+  rmSync(specBase, { recursive: true, force: true })
+})
+
+test('确定性并发回归：消费间隙槽位被改写成 brainstorm 标记 → reminded_at 更新放弃，brainstorm 标记保留', () => {
+  const { specBase } = makeRoutingChangeDir()
+  const markPath = join(specBase, '.runtime', 'route-hindsight.json')
+  mkdirSync(join(specBase, '.runtime'), { recursive: true })
+  const microMark = { change: 'm1', marked_at: 't', metrics: {}, reasons: [ROUTING_HINDSIGHT_REASON] }
+  writeFileSync(markPath, JSON.stringify(microMark, null, 2) + '\n')
+  const rawBefore = readFileSync(markPath, 'utf8')
+  // 模拟并行会话在读取与写入间隙写入新 brainstorm 标记
+  const brainstormMark = { change: 'b2', marked_at: 't2', metrics: { designRewriteRatio: 0.9 }, reasons: ['design 机器稿改写比 0.9 > 0.5'] }
+  writeFileSync(markPath, JSON.stringify(brainstormMark, null, 2) + '\n')
+  const ok = rewriteHindsightMarkIfUnchanged({ markPath, rawBefore, next: { ...microMark, reminded_at: 'now' } })
+  assert.equal(ok, false, '槽位变化放弃本次写')
+  const after = JSON.parse(readFileSync(markPath, 'utf8'))
+  assert.equal(after.change, 'b2', 'brainstorm 标记保留')
+  assert.equal(after.reminded_at, undefined, '未写入 reminded_at')
+  rmSync(specBase, { recursive: true, force: true })
 })
