@@ -67,3 +67,5 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-25 | 2026-12-25-card-anchor-version-refresh | 修复命令卡纯版本变刷新 no-op 不一致；4.0.2 指引刷新发现：命令卡 writer 对「正文… |
 | 2026-12-28 | 2026-12-28-unify-change-naming | 统一变更语义化命名规则并修正默认推荐路径；所有变更类型（micro/普通轻量/完整流程/MASTER… |
 | 2026-12-29 | 2026-12-29-default-mint-scheme-hash | 知识库发号缺省从 numeric 翻为 hash 防多机撞号；背景：c1-c3 已交付哈希发号与 m… |
+| 2026-12-30 | 2026-12-30-rewrite-agents-instruction-template | 重写 sillyspec init 生成的 AGENTS.md 指引模板；现行模板含历史逻辑与兼容说… |
+| 2026-12-30 | 2026-12-30-closure-no-rework-on-declaration-drift | 收口漂移免重跑：只读有效性、声明对账与派单幂等；动机与背景：收口链（flow status/next… |

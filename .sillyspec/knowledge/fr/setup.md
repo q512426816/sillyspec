@@ -3416,3 +3416,60 @@ created_at: 2026-09-20T18:20:21.442Z
   confirmed_at: null
   source_change: 2026-12-29-default-mint-scheme-hash
   status: active
+
+## FR-setup-3aq8o78v templates/agents-instruction.md 重写完成：移除旧逻辑、兼容描述与冗余解释，保留最新行为与关键约定，表述简洁
+变更：2026-12-30-rewrite-agents-instruction-template
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-rewrite-agents-instruction-template/requirements.md#FR-01
+最近确认：2b2d66782ab1cb5df60a1d5330eb29b30684dd55
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-rewrite-agents-instruction-template:flow:测试绑定FR-01
+  tests: test/instruction-content.test.mjs「变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语且不再推荐 --auto-name」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-rewrite-agents-instruction-template
+  status: active
+
+## FR-setup-4gzt99kg 本仓 AGENTS.md 与模板保持同源
+变更：2026-12-30-rewrite-agents-instruction-template
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-rewrite-agents-instruction-template/requirements.md#FR-02
+最近确认：2b2d66782ab1cb5df60a1d5330eb29b30684dd55
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-rewrite-agents-instruction-template:flow:测试绑定FR-02
+  tests: test/test-runner-failed-face.test.mjs「③ AGENTS 双文件自验口径句逐字一致」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-rewrite-agents-instruction-template
+  status: active
+
+## FR-setup-26b5httb 受模板文案断言影响的测试同步更新并全部通过
+变更：2026-12-30-rewrite-agents-instruction-template
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-rewrite-agents-instruction-template/requirements.md#FR-03
+最近确认：2b2d66782ab1cb5df60a1d5330eb29b30684dd55
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-rewrite-agents-instruction-template:flow:测试绑定FR-03
+  tests: test/verify-retire-template-cards.test.mjs「FR-01：模板选道表完整流程行与 AGENTS.md 逐字同款，四阶段且不再出现 verify」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-rewrite-agents-instruction-template
+  status: active
