@@ -270,38 +270,62 @@ export function deriveShortChangeTitle(input, opts) {
   return deriveShortChangeTitleEx(input, opts).title
 }
 
-// ── 标题硬区间门（2026-10-16-title-range-gate，用户硬性要求：10-30 字必须、建议 ~20、可强制命名）──
+// ── 标题规则（2026-12-30-init-and-spec-experience-p1-3 FR-02）：10-30 字由硬门降为建议 ──
+// 2026-10-16-title-range-gate 曾以 10-30 硬区间拒启（8 字清晰标题也被拦）；实测复盘判定该
+// 限制属展示面建议而非正确性门——现任何非空标题照常立项，超长提炼展示标题，过短/回退仅 ⚠️。
 
-/** 标题是否落在硬区间（去首尾空白后按字符数计 10..30）。变更名兜底/短句/超长均 false。 */
+/** 标题归一化：控制符/换行折叠为单空格、压空白、去首尾（只清展示噪声，不改写语义）。 */
+export function normalizeChangeTitle(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 标题是否落在建议区间（去首尾空白后按 Unicode code point 计 10..30）。 */
 export function isValidChangeTitle(title) {
   const n = [...String(title || '').trim()].length
   return n >= 10 && n <= 30
 }
 
+/** 显式 --title 归一化 + 超长提炼（>30 字按既有提炼口径取展示标题，不拒启）。 */
+function resolveExplicitTitle(titleFlag) {
+  const norm = normalizeChangeTitle(titleFlag)
+  if (!norm) return { title: '', originalTitle: null, hardCut: false }
+  if ([...norm].length <= 30) return { title: norm, originalTitle: null, hardCut: false }
+  const d = distillShortTitleEx(norm)
+  return { title: d.title, originalTitle: norm, hardCut: d.hardCut }
+}
+
 /**
  * fresh 启动标题解析：--title 显式 > --input 首行提炼 > 变更名兜底。
- * enforce=true（agent 命名时刻，flow start fresh 非平台 writer）：不在区间/兜底 → ok=false，
- * 调用方必须在任何状态写入前拒绝启动（强制 agent 命名）。
- * enforce=false（平台 writer 预建空目录自动派发，无 agent 对话面可强制）：恒 ok=true，
- * 超界/兜底由调用方 ⚠️ 留痕（best-effort 标题优于阻断派发）。
+ * 长度不再拒启（2026-12-30 FR-02：ok 恒 true，enforce 保留兼容但仅作历史语义）：
+ * `warn` 标记最终标题不在 10-30 建议区间（调用方 ⚠️ 留痕）；`originalTitle` 仅在 --title
+ * 超长被提炼时给出（供告警展示原文）。
  */
-export function resolveStartTitle({ titleFlag, input, change, enforce = true }) {
+export function resolveStartTitle({ titleFlag, input, change, enforce: _enforce = true }) {
   if (titleFlag) {
-    return { title: titleFlag, ok: !enforce || isValidChangeTitle(titleFlag), kind: 'flag', hardCut: false }
+    const f = resolveExplicitTitle(titleFlag)
+    if (f.title) {
+      return {
+        title: f.title, ok: true, kind: 'flag', hardCut: f.hardCut, originalTitle: f.originalTitle,
+        warn: !isValidChangeTitle(f.title) || f.hardCut,
+      }
+    }
   }
   const derived = deriveShortChangeTitleEx(input)
-  // enforce 下 hardCut（30 字+… 残句）与超区间同样拒绝：残句正是「让人认不出变更做什么」
-  // 的形态，CLI 提炼救不了就让 agent 自己命名（补标点/写短句/--title 三选一）。
-  // enforce=false（平台豁免）任何非空提炼值照用，超界/残句由调用方 ⚠️ 留痕。
-  if (derived.title && (!enforce || (!derived.hardCut && isValidChangeTitle(derived.title)))) {
-    return { title: derived.title, ok: true, kind: 'derived', hardCut: false }
+  if (derived.title) {
+    const t = normalizeChangeTitle(derived.title)
+    if (t) {
+      return {
+        title: t, ok: true, kind: 'derived', hardCut: derived.hardCut, originalTitle: null,
+        warn: !isValidChangeTitle(t) || derived.hardCut,
+      }
+    }
   }
   return {
-    title: change,
-    ok: !enforce,
-    kind: 'fallback',
-    hardCut: Boolean(derived && derived.hardCut),
-    rejectedTitle: (derived && derived.title) || null,
+    title: change, ok: true, kind: 'fallback', hardCut: Boolean(derived && derived.hardCut), originalTitle: null,
+    warn: !isValidChangeTitle(change),
   }
 }
 
@@ -310,29 +334,16 @@ export function resolveStartTitle({ titleFlag, input, change, enforce = true }) 
  * 措辞（2026-10-16-short-change-title 评审 P3 清偿）。 */
 export const SHORT_TITLE_HARDCUT_HINT = '💡 标题超 30 字且 6..30 字内无可用自然标点截点，已硬切——重入 flow start --title "<10-30 字中文概括>" 可给更短标题（不阻断）'
 
-/** 超界不阻断面的强提示行（adopt 收编/resume 补写/平台 writer 豁免共用单源）。 */
+/** 超界建议行（短/长/兜底共用单源；不阻断——立项已完成）。 */
 export function shortTitleRangeWarnLine(title) {
   const n = [...String(title || '').trim()].length
-  return `⚠️ 标题「${title}」${n} 字不在 10-30 硬区间（建议 ~20 字）——重入 flow start --title "<10-30 字中文概括>" 可改（不阻断）`
+  return `⚠️ 标题「${title}」${n} 字，10-30 字为建议区间（建议 ~20 字，不阻断）——重入 flow start --title "<10-30 字中文概括>" 可改`
 }
 
-/** 硬门拒绝报错（flow start fresh exit 2 用）。状态/原因/修复一次给全（cli-copy-selfsufficient）。 */
-export function shortTitleRejectMessage(title) {
-  const fix = [
-    '   ① 重跑时把 --input 首行写成一句 10-30 字中文概括（首行即变更标题）',
-    '   ② 或追加参数 --title "<10-30 字中文概括>"',
-  ]
-  if (title == null || title === '') {
-    return [
-      '❌ 变更标题未命名——flow start 全新启动必须带 10-30 字标题（必须，建议 ~20 字）：标题是变更中心展示面，须让人一眼认出本变更做什么。两条修复：',
-      ...fix,
-    ].join('\n')
-  }
-  const n = [...String(title).trim()].length
-  return [
-    `❌ 变更标题必须为 10-30 字（当前：${JSON.stringify(title)}，${n} 字；必须，建议 ~20 字）——标题是变更中心展示面，须让人一眼认出本变更做什么。两条修复：`,
-    ...fix,
-  ].join('\n')
+/** 显式 --title 超长被提炼时的提示行（展示标题已提炼，原文需求仍保留在 --input）。 */
+export function shortTitleDistillWarnLine(original, title) {
+  const n = [...String(original || '').trim()].length
+  return `⚠️ --title 共 ${n} 字超过 30 字——已提炼为展示标题「${title}」（不阻断；建议 --title 直接写 10-30 字中文概括）`
 }
 
 
