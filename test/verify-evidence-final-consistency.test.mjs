@@ -99,7 +99,7 @@ test('FR-03 回执结论仅在证据匹配时 PASS：失配/极速模式明确�
   assert.ok(!/结论\*\*：PASS/.test(mBad))
 })
 
-test('FR-04 跨轮五条件复用保持：代码面漂移不判可复用、五条件逐项翻转即不可复用', () => {
+test('FR-04 跨轮五条件复用保持：五条件逐项翻转即不可复用；全仓 head/dirtyFaceHash 漂移不误伤（交付面口径）', () => {
   const metaNow = {
     planHash: 'p', codeVersion: { head: 't1', patchSha256: null, dirtyFaceHash: 'd1' },
     anchorHash: 'a', checksConfigHash: 'c', depsHash: 'dep', inputManifestSha: 'in',
@@ -116,13 +116,17 @@ test('FR-04 跨轮五条件复用保持：代码面漂移不判可复用、五�
   assert.equal(evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, inputManifestSha: 'in2' } }).reusable, false, '输入清单变')
   assert.equal(evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, depsHash: 'dep2' } }).reusable, false, '依赖变')
   assert.equal(evaluateReuseChecks({ priorItem: { ...priorItem, outputSha256: null }, priorMeta, expectedItem: planItem, metaNow }).reusable, false, '无成功证据指纹')
-  // 交付文件变化 → 代码面指纹漂移 → codeSame 不成立
-  const drifted = evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, codeVersion: { ...metaNow.codeVersion, head: 't2' } } })
-  assert.equal(drifted.reusable, false)
-  assert.ok(drifted.reasons.includes('codeSame'))
+  // 2026-12-30-closeout-evidence-head-drift-immunity FR-01：全仓 head（他侧提交）/ dirtyFaceHash（他侧脏改）漂移不再使 codeSame 失败
+  //（交付文件变化由 inputManifestSha 兜底——上「输入清单变」用例）；own 冻结补丁变化 → patchSha256 漂移 → codeSame 不成立
+  const headDrift = evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, codeVersion: { ...metaNow.codeVersion, head: 't2' } } })
+  assert.equal(headDrift.checks.codeSame, true)
+  assert.equal(headDrift.reusable, true, '他侧并行提交后仍可复用')
   const dirtyDrift = evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, codeVersion: { ...metaNow.codeVersion, dirtyFaceHash: 'd2' } } })
-  assert.equal(dirtyDrift.reusable, false)
-  assert.ok(dirtyDrift.reasons.includes('codeSame'))
+  assert.equal(dirtyDrift.checks.codeSame, true)
+  assert.equal(dirtyDrift.reusable, true, '他侧脏改后仍可复用')
+  const patchDrift = evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, codeVersion: { ...metaNow.codeVersion, patchSha256: 'patch-2' } } })
+  assert.equal(patchDrift.reusable, false)
+  assert.ok(patchDrift.reasons.includes('codeSame'))
   // 锚（design/规格）变化也不复用
   const anchor = evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, anchorHash: 'a2' } })
   assert.equal(anchor.reusable, false)

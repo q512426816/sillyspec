@@ -60,7 +60,9 @@ test('FR-04 既有铁律行零删除（加法注入核对；2026-12-25 分栏后
 
 // ───────────────────────── 2026-12-25-agent-efficiency-review-fix FR-03：按项复用接入实际执行路径（D-005@v2） ─────────────────────────
 
-const META = { planHash: 'p-old', codeVersion: { head: 'h1', patchSha256: null, dirtyFaceHash: 'f1' }, anchorHash: 'a1', checksConfigHash: 'c1', depsHash: 'd1' }
+// 2026-12-30-closeout-evidence-head-drift-immunity FR-01/FR-02：inputManifestSha 成为 own 交付面唯一内容绑定（缺席即不可复用），
+// 夹具补 inputManifestSha；codeSame 不再绑定全仓 head/dirtyFaceHash（并行他侧提交/脏改不误伤）。
+const META = { planHash: 'p-old', codeVersion: { head: 'h1', patchSha256: null, dirtyFaceHash: 'f1' }, anchorHash: 'a1', checksConfigHash: 'c1', depsHash: 'd1', inputManifestSha: 'im1' }
 const ITEM = (name, command, over = {}) => ({ name, sources: ['ad-hoc'], required: true, repo: 'main', cwd: '/r', command, dedupKey: `k-${command}`, presetStatus: null, exitCode: 0, durationMs: 5, outputSha256: 'sha-' + command, logPath: null, status: 'executed', ...over })
 const priorPlan = { items: [ITEM('ad-hoc-1', 'node A.js'), ITEM('ad-hoc-2', 'node B.js')], meta: META, sufficiency: 'sufficient' }
 
@@ -89,7 +91,7 @@ test('FR-03 evaluateReuseChecks 五条件 fail-closed：任一不满足即不可
   assert.equal(base().reusable, true, '全满足 → 可复用')
   assert.deepEqual(base().reasons, [])
   const cases = [
-    ['codeSame', { metaNow: { ...META, codeVersion: { head: 'h2', patchSha256: null, dirtyFaceHash: 'f1' } } }],
+    ['codeSame', { metaNow: { ...META, codeVersion: { head: 'h1', patchSha256: 'p2', dirtyFaceHash: 'f1' } } }],
     ['commandAndEnvSame', { metaNow: { ...META, checksConfigHash: 'c2' } }],
     ['inputAndScopeSame', { metaNow: { ...META, anchorHash: 'a2' } }],
     ['trustedPassedEvidence', { priorItem: ITEM('ad-hoc-1', 'node A.js', { exitCode: 1 }) }],
@@ -97,7 +99,16 @@ test('FR-03 evaluateReuseChecks 五条件 fail-closed：任一不满足即不可
     ['depsUnchanged', { priorMeta: { ...META, depsHash: undefined } }],
     ['depsUnchanged', { metaNow: { ...META, depsHash: undefined } }],
     ['inputAndScopeSame', { expectedItem: { ...exp, command: 'node Z.js' } }],
+    // 2026-12-30-closeout-evidence-head-drift-immunity FR-02：inputManifestSha 缺席 / 漂移即不可复用（own 交付面唯一内容绑定）
+    ['inputAndScopeSame', { metaNow: { ...META, inputManifestSha: null } }],
+    ['inputAndScopeSame', { metaNow: { ...META, inputManifestSha: undefined } }],
+    ['inputAndScopeSame', { metaNow: { ...META, inputManifestSha: 'im2' } }],
+    ['inputAndScopeSame', { priorMeta: { ...META, inputManifestSha: null } }],
   ]
+  // 2026-12-30-closeout-evidence-head-drift-immunity FR-01：全仓 head（他侧提交）/ dirtyFaceHash（他侧脏改）漂移不再使 codeSame 失败
+  const foreignDrift = evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: { ...META, codeVersion: { head: 'h-foreign', patchSha256: null, dirtyFaceHash: 'f-foreign' } } })
+  assert.equal(foreignDrift.checks.codeSame, true, 'head/dirtyFaceHash 漂移 codeSame 仍为 true')
+  assert.equal(foreignDrift.reusable, true, '他侧并行提交/脏改后通过项仍可复用')
   for (const [key, over] of cases) {
     const r = evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: META, ...over })
     assert.equal(r.reusable, false, `${key} 不满足 → 不复用（over=${JSON.stringify(over).slice(0, 60)}）`)

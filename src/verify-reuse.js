@@ -44,8 +44,12 @@ export function itemIdentity(it) {
 
 /**
  * 单项五条件评估（fail-closed：任一缺省/不满足即 false）。
- *   codeSame=codeVersion.{head,patchSha256,dirtyFaceHash} 全等；commandAndEnvSame=command+cwd+repo ∧ checksConfigHash 全等；
- *   inputAndScopeSame=项身份全等 ∧ anchorHash 全等 ∧ inputManifestSha（P0-4 归属快照绑定）全等；trustedPassedEvidence=executed∧exit0∧outputSha256 在场；
+ *   codeSame=codeVersion.patchSha256 全等（2026-12-30-closeout-evidence-head-drift-immunity FR-01：不再绑定
+ *     全仓 codeVersion.{head,dirtyFaceHash}——HEAD^{tree} 随并行他侧提交漂移、dirtyFaceHash 含他侧未提交 WIP，
+ *     共享仓下恒漂移使通过项永远不可复用；own 交付内容改由 inputAndScopeSame 的 inputManifestSha 兜底）；
+ *   commandAndEnvSame=command+cwd+repo ∧ checksConfigHash 全等；
+ *   inputAndScopeSame=项身份全等 ∧ anchorHash 全等 ∧ inputManifestSha（own 交付面内容绑定）双方在场且全等
+ *     （缺席即不可复用——忽略 head/dirtyFaceHash 后 null===null 不得放行）；trustedPassedEvidence=executed∧exit0∧outputSha256 在场；
  *   depsUnchanged=meta.depsHash 双方在场且全等。每项经 canReuseEvidence 单源判定。
  */
 export function evaluateReuseChecks({ priorItem = null, priorMeta = null, expectedItem = null, metaNow = null } = {}) {
@@ -54,10 +58,14 @@ export function evaluateReuseChecks({ priorItem = null, priorMeta = null, expect
   const ei = expectedItem ? itemIdentity(expectedItem) : null
   const pm = priorMeta && typeof priorMeta === 'object' ? priorMeta : {}
   const mn = metaNow && typeof metaNow === 'object' ? metaNow : {}
+  const pmCv = pm.codeVersion && typeof pm.codeVersion === 'object' ? pm.codeVersion : {}
+  const mnCv = mn.codeVersion && typeof mn.codeVersion === 'object' ? mn.codeVersion : {}
   const checks = {
-    codeSame: Boolean(priorItem && expectedItem && pm.codeVersion != null && mn.codeVersion != null && eq(pm.codeVersion, mn.codeVersion)),
+    codeSame: Boolean(priorItem && expectedItem && pm.codeVersion != null && mn.codeVersion != null && eq(pmCv.patchSha256 ?? null, mnCv.patchSha256 ?? null)),
     commandAndEnvSame: Boolean(pi && ei && pi.command === ei.command && pi.cwd === ei.cwd && pi.repo === ei.repo && eq(pm.checksConfigHash, mn.checksConfigHash) && pm.checksConfigHash != null),
-    inputAndScopeSame: Boolean(pi && ei && eq(pi, ei) && pm.anchorHash != null && eq(pm.anchorHash, mn.anchorHash) && eq(pm.inputManifestSha ?? null, mn.inputManifestSha ?? null)),
+    inputAndScopeSame: Boolean(pi && ei && eq(pi, ei) && pm.anchorHash != null && eq(pm.anchorHash, mn.anchorHash)
+      && typeof pm.inputManifestSha === 'string' && pm.inputManifestSha && typeof mn.inputManifestSha === 'string' && mn.inputManifestSha
+      && pm.inputManifestSha === mn.inputManifestSha),
     trustedPassedEvidence: Boolean(priorItem && priorItem.status === 'executed' && priorItem.exitCode === 0 && typeof priorItem.outputSha256 === 'string' && priorItem.outputSha256),
     depsUnchanged: Boolean(typeof pm.depsHash === 'string' && pm.depsHash === mn.depsHash),
   }

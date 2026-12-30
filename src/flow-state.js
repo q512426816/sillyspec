@@ -79,7 +79,10 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
  * （planHash / anchorHash / checksConfigHash / depsHash / inputManifestSha / codeVersion.patchSha256）。
  * 刻意忽略全仓口径的 codeVersion.head（HEAD^{tree} 随他侧并行提交漂移）与 dirtyFaceHash（含他侧
  * 未提交 WIP 文件内容）——own 交付文件的内容/清单/未提交改动已由 inputManifestSha 覆盖，共享仓
- * 并行他侧提交/脏改不误伤本变更证据；五条件复用判定（compareVerifyEvidenceMeta）保持原口径不变。
+ * 并行他侧提交/脏改不误伤本变更证据。
+ * 2026-12-30-closeout-evidence-head-drift-immunity：inputManifestSha 升格为 own 交付面唯一内容绑定，
+ * 任一侧缺席（null / 旧存量无此字段）即判漂移（fail-closed，旧记录一次性重跑后即带非 null 值）——
+ * 忽略 head/dirtyFaceHash 后不得再让 null===null 放行；micro 复核点同样走本口径（FR-01）。
  */
 function compareDeliveryEvidenceMeta(metaNow, metaStored) {
   const drift = []
@@ -90,7 +93,7 @@ function compareDeliveryEvidenceMeta(metaNow, metaStored) {
   if (!eq(metaNow.anchorHash, metaStored.anchorHash)) drift.push('anchorHash')
   if (!eq(metaNow.checksConfigHash, metaStored.checksConfigHash)) drift.push('checksConfigHash')
   if (!eq(metaNow.depsHash, metaStored.depsHash)) drift.push('depsHash')
-  if (!eq(metaNow.inputManifestSha, metaStored.inputManifestSha)) drift.push('inputManifestSha')
+  if (metaNow.inputManifestSha == null || metaStored.inputManifestSha == null || metaNow.inputManifestSha !== metaStored.inputManifestSha) drift.push('inputManifestSha')
   const a = metaNow.codeVersion || {}
   const b = metaStored.codeVersion || {}
   if (!eq(a.patchSha256, b.patchSha256)) drift.push('codeVersion.patchSha256')
