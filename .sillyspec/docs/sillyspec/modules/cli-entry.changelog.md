@@ -177,3 +177,4 @@
 | 2026-12-30 | 2026-12-30-close-trace-respect-external-event | 收口计时 trace 尊重外部 trace2 配置 |
 | 2026-12-30 | 2026-12-30-verify-failure-diagnosis | 验证失败诊断：结构化失败证据与精准恢复 |
 | 2026-12-30 | 2026-12-30-micro-escalation-precheck-recovery | Micro 升档前置判定与恢复协议；动机与背景：真实案例 2026-12-30-rewrite-ag… |
+| 2026-12-30 | 2026-12-30-review-fingerprint-idempotency | 评审内容指纹与幂等派发（验证评审独立失效） |

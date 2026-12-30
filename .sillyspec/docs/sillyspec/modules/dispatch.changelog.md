@@ -16,3 +16,4 @@
 | 2026-12-20 | 2026-12-20-shadow-review-origin-anchor | 影子审查派发接入会话页展示锚点并对齐披露行格式 |
 | 2026-12-22 | 2026-12-22-review-dispatch-retry-on-provider-error | 审查派发遇 provider_error 自动重派一次 |
 | 2026-12-30 | 2026-12-30-closure-no-rework-on-declaration-drift | 收口漂移免重跑：只读有效性、声明对账与派单幂等；动机与背景：收口链（flow status/next… |
+| 2026-12-30 | 2026-12-30-review-fingerprint-idempotency | 评审内容指纹与幂等派发（验证评审独立失效） |
