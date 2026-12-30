@@ -537,9 +537,32 @@ export function createVerificationInput({
     const revRes = safeGit(cwd, ['rev-parse', `${baselineCommit}^{commit}`])
     if (!revRes.ok) return fail(`基线 commit 解析失败：${revRes.err}`)
     const flowBase = String(revRes.out).trim()
-    const ownFiles = (Array.isArray(files) ? files : [])
+    const rawOwnFiles = (Array.isArray(files) ? files : [])
       .map((f) => String(f).replace(/\\/g, '/'))
       .filter((f) => f && !isRuntimePath(f))
+    // own 文件面按 ownership 证据过滤（2026-12-30-verify-snapshot-face-sync）：flow done 的 changedFiles 来自
+    // changedFilesSinceBaseline（基线 diff ∪ 全工作区 status 脏扫），会混入并行会话未提交/untracked 文件。
+    // 当 ownership 快照标明 `declared === false` 且无任何 own 证据（attribution=own / own hunk）时，视为非 own
+    // 脏扫文件：剔除出 own 面（不进快照 overlay、不触发 D、不进返回 files 选测面），记 skippedForeignFiles。
+    // declared 字段缺失（旧/手工夹具）或 ownership 缺失 → 保持既有判定（fail-closed D / hunk 过滤等不回归）。
+    let ownFiles = rawOwnFiles
+    const skippedForeignFiles = []
+    if (ownership && Array.isArray(ownership.files) && rawOwnFiles.length > 0) {
+      const ownEvidence = (fe) => {
+        if (!fe) return null // 无条目 → 保持既有判定
+        if (fe.declared !== false) return true // declared=true 或字段缺失 → 保持既有判定
+        if (fe.attribution === 'own') return true
+        const hs = Array.isArray(fe.hunks) ? fe.hunks : []
+        return hs.some((h) => h && (h.attribution === 'own' || (Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own'))))
+      }
+      const kept = []
+      for (const f of rawOwnFiles) {
+        const fe = ownership.files.find((x) => x && String(x.path).replace(/\\/g, '/') === f) || null
+        if (ownEvidence(fe) === false) skippedForeignFiles.push(f)
+        else kept.push(f)
+      }
+      ownFiles = kept
+    }
     // HEAD 锚点一次固化（其后 diff/log/show/worktree 全用该 sha，构建期间主仓 HEAD 移动不影响本快照）
     const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
     const headSha = headRes.ok ? String(headRes.out).trim() : null
@@ -621,6 +644,13 @@ export function createVerificationInput({
         if (!sExists) {
           // HEAD 无该路径（untracked 新文件）：无 HEAD 基线可比、hunk 过滤不适用；声明面且无 foreign 证据 → 拷贝。
           // 真实 ownership 对 untracked 文件固定产出 side:'unstaged' hunk，必须先走此分支（否则被 hunk 分支吞掉漏拷贝）。
+          // 拷贝门槛（2026-12-30-verify-snapshot-face-sync）：ownership 提供时仅 own 证据（declared/own 归属/own hunk）
+          // 允许拷贝；declared===false 且无 own 证据的他侧 untracked 文件禁止拷入（已在 ownFiles 过滤层剔除，此处兜底）。
+          if (ownership && fe && fe.declared === false) {
+            const ownEv = fe.attribution === 'own'
+              || hunks.some((h) => h && (h.attribution === 'own' || (Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own'))))
+            if (!ownEv) continue
+          }
           if (feAttr === 'foreign') continue
           if (wExists) {
             try { mkdirSync(dirname(snapAbs), { recursive: true }); copyFileSync(workAbs, snapAbs) }
@@ -758,6 +788,7 @@ export function createVerificationInput({
     }
     return {
       ok: true, snapshotRoot, cleanup, baselineCommit: base, files: ownFiles,
+      skippedForeignFiles: [...skippedForeignFiles].sort(),
       unseparableFiles, manifestSha, snapshotMode, inputManifest, layout: layout.kind, changeName,
       overlaid: ownFiles.length, sourceRoot: null, carriedFiles: [], carried: 0,
       dependencyClosure: { copied: depClosure.copied.map((x) => x.path), checked: depClosure.checked },

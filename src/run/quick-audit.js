@@ -495,6 +495,9 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   // 兜底语义保留（审计为空时 declaredFiles 独撑，与旧版一致）；并集对快照零成本（overlay 与
   // HEAD 同内容的文件不产生差异）。
   const files = mergeGateFiles(audited, Array.isArray(declaredFiles) ? declaredFiles : [])
+  // 隔离模式 face 与快照输入同源（2026-12-30-verify-snapshot-face-sync）：隔离快照构建成功后改写为
+  // 快照过滤后的 own 面（vi.files）——动态选测/测试文件面只从快照 own 面推导，他侧脏扫/untracked 不混入。
+  let gateFaceFiles = files
   const fileSource = audited.length > 0
     ? (files.length > audited.length ? `审计∪声明（审计 ${audited.length} + 声明补入 ${files.length - audited.length}）` : '审计')
     : (files.length > 0 ? '声明边界兜底（倒推 B：文件早于会话启动被基线吸收）' : '无')
@@ -559,6 +562,12 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
             mode: 'isolated-baseline', baselineCommit: vi.baselineCommit, manifestSha: vi.manifestSha,
             unseparableFiles: vi.unseparableFiles || [], layout: vi.layout || 'none',
             snapshotMode: vi.snapshotMode || null, inputManifest: vi.inputManifest || null,
+            skippedForeignFiles: vi.skippedForeignFiles || [],
+          }
+          // 选测/face 同源于快照 own 面（vi.files 为空时回退原 files 兼容）
+          if (Array.isArray(vi.files)) gateFaceFiles = vi.files.length > 0 ? vi.files : files
+          if (Array.isArray(vi.skippedForeignFiles) && vi.skippedForeignFiles.length > 0) {
+            console.warn(`⚠️ 隔离文件面过滤：排除 ${vi.skippedForeignFiles.length} 个非本变更 own 的脏扫文件（不进快照/不选测）：${vi.skippedForeignFiles.slice(0, 5).join('、')}${vi.skippedForeignFiles.length > 5 ? ' 等' : ''}`)
           }
           // 2026-12-30-verify-snapshot-semantics-v2：快照主干为 HEAD 最终态（own 已提交面即 HEAD 版本，
           // 他侧已提交内容随 HEAD 进入快照并由失败归属因果对照判定）；并行会话未提交脏文件不进快照。
@@ -690,13 +699,13 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
       // faceOverride = 同一清单作权威文件面（R23-thin 实证盲区修复：快照锚 HEAD 看不见
       // 「先提交再收口」的已提交交付——files 源自 flow done 主仓侧 baseline..HEAD+status
       // 归因，含已提交交付；快照只隔离执行不重推文件面）
-      : runVerifyTestCheck({ cwd: gateCwd, specBase: gateSpecBase, changeName, restrictFiles: files, faceOverride: files, ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) })
+      : runVerifyTestCheck({ cwd: gateCwd, specBase: gateSpecBase, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles, ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) })
     // 快照 test 超时/零输出冻结 → 主仓复跑（R9 实证 2026-09-23；对齐 2026-09-12 lint 同款
     // 回退先例——快照内 junction I/O 病态慢/venv 冻结无解，主仓口径保硬门；并行噪声混入时
     // 失败输出带归属鉴定提示兜底）。冻结特征=超时且 outputTail 空（真慢套件有持续输出）。
     if (snapshot && test.status === 'failed' && /超时/.test(String(test.reason || ''))) {
       console.warn(`⚠️ 快照 test ${test.outputTail ? '超时' : '超时且零输出（疑似冻结）'}（junction I/O 病态慢/冻结）→ 主仓复跑 test（并行噪声可能混入——失败先做归属鉴定）`)
-      test = runVerifyTestCheck({ cwd, specBase, changeName, restrictFiles: files, faceOverride: files, ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) })
+      test = runVerifyTestCheck({ cwd, specBase, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles, ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) })
     }
     if (!testLedgerReuse && changeName && test.status === 'passed') {
       try {
@@ -877,7 +886,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
                 const baseSpec = join(baseInput.snapshotRoot, '.sillyspec')
                 const baseParts = []
                 if (pendingKinds.includes('test')) {
-                  const bt = runVerifyTestCheck({ cwd: baseInput.snapshotRoot, specBase: baseSpec, changeName, restrictFiles: files, faceOverride: files })
+                  const bt = runVerifyTestCheck({ cwd: baseInput.snapshotRoot, specBase: baseSpec, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles })
                   baseParts.push({ kind: 'test', ...testFailureSignatures(bt, baseInput.snapshotRoot, extractFailureSignatures), status: bt.status, reason: bt.reason })
                 }
                 if (pendingKinds.includes('lint')) {
@@ -922,7 +931,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
                   const roSpec = join(roInput.snapshotRoot, '.sillyspec')
                   const roParts = []
                   if (pendingKinds.includes('test')) {
-                    const rt = runVerifyTestCheck({ cwd: roInput.snapshotRoot, specBase: roSpec, changeName, restrictFiles: files, faceOverride: files })
+                    const rt = runVerifyTestCheck({ cwd: roInput.snapshotRoot, specBase: roSpec, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles })
                     roParts.push({ kind: 'test', ...testFailureSignatures(rt, roInput.snapshotRoot, extractFailureSignatures), status: rt.status, reason: rt.reason })
                   }
                   if (pendingKinds.includes('lint')) {
