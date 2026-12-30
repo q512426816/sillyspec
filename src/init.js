@@ -13,6 +13,7 @@ import { mergeInstructionSections } from './instruction-freshness.js';
 import { INSTRUCTION_TARGETS, listInstructionAssets, syncSkill, POINTER_LINE_RE } from './instruction-assets.js';
 import { writeAtomicSync } from './fs-atomic.js';
 import { renderExample } from './config-schema.js';
+import { detectLocalYaml, renderLocalYamlSkeleton } from './local-detect.js';
 // 向后兼容：getVersion 已抽到轻量 version.js（避免 index.js 为 --version 静态加载 init.js 的 inquirer 税），
 // 此处 re-export 保持 init.js 既有导出 API 不破坏（如 test/init-agents-injection.test.mjs）。
 export { getVersion };
@@ -466,6 +467,28 @@ async function doInstall(projectDir, tools, subprojects = [], specDir = null, op
       console.log(chalk.green('    ✓ local.yaml.example 已生成（脱敏配置示例，可提交；真实 local.yaml 由 sillyspec local detect / platform connect 写入）'));
     } catch (e) {
       console.warn(chalk.yellow(`    ⚠ 生成 local.yaml.example 失败: ${e.message}`));
+    }
+  }
+
+  // 最小可用 local.yaml（2026-12-30-init-and-spec-experience-p1-3 FR-01）：缺失时才写，离线探测
+  // project.type/commands 落最小骨架（与 local detect 同一渲染单源），让新仓 init 后可直接
+  // flow start；已有文件一律不读不写（保留用户自定义命令与 platform/mcp 凭据段）；不写凭据占位
+  // （renderExample 的 platform/mcp 占位非注释，复制会被当成已连接——严禁复制 example）。
+  const localYamlPath = join(spec, 'local.yaml');
+  if (!existsSync(localYamlPath)) {
+    try {
+      let detected;
+      try {
+        detected = detectLocalYaml(projectDir);
+      } catch (e) {
+        detected = { project: { type: 'generic' }, commands: {} };
+        console.warn(chalk.yellow(`    ⚠ local.yaml 探测失败（${(e && e.message) || e}），已写最小通用骨架`));
+      }
+      writeAtomicSync(localYamlPath, renderLocalYamlSkeleton(detected));
+      const cmds = Object.keys((detected && detected.commands) || {});
+      console.log(chalk.green(`    ✓ local.yaml 已生成（最小可用骨架：project.type=${(detected && detected.project && detected.project.type) || 'generic'}${cmds.length ? ` + commands: ${cmds.join('/')}` : ''}；重跑 init 不覆盖）`));
+    } catch (e) {
+      console.warn(chalk.yellow(`    ⚠ 生成 local.yaml 失败: ${e.message}`));
     }
   }
 

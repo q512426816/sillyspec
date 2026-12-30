@@ -141,3 +141,37 @@ export function detectLocalYaml(workdir) {
     commands: {},
   }
 }
+
+/**
+ * local.yaml 最小骨架序列化（单一源：`sillyspec local detect` 与 `sillyspec init` 缺省生成共用）。
+ * 只含探测到的 project.type 与 commands（缺探测到的键不写，等于走动态推断不做关闭），
+ * 不含任何凭据占位（platform/mcp 由 `platform connect` 写入）；注释里给出可选扩展键示例。
+ * @param {{ project?: { type?: string }, commands?: object }} detected detectLocalYaml 返回结构
+ * @returns {string} 以换行结尾的 YAML 文本
+ */
+export function renderLocalYamlSkeleton(detected) {
+  const d = detected && typeof detected === 'object' ? detected : {};
+  const type = (d.project && d.project.type) || 'generic';
+  const c = (d.commands && typeof d.commands === 'object') ? d.commands : {};
+  const lines = [];
+  lines.push('# SillySpec 本地配置（sillyspec init / local detect 自动生成，可手动修改；已存在时两者不覆盖）');
+  lines.push('project:');
+  lines.push(`  type: ${type}  # nodejs/maven/gradle/make/generic`);
+  lines.push('');
+  lines.push('commands:');
+  if (c.build) lines.push(`  build: "${c.build}"`);
+  if (c.test) lines.push(`  test: "${c.test}"`);
+  if (c.lint) lines.push(`  lint: "${c.lint}"`);
+  lines.push('');
+  lines.push('# 测试策略：full=全量测试, module=已退役折算动态子集（缺省即动态推断）, skip=跳过测试');
+  lines.push('test_strategy: module');
+  lines.push('');
+  lines.push('# monorepo 子模块映射（test_strategy: module 时按 git diff 命中模块收窄测试；inline flow 形态）');
+  lines.push('# modules:');
+  lines.push('#   user-service: { path: "user/", test: "cd user && npm test" }');
+  lines.push('#   order-service: { path: "order/", test: "cd order && npm test" }');
+  lines.push('# 已知预存失败（可选）：verify 实测时这些失败被豁免、不阻断归档；fail-safe 仅豁免能检测到的失败行');
+  lines.push('# known_failures:');
+  lines.push('#   - "tests/test_legacy.py::test_old"');
+  return lines.join('\n') + '\n';
+}
