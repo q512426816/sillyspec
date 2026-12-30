@@ -233,7 +233,7 @@ function collectOwnCommits(cwd, baselineCommit, changeName, headRef = 'HEAD') {
  * own 提交之外的未提交 own 改动（staged/unstaged own hunk）：按归属快照 own hunk patchHash 过滤
  * HEAD→工作区 diff 并应用进快照（FR-01「已提交 + 未提交 own 面」；他侧未提交 hunk 被丢弃）。
  */
-function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership, headRef = 'HEAD' }) {
+function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership, headRef = 'HEAD', treatAmbiguousAsOwn = false }) {
   const fe = ownership && Array.isArray(ownership.files)
     ? ownership.files.find((x) => x && String(x.path).replace(/\\/g, '/') === file) : null
   if (!fe || !Array.isArray(fe.hunks) || fe.hunks.length === 0) return { mode: 'none' }
@@ -249,8 +249,12 @@ function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership, head
     const hasNonOwn = h.attribution === 'foreign' || h.attribution === 'ambiguous' || ao.some((o) => o !== 'own')
     if (hasOwn && !hasNonOwn) ownHashes.add(h.patchHash)
     else if (!hasOwn && h.attribution === 'foreign') dropHashes.add(h.patchHash) // 明确他侧 → 剔除
-    else if (!hasOwn) ambiguousHashes.add(h.patchHash) // 归属未决（非 own 也非明确 foreign）→ 不得静默丢弃
-    else mixedHashes.add(h.patchHash)
+    else if (!hasOwn) {
+      // 归属未决（非 own 也非明确 foreign）：--freeze-dirty 显式声明（treatAmbiguousAsOwn）时按 own 叠加
+      // （2026-12-30-verify-freeze-dirty-hunk-own）；否则不得静默丢弃 → 由调用方 fail-closed 归 D
+      if (treatAmbiguousAsOwn) ownHashes.add(h.patchHash)
+      else ambiguousHashes.add(h.patchHash)
+    } else mixedHashes.add(h.patchHash)
   }
   // 归属未决 hunk：不得静默丢弃保持 HEAD（假绿），由调用方 fail-closed 归 D（FR-01）
   if (ambiguousHashes.size > 0) return { mode: 'none', ambiguous: true }
@@ -515,15 +519,16 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef = 'HE
  * snapshotMode/base/headSha/HEAD tree sha/own 快照内容/依赖闭包内容/unseparableFiles（任一变化即变）。
  * 环境/依赖/归属构造失败归 D，不静默回退盲跑。
  * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
- *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null, revertOwn?:boolean }} opts
+ *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null, revertOwn?:boolean, freezeDirty?:boolean }} opts
  * @returns {{ ok:true, snapshotRoot:string, cleanup:()=>void, baselineCommit:string, files:string[],
+ *   skippedForeignFiles:string[], snapshotMode:string, inputManifest:object,
  *   unseparableFiles:string[], manifestSha:string, layout:string, changeName:string|null,
  *   snapshotMode:'head-main'|'baseline-only'|'revert-own', inputManifest:object }
  *   | { ok:false, kind:'D', reasons:string[] }}
  */
 export function createVerificationInput({
   cwd, specBase = null, changeName = null, baselineCommit, files = [], ownership = null,
-  runtimeRoot = null, failRef = null, revertOwn = false,
+  runtimeRoot = null, failRef = null, revertOwn = false, freezeDirty = false,
 }) {
   const fail = (reasons) => {
     const rs = Array.isArray(reasons) ? reasons : [String(reasons)]
@@ -659,7 +664,7 @@ export function createVerificationInput({
           continue
         }
         if (hasWorktreeHunks) {
-          const r = overlayUncommittedOwnChanges({ cwd, snapshotRoot, file: f, ownership, headRef: headSha })
+          const r = overlayUncommittedOwnChanges({ cwd, snapshotRoot, file: f, ownership, headRef: headSha, treatAmbiguousAsOwn: freezeDirty === true })
           if (r && r.ambiguous) return fail(`无法判定工作区改动的归属（ownership hunks ambiguous）：${f}`)
           if (r && r.unseparable) unseparableFiles.push(f)
           continue

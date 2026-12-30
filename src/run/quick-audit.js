@@ -553,6 +553,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         const vi = createVerificationInput({
           cwd, specBase, changeName, baselineCommit: verifyInput.baselineCommit, files,
           ownership: verifyInput.ownership || null, runtimeRoot,
+          freezeDirty: verifyInput.freezeDirty === true,
         })
         if (vi && vi.ok) {
           snapshot = vi

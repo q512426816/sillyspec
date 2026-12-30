@@ -3910,7 +3910,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
         onGate: (g) => { _gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_meta.inferred, _plan, evidence),
-        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap },
+        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true },
         ...(Array.isArray(_meta.excludedTestFiles) && _meta.excludedTestFiles.length > 0 ? { excludeTestFiles: _meta.excludedTestFiles } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
@@ -4391,7 +4391,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
         onGate: (g) => { gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_inferredEntries, _plan, evidence),
-        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap },
+        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true },
         ...(Array.isArray(_exclude3) && _exclude3.length > 0 ? { excludeTestFiles: _exclude3 } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
