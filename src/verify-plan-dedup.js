@@ -23,7 +23,6 @@ import { makeVerifyDedupKey, canonicalVerifyPlanHash } from './verify-plan.js'
 
 /** 中性输出格式 flag（不改变测试执行/筛选语义，仅影响输出形态）。 */
 const NODE_FORMAT_FLAG_PREFIXES = ['--test-reporter=', '--test-reporter-destination=']
-const NODE_VALUE_FLAGS_NEED_EQ = new Set(['--test-name-pattern', '--test-skip-pattern', '--test-concurrency', '--test-timeout', '--test-shard'])
 const PYTEST_FORMAT_FLAG_NAMES = new Set(['-q', '--quiet'])
 
 /** 命令 tokenize：空白分隔 + 单/双引号包裹；引号外出现 shell 控制字符 → null（不可证明等价）。 */
@@ -103,8 +102,10 @@ export function parseTestRunnerCommand({ command = '' } = {}) {
         i++
         continue
       }
-      if (NODE_VALUE_FLAGS_NEED_EQ.has(val)) return null // 值型 flag 未用 = 形式 → 无法可靠解析值
       if (val.startsWith('-')) {
+        // 值型/布尔型无法区分的 flag（无 = 且非中性格式白名单）→ fail-closed 不解析：
+        // 如 `--env-file .env` / `--import tsx` 的取值 token 会被误当测试文件（且不同取值会被误判等价）。
+        if (!val.includes('=')) return null
         pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue
       }
       fileTokens.push(tk)
@@ -118,7 +119,11 @@ export function parseTestRunnerCommand({ command = '' } = {}) {
       if (PYTEST_FORMAT_FLAG_NAMES.has(val)) { formatFlags.push(val); nonFileTokens.push(tk.raw); continue }
       if (val.startsWith('--tb=')) { formatFlags.push(val); nonFileTokens.push(tk.raw); continue }
       if (val === '--tb' && i + 1 < tokens.length) { formatFlags.push(`--tb=${tokens[i + 1].value}`); nonFileTokens.push(tk.raw, tokens[i + 1].raw); i++; continue }
-      if (val.startsWith('-')) { pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue }
+      if (val.startsWith('-')) {
+        // 未知 flag（如 `-k foo` 空格取值 / `-x` 布尔）无法判类 → fail-closed 不解析
+        if (!val.includes('=')) return null
+        pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue
+      }
       fileTokens.push(tk)
     }
   } else if (runner === 'vitest') {
@@ -130,7 +135,10 @@ export function parseTestRunnerCommand({ command = '' } = {}) {
       const val = tk.value
       if (val.startsWith('--reporter=')) { formatFlags.push(val); nonFileTokens.push(tk.raw); continue }
       if (val === '--reporter' && i + 1 < tokens.length) { formatFlags.push(`--reporter=${tokens[i + 1].value}`); nonFileTokens.push(tk.raw, tokens[i + 1].raw); i++; continue }
-      if (val.startsWith('-')) { pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue }
+      if (val.startsWith('-')) {
+        if (!val.includes('=')) return null // 未知 flag 可能空格取值（如 -t name）→ fail-closed
+        pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue
+      }
       fileTokens.push(tk)
     }
   } else if (runner === 'jest') {
@@ -140,7 +148,10 @@ export function parseTestRunnerCommand({ command = '' } = {}) {
       const val = tk.value
       if (val.startsWith('--reporters=')) { formatFlags.push(val); nonFileTokens.push(tk.raw); continue }
       if (val === '--reporters' && i + 1 < tokens.length) { formatFlags.push(`--reporters=${tokens[i + 1].value}`); nonFileTokens.push(tk.raw, tokens[i + 1].raw); i++; continue }
-      if (val.startsWith('-')) { pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue }
+      if (val.startsWith('-')) {
+        if (!val.includes('=')) return null // 未知 flag 可能空格取值（如 --testPathPattern dir）→ fail-closed
+        pushSemantic(val); semanticFlags.push(val); nonFileTokens.push(tk.raw); continue
+      }
       fileTokens.push(tk)
     }
   }
