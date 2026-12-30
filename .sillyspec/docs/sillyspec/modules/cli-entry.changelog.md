@@ -182,3 +182,4 @@
 | 2026-12-30 | 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化 |
 | 2026-12-30 | 2026-12-30-verify-input-isolation-attribution | 验证输入隔离与失败归属治理——以可信基线+本变更实际交付构造独立验证输入并输出结构化失败归属 |
 | 2026-12-30 | 2026-12-30-verify-input-own-dep-closure | 验证输入隔离补齐 own 文件本地依赖闭包与缺失 fail-safe |
+| 2026-12-30 | 2026-12-30-micro-contract-and-hunk-noise | Micro 契约判定精度与并行归因告警降噪；真实使用中暴露两类流程噪音：一是 Micro 收口把内部… |
