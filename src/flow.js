@@ -4084,13 +4084,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (ownershipSnap && committedExcluded.length > 0) {
           console.log(`ℹ️ 冻结面剔除 ${committedExcluded.length} 个无本变更 own 证据的提交面文件（他侧/归属不明，不进 change.patch；reason 标注剔除段）：${committedExcluded.slice(0, 3).map((e) => `${e.path}（${e.reason}）`).join('、')}${committedExcluded.length > 3 ? ' 等' : ''}`)
         }
-        // 夹带嫌疑 advisory（坑 parallel-session-stale-snapshot-carried-in-commit，2026-09-26
-        // 实证：daemon 遥测主题提交整体夹带并行会话旧分叉 page.tsx，静默回滚 main 已落地三处
-        // 功能——git 无冲突、聚焦测试不覆盖挂载面，绿灯直过）。提交面里未被本变更任何声明面
-        // （design 文件变更清单 ∪ requirements 测试绑定文件）提及的交付文件，收口前显式归因：
-        // 属并行会话在途 → pathspec 隔离（AGENTS.md 规则 11）；属本变更 → 补 design 自声明。
-        // advisory 不阻断（多会话并行是常态，提示归因而非拒绝收口）；声明面全空（adopt 等）时
-        // 降为「无声明面」提示，不指认夹带。
+        // 提交面声明对账 + 非阻断提醒（P0-2 FR-02；坑 parallel-session-stale-snapshot-carried-in-commit，
+        // 2026-09-26 实证：daemon 遥测主题提交整体夹带并行会话旧分叉 page.tsx，静默回滚 main 已落地
+        // 三处功能——git 无冲突、聚焦测试不覆盖挂载面，绿灯直过）。实际交付由冻结面 + 归属快照生成，
+        // 按证据分四类：declared / auto_reconciled（合格测试文件自动对账记 execution_supplements，
+        // 不改 design 声明、不扩大批准范围）/ undeclared / ownership_unknown。提醒归「非阻断提醒」，
+        // 不再引导编辑受管 design 正文；声明面全空时仍降为「无声明面」提示不指认夹带。
         try {
           // 声明面 = design 清单 ∪ micro_anchor.scope（resolveDeclaredDeliveryFace 单一源）∪ requirements 测试绑定；
           // 匹配按 scopeEntryMatches（D-011@v1 矩阵）——目录 scope 下真实交付不误报夹带。
@@ -4103,12 +4102,46 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             for (const t of row.tests || []) declared.push(testAnchorFile(t))
           }
           const deliverables = committed.filter((f) => !f.startsWith('.sillyspec/'))
-          const undeclared = deliverables.filter((f) => !declared.some((d) => scopeEntryMatches(f, d)))
-          if (declared.length > 0 && undeclared.length > 0) {
-            console.warn(`⚠️ 提交面夹带嫌疑：${undeclared.length} 个 baseline..HEAD 提交文件未被本变更声明面提及（design 文件变更清单/micro scope/requirements 测试绑定）: ${undeclared.slice(0, 5).join('、')}${undeclared.length > 5 ? ' 等' : ''}`)
-            console.warn(`   属并行会话在途交付 → 整文件覆盖即静默回滚风险，收口提交用显式 pathspec 隔离（AGENTS.md 规则 11）；确属本变更 → 补 design「文件变更清单」自声明后重跑 flow done`)
+          const { reconcileDeclaration, mergeExecutionSupplements } = await import('./flow-reconcile.js')
+          const { computeSpecDependencyBasis } = await import('./flow-validity.js')
+          let basisNow = null
+          try { basisNow = computeSpecDependencyBasis({ changeDir, st }) } catch { basisNow = null }
+          const approvalBasis = st.spec_baseline && st.spec_baseline.dependency_basis ? st.spec_baseline.dependency_basis : basisNow
+          // 补丁段证据只在存在未声明交付候选时取（避免大仓每轮多余 git diff）
+          const unknownCandidates = deliverables.filter((f) => !declared.some((d) => scopeEntryMatches(f, d)))
+          let patchSegText = ''
+          if (unknownCandidates.length > 0 && unknownCandidates.length <= 50 && st.baseline_commit) {
+            try {
+              patchSegText = String(gitQuiet(cwd, ['diff', '-U0', '--no-color', `${st.baseline_commit}..HEAD`, '--', ...unknownCandidates]) || '')
+            } catch { patchSegText = '' }
+          }
+          const rec = reconcileDeclaration({
+            changeDir, change, st,
+            patchText: patchSegText,
+            frozenFiles: deliverables,
+            ownership: ownershipSnap,
+            declaredPaths: declared,
+            approvalBasis,
+            currentBasis: basisNow,
+            microScope: st.mode === 'micro' && Array.isArray(st.micro_anchor?.scope) ? st.micro_anchor.scope : [],
+            head: ownershipSnap?.head || null,
+          })
+          if (rec.supplements.length > 0) {
+            const curSup = readFlowState(changeDir) || st
+            const { merged, added } = mergeExecutionSupplements(curSup.execution_supplements, rec.supplements)
+            if (added.length > 0) {
+              writeFlowState(changeDir, { execution_supplements: merged })
+              st.execution_supplements = merged
+            }
+            console.log(`ℹ️ 执行期补充自动对账（不修改 design 声明、不扩大批准范围）：${added.map((s) => `${s.path}（${s.kind}）`).join('、')} 已记入 execution_supplements；补充测试仍按新冻结补丁重新验证`)
+          }
+          const suspicious = [...rec.classified.undeclared, ...rec.classified.ownership_unknown]
+          if (declared.length > 0 && suspicious.length > 0) {
+            const unknownCnt = rec.classified.ownership_unknown.length
+            console.warn(`⚠️ [非阻断提醒·提交面夹带嫌疑] ${suspicious.length} 个 baseline..HEAD 提交文件未被本变更声明面提及且未通过测试文件自动对账${unknownCnt > 0 ? `（其中 ${unknownCnt} 个归属不明）` : ''}: ${suspicious.slice(0, 5).join('、')}${suspicious.length > 5 ? ' 等' : ''}`)
+            console.warn(`   仅提示不阻断：属并行会话在途 → 整文件覆盖即静默回滚风险，收口提交用显式 pathspec 隔离（AGENTS.md 规则 11）；确属本变更的测试文件需满足「归属证据 + 新增/无弱化 + 契约/清单/范围/风险未变」才会自动对账，非测试文件走显式重新批准（会重建基线并使依赖结果按分量失效），通常无需操作`)
           } else if (declared.length === 0 && deliverables.length > 0) {
-            console.warn(`⚠️ 本变更无任何文件声明面（design 无清单、micro 无 scope、requirements 无绑定），提交面 ${deliverables.length} 个交付文件无法归因——建议补 design「文件变更清单」自声明（冻结面归属与夹带识别的锚点）`)
+            console.warn(`⚠️ [非阻断提醒] 本变更无任何文件声明面（design 无清单、micro 无 scope、requirements 无绑定），提交面 ${deliverables.length} 个交付文件无法归因——如需声明面锚点请经显式重新批准补 design「文件变更清单」`)
           }
         } catch { /* 声明面解析失败不阻断冻结 */ }
         // 归属分不清提示（2026-11-24-token-commit-change-dir-attribution FR-06，advisory）：窗口内

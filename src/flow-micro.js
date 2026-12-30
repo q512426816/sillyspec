@@ -172,7 +172,7 @@ export function verifyMicro({ changeDir, st = null, anchor = null } = {}) {
 /** 测试路径判定（范围不变）：tests?/ 与 __tests__/ 目录，或 *.test.* / *.spec.* 文件。 */
 const TEST_PATH_RE = /(^|\/)(tests?|__tests__)\//i
 const TEST_FILE_RE = /\.(test|spec)\.[A-Za-z0-9]+$/
-const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || TEST_FILE_RE.test(String(f))
+export const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || TEST_FILE_RE.test(String(f))
 /** 用例声明行（js 系 test/it（含 .each 等链式）/ python test_ 函数）。 */
 const CASE_LINE_RE = /^\s*(?:test|it)(?:\.\w+)*\s*\(|^\s*(?:async\s+)?def\s+test_\w*\s*\(/
 /** 非空断言行（expect( / assert / assert.xxx( / python assert 语句）。 */
