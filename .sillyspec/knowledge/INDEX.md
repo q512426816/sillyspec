@@ -154,3 +154,4 @@
 - auto-claude|claude → [fr/auto-claude.md](fr/auto-claude.md)
 - auto-backend|backend → [fr/auto-backend.md](fr/auto-backend.md)
 - auto-fixtures|fixtures → [fr/auto-fixtures.md](fr/auto-fixtures.md)
+- auto-analysis|analysis → [fr/auto-analysis.md](fr/auto-analysis.md)
