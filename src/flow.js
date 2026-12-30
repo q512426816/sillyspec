@@ -3098,24 +3098,24 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_sel.errors.length > 0) plan0.errors = [..._sel.errors, ...plan0.errors]
     // 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：required 项（ad-hoc/named）等价
     // 测试 runner 命令覆盖 inferred 测试文件时合并/跳过推断项（不可证明等价原样不裁剪）。
-    const { applySameRoundCoverage } = await import('./verify-plan-dedup.js')
-    const _cov = applySameRoundCoverage({ items: plan0.items, inferred })
-    const plan = _cov.changed ? { ...plan0, items: _cov.items, planHash: _cov.planHash, coverage: _cov.decisions } : plan0
-    const inferredEff = _cov.changed ? _cov.inferred : inferred
+    const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const _cov = applySameRoundCoverage({ items: plan0.items, inferred }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const plan = _cov.changed ? { ...plan0, items: _cov.items, planHash: _cov.planHash, coverage: _cov.decisions } : plan0 /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const inferredEff = _cov.changed ? _cov.inferred : inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     // 代码树内容指纹取代 commit 哈希（2026-12-30-verify-plan-dedup-and-reuse FR-04）：amend/merge 仅改提交
     // 元信息时 tree 不变 → 证据不失效；内容真变 tree 必变（fail-closed）。
-    const { computeCodeTreeHash } = await import('./verify-code-identity.js')
-    const head = computeCodeTreeHash({ cwd })
-    const dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
-    const inputManifestSha = await computeInputManifestSha(_changedForPlan)
-    const meta = bindVerifyEvidenceMeta({
-      plan, head, patchSha256: null, dirtyFaceHash,
-      anchorHash: sha256Text(JSON.stringify(st.micro_anchor || {})),
-      checksConfigHash: digestChecksConfig(checksConfig),
-      depsHash: computeDepsFingerprint({ cwd }),
-      inputManifestSha,
-    })
-    return { plan, inferred: inferredEff, checksConfig, adHoc, meta, inputManifestSha, coverage: _cov.changed ? _cov.decisions : [] }
+    const { computeCodeTreeHash } = await import('./verify-code-identity.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const head = computeCodeTreeHash({ cwd }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const inputManifestSha = await computeInputManifestSha(_changedForPlan) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const meta = bindVerifyEvidenceMeta({ /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      plan, head, patchSha256: null, dirtyFaceHash, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      anchorHash: sha256Text(JSON.stringify(st.micro_anchor || {})), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      checksConfigHash: digestChecksConfig(checksConfig), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      depsHash: computeDepsFingerprint({ cwd }), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      inputManifestSha, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    return { plan, inferred: inferredEff, checksConfig, adHoc, meta, inputManifestSha, coverage: _cov.changed ? _cov.decisions : [] } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
   }
   // 统一验证计划 inferred 角色结果 → gate 预计算注入（P0-3 / task-02 返修）：合入 named/ad-hoc
   // shell 的 inferred test/lint 命令已由计划执行（或确实 skipped），gate 侧不得重跑同命令；
@@ -3646,22 +3646,22 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _meta = await computeMicroMetaNow()
       const _testStrategy = readTestStrategyFromLocal(specBase, cwd)
       const _plan = _meta.plan
-      if (Array.isArray(_meta.coverage) && _meta.coverage.length > 0) {
-        for (const _d of _meta.coverage) {
-          if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`)
-          else if (_d.action === 'covered-merged') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，剩余 ${_d.mergedFiles ? _d.mergedFiles.length : 0} 文件并入其命令一次执行`)
-        }
-      }
+      if (Array.isArray(_meta.coverage) && _meta.coverage.length > 0) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        for (const _d of _meta.coverage) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          else if (_d.action === 'covered-merged') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，剩余 ${_d.mergedFiles ? _d.mergedFiles.length : 0} 文件并入其命令一次执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 失败轮次 / 中断残留的 verify_plan 按项复用（2026-12-30-verify-plan-dedup-and-reuse FR-03）：
       // 已通过且五条件全满足者 reused:true 不重跑，只重跑失败项与失效项（fail-closed）。
-      if (!_pendingReuse && st.verify_plan) {
-        try {
-          const { planVerifyReuse } = await import('./verify-reuse.js')
-          _pendingReuse = planVerifyReuse({ priorVerifyPlan: st.verify_plan, expectedPlan: _plan, metaNow: _meta.meta })
-          const _rpNames = _pendingReuse.decisions.filter((d) => d.reused).map((d) => d.name)
-          const _rrNames = _pendingReuse.decisions.filter((d) => !d.reused).map((d) => d.name)
-          console.log(`♻️ 按项复用既有验证证据（上次失败轮/残留）：可复用 ${_rpNames.length}/${_pendingReuse.decisions.length}${_rpNames.length ? `（${_rpNames.join('、')}）` : ''}；重跑 ${_rrNames.length}${_rrNames.length ? `（${_rrNames.join('、')}）` : ''}`)
-        } catch { _pendingReuse = null }
+      if (!_pendingReuse && st.verify_plan) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        try { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          const { planVerifyReuse } = await import('./verify-reuse.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          _pendingReuse = planVerifyReuse({ priorVerifyPlan: st.verify_plan, expectedPlan: _plan, metaNow: _meta.meta }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          const _rpNames = _pendingReuse.decisions.filter((d) => d.reused).map((d) => d.name) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          const _rrNames = _pendingReuse.decisions.filter((d) => !d.reused).map((d) => d.name) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          console.log(`♻️ 按项复用既有验证证据（上次失败轮/残留）：可复用 ${_rpNames.length}/${_pendingReuse.decisions.length}${_rpNames.length ? `（${_rpNames.join('、')}）` : ''}；重跑 ${_rrNames.length}${_rrNames.length ? `（${_rrNames.join('、')}）` : ''}`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        } catch { _pendingReuse = null } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       }
       // 强制验证不静默降级（FR-03）：--check 未知名（start 时未解析到命令）或 named / ad-hoc 不可解析 → 阻断。
       // 2026-12-24-micro-agent-experience：阻断提示带完整可执行命令（复制即用，AI 不必读源码找参数）。
@@ -3835,12 +3835,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
       // 失败轮也落盘 verify_plan 证据（2026-12-30-verify-plan-dedup-and-reuse FR-03）：不置 ledger=done、
       // 不翻格（failed 项使 evaluateVerifyEvidence ok=false）；重入经 planVerifyReuse 只重跑失败/失效项。
-      const _failedPlanRec = { items: _evidence, meta: _meta.meta, sufficiency: 'insufficient', expected_items: projectVerifyPlanItems(_meta.plan) }
-      const _persistFailedPlan = () => { try { writeFlowState(changeDir, { verify_plan: _failedPlanRec }) } catch { /* 留痕 best-effort */ } }
+      const _failedPlanRec = { items: _evidence, meta: _meta.meta, sufficiency: 'insufficient', expected_items: projectVerifyPlanItems(_meta.plan) } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const _persistFailedPlan = () => { try { writeFlowState(changeDir, { verify_plan: _failedPlanRec }) } catch { /* 留痕 best-effort */ } } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       const _failedRequired = _evidence.filter((e) => e.required === true && e.status !== 'executed')
       if (_failedRequired.length > 0) {
         console.error(`❌ micro 验证失败（显式验证项非零 / 不可执行）——阻断收口：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`)
-        _persistFailedPlan()
+        _persistFailedPlan() /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         await reportVerifyFailure({
           evidenceList: _failedRequired, gateObj: _gate,
           reasonCode: _reasonCodeFor(_failedRequired.map((e) => e.name)),
@@ -3860,7 +3860,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           _failedNames.push(`门禁 FAIL：${_gf}`)
         }
         console.error(`❌ micro 验证失败（统一验证计划非全绿——任一验证项失败即阻断收口）：${_failedNames.join('、')}`)
-        _persistFailedPlan()
+        _persistFailedPlan() /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         await reportVerifyFailure({
           evidenceList: _evidence, gateObj: _gate,
           reasonCode: _reasonCodeFor([..._failedAny.map((e) => e.name), ...((_gate && Array.isArray(_gate.failed)) ? _gate.failed : [])]),
@@ -3875,7 +3875,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         console.error(`❌ 验证不充分（micro）：${_suf.reason || '无 executed 且 exit 0 的验证项'}——补充显式验证项后重跑（无需重新立项）：`)
         console.error(`   sillyspec flow done --change ${change} --verify "<实际验证命令>"`)
         console.error('   （--verify 可多次；或 --check <local.yaml checks 项名>）')
-        _persistFailedPlan()
+        _persistFailedPlan() /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         reportMidFail('ledger')
         process.exit(1)
       }
@@ -4285,44 +4285,44 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：非升档分支同口径接线
       // （升档分支经 computeMicroMetaNow 已带 coverage）。
       if (!_escMode) {
-        const { applySameRoundCoverage } = await import('./verify-plan-dedup.js')
-        const _cov3 = applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries })
-        if (_cov3.changed) {
-          _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash, coverage: _cov3.decisions }
-          _inferredEntries = _cov3.inferred
-          for (const _d of _cov3.decisions) {
-            if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`)
-            else if (_d.action === 'covered-merged') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，剩余 ${_d.mergedFiles ? _d.mergedFiles.length : 0} 文件并入其命令一次执行`)
-          }
-        }
-      }
+        const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        const _cov3 = applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        if (_cov3.changed) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash, coverage: _cov3.decisions } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          _inferredEntries = _cov3.inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          for (const _d of _cov3.decisions) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+            if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+            else if (_d.action === 'covered-merged') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，剩余 ${_d.mergedFiles ? _d.mergedFiles.length : 0} 文件并入其命令一次执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 证据 meta 先于执行计算（2026-12-30-verify-plan-dedup-and-reuse FR-03/FR-04）：head 取代码树
       // 内容指纹（tree）；非升档 v3 的 anchorHash 取设计语义锚（审批记账字段不失效）且补 depsHash
       // （此前 v3 缺 depsHash 使 depsUnchanged 恒 false、复用不可能成立）。
-      const { computeCodeTreeHash, semanticAnchorHash } = await import('./verify-code-identity.js')
-      const _headNow = computeCodeTreeHash({ cwd })
-      const _dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
-      const _anchorHash = _escMode
-        ? sha256Text(JSON.stringify(st.micro_anchor || {}))
-        : semanticAnchorHash(st.spec_baseline)
-      const _inputManifestSha = await computeInputManifestSha(changedFiles)
-      const _meta = bindVerifyEvidenceMeta({
-        plan: _plan, head: _headNow, patchSha256: null, dirtyFaceHash: _dirtyFaceHash, anchorHash: _anchorHash,
-        checksConfigHash: digestChecksConfig(checksConfig),
-        depsHash: computeDepsFingerprint({ cwd }),
-        inputManifestSha: _inputManifestSha,
-      })
+      const { computeCodeTreeHash, semanticAnchorHash } = await import('./verify-code-identity.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const _headNow = computeCodeTreeHash({ cwd }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const _dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const _anchorHash = _escMode /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        ? sha256Text(JSON.stringify(st.micro_anchor || {})) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        : semanticAnchorHash(st.spec_baseline) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const _inputManifestSha = await computeInputManifestSha(changedFiles) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const _meta = bindVerifyEvidenceMeta({ /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        plan: _plan, head: _headNow, patchSha256: null, dirtyFaceHash: _dirtyFaceHash, anchorHash: _anchorHash, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        checksConfigHash: digestChecksConfig(checksConfig), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        depsHash: computeDepsFingerprint({ cwd }), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        inputManifestSha: _inputManifestSha, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 按项复用（FR-03）：升档前证据（_escalatedReuse）优先；其余 v3 重入（失败轮/中断残留 verify_plan）
       // 同口径五条件判定（planVerifyReuse fail-closed：仅已通过且五条件全满足项 reused:true）。
-      let _v3Reuse = _escalatedReuse
-      if (!_v3Reuse && st.verify_plan) {
-        try {
-          const { planVerifyReuse } = await import('./verify-reuse.js')
-          _v3Reuse = planVerifyReuse({ priorVerifyPlan: st.verify_plan, expectedPlan: _plan, metaNow: _meta })
-          const _r3n = _v3Reuse.decisions.filter((d) => d.reused).map((d) => d.name)
-          const _r3r = _v3Reuse.decisions.filter((d) => !d.reused).map((d) => d.name)
-          console.log(`♻️ 按项复用既有验证证据（v3 通道）：可复用 ${_r3n.length}/${_v3Reuse.decisions.length}${_r3n.length ? `（${_r3n.join('、')}）` : ''}；重跑 ${_r3r.length}${_r3r.length ? `（${_r3r.join('、')}）` : ''}`)
-        } catch { _v3Reuse = null }
+      let _v3Reuse = _escalatedReuse /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      if (!_v3Reuse && st.verify_plan) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        try { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          const { planVerifyReuse } = await import('./verify-reuse.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          _v3Reuse = planVerifyReuse({ priorVerifyPlan: st.verify_plan, expectedPlan: _plan, metaNow: _meta }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          const _r3n = _v3Reuse.decisions.filter((d) => d.reused).map((d) => d.name) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          const _r3r = _v3Reuse.decisions.filter((d) => !d.reused).map((d) => d.name) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          console.log(`♻️ 按项复用既有验证证据（v3 通道）：可复用 ${_r3n.length}/${_v3Reuse.decisions.length}${_r3n.length ? `（${_r3n.join('、')}）` : ''}；重跑 ${_r3r.length}${_r3r.length ? `（${_r3r.join('、')}）` : ''}`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        } catch { _v3Reuse = null } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       }
       const _runner = verifyPlanRunnerAdapter({
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
@@ -4332,7 +4332,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       })
       const _evidence = await runVerifyPlan(_plan, {
         cwd, changeName: change, runner: _runner,
-        ...(_v3Reuse && _v3Reuse.reusable && Object.keys(_v3Reuse.reusable).length > 0 ? { reusableEvidence: _v3Reuse.reusable } : {}),
+        ...(_v3Reuse && _v3Reuse.reusable && Object.keys(_v3Reuse.reusable).length > 0 ? { reusableEvidence: _v3Reuse.reusable } : {}), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       })
       const _escReusedCount = _evidence.filter((e) => e && e.reused === true).length
       if (_escReusedCount > 0) console.log(`♻️ 本轮按项复用既有验证证据 ${_escReusedCount} 项（五条件满足，仅重跑受影响项）`)

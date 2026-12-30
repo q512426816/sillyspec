@@ -55,7 +55,7 @@ import { writeAtomicSync } from './fs-atomic.js'
 import { parseTargetFiles, parseRepo, parseRepoRegistry } from './stages/plan-postcheck.js'
 import { crossWorktreePath } from './worktree-cross.js'
 import { buildVerifyFailureDiagnosis } from './verify-diagnosis.js'
-import { consumePrecheckEvidence } from './verify-precheck.js'
+import { consumePrecheckEvidence } from './verify-precheck.js' /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
 
 // 测试命令最长执行时间；超时视为失败（防止 CLI 被挂起的测试卡死）
 // 单位统一（坑 active-pitfalls SILLYSPEC_TEST_TIMEOUT_MS 单位二义，2026-10-10 实证）：
@@ -284,26 +284,26 @@ export function runVerifyLintCheck({ cwd, specBase, timeoutMs } = {}) {
   // 同轮嵌套验证外供证据（2026-12-30-verify-plan-dedup-and-reuse FR-02）：动态子集测试内已真实
   // 运行过同一 lint 命令（如 lint-parallel.test.mjs L2）时，同轮同命令同 cwd 的外供证据一次性
   // 复用（fail-closed：命令/cwd 不等、过期、失败、损坏、缺失一律 miss 走原路真跑）。
-  try {
-    const pre = consumePrecheckEvidence({ specBase, name: 'lint', command, cwd })
-    if (pre && pre.hit && pre.evidence) {
-      const ev = pre.evidence
-      const out = String(ev.stdoutTail || '')
-      const reusedTail = out.length > OUTPUT_TAIL_CHARS ? '…' + out.slice(-OUTPUT_TAIL_CHARS) : out
-      const reusedTally = recordVerifyLintTally({ specBase, result: { status: 'passed', reason: null } })
-      return {
-        status: 'passed',
-        command,
-        exitCode: 0,
-        durationMs: typeof ev.durationMs === 'number' ? ev.durationMs : null,
-        outputTail: reusedTail,
-        reason: null,
-        tally: reusedTally,
-        failureFiles: [],
-        reusedFrom: 'precheck',
-      }
-    }
-  } catch { /* 预检消费异常 → 走原路真跑（fail-closed） */ }
+  try { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const pre = consumePrecheckEvidence({ specBase, name: 'lint', command, cwd }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    if (pre && pre.hit && pre.evidence) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const ev = pre.evidence /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const out = String(ev.stdoutTail || '') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const reusedTail = out.length > OUTPUT_TAIL_CHARS ? '…' + out.slice(-OUTPUT_TAIL_CHARS) : out /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      const reusedTally = recordVerifyLintTally({ specBase, result: { status: 'passed', reason: null } }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      return { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        status: 'passed', /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        command, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        exitCode: 0, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        durationMs: typeof ev.durationMs === 'number' ? ev.durationMs : null, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        outputTail: reusedTail, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        reason: null, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        tally: reusedTally, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        failureFiles: [], /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        reusedFrom: 'precheck', /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+      } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+  } catch { /* 预检消费异常 → 走原路真跑（fail-closed） */ } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
 
   // timeoutMs（2026-09-12 驾驭第十七批 dogfood）：门禁快照内 node_modules 经 junction I/O 较慢，
   // 3min 默认预算实测被超时杀（180.1s 假败）——快照路径显式传 5min；优先级 显式参 >
