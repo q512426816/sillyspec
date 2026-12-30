@@ -150,7 +150,7 @@ const SCOPE_CORE_L1 = '交付范围完整性：对照上方「用户原始需求
 const SCOPE_MASTER_L1 = ' MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；'
 const SCOPE_DEFER_L1 = ' 同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）缺则标 gap。'
 
-const SPLIT_SIGNAL_RE = /拆分|MASTER|master\.md|split-child|子包|delivery-proposal|独立(?:交付|验收)/i
+const SPLIT_SIGNAL_RE = /拆分|MASTER|master\.md|split-child|子包|delivery-proposal|独立(?:交付|验收|目标)|多(?:个)?独立|多目标/i
 const DEFER_SIGNAL_RE = /延期|延后|deferred|cancelled|architecture[\s_-]*assessment|masterAlternative/i
 
 /**
