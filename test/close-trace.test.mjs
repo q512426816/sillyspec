@@ -110,7 +110,57 @@ test('env 已带 GIT_TRACE2_EVENT（嵌套场景）仍用自身 trace 路径并�
     assert.equal(rec.git.available, true, 'env 已带 GIT_TRACE2_EVENT 仍应聚合本进程 git trace')
     assert.ok((rec.git.bySubcommand['rev-parse']?.count || 0) >= 1)
     assert.equal(env.GIT_TRACE2_EVENT, inheritedTrace, 'finish 后还原 env 原值')
+    const inherited = readFileSync(inheritedTrace, 'utf8').split(/\r?\n/)
+    assert.ok(inherited.some((l) => l.includes('"event":"start"')), '外部 trace 原路径收到追加的本进程 start 事件')
+    assert.ok(inherited.some((l) => l.includes('"event":"cmd_name"') && l.includes('rev-parse')), '外部 trace 收到本进程 rev-parse 事件')
   } finally { rmSync(rt, { recursive: true, force: true }) }
+})
+
+test('外部 GIT_TRACE2_EVENT 路径收到本进程追加的 trace2 事件', () => {
+  const rt = mkdtempSync(join(tmpdir(), 'ctl5-'))
+  try {
+    const externalTrace = join(rt, 'external-trace2.jsonl')
+    // 外部调用方（如 M 四项度量）先用自己的 trace 文件跑一次 git，已有旧事件
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: join(ROOT, '..'), env: { ...process.env, GIT_TRACE2_EVENT: externalTrace }, stdio: 'ignore' })
+    const startsBefore = readFileSync(externalTrace, 'utf8').split(/\r?\n/).filter((l) => l.includes('"event":"start"')).length
+
+    const env = { ...process.env, GIT_TRACE2_EVENT: externalTrace }
+    const t = startCloseTrace({ runtimeRoot: rt, change: 'c-ext', entry: 'flow done', env })
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: join(ROOT, '..'), env, stdio: 'ignore' })
+    t.mark('git')
+    t.finish({ archived: false, outcome: 'completed', exitCode: 0 })
+
+    const rec = readLines(join(rt, 'temp', CLOSE_TRACE_FILENAME))[0]
+    assert.equal(rec.git.available, true, '本进程自身聚合不受外部 env 影响')
+    assert.ok((rec.git.bySubcommand['rev-parse']?.count || 0) >= 1)
+    assert.equal(env.GIT_TRACE2_EVENT, externalTrace, 'finish 后 env 还原为外部原路径')
+    const startsAfter = readFileSync(externalTrace, 'utf8').split(/\r?\n/).filter((l) => l.includes('"event":"start"')).length
+    assert.ok(startsAfter > startsBefore, `外部 trace 追加了本进程 start 事件（before=${startsBefore}, after=${startsAfter}）`)
+  } finally { rmSync(rt, { recursive: true, force: true }) }
+})
+
+test('外部 GIT_TRACE2_EVENT 数字/布尔特殊值不做路径追加且 env 还原', () => {
+  const rt = mkdtempSync(join(tmpdir(), 'ctl6-'))
+  const prevCwd = process.cwd()
+  try {
+    process.chdir(rt) // 若误把特殊值当路径，appendFileSync 会在 rt 下建同名文件便于检出
+    for (const special of ['1', 'true', '0', 'false']) {
+      const env = { ...process.env, GIT_TRACE2_EVENT: special }
+      const t = startCloseTrace({ runtimeRoot: rt, change: 'c-special', entry: 'flow done', env })
+      execFileSync('git', ['rev-parse', 'HEAD'], { cwd: join(ROOT, '..'), env, stdio: 'ignore' })
+      t.mark('git')
+      t.finish({ archived: false, outcome: 'completed', exitCode: 0 })
+      assert.equal(env.GIT_TRACE2_EVENT, special, `特殊值 ${special} finish 后 env 还原`)
+    }
+    for (const special of ['1', 'true', '0', 'false']) {
+      assert.equal(existsSync(join(rt, special)), false, `不得创建以特殊值 ${special} 命名的文件`)
+    }
+    const rec = readLines(join(rt, 'temp', CLOSE_TRACE_FILENAME)).at(-1)
+    assert.equal(rec.git.available, true, '特殊值场景自身聚合仍可用')
+  } finally {
+    process.chdir(prevCwd)
+    rmSync(rt, { recursive: true, force: true })
+  }
 })
 
 test('close-trace 退出中断（process.exit）也留下部分记录', () => {
