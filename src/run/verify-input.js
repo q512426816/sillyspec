@@ -25,6 +25,10 @@ import {
   parseGateSnapshotCommands, runGateSnapshotCommands, resolvePinnedCacheLinks,
 } from './gate-snapshot.js'
 import { registerGateSnapshot, unregisterGateSnapshot } from './gate-snapshot-ledger.js'
+import {
+  linkFarmCacheEnabled, computeLinkFarmCacheKey, lookupLinkFarmCache, makeLinkFarmBuildDir,
+  commitLinkFarmCache, pruneStaleLinkFarmCache,
+} from './link-farm-cache.js'
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 function git(cwd, args, opts = {}) {
@@ -92,8 +96,63 @@ export function detectDependencyLayout(cwd) {
   return { kind, envDirs }
 }
 
-/** 依赖供给：flat/venv → 整体 junction；symlink-store → link-farm（实体目录 + 逐项指向 realpath）。 */
-function materializeEnvironmentDirs({ cwd, snapshotRoot, layout }) {
+/** symlink-store 逐条 link-farm 构建（原现场路径；target 为实体目录，条目 junction 到 realpath/源目录）。 */
+function buildLinkFarmEntries({ src, target }) {
+  const failures = []
+  for (const name of readdirSync(src)) {
+    const s = join(src, name)
+    const t = join(target, name)
+    try {
+      const st = lstatSync(s)
+      if (st.isSymbolicLink()) {
+        const real = realpathSync(s)
+        let realStat = null
+        try { realStat = statSync(real) } catch { realStat = null }
+        if (realStat && realStat.isDirectory()) symlinkSync(real, t, 'junction')
+        else copyFileSync(s, t)
+      } else if (st.isDirectory()) {
+        symlinkSync(s, t, 'junction')
+      } else {
+        copyFileSync(s, t)
+      }
+    } catch (e) {
+      failures.push(`${name}: ${e && e.message ? e.message : e}`)
+    }
+  }
+  return failures
+}
+
+/**
+ * link-farm 缓存路径（2026-12-30-closeout-verify-cost FR-01）：命中 → 对缓存目录整体 junction 一次复用；
+ * miss → 在缓存根临时目录现场构建后原子落位并 junction；任一环节失败返回 { used:false } 由调用方走
+ * 原地逐条现场构建（缓存 fail-open，fail-closed 语义不变）。
+ * @returns {{ used:boolean, hit?:boolean }}
+ */
+function tryCachedLinkFarm({ cwd, envRel, src, dst, runtimeRoot }) {
+  try {
+    if (!linkFarmCacheEnabled()) return { used: false }
+    const key = computeLinkFarmCacheKey({ cwd, envRel, layoutKind: 'symlink-store' })
+    const look = lookupLinkFarmCache({ runtimeRoot, key, srcDir: src })
+    if (look.hit) {
+      try { symlinkSync(look.dir, dst, 'junction'); return { used: true, hit: true } } catch { /* 落回现场路径 */ }
+    }
+    try { pruneStaleLinkFarmCache({ runtimeRoot, currentKey: key }) } catch { /* 清理 best-effort */ }
+    const tmpDir = makeLinkFarmBuildDir(runtimeRoot)
+    const failures = buildLinkFarmEntries({ src, target: tmpDir })
+    if (failures.length > 0) {
+      try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* 残端由 TTL 清理 */ }
+      return { used: false, failures }
+    }
+    const commit = commitLinkFarmCache({ runtimeRoot, key, builtDir: tmpDir, entries: readdirSync(src), srcDir: src })
+    if (!commit || !commit.ok || !commit.dir) return { used: false }
+    try { symlinkSync(commit.dir, dst, 'junction'); return { used: true, hit: commit.reused === true } } catch {
+      return { used: false }
+    }
+  } catch { return { used: false } }
+}
+
+/** 依赖供给：flat/venv → 整体 junction；symlink-store → link-farm（缓存复用，miss 逐项指向 realpath）。 */
+function materializeEnvironmentDirs({ cwd, snapshotRoot, layout, runtimeRoot = null, cacheStats = null }) {
   const failures = []
   let linked = 0
   for (const d of layout.envDirs) {
@@ -103,27 +162,15 @@ function materializeEnvironmentDirs({ cwd, snapshotRoot, layout }) {
       if (!existsSync(src)) continue
       mkdirSync(dirname(dst), { recursive: true })
       if (d.kind === 'symlink-store') {
-        mkdirSync(dst, { recursive: true })
-        for (const name of readdirSync(src)) {
-          const s = join(src, name)
-          const t = join(dst, name)
-          try {
-            const st = lstatSync(s)
-            if (st.isSymbolicLink()) {
-              const real = realpathSync(s)
-              let realStat = null
-              try { realStat = statSync(real) } catch { realStat = null }
-              if (realStat && realStat.isDirectory()) symlinkSync(real, t, 'junction')
-              else copyFileSync(s, t)
-            } else if (st.isDirectory()) {
-              symlinkSync(s, t, 'junction')
-            } else {
-              copyFileSync(s, t)
-            }
-          } catch (e) {
-            failures.push(`${d.rel}/${name}: ${e && e.message ? e.message : e}`)
-          }
+        const cached = tryCachedLinkFarm({ cwd, envRel: d.rel, src, dst, runtimeRoot })
+        if (cached.used) {
+          if (cacheStats) { if (cached.hit) cacheStats.hits = (cacheStats.hits || 0) + 1; else cacheStats.misses = (cacheStats.misses || 0) + 1 }
+          linked++
+          continue
         }
+        if (cacheStats) cacheStats.misses = (cacheStats.misses || 0) + 1
+        mkdirSync(dst, { recursive: true })
+        for (const f of buildLinkFarmEntries({ src, target: dst })) failures.push(`${d.rel}/${f}`)
       } else {
         symlinkSync(src, dst, 'junction')
       }
@@ -537,6 +584,7 @@ export function createVerificationInput({
   }
   let snapshotRoot = null
   let registered = false
+  const buildStartAt = Date.now()
   try {
     if (!baselineCommit || !/^[0-9a-f]{7,40}$/i.test(String(baselineCommit))) return fail(`基线 commit 不可用（${baselineCommit || '空'}）`)
     const revRes = safeGit(cwd, ['rev-parse', `${baselineCommit}^{commit}`])
@@ -698,8 +746,9 @@ export function createVerificationInput({
     // 依赖供给 + 解析冒烟（真实布局）
     const layout = detectDependencyLayout(cwd)
     if (layout.kind === 'unreadable') return fail('依赖目录不可读（环境目录存在但无法扫描）')
+    const linkFarmCacheStats = { hits: 0, misses: 0 }
     if (layout.kind !== 'none') {
-      const mat = materializeEnvironmentDirs({ cwd, snapshotRoot, layout })
+      const mat = materializeEnvironmentDirs({ cwd, snapshotRoot, layout, runtimeRoot, cacheStats: linkFarmCacheStats })
       if (mat.failures.length > 0) return fail([`依赖目录链接失败 ${mat.failures.length} 项：${mat.failures.slice(0, 3).join('；')}`])
     }
     // 依赖解析冒烟：即使未发现环境目录也执行（package.json 声明了依赖但依赖缺失 = 环境异常 D）
@@ -784,6 +833,8 @@ export function createVerificationInput({
       unseparableFiles, manifestSha, snapshotMode, inputManifest, layout: layout.kind, changeName,
       overlaid: ownFiles.length, sourceRoot: null, carriedFiles: [], carried: 0,
       dependencyClosure: { copied: depClosure.copied.map((x) => x.path), checked: depClosure.checked },
+      linkFarmCache: linkFarmCacheStats,
+      buildMs: Date.now() - buildStartAt,
     }
   } catch (e) {
     if (snapshotRoot && existsSync(snapshotRoot)) {

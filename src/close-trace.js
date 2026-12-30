@@ -24,6 +24,31 @@ import { tmpdir } from 'node:os'
 export const CLOSE_TRACE_FILENAME = 'flow-done-trace.jsonl'
 const CLOSE_TRACE_VERSION = 1
 
+// ── 验证链分段计时/缓存事件模块级上报队列（2026-12-30-closeout-verify-cost FR-04）──
+// quick-audit 的 gate 执行在 flow.js 的 close-trace 生命周期内但跨模块层——为避免改 flow.js
+// 接线，用模块级 pending 队列：gate 侧 noteVerifyTiming/noteVerifyCache 入队，startCloseTrace
+// 的 flush 时把队列收编进 waits/caches 后清空。无活跃 trace 时队列只做上限裁剪（fail-open）。
+const _pendingVerifyTimings = []
+const _pendingVerifyCaches = []
+const PENDING_VERIFY_LIMIT = 200
+
+/** 上报验证分段耗时（入队；startCloseTrace flush 时收编）。fail-open，不抛错。 */
+export function noteVerifyTiming(name, durMs) {
+  try {
+    if (typeof durMs !== 'number' || !isFinite(durMs)) return
+    if (_pendingVerifyTimings.length >= PENDING_VERIFY_LIMIT) _pendingVerifyTimings.shift()
+    _pendingVerifyTimings.push({ name: String(name || 'verify'), durMs: round1(durMs) })
+  } catch { /* fail-open */ }
+}
+
+/** 上报验证缓存事件（name/status/reason，如 linkFarmCache hit/miss、baselineControlCache hit/miss）。 */
+export function noteVerifyCache(name, status, reason = null) {
+  try {
+    if (_pendingVerifyCaches.length >= PENDING_VERIFY_LIMIT) _pendingVerifyCaches.shift()
+    _pendingVerifyCaches.push({ name: String(name || 'verify'), status: String(status || 'unknown'), ...(reason ? { reason: String(reason) } : {}) })
+  } catch { /* fail-open */ }
+}
+
 function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10
 }
@@ -157,6 +182,11 @@ export function startCloseTrace({ runtimeRoot, change, entry = 'flow done', env 
   const flush = (extra = {}) => {
     if (record) return record
     try {
+      // 验证链分段计时/缓存事件收编（2026-12-30-closeout-verify-cost FR-04）：gate 侧上报队列并入
+      try {
+        while (_pendingVerifyTimings.length > 0) waits.push(_pendingVerifyTimings.shift())
+        while (_pendingVerifyCaches.length > 0) caches.push(_pendingVerifyCaches.shift())
+      } catch { /* fail-open */ }
       const now = elapsed()
       if (now > prevMs) phases.push({ name: 'tail', startMs: round1(prevMs), endMs: round1(now), durMs: round1(now - prevMs) })
       const nestedMs = phases.reduce((s, p) => s + (Number(p.durMs) || 0), 0)

@@ -343,6 +343,64 @@ export function classifyVerifyFailure(input = {}) {
   return makeResult(verdict, verdict === 'B' || verdict === 'C', reason, evidence, extra)
 }
 
+/**
+ * 分 kind 归属结果合并为单一 attribution（2026-12-30-closeout-verify-cost FR-02）：
+ * lint 先行 fail-fast 后 lint/test 各自判定——失败签名空间按 kind 前缀天然不交（lint `file :: msg`、
+ * test `test:name`），合并规则与原「一次全量对照」等价：
+ *   - 任一 kind 不允许（A/D/E/F）→ 整体不允许，verdict 取不允许者（多者按 D>E>F>A 严重度）；
+ *   - 全部允许 → verdict 取非 passed 者（B/C），皆 passed 则 passed。
+ * @param {Record<string, object|null>} byKind 如 { lint: attribution, test: attribution }
+ * @returns {object|null} 合并后的 attribution（evidence.byKind 保留各 kind 明细）
+ */
+export function mergeKindAttributions(byKind) {
+  const entries = Object.entries(byKind || {}).filter(([k, a]) => k && a && typeof a === 'object' && a.verdict)
+  if (entries.length === 0) return null
+  const byKindSummary = {}
+  for (const [k, a] of entries) {
+    byKindSummary[k] = { verdict: a.verdict, allowed: a.allowed === true, reason: a.reason || '' }
+  }
+  if (entries.length === 1) {
+    const [, only] = entries[0]
+    return { ...only, evidence: { ...(only.evidence || {}), byKind: byKindSummary } }
+  }
+  const SEVERITY = { D: 0, E: 1, F: 2, A: 3 }
+  const disallowed = entries.filter(([, a]) => a.allowed !== true)
+  const chosenEntry = disallowed.length > 0
+    ? disallowed.slice().sort((x, y) => (SEVERITY[x[1].verdict] ?? 9) - (SEVERITY[y[1].verdict] ?? 9))[0]
+    : (entries.find(([, a]) => a.verdict !== 'passed') || entries[0])
+  const chosen = chosenEntry[1]
+  const mergeSigBlock = (field) => {
+    const blocks = entries.map(([, a]) => a.evidence && a.evidence[field]).filter(Boolean)
+    if (blocks.length === 0) return null
+    const sigs = [...new Set(blocks.flatMap((b) => (Array.isArray(b.signatures) ? b.signatures : [])))]
+    const status = blocks.some((b) => b.status === 'failed') ? 'failed'
+      : blocks.every((b) => b.status === 'passed') ? 'passed'
+        : (blocks.find((b) => b.status && b.status !== 'passed') || {}).status || 'unavailable'
+    const reason = blocks.map((b) => b.reason).filter(Boolean).join('；')
+    return {
+      status, signatures: sigs,
+      parseable: blocks.every((b) => b.parseable !== false) && (status !== 'failed' || sigs.length > 0),
+      ...(reason ? { reason } : {}),
+    }
+  }
+  const evidence = {
+    ...(chosen.evidence || {}),
+    isolated: mergeSigBlock('isolated'),
+    baseline: mergeSigBlock('baseline'),
+    main: mergeSigBlock('main'),
+    revertOwn: mergeSigBlock('revertOwn'),
+    byKind: byKindSummary,
+  }
+  const merged = { ...chosen, evidence, mergedFrom: entries.map(([k]) => k) }
+  if (disallowed.length > 1) {
+    merged.reason = disallowed.map(([k, a]) => `[${k}] ${a.reason || a.verdict}`).join('；')
+  } else if (disallowed.length === 0) {
+    merged.reason = entries.filter(([, a]) => a.verdict !== 'passed')
+      .map(([k, a]) => `[${k}] ${a.reason || a.verdict}`).join('；') || chosen.reason
+  }
+  return merged
+}
+
 const RECOVERY_HINT = {
   A: '修复本变更代码/测试后重跑同一条 flow done 命令；不得修改他侧文件或白名单解阻',
   B: '基线存量失败（对照证明未新增/扩大）——按既有治理规则放行；建议另立变更清偿或登记 known_failures，勿在本变更顺手改他侧规则',
@@ -461,6 +519,7 @@ export default {
   extractFailureSignatures,
   compareFailureSets,
   classifyVerifyFailure,
+  mergeKindAttributions,
   formatAttributionLines,
   persistAttribution,
   readLatestAttribution,

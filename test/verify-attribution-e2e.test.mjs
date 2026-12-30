@@ -526,3 +526,31 @@ test('e2e P2 场景回归：他侧 untracked 测试混入 changedFiles 不被选
     cleanupRepo(repo.root)
   }
 })
+
+test('FR-02 lint 先行 fail-fast：lint 判 A 短路不执行 test 与基线 test 对照', async () => {
+  const repo = makeGateRepo({
+    baseline: {
+      'src/base.js': 'export const base = 1\n',
+      'test/base.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('base ok', () => assert.equal(1, 1))\n",
+    },
+    testCmd: 'node --test',
+  })
+  try {
+    write(repo.root, 'src/own.js', 'export const own = 1 // DEADMARK\n')
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own.js'], changeName: 'chg-failfast', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate.action, 'fail', '门强度不降低：lint 判 A 仍阻断')
+    assert.equal(gate.attribution.verdict, 'A')
+    assert.equal(gate.attribution.allowed, false)
+    assert.ok((gate.failed || []).includes('lint'))
+    assert.equal(gate.test, null, 'lint 判 A 短路：test 不得执行（test 结果为 null）')
+    assert.equal(gate.timing.testMs, null, '短路时 test 耗时无值')
+    assert.equal(typeof gate.timing.lintMs, 'number')
+    assert.ok(typeof gate.timing.baselineControlMs === 'number' && gate.timing.baselineControlMs >= 0, 'lint-only 基线对照已执行并计时')
+    assert.ok((gate.attribution.addedSignatures || []).some((s) => s.includes('src/own.js')))
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})

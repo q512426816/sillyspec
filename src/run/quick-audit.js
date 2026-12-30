@@ -543,6 +543,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   let fingerprintFailure = null
   let fpLiveBefore = null
   let liveOwnFiles = []
+  const snapshotBuildStart = Date.now()
   if (files.length > 0 && !process.env.SILLYSPEC_QUICK_GATE_SNAPSHOT_OFF) {
     if (verifyInput && verifyInput.baselineCommit) {
       // P0-4：基线 + 本变更交付隔离验证输入（而非 HEAD 快照——HEAD 可能已混入并行会话提交）
@@ -564,7 +565,16 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
             unseparableFiles: vi.unseparableFiles || [], layout: vi.layout || 'none',
             snapshotMode: vi.snapshotMode || null, inputManifest: vi.inputManifest || null,
             skippedForeignFiles: vi.skippedForeignFiles || [],
+            linkFarmCache: vi.linkFarmCache || null,
           }
+          // link-farm 缓存命中/未命中事件上报 close-trace（FR-04；fail-open）
+          try {
+            const lf = vi.linkFarmCache
+            if (lf) {
+              const { noteVerifyCache } = await import('../close-trace.js')
+              noteVerifyCache('linkFarmCache', (lf.hits || 0) > 0 ? 'hit' : 'miss', `hits=${lf.hits || 0} misses=${lf.misses || 0}`)
+            }
+          } catch { /* fail-open */ }
           // 选测/face 同源于快照 own 面（vi.files 为空时回退原 files 兼容）
           if (Array.isArray(vi.files)) gateFaceFiles = vi.files.length > 0 ? vi.files : files
           if (Array.isArray(vi.skippedForeignFiles) && vi.skippedForeignFiles.length > 0) {
@@ -612,6 +622,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
     }
     }
   }
+  const snapshotBuildMs = Date.now() - snapshotBuildStart
   // 验证输入指纹（P0-4 FR-03）：验证开始前记录实际参与验证的输入指纹；结束后重算比对
   // 隔离基线取实际生效基线（own 提交父提交等，见 verify-input 可信隔离基线）；回退时用 flow 基线。
   const effectiveBaseline = (isolationInfo && isolationInfo.baselineCommit) || (verifyInput && verifyInput.baselineCommit) || null
@@ -669,9 +680,15 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
     // 注入真实结果——避免合入 named/ad-hoc 的同一命令被 gate 重复执行；metrics / 路由等侧门照常实测。
     const _preTest = precomputedRoles && typeof precomputedRoles === 'object' ? precomputedRoles.test : null
     const _preLint = precomputedRoles && typeof precomputedRoles === 'object' ? precomputedRoles.lint : null
-    if (_preTest) {
-      test = normalizePrecomputedRole(_preTest)
-    } else {
+    // 分段计时（2026-12-30-closeout-verify-cost FR-04）：快照构建/test/lint/基线对照/revert-own 耗时
+    const timing = { snapshotBuildMs, testMs: null, lintMs: null, baselineControlMs: null, revertOwnMs: null }
+    if (_preTest) test = normalizePrecomputedRole(_preTest)
+    if (_preLint) lint = normalizePrecomputedRole(_preLint)
+    const hasVerifyInput = !!(verifyInput && verifyInput.baselineCommit)
+
+    /** 执行 test 实测（ledger 咨询/记账 + 快照超时回退主仓；precomputedRoles 分支在外部）。 */
+    const execTest = async () => {
+    const testT0 = Date.now()
     // ── P2 三键账本（D-001@v1，batch3 task-01）：同码同环境免重跑（fail-closed——无记录/
     //    键不等/分量不可得=真跑，行为不变）。quick 会话名 per-change 天然隔离账本文件。──
     let testLedgerReuse = null
@@ -719,10 +736,12 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         })
       } catch { /* 记账异常不影响门禁（下次仍真跑） */ }
     }
+    timing.testMs = Date.now() - testT0
     }
-    if (_preLint) {
-      lint = normalizePrecomputedRole(_preLint)
-    } else {
+
+    /** 执行 lint 实测（快照超时回退主仓；precomputedRoles 分支在外部）。 */
+    const execLint = async () => {
+    const lintT0 = Date.now()
     lint = runVerifyLintCheck({ cwd: gateCwd, specBase: gateSpecBase, timeoutMs: snapshot ? 5 * 60 * 1000 : undefined })
     // 快照 lint 超时回退主仓（2026-09-12 dogfood 两连实证：junction I/O 病态慢，3min/5min 均被
     // 超时杀——主仓 60~110s 正常。按用户建议「自动回退」而非假败/advisory：主仓复跑保硬门，
@@ -731,7 +750,206 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
       console.warn('⚠️ 快照 lint 超时（node_modules junction I/O 慢）→ 主仓复跑 lint（并行噪声可能混入——失败先做归属鉴定）')
       lint = runVerifyLintCheck({ cwd, specBase })
     }
+    timing.lintMs = Date.now() - lintT0
     }
+
+    // 2026-12-30-closeout-verify-cost FR-02/FR-03：verifyInput 归属路径 lint 先行 fail-fast——
+    // 死码/语法/module-map/ESLint 门在 test 前执行；lint 失败先做 lint-only 归属，判 A/D/E/F
+    // （本轮必阻断）即短路 test/基线 test 对照/metrics（不降门强度），判 B/C 放行后 test 照常
+    // 执行并做 test-only 归属，最后 mergeKindAttributions 合并。无 verifyInput 旧路径、
+    // precomputedRoles（统一验证计划已执行）、隔离环境失败/指纹失败路径保持原顺序与语义。
+    const computeAttribution = async ({ pendingKinds = [], testRec = null, lintRec = null } = {}) => {
+      if (!hasVerifyInput) return null
+      let drift = null
+      if (fpBefore) {
+        try {
+          const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
+          const fpAfter = computeVerificationFingerprint({
+            cwd: fingerprintDir, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
+            selection: fpSelection || { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
+          })
+          drift = compareVerificationFingerprints(fpBefore, fpAfter)
+        } catch (e) {
+          drift = { drifted: true, changed: ['指纹复算失败'] }
+        }
+      }
+      if (isolationInfo && fpLiveBefore) {
+        try {
+          const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
+          const fpLiveAfter = computeVerificationFingerprint({ cwd, files: liveOwnFiles, baselineCommit: null, selection: { changeName, files: liveOwnFiles } })
+          const ld = compareVerificationFingerprints(fpLiveBefore, fpLiveAfter)
+          if (ld.drifted && !(drift && drift.drifted)) drift = { drifted: true, changed: ['本变更 own 文件内容（主仓实态）'] }
+        } catch { drift = { drifted: true, changed: ['主仓 own 指纹复算失败'] } }
+      }
+      if (pendingKinds.length === 0 && !(drift && drift.drifted) && !isolationEnvFailure && !fingerprintFailure) return null
+      attributionMod = await import('./verify-attribution.js')
+      const { extractFailureSignatures, classifyVerifyFailure } = attributionMod
+      const lintSigsOf = (rec, root) => {
+        const sigs = Array.isArray(rec && rec.failureSignatures)
+          ? rec.failureSignatures
+          : extractFailureSignatures({ kind: 'lint', output: String((rec && rec.outputTail) || ''), exitCode: (rec && rec.exitCode != null ? rec.exitCode : 1), cwd: root }).signatures
+        return { signatures: sigs, parseable: rec.status === 'passed' ? true : sigs.length > 0, status: rec.status, reason: rec.reason }
+      }
+      const subjectParts = []
+      if (pendingKinds.includes('test') && testRec) subjectParts.push({ kind: 'test', ...testFailureSignatures(testRec, gateCwd, extractFailureSignatures), status: testRec.status, reason: testRec.reason })
+      if (pendingKinds.includes('lint') && lintRec) subjectParts.push({ kind: 'lint', ...lintSigsOf(lintRec, gateCwd) })
+      const subjectInfo = pendingKinds.length === 0
+        ? { status: 'passed', signatures: [], parseable: true }
+        : mergeControlParts(subjectParts)
+      let baselineInfo = null
+      if (pendingKinds.length > 0) {
+        try {
+          const { createVerificationInput } = await import('./verify-input.js')
+          let runtimeRoot = null
+          try { const { resolveRuntimeRoot } = await import('./shared.js'); runtimeRoot = resolveRuntimeRoot(null, specBase) } catch { runtimeRoot = null }
+          // FR-03 基线-only 对照缓存：key = (基线 sha, 对照项, 命令/local.yaml 指纹, 文件面指纹)
+          let baseKey = null
+          try {
+            const bcMod = await import('./baseline-control-cache.js')
+            if (bcMod.baselineControlCacheEnabled()) {
+              baseKey = bcMod.computeBaselineControlKey({
+                baselineCommit: effectiveBaseline || verifyInput.baselineCommit, kinds: pendingKinds,
+                faceFiles: gateFaceFiles, specBase, cwd,
+              })
+              const look = bcMod.readBaselineControlCache({ runtimeRoot, key: baseKey })
+              if (look && look.hit && look.result) {
+                baselineInfo = { ...look.result, baselineCache: 'hit' }
+                timing.baselineControlMs = 0
+              }
+            }
+          } catch { baseKey = null }
+          if (!baselineInfo) {
+            const baseT0 = Date.now()
+            const baseInput = createVerificationInput({
+              cwd, specBase, changeName, baselineCommit: effectiveBaseline || verifyInput.baselineCommit, files: [], ownership: null, runtimeRoot,
+            })
+            if (!baseInput || !baseInput.ok) {
+              baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (baseInput && Array.isArray(baseInput.reasons) ? baseInput.reasons.join('；') : '基线对照快照构建失败') }
+            } else {
+              try {
+                const baseSpec = join(baseInput.snapshotRoot, '.sillyspec')
+                const baseParts = []
+                if (pendingKinds.includes('test')) {
+                  const bt = runVerifyTestCheck({ cwd: baseInput.snapshotRoot, specBase: baseSpec, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles })
+                  baseParts.push({ kind: 'test', ...testFailureSignatures(bt, baseInput.snapshotRoot, extractFailureSignatures), status: bt.status, reason: bt.reason })
+                }
+                if (pendingKinds.includes('lint')) {
+                  const bl = runVerifyLintCheck({ cwd: baseInput.snapshotRoot, specBase: baseSpec })
+                  baseParts.push({ kind: 'lint', ...lintSigsOf(bl, baseInput.snapshotRoot) })
+                }
+                baselineInfo = mergeControlParts(baseParts)
+              } finally {
+                try { baseInput.cleanup() } catch { /* 清理失败留账本 */ }
+              }
+            }
+            timing.baselineControlMs = Date.now() - baseT0
+            // 写缓存：仅结构化可复用结果（passed / failed 且可解析有签名）；unavailable 等不缓存
+            try {
+              if (baseKey && baselineInfo && (baselineInfo.status === 'passed' || (baselineInfo.status === 'failed' && baselineInfo.parseable === true && Array.isArray(baselineInfo.signatures) && baselineInfo.signatures.length > 0))) {
+                const bcMod = await import('./baseline-control-cache.js')
+                bcMod.writeBaselineControlCache({ runtimeRoot, key: baseKey, result: baselineInfo })
+              }
+            } catch { /* 缓存写 fail-open */ }
+            if (baseKey) { try { const { noteVerifyCache } = await import('../close-trace.js'); noteVerifyCache('baselineControlCache', 'miss', String(pendingKinds.join(','))) } catch { /* fail-open */ } }
+          } else {
+            try { const { noteVerifyCache } = await import('../close-trace.js'); noteVerifyCache('baselineControlCache', 'hit', String(pendingKinds.join(','))) } catch { /* fail-open */ }
+          }
+        } catch (e) {
+          baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: `基线对照执行异常：${e && e.message ? e.message : e}` }
+        }
+      }
+      // revert-own 隔离对照（2026-12-30-verify-snapshot-semantics-v2）：仅在隔离模式、基线对照可用且
+      // 原判定将为 A（基线通过；或基线失败且本侧有新增签名）时构建执行——同 HEAD 外部输入下移除本变更
+      // own 交付后重跑失败项，供 classifyVerifyFailure 判 C（对照覆盖全部可定位签名）或维持 A（阻断）。
+      // 不缓存（依赖 own 面逐轮内容）。
+      let revertOwnInfo = null
+      if (pendingKinds.length > 0 && isolationInfo && baselineInfo && baselineInfo.status !== 'unavailable') {
+        const baseSigs = Array.isArray(baselineInfo.signatures) ? baselineInfo.signatures : []
+        const subjSigsNow = Array.isArray(subjectInfo.signatures) ? subjectInfo.signatures : []
+        const wouldBeA = baselineInfo.status === 'passed'
+          || (baselineInfo.status === 'failed' && baselineInfo.parseable !== false && baseSigs.length > 0
+            && subjSigsNow.some((s) => !baseSigs.includes(s)))
+        // C 因果资格要求 subject 全部失败签名为可定位签名（非 test: 仅用例名）——不满足时无需构建
+        // revert-own 对照（classify 也会拒判 C），避免多跑一次全命令。
+        const subjLocatable = subjSigsNow.length > 0 && subjSigsNow.every((s) => !/^test:/.test(String(s)))
+        if (wouldBeA && subjLocatable) {
+          const roT0 = Date.now()
+          try {
+            const { createVerificationInput } = await import('./verify-input.js')
+            let runtimeRoot = null
+            try { const { resolveRuntimeRoot } = await import('./shared.js'); runtimeRoot = resolveRuntimeRoot(null, specBase) } catch { runtimeRoot = null }
+            const roInput = createVerificationInput({
+              cwd, specBase, changeName, baselineCommit: verifyInput.baselineCommit, files,
+              ownership: verifyInput.ownership || null, runtimeRoot, revertOwn: true,
+            })
+            if (!roInput || !roInput.ok) {
+              revertOwnInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (roInput && Array.isArray(roInput.reasons) ? roInput.reasons.join('；') : 'revert-own 对照快照构建失败') }
+            } else {
+              try {
+                const roSpec = join(roInput.snapshotRoot, '.sillyspec')
+                const roParts = []
+                if (pendingKinds.includes('test')) {
+                  const rt = runVerifyTestCheck({ cwd: roInput.snapshotRoot, specBase: roSpec, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles })
+                  roParts.push({ kind: 'test', ...testFailureSignatures(rt, roInput.snapshotRoot, extractFailureSignatures), status: rt.status, reason: rt.reason })
+                }
+                if (pendingKinds.includes('lint')) {
+                  const rl = runVerifyLintCheck({ cwd: roInput.snapshotRoot, specBase: roSpec })
+                  roParts.push({ kind: 'lint', ...lintSigsOf(rl, roInput.snapshotRoot) })
+                }
+                revertOwnInfo = mergeControlParts(roParts)
+              } finally {
+                try { roInput.cleanup() } catch { /* 清理失败留账本 */ }
+              }
+            }
+          } catch (e) {
+            revertOwnInfo = { status: 'unavailable', signatures: [], parseable: false, reason: `revert-own 对照执行异常：${e && e.message ? e.message : e}` }
+          } finally {
+            timing.revertOwnMs = Date.now() - roT0
+          }
+        }
+      }
+      const attrResult = classifyVerifyFailure({
+        isolated: isolationInfo ? subjectInfo : null,
+        main: isolationInfo ? null : subjectInfo,
+        baseline: baselineInfo,
+        revertOwn: revertOwnInfo,
+        drift,
+        env: isolationEnvFailure
+          ? { failed: true, reasons: isolationEnvFailure.reasons }
+          : (fingerprintFailure ? { failed: true, reasons: [fingerprintFailure] } : null),
+        unseparableFiles: (isolationInfo && isolationInfo.unseparableFiles) || [],
+      })
+      // FR-03：基线对照来源（hit/miss）记入 evidence 供排障与测试断言
+      if (attrResult && attrResult.evidence && baselineInfo && baselineInfo.baselineCache) {
+        attrResult.evidence.baselineCache = baselineInfo.baselineCache
+      }
+      return attrResult
+    }
+
+    const lintFirst = hasVerifyInput && !_preTest && !_preLint && !isolationEnvFailure && !fingerprintFailure
+    let lintAttr = null
+    let testAttr = null
+    let lintShortCircuited = false
+    if (lintFirst) {
+      await execLint()
+      if (lint && lint.status === 'failed') {
+        const attr = await computeAttribution({ pendingKinds: ['lint'], lintRec: lint })
+        if (attr && attr.allowed === true) {
+          lint.attributionAllowed = true
+          lint.attributionVerdict = attr.verdict
+          lintAttr = attr
+        } else {
+          if (attr) attribution = attr
+          failed.push('lint')
+          lintShortCircuited = true
+        }
+      }
+      if (!lintShortCircuited) await execTest()
+    } else {
+      if (!_preTest) await execTest()
+      if (!_preLint) await execLint()
+    }
+    if (!lintShortCircuited) {
     // ── 收口指标门（2026-10-29-open-metrics-gate task-03，ub-mode「确定性质量门」采纳）：
     //    commands.metrics 配置才执行，lint 同款隔离快照口径 + 超时回退主仓；非零退出计入
     //    failed 阻断收口（通过标准由命令自身定义——design 风险节声明的边界）。files 透传注入
@@ -779,11 +997,47 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         }
       }
     } catch (e) { console.warn(`⚠️ 哨兵断言失败（fail-open 放行）: ${(e && e.message) || e}`) }
+    }
     // 纯超时降档（R4 门禁价值考古：36/106 失败是 600s 帽杀纯超时假拦——超时=未完成非测试挂）。
     // 所有失败单元 reason 均含超时 → advisory 不计入 failed；任一单元真实挂测 → 维持硬拦。
     // 护栏两态（2026-11-21-verify-gate-scope-speed FR-04/D-002）：timeout_policy degrade
     // （缺省）=本段现状降档+ledger degradedTimeout 留痕（runVerifyTestCheck 侧已落）；block
     // =超时计失败硬拦（fail-closed 旧行为显式恢复——要求超时也拦的仓用）。
+    if (lintFirst) {
+      // lint 先行路径（FR-02）：lint 归属已在前面完成——B/C 放行后 test 照常执行并做 test-only 归属；
+      // 无 pending 项时补指纹漂移/E 收尾（与原路径语义一致）。
+      if (!lintShortCircuited) {
+        if (test && test.status === 'failed') {
+          const { isTimeoutOnlyTestFailure, readTimeoutPolicyConfig } = await import('../verify-postcheck.js')
+          const timeoutPolicy = readTimeoutPolicyConfig(gateSpecBase || specBase)
+          if (isTimeoutOnlyTestFailure(test) && timeoutPolicy !== 'block') {
+            console.warn(`\n⚠️ quick test 实测纯超时（无任何挂掉的测试）——护栏降档留痕不拦完成（timeout_policy: degrade）：${test.reason || ''}`)
+            console.warn('   未完成部分归 pre-push/CI 门；定向复跑触碰模块自证；要求超时也硬拦配 local.yaml timeout_policy: block。')
+          } else {
+            testAttr = await computeAttribution({ pendingKinds: ['test'], testRec: test })
+            if (testAttr && testAttr.allowed === true) {
+              test.attributionAllowed = true
+              test.attributionVerdict = testAttr.verdict
+            } else {
+              failed.push('test')
+            }
+          }
+        }
+        if (lintAttr || testAttr) {
+          const { mergeKindAttributions } = await import('./verify-attribution.js')
+          attribution = mergeKindAttributions({ lint: lintAttr, test: testAttr })
+        }
+        if (failed.length === 0) {
+          const tailAttr = await computeAttribution({ pendingKinds: [] })
+          if (tailAttr) {
+            attribution = tailAttr
+            if (tailAttr.allowed !== true) {
+              failed.push(tailAttr.verdict === 'E' ? 'drift' : tailAttr.verdict === 'F' ? 'unattributed' : tailAttr.verdict === 'D' ? 'env' : 'attribution')
+            }
+          }
+        }
+      }
+    } else {
     let testPendingFailure = false
     let lintPendingFailure = false
     if (test.status === 'failed') {
@@ -830,136 +1084,14 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         failed.push('lint')
       }
     }
-    // ── P0-4 失败归属（A-F 客观对照）：有 verifyInput 时替代路径交集猜测 ──
-    if (verifyInput && verifyInput.baselineCommit) {
+    // ── P0-4 失败归属（A-F 客观对照）：有 verifyInput 时替代路径交集猜测（lintFirst 分支在前已算）──
+    if (hasVerifyInput) {
       const pendingKinds = []
       if (testPendingFailure) pendingKinds.push('test')
       if (lintPendingFailure) pendingKinds.push('lint')
-      let drift = null
-      if (fpBefore) {
-        try {
-          const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
-          const fpAfter = computeVerificationFingerprint({
-            cwd: fingerprintDir, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
-            selection: fpSelection || { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
-          })
-          drift = compareVerificationFingerprints(fpBefore, fpAfter)
-        } catch (e) {
-          drift = { drifted: true, changed: ['指纹复算失败'] }
-        }
-      }
-      if (isolationInfo && fpLiveBefore) {
-        try {
-          const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
-          const fpLiveAfter = computeVerificationFingerprint({ cwd, files: liveOwnFiles, baselineCommit: null, selection: { changeName, files: liveOwnFiles } })
-          const ld = compareVerificationFingerprints(fpLiveBefore, fpLiveAfter)
-          if (ld.drifted && !(drift && drift.drifted)) drift = { drifted: true, changed: ['本变更 own 文件内容（主仓实态）'] }
-        } catch { drift = { drifted: true, changed: ['主仓 own 指纹复算失败'] } }
-      }
-      if (pendingKinds.length > 0 || (drift && drift.drifted) || isolationEnvFailure || fingerprintFailure) {
-        attributionMod = await import('./verify-attribution.js')
-        const { extractFailureSignatures, classifyVerifyFailure } = attributionMod
-        const lintSigsOf = (rec, root) => {
-          const sigs = Array.isArray(rec && rec.failureSignatures)
-            ? rec.failureSignatures
-            : extractFailureSignatures({ kind: 'lint', output: String((rec && rec.outputTail) || ''), exitCode: (rec && rec.exitCode != null ? rec.exitCode : 1), cwd: root }).signatures
-          return { signatures: sigs, parseable: rec.status === 'passed' ? true : sigs.length > 0, status: rec.status, reason: rec.reason }
-        }
-        const subjectParts = []
-        if (pendingKinds.includes('test')) subjectParts.push({ kind: 'test', ...testFailureSignatures(test, gateCwd, extractFailureSignatures), status: test.status, reason: test.reason })
-        if (pendingKinds.includes('lint')) subjectParts.push({ kind: 'lint', ...lintSigsOf(lint, gateCwd) })
-        const subjectInfo = pendingKinds.length === 0
-          ? { status: 'passed', signatures: [], parseable: true }
-          : mergeControlParts(subjectParts)
-        let baselineInfo = null
-        if (pendingKinds.length > 0) {
-          try {
-            const { createVerificationInput } = await import('./verify-input.js')
-            let runtimeRoot = null
-            try { const { resolveRuntimeRoot } = await import('./shared.js'); runtimeRoot = resolveRuntimeRoot(null, specBase) } catch { runtimeRoot = null }
-            const baseInput = createVerificationInput({
-              cwd, specBase, changeName, baselineCommit: effectiveBaseline || verifyInput.baselineCommit, files: [], ownership: null, runtimeRoot,
-            })
-            if (!baseInput || !baseInput.ok) {
-              baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (baseInput && Array.isArray(baseInput.reasons) ? baseInput.reasons.join('；') : '基线对照快照构建失败') }
-            } else {
-              try {
-                const baseSpec = join(baseInput.snapshotRoot, '.sillyspec')
-                const baseParts = []
-                if (pendingKinds.includes('test')) {
-                  const bt = runVerifyTestCheck({ cwd: baseInput.snapshotRoot, specBase: baseSpec, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles })
-                  baseParts.push({ kind: 'test', ...testFailureSignatures(bt, baseInput.snapshotRoot, extractFailureSignatures), status: bt.status, reason: bt.reason })
-                }
-                if (pendingKinds.includes('lint')) {
-                  const bl = runVerifyLintCheck({ cwd: baseInput.snapshotRoot, specBase: baseSpec })
-                  baseParts.push({ kind: 'lint', ...lintSigsOf(bl, baseInput.snapshotRoot) })
-                }
-                baselineInfo = mergeControlParts(baseParts)
-              } finally {
-                try { baseInput.cleanup() } catch { /* 清理失败留账本 */ }
-              }
-            }
-          } catch (e) {
-            baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: `基线对照执行异常：${e && e.message ? e.message : e}` }
-          }
-        }
-        // revert-own 隔离对照（2026-12-30-verify-snapshot-semantics-v2）：仅在隔离模式、基线对照可用且
-        // 原判定将为 A（基线通过；或基线失败且本侧有新增签名）时构建执行——同 HEAD 外部输入下移除本变更
-        // own 交付后重跑失败项，供 classifyVerifyFailure 判 C（对照覆盖全部可定位签名）或维持 A（阻断）。
-        let revertOwnInfo = null
-        if (pendingKinds.length > 0 && isolationInfo && baselineInfo && baselineInfo.status !== 'unavailable') {
-          const baseSigs = Array.isArray(baselineInfo.signatures) ? baselineInfo.signatures : []
-          const subjSigsNow = Array.isArray(subjectInfo.signatures) ? subjectInfo.signatures : []
-          const wouldBeA = baselineInfo.status === 'passed'
-            || (baselineInfo.status === 'failed' && baselineInfo.parseable !== false && baseSigs.length > 0
-              && subjSigsNow.some((s) => !baseSigs.includes(s)))
-          // C 因果资格要求 subject 全部失败签名为可定位签名（非 test: 仅用例名）——不满足时无需构建
-          // revert-own 对照（classify 也会拒判 C），避免多跑一次全命令。
-          const subjLocatable = subjSigsNow.length > 0 && subjSigsNow.every((s) => !/^test:/.test(String(s)))
-          if (wouldBeA && subjLocatable) {
-            try {
-              const { createVerificationInput } = await import('./verify-input.js')
-              let runtimeRoot = null
-              try { const { resolveRuntimeRoot } = await import('./shared.js'); runtimeRoot = resolveRuntimeRoot(null, specBase) } catch { runtimeRoot = null }
-              const roInput = createVerificationInput({
-                cwd, specBase, changeName, baselineCommit: verifyInput.baselineCommit, files,
-                ownership: verifyInput.ownership || null, runtimeRoot, revertOwn: true,
-              })
-              if (!roInput || !roInput.ok) {
-                revertOwnInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (roInput && Array.isArray(roInput.reasons) ? roInput.reasons.join('；') : 'revert-own 对照快照构建失败') }
-              } else {
-                try {
-                  const roSpec = join(roInput.snapshotRoot, '.sillyspec')
-                  const roParts = []
-                  if (pendingKinds.includes('test')) {
-                    const rt = runVerifyTestCheck({ cwd: roInput.snapshotRoot, specBase: roSpec, changeName, restrictFiles: gateFaceFiles, faceOverride: gateFaceFiles })
-                    roParts.push({ kind: 'test', ...testFailureSignatures(rt, roInput.snapshotRoot, extractFailureSignatures), status: rt.status, reason: rt.reason })
-                  }
-                  if (pendingKinds.includes('lint')) {
-                    const rl = runVerifyLintCheck({ cwd: roInput.snapshotRoot, specBase: roSpec })
-                    roParts.push({ kind: 'lint', ...lintSigsOf(rl, roInput.snapshotRoot) })
-                  }
-                  revertOwnInfo = mergeControlParts(roParts)
-                } finally {
-                  try { roInput.cleanup() } catch { /* 清理失败留账本 */ }
-                }
-              }
-            } catch (e) {
-              revertOwnInfo = { status: 'unavailable', signatures: [], parseable: false, reason: `revert-own 对照执行异常：${e && e.message ? e.message : e}` }
-            }
-          }
-        }
-        attribution = classifyVerifyFailure({
-          isolated: isolationInfo ? subjectInfo : null,
-          main: isolationInfo ? null : subjectInfo,
-          baseline: baselineInfo,
-          revertOwn: revertOwnInfo,
-          drift,
-          env: isolationEnvFailure
-            ? { failed: true, reasons: isolationEnvFailure.reasons }
-            : (fingerprintFailure ? { failed: true, reasons: [fingerprintFailure] } : null),
-          unseparableFiles: (isolationInfo && isolationInfo.unseparableFiles) || [],
-        })
+      const attr = await computeAttribution({ pendingKinds, testRec: test, lintRec: lint })
+      if (attr) {
+        attribution = attr
         if (attribution.allowed === true) {
           if (testPendingFailure && test) { test.attributionAllowed = true; test.attributionVerdict = attribution.verdict }
           if (lintPendingFailure && lint) { lint.attributionAllowed = true; lint.attributionVerdict = attribution.verdict }
@@ -969,6 +1101,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
           if (failed.length === 0) failed.push(attribution.verdict === 'E' ? 'drift' : attribution.verdict === 'F' ? 'unattributed' : attribution.verdict === 'D' ? 'env' : 'attribution')
         }
       }
+    }
     }
     if (failed.length > 0 && snapshot) {
       try { const { printSnapshotFailureHint } = await import('./gate-snapshot.js')
@@ -1001,6 +1134,20 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         metricsRoutes.resultPath = persistLintResult({ specBase, changeName: typeof changeName === 'string' ? changeName : null, testResultPath: test && test.resultPath, lint: metricsRoutes, section: 'routes' }) || metricsRoutes.resultPath || null
       }
     } catch { /* 持久化 best-effort，不影响门禁语义 */ }
+    // 分段计时上报（2026-12-30-closeout-verify-cost FR-04）：close-trace 模块级队列（flow done 收编进
+    // flow-done-trace waits）+ CLI 摘要行。fail-open：上报/打印异常不影响门禁结论。
+    try {
+      const { noteVerifyTiming } = await import('../close-trace.js')
+      if (typeof timing.snapshotBuildMs === 'number') noteVerifyTiming('verify.snapshotBuild', timing.snapshotBuildMs)
+      if (typeof timing.lintMs === 'number') noteVerifyTiming('verify.lint', timing.lintMs)
+      if (typeof timing.testMs === 'number') noteVerifyTiming('verify.test', timing.testMs)
+      if (typeof timing.baselineControlMs === 'number') noteVerifyTiming('verify.baselineControl', timing.baselineControlMs)
+      if (typeof timing.revertOwnMs === 'number') noteVerifyTiming('verify.revertOwn', timing.revertOwnMs)
+    } catch { /* trace 上报 fail-open */ }
+    try {
+      const fmtMs = (ms) => (typeof ms === 'number' ? `${(ms / 1000).toFixed(1)}s` : '—')
+      console.log(`⏱️ 验证分段耗时：快照构建 ${fmtMs(timing.snapshotBuildMs)}｜lint ${fmtMs(timing.lintMs)}｜test ${fmtMs(timing.testMs)}｜基线对照 ${fmtMs(timing.baselineControlMs)}${typeof timing.revertOwnMs === 'number' ? `｜revert-own ${fmtMs(timing.revertOwnMs)}` : ''}`)
+    } catch { /* 打印 fail-open */ }
     return {
       action: failed.length > 0 ? 'fail' : 'pass',
       failed,
@@ -1016,6 +1163,8 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
       // P0-4：结构化归属结论与隔离输入观测（未传 verifyInput 时为 null，旧字段零变化）
       attribution: attribution || null,
       isolation: isolationInfo || null,
+      // 分段计时（2026-12-30-closeout-verify-cost FR-04）：快照构建/test/lint/基线对照/revert-own
+      timing,
     }
   } finally {
     if (snapshot) {
