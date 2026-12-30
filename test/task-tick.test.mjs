@@ -53,6 +53,9 @@ function makeRepo() {
   g(['init', '-q']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't'])
   mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
   writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node exit0.js"\n')
+  // 对齐真实仓形态（2026-12-30-task-tick-fast-path）：运行时产物不进 git 视野——ownership 快照
+  // 新鲜度按 status 路径集合判定，.runtime 噪声（trace/debounce/缓存）会让缓存复用永不成立
+  writeFileSync(join(cwd, '.gitignore'), '.sillyspec/.runtime/\n')
   writeFileSync(join(cwd, 'base.txt'), 'b\n')
   g(['add', '.']); g(['commit', '-q', '-m', 'b'])
   const cli = (args, extraEnv = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120_000, env: { ...process.env, SILLYSPEC_WATCHER: '0', ...extraEnv } })
@@ -224,12 +227,18 @@ const startFixture = (label) => {
   return { cwd, cli, change }
 }
 
-test('⑧b 工作区有非 .sillyspec 改动但无 verified claim → 不自动认领：退回占位符 + 「候选面为空（归属不明 N）」提示', () => {
+test('⑧b 工作区有非 .sillyspec 改动但无 verified claim → 不自动认领：退回占位符 + 「候选面为空（归属不明 N）」提示', async () => {
   const { cwd, cli, change } = startFixture('cand')
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'a.js'), 'x\n')
   writeFileSync(join(cwd, 'sp ace.js'), 'y\n')
   writeFileSync(join(cwd, 'base.txt'), 'modified\n')
+  // ownership 快照复用前置（2026-12-30-task-tick-fast-path FR-01）：tick 不再同步全量归属解析，
+  // 候选面过滤读 flow done/preflight 落盘的快照——预置空侧车（tick 追加写，路径先进 status 集合）
+  // 后即时解析生成缓存，等价现实中「flow done 已跑过」
+  writeFileSync(join(cwd, '.sillyspec', 'changes', change, 'task-ticks.jsonl'), '')
+  const { resolveChangeOwnership } = await import('../src/change-ownership.js')
+  await resolveChangeOwnership({ cwd, specBase: join(cwd, '.sillyspec'), change })
   const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
   assert.equal(t.status, 0, t.stderr)
   assert.match(t.stdout, /候选面为空[^\n]*归属不明 3/, '提示行：工作区改动均非本变更 own（归属不明 3）')
@@ -259,6 +268,11 @@ test('⑧b2 声明面 + verified claim 的 own 文件 → 候选自动填入并�
     verified: true, change, degraded: changed.degraded === true, positionAmbiguous: changed.positionAmbiguous === true,
     anchors: [...changed.addedAnchors, ...changed.removedAnchors],
   })
+  // 快照复用前置（2026-12-30-task-tick-fast-path）：预置空侧车 + 带本会话 id 生成 ownership 缓存
+  // （claimSessionId 解析链 sessionId 入参 → own claims 判定与 tick 旧同步口径一致）
+  writeFileSync(join(specBase, 'changes', change, 'task-ticks.jsonl'), '')
+  const { resolveChangeOwnership } = await import('../src/change-ownership.js')
+  await resolveChangeOwnership({ cwd, specBase, change, sessionId: 's1' })
   const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'], { SILLYSPEC_SESSION_ID: 's1' })
   assert.equal(t.status, 0, t.stderr)
   assert.match(t.stdout, /候选面（本变更 own 且工作区改动的文件 1 个，ownership 过滤：归属不明 1）/, 'ownership 过滤提示含剔除计数')
@@ -278,9 +292,13 @@ test('⑧c 工作区无非 .sillyspec 改动 → 候选为空退回占位符形�
   rmFixture(cwd)
 })
 
-test('⑧d 无 claim 的 41 个工作区改动 → 不自动认领：退回占位符 + 「候选面为空（归属不明 41）」提示（超限判定按 own 面计）', () => {
+test('⑧d 无 claim 的 41 个工作区改动 → 不自动认领：退回占位符 + 「候选面为空（归属不明 41）」提示（超限判定按 own 面计）', async () => {
   const { cwd, cli, change } = startFixture('over')
   for (let i = 1; i <= 41; i++) writeFileSync(join(cwd, `f${String(i).padStart(2, '0')}.js`), 'x\n')
+  // 快照复用前置同 ⑧b
+  writeFileSync(join(cwd, '.sillyspec', 'changes', change, 'task-ticks.jsonl'), '')
+  const { resolveChangeOwnership } = await import('../src/change-ownership.js')
+  await resolveChangeOwnership({ cwd, specBase: join(cwd, '.sillyspec'), change })
   const t = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
   assert.equal(t.status, 0, t.stderr)
   assert.match(t.stdout, /git add -- <交付文件…> /, '退回占位符')

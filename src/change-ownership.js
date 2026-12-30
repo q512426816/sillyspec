@@ -1146,6 +1146,30 @@ export function ownedWorkingFiles(snapshot) {
   return out.sort()
 }
 
+/**
+ * 落盘 ownership 快照的轻量新鲜度判定（2026-12-30-task-tick-fast-path FR-01）：task tick 候选面
+ * 是 advisory（「候选仍需核对后抄」），不属权威门——复用 readOwnershipCache 的落盘快照免掉全量
+ * resolveChangeOwnership（大仓 15-40s）前，先按「HEAD 未变 + 工作区改动文件路径集合未变」判新鲜。
+ * 纯函数零 git 依赖（读数由调用方喂入）。权威判定（flow done / preflight / dirty 门）仍以即时
+ * 计算为准（R-03），不得用本函数替代。
+ * @param {object|null} snapshot readOwnershipCache 产物
+ * @param {{ head?: string|null, statusPaths?: string[] }} cur 当前读数（rev-parse HEAD + status 路径集）
+ * @returns {'fresh'|'stale-head'|'stale-status'|'missing'|'legacy'}
+ */
+export function ownershipSnapshotFresh(snapshot, { head, statusPaths } = {}) {
+  if (!snapshot || typeof snapshot !== 'object') return 'missing'
+  if (snapshot.legacyFallback === true) return 'legacy' // 环境性不可归属：回退旧口径（与 ownership=null 同向）
+  if (typeof snapshot.head !== 'string' || !snapshot.head) return 'missing'
+  if (String(head || '') !== snapshot.head) return 'stale-head'
+  const snapWorking = [...new Set((Array.isArray(snapshot.files) ? snapshot.files : [])
+    .filter((f) => f && f.working === true && typeof f.path === 'string')
+    .map((f) => toPosix(f.path)))].sort()
+  const cur = [...new Set((Array.isArray(statusPaths) ? statusPaths : [])
+    .map((p) => toPosix(String(p || ''))).filter(Boolean))].sort()
+  if (snapWorking.length !== cur.length || snapWorking.some((p, i) => p !== cur[i])) return 'stale-status'
+  return 'fresh'
+}
+
 /** module-impact/冻结用交付面：非 `.sillyspec` 且（文件级 own 或含 own hunk）的路径（含已提交 own 文件与 own 工作区文件）。 */
 export function ownershipFacePaths(snapshot) {
   const out = []
@@ -1335,7 +1359,7 @@ export default {
   resolveChangeOwnership, computeOwnershipDigest, ownedWorkingFiles, ownershipFacePaths,
   dirtyGapEntries, hunkFingerprints, readOwnershipCache, writeOwnershipCache,
   ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy, buildOwnHunkPatch,
-  hunkAnchorsOmitted, workingUntrackedAnchors,
+  hunkAnchorsOmitted, workingUntrackedAnchors, ownershipSnapshotFresh,
 }
 
 // 2026-12-30-cli-tick-hint-and-review-prompt-slim own 最终态刷新：本文件属 baseline 后他侧 flow-snapshot-dedup 接线面——隔离验证输入快照按本变更 own 物化时需含 HEAD 版（否则 flow-snapshot 等价性断言 A1/A2/A7 在快照内失效）。
