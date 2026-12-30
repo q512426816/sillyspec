@@ -3100,8 +3100,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_sel.errors.length > 0) plan0.errors = [..._sel.errors, ...plan0.errors]
     // 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：required 项（ad-hoc/named）等价
     // 测试 runner 命令覆盖 inferred 测试文件时合并/跳过推断项（不可证明等价原样不裁剪）。
+    // 验证输入隔离启用（有 baseline：gate 的 inferred 在隔离快照 cwd 执行、ad-hoc shell 在主仓 cwd 执行）
+    // → 两执行环境 cwd 不同不可证明等价 → fail-closed 不合并（FR-01 自有条款）。
     const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-    const _cov = applySameRoundCoverage({ items: plan0.items, inferred }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const _cov = st.baseline_commit
+      ? { changed: false, items: plan0.items, inferred, planHash: plan0.planHash, decisions: [] }
+      : applySameRoundCoverage({ items: plan0.items, inferred }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     const plan = _cov.changed ? { ...plan0, items: _cov.items, planHash: _cov.planHash, coverage: _cov.decisions } : plan0 /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     const inferredEff = _cov.changed ? _cov.inferred : inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     // 代码树内容指纹取代 commit 哈希（2026-12-30-verify-plan-dedup-and-reuse FR-04）：amend/merge 仅改提交
@@ -4288,7 +4292,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // （升档分支经 computeMicroMetaNow 已带 coverage）。
       if (!_escMode) {
         const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        const _cov3 = applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        // 隔离输入启用（baseline 在场）时 gate 的 inferred 在快照 cwd 跑、ad-hoc shell 在主仓 cwd 跑
+        // → cwd 不同不可证明等价 → fail-closed 不合并（避免外供证据 cwd 不匹配与隔离削弱）。
+        const _cov3 = st.baseline_commit
+          ? { changed: false, items: _plan.items, inferred: _inferredEntries, planHash: _plan.planHash, decisions: [] }
+          : applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         if (_cov3.changed) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash, coverage: _cov3.decisions } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           _inferredEntries = _cov3.inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */

@@ -230,6 +230,11 @@ export function applySameRoundCoverage({ items = [], inferred = null } = {}) {
     }
     if (!merged) { decisions.push({ name: target.name, action: 'kept', reason: 'no_equivalent_required_cover' }); continue }
     const { cov, remaining, coverFiles } = merged
+    // 命令长度守门（design 风险节：合并后命令长度超阈则放弃合并；保守 7000 < Windows cmd 8191 上限）
+    if (remaining.length > 0) {
+      const prospectiveLen = [...cov.p.nonFileTokens, ...cov.p.fileTokens.map((t) => t.raw), ...remaining.map((t) => t.raw)].join(' ').length
+      if (prospectiveLen > 7000) { decisions.push({ name: target.name, action: 'kept', reason: 'command_too_long' }); continue }
+    }
     // 目标项整项 skipped（被覆盖文件已在覆盖者命令里，剩余文件并入覆盖者命令）
     const coveredList = tp.fileTokens.filter((t) => coverFiles.has(normalizeFile(t.value))).map((t) => normalizeFile(t.value))
     target.presetStatus = 'skipped'
