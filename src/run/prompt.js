@@ -124,12 +124,14 @@ import { withFileLock } from '../quicklog.js'
 /** ceremony 档位序（与 ceremony-tier.js CEREMONY_TIERS 同序；此处仅作消费侧排序/枚举校验，不 reimport） */
 const CEREMONY_TIER_ORDER = ['S0', 'S1', 'S2', 'S3']
 
-/** 档位→仪式菜单（消费侧映射，design「档位→仪式菜单」契约：引擎只定价不映射） */
+/** 档位→仪式菜单（消费侧映射，design「档位→仪式菜单」契约：引擎只定价不映射）。
+ *  按需独立评审（2026-12-30-review-on-demand-simplification）：S2/S3 默认为风险提示档
+ *  （不强制独立评审），仅显式设 local.yaml ceremony.force_tier 为 S2/S3 时才要求独立评审。 */
 const CEREMONY_TIER_MENUS = [
   ['S0', 'CLI 清单核验（stage-review-checklist 机械项逐条核对，零 token 发散）'],
   ['S1', 'CLI 清单核验 + 定向探针抽查（机械项全查 + 高风险交叉点定向源码探针，无需独立子代理）'],
-  ['S2', '独立评审×1（独立审查子代理单轮 + review.json）'],
-  ['S3', '两轮独立评审 + Grill 深查（两轮独立子代理交叉 + review.json）'],
+  ['S2', '风险提示档：按需独立评审默认不强制（当前 agent 自检）；如需独立评审×1（独立审查子代理单轮 + review.json），设 local.yaml ceremony.force_tier: S2'],
+  ['S3', '风险提示档：按需独立评审默认不强制（当前 agent 自检）；如需两轮独立评审 + Grill 深查（两轮独立子代理交叉 + review.json），设 local.yaml ceremony.force_tier: S3'],
 ]
 
 /**
@@ -1688,14 +1690,13 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   }
 
   // Stage Review Tier：brainstorm/plan/execute 阶段注入审查分级占位符
-  // （scanProfile 只在 scan 生效、change-risk-profile 只管 apply/verify，都不约束这些阶段的审查方式，
-  //  故按 ceremony_tier 风险定价分级——2026-09-18-ceremony-risk-pricing task-05 起 plan_level 降级为
-  //  编排标签不再驱动仪式档：S0/S1 → self 轻仪，S2 → independent×1，S3 → independent 多轮；
+  // （按需独立评审，2026-12-30-review-on-demand-simplification：默认 tier=self 不强制独立评审；
+  //  仅显式要求（local.yaml ceremony.force_tier S2/S3 或 MASTER 子包）时 tier=independent；
   //  {REVIEW_TIER} 注入值 = tier 值 + 追加 ceremony 档位菜单块（renderCeremonyTierInjection），
   //  {REVIEW_TIER_REASON} 注入机制不动（reason 已含 ceremony 档与 blast 来源，task-02 契约））
   if (['brainstorm', 'plan', 'execute'].includes(stageName) && promptText.includes('{REVIEW_TIER}')) {
     try {
-      const { classifyReviewTier } = await import('../review-tier.js')
+      const { classifyReviewTier, resolveIndependentReviewExplicit } = await import('../review-tier.js')
       const { generateStageReviewRunId, renderReviewJsonContract, stageReviewMarkerPath, readReviewChannelPriority, getLatestStageReviewRunId, collectSameStagePriorReview, renderPriorRoundFindingsMd, renderReviewHostGuidance } = await import('../stage-review.js')
       const tierSpecBase = resolvePromptSpecBase(platformOpts, cwd)
       const tierChangeDir = changeName ? join(tierSpecBase, 'changes', changeName) : null
@@ -1708,7 +1709,8 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
           if (fmLine) planLevel = fmLine.split(':')[1].trim()
         }
       }
-      const tier = classifyReviewTier({ planLevel, designPath })
+      const explicitReview = resolveIndependentReviewExplicit({ cwd, changeDir: tierChangeDir })
+      const tier = classifyReviewTier({ planLevel, designPath, explicitIndependent: explicitReview.required })
       // ceremony 档位菜单（第三消费面，task-05）：classifyReviewTier 双字段的 ceremonyTier 驱动
       // 仪式档渲染；force_tier 逃生阀只升不降（升向强制 S2/S3 时注入 tier 值随调 independent，
       // 与下方契约渲染/前序事实注入同用 effective 值，防 prompt 与注入块自相矛盾）
