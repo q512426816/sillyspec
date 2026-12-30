@@ -438,7 +438,7 @@ test('越界预检升档 reasons 并集内容信号（D-018@v2）：scope 外文
     writeFileSync(join(cwd, 'lib.js'), 'export function oldName() { return 1 }\n')
     execFileSync('git', ['-C', cwd, 'add', 'lib.js'])
     execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', 'lib'])
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '越界并集内容信号升档验收标题\n\n成功标准：\n- reasons 同含越界与声明信号', '--route-basis', '局部改动', '--scope', 'lib.js'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '越界并集内容信号升档验收标题\n\n成功标准：\n- reasons 同含越界与声明信号', '--route-basis', '局部改动；契约评估：无契约变化（局部修正不改变接口与外部行为）', '--scope', 'lib.js'])
     assert.equal(s.status, 0, s.stderr)
     // 改既有导出（内容信号）+ 新增 scope 外文件（越界）→ 同一提交
     writeFileSync(join(cwd, 'lib.js'), 'export function newName() { return 1 }\n')
@@ -474,7 +474,7 @@ test('D-021@v1 升档态收口：MASTER 骨架形态（无 doc_protocol）升档
   const cwd = makeRepo()
   try {
     const change = '2026-09-01-micro-esc-nodoc'
-    const s0 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '升档态复核强制验收标题', '--route-basis', '局部改动', '--scope', 'lib.js'])
+    const s0 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '升档态复核强制验收标题', '--route-basis', '局部改动；契约评估：无契约变化（局部修正不改变接口与外部行为）', '--scope', 'lib.js'])
     assert.equal(s0.status, 0, s0.stderr)
     // MASTER 骨架形态模拟：删 doc_protocol（master 收编 flow-state 不含该键——ctl-master 实证形态）
     const fsPath = join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')

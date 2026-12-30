@@ -165,6 +165,25 @@ const EXPLICIT_THIN_RE = /按标准轻量变更流程|标准轻量变更流程|�
 const EXPLICIT_FULL_RE = /走完整流程|完整流程四阶段|完整流程\s*（?brainstorm/
 const EXPLICIT_MASTER_RE = /用\s*MASTER|MASTER 编排|MASTER 拆分/
 
+/**
+ * D-025@v2 契约维度自判（task-34）：auto 选 micro 的 --route-basis 必须显式作答契约维度——
+ * 「需求明确」与「变更风险低」是两个独立维度：数值/参数明确只说明无需讨论数值，不排除
+ * 外部可观察行为变化（cov9 实证：分页默认值/上限/超限响应变化被判 micro）。形态校验
+ * （无法验真伪，真伪由收口 risk-recheck 兜底）：basis 须含契约评估段；自认有契约变化
+ * 还选 micro 属自相矛盾 → 建议改走 thin。
+ * @returns {{ ok: boolean, missing: 'basis_absent'|'no_contract_answer'|'declares_contract_change' }}
+ */
+export function contractBasisCheck(basis) {
+  const t = String(basis ?? '').trim()
+  if (!t) return { ok: false, missing: 'basis_absent' }
+  const hasContractWord = /契约|接口|API|行为变化|外部可观察/.test(t)
+  const negates = /无契约|不涉及契约|契约不变|不改.{0,6}(契约|接口|行为)|不改变.{0,6}(契约|接口|行为)|无接口变化|无.{0,4}API.{0,4}变化|无行为变化|不涉及.{0,6}(接口|API|行为)/.test(t)
+  const declares = /有契约变化|契约变化|改变.{0,4}(契约|接口|行为)|重要契约|接口.{0,4}(变化|变更)/.test(t)
+  if (declares && !negates) return { ok: false, missing: 'declares_contract_change' }
+  if (!hasContractWord || (!negates && !/契约评估|契约.{0,6}(维度|项|答)/.test(t))) return { ok: false, missing: 'no_contract_answer' }
+  return { ok: true, missing: null }
+}
+
 /** 文本命中的显式流程指定信号（thin/full/master；无命中 null）。 */
 export function explicitFlowSignal(text) {
   const t = String(text || '')

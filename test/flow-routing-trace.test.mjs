@@ -64,7 +64,7 @@ test('七态矩阵：micro 带 basis 常驻行照旧且无追加弱提示', () =
   const cwd = makeRepo()
   try {
     const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-12-29-rt-s1', '--input', INPUT,
-      '--route-basis', '范围局部可确定、无方案取舍'])
+      '--route-basis', '范围局部可确定、无方案取舍；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r.status, 0, `flow start 失败: ${r.stdout}\n${r.stderr}`)
     assert.ok(r.stdout.includes(RESIDENT), '常驻行在场')
     assert.ok(!r.stdout.includes(HINT_TAIL), '带 basis 不追加弱提示')
@@ -382,7 +382,7 @@ test('adopt --micro：flow-state 迁 micro + anchor 合成 + routing selected mi
   try {
     const change = '2026-12-29-adopt-micro'
     const { dir, files } = seedBrainstorm(cwd, change)
-    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '澄清后需求明确、范围局部可确定'])
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '澄清后需求明确、范围局部可确定；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r.status, 0, `adopt --micro 失败: ${r.stdout}\n${r.stderr}`)
     assert.ok(r.stdout.includes('micro 极简跑道') || r.stdout.includes('micro 极简'), '收编输出标 micro 跑道')
     const st = stateOf(cwd, change)
@@ -397,7 +397,7 @@ test('adopt --micro：flow-state 迁 micro + anchor 合成 + routing selected mi
     assert.ok(st.micro_anchor.risk.includes('风险一'), 'risk 取风险登记摘要')
     assert.equal(st.routing.selected, 'micro', 'routing selected=micro')
     assert.equal(st.routing.decided_by, 'auto')
-    assert.equal(st.routing.basis, '澄清后需求明确、范围局部可确定')
+    assert.equal(st.routing.basis, '澄清后需求明确、范围局部可确定；契约评估：无契约变化（局部修正不改变接口与外部行为）')
     assert.ok(st.spec_baseline && st.spec_baseline.kind === 'micro', 'spec_baseline 建立（auto 选道须审批）')
     assert.notEqual(st.spec_approved, true, 'Micro 免审批不写 spec_approved')
     // 四件套不删不覆盖
@@ -457,7 +457,7 @@ test('adopt --micro 自动选道：Micro 免规格审批，不写批准字段且
   try {
     const change = '2026-12-29-adopt-mic-approve'
     seedBrainstorm(cwd, change)
-    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '结构局部可确定'])
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '结构局部可确定；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r.status, 0, r.stderr)
     const st = stateOf(cwd, change)
     assert.notEqual(st.spec_approved, true, 'Micro 不写 spec_approved')
@@ -483,7 +483,7 @@ test('adopt --micro ledger 对齐保留既有条目；重入幂等（routing/led
       schemaVersion: 2, change, generatedAt: '2026-01-01T00:00:00.000Z',
       files: { 'proposal.md': { text: '既有条目' } }, amendments: [{ at: 'old', note: '保留' }],
     }, null, 2) + '\n')
-    const r1 = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '试点'])
+    const r1 = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '试点；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r1.status, 0, r1.stderr)
     const led1 = JSON.parse(readFileSync(lp, 'utf8'))
     assert.equal(led1.schemaVersion, 4, 'schemaVersion 对齐 4')
@@ -511,7 +511,7 @@ test('adopt --micro 升档退化路径：清 mode + 记升档原因但不从 anc
   try {
     const change = '2026-12-29-adopt-mic-escalate'
     const { dir, files } = seedBrainstorm(cwd, change)
-    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '试点'])
+    const r = cli(cwd, ['flow', 'start', '--change', change, '--micro', '--route-basis', '试点；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r.status, 0, r.stderr)
     const { escalateToV3 } = await import('../src/flow-micro.js')
     const runtimeRoot = join(cwd, '.sillyspec', '.runtime')
@@ -569,13 +569,13 @@ test('serializeForSync 补 routing/mode/escalate_reasons：旧字段不变，升
   const cwd = makeRepo()
   try {
     const change = '2026-12-29-proj-sync'
-    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT, '--route-basis', '局部文案修正'])
+    const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT, '--route-basis', '局部文案修正；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r.status, 0, `flow start 失败: ${r.stdout}\n${r.stderr}`)
     const pm = new ProgressManager({ specDir: join(cwd, '.sillyspec') })
     const payload = pm.serializeForSync(cwd, change)
     assert.ok(payload && payload.changes && payload.changes.length === 1, '六表 payload 在场')
     const ch = payload.changes[0]
-    assert.deepEqual(ch.routing, { decided_by: 'auto', selected: 'micro', basis: '局部文案修正' }, 'routing 投影')
+    assert.deepEqual(ch.routing, { decided_by: 'auto', selected: 'micro', basis: '局部文案修正；契约评估：无契约变化（局部修正不改变接口与外部行为）' }, 'routing 投影')
     assert.equal(ch.mode, 'micro', 'mode 投影')
     assert.deepEqual(ch.escalate_reasons, [], 'escalate_reasons 缺省空数组')
     // 旧字段逐字保留
@@ -618,12 +618,12 @@ test('flow status --json 同路径透出 routing/mode/escalate_reasons（micro �
   const cwd = makeRepo()
   try {
     const microChange = '2026-12-29-proj-status-micro'
-    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', microChange, '--input', INPUT, '--route-basis', '局部修正'])
+    const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', microChange, '--input', INPUT, '--route-basis', '局部修正；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r1.status, 0, `micro start 失败: ${r1.stdout}\n${r1.stderr}`)
     const s1 = cli(cwd, ['flow', 'status', '--change', microChange, '--json'])
     assert.equal(s1.status, 0, `status --json 失败: ${s1.stdout}\n${s1.stderr}`)
     const j1 = JSON.parse(s1.stdout.slice(s1.stdout.indexOf('{')))
-    assert.deepEqual(j1.routing, { decided_by: 'auto', selected: 'micro', basis: '局部修正' })
+    assert.deepEqual(j1.routing, { decided_by: 'auto', selected: 'micro', basis: '局部修正；契约评估：无契约变化（局部修正不改变接口与外部行为）' })
     assert.equal(j1.mode, 'micro')
     assert.deepEqual(j1.escalate_reasons, [])
     // 既有字段不受影响

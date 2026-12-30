@@ -992,7 +992,7 @@ test('micro scope：input 技术术语不进入 scope，真实路径与显式声
       '成功标准：',
       '- src/a.js 导出保持不变',
     ].join('\n')
-    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--title', '修复验证状态展示与路径过滤', '--route-basis', '局部 scope 过滤修复，成功标准可由路径存在性直接判定', '--scope', 'docs/keep.md', '--input', input])
+    const s = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--title', '修复验证状态展示与路径过滤', '--route-basis', '局部 scope 过滤修复，成功标准可由路径存在性直接判定；契约评估：无契约变化（局部修正不改变接口与外部行为）', '--scope', 'docs/keep.md', '--input', input])
     assert.equal(s.status, 0, s.stderr)
     const st = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
     assert.deepEqual(st.micro_anchor.scope, ['docs/keep.md', 'src/a.js'], '显式声明保留，input 只保留真实路径')
@@ -1128,7 +1128,7 @@ test('D-023@v1 manual fail-closed：routing: manual 仓 --micro 无 --authorized
     try {
       writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node -e 0"\nrouting: manual\n')
       run(['add', '.sillyspec/local.yaml']); run(['commit', '-q', '-m', 'cfg'])
-      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-manual-a', '--input', INPUT_OK, '--route-basis', '局部改动'])
+      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-manual-a', '--input', INPUT_OK, '--route-basis', '局部改动；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
       assert.equal(r.status, 2, 'manual 仓无 --authorized 的 --micro 新立项必须 exit 2')
       const out = r.stdout + r.stderr
       assert.match(out, /已关闭智能选道|拒绝立项/)

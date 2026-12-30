@@ -1339,6 +1339,26 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       }
     } catch { /* 提示面缺失不阻断立项 */ }
   }
+  // D-025@v2 契约维度自判（task-34）：auto 选 micro 的 --route-basis 必须显式作答契约维度——
+  // 「需求明确」与「变更风险低」是两个独立维度（cov9 实证：数值明确被误当低风险）。
+  // 需求明确只说明不需要头脑风暴，能否走 micro 还要看是否改变外部可观察行为/契约。
+  // 已带 basis 即须含契约作答（含糊/自认契约变化 → 拒绝）；basis 缺失维持弱提示 + route-hindsight 事后统计兜底。
+  if (micro && !_microAuthorized && _routeBasisText) {
+    try {
+      const { contractBasisCheck } = await import('./instruction-freshness.js')
+      const _cb = contractBasisCheck(_routeBasisText)
+      if (!_cb.ok) {
+        if (_cb.missing === 'basis_absent') {
+          console.error('❌ 智能选道自动选择 --micro 未带 --route-basis——判定依据必须可审计（routing 首写者胜不可补写）。请重跑并携带逐项判定依据：--route-basis "意图明确：…；范围局部：…；无方案取舍：…；契约评估：无契约变化 <依据>"')
+        } else if (_cb.missing === 'declares_contract_change') {
+          console.error('❌ --route-basis 自认存在契约变化（外部可观察行为/接口变化）仍选 micro 自相矛盾——契约变化属「需规格约束的行为变化」，请改走普通轻量：flow start（不带 --micro）')
+        } else {
+          console.error('❌ --route-basis 缺契约维度作答——「需求明确」与「变更风险低」是两个独立维度：数值/参数明确只说明无需讨论数值，不排除外部可观察行为变化（分页默认值/上限/错误响应语义等）。请重跑补契约评估段：…；契约评估：无契约变化 <依据>；若有契约变化请改走普通轻量（flow start 不带 --micro）')
+        }
+        process.exit(2)
+      }
+    } catch { /* 校验面缺失不阻断立项 */ }
+  }
   if (cfg.routingMode === 'manual') {
     console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——仅用户显式指定 Micro（--authorized / 用户原话）时自动选道，用户显式指定流程优先；Micro 仍免规格审批')
     if (micro && !_microAuthorized) {

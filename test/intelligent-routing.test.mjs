@@ -82,12 +82,12 @@ test('flow start --micro（auto）写入 routing 且 manual 无授权信号告�
     try {
       const change = '2026-12-25-rt-auto'
       const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
-        '--route-basis', '范围局部可确定、无方案取舍'])
+        '--route-basis', '范围局部可确定、无方案取舍；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
       assert.equal(r.status, 0, `auto flow start 应成功（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
       const st = stateOf(cwd, change)
       assert.equal(st?.routing?.decided_by, 'auto', 'decided_by=auto')
       assert.equal(st?.routing?.authorization, 'auto-default', 'authorization=auto-default')
-      assert.equal(st?.routing?.basis, '范围局部可确定、无方案取舍', 'basis 留痕')
+      assert.equal(st?.routing?.basis, '范围局部可确定、无方案取舍；契约评估：无契约变化（局部修正不改变接口与外部行为）', 'basis 留痕')
       assert.ok(st?.routing?.recorded_at, 'recorded_at 在场')
     } finally {
       rmSync(cwd, { recursive: true, force: true })
@@ -99,7 +99,7 @@ test('flow start --micro（auto）写入 routing 且 manual 无授权信号告�
     try {
       const change = '2026-12-25-rt-manual'
       const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
-        '--route-basis', '手动授权测试'])
+        '--route-basis', '手动授权测试；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
       assert.equal(r.status, 2, `manual 无授权的 --micro 新立项应 exit 2（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
       assert.match(r.stdout + r.stderr, /已关闭智能选道|routing: manual/, '输出关闭提示')
       assert.match(r.stdout + r.stderr, /拒绝立项|--authorized/, 'fail-closed 指引（--authorized 或改走轻量）')
@@ -115,12 +115,12 @@ test('flow start --micro --route-basis 写 routing 且无 user-instruction', () 
   try {
     const change = '2026-12-25-rt-basis'
     const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
-      '--route-basis', '范围局部、无方案取舍'])
+      '--route-basis', '范围局部、无方案取舍；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r.status, 0, `flow start 失败: ${r.stdout}\n${r.stderr}`)
     const st = stateOf(cwd, change)
     assert.equal(st?.routing?.decided_by, 'auto')
     assert.equal(st?.routing?.authorization, 'auto-default')
-    assert.equal(st?.routing?.basis, '范围局部、无方案取舍')
+    assert.equal(st?.routing?.basis, '范围局部、无方案取舍；契约评估：无契约变化（局部修正不改变接口与外部行为）')
     assert.equal(st?.spec_approved, undefined, '未 approve 前无 spec_approved')
     assert.equal(st?.approval, undefined, 'auto 路径不写 approval')
     assert.ok(st?.spec_approved_channel !== 'user-confirmed' && st?.spec_approved_channel !== 'user-instruction', 'auto 不写 user-instruction 通道')
@@ -166,7 +166,7 @@ test('auto micro 免规格审批：不写 spec_approved；flow approve 无写盘
   try {
     const change = '2026-12-25-rt-approve'
     const r1 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
-      '--route-basis', '满足六条件'])
+      '--route-basis', '满足六条件；契约评估：无契约变化（局部修正不改变接口与外部行为）'])
     assert.equal(r1.status, 0, `flow start 失败: ${r1.stdout}\n${r1.stderr}`)
     const st1 = stateOf(cwd, change)
     assert.notEqual(st1?.spec_approved, true, 'Micro 免审批不写 spec_approved')
@@ -227,6 +227,48 @@ ${r3.stderr}`)
     const ch4 = '2026-12-30-rt-decl-micro'
     const r4 = cli(cwd4, ['flow', 'start', '--micro', '--change', ch4, '--authorized', '不要用 micro 极简变更，直接改', '--input', '改 badge 边框色\n\n成功标准：\n- 类名更新'])
     assert.equal(r4.status, 0, `micro --authorized 不受判定影响（实际 ${r4.status}）: ${r4.stdout} ${r4.stderr}`)
+  } finally { rmSync(cwd4, { recursive: true, force: true }) }
+})
+
+test('D-025@v2 契约维度自判：basis 含糊/自认契约变化拒绝 micro（cov9 形态回归）', () => {
+  // ① cov9 形态：basis 只答「数值明确、无取舍」缺契约维度 → exit 2 零写入
+  const cwd1 = makeRepo()
+  try {
+    const ch1 = '2026-12-30-rt-contract-miss'
+    const r1 = cli(cwd1, ['flow', 'start', '--micro', '--change', ch1, '--input', INPUT,
+      '--route-basis', '数值全部来自原话、无方案取舍'])
+    assert.equal(r1.status, 2, `缺契约作答应 exit 2（实际 ${r1.status}）: ${r1.stderr}`)
+    assert.match(r1.stderr, /契约维度|外部可观察行为/, '拒绝理由指出两个维度')
+    assert.ok(!existsSync(join(cwd1, '.sillyspec', 'changes', ch1)), '零写入')
+  } finally { rmSync(cwd1, { recursive: true, force: true }) }
+  // ② basis 自认契约变化仍选 micro → 自相矛盾拒绝、建议改 thin
+  const cwd2 = makeRepo()
+  try {
+    const ch2 = '2026-12-30-rt-contract-self'
+    const r2 = cli(cwd2, ['flow', 'start', '--micro', '--change', ch2, '--input', INPUT,
+      '--route-basis', '局部改动；契约评估：有契约变化（分页默认值与上限变化）'])
+    assert.equal(r2.status, 2, `自认契约变化应拒绝（实际 ${r2.status}）: ${r2.stderr}`)
+    assert.match(r2.stderr, /改走普通轻量|不带 --micro/, '指向 thin 出路')
+    assert.ok(!existsSync(join(cwd2, '.sillyspec', 'changes', ch2)), '零写入')
+  } finally { rmSync(cwd2, { recursive: true, force: true }) }
+  // ③ basis 含「无契约变化」作答 → 立项成功（cov9 场景补答后正确形态）
+  const cwd3 = makeRepo()
+  try {
+    const ch3 = '2026-12-30-rt-contract-ok'
+    const r3 = cli(cwd3, ['flow', 'start', '--micro', '--change', ch3, '--input', INPUT,
+      '--route-basis', '数值明确、无取舍；契约评估：无契约变化（仅局部展示默认值，不改接口与外部行为）'])
+    assert.equal(r3.status, 0, `含契约作答应立项（实际 ${r3.status}）: ${r3.stderr}`)
+    const st = stateOf(cwd3, ch3)
+    assert.equal(st?.routing?.selected, 'micro')
+    assert.ok(st?.routing?.basis.includes('契约评估'))
+  } finally { rmSync(cwd3, { recursive: true, force: true }) }
+  // ④ --authorized 通道不经契约校验（用户原话授权路径独立）
+  const cwd4 = makeRepo()
+  try {
+    const ch4 = '2026-12-30-rt-contract-auth'
+    const r4 = cli(cwd4, ['flow', 'start', '--micro', '--change', ch4, '--input', INPUT,
+      '--authorized', '用户原话：走 micro 极简变更'])
+    assert.equal(r4.status, 0, `--authorized 不受校验（实际 ${r4.status}）: ${r4.stderr}`)
   } finally { rmSync(cwd4, { recursive: true, force: true }) }
 })
 
