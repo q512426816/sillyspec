@@ -2446,7 +2446,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const _face = changedFilesSinceBaseline(cwd, st.baseline_commit) || []
           const _diff = gitQuiet(cwd, ['diff', '--no-color', `${st.baseline_commit}..HEAD`], { trim: false })
           if (_diff && _face.length > 0) {
-            const _ev2 = evaluateMicroEscalation({ patchText: _diff, frozenFiles: _face, scope: [], patchUnavailable: false })
+            const _ev2 = evaluateMicroEscalation({ cwd, patchText: _diff, frozenFiles: _face, scope: [], patchUnavailable: false })
             for (const _r of _ev2.reasons) if (!_r.startsWith('out_of_scope:') && !_reasons.includes(_r)) _reasons.push(_r)
             for (const _f of (_ev2.findings || [])) if (_f.type !== 'out_of_scope') _findings.push(_f)
           }
@@ -3706,6 +3706,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const { evaluateMicroEscalation } = await import('./flow-micro.js')
           _cheapFace = buildMicroCheapFace({ cwd, baseline: st.baseline_commit, ownership: ownershipSnap, freeze: _pre ? _pre.face : null, freezeDirty })
           _evCheap = evaluateMicroEscalation({
+            cwd,
             patchText: _cheapFace.diffText,
             frozenFiles: _cheapFace.files,
             scope: Array.isArray(st.micro_anchor?.scope) ? st.micro_anchor.scope : [],
@@ -4140,6 +4141,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           const _faceC = buildMicroCheapFace({ cwd, baseline: st.baseline_commit, ownership: ownershipSnap, freeze: pre.face, freezeDirty })
           if (_faceC && Array.isArray(_faceC.files) && _faceC.files.length > 0) {
             const _evC = evaluateMicroEscalation({
+              cwd,
               patchText: _faceC.diffText,
               frozenFiles: _faceC.files,
               scope: Array.isArray(st.micro_anchor?.scope) ? st.micro_anchor.scope : [],
@@ -5356,6 +5358,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const _patchUnavailable = _pt === '' && !_hasMeta
     const { evaluateMicroEscalation } = await import('./flow-micro.js')
     const _ev = evaluateMicroEscalation({
+      cwd,
       patchText: _pt,
       frozenFiles: _frozenFiles,
       scope: Array.isArray(st.micro_anchor?.scope) ? st.micro_anchor.scope : [],
