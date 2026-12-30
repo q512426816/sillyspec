@@ -88,6 +88,7 @@ CLI 亲自实测（测试面按变更动态推断——本变更测试 ∪ FR �
 
 - 中断恢复：进度已落盘，`sillyspec flow status --change <名>` 随时查看，重跑续接（自愿查看/恢复面——②阶段给下一个未勾任务与进度）
 - 轻量→完整转道是用户决策：征得用户同意后带 `--upgrade-thick` 重启；轻量变更实测失败自动升厚
+- 收口漂移与派发幂等（v4.0.3+）：`flow status`/`next`/`flow done` 共用只读有效性判定（status 分列历史批准/当前有效性/变化原因；漂移时 done 只读阻断，不提前清 acceptance/review_dispatch）；执行期新增的合格测试文件自动对账记 `execution_supplements`，**不要为夹带提醒编辑已批准 design「文件变更清单」**；验收历史 `acceptance_history` 只追加、仍适用的 skip/self 重批后保留（carried_over）；评审同材料等待期间重入复用同一派发 ID，`--redispatch-review` / `--cancel-review` / 材料变化 / 过期才换新 ID
 - 流程状态、断点要求、收尾动作以 CLI 输出为准，不要自行编造或跳过
 
 ## 用户指令
@@ -96,4 +97,4 @@ $ARGUMENTS
 ## 黑盒使用（原则）
 
 禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
-<!-- sillyspec-skill: v4.0.2 sha256=4665c020a290f349679510da29fa26a773080a418f1f488fa763f895e0687020 files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=a6536df1fe259d6ea68516c200f0873699eb5207d340f59bd9337ecf3271d8cd files=1 -->

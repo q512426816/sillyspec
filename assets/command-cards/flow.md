@@ -66,6 +66,9 @@ sillyspec flow status --change <变更名>
 - micro 极简变更（--micro）触发判据：智能选道默认开启（local.yaml `routing: auto` 缺省）——需求明确且满足 Micro 条件可自动携带，须以 `--route-basis` 记录判定依据，auto 不写 user-instruction（须 `flow approve` 单击确认；--authorized 与 --route-basis 互斥）；`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权。零手写三件、flow done 验证通过自动勾选、命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据。不写死开发语言、框架、文件数量或需求关键词。
 - 多子包独立交付（满足三条件：多个可独立验收交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择）；仅因工作量/复杂度/文件数/模块数/上下文压力不得建议拆分。
 - 显式 pathspec 提交（`git commit -m "..." -- 文件…`），禁 git add -A。
+- 漂移与对账：`flow status` / `next` / `flow done` 共用只读有效性判定——status 分开显示「历史批准 / 当前有效性 / 变化原因」（`--json` 含 `specValidity`）；漂移时 done 只读阻断并给唯一恢复动作 `flow approve`，不提前清空 `acceptance`/`review_dispatch`。执行期新增的合格测试文件（归属证据 + 新增/无弱化 + 契约/清单/范围/风险未变）自动对账记入 `execution_supplements`，**不要为夹带提醒去编辑已批准的 design「文件变更清单」**（改删该块仍使审批失效）；夹带非测试文件只出非阻断提醒。
+- 验收复用：`acceptance_history` 只追加保留历史；行为/清单/授权范围未变的 `skip`/`self` 在重新批准后保留适用（carried_over），`agent` 证据须内容一致；不适用时失效原因一次列出并需重新确认验收。
+- 评审派发幂等：同材料（HEAD/design/补丁/评审要求）等待期间重入复用同一派发 ID；显式重派 `--redispatch-review`、显式取消 `--cancel-review`、材料变化或过期（`review_dispatch_ttl_hours` 缺省 24h）才换新 ID，旧派发迟到结果拒收；并发重入只建一次有效派发，通过后派发标 consumed 不重复消费。
 
 # 边界声明
 
