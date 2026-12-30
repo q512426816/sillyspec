@@ -1,0 +1,453 @@
+/**
+ * verify-input.js — 基线 + 本变更交付的隔离验证输入（P0-4 / 2026-12-30-verify-input-isolation-attribution）。
+ *
+ * 背景（原案例 2026-12-30-rewrite-agents-instruction-template）：
+ *   1) 既有门禁快照以 `HEAD` 为基线——共享主仓多会话直接提交到 main 时，HEAD 已混入并行
+ *      会话的已提交交付（原案例 lint 读到的 src/flow-validity.js 即在基线后由他侧提交）；
+ *   2) 本仓有 `pnpm-lock.yaml` 就被 detectSymlinkStoreLayout 一律拒建快照回退主仓——但真实
+ *      布局探测显示本机 node_modules 是扁平目录（junction 可正常解析），锁文件判据过度保守；
+ *   3) 验证输入与选测/冻结/归档各自推导文件面 → 口径漂移。
+ *
+ * 本模块：以「基线 commit 树 + 本变更 own 交付（整文件或仅 own hunk）」构造独立验证输入；
+ * 依赖按真实布局供给（flat → junction；symlink-store → link-farm + 解析冒烟）；输入指纹供
+ * 验证前后漂移核验。环境/依赖构造失败归 D，不静默回退盲跑。
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync,
+} from 'node:fs'
+import { join, dirname, basename } from 'node:path'
+import { tmpdir } from 'node:os'
+import {
+  discoverEnvDirs, cleanupSnapshot, applyGateSnapshotCopy,
+  parseGateSnapshotCommands, runGateSnapshotCommands, resolvePinnedCacheLinks,
+} from './gate-snapshot.js'
+import { registerGateSnapshot, unregisterGateSnapshot } from './gate-snapshot-ledger.js'
+
+const sha256 = (s) => createHash('sha256').update(s).digest('hex')
+function git(cwd, args, opts = {}) {
+  return execFileSync('git', args, {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: opts.timeout || 60000, windowsHide: true,
+  })
+}
+function safeGit(cwd, args, opts = {}) {
+  try { return { ok: true, out: git(cwd, args, opts) } } catch (e) { return { ok: false, err: String(e && e.message || e) } }
+}
+
+function isEnvDirName(rel) {
+  const b = basename(rel)
+  return b === 'node_modules' || b === '.venv' || b === 'venv' || b === 'env'
+}
+
+/**
+ * 真实依赖布局探测（不再以 lockfile 存在与否判死）：逐环境目录 lstat 顶层条目是否为
+ * 符号链接/junction，或 `.pnpm` 内部是否存在链接；flat = 无链接的实体目录（junction 可安全
+ * 复用）；symlink-store = pnpm/yarn PnP 类链接网络（junction 整体会跨根失效 → link-farm）。
+ * @param {string} cwd
+ * @returns {{ kind: 'flat'|'symlink-store'|'none'|'unreadable', envDirs: Array<{rel:string, kind:string, topLinks:number}> }}
+ */
+export function detectDependencyLayout(cwd) {
+  const envDirs = []
+  try {
+    for (const rel of discoverEnvDirs(cwd)) {
+      const abs = join(cwd, rel)
+      let kind = 'flat'
+      let topLinks = 0
+      try {
+        const entries = readdirSync(abs)
+        for (const name of entries) {
+          try { if (lstatSync(join(abs, name)).isSymbolicLink()) topLinks++ } catch { /* 单条损坏跳过 */ }
+        }
+        if (basename(rel) === 'node_modules') {
+          let nestedLinks = 0
+          try {
+            const pnpmDir = join(abs, '.pnpm')
+            if (existsSync(pnpmDir)) {
+              outer: for (const pe of readdirSync(pnpmDir)) {
+                const pn = join(pnpmDir, pe, 'node_modules')
+                try {
+                  for (const x of readdirSync(pn)) {
+                    try { if (lstatSync(join(pn, x)).isSymbolicLink()) { nestedLinks++; break outer } } catch { /* 跳过 */ }
+                  }
+                } catch { /* 跳过 */ }
+              }
+            }
+          } catch { /* .pnpm 不可读按无链接 */ }
+          if (topLinks > 0 || nestedLinks > 0) kind = 'symlink-store'
+        } else if (isEnvDirName(rel)) {
+          kind = 'venv'
+        }
+      } catch { kind = 'unreadable' }
+      envDirs.push({ rel: rel.replace(/\\/g, '/'), kind, topLinks })
+    }
+  } catch { /* 发现失败 → none */ }
+  let kind = 'none'
+  if (envDirs.length > 0) {
+    if (envDirs.some((d) => d.kind === 'unreadable')) kind = 'unreadable'
+    else if (envDirs.some((d) => d.kind === 'symlink-store')) kind = 'symlink-store'
+    else kind = 'flat'
+  }
+  return { kind, envDirs }
+}
+
+/** 依赖供给：flat/venv → 整体 junction；symlink-store → link-farm（实体目录 + 逐项指向 realpath）。 */
+function materializeEnvironmentDirs({ cwd, snapshotRoot, layout }) {
+  const failures = []
+  let linked = 0
+  for (const d of layout.envDirs) {
+    const src = join(cwd, d.rel)
+    const dst = join(snapshotRoot, d.rel)
+    try {
+      if (!existsSync(src)) continue
+      mkdirSync(dirname(dst), { recursive: true })
+      if (d.kind === 'symlink-store') {
+        mkdirSync(dst, { recursive: true })
+        for (const name of readdirSync(src)) {
+          const s = join(src, name)
+          const t = join(dst, name)
+          try {
+            const st = lstatSync(s)
+            if (st.isSymbolicLink()) {
+              const real = realpathSync(s)
+              let realStat = null
+              try { realStat = statSync(real) } catch { realStat = null }
+              if (realStat && realStat.isDirectory()) symlinkSync(real, t, 'junction')
+              else copyFileSync(s, t)
+            } else if (st.isDirectory()) {
+              symlinkSync(s, t, 'junction')
+            } else {
+              copyFileSync(s, t)
+            }
+          } catch (e) {
+            failures.push(`${d.rel}/${name}: ${e && e.message ? e.message : e}`)
+          }
+        }
+      } else {
+        symlinkSync(src, dst, 'junction')
+      }
+      linked++
+    } catch (e) {
+      failures.push(`${d.rel}: ${e && e.message ? e.message : e}`)
+    }
+  }
+  return { linked, failures }
+}
+
+/** Node 直接依赖解析冒烟（import.meta.resolve / require.resolve 双通道，不加载包体）。 */
+function probeNodeDependencies({ cwd, snapshotRoot, timeoutMs = 20000 }) {
+  const pkgPath = join(cwd, 'package.json')
+  if (!existsSync(pkgPath)) return { ok: true, skipped: true }
+  let pkg = null
+  try { pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) } catch { return { ok: true, skipped: true } }
+  const deps = Object.keys({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) })
+  if (deps.length === 0) return { ok: true, skipped: true }
+  const script = [
+    "import { createRequire } from 'node:module'",
+    "import { join } from 'node:path'",
+    `const deps = ${JSON.stringify(deps)}`,
+    "const requireFromRoot = createRequire(join(process.cwd(), 'package.json'))",
+    "const missing = []",
+    "for (const d of deps) {",
+    "  let ok = false",
+    "  try { requireFromRoot.resolve(d); ok = true } catch {}",
+    "  if (!ok) { try { import.meta.resolve(d); ok = true } catch {} }",
+    "  if (!ok) missing.push(d)",
+    "}",
+    "process.stdout.write(JSON.stringify({ missing }))",
+  ].join('\n')
+  try {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: snapshotRoot, encoding: 'utf8', timeout: timeoutMs, windowsHide: true,
+    })
+    if (r.status !== 0) return { ok: false, reason: `依赖解析冒烟进程异常退出（status=${r.status}）：${String(r.stderr || '').slice(0, 200)}` }
+    const parsed = JSON.parse(String(r.stdout || '{}'))
+    const missing = Array.isArray(parsed.missing) ? parsed.missing : []
+    if (missing.length > 0) return { ok: false, reason: `依赖解析失败（缺失 ${missing.slice(0, 6).join('、')}${missing.length > 6 ? ' 等' : ''}）`, missing }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, reason: `依赖解析冒烟异常：${e && e.message ? e.message : e}` }
+  }
+}
+
+/** 把 git diff 文本切成 header + hunk 块（@@ 行起，到下一个 @@ 前）。 */
+function splitDiffBlocks(text) {
+  const lines = String(text || '').split('\n')
+  const first = lines.findIndex((l) => l.startsWith('@@'))
+  if (first === -1) return { header: lines.filter((l) => l !== ''), blocks: [] }
+  const header = lines.slice(0, first)
+  const blocks = []
+  let cur = null
+  for (let i = first; i < lines.length; i++) {
+    if (lines[i].startsWith('@@')) { cur = [lines[i]]; blocks.push(cur) } else if (cur) cur.push(lines[i])
+  }
+  // 去掉块尾多余空串
+  for (const b of blocks) while (b.length > 1 && b[b.length - 1] === '') b.pop()
+  return { header, blocks }
+}
+
+/** 与 change-ownership buildHunk 同口径的 patchHash：- / + 体行（去 \ 行）joined('\n')。 */
+function hunkPatchHash(block) {
+  const body = block.slice(1).filter((l) => l.startsWith('-') || l.startsWith('+'))
+  return sha256(body.join('\n'))
+}
+
+function overlayOwnFileWithBaseline({ cwd, snapshotRoot, file, ownership, baselineCommit }) {
+  const existsSrc = existsSync(join(cwd, file))
+  const dstAbs = join(snapshotRoot, file)
+  if (!existsSrc) {
+    if (existsSync(dstAbs)) { try { unlinkSync(dstAbs) } catch { /* 忽略 */ } }
+    return { mode: 'delete' }
+  }
+  const fe = ownership && Array.isArray(ownership.files) ? ownership.files.find((x) => x && x.path === file) : null
+  const hunks = fe && Array.isArray(fe.hunks) ? fe.hunks : []
+  if (!fe || hunks.length === 0) {
+    try { mkdirSync(dirname(dstAbs), { recursive: true }); copyFileSync(join(cwd, file), dstAbs); return { mode: 'copy' } }
+    catch (e) { return { mode: 'baseline', unseparable: true, reason: `拷贝失败：${e && e.message ? e.message : e}` } }
+  }
+  const ownHashes = new Set()
+  const dropHashes = new Set()
+  const mixedHashes = new Set()
+  for (const h of hunks) {
+    if (!h || !h.patchHash) continue
+    const ao = Array.isArray(h.anchorOwnership) ? h.anchorOwnership : []
+    const hasOwn = h.attribution === 'own' || ao.includes('own')
+    const hasNonOwn = h.attribution === 'foreign' || h.attribution === 'ambiguous'
+      || ao.some((o) => o !== 'own')
+    if (hasOwn && !hasNonOwn) ownHashes.add(h.patchHash)
+    else if (!hasOwn) dropHashes.add(h.patchHash)
+    else mixedHashes.add(h.patchHash)
+  }
+  const foreignish = dropHashes.size > 0 || mixedHashes.size > 0
+  if (!foreignish) {
+    try { mkdirSync(dirname(dstAbs), { recursive: true }); copyFileSync(join(cwd, file), dstAbs); return { mode: 'copy' } }
+    catch (e) { return { mode: 'baseline', unseparable: true, reason: `拷贝失败：${e && e.message ? e.message : e}` } }
+  }
+  // 混合：对「基线 → 工作区最终态」做 -U0 切 hunk，只保留 own 块
+  const diffRes = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-renames', '--no-ext-diff', baselineCommit, '--', file])
+  if (!diffRes.ok) return { mode: 'baseline', unseparable: true, reason: `工作区 diff 失败：${diffRes.err}` }
+  const diffText = diffRes.out
+  if (!diffText || !diffText.trim()) return { mode: 'copy' } // 最终内容与基线一致（如他侧 hunk 已被还原）→ 直接拷同内容
+  if (/\bBinary files\b/.test(diffText)) return { mode: 'baseline', unseparable: true, reason: '二进制文件无法按 hunk 切分' }
+  const { header, blocks } = splitDiffBlocks(diffText)
+  if (blocks.length === 0) return { mode: 'baseline', unseparable: true, reason: 'diff 无 hunk 块' }
+  const keep = []
+  let unseparable = null
+  for (const blk of blocks) {
+    const h = hunkPatchHash(blk)
+    if (mixedHashes.has(h)) { unseparable = '存在 own 与他侧混合 hunk（无法按行再切分）'; break }
+    if (ownHashes.has(h)) { keep.push(blk); continue }
+    if (dropHashes.has(h)) continue
+    unseparable = 'hunk 与归属快照对不上（基线或内容已漂移）'
+    break
+  }
+  if (unseparable) return { mode: 'baseline', unseparable: true, reason: unseparable }
+  if (keep.length === 0) return { mode: 'baseline' } // 该文件最终 diff 全是他侧 hunk（本变更 own 变更已被覆盖）→ 基线版
+  if (keep.length === blocks.length) {
+    try { mkdirSync(dirname(dstAbs), { recursive: true }); copyFileSync(join(cwd, file), dstAbs); return { mode: 'copy' } }
+    catch (e) { return { mode: 'baseline', unseparable: true, reason: `拷贝失败：${e && e.message ? e.message : e}` } }
+  }
+  const patchText = [...header, ...keep.flat()].join('\n') + '\n'
+  const apply = spawnSync('git', ['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], {
+    cwd: snapshotRoot, input: patchText, encoding: 'utf8', timeout: 30000, windowsHide: true,
+  })
+  if (apply.status !== 0) {
+    return { mode: 'baseline', unseparable: true, reason: `own hunk 补丁 apply 失败：${String(apply.stderr || '').slice(0, 200)}` }
+  }
+  return { mode: 'patch' }
+}
+
+function copyDirRecursive(srcDir, dstDir) {
+  for (const e of readdirSync(srcDir, { withFileTypes: true })) {
+    const s = join(srcDir, e.name)
+    const d = join(dstDir, e.name)
+    if (e.isDirectory()) { mkdirSync(d, { recursive: true }); copyDirRecursive(s, d) }
+    else { mkdirSync(dirname(d), { recursive: true }); copyFileSync(s, d) }
+  }
+}
+
+/**
+ * 构造隔离验证输入：基线 commit worktree + 本变更 own 交付 overlay + 依赖供给 + 变更文档。
+ * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
+ *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null }} opts
+ * @returns {{ ok:true, snapshotRoot:string, cleanup:()=>void, baselineCommit:string, files:string[],
+ *   unseparableFiles:string[], manifestSha:string, layout:string, changeName:string|null }
+ *   | { ok:false, kind:'D', reasons:string[] }}
+ */
+export function createVerificationInput({
+  cwd, specBase = null, changeName = null, baselineCommit, files = [], ownership = null,
+  runtimeRoot = null, failRef = null,
+}) {
+  const fail = (reasons) => {
+    const rs = Array.isArray(reasons) ? reasons : [String(reasons)]
+    if (failRef && typeof failRef === 'object') failRef.reason = rs.join('；')
+    return { ok: false, kind: 'D', reasons: rs }
+  }
+  let snapshotRoot = null
+  let registered = false
+  try {
+    if (!baselineCommit || !/^[0-9a-f]{7,40}$/i.test(String(baselineCommit))) return fail(`基线 commit 不可用（${baselineCommit || '空'}）`)
+    const revRes = safeGit(cwd, ['rev-parse', `${baselineCommit}^{commit}`])
+    if (!revRes.ok) return fail(`基线 commit 解析失败：${revRes.err}`)
+    const base = String(revRes.out).trim()
+    snapshotRoot = mkdtempSync(join(tmpdir(), 'sillyspec-gate-'))
+    const add = safeGit(cwd, ['worktree', 'add', '--detach', '--quiet', snapshotRoot, base])
+    if (!add.ok) return fail(`基线 worktree 创建失败：${add.err}`)
+    registerGateSnapshot({ runtimeRoot, snapshotRoot })
+    registered = true
+
+    // 本变更 own 交付 overlay（跳过运行时面）
+    const ownFiles = (Array.isArray(files) ? files : [])
+      .map((f) => String(f).replace(/\\/g, '/'))
+      .filter((f) => f && !f.startsWith('.sillyspec/.runtime/') && !f.startsWith('.sillyspec/quicklog/')
+        && f !== '.sillyspec/local.yaml' && f !== '.sillyspec/.sillyspec-platform.json')
+    const unseparableFiles = []
+    for (const f of ownFiles) {
+      const r = overlayOwnFileWithBaseline({ cwd, snapshotRoot, file: f, ownership, baselineCommit: base })
+      if (r && r.unseparable) unseparableFiles.push(f)
+    }
+
+    // 依赖供给 + 解析冒烟（真实布局）
+    const layout = detectDependencyLayout(cwd)
+    if (layout.kind === 'unreadable') return fail('依赖目录不可读（环境目录存在但无法扫描）')
+    if (layout.kind !== 'none') {
+      const mat = materializeEnvironmentDirs({ cwd, snapshotRoot, layout })
+      if (mat.failures.length > 0) return fail([`依赖目录链接失败 ${mat.failures.length} 项：${mat.failures.slice(0, 3).join('；')}`])
+    }
+    // 依赖解析冒烟：即使未发现环境目录也执行（package.json 声明了依赖但依赖缺失 = 环境异常 D）
+    const probe = probeNodeDependencies({ cwd, snapshotRoot })
+    if (!probe.ok) return fail([probe.reason || '依赖解析冒烟失败'])
+
+    // 钉定缓存 + gate_snapshot.copy/commands（复用既有机制，fail-soft）
+    try {
+      for (const link of resolvePinnedCacheLinks({ cwd })) {
+        if (!existsSync(link.srcAbs)) continue
+        try {
+          const dst = join(snapshotRoot, link.rel)
+          mkdirSync(dirname(dst), { recursive: true })
+          symlinkSync(link.srcAbs, dst, 'junction')
+        } catch { /* fail-soft 同既有 */ }
+      }
+    } catch { /* fail-soft */ }
+    try { applyGateSnapshotCopy(cwd, snapshotRoot) } catch { /* fail-soft */ }
+    try {
+      const cfgPath = join(cwd, '.sillyspec', 'local.yaml')
+      if (existsSync(cfgPath)) {
+        const cmds = parseGateSnapshotCommands(readFileSync(cfgPath, 'utf8'))
+        if (cmds.length > 0) runGateSnapshotCommands(snapshotRoot, cmds)
+      }
+    } catch { /* fail-soft */ }
+
+    // local.yaml + 变更文档
+    try {
+      const ly = join(cwd, '.sillyspec', 'local.yaml')
+      if (existsSync(ly)) {
+        mkdirSync(join(snapshotRoot, '.sillyspec'), { recursive: true })
+        copyFileSync(ly, join(snapshotRoot, '.sillyspec', 'local.yaml'))
+      }
+    } catch { /* 文档复制失败不连坐 */ }
+    try {
+      if (specBase && changeName) {
+        const changeDir = join(specBase, 'changes', changeName)
+        if (existsSync(changeDir)) copyDirRecursive(changeDir, join(snapshotRoot, '.sillyspec', 'changes', changeName))
+      }
+    } catch { /* 同上 */ }
+
+    const fp = computeVerificationFingerprint({ cwd, files: ownFiles, baselineCommit: base, selection: { changeName, unseparableFiles: [...unseparableFiles].sort() } })
+    const cleanup = () => {
+      try {
+        const { dirRemoved, worktreeCleaned } = cleanupSnapshot({ snapshotRoot, cwd })
+        if (dirRemoved && worktreeCleaned) unregisterGateSnapshot({ runtimeRoot, snapshotRoot })
+      } catch { /* 清理失败留账本待回收 */ }
+    }
+    return {
+      ok: true, snapshotRoot, cleanup, baselineCommit: base, files: ownFiles,
+      unseparableFiles, manifestSha: fp.composite, layout: layout.kind, changeName,
+      overlaid: ownFiles.length, sourceRoot: null, carriedFiles: [], carried: 0,
+    }
+  } catch (e) {
+    if (snapshotRoot && existsSync(snapshotRoot)) {
+      try { cleanupSnapshot({ snapshotRoot, cwd }) } catch { /* 忽略 */ }
+      try { rmSync(snapshotRoot, { recursive: true, force: true }) } catch { /* 忽略 */ }
+      if (registered) { try { unregisterGateSnapshot({ runtimeRoot, snapshotRoot }) } catch { /* 忽略 */ } }
+    }
+    return fail(`验证输入快照异常：${e && e.message ? e.message : e}`)
+  }
+}
+
+/**
+ * 验证输入指纹（FR-03）：实际参与验证的 own 面内容 + 基线 + 选择摘要（隔离模式）；
+ * includeGitState=true 时附加 HEAD/status（主仓回退模式）。
+ * @returns {{ baselineCommit:string|null, ownContentSha:string, selectionSha:string,
+ *   head?:string|null, statusSha?:string|null, composite:string }}
+ */
+export function computeVerificationFingerprint({ cwd, files = [], baselineCommit = null, selection = null, includeGitState = false } = {}) {
+  const sorted = [...new Set((Array.isArray(files) ? files : []).map((f) => String(f).replace(/\\/g, '/')))].sort()
+  const parts = []
+  for (const f of sorted) {
+    let digest = '<absent>'
+    try {
+      const abs = join(cwd, f)
+      if (existsSync(abs)) digest = sha256(readFileSync(abs))
+    } catch { /* 不可读按不存在 */ }
+    parts.push(`${f}:${digest}`)
+  }
+  const ownContentSha = sha256(parts.join('\n'))
+  const selectionSha = sha256(JSON.stringify(selection ?? null))
+  const out = { baselineCommit: baselineCommit || null, ownContentSha, selectionSha }
+  if (includeGitState) {
+    try {
+      const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
+      out.head = headRes.ok ? String(headRes.out).trim() : null
+      const stRes = safeGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout: 30000 })
+      out.statusSha = stRes.ok ? sha256(String(stRes.out)) : null
+    } catch { out.head = null; out.statusSha = null }
+  }
+  const composite = sha256([
+    out.baselineCommit || '', ownContentSha, selectionSha,
+    includeGitState ? (out.head || '') : '', includeGitState ? (out.statusSha || '') : '',
+  ].join('|'))
+  return { ...out, composite }
+}
+
+/** 比对前后指纹，返回漂移判定与变化分量（用于 E 类归属）。 */
+export function compareVerificationFingerprints(before, after) {
+  const a = before || {}
+  const b = after || {}
+  const changed = []
+  if ((a.baselineCommit || null) !== (b.baselineCommit || null)) changed.push('baselineCommit')
+  if (a.ownContentSha !== b.ownContentSha) changed.push('本变更文件内容')
+  if (a.selectionSha !== b.selectionSha) changed.push('验证选择')
+  if ('head' in a || 'head' in b) { if ((a.head || null) !== (b.head || null)) changed.push('HEAD') }
+  if ('statusSha' in a || 'statusSha' in b) { if ((a.statusSha || null) !== (b.statusSha || null)) changed.push('工作区状态') }
+  return { drifted: changed.length > 0 || (a.composite && b.composite && a.composite !== b.composite), changed }
+}
+
+/** 在给定 cwd 执行对照命令（单一 shell 命令），返回结构化输出供失败签名提取。 */
+export function runControlCommand({ command, cwd, timeoutMs = 600000 } = {}) {
+  if (!command || typeof command !== 'string') return { status: 'unavailable', exitCode: null, output: '', reason: '对照命令为空' }
+  try {
+    const r = spawnSync(command, [], {
+      cwd, shell: true, encoding: 'utf8', timeout: timeoutMs, windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024,
+    })
+    const output = `${r.stdout || ''}\n${r.stderr || ''}`
+    if (r.error && /ETIMEDOUT|timeout/i.test(String(r.error.message || r.error))) {
+      return { status: 'unavailable', exitCode: null, output, reason: '对照命令超时' }
+    }
+    const code = typeof r.status === 'number' ? r.status : (r.error ? null : 1)
+    if (code === null) return { status: 'unavailable', exitCode: null, output, reason: String(r.error && r.error.message || '对照命令异常') }
+    return { status: code === 0 ? 'passed' : 'failed', exitCode: code, output }
+  } catch (e) {
+    return { status: 'unavailable', exitCode: null, output: '', reason: String(e && e.message || e) }
+  }
+}
+
+export default {
+  detectDependencyLayout,
+  createVerificationInput,
+  computeVerificationFingerprint,
+  compareVerificationFingerprints,
+  runControlCommand,
+}

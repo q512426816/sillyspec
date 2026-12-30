@@ -39,6 +39,8 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
   if (!eq(a.dirtyFaceHash, b.dirtyFaceHash)) drift.push('codeVersion.dirtyFaceHash')
   // 2026-12-25-agent-efficiency-review-fix FR-03（D-005@v2）：依赖指纹分量——stored 缺席视为漂移（fail-closed，旧记录一次性重跑后即带 depsHash）
   if (!eq(metaNow.depsHash, metaStored.depsHash)) drift.push('depsHash')
+  // P0-4：验证输入清单摘要（归属快照绑定）——变化即证据不可复用
+  if (!eq(metaNow.inputManifestSha, metaStored.inputManifestSha)) drift.push('inputManifestSha')
   return { valid: drift.length === 0, drift }
 }
 

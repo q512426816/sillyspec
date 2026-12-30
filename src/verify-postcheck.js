@@ -38,6 +38,7 @@ import { collectFrLinkedTests } from './fr-index.js'
 import { verifyApiParity, _readWorktreeMeta } from './contract-matrix.js'
 import { reconcileCrossRepoDeclarations } from './cross-repo-reconcile.js'
 import { parseFileChangeListDetailed, pathMatches } from './change-list.js'
+import { extractFailureSignatures } from './run/verify-attribution.js'
 import { filterDeliverableFiles, classifyToolScaffold } from './worktree-apply.js'
 // ceremony 双跑收口（2026-09-18-ceremony-risk-pricing task-04 / FR-03 / D-003）：引擎与账本均为
 // 纯/叶子依赖（ceremony-tier → change-risk-profile；friction-ledger → fs-atomic+quicklog），无环。
@@ -196,7 +197,7 @@ export function extractLintFailureFiles(output) {
   const LINT_FILE_EXT_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|pyw|go|rs|java|kt|kts|rb|php|cs|c|h|cpp|cc|hpp|swift|scala|css|scss)$/
   const seen = new Set()
   for (const raw of output.split(/\s+/)) {
-    let t = raw.replace(/^["'`(\[]+/, '').replace(/["'`),;]+$/, '')
+    let t = raw.replace(/^["'`(\[]+/, '').replace(/["'`),;:]+$/, '')
     t = t.replace(/:(?:\d+)(?::\d+)*$/, '') // 剥 :line / :line:col
     if (!LINT_FILE_EXT_RE.test(t)) continue
     if (!/[\\/]/.test(t)) continue
@@ -336,6 +337,8 @@ export function runVerifyLintCheck({ cwd, specBase, timeoutMs } = {}) {
     reason: finalReason,
     tally, // { failedRuns, totalRuns } | null——观察期失败率，升级硬门的决策依据
     failureFiles: status === 'failed' ? extractLintFailureFiles(output) : [], // 归属鉴定输入（全文口径，outputTail 有截断盲区）
+    // P0-4：全文口径结构化失败签名（基线对照/隔离输入集合差分用；不受 outputTail 截断影响）
+    failureSignatures: status === 'failed' ? extractFailureSignatures({ kind: 'lint', output, exitCode, cwd }).signatures : [],
   }
 }
 

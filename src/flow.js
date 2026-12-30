@@ -2853,6 +2853,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } catch { /* 切分失败 fail-closed 保留全量 */ }
     return files
   }
+  // P0-4：验证输入清单摘要（归属快照绑定）——选测/验证/证据 meta 共用同一清单口径
+  const computeInputManifestSha = async (files) => {
+    try {
+      const { computeVerificationFingerprint } = await import('./run/verify-input.js')
+      const norm = (Array.isArray(files) ? files : []).map((f) => String(f).replace(/\\/g, '/')).filter(Boolean).sort()
+      return computeVerificationFingerprint({
+        cwd, files: norm, baselineCommit: st.baseline_commit,
+        selection: { changeName: change, files: norm },
+      }).composite
+    } catch { return null }
+  }
   // micro 证据 meta 现值复算（D-020@v2 / P0-2 P1-1 P1-2 返修）：plan 由「本次 --check 选择 ∪
   // 项目强制项（checks.<name>.required:true）」+ 执行前解析的实际 inferred 命令构成；dirtyFaceHash
   // 绑定 dirty 代码文件实际内容（非路径列表）；meta 四元组用于漂移判定。
@@ -2881,13 +2892,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_sel.errors.length > 0) plan.errors = [..._sel.errors, ...plan.errors]
     const head = (() => { try { const h = gitQuiet(cwd, ['rev-parse', 'HEAD']); return typeof h === 'string' && h.trim() ? h.trim() : null } catch { return null } })()
     const dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
+    const inputManifestSha = await computeInputManifestSha(_changedForPlan)
     const meta = bindVerifyEvidenceMeta({
       plan, head, patchSha256: null, dirtyFaceHash,
       anchorHash: sha256Text(JSON.stringify(st.micro_anchor || {})),
       checksConfigHash: digestChecksConfig(checksConfig),
       depsHash: computeDepsFingerprint({ cwd }),
+      inputManifestSha,
     })
-    return { plan, inferred, checksConfig, adHoc, meta }
+    return { plan, inferred, checksConfig, adHoc, meta, inputManifestSha }
   }
   // 统一验证计划 inferred 角色结果 → gate 预计算注入（P0-3 / task-02 返修）：合入 named/ad-hoc
   // shell 的 inferred test/lint 命令已由计划执行（或确实 skipped），gate 侧不得重跑同命令；
@@ -3450,6 +3463,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
         onGate: (g) => { _gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_meta.inferred, _plan, evidence),
+        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap },
       })
       const _evidence = await runVerifyPlan(_plan, {
         cwd, changeName: change, runner: _runner,
@@ -3500,7 +3514,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
       writeFlowState(changeDir, {
         verify_plan: _verifyPlanRec,
-        gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}`,
+        gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}${_gate && _gate.attribution ? `｜归属 ${_gate.attribution.verdict}` : ''}`,
       })
       mark('ledger')
       const _tick = autoTickAfterGate({ changeName: change, cwd, specBase, runtimeRoot })
@@ -3858,6 +3872,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
         onGate: (g) => { gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_inferredEntries, _plan, evidence),
+        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap },
       })
       const _evidence = await runVerifyPlan(_plan, { cwd, changeName: change, runner: _runner })
       if (!gate) {
@@ -3872,7 +3887,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _headNow = (() => { try { const h = gitQuiet(cwd, ['rev-parse', 'HEAD']); return typeof h === 'string' && h.trim() ? h.trim() : null } catch { return null } })()
       const _dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
       const _anchorHash = st.spec_baseline ? sha256Text(JSON.stringify(st.spec_baseline)) : null
-      const _meta = bindVerifyEvidenceMeta({ plan: _plan, head: _headNow, patchSha256: null, dirtyFaceHash: _dirtyFaceHash, anchorHash: _anchorHash, checksConfigHash: digestChecksConfig(checksConfig) })
+      const _inputManifestSha = await computeInputManifestSha(changedFiles)
+      const _meta = bindVerifyEvidenceMeta({ plan: _plan, head: _headNow, patchSha256: null, dirtyFaceHash: _dirtyFaceHash, anchorHash: _anchorHash, checksConfigHash: digestChecksConfig(checksConfig), inputManifestSha: _inputManifestSha })
       const _suf = assessVerifySufficiency(_evidence)
       _verifyPlanRecord = { items: _evidence, meta: _meta, sufficiency: _suf.sufficient ? 'sufficient' : 'insufficient', expected_items: projectVerifyPlanItems(_plan) }
     }
@@ -3931,7 +3947,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const fmt = (r) => r
       ? `${r.status}${r.command ? ` ← ${r.command}` : ''}${typeof r.durationMs === 'number' ? `（${(r.durationMs / 1000).toFixed(1)}s）` : ''}${r.resultPath ? ` 结果：${r.resultPath}` : ''}${r.status === 'skipped' && r.reason ? ` — 跳过原因：${String(r.reason).split('。')[0]}。` : ''}`
       : '—'
-    gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个`
+    gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}`
     console.log(`🧾 实测面对账 — ${gateSummaryText}`)
     try { writeFlowState(changeDir, { gate_summary: gateSummaryText }) } catch { /* 存档 best-effort */ }
     if (_verifyPlanRecord) {
@@ -7089,6 +7105,13 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         }
       }
     } catch { /* 验收块 fail-safe 静默——status 是查询面不拦 */ }
+    // P0-4：最近一次验证归属摘要（只读 attribution.json，不重跑验证）
+    let latestAttribution = null
+    try {
+      const { readLatestAttribution } = await import('./run/verify-attribution.js')
+      const rrAttr = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+      latestAttribution = readLatestAttribution({ runtimeRoot: rrAttr, changeName: change })
+    } catch { latestAttribution = null }
     if (json) {
       // CliResult 超集（2026-12-24-agent-blackbox-contract task-02 / D-016@v1）：旧字段原位（status:'active' 枚举不变），
       // CliResult 的 status 以 result_status 给出；next_actions / resume_command 经 resolveRecovery 按当前状态现算
@@ -7140,6 +7163,15 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
           },
         } : {}),
         ...(st.legacy_fallback ? { legacyFallback: true } : {}),
+        // P0-4：最近一次验证归属摘要（只读 verify-runs 最近 attribution.json）
+        ...(latestAttribution && latestAttribution.attribution ? {
+          verify_attribution: {
+            verdict: latestAttribution.attribution.verdict || null,
+            allowed: latestAttribution.attribution.allowed === true,
+            reason: latestAttribution.attribution.reason || null,
+            path: latestAttribution.path || null,
+          },
+        } : {}),
         result_status: 'ok',
         stage: st.mode === 'micro' ? 'micro' : 'flow',
         reason_code: null,
@@ -7160,6 +7192,10 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       hasTasks ? `   任务勾选：${tasksChecked}/${tasksTotal}` : null,
       ...(heartbeat || []),
       ...phaseRulePointer,
+      ...(latestAttribution && latestAttribution.attribution ? [
+        `   🔎 最近验证归属：${latestAttribution.attribution.verdict || '?'}（${latestAttribution.attribution.allowed === true ? '允许放行并留痕' : '阻断收口'}）${latestAttribution.attribution.reason ? ` — ${String(latestAttribution.attribution.reason).slice(0, 160)}` : ''}`,
+        `      归属证据：${latestAttribution.path}`,
+      ] : []),
       `   子步：${subDone.length}/${SUBSTEPS.length}${subDone.length > 0 ? `（${subDone.join('、')}）` : ''}`,
       subLeft.length > 0 ? `   待办：${subLeft.join('、')}` : '',
       ...acceptanceLines,

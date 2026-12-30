@@ -494,7 +494,7 @@ export function applyGateSnapshotCopy(cwd, snapshotRoot) {
  * @param {{ cwd: string, files: string[] }} opts cwd=主仓根；files=本会话变更文件（仓库根相对 POSIX）
  * @returns {{ snapshotRoot: string, cleanup: () => void, reason?: string }|null} 失败返回 null（调用方回退主仓）
  */
-export function createGateSnapshot({ cwd, files, carriedFiles = [], sourceRoot = null, skipImportSmoke = false, mergeBase = null, runtimeRoot = null, failRef = null }) {
+export function createGateSnapshot({ cwd, files, carriedFiles = [], sourceRoot = null, skipImportSmoke = false, mergeBase = null, runtimeRoot = null, failRef = null, baselineCommit = null }) {
   // failRef 可选出参（坑 snapshot-fallback-reason-blind，2026-10-16 下游实证）：所有失败分支
   // 把结构化原因写进 failRef.reason——调用方（收口实测门 / noAI 质量扫描）消费它
   // 替换硬编码笼统文案，降级原因可直读（pnpm 布局拒建 ≠ 文件集为空 ≠ junction 失败）。
@@ -530,7 +530,9 @@ export function createGateSnapshot({ cwd, files, carriedFiles = [], sourceRoot =
     }
 
     snapshotRoot = mkdtempSync(join(tmpdir(), 'sillyspec-gate-'))
-    git(cwd, ['worktree', 'add', '--detach', '--quiet', snapshotRoot, 'HEAD'])
+    // P0-4：可选 baselineCommit——以变更基线树建快照（而非现 HEAD，后者可能已混入并行会话提交）；
+    // 缺省 HEAD 保持旧调用方行为零变化。
+    git(cwd, ['worktree', 'add', '--detach', '--quiet', snapshotRoot, baselineCommit || 'HEAD'])
     // 登记账本（D-004@v2）：进程被杀时 cleanup 不跑，条目是残留唯一的可追踪凭据
     registerGateSnapshot({ runtimeRoot, snapshotRoot })
 

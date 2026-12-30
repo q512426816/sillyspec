@@ -406,8 +406,8 @@ export function computeDepsFingerprint({ cwd = '' } = {}) {
   return sha256Hex(parts.sort().join('\n'))
 }
 
-/** 证据四元组（父包 D-020@v2）：planHash / codeVersion / anchorHash / checksConfigHash；depsHash（2026-12-25 FR-03 依赖指纹分量，写入 verify_plan.meta）。 */
-export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, dirtyFaceHash = null, anchorHash = null, checksConfigHash = null, depsHash = null } = {}) {
+/** 证据四元组（父包 D-020@v2）：planHash / codeVersion / anchorHash / checksConfigHash；depsHash（2026-12-25 FR-03 依赖指纹分量，写入 verify_plan.meta）；inputManifestSha（P0-4 验证输入清单摘要）。 */
+export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, dirtyFaceHash = null, anchorHash = null, checksConfigHash = null, depsHash = null, inputManifestSha = null } = {}) {
   const items = Array.isArray(plan) ? plan : (plan?.items || [])
   const planHash = (plan && !Array.isArray(plan) && typeof plan.planHash === 'string' && plan.planHash) || canonicalPlanHash(items)
   return {
@@ -416,6 +416,7 @@ export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, 
     anchorHash: anchorHash ?? null,
     checksConfigHash: checksConfigHash ?? null,
     depsHash: depsHash ?? null,
+    inputManifestSha: inputManifestSha ?? null,
   }
 }
 

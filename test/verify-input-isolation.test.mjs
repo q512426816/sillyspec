@@ -1,0 +1,258 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, unlinkSync, symlinkSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import {
+  detectDependencyLayout, createVerificationInput, computeVerificationFingerprint,
+  compareVerificationFingerprints, runControlCommand,
+} from '../src/run/verify-input.js'
+
+const sha256 = (s) => createHash('sha256').update(s).digest('hex')
+
+function git(cwd, args) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 60000, windowsHide: true })
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr || r.stdout}`)
+  return String(r.stdout || '')
+}
+
+function write(root, rel, content) {
+  const abs = join(root, rel)
+  mkdirSync(dirname(abs), { recursive: true })
+  writeFileSync(abs, content)
+}
+
+function makeRepo(files = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'ss-vi-repo-'))
+  git(root, ['init', '-q'])
+  git(root, ['config', 'user.email', 't@t'])
+  git(root, ['config', 'user.name', 't'])
+  git(root, ['config', 'core.autocrlf', 'false'])
+  for (const [rel, content] of Object.entries(files)) write(root, rel, content)
+  git(root, ['add', '-A'])
+  git(root, ['commit', '-q', '-m', 'base'])
+  const base = git(root, ['rev-parse', 'HEAD']).trim()
+  return { root, base }
+}
+
+function diffHunkHashes(cwd, base, file) {
+  const out = git(cwd, ['diff', '-U0', '--no-color', '--no-renames', base, '--', file])
+  const lines = out.split('\n')
+  const blocks = []
+  let cur = null
+  for (const l of lines) {
+    if (l.startsWith('@@')) { cur = [l]; blocks.push(cur) } else if (cur) cur.push(l)
+  }
+  for (const b of blocks) while (b.length > 1 && b[b.length - 1] === '') b.pop()
+  return blocks.map((b) => sha256(b.slice(1).filter((l) => l.startsWith('-') || l.startsWith('+')).join('\n')))
+}
+
+test('detectDependencyLayout + createVerificationInput：flat junction 可解析依赖', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module', dependencies: { pkg: '1.0.0' } }),
+    '.gitignore': 'node_modules/\n',
+    'src/a.js': 'export const a = 1\n',
+  })
+  try {
+    write(repo.root, 'node_modules/pkg/package.json', JSON.stringify({ name: 'pkg', version: '1.0.0', main: 'index.js' }))
+    write(repo.root, 'node_modules/pkg/index.js', 'module.exports = 1\n')
+    const layout = detectDependencyLayout(repo.root)
+    assert.equal(layout.kind, 'flat')
+    assert.equal(layout.envDirs[0].rel, 'node_modules')
+    write(repo.root, 'src/a.js', 'export const a = 2\n')
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'] })
+    assert.equal(vi.ok, true)
+    assert.equal(vi.layout, 'flat')
+    assert.equal(readFileSync(join(vi.snapshotRoot, 'src/a.js'), 'utf8'), 'export const a = 2\n')
+    assert.ok(existsSync(join(vi.snapshotRoot, 'node_modules/pkg/index.js')))
+    vi.cleanup()
+    assert.equal(existsSync(vi.snapshotRoot), false)
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('detectDependencyLayout + createVerificationInput：pnpm 符号链接存储走 link-farm 且冒烟通过', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module', dependencies: { pkg: '1.0.0' } }),
+    '.gitignore': 'node_modules/\n',
+    'src/a.js': 'export const a = 1\n',
+  })
+  try {
+    // 模拟 pnpm 符号链接 store：node_modules/pkg → .pnpm/pkg@1.0.0/node_modules/pkg
+    const realPkg = join(repo.root, 'node_modules/.pnpm/pkg@1.0.0/node_modules/pkg')
+    mkdirSync(realPkg, { recursive: true })
+    writeFileSync(join(realPkg, 'package.json'), JSON.stringify({ name: 'pkg', version: '1.0.0', main: 'index.js' }))
+    writeFileSync(join(realPkg, 'index.js'), 'module.exports = 1\n')
+    mkdirSync(join(repo.root, 'node_modules'), { recursive: true })
+    symlinkSync(realPkg, join(repo.root, 'node_modules/pkg'), 'junction')
+    const layout = detectDependencyLayout(repo.root)
+    assert.equal(layout.kind, 'symlink-store')
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'] })
+    assert.equal(vi.ok, true)
+    assert.equal(vi.layout, 'symlink-store')
+    assert.ok(existsSync(join(vi.snapshotRoot, 'node_modules/pkg/index.js')))
+    vi.cleanup()
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('createVerificationInput：依赖缺失/非法基线归 D（环境异常）不静默回退', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module', dependencies: { 'missing-pkg': '1.0.0' } }),
+    'src/a.js': 'export const a = 1\n',
+  })
+  try {
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'] })
+    assert.equal(vi.ok, false)
+    assert.equal(vi.kind, 'D')
+    assert.ok(vi.reasons.join('').includes('依赖解析'))
+    const bad = createVerificationInput({ cwd: repo.root, baselineCommit: 'not-a-sha', files: ['src/a.js'] })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.kind, 'D')
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('createVerificationInput：workspace 子包 node_modules 也按真实布局链接', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    '.gitignore': 'node_modules/\n',
+    'src/a.js': 'export const a = 1\n',
+  })
+  try {
+    write(repo.root, 'packages/app/node_modules/subpkg/package.json', JSON.stringify({ name: 'subpkg', version: '1.0.0' }))
+    write(repo.root, 'packages/app/node_modules/subpkg/index.js', 'module.exports = 1\n')
+    const layout = detectDependencyLayout(repo.root)
+    assert.ok(layout.envDirs.some((d) => d.rel === 'packages/app/node_modules'))
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'] })
+    assert.equal(vi.ok, true)
+    assert.ok(existsSync(join(vi.snapshotRoot, 'packages/app/node_modules/subpkg/index.js')))
+    vi.cleanup()
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('createVerificationInput：基线+own 交付隔离——他侧提交/脏文件不进快照，同一文件仅 own hunk 生效', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/shared.js': 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n',
+    'src/toBeDeleted.js': 'delete me\n',
+  })
+  try {
+    // 并行会话在基线之后提交已完成/未完成实现
+    write(repo.root, 'src/foreign-committed.js', 'export const foreign = true\n')
+    git(repo.root, ['add', 'src/foreign-committed.js'])
+    git(repo.root, ['commit', '-q', '-m', 'foreign commit after baseline'])
+    // 并行会话未提交脏文件（语法错误）
+    write(repo.root, 'src/foreign-dirty.js', 'export const broken = (\n')
+    // 本变更：同文件 hunk1（own）+ 他侧 hunk2（foreign）并行编辑
+    write(repo.root, 'src/shared.js', 'l1\nl2-own\nl3\nl4\nl5-foreign\nl6\nl7\nl8\nl9\nl10\n')
+    write(repo.root, 'src/own-new.js', 'export const ownNew = true\n')
+    unlinkSync(join(repo.root, 'src/toBeDeleted.js'))
+
+    const hashes = diffHunkHashes(repo.root, repo.base, 'src/shared.js')
+    assert.equal(hashes.length, 2, '同文件两个分离 hunk')
+    const ownership = {
+      files: [
+        {
+          path: 'src/shared.js',
+          hunks: [
+            { side: 'unstaged', attribution: 'own', anchorOwnership: ['own'], patchHash: hashes[0] },
+            { side: 'unstaged', attribution: 'foreign', anchorOwnership: ['foreign'], patchHash: hashes[1] },
+          ],
+        },
+        { path: 'src/own-new.js', hunks: [] },
+        { path: 'src/toBeDeleted.js', hunks: [] },
+      ],
+    }
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base,
+      files: ['src/shared.js', 'src/own-new.js', 'src/toBeDeleted.js'], ownership,
+    })
+    assert.equal(vi.ok, true)
+    assert.deepEqual(vi.unseparableFiles, [])
+    const shared = readFileSync(join(vi.snapshotRoot, 'src/shared.js'), 'utf8')
+    assert.ok(shared.includes('l2-own'), '本变更 own hunk 进入快照')
+    assert.ok(!shared.includes('l5-foreign'), '他侧 foreign hunk 不进入快照')
+    assert.ok(shared.includes('l5\n'), '他侧 hunk 保持基线内容')
+    assert.equal(readFileSync(join(vi.snapshotRoot, 'src/own-new.js'), 'utf8'), 'export const ownNew = true\n')
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/toBeDeleted.js')), false, '本变更删除生效')
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-committed.js')), false, '基线后他侧提交不进验证面')
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-dirty.js')), false, '他侧脏文件不进验证面')
+    vi.cleanup()
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('createVerificationInput：own 与他侧同 hunk 混合无法切分 → 保留基线并记 unseparable（不静默带入他侧行）', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/shared.js': 'a\nb\nc\n',
+  })
+  try {
+    write(repo.root, 'src/shared.js', 'a-own\nb-foreign\nc\n')
+    const hashes = diffHunkHashes(repo.root, repo.base, 'src/shared.js')
+    const ownership = {
+      files: [{ path: 'src/shared.js', hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['own', 'foreign'], patchHash: hashes[0] }] }],
+    }
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/shared.js'], ownership })
+    assert.equal(vi.ok, true)
+    assert.ok(vi.unseparableFiles.includes('src/shared.js'))
+    assert.equal(readFileSync(join(vi.snapshotRoot, 'src/shared.js'), 'utf8'), 'a\nb\nc\n', '混合文件保持基线版')
+    vi.cleanup()
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('computeVerificationFingerprint / compareVerificationFingerprints：本变更变化失效，他侧变化不失效', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'export const own = 1\n',
+    'src/other.js': 'export const other = 1\n',
+  })
+  try {
+    const fp1 = computeVerificationFingerprint({ cwd: repo.root, files: ['src/own.js'], baselineCommit: repo.base, selection: { x: 1 } })
+    // 他侧文件变化不影响本变更指纹
+    write(repo.root, 'src/other.js', 'export const other = 2\n')
+    const fpForeign = computeVerificationFingerprint({ cwd: repo.root, files: ['src/own.js'], baselineCommit: repo.base, selection: { x: 1 } })
+    assert.equal(fpForeign.composite, fp1.composite)
+    assert.equal(compareVerificationFingerprints(fp1, fpForeign).drifted, false)
+    // 本变更自身文件内容变化 → 漂移
+    write(repo.root, 'src/own.js', 'export const own = 2\n')
+    const fp2 = computeVerificationFingerprint({ cwd: repo.root, files: ['src/own.js'], baselineCommit: repo.base, selection: { x: 1 } })
+    const d = compareVerificationFingerprints(fp1, fp2)
+    assert.equal(d.drifted, true)
+    assert.ok(d.changed.includes('本变更文件内容'))
+    // 主仓回退模式（includeGitState）下 HEAD 变化也判漂移
+    const g1 = computeVerificationFingerprint({ cwd: repo.root, files: ['src/own.js'], baselineCommit: repo.base, includeGitState: true })
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'another commit'])
+    const g2 = computeVerificationFingerprint({ cwd: repo.root, files: ['src/own.js'], baselineCommit: repo.base, includeGitState: true })
+    const gd = compareVerificationFingerprints(g1, g2)
+    assert.equal(gd.drifted, true)
+    assert.ok(gd.changed.includes('HEAD'))
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('runControlCommand：返回 passed/failed 结构化输出', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ss-ctl-'))
+  try {
+    const ok = runControlCommand({ command: `${JSON.stringify(process.execPath)} -e "process.exit(0)"`, cwd: root })
+    assert.equal(ok.status, 'passed')
+    const bad = runControlCommand({ command: `${JSON.stringify(process.execPath)} -e "console.error('not ok 1 - boom'); process.exit(1)"`, cwd: root })
+    assert.equal(bad.status, 'failed')
+    assert.ok(bad.output.includes('not ok 1 - boom'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

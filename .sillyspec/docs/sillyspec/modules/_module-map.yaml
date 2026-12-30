@@ -98,6 +98,8 @@ modules:
       - src/verify-plan-dedup.js
       - src/verify-precheck.js
       - src/verify-reuse.js
+      - src/run/verify-input.js
+      - src/run/verify-attribution.js
       - src/ask-resume.js
       - src/close-trace.js
       - test/micro-verify-reuse-e2e.test.mjs

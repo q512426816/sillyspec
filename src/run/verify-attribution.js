@@ -1,0 +1,428 @@
+/**
+ * verify-attribution.js — 验证失败的客观归属分类（P0-4 / 2026-12-30-verify-input-isolation-attribution）。
+ *
+ * 背景（原案例 2026-12-30-rewrite-agents-instruction-template）：共享主仓门禁失败时，旧实现
+ * 仅有 triageLintOwnership 的「失败路径 × 本变更文件集零交集 → 放行」路径猜测；失败输出
+ * 形态不认识时 failureFiles 为空 → unattributable 硬拦；agent 为解阻修改他侧白名单/模块表，
+ * 把别的变更问题纳入自身交付。本模块把归属判定收敛为「客观对照证据」：
+ *   - 提取结构化失败签名（lint 失败行/测试失败用例名），供基线对照与隔离输入做集合差分；
+ *   - classifyVerifyFailure 按固定规则输出 A–F（A 本变更 / B 基线存量 / C 他侧并行 /
+ *     D 环境依赖 / E 输入漂移 / F 未决），仅 passed/B/C 允许放行，A 与 D/E/F 阻断；
+ *   - 不允许「仅凭文件路径/scope/变更声明」自动放行：B 必须有基线-only 对照失败签名集合
+ *     覆盖且无新增；C 必须有 revert-own 对照（去掉本变更后失败仍存在）证据；证据不足一律 F。
+ * 纯 ESM、无新依赖；全程纯函数 + 小文件落盘，异常 fail-closed 归 F。
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+
+/** 归属结论代码与人类可读标签（渲染/测试共用单一源）。 */
+export const ATTRIBUTION_LABELS = Object.freeze({
+  passed: '验证通过',
+  A: 'A 本变更引入',
+  B: 'B 基线存量',
+  C: 'C 他侧并行变更',
+  D: 'D 环境/依赖异常',
+  E: 'E 验证期间输入漂移',
+  F: 'F 证据不足（未决）',
+})
+
+/** 允许放行的结论集合（A 与 D/E/F 一律阻断）。 */
+export const ALLOWED_VERDICTS = Object.freeze(['passed', 'B', 'C'])
+
+const ANSI_RE = /\x1b\[[0-9;]*m/g
+const LINT_EXT_RE = '(?:js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|pyw|go|rs|java|kt|kts|rb|php|cs|c|h|cpp|cc|hpp|swift|scala|css|scss)'
+const FILE_TOKEN_RE = new RegExp(`([A-Za-z0-9_@./\\\\-]+\\.${LINT_EXT_RE})(?::\\d+(?::\\d+)*)?`, 'g')
+
+function normPath(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '')
+}
+
+/** 绝对路径剥仓根前缀（subject 在快照根 / 对照在基线根 → 两侧还原成仓相对路径才可比较）。 */
+function relToCwd(p, cwd) {
+  let out = normPath(p)
+  if (!cwd) return out
+  const base = normPath(cwd).replace(/\/+$/, '') + '/'
+  if (out.startsWith(base)) out = out.slice(base.length)
+  return out
+}
+
+function normLine(line) {
+  return String(line || '').replace(ANSI_RE, '').replace(/\r/g, '').replace(/\s+/g, ' ').trim()
+}
+
+/** 从一行 lint 输出提取 {file, signature}；无路径行返回 null。 */
+function lintLineSignature(line, cwd) {
+  const clean = normLine(line)
+  if (!clean) return null
+  FILE_TOKEN_RE.lastIndex = 0
+  let m
+  while ((m = FILE_TOKEN_RE.exec(clean)) !== null) {
+    const rawPath = m[1]
+    const rel = relToCwd(rawPath, cwd)
+    if (!rel) continue
+    // 去掉路径本体后的行文本作为消息体（剥离行号/标点），保持两侧消息可比
+    const withoutPath = clean.slice(0, m.index) + clean.slice(m.index + m[0].length)
+    const msg = normLine(withoutPath.replace(/^[-*>\s:：|]+/, '').replace(/[:：,，;；]+$/, ''))
+    return { file: rel, signature: msg ? `${rel} :: ${msg}` : rel }
+  }
+  return null
+}
+
+/** 规范化单条测试失败用例名（剥尾部耗时/括号噪声）。 */
+function testCaseSignature(rawName) {
+  let name = normLine(rawName)
+  name = name.replace(/\s*\(\d+(?:\.\d+)?\s*ms\)\s*$/, '').trim()
+  if (!name) return null
+  return `test:${name}`
+}
+
+/**
+ * 抽取结构化失败签名（纯函数）。exitCode === 0 → 空签名且 parseable=true；
+ * 非零但无可解析签名 → parseable=false（调用方按 F 未决，不得猜测放行）。
+ * @param {{ kind?: 'lint'|'test'|'generic', output?: string, exitCode?: number|null, cwd?: string|null }} opts
+ * @returns {{ signatures: string[], parseable: boolean }}
+ */
+export function extractFailureSignatures({ kind = 'generic', output = '', exitCode = null, cwd = null } = {}) {
+  const text = String(output || '')
+  if (exitCode === 0) return { signatures: [], parseable: true }
+  const seen = new Set()
+  const push = (s) => { if (s && !seen.has(s)) seen.add(s) }
+  const lines = text.split('\n')
+  if (kind === 'lint') {
+    for (const line of lines) {
+      const hit = lintLineSignature(line, cwd)
+      if (hit) push(hit.signature)
+    }
+    return { signatures: [...seen], parseable: seen.size > 0 }
+  }
+  if (kind === 'test') {
+    for (const raw of lines) {
+      const clean = raw.replace(ANSI_RE, '').replace(/\r/g, '')
+      let m = /^\s*not ok\s+\d+\s*[-–—]\s*(.+?)\s*$/.exec(clean)
+      if (m) { push(testCaseSignature(m[1])); continue }
+      m = /^\s*(?:✖|✗|×)\s+(.+?)\s*$/.exec(clean)
+      if (m) { push(testCaseSignature(m[1])); continue }
+      m = /^\s*FAIL\s+(.+?)\s*$/.exec(clean)
+      if (m && !/^FAIL\s*$/i.test(clean)) { push(testCaseSignature(m[1])); continue }
+    }
+    return { signatures: [...seen], parseable: seen.size > 0 }
+  }
+  // generic：非空非汇总行归一化作为签名（仅当显式请求 generic 时）
+  for (const raw of lines) {
+    const s = normLine(raw)
+    if (!s) continue
+    if (/^(?:#\s*(?:pass|fail|tests|suites|cancelled|skipped|todo|duration_ms)|—+|=+)/i.test(s)) continue
+    push(s)
+  }
+  return { signatures: [...seen], parseable: seen.size > 0 }
+}
+
+function sigsOf(result) {
+  if (Array.isArray(result)) return [...new Set(result.map(String))]
+  if (result && Array.isArray(result.signatures)) return [...new Set(result.signatures.map(String))]
+  return []
+}
+
+/**
+ * 失败签名集合差分（纯函数）：added = subject 有而 baseline 无（本侧新增/扩大）；
+ * removed = baseline 有而 subject 无；common = 两侧相同。
+ * @param {string[]|{signatures:string[]}|null} baseline
+ * @param {string[]|{signatures:string[]}|null} subject
+ */
+export function compareFailureSets(baseline, subject) {
+  const b = sigsOf(baseline)
+  const s = sigsOf(subject)
+  const bSet = new Set(b)
+  const sSet = new Set(s)
+  return {
+    added: s.filter((x) => !bSet.has(x)),
+    removed: b.filter((x) => !sSet.has(x)),
+    common: s.filter((x) => bSet.has(x)),
+    counts: { baseline: b.length, subject: s.length },
+  }
+}
+
+function makeResult(verdict, allowed, reason, evidence = {}, extra = {}) {
+  return {
+    verdict,
+    allowed: allowed === true || ALLOWED_VERDICTS.includes(verdict),
+    reason: String(reason || ''),
+    ...extra,
+    evidence,
+  }
+}
+
+function subjectFailureInfo(subject) {
+  return {
+    status: subject && subject.status ? subject.status : 'unavailable',
+    parseable: subject ? subject.parseable !== false : false,
+    signatures: sigsOf(subject),
+    ...(subject && subject.reason ? { reason: String(subject.reason) } : {}),
+  }
+}
+
+function mentionsAnyFile(signatures, files) {
+  if (!Array.isArray(files) || files.length === 0) return false
+  const norm = files.map((f) => normPath(f).toLowerCase()).filter(Boolean)
+  return (signatures || []).some((s) => {
+    const l = normLine(s).toLowerCase()
+    return norm.some((f) => l.includes(f))
+  })
+}
+
+/**
+ * 客观归属分类（纯函数）。规则顺序固定：环境 D / 漂移 E / 通过 / 无法解析 F / 隔离输入
+ * 与基线-only 对照集合差分 → A 或 B / 隔离不可用回退主仓 → 仅凭基线对照相等判 B，
+ * revert-own 对照可证 C，其余 F（禁止路径猜测放行）。
+ *
+ * @param {{
+ *   isolated?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
+ *   baseline?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
+ *   main?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
+ *   revertOwn?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
+ *   drift?: {drifted?:boolean, changed?:string[]},
+ *   env?: {failed?:boolean, reasons?:string[]},
+ *   unseparableFiles?: string[],
+ * }} input
+ */
+export function classifyVerifyFailure(input = {}) {
+  const {
+    isolated = null, baseline = null, main = null, revertOwn = null,
+    drift = null, env = null, unseparableFiles = [],
+  } = input || {}
+  const evidence = {
+    isolated: isolated ? subjectFailureInfo(isolated) : null,
+    baseline: baseline ? subjectFailureInfo(baseline) : null,
+    main: main ? subjectFailureInfo(main) : null,
+    revertOwn: revertOwn ? subjectFailureInfo(revertOwn) : null,
+    drift: drift ? { drifted: drift.drifted === true, changed: Array.isArray(drift.changed) ? drift.changed : [] } : null,
+    env: env ? { failed: env.failed === true, reasons: Array.isArray(env.reasons) ? env.reasons : [] } : null,
+    unseparableFiles: Array.isArray(unseparableFiles) ? unseparableFiles.slice() : [],
+  }
+  if (env && env.failed) {
+    const rs = Array.isArray(env.reasons) ? env.reasons.join('；') : ''
+    return makeResult('D', false, `环境或依赖异常：${rs || '快照/依赖供给失败'}`, evidence)
+  }
+  if (drift && drift.drifted) {
+    const ch = Array.isArray(drift.changed) ? drift.changed.join('、') : '输入内容'
+    return makeResult('E', false, `验证期间输入发生漂移（${ch}）——本轮证据失效，需在输入稳定后重跑`, evidence)
+  }
+  const hasIsolated = isolated && isolated.status !== 'unavailable'
+  const subject = hasIsolated ? isolated : (main && main.status !== 'unavailable' ? main : null)
+  const subjectRole = hasIsolated ? 'isolated' : 'main'
+  evidence.subject = subjectRole
+  if (!subject) {
+    return makeResult('F', false, '无可用验证结果（隔离输入与主仓结果均缺失）——无法归属', evidence)
+  }
+  if (subject.status === 'passed') {
+    return makeResult('passed', true, subjectRole === 'isolated'
+      ? '隔离输入（基线 + 本变更交付）验证通过'
+      : '主仓验证通过（无隔离输入；已记录使用主仓口径）', evidence, { subjectRole })
+  }
+  if (subject.status === 'skipped') {
+    return makeResult('F', false, '验证项未实际执行（skipped）——证据不足无法归属', evidence, { subjectRole })
+  }
+  const subjSigs = sigsOf(subject)
+  if (subject.parseable === false || subjSigs.length === 0) {
+    return makeResult('F', false, '验证失败输出无可解析的结构化失败签名——证据不足，未决（禁止伪绿）', evidence, { subjectRole })
+  }
+
+  let verdict
+  let reason
+  let extra = { subjectRole }
+  if (subjectRole === 'isolated') {
+    // 隔离输入失败：必须拿基线-only 对照做集合差分
+    if (!baseline || baseline.status === 'unavailable') {
+      return makeResult('F', false, '隔离输入失败但基线-only 对照不可执行——无法区分本变更与基线存量，未决', evidence, extra)
+    }
+    if (baseline.status === 'passed') {
+      verdict = 'A'
+      reason = '隔离输入（基线 + 本变更交付）失败而基线-only 对照通过——失败由本变更引入'
+      evidence.setDiff = { added: subjSigs, removed: [], common: [], counts: { baseline: 0, subject: subjSigs.length } }
+      extra = { ...extra, addedSignatures: subjSigs.slice(0, 10) }
+    } else if (baseline.status === 'failed') {
+      if (baseline.parseable === false || sigsOf(baseline).length === 0) {
+        return makeResult('F', false, '基线-only 对照失败但输出无可解析签名——无法比较失败集合，未决', evidence, extra)
+      }
+      const cmp = compareFailureSets(baseline, subjSigs)
+      evidence.setDiff = { added: cmp.added, removed: cmp.removed, common: cmp.common, counts: cmp.counts }
+      if (cmp.added.length === 0) {
+        verdict = 'B'
+        reason = `失败签名全部已在基线-only 对照中存在（基线 ${cmp.counts.baseline} 项 / 本侧 ${cmp.counts.subject} 项，新增 0）——基线存量失败，本变更未新增或扩大`
+      } else {
+        verdict = 'A'
+        reason = `隔离输入出现基线-only 对照没有的新失败 ${cmp.added.length} 项——本变更引入或扩大失败`
+        extra.addedSignatures = cmp.added.slice(0, 10)
+      }
+    } else {
+      return makeResult('F', false, `基线-only 对照状态不可用（${baseline.status || 'unknown'}）——归属未决`, evidence, extra)
+    }
+  } else {
+    // 隔离不可用、回退主仓：只能凭客观对照（基线-only / revert-own），禁止路径猜测
+    if (baseline && baseline.status === 'failed' && baseline.parseable !== false && sigsOf(baseline).length > 0) {
+      const cmp = compareFailureSets(baseline, subjSigs)
+      evidence.setDiff = { added: cmp.added, removed: cmp.removed, common: cmp.common, counts: cmp.counts }
+      if (cmp.added.length === 0) {
+        verdict = 'B'
+        reason = `主仓失败签名全部已在基线-only 对照中存在（新增 0）——基线存量失败`
+      } else if (revertOwn && revertOwn.status === 'failed' && revertOwn.parseable !== false && sigsOf(revertOwn).length > 0) {
+        const cmpR = compareFailureSets(revertOwn, subjSigs)
+        if (cmpR.added.length === 0) {
+          verdict = 'C'
+          reason = '去掉本变更后同一失败仍存在（revert-own 对照覆盖全部失败签名）——他侧并行变更引入'
+        } else {
+          return makeResult('F', false, '主仓失败与基线和 revert-own 对照均不一致——无法客观归属，未决', evidence, extra)
+        }
+      } else {
+        return makeResult('F', false, '主仓出现基线-only 对照没有的新失败且无 revert-own 对照——无法判断本变更 / 他侧，未决', evidence, extra)
+      }
+    } else if (baseline && baseline.status === 'passed') {
+      if (revertOwn && revertOwn.status === 'passed') {
+        verdict = 'A'
+        reason = '主仓失败、基线对照通过、去掉本变更后失败消失——失败由本变更引入'
+      } else if (revertOwn && revertOwn.status === 'failed' && revertOwn.parseable !== false && sigsOf(revertOwn).length > 0) {
+        const cmpR = compareFailureSets(revertOwn, subjSigs)
+        evidence.setDiff = { added: cmpR.added, removed: cmpR.removed, common: cmpR.common, counts: cmpR.counts }
+        if (cmpR.added.length === 0) {
+          verdict = 'C'
+          reason = '主仓失败在去掉本变更后仍相同（revert-own 对照覆盖全部失败签名）——他侧并行变更引入'
+        } else {
+          return makeResult('F', false, '主仓失败在基线/本变更/去掉本变更三态下无法归因——未决', evidence, extra)
+        }
+      } else {
+        return makeResult('F', false, '主仓失败而基线对照通过，但隔离不可用且无 revert-own 对照——无法区分本变更与他侧，未决', evidence, extra)
+      }
+    } else {
+      return makeResult('F', false, '主仓回退且无可用基线-only 对照——证据不足，未决（禁止伪绿）', evidence, extra)
+    }
+  }
+
+  // 不可安全切分的 own 文件出现在失败签名中 → 证据不足以判 B/A，强制 F
+  if (verdict !== 'passed' && mentionsAnyFile(subjSigs, unseparableFiles)) {
+    return makeResult('F', false, `失败涉及无法按 hunk 安全隔离的文件（${unseparableFiles.join('、')}）——无法排除他侧 hunk 影响，未决`, evidence, extra)
+  }
+  return makeResult(verdict, verdict === 'B' || verdict === 'C', reason, evidence, extra)
+}
+
+const RECOVERY_HINT = {
+  A: '修复本变更代码/测试后重跑同一条 flow done 命令；不得修改他侧文件或白名单解阻',
+  B: '基线存量失败（对照证明未新增/扩大）——按既有治理规则放行；建议另立变更清偿或登记 known_failures，勿在本变更顺手改他侧规则',
+  C: '他侧并行变更引入（revert-own 对照证明）——放行留痕；通知/等待他侧收口，勿修改他侧文件',
+  D: '修复依赖/快照环境（安装依赖、恢复隔离快照）后重跑；不得用 QUIET 跳过门禁',
+  E: '验证期间输入发生变化——停止并行写入或提交后重跑 flow done 获取新证据',
+  F: '证据不足未决——按 reason 提供基线对照条件（可执行的隔离环境/修复依赖）后重跑；禁止绕过或伪绿',
+  passed: null,
+}
+
+/** 渲染中文归属结论（CLI 输出与 flow status 摘要共用）。 */
+export function formatAttributionLines(attribution) {
+  const a = attribution || {}
+  const verdict = a.verdict || 'F'
+  const label = ATTRIBUTION_LABELS[verdict] || verdict
+  const lines = []
+  lines.push(`🔎 验证失败归属：${label}${a.allowed === true ? '（允许放行并留痕）' : '（阻断收口）'}`)
+  if (a.reason) lines.push(`   原因：${a.reason}`)
+  const ev = a.evidence || {}
+  const sd = ev.setDiff
+  if (sd && sd.counts) {
+    lines.push(`   对照差分：基线 ${sd.counts.baseline} 项 / 本侧 ${sd.counts.subject} 项 / 新增 ${sd.added.length} / 相同 ${sd.common.length}`)
+  }
+  if (Array.isArray(a.addedSignatures) && a.addedSignatures.length > 0) {
+    lines.push(`   新增失败签名（前 10）：${a.addedSignatures.map((s) => String(s).slice(0, 100)).join('；')}`)
+  }
+  if (Array.isArray(ev.unseparableFiles) && ev.unseparableFiles.length > 0) {
+    lines.push(`   不可隔离文件：${ev.unseparableFiles.join('、')}`)
+  }
+  if (a.evidencePath) lines.push(`   归属证据：${a.evidencePath}`)
+  const hint = RECOVERY_HINT[verdict]
+  if (hint) lines.push(`   处置：${hint}`)
+  return lines
+}
+
+function nowStamp() {
+  return new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+}
+
+function pickRunDir(specBase, existingResultPath) {
+  if (existingResultPath) {
+    try {
+      const d = dirname(existingResultPath)
+      if (existsSync(d)) return d
+    } catch { /* 回退新建 */ }
+  }
+  const base = join(specBase, '.runtime', 'verify-runs')
+  const ts = nowStamp()
+  let dir = join(base, ts)
+  let n = 1
+  while (existsSync(dir)) { dir = join(base, `${ts}-${n}`); n++ }
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/**
+ * 落盘归属结果：verify-runs/<ts>/attribution.json；若已有 test-result.json（testResultPath）
+ * 则把 attribution 摘要并入其顶层（保留既有字段不变）。
+ * @returns {string|null} attribution.json 绝对路径（失败返回 null）
+ */
+export function persistAttribution({ specBase, changeName = null, testResultPath = null, attribution = null } = {}) {
+  if (!specBase || !attribution || typeof attribution !== 'object') return null
+  try {
+    const dir = pickRunDir(specBase, testResultPath)
+    const payload = {
+      schema: 'verify-attribution/v1',
+      change: changeName || attribution.change || null,
+      recorded_at: new Date().toISOString(),
+      ...attribution,
+    }
+    const attributionPath = join(dir, 'attribution.json')
+    writeFileSync(attributionPath, JSON.stringify(payload, null, 2))
+    payload.evidencePath = attributionPath
+    // 重写 attribution.json 带回 evidencePath（便于 flow status / 排障直读）
+    writeFileSync(attributionPath, JSON.stringify(payload, null, 2))
+    if (testResultPath && existsSync(testResultPath)) {
+      try {
+        const tr = JSON.parse(readFileSync(testResultPath, 'utf8'))
+        if (tr && typeof tr === 'object') {
+          tr.attribution = payload
+          writeFileSync(testResultPath, JSON.stringify(tr, null, 2))
+        }
+      } catch { /* test-result 损坏不连坐归属落盘 */ }
+    }
+    return attributionPath
+  } catch {
+    return null
+  }
+}
+
+/** 读取某变更最近一次归属结果（flow status 只读摘要用）。runtimeRoot 优先（= .runtime 目录），缺省 specBase 推导。无记录 → null。 */
+export function readLatestAttribution({ specBase = null, runtimeRoot = null, changeName = null } = {}) {
+  try {
+    const runsDir = runtimeRoot ? join(runtimeRoot, 'verify-runs') : (specBase ? join(specBase, '.runtime', 'verify-runs') : null)
+    if (!runsDir) return null
+    if (!existsSync(runsDir)) return null
+    const dirs = readdirSync(runsDir).filter((d) => /^\d{14}(?:-\d+)?$/.test(d)).sort().reverse()
+    for (const d of dirs) {
+      const p = join(runsDir, d, 'attribution.json')
+      if (!existsSync(p)) continue
+      try {
+        const j = JSON.parse(readFileSync(p, 'utf8'))
+        if (changeName && j && j.change && j.change !== changeName) continue
+        return { path: p, attribution: j }
+      } catch { /* 单条损坏跳过 */ }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export default {
+  ATTRIBUTION_LABELS,
+  ALLOWED_VERDICTS,
+  extractFailureSignatures,
+  compareFailureSets,
+  classifyVerifyFailure,
+  formatAttributionLines,
+  persistAttribution,
+  readLatestAttribution,
+}
