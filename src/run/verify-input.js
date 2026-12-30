@@ -380,7 +380,11 @@ export function createVerificationInput({
       const touchedSet = new Set()
       for (const sha of ownCommits) {
         const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
-        const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => ownFiles.includes(x)) : []
+        // own 提交触及的文件全部进入快照（不以调用方 files 面再收窄——声明面遗漏/他侧竞争
+        // 声明不得让 own 提交的真实交付在隔离验证中丢失；运行时面跳过）
+        const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => x
+          && !x.startsWith('.sillyspec/.runtime/') && !x.startsWith('.sillyspec/quicklog/')
+          && x !== '.sillyspec/local.yaml' && x !== '.sillyspec/.sillyspec-platform.json') : []
         if (touched.length === 0) continue
         for (const f of touched) touchedSet.add(f)
         const patchRes = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--binary', '--no-color', '--no-ext-diff', `${sha}^`, sha, '--', ...touched])
