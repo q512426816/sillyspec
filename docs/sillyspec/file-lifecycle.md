@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-05-31 11:00:00
-updated_at: 2026-12-25（2026-12-25-thin-skip-apply-pre-cancelled：轮次已 cancelled 的 --skip-apply 补归档——不重签发 + 终写守卫仅旗标下接受 cancelled；前序 2026-12-25-thin-managed-skip-apply：轻量受管子包 flow done --skip-apply——归档链后 cancel 当轮 + 阻断提示双通道化；前序 2026-12-25-micro-approve-channel-attest：micro approve 通道三态留痕 unattested/agent-self/user-confirmed；前序 2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
+updated_at: 2026-12-30（2026-12-30-fr-rot-summary-and-close-timing：FR 历史覆盖摘要 + 收口分段计时 trace 运行时文件类型；前序 2026-12-25-thin-skip-apply-pre-cancelled：轮次已 cancelled 的 --skip-apply 补归档——不重签发 + 终写守卫仅旗标下接受 cancelled；前序 2026-12-25-thin-managed-skip-apply：轻量受管子包 flow done --skip-apply——归档链后 cancel 当轮 + 阻断提示双通道化；前序 2026-12-25-micro-approve-channel-attest：micro approve 通道三态留痕 unattested/agent-self/user-confirmed；前序 2026-12-25-card-anchor-version-refresh：命令卡锚纯版本变回写——同内容锚版本旧 → updated 仅回写锚版本、同版本 no-op；前序 2026-12-24-instruction-capability-sync：受管指引入口清单 instruction-assets.js 单源 / skills 尾锚三态 / CLAUDE.md 旧完整态迁移 / .bak-v 备份与退役件 / 全局入口新鲜度提示）
 ---
 
 # SillySpec 文件生命周期
@@ -495,3 +495,9 @@ execute --done 批量完成（2026-07-28，`run/complete.js`）
 - 验证：`src/verify-plan.js` 三源（inferred 经 runner 适配器 × local.yaml `checks` named × `--verify` ad-hoc）单通道执行；archive 首步门 checks 非空接入、指纹并入 checks 段；充分性硬门仅 micro。
 - 升档：冻结 diff 命中风险信号（±行内容 / 完整清单路径 / 测试文件 / 越界 / patch unavailable）→ `escalated_from_micro`、删 `mode`、清 `spec_approved`、ledger 4→3 并补 v3 骨架；补 design 四节后重新 `flow approve`。
 - 时间线去重：task-done 写入层按跳去重 + `renderTimeline` 同窗口合并。
+
+## FR 历史覆盖版本化摘要与本地收口分段计时 trace（2026-12-30-fr-rot-summary-and-close-timing）
+
+- **`.runtime/cache/fr-history-summary.json`**（+ `fr-history-summary.lock` 互斥锁）：FR 来源变更 → 历史提交覆盖文件的版本化摘要（`schemaVersion/builtAt/head/refsSig/refsCount/names/coverage`）。producer：`sillyspec knowledge fr-rot --refresh`（O_EXCL 锁 + `writeAtomicSync` 原子写；构建前后 refs 指纹不一致重试一次，仍不一致不发布）；consumer：`flow done` 的 `rotSuspectFlow`（`readFrHistorySummary` 校验 schema/形状/head 陈旧；缺失/损坏/陈旧 → 「待分析」提示，不阻断、不伪报无问题）。收口前台不再触发 `git log --all` / `git rev-parse --all`（该提醒改读此摘要）；`collectFrLinkedTests` / `rankFrDigestForInjection` / `redomain-unmapped` 仍走原精确路径（默认参数不变）。可删可再生；不入 git（`.runtime` 在 .gitignore）；损坏可由 `--refresh` 重建。
+- **`sillyspec knowledge fr-rot [--refresh] [--change <名>] [--files a,b]`**：独立诊断命令——纯读查看摘要状态（missing/corrupt/stale/ok）；`--refresh` 重建摘要（每批一次 refs 快照 + 一次 `git log --all` 索引）；`--change` 用摘要口径复算 hits/skip/unknown/pending 与命中 ID（JSON 输出）。
+- **`.runtime/temp/flow-done-trace.jsonl`**：每次 `flow done` 追加一行 JSON（`src/close-trace.js`）——`entry/change/attempt/reentries`、`phases[]`（子步起止相对毫秒 + 耗时，`process.hrtime.bigint()` 单调时钟）、`wallMs/nestedMs/selfMs`、`caches[]`（缓存复用/失效原因，如 `frRotSummary`）、`git`（`GIT_TRACE2_EVENT` 临时文件聚合的子命令分类次数与耗时，解析后删除临时文件并恢复 env，**不含参数/正文**）、`waits[]`、`archived/outcome/exitCode/signal`；process exit / SIGINT / SIGTERM 亦 flush 部分记录。temp 可删；不入 git 不上平台；既有 `flow-telemetry.jsonl` 的 `protocolCalls` 记录不变。
