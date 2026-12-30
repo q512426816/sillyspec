@@ -1,20 +1,16 @@
 /**
- * flow-review.js — 轻量变更独立评审（2026-09-25-thin-review-slice）。
+ * flow-review.js — 轻量变更独立评审（2026-09-25-thin-review-slice；2026-12-30 按需化）。
  *
- * 定档哲学：危险证据累积制，体积/文件数出局（撞实验 F-02 实证——几行 ref 清零的小改是 P1，
- * 30 文件的改名无风险）。信号五路，任一命中即需评审；缺省要评审、豁免要多证并举：
- *   ① 高危交付语义词（一票升级，任何信号压不住——唯⑤声明通道 --no-review 显式豁免除外；
- *      实现即此优先序：--no-review 先判，fr-governance-sweep 头注释清偿）——at-least-once/
- *      exactly-once/不丢失/
- *      不重复/串台类承诺是 P1 高发区（R15-F-01 即承诺-实现落差）；
- *   ② 盲维四问实质作答——设计记录「边界与并发」槽有非「不适用」开头的作答=该维风险面存在
- *      （作答即信号：没有那个维度就不会写出实质内容；adopted 无槽设计退化为机制词全文扫描）；
- *   ③ 交付 diff 原语——冻结 patch 里的并发/冲突/游标/取消类原语（物证，不依赖自述）；
- *   ④ 决策密度——edit_ratio 超阈（amend 改写比例=真实取舍密度的机械代理）；
- *   ⑤ 声明通道——--review / --no-review 一票（上下文最全的人直接表态）。
+ * 定档哲学（按需独立评审，2026-12-30-review-on-demand-simplification）：独立评审是可选能力，
+ * 默认不要求——正常收口走确定性检查（实测门 / 验证证据一致性 / 交付归属对账 / risk-recheck）。
+ *   ① 显式声明通道（唯一要求入口）——`flow start --review`（flow-state review_force=true）
+ *      一票要求完整评审（L2）；`--no-review` 兼容保留（默认已豁免）。
+ *   ② 风险提示信号（非阻断，仅提示用户可按需要求独立评审，不再自动升级）：
+ *      高危交付语义词（承诺词）/ 盲维四问实质作答 / 不可逆面 / 交付 diff 原语 / 决策密度 /
+ *      交付边界结构载体（delivery-boundary.json / delivery-proposal.json）。
+ *   ③ 1/4 抽查采样已关闭（sampled 恒 false；sampleBucket 保留导出兼容，不再参与定档）。
  *
- * 豁免 ≠ 免责：全信号不命中而豁免的变更按 1/4 定额抽查采样（确定性哈希分桶），采样命中照评
- * 并进遥测——误豁免率可测量可校准（先例：review-dispatch shadow 影子期 N=10 转正判据）。
+ * 豁免 ≠ 免责：确定性检查（实测门/证据一致性/交付归属/risk-recheck）仍是收口硬门。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -62,7 +58,8 @@ function stripNegatedCrosstalk(text) {
   return t.replace(NEGATED_CROSSTALK_RE, '〔已消解〕')
 }
 
-/** 豁免抽查采样：确定性哈希 1/4 定额（SALT 防碰巧连坐，调表需同步核对既有夹具零碰撞）。 */
+/** 豁免抽查采样：确定性哈希 1/4 定额（2026-12-30 按需独立评审起停用——sampleBucket 保留
+ *  导出仅作兼容/夹具命名参考，不再参与定档；SALT 防碰巧连坐）。 */
 const SAMPLE_SALT = 7
 
 // ── 三档判定与机械筛（2026-12-04-review-pipeline-tiers）──
@@ -338,29 +335,31 @@ function stripV2QuestionLines(text) {
 }
 
 /**
- * 危险证据定档。@returns {{required: boolean, reasons: string[], exemptEvidence: string[], sampled: boolean}}
+ * 风险信号定档（按需独立评审：2026-12-30-review-on-demand-simplification）。
+ * 默认不要求独立评审；仅显式声明 reviewForce===true（flow start --review）时 required:true（L2）。
+ * 危险证据信号（承诺词/盲维实质作答/不可逆面/diff 原语/决策密度/交付边界载体）全部保留
+ * 检测，但只作非阻断风险提示（riskHints / reasons），不阻塞收口；1/4 抽查采样已关闭
+ * （sampled 恒 false）。
+ * @returns {{required: boolean, reasons: string[], riskHints: string[], exemptEvidence: string[], sampled: boolean, lane: string, boundarySignal?: string}}
  */
 export function classifyReviewNeed({ changeDir, input = '', patchText = null, editRatio = null, reviewForce = null, change = '', st = undefined }) {
   // 交付边界结构信号（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2）：纯文件存在性——
-  // 变更目录在场 delivery-boundary.json 或 delivery-proposal.json 时强制最低进 L1（不落 L0 跳过、不被
-  // --no-review 一票豁免）：已出现结构载体＝交付范围有取舍/拆分/复评，独立审查必须对照原始来源复核。
-  // 不用关键词或散文正则（D-unmapped-300@v1）；普通零文件单目标保持 L0 1/4 抽查与 --turbo 既有语义。
+  // 变更目录在场 delivery-boundary.json 或 delivery-proposal.json 时列为风险提示信号（按需独立评审
+  // 默认不据此强制；用户可显式 --review 让评审对照原始来源复核交付范围完整性）。
   let boundarySignal = null
   try {
     if (existsSync(join(changeDir, 'delivery-boundary.json'))) boundarySignal = '交付边界账本在场（delivery-boundary.json）'
     else if (existsSync(join(changeDir, 'delivery-proposal.json'))) boundarySignal = '交付提案在场（delivery-proposal.json）'
   } catch { /* changeDir 不可判定 → 无信号（与无文件同态） */ }
-  // 声明通道一票优先；档位：--review 要完整评审（L2），--no-review 直接 L0 退出（交付边界载体在场时不豁免）。
-  if (reviewForce === true) return { required: true, reasons: ['显式 --review 声明（一票）'], exemptEvidence: [], sampled: false, lane: 'L2' }
-  // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：默认 exempt（reason=micro）；
-  // review_force 仍可强制（上方已判）；升档后 mode 删除按 v3 语义走后续判定。
-  if (st && st.mode === 'micro') {
-    return { required: false, reasons: [], exemptEvidence: ['micro 极简变更默认豁免（reason=micro；review_force 可强制）'], sampled: false, lane: 'L0' }
+
+  // 显式声明通道（按需独立评审唯一要求入口）：--review 一票要求完整评审（L2）。
+  if (reviewForce === true) {
+    return { required: true, reasons: ['显式 --review 声明（一票）'], riskHints: [], exemptEvidence: [], sampled: false, lane: 'L2' }
   }
-  if (reviewForce === false && !boundarySignal) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false, lane: 'L0' }
+
   const reasons = []
   const exemptEvidence = []
-  if (boundarySignal) reasons.push(`${boundarySignal}——强制最低 L1（交付范围完整性须对照原始来源核查）`)
+  if (boundarySignal) reasons.push(`${boundarySignal}——按需独立评审提示：交付范围完整性可由显式评审对照原始来源核查`)
   // 不可逆面优先（L2）：迁移/DDL/权限/删除/加密/跨仓冻结。
   const irreversible = detectIrreversibleSignals(patchText, changeDir)
   if (irreversible.length > 0) reasons.push(...irreversible)
@@ -438,10 +437,21 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
     if (codeFiles.length === 0) exemptEvidence.push('无非文档/测试代码面')
   }
 
+  // 按需独立评审（2026-12-30-review-on-demand-simplification）：风险信号只作非阻断提示
+  // （riskHints），不改变 required；1/4 抽查采样已关闭（sampled 恒 false，不再自动要求评审）。
   const lane = irreversible.length > 0 ? 'L2' : reasons.length > 0 ? 'L1' : 'L0'
-  if (reasons.length > 0) return { required: true, reasons, exemptEvidence, sampled: false, lane, ...(boundarySignal ? { boundarySignal } : {}) }
-  if (sampleBucket(change)) return { required: true, reasons: ['豁免抽查采样（1/4 定额）'], exemptEvidence, sampled: true, lane: 'L1' }
-  return { required: false, reasons, exemptEvidence, sampled: false, lane: 'L0' }
+  if (reviewForce === false) exemptEvidence.push('显式 --no-review 声明（一票）')
+  if (st && st.mode === 'micro') exemptEvidence.push('micro 极简变更默认豁免（reason=micro；review_force 可强制）')
+  if (reasons.length === 0) exemptEvidence.push('按需独立评审：未命中风险提示信号')
+  return {
+    required: false,
+    reasons,
+    riskHints: reasons.slice(),
+    exemptEvidence,
+    sampled: false,
+    lane,
+    ...(boundarySignal ? { boundarySignal } : {}),
+  }
 }
 
 /**
