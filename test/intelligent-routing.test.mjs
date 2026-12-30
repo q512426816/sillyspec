@@ -189,6 +189,47 @@ test('config schema 与 renderExample 含 routing 键', () => {
   assert.ok(key.secret !== true, 'routing 非凭据键')
 })
 
+test('D-025 显式流程指定缺归因通道 → exit 2 零写入（rt-cov2-thin 复发修正）', () => {
+  // ① 用户原话指定标准轻量、agent 未带 --route-by user → 拒绝立项（防 auto-default 归因失真）
+  const cwd1 = makeRepo()
+  try {
+    const ch1 = '2026-12-30-rt-decl-thin'
+    const r1 = cli(cwd1, ['flow', 'start', '--change', ch1, '--input', '按标准轻量变更流程把 badge 边框改色\n\n成功标准：\n- 类名含 border-primary'])
+    assert.equal(r1.status, 2, `显式指定 thin 缺归因应 exit 2（实际 ${r1.status}）: ${r1.stdout}
+${r1.stderr}`)
+    assert.match(r1.stderr, /结构化归因通道|--route-by user/, '拒绝理由指向归因通道')
+    assert.ok(!existsSync(join(cwd1, '.sillyspec', 'changes', ch1)), '零写入')
+  } finally { rmSync(cwd1, { recursive: true, force: true }) }
+  // ② 带 --route-by user + --route-basis（用户原话摘要）→ 立项 + user-declared 归因
+  const cwd2 = makeRepo()
+  try {
+    const ch2 = '2026-12-30-rt-decl-thin2'
+    const r2 = cli(cwd2, ['flow', 'start', '--change', ch2, '--route-by', 'user', '--route-basis', '用户原话：按标准轻量变更流程', '--input', '按标准轻量变更流程把 badge 边框改色\n\n成功标准：\n- 类名含 border-primary'])
+    assert.equal(r2.status, 0, `带归因通道应立项成功（实际 ${r2.status}）: ${r2.stdout}
+${r2.stderr}`)
+    const st = readFlowState(join(cwd2, '.sillyspec', 'changes', ch2))
+    assert.equal(st?.routing?.decided_by, 'user')
+    assert.equal(st?.routing?.authorization, 'user-declared')
+    assert.equal(st?.routing?.selected, 'thin')
+    assert.ok(st?.routing?.basis)
+  } finally { rmSync(cwd2, { recursive: true, force: true }) }
+  // ③ 普通 input（无显式信号）不受影响：正常 auto 立项
+  const cwd3 = makeRepo()
+  try {
+    const ch3 = '2026-12-30-rt-decl-none'
+    const r3 = cli(cwd3, ['flow', 'start', '--change', ch3, '--route-basis', '范围局部', '--input', '把 badge 边框色改掉\n\n成功标准：\n- 类名更新'])
+    assert.equal(r3.status, 0, `无显式信号正常立项（实际 ${r3.status}）: ${r3.stdout}
+${r3.stderr}`)
+  } finally { rmSync(cwd3, { recursive: true, force: true }) }
+  // ④ micro + --authorized（含信号）不受影响：micro 显式通道优先
+  const cwd4 = makeRepo()
+  try {
+    const ch4 = '2026-12-30-rt-decl-micro'
+    const r4 = cli(cwd4, ['flow', 'start', '--micro', '--change', ch4, '--authorized', '不要用 micro 极简变更，直接改', '--input', '改 badge 边框色\n\n成功标准：\n- 类名更新'])
+    assert.equal(r4.status, 0, `micro --authorized 不受判定影响（实际 ${r4.status}）: ${r4.stdout} ${r4.stderr}`)
+  } finally { rmSync(cwd4, { recursive: true, force: true }) }
+})
+
 test('规则文案载体同步含新规则', () => {
   const files = [
     'AGENTS.md', 'templates/agents-instruction.md',

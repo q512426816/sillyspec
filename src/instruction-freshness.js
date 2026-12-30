@@ -160,6 +160,32 @@ export function microAuthorizationHint(input, { micro = false } = {}) {
   return '⚠️ [sillyspec] --input 含 micro 授权信号（「极简变更 / 走 micro / 不用写三件文档」）但未带 --micro：若用户已显式授权极简变更，可改用 flow start --micro 重跑（带 --authorized "<原话摘要>" 留痕；智能选道自动选 micro 时带 --route-basis "<判定依据>"）。'
 }
 
+// 用户显式指定非 micro 流程的窄信号（D-025@v1 归因 fail-closed；指令形态才命中，普通描述性提及不拦）
+const EXPLICIT_THIN_RE = /按标准轻量变更流程|标准轻量变更流程|不要用\s*micro|别用\s*micro|不要走\s*micro|不用极简变更|不要极简变更/
+const EXPLICIT_FULL_RE = /走完整流程|完整流程四阶段|完整流程\s*（?brainstorm/
+const EXPLICIT_MASTER_RE = /用\s*MASTER|MASTER 编排|MASTER 拆分/
+
+/** 文本命中的显式流程指定信号（thin/full/master；无命中 null）。 */
+export function explicitFlowSignal(text) {
+  const t = String(text || '')
+  if (EXPLICIT_THIN_RE.test(t)) return 'thin'
+  if (EXPLICIT_FULL_RE.test(t)) return 'full'
+  if (EXPLICIT_MASTER_RE.test(t)) return 'master'
+  return null
+}
+
+/**
+ * 显式流程指定缺归因通道的提示文本（D-025@v1）：flow start 在 routing 落盘前判定——
+ * 用户原话显式指定了流程但 agent 未走结构化归因通道（--route-by user / --authorized）时，
+ * 首写者胜会把用户指定记录成 auto-default（归因造假）。返回 null = 不拦。
+ */
+export function flowDeclarationHint(input, { routeBy = null, micro = false, authorized = null, thick = false } = {}) {
+  if (micro || thick || routeBy === 'user' || authorized) return null
+  const signal = explicitFlowSignal(input)
+  if (!signal) return null
+  return `❌ [sillyspec] --input 含用户显式流程指定信号（${signal === 'thin' ? '标准轻量变更' : signal === 'full' ? '完整流程' : 'MASTER'}）但未走结构化归因通道——直接立项会把用户指定记录成 auto-default（归因失真，首写者胜不可补写）。请重跑：thin → flow start --route-by user --route-basis "<用户原话摘要>"；full/master → 完整流程不经 flow start（run brainstorm，frontmatter authorization: user-instruction）。`
+}
+
 /**
  * 节级合并（纯函数）：新文件 = header + 新模板全文 + 旧文件中标题不在新模板的 `## ` 节（按原顺序，节内行逐字）
  * + 旧 preamble 中去掉旧头注释与「与新模板同名的一级标题」后剩余的散文（仓特定说明不丢）。
@@ -193,4 +219,4 @@ export function mergeInstructionSections({ currentText, templateText, header } =
   return { text, keptSections: kept.map((s) => s.heading), replacedSections: replaced.map((s) => s.heading) }
 }
 
-export default { parseInstructionState, checkInstructionFreshness, instructionFreshnessHint, microAuthorizationHint, mergeInstructionSections }
+export default { parseInstructionState, checkInstructionFreshness, instructionFreshnessHint, microAuthorizationHint, flowDeclarationHint, explicitFlowSignal, mergeInstructionSections }

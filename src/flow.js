@@ -1327,6 +1327,17 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   if (routeBy === 'user') {
     // 声明通道回显（R-06 缓解）：--route-by user 由 agent 声明「用户原话指定了流程」，与用户原话授权通道可审计区分
     console.error('🧭 声明通道：确认用户原话含流程指定（--route-by user → decided_by: user / authorization: user-declared）')
+  } else if (!micro && !thick && !_microAuthorized) {
+    // D-025@v1 显式流程指定归因 fail-closed（task-35）：用户原话显式指定流程而 agent 未走结构化归因通道时，
+    // 首写者胜会把用户指定记录成 auto-default（归因失真）——routing 落盘前拒绝立项，零写入。
+    try {
+      const { flowDeclarationHint } = await import('./instruction-freshness.js')
+      const _decline = flowDeclarationHint(input, { routeBy, micro, authorized, thick })
+      if (_decline) {
+        console.error(_decline)
+        process.exit(2)
+      }
+    } catch { /* 提示面缺失不阻断立项 */ }
   }
   if (cfg.routingMode === 'manual') {
     console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——仅用户显式指定 Micro（--authorized / 用户原话）时自动选道，用户显式指定流程优先；Micro 仍免规格审批')
@@ -1355,6 +1366,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     }
     if (micro && !_microAuthorized && !_routeBasisText) {
       console.warn('⚠️ 智能选道自动选择 --micro 未带 --route-basis——请补记判定依据（--route-basis "<依据>"；依据与授权来源须可审计）')
+    }
+    if (routeBy === 'user' && !_routeBasisText) {
+      console.warn('⚠️ --route-by user 未带 --route-basis——建议 --route-basis "<用户原话摘要>" 让归因可审计（routing 首写者胜，本次落盘不可补写）')
     }
   }
   // 指引新鲜度提示已迁至全局命令入口（src/index.js main，2026-12-24-instruction-capability-sync D-012@v1）——
