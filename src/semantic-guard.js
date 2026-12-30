@@ -11,7 +11,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { safeGit } from './git-helper.js'
+import { safeGit, unquoteGitPath } from './git-helper.js'
 import { matchDecisionsByFiles } from './knowledge-match.js'
 
 /** 路径反斜杠归一 POSIX（Windows 调用方传 \ 分隔时不丢匹配；与 matchDecisionsByFiles 双侧归一口径一致） */
@@ -84,11 +84,19 @@ function isTestFilePath(p) {
 export function detectAssertionRewrites({ cwd, files } = {}) {
   const result = {}
   if (!cwd || !Array.isArray(files)) return result
+  const testFiles = []
   for (const raw of files) {
     const file = toPosix(raw)
-    if (!file || !isTestFilePath(file)) continue
-    const r = safeGit(cwd, ['diff', 'HEAD', '-U0', '--', file])
-    if (r.error || !r.value) continue
+    if (!file || !isTestFilePath(file) || testFiles.includes(file)) continue
+    testFiles.push(file)
+  }
+  if (testFiles.length === 0) return result
+  // 2026-12-30-flow-snapshot-dedup A8：测试文件集合一次 `git diff HEAD -U0 -- …files` 批量取回，
+  // 按 "diff --git a/<p> b/<p>" 段头切分后逐文件走原解析（等价旧逐文件调用；无测试文件零 git）。
+  const batch = safeGit(cwd, ['diff', 'HEAD', '-U0', '--', ...testFiles])
+  if (batch.error || !batch.value) return result
+  const fileSet = new Set(testFiles)
+  const parseSamples = (text) => {
     const samples = []
     let inHunk = false
     let deletedLines = []
@@ -99,7 +107,7 @@ export function detectAssertionRewrites({ cwd, files } = {}) {
         if (ASSERTION_TOKEN_RE.test(line)) samples.push(line)
       }
     }
-    for (const line of r.value.split('\n')) {
+    for (const line of text.split('\n')) {
       if (line.startsWith('@@')) {
         flushHunk()
         inHunk = true
@@ -110,8 +118,40 @@ export function detectAssertionRewrites({ cwd, files } = {}) {
       if (line.startsWith('-')) deletedLines.push(line.slice(1)) // + 行与 "\ No newline" 行跳过
     }
     flushHunk()
-    if (samples.length > 0) result[file] = samples
+    return samples
   }
+  const matchHeaderFile = (rest) => {
+    for (const f of testFiles) {
+      if (rest === `a/${f} b/${f}`) return f
+    }
+    // 引号路径形态（特殊字符被 git 引号）→ 拆两 token 后解码 b/ 侧
+    const qm = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*")$/.exec(rest)
+    if (qm) {
+      const y = unquoteGitPath(qm[2].slice(1, -1))
+      if (y.startsWith('b/')) {
+        const f = y.slice(2)
+        if (fileSet.has(f)) return f
+      }
+    }
+    return null
+  }
+  let curFile = null
+  let curLines = []
+  const flushSection = () => {
+    if (curFile === null) return
+    const samples = parseSamples(curLines.join('\n'))
+    if (samples.length > 0) result[curFile] = samples
+  }
+  for (const line of batch.value.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      flushSection()
+      curFile = matchHeaderFile(line.slice('diff --git '.length))
+      curLines = []
+      continue
+    }
+    if (curFile !== null) curLines.push(line)
+  }
+  flushSection()
   return result
 }
 

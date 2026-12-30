@@ -466,6 +466,9 @@ function verifyPatchIntegrity(recordedSha, patchText) {
 export function buildFrozenPatch(root, files, { baseRef, headRef } = {}) {
   if (!root || !baseRef) return null
   const wanted = new Set((Array.isArray(files) ? files : []).map(toPosix).filter(Boolean))
+  // 2026-12-30-flow-snapshot-dedup A7：空 files 短路——旧实现仍跑 `diff --no-color <baseRef>` + `ls-files`
+  // 两次 git 后得 parts 空串返回 ''；空集直接返回 '' 与旧返回值逐字节一致。
+  if (wanted.size === 0) return ''
   const parts = []
   try {
     // headRef（2026-09-28-split-guard-and-gate-report 评审 P2 清偿）：缺省 `git diff <baseRef>` 比对

@@ -23,6 +23,20 @@ import { existsSync } from 'fs'
 import { join, resolve, dirname } from 'path'
 import { gitQuiet } from './git-helper.js'
 import { flatKeys } from './config-schema.js'
+import { flowSnapshotEnabled } from './flow-snapshot.js'
+
+// 2026-12-30-flow-snapshot-dedup A2：resolveLocalYaml 的 `rev-parse --git-common-dir` 进程内 memo
+// （同一 start 归一化路径只查一次；成功值才缓存，失败每次重试=旧行为；SILLYSPEC_FLOW_SNAPSHOT=off 关闭）。
+const _gitCommonDirMemo = new Map()
+
+function gitCommonDirMemoized(start) {
+  if (!flowSnapshotEnabled()) return gitQuiet(start, ['rev-parse', '--git-common-dir'])
+  const key = process.platform === 'win32' ? String(start).toLowerCase() : String(start)
+  if (_gitCommonDirMemo.has(key)) return _gitCommonDirMemo.get(key)
+  const v = gitQuiet(start, ['rev-parse', '--git-common-dir'])
+  if (v !== null && v !== undefined && String(v).trim()) _gitCommonDirMemo.set(key, v)
+  return v
+}
 
 /**
  * 解析真实 local.yaml 路径。
@@ -66,7 +80,7 @@ export function resolveLocalYaml(dir, opts = {}) {
     if (parent === d) break
   }
   // git 兜底：linked worktree 内 --git-common-dir 指向主仓共享 .git，dirname 即主仓根
-  const commonDir = gitQuiet(start, ['rev-parse', '--git-common-dir'])
+  const commonDir = gitCommonDirMemoized(start)
   if (commonDir) {
     const mainRoot = dirname(resolve(start, String(commonDir).trim()))
     push(join(mainRoot, '.sillyspec', 'local.yaml'), 'git common-dir 反推主仓根')
