@@ -444,14 +444,37 @@ function normalizeRelPath(rel) {
   return norm.replace(/^\.\//, '')
 }
 
-const LOCAL_DEP_SUFFIXES = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '/index.js', '/index.mjs', '/index.cjs']
+const LOCAL_DEP_SUFFIXES = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '/index.js', '/index.mjs', '/index.cjs', '/index.ts', '/index.tsx']
 
-/** 解析本地相对 specifier → 候选仓库相对路径集合（扩展名/index 补全）。 */
+// TypeScript NodeNext（平台仓 daemon 等 TS 工程）：源码 .ts 但 import specifier 写 .js
+// （`../hub-client.js` 实际文件是 hub-client.ts）——带 JS 系扩展名的 specifier 先查去扩展名后的
+// TS 映射候选，再回退字面/补全候选。
+const TS_SPECIFIER_EXT_MAP = {
+  '.js': ['.ts', '.tsx', '.mts', '.cts', '.d.ts'],
+  '.jsx': ['.tsx'],
+  '.mjs': ['.mts'],
+  '.cjs': ['.cts'],
+}
+
+/** 解析本地相对 specifier → 候选仓库相对路径集合（TS 扩展名映射优先 + 字面回退 + 扩展名/index 补全）。 */
 function resolveLocalDependencyCandidates(fromFile, spec) {
   const baseDir = posix.dirname(String(fromFile || '').replace(/\\/g, '/'))
   const base = normalizeRelPath(posix.join(baseDir, String(spec || '').split(/[?#]/)[0]))
   if (!base) return null
-  return { base, candidates: LOCAL_DEP_SUFFIXES.map((suf) => normalizeRelPath(base + suf)).filter(Boolean) }
+  const candidates = []
+  const seen = new Set()
+  const push = (p) => {
+    const n = normalizeRelPath(p)
+    if (n && !seen.has(n)) { seen.add(n); candidates.push(n) }
+  }
+  const ext = posix.extname(base).toLowerCase()
+  const tsExts = TS_SPECIFIER_EXT_MAP[ext]
+  if (tsExts) {
+    const stem = base.slice(0, base.length - ext.length)
+    for (const e of tsExts) push(stem + e)
+  }
+  for (const suf of LOCAL_DEP_SUFFIXES) push(base + suf)
+  return { base, candidates }
 }
 
 /**

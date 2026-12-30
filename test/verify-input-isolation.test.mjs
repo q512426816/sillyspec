@@ -461,3 +461,66 @@ test('own 提交最终态重建：own 与并行会话交错改同文件（上下
     rmSync(repo.root, { recursive: true, force: true })
   }
 })
+
+test('own 文件本地依赖闭包：TS NodeNext .js specifier 映射 .ts/.tsx 候选并优先于字面候选', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.ts': 'export const own = 1\n',
+  })
+  try {
+    // own TS 源码按 NodeNext 习惯 import './b.js'（实际文件 .ts）
+    write(repo.root, 'src/own.ts', "import { dep } from './b.js'\nexport const own = dep + 1\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own TS NodeNext import (chg-ts task-01)'])
+    // baseline 后他侧新增 TS 模块（.js specifier + 传递依赖）并同时放同名 .js 字面文件
+    write(repo.root, 'src/b.ts', "import { deep } from './sub/deep.js'\nexport const dep = deep + 1\n")
+    write(repo.root, 'src/b.js', 'export const dep = 999\n')
+    write(repo.root, 'src/sub/deep.ts', 'export const deep = 1\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: foreign adds TS modules (other-change task-01)'])
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.ts'], changeName: 'chg-ts',
+    })
+    try {
+      assert.equal(vi.ok, true, `TS .js specifier 应映射到 TS 候选：${JSON.stringify(vi.reasons || vi)}`)
+      const copiedPaths = (vi.dependencyClosure?.copied || []).map((c) => c.path)
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/b.ts')), '映射候选 b.ts 进入快照')
+      assert.ok(!copiedPaths.includes('src/b.js'), 'TS 映射优先于字面 .js 候选（不选 b.js）')
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/sub/deep.ts')), '传递依赖的 .js specifier 也映射成功')
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('own 文件本地依赖闭包：TS .js specifier 字面 .js 文件存在时回退字面候选（.jsx 映射 .tsx）', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'export const own = 1\n',
+    'src/comp.ts': 'export const comp = 1\n',
+  })
+  try {
+    write(repo.root, 'src/own.js', "import { d } from './legacy.js'\nexport const own = d\n")
+    write(repo.root, 'src/comp.ts', "import { v } from './view.jsx'\nexport const comp = v\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own mixed js/ts imports (chg-ts2 task-01)'])
+    // 他侧新增：仅字面 .js 存在（无 legacy.ts）；view.jsx specifier 实际文件 view.tsx
+    write(repo.root, 'src/legacy.js', 'export const d = 1\n')
+    write(repo.root, 'src/view.tsx', 'export const v = 2\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: foreign adds literal js and tsx (other-change task-01)'])
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.js', 'src/comp.ts'], changeName: 'chg-ts2',
+    })
+    try {
+      assert.equal(vi.ok, true, `字面 .js 回退与 .jsx→.tsx 映射应可解析：${JSON.stringify(vi.reasons || vi)}`)
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/legacy.js')), '.js 字面候选回退成功')
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/view.tsx')), '.jsx specifier 映射到 .tsx')
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', "import('./src/own.js').then(m=>console.log('VAL='+m.own))"], { cwd: vi.snapshotRoot, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /VAL=1/)
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
