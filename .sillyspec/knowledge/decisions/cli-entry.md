@@ -1526,3 +1526,12 @@ supersedes：D-005@v1
 理由：否决：会把业务修改误当工具文件丢失，或制造第二棵执行树/破坏事故现场证据。
 否决理由：无法区分业务修改与工具生成文件，违反不覆盖用户修改与保留事故现场要求。
 复潮条件：若后续引入可验证的工作树快照/基线哈希并获用户批准，可重新评估自动恢复策略。
+
+## D-cli-entry-25xrvgl2@v1 2026-12-30-fr-rot-summary-and-close-timing——背景（2026-12-30 收口耗时隔离回放 R4/R5/R6）：flow done 41.9s 中 25.6s 花在非阻断「FR 腐烂 suspect」adv
+状态：implemented
+变更：2026-12-30-fr-rot-summary-and-close-timing
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-30-fr-rot-summary-and-close-timing/design.md
+文件：docs/sillyspec/file-lifecycle.md, src/close-trace.js, src/flow.js, src/fr-history-summary.js, src/fr-index.js, src/stages/knowledge.js, test/close-trace.test.mjs, test/fr-rot-summary.test.mjs
+最近确认：72a5517d01c689cd7d27080f4dc58e6daead7eaa
+理由：背景（2026-12-30 收口耗时隔离回放 R4/R5/R6）：flow done 41.9s 中 25.6s 花在非阻断「FR 腐烂 suspect」advisory 上——`rotSuspectFlow` → `activeFrCoverageHits` → `partitionActiveByCoverage` → `frCoverageFiles` 源 3（历史回溯）：对 54 条来源缺归档覆盖的 active FR 逐条调用 `historyIndexFor`，每条先 `git rev-parse --all`（共 54 次）；首个未命中触发 `git log --all --name-only` 全仓 12k 提交建索引（1 次），去掉 FR 输入对照组耗时降至 20.4s、Git 进程 154→99。且 flow done 无分步计时，无法归因。 改法： 1. 新增 `src/fr-history-summary.js`：版本化摘要 `.runtime/cache/fr-history-summary.json`（`schemaVersion`/`refsSig`/`refsCount`/`head`/`builtAt`/`coverage`：变更名→历史文件[]），候选变更名来自 `scanFrIndex` 全量 FR 来源；`refreshFrHistorySummary` 每批只做一次引用快照 + 一次 `buildGitHistoryIndex`（一次 `git log --all`、至多两次 `git rev-parse --all`），构建前后 refs 指纹不一致重试一次、仍不一致不发布；O_EXCL 锁 + `writeAtomicSync` 原子写；读取侧按 `schemaVersion`/形状/`head` 判缺失/损坏/陈旧。 2. `src/fr-index.js`：`frCoverageFiles` / `partitionActiveByCoverage` / `activeFrCoverageHits` 增可选 `historyLookup`（默认不传 = 原 `historyIndexFor` 精确路径逐字不变，`collectFrLinkedTests` / `rankFrDigestForInjection` / `redomain-unmapped` 继续走原路）；新增 `pendingFrCount` / `pendingSources` 输出。`src/flow.js` 的 `rotSuspectFlow` 增 `cwd`，读摘要后传 `historyLookup`（摘要缺失/损坏/陈旧→「待分析」提示，不阻断、不伪报无问题），并回传摘要状态供遥测与计时 trace。 3. 新增 `src/close-trace.js` + `cmdFlowDone` 接线：`startCloseTrace` 用 `process.hrtime.bigint()` 单调时钟记各 phase（`mark()` 的每个子步 + ownership 阶段），`cache()` 记缓存复用/失效原因（fr 摘要状态），`GIT_TRACE2_EVENT` 临时文件聚合 git 子命令分类次数与耗时（flush 后删文件 + 恢复 env），attempt = 同 change 既有 trace 行数+1，archived/outcome，process exit 与 SIGINT/SIGTERM 也落部分记录；追加 `.runtime/temp/flow-done-trace.jsonl`。不采集完整参数或正文；`flow-telemetry.jsonl` 的 `protocolCalls` 记录不变。 4. `src/stages/knowledge.js` 新增 `fr-rot` 子命令路由（纯读状态 / `--refresh` / `--change` + `--files` 复算统计），实现走 `fr-history-summary.js` 的 `cmdFrRot`。

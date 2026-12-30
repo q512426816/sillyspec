@@ -180,3 +180,4 @@
 | 2026-12-29 | 2026-12-29-master-cross-repo-child-status-aggregation | 跨仓子包 specBase 状态归集：inspectChild 对跨仓子包（childRepos 非 main 仓）读子仓真实 specBase（父 specBase 保留 ownership/identity），inspectChildren/inspectMaster 默认自加载 repoRoots/childRepos；跨仓 delivered 判据（父 ownership 非终态+子仓证据齐备）+ cross_repo_specbase_unavailable 诊断 + master-cli lifecycle 跨仓 delivered 分支；依赖 phase 门禁不变 |
 | 2026-12-29 | 2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut | sync-main 树等价广义化：linearReplayOnto 冲突路径 r12 四信号判不出时，若 tip 树 === onto 可达历史某提交的树（main 前进后曾达同树）且此前无 applied 提交 → 剩余整体 tree_equivalent 跳过（evidence.matchedCommit）并 CAS 推进到 onto；git log 失败不短路；r12 分类不抢占 |
 | 2026-12-29 | 2026-12-29-default-mint-scheme-hash | 知识库发号缺省从 numeric 翻为 hash 防多机撞号；背景：c1-c3 已交付哈希发号与 m… |
+| 2026-12-30 | 2026-12-30-fr-rot-summary-and-close-timing | FR 腐烂提醒读摘要与收口分段计时；2026-12-30 收口耗时实测：flow done 86s … |
