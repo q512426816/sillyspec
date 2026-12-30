@@ -80,6 +80,7 @@ modules:
       - src/flow-review.js
       - src/risk-triage.js
       - src/risk-signals.js
+      - src/micro-contract.js
       - src/risk-recheck.js
       - src/flow-review-pack.js
       - src/review-probes.js
