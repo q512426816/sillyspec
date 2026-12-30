@@ -13,13 +13,16 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8')
 
 test('模板/skill/命令卡：标题建议口径 + v3 design 结构 + --fix + init local.yaml 同步', () => {
-  // AGENTS 模板为原则级精简版（另一变更重写）：只钉「不残留矛盾旧措辞 + 关键原则在场」，
-  // 详尽操作口径由 skill / 命令卡 / CLI 横幅承载。
+  // AGENTS 模板（原则级精简版 + 本变更补回两条 MUST 口径）：不残留矛盾旧措辞，且写明
+  // --fix 与 init 默认 local.yaml 行为（FR-07）。
   const tpl = read('templates/agents-instruction.md')
   assert.ok(!tpl.includes('硬区间'), '模板不残留硬区间措辞')
   assert.ok(!tpl.includes('五节') && !tpl.includes('四节'), '模板不残留四节/五节矛盾措辞')
   assert.ok(tpl.includes('--route-basis'), '模板保留 --route-basis 原则')
   assert.ok(tpl.includes('Micro'), '模板保留 Micro 选道原则')
+  assert.ok(tpl.includes('--fix'), '模板写明 verify-drafts --fix 结构补齐')
+  assert.ok(tpl.includes('缺省生成最小可用 `.sillyspec/local.yaml`'), '模板写明 init 缺省生成最小 local.yaml')
+  assert.ok(tpl.includes('标题 10-30 字为建议非硬门'), '模板写明标题建议口径')
 
   const skill = read('.claude/skills/sillyspec-flow/SKILL.md')
   assert.ok(skill.includes('建议 10-30 字'), 'skill 标题建议口径')
