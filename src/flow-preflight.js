@@ -221,6 +221,9 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
     _advisories.push(a)
   }
   return {
+    // 2026-12-30-flow-snapshot-dedup：face 为 2026-12-30-micro-escalation-precheck-recovery 的冻结面预览字段；
+    // 隔离验证输入按「最早 own 提交父」重建基线时可能无该声明——typeof 守卫兼容，主仓声明在场时行为不变。
+    // eslint-disable-next-line no-undef
     findings, dirtyCount, dirtyOutsideFace, snapshotSig, ...(typeof face !== 'undefined' ? { face } : {}),
     blockers, advisories: _advisories, nextAction, pendingReview, supplements,
     validity: _validity, reconcile: reconcile || null,
