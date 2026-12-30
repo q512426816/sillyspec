@@ -2,10 +2,11 @@
  * fr-governance-sweep.test.mjs — 知识/防线治理清偿（2026-09-25-fr-governance-sweep）
  *
  * 覆盖验收面：
- *   ① patchText null/空分径：null（采集失败）→ 需评审（豁免证据不成立）；空（真无 diff）→ 纯治理面豁免照旧；
+ *   ① patchText null/空分径（按需独立评审）：null（采集失败）→ 不可得风险提示非阻断提示（不豁免证据）；
+ *      空（真无 diff）→ 纯治理面豁免证据照旧；
  *   ② resume 声明通道：--review 对在途变更重入 start 落盘 review_force（与新变更/adopt 口径一致）；
  *   ③ status 归档检测精确匹配钉（flow-check 不再误命中 flow-checkpoints）；
- *   ④ flow-review 头注释与实现一致钉（--no-review 先判豁免的优先序如实陈述）。
+ *   ④ flow-review 头注释按需口径钉（显式 --review 唯一要求入口 / --no-review 兼容保留默认已豁免）。
  *   （FR-runtime-020 承接翻链由 flow done distill 实际执行验证——收口后知识库断言，非本套件面）
  */
 import { test } from 'node:test'
@@ -36,18 +37,22 @@ function makeChangeDir() {
   return { root, changeDir }
 }
 
-test('① patchText 分径：null=采集失败→需评审；空=真无 diff→纯治理豁免', () => {
+test('① patchText 分径（按需评审）：null=采集失败→不可得风险提示非必评；空=真无 diff→纯治理豁免', () => {
   let { root, changeDir } = makeChangeDir()
   try {
-    // null（patch 子步 fail-soft catch 传 null）——此前被误标「无交付 diff」豁免证据
+    // null（patch 子步 fail-soft catch 传 null）——按需独立评审（P0-15）：风险信号只入 reasons/riskHints
+    // 作非阻断提示，required 恒 false（仅显式 --review 才必评）；null 仍不进「纯治理面」豁免证据（防线不虚焊）。
     const tNull = classifyReviewNeed({ changeDir, patchText: null, change: 'q-null' })
-    assert.equal(tNull.required, true, 'null patchText 应需评审')
+    assert.equal(tNull.required, false, '按需契约：null patchText 默认非必评（仅显式 --review 必评）')
     assert.ok(tNull.reasons.some((r) => /不可得/.test(r)), `分径理由在场: ${tNull.reasons}`)
+    assert.ok(tNull.riskHints.some((r) => /不可得/.test(r)), '不可得入非阻断风险提示')
+    assert.equal(tNull.lane, 'L1', '有风险提示信号 → L1 档')
     assert.ok(!tNull.exemptEvidence.some((e) => /纯治理面/.test(e)), 'null 不进豁免证据')
-    // 空字符串（真无交付 diff）——豁免照旧（其余信号静默 + 非采样桶前提下）
+    // 空字符串（真无交付 diff）——豁免证据照旧
     const tEmpty = classifyReviewNeed({ changeDir, patchText: '', change: 'q-empty' })
     assert.ok(tEmpty.exemptEvidence.some((e) => /纯治理面/.test(e)), '空 patch 豁免证据照旧')
-    if (!tEmpty.required) assert.ok(!tEmpty.reasons.some((r) => /不可得/.test(r)), '空 patch 不触发不可得分径')
+    assert.ok(!tEmpty.reasons.some((r) => /不可得/.test(r)), '空 patch 不触发不可得分径')
+    assert.equal(tEmpty.required, false, '按需契约：空 patch 默认非必评')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
@@ -80,7 +85,11 @@ test('③ status 归档检测精确匹配钉（子串误报清偿）', () => {
   assert.ok(!src.includes('e.includes(change)'), '不应再有子串匹配形态')
 })
 
-test('④ flow-review 头注释优先序钉（--no-review 先判如实陈述）', () => {
+test('④ flow-review 头注释按需口径钉（显式 --review 唯一要求入口 / --no-review 兼容保留）', () => {
   const src = readFileSync(join(ROOT, 'src', 'flow-review.js'), 'utf8')
-  assert.ok(src.includes('--no-review 显式豁免除外'), '头注释应如实陈述豁免优先序')
+  const head = src.slice(0, src.indexOf('*/') + 2)
+  assert.ok(head.includes('按需独立评审'), '头注释应声明按需独立评审口径')
+  assert.ok(head.includes('显式声明通道（唯一要求入口）') && head.includes('--review'), '头注释应如实陈述 --review 为唯一要求入口')
+  assert.ok(head.includes('--no-review') && head.includes('默认已豁免'), '头注释应如实陈述 --no-review 兼容保留（默认已豁免）')
+  assert.ok(head.includes('风险提示信号（非阻断'), '头注释应如实陈述风险信号为非阻断提示')
 })

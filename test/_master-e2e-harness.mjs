@@ -150,7 +150,10 @@ export function writeChildCode(repo, { fn, testFile, expr, expected, testName, c
 
 export function registerStageReview(repo, cn, stage, { specVerdict = 'pass', qualityVerdict = 'pass', reviewedFiles = null, generatedAt = new Date().toISOString() } = {}) {
   const rf = join(tmpdir(), `review-${stage}-${cn}-${Date.now()}.json`)
-  writeFileSync(rf, JSON.stringify({ schemaVersion: 1, reviewType: stage === 'execute' ? 'acceptance' : 'design', specVerdict, qualityVerdict, reviewedFiles: reviewedFiles || [`changes/${cn}/design.md`, `changes/${cn}/plan.md`], docHash: '0'.repeat(64), generatedAt, reviewerNotes: '评审通过（测试扮演评审子代理）' }, null, 2))
+  // reviewType 须与 src/stage-review.js STAGE_REVIEW_TYPE 同源映射（brainstorm→design / plan→plan / execute→acceptance）——
+  // 按需独立评审下 MASTER 子包 plan 阶段也为 independent（门硬校验 reviewType，写错即 gate_failed）。
+  const reviewType = stage === 'plan' ? 'plan' : stage === 'execute' ? 'acceptance' : 'design'
+  writeFileSync(rf, JSON.stringify({ schemaVersion: 1, reviewType, specVerdict, qualityVerdict, reviewedFiles: reviewedFiles || [`changes/${cn}/design.md`, `changes/${cn}/plan.md`], docHash: '0'.repeat(64), generatedAt, reviewerNotes: '评审通过（测试扮演评审子代理）' }, null, 2))
   return cli(repo.cwd, ['register-stage-review', '--change', cn, '--stage', stage, '--from', rf])
 }
 
