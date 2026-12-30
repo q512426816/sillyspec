@@ -206,6 +206,45 @@ test('FR-03 显式项归属编排：对照顺序 / 快照 passed 判 C / 对照 
   assert.equal((await attributeExplicitVerifyFailure({ ...base, item: null, evidence: EV(sig) })).attempted, false)
 })
 
+test('FR-03 评审 P1 修复：subject 快照通过但存在不可归属被剔文件 → 不走 C 捷径，按主仓对照判定（A/C）', async () => {
+  const sig = 'src/x.ts(1,1): error TS1: m'
+  const mk = (byKind, skipped) => {
+    const calls = []
+    return {
+      calls,
+      createInput: ({ revertOwn, files }) => {
+        const kind = revertOwn ? 'ro' : (Array.isArray(files) && files.length === 0 ? 'base' : 'subject')
+        calls.push(`build:${kind}`)
+        return { ok: true, snapshotRoot: join(tmpdir(), 'fake', kind), unseparableFiles: [], skippedForeignFiles: skipped.slice(), files: files || [], cleanup: () => calls.push(`cleanup:${kind}`) }
+      },
+      runCommand: ({ cwd }) => { const kind = /fake[\\/]([a-z]+)$/.exec(cwd)?.[1] || '?'; calls.push(`run:${kind}`); return byKind[kind] || { status: 'passed', exitCode: 0, output: '' } },
+    }
+  }
+  const ownershipAmb = { files: [
+    { path: 'src/amb.js', declared: false, attribution: 'ambiguous', hunks: [{ attribution: 'ambiguous' }] },
+    { path: 'src/for.js', declared: false, attribution: 'foreign', hunks: [{ attribution: 'foreign' }] },
+  ] }
+  const base = { cwd: join(tmpdir(), 'main'), specBase: null, changeName: 'c', baselineCommit: 'a1b2c3d', files: ['src/amb.js'], ownership: ownershipAmb, item: ITEM, evidence: EV(sig), persist: false }
+  // ① 被剔文件含 ambiguous（evidence 模式会保留 → 不可归属）→ 不走捷径；revert-own 同失败 → C；留痕 shortcutBlocked
+  const i1 = mk({ subject: { status: 'passed', exitCode: 0, output: '' }, base: { status: 'passed', exitCode: 0, output: '' }, ro: { status: 'failed', exitCode: 2, output: sig } }, ['src/amb.js', 'src/for.js'])
+  const r1 = await attributeExplicitVerifyFailure({ ...base, impl: i1 })
+  assert.equal(r1.attribution.verdict, 'C')
+  assert.ok(i1.calls.includes('build:base'), '不走捷径 → 跑基线/revert-own 对照')
+  assert.ok(r1.attribution.evidence.shortcutBlocked, '留痕 shortcutBlocked')
+  // ② 不可归属被剔 + revert-own 通过 → A 阻断（本变更脏改引入，不得误放行）
+  const i2 = mk({ subject: { status: 'passed', exitCode: 0, output: '' }, base: { status: 'passed', exitCode: 0, output: '' }, ro: { status: 'passed', exitCode: 0, output: '' } }, ['src/amb.js'])
+  const r2 = await attributeExplicitVerifyFailure({ ...base, impl: i2 })
+  assert.equal(r2.attribution.verdict, 'A')
+  assert.equal(r2.attribution.allowed, false)
+  // ③ 被剔文件全部为明确他侧（evidence 模式同样剔除）→ 允许捷径 C（不跑基线对照）
+  const ownershipForeignOnly = { files: [{ path: 'src/for.js', declared: false, attribution: 'foreign', hunks: [{ attribution: 'foreign' }] }] }
+  const i3 = mk({ subject: { status: 'passed', exitCode: 0, output: '' } }, ['src/for.js'])
+  const r3 = await attributeExplicitVerifyFailure({ ...base, ownership: ownershipForeignOnly, impl: i3 })
+  assert.equal(r3.attribution.verdict, 'C')
+  assert.equal(r3.attribution.snapshotPassed, true)
+  assert.ok(!i3.calls.includes('build:base'), '明确他侧 → 捷径不跑基线对照')
+})
+
 test('FR-03 落盘：persist=true 写 verify-runs/<ts>/attribution.json（含 item 与 verdict）', async () => {
   const specBase = mkdtempSync(join(tmpdir(), 'ea-spec-'))
   try {

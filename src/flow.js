@@ -3730,6 +3730,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const { runQuickTestLintGate } = await import('./run/quick-audit.js')
     const changedFiles = await attributedChangedFiles()
     let _explicitAttrBlocked = [] /* 2026-12-30-closeout-evidence-head-drift-immunity：显式项归属阻断结论（fail 出口渲染） */
+    let _explicitVerdicts = [] /* 2026-12-30-closeout-evidence-head-drift-immunity：显式项归属放行结论（gate_summary 并入，micro/v3 共用） */
     // 显式 shell 验证项（--verify ad-hoc / --check named）失败归属（2026-12-30-closeout-evidence-head-drift-immunity FR-03）：
     // 失败项先经 explicit-attribution 对照编排（subject' HEAD 主干快照 / 基线-only / revert-own → classifyVerifyFailure）；
     // allowed（B/C）→ 证据映射 executed ∧ exit 0 + attributionAllowed/Verdict（adapter P0-4 同款口径），归属留痕
@@ -3975,6 +3976,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 显式 shell 项失败归属（FR-03）：allowed → 证据映射 executed/exit0（留痕 attributionAllowed/Verdict），其余阻断
       const _explicitAttr = await attributeExplicitFailures({ evidence: _evidence, plan: _meta.plan, gate: _gate })
       _explicitAttrBlocked = _explicitAttr.blocked
+      _explicitVerdicts = _explicitAttr.allowed.map((x) => x.verdict)
       if (_explicitAttr.allowed.length > 0) {
         console.log(`♻️ 显式验证项按归属放行 ${_explicitAttr.allowed.length} 项（${_explicitAttr.allowed.map((x) => `${x.name}←${x.verdict}`).join('、')}）——证据映射 executed，归属留痕 verify-runs；跨轮可按五条件复用`)
       }
@@ -4463,6 +4465,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 显式 shell 项失败归属（FR-03，与 micro 分支同口径）：allowed → executed/exit0 留痕；其余阻断
       const _explicitAttrV3 = await attributeExplicitFailures({ evidence: _evidence, plan: _plan, gate })
       _explicitAttrBlocked = _explicitAttrV3.blocked
+      _explicitVerdicts = _explicitAttrV3.allowed.map((x) => x.verdict)
       if (_explicitAttrV3.allowed.length > 0) {
         console.log(`♻️ 显式验证项按归属放行 ${_explicitAttrV3.allowed.length} 项（${_explicitAttrV3.allowed.map((x) => `${x.name}←${x.verdict}`).join('、')}）——证据映射 executed，归属留痕 verify-runs；跨轮可按五条件复用`)
       }
@@ -4543,7 +4546,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const fmt = (r) => r
       ? `${r.status}${r.command ? ` ← ${r.command}` : ''}${typeof r.durationMs === 'number' ? `（${(r.durationMs / 1000).toFixed(1)}s）` : ''}${r.resultPath ? ` 结果：${r.resultPath}` : ''}${r.status === 'skipped' && r.reason ? ` — 跳过原因：${String(r.reason).split('。')[0]}。` : ''}`
       : '—'
-    gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}`
+    gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}${_explicitVerdicts.length > 0 ? `｜显式项归属 ${[...new Set(_explicitVerdicts)].join('/')}` : ''}` /* 2026-12-30-closeout-evidence-head-drift-immunity：v3 分支 gate_summary 并入显式归属摘要（评审 P2） */
     console.log(`🧾 实测面对账 — ${gateSummaryText}`)
     try {
       const { appendVerifyFailureHistory } = await import('./flow-state.js')

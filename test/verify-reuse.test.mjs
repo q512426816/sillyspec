@@ -119,6 +119,27 @@ test('FR-03 evaluateReuseChecks 五条件 fail-closed：任一不满足即不可
   assert.equal(evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: {}, expectedItem: exp, metaNow: {} }).reusable, false, 'codeVersion 双缺 → codeSame false（独立评审 B-003 守卫）')
 })
 
+test('FR-01 五条件 codeSame 交付面化：head/dirtyFaceHash 漂移仍可复用、patchSha256 漂移不可复用', () => {
+  const { evaluateReuseChecks } = M
+  const exp = { ...ITEM('ad-hoc-1', 'node A.js') }
+  const r = evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: { ...META, codeVersion: { head: 'h-foreign', patchSha256: null, dirtyFaceHash: 'f-foreign' } } })
+  assert.equal(r.checks.codeSame, true, '全仓 head/dirtyFaceHash 漂移 codeSame 仍 true')
+  assert.equal(r.reusable, true, '他侧并行提交/脏改后仍可复用')
+  const rr = evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: { ...META, codeVersion: { head: 'h1', patchSha256: 'p2', dirtyFaceHash: 'f1' } } })
+  assert.equal(rr.reusable, false)
+  assert.ok(rr.reasons.includes('codeSame'))
+})
+
+test('FR-02 五条件 inputAndScopeSame：inputManifestSha null 不可复用', () => {
+  const { evaluateReuseChecks } = M
+  const exp = { ...ITEM('ad-hoc-1', 'node A.js') }
+  for (const bad of [{ metaNow: { ...META, inputManifestSha: null } }, { metaNow: { ...META, inputManifestSha: undefined } }, { priorMeta: { ...META, inputManifestSha: null } }, { metaNow: { ...META, inputManifestSha: 'im2' } }]) {
+    const r = evaluateReuseChecks({ priorItem: ITEM('ad-hoc-1', 'node A.js'), priorMeta: META, expectedItem: exp, metaNow: META, ...bad })
+    assert.equal(r.reusable, false, `inputManifestSha 缺席/变化 → 不可复用（${JSON.stringify(bad).slice(0, 60)}）`)
+    assert.ok(r.reasons.includes('inputAndScopeSame'))
+  }
+})
+
 test('FR-03 runVerifyPlan(reusableEvidence)：命中项不执行直接产出 reused 证据，未命中项真执行（adapter runner 计数）', async () => {
   const { runVerifyPlan } = await import(pathToFileURL(join(ROOT, '..', 'src', 'verify-plan.js')).href)
   const { planVerifyReuse } = M

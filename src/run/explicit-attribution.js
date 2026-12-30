@@ -170,8 +170,21 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
         subjectRole: 'isolated',
       })
     }
-    if (subjIso.status === 'passed' && unseparable.length === 0) {
-      // 捷径：主仓失败、HEAD 主干快照（own 已含）通过 ⇒ 差异只可能是并行未提交脏改（快照已剔除明确他侧文件）
+    // 2026-12-30 评审 P1 修复：捷径 guard——subject' 快照按 snapshot 模式过滤 own 面，ambiguous 脏文件被剔除后
+    // 快照通过可能掩盖「本变更未声明脏改引入」的失败 → 只有被剔文件全部为明确他侧（evidence 模式同样剔除）时
+    // 才允许捷径判 C；存在不可归属被剔文件（或 unseparable 非空）时不走捷径，改以主仓 subject 走基线/revert-own 因果对照。
+    const skippedSnap = Array.isArray(viSubject.skippedForeignFiles) ? viSubject.skippedForeignFiles : []
+    let uncertainSkipped = []
+    if (skippedSnap.length > 0) {
+      try {
+        const { filterOwnFaceFiles } = await import('./verify-input.js')
+        const explicitForeign = new Set(filterOwnFaceFiles(skippedSnap, ownership, { mode: 'evidence' }).skippedForeignFiles)
+        uncertainSkipped = skippedSnap.filter((f) => !explicitForeign.has(f))
+      } catch { uncertainSkipped = skippedSnap.slice() } // 无法判定按不确定处理（fail-closed）
+    }
+    const shortcutOk = unseparable.length === 0 && uncertainSkipped.length === 0
+    if (subjIso.status === 'passed' && shortcutOk) {
+      // 捷径：主仓失败、HEAD 主干快照（own 已含）通过 ⇒ 差异只可能是并行未提交脏改（快照剔除面皆为明确他侧）
       return done({
         verdict: 'C', allowed: true, item: itemMeta,
         reason: '主仓显式验证失败而在 HEAD 最终态主干快照（含本变更 own、不含并行未提交脏改）通过——他侧未提交改动引入',
@@ -179,6 +192,7 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
         subjectRole: 'isolated', snapshotPassed: true,
       })
     }
+    const shortcutBlocked = subjIso.status === 'passed' && !shortcutOk
     // 4. 基线-only 对照 + revert-own 对照 → classifyVerifyFailure（规则单源）
     let baselineInfo = null
     let viBase = null
@@ -202,11 +216,20 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
         revertOwnInfo = { status: 'unavailable', signatures: [], parseable: false, reason: `revert-own 对照执行异常：${(e && e.message) || e}` }
       } finally { try { viRo && viRo.cleanup && viRo.cleanup() } catch { /* 清理失败留账本 */ } }
     }
+    // shortcutBlocked（subject' 通过但存在不可归属被剔文件 / unseparable）：不得把 subject' 作为 isolated
+    // 传入（classify 会把 passed 当放行）——改以主仓 subject 走基线-only + revert-own 因果对照（revert-own
+    // 通过 ⇒ A 本变更引入；对照同失败覆盖 ⇒ C 他侧；其余 F）。
     const attribution = classifyVerifyFailure({
-      isolated: subjIso, baseline: baselineInfo, revertOwn: revertOwnInfo,
+      isolated: shortcutBlocked ? null : subjIso,
+      main: shortcutBlocked ? subjectMain : null,
+      baseline: baselineInfo, revertOwn: revertOwnInfo,
       drift: null, env: null, unseparableFiles: unseparable,
     })
-    attribution.evidence = { ...(attribution.evidence || {}), main: subjectMain }
+    attribution.evidence = {
+      ...(attribution.evidence || {}), main: subjectMain,
+      ...(shortcutBlocked ? { shortcutBlocked: { uncertainSkipped, unseparableFiles: unseparable } } : {}),
+    }
+    if (shortcutBlocked) attribution.reason = `${attribution.reason}（subject 快照虽通过但存在不可归属被剔文件/不可隔离文件——不走捷径，按主仓对照判定）`
     attribution.item = itemMeta
     return done(attribution)
   } finally {
