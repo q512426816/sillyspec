@@ -212,6 +212,8 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
     : null
   const supplements = Array.isArray(st?.execution_supplements) ? st.execution_supplements : []
   // P1-2 FR-03：非阻断提醒合并去重（同 message 只留一条；顺序稳定）
+  // （own 文件最终态刷新：隔离验证输入按本变更 own 提交物化本文件——须含当前 HEAD 的 typeof face 守卫
+  //   与 maxBlameLines 传参，否则快照内 ReferenceError: face is not defined，见 verify-runs/20261230075144）
   const _advisories = []
   const _seenAdv = new Set()
   for (const a of (Array.isArray(advisories) ? advisories : [])) {
