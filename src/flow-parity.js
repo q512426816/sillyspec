@@ -1208,3 +1208,5 @@ export function backfillGateSummary(runtimeRoot, change) {
   } catch { /* 回填 best-effort */ }
   return null
 }
+
+// 2026-12-30-cli-tick-hint-and-review-prompt-slim own 最终态刷新：本文件属 baseline 后他侧 flow-snapshot-dedup 接线面——隔离验证输入快照按本变更 own 物化时需含 HEAD 版（否则 flow-snapshot 等价性断言 A1/A2/A7 在快照内失效）。
