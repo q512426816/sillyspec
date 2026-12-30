@@ -2488,7 +2488,7 @@ function resolveMainChangedFiles(cwd, changeName, specBase = null) {
  *   resultPath: string|null,
  * }}
  */
-export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = null, restrictFiles = null, faceOverride = null, observability = null }) {
+export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = null, restrictFiles = null, faceOverride = null, observability = null, excludeTestFiles = null }) {
   // restrictFiles（坑 quick-gate-并行全流程变更脏文件误伤，2026-09-21 实证）：本会话声明
   // 文件集（quick gate 传 allowedFiles）——提供时 module 子集的变更文件面收窄到
   // 「实际变更 ∩ restrictFiles」，窗口内未声明的并行全流程变更 WIP 文件不再进模块选择
@@ -2617,6 +2617,12 @@ export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = nul
         depsAutoFiles = Array.isArray(depsFull) ? depsFull : depsFull.files
       }
     } catch { depsAutoFiles = [] }
+    // 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：required 等价命令已覆盖的测试文件
+    // 不再进推断依赖面（由调用方经 excludeTestFiles 传入；不传零行为）。
+    if (Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 && depsAutoFiles.length > 0) {
+      const _exSet = new Set(excludeTestFiles.map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, '')))
+      depsAutoFiles = depsAutoFiles.filter((f) => !_exSet.has(String(f).replace(/\\/g, '/').replace(/^\.\//, '')))
+    }
     try {
       frPre = collectFrLinkedTests({ specBase, changeName, changedFiles: lastChangedFiles, projectRoot: cwd })
     } catch { frPre = null }
@@ -2711,7 +2717,7 @@ export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = nul
       subsetInput = incremental.files
       console.log(`⚡ ${incremental.note}`)
       console.log(`ℹ️ 动态测试子集（增量重跑档）：修复面三源重算（本变更测试 ∪ import 依赖；FR 关联回归层按 fr_regress_cap——缺省不跑归 pre-push/CI 门，2026-10-23-fr-regress-default-off），runner 自项目结构推断。恒全子集：local.yaml verify: test_rerun: full`)
-      mainResult = runModuleSubset({ cwd, specBase, changeName, hits: [], knownFailures, changedFiles: subsetInput, frPre: null, gateScope })
+      mainResult = runModuleSubset({ cwd, specBase, changeName, hits: [], knownFailures, changedFiles: subsetInput, frPre: null, gateScope, excludeTestFiles })
       if (mainResult && typeof mainResult === 'object') {
         mainResult.mode = 'incremental-rerun'
         mainResult.reason = mainResult.reason
@@ -2720,7 +2726,7 @@ export function runVerifyTestCheck({ cwd, specBase, changeName = null, ctx = nul
       }
     } else {
       console.log(`ℹ️ 动态测试子集（缺省）：本变更测试 ∪ import 依赖${frCount ? ' ∪ FR 关联回归' : '（FR 关联回归层缺省不跑归 pre-push/CI 门——fr_regress_cap: N|all 可开启）'} = ${scopeFiles.length} 个（并集去重后的总数；分量 deps ${depsAutoFiles.length}${frCount ? ` + FR 绑定 ${frCount}` : ''}，重叠只计一次）；runner 自项目结构推断。显式 test_strategy: full 恢复全量`)
-      mainResult = runModuleSubset({ cwd, specBase, changeName, hits: [], knownFailures, changedFiles: lastChangedFiles, frPre, frCapApplied, observability, gateScope })
+      mainResult = runModuleSubset({ cwd, specBase, changeName, hits: [], knownFailures, changedFiles: lastChangedFiles, frPre, frCapApplied, observability, gateScope, excludeTestFiles })
     }
     // 构成披露（FR-03）：lean 态阻断面构成+间接面去向一行可见（ledger indirectFace 同源）
     if (gateScope !== 'legacy' && mainResult && Array.isArray(mainResult.indirectFace)) {
@@ -3983,7 +3989,7 @@ export function applyFrRegressCap(fr, cap) {
   return { fr: { ...fr, files: fr.files.slice(0, cap) }, capApplied: { kept: cap, total: fr.files.length } }
 }
 
-export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures = [], changedFiles = [], frPre = null, frCapApplied = null, observability = null, gateScope = null }) {
+export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures = [], changedFiles = [], frPre = null, frCapApplied = null, observability = null, gateScope = null, excludeTestFiles = null }) {
   const subsetStartedAt = Date.now()
   const perModule = hits.map(h => runOneModule(h.name, h.test, cwd, knownFailures))
   // 依赖测试伪模块（module-test-face-rot，2026-09-16 本会话实证）：硬编码模块测试清单不含
@@ -4011,6 +4017,13 @@ export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures
     if (indirectDeps.length > 0) {
       console.log(`ℹ️ 分层门（gate_scope: lean）：枢纽源命中测试 ${indirectDeps.length} 个移出阻断面（枢纽源：${hubSrcs.slice(0, 3).join('、')}${hubSrcs.length > 3 ? ' 等' : ''}）——收口不阻断，归 pre-push/CI 门（gate_scope: legacy 恢复全阻断面）`)
     }
+  }
+  // 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：excludeTestFiles 不进依赖面
+  if (Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0) {
+    const _exSet = new Set(excludeTestFiles.map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, '')))
+    const _keep = (f) => !_exSet.has(String(f).replace(/\\/g, '/').replace(/^\.\//, ''))
+    deps = deps.filter(_keep)
+    if (Array.isArray(indirectDeps)) indirectDeps = indirectDeps.filter(_keep)
   }
   // deps_regress_cap（2026-10-23-runner-flags-generic，语言中立）：import 依赖面档位——
   // own（变更触碰文件集∩依赖面）优先整跑，其余按 N 截断/off 全弃（归 pre-push/CI 门）。
@@ -5350,7 +5363,7 @@ export function printCeremonyDualRunCheck(result) {
  * @param {{ cwd: string, specBase: string, changeName?: string|null, changedFiles?: string[]|null }} opts
  * @returns {Array<object>}
  */
-export function resolveVerifyInferredEntries({ cwd, specBase, changeName = null, changedFiles = null } = {}) {
+export function resolveVerifyInferredEntries({ cwd, specBase, changeName = null, changedFiles = null, excludeTestFiles = null } = {}) {
   const localYamlPath = join(specBase, 'local.yaml')
   const yamlText = existsSync(localYamlPath) ? readFileSync(localYamlPath, 'utf8') : null
   const entries = []
@@ -5398,6 +5411,12 @@ export function resolveVerifyInferredEntries({ cwd, specBase, changeName = null,
         deps = split.blocking
       } else deps = full.files
     } catch { deps = [] }
+    // 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：已由 required 等价命令覆盖的
+    // 测试文件不再进推断批（与 gate 侧 excludeTestFiles 同口径，保证计划命令与证据一致）。
+    if (Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 && Array.isArray(deps) && deps.length > 0) {
+      const _exSet = new Set(excludeTestFiles.map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, '')))
+      deps = deps.filter((f) => !_exSet.has(String(f).replace(/\\/g, '/').replace(/^\.\//, '')))
+    }
     const action = decideVerifyTestAction({ strategy: 'dynamic', scopeCount: deps.length, gitUnavailable: false })
     if (action !== 'dynamic-subset') {
       entries.push({

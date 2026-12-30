@@ -3098,14 +3098,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const inferred = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles: _changedForPlan })
     const plan0 = buildVerifyPlan({ inferred, checksConfig, adHoc, cwd })
     if (_sel.errors.length > 0) plan0.errors = [..._sel.errors, ...plan0.errors]
-    // 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：required 项（ad-hoc/named）等价
-    // 测试 runner 命令覆盖 inferred 测试文件时合并/跳过推断项（不可证明等价原样不裁剪）。
-    // 验证输入隔离启用（有 baseline：gate 的 inferred 在隔离快照 cwd 执行、ad-hoc shell 在主仓 cwd 执行）
-    // → 两执行环境 cwd 不同不可证明等价 → fail-closed 不合并（FR-01 自有条款）。
+    // 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：required 项（ad-hoc/named）等价
+    // 测试 runner 命令覆盖 inferred 测试文件时裁剪推断项自身命令（全覆 skipped / 部分覆仅剩余文件，
+    // 留在推断项原执行通道内）；不可证明等价或命令过长原样不裁剪。excludedTestFiles 供 gate 同口径剔除。
     const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-    const _cov = st.baseline_commit
-      ? { changed: false, items: plan0.items, inferred, planHash: plan0.planHash, decisions: [] }
-      : applySameRoundCoverage({ items: plan0.items, inferred }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const _cov = applySameRoundCoverage({ items: plan0.items, inferred }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     const plan = _cov.changed ? { ...plan0, items: _cov.items, planHash: _cov.planHash, coverage: _cov.decisions } : plan0 /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     const inferredEff = _cov.changed ? _cov.inferred : inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     // 代码树内容指纹取代 commit 哈希（2026-12-30-verify-plan-dedup-and-reuse FR-04）：amend/merge 仅改提交
@@ -3121,7 +3118,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       depsHash: computeDepsFingerprint({ cwd }), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       inputManifestSha, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-    return { plan, inferred: inferredEff, checksConfig, adHoc, meta, inputManifestSha, coverage: _cov.changed ? _cov.decisions : [] } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    return { plan, inferred: inferredEff, checksConfig, adHoc, meta, inputManifestSha, coverage: _cov.changed ? _cov.decisions : [], excludedTestFiles: Array.isArray(_cov.excludedTestFiles) ? _cov.excludedTestFiles : [] } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
   }
   // 统一验证计划 inferred 角色结果 → gate 预计算注入（P0-3 / task-02 返修）：合入 named/ad-hoc
   // shell 的 inferred test/lint 命令已由计划执行（或确实 skipped），gate 侧不得重跑同命令；
@@ -3654,8 +3651,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _plan = _meta.plan
       if (Array.isArray(_meta.coverage) && _meta.coverage.length > 0) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         for (const _d of _meta.coverage) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          else if (_d.action === 'covered-merged') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，剩余 ${_d.mergedFiles ? _d.mergedFiles.length : 0} 文件并入其命令一次执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          else if (_d.action === 'covered-pruned') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，推断命令裁剪为剩余 ${_d.remainingFiles ? _d.remainingFiles.length : 0} 文件`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 失败轮次 / 中断残留的 verify_plan 按项复用（2026-12-30-verify-plan-dedup-and-reuse FR-03）：
@@ -3826,6 +3823,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         onGate: (g) => { _gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_meta.inferred, _plan, evidence),
         verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap },
+        ...(Array.isArray(_meta.excludedTestFiles) && _meta.excludedTestFiles.length > 0 ? { excludeTestFiles: _meta.excludedTestFiles } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
         cwd, changeName: change, runner: _runner,
@@ -4264,11 +4262,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       let checksConfig
       let _inferredEntries
       let _plan
+      let _exclude3 = []
       if (_escMode) {
         const _mm = await computeMicroMetaNow()
         _inferredEntries = _mm.inferred
         checksConfig = _mm.checksConfig
         _plan = _mm.plan
+        _exclude3 = Array.isArray(_mm.excludedTestFiles) ? _mm.excludedTestFiles : []
       } else {
         _checksSel = resolveChecksSelection({ checksConfig: readChecksConfigFromLocal(specBase, cwd), selectedNames: [] })
         checksConfig = _checksSel.effective
@@ -4288,23 +4288,20 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('ledger')
         process.exit(1)
       }
-      // 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：非升档分支同口径接线
-      // （升档分支经 computeMicroMetaNow 已带 coverage）。
+      // 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：非升档分支同口径接线
+      // （升档分支经 computeMicroMetaNow 已带覆盖裁剪）。
       if (!_escMode) {
         const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        // 隔离输入启用（baseline 在场）时 gate 的 inferred 在快照 cwd 跑、ad-hoc shell 在主仓 cwd 跑
-        // → cwd 不同不可证明等价 → fail-closed 不合并（避免外供证据 cwd 不匹配与隔离削弱）。
-        const _cov3 = st.baseline_commit
-          ? { changed: false, items: _plan.items, inferred: _inferredEntries, planHash: _plan.planHash, decisions: [] }
-          : applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        const _cov3 = applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         if (_cov3.changed) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash, coverage: _cov3.decisions } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           _inferredEntries = _cov3.inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           for (const _d of _cov3.decisions) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-            if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-            else if (_d.action === 'covered-merged') console.log(`♻️ 同轮覆盖合并（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，剩余 ${_d.mergedFiles ? _d.mergedFiles.length : 0} 文件并入其命令一次执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+            if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+            else if (_d.action === 'covered-pruned') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，推断命令裁剪为剩余 ${_d.remainingFiles ? _d.remainingFiles.length : 0} 文件`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        _exclude3 = Array.isArray(_cov3.excludedTestFiles) ? _cov3.excludedTestFiles : []
       } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 证据 meta 先于执行计算（2026-12-30-verify-plan-dedup-and-reuse FR-03/FR-04）：head 取代码树
       // 内容指纹（tree）；非升档 v3 的 anchorHash 取设计语义锚（审批记账字段不失效）且补 depsHash
@@ -4339,6 +4336,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         onGate: (g) => { gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_inferredEntries, _plan, evidence),
         verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap },
+        ...(Array.isArray(_exclude3) && _exclude3.length > 0 ? { excludeTestFiles: _exclude3 } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
         cwd, changeName: change, runner: _runner,

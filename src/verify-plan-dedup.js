@@ -188,15 +188,19 @@ function parseItem(item) {
 }
 
 /**
- * 同轮覆盖合并：inferred-only 非 required 项被 required（ad-hoc/named）等价命令覆盖时，
- * 整项转 skipped 并把未覆盖文件并入覆盖者 command；不可证明等价 → 原样不裁剪。
- * @param {{ items?: Array<object>, inferred?: Array<object> | null }} opts
- * @returns {{ items: Array<object>, inferred: Array<object>, decisions: Array<object>, changed: boolean, planHash: string }}
+ * 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：
+ * inferred-only 非 required 项被 required（ad-hoc/named）等价命令覆盖时，裁剪**推断项自身**：
+ * 全覆 → 整项转 skipped；部分覆 → 重建为「仅剩余文件」命令（留在推断项原执行通道/gate 快照内跑，
+ * 不把文件搬进 ad-hoc 主仓环境——避免跨执行环境 cwd 不同导致的外供证据不命中与隔离削弱）。
+ * 不可证明等价 / 命令过长 → 原样不裁剪。返回 excludedTestFiles（被覆盖文件集）供 gate 依赖选测
+ * 同口径剔除（resolveVerifyInferredEntries / runVerifyTestCheck / runModuleSubset 的 excludeTestFiles）。
+ * @returns {{ items: Array<object>, inferred: Array<object>, decisions: Array<object>, changed: boolean, planHash: string, excludedTestFiles: string[] }}
  */
 export function applySameRoundCoverage({ items = [], inferred = null } = {}) {
   const list = Array.isArray(items) ? items.map((it) => ({ ...it })) : []
   const inferredCopy = Array.isArray(inferred) ? inferred.map((e) => (e && typeof e === 'object' ? { ...e } : e)) : []
   const decisions = []
+  const excludedTestFiles = new Set()
   let changed = false
 
   const covers = []
@@ -216,7 +220,7 @@ export function applySameRoundCoverage({ items = [], inferred = null } = {}) {
     const tp = parseItem(target)
     if (!tp) { decisions.push({ name: target.name, action: 'kept', reason: 'target_unparseable' }); continue }
     const targetFileSet = new Set(tp.fileTokens.map((t) => normalizeFile(t.value)))
-    let merged = null
+    let found = null
     for (const cov of covers) {
       if (!cov.p) continue
       const eq = sameRunnerEquivalent({ a: cov.p, b: tp })
@@ -225,49 +229,43 @@ export function applySameRoundCoverage({ items = [], inferred = null } = {}) {
       const remaining = tp.fileTokens.filter((t) => !coverFiles.has(normalizeFile(t.value)))
       const coveredCount = targetFileSet.size - new Set(remaining.map((t) => normalizeFile(t.value))).size
       if (coveredCount <= 0) continue
-      merged = { cov, remaining, coverFiles }
+      found = { cov, remaining, coverFiles }
       break
     }
-    if (!merged) { decisions.push({ name: target.name, action: 'kept', reason: 'no_equivalent_required_cover' }); continue }
-    const { cov, remaining, coverFiles } = merged
-    // 命令长度守门（design 风险节：合并后命令长度超阈则放弃合并；保守 7000 < Windows cmd 8191 上限）
-    if (remaining.length > 0) {
-      const prospectiveLen = [...cov.p.nonFileTokens, ...cov.p.fileTokens.map((t) => t.raw), ...remaining.map((t) => t.raw)].join(' ').length
-      if (prospectiveLen > 7000) { decisions.push({ name: target.name, action: 'kept', reason: 'command_too_long' }); continue }
-    }
-    // 目标项整项 skipped（被覆盖文件已在覆盖者命令里，剩余文件并入覆盖者命令）
+    if (!found) { decisions.push({ name: target.name, action: 'kept', reason: 'no_equivalent_required_cover' }); continue }
+    const { cov, remaining, coverFiles } = found
     const coveredList = tp.fileTokens.filter((t) => coverFiles.has(normalizeFile(t.value))).map((t) => normalizeFile(t.value))
-    target.presetStatus = 'skipped'
-    target.presetReason = remaining.length === 0
-      ? `同轮覆盖：${target.name} 的全部 ${targetFileSet.size} 个文件已由 ${cov.it.name}（${(cov.it.sources || []).join('/')}）等价命令覆盖——不重复执行`
-      : `同轮覆盖：${target.name} 的 ${coveredList.length}/${targetFileSet.size} 个文件已由 ${cov.it.name}（${(cov.it.sources || []).join('/')}）覆盖，剩余 ${remaining.length} 个文件并入其命令一次执行`
-    if (remaining.length > 0) {
-      const nextFileTokens = [...cov.p.fileTokens, ...remaining]
-      const nextCommand = [...cov.p.nonFileTokens, ...nextFileTokens.map((t) => t.raw)].join(' ')
-      cov.it.command = nextCommand
-      cov.it.dedupKey = makeVerifyDedupKey({
-        repo: cov.it.repo ?? 'main',
-        cwd: cov.it.cwd ?? '',
-        command: nextCommand,
-        env: cov.it.env,
-        timeoutMs: cov.it.timeoutMs,
-        shell: cov.it.shell,
-      })
-      cov.p = { ...cov.p, fileTokens: nextFileTokens, command: nextCommand }
-      decisions.push({ name: target.name, action: 'covered-merged', coveredBy: cov.it.name, coveredFiles: coveredList, mergedFiles: remaining.map((t) => normalizeFile(t.value)) })
-    } else {
+    const remainingList = remaining.map((t) => normalizeFile(t.value))
+    if (remaining.length === 0) {
+      target.presetStatus = 'skipped'
+      target.presetReason = `同轮覆盖：${target.name} 的全部 ${targetFileSet.size} 个文件已由 ${cov.it.name}（${(cov.it.sources || []).join('/')}）等价命令覆盖——不重复执行`
       decisions.push({ name: target.name, action: 'covered-skipped', coveredBy: cov.it.name, coveredFiles: coveredList })
-    }
-    // 同步 inferred entries：gate 的 precomputedRoles 依赖 entry.presetStatus === 'skipped'
-    if (inferredCopy.length > 0) {
       for (const ent of inferredCopy) {
-        if (!ent || typeof ent !== 'object') continue
-        if (ent.name === target.name) {
-          ent.presetStatus = 'skipped'
-          ent.presetReason = target.presetReason
-        }
+        if (!ent || typeof ent !== 'object' || ent.name !== target.name) continue
+        ent.presetStatus = 'skipped'
+        ent.presetReason = target.presetReason
+      }
+    } else {
+      const nextCommand = [...tp.nonFileTokens, ...remaining.map((t) => t.raw)].join(' ')
+      // 命令长度守门（design 风险节：合并/裁剪命令长度超阈则放弃；保守 7000 < Windows cmd 8191 上限）
+      if (nextCommand.length > 7000) { decisions.push({ name: target.name, action: 'kept', reason: 'command_too_long' }); continue }
+      target.command = nextCommand
+      target.dedupKey = makeVerifyDedupKey({
+        repo: target.repo ?? 'main',
+        cwd: target.cwd ?? '',
+        command: nextCommand,
+        env: target.env,
+        timeoutMs: target.timeoutMs,
+        shell: target.shell,
+      })
+      decisions.push({ name: target.name, action: 'covered-pruned', coveredBy: cov.it.name, coveredFiles: coveredList, remainingFiles: remainingList })
+      for (const ent of inferredCopy) {
+        if (!ent || typeof ent !== 'object' || ent.name !== target.name) continue
+        ent.command = nextCommand
+        if (Array.isArray(ent.resolvedCommands) && ent.resolvedCommands.length > 0) ent.resolvedCommands = [nextCommand]
       }
     }
+    for (const f of coveredList) excludedTestFiles.add(f)
     changed = true
   }
 
@@ -277,5 +275,6 @@ export function applySameRoundCoverage({ items = [], inferred = null } = {}) {
     decisions,
     changed,
     planHash: canonicalVerifyPlanHash(list),
+    excludedTestFiles: [...excludedTestFiles].sort(),
   }
 }

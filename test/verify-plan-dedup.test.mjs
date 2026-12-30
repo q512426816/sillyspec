@@ -89,23 +89,26 @@ test('FR-01 --verify 完全覆盖动态子集：inferred 项 skipped 且不重�
   assert.match(cov.inferred[0].presetReason, /同轮覆盖/)
 })
 
-test('FR-01 --verify 部分覆盖动态子集：被覆盖文件不重复、剩余文件并入覆盖者命令一次执行', () => {
+test('FR-01 --verify 部分覆盖动态子集：被覆盖文件不重复、推断项命令裁剪为剩余文件（不跨环境搬文件）', () => {
   const plan = makePlan([ADHOC_CMD], [{ name: 'test', command: NODE_DEPS_CMD, resolvedCommands: [NODE_DEPS_CMD] }])
   const cov = applySameRoundCoverage({ items: plan.items, inferred: [{ name: 'test', command: NODE_DEPS_CMD, resolvedCommands: [NODE_DEPS_CMD] }] })
   assert.equal(cov.changed, true)
   const testItem = cov.items.find((it) => it.name === 'test')
-  assert.equal(testItem.presetStatus, 'skipped')
+  assert.notEqual(testItem.presetStatus, 'skipped', '部分覆盖不整项 skipped')
+  const files = (testItem.command.match(/test\/[^\s]+\.mjs/g) || [])
+  assert.deepEqual(files, ['test/b.test.mjs', 'test/c.test.mjs'], '推断命令裁剪为剩余文件（a 去除）')
   const adhoc = cov.items.find((it) => it.name === 'ad-hoc-1')
-  const files = (adhoc.command.match(/test\/[^\s]+\.mjs/g) || [])
-  assert.deepEqual(files, ['test/a.test.mjs', 'test/x.test.mjs', 'test/b.test.mjs', 'test/c.test.mjs'], '覆盖者原文件 + 未覆盖文件（a 不重复）')
+  assert.equal(adhoc.command, ADHOC_CMD, '覆盖者命令不动（不把文件搬进 ad-hoc 跨环境执行）')
   const dec = cov.decisions.find((d) => d.name === 'test')
-  assert.equal(dec.action, 'covered-merged')
-  assert.deepEqual(dec.mergedFiles, ['test/b.test.mjs', 'test/c.test.mjs'])
+  assert.equal(dec.action, 'covered-pruned')
+  assert.deepEqual(dec.coveredFiles, ['test/a.test.mjs'])
+  assert.deepEqual(dec.remainingFiles, ['test/b.test.mjs', 'test/c.test.mjs'])
+  assert.deepEqual(cov.excludedTestFiles, ['test/a.test.mjs'], 'excludedTestFiles 供 gate 同口径剔除')
   // dedupKey 按同源算法重算：与 buildVerifyPlan 对同 command 计算一致
-  const expectKey = makeVerifyDedupKey({ repo: adhoc.repo, cwd: adhoc.cwd, command: adhoc.command, env: adhoc.env, timeoutMs: adhoc.timeoutMs, shell: adhoc.shell })
-  assert.equal(adhoc.dedupKey, expectKey, '合并后 dedupKey 与同源算法一致')
-  assert.equal(cov.planHash, canonicalVerifyPlanHash(cov.items), 'planHash 随合并后 items 重算')
-  assert.notEqual(cov.planHash, plan.planHash, '合并改变了 planHash')
+  const expectKey = makeVerifyDedupKey({ repo: testItem.repo, cwd: testItem.cwd, command: testItem.command, env: testItem.env, timeoutMs: testItem.timeoutMs, shell: testItem.shell })
+  assert.equal(testItem.dedupKey, expectKey, '裁剪后 dedupKey 与同源算法一致')
+  assert.equal(cov.planHash, canonicalVerifyPlanHash(cov.items), 'planHash 随裁剪后 items 重算')
+  assert.notEqual(cov.planHash, plan.planHash, '裁剪改变了 planHash')
 })
 
 test('FR-01 不可证明等价保持原样不裁剪：语义 flag / cwd / env / 非文件列表命令', () => {

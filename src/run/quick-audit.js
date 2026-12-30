@@ -483,7 +483,7 @@ function mergeControlParts(parts) {
   return { status: 'unavailable', signatures: [], parseable: false, reason: list.map((p) => p.reason).filter(Boolean).join('；') || '对照状态不可用' }
 }
 
-export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, precomputedRoles = null, verifyInput = null }) {
+export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, precomputedRoles = null, verifyInput = null, excludeTestFiles = null }) {
   if (process.env.SILLYSPEC_QUICK_TEST_GATE === 'skip') {
     return { action: 'skip', failed: [], reason: 'SILLYSPEC_QUICK_TEST_GATE=skip 显式跳过（审计留痕）', test: null, lint: null, metrics: null, metricsRoutes: null }
   }
@@ -679,13 +679,13 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
       // faceOverride = 同一清单作权威文件面（R23-thin 实证盲区修复：快照锚 HEAD 看不见
       // 「先提交再收口」的已提交交付——files 源自 flow done 主仓侧 baseline..HEAD+status
       // 归因，含已提交交付；快照只隔离执行不重推文件面）
-      : runVerifyTestCheck({ cwd: gateCwd, specBase: gateSpecBase, changeName, restrictFiles: files, faceOverride: files })
+      : runVerifyTestCheck({ cwd: gateCwd, specBase: gateSpecBase, changeName, restrictFiles: files, faceOverride: files, ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) })
     // 快照 test 超时/零输出冻结 → 主仓复跑（R9 实证 2026-09-23；对齐 2026-09-12 lint 同款
     // 回退先例——快照内 junction I/O 病态慢/venv 冻结无解，主仓口径保硬门；并行噪声混入时
     // 失败输出带归属鉴定提示兜底）。冻结特征=超时且 outputTail 空（真慢套件有持续输出）。
     if (snapshot && test.status === 'failed' && /超时/.test(String(test.reason || ''))) {
       console.warn(`⚠️ 快照 test ${test.outputTail ? '超时' : '超时且零输出（疑似冻结）'}（junction I/O 病态慢/冻结）→ 主仓复跑 test（并行噪声可能混入——失败先做归属鉴定）`)
-      test = runVerifyTestCheck({ cwd, specBase, changeName, restrictFiles: files, faceOverride: files })
+      test = runVerifyTestCheck({ cwd, specBase, changeName, restrictFiles: files, faceOverride: files, ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) })
     }
     if (!testLedgerReuse && changeName && test.status === 'passed') {
       try {
@@ -1036,12 +1036,12 @@ function normalizePrecomputedRole(role) {
  * impl 可注入供单测（默认 runQuickTestLintGate）；onGate 供调用方取回原始 gate 对象
  * （flow.js 的 gate_summary/fail 细渲染复用同一份实测结果，不重跑）。
  */
-export function verifyPlanRunnerAdapter({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, impl = null, onGate = null, precomputedRolesFor = null, verifyInput = null } = {}) {
+export function verifyPlanRunnerAdapter({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, impl = null, onGate = null, precomputedRolesFor = null, verifyInput = null, excludeTestFiles = null } = {}) {
   let pending = null
   const run = typeof impl === 'function' ? impl : runQuickTestLintGate
   const invokeGate = (precomputedRoles = null) => {
     if (!pending) {
-      const opts = { cwd, specBase, changedFiles, declaredFiles, changeName, skipSentinel, ...(verifyInput ? { verifyInput } : {}) }
+      const opts = { cwd, specBase, changedFiles, declaredFiles, changeName, skipSentinel, ...(verifyInput ? { verifyInput } : {}), ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) }
       if (precomputedRoles && typeof precomputedRoles === 'object') opts.precomputedRoles = precomputedRoles
       pending = Promise.resolve().then(() => run(opts))
     }
