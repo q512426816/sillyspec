@@ -17,7 +17,8 @@
  * guidance}（guidance 按 channel_priority 去 platform 剩余序渲染），绝不抛穿。
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, openSync, closeSync, writeSync, statSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { runtimeStatePath } from './runtime-paths.js'
 import { join, dirname } from 'node:path'
 import jsYaml from 'js-yaml'
@@ -1212,4 +1213,119 @@ export function readReviewDispatchConfig(cwd) {
       timeout_ms: num(rd.timeout_ms, DEFAULT_REVIEW_DISPATCH_CONFIG.timeout_ms),
     }
   } catch { return { ...DEFAULT_REVIEW_DISPATCH_CONFIG } }
+}
+
+// ── P0-2 FR-04 评审派发幂等（2026-12-30-closure-no-rework-on-declaration-drift）──
+// 派发 ID 由材料指纹（change + HEAD + design 摘要 + 补丁指纹 + 任务书要求指纹）× generation
+// 确定性派生（替代每次 randomUUID）——同材料等待期间重入复用同一有效 ID；显式重派 / 取消 /
+// 材料变化 / 过期才 generation+1 生成新 ID 并把旧派发入 history。写路径经独占锁文件串行化，
+// 同材料并发重入算得同一 ID 且记录幂等。validateRealReviewEvidence 增派发状态校验（仅 active
+// 可首次消费；consumed 仅允许既有证据复核；superseded/cancelled/expired 一律拒收隔离）。
+
+export const REVIEW_DISPATCH_TTL_DEFAULT_HOURS = 24
+
+/** local.yaml 可选键 review_dispatch_ttl_hours（正整数小时；缺省/坏值 fail-soft 回缺省 24h）。 */
+export function resolveReviewDispatchTtlMs(yamlText = '') {
+  const m = /^\s*review_dispatch_ttl_hours\s*:\s*(\d+)\s*$/m.exec(String(yamlText || ''))
+  const h = m ? Number(m[1]) : NaN
+  const hours = Number.isFinite(h) && h > 0 ? h : REVIEW_DISPATCH_TTL_DEFAULT_HOURS
+  return hours * 3600 * 1000
+}
+
+/** 确定性派发 ID（UUID 形态的 sha256 截取；同一 materialKey+generation 恒等）。 */
+export function reviewDispatchIdFor(materialKey, generation = 0) {
+  const hex = createHash('sha256').update(`sillyspec-review-dispatch\n${materialKey}\n${generation}`, 'utf8').digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/**
+ * 派发决策纯函数（不写盘；由调用方在锁内消费并写回 flow-state）。
+ * @param {{
+ *   existing?: object|null, history?: Array|null, materialKey: string,
+ *   head?: string|null, designSha256?: string|null, patchFingerprint?: string|null, requirementsSha256?: string|null,
+ *   explicitRedispatch?: boolean, cancel?: boolean, ttlMs?: number, nowMs?: number,
+ * }} args
+ * @returns {{ action: string, id: string|null, state: string|null, dispatch: object|null, history: Array, changed: boolean, reason: string|null }}
+ */
+export function planReviewDispatch({
+  existing = null, history = null, materialKey = '',
+  head = null, designSha256 = null, patchFingerprint = null, requirementsSha256 = null,
+  explicitRedispatch = false, cancel = false,
+  ttlMs = REVIEW_DISPATCH_TTL_DEFAULT_HOURS * 3600 * 1000,
+  nowMs = Date.now(),
+} = {}) {
+  const nowIso = new Date(nowMs).toISOString()
+  const hist = Array.isArray(history) ? [...history] : []
+  const ex = existing && typeof existing === 'object' && existing.id ? existing : null
+  const exState = ex ? (ex.state || 'active') : null
+  if (cancel) {
+    if (!ex || exState !== 'active') {
+      return { action: 'cancel_noop', id: ex ? ex.id : null, state: exState, dispatch: ex, history: hist, changed: false, reason: null }
+    }
+    const cancelled = { ...ex, state: 'cancelled', cancelled_at: nowIso }
+    hist.push({ id: ex.id, state: 'cancelled', material_key: ex.material_key || null, generation: ex.generation ?? 0, issued_at: ex.issued_at || null, superseded_at: nowIso, reason: 'cancelled' })
+    while (hist.length > 50) hist.shift()
+    return { action: 'cancelled', id: ex.id, state: 'cancelled', dispatch: cancelled, history: hist, changed: true, reason: 'cancelled' }
+  }
+  const exActive = Boolean(ex && exState === 'active')
+  const exExpired = Boolean(ex && ex.expires_at && Number.isFinite(Date.parse(ex.expires_at)) && Date.parse(ex.expires_at) <= nowMs)
+  const sameMaterial = Boolean(ex && typeof ex.material_key === 'string' && ex.material_key === materialKey)
+  if (exActive && sameMaterial && !exExpired && !explicitRedispatch) {
+    return { action: 'reused', id: ex.id, state: 'active', dispatch: ex, history: hist, changed: false, reason: null }
+  }
+  let reason = 'created'
+  if (ex) {
+    if (explicitRedispatch) reason = 'explicit_redispatch'
+    else if (exState !== 'active') reason = `after_${exState}`
+    else if (!sameMaterial) reason = 'material_changed'
+    else if (exExpired) reason = 'expired'
+    else reason = 'rotated'
+  }
+  const generation = ex ? (Number.isInteger(ex.generation) ? ex.generation : 0) + 1 : 0
+  const id = reviewDispatchIdFor(materialKey, generation)
+  const expiresAt = new Date(nowMs + ttlMs).toISOString()
+  const dispatch = {
+    id, state: 'active', generation, material_key: materialKey,
+    design_sha256: designSha256, patch_fingerprint: patchFingerprint, head,
+    requirements_sha256: requirementsSha256,
+    issued_at: nowIso, expires_at: expiresAt,
+    rotated_reason: ex ? reason : null,
+  }
+  if (ex) {
+    const oldState = reason === 'expired' ? 'expired' : 'superseded'
+    hist.push({ id: ex.id, state: oldState, material_key: ex.material_key || null, generation: ex.generation ?? 0, issued_at: ex.issued_at || null, superseded_at: nowIso, reason })
+    while (hist.length > 50) hist.shift()
+  }
+  return { action: ex ? `rotated:${reason}` : 'created', id, state: 'active', dispatch, history: hist, changed: true, reason: ex ? reason : null }
+}
+
+/**
+ * 派发记录写路径独占锁（.review-dispatch.lock，O_EXCL 原子创建 + mtime 陈旧回收，同步退避等待）。
+ * 保证并发重入的「读-决策-写」串行化；同材料算得同一确定性 ID 且写记录幂等、只产生一条 active。
+ */
+export function withReviewDispatchLock(changeDir, fn, { staleMs = 30_000, waitMs = 3_000 } = {}) {
+  const lockPath = join(changeDir, '.review-dispatch.lock')
+  const deadline = Date.now() + waitMs
+  let fd = null
+  for (;;) {
+    try {
+      fd = openSync(lockPath, 'wx')
+      try { writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })) } catch { /* 内容 best-effort */ }
+      break
+    } catch (e) {
+      if (!(e && (e.code === 'EEXIST' || e.code === 'EPERM'))) throw e
+      try {
+        const st = statSync(lockPath)
+        if (Date.now() - st.mtimeMs > staleMs) { try { unlinkSync(lockPath) } catch { /* race */ } ; continue }
+      } catch { continue /* 锁刚被释放 → 立即重试 */ }
+      if (Date.now() > deadline) throw new Error(`review_dispatch_lock_timeout: ${lockPath}`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    try { if (fd != null) closeSync(fd) } catch { /* close best-effort */ }
+    try { unlinkSync(lockPath) } catch { /* release best-effort */ }
+  }
 }

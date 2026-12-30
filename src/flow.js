@@ -354,7 +354,7 @@ async function writeReviewBinding(changeDir, { dispatchId = null, kind = 'exempt
  * 校验、派发 ID 提取、结论判定与 SHA256；实际 review.reviewDispatchId、binding.dispatch_id、
  * dispatch.id 三者必须非空且一致，防止并发覆盖产生混合证据。
  */
-export async function validateRealReviewEvidence({ raw, binding, dispatch, ctx }) {
+export async function validateRealReviewEvidence({ raw, binding, dispatch, ctx, allowConsumed = false }) {
   if (typeof raw !== 'string' || raw.length === 0) {
     return { ok: false, reason: 'review.json 缺失/不可读', kind: 'real', quarantine: false, keepDispatch: false }
   }
@@ -368,6 +368,13 @@ export async function validateRealReviewEvidence({ raw, binding, dispatch, ctx }
   }
   if (!dispatch || !dispatch.id) {
     return { ok: false, reason: '真实评审缺少有效 review_dispatch（派发 ID 为空）', kind: 'real', quarantine: true, keepDispatch: false }
+  }
+  // P0-2 FR-04：派发状态校验——仅 active 可首次消费；consumed 仅允许既有证据复核
+  // （validateReviewResultState 重入复活路径）；superseded/cancelled/expired 一律拒收隔离。
+  if (dispatch.state && dispatch.state !== 'active') {
+    if (!(allowConsumed && dispatch.state === 'consumed')) {
+      return { ok: false, reason: `评审派发状态=${dispatch.state}（非 active 不可消费；旧派发迟到结果拒收）`, kind: 'real', quarantine: true, keepDispatch: false }
+    }
   }
   if (!binding || !binding.dispatch_id) {
     return { ok: false, reason: 'review_binding.dispatch_id 缺失', kind: 'real', quarantine: true, keepDispatch: false }
@@ -415,7 +422,7 @@ async function validateReviewResultState({ changeDir, st, cwd, binding = null, d
     try { evidenceRaw = readFileSync(evidencePath, 'utf8') } catch { return { ok: false, reason: 'review-evidence.json 不可读（已确认评审证据损坏）', kind: 'real', quarantine: true, keepDispatch: false } }
   }
   if (evidenceRaw != null) {
-    const check = await validateRealReviewEvidence({ raw: evidenceRaw, binding: b, dispatch: d, ctx })
+    const check = await validateRealReviewEvidence({ raw: evidenceRaw, binding: b, dispatch: d, ctx, allowConsumed: true })
     if (!check.ok) return { ...check, reason: `已确认评审证据无效：${check.reason}` }
     // 冻结后（八次复核返修）：close-receipt 已落盘、证据已冻结——投递面与快照分叉属
     // 预期内迟到覆盖，不再按「冻结前冲突」阻断/删快照/重派发，留给归档终裁隔离重放。
@@ -441,7 +448,7 @@ async function validateReviewResultState({ changeDir, st, cwd, binding = null, d
   if (!exists) return { ok: false, reason: 'review.json 缺失', kind: 'real', quarantine: false, keepDispatch: false }
   let raw = ''
   try { raw = readFileSync(reviewPath, 'utf8') } catch { return { ok: false, reason: 'review.json 不可读', kind: 'real', quarantine: true, keepDispatch: false } }
-  const check = await validateRealReviewEvidence({ raw, binding: b, dispatch: d, ctx })
+  const check = await validateRealReviewEvidence({ raw, binding: b, dispatch: d, ctx, allowConsumed: true })
   if (check.ok) writeReviewEvidence(changeDir, raw)
   return check
 }
@@ -2334,7 +2341,7 @@ async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
   return { ok: true, tasksMd }
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null, skipApply = false }) {
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null, skipApply = false, redispatchReview = false, cancelReview = false }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
@@ -2488,6 +2495,35 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   if (st.legacy_fallback) {
     console.error('❌ 本 change 已混跑回退 legacy（跑过 run <stage>）——剩余流程按厚档走 run <stage>，flow done 不再裁决')
     process.exit(2)
+  }
+  // P0-2 FR-04：显式取消 / 显式重派评审派发（独立于收口子步序列，仅动 review_dispatch）。
+  if (cancelReview) {
+    if (st.substeps?.review === 'done') {
+      console.error('❌ --cancel-review 不可用于评审已登记完成的变更（review 子步已 done）')
+      process.exit(2)
+    }
+    const { planReviewDispatch, withReviewDispatchLock } = await import('./review-dispatch.js')
+    const res = withReviewDispatchLock(changeDir, () => {
+      const cur = readFlowState(changeDir) || st
+      const dec = planReviewDispatch({ existing: cur.review_dispatch || null, history: cur.review_dispatch_history || [], materialKey: '', cancel: true })
+      if (dec.changed) writeFlowState(changeDir, { review_dispatch: dec.dispatch, review_dispatch_history: dec.history })
+      return dec
+    })
+    if (res.action === 'cancelled') {
+      console.log(`🛑 已取消评审派发 ${res.id}（state=cancelled）——旧派发迟到结果将被拒收；下次 flow done 将生成新派发 ID`)
+    } else {
+      console.log('ℹ️ 当前无 active 评审派发可取消（无变化）')
+    }
+    return
+  }
+  if (redispatchReview) {
+    if (st.substeps?.review === 'done') {
+      console.error('❌ --redispatch-review 不可用于评审已登记完成的变更（review 子步已 done）')
+      process.exit(2)
+    }
+    if (existsSync(join(changeDir, 'review.json'))) {
+      try { quarantineReviewJson(changeDir, '显式重派 --redispatch-review') } catch { /* 隔离失败按后续登记校验兜底 */ }
+    }
   }
 
   // 2026-12-24-micro-agent-experience：flow done --scope 补充交付范围（仅 micro 通道）——
@@ -5218,6 +5254,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'PASS', findingsP1: 0 }
       mark('review')
       await writeReviewBinding(changeDir, { dispatchId: boundDispatchId, kind: 'real', reviewSha256: reviewDigest, verdict: 'PASS' })
+      // P0-2 FR-04：评审通过登记后派发标 consumed（已消费结果不可重复消费；迟到重复结果拒收）
+      if (st.doc_protocol === 'v3') {
+        try {
+          const curConsume = readFlowState(changeDir) || {}
+          if (curConsume.review_dispatch && curConsume.review_dispatch.id === boundDispatchId) {
+            writeFlowState(changeDir, { review_dispatch: { ...curConsume.review_dispatch, state: 'consumed', consumed_at: new Date().toISOString() } })
+          }
+        } catch { /* best-effort */ }
+      }
     }
     if (!tier.required) {
       console.log(`⚖️ 评审豁免（低风险证据齐全）：${tier.exemptEvidence.join('；')}`)
@@ -5233,22 +5278,6 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 不再被漂移重冻结误隔离（实测竞态修复）。rev-parse 失败传 null（任务书退引导形态）。
       let taskbookHead = null
       try { const h = gitQuiet(cwd, ['rev-parse', 'HEAD']); if (h && /^[0-9a-f]{7,40}$/i.test(String(h).trim())) taskbookHead = String(h).trim() } catch { /* best-effort */ }
-      // 评审派发一致性：写 review_dispatch 上下文并要求 review.json 回写 reviewDispatchId；
-      // 迟到/跨冻结面的结果在回收、缓存复用、归档三处按同一上下文判过期。
-      // 新派发 = 新轮次（九次复核返修）：旧轮次冻结残留（快照/标记/收据）整体失效。
-      invalidateReviewEvidence(changeDir, '评审重新派发')
-      const reviewCtx = await computeReviewContext(changeDir)
-      const dispatchId = randomUUID()
-      writeFlowState(changeDir, {
-        review_dispatch: {
-          id: dispatchId,
-          design_sha256: reviewCtx.design_sha256,
-          patch_fingerprint: reviewCtx.patch_fingerprint,
-          head: taskbookHead,
-          issued_at: new Date().toISOString(),
-        },
-      })
-      const dispatchLine = `\n\n【评审派发一致性】本次评审派发 ID：${dispatchId}。review.json 必须原样写入字段 "reviewDispatchId": "${dispatchId}"。派发后 design/冻结补丁变化或 ID 不匹配的迟到结果将被判过期并隔离，不得归档。\n`
       // 平台单调用通道（2026-10-23-review-inline-dispatch）：review_inline_wait 键门控——键有效
       // 先试 inline（派发→有界等待→回收→同调用登记，missing→PASS 往返消灭）；任何失败回退
       // 现状任务书面（零治理损失）。键 off 时本分支与改动前逐字一致。
@@ -5320,6 +5349,50 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           budget: reviewBudget, originalInput: _originalInput,
         })
         : renderReviewerTaskbook({ change, changeDir, head: taskbookHead, probeLines: _probeLines, packLines: _packLines, budget: reviewBudget, originalInput: _originalInput })
+      // 评审派发幂等（P0-2 FR-04）：派发 ID 由材料指纹 × generation 确定性派生；同材料等待期间
+      // 重入复用同一 active ID（不刷新 issued_at）；显式重派/取消/材料变化/过期才换新 ID 并把
+      // 旧派发记入 review_dispatch_history。写路径由 .review-dispatch.lock 串行化（并发只建一次）。
+      const taskbookBaseSha = sha256Text(baseTaskbookText)
+      const reviewCtx = await computeReviewContext(changeDir)
+      const materialKey = sha256Text(JSON.stringify({
+        change,
+        head: taskbookHead,
+        design_sha256: reviewCtx.design_sha256,
+        patch_fingerprint: reviewCtx.patch_fingerprint,
+        requirements_sha256: taskbookBaseSha,
+      }))
+      const { planReviewDispatch, withReviewDispatchLock, resolveReviewDispatchTtlMs } = await import('./review-dispatch.js')
+      const ttlMs = resolveReviewDispatchTtlMs(readFlowLocalYamlText(specBase, cwd))
+      const dec = withReviewDispatchLock(changeDir, () => {
+        const cur = readFlowState(changeDir) || st
+        const d = planReviewDispatch({
+          existing: cur.review_dispatch || null,
+          history: cur.review_dispatch_history || [],
+          materialKey,
+          head: taskbookHead,
+          designSha256: reviewCtx.design_sha256,
+          patchFingerprint: reviewCtx.patch_fingerprint,
+          requirementsSha256: taskbookBaseSha,
+          explicitRedispatch: redispatchReview === true,
+          ttlMs,
+        })
+        if (d.action !== 'reused' && d.changed) {
+          // 新派发 = 新轮次（九次复核返修）：旧轮次冻结残留（快照/标记/收据）整体失效
+          invalidateReviewEvidence(changeDir, '评审重新派发')
+          writeFlowState(changeDir, {
+            review_dispatch: d.dispatch,
+            ...(d.history ? { review_dispatch_history: d.history } : {}),
+          })
+        }
+        return d
+      })
+      const dispatchId = dec.id
+      if (dec.action === 'reused') {
+        console.log(`♻️ 评审派发复用：材料未变（HEAD/设计/补丁/评审要求一致），沿用有效派发 ID ${dispatchId}（issued_at=${dec.dispatch.issued_at}，expires_at=${dec.dispatch.expires_at}）`)
+      } else if (dec.reason) {
+        console.log(`🔄 评审派发轮换（${dec.reason}）：新派发 ID ${dispatchId}（generation=${dec.dispatch.generation}）；旧派发已入 history 判失效，迟到结果将被拒收`)
+      }
+      const dispatchLine = `\n\n【评审派发一致性】本次评审派发 ID：${dispatchId}。review.json 必须原样写入字段 "reviewDispatchId": "${dispatchId}"。派发后 design/冻结补丁变化或 ID 不匹配的迟到结果将被判过期并隔离，不得归档。\n`
       const taskbookText = baseTaskbookText + dispatchLine
       let inlineWritten = false
       if (inlineWaitSec > 0) {
@@ -6403,7 +6476,7 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  */
 const FLOW_SUBCOMMAND_USAGE = {
   start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name 仅兼容] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
-  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>] [--skip-apply]',
+  done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>] [--skip-apply] [--redispatch-review] [--cancel-review]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
   diff: 'sillyspec flow diff --change <名> [--json]',
@@ -7026,7 +7099,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
           ? acceptanceRaw
           : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), skipApply: hasFlag('--skip-apply'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope') })
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), skipApply: hasFlag('--skip-apply'), redispatchReview: hasFlag('--redispatch-review'), cancelReview: hasFlag('--cancel-review'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；
