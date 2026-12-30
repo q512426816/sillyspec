@@ -181,3 +181,4 @@
 | 2026-12-29 | 2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut | sync-main 树等价广义化：linearReplayOnto 冲突路径 r12 四信号判不出时，若 tip 树 === onto 可达历史某提交的树（main 前进后曾达同树）且此前无 applied 提交 → 剩余整体 tree_equivalent 跳过（evidence.matchedCommit）并 CAS 推进到 onto；git log 失败不短路；r12 分类不抢占 |
 | 2026-12-29 | 2026-12-29-default-mint-scheme-hash | 知识库发号缺省从 numeric 翻为 hash 防多机撞号；背景：c1-c3 已交付哈希发号与 m… |
 | 2026-12-30 | 2026-12-30-fr-rot-summary-and-close-timing | FR 腐烂提醒读摘要与收口分段计时；2026-12-30 收口耗时实测：flow done 86s … |
+| 2026-12-30 | 2026-12-30-flow-snapshot-dedup | 收口流程 Git 读快照共享与重复调用去重；flow done 主路径上归属解析、预检与补丁冻结对同… |
