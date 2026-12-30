@@ -118,10 +118,9 @@ test('⑤ flow-state.yaml 整体损坏 fail-loud：done exit 2 报「无 flow-st
   rmSync(cwd, { recursive: true, force: true })
 })
 
-test('③ 提示词面三处在场（FR-04 文案锚——防漂移）：AGENTS.md 极速行 + flow 卡 --turbo 文档', () => {
+test('③ 提示词面三处在场（FR-04 文案锚——防漂移）：AGENTS.md 极速授权 + flow 卡 --turbo 文档', () => {
   const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8')
-  assert.match(agents, /--turbo/, 'AGENTS.md 选道表极速行带 --turbo')
-  assert.match(agents, /禁止你自行启用/, '禁 agent 自启判据在场（D-001）')
+  assert.match(agents, /极速模式.*用户明确同意/, 'AGENTS.md 极速须用户明确同意判据在场')
   const card = readFileSync(join(ROOT, 'assets', 'command-cards', 'flow.md'), 'utf8')
   assert.match(card, /--turbo/, 'flow 命令卡 --turbo 文档在场')
   assert.match(card, /仅用户显式触发/, '卡内触发判据在场')
