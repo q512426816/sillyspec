@@ -292,10 +292,22 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
 
   let nextAction = null
   if (!valid) {
-    nextAction = {
-      description: '按当前正文重新批准 spec 变更（用户确认后；agent 不得代批）',
-      command: changeName ? `sillyspec flow approve --change ${changeName}` : 'sillyspec flow approve --change <名>',
-      requiresUser: true,
+    // 2026-12-30-micro-escalation-precheck-recovery FR-04：升档态恢复路径与 next/resume_command 一致——
+    // 用户确认通道显式 --user-confirmed；已拒绝升档时说明已停止（不自动归档），仅用户重新决定才可再批。
+    if (state.escalated_from_micro) {
+      nextAction = {
+        description: rejectedPending
+          ? '升档已被用户拒绝——已停止（不自动归档）；仅用户重新决定后才可显式确认'
+          : '按当前正文重新批准并确认升档（用户确认后；agent 不得代批）',
+        command: changeName ? `sillyspec flow approve --change ${changeName} --user-confirmed` : 'sillyspec flow approve --change <名> --user-confirmed',
+        requiresUser: true,
+      }
+    } else {
+      nextAction = {
+        description: '按当前正文重新批准 spec 变更（用户确认后；agent 不得代批）',
+        command: changeName ? `sillyspec flow approve --change ${changeName}` : 'sillyspec flow approve --change <名>',
+        requiresUser: true,
+      }
     }
   }
 

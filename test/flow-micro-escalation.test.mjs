@@ -231,7 +231,7 @@ const segRen = (o, n, body) => `diff --git a/${o} b/${n}\nsimilarity index 90%\n
 const T = 'src/__tests__/card.test.tsx'
 const BIZ = 'src/components/card.tsx'
 
-test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例净减 / 断言净减 / skip-only-todo-xfail 标记升档；新增 / 删除 / 重命名 / 不可切分保守升档', () => {
+test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例净减 / 断言净减 / skip-only-todo-xfail 标记升档；新增测试文件不升档；删除 / 重命名 / 测试基础设施 / 不可切分保守升档', () => {
   // 无弱化：同步断言值 + 新增一个用例
   const ok = classifyTestFileEdits({ files: [T], patchText: segMod(T, '@@ -10 +10 @@\n-  expect(x).toBe(1)\n+  expect(x).toBe(2)\n@@ -20,0 +21 @@\n+  it("renders new", () => {})\n') })
   assert.equal(ok.escalate, false)
@@ -251,10 +251,22 @@ test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例�
     if (marker === '+def test_y():') { assert.equal(m.escalate, false, `新增 python 用例不是弱化：${marker}`); continue }
     assert.equal(m.escalate, true, `弱化标记应升档：${marker}`)
   }
-  // 新增 / 删除 / 重命名测试文件 → 升档
-  assert.equal(classifyTestFileEdits({ files: ['test/new.test.mjs'], patchText: segAdd('test/new.test.mjs', '@@ -0,0 +1 @@\n+test("a", () => {})\n') }).escalate, true)
+  // 新增测试文件 = 纯增量 → 不单独升档（clearedFiles 含之，其 + 行进白名单不参与内容信号）；删除 / 重命名 → 升档
+  const addedTest = classifyTestFileEdits({ files: ['test/new.test.mjs'], patchText: segAdd('test/new.test.mjs', '@@ -0,0 +1 @@\n+test("a", () => {})\n') })
+  assert.equal(addedTest.escalate, false, '新增测试文件不单独升档')
+  assert.deepEqual(addedTest.clearedFiles, ['test/new.test.mjs'])
+  assert.ok(addedTest.checkedSignals.includes('test_file:added:test/new.test.mjs'))
   assert.equal(classifyTestFileEdits({ files: ['test/old.test.mjs'], patchText: segDel('test/old.test.mjs', '@@ -1 +0,0 @@\n-test("a", () => {})\n') }).escalate, true)
   assert.equal(classifyTestFileEdits({ files: ['test/renamed.test.mjs'], patchText: segRen('test/orig.test.mjs', 'test/renamed.test.mjs', '@@ -1 +1 @@\n-test("a", () => {})\n+test("a2", () => {})\n') }).escalate, true)
+  // 测试基础设施（测试路径下非用例文件：脚本/夹具/白名单）→ 升档（独立 reason，不用 touches_test_files）
+  const infra = classifyTestFileEdits({ files: ['test/check-syntax.mjs'], patchText: segMod('test/check-syntax.mjs', '@@ -1 +1 @@\n+const whitelist = 1\n') })
+  assert.equal(infra.escalate, true, '修改测试基础设施应升档')
+  assert.ok(infra.checkedSignals.includes('test_infra_changed:test/check-syntax.mjs'))
+  assert.equal(infra.findings[0].type, 'test_infra')
+  // 断言净减归 user-confirm 并带增删证据样例
+  assert.equal(fewerAsserts.findings.find((x) => x.rule === 'test-asserts-decrease').decision, 'user-confirm')
+  assert.ok(fewerAsserts.findings.find((x) => x.rule === 'test-asserts-decrease').evidence.some((e) => e.startsWith('- expect(b)')))
+  assert.ok(fewerAsserts.findings.find((x) => x.rule === 'test-asserts-decrease').evidence.some((e) => e.startsWith('+ expect(a)')))
   // 不可切分（无 diff --git 头）→ 保守升档
   assert.equal(classifyTestFileEdits({ files: [T], patchText: '+const x = 1\n' }).escalate, true)
   // 段缺失（清单含测试路径但 patch 无该段）→ 保守升档

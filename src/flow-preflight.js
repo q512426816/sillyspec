@@ -67,6 +67,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
   let dirtyCount = null
   let dirtyOutsideFace = [] // FR-01 advisory 披露面（不阻断）
   let snapshotSig = null // 四分量签名（D-005@v2）：flow.js 冻结计算前比对，任一漂移重解析
+  let face = null // 2026-12-30-micro-escalation-precheck-recovery：冻结面预览（与最终冻结同源；前置风险判定复用，零额外 git 调用）
   const patchDone = st?.substeps?.patch === 'done'
   // ── acceptance 预判（2026-11-29-flow-entry-table-acceptance D-012@v1）──
   // 与 acceptance 权威子步同源谓词（漏报由子步兜底）；零写盘；谓词异常 fail-safe 静默放行。
@@ -118,6 +119,12 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace, ownership: ownershipSnap, freezeDirty })
       dirtyCount = freeze.dirtyWarned.length
       dirtyOutsideFace = Array.isArray(freeze.dirtyOutsideFace) ? freeze.dirtyOutsideFace : []
+      // 冻结面预览（纯引用同一 freeze 对象字段，不新增 git 调用）：供 flow.js micro 前置风险判定构建低成本变更面
+      face = {
+        files: Array.isArray(freeze.files) ? [...freeze.files] : [],
+        dirtyAdded: Array.isArray(freeze.dirtyAdded) ? [...freeze.dirtyAdded] : [],
+        dirtyWarned: Array.isArray(freeze.dirtyWarned) ? [...freeze.dirtyWarned] : [],
+      }
       // micro 越界预判（2026-12-24-micro-scope-delivery-governance D-003@v1 / D-012@v1）：scope 非空时冻结面文件不匹配
       // scope 者为越界——渲染层据此在实测前升档 v3（升档写盘在 flow.js；预检零写盘）。共享主仓 freeze.files =
       // 提交面；独占 worktree（exclusive 无 --freeze-dirty）含 ownDirty 全量——范围内外未提交交付同判（R-10）。

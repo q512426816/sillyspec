@@ -677,7 +677,9 @@ const CHECK_JS = [
 
 const E2E_YAML = ['project:', '  type: generic', 'test_strategy: skip', 'flow:', '  mode: thin', 'checks:', '  build:', '    command: "node check.cjs build"', '    required: true', ''].join('\n')
 const NO_REPARSE_RE = /归属快照漂移重解析|归属快照重解析（无预检签名/
-const ACCEPTANCE_RE = /验收清单未记录|验收门（self 闸门|--acceptance/
+// 2026-12-30-micro-escalation-precheck-recovery：升档汇总的恢复路径合法列出后续 --acceptance <self|agent|skip> 选项，
+// 此断言改为只校验收口预检/验收门未被触发（不把恢复路径中的选项字样当作本次要求验收）。
+const ACCEPTANCE_RE = /验收清单未记录|验收门（self 闸门|验收门（独立子步）/
 
 function cleanupDir(d) { try { rmSync(d, { recursive: true, force: true }) } catch { /* best-effort（Windows 句柄延迟 EPERM 不伪装失败） */ } }
 

@@ -29,7 +29,7 @@ sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-ba
 
 两次调用收口：`flow start --micro` →（`--authorized "<用户原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名>`。只产 tasks.md（无三件规格文档），验证通过自动翻格（auto_ticked，`task tick` 对 micro 拒绝）。
 
-**自动升档 v3 并继承证据的判据**（升档后补 design 作答——缺失结构可 `verify-drafts --fix` 补齐——再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
+**自动升档 v3 并继承证据的判据**（前置判定：`flow done` 在 ledger 实测与 patch 冻结前以低成本可信变更面命中即升档，零验证执行；升档后补 design 作答——缺失结构可 `verify-drafts --fix` 补齐——再 `flow approve --user-confirmed` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——删除·重命名测试文件、用例净减、加 skip/only/todo/xfail、断言净减（升档但带增删证据交用户判断，禁止 Agent 自证等价）；测试基础设施或 lint 豁免改动（白名单/抑制注释/lint 配置）也升档；**新增测试文件、同步修改既有断言、内部实现不升档**。升档汇总给出命中文件、证据、风险类型、规则原因、拟升档位、新增工作量、可复用证据、用户待决事项与恢复路径（`verify-drafts` → `flow approve --user-confirmed` → `flow done --acceptance <self|agent|skip>`）；升档后 `--scope` 自动转 design 文件变更清单（重试不报仅 micro 死路）、`--verify` 继续可用、已有有效证据按五条件复用不重跑。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
 
 ## 协议链与顺序纪律
 
