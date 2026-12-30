@@ -152,3 +152,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化
 - 2026-12-30-verify-input-isolation-attribution | 验证输入隔离与失败归属治理——以可信基线+本变更实际交付构造独立验证输入并输出结构化失败归属
 - 2026-12-30-verify-input-own-dep-closure | 验证输入隔离补齐 own 文件本地依赖闭包与缺失 fail-safe
+- 2026-12-30-verify-input-own-final-state | 验证输入隔离 own 提交改为最终态重建，解除交错提交 apply 冲突
