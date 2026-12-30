@@ -27,6 +27,7 @@ import { REVIEW_CHECKLISTS } from './stage-review-checklist.js'
 import { assembleProbeLinesForScope } from './review-probes.js'
 import { CEREMONY_TIERS } from './ceremony-tier.js'
 import { readFlowState } from './flow-state.js'
+import { MAX_SAME_CONTENT_AUTO_DISPATCH } from './review-fingerprint.js'
 import { withFileLock } from './quicklog.js'
 import {
   renderReviewJsonContract,
@@ -1250,6 +1251,7 @@ export function reviewDispatchIdFor(materialKey, generation = 0) {
 export function planReviewDispatch({
   existing = null, history = null, materialKey = '',
   head = null, designSha256 = null, patchFingerprint = null, requirementsSha256 = null,
+  contentFingerprint = null, contentFields = null,
   explicitRedispatch = false, cancel = false,
   ttlMs = REVIEW_DISPATCH_TTL_DEFAULT_HOURS * 3600 * 1000,
   nowMs = Date.now(),
@@ -1263,7 +1265,7 @@ export function planReviewDispatch({
       return { action: 'cancel_noop', id: ex ? ex.id : null, state: exState, dispatch: ex, history: hist, changed: false, reason: null }
     }
     const cancelled = { ...ex, state: 'cancelled', cancelled_at: nowIso }
-    hist.push({ id: ex.id, state: 'cancelled', material_key: ex.material_key || null, generation: ex.generation ?? 0, issued_at: ex.issued_at || null, superseded_at: nowIso, reason: 'cancelled' })
+    hist.push({ id: ex.id, state: 'cancelled', material_key: ex.material_key || null, generation: ex.generation ?? 0, issued_at: ex.issued_at || null, superseded_at: nowIso, reason: 'cancelled', ...(ex.review_content_fingerprint ? { review_content_fingerprint: ex.review_content_fingerprint } : {}) })
     while (hist.length > 50) hist.shift()
     return { action: 'cancelled', id: ex.id, state: 'cancelled', dispatch: cancelled, history: hist, changed: true, reason: 'cancelled' }
   }
@@ -1272,6 +1274,19 @@ export function planReviewDispatch({
   const sameMaterial = Boolean(ex && typeof ex.material_key === 'string' && ex.material_key === materialKey)
   if (exActive && sameMaterial && !exExpired && !explicitRedispatch) {
     return { action: 'reused', id: ex.id, state: 'active', dispatch: ex, history: hist, changed: false, reason: null }
+  }
+  // FR-04（2026-12-30-review-fingerprint-idempotency）：同一评审内容指纹已被自动判失效（superseded/expired，
+  // 非显式重派）累计 ≥ MAX_SAME_CONTENT_AUTO_DISPATCH 次时停止自动派发——不生成新派发、不改 state，
+  // 交调用方输出「内容未变化」差异与人工处置指引；显式 --redispatch-review 不受限。
+  if (ex && !explicitRedispatch && typeof contentFingerprint === 'string' && contentFingerprint
+    && ex.review_content_fingerprint === contentFingerprint) {
+    const isAutoInvalid = (st, r) => (st === 'expired' || st === 'superseded') && r !== 'explicit_redispatch' && r !== 'cancelled'
+    const histAuto = hist.filter((h) => h && h.review_content_fingerprint === contentFingerprint && isAutoInvalid(h.state, h.reason)).length
+    const existingAuto = (exActive && exExpired) || isAutoInvalid(exState, ex.rotated_reason || null)
+    const autoInvalidCount = histAuto + (existingAuto ? 1 : 0)
+    if (autoInvalidCount >= MAX_SAME_CONTENT_AUTO_DISPATCH) {
+      return { action: 'halted_same_content', id: ex.id, state: exState, dispatch: ex, history: hist, changed: false, halted: true, reason: 'same_content_auto_invalid', autoInvalidCount }
+    }
   }
   let reason = 'created'
   if (ex) {
@@ -1288,12 +1303,14 @@ export function planReviewDispatch({
     id, state: 'active', generation, material_key: materialKey,
     design_sha256: designSha256, patch_fingerprint: patchFingerprint, head,
     requirements_sha256: requirementsSha256,
+    ...(typeof contentFingerprint === 'string' && contentFingerprint ? { review_content_fingerprint: contentFingerprint } : {}),
+    ...(contentFields && typeof contentFields === 'object' ? { review_content_fields: contentFields } : {}),
     issued_at: nowIso, expires_at: expiresAt,
     rotated_reason: ex ? reason : null,
   }
   if (ex) {
     const oldState = reason === 'expired' ? 'expired' : 'superseded'
-    hist.push({ id: ex.id, state: oldState, material_key: ex.material_key || null, generation: ex.generation ?? 0, issued_at: ex.issued_at || null, superseded_at: nowIso, reason })
+    hist.push({ id: ex.id, state: oldState, material_key: ex.material_key || null, generation: ex.generation ?? 0, issued_at: ex.issued_at || null, superseded_at: nowIso, reason, ...((ex.review_content_fingerprint || contentFingerprint) ? { review_content_fingerprint: ex.review_content_fingerprint || contentFingerprint } : {}) })
     while (hist.length > 50) hist.shift()
   }
   return { action: ex ? `rotated:${reason}` : 'created', id, state: 'active', dispatch, history: hist, changed: true, reason: ex ? reason : null }
