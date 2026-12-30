@@ -129,6 +129,8 @@ const PENDING_EXPORT_WHITELIST = new Map([
   ['computeVerificationFingerprint', 'src/run/verify-input.js'],
   ['compareVerificationFingerprints', 'src/run/verify-input.js'],
   ['runControlCommand', 'src/run/verify-input.js'],
+  // 并发会话在途文件（2026-12-30 收口实测发现，跨文件接线前零引用）——接线或去 export 后删条目。
+  ['createFlowSnapshot', 'src/flow-snapshot.js'],
 ])
 const dynamicEntryPatterns = [
   /await import\('\.\/stages\/(\w+)\.js'\)/,   // stages/index.js registry
