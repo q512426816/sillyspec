@@ -330,20 +330,24 @@ function copyDirRecursive(srcDir, dstDir) {
 }
 
 /**
- * 时间闭包补入（2026-12-30 P0-7 三测反馈）：快照 = own 最终态快照（base + own 提交，冲突时 reset --hard 到
- * 某 own 提交树），不含 own 提交之后的并行会话提交——那之后 foreign 才补录的测试/修复文件缺失，会把
- * foreign 中途提交的半成品（如新增模块的导出无引用）误判成本变更引入的失败（假 A）。本函数把
- * base..HEAD 中非 own 触及、非 ownFiles 声明面、非运行时面的文件按 HEAD 树版本补入快照（文件在 HEAD
- * 被删则从快照移除）。own 触及文件与 own 声明面保持 own 最终态，不被覆盖。
+ * 时间闭包补入（2026-12-30 P0-7 三测反馈；P0-4 返修收窄为测试闭包）：快照 = own 最终态快照
+ * （base + own 提交，冲突时 reset --hard 到某 own 提交树），不含 own 提交之后的并行会话提交——
+ * 那之后 foreign 才补录的**消费测试**缺失，会把 foreign 中途提交的半成品（如新增模块的导出无引用）
+ * 误判成本变更引入的失败（假 A）。本函数只把 base..HEAD 中非 own 触及、非 own 声明面的
+ * **测试文件**按 HEAD 树版本补入快照（FR-01：基线后他侧非测试提交不进入验证面；其导入的
+ * 缺失源码由后续 `closeOwnLocalDependencies` 以这些测试为种子按需补入）。
+ * @returns {string[]} 实际补入的测试文件路径
  */
 function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched, ownFilesSet }) {
   const skipRuntime = (p) => p.startsWith('.sillyspec/.runtime/') || p.startsWith('.sillyspec/quicklog/')
     || p === '.sillyspec/local.yaml' || p === '.sillyspec/.sillyspec-platform.json'
+  const isTestLike = (p) => /(^|\/)(?:test|tests|__tests__)\//.test(p) || /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(p)
   const r = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', base, headSha])
-  if (!r.ok) return
+  if (!r.ok) return []
   const paths = String(r.out || '').split('\0').map((x) => x.trim()).filter(Boolean)
+  const copied = []
   for (const p of paths) {
-    if (skipRuntime(p) || ownTouched.has(p) || ownFilesSet.has(p)) continue
+    if (skipRuntime(p) || ownTouched.has(p) || ownFilesSet.has(p) || !isTestLike(p)) continue
     const dst = join(snapshotRoot, p)
     try {
       const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${headSha}:${p}`], {
@@ -351,28 +355,87 @@ function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouche
       })
       mkdirSync(dirname(dst), { recursive: true })
       writeFileSync(dst, buf)
+      copied.push(p)
     } catch {
       try { rmSync(dst, { force: true }) } catch { /* 删除同步失败忽略 */ }
     }
   }
+  return copied
 }
 
-/** 提取 JS/TS 文件里的本地相对模块引用（静态 import/export from、动态 import()、require()）。 */
+/**
+ * 提取 JS/TS 文件里的**真实代码层**本地相对模块引用（静态 import/export from、动态 import()、
+ * require()）。用轻量词法扫描区分代码/字符串/注释/正则字面量——测试夹具里以字符串形式书写的
+ * `import ... from './x.js'`（如 verify-input 测试构造临时仓库源码）不算真实依赖。
+ */
 function extractLocalImportSpecifiers(content) {
+  const text = String(content || '')
   const out = []
   const seen = new Set()
-  const push = (s) => { if (typeof s === 'string' && s && !seen.has(s)) { seen.add(s); out.push(s) } }
-  const text = String(content || '')
-  const patterns = [
-    /\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-  ]
-  for (const re of patterns) {
-    let m
-    while ((m = re.exec(text)) !== null) push(m[1])
+  const push = (s) => { if (s && (s.startsWith('./') || s.startsWith('../')) && !seen.has(s)) { seen.add(s); out.push(s) } }
+  const n = text.length
+  let i = 0
+  const last = []
+  const pushToken = (t) => { last.push(t); if (last.length > 8) last.shift() }
+  const REGEX_PREV = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', ';', '=>', 'return', 'typeof', 'case', 'in', 'of', 'new'])
+  while (i < n) {
+    const ch = text[i]
+    if (ch === '/' && text[i + 1] === '/') { i += 2; while (i < n && text[i] !== '\n') i++; continue }
+    if (ch === '/' && text[i + 1] === '*') { i += 2; while (i < n && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; continue }
+    if (ch === '/') {
+      const prev = last[last.length - 1] ?? ''
+      if (REGEX_PREV.has(prev)) {
+        let j = i + 1; let inClass = false
+        while (j < n) {
+          const c = text[j]
+          if (c === '\\') { j += 2; continue }
+          if (c === '[') inClass = true
+          else if (c === ']') inClass = false
+          else if (c === '/' && !inClass) { j++; break }
+          else if (c === '\n') break
+          j++
+        }
+        while (j < n && /[a-z]/i.test(text[j])) j++
+        pushToken('<regex>'); i = j; continue
+      }
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch
+      let j = i + 1
+      let val = ''
+      while (j < n) {
+        const c = text[j]
+        if (c === '\\' && j + 1 < n) { val += text[j + 1]; j += 2; continue }
+        if (c === quote) break
+        if (quote === '`' && c === '$' && text[j + 1] === '{') {
+          // 模板插值：跳过到配对 }（简化：按大括号深度；模板里的代码不参与 import 提取）
+          let depth = 1; j += 2
+          while (j < n && depth > 0) {
+            if (text[j] === '{') depth++
+            else if (text[j] === '}') depth--
+            j++
+          }
+          continue
+        }
+        val += c; j++
+      }
+      const p1 = last[last.length - 1] ?? ''
+      const p2 = last[last.length - 2] ?? ''
+      const isImportRef = p1 === 'from' || p1 === 'import' || (p1 === '(' && (p2 === 'import' || p2 === 'require'))
+      if (isImportRef) push(val)
+      pushToken('<str>')
+      i = Math.min(n, j + 1)
+      continue
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i + 1
+      while (j < n && /[A-Za-z0-9_$]/.test(text[j])) j++
+      pushToken(text.slice(i, j)); i = j; continue
+    }
+    if (/\s/.test(ch)) { i++; continue }
+    pushToken(ch); i++
   }
-  return out.filter((s) => s.startsWith('./') || s.startsWith('../'))
+  return out
 }
 
 function normalizeRelPath(rel) {
@@ -557,19 +620,21 @@ export function createVerificationInput({
         if (r && r.unseparable) unseparableFiles.push(f)
       }
     }
-    // 时间闭包：把 own 提交之后的 foreign 补录/修复（非 own 触及、非 own 声明面、非运行时面）
-    // 按 HEAD 树补入快照，避免 foreign 中途提交的半成品造成假 A（见 overlayHeadForeignClosure 注释）。
+    // 时间闭包（收窄为测试闭包）：把 own 提交之后 foreign 补录的测试文件按 HEAD 树补入快照，
+    // 避免 foreign 中途提交的半成品造成假 A；其导入的缺失源码由下列依赖闭包按需补入。
+    let foreignTestFiles = []
     try {
       const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
       const headSha = headRes.ok ? String(headRes.out).trim() : ''
       if (headSha && headSha !== base) {
-        overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched: touchedSet, ownFilesSet: new Set(ownFiles) })
+        foreignTestFiles = overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched: touchedSet, ownFilesSet: new Set(ownFiles) })
       }
     } catch { /* fail-soft：闭包失败不中断（隔离输入仍按 own 面判定） */ }
 
     // own 文件本地依赖闭包（P0-6 返修）：补齐 own 可达的 baseline 后新增本地模块（HEAD/工作区），
-    // 无法解析 → fail-closed 返回 D（不以 module not found 在测试里崩成假 A/F）
-    const seedFiles = [...new Set([...ownFiles, ...touchedSet])]
+    // 无法解析 → fail-closed 返回 D（不以 module not found 在测试里崩成假 A/F）；补入的 foreign
+    // 测试作为种子递归补齐其导入依赖。
+    const seedFiles = [...new Set([...ownFiles, ...touchedSet, ...foreignTestFiles])]
     const depClosure = closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles })
     if (depClosure.unresolved.length > 0) {
       const sample = depClosure.unresolved.slice(0, 5).map((u) => `${u.from} → ${u.specifier}（${u.reason}）`)

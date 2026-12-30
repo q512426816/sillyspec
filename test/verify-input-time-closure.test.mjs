@@ -97,6 +97,8 @@ test('时间闭包不覆盖 own 声明面：foreign 后续改 own 触及文件�
     // foreign F1 又改 src/app.js（own 触及文件 → 时间闭包不得用 HEAD 覆盖 own 最终态）
     w(cwd, 'src/app.js', 'v-foreign-later\n')
     w(cwd, 'src/other.js', 'export const other = 1\n')
+    // P0-4 返修：时间闭包收窄为测试闭包后，foreign 新源码经其消费测试（种子）的依赖闭包带入
+    w(cwd, 'test/other.test.mjs', "import { other } from '../src/other.js'\nconsole.log(other)\n")
     git('add', '.')
     git('commit', '-q', '-m', 'feat: foreign later (other-change task-01)')
 
@@ -105,7 +107,7 @@ test('时间闭包不覆盖 own 声明面：foreign 后续改 own 触及文件�
       assert.equal(r.ok, true, `隔离输入构建应成功: ${JSON.stringify(r.reasons || r)}`)
       const snap = r.snapshotRoot
       assert.match(readFileSync(join(snap, 'src/app.js'), 'utf8'), /v-own/, 'own 触及文件保留 own 最终态（不被 foreign 后续改覆盖）')
-      assert.equal(existsSync(join(snap, 'src/other.js')), true, '非 own 新增文件仍由时间闭包带入')
+      assert.equal(existsSync(join(snap, 'src/other.js')), true, 'foreign 新源码经消费测试依赖闭包带入')
     } finally {
       try { r.cleanup && r.cleanup() } catch { /* best-effort */ }
     }
