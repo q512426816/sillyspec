@@ -212,6 +212,45 @@ test('createVerificationInput：own 与他侧同 hunk 混合无法切分 → 保
   }
 })
 
+test('createVerificationInput：own 提交建立在并行会话已提交代码之上 → 可信基线=最早 own 提交父提交 + own 提交补丁', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'export const own = 1\n',
+    'src/common.js': 'line1\nline2\nline3\n',
+  })
+  try {
+    // 并行会话在基线后提交其交付（own 提交的父提交）
+    write(repo.root, 'src/dep.js', 'export const dep = 1\n')
+    write(repo.root, 'src/common.js', 'line1\nline2\nline3-foreign-committed\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'foreign parallel delivery'])
+    const foreignHead = git(repo.root, ['rev-parse', 'HEAD']).trim()
+    // 本变更提交（建立在并行会话已提交代码之上）
+    write(repo.root, 'src/own.js', "import { dep } from './dep.js'\nexport const own = dep + 1\n")
+    write(repo.root, 'src/common.js', 'line1\nline2-own\nline3-foreign-committed\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own work (chg-own task-01)'])
+    // 并行会话未提交脏改动落在 own 文件上（不得进入隔离输入）
+    write(repo.root, 'src/own.js', "import { dep } from './dep.js'\nexport const own = dep + 1 // foreign dirty\n")
+    write(repo.root, 'src/foreign-dirty.js', 'export const broken = (\n')
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.js', 'src/common.js'],
+      changeName: 'chg-own', ownership: null,
+    })
+    assert.equal(vi.ok, true)
+    assert.equal(vi.baselineCommit, foreignHead, '可信基线取最早 own 提交的父提交')
+    assert.ok(existsSync(join(vi.snapshotRoot, 'src/dep.js')), '并行会话已提交依赖进入可信基线')
+    const own = readFileSync(join(vi.snapshotRoot, 'src/own.js'), 'utf8')
+    assert.ok(own.includes('dep + 1'))
+    assert.ok(!own.includes('foreign dirty'), '并行会话未提交脏 hunk 不进隔离输入')
+    assert.ok(readFileSync(join(vi.snapshotRoot, 'src/common.js'), 'utf8').includes('line2-own'))
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-dirty.js')), false)
+    vi.cleanup()
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
 test('computeVerificationFingerprint / compareVerificationFingerprints：本变更变化失效，他侧变化不失效', () => {
   const repo = makeRepo({
     'package.json': JSON.stringify({ type: 'module' }),

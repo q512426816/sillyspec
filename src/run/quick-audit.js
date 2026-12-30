@@ -596,12 +596,14 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
     }
   }
   // 验证输入指纹（P0-4 FR-03）：验证开始前记录实际参与验证的输入指纹；结束后重算比对
+  // 隔离基线取实际生效基线（own 提交父提交等，见 verify-input 可信隔离基线）；回退时用 flow 基线。
+  const effectiveBaseline = (isolationInfo && isolationInfo.baselineCommit) || (verifyInput && verifyInput.baselineCommit) || null
   if (verifyInput && verifyInput.baselineCommit) {
     try {
       const { computeVerificationFingerprint } = await import('./verify-input.js')
       fpFilesSnapshot = files.map((f) => String(f).replace(/\\/g, '/')).sort()
       fpBefore = computeVerificationFingerprint({
-        cwd, files: fpFilesSnapshot, baselineCommit: verifyInput.baselineCommit,
+        cwd, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
         selection: { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
       })
     } catch { fpBefore = null }
@@ -792,7 +794,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         try {
           const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
           const fpAfter = computeVerificationFingerprint({
-            cwd, files: fpFilesSnapshot, baselineCommit: verifyInput.baselineCommit,
+            cwd, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
             selection: { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
           })
           drift = compareVerificationFingerprints(fpBefore, fpAfter)
@@ -820,7 +822,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
             let runtimeRoot = null
             try { const { resolveRuntimeRoot } = await import('./shared.js'); runtimeRoot = resolveRuntimeRoot(null, specBase) } catch { runtimeRoot = null }
             const baseInput = createVerificationInput({
-              cwd, specBase, changeName, baselineCommit: verifyInput.baselineCommit, files: [], ownership: null, runtimeRoot,
+              cwd, specBase, changeName, baselineCommit: effectiveBaseline || verifyInput.baselineCommit, files: [], ownership: null, runtimeRoot,
             })
             if (!baseInput || !baseInput.ok) {
               baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (baseInput && Array.isArray(baseInput.reasons) ? baseInput.reasons.join('；') : '基线对照快照构建失败') }

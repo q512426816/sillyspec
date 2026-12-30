@@ -258,6 +258,24 @@ function overlayOwnFileWithBaseline({ cwd, snapshotRoot, file, ownership, baseli
   return { mode: 'patch' }
 }
 
+/** 本变更 own 提交（提交消息含 `(changeName` 前缀）：用于确定可信隔离基线。 */
+function collectOwnCommits(cwd, baselineCommit, changeName) {
+  if (!changeName) return []
+  const r = safeGit(cwd, ['log', '--reverse', '--format=%H%x09%s', `${baselineCommit}..HEAD`])
+  if (!r.ok) return []
+  const out = []
+  const needle = `(${changeName}`
+  for (const line of String(r.out || '').split('\n')) {
+    if (!line.trim()) continue
+    const tab = line.indexOf('\t')
+    if (tab < 0) continue
+    const sha = line.slice(0, tab).trim()
+    const subj = line.slice(tab + 1)
+    if (sha && subj.includes(needle)) out.push(sha)
+  }
+  return out
+}
+
 function copyDirRecursive(srcDir, dstDir) {
   for (const e of readdirSync(srcDir, { withFileTypes: true })) {
     const s = join(srcDir, e.name)
@@ -290,22 +308,48 @@ export function createVerificationInput({
     if (!baselineCommit || !/^[0-9a-f]{7,40}$/i.test(String(baselineCommit))) return fail(`基线 commit 不可用（${baselineCommit || '空'}）`)
     const revRes = safeGit(cwd, ['rev-parse', `${baselineCommit}^{commit}`])
     if (!revRes.ok) return fail(`基线 commit 解析失败：${revRes.err}`)
-    const base = String(revRes.out).trim()
+    const flowBase = String(revRes.out).trim()
+    const ownFiles = (Array.isArray(files) ? files : [])
+      .map((f) => String(f).replace(/\\/g, '/'))
+      .filter((f) => f && !f.startsWith('.sillyspec/.runtime/') && !f.startsWith('.sillyspec/quicklog/')
+        && f !== '.sillyspec/local.yaml' && f !== '.sillyspec/.sillyspec-platform.json')
+    // 可信隔离基线（P0-4 返修）：共享主仓线性提交下，本变更 own 提交若建立在并行会话已提交代码之上
+    // （own 提交父提交 ≠ flow 立项 baseline），以最早 own 提交的父提交为可信基线 + own 提交补丁构造
+    // 验证输入——否则把 own hunk 硬套到旧 baseline 会缺失依赖代码（半成品输入→假 A）。无 own 提交时
+    // 退回 flow baseline + 工作区 own hunk overlay。
+    const ownCommits = ownFiles.length > 0 ? collectOwnCommits(cwd, flowBase, changeName) : []
+    let base = flowBase
+    if (ownCommits.length > 0) {
+      const par = safeGit(cwd, ['rev-parse', `${ownCommits[0]}^`])
+      if (par.ok && String(par.out).trim()) base = String(par.out).trim()
+    }
     snapshotRoot = mkdtempSync(join(tmpdir(), 'sillyspec-gate-'))
     const add = safeGit(cwd, ['worktree', 'add', '--detach', '--quiet', snapshotRoot, base])
     if (!add.ok) return fail(`基线 worktree 创建失败：${add.err}`)
     registerGateSnapshot({ runtimeRoot, snapshotRoot })
     registered = true
 
-    // 本变更 own 交付 overlay（跳过运行时面）
-    const ownFiles = (Array.isArray(files) ? files : [])
-      .map((f) => String(f).replace(/\\/g, '/'))
-      .filter((f) => f && !f.startsWith('.sillyspec/.runtime/') && !f.startsWith('.sillyspec/quicklog/')
-        && f !== '.sillyspec/local.yaml' && f !== '.sillyspec/.sillyspec-platform.json')
+    // 本变更 own 交付进入快照（跳过运行时面）
     const unseparableFiles = []
-    for (const f of ownFiles) {
-      const r = overlayOwnFileWithBaseline({ cwd, snapshotRoot, file: f, ownership, baselineCommit: base })
-      if (r && r.unseparable) unseparableFiles.push(f)
+    if (ownCommits.length > 0) {
+      // own 提交补丁按提交序 apply 到可信基线（干净 own 交付，不夹带并行会话未提交脏 hunk）
+      for (const sha of ownCommits) {
+        const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
+        const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => ownFiles.includes(x)) : []
+        if (touched.length === 0) continue
+        const patchRes = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--binary', '--no-color', '--no-ext-diff', `${sha}^`, sha, '--', ...touched])
+        if (!patchRes.ok) return fail(`own 提交补丁生成失败（${sha.slice(0, 8)}）：${patchRes.err}`)
+        if (!patchRes.out || !patchRes.out.trim()) continue
+        const ap = spawnSync('git', ['apply', '--whitespace=nowarn', '-'], {
+          cwd: snapshotRoot, input: patchRes.out, encoding: 'utf8', timeout: 60000, windowsHide: true,
+        })
+        if (ap.status !== 0) return fail(`own 提交补丁 apply 失败（${sha.slice(0, 8)}）：${String(ap.stderr || '').slice(0, 200)}`)
+      }
+    } else {
+      for (const f of ownFiles) {
+        const r = overlayOwnFileWithBaseline({ cwd, snapshotRoot, file: f, ownership, baselineCommit: base })
+        if (r && r.unseparable) unseparableFiles.push(f)
+      }
     }
 
     // 依赖供给 + 解析冒烟（真实布局）
