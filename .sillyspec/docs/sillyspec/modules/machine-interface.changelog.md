@@ -7,3 +7,4 @@
 - 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段
 - 2026-11-30-index-arg-sanitize | indo CLI 参数消毒补齐三处
 - 2026-11-30-dead-code-sweep | 死码治理切片清理与残留接线移除
+- 2026-12-30-review-on-demand-simplification | 独立评审按需化：默认不强制，仅显式要求才评审；动机：平台开关已默认关闭但 SillySpec 自身仍…
