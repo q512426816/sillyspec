@@ -70,9 +70,19 @@ test('回放不污染正式环境：全部落盘在沙箱内，真实 HOME 与�
       assert.equal(isInsideSandbox(sb, p), true, `${r.name} 落盘在沙箱内: ${p}`)
       assert.ok(existsSync(p), `${r.name} flow-state 在场`)
     }
-    // 2) 正式仓库工作区未被回放改动
+    // 2) 正式仓库工作区未被回放改动（并发会话在测试期间可能改工作区文件——按「回放痕迹」判定：
+    //    正式仓不出现回放场景变更目录/相关条目；不要求 git status 逐字不变，避免他侧并行编辑误报）
     const realRepoStateAfter = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' })
-    assert.equal(realRepoStateAfter, realRepoStateBefore, '正式仓 git status 零变化')
+    const beforeLines = new Set(String(realRepoStateBefore).split(/\r?\n/).filter(Boolean))
+    const newLines = String(realRepoStateAfter).split(/\r?\n/).filter((l) => l && !beforeLines.has(l))
+    for (const l of newLines) {
+      assert.ok(!/2026-12-30-rp-/.test(l), `正式仓无回放场景痕迹: ${l}`)
+      assert.ok(!/\.sillyspec[\\/]/.test(l), `正式仓 git 面不出现 .sillyspec 回放痕迹: ${l}`)
+    }
+    const officialChanges = join(ROOT, '.sillyspec', 'changes')
+    for (const name of ['2026-12-30-rp-plain', '2026-12-30-rp-micro-auto', '2026-12-30-rp-multi']) {
+      assert.equal(existsSync(join(officialChanges, name)), false, `正式 changes/ 无回放场景目录 ${name}`)
+    }
     // 3) 真实 HOME 平台指针未被触碰
     const pointerAfter = existsSync(hostPointer) ? readFileSync(hostPointer, 'utf8') : null
     assert.equal(pointerAfter, pointerBefore, '真实 HOME 指针不变')

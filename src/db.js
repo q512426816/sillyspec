@@ -61,10 +61,13 @@ export class DB {
     // 2. 同步打开/创建数据库（主库 → .bak → 全新/报错 逐级回退，归 task-04）
     this.db = this._openWithFallback();
 
-    // 3. 设置 PRAGMA（node:sqlite 走真 SQLite，journal_mode=WAL 真生效；经 applyPragmas 逐条 exec）
+    // 3. 设置 PRAGMA（node:sqlite 走真 SQLite，journal_mode=WAL 真生效；经 applyPragmas 逐条 exec）。
+    // busy_timeout 必须最先设（2026-12-30-init-and-spec-experience-p1-3 并发首开实测）：两进程同
+    // 时新建库时后开者执行 journal_mode=WAL 会被前开者的库级锁挡住，此时 busy_timeout 仍为 0
+    // → 立即 `database is locked` 抛错；先设 5000 让它按 SQLite 引擎等待而非硬失败。
     applyPragmas(this.db, [
-      ['journal_mode', 'WAL'],
       ['busy_timeout', '5000'],
+      ['journal_mode', 'WAL'],
       ['foreign_keys', 'ON'],
       ['synchronous', 'NORMAL'],
     ]);
