@@ -35,7 +35,7 @@ const REVIEW_STEP_NAMES = Object.freeze({
  *   B = review.json 在场但 verdict 未落（含 register-stage-review 骨架占位：双 cannot_verify + 骨架 notes）→ MUST NOT 误判 C
  *   C = verdict 已落（含 fail）但评审步未 --done 消费（含 reviewPath）
  */
-export function detectReviewPending({ specRoot, changeName, currentStage, stageData }) {
+function detectReviewPending({ specRoot, changeName, currentStage, stageData }) {
   if (!changeName || !['brainstorm', 'plan', 'execute'].includes(currentStage)) return null
   const runtimeRoot = join(specRoot, '.runtime')
   let runId = null
