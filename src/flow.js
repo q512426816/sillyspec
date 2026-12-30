@@ -1006,7 +1006,7 @@ export async function rotSuspectFlow({ specBase, change, changeDir, files, cwd =
           : '缺少对应来源条目'
     const reasonPart = sumState.reason ? `（${sumState.reason}）` : ''
     const pendLine = `⚠️ [FR 腐烂 suspect·advisory] 历史覆盖摘要${stLabel}${reasonPart}：${pending} 条 active FR 待分析（本次不做历史回溯，不计入 suspect）——运行 sillyspec knowledge fr-rot --refresh 生成/刷新摘要`
-    warnInfo = warnInfo ? `${warnInfo}\n${pendLine}` : pendLine
+    warnInfo = warnInfo ? `${warnInfo}；${pendLine}` : pendLine
   }
   return { warn, warnInfo, domains, strong: strong.length, unknown: unknownFrCount, skip, pending, summaryStatus }
 }
@@ -3407,6 +3407,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     return summary
   }
 
+  // P1-2 FR-03：非阻断提醒收集（供 collectCloseoutPreflight advisories 去重合并——同 message 合并为一条）
+  const _preflightAdv = []
   // ⓪ 交付边界独立只读复核（task-05 / FR-01 / D-003@v1）：每次 flow done 必执行——前置于 substeps.artifacts==='done'
   //    判定，不受断点续跑 / v1 非 v2 轨 / --autopilot 绕过。普通单目标零文件直接跳过；存在提案/账本时核对：
   //    无拆分态（轻量道不承载，引导 --upgrade-thick）、无待确认/复评、结构合法、批准基线后无承诺级漂移。严格零写盘。
@@ -3419,7 +3421,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       reportMidFail('boundary')
       process.exit(1)
     }
-    for (const a of _bg.advisories) console.warn(`⚠️ [交付边界] ${a}`)
+    for (const a of _bg.advisories) {
+      console.warn(`⚠️ [交付边界] ${a}`)
+      _preflightAdv.push({ id: 'delivery-boundary', message: `[交付边界] ${a}` })
+    }
   }
 
   // ① artifacts：工件校验（双轨：v2 纯 markdown=文档↔锚对比+spec 断点机器门；v1 指纹=三态拒收）
@@ -3471,7 +3476,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('artifacts')
         process.exit(1)
       }
-      for (const a of r.advisories) console.warn(`⚠️ [门柱漂移 advisory] ${a}`)
+      for (const a of r.advisories) {
+        console.warn(`⚠️ [门柱漂移 advisory] ${a}`)
+        _preflightAdv.push({ id: 'post-guard-drift', message: `[门柱漂移 advisory] ${a}` })
+      }
       if (adoptedDesign) console.log('ℹ️ 头脑风暴预段设计在场——豁免 design 四节槽门（adopted_from=brainstorm，设计承诺以 brainstorm design 为准）')
       // spec 断点机器门（FR-06/FR-07，护栏#2 零 prompt 劝说——advisory 断点在 0/12 勾选类事故
       // 实证下无牙；v2 起批准是收口硬前提，autopilot 是用户显式豁免通道）
@@ -3711,7 +3719,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // ledger 已 done 的续跑不进本分支 → 走既有预检块（签名记录与比对路径不变）。
       try {
         const { collectCloseoutPreflight } = await import('./flow-preflight.js')
-        const _pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: null, designExists: existsSync(join(changeDir, 'design.md')), ownership: ownershipSnap })
+        const _pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: null, designExists: existsSync(join(changeDir, 'design.md')), ownership: ownershipSnap, advisories: _preflightAdv })
         _preflightDirtyCount = (_pre && typeof _pre.dirtyCount === 'number') ? _pre.dirtyCount : null
         _preflightSig = _pre ? _pre.snapshotSig : null
         if (_pre && Array.isArray(_pre.dirtyOutsideFace) && _pre.dirtyOutsideFace.length > 0) {
@@ -4128,7 +4136,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       closeoutDesignExists = existsSync(join(changeDir, 'design.md'))
       // ownership 复用（2026-12-24-micro-scope-delivery-governance D-005@v2）：顶部快照直接传入，预检不再自解析
       // ——同次收口无漂移恰 1 次归属解析；其余入参逐字不变。
-      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists, ownership: ownershipSnap, validity: _validityForPreflight })
+      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists, ownership: ownershipSnap, validity: _validityForPreflight, advisories: _preflightAdv })
       try { _closeTrace?.mark('precheck') } catch { /* trace fail-open */ }
       // 预检时点缺口数（2026-11-19-closeout-noise-fix 负面③）：null=预检未算（patchDone 守卫
       // 跳过/异常 fail-safe）；数值供 patch 子步权威门对比——数字增大时输出时点快照解释行。
@@ -4437,8 +4445,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     try {
       const rot = await rotSuspectFlow({ specBase, change, changeDir, files: changedFiles, cwd })
       try { _closeTrace?.cache('frRotSummary', rot.summaryStatus || 'unknown', rot.pending ? `pending=${rot.pending}` : null) } catch { /* trace fail-open */ }
-      if (rot.warn) console.warn(`${rot.warn}（详情：sillyspec knowledge fr-rot --change ${change}）`)
-      if (rot.warnInfo) console.warn(`${rot.warnInfo}（详情：sillyspec flow status --change ${change} --json）`)
+      // P1-2 FR-03：FR 腐烂/待分析提醒合并为至多一行（原两行合并 + 附详情入口；换行归一为分号）
+      const _rotMerged = [rot.warn, rot.warnInfo].filter(Boolean).map((s) => String(s).replace(/\s*\n\s*/g, '；'))
+      if (_rotMerged.length > 0) console.warn(`${_rotMerged.join('；')}（详情：sillyspec knowledge fr-rot --change ${change}；详情：sillyspec flow status --change ${change} --json）`)
     } catch { /* rot fail-open */ }
     mark('ledger')
 

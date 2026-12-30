@@ -217,7 +217,8 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
   const _advisories = []
   const _seenAdv = new Set()
   for (const a of (Array.isArray(advisories) ? advisories : [])) {
-    const key = typeof a === 'string' ? a : String((a && a.message) || '') + '|' + String((a && a.id) || '')
+    // 去重键按 message（同 message 不同 id 也合并为一条；无 message 回退 id）
+    const key = typeof a === 'string' ? a : String((a && a.message) || (a && a.id) || '')
     if (!key || _seenAdv.has(key)) continue
     _seenAdv.add(key)
     _advisories.push(a)
