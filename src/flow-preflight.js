@@ -201,9 +201,17 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
     ? { active: true, dispatchId: rd.id, issuedAt: rd.issued_at || null, expiresAt: rd.expires_at || null, state: rd.state || 'active' }
     : null
   const supplements = Array.isArray(st?.execution_supplements) ? st.execution_supplements : []
-  const _advisories = Array.isArray(advisories) ? [...advisories] : []
+  // P1-2 FR-03：非阻断提醒合并去重（同 message 只留一条；顺序稳定）
+  const _advisories = []
+  const _seenAdv = new Set()
+  for (const a of (Array.isArray(advisories) ? advisories : [])) {
+    const key = typeof a === 'string' ? a : String((a && a.message) || '') + '|' + String((a && a.id) || '')
+    if (!key || _seenAdv.has(key)) continue
+    _seenAdv.add(key)
+    _advisories.push(a)
+  }
   return {
-    findings, dirtyCount, dirtyOutsideFace, snapshotSig,
+    findings, dirtyCount, dirtyOutsideFace, snapshotSig, face,
     blockers, advisories: _advisories, nextAction, pendingReview, supplements,
     validity: _validity, reconcile: reconcile || null,
   }

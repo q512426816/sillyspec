@@ -2533,6 +2533,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     && st.substeps?.review !== 'done' && !existsSync(join(changeDir, 'review.json'))) {
     console.log(`ℹ️ 待评审：有效派发 ID ${st.review_dispatch.id}（issued_at=${st.review_dispatch.issued_at || '?'}，expires_at=${st.review_dispatch.expires_at || '?'}）——同材料重入复用同一派发 ID`)
   }
+  // P1-2 FR-03：默认先给状态 / 唯一续跑方式（必须做的事随预检阻断段输出；非阻断提醒合并见下）
+  {
+    const _subsNow = st.substeps || {}
+    const _doneCount = Object.values(_subsNow).filter((v) => v === 'done').length
+    console.log(`📌 状态：${change}｜${_doneCount === 0 ? '收口开始' : `收口续跑（已完成子步 ${_doneCount}）`}｜唯一续跑方式：sillyspec flow done --change ${change}${redispatchReview ? ' --redispatch-review' : ''}`)
+  }
 
   // 2026-12-24-micro-agent-experience：flow done --scope 补充交付范围（仅 micro 通道）——
   // AI 立项时尚未查找代码、无法预知交付文件，无 scope 时 66 个 dirty 全算面内被保守阻断，
@@ -3750,7 +3756,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         for (const a of pre.advisories) console.log(`ℹ️ [非阻断提醒] ${a && a.message ? a.message : String(a)}`)
       }
       if (pre.findings.length > 0) {
-        console.error(`⛔ 收口预检未过——${pre.findings.length} 项阻断条件（fail-together 一次报全；实测未启动，处置后重跑同一条命令从断点续）：`)
+        console.error(`⛔ 收口预检未过——${pre.findings.length} 项必须做的事（fail-together 一次报全；实测未启动，处置后重跑同一条命令从断点续）：`)
         for (const f of pre.findings) {
           if (f.id === 'dirty-gap') {
             // 逐字复用 patch 子步权威门文案（防两路口径漂移——文案即契约面）；增量后缀同语义
@@ -3936,8 +3942,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     try {
       const rot = await rotSuspectFlow({ specBase, change, changeDir, files: changedFiles, cwd })
       try { _closeTrace?.cache('frRotSummary', rot.summaryStatus || 'unknown', rot.pending ? `pending=${rot.pending}` : null) } catch { /* trace fail-open */ }
-      if (rot.warn) console.warn(rot.warn)
-      if (rot.warnInfo) console.warn(rot.warnInfo)
+      if (rot.warn) console.warn(`${rot.warn}（详情：sillyspec knowledge fr-rot --change ${change}）`)
+      if (rot.warnInfo) console.warn(`${rot.warnInfo}（详情：sillyspec flow status --change ${change} --json）`)
     } catch { /* rot fail-open */ }
     mark('ledger')
 
@@ -6000,6 +6006,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   console.log(renderArchiveBreakpointLine({ st }))
   const { renderFlowDoneTerminalLine } = await import('./run/flow-done-terminal.js')
   console.log(renderFlowDoneTerminalLine({ change, subStepsLabel: `${SUBSTEPS.length} 子步 ${doneList.join('、')}`, docTracking, archiveLanded: archiveLanding ? archiveLanding.landed : null }))
+  // P1-2 FR-03：按用户授权显示结束状态（不新增确认；授权态见 archiveEndAuthorized 单源）
+  if (archiveEndAuthorized(st)) {
+    console.log('📦 结束状态：已归档完成（按用户授权显示——无需新增结束确认）')
+  }
   // Git 历史整理指引（2026-09-25-thin-freeze-git-hygiene）：多轮中间提交可压扁为单提交——审计
   // 真相在 change.patch（sha256 锚定）与归档产物，不依赖历史形态；baseline 在 change-patch.json。
   try {
