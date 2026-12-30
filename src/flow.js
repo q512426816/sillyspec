@@ -5769,11 +5769,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     }
   }
 
-  // ②c review：危险证据定档的独立评审（2026-09-25-thin-review-slice）。定档=证据累积制
-  // （承诺词一票/盲维实质作答/diff 原语/决策密度/声明一票），文件数出局；缺省要评审、豁免要
-  // 多证并举、豁免者 1/4 定额抽查采样。评审任务书由 CLI 渲染（agent 起干净上下文子代理执行，
-  // 协议调用数不变）；FAIL 或开放 P1 发现=拦截（修复后删件重评再重跑 done，断点续——开放判定
-  // 见 flow-review.js isOpenFinding，2026-10-24-flow-done-review-findings-status-blind）。
+  // ②c review：按需独立评审（2026-09-25-thin-review-slice；2026-12-30-review-on-demand-simplification
+  // 按需化）：默认不要求独立评审——风险信号（承诺词/盲维实质作答/不可逆面/diff 原语/决策密度/
+  // 交付边界载体）只作非阻断提示；仅显式 review_force=true（flow start --review）时进入评审任务书
+  // →review.json→FAIL/开放 P1 阻断→PASS 归档链路（流程不变）。1/4 抽查采样已关闭。
+  // 开放判定见 flow-review.js isOpenFinding（2026-10-24-flow-done-review-findings-status-blind）。
   if (st.substeps?.review === 'done') {
     skip('review')
     // 回填（修评审 P2②：续跑成功轮遥测不失忆——review 已发生但子步已标，从留档件回读结论）
@@ -5931,7 +5931,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
     }
     if (!tier.required) {
-      console.log(`⚖️ 评审豁免（低风险证据齐全）：${tier.exemptEvidence.join('；')}`)
+      // 按需独立评审（2026-12-30-review-on-demand-simplification）：默认豁免——风险信号只作
+      // 非阻断提示（不阻塞收口）；用户可在需要时显式要求独立评审（flow start --review）。
+      const hints = Array.isArray(tier.riskHints) ? tier.riskHints : (tier.reasons || [])
+      if (hints.length > 0) {
+        console.log(`💡 风险提示（非阻断）：${hints.join('；')}`)
+        console.log(`   独立评审为按需能力：如需独立评审，运行 sillyspec flow start --change ${change} --review 后重跑 flow done`)
+      } else {
+        console.log(`⚖️ 独立评审按需豁免（默认不要求；未命中风险提示信号）：${tier.exemptEvidence.join('；')}`)
+      }
       reviewOutcome = { required: false, sampled: false, verdict: 'exempt' }
       mark('review')
       try { quarantineReviewJson(changeDir, '评审豁免') } catch { /* 无旧件 */ }
@@ -7399,9 +7407,9 @@ function executePhaseLines(change, { reviewForce = null, authorized = false } = 
     `📦 冻结面在 flow done 时点采集（baseline..HEAD 提交面）：未提交交付文件——会话专属 worktree 自动并入；`,
     `   共享主仓可带 --freeze-dirty 显式声明并入；git 中间提交归档后用 sillyspec push 压扁并推送`,
     `   （审计真相在 change.patch 冻结件 sha256 锚定，不依赖 git 历史形态）。`,
-    `⚖️ 独立评审定档（flow done 按危险证据判，不看文件数）：高危承诺词/盲维实质作答/diff 危险`,
-    `   原语/决策密度任一命中即需评审（届时会收到评审任务书，起子代理产出 review.json）；豁免`,
-    `   也有 1/4 抽查采样。要强制/豁免可重启时带 --review / --no-review${reviewForce === true ? '（本变更已声明 --review）' : reviewForce === false ? '（本变更已声明 --no-review）' : ''}。`,
+    `⚖️ 独立评审按需（flow done 只做确定性检查，不自动要求独立评审）：风险信号（高危承诺词/盲维`,
+    `   实质作答/diff 危险原语/决策密度/不可逆面/交付边界载体）仅出非阻断提示。要显式要求评审`,
+    `   可重启时带 --review / --no-review${reviewForce === true ? '（本变更已声明 --review）' : reviewForce === false ? '（本变更已声明 --no-review）' : ''}。`,
     `💡 执行期用户插入决策方向（有实现影响、约束后续变更的取舍/否决/定调）→ 当场 sillyspec decisions add --change ${change} --id D-001 --title "…" 落盘（只留会话=收口档案不可见、跨变更复潮无防）；改变承诺面的同步 design/tasks 对应节。`,
     `   记录门槛三条件（缺一建议跳过——防决策记录通胀，纯提示不设硬拦）：难逆（改主意成本高） + 无上下文会惊讶（未来读者会问为什么） + 真权衡（存在真替代品）。`,
     `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
