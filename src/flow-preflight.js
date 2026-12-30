@@ -103,7 +103,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       } else {
         try {
           const { resolveChangeOwnership } = await import('./change-ownership.js')
-          const _snap = await resolveChangeOwnership({ cwd, specBase, change })
+          const _snap = await resolveChangeOwnership({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
           if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
         } catch { ownershipSnap = null }
       }

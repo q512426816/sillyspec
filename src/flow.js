@@ -2488,7 +2488,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   let ownershipSnap = null
   try {
     const { resolveChangeOwnership: _resolveOwnership } = await import('./change-ownership.js')
-    const _snap = await _resolveOwnership({ cwd, specBase, change })
+    // 2026-12-30-verify-plan-dedup-and-reuse：maxBlameLines 抬至 20000——主仓大文件（flow.js 7.8k 行、
+    // verify-postcheck.js 5.4k 行）超默认 5000 帽会 degraded → hunk 归属缺失 → 冻结面误丢本变更 own hunk。
+    const _snap = await _resolveOwnership({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
     if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
   } catch { ownershipSnap = null }
   try { _closeTrace?.mark('ownership') } catch { /* trace fail-open */ }
@@ -4707,14 +4709,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
             if (_sigNow && _preflightSig && _driftParts.length > 0) {
               const { resolveChangeOwnership: _reResolve } = await import('./change-ownership.js')
               _tSeg = Date.now()
-              const _re = await _reResolve({ cwd, specBase, change })
+              const _re = await _reResolve({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
               _patchSeg['patch:resolve'] = Date.now() - _tSeg
               if (_re && _re.legacyFallback !== true) ownershipSnap = _re
               console.log(`   ℹ️ 归属快照漂移重解析（${_driftParts.join('/')}）——实测窗口内归属输入面变化，按新快照冻结与签收判定`)
             } else if (!_sigNow || !_preflightSig) {
               const { resolveChangeOwnership: _reResolve } = await import('./change-ownership.js')
               _tSeg = Date.now()
-              const _re = await _reResolve({ cwd, specBase, change })
+              const _re = await _reResolve({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
               _patchSeg['patch:resolve'] = Date.now() - _tSeg
               if (_re && _re.legacyFallback !== true) ownershipSnap = _re
               console.log(`   ℹ️ 归属快照重解析（无预检签名${_sigNow ? '' : '，签名不可得'}，冻结前保守重解析）`)
