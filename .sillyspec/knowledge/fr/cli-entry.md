@@ -15243,3 +15243,79 @@ superseded_by：FR-cli-entry-801
   confirmed_at: null
   source_change: 2026-12-30-fr-rot-summary-and-close-timing
   status: active
+
+## FR-cli-entry-2qgzex9g 外部已设 GIT_TRACE2_EVENT（路径形态）时，本进程 trace2 事件在 finish/cleanup 后追加到原路径，env 恢复原值，外部统计仍能计到本进程 git start 事件
+变更：2026-12-30-close-trace-respect-external-event
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-close-trace-respect-external-event/requirements.md#FR-01
+最近确认：dae5e16060eef1acaee97c1ced09063f7869448f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-close-trace-respect-external-event:flow:测试绑定FR-01
+  tests: test/close-trace.test.mjs「env 已带 GIT_TRACE2_EVENT（嵌套场景）仍用自身 trace 路径并在 finish 后还原」 | test/close-trace.test.mjs「外部 GIT_TRACE2_EVENT 路径收到本进程追加的 trace2 事件」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-close-trace-respect-external-event
+  status: active
+
+## FR-cli-entry-2sadlu96 嵌套场景（env 已带 GIT_TRACE2_EVENT）下 close-trace 自身 git 聚合仍可用（git.available=true）
+变更：2026-12-30-close-trace-respect-external-event
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-close-trace-respect-external-event/requirements.md#FR-02
+最近确认：dae5e16060eef1acaee97c1ced09063f7869448f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-close-trace-respect-external-event:flow:测试绑定FR-02
+  tests: test/close-trace.test.mjs「GIT_TRACE2_EVENT 聚合为子命令分类次数与耗时且不保留参数」 | test/close-trace.test.mjs「env 已带 GIT_TRACE2_EVENT（嵌套场景）仍用自身 trace 路径并在 finish 后还原」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-close-trace-respect-external-event
+  status: active
+
+## FR-cli-entry-32953ean 外部值为数字/布尔特殊值时不做路径追加（保持原行为），外部未设时行为不变
+变更：2026-12-30-close-trace-respect-external-event
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-close-trace-respect-external-event/requirements.md#FR-03
+最近确认：dae5e16060eef1acaee97c1ced09063f7869448f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-close-trace-respect-external-event:flow:测试绑定FR-03
+  tests: test/close-trace.test.mjs「close-trace 记录步骤起止/墙钟与嵌套累计/缓存事件/重入次数」 | test/close-trace.test.mjs「外部 GIT_TRACE2_EVENT 数字/布尔特殊值不做路径追加且 env 还原」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-close-trace-respect-external-event
+  status: active
+
+## FR-cli-entry-3ciaap7r 移除 local.yaml known_failures 临时豁免后 node --test test/micro-scope-delivery-governance.test.mjs test/close-trace.test.mjs 全绿
+变更：2026-12-30-close-trace-respect-external-event
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-close-trace-respect-external-event/requirements.md#FR-04
+最近确认：dae5e16060eef1acaee97c1ced09063f7869448f
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-close-trace-respect-external-event:flow:测试绑定FR-04
+  tests: test/close-trace.test.mjs「close-trace 退出中断（process.exit）也留下部分记录」 | test/micro-scope-delivery-governance.test.mjs「逐场景输出度量表；flow-state.yaml 全部 < 64KB」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-close-trace-respect-external-event
+  status: active
