@@ -528,3 +528,30 @@ test('他侧 untracked 测试不被拷入快照；own 声明面 untracked 新文
     } finally { vi2.cleanup && vi2.cleanup() }
   } finally { cleanup(repo) }
 })
+
+test('HEAD 主干：freeze-dirty 时 ambiguous 工作区 hunk 按 own 叠加（非 freeze-dirty 仍 fail-closed D）', () => {
+  // 2026-12-30-verify-freeze-dirty-hunk-own：--freeze-dirty 显式声明下，ownership 工作区 hunk 的
+  // ambiguous（入口解析早于 freeze_dirty 记录，无 own 锚/claim）按 own 叠加；缺省仍 fail-closed D。
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/a.js': 'const a = 0\n',
+  })
+  try {
+    write(repo.root, 'src/a.js', 'const a = 1\n')
+    const hashes = diffHunkHashesFromHead(repo.root, 'src/a.js')
+    const ownership = {
+      files: [{ path: 'src/a.js', attribution: 'ambiguous', declared: true,
+        hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['ambiguous'], patchHash: hashes[0] }] }],
+    }
+    // 非 freeze-dirty：保持 P0-9 fail-closed D
+    const d = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'], changeName: null, ownership })
+    assert.equal(d.ok, false, '非 freeze-dirty 下 ambiguous hunk 必须 fail-closed D')
+    assert.equal(d.kind, 'D')
+    // freeze-dirty 显式声明：ambiguous hunk 按 own 叠加进快照
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'], changeName: null, ownership, freezeDirty: true })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.equal(readFileSync(join(vi.snapshotRoot, 'src/a.js'), 'utf8'), 'const a = 1\n', 'ambiguous 工作区 hunk 按 own 叠加生效')
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally { cleanup(repo) }
+})
