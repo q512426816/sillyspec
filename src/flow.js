@@ -311,11 +311,13 @@ export function readFlowConfig(specBase, cwd = null) {
 
 const sha256Text = (s) => createHash('sha256').update(String(s || '').replace(/\r\n/g, '\n'), 'utf8').digest('hex')
 
-/** 评审上下文：design 正文摘要 + 冻结补丁指纹（派发/回收/复用/归档四环节同源）。 */
+/** 评审上下文：design 正文摘要 + 冻结补丁指纹 + 评审内容指纹（派发/回收/复用/归档四环节同源）。 */
 async function computeReviewContext(changeDir) {
   const st = readFlowState(changeDir) || {}
   let designText = ''
   try { designText = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 无 design */ }
+  let requirementsText = ''
+  try { requirementsText = readFileSync(join(changeDir, 'requirements.md'), 'utf8') } catch { /* 无 requirements */ }
   let patchText = ''
   try { patchText = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { /* 无主仓 patch */ }
   let meta = null
@@ -327,7 +329,66 @@ async function computeReviewContext(changeDir) {
     changePatchMeta: { meta, substepsPatch: st.substeps?.patch || 'pending' },
     effectiveExpanded: RISK_DIMENSIONS.map((d) => d.key),
   }).patchFingerprint
-  return { design_sha256: sha256Text(designText), patch_fingerprint: fp }
+  // 评审内容指纹（2026-12-30-review-fingerprint-idempotency FR-01）：判「是否需重评」只看评审员
+  // 实际会看的内容（补丁正文/契约/风险/要求/依赖/基线），不看 savedAt/meta.head 等冻结呈现差异；
+  // 冻结指纹 patch_fingerprint 保持原严格语义（审计/风险复核/归档）。fail-soft：算不出时缺省字段→旧口径。
+  let reviewContent = { fingerprint: null, fields: null }
+  try {
+    const { computeReviewContentFingerprint } = await import('./review-fingerprint.js')
+    const changeName = String(changeDir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || ''
+    let effectivePatchText = patchText
+    if (!effectivePatchText && meta && meta.scopeAudit && Array.isArray(meta.scopeAudit.repos)) {
+      effectivePatchText = meta.scopeAudit.repos
+        .filter((r) => r && typeof r.patch === 'string' && r.patch.length > 0)
+        .map((r) => r.patch)
+        .join('\n')
+    }
+    let lane = null
+    try {
+      const { classifyReviewNeed } = await import('./flow-review.js')
+      lane = classifyReviewNeed({ changeDir, input: null, patchText: effectivePatchText || null, editRatio: st.edit_ratio ?? null, reviewForce: st.review_force ?? null, change: changeName }).lane || null
+    } catch { /* 定档不可得 → lane 不入指纹 */ }
+    let probeLines = null
+    try {
+      const { assembleProbeLinesForScope } = await import('./review-probes.js')
+      const asm = assembleProbeLinesForScope(dirname(dirname(changeDir)), 'thin')
+      probeLines = asm.lines.length > 0 ? asm.lines : null
+    } catch { /* 探针面不可得 → null */ }
+    let originalInput = ''
+    try {
+      const { extractFlowOriginalInput } = await import('./flow-review-pack.js')
+      const oi = extractFlowOriginalInput(changeDir)
+      originalInput = oi && oi.available !== false && typeof oi.text === 'string' ? oi.text : ''
+    } catch { /* 原始需求不可得 → 空串 */ }
+    let riskProfileSha = null
+    try {
+      const { computeSpecDependencyBasis } = await import('./flow-validity.js')
+      riskProfileSha = computeSpecDependencyBasis({ changeDir, st, designText, requirementsText }).riskProfileSha || null
+    } catch { /* 风险画像不可得 → null */ }
+    let depsHash = null
+    try {
+      const { computeDepsFingerprint } = await import('./verify-plan.js')
+      depsHash = computeDepsFingerprint({ cwd: process.env.SILLYSPEC_REPO_CWD || process.cwd() }) || null
+    } catch { /* 依赖指纹不可得 → null */ }
+    const rfp = computeReviewContentFingerprint({
+      change: changeName,
+      designText,
+      requirementsText,
+      patchText: effectivePatchText || '',
+      changePatchMeta: meta,
+      riskProfileSha,
+      reviewRequirements: { lane, probeLines, originalInput },
+      depsHash,
+    })
+    if (rfp && rfp.fingerprint) reviewContent = { fingerprint: rfp.fingerprint, fields: rfp.fields }
+  } catch { /* 内容指纹 fail-soft：回退旧口径 */ }
+  return {
+    design_sha256: sha256Text(designText),
+    patch_fingerprint: fp,
+    ...(reviewContent.fingerprint
+      ? { review_content_fingerprint: reviewContent.fingerprint, review_content_fields: reviewContent.fields }
+      : {}),
+  }
 }
 
 /** 写 review_binding：评审结果绑定当前 design/冻结补丁、派发 ID 与实际 review.json 内容摘要。 */
@@ -389,11 +450,25 @@ export async function validateRealReviewEvidence({ raw, binding, dispatch, ctx, 
   if (openP1.length > 0) return { ok: false, reason: `开放 P1 ${openP1.length} 项`, kind: 'real', verdict, openP1, quarantine: false, keepDispatch: true }
   if (binding.review_sha256 !== digest) return { ok: false, reason: 'review.json 内容摘要与 review_binding 不一致（结果被覆盖/替换）', kind: 'real', digestMismatch: true, quarantine: true, keepDispatch: false }
   if (binding.review_verdict !== 'PASS') return { ok: false, reason: 'review_binding 结论非 PASS', kind: 'real', quarantine: false, keepDispatch: false }
-  if (binding.design_sha256 !== ctx.design_sha256 || binding.patch_fingerprint !== ctx.patch_fingerprint) {
-    return { ok: false, reason: 'review_binding 与当前 design/冻结指纹不一致', kind: 'real', quarantine: false, keepDispatch: false }
-  }
-  if (dispatch.design_sha256 !== ctx.design_sha256 || dispatch.patch_fingerprint !== ctx.patch_fingerprint) {
-    return { ok: false, reason: 'review_dispatch 上下文已过期（派发后 design/冻结补丁已变化）', kind: 'real', quarantine: true, keepDispatch: false }
+  // 2026-12-30-review-fingerprint-idempotency FR-02/FR-05：新档（带评审内容指纹）按内容指纹比对——
+  // 内容相同即有效（savedAt 重冻结/他侧无关提交致 HEAD 变化不影响）；旧档无该字段回退原冻结指纹比较。
+  const hasContentFp = Boolean((binding && binding.review_content_fingerprint) || (dispatch && dispatch.review_content_fingerprint))
+  if (hasContentFp) {
+    const curContentFp = ctx && ctx.review_content_fingerprint
+    if (!curContentFp) return { ok: false, reason: '评审内容指纹不可得（无法校验评审有效性）', kind: 'real', quarantine: false, keepDispatch: true }
+    if (binding.review_content_fingerprint !== curContentFp) {
+      return { ok: false, reason: 'review_binding 与当前评审内容指纹不一致（评审内容已变化，需重评）', kind: 'real', quarantine: false, keepDispatch: false }
+    }
+    if (dispatch.review_content_fingerprint !== curContentFp) {
+      return { ok: false, reason: 'review_dispatch 评审内容已变化（派发后交付/契约内容已变，旧派发过期）', kind: 'real', quarantine: true, keepDispatch: false }
+    }
+  } else {
+    if (binding.design_sha256 !== ctx.design_sha256 || binding.patch_fingerprint !== ctx.patch_fingerprint) {
+      return { ok: false, reason: 'review_binding 与当前 design/冻结指纹不一致', kind: 'real', quarantine: false, keepDispatch: false }
+    }
+    if (dispatch.design_sha256 !== ctx.design_sha256 || dispatch.patch_fingerprint !== ctx.patch_fingerprint) {
+      return { ok: false, reason: 'review_dispatch 上下文已过期（派发后 design/冻结补丁已变化）', kind: 'real', quarantine: true, keepDispatch: false }
+    }
   }
   return { ok: true, kind: 'real', review: v.review, digest }
 }
@@ -5806,14 +5881,22 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 旧派发记入 review_dispatch_history。写路径由 .review-dispatch.lock 串行化（并发只建一次）。
       const taskbookBaseSha = sha256Text(baseTaskbookText)
       const reviewCtx = await computeReviewContext(changeDir)
-      const materialKey = sha256Text(JSON.stringify({
-        change,
-        head: taskbookHead,
-        design_sha256: reviewCtx.design_sha256,
-        patch_fingerprint: reviewCtx.patch_fingerprint,
-        requirements_sha256: taskbookBaseSha,
-      }))
+      // FR-02（2026-12-30-review-fingerprint-idempotency）：材料键改由「变更 + 评审内容指纹」派生——
+      // 排除 HEAD/savedAt/任务书纯格式（旧键含 HEAD/savedAt/taskbook 全文哈希 → 重冻结/他侧提交即换派发）。
+      // 内容指纹不可得时回退旧口径（fail-closed 保旧语义）。
+      const reviewContentFp = reviewCtx.review_content_fingerprint || null
+      const materialKey = sha256Text(JSON.stringify(reviewContentFp
+        ? { change, review_content_fingerprint: reviewContentFp }
+        : {
+          change,
+          head: taskbookHead,
+          design_sha256: reviewCtx.design_sha256,
+          patch_fingerprint: reviewCtx.patch_fingerprint,
+          requirements_sha256: taskbookBaseSha,
+        }))
+      const prevDispatchForDiff = (readFlowState(changeDir) || st).review_dispatch || null
       const { ensureReviewDispatch, resolveReviewDispatchTtlMs } = await import('./review-dispatch.js')
+      const { renderReviewContentDiff } = await import('./review-fingerprint.js')
       const ttlMs = resolveReviewDispatchTtlMs(readFlowLocalYamlText(specBase, cwd))
       const dec = ensureReviewDispatch({
         changeDir,
@@ -5831,14 +5914,40 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         designSha256: reviewCtx.design_sha256,
         patchFingerprint: reviewCtx.patch_fingerprint,
         requirementsSha256: taskbookBaseSha,
+        ...(reviewContentFp ? { contentFingerprint: reviewContentFp, contentFields: reviewCtx.review_content_fields || null } : {}),
         explicitRedispatch: redispatchReview === true,
         ttlMs,
       })
       const dispatchId = dec.id
+      if (dec.action === 'halted_same_content') {
+        // FR-04：同一评审内容指纹已自动失效累计 ≥ MAX 次且内容未变化 → 停止自动派发，输出差异与人工处置。
+        const prevFields = prevDispatchForDiff && prevDispatchForDiff.review_content_fields ? prevDispatchForDiff.review_content_fields : null
+        const diffLine = prevFields && reviewCtx.review_content_fields
+          ? renderReviewContentDiff(prevFields, reviewCtx.review_content_fields)
+          : '评审内容未变化（旧记录无字段明细，内容指纹一致）'
+        console.error(`⛔ 评审派发已停止：同一评审内容指纹已自动失效 ${dec.autoInvalidCount ?? '≥2'} 次且内容未变化——停止自动派发，避免循环重评`)
+        console.error(`   ${diffLine}`)
+        console.error('   人工处置：核对派发超时/时钟配置（local.yaml review_dispatch_ttl_hours），或显式重派：sillyspec flow done --change <名> --redispatch-review')
+        reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'halted' }
+        appendTelemetry(reviewOutcome)
+        reportMidFail('review')
+        process.exit(1)
+      }
       if (dec.action === 'reused') {
+        const prevFields = prevDispatchForDiff && prevDispatchForDiff.review_content_fields ? prevDispatchForDiff.review_content_fields : null
+        const reuseLine = prevFields && reviewCtx.review_content_fields
+          ? renderReviewContentDiff(prevFields, reviewCtx.review_content_fields)
+          : '评审结果可复用：评审内容未变化；冻结时间已更新不影响评审有效性'
         console.log(`♻️ 评审派发复用：材料未变（HEAD/设计/补丁/评审要求一致），沿用有效派发 ID ${dispatchId}（issued_at=${dec.dispatch.issued_at}，expires_at=${dec.dispatch.expires_at}）`)
+        console.log(`   ${reuseLine}`)
       } else if (dec.reason) {
         console.log(`🔄 评审派发轮换（${dec.reason}）：新派发 ID ${dispatchId}（generation=${dec.dispatch.generation}）；旧派发已入 history 判失效，迟到结果将被拒收`)
+        const prevFields = prevDispatchForDiff && prevDispatchForDiff.review_content_fields ? prevDispatchForDiff.review_content_fields : null
+        if (prevFields && reviewCtx.review_content_fields) {
+          console.log(`   ${renderReviewContentDiff(prevFields, reviewCtx.review_content_fields)}`)
+        } else if (dec.reason === 'material_changed') {
+          console.log('   评审内容变化字段：旧记录无字段明细（内容指纹已变化）')
+        }
       }
       const dispatchLine = `\n\n【评审派发一致性】本次评审派发 ID：${dispatchId}。review.json 必须原样写入字段 "reviewDispatchId": "${dispatchId}"。派发后 design/冻结补丁变化或 ID 不匹配的迟到结果将被判过期并隔离，不得归档。\n`
       const taskbookText = baseTaskbookText + dispatchLine
