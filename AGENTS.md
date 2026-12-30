@@ -83,13 +83,15 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 
 **变更命名统一**：所有变更类型（micro / 普通轻量 / 完整流程 / MASTER）的变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（小写英文 kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留（自动生成 `<YYYY-MM-DD>-micro-<8位hex>`）、不再推荐，禁止作为默认路径。
 
-选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。智能选道默认开启（`local.yaml routing: auto`）：满足 Micro 条件的改动**优先**自动走 `--micro` 并须 `--route-basis` 记录依据，`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权；自动路由不写 user-instruction 审批记录（`--authorized` 仅用户原话且需含 micro 信号）；Micro 正常路径无规格审批、直接实施。轻量→完整转道是用户决策：须征得用户同意后以 `sillyspec run <stage> --change <名> --upgrade-thick` 进入完整流程（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
+选道看流程形态需求，不看技术关键词——风险面由收口评审按证据（承诺词/diff 原语/盲维作答）判定。智能选道默认开启（`local.yaml routing: auto`）：满足 Micro 条件的改动**优先**自动走 `--micro` 并须 `--route-basis` 记录依据，`routing: manual` 关闭智能选道（manual 仓 `--micro` 无 `--authorized` 直接拒绝立项——D-023@v1 fail-closed）；用户显式指定流程最高优先，且**必须走结构化归因通道**：micro → `--authorized "<用户原话>"`；thin/full/master → `--route-by user` / frontmatter `authorization: user-declared|user-instruction`（不得只写 basis 文字）；`--turbo` 与风险豁免仍需用户明确授权；自动路由不写 user-instruction 审批记录（`--authorized` 仅用户原话且需含 micro 信号）；Micro 正常路径无规格审批、直接实施。轻量→完整转道是用户决策：须征得用户同意后以 `sillyspec run <stage> --change <名> --upgrade-thick` 进入完整流程（同意门留痕，无 flag 拒跑）；轻量变更实测失败自动升厚。
 
 ## 验证证据复用
 
 - 验证证据复用：相同代码内容 / 相同验证命令及运行环境 / 相同验证输入与覆盖范围 / 已有可信成功证据 / 未发生影响结果的依赖变化 五条件全部成立时才复用已有成功证据；发生漂移只重跑受影响项；独立全量门（pre-push / CI）始终保留。
 
 ## 问询与恢复
+
+- **真实确认纪律（D-022@v1）**：升档确认、MASTER 拆分/方案批准、规格批准等「需用户确认」的节点，唯一有效依据是**用户真实回复**；执行侧无交互工具（如无人值守 -p 会话）时，把待确认事项输出给用户并结束本轮等待回复——禁止代答、禁止 `--self-approved` 冒充用户确认、禁止 `flow approve --by <他人名>`（CLI 已拒绝 --by；`--user-confirmed` 落盘 `confirmed_via: cli-flag` 如实标注 CLI 旗标不证明用户确认）。符合 Micro 条件的正常路径零审批不变。
 
 - 仅需求不明确、方案取舍、设计审批、风险豁免时才询问用户；已批准任务执行完成、已授权归档后是否结束、既定计划中的下一张任务卡、已明确授权的下一阶段操作均无需询问（直接续跑）。
 - 跨会话恢复/续跑：`sillyspec next --change <名>`（不看代码不猜进度）。

@@ -86,3 +86,5 @@
 7. 已授权收口后按前一步核对结果登记生产库档案版本与刷新时间（未执行生产 UPDATE 时如实标记未完成，不得记为验收通过）。
 
 > 注：已有会话不受影响（resume 重新注入创建时快照）；档案每轮注入占 system prompt，扩写前评估长度。
+
+- 2026-12-30 D-022@v1/D-023@v1（P0-2/P1 返修）：真实确认纪律——升档/关键决策节点需用户真实回复，无人值守时输出待确认事项并结束本轮（禁代答/`--self-approved` 冒充/`--by` 代填，CLI 已拒 `--by` 并落 `confirmed_via: cli-flag`）；`routing: manual` fail-closed（`--micro` 无 `--authorized` 拒绝立项）；显式选道归因必须走结构化通道（micro → `--authorized`；thin/full/master → `--route-by user` / frontmatter authorization）。
