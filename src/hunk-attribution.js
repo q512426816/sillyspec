@@ -33,6 +33,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeAtomicSync } from './fs-atomic.js'
 import { scopeEntryMatches } from './change-list.js'
 import { readFlowState } from './flow-state.js'
 
@@ -296,6 +297,18 @@ export async function runHunkAttributionGate({ cwd, specBase, changeName, baseli
   }
 
   result.ok = result.unattributed.length === 0 && result.contended.length === 0
+
+  // 完整明细落盘（审计/明细查询面；warn 聚合渲染时据此查全量）：changeDir/hunk-gate-report.json，best-effort。
+  try {
+    if (specBase && changeName) {
+      const reportDir = join(specBase, 'changes', changeName)
+      if (existsSync(reportDir)) {
+        writeAtomicSync(join(reportDir, 'hunk-gate-report.json'), JSON.stringify({
+          schemaVersion: 1, at: new Date().toISOString(), gate, ...result,
+        }, null, 2) + '\n')
+      }
+    }
+  } catch { /* 报告落盘失败不阻断门禁结论 */ }
   return result
 }
 
