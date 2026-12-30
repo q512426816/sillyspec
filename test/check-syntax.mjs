@@ -102,6 +102,10 @@ const PENDING_EXPORT_WHITELIST = new Map([
   // 并行会话在途文件（2026-09-18-probe8-direct-compare verify 期发现）：src/fr-index.js 是主仓并行
   // 会话未完成产物（baseline 6bc3b9d 已注明排除归因），其测试归该会话——接线后删条目。
   ['resolveTouchedDomains', 'src/fr-index.js'],
+  // flow-validity 契约导出（2026-12-30-closure-no-rework-on-declaration-drift 已落盘）：DECLARATION_HEADING /
+  // protocolOf 当前仅同文件内使用、跨文件引用接线前零文本引用——接线或去 export 后删条目。
+  ['DECLARATION_HEADING', 'src/flow-validity.js'],
+  ['protocolOf', 'src/flow-validity.js'],
 ])
 const dynamicEntryPatterns = [
   /await import\('\.\/stages\/(\w+)\.js'\)/,   // stages/index.js registry

@@ -89,6 +89,9 @@ modules:
       - src/contract-reconcile.js
       - src/verify-plan.js
       - src/flow-micro.js
+      - src/flow-validity.js
+      - src/flow-reconcile.js
+      - src/flow-start-preflight.js
       - src/verify-reuse.js
       - src/ask-resume.js
       - src/close-trace.js
