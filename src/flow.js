@@ -1311,17 +1311,13 @@ async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, ap
 }
 
 export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], authorized = null, routeBasis = null, routeBy = null }) {
-  // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
-  // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
-  // local.yaml 是 init 的职责面——flow start 在此拒绝，不让 agent 在错误的测试配置上走完全程
-  // 才在收口处发现。恢复/adopt 路径的变更目录已存在时跳过（在途变更不因配置后补而拦）。
+  // 前置检查聚合（2026-12-30-init-and-spec-experience-p1-3 FR-03）：local.yaml / 参数 / 配置
+  // 类阻断先一次收集全列（保留各条原文案），全通过才进分支与落盘——任何阻断零副作用。
+  // 原 local.yaml 缺席 fail-fast（R22 实证）语义不变：恢复/adopt 变更目录已存在时豁免该门。
+  const { collectFlowStartBlockers, formatFlowStartBlockers } = await import('./flow-start-preflight.js')
+  const changesDir = join(specBase, 'changes')
+  const changeDir = join(changesDir, change)
   const _localYaml = resolveFlowLocalYamlPath(specBase, cwd)
-  if (!existsSync(_localYaml) && !existsSync(join(specBase, 'changes', change))) {
-    console.error('❌ local.yaml 不存在——先跑 sillyspec init（mode/lint/known_failures 等 init 级配置的落点）。')
-    console.error('   测试面无需在此配置（测试门按变更动态推断——本变更测试 ∪ import 依赖；FR 关联回归层缺省不跑归 pre-push/CI 门（2026-10-23-fr-regress-default-off），fr_regress_cap: N|all 可开启，')
-    console.error('   runner 自项目结构 pyproject/package.json 推断；modules.*.test/commands.test 已退役，后者仅显式 test_strategy: full 生效）。')
-    process.exit(2)
-  }
   const cfg = readFlowConfig(specBase, cwd)
   // 智能选道（2026-12-25-intelligent-change-routing D-001/D-008@v1）：local.yaml routing 开关 +
   // 路由留痕。auto（缺省）= 授权 Agent 在满足条件时自动选 Micro；manual = 回退仅用户显式授权。
@@ -1329,16 +1325,22 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // flow approve 单击确认；authorization 三值不得由 input 关键词正则推导。
   const _microAuthorized = typeof authorized === 'string' && authorized.trim().length > 0
   const _routeBasisText = typeof routeBasis === 'string' && routeBasis.trim() ? routeBasis.trim().slice(0, 500) : null
-  if (routeBy != null && !['auto', 'user'].includes(String(routeBy))) {
-    console.error(`❌ --route-by 取值非法：${routeBy}（合法：auto|user）`)
+  const _baseBlockers = collectFlowStartBlockers({
+    routeBy, authorizedText: authorized, routeBasisText: _routeBasisText, docProtocolFlag,
+    modeLegacy: cfg.mode === 'legacy',
+    localYamlPath: _localYaml, changeDirExists: existsSync(changeDir),
+  }).blockers
+  // 全新路径（无变更目录或预建空目录）的阻断与基础阻断合并到下方 fresh 预检一次输出；
+  // resume/adopt 等既有目录路径在此直接输出基础阻断。
+  const _freshLike = (() => {
+    if (!existsSync(changeDir)) return true
+    try { return readdirSync(changeDir).length === 0 } catch { return false }
+  })()
+  if (_baseBlockers.length > 0 && !_freshLike) {
+    for (const l of formatFlowStartBlockers(_baseBlockers)) console.error(l)
     process.exit(2)
   }
-  // 2026-12-25-routing-auth-flag-guard：--authorized（用户原话授权）与 --route-basis/--route-by auto
-  // （智能选道自动选道）语义互斥——同时携带 exit 2 拒绝（实测 pzdj 会话误把任务原话当 micro 授权）。
-  if (_microAuthorized && (_routeBasisText || routeBy === 'auto')) {
-    console.error('❌ --authorized 与 --route-basis/--route-by auto 互斥：用户原话授权路径（--authorized "<用户原话>"）不带 --route-basis；智能选道自动选道请用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 由用户单击确认）')
-    process.exit(2)
-  }
+  if (_baseBlockers.length === 0) {
   if (_microAuthorized) {
     try {
       const { hasMicroSignal } = await import('./instruction-freshness.js')
@@ -1355,7 +1357,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   } else {
     console.log('🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual')
     if (micro && !_microAuthorized && !_routeBasisText) {
-      console.warn('⚠️ 智能选道自动选择 --micro 未带 --route-basis——请补记判定依据（--route-basis "<依据>"；依据与授权来源须可审计）')
+      console.warn('⚠️ 智能选道自动选择 --micro 未带 --route-basis——本次不阻断；协议要求自动选道带 --route-basis "<判定依据>" 记录选道依据（依据与授权来源须可审计）')
     }
   }
   // 指引新鲜度提示已迁至全局命令入口（src/index.js main，2026-12-24-instruction-capability-sync D-012@v1）——
@@ -1367,22 +1369,12 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     const _mh = microAuthorizationHint(input, { micro })
     if (_mh) console.error(_mh)
   } catch { /* 提示面不阻断选道 */ }
-  if (docProtocolFlag != null && !['v3', 'v2'].includes(docProtocolFlag)) {
-    console.error(`❌ --doc-protocol 取值非法：${docProtocolFlag}（合法：v3|v2）`)
-    process.exit(2)
   }
   const effectiveDocProtocol = micro ? 'v3' : (docProtocolFlag || cfg.docProtocol || 'v3')
-  if (cfg.mode === 'legacy') {
-    console.error('❌ 本仓显式配置 flow.mode=legacy——走既有流程：sillyspec run <stage> --change <名>')
-    console.error('   切回轻量跑道（2026-09-25 起缺省即 thin）：local.yaml 删掉 mode: legacy 或改为 mode: thin')
-    process.exit(2)
-  }
   // PM 锚定 specBase（平台参数面修复：此前裸构锚 resolveSpecDir(cwd)——DB 行/change 目录落本地，
   // specBase 侧无目录 → writeFlowState ENOENT 崩溃、进度与工件分裂两处根）
   const { ProgressManager } = await import('./progress.js')
   const pm = new ProgressManager({ specDir: specBase })
-  const changesDir = join(specBase, 'changes')
-  const changeDir = join(changesDir, change)
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
   // 智能选道路由留痕（D-003/D-005/D-008@v1）：仅 --micro 或带 --route-basis/--route-by 时写；
   // 首写者胜（重入不覆盖）；authorization 三值 auto-default / user-declared / user-instruction
@@ -1745,66 +1737,52 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     }
   }
 
-  // 需求清晰度门（2026-09-25-thin-brainstorm-prestage）：轻量跑道假定输入已含决策——--input 缺失
-  // 或成功标准提取 0 条时不建变更、exit 2 给两选一（头脑风暴预段 / 补成功标准重跑）。
-  // 重入与 adopt 路径在上方分支早退，不受此门影响。CLI 只产信号，选择权归用户/agent。
+  // 全新路径前置检查聚合（2026-12-30-init-and-spec-experience-p1-3 FR-03）：需求清晰度门
+  // （2026-09-25-thin-brainstorm-prestage）/ 预段选道同意门（2026-10-14-prestage-consent-gate）/
+  // 归档同名守卫（Wave 7 P1-1）一次收集全列——任何阻断在任何写入与标记消费之前 exit 2。
+  // 预段同意门豁免面不变：resume/adopt 上方早退；平台 writer 预建空目录跳过；
+  // --no-prestage 的标记消费延后到全部阻断清零之后（失败不再丢标记）。
+  let _prestageMark = null
+  if (!proceedFreshEmptyDir) {
+    try {
+      const { readHindsightMark } = await import('./route-hindsight.js')
+      _prestageMark = readHindsightMark({ specBase })
+    } catch { /* 标记读取 fail-open */ }
+  }
+  let _criteriaCount = 0
+  if (input) {
+    try {
+      const { extractSuccessCriteria } = await import('./flow-draft.js')
+      _criteriaCount = extractSuccessCriteria(input).length
+    } catch { _criteriaCount = 0 }
+  }
   {
-    const { extractSuccessCriteria } = await import('./flow-draft.js')
-    if (!input || (!micro && extractSuccessCriteria(input).length === 0)) {
-      console.error(`❓ 需求不够清晰（--input ${input ? '在场但「成功标准」条目提取 0 条' : '缺失'}）——轻量跑道假定输入已含决策，两选一：`)
-      console.error(`   ① 头脑风暴预段（需求不明时推荐）：sillyspec run brainstorm --change ${change}`)
-      console.error(`      人机交互探索需求、出 design/决策/原型；完成后回来 sillyspec flow start --change ${change}，产物自动收编续跑轻量变更`)
-      console.error(`   ② 确认输入已含决策：sillyspec flow start --change ${change} --input "<完整需求>"（引号内换行合法，可照抄形态）：`)
-      console.error('      <动机/背景在前>')
-      console.error('')
-      console.error('      成功标准：')
-      console.error('      - <可验证标准，一行一条>')
+    const _fresh = collectFlowStartBlockers({
+      fresh: {
+        input, micro, criteriaCount: _criteriaCount,
+        prestageMark: _prestageMark, prestageAck, proceedFreshEmptyDir,
+        archiveNameTaken: existsSync(join(changesDir, 'archive', change)),
+        change,
+      },
+    })
+    const _allBlockers = [..._baseBlockers, ..._fresh.blockers]
+    if (_allBlockers.length > 0) {
+      for (const l of formatFlowStartBlockers(_allBlockers)) console.error(l)
       process.exit(2)
     }
   }
-
-  // 预段选道同意门（2026-10-14-prestage-consent-gate）：route-hindsight 标记从「下次 start 点名
-  // 提示」升级为声明即过的同意门——上个轻量变更被标「疑似该走预段未走」时，本次全新 start 须
-  // 显式选道一次（--no-prestage 声明留痕 / 先走 brainstorm 预段）。边界：门不判本次需求清不清晰
-  // （判定归 agent/用户，D-005 弱信号），只把上次的过程形态信号摆上台面要求一次显式消费——同
-  // --autopilot/--upgrade-thick 的同意门模式（「可无视」升级为「可无视但需留痕声明」）。
-  // 豁免面：resume（上方分支早退）天然不受影响；平台 writer 预建空目录（proceedFreshEmptyDir）
-  // 豁免——平台自动派发无选道对话面，标记留给人工会话消化；adopt（头脑风暴收编）= 选道正确，
-  // 在 adopt 分支消费标记。读取 fail-open（读不到=无门），消费失败不阻断（下次再声明一次）。
-  if (!proceedFreshEmptyDir) {
-    let prestageMark = null
+  if (_prestageMark && prestageAck) {
     try {
-      const { readHindsightMark } = await import('./route-hindsight.js')
-      prestageMark = readHindsightMark({ specBase })
-    } catch { /* 标记读取 fail-open */ }
-    if (prestageMark) {
-      if (!prestageAck) {
-        const _why = Array.isArray(prestageMark.reasons) && prestageMark.reasons.length > 0
-          ? prestageMark.reasons.join('；') : '过程形态超阈'
-        console.error(`❓ 预段选道同意门：上个轻量变更「${prestageMark.change}」被 route-hindsight 标记「疑似该走头脑风暴预段未走」（${_why}）。本次全新 start 须显式选道（声明即过——标记是过程形态信号非定罪）：`)
-        console.error(`   ① 确认需求已含决策（成功标准来自用户原话或既有文档转写，而非你的推断）：sillyspec flow start --change ${change} --input "<原输入>" --no-prestage（声明留痕 flow-state.prestage_ack，标记消费）`)
-        console.error(`   ② 需求不清晰或需方案探索：sillyspec run brainstorm --change ${change}（完成后回来 flow start 收编，标记自动消费）`)
-        process.exit(2)
-      }
-      try {
-        const { clearHindsightMark } = await import('./route-hindsight.js')
-        clearHindsightMark({ specBase })
-        console.log(`🕰️ 预段同意门：已按 --no-prestage 声明放行（本次需求已含决策，留痕 flow-state.prestage_ack；上个标记「${prestageMark.change}」已消费）`)
-      } catch { /* 标记消费 best-effort：失败不阻断（下次 start 再声明一次） */ }
-    }
+      const { clearHindsightMark } = await import('./route-hindsight.js')
+      clearHindsightMark({ specBase })
+      console.log(`🕰️ 预段同意门：已按 --no-prestage 声明放行（本次需求已含决策，留痕 flow-state.prestage_ack；上个标记「${_prestageMark.change}」已消费）`)
+    } catch { /* 标记消费 best-effort：失败不阻断（下次 start 再声明一次） */ }
   }
 
   // 升厚预判已删除（2026-09-25-thin-precheck-removal）：技术面关键词（数据库/迁移等）测错轴——
   // R16 实证碰迁移的变更轻量变更带评审最优收口，预判反诱发误升厚（臂 A 129M）与误报打断。选道只留
   // 形态信号：清晰度门管「需求说不清楚」（预段收编），升厚只留用户决策（--upgrade-thick 同意门）
   // 与运行时证据（实测失败升档/edit_ratio/评审——风险面在收口时点按承诺词/diff 原语/盲维判定）。
-
-  // 归档同名守卫（Wave 7 对抗审查 P1-1）：全新/预建空目录路径同样不得复活已归档变更名——与上方 adopt 分支同口径；
-  // 已归档父包名被 flow start 复活会在 changes/<parent>/ 写入 flow-state 并使子包侧父包归档判定失真（冻结旁路触发器）。零写盘 exit 2。
-  if (existsSync(join(changesDir, 'archive', change))) {
-    console.error(`❌ 变更「${change}」已归档（changes/archive/${change} 在场）——不得以同名重新立项/收编（会复活已归档身份并污染父子关系判定），请换一个新变更名。`)
-    process.exit(2)
-  }
 
   // 变更标题解析（2026-10-16-title-range-gate 曾以 10-30 硬区间拒启；2026-12-30 FR-02 降为建议）：
   // --title 显式 > --input 首行提炼 > 变更名兜底；长度不再阻断（超长提炼展示标题、过短/回退仅 ⚠️）。
