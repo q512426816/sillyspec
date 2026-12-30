@@ -217,6 +217,7 @@ modules:
     needs_review: false
     review_reasons: []
     paths:
+      - docs/sillyspec/
       - src/docs-check.js
       - src/docs-migrate.js
       - src/docs-gate.js
