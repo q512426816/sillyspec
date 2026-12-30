@@ -536,6 +536,9 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   let attributionMod = null
   let fpBefore = null
   let fpFilesSnapshot = null
+  let fingerprintFailure = null
+  let fpLiveBefore = null
+  let liveOwnFiles = []
   if (files.length > 0 && !process.env.SILLYSPEC_QUICK_GATE_SNAPSHOT_OFF) {
     if (verifyInput && verifyInput.baselineCommit) {
       // P0-4：基线 + 本变更交付隔离验证输入（而非 HEAD 快照——HEAD 可能已混入并行会话提交）
@@ -609,7 +612,26 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         cwd: fingerprintDir, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
         selection: { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
       })
-    } catch { fpBefore = null }
+      // 主仓实态 own-only 文件指纹（隔离模式下 own 专属/已提交文件被后改 → 漂移 E；共享混合文件
+      // 含他侧脏改不纳入，避免并行会话改同文件造成误报）
+      try {
+        const ownList = verifyInput.ownership && Array.isArray(verifyInput.ownership.files) ? verifyInput.ownership.files : []
+        liveOwnFiles = fpFilesSnapshot.filter((f) => {
+          const e = ownList.find((x) => x && String(x.path).replace(/\\/g, '/') === f)
+          if (!e) return false
+          if (e.attribution === 'foreign') return false
+          const hs = Array.isArray(e.hunks) ? e.hunks : []
+          if (hs.length === 0) return e.attribution === 'own'
+          return hs.every((h) => h && (h.attribution === 'own' || (Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own') && h.anchorOwnership.every((o) => o === 'own'))))
+        })
+        if (isolationInfo && liveOwnFiles.length > 0) {
+          fpLiveBefore = computeVerificationFingerprint({ cwd, files: liveOwnFiles, baselineCommit: null, selection: { changeName, files: liveOwnFiles } })
+        }
+      } catch { fpLiveBefore = null }
+    } catch (e) {
+      fpBefore = null
+      fingerprintFailure = `验证输入指纹计算失败（fail-closed）：${e && e.message ? e.message : e}`
+    }
   }
   // failed/test/lint 提升到 try 外（坑 flowdone-lint-fail-no-output 排障顺带发现 + 收编评审 P1）：
   // 此前三者均声明在 try 块内（块级作用域），finally 的快照回拷读 failed.length、resultPath
@@ -801,9 +823,19 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
             selection: { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
           })
           drift = compareVerificationFingerprints(fpBefore, fpAfter)
-        } catch { drift = null }
+        } catch (e) {
+          drift = { drifted: true, changed: ['指纹复算失败'] }
+        }
       }
-      if (pendingKinds.length > 0 || (drift && drift.drifted) || isolationEnvFailure) {
+      if (isolationInfo && fpLiveBefore) {
+        try {
+          const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
+          const fpLiveAfter = computeVerificationFingerprint({ cwd, files: liveOwnFiles, baselineCommit: null, selection: { changeName, files: liveOwnFiles } })
+          const ld = compareVerificationFingerprints(fpLiveBefore, fpLiveAfter)
+          if (ld.drifted && !(drift && drift.drifted)) drift = { drifted: true, changed: ['本变更 own 文件内容（主仓实态）'] }
+        } catch { drift = { drifted: true, changed: ['主仓 own 指纹复算失败'] } }
+      }
+      if (pendingKinds.length > 0 || (drift && drift.drifted) || isolationEnvFailure || fingerprintFailure) {
         attributionMod = await import('./verify-attribution.js')
         const { extractFailureSignatures, classifyVerifyFailure } = attributionMod
         const lintSigsOf = (rec, root) => {
@@ -855,7 +887,9 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
           main: isolationInfo ? null : subjectInfo,
           baseline: baselineInfo,
           drift,
-          env: isolationEnvFailure ? { failed: true, reasons: isolationEnvFailure.reasons } : null,
+          env: isolationEnvFailure
+            ? { failed: true, reasons: isolationEnvFailure.reasons }
+            : (fingerprintFailure ? { failed: true, reasons: [fingerprintFailure] } : null),
           unseparableFiles: (isolationInfo && isolationInfo.unseparableFiles) || [],
         })
         if (attribution.allowed === true) {

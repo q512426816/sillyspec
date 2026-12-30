@@ -276,6 +276,50 @@ function collectOwnCommits(cwd, baselineCommit, changeName) {
   return out
 }
 
+/**
+ * own 提交之外的未提交 own 改动（staged/unstaged own hunk）：按归属快照 own hunk patchHash 过滤
+ * HEAD→工作区 diff 并应用进快照（FR-01「已提交 + 未提交 own 面」；他侧未提交 hunk 被丢弃）。
+ */
+function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership }) {
+  const fe = ownership && Array.isArray(ownership.files) ? ownership.files.find((x) => x && x.path === file) : null
+  if (!fe || !Array.isArray(fe.hunks) || fe.hunks.length === 0) return { mode: 'none' }
+  const ownHashes = new Set()
+  const dropHashes = new Set()
+  const mixedHashes = new Set()
+  for (const h of fe.hunks) {
+    if (!h || !h.patchHash) continue
+    if (h.side !== 'staged' && h.side !== 'unstaged') continue
+    const ao = Array.isArray(h.anchorOwnership) ? h.anchorOwnership : []
+    const hasOwn = h.attribution === 'own' || ao.includes('own')
+    const hasNonOwn = h.attribution === 'foreign' || h.attribution === 'ambiguous' || ao.some((o) => o !== 'own')
+    if (hasOwn && !hasNonOwn) ownHashes.add(h.patchHash)
+    else if (!hasOwn) dropHashes.add(h.patchHash)
+    else mixedHashes.add(h.patchHash)
+  }
+  if (ownHashes.size === 0 && mixedHashes.size === 0) return { mode: 'none' }
+  const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', 'HEAD', '--', file])
+  if (!d.ok) return { mode: 'none', unseparable: true, reason: `未提交 own diff 读取失败：${d.err}` }
+  if (!d.out || !d.out.trim()) return { mode: 'none' }
+  if (/\bBinary files\b/.test(d.out)) return { mode: 'baseline', unseparable: true, reason: '未提交 own 二进制文件无法按 hunk 切分' }
+  const { header, blocks } = splitDiffBlocks(d.out)
+  if (!blocks.length) return { mode: 'none' }
+  const keep = []
+  for (const blk of blocks) {
+    const h = hunkPatchHash(blk)
+    if (mixedHashes.has(h)) return { mode: 'baseline', unseparable: true, reason: '未提交 own 与他侧混合 hunk' }
+    if (ownHashes.has(h)) { keep.push(blk); continue }
+    if (dropHashes.has(h)) continue
+    return { mode: 'baseline', unseparable: true, reason: '未提交 hunk 与归属快照对不上' }
+  }
+  if (keep.length === 0) return { mode: 'none' }
+  const patchText = [...header, ...keep.flat()].join('\n') + '\n'
+  const ap = spawnSync('git', ['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], {
+    cwd: snapshotRoot, input: patchText, encoding: 'utf8', timeout: 30000, windowsHide: true,
+  })
+  if (ap.status !== 0) return { mode: 'none', unseparable: true, reason: `未提交 own hunk apply 失败：${String(ap.stderr || '').slice(0, 160)}` }
+  return { mode: 'patch' }
+}
+
 function copyDirRecursive(srcDir, dstDir) {
   for (const e of readdirSync(srcDir, { withFileTypes: true })) {
     const s = join(srcDir, e.name)
@@ -333,10 +377,12 @@ export function createVerificationInput({
     const unseparableFiles = []
     if (ownCommits.length > 0) {
       // own 提交补丁按提交序 apply 到可信基线（干净 own 交付，不夹带并行会话未提交脏 hunk）
+      const touchedSet = new Set()
       for (const sha of ownCommits) {
         const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
         const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => ownFiles.includes(x)) : []
         if (touched.length === 0) continue
+        for (const f of touched) touchedSet.add(f)
         const patchRes = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--binary', '--no-color', '--no-ext-diff', `${sha}^`, sha, '--', ...touched])
         if (!patchRes.ok) return fail(`own 提交补丁生成失败（${sha.slice(0, 8)}）：${patchRes.err}`)
         if (!patchRes.out || !patchRes.out.trim()) continue
@@ -344,6 +390,25 @@ export function createVerificationInput({
           cwd: snapshotRoot, input: patchRes.out, encoding: 'utf8', timeout: 60000, windowsHide: true,
         })
         if (ap.status !== 0) return fail(`own 提交补丁 apply 失败（${sha.slice(0, 8)}）：${String(ap.stderr || '').slice(0, 200)}`)
+      }
+      // 未提交 own 面（FR-01 已提交 + 未提交）：own hunk 过滤后应用进快照；未由 own 提交触及的
+      // own 声明文件（新增未跟踪 own 文件）按 own 归属拷贝；他侧未提交 hunk 不进入快照。
+      for (const f of ownFiles) {
+        if (touchedSet.has(f)) {
+          const r = overlayUncommittedOwnChanges({ cwd, snapshotRoot, file: f, ownership })
+          if (r && r.unseparable) unseparableFiles.push(f)
+        } else {
+          const fe = ownership && Array.isArray(ownership.files) ? ownership.files.find((x) => x && x.path === f) : null
+          const foreignDeclared = fe && (fe.attribution === 'foreign'
+            || (Array.isArray(fe.hunks) && fe.hunks.some((h) => h && h.attribution === 'foreign' && !(Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own')))))
+          if (foreignDeclared) continue
+          if (existsSync(join(cwd, f))) {
+            try {
+              mkdirSync(dirname(join(snapshotRoot, f)), { recursive: true })
+              copyFileSync(join(cwd, f), join(snapshotRoot, f))
+            } catch { unseparableFiles.push(f) }
+          }
+        }
       }
     } else {
       for (const f of ownFiles) {

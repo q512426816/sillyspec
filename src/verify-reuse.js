@@ -45,7 +45,7 @@ export function itemIdentity(it) {
 /**
  * 单项五条件评估（fail-closed：任一缺省/不满足即 false）。
  *   codeSame=codeVersion.{head,patchSha256,dirtyFaceHash} 全等；commandAndEnvSame=command+cwd+repo ∧ checksConfigHash 全等；
- *   inputAndScopeSame=项身份全等 ∧ anchorHash 全等；trustedPassedEvidence=executed∧exit0∧outputSha256 在场；
+ *   inputAndScopeSame=项身份全等 ∧ anchorHash 全等 ∧ inputManifestSha（P0-4 归属快照绑定）全等；trustedPassedEvidence=executed∧exit0∧outputSha256 在场；
  *   depsUnchanged=meta.depsHash 双方在场且全等。每项经 canReuseEvidence 单源判定。
  */
 export function evaluateReuseChecks({ priorItem = null, priorMeta = null, expectedItem = null, metaNow = null } = {}) {
@@ -57,7 +57,7 @@ export function evaluateReuseChecks({ priorItem = null, priorMeta = null, expect
   const checks = {
     codeSame: Boolean(priorItem && expectedItem && pm.codeVersion != null && mn.codeVersion != null && eq(pm.codeVersion, mn.codeVersion)),
     commandAndEnvSame: Boolean(pi && ei && pi.command === ei.command && pi.cwd === ei.cwd && pi.repo === ei.repo && eq(pm.checksConfigHash, mn.checksConfigHash) && pm.checksConfigHash != null),
-    inputAndScopeSame: Boolean(pi && ei && eq(pi, ei) && pm.anchorHash != null && eq(pm.anchorHash, mn.anchorHash)),
+    inputAndScopeSame: Boolean(pi && ei && eq(pi, ei) && pm.anchorHash != null && eq(pm.anchorHash, mn.anchorHash) && eq(pm.inputManifestSha ?? null, mn.inputManifestSha ?? null)),
     trustedPassedEvidence: Boolean(priorItem && priorItem.status === 'executed' && priorItem.exitCode === 0 && typeof priorItem.outputSha256 === 'string' && priorItem.outputSha256),
     depsUnchanged: Boolean(typeof pm.depsHash === 'string' && pm.depsHash === mn.depsHash),
   }

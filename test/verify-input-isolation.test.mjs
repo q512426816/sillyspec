@@ -295,3 +295,47 @@ test('runControlCommand：返回 passed/failed 结构化输出', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('createVerificationInput：own 提交之上仍有未提交 own hunk → 进入快照（他侧未提交 hunk 剔除）', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'line1\nline2\nline3\nline4\nline5\nline6\n',
+  })
+  try {
+    // own 提交（已提交面）
+    write(repo.root, 'src/own.js', 'line1-committed-own\nline2\nline3\nline4\nline5\nline6\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own commit (chg-u task-01)'])
+    // 未提交面：同文件 own hunk + 他侧 hunk（并行会话脏改）
+    write(repo.root, 'src/own.js', 'line1-committed-own\nline2\nline3\nline4-own-dirty\nline5\nline6-foreign-dirty\n')
+    const diffOut = git(repo.root, ['diff', '-U0', '--no-color', 'HEAD', '--', 'src/own.js'])
+    const blocks = []
+    let cur = null
+    for (const l of diffOut.split('\n')) {
+      if (l.startsWith('@@')) { cur = [l]; blocks.push(cur) } else if (cur) cur.push(l)
+    }
+    for (const b of blocks) while (b.length > 1 && b[b.length - 1] === '') b.pop()
+    const hashes = blocks.map((b) => sha256(b.slice(1).filter((l) => l.startsWith('-') || l.startsWith('+')).join('\n')))
+    assert.equal(hashes.length, 2, '同文件未提交 own/他侧两个 hunk')
+    const ownership = {
+      files: [{
+        path: 'src/own.js',
+        hunks: [
+          { side: 'unstaged', attribution: 'own', anchorOwnership: ['own'], patchHash: hashes[0] },
+          { side: 'unstaged', attribution: 'foreign', anchorOwnership: ['foreign'], patchHash: hashes[1] },
+        ],
+      }],
+    }
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.js'], changeName: 'chg-u', ownership,
+    })
+    assert.equal(vi.ok, true)
+    const content = readFileSync(join(vi.snapshotRoot, 'src/own.js'), 'utf8')
+    assert.ok(content.includes('line1-committed-own'), 'own 提交面进入快照')
+    assert.ok(content.includes('line4-own-dirty'), '未提交 own hunk 进入快照')
+    assert.ok(!content.includes('line6-foreign-dirty'), '他侧未提交 hunk 不得进入快照')
+    vi.cleanup()
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})

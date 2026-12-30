@@ -6,6 +6,9 @@ import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runQuickTestLintGate } from '../src/run/quick-audit.js'
 import { readLatestAttribution } from '../src/run/verify-attribution.js'
+import { computeVerificationFingerprint, compareVerificationFingerprints } from '../src/run/verify-input.js'
+import { bindVerifyEvidenceMeta, revalidateVerifyEvidence } from '../src/verify-plan.js'
+import { evaluateReuseChecks } from '../src/verify-reuse.js'
 
 function git(cwd, args) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 60000, windowsHide: true })
@@ -237,6 +240,111 @@ test('e2e 并发：两个变更同时 flow done 门禁互不干扰且清理干�
     const wt = git(repo.root, ['worktree', 'list', '--porcelain'])
     const lines = wt.split('\n').filter((l) => l.startsWith('worktree '))
     assert.equal(lines.length, 1, `快照 worktree 应已清理：\n${wt}`)
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('e2e 他侧失败与本变更失败并存：基线存量 + 本变更新增 → 只按新增判 A 阻断', async () => {
+  const repo = makeGateRepo({
+    baseline: {
+      'src/dead.js': 'export const dead = 1 // DEADMARK\n',
+      'src/base.js': 'export const base = 1\n',
+    },
+  })
+  try {
+    write(repo.root, 'src/own.js', 'export const own = 1 // DEADMARK\n')
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own.js'], changeName: 'chg-mix', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate.action, 'fail')
+    assert.equal(gate.attribution.verdict, 'A')
+    assert.equal(gate.attribution.allowed, false)
+    assert.ok((gate.attribution.addedSignatures || []).some((x) => x.includes('src/own.js')))
+    assert.ok(!(gate.attribution.addedSignatures || []).some((x) => x.includes('src/dead.js')), '基线存量失败不得计为本变更新增')
+    assert.ok(gate.attribution.evidence.setDiff.counts.baseline >= 1 && gate.attribution.evidence.setDiff.counts.subject >= 2)
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('验收矩阵：验证执行期间发生其他提交——隔离指纹不失效，主仓回退指纹判漂移', () => {
+  const repo = makeGateRepo({ baseline: { 'src/base.js': 'export const base = 1\n' } })
+  try {
+    write(repo.root, 'src/own.js', 'export const own = 1\n')
+    const files = ['src/own.js']
+    const fp1 = computeVerificationFingerprint({ cwd: repo.root, files, baselineCommit: repo.base, selection: { changeName: 'c' } })
+    // 模拟验证执行期间他侧提交
+    write(repo.root, 'src/foreign-later.js', 'export const f = 1\n')
+    git(repo.root, ['add', 'src/foreign-later.js'])
+    git(repo.root, ['commit', '-q', '-m', 'other session commit during verification'])
+    const fp2 = computeVerificationFingerprint({ cwd: repo.root, files, baselineCommit: repo.base, selection: { changeName: 'c' } })
+    assert.equal(compareVerificationFingerprints(fp1, fp2).drifted, false, '隔离输入指纹只绑定 own 面+基线，他侧提交不失效')
+    // 主仓回退模式：同一他侧提交 → HEAD 变化判漂移
+    const g1 = computeVerificationFingerprint({ cwd: repo.root, files, baselineCommit: repo.base, includeGitState: true })
+    write(repo.root, 'src/foreign-later2.js', 'export const f2 = 1\n')
+    git(repo.root, ['add', 'src/foreign-later2.js'])
+    git(repo.root, ['commit', '-q', '-m', 'another commit'])
+    const g2 = computeVerificationFingerprint({ cwd: repo.root, files, baselineCommit: repo.base, includeGitState: true })
+    const gd = compareVerificationFingerprints(g1, g2)
+    assert.equal(gd.drifted, true)
+    assert.ok(gd.changed.includes('HEAD'))
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('验收矩阵：快照构建失败、缓存损坏、异常退出与恢复——账本损坏 fail-open 不崩，非法基线判 D 阻断', async () => {
+  const repo = makeGateRepo({ baseline: { 'src/base.js': 'export const base = 1\n' } })
+  try {
+    write(repo.root, 'src/own.js', 'export const own = 1\n')
+    // 损坏快照账本（异常退出/断电残端形态）
+    mkdirSync(join(repo.specBase, '.runtime'), { recursive: true })
+    writeFileSync(join(repo.specBase, '.runtime', 'active-gate-snapshots.json'), '{bad json')
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own.js'], changeName: 'chg-bad',
+      skipSentinel: true, verifyInput: { baselineCommit: 'deadbeefdeadbeef', ownership: null },
+    })
+    assert.equal(gate.action, 'fail')
+    assert.equal(gate.attribution.verdict, 'D')
+    assert.equal(gate.attribution.allowed, false)
+    // 合法基线 + 损坏账本仍可恢复构建隔离输入并校验通过
+    const gate2 = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own.js'], changeName: 'chg-ok',
+      skipSentinel: true, verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate2.action, 'pass', gate2.reason)
+    assert.equal(gate2.isolation.mode, 'isolated-baseline')
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('同一归属快照贯穿选测验证冻结与归档口径一致：inputManifestSha 绑定 meta 且清单变化使证据不可复用', () => {
+  const repo = makeGateRepo({ baseline: { 'src/base.js': 'export const base = 1\n' } })
+  try {
+    write(repo.root, 'src/own.js', 'export const own = 1\n')
+    const files = ['src/own.js']
+    const sha1 = computeVerificationFingerprint({ cwd: repo.root, files, baselineCommit: repo.base, selection: { changeName: 'chg' } }).composite
+    const plan = { items: [{ name: 'test', sources: ['inferred'], required: false, repo: 'main', cwd: '', command: 'node --test', dedupKey: 'k1', execChannel: 'adapter', presetStatus: null }] }
+    const metaStored = bindVerifyEvidenceMeta({ plan, head: 'h1', dirtyFaceHash: 'd1', anchorHash: 'a1', checksConfigHash: 'c1', depsHash: 'x1', inputManifestSha: sha1 })
+    assert.equal(metaStored.inputManifestSha, sha1)
+    assert.equal(revalidateVerifyEvidence(metaStored, metaStored).valid, true)
+    // 本变更文件内容变化 → 清单摘要变化 → 证据失效
+    write(repo.root, 'src/own.js', 'export const own = 2\n')
+    const sha2 = computeVerificationFingerprint({ cwd: repo.root, files, baselineCommit: repo.base, selection: { changeName: 'chg' } }).composite
+    assert.notEqual(sha2, sha1)
+    const metaNow = bindVerifyEvidenceMeta({ plan, head: 'h1', dirtyFaceHash: 'd1', anchorHash: 'a1', checksConfigHash: 'c1', depsHash: 'x1', inputManifestSha: sha2 })
+    const rv = revalidateVerifyEvidence(metaNow, metaStored)
+    assert.equal(rv.valid, false)
+    assert.ok(rv.drift.includes('inputManifestSha'))
+    // 复用五条件：输入清单变化 → 不可复用
+    const priorItem = { name: 'test', sources: ['inferred'], required: false, repo: 'main', cwd: '', command: 'node --test', dedupKey: 'k1', presetStatus: null, status: 'executed', exitCode: 0, outputSha256: 'abc' }
+    const expectedItem = { ...priorItem }
+    const reuse = evaluateReuseChecks({ priorItem, priorMeta: metaStored, expectedItem, metaNow })
+    assert.equal(reuse.reusable, false)
+    assert.ok(reuse.reasons.includes('inputAndScopeSame'))
   } finally {
     cleanupRepo(repo.root)
   }
