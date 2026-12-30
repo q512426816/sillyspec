@@ -175,3 +175,4 @@
 | 2026-12-30 | 2026-12-30-fr-rot-summary-and-close-timing | FR 腐烂提醒读摘要与收口分段计时；2026-12-30 收口耗时实测：flow done 86s … |
 | 2026-12-30 | 2026-12-30-closure-no-rework-on-declaration-drift | 收口漂移免重跑：只读有效性、声明对账与派单幂等；动机与背景：收口链（flow status/next… |
 | 2026-12-30 | 2026-12-30-close-trace-respect-external-event | 收口计时 trace 尊重外部 trace2 配置 |
+| 2026-12-30 | 2026-12-30-verify-failure-diagnosis | 验证失败诊断：结构化失败证据与精准恢复 |
