@@ -23,6 +23,7 @@
  * 预检不构成新失败面；全程零写盘（不落冻结件、不 mark 子步、不写 flow-state）。
  */
 import { gitQuiet, readGitStatusZ } from './git-helper.js'
+import { sharedDiffNameOnlyPaths, noteFlowSnapshotSignature } from './flow-snapshot.js'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -87,8 +88,10 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
         } catch { /* 判定异常按共享主仓（权威门同款） */ }
       }
       const exclusive = exclusiveFrom != null
-      const committedRaw = String(gitQuiet(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`]) || '')
-        .split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
+      // 2026-12-30-flow-snapshot-dedup A5：基线窗口 diff --name-only 走快照共享数据源（统一 -z 解析；
+      // 快照关闭/不可用时 sharedDiffNameOnlyPaths 回退原 git 调用，路径集合与旧非 -z 输出一致）
+      const committedRaw = (sharedDiffNameOnlyPaths(cwd, `${st.baseline_commit}..HEAD`) || [])
+        .map((s) => String(s).trim().replace(/\\/g, '/')).filter(Boolean)
       // 声明优先（2026-11-30-freeze-declared-governance-face）：预检与权威门同口径，声明面
       // 一并喂给提交面过滤，避免预检冻结面/缺口计数漂移。
       // ownership 同源（2026-12-18-shared-repo-change-ownership task-04 / T32）→ 复用（2026-12-24-micro-scope-delivery-governance
@@ -273,12 +276,16 @@ export function ownershipSnapshotSig({ cwd, specBase, ownership = null } = {}) {
       }
     } catch { /* state 目录缺席 → 空序列（目录出现即签名变化） */ }
     claims.sort()
-    return {
+    const sig = {
       head,
       statusSha: sha(statusLines.join('\n')),
       contentSha: sha(contentParts.join('\n')),
       claimsSig: sha(claims.join('\n')),
     }
+    // 2026-12-30-flow-snapshot-dedup：签名成功后通知读快照（刷新 head、清 status 缓存、head 变则清 log/diff 缓存）；
+    // 签名本身仍逐次 fresh 读（不缓存），通知仅用于让后续读取重取一次，不弱化验证。
+    try { noteFlowSnapshotSignature({ cwd, head, entries }) } catch { /* 通知失败不影响签名 */ }
+    return sig
   } catch { return null }
 }
 
