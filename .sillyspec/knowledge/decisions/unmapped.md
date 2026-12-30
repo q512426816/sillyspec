@@ -1828,3 +1828,12 @@ supersedes：D-004@v1
 理由：淘汰。近似判定（相似度阈值/同 change 名）在内容略有差异时同样可能误跳真冲突或漏判；且需维护阈值，判定不精确不满足 C2。
 否决理由：启发式等价不可靠（误跳真冲突/阈值漂移），不满足 C2 精确性。
 复潮条件：若引入可验证的内容级「包含」证明（非相似度）且无歧义，可重议。
+
+## D-unmapped-0s8tzizi@v1 共享工作树夹带：部分 P0-5 代码经 P0-6 提交 6e263a4f 入库（归属 P0-5，不改写历史）
+状态：implemented
+变更：2026-12-30-micro-escalation-precheck-recovery
+原编号：D-001@v1
+锚点：未记录
+文件：.claude/skills/sillyspec-flow/SKILL.md, assets/command-cards/flow.md, src/cli-result.js, src/flow-micro.js, src/flow-preflight.js, src/flow-validity.js, src/micro-risk-face.js, test/flow-micro-escalation.test.mjs, test/micro-escalation-precheck.test.mjs, test/micro-escalation-recovery.test.mjs, test/micro-scope-delivery-governance.test.mjs
+最近确认：574358884c72bdd4cdccc5e586648ea4a8022622
+理由：确认归属 P0-5、不重复提交同代码、不改写已落 main 的 6e263a4f；剩余 P0-5 文件由本会话提交 611c915d；收口审计同时引用 6e263a4f 与 611c915d；后续并行提交改用常规显式 pathspec（不用 GIT_INDEX_FILE 自定义 index，避免自动提交层改写夹带）
