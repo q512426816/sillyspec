@@ -21,6 +21,7 @@ import { tickTasksMd } from './task-tick.js'
 import { MICRO_PERMISSION_RE, IRREVERSIBLE_DDL_RE, PRIMITIVE_RE, MICRO_CONTRACT_RE, ENTRY_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
 import { splitUnifiedDiffByFile } from './diff-split.js'
 import { scopeEntryMatches } from './change-list.js'
+import { classifyDeclarationEscalation, isDocLikeFile, maskNonCodeLine } from './micro-contract.js'
 
 const sha256Hex = (s) => createHash('sha256').update(String(s)).digest('hex')
 
@@ -303,7 +304,7 @@ export function classifyTestFileEdits({ patchText = '', files = [], split = unde
  * 禁止按文件数 / 行数 / 语言 / 框架 / 业务词硬编码。前置判定与最终 risk-recheck 调用本函数（同一输入定义：
  * frozenFiles + unified diff 文本）；返回结构新增 findings（结构化证据），reasons/checkedSignals 保持兼容。
  */
-export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scope = [], patchUnavailable = false, foreignFiles = [] } = {}) {
+export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scope = [], patchUnavailable = false, foreignFiles = [], cwd = null } = {}) {
   const reasons = []
   const checkedSignals = []
   const findings = []
@@ -328,28 +329,46 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
   if (testPolicy.escalate && !testPolicy.findings.some((f) => f.type === 'test_infra' || f.type === 'test_weakening')) pushReason('touches_test_files')
   checkedSignals.push(...testPolicy.checkedSignals)
   const cleared = new Set(testPolicy.clearedFiles)
+  // 逐文件增删行（带行号：+ 行新行号 / - 行旧行号，按 @@ 头推算）；文档文件不参与内容信号（留痕 doc_exempt）
   const changedByFile = new Map()
-  const takeInto = (arr, line) => {
-    if (/^\+\+\+|^---/.test(line)) return
-    if (/^[+-]/.test(line)) arr.push(line.slice(1))
+  const parseHunkEntries = (seg) => {
+    const arr = []
+    let oldNo = 0
+    let newNo = 0
+    for (const line of String(seg || '').split('\n')) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+      if (m) { oldNo = Number(m[1]); newNo = Number(m[2]); continue }
+      if (/^\+\+\+|^---/.test(line)) continue
+      if (line[0] === '+') { arr.push({ lineNo: newNo, sign: '+', text: line.slice(1) }); newNo++; continue }
+      if (line[0] === '-') { arr.push({ lineNo: oldNo, sign: '-', text: line.slice(1) }); oldNo++; continue }
+      if (line[0] === '\\') continue
+      if (line.length > 0) { newNo++; oldNo++ }
+    }
+    return arr
   }
   if (split) {
     for (const [p, seg] of split) {
       if (cleared.has(p)) continue
-      const arr = []
-      for (const line of seg.split('\n')) takeInto(arr, line)
-      changedByFile.set(p, arr)
+      if (isDocLikeFile(p)) { checkedSignals.push(`doc_exempt:${p}`); continue }
+      changedByFile.set(p, parseHunkEntries(seg))
     }
   } else {
     const arr = []
-    for (const line of text.split(/\r?\n/)) takeInto(arr, line)
+    let ln = 0
+    for (const line of text.split(/\r?\n/)) {
+      ln++
+      if (/^\+\+\+|^---/.test(line)) continue
+      if (/^[+-]/.test(line)) arr.push({ lineNo: ln, sign: line[0], text: line.slice(1) })
+    }
     changedByFile.set('(patch)', arr)
   }
-  const scanSignal = (re) => {
+  const hitLabel = (h) => `${h.file}${h.lineNo > 0 ? `:${h.lineNo}` : ''}`
+  const scanSignal = (re, { mask = null } = {}) => {
     const hits = []
-    for (const [f, lines] of changedByFile) {
-      for (const l of lines) {
-        if (re.test(l)) { hits.push({ file: f, line: l.trim().slice(0, 160) }); break }
+    for (const [f, entries] of changedByFile) {
+      for (const e of entries) {
+        const target = mask ? mask(e.text, f) : e.text
+        if (re.test(target)) { hits.push({ file: f, lineNo: e.lineNo, line: e.text.trim().slice(0, 160) }); break }
       }
     }
     return hits
@@ -363,7 +382,9 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
   ]
   for (const [name, re, note, type, desc] of contentSignals) {
     checkedSignals.push(note ? `${name}:${note}` : name)
-    const hits = scanSignal(re)
+    if (name === 'DECLARATION_RE') continue // 对外契约 vs 内部模块共享分类器单独处理（下方）
+    // 权限信号：先剥离注释与字符串/模板字面量内容（文案/注释不误判；标识符/对象键/调用仍命中）
+    const hits = name === 'PERMISSION_RE' ? scanSignal(re, { mask: maskNonCodeLine }) : scanSignal(re)
     if (hits.length > 0) {
       pushReason(`content_signal:${name}`)
       findings.push({
@@ -371,8 +392,26 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
         type,
         decision: 'auto',
         files: [...new Set(hits.map((h) => h.file))],
-        evidence: hits.slice(0, 3).map((h) => `${h.file}: ${h.line}`),
+        evidence: hits.slice(0, 3).map((h) => `${hitLabel(h)}: ${h.line}`),
         reason: desc,
+      })
+    }
+  }
+  // DECLARATION_RE：公开面（入口/可达链/路由/DTO/SDK/契约路径/跨包依赖）或显式 re-export 仍升档；非公开面
+  // 文件的导出声明判内部模块共享（不升档，checkedSignals 留痕）；无法判定（无 cwd / 无 package.json /
+  // 解析失败）保守回退旧口径（升档）。不按「patch 内有 import」判安全。
+  {
+    const decl = classifyDeclarationEscalation({ cwd, patchText: text, files, split: split || null, cleared })
+    for (const s of decl.checkedSignals) if (!checkedSignals.includes(s)) checkedSignals.push(s)
+    if (decl.escalate) {
+      pushReason('content_signal:DECLARATION_RE')
+      findings.push({
+        rule: 'content-signal:DECLARATION_RE',
+        type: 'public_contract',
+        decision: 'auto',
+        files: [...new Set(decl.hits.map((h) => h.file))],
+        evidence: decl.hits.slice(0, 3).map((h) => `${h.file}${h.line > 0 ? `:${h.line}` : ''}: ${h.snippet}`),
+        reason: '公共导出/公开声明改动（对外契约面；micro 公开面分类器判定）',
       })
     }
   }
@@ -388,12 +427,12 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
   {
     const lintHits = []
     const re = LINT_EXEMPTION_RE
-    for (const [f, lines] of changedByFile) {
-      for (const l of lines) if (re.test(l)) lintHits.push({ file: f, line: l.trim().slice(0, 160) })
+    for (const [f, entries] of changedByFile) {
+      for (const e of entries) if (re.test(e.text)) lintHits.push({ file: f, lineNo: e.lineNo, line: e.text.trim().slice(0, 160) })
     }
     if (lintHits.length > 0) {
       pushReason('lint_exemption_added')
-      findings.push({ rule: 'lint-exemption-added', type: 'lint_exemption', decision: 'auto', files: [...new Set(lintHits.map((h) => h.file))], evidence: lintHits.slice(0, 3).map((h) => `${h.file}: ${h.line}`), reason: '新增 lint 抑制注释/豁免标记（放宽静态检查约束）' })
+      findings.push({ rule: 'lint-exemption-added', type: 'lint_exemption', decision: 'auto', files: [...new Set(lintHits.map((h) => h.file))], evidence: lintHits.slice(0, 3).map((h) => `${hitLabel(h)}: ${h.line}`), reason: '新增 lint 抑制注释/豁免标记（放宽静态检查约束）' })
     }
     const lintConfigs = files.filter((f) => LINT_CONFIG_PATH_RE.test(String(f)))
     if (lintConfigs.length > 0) {

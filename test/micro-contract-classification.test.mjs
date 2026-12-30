@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import {
   classifyDeclarationEscalation, classifyFilePublic, createFaceCache, isDocLikeFile, maskNonCodeLine,
 } from '../src/micro-contract.js'
+import { evaluateMicroEscalation } from '../src/flow-micro.js'
 import { MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
 const segMod = (p, body) => `diff --git a/${p} b/${p}\nindex 1111111..2222222 100644\n--- a/${p}\n+++ b/${p}\n${body}`
@@ -251,4 +252,40 @@ test('Python 公开面与 Go main/internal 同类误判处理', () => {
     const rMissing = classifyDeclarationEscalation({ cwd: go, patchText: segMod('pkg/other/x.go', '@@ -1,0 +3 @@\n+func Helper() {}\n'), files: ['pkg/other/x.go'] })
     assert.equal(rMissing.escalate, true, 'Go 文件不可读保守升档')
   } finally { cleanup(go) }
+})
+
+test('升档诊断：命中文件行号原因完整、多信号同时命中不丢原因', () => {
+  const cwd = makeAppRepo()
+  try {
+    write(cwd, 'src/api/user.ts', 'export const api = 1\n')
+    const patch = [
+      segMod('src/components/daemon/util.tsx', '@@ -1,0 +2 @@\n+export function internalHelper() { return 1 }\n'),
+      segMod('src/api/user.ts', '@@ -1,0 +2 @@\n+export function publicApi() { return 2 }\n'),
+      segMod('src/components/daemon/perm.ts', '@@ -0,0 +1 @@\n+const permissions = getPermissions()\n'),
+    ].join('')
+    const files = ['src/components/daemon/util.tsx', 'src/api/user.ts', 'src/components/daemon/perm.ts', 'migrations/001.sql']
+    const ev = evaluateMicroEscalation({ cwd, patchText: patch, frozenFiles: files, scope: [] })
+    assert.equal(ev.escalate, true)
+    // 多信号同时命中不丢原因（DECL 公开面 + 权限 + 路径）
+    assert.ok(ev.reasons.includes('content_signal:DECLARATION_RE'), `reasons: ${JSON.stringify(ev.reasons)}`)
+    assert.ok(ev.reasons.includes('content_signal:PERMISSION_RE'))
+    assert.ok(ev.reasons.includes('path_signal:migrations/001.sql'))
+    // 内部共享留痕且不进入 DECL 升档命中
+    assert.ok(ev.checkedSignals.some((s) => s.includes('internal-share:src/components/daemon/util.tsx:internalHelper')), '内部共享留痕')
+    const declFinding = ev.findings.find((f) => f.rule === 'content-signal:DECLARATION_RE')
+    assert.ok(declFinding, 'DECL 升档 finding 在场')
+    assert.deepEqual(declFinding.files, ['src/api/user.ts'], '只有公开面文件进入升档命中')
+    assert.ok(declFinding.evidence.some((e) => e.includes('src/api/user.ts:2')), `evidence 含文件:行号：${JSON.stringify(declFinding.evidence)}`)
+    const permFinding = ev.findings.find((f) => f.rule === 'content-signal:PERMISSION_RE')
+    assert.ok(permFinding && permFinding.evidence.some((e) => e.includes('src/components/daemon/perm.ts:1')), `权限 evidence 带文件行号：${JSON.stringify(permFinding && permFinding.evidence)}`)
+    const pathFinding = ev.findings.find((f) => f.rule === 'path-signal')
+    assert.ok(pathFinding && pathFinding.files.includes('migrations/001.sql'))
+    // 无公开面信号时：内部共享不升档（正常选道/复核链路）
+    const internalOnly = evaluateMicroEscalation({
+      cwd,
+      patchText: segMod('src/components/daemon/util.tsx', '@@ -1,0 +2 @@\n+export function anotherHelper() { return 1 }\n'),
+      frozenFiles: ['src/components/daemon/util.tsx'], scope: ['src/components/daemon/util.tsx'],
+    })
+    assert.equal(internalOnly.escalate, false, `内部共享不应升档：${JSON.stringify(internalOnly.reasons)}`)
+  } finally { cleanup(cwd) }
 })

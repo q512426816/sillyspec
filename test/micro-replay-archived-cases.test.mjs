@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { classifyDeclarationEscalation, isDocLikeFile, maskNonCodeLine } from '../src/micro-contract.js'
-import { classifyTestFileEdits } from '../src/flow-micro.js'
+import { classifyTestFileEdits, evaluateMicroEscalation } from '../src/flow-micro.js'
 import { splitUnifiedDiffByFile } from '../src/diff-split.js'
 import { MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
@@ -108,4 +108,36 @@ test('两归档真实 patch 隔离回放与公开面变体对照', () => {
       assert.ok(rv.hits.some((h) => h.file === 'frontend/src/components/daemon/tool-card-primitives.tsx' && h.symbol === 'RunningSpinner'))
     } finally { cleanup(variant) }
   } finally { cleanup(cwd) }
+})
+
+test('真实归档案例回放：evaluateMicroEscalation 全链路不升档；升档变体输出含文件行号与原因', () => {
+  // 1) 两归档 patch 全链路（含权限语境化 + 文档豁免 + 内部共享）→ 不升档、reasons 为空
+  for (const c of [
+    { slug: 'progress-tool-running-indicator', symbol: 'reviveUnpairedToolSegments', hasDoc: true },
+    { slug: 'dialog-active-turn-tool-revive', symbol: 'reviveActiveRunTurn', hasDoc: false },
+  ]) {
+    const { patchText, meta } = loadCase(c.slug)
+    const cwd = makeReplayRepo()
+    try {
+      const ev = evaluateMicroEscalation({ cwd, patchText, frozenFiles: meta.files, scope: meta.scope })
+      assert.equal(ev.escalate, false, `${c.slug} 修复后不应升档：${JSON.stringify(ev.reasons)}`)
+      assert.deepEqual(ev.reasons, [])
+      assert.ok(ev.checkedSignals.some((s) => s.includes('internal-share:') && s.includes(c.symbol)), '内部共享留痕')
+      if (c.hasDoc) {
+        assert.ok(ev.checkedSignals.some((s) => s.startsWith('doc_exempt:.sillyspec/docs/')), '文档文件 doc_exempt 留痕')
+      }
+    } finally { cleanup(cwd) }
+  }
+  // 2) 升档变体：同一 patch 把内部文件设为包 exports 公开入口 → 升档且诊断带文件:行号与原因
+  const { patchText, meta } = loadCase('dialog-active-turn-tool-revive')
+  const variant = makeReplayRepo({ pkg: { exports: { '.': './src/components/daemon/runtime-session-helpers.tsx' } } })
+  try {
+    const ev = evaluateMicroEscalation({ cwd: variant, patchText, frozenFiles: meta.files, scope: meta.scope })
+    assert.equal(ev.escalate, true, '公开入口变体仍须升档')
+    assert.ok(ev.reasons.includes('content_signal:DECLARATION_RE'))
+    const f = ev.findings.find((x) => x.rule === 'content-signal:DECLARATION_RE')
+    assert.ok(f && f.type === 'public_contract' && f.decision === 'auto')
+    assert.ok(f.files.includes('frontend/src/components/daemon/runtime-session-helpers.tsx'))
+    assert.ok(f.evidence.some((e) => /runtime-session-helpers\.tsx:\d+:/.test(e)), `证据含 文件:行号：${JSON.stringify(f.evidence)}`)
+  } finally { cleanup(variant) }
 })
