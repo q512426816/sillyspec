@@ -19,7 +19,7 @@ const imp = (rel) => import(pathToFileURL(join(ROOT, '..', 'src', rel)).href)
 
 const {
   computeReviewContentFingerprint, diffReviewContentFields, renderReviewContentDiff,
-  REVIEW_CONTENT_FIELD_LABELS, MAX_SAME_CONTENT_AUTO_DISPATCH,
+  REVIEW_CONTENT_FIELD_LABELS, REVIEW_CONTENT_FP_VERSION, MAX_SAME_CONTENT_AUTO_DISPATCH, shortContentHash,
 } = await imp('review-fingerprint.js')
 const { planReviewDispatch, reviewDispatchIdFor } = await imp('review-dispatch.js')
 const { validateRealReviewEvidence } = await imp('flow.js')
@@ -59,6 +59,9 @@ const materialKeyOf = (change, fingerprint) => sha(JSON.stringify({ change, revi
 
 test('评审内容指纹：savedAt/他侧 HEAD/派发 ID 变化不改指纹，内容字段变化才改', () => {
   const base = fpOf()
+  assert.equal(REVIEW_CONTENT_FP_VERSION, 1, '内容指纹协议版本')
+  assert.equal(shortContentHash(sha(PATCH)), sha(PATCH).slice(0, 12), '短摘要截断（差异文案旧值/新值展示）')
+  assert.equal(shortContentHash(null), '—')
   // savedAt 单独变化（重冻结）→ 指纹不变
   const savedAtChanged = fpOf({ changePatchMeta: { ...META, savedAt: '2026-12-30T09:59:59.999Z' } })
   assert.equal(savedAtChanged.fingerprint, base.fingerprint, 'savedAt 单独变化不改内容指纹')
