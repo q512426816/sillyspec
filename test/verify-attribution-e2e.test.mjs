@@ -124,12 +124,16 @@ test('e2e 归属 A：本变更自身引入 lint 失败 → 阻断收口', async 
   }
 })
 
-test('e2e 并行隔离：他侧未提交语法错误 + 基线后他侧已提交实现均不进入验证面', async () => {
+// 2026-12-30-verify-snapshot-semantics-v2 语义更新：快照主干改为 HEAD 最终态后，基线后他侧已提交文件
+// 随 HEAD 进入快照（旧语义「不进验证面」的断言已废弃）；他侧半成品污染改由 revert-own 隔离对照作
+// 因果证据归属（此处无本变更 own 提交 → revert-own 对照=同 HEAD 树仍报同一死导出 → 覆盖 → C 放行留痕）。
+// 他侧未提交脏文件（foreign-dirty.js）仍不进快照。
+test('e2e 归属 C：他侧已提交死导出 → 隔离失败经 revert-own 对照判 C 放行留痕', async () => {
   const repo = makeGateRepo({
     baseline: { 'src/base.js': 'export const base = 1\n' },
   })
   try {
-    // 他侧基线后提交（含死导出标记，若在 HEAD 快照中会让 lint 失败）
+    // 他侧基线后提交（含死导出标记 → 快照内 lint 失败）
     write(repo.root, 'src/foreign-committed.js', 'export const x = 1 // DEADMARK\n')
     git(repo.root, ['add', 'src/foreign-committed.js'])
     git(repo.root, ['commit', '-q', '-m', 'parallel session work'])
@@ -141,10 +145,14 @@ test('e2e 并行隔离：他侧未提交语法错误 + 基线后他侧已提交�
       cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own.js'], changeName: 'chg-par', skipSentinel: true,
       verifyInput: { baselineCommit: repo.base, ownership: null },
     })
-    assert.equal(gate.action, 'pass', `并行他侧文件不应污染：${gate.reason}`)
-    assert.equal(gate.attribution, null)
+    assert.equal(gate.action, 'pass', `并行他侧半成品应归 C 放行：${gate.reason}`)
+    assert.equal(gate.attribution.verdict, 'C')
+    assert.equal(gate.attribution.allowed, true)
     assert.equal(gate.isolation.mode, 'isolated-baseline')
     assert.equal(gate.isolation.baselineCommit, repo.base)
+    assert.equal(gate.isolation.snapshotMode, 'head-main')
+    // 未提交脏文件不进快照（快照构建期已 checkout HEAD，未提交改动不参与）
+    assert.ok(!String(gate.attribution.reason).includes('foreign-dirty'))
     // 主仓他侧文件原样保留
     assert.ok(existsSync(join(repo.root, 'src/foreign-dirty.js')))
     assert.ok(existsSync(join(repo.root, 'src/foreign-committed.js')))
@@ -362,6 +370,118 @@ test('e2e 归属 D：own 文件本地依赖无法解析 → 构建 fail-closed D
     assert.equal(gate.attribution.verdict, 'D')
     assert.equal(gate.attribution.allowed, false)
     assert.ok(String(gate.attribution.reason).includes('本地依赖无法解析'))
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+// ── 反例验收矩阵（2026-12-30-verify-snapshot-semantics-v2 / FR-05）：因果归属必须区分失败位置与失败原因 ──
+
+test('e2e 反例：本变更引入缺陷失败落在他侧测试文件 → revert-own 对照通过 → A 阻断', async () => {
+  const repo = makeGateRepo({
+    baseline: {
+      'src/lib.js': 'export function f() { return 1 }\n',
+      'test/his.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { f } from '../src/lib.js'\ntest('his test f is 1', () => assert.equal(f(), 1))\n",
+    },
+    testCmd: 'node --test',
+  })
+  try {
+    // 本变更 own 提交把 f 改坏 → 他侧既有测试失败（失败位置在他侧测试，但原因属本变更）
+    write(repo.root, 'src/lib.js', 'export function f() { return 2 }\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'fix: own lib bug (chg-ownbug task-01)'])
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/lib.js'], changeName: 'chg-ownbug', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate.action, 'fail', `本变更引入缺陷（即便失败在他侧测试文件）必须阻断：${gate.reason}`)
+    assert.equal(gate.attribution.verdict, 'A')
+    assert.equal(gate.attribution.allowed, false)
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('e2e 反例：本变更与他侧同时存在失败 → A 阻断', async () => {
+  const repo = makeGateRepo({
+    baseline: { 'src/base.js': 'export const base = 1\n' },
+  })
+  try {
+    // own 提交引入死导出
+    write(repo.root, 'src/own-dead.js', 'export const ownDead = 1 // DEADMARK\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own dead export (chg-both task-01)'])
+    // 他侧提交也引入死导出
+    write(repo.root, 'src/foreign-dead.js', 'export const foreignDead = 1 // DEADMARK\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: foreign dead export (other-change task-01)'])
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own-dead.js'], changeName: 'chg-both', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate.action, 'fail', `双方同时有失败时必须阻断（revert-own 不能覆盖本变更自己的失败签名）：${gate.reason}`)
+    assert.equal(gate.attribution.verdict, 'A')
+    assert.equal(gate.attribution.allowed, false)
+    assert.ok((gate.attribution.addedSignatures || []).some((s) => s.includes('src/own-dead.js')), '本变更自己的死导出签名仍在新增列表')
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('e2e 反例：两侧修改组合后才发生失败 → A 阻断', async () => {
+  const repo = makeGateRepo({
+    baseline: {
+      'src/lib.js': 'export const base = 1\n',
+      'test/base.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('base ok', () => assert.equal(1, 1))\n",
+    },
+    testCmd: 'node --test',
+  })
+  try {
+    // own 提交新增导出 x=1（单独看无害）
+    write(repo.root, 'src/lib.js', 'export const base = 1\nexport const x = 1\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own add x (chg-combo task-01)'])
+    // 他侧提交新增测试期望 x===2（单独看缺 x 亦失败）→ 两侧组合才决定失败形态
+    write(repo.root, 'test/combo.test.mjs', "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { x } from '../src/lib.js'\ntest('combo expects 2', () => assert.equal(x, 2))\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'test: foreign combo test (other-change task-01)'])
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/lib.js'], changeName: 'chg-combo', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate.action, 'fail', `组合失败（test 用例名签名不足以作因果证据）应阻断：${gate.reason}`)
+    assert.equal(gate.attribution.verdict, 'A')
+    assert.equal(gate.attribution.allowed, false)
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
+
+test('e2e 反例：他侧缺陷导致本变更测试失败 → 证据不足保持阻断', async () => {
+  const repo = makeGateRepo({
+    baseline: {
+      'src/lib.js': 'export function f() { return 1 }\n',
+      'test/base.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('base ok', () => assert.equal(1, 1))\n",
+    },
+    testCmd: 'node --test',
+  })
+  try {
+    // own 提交新增测试断言 f()===1
+    write(repo.root, 'test/own.test.mjs', "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { f } from '../src/lib.js'\ntest('own test f is 1', () => assert.equal(f(), 1))\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'test: own test (chg-own2 task-01)'])
+    // 他侧提交把 f 改坏 → 本变更测试失败
+    write(repo.root, 'src/lib.js', 'export function f() { return 2 }\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'fix: foreign breaks f (other-change task-01)'])
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['test/own.test.mjs'], changeName: 'chg-own2', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    // 移除本变更后该测试（own 新增）不存在 → revert-own 对照无此失败 → 无法证明 → 证据不足保持阻断（A）
+    assert.equal(gate.action, 'fail', `测试仅用例名签名不作因果证据，证据不足保持阻断：${gate.reason}`)
+    assert.equal(gate.attribution.verdict, 'A')
+    assert.equal(gate.attribution.allowed, false)
   } finally {
     cleanupRepo(repo.root)
   }

@@ -62,7 +62,13 @@ test('detectDependencyLayout + createVerificationInput：flat junction 可解析
     assert.equal(layout.kind, 'flat')
     assert.equal(layout.envDirs[0].rel, 'node_modules')
     write(repo.root, 'src/a.js', 'export const a = 2\n')
-    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'] })
+    // 2026-12-30-verify-snapshot-semantics-v2：已跟踪文件的工作区改动必须有归属证据（ownership），
+    // 否则新语义 fail-closed 归 D；此处以 own hunk 标注该改动属于本变更。
+    const hashes = diffHunkHashes(repo.root, repo.base, 'src/a.js')
+    const ownership = {
+      files: [{ path: 'src/a.js', attribution: 'own', hunks: [{ side: 'unstaged', attribution: 'own', anchorOwnership: ['own'], patchHash: hashes[0] }] }],
+    }
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'], ownership })
     assert.equal(vi.ok, true)
     assert.equal(vi.layout, 'flat')
     assert.equal(readFileSync(join(vi.snapshotRoot, 'src/a.js'), 'utf8'), 'export const a = 2\n')
@@ -167,8 +173,10 @@ test('createVerificationInput：基线+own 交付隔离——他侧提交/脏文
             { side: 'unstaged', attribution: 'foreign', anchorOwnership: ['foreign'], patchHash: hashes[1] },
           ],
         },
-        { path: 'src/own-new.js', hunks: [] },
-        { path: 'src/toBeDeleted.js', hunks: [] },
+        // 2026-12-30-verify-snapshot-semantics-v2：文件级归属证据（真实 ownership 降级大文件形态）——
+        // 无 hunk 时按文件级 attribution=own 走整文件拷贝/删除；缺此字段会被判「无归属证据」fail-closed
+        { path: 'src/own-new.js', attribution: 'own', hunks: [] },
+        { path: 'src/toBeDeleted.js', attribution: 'own', hunks: [] },
       ],
     }
     const vi = createVerificationInput({
@@ -183,10 +191,11 @@ test('createVerificationInput：基线+own 交付隔离——他侧提交/脏文
     assert.ok(shared.includes('l5\n'), '他侧 hunk 保持基线内容')
     assert.equal(readFileSync(join(vi.snapshotRoot, 'src/own-new.js'), 'utf8'), 'export const ownNew = true\n')
     assert.equal(existsSync(join(vi.snapshotRoot, 'src/toBeDeleted.js')), false, '本变更删除生效')
-    // P0-4 返修后时间闭包收窄为「测试闭包 + 依赖闭包」：基线后他侧非测试提交不进验证面（FR-01），
-    // 仅他侧补录测试及 own 可达依赖按需补入；他侧脏文件同样不进验证面。
-    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-committed.js')), false, '基线后他侧已提交非依赖文件不进验证面')
-    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-dirty.js')), false, '他侧脏文件不进验证面')
+    // 2026-12-30-verify-snapshot-semantics-v2 语义更新：快照主干改为 HEAD 最终态后，基线后他侧已提交
+    // 文件随 HEAD 进入快照（旧断言为「不进验证面」，对应 v1 的排除/时间闭包语义，已废弃）；他侧半成品
+    // 污染改由 revert-own 因果对照归属判定（失败时由 classifyVerifyFailure 判 C/A），不再靠先验排除。
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-committed.js')), true, '基线后他侧已提交文件随 HEAD 进入快照（HEAD 最终态主干）')
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-dirty.js')), false, '他侧未提交脏文件不进快照')
     vi.cleanup()
   } finally {
     rmSync(repo.root, { recursive: true, force: true })
@@ -403,9 +412,10 @@ test('own 文件本地依赖闭包：未跟踪在途新增依赖（HEAD 不存�
 })
 
 test('own 文件本地依赖闭包：依赖在任何来源都无法解析 → fail-closed 返回 D（不构造半成品快照）', () => {
+  // 2026-12-30-verify-snapshot-semantics-v2：src/own.js 改为基线后新增的未跟踪文件（旧形态是改了已跟踪
+  // 文件且无 ownership，新语义会先因「工作区改动归属不可判定」归 D，测不到依赖闭包 fail-closed 分支）。
   const repo = makeRepo({
     'package.json': JSON.stringify({ type: 'module' }),
-    'src/own.js': 'export const own = 1\n',
   })
   try {
     write(repo.root, 'src/own.js', "import { nope } from './missing-local.js'\nexport const own = nope\n")

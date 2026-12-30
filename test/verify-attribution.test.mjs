@@ -140,6 +140,69 @@ test('classifyVerifyFailure：不可隔离文件命中失败签名 → 强制 F 
   assert.equal(r.allowed, false)
 })
 
+test('classifyVerifyFailure：隔离新增失败经 revert-own 对照覆盖 → C 放行；不凭失败位置放行', () => {
+  const basePassed = { status: 'passed', signatures: [], parseable: true }
+  // revert-own 隔离对照覆盖 subject 全部失败签名（可定位 lint 签名）→ C 放行留痕
+  const c = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['src/foreign.js :: export dead 零引用'], parseable: true },
+    baseline: basePassed,
+    revertOwn: { status: 'failed', signatures: ['src/foreign.js :: export dead 零引用'], parseable: true },
+  })
+  assert.equal(c.verdict, 'C')
+  assert.equal(c.allowed, true)
+  // baseline 失败 + 本侧新增签名，且 revert-own 对照覆盖 → C
+  const c2 = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['src/a.js :: 基线债', 'src/foreign.js :: 新增死导出'], parseable: true },
+    baseline: { status: 'failed', signatures: ['src/a.js :: 基线债'], parseable: true },
+    revertOwn: { status: 'failed', signatures: ['src/a.js :: 基线债', 'src/foreign.js :: 新增死导出'], parseable: true },
+  })
+  assert.equal(c2.verdict, 'C')
+  assert.equal(c2.allowed, true)
+  // 不凭失败位置放行：无 revert-own 对照时即使失败文件看着是他侧，也判 A 阻断
+  const a = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['src/foreign.js :: 新增死导出'], parseable: true },
+    baseline: basePassed,
+  })
+  assert.equal(a.verdict, 'A')
+  assert.equal(a.allowed, false)
+})
+
+test('classifyVerifyFailure：revert-own 通过、仍含新增签名或签名仅测试用例名 → A 阻断', () => {
+  const basePassed = { status: 'passed', signatures: [], parseable: true }
+  // revert-own 对照通过 → 失败由本变更引入 → A
+  const a1 = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['src/own.js :: 新增死导出'], parseable: true },
+    baseline: basePassed,
+    revertOwn: { status: 'passed', signatures: [], parseable: true },
+  })
+  assert.equal(a1.verdict, 'A')
+  assert.equal(a1.allowed, false)
+  // revert-own 失败但仍有 subject 独有签名（含新增）→ A
+  const a2 = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['src/own.js :: 新增死导出'], parseable: true },
+    baseline: basePassed,
+    revertOwn: { status: 'failed', signatures: ['src/other.js :: 别的死导出'], parseable: true },
+  })
+  assert.equal(a2.verdict, 'A')
+  assert.equal(a2.allowed, false)
+  // test: 仅用例名签名不作因果证据（同一用例名可因缺符号/断言差异等不同原因失败）→ 即使覆盖仍 A
+  const a3 = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['test:combined case'], parseable: true },
+    baseline: basePassed,
+    revertOwn: { status: 'failed', signatures: ['test:combined case'], parseable: true },
+  })
+  assert.equal(a3.verdict, 'A')
+  assert.equal(a3.allowed, false)
+  // 混合签名（可定位 + test）→ 不满足全部可定位 → A
+  const a4 = classifyVerifyFailure({
+    isolated: { status: 'failed', signatures: ['src/x.js :: 死导出', 'test:some case'], parseable: true },
+    baseline: basePassed,
+    revertOwn: { status: 'failed', signatures: ['src/x.js :: 死导出', 'test:some case'], parseable: true },
+  })
+  assert.equal(a4.verdict, 'A')
+  assert.equal(a4.allowed, false)
+})
+
 test('formatAttributionLines：包含标签、原因、处置与证据路径', () => {
   const lines = formatAttributionLines({
     verdict: 'A', allowed: false, reason: '新增失败',

@@ -1,10 +1,10 @@
-// 验证输入隔离「时间闭包」回归（2026-12-30 P0-7 三测反馈，P1-3 代 P0-4 补）：
+// 验证输入隔离「时间闭包」回归（2026-12-30 P0-7 三测反馈，P1-3 代 P0-4 补；2026-12-30-verify-snapshot-semantics-v2 更新为 HEAD 主干语义）：
 // 共享 main 上 own 提交与并行会话提交交错时，快照曾停在 own 提交树（或更早 base），缺 own 提交之后
 // 并行会话才补录的测试/修复文件 → foreign 半成品被误判成本变更引入的失败（假 A）。
-// 本用例构造：base → own O1 → foreign F1（半成品模块+改同文件）→ own O2（patch 上下文依赖 F1，触发
-// reset fallback）→ foreign F2（补录该模块的消费测试）。断言隔离快照同时具备：
-//   1) own 最终态（src/a.js = O2 版本、src/own-only.js 在）
-//   2) foreign 时间闭包补入（F2 的测试文件存在——否则半成品 export 死码 lint 假 A）
+// 本用例构造：base → own O1 → foreign F1（半成品模块+改同文件）→ own O2 → foreign F2（补录该模块的消费测试）。
+// 新语义（HEAD 最终态主干）下断言隔离快照同时具备：
+//   1) HEAD 最终态（src/a.js = HEAD 版本、src/own-only.js 在）
+//   2) foreign 测试与依赖（F2 的测试文件在 HEAD 主干快照内；他侧新增模块随 HEAD 进入/经依赖闭包补回）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
@@ -82,7 +82,11 @@ test('时间闭包：reset fallback 后 own 最终态 + own 提交之后的 fore
   }
 })
 
-test('时间闭包不覆盖 own 声明面：foreign 后续改 own 触及文件时不回滚 own 最终态', () => {
+// 2026-12-30-verify-snapshot-semantics-v2 语义更新（原用例名为「时间闭包不覆盖 own 声明面：foreign 后续改 own 触及文件时不回滚 own 最终态」）：
+// 新语义下 own 触及文件取 HEAD 最终态（含他侧后续提交）——旧断言要求保留 own 提交时版本（v-own），
+// 恰恰是「需要 own 注释刷新才能自洽」的裂脑来源（他侧对共享文件的修复不进快照 → 快照内红/假 A）。
+// 改为断言 HEAD 最终态（v-foreign-later）；他侧新增源码经消费测试种子由依赖闭包补回保持。
+test('own 触及文件取 HEAD 最终态（含他侧后续提交），其消费测试与依赖经闭包进入快照', () => {
   const { cwd, git } = makeGitRepo()
   try {
     w(cwd, 'base.txt', 'base\n')
@@ -94,10 +98,10 @@ test('时间闭包不覆盖 own 声明面：foreign 后续改 own 触及文件�
     w(cwd, 'src/app.js', 'v-own\n')
     git('add', '.')
     git('commit', '-q', '-m', 'feat: own app (2017-demo-change task-01)')
-    // foreign F1 又改 src/app.js（own 触及文件 → 时间闭包不得用 HEAD 覆盖 own 最终态）
+    // foreign F1 又改 src/app.js（own 触及文件 → 新语义取 HEAD 最终态 = v-foreign-later）
     w(cwd, 'src/app.js', 'v-foreign-later\n')
     w(cwd, 'src/other.js', 'export const other = 1\n')
-    // P0-4 返修：时间闭包收窄为测试闭包后，foreign 新源码经其消费测试（种子）的依赖闭包带入
+    // 时间闭包收窄为测试闭包：foreign 新源码经其消费测试（种子）的依赖闭包带入
     w(cwd, 'test/other.test.mjs', "import { other } from '../src/other.js'\nconsole.log(other)\n")
     git('add', '.')
     git('commit', '-q', '-m', 'feat: foreign later (other-change task-01)')
@@ -106,7 +110,7 @@ test('时间闭包不覆盖 own 声明面：foreign 后续改 own 触及文件�
     try {
       assert.equal(r.ok, true, `隔离输入构建应成功: ${JSON.stringify(r.reasons || r)}`)
       const snap = r.snapshotRoot
-      assert.match(readFileSync(join(snap, 'src/app.js'), 'utf8'), /v-own/, 'own 触及文件保留 own 最终态（不被 foreign 后续改覆盖）')
+      assert.match(readFileSync(join(snap, 'src/app.js'), 'utf8'), /v-foreign-later/, 'own 触及文件取 HEAD 最终态（含他侧后续提交，无需 own 刷新）')
       assert.equal(existsSync(join(snap, 'src/other.js')), true, 'foreign 新源码经消费测试依赖闭包带入')
     } finally {
       try { r.cleanup && r.cleanup() } catch { /* best-effort */ }
