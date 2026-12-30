@@ -233,3 +233,85 @@ test('⑦ 验收适用性：skip/self 未变适用、变更失配；agent 证据
     assert.ok(g3.reasons.some((r) => r.code === 'agent_evidence_unverifiable'))
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 })
+
+// ── 集成：status / next / flow done 共用只读判定（FR-01） ──
+const yamlMod = (await import('js-yaml')).default
+const { spawnSync } = await import('node:child_process')
+
+function makeCliFixture({ drift = false } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), 'fsv-cli-'))
+  mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
+  const dir = join(cwd, '.sillyspec', 'changes', CHANGE)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'flow:\n  mode: thin\ndoc_protocol: v3\n')
+  const dText = designText()
+  writeFileSync(join(dir, 'design.md'), dText)
+  writeFileSync(join(dir, 'requirements.md'), '### FR-01: x\n- 行为规定：必须工作\n')
+  writeFileSync(join(dir, 'tasks.md'), '# 任务\n\n- [x] task-01: 已做\n')
+  const st = {
+    tier: 'thin', doc_protocol: 'v3', spec_approved: true, spec_approved_channel: 'user-confirmed',
+    spec_approved_at: '2026-12-30T00:00:00.000Z', spec_approved_by: 't',
+    spec_baseline: baselineOf(dText),
+    acceptance: { mode: 'skip', at: '2026-12-30T00:00:00.000Z', by: 't' },
+    review_dispatch: { id: 'old-dispatch-id', design_sha256: 'x', patch_fingerprint: 'y', head: 'z', issued_at: '2026-12-30T00:00:00.000Z' },
+    substeps: {},
+  }
+  writeFileSync(join(dir, 'flow-state.yaml'), yamlMod.dump(st))
+  if (drift) writeFileSync(join(dir, 'design.md'), designText({ contract: '被改动后的行为描述。' }))
+  const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
+  const cli = (args) => spawnSync(process.execPath, [join(ROOT, '..', 'src', 'index.js'), '--dir', cwd, ...args], { cwd, encoding: 'utf8', timeout: 120_000, env })
+  return { cwd, dir, cli, statePath: join(dir, 'flow-state.yaml') }
+}
+
+test('⑧ flow status：漂移时输出历史批准与当前无效分列、零写盘、--json 含 specValidity', () => {
+  const { cwd, cli, statePath } = makeCliFixture({ drift: true })
+  try {
+    const before = readFileSync(statePath, 'utf8')
+    const r = cli(['flow', 'status', '--change', CHANGE])
+    const out = r.stdout + r.stderr
+    assert.equal(r.status, 0, `status 退出码 0：${out}`)
+    assert.match(out, /spec 批准：✅ 已批准/, '历史批准行保留')
+    assert.match(out, /当前有效性：❌ 已漂移/, '当前有效性行显示漂移')
+    assert.match(out, /变化原因：.*spec_baseline_block_modified/, '变化原因在场')
+    assert.match(out, /flow approve --change/, '下一操作指向重新批准')
+    assert.match(out, /阶段：① spec/, '漂移态相位降回 spec（不再显示 ② 执行（已批准））')
+    assert.equal(readFileSync(statePath, 'utf8'), before, 'status 只读零写盘')
+    const rj = cli(['flow', 'status', '--change', CHANGE, '--json'])
+    assert.equal(rj.status, 0)
+    const j = JSON.parse(rj.stdout.trim().split('\n').filter(Boolean).pop())
+    assert.equal(j.specCurrentlyValid, false)
+    assert.equal(j.specValidity.current.state, 'drifted')
+    assert.equal(j.specValidity.approval.historicallyApproved, true)
+    assert.ok(Array.isArray(j.specValidity.drift.reasons) && j.specValidity.drift.reasons.length > 0)
+    assert.match(j.specValidity.nextAction.command, /flow approve --change/)
+    assert.equal(readFileSync(statePath, 'utf8'), before, '--json 同样零写盘')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})
+
+test('⑨ sillyspec next：漂移时推荐 flow approve 且提示漂移', () => {
+  const { cwd, cli } = makeCliFixture({ drift: true })
+  try {
+    const r = cli(['next', '--change', CHANGE])
+    const out = r.stdout + r.stderr
+    assert.match(out, /flow approve --change/, `next 应推荐重新批准（输出：${out.slice(0, 400)}）`)
+    assert.match(out, /漂移/, '状态说明含漂移')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})
+
+test('⑩ flow done 漂移前置门：只读阻断且不提前清空 acceptance/review_dispatch/spec_approved', () => {
+  const { cwd, cli, statePath } = makeCliFixture({ drift: true })
+  try {
+    const beforeText = readFileSync(statePath, 'utf8')
+    const r = cli(['flow', 'done', '--change', CHANGE])
+    const out = r.stdout + r.stderr
+    assert.notEqual(r.status, 0, '漂移必须阻断')
+    assert.match(out, /spec 基线已漂移/, '阻断原因在场')
+    assert.match(out, /flow approve --change/, '唯一恢复动作在场')
+    const after = yamlMod.load(readFileSync(statePath, 'utf8'))
+    assert.equal(after.spec_approved, true, '不提前清 spec_approved')
+    assert.equal(after.spec_baseline_drift, undefined, '不提前写 spec_baseline_drift 标记')
+    assert.equal(after.acceptance && after.acceptance.mode, 'skip', '不提前清空 acceptance')
+    assert.equal(after.review_dispatch && after.review_dispatch.id, 'old-dispatch-id', '不提前清空 review_dispatch')
+    assert.equal(readFileSync(statePath, 'utf8'), beforeText, '阻断轮零写盘（字节级）')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})

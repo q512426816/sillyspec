@@ -2524,33 +2524,37 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       await emitFlowBlock({ change, reasonCode: 'spec_not_approved', reason: 'spec 断点未批准/已撤销：审批有效性先于所有缓存跳过', missing: ['spec 批准留痕：flow approve 或 autopilot 显式豁免'] })
       process.exit(1)
     }
-    const { validateSpecBaselineIntegrity, computeSupplementDigest, draftLedgerPath } = await import('./flow-draft.js')
+    const { computeSupplementDigest, draftLedgerPath } = await import('./flow-draft.js')
     let designQuestionsEarly = []
     try { designQuestionsEarly = JSON.parse(readFileSync(draftLedgerPath(runtimeRoot, change), 'utf8'))?.anchor?.designQuestions?.sections || [] } catch { /* 无 ledger */ }
     let designTextEarly = ''
     try { designTextEarly = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { /* 无 design */ }
     const baselineEarly = latestEarly.spec_baseline
-    if (baselineEarly?.blocks) {
-      const integEarly = validateSpecBaselineIntegrity({ designText: designTextEarly, specBaseline: baselineEarly, designQuestions: designQuestionsEarly })
-      if (integEarly.violations.length > 0) {
-        writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
-        try { invalidateSpecDependentResults(changeDir, '基线完整性失败', { clearRiskState: false }) } catch (e) { console.error(`❌ 基线完整性失败且旧结果隔离失败：${e?.message || e}`); process.exit(1) }
-        console.error('❌ v3 spec_baseline 完整性失败（审批有效性前置门，先于所有缓存跳过）：')
-        for (const v of integEarly.violations) console.error(`   - ${v}`)
-        process.exit(1)
+    // P0-2 FR-01/FR-03：统一只读有效性判定（与 flow status / next 同源）。漂移/审批失效只读阻断，
+    // 不再在本门提前写 spec_approved:false 或清空 acceptance / review_dispatch——失效只在用户实际
+    // 重新批准（flow approve）时按依赖分量执行（见 flow-validity.js 与 approve 分支）。
+    let _validityEarly = null
+    try {
+      const { evaluateSpecValidity } = await import('./flow-validity.js')
+      _validityEarly = evaluateSpecValidity({ changeDir, change, st: latestEarly, cwd, designQuestions: designQuestionsEarly })
+    } catch { _validityEarly = null }
+    try { _closeTrace?.mark('validity') } catch { /* trace fail-open */ }
+    if (_validityEarly && !_validityEarly.current.valid) {
+      const _driftReasons = (_validityEarly.current.reasons || []).filter((r) => r.code !== 'spec_not_approved' && r.code !== 'spec_rejected')
+      const _isDrift = _validityEarly.current.state === 'drifted'
+      if (_isDrift) {
+        console.error('❌ v3 审批有效性前置门：spec 基线已漂移（只读判定阻断，未清空既有验收/评审记录——重新批准时按依赖分量失效）：')
+        for (const r of _driftReasons) console.error(`   - ${r.detail}（${r.code}）`)
+      } else {
+        console.error(`❌ spec 断点${_validityEarly.current.state === 'rejected' ? '被拒绝且未翻越' : '未批准/已撤销'}：审批有效性先于所有缓存跳过——先 sillyspec flow approve --change ${change}（或 autopilot）后重跑`)
       }
-    }
-    if (latestEarly.mode === 'micro' && latestEarly.spec_baseline) {
-      // 2026-12-24-micro-baseline-supplement-guard：内联比对抽单源 assertMicroBaselineIntactOrDie
-      // （补充通道写入前同函数复用）——判定与漂移动作逐字不变
-      const _gDrift = await assertMicroBaselineIntactOrDie({ changeDir, st: latestEarly })
-      if (!_gDrift.ok) {
-        writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
-        try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移', { clearRiskState: false }) } catch { /* best-effort */ }
-        console.error('❌ micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved；重新 flow approve 建立新基线后重跑')
-        await emitFlowBlock({ change, reasonCode: 'baseline_drift', reason: 'micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）——已清空 spec_approved', missing: ['按当前正文重新批准建立新基线（flow approve）'] })
-        process.exit(1)
-      }
+      await emitFlowBlock({
+        change,
+        reasonCode: _isDrift ? 'baseline_drift' : 'spec_not_approved',
+        reason: _isDrift ? `spec 基线漂移（${_driftReasons.length} 项变化原因，只读阻断）` : 'spec 断点未批准/已撤销：审批有效性先于所有缓存跳过',
+        missing: _isDrift ? _driftReasons.map((r) => r.detail) : ['spec 批准留痕：flow approve 或 autopilot 显式豁免'],
+      })
+      process.exit(1)
     }
     const suppNow = computeSupplementDigest({ designText: designTextEarly, specBaseline: baselineEarly, designQuestions: designQuestionsEarly })
     const storedDigest = latestEarly.risk_recheck?.supplemented_digest
@@ -6619,6 +6623,21 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     }
     const subDone = SUBSTEPS.filter((k) => st.substeps?.[k] === 'done')
     const subLeft = SUBSTEPS.filter((k) => st.substeps?.[k] !== 'done')
+    // P0-2 FR-01：统一只读有效性判定（与 sillyspec next / flow done 前置门同源，零写盘）。
+    // 分列「历史批准（下方 spec 批准行）/ 当前有效性 / 变化原因 / 下一操作」。
+    let validity = null
+    let validityLines = []
+    try {
+      const { evaluateSpecValidity, renderValidityLines } = await import('./flow-validity.js')
+      const rrStatusV = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+      let _dqV = []
+      try { _dqV = JSON.parse(readFileSync(runtimeStatePath(rrStatusV, `draft-ledger-${change}.json`), 'utf8'))?.anchor?.designQuestions?.sections || [] } catch { /* 无 ledger */ }
+      validity = evaluateSpecValidity({ changeDir, change, st, cwd, designQuestions: _dqV })
+      if (validity && !validity.legacy) {
+        const rv = renderValidityLines(validity)
+        validityLines = [rv.currentLine, ...rv.reasonLines]
+      }
+    } catch { validity = null }
     // 变更标题（2026-10-06-flow-status-title）：flow start/--title 写入进度库，status 只读回显
     // （getChangeTitle 前置判 DB 在场——只读查询不建库；读取失败按无标题渲染，输出与现状一致）
     let changeTitle = null
@@ -6652,9 +6671,11 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     // 防 status 中途查询面诱导「先执行后卡点」；autopilot 是用户显式豁免、进执行段带标注）
     const specApproved = st.spec_approved === true
     const autopilotOn = st.autopilot === true
+    // 漂移态相位降回 ① spec（批准已失效——与当前有效性判定同源，防 phase 仍显示「② 执行（已批准）」误信号）
+    const _stForPhase = (validity && validity.current && validity.current.state === 'drifted') ? { ...st, spec_approved: false } : st
     // 相位推断单源（2026-12-24-agent-blackbox-contract task-02）：自内联计算提取为 flow-state.js
     // resolveFlowPhase——flow status 与 next.js detectNextStep 同一状态同一判定；label 与原内联串逐字一致
-    const phaseInfo = resolveFlowPhase(st, { designFilled, frFilled, bindingsFilled, bindingsTotal, subDone })
+    const phaseInfo = resolveFlowPhase(_stForPhase, { designFilled, frFilled, bindingsFilled, bindingsTotal, subDone })
     const phase = phaseInfo.label
     // 2026-12-25-agent-efficiency-review-fix FR-04：执行/归档相位给执行相规则指针（横幅首进不再含；跨会话恢复由此找回）
     const phaseRulePointer = (phase.startsWith('②') || phase.startsWith('③'))
@@ -6709,7 +6730,14 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       const designExistsStatus = existsSync(join(changeDir, 'design.md'))
       if (st.acceptance) {
         const a = st.acceptance
-        acceptanceLines.push(`   验收：✅ 已记录（mode=${a.mode}${a.evidence ? `，evidence=${a.evidence}` : ''}，by=${a.by || '?'}，at=${a.at || '?'})`)
+        let _accSuffix = ''
+        const _accApp = validity && validity.dependencies ? validity.dependencies.acceptance : null
+        if (_accApp && _accApp.state === 'stale') {
+          _accSuffix = `；⚠️ 当前不适用（${(_accApp.reasons || []).map((r) => r.detail).join('；')}）`
+        } else if (_accApp && _accApp.state === 'applicable') {
+          _accSuffix = '；当前适用'
+        }
+        acceptanceLines.push(`   验收：✅ 已记录（mode=${a.mode}${a.evidence ? `，evidence=${a.evidence}` : ''}，by=${a.by || '?'}，at=${a.at || '?'})${_accSuffix}`)
       } else if (ieFn(anchorStatus) && st.adopted_from !== 'brainstorm') {
         const needNow = arFn({ st, anchor: anchorStatus, turbo: false, designExists: designExistsStatus })
         if (needNow) {
@@ -6735,13 +6763,26 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         recovery = await resolveRecovery({ changeName: change, stage: st.mode === 'micro' ? 'micro' : 'flow', reasonCode: null, command: 'flow status', cwd })
       } catch { /* 恢复现算失败不阻塞查询面：字段回落空值 */ }
       const docsFilled = designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0
-      const needsApproval = phaseInfo.key === 'spec' && docsFilled && !specApproved && !autopilotOn
+      const needsApproval = (phaseInfo.key === 'spec' && docsFilled && !specApproved && !autopilotOn)
+        || Boolean(validity && validity.current && validity.current.state === 'drifted')
       console.log(JSON.stringify({
         change, status: 'active', phase, title: changeTitle,
         designFilled, frFilled, bindingsFilled, bindingsTotal,
         tasksChecked, tasksTotal,
         substeps: subDone, substepsTotal: SUBSTEPS.length,
         specApproved, specApprovedChannel: specApproved ? approveChannelOf(st) : null,
+        ...(validity ? {
+          specCurrentlyValid: validity.current.valid,
+          specValidity: {
+            protocol: validity.protocol,
+            approval: validity.approval,
+            current: validity.current,
+            drift: validity.drift,
+            dependencies: validity.dependencies,
+            nextAction: validity.nextAction,
+            legacy: validity.legacy,
+          },
+        } : {}),
         ...(st.legacy_fallback ? { legacyFallback: true } : {}),
         result_status: 'ok',
         stage: st.mode === 'micro' ? 'micro' : 'flow',
@@ -6758,6 +6799,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       ...(changeTitle ? [`   标题：${changeTitle}`] : []),
       `   阶段：${phase}`,
       `   spec 批准：${specApproved ? '✅ 已批准' : autopilotOn ? '🔑 autopilot 豁免（用户显式授权）' : '⬜ 未批准（动码前先过断点①：用 AskUserQuestion 呈请批准）'}`,
+      ...validityLines,
       `   design 槽：${designFilled ? '✅ 已填' : '⬜ 未填'}｜FR 区：${frFilled ? '✅ 已填' : '⬜ 未填'}｜绑定槽：${bindingsFilled}/${bindingsTotal}`,
       hasTasks ? `   任务勾选：${tasksChecked}/${tasksTotal}` : null,
       ...(heartbeat || []),

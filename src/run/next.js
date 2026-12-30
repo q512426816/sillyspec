@@ -30,6 +30,7 @@ import { openDatabase } from '../db-engine.js'
 // 轻量态相位单源（2026-12-24-agent-blackbox-contract task-02）：flow status 与本模块同一状态同一判定；
 // flow-review 仅取 designSectionsFilled（闭包不触及 run/，无环）
 import { readFlowState, resolveFlowPhase } from '../flow-state.js'
+import { evaluateSpecValidity } from '../flow-validity.js'
 import { designSectionsFilled } from '../flow-review.js'
 
 /**
@@ -614,8 +615,25 @@ function inferChange(changeDir, name, specBase) {
   if (has('flow-state.yaml')) {
     const st = readFlowState(changeDir)
     const facts = flowFacts(changeDir, st)
-    const ph = resolveFlowPhase(st, facts)
-    const approved = st?.spec_approved === true || st?.autopilot === true
+    // P0-2 FR-01：与 flow status / flow done 前置门共用的只读有效性判定（零写盘）。
+    let validity = null
+    try { validity = evaluateSpecValidity({ changeDir, change: name, st }) } catch { validity = null }
+    if (validity && validity.current && !validity.current.valid) {
+      const stateVal = validity.current.state
+      if (stateVal === 'drifted' || stateVal === 'rejected') {
+        return {
+          state: `${name}：轻量变更 spec 基线${stateVal === 'drifted' ? '已漂移（历史批准与当前正文不一致）' : '被拒绝且未翻越'}`,
+          next: `sillyspec flow approve --change ${name}（按当前正文重新批准——用户动作）`,
+          evidence: [ev('design.md'), ev('flow-state.yaml')],
+          nextCommand: { argv: ['flow', 'approve', '--change', name] },
+          requiresUser: true,
+          reasonCode: stateVal === 'drifted' ? 'baseline_drift' : 'spec_not_approved',
+        }
+      }
+    }
+    const _stForPhase = (validity && validity.current && validity.current.state === 'drifted') ? { ...st, spec_approved: false } : st
+    const ph = resolveFlowPhase(_stForPhase, facts)
+    const approved = (st?.spec_approved === true || st?.autopilot === true) && (!validity || validity.current.valid)
     const allChecked = t.total > 0 && t.checked >= t.total
     if (ph.key === 'archive' || (allChecked && approved)) {
       return {
