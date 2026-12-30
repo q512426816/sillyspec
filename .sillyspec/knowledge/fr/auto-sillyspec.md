@@ -407,3 +407,41 @@ created_at: 2026-10-20T01:19:37.412Z
 摘要：主路径
 全文：.sillyspec/changes/archive/2026-12-01-land-leftover-archive-hint-adapt/requirements.md#FR-04
 最近确认：e72b20b636fd3931ffa083dfa09897c91771f73a
+
+## FR-auto-sillyspec-432cj4u1 P0-15 遗留测试断言与夹具按现行按需评审契约对齐且不弱化
+变更：2026-12-31-fix-p0-15-legacy-tests-batch2
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-fix-p0-15-legacy-tests-batch2/requirements.md#FR-01
+最近确认：a1f9e8e3b043b9cffcaae82ce848fdd01168476d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-fix-p0-15-legacy-tests-batch2:flow:测试绑定FR-01
+  tests: test/master-lifecycle-e2e.test.mjs「E2E-11 真实 CLI（D-013@v1）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-fix-p0-15-legacy-tests-batch2
+  status: active
+
+## FR-auto-sillyspec-35e75qbm 四个目标测试文件相关用例全绿且 lint 通过
+变更：2026-12-31-fix-p0-15-legacy-tests-batch2
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-fix-p0-15-legacy-tests-batch2/requirements.md#FR-02
+最近确认：a1f9e8e3b043b9cffcaae82ce848fdd01168476d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-fix-p0-15-legacy-tests-batch2:flow:测试绑定FR-02
+  tests: test/thin-empty-face-crosscheck.test.mjs「增量复审：resolved P1 + verdict PASS → 收口通过；open P1（显式 status）仍拦」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-fix-p0-15-legacy-tests-batch2
+  status: active
