@@ -29,7 +29,8 @@ import { computeDocsDebt } from './docs-debt.js'
 import { anchorBackfillCandidate } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { resolveLocalYaml } from './config-cat.js'
-import { readGitStatusZ, readGitNameOnlyZ } from './git-helper.js'
+import { readGitNameOnlyZ } from './git-helper.js'
+import { snapshotStatusZ, sharedDeletedPaths } from './flow-snapshot.js'
 import { withReceipt } from './write-claims.js'
 import { computeOwnershipDigest, ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy } from './change-ownership.js'
 
@@ -844,12 +845,13 @@ export function collectDeletedFace(cwd, baseline) {
   const okBaseline = baseline && /^[0-9a-f]{4,40}$/i.test(baseline)
   try {
     if (okBaseline) {
-      const files = readGitNameOnlyZ(cwd, ['diff', '--name-only', '-z', '--diff-filter=D', `${baseline}..HEAD`], { timeout: 30000 })
+      // A5：快照开启时由同一窗口 `--name-status -z -M` 的 D 状态派生（rename R 不计 D）；无快照回退原 --diff-filter=D 调用
+      const files = sharedDeletedPaths(cwd, baseline, { timeout: 30000 })
       if (files) for (const p of files) if (p) deleted.add(p)
     }
   } catch { /* 已提交删除源失败 → 只靠工作树源 */ }
   try {
-    const entries = readGitStatusZ(cwd, { timeout: 30000 })
+    const entries = snapshotStatusZ(cwd, { timeout: 30000 })
     if (entries) for (const entry of entries) {
       // XY 任一为 D（未 stage 删除「 D」/已 stage「D 」/删+增「AD」）；rename 取新路径
       if (entry.x === 'D' || entry.y === 'D') {
@@ -867,7 +869,7 @@ export function collectFreezeFiles({ cwd, specBase, change, committed, exclusive
   try {
     // NUL 分隔 -z --untracked-files=all：逐文件展开防目录折叠，且中文/空格/特殊字符路径
     // 不受 core.quotepath 引号转义影响（P0-1 r3：与 dirtyFaceHash 同源机器解析）。
-    const entries = readGitStatusZ(cwd, { timeout: 30000 })
+    const entries = snapshotStatusZ(cwd, { timeout: 30000 })
     for (const entry of entries || []) {
       const path = entry && typeof entry.path === 'string' ? entry.path : ''
       if (path && deliverable(path) && !dirty.includes(path)) dirty.push(path)

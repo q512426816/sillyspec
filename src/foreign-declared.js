@@ -14,6 +14,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
 import { parseFileChangeListDetailed, scopeEntryMatches } from './change-list.js'
 import { safeGit, readGitStatusZ } from './git-helper.js'
+import { sharedCommitLogText, snapshotStatusZ } from './flow-snapshot.js'
 import { parseAllowedPaths, parseTargetFiles } from './stages/plan-postcheck.js'
 import { readFlowState } from './flow-state.js'
 
@@ -27,7 +28,7 @@ import { readFlowState } from './flow-state.js'
  * @returns {Set<string>|null} null = git 调用失败（调用方 fail-closed 不过滤）
  */
 function getMainDirtySet(cwd) {
-  const entries = readGitStatusZ(cwd)
+  const entries = snapshotStatusZ(cwd)
   if (entries === null) return null
   const set = new Set()
   for (const entry of entries) {
@@ -501,10 +502,10 @@ export function changesDirPrefixFor(cwd, specBase) {
 export function listAmbiguousTokenCommits({ cwd, sinceRef, changesDirPrefix, ownAuthors } = {}) {
   try {
     if (!cwd || !sinceRef) return null
-    const r = safeGit(cwd, [...COMMIT_LOG_ARGS, `${sinceRef}..HEAD`], { trim: false })
-    if (r.value === null) return null
+    const logText = sharedCommitLogText(cwd, `${sinceRef}..HEAD`)
+    if (logText === null) return null
     const out = []
-    for (const c of parseCommitLog(r.value)) {
+    for (const c of parseCommitLog(logText)) {
       if (!c.sha || !c.subject) continue
       if (isOwnByFacts(c, '', changesDirPrefix) !== null) continue
       out.push({ ...c, byAuthorExcluded: !!(ownAuthors && ownAuthors.size > 0 && c.author && !ownAuthors.has(c.author)) })
@@ -587,11 +588,11 @@ export function commitAttributionForChange(cwd, specBase, currentChangeName, bas
       if (m) base = m[1]
     }
     if (!base) return null
-    const r = safeGit(cwd, [...COMMIT_LOG_ARGS, `${base}..HEAD`], { trim: false })
-    if (r.value === null) return null
+    const logText = sharedCommitLogText(cwd, `${base}..HEAD`)
+    if (logText === null) return null
     // 变更根取自 specBase（2026-11-24-token-commit-change-dir-attribution）：无名 task 提交按触及的
     // 变更目录归属；给出当前变更名以启用 FR-07 作者补判（与提交级 detectPatchDrift 同口径）。
-    return buildCommitAttribution(r.value, { changesDirPrefix: changesDirPrefixFor(cwd, specBase), changeName: currentChangeName })
+    return buildCommitAttribution(logText, { changesDirPrefix: changesDirPrefixFor(cwd, specBase), changeName: currentChangeName })
   } catch { return null }
 }
 
