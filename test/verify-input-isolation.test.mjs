@@ -183,7 +183,10 @@ test('createVerificationInput：基线+own 交付隔离——他侧提交/脏文
     assert.ok(shared.includes('l5\n'), '他侧 hunk 保持基线内容')
     assert.equal(readFileSync(join(vi.snapshotRoot, 'src/own-new.js'), 'utf8'), 'export const ownNew = true\n')
     assert.equal(existsSync(join(vi.snapshotRoot, 'src/toBeDeleted.js')), false, '本变更删除生效')
-    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-committed.js')), false, '基线后他侧提交不进验证面')
+    // 2026-12-30 时间闭包（P0-7 三测实证）：非 own 文件按 HEAD 树补入快照——否则 own 提交之后
+    // foreign 才补录的测试/修复缺失，会把 foreign 中途半成品误判为本变更引入的失败（假 A）。
+    // 他侧「未提交脏文件」仍不进验证面（下一条断言保留）。
+    assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-committed.js')), true, '基线后他侧已提交文件由时间闭包带入（HEAD 非 own 文件为准）')
     assert.equal(existsSync(join(vi.snapshotRoot, 'src/foreign-dirty.js')), false, '他侧脏文件不进验证面')
     vi.cleanup()
   } finally {

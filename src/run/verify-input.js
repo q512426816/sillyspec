@@ -16,7 +16,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync,
+  copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync, writeFileSync,
 } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -330,6 +330,34 @@ function copyDirRecursive(srcDir, dstDir) {
 }
 
 /**
+ * 时间闭包补入（2026-12-30 P0-7 三测反馈）：快照 = own 最终态快照（base + own 提交，冲突时 reset --hard 到
+ * 某 own 提交树），不含 own 提交之后的并行会话提交——那之后 foreign 才补录的测试/修复文件缺失，会把
+ * foreign 中途提交的半成品（如新增模块的导出无引用）误判成本变更引入的失败（假 A）。本函数把
+ * base..HEAD 中非 own 触及、非 ownFiles 声明面、非运行时面的文件按 HEAD 树版本补入快照（文件在 HEAD
+ * 被删则从快照移除）。own 触及文件与 own 声明面保持 own 最终态，不被覆盖。
+ */
+function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched, ownFilesSet }) {
+  const skipRuntime = (p) => p.startsWith('.sillyspec/.runtime/') || p.startsWith('.sillyspec/quicklog/')
+    || p === '.sillyspec/local.yaml' || p === '.sillyspec/.sillyspec-platform.json'
+  const r = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', base, headSha])
+  if (!r.ok) return
+  const paths = String(r.out || '').split('\0').map((x) => x.trim()).filter(Boolean)
+  for (const p of paths) {
+    if (skipRuntime(p) || ownTouched.has(p) || ownFilesSet.has(p)) continue
+    const dst = join(snapshotRoot, p)
+    try {
+      const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${headSha}:${p}`], {
+        cwd, maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      mkdirSync(dirname(dst), { recursive: true })
+      writeFileSync(dst, buf)
+    } catch {
+      try { rmSync(dst, { force: true }) } catch { /* 删除同步失败忽略 */ }
+    }
+  }
+}
+
+/**
  * 构造隔离验证输入：基线 commit worktree + 本变更 own 交付 overlay + 依赖供给 + 变更文档。
  * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
  *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null }} opts
@@ -375,9 +403,9 @@ export function createVerificationInput({
 
     // 本变更 own 交付进入快照（跳过运行时面）
     const unseparableFiles = []
+    const touchedSet = new Set()
     if (ownCommits.length > 0) {
       // own 提交补丁按提交序 apply 到可信基线（干净 own 交付，不夹带并行会话未提交脏 hunk）
-      const touchedSet = new Set()
       for (const sha of ownCommits) {
         const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
         // own 提交触及的文件全部进入快照（不以调用方 files 面再收窄——声明面遗漏/他侧竞争
@@ -429,6 +457,15 @@ export function createVerificationInput({
         if (r && r.unseparable) unseparableFiles.push(f)
       }
     }
+    // 时间闭包：把 own 提交之后的 foreign 补录/修复（非 own 触及、非 own 声明面、非运行时面）
+    // 按 HEAD 树补入快照，避免 foreign 中途提交的半成品造成假 A（见 overlayHeadForeignClosure 注释）。
+    try {
+      const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
+      const headSha = headRes.ok ? String(headRes.out).trim() : ''
+      if (headSha && headSha !== base) {
+        overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched: touchedSet, ownFilesSet: new Set(ownFiles) })
+      }
+    } catch { /* fail-soft：闭包失败不中断（隔离输入仍按 own 面判定） */ }
 
     // 依赖供给 + 解析冒烟（真实布局）
     const layout = detectDependencyLayout(cwd)
