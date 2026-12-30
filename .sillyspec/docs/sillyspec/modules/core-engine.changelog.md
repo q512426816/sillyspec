@@ -186,3 +186,4 @@
 | 2026-12-30 | 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v… |
 | 2026-12-30 | 2026-12-30-cli-tick-hint-and-review-prompt-slim | 收口提示瘦身与评审契约补全：跟踪感知提示、任务书裁剪、状态机契约；动机与背景：P1-2 要求 CLI… |
 | 2026-12-30 | 2026-12-30-master-status-consistency | MASTER 状态一致性与主会话协调支持：classifyChildPhase 10 态 phase 判定单源（readProgressFacts 四态化/unknown/身份双码豁免）+ master status 六增量字段 + next/handoff 三面同源 + handoff 评审恢复三形态 + 宿主能力四支分流（D-004/D-009@v2/D-012） |
+| 2026-12-30 | 2026-12-30-task-tick-fast-path | task tick 勾选快路径性能治理；P1-5：新勾一格 task tick 同步做全量归属解析（… |

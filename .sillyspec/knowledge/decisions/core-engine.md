@@ -2045,3 +2045,12 @@ supersedes：D-005@v1
 理由：方案：ready 改为只含「未启动且准入允许」的子包，已启动的移入新字段。
 否决理由：破坏性变更——平台现有按 ready 派发的逻辑行为静默改变，需两仓同步改造并回归，违反 C1 兼容优先。
 复潮条件：平台派发消费面显式声明切换到 dispatchable 且 ready 无剩余派发消费者后可评估。
+
+## D-core-engine-09hi7exm@v1 2026-12-30-task-tick-fast-path——task tick 新勾一格的 `ticked` 分支当前同步串三件重活：① `createCheckpoint` 全套临时索引操作（read-tree + a
+状态：implemented
+变更：2026-12-30-task-tick-fast-path
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-30-task-tick-fast-path/design.md
+文件：docs/sillyspec/file-lifecycle.md, src/change-ownership.js, src/checkpoint.js, src/task-tick.js, test/task-tick-fast-path.test.mjs, test/task-tick.test.mjs
+最近确认：b715185a78d1e203c5cc820a042e41c68ef5e82e
+理由：task tick 新勾一格的 `ticked` 分支当前同步串三件重活：① `createCheckpoint` 全套临时索引操作（read-tree + add + write-tree + commit-tree，大仓秒级）；② `resolveChangeOwnership` 全量归属解析（逐文件 `git blame --line-porcelain` + 多轮批量 git，平台仓实测 39.8s / 本仓 15.5s）——而它只为「候选交付面提示」这一个 advisory 教学面服务；③ `triggerSync` 每 tick spawn 一次后台 node 子进程。勾选本该是毫秒级动作（P0-12 实测 5 格 3-4 分钟）。 方案：三条快路径 + 一条观测，全部 fail-open、不触碰权威门。 1. **ownership 快路径（大头，40s → ~0.3s）**：tick 不再调 `resolveChangeOwnership`，改为读落盘 ownership 缓存（`readOwnershipCache`，`.runtime/state/ownership-<change>.json`，此前只有写入方无读取方）+ 轻量新鲜度校验（纯函数 `ownershipSnapshotFresh`）：`rev-parse HEAD` 与快照 `head` 一致、且 `git status --porcelain -uall`（本就要跑的一次读数）解析出的路径集合与快照 `working` 文件集合一致 → 复用快照做候选面过滤并标注「ownership 快照复用」；不一致/缺失/legacyFallback → 回退现网旧口径（未过滤 + 「含他侧文件请删」）并提示原因。权威门（flow done / preflight 的即时 `resolveChangeOwnership`）零改动——R-03「判定以即时计算为准」不被削弱，tick 候选面本就是「候选仍需核对后抄」的 advisory。 2. **checkpoint 内容指纹短路**：`createCheckpoint` 在 read-tree 前先算工作区内容指纹（HEAD + `diff --name-only -z HEAD` ∪ `ls-files --others --exclude-standard -z` 的路径集，存在文件一次 `hash-object --stdin-paths` 批量取 blob sha，拼成清单文本——路径集是快照路径集的超集，超集指纹相同 ⇒ 快照树必然相同 ⇒ 短路无损）；指纹与上次成功存档后落盘的指纹一致 → 直接返回 `{kind:'noop', deduped:true}`，跳过全套索引操作。指纹文件放 gitDir（`sillyspec-cp-fp-<change>`，与 ref 同生命周期，`deleteCheckpointRef` 时一并清理）。指纹不用哈希摘要——blob sha 本身是内容哈希，清单全文即指纹，守住 checkpoint.js「仅 fs/path/仓内模块」零依赖测试钉。 3. **sync 时间窗去抖**：triggerSync 前查 `.runtime/state/tick-sync-debounce-<change>.json` 时间戳，窗内（缺省 60s，`SILLYSPEC_TICK_SYNC_DEBOUNCE_MS` 覆盖、0 关闭）跳过并提示「已合并，由下条命令 / flow done / watcher 收敛」；窗内跳过不写新戳。bg-sync 既有单飞锁 + rerunQueued 合并语义不变。 4. **计时观测**：tick 尾部往 `<runtimeRoot>/temp/task-tick-trace.jsonl`（temp/ 可删产物，与 flow-done-trace 同族）append 一行 `{ts, change, task, wallMs, phases:{checkpoint,ownership,sync,hint}, checkpointKind, syncDebounced, ownershipSource}`；`SILLYSPEC_TICK_TRACE=off` 关闭，写失败静默。
