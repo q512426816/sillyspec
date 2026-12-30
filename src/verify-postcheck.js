@@ -32,7 +32,7 @@ import { isCodeFaceFile } from './run/code-face-key.js'
 import { unquoteYamlScalar } from './yaml-scalar-unquote.js'
 import { collectTouchedExportSymbols, namedImportEvidence, DEPS_SYMBOL_NARROW_HUB_MIN } from './deps-symbol-narrow.js'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, appendFileSync } from 'fs'
-import { join, resolve, isAbsolute } from 'path'
+import { join, resolve, isAbsolute, dirname, basename } from 'path'
 import { readChangeTrace, testAnchorFile } from './test-bindings.js'
 import { collectFrLinkedTests } from './fr-index.js'
 import { verifyApiParity, _readWorktreeMeta } from './contract-matrix.js'
@@ -54,6 +54,7 @@ import { writeAtomicSync } from './fs-atomic.js'
 // 且本模块已经 worktree-apply.js:21 间接依赖 plan-postcheck，此处改直连不引入新环（task-04）
 import { parseTargetFiles, parseRepo, parseRepoRegistry } from './stages/plan-postcheck.js'
 import { crossWorktreePath } from './worktree-cross.js'
+import { buildVerifyFailureDiagnosis } from './verify-diagnosis.js'
 
 // 测试命令最长执行时间；超时视为失败（防止 CLI 被挂起的测试卡死）
 // 单位统一（坑 active-pitfalls SILLYSPEC_TEST_TIMEOUT_MS 单位二义，2026-10-10 实证）：
@@ -327,8 +328,10 @@ export function runVerifyLintCheck({ cwd, specBase, timeoutMs } = {}) {
     }
   }
   const tally = envDowngraded ? null : recordVerifyLintTally({ specBase, result: { status, reason: finalReason } })
+  const failureFiles = status === 'failed' ? extractLintFailureFiles(output) : [] // 归属鉴定输入（全文口径，outputTail 有截断盲区）
+  const failureSignatures = status === 'failed' ? extractFailureSignatures({ kind: 'lint', output, exitCode, cwd }).signatures : []
 
-  return {
+  const result = {
     status,
     command,
     exitCode,
@@ -336,10 +339,20 @@ export function runVerifyLintCheck({ cwd, specBase, timeoutMs } = {}) {
     outputTail,
     reason: finalReason,
     tally, // { failedRuns, totalRuns } | null——观察期失败率，升级硬门的决策依据
-    failureFiles: status === 'failed' ? extractLintFailureFiles(output) : [], // 归属鉴定输入（全文口径，outputTail 有截断盲区）
+    failureFiles,
     // P0-4：全文口径结构化失败签名（基线对照/隔离输入集合差分用；不受 outputTail 截断影响）
-    failureSignatures: status === 'failed' ? extractFailureSignatures({ kind: 'lint', output, exitCode, cwd }).signatures : [],
+    failureSignatures,
   }
+  // 失败诊断（2026-12-30-verify-failure-diagnosis）：失败时由全量输出生成结构化诊断（成功不增字段）
+  if (status === 'failed') {
+    try {
+      result.diagnosis = buildVerifyFailureDiagnosis({
+        ranAt: new Date().toISOString(),
+        items: [{ name: 'lint', kind: 'lint', command, cwd, exitCode, durationMs, status, output, failureFiles }],
+      })
+    } catch { /* 诊断 best-effort，不影响门禁 */ }
+  }
+  return result
 }
 
 /**
@@ -443,7 +456,7 @@ export function runVerifyMetricsCheck({ cwd, specBase, timeoutMs, changeFiles } 
     }
   }
 
-  return {
+  const metricsResult = {
     status,
     command,
     exitCode,
@@ -451,6 +464,15 @@ export function runVerifyMetricsCheck({ cwd, specBase, timeoutMs, changeFiles } 
     outputTail,
     reason: finalReason,
   }
+  if (status === 'failed') {
+    try {
+      metricsResult.diagnosis = buildVerifyFailureDiagnosis({
+        ranAt: new Date().toISOString(),
+        items: [{ name: 'metrics', kind: 'metrics', command, cwd, exitCode, durationMs, status, output }],
+      })
+    } catch { /* 诊断 best-effort */ }
+  }
+  return metricsResult
 }
 
 /**
@@ -652,7 +674,7 @@ export function runVerifyMetricsRoutesCheck({ cwd, specBase, timeoutMs, changeFi
   const outputTail = failedGates.length > 0
     ? failedGates.map((g) => `── gate「${g.name}」──\n${g.outputTail || g.reason || ''}`).join('\n')
     : null
-  return {
+  const routesResult = {
     status,
     kind: 'routes',
     gates,
@@ -662,6 +684,18 @@ export function runVerifyMetricsRoutesCheck({ cwd, specBase, timeoutMs, changeFi
     outputTail,
     reason,
   }
+  if (status === 'failed') {
+    try {
+      routesResult.diagnosis = buildVerifyFailureDiagnosis({
+        ranAt: new Date().toISOString(),
+        items: failedGates.map((g) => ({
+          name: `routes:${g.name}`, kind: 'routes', command: g.command ?? null, cwd: g.cwd ?? null,
+          exitCode: g.exitCode ?? null, durationMs: g.durationMs ?? null, status: 'failed', output: g.outputTail || g.reason || '',
+        })),
+      })
+    } catch { /* 诊断 best-effort */ }
+  }
+  return routesResult
 }
 
 /**
@@ -2983,6 +3017,20 @@ function mergeResultStatus({ status, mainResult, crossResults, reason }) {
     parts.push(`── cross-repo ${cr.repoKey} (${cr.result.status}) ──\n${cr.result.outputTail || cr.result.reason || ''}`)
   }
   const mergedTail = parts.join('\n')
+  // 失败诊断（2026-12-30-verify-failure-diagnosis）：跨仓合并失败时汇总各失败单元（无全量输出时
+  // 用 outputTail 尽力提取；缺字段显式 null 由 buildVerifyFailureDiagnosis 统一处理）
+  let mergedDiagnosis = null
+  try {
+    const items = []
+    if (mainResult.status === 'failed') {
+      items.push({ name: 'main', kind: 'test', command: mainResult.command ?? null, exitCode: mainResult.exitCode ?? null, durationMs: mainResult.durationMs ?? null, status: 'failed', output: mainResult.outputTail || '' })
+    }
+    for (const cr of crossResults) {
+      if (cr.result.status !== 'failed') continue
+      items.push({ name: `cross-repo:${cr.repoKey}`, kind: 'test', command: cr.result.command ?? null, exitCode: cr.result.exitCode ?? null, durationMs: cr.result.durationMs ?? null, status: 'failed', output: cr.result.outputTail || '' })
+    }
+    if (items.length) mergedDiagnosis = buildVerifyFailureDiagnosis({ ranAt: new Date().toISOString(), items })
+  } catch { mergedDiagnosis = null }
   return {
     status,
     command: mainResult.command ? `${mainResult.command} + cross-repo[${crossResults.map(r => r.repoKey).join(',')}]` : `cross-repo[${crossResults.map(r => r.repoKey).join(',')}]`,
@@ -2996,6 +3044,7 @@ function mergeResultStatus({ status, mainResult, crossResults, reason }) {
     // 判账行集跨仓合并（坑 verify-test-reconcile-tail-blindspot）：mergedTail 截断不影响台账
     failureRemaining: [...(mainResult.failureRemaining || []), ...crossResults.flatMap(r => r.result.failureRemaining || [])],
     failureExempted: [...(mainResult.failureExempted || []), ...crossResults.flatMap(r => r.result.failureExempted || [])],
+    ...(mergedDiagnosis ? { diagnosis: mergedDiagnosis } : {}),
   }
 }
 
@@ -3172,6 +3221,17 @@ function runFullCommand({ yamlText, localYamlPath, cwd, specBase, changeName, fa
     exemptedCount: judged.exemptedCount,
     failureRemaining: judged.remainingLines,
     failureExempted: judged.exemptedLines,
+  }
+
+  // 失败诊断（2026-12-30-verify-failure-diagnosis）：失败时由全量输出生成结构化诊断（成功不增字段）
+  if (judged.status === 'failed') {
+    try {
+      result.diagnosis = buildVerifyFailureDiagnosis({
+        change: changeName ?? null,
+        ranAt: new Date().toISOString(),
+        items: [{ name: 'test', kind: 'test', command, cwd, exitCode, durationMs, status: 'failed', output }],
+      })
+    } catch { /* 诊断 best-effort，不影响门禁 */ }
   }
 
   writeRunResult({ specBase, changeName, result, extra: fallbackReason ? { fallback_reason: fallbackReason } : {} })
@@ -4091,6 +4151,27 @@ export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures
     modules: perModule.map(r => ({ name: r.name, status: r.status, reason: r.reason, durationMs: r.durationMs })),
   }
 
+  // 失败诊断（2026-12-30-verify-failure-diagnosis）：失败时由各模块全量输出生成结构化诊断
+  // （outputFull 内存态扫全量，不受 output_tail 截断；成功不增字段）
+  if (status === 'failed') {
+    try {
+      result.diagnosis = buildVerifyFailureDiagnosis({
+        change: changeName ?? null,
+        ranAt: new Date().toISOString(),
+        items: perModule.map(r => ({
+          name: r.name,
+          kind: 'test',
+          command: r.command ?? null,
+          cwd,
+          exitCode: r.exitCode ?? null,
+          durationMs: typeof r.durationMs === 'number' ? r.durationMs : null,
+          status: r.status,
+          output: r.outputFull || r.outputTail || '',
+        })),
+      })
+    } catch { /* 诊断 best-effort，不影响门禁 */ }
+  }
+
   writeRunResult({
     specBase,
     changeName,
@@ -4124,6 +4205,38 @@ export function runModuleSubset({ cwd, specBase, changeName, hits, knownFailures
  * section 参数（2026-10-29-open-metrics-gate task-02）：并入字段名与独立件 kind 的泛化
  * ——metrics 结果走同款落盘语义（section: 'metrics'），缺省 'lint' 零变化。
  */
+/**
+ * 分配 verify-runs 运行目录（2026-12-30-verify-failure-diagnosis）：同名秒级目录已存在时
+ * 追加 `-<n>` 后缀——两个会话同秒各写自己的 test-result.json 不互相覆盖。返回 `{ runDir, ts }`。
+ */
+function allocateVerifyRunDir(specBase, baseTs) {
+  const root = join(specBase, '.runtime', 'verify-runs')
+  mkdirSync(root, { recursive: true })
+  let ts = baseTs
+  let runDir = join(root, ts)
+  for (let n = 2; ; n++) {
+    try {
+      mkdirSync(runDir)
+      return { runDir, ts }
+    } catch (e) {
+      if (!e || e.code !== 'EEXIST' || n > 200) throw e
+      ts = `${baseTs}-${n}`
+      runDir = join(root, ts)
+    }
+  }
+}
+
+/** 诊断对象补 run_id / ran_at / resultPath（writeRunResult / persistLintResult 落盘时统一回填）。 */
+function fillDiagnosisMeta(diag, { runId = null, ranAt = null, resultPath = null } = {}) {
+  if (!diag || typeof diag !== 'object') return diag
+  if (!diag.run_id && runId) diag.run_id = runId
+  if (!diag.ran_at && ranAt) diag.ran_at = ranAt
+  for (const it of Array.isArray(diag.items) ? diag.items : []) {
+    if (!it.result_path && resultPath) it.result_path = resultPath
+  }
+  return diag
+}
+
 export function persistLintResult({ specBase, changeName, testResultPath, lint, section = 'lint' }) {
   if (!lint || (lint.status !== 'passed' && lint.status !== 'failed')) return null
   if (testResultPath && existsSync(testResultPath)) {
@@ -4132,6 +4245,7 @@ export function persistLintResult({ specBase, changeName, testResultPath, lint, 
       // 并入节自带 resultPath（收编评审 P3：调用方在 persistLintResult 返回后才给 lint.resultPath
       // 赋值——只变异对象不重写盘，并入节会永远缺 resultPath。这里预先补齐，调用方赋同值幂等）
       lint.resultPath = testResultPath
+      if (lint.diagnosis) fillDiagnosisMeta(lint.diagnosis, { runId: basename(dirname(testResultPath)), resultPath: testResultPath })
       j[section] = lint
       writeFileSync(testResultPath, JSON.stringify(j, null, 2) + '\n')
       return testResultPath
@@ -4139,10 +4253,11 @@ export function persistLintResult({ specBase, changeName, testResultPath, lint, 
   }
   const holder = { resultPath: null }
   try {
-    const ts = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, '')
-    const runDir = join(specBase, '.runtime', 'verify-runs', ts)
-    mkdirSync(runDir, { recursive: true })
+    const baseTs = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, '')
+    const { runDir, ts } = allocateVerifyRunDir(specBase, baseTs)
     holder.resultPath = join(runDir, 'test-result.json')
+    const ranAt = new Date().toISOString()
+    if (lint.diagnosis) fillDiagnosisMeta(lint.diagnosis, { runId: ts, ranAt, resultPath: holder.resultPath })
     writeFileSync(holder.resultPath, JSON.stringify({
       change: changeName || null,
       kind: section,
@@ -4155,7 +4270,9 @@ export function persistLintResult({ specBase, changeName, testResultPath, lint, 
       // gates 透传（2026-10-29-metrics-routes task-01）：路由门独立件带逐 gate 明细；
       // 单命令/lint 无该数组零影响（additive）。
       ...(Array.isArray(lint.gates) ? { gates: lint.gates } : {}),
-      ran_at: new Date().toISOString(),
+      // 结构化失败诊断（2026-12-30-verify-failure-diagnosis）：仅失败时在场（additive）。
+      ...(lint.diagnosis ? { diagnosis: lint.diagnosis } : {}),
+      ran_at: ranAt,
     }, null, 2) + '\n')
     return holder.resultPath
   } catch (e) {
@@ -4190,10 +4307,13 @@ export function appendReuseDecision({ specBase, changeName, decision }) {
  */
 export function writeRunResult({ specBase, changeName, result, extra = {} }) {
   try {
-    const ts = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, '')
-    const runDir = join(specBase, '.runtime', 'verify-runs', ts)
-    mkdirSync(runDir, { recursive: true })
+    const baseTs = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, '')
+    const { runDir, ts } = allocateVerifyRunDir(specBase, baseTs)
     const resultPath = join(runDir, 'test-result.json')
+    const ranAt = new Date().toISOString()
+    // 诊断元数据回填（2026-12-30-verify-failure-diagnosis）：run_id=目录名（本次运行标识），
+    // result_path 指向本文件；失败诊断仅失败时存在（additive）。
+    if (result.diagnosis) fillDiagnosisMeta(result.diagnosis, { runId: ts, ranAt, resultPath })
     writeFileSync(resultPath, JSON.stringify({
       change: changeName,
       command: result.command,
@@ -4206,8 +4326,10 @@ export function writeRunResult({ specBase, changeName, result, extra = {} }) {
       // 不再需要全量复跑。空集不落键（成功/跳过运行不添噪声）。
       ...(result.failureRemaining && result.failureRemaining.length ? { failure_remaining: capFailureLedger(result.failureRemaining) } : {}),
       ...(result.failureExempted && result.failureExempted.length ? { failure_exempted: capFailureLedger(result.failureExempted) } : {}),
+      // 结构化失败诊断（2026-12-30-verify-failure-diagnosis）：仅失败时在场（additive）。
+      ...(result.diagnosis ? { diagnosis: result.diagnosis } : {}),
       reason: result.reason,
-      ran_at: new Date().toISOString(),
+      ran_at: ranAt,
       ...extra,
     }, null, 2) + '\n')
     result.resultPath = resultPath

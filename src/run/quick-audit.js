@@ -924,6 +924,15 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
             if (r && typeof r.resultPath === 'string' && r.resultPath.startsWith(gateSpecBase)) {
               r.resultPath = specBase + r.resultPath.slice(gateSpecBase.length)
             }
+            // 诊断内证据路径同源重映射（2026-12-30-verify-failure-diagnosis）：快照内写下的
+            // diagnosis.items[].result_path 清理后恒死链——随 resultPath 一并改写为主仓路径。
+            if (r && r.diagnosis && Array.isArray(r.diagnosis.items)) {
+              for (const it of r.diagnosis.items) {
+                if (it && typeof it.result_path === 'string' && it.result_path.startsWith(gateSpecBase)) {
+                  it.result_path = specBase + it.result_path.slice(gateSpecBase.length)
+                }
+              }
+            }
           }
         }
       } catch { /* 回拷 best-effort，不连坐门禁结论 */ }
@@ -1054,6 +1063,8 @@ export function verifyPlanRunnerAdapter({ cwd, specBase, changedFiles = [], decl
       ...(rec.attributionVerdict ? { attributionVerdict: rec.attributionVerdict } : {}),
       durationMs: typeof rec.durationMs === 'number' ? rec.durationMs : 0,
       ...(rec.resultPath ? { logPath: rec.resultPath } : {}),
+      // 失败诊断透传（2026-12-30-verify-failure-diagnosis）：gate 实测结果已携带结构化诊断
+      ...(rec.diagnosis ? { diagnosis: rec.diagnosis } : {}),
     };
   }
   /**

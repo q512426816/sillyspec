@@ -69,7 +69,7 @@ const SUBSTEPS = ['artifacts', 'ledger', 'patch', 'review', 'probes', 'distill',
 async function emitFlowBlock(opts) {
   try {
     const { block } = await import('./cli-result.js')
-    await block({ command: opts.command || 'flow done', change: opts.change, stage: 'flow', task: opts.task || null, reasonCode: opts.reasonCode, reason: opts.reason || '', missing: opts.missing || [], requiresUser: opts.requiresUser ?? null, cwd: opts.cwd }, { json: Boolean(opts.json) })
+    await block({ command: opts.command || 'flow done', change: opts.change, stage: 'flow', task: opts.task || null, reasonCode: opts.reasonCode, reason: opts.reason || '', missing: opts.missing || [], requiresUser: opts.requiresUser ?? null, extra: opts.extra || null, cwd: opts.cwd }, { json: Boolean(opts.json) })
   } catch { /* 结构化尾块失败不影响既有阻断输出与退出码 */ }
 }
 
@@ -2342,8 +2342,9 @@ async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
   return { ok: true, tasksMd }
 }
 
-export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null, skipApply = false, redispatchReview = false, cancelReview = false }) {
+export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null, skipApply = false, redispatchReview = false, cancelReview = false, json = false }) {
   const changeDir = join(specBase, 'changes', change)
+  const _doneJson = json === true
   const st = readFlowState(changeDir)
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
   // 2026-12-30-fr-rot-summary-and-close-timing FR-03：本地收口分段计时 trace（单调时钟；fail-open）。
@@ -3117,6 +3118,77 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     console.error(`❌ flow done 中断于子步「${failed}」。已完成：${doneList.length ? doneList.join('、') : '（无）'}；待办：${remainingSubstepsAtFail({ snapshotSubsteps: st.substeps, doneList, failed }).join('、') || '（无）'}`)
     console.error('   重入：修复后重跑同一条命令——已完成子步幂等跳过，从断点续（半态可重入不可假绿：归档子步未完成前 change 仍 active）')
   }
+  // ── 验证失败诊断（2026-12-30-verify-failure-diagnosis）：首次失败输出即含失败项/用例/位置/错误/证据/
+  //    复现/恢复；flow-state 写 verify_failure 摘要供 next / flow status / --json 只读同源消费。
+  const _pickVerifyDiagnosis = ({ evidenceList = [], gateObj = null } = {}) => {
+    const diags = []
+    const seen = new Set()
+    const addDiag = (d) => { if (d && typeof d === 'object' && !seen.has(d)) { seen.add(d); diags.push(d) } }
+    for (const e of Array.isArray(evidenceList) ? evidenceList : []) addDiag(e && e.diagnosis)
+    if (gateObj && typeof gateObj === 'object') {
+      for (const k of ['test', 'lint', 'metrics', 'metricsRoutes']) {
+        const r = gateObj[k]
+        if (r && r.status === 'failed') addDiag(r.diagnosis)
+      }
+    }
+    if (diags.length === 0) return null
+    let diag
+    if (diags.length === 1) diag = diags[0]
+    else {
+      const items = diags.flatMap((d) => (Array.isArray(d.items) ? d.items : []))
+      const passed = diags.flatMap((d) => (Array.isArray(d.passed_items) ? d.passed_items : []))
+      const first = diags[0]
+      diag = {
+        schema: typeof first.schema === 'number' ? first.schema : 1,
+        change: first.change ?? change ?? null,
+        run_id: diags.find((d) => d.run_id)?.run_id ?? null,
+        ran_at: diags.find((d) => d.ran_at)?.ran_at ?? null,
+        summary: `${items.map((i) => i.name).join('+')} 失败（${items.reduce((n, i) => n + (i.failures_total || 0), 0)} 失败）`.slice(0,400),
+        items,
+        passed_items: passed,
+        attribution: first.attribution || { verdict: 'unknown', confidence: 'unknown', evidence: [] },
+      }
+    }
+    // 已通过项补齐（2026-12-30-verify-failure-diagnosis）：单角色 diagnosis 只含自身通过项——
+    // 从同轮 evidence / gate 结果补上其余通过角色（如 test 失败时 lint 已通过），不改原对象。
+    try {
+      const passed = Array.isArray(diag.passed_items) ? [...diag.passed_items] : []
+      const seenNames = new Set(passed.map((p) => p && p.name))
+      const addPassed = (name, command) => { if (name && !seenNames.has(name)) { seenNames.add(name); passed.push({ name, command: command ?? null }) } }
+      for (const e of Array.isArray(evidenceList) ? evidenceList : []) {
+        if (e && e.status === 'executed' && e.exitCode === 0) addPassed(e.name, e.command)
+      }
+      if (gateObj && typeof gateObj === 'object') {
+        for (const k of ['test', 'lint', 'metrics', 'metricsRoutes']) {
+          const r = gateObj[k]
+          if (r && (r.status === 'passed' || r.status === 'executed') && (r.exitCode == null || r.exitCode === 0)) addPassed(k, r.command)
+        }
+      }
+      if (passed.length !== (Array.isArray(diag.passed_items) ? diag.passed_items.length : 0)) {
+        diag = { ...diag, passed_items: passed }
+      }
+    } catch { /* 通过项补齐 best-effort */ }
+    return diag
+  }
+  const _reasonCodeFor = (names = []) => (names.includes('lint') && !names.includes('test')) ? 'verify_lint_failed' : 'verify_test_failed'
+  const reportVerifyFailure = async ({ evidenceList = [], gateObj = null, reasonCode = 'verify_test_failed', reason = '', missing = [] } = {}) => {
+    let summary = null
+    try {
+      const { formatVerifyFailureLines, summarizeVerifyFailure } = await import('./verify-diagnosis.js')
+      const diag = _pickVerifyDiagnosis({ evidenceList, gateObj })
+      if (diag) {
+        for (const line of formatVerifyFailureLines(diag, { change, resumeCommand: `sillyspec flow done --change ${change}` })) console.error(line)
+        summary = summarizeVerifyFailure(diag)
+        if (summary) {
+          try { writeFlowState(changeDir, { verify_failure: summary }) } catch { /* 摘要落盘 best-effort */ }
+        }
+      }
+    } catch { /* 诊断渲染失败不影响阻断与退出码 */ }
+    try {
+      await emitFlowBlock({ change, reasonCode, reason: String(reason || '').slice(0, 300), missing, json: _doneJson, extra: summary ? { verify_failure: summary } : null, cwd })
+    } catch { /* 尾块失败不影响既有阻断输出 */ }
+    return summary
+  }
 
   // ⓪ 交付边界独立只读复核（task-05 / FR-01 / D-003@v1）：每次 flow done 必执行——前置于 substeps.artifacts==='done'
   //    判定，不受断点续跑 / v1 非 v2 轨 / --autopilot 绕过。普通单目标零文件直接跳过；存在提案/账本时核对：
@@ -3480,6 +3552,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _failedRequired = _evidence.filter((e) => e.required === true && e.status !== 'executed')
       if (_failedRequired.length > 0) {
         console.error(`❌ micro 验证失败（显式验证项非零 / 不可执行）——阻断收口：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`)
+        await reportVerifyFailure({
+          evidenceList: _failedRequired, gateObj: _gate,
+          reasonCode: _reasonCodeFor(_failedRequired.map((e) => e.name)),
+          reason: `micro 显式验证项失败：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`,
+          missing: _failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`),
+        })
         reportMidFail('ledger')
         process.exit(1)
       }
@@ -3493,6 +3571,12 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           _failedNames.push(`门禁 FAIL：${_gf}`)
         }
         console.error(`❌ micro 验证失败（统一验证计划非全绿——任一验证项失败即阻断收口）：${_failedNames.join('、')}`)
+        await reportVerifyFailure({
+          evidenceList: _evidence, gateObj: _gate,
+          reasonCode: _reasonCodeFor([..._failedAny.map((e) => e.name), ...((_gate && Array.isArray(_gate.failed)) ? _gate.failed : [])]),
+          reason: `micro 统一验证计划非全绿：${_failedNames.join('、')}`,
+          missing: _failedNames,
+        })
         reportMidFail('ledger')
         process.exit(1)
       }
@@ -3515,6 +3599,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       writeFlowState(changeDir, {
         verify_plan: _verifyPlanRec,
         gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}${_gate && _gate.attribution ? `｜归属 ${_gate.attribution.verdict}` : ''}`,
+        verify_failure: null,
       })
       mark('ledger')
       const _tick = autoTickAfterGate({ changeName: change, cwd, specBase, runtimeRoot })
@@ -3933,6 +4018,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           if (l.resultPath) console.error(`   lint 结果文件：${l.resultPath}`)
         }
       } catch { /* lint 件套 best-effort */ }
+      // 诊断渲染 + verify_failure 摘要 + 结构化尾块（2026-12-30-verify-failure-diagnosis）
+      await reportVerifyFailure({
+        gateObj: gate,
+        reasonCode: _reasonCodeFor([
+          ...(Array.isArray(gate.failed) ? gate.failed : []),
+          ...(gate.test && gate.test.status === 'failed' ? ['test'] : []),
+          ...(gate.lint && gate.lint.status === 'failed' ? ['lint'] : []),
+        ]),
+        reason: String(gate.reason || gate.message || '测试门 FAIL').slice(0, 300),
+        missing: Array.isArray(gate.failed) && gate.failed.length ? gate.failed.map((x) => `${x} 验证未通过`) : ['验证未通过'],
+      })
       // 失败触发升级（R7 切片四 / FR-10 / 护栏#4：不依赖 agent 主动）——剩余流程按厚档走
       writeFlowState(changeDir, { tier: 'thick', upgrade_reason: `verify 实测失败（${gate.reason || 'test fail'}）——失败自动升厚` })
       resetThinStageRowOnUpgrade(cwd, change, specBase)
@@ -3949,7 +4045,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       : '—'
     gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}`
     console.log(`🧾 实测面对账 — ${gateSummaryText}`)
-    try { writeFlowState(changeDir, { gate_summary: gateSummaryText }) } catch { /* 存档 best-effort */ }
+    try { writeFlowState(changeDir, { gate_summary: gateSummaryText, verify_failure: null }) } catch { /* 存档 best-effort */ }
     if (_verifyPlanRecord) {
       try { writeFlowState(changeDir, { verify_plan: _verifyPlanRecord }) } catch { /* 存档 best-effort */ }
     }
@@ -7169,6 +7265,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
           },
         } : {}),
         ...(st.legacy_fallback ? { legacyFallback: true } : {}),
+        // 最近一次验证失败摘要（2026-12-30-verify-failure-diagnosis）：只读 flow-state，不重跑验证
+        ...(st.verify_failure && typeof st.verify_failure === 'object' ? { verify_failure: st.verify_failure } : {}),
         // P0-4：最近一次验证归属摘要（只读 verify-runs 最近 attribution.json）
         ...(latestAttribution && latestAttribution.attribution ? {
           verify_attribution: {
@@ -7198,6 +7296,13 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       hasTasks ? `   任务勾选：${tasksChecked}/${tasksTotal}` : null,
       ...(heartbeat || []),
       ...phaseRulePointer,
+      ...(st.verify_failure && typeof st.verify_failure === 'object' ? [
+        `   🧪 最近验证失败：${st.verify_failure.summary || '（无摘要）'}`,
+        ...(st.verify_failure.result_path
+          ? [`      证据：${st.verify_failure.result_path}${st.verify_failure.run_id ? `（run ${st.verify_failure.run_id}${st.verify_failure.at ? `，${st.verify_failure.at}` : ''}）` : ''}${existsSync(st.verify_failure.result_path) ? '' : '（⚠️ 证据文件已清理/不可读——摘要来自 flow-state）'}`]
+          : []),
+        `      修复后重跑：sillyspec flow done --change ${change}（本查询只读，不重跑验证）`,
+      ] : []),
       ...(latestAttribution && latestAttribution.attribution ? [
         `   🔎 最近验证归属：${latestAttribution.attribution.verdict || '?'}（${latestAttribution.attribution.allowed === true ? '允许放行并留痕' : '阻断收口'}）${latestAttribution.attribution.reason ? ` — ${String(latestAttribution.attribution.reason).slice(0, 160)}` : ''}`,
         `      归属证据：${latestAttribution.path}`,
@@ -7230,7 +7335,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         const acceptance = acceptanceRaw != null && ['self', 'agent', 'skip'].includes(acceptanceRaw)
           ? acceptanceRaw
           : (acceptanceRaw != null ? acceptanceRaw : null) // 非法值交 cmdFlowDone 校验面报错
-        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), skipApply: hasFlag('--skip-apply'), redispatchReview: hasFlag('--redispatch-review'), cancelReview: hasFlag('--cancel-review'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope') })
+        return cmdFlowDone({ change, cwd, specBase, runtimeRootOpt, freezeDirty: hasFlag('--freeze-dirty'), acceptDirtyGap: hasFlag('--accept-dirty-gap'), acceptOrphanFace: hasFlag('--accept-orphan-face'), allowBatchTick: hasFlag('--allow-batch-tick'), acceptUnmapped: hasFlag('--accept-unmapped'), acceptEmptyFace: hasFlag('--accept-empty-face'), acceptContractDrift: hasFlag('--accept-contract-drift'), acceptance, evidence: getFlag('--evidence'), acceptRiskGap: getFlag('--accept-risk-gap'), skipApply: hasFlag('--skip-apply'), redispatchReview: hasFlag('--redispatch-review'), cancelReview: hasFlag('--cancel-review'), verifyCmds: getAllFlags('--verify'), namedChecks: getAllFlags('--check'), scopeSupplement: getFlag('--scope'), json: jsonGlobal || hasFlag('--json') })
   }
   if (sub === 'amend-draft') {
     // 机器稿唯一留痕修改通道（R7 切片三 / FR-08）：重锚哈希 + ledger amendment 审计；

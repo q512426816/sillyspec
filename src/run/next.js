@@ -635,6 +635,19 @@ function inferChange(changeDir, name, specBase) {
     const ph = resolveFlowPhase(_stForPhase, facts)
     const approved = (st?.spec_approved === true || st?.autopilot === true) && (!validity || validity.current.valid)
     const allChecked = t.total > 0 && t.checked >= t.total
+    // 最近一次验证失败摘要（2026-12-30-verify-failure-diagnosis）：只读 flow-state；存在时
+    // state 指出失败摘要、next 指向修复后重跑 flow done（不改相位判定与 apply 语义）。
+    const _vf = (st && st.verify_failure && typeof st.verify_failure === 'object') ? st.verify_failure : null
+    if (_vf) {
+      const _vfSummary = String(_vf.summary || '最近一次验证失败').replace(/\s+/g, ' ').slice(0, 200)
+      const _vfResult = typeof _vf.result_path === 'string' && _vf.result_path ? _vf.result_path : null
+      return {
+        state: `${name}：轻量变更验证失败——${_vfSummary}`,
+        next: `修复后重跑 sillyspec flow done --change ${name}（只读查看：sillyspec flow status --change ${name}；不重跑验证）`,
+        evidence: [ev('flow-state.yaml'), ...(_vfResult ? [_vfResult] : [])],
+        nextCommand: { argv: ['flow', 'done', '--change', name] },
+      }
+    }
     if (ph.key === 'archive' || (allChecked && approved)) {
       return {
         state: `${name}：轻量变更 ${ph.label}${allChecked ? `（task ${t.checked}/${t.total}）` : ''}`,
