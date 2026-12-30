@@ -81,7 +81,7 @@ export const REASON_CODES = Object.freeze({
   escalated_full: { family: 'escalation', exit: 1, status: S.NEEDS_USER, trigger: '轻量升厚（恢复全量仪式含评审）' },
   // ── interaction_：等待与指针
   user_decision_required: { family: 'interaction', exit: 1, status: S.PAUSED, trigger: '--wait 挂起等待用户决策' },
-  confirm_evidence_missing: { family: 'interaction', exit: 1, status: S.NEEDS_USER, trigger: '裁决类专属确认缺少真实用户回复证据（非 TTY 且无平台凭证——拒绝消费零写入保持等待，D-024@v1）' },
+  confirm_evidence_missing: { family: 'interaction', exit: 1, status: S.NEEDS_USER, trigger: '裁决类专属确认缺少真实用户回复证据（非 TTY 且无平台签发的裁决回执——拒绝消费零写入保持等待，D-024@v2）' },
   pointer_unreachable: { family: 'interaction', exit: 1, status: S.FAILED, trigger: '指针不可达（PointerUnreachableError）' },
   // ── internal_：工具自身
   internal_error: { family: 'internal', exit: 2, status: S.FAILED, trigger: '内部异常兜底', reuse: true },

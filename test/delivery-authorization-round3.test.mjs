@@ -16,6 +16,7 @@ const db = await load('src/delivery-boundary.js')
 const { computeManifestDigest, validateDeliveryStructure } = await load('src/delivery-canonical.js')
 const { ensureDeliveryPendingQuestion, consumeDeliveryAnswer, deliveryControlledOptions, checkBrainstormDeliveryUnresolved } = await load('src/run/complete.js')
 const consumeWithTty = (o) => consumeDeliveryAnswer({ ...o, isTTY: true })
+import { installConfirmPubkey, buildDecisionArg } from './_confirm-receipt-helper.mjs'
 // round3 测裁决解析与 B/C 交接：证据门以 isTTY 注入放行；无证据拒绝/凭证校验归 test/confirm-evidence.test.mjs
 const { validateDeliveryBoundarySync, runValidators } = await load('src/stage-contract.js')
 const { runBoundaryStageGate } = await load('src/run/gates.js')
@@ -157,18 +158,16 @@ test('R3-2. P0-1 生产消费路径：恶意回答不写 approved 证据、不�
       const tok = deliveryControlledOptions(readLedger({ changeDir: R.changeDir }).pendingQuestion)[0]
       const rBad = await run(R.cwd, ['--continue', '--answer', `不批准 ${tok}`, '--change', R.cn])
       assert.notEqual(rBad.status, 0, '路径③：引用 token 的否定回答被拦')
-      // D-024：CLI 子进程 stdin 非 TTY——按平台通路写一次性确认凭证（daemon 签发形态）后合法消费放行，顺带验证 grant 端到端
+      // D-024@v2（final6）：CLI 子进程 stdin 非 TTY——合法消费须平台签发的 Ed25519 裁决回执
+      // （--decision-receipt；公钥 local.yaml platform.confirm_pubkey）；测试侧临时 keypair 验签链端到端
       const pqPre = readLedger({ changeDir: R.changeDir }).pendingQuestion
-      const gdir = join(R.cwd, '.sillyspec', '.runtime', 'confirm-grants'); mkdirSync(gdir, { recursive: true })
-      writeFileSync(join(gdir, `dq`), '') // 占位防目录断言误判
-      rmSync(join(gdir, 'dq'), { force: true })
-      writeFileSync(join(gdir, `${pqPre.questionId}-r${pqPre.revision}.json`), JSON.stringify({ questionId: pqPre.questionId, revision: pqPre.revision, digest: pqPre.digest, grantedAt: new Date(Date.parse(pqPre.createdAt) + 1000).toISOString(), match: tok }), 'utf8')
-      const rOk = await run(R.cwd, ['--continue', '--answer', '确认拆分', '--change', R.cn])
+      installConfirmPubkey(R.specBase)
+      const decisionArg = buildDecisionArg(pqPre, { answer: '确认拆分', decisionId: 'did-r3-2' })
+      const rOk = await run(R.cwd, ['--continue', '--answer', '确认拆分', '--decision-receipt', decisionArg, '--change', R.cn])
       assert.equal(rOk.status, 0, `路径③：合法完整确认「确认拆分」放行：${rOk.combined.slice(-300)}`)
       const L = readLedger({ changeDir: R.changeDir }); assert.equal(L.baseline.revision, 1); assert.equal(L.pendingQuestion, null)
-      assert.equal(L.decisions[0].confirmedVia, 'platform-user-message', 'approved 决策诚实记录凭证来源')
-      assert.equal(existsSync(join(R.cwd, '.sillyspec', '.runtime', 'confirm-grants', `${pqPre.questionId}-r${pqPre.revision}.json`)), false, 'grant 消费即焚（一次性）')
-      assert.equal(existsSync(join(R.cwd, '.sillyspec', '.runtime', 'confirm-pending', `${pqPre.questionId}-r${pqPre.revision}.json`)), false, '待答清单随消费清理')
+      assert.equal(L.decisions[0].confirmedVia, 'platform-receipt', 'approved 决策诚实记录证据来源（平台回执）')
+      assert.equal(existsSync(join(R.cwd, '.sillyspec', '.runtime', 'confirm-consumed', 'did-r3-2.json')), true, 'decisionId 消费留痕（防重放）')
       // C（master-manifest）落地后真实 CLI 子进程可见三契约：合法确认 → submitted_to_master + C 真实回执（approvalRef 只来自 C）；
       // 无 C 诚实降级（pending_c_apply）形态由 moduleUrl 隔离用例覆盖（2026-12-14-master-lifecycle 落地后校准）
       assert.ok(['pending_c_apply', 'submitted_to_master'].includes(L.handoff.status), `handoff 状态：${L.handoff.status}`)

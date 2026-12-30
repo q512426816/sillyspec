@@ -585,6 +585,18 @@ export class SyncManager {
     // YAML 值加引号：token/url 含 # : 或首尾空白时裸写会破坏段结构或注入额外键（shpsync_ token
     // 当前不含这些字符，防御性包裹零成本；parseSimpleYaml 读侧剥引号兼容）
     const yamlStr = (v) => JSON.stringify(String(v));
+    // D-024@v2（final6）：拉取平台确认回执验签公钥（Ed25519 raw 32B base64）写入
+    // platform.confirm_pubkey——CLI 消费 --decision-receipt 时验签用（见 confirm-evidence.js）。
+    // 旧 backend 无该端点 / 失败 → 不写（不阻断 connect；无公钥时置回执消费会因 pubkey_missing 拒绝）。
+    let confirmPubkey = null;
+    try {
+      const pkResp = await fetchJson(`${normalizedUrl}/api/platform-sync/confirm-public-key`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (pkResp && typeof pkResp.public_key === 'string' && pkResp.public_key) {
+        confirmPubkey = pkResp.public_key;
+      }
+    } catch { /* 降级 */ }
     const platformEntries = [
       `  url: ${yamlStr(normalizedUrl)}`,
       `  token: ${yamlStr(effectiveToken)}`,
@@ -592,6 +604,9 @@ export class SyncManager {
     ];
     if (resolvedUser) {
       platformEntries.push(`  user: ${yamlStr(resolvedUser)}`);
+    }
+    if (confirmPubkey) {
+      platformEntries.push(`  confirm_pubkey: ${yamlStr(confirmPubkey)}`);
     }
     let text = readLocalYamlRaw(this.cwd);
     text = replaceTopLevelSection(text, 'platform', platformEntries.join('\n'));

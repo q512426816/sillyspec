@@ -485,7 +485,7 @@ docs check 的 ratchet 门：**欠账只许减少不许增加**。挂进 pre-pus
 | `escalated_v3` | 1 | needs_user | micro 升档 v3（补 design 四节后重新 approve） |
 | `escalated_full` | 1 | needs_user | 轻量升厚（恢复全量仪式含评审） |
 | `user_decision_required` | 1 | paused | --wait 挂起等待用户决策 |
-| `confirm_evidence_missing` | 1 | needs_user | 裁决类专属确认缺少真实用户回复证据（非 TTY 且无平台凭证——拒绝消费零写入保持等待，D-024@v1） |
+| `confirm_evidence_missing` | 1 | needs_user | 裁决类专属确认缺少真实用户回复证据（非 TTY 且无平台签发的裁决回执——拒绝消费零写入保持等待，D-024@v2） |
 | `pointer_unreachable` | 1 | failed | 指针不可达（PointerUnreachableError） |
 | `internal_error` | 2 | failed | 复用 DIAGNOSTIC 同名码；内部异常兜底 |
 | `module_load_failed` | 2 | failed | 模块加载失败（classifyFatalError） |

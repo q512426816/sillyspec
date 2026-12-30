@@ -1,4 +1,4 @@
-<!-- SillySpec v4.0.3 — CLAUDE.md 指针：内容统一维护在 AGENTS.md（@ 导入），可自由编辑 -->
+<!-- SillySpec v4.0.4 — CLAUDE.md 指针：内容统一维护在 AGENTS.md（@ 导入），可自由编辑 -->
 
 @AGENTS.md
 

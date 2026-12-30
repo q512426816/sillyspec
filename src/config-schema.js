@@ -149,6 +149,7 @@ export const LOCAL_YAML_SCHEMA = {
         { path: 'platform.token', type: 'string', required: true, secret: true, status: 'live', readers: ['SyncManager._getPlatform (src/sync.js)'], desc: '平台认证 token（Bearer）。', example: '<your-platform-token>' },
         { path: 'platform.user', type: 'string', optional: true, status: 'live', readers: ['resolvePlatformUser / SyncManager.connect (src/sync.js)'], desc: '推送者身份；缺则回退 git user.name / env。推送时进 X-SillySpec-User header。', example: 'alice' },
         { path: 'platform.last_connected', type: 'string', optional: true, status: 'live', readers: ['SyncManager.connect (src/sync.js)'], desc: 'connect 成功时间戳（ISO），自动写，勿手填。', example: '2026-08-11T00:00:00.000Z' },
+        { path: 'platform.confirm_pubkey', type: 'string', optional: true, status: 'live', readers: ['readConfirmPubkey (src/confirm-evidence.js)'], desc: '平台裁决回执验签公钥（Ed25519 raw 32B base64）——交付边界专属确认的 --decision-receipt 验签用；sillyspec platform connect 自动拉取写入（GET /api/platform-sync/confirm-public-key）。', example: '<base64-ed25519-pubkey>' },
       ],
     },
     {

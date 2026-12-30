@@ -57,6 +57,7 @@ const VALUE_FLAGS = new Set([
   '--inherit-from', // wait 继承盖章锚点 <D-xxx@vN>（吃值；2026-09-18-preflight-slimming task-03 / D-003@v2：仅 --wait 场景合法，--wait 分发点校验消费）
   '--step', // --done --step <名|序号> 意图断言（吃值；:340 消费。漏登记死路同 --wait-interactive 前例：burst 说明书出示该形态却被未知参数 exit(2) 拦死，2026-09-23 执行会话实证）
   '--answers', // --continue --answers k1=v1,k2=v2 批量回填多个 waiting 步骤（吃值；2026-10-21-protocol-tax task-04/FR-04：仅 --continue 场景合法，complete.js continueStep 消费）
+  '--decision-receipt', // D-024@v2（final6）：平台签发的 Ed25519 裁决回执（吃值；仅 --continue 场景合法，交付边界专属确认消费的真实用户回复证据）
 ])
 
 /**
@@ -476,6 +477,13 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     console.error(`   用法: sillyspec run ${stageName} --continue --answers "1=答案A,3=答案B"`)
     process.exit(2) // 用法错 → exit 2
   }
+  // D-024@v2（final6）：平台签发的可验证裁决回执（Ed25519），由本地 Daemon 核验后原样转交——
+  // 交付边界专属确认（approve/reject）消费时的真实用户回复证据（取代 D-024@v1 的本地 grant 文件通道）。
+  const decisionReceipt = getFlagValue('--decision-receipt')
+  if (decisionReceipt !== null && !isContinue && !isDone) {
+    console.error('❌ --decision-receipt 仅在 --continue 场景合法（平台裁决回执随 --continue --answer 消费）')
+    process.exit(2) // 用法错 → exit 2
+  }
   const resolvedSpecDir = specDir || getFlagValue('--spec-dir') || getFlagValue('--spec-root')
   const platformOpts = {
     specRoot: resolvedSpecDir ? resolve(resolvedSpecDir) : null,
@@ -809,6 +817,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     '--inherit-from', // wait 继承盖章 <D-xxx@vN>（2026-09-18-preflight-slimming task-03：仅 --wait 场景合法，hasDecisionId 校验+盖章在 --wait 分发点/complete 层）
     '--step', // --done 意图断言 <名|序号>（吃值，VALUE_FLAGS 同步登记；:340 消费——漏登记则说明书出示的 --done --step 形态进命令即被未知参数拦死，2026-09-23 执行会话实证）
     '--answers', // --continue 批量回填 k1=v1,k2=v2（吃值，VALUE_FLAGS 同步登记；2026-10-21-protocol-tax task-04：仅 --continue 场景合法，continueStep 消费）
+    '--decision-receipt', // D-024@v2（final6）：平台签发的 Ed25519 裁决回执（吃值，VALUE_FLAGS 同步登记；仅 --continue 场景合法，交付边界专属确认消费的真实用户回复证据）
     '--upgrade-thick', // 轻量→完整升档用户同意门（2026-09-25-thin-upgrade-consent：布尔 flag，混跑回退写侧 :1362 消费——无 flag 拒跑，带 flag 落 legacy_fallback+同意时点留痕）
     '--same-session', // R17 实验实证死路清偿（cli-protocol-trust）：STAGE_WALL 报错指引「加 --same-session 重跑」（stage.js 硬墙文案），消费在 runStage 逃生口——此前漏登记，照指引重跑即被本白名单 exit 2（指引指向死路的自我矛盾）
     '--force', // 同族第二实例（静态扫描新发现）：quick --cancel 强清消费点与报错指引（可用 --force）在场但未登记——同死路；一致性钉 test/flag-contract.test.mjs 守护整类
@@ -1961,7 +1970,7 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
 
   // --continue: 从 waiting 恢复
   if (isContinue) {
-    return await continueStep(pm, progress, stageName, cwd, continueAnswer, { changeName: effectiveChange, nonInteractive: isNonInteractive && !isInteractive, platformOpts, fromStep: fromStepValue, answersSpec: continueAnswers })
+    return await continueStep(pm, progress, stageName, cwd, continueAnswer, { changeName: effectiveChange, nonInteractive: isNonInteractive && !isInteractive, platformOpts, fromStep: fromStepValue, answersSpec: continueAnswers, decisionReceipt })
   }
 
   // --done
@@ -1992,9 +2001,9 @@ export async function runCommand(args, cwd, specDir = null, opts = {}) {
     // burst 分发门（2026-09-22-stage-burst-fold D-003@v2/FR-06）：白名单主阶段 + readStageBurst
     // 开启 → completeStepBurst 循环收口（completeStep 本体零改动，守卫逐轮生效）；options 原样透传。
     if (STAGE_BURST_STAGES.includes(stageName) && await readStageBurst(cwd)) {
-      return await completeStepBurst(pm, progress, stageName, cwd, outputText, inputText, { confirm: isConfirm, changeName: effectiveChange, nonInteractive: isNonInteractive && !isInteractive, platformOpts, doneAnswer, isForceBaseline, isAllowNew, isAllowDelete, isNoDocs, isSkipApply, sessionFlag: getFlagValue('--session'), quickFiles, stepAssert: stepAssertValue })
+      return await completeStepBurst(pm, progress, stageName, cwd, outputText, inputText, { confirm: isConfirm, changeName: effectiveChange, nonInteractive: isNonInteractive && !isInteractive, platformOpts, doneAnswer, isForceBaseline, isAllowNew, isAllowDelete, isNoDocs, isSkipApply, sessionFlag: getFlagValue('--session'), quickFiles, stepAssert: stepAssertValue, decisionReceipt })
     }
-    return await completeStep(pm, progress, stageName, cwd, outputText, inputText, { confirm: isConfirm, changeName: effectiveChange, nonInteractive: isNonInteractive && !isInteractive, platformOpts, doneAnswer, isForceBaseline, isAllowNew, isAllowDelete, isNoDocs, isSkipApply, sessionFlag: getFlagValue('--session'), quickFiles, stepAssert: stepAssertValue })
+    return await completeStep(pm, progress, stageName, cwd, outputText, inputText, { confirm: isConfirm, changeName: effectiveChange, nonInteractive: isNonInteractive && !isInteractive, platformOpts, doneAnswer, isForceBaseline, isAllowNew, isAllowDelete, isNoDocs, isSkipApply, sessionFlag: getFlagValue('--session'), quickFiles, stepAssert: stepAssertValue, decisionReceipt })
   }
 
   // 默认：输出当前步骤

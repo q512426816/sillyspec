@@ -811,6 +811,25 @@ export class ProgressManager {
         wait_round: r.wait_round ?? null,
         max_wait_rounds: r.max_wait_rounds ?? null,
       }));
+      // 2026-12-29-minimum-sufficient-routing final6（D-027@v1）：交付边界专属确认的 waiting 步骤
+      // 附带 wait_confirm（questionId/kind/revision/digest，旁读 delivery-boundary.json 的
+      // pendingQuestion，绑定 stageName/stepName 一致）——平台据它把 dialog 渲染为结构化确认卡片
+      // 并让 daemon 本地核验（禁止靠 waitOptions 里的机器 token 字串猜）。旁读 fail-soft。
+      try {
+        const _bpPath = join(this._changePath(cwd, changeName), 'delivery-boundary.json');
+        if (existsSync(_bpPath)) {
+          const _led = JSON.parse(readFileSync(_bpPath, 'utf8'));
+          const _pq = _led && _led.pendingQuestion;
+          if (_pq && typeof _pq.questionId === 'string' && Number.isInteger(_pq.revision) && typeof _pq.digest === 'string'
+            && typeof _pq.stageName === 'string' && typeof _pq.stepName === 'string') {
+            for (const s of stepJson) {
+              if (s.status === 'waiting' && s.stage === _pq.stageName && s.name === _pq.stepName) {
+                s.wait_confirm = { questionId: _pq.questionId, kind: _pq.kind, revision: _pq.revision, digest: _pq.digest };
+              }
+            }
+          }
+        }
+      } catch { /* 旁读 fail-soft：不阻断同步上行 */ }
     }
 
     // 5. batch_progress（无行则空数组，import 侧幂等）

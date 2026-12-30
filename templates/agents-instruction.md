@@ -89,7 +89,7 @@ sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文�
 
 ## 问询与恢复
 
-- **真实确认纪律（D-022@v1）**：升档确认、MASTER 拆分/方案批准、规格批准等「需用户确认」的节点，唯一有效依据是**用户真实回复**；执行侧无交互工具（如无人值守 -p 会话）时，把待确认事项输出给用户并结束本轮等待回复——禁止代答、禁止 `--self-approved` 冒充用户确认、禁止 `flow approve --by <他人名>`（CLI 已拒绝 --by；`--user-confirmed` 落盘 `confirmed_via: cli-flag` 如实标注 CLI 旗标不证明用户确认）。**交付边界专属确认（approve/reject 拆分或修订）CLI 硬门（D-024@v1）**：受控 token 只是答案形态，不证明回答来自真实用户——非 TTY 且无平台确认凭证时消费被拒绝（零写入、待确认问题保留）；用户回复后由平台 daemon 签发一次性凭证（`.sillyspec/.runtime/confirm-grants/`）方可消费。禁止以需求原文推断、复读受控 token、sleep 后重试等方式代答。符合 Micro 条件的正常路径零审批不变。
+- **真实确认纪律（D-022@v1）**：升档确认、MASTER 拆分/方案批准、规格批准等「需用户确认」的节点，唯一有效依据是**用户真实回复**；执行侧无交互工具（如无人值守 -p 会话）时，把待确认事项输出给用户并结束本轮等待回复——禁止代答、禁止 `--self-approved` 冒充用户确认、禁止 `flow approve --by <他人名>`（CLI 已拒绝 --by；`--user-confirmed` 落盘 `confirmed_via: cli-flag` 如实标注 CLI 旗标不证明用户确认）。**交付边界专属确认（approve/reject 拆分或修订）CLI 硬门（D-024@v2）**：受控 token 只是答案形态，不证明回答来自真实用户——非 TTY 且无平台签发的裁决回执时消费被拒绝（零写入、待确认问题保留）；平台在结构化确认卡片上用户明确选择后签发 Ed25519 裁决回执 → 本地 Daemon 核验（specBase/pendingQuestion/版本/时效/唯一裁决编号）后原样转交 `--decision-receipt` → CLI 用 local.yaml `platform.confirm_pubkey` 验签并消费（confirmed_via=platform-receipt）。平台后端不跨机读写工作区、不扫描聊天关键词。禁止以需求原文推断、复读受控 token、sleep 后重试等方式代答。符合 Micro 条件的正常路径零审批不变。
 
 - 仅需求不明确、方案取舍、设计审批、风险豁免时才询问用户；已批准任务执行完成、已授权归档后是否结束、既定计划中的下一张任务卡、已明确授权的下一阶段操作均无需询问（直接续跑）。
 - 跨会话恢复/续跑：`sillyspec next --change <名>`（不看代码不猜进度）。

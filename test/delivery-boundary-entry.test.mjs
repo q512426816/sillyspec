@@ -32,18 +32,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const load = (rel) => import(pathToFileURL(join(HERE, '..', ...rel.split('/'))).href)
 const { REASSESSMENT_STATUSES, DECISION_KINDS, assessDelivery, classifyFacts, initLedgerFromProposal, diffDelivery, parseDeliveryDecision, loadMasterContract, approveDelivery, reconcileHandoffWithMaster, tryMigratePendingHandoff, readBoundaryLedger, readProposal, upsertPendingQuestion, recordRejectedSplit, recordRejectedRevision, detectLegacyMasterConflict, BoundaryError } = await load('src/delivery-boundary.js')
 
-// D-024：CLI 子进程 stdin 非 TTY——按平台通路写一次性确认凭证（daemon 签发形态）供合法裁决消费；证据门语义归 test/confirm-evidence.test.mjs
-async function writeGrantFor(cwd, specBase, changeName) {
-  const ledger = JSON.parse(readFileSync(join(specBase, 'changes', changeName, 'delivery-boundary.json'), 'utf8'))
-  const pq = ledger.pendingQuestion
-  if (!pq) return null
-  const token = `approve:${pq.questionId}:${pq.revision}:${String(pq.digest).slice(0, 8)}`
-  const gdir = join(cwd, '.sillyspec', '.runtime', 'confirm-grants')
-  mkdirSync(gdir, { recursive: true })
-  writeFileSync(join(gdir, `${pq.questionId}-r${pq.revision}.json`), JSON.stringify({ questionId: pq.questionId, revision: pq.revision, digest: pq.digest, grantedAt: new Date(Date.parse(pq.createdAt) + 1000).toISOString(), match: token }), 'utf8')
-  return token
-}
 const { readFacts } = await load('src/runtime-capability-facts.js')
+import { confirmReceiptFor } from './_confirm-receipt-helper.mjs'
 
 function mk() { return mkdtempSync(join(tmpdir(), 'dlb-')) }
 function rm(d) { try { rmSync(d, { recursive: true, force: true }) } catch { /* ignore */ } }
@@ -761,8 +751,8 @@ test('18. 路径③ --continue --answer：绑定步骤「继续」被拦（不�
     assert.equal(st.status, 'waiting', '步骤保持 waiting'); assert.equal(st.waitAnswer, undefined, '答案未落盘')
     const led = readBoundaryLedger(R.changeDir); assert.equal(led.pendingQuestion.stepName, R.names[2], 'pendingQuestion 精确绑定当前 waiting 步')
     const tok = deliveryControlledOptions(led.pendingQuestion)[0]
-    await writeGrantFor(R.cwd, R.specBase, R.cn)
-    const r2 = await run(R.cwd, ['--continue', '--answer', tok, '--change', R.cn])
+    const _rcpt1 = confirmReceiptFor(R.specBase, R.cn, tok)
+    const r2 = await run(R.cwd, ['--continue', '--answer', tok, '--decision-receipt', _rcpt1, '--change', R.cn])
     assert.equal(r2.status, 0, `受控 token 放行：${r2.combined.slice(-400)}`)
     p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].waitAnswer, tok, 'waitAnswer=受控 token')
     const led2 = readBoundaryLedger(R.changeDir); assert.equal(led2.baseline.revision, 1)
@@ -799,8 +789,8 @@ test('19. 路径① --done --answer 解 waiting 步 + 路径② priorConfirmed �
       assert.notEqual(r1.status, 0, '路径①「确认」被拦'); assert.match(r1.combined, /不授权/)
       let p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].status, 'waiting', '仍 waiting')
       const tok = deliveryControlledOptions(readBoundaryLedger(R.changeDir).pendingQuestion)[0]
-      await writeGrantFor(R.cwd, R.specBase, R.cn)
-      const r2 = await run(R.cwd, ['--done', '--answer', tok, '--output', '摘要', '--change', R.cn])
+      const _rcpt2 = confirmReceiptFor(R.specBase, R.cn, tok)
+      const r2 = await run(R.cwd, ['--done', '--answer', tok, '--decision-receipt', _rcpt2, '--output', '摘要', '--change', R.cn])
       assert.equal(r2.status, 0, `路径① token 放行 --done：${r2.combined.slice(-500)}`)
       p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].status, 'completed', '步骤 completed'); assert.equal(readBoundaryLedger(R.changeDir).baseline.revision, 1)
     } finally { rm(R.cwd) }
@@ -851,8 +841,8 @@ test('19. 路径① --done --answer 解 waiting 步 + 路径② priorConfirmed �
       const rw = await run(R2.cwd, ['--wait', '--reason', '确认交付拆分', '--change', R2.cn])
       assert.equal(rw.status, 0, `--wait 挂起：${rw.combined.slice(-300)}`); assert.match(rw.combined, /交付边界专属确认已挂起/)
       const pw = await R2.pm.read(R2.cwd, R2.cn); assert.deepEqual(JSON.parse(pw.stages.brainstorm.steps[1].waitOptions), deliveryControlledOptions(readBoundaryLedger(R2.changeDir).pendingQuestion), 'waitOptions = 受控选项（approve token/不拆/拒绝修订）')
-      await writeGrantFor(R2.cwd, R2.specBase, R2.cn)
-      const r2 = await run(R2.cwd, ['--continue', '--answer', '不拆', '--change', R2.cn])
+      const _rcpt3 = confirmReceiptFor(R2.specBase, R2.cn, '不拆')
+      const r2 = await run(R2.cwd, ['--continue', '--answer', '不拆', '--decision-receipt', _rcpt3, '--change', R2.cn])
       assert.equal(r2.status, 0, `「不拆」消费：${r2.combined.slice(-300)}`)
       const r3 = await run(R2.cwd, ['--done', '--output', '用户不拆，按单变更走轻量', '--change', R2.cn])
       assert.equal(r3.status, 0, `拒拆后 --done 放行：${r3.combined.slice(-300)}`)
