@@ -26,8 +26,8 @@
 
 ## 二、改造后（本变更）
 
-1. **同轮覆盖合并**（`src/verify-plan-dedup.js`）：ad-hoc/named 等价 runner 文件列表命令覆盖 inferred 文件时并入 required 命令一次执行、推断项 skipped；不可证明等价原样不裁剪（fail-closed）。
-   - 案例效果：ad-hoc 15 文件与 deps 3 文件合并为一次 17 文件运行（`verify-retire-template-cards.test.mjs` 不再重复）；ledger 可消除 ~15.9s（原两批串行）。
+1. **同轮覆盖裁剪**（`src/verify-plan-dedup.js`）：ad-hoc/named 等价 runner 文件列表命令覆盖 inferred 文件时裁剪推断项自身命令（全覆 skipped、部分覆仅剩余文件；留在推断原执行通道/gate 隔离快照内，不跨执行环境并入 ad-hoc）；不可证明等价原样不裁剪（fail-closed）。
+   - 案例效果：推断项从 3 文件裁剪为剩余 2 文件（`verify-retire-template-cards.test.mjs` 仅由 `--verify` 执行一次，不再重复）；无跨环境执行。
 2. **嵌套验证外供证据**（`src/verify-precheck.js` + `runVerifyLintCheck` + `lint-parallel.test.mjs` 记录）：测试内真实跑 lint 后结构化外供，同轮独立 lint 门同命令同 cwd 且代码面指纹一致/exit0/未过期才一次性消费。
    - 案例效果：省一次 24.7s 独立 lint。
 3. **失败轮证据落盘 + v3 通道按项复用**（`src/flow.js`）：失败轮也写 `verify_plan`（不置 ledger done、不翻格）；micro/v3 重入对既有证据按五条件 `planVerifyReuse` 复用成功项。
