@@ -93,17 +93,17 @@ test('flow start --micro（auto）写入 routing 且 manual 无授权信号告�
       rmSync(cwd, { recursive: true, force: true })
     }
   }
-  // manual 关闭
+  // manual 关闭（2026-12-30 D-023@v1 fail-closed：无 --authorized 的新立项 exit 2 零写入——cov8 实证警告不阻断不可靠）
   {
     const cwd = makeRepo('routing: manual\n')
     try {
       const change = '2026-12-25-rt-manual'
       const r = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', INPUT,
         '--route-basis', '手动授权测试'])
-      assert.equal(r.status, 0, `manual flow start 仍应成功不阻断（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
+      assert.equal(r.status, 2, `manual 无授权的 --micro 新立项应 exit 2（实际 ${r.status}）: ${r.stdout}\n${r.stderr}`)
       assert.match(r.stdout + r.stderr, /已关闭智能选道|routing: manual/, '输出关闭提示')
-      assert.match(r.stderr, /--micro 需用户显式授权/, 'manual 无授权信号告警')
-      assert.ok(existsSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')), '变更已建（未阻断）')
+      assert.match(r.stdout + r.stderr, /拒绝立项|--authorized/, 'fail-closed 指引（--authorized 或改走轻量）')
+      assert.ok(!existsSync(join(cwd, '.sillyspec', 'changes', change)), '零写入（不得创建变更目录）')
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

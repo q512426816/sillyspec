@@ -1331,7 +1331,17 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   if (cfg.routingMode === 'manual') {
     console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——仅用户显式指定 Micro（--authorized / 用户原话）时自动选道，用户显式指定流程优先；Micro 仍免规格审批')
     if (micro && !_microAuthorized) {
-      console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权（--authorized "<用户原话摘要>" 或经 flow approve 由用户单击确认）——本次不阻断')
+      // 2026-12-30 D-023@v1（P1，cov8 实证）：manual 仓 --micro 无用户显式授权 = 智能选道关闭失效
+      // （警告不阻断且头部告警会被客户端截断）——fail-closed：新立项 exit 2 零写入；存量变更重入
+      //（目录已在：升档/恢复/收编路径）不拦，避免把恢复面锁死。
+      if (!existsSync(join(specBase, 'changes', change))) {
+        console.error('❌ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权——拒绝立项（零写入）：')
+        console.error('   ① 用户原话显式要求 micro → sillyspec flow start --micro --change <名> --authorized "<用户原话摘要>" --input "<...>"')
+        console.error('   ② 用户未指定 → 按最小充分阶梯走标准轻量变更：sillyspec flow start --change <名> --input "<...>"（需方案探索先 run brainstorm --change <名>）')
+        console.error('   ③ 确要恢复智能选道：删除 .sillyspec/local.yaml 的 routing: manual 行（仅用户显式操作）')
+        process.exit(2)
+      }
+      console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权——本命令为存量变更重入（不拦），新立项将被拒绝')
     }
   } else {
     const _residentLine = '🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual'
@@ -2558,12 +2568,22 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 归档完成态判定（八次复核返修精确化）：archive/events 两终态子步必须显式 done——
       // 旧正则把「键不在场」当 done，会把待终裁可恢复态误报成「归档已完成」。
       let allDone = false
+      let halfBrokenArchive = null
       try {
         const stA = readFlowState(archivedDir)
         const ssA = (stA && stA.substeps) || {}
         allDone = ssA.archive === 'done' && ssA.events === 'done'
+        // 2026-12-30 D-021@v1（P0-1）：升档变更归档半残检测——risk-recheck 未真实完成不得报「归档已完成」
+        if (allDone && stA && stA.escalated_from_micro) {
+          const rrOk = stA.risk_recheck && stA.risk_recheck.status === 'done'
+          const ssOk = ssA['risk-recheck'] === 'done'
+          if (!rrOk || !ssOk) { allDone = false; halfBrokenArchive = { risk: (stA.risk_recheck && stA.risk_recheck.status) || 'missing', substep: ssA['risk-recheck'] ?? 'absent' } }
+        }
       } catch { /* 归档 flow-state 不可读按未完成 */ }
-      if (allDone) {
+      if (halfBrokenArchive) {
+        console.error(`   ⛔ 归档半残（D-021@v1）：${archivedDir} 子步虽标 done，但升档风险复核未真实完成（risk_recheck.status=${halfBrokenArchive.risk}/substeps.risk-recheck=${halfBrokenArchive.substep}）——禁止手工补 done（父包按 archive-manifest.json 锚检出不一致仍判未交付）`)
+        console.error('      出路：归档不可经 flow done 修补；由用户决策——① 复核确未做：把归档目录迁回 .sillyspec/changes/<名> 后按 flow done 正常重跑（复核+批准+归档）；② 不得用编辑 flow-state 字段的方式「修复」')
+      } else if (allDone) {
         console.error(`   ℹ️ 检测到归档目录已存在且 flow-state 子步全 done（${archivedDir}）——归档实际已完成，无需重跑：直接以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）；源目录不必重建`)
       } else {
         // 2026-12-25-thin-managed-skip-apply（评审 P1×2 恢复）：归档搬迁完成但 --skip-apply 轮次冻结
@@ -4932,14 +4952,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_ev.escalate) {
       const r = await escalateToV3({ changeDir, runtimeRoot, change, reasons: _ev.reasons })
       console.warn(`⬆️ micro 自动升档为 v3（${_ev.reasons.join('、')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
-      console.error('   已升档：补 design 四节后 flow approve（重新批准建立新基线）')
+      console.error('   已升档：补 design 四节后 flow approve --user-confirmed（重新批准建立新基线）')
+      console.error('   🛑 真实确认纪律（D-022@v1）：升档确认必须来自用户真实回复——执行侧无交互工具时，把升档原因/文件/拟升流程输出给用户并结束本轮；禁止代答、禁止 --self-approved / --by 冒名')
       reportMidFail('risk-recheck')
       process.exit(1)
     }
     const _scopeDeclared = Array.isArray(st.micro_anchor?.scope) && st.micro_anchor.scope.length > 0
     writeFlowState(changeDir, { risk_recheck: { status: 'done', mode: 'micro', checkedSignals: _ev.checkedSignals, escalate: false, scope_declared: _scopeDeclared, at: new Date().toISOString() } })
     mark('risk-recheck')
-  } else if (st.doc_protocol === 'v3') {
+  } else if (st.doc_protocol === 'v3' || st.escalated_from_micro) {
+    // 2026-12-30 D-021@v1（P0-1，ctl-master 实证）：升档态（mode 已删 + escalated_from_micro）必须走 v3
+    // 真实复核——MASTER 骨架收编的升档子包可能无 doc_protocol，旧条件两分支都不进 → 复核从未执行即归档。
     let latest = readFlowState(changeDir) || st
     let riskDoneSkip = false
     if (latest.substeps?.['risk-recheck'] === 'done' && latest.risk_recheck?.status === 'done') {
@@ -5640,7 +5663,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         try { _tNow = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺件按漂移 */ }
         const _bNow = buildMicroSpecBaseline({ tasksMd: _tNow, microAnchor: latestBeforeArchive.micro_anchor || {}, by: latestBeforeArchive.spec_baseline?.recorded_by || 'flow', source: latestBeforeArchive.spec_baseline?.source || 'start' })
         if (!latestBeforeArchive.spec_baseline || latestBeforeArchive.spec_baseline.tasks_head_sha256 !== _bNow.tasks_head_sha256 || latestBeforeArchive.spec_baseline.anchor_sha256 !== _bNow.anchor_sha256) failMicro('micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）')
-      } else if (latestBeforeArchive.doc_protocol === 'v3') {
+      } else if (latestBeforeArchive.doc_protocol === 'v3' || latestBeforeArchive.escalated_from_micro) {
+        // 2026-12-30 D-021@v1（P0-1）：升档变更必须过 v3 归档守卫（risk_recheck.status=done 等）——
+        // MASTER 骨架升档子包无 doc_protocol 时旧条件不进 → 半残归档（ctl-master L807-830 实证）。
         const fail = (msg) => {
           console.error(`❌ 归档守卫阻断（${msg}）——未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
           reportMidFail('archive')
@@ -5883,6 +5908,23 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     })
     // 归档后 changeDir 已搬走——后续子步标记随归档目录走（flow-state 随变更包留存审计）
     markDir = destDir
+    // 2026-12-30 D-021@v1（P0-1）防手改锚：CLI 归档时签发 archive-manifest.json（子步终态 +
+    // risk_recheck.status + flow-state sha256）。父包 delivered 判定校验现值与锚一致：手工 sed 翻转
+    // substeps/risk 字段会因 sha 不一致判未交付（ctl-master L829 实证形态）。签发失败仅告警（父包
+    // 走 legacy 口径），不阻断归档。
+    try {
+      const _mfsText = readFileSync(join(destDir, FLOW_STATE_FILE), 'utf8')
+      const _mst = readFlowState(destDir) || {}
+      const manifest = {
+        version: 1, change, archived_at: new Date().toISOString(),
+        escalated_from_micro: _mst.escalated_from_micro || null,
+        risk_recheck_status: (_mst.risk_recheck && _mst.risk_recheck.status) || null,
+        substeps: _mst.substeps || {},
+        flow_state_sha256: sha256Text(_mfsText),
+      }
+      writeFileSync(join(destDir, 'archive-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
+      console.log('🔒 归档防手改锚已签发：archive-manifest.json（flow-state sha256 + 子步终态 + risk_recheck 终态）')
+    } catch (e) { console.warn(`⚠️ archive-manifest.json 签发失败（父包按 legacy 口径判定）：${e?.message || e}`) }
     // 2026-12-25-thin-managed-skip-apply（FR-01/FR-02）：--skip-apply 显式跳过 apply 留痕归档——
     // 归档链完成后把当轮终态冻结（roundState=cancelled）：子包关闭但本轮未经正式交付，cancelled
     // 被联验轮检查跳过（master-branch-ops.js:564 口径），不毒化父包联验/合并门。**必须在归档链之后**
@@ -6144,6 +6186,14 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
  */
 async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = null, runtimeRootOpt = null }) {
   const changeDir = join(specBase, 'changes', change)
+  // 2026-12-30 D-022@v1（P0-2，ctl-master L735 实证 --by qinyi）：--by 由 agent 代填他人名即冒名——
+  // 批准人身份只取环境会话标识；经办人区分由平台侧批注，CLI 不提供代填通道。
+  if (by && String(by).trim()) {
+    console.error('❌ flow approve 不接受 --by（批准人身份取自会话/环境标识，禁止 agent 代填他人名）：')
+    console.error(`   重跑：sillyspec flow approve --change ${change} --user-confirmed（不带 --by；确认必须来自用户真实回复）`)
+    console.error('   🛑 执行侧无交互工具时：把待确认事项输出给用户并结束本轮，等待用户回复后再批准')
+    process.exit(2)
+  }
   if (!existsSync(changeDir)) {
     console.error(`❌ 变更不存在：${change}（flow approve 在 flow start 之后运行）`)
     process.exit(2)
@@ -6244,6 +6294,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     spec_approved: true, spec_approved_at: at, spec_approved_by: approvedBy,
     spec_approved_channel: channel,
   }
+  if (channelFlag === 'user-confirmed') patch.confirmed_via = 'cli-flag' // D-022@v1：CLI 旗标不能证明用户确认（诚实标注，区别于平台交互确认）
   if (channelFlag) patch.spec_attested_by = approvedBy
   else patch.spec_attested_by = null // 评审 P3① 清偿：无通道再批准清除旧声明者，防 unattested 态残留陈旧 attest
   if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
@@ -6287,6 +6338,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   const chLabel = channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
     : channelFlag === 'self-approved' ? 'agent-self（agent 自批如实声明）' : 'unattested（未声明通道）'
   console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：${chLabel}`)
+  if (channelFlag === 'user-confirmed') console.warn('⚠️ D-022@v1：CLI 旗标不能证明用户确认（confirmed_via=cli-flag）——本批准仅在用户真实回复后执行；无人值守场景应停在待确认，真实确认以平台交互/用户回复为准')
   if (!channelFlag) {
     console.warn(`⚠️ 本次批准未带 attest 通道（--user-confirmed / --self-approved）——按 unattested 留痕，评审/审计无法区分用户确认与 agent 自批。`)
   }

@@ -1119,3 +1119,33 @@ test('micro 立项验证指引按项目实际配置渲染（D-018@v2）：有 ch
     } finally { cleanup(cwd) }
   }
 })
+
+
+test('D-023@v1 manual fail-closed：routing: manual 仓 --micro 无 --authorized 新立项 exit 2 零写入；存量重入不拦；带 --authorized（含 micro 信号）正常立项', () => {
+  // 新立项被拒
+  {
+    const { cwd, run } = makeRepo()
+    try {
+      writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node -e 0"\nrouting: manual\n')
+      run(['add', '.sillyspec/local.yaml']); run(['commit', '-q', '-m', 'cfg'])
+      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-manual-a', '--input', INPUT_OK, '--route-basis', '局部改动'])
+      assert.equal(r.status, 2, 'manual 仓无 --authorized 的 --micro 新立项必须 exit 2')
+      const out = r.stdout + r.stderr
+      assert.match(out, /已关闭智能选道|拒绝立项/)
+      assert.match(out, /--authorized/)
+      assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', '2026-09-01-manual-a')), false, '零写入（不得创建变更目录）')
+    } finally { cleanup(cwd) }
+  }
+  // 用户显式 micro（--authorized 含 micro 信号）→ 正常立项
+  {
+    const { cwd, run } = makeRepo()
+    try {
+      writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node -e 0"\nrouting: manual\n')
+      run(['add', '.sillyspec/local.yaml']); run(['commit', '-q', '-m', 'cfg'])
+      const r = cli(cwd, ['flow', 'start', '--micro', '--change', '2026-09-01-manual-b', '--authorized', '用 micro 极简变更做', '--input', INPUT_OK])
+      assert.equal(r.status, 0, `显式授权应通过：${r.stdout}\n${r.stderr}`)
+      const fsRaw = readFileSync(join(cwd, '.sillyspec', 'changes', '2026-09-01-manual-b', 'flow-state.yaml'), 'utf8')
+      assert.match(fsRaw, /decided_by: user/, '显式授权归因 decided_by: user')
+    } finally { cleanup(cwd) }
+  }
+})

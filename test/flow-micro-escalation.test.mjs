@@ -468,3 +468,55 @@ test('越界预检升档 reasons 并集内容信号（D-018@v2）：scope 外文
     cleanup(cwd)
   }
 })
+
+
+test('D-021@v1 升档态收口：MASTER 骨架形态（无 doc_protocol）升档后重入不得静默归档、不得产生半残归档（复核/批准门先于 review/archive）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-09-01-micro-esc-nodoc'
+    const s0 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '升档态复核强制验收标题', '--route-basis', '局部改动', '--scope', 'lib.js'])
+    assert.equal(s0.status, 0, s0.stderr)
+    // MASTER 骨架形态模拟：删 doc_protocol（master 收编 flow-state 不含该键——ctl-master 实证形态）
+    const fsPath = join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    writeFileSync(fsPath, readFileSync(fsPath, 'utf8').replace(/^doc_protocol: .*\n/m, ''))
+    writeFileSync(join(cwd, 'lib.js'), 'export function newName() { return 1 }\n')
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.test.js'), "import { test } from 'node:test'\ntest('x', () => {})\n")
+    execFileSync('git', ['-C', cwd, 'add', 'lib.js', 'src/a.test.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat (${change})`])
+    const d1 = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(d1.status, 1, `应升档：${d1.stdout}\n${d1.stderr}`)
+    const st1 = yaml.load(readFileSync(fsPath, 'utf8'))
+    assert.ok(st1.escalated_from_micro, '升档态在场')
+    assert.equal(st1.doc_protocol, undefined, '夹具保持无 doc_protocol（MASTER 骨架形态）')
+    // 升档后重入（spec 未补齐）→ 必须被前置门拦，不得静默跳过复核走到归档；归档目录不得出现
+    const d2 = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(d2.status, 1, `升档后重入必须被拦：${(d2.stdout + d2.stderr).slice(-400)}`)
+    const out2 = d2.stdout + d2.stderr
+    assert.doesNotMatch(out2, /归档实际已完成/, '恢复指引不得误报「归档已完成」（D-021 修复面）')
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', change)), false, '不得静默归档（半残归档禁止产生）')
+    const st2 = yaml.load(readFileSync(fsPath, 'utf8'))
+    assert.ok(st2.escalated_from_micro, '升档态保持（未清）')
+  } finally { cleanup(cwd) }
+})
+
+test('D-022@v1 approve 拒 --by（批准人身份取环境，禁 agent 代填他人名）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-09-01-micro-esc'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', '修复测试流程中的一个小问题示例'])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'index.js'), 'export const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/index.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat (${change})`])
+    cli(cwd, ['flow', 'done', '--change', change]) // 升档
+    const r = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed', '--by', 'qinyi'])
+    assert.equal(r.status, 2, '升档后 --by 必须拒绝（防冒名）')
+    const out = r.stdout + r.stderr
+    assert.match(out, /不接受 --by|--by/)
+    assert.match(out, /真实回复|代填/)
+    const fsRaw = readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8')
+    assert.doesNotMatch(fsRaw, /spec_approved_by: qinyi/, '拒绝后零写入（不得出现冒名批准人）')
+  } finally { cleanup(cwd) }
+})
