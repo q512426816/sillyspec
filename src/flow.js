@@ -2120,6 +2120,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         change, changeTitle, approved: _microApproved, scope: microAnchor?.scope || [],
         capLines: freshCapFacts.lines, digestLines: digest.lines, specBase,
         boundaryLines: await flowBoundarySelfCheckLines({ changeDir, cwd, specBase }),
+        reviewForce,
       })
     : [
     `🏃 flow start（${thick ? 'thick 厚档（--thick 显式声明，人声明不做启发式）' : 'thin 轻量跑道'}）: ${change}`,
@@ -2505,6 +2506,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 重解析留痕、无签名保守重解析留痕；_microPreflightPassed 置位后既有预检块对 micro 整块跳过（防重复预检）。
   let _preflightSig = null
   let _microPreflightPassed = false
+  // 验证输入隔离排除面（2026-12-31-accept-dirty-gap-verify-isolation）：已签收面（stored）∪ 本轮
+  // --accept-dirty-gap 将签收面（预检 face.dirtyWarned，与 patch 门 collectFreezeFiles 同源）——供 ledger
+  // 验证快照把明确签收的 dirty 缺口排除（保持 HEAD 内容，不触发 ambiguous fail-closed）；签收时效仍由
+  // patch 门 acceptedGapCovers 权威判定（签收后内容再改 → 重新进缺口阻断）。
+  let _preflightDirtyWarned = []
+  const _acceptedGapFilesForVerify = () => {
+    const stored = st && st.accept_dirty_gap && Array.isArray(st.accept_dirty_gap.files) ? st.accept_dirty_gap.files : []
+    const willAccept = acceptDirtyGap === true && Array.isArray(_preflightDirtyWarned) ? _preflightDirtyWarned : []
+    return [...new Set([...stored, ...willAccept].map((f) => String(f).replace(/\\/g, '/')))].filter(Boolean)
+  }
   // micro 升档统一出口（2026-12-30-micro-escalation-precheck-recovery FR-02/FR-04；D-003@v1 起点）：
   // 前置预检（stage=precheck）/ 最终 risk-recheck（stage=final）/ 越界预检共用——escalateToV3 幂等落盘
   // reasons+findings；统一渲染八项汇总要素与按序恢复命令（formatMicroEscalationSummary 单源）；越界路径另
@@ -3755,6 +3766,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           r = await attributeExplicitVerifyFailure({
             cwd, specBase, runtimeRoot, changeName: change, baselineCommit: st.baseline_commit,
             ownership: ownershipSnap, freezeDirty: freezeDirty === true, files: changedFiles,
+            acceptedGapFiles: _acceptedGapFilesForVerify(),
             item, evidence: e, testResultPath: gate && gate.test && gate.test.resultPath ? gate.test.resultPath : null,
           })
         } catch (err) {
@@ -3846,6 +3858,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const _pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: null, designExists: existsSync(join(changeDir, 'design.md')), ownership: ownershipSnap, advisories: _preflightAdv })
         _preflightDirtyCount = (_pre && typeof _pre.dirtyCount === 'number') ? _pre.dirtyCount : null
         _preflightSig = _pre ? _pre.snapshotSig : null
+        _preflightDirtyWarned = (_pre && _pre.face && Array.isArray(_pre.face.dirtyWarned)) ? _pre.face.dirtyWarned : []
         if (_pre && Array.isArray(_pre.dirtyOutsideFace) && _pre.dirtyOutsideFace.length > 0) {
           console.log(`ℹ️ ${_pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${_pre.dirtyOutsideFace.slice(0, 5).join('、')}${_pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
         }
@@ -3958,7 +3971,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
         onGate: (g) => { _gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_meta.inferred, _plan, evidence),
-        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true },
+        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true, acceptedGapFiles: _acceptedGapFilesForVerify() },
         ...(Array.isArray(_meta.excludedTestFiles) && _meta.excludedTestFiles.length > 0 ? { excludeTestFiles: _meta.excludedTestFiles } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
@@ -4286,6 +4299,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       _preflightDirtyCount = (pre && typeof pre.dirtyCount === 'number') ? pre.dirtyCount : null
       // 预检时点签名（D-005@v2）：patch 冻结计算前重算比对
       _preflightSig = (pre && pre.snapshotSig) ? pre.snapshotSig : null
+      _preflightDirtyWarned = (pre && pre.face && Array.isArray(pre.face.dirtyWarned)) ? pre.face.dirtyWarned : []
       // FR-01 advisory 披露（预检侧与权威门同源，2026-11-28-dirty-gate-deliverable-scope）
       if (pre && Array.isArray(pre.dirtyOutsideFace) && pre.dirtyOutsideFace.length > 0) {
         console.log(`ℹ️ ${pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${pre.dirtyOutsideFace.slice(0, 5).join('、')}${pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
@@ -4449,7 +4463,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         cwd, specBase, changedFiles, changeName: change, skipSentinel: true,
         onGate: (g) => { gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_inferredEntries, _plan, evidence),
-        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true },
+        verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true, acceptedGapFiles: _acceptedGapFilesForVerify() },
         ...(Array.isArray(_exclude3) && _exclude3.length > 0 ? { excludeTestFiles: _exclude3 } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
@@ -5916,7 +5930,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         try { if (readFlowState(changeDir)?.review_evidence_frozen != null) invalidateReviewEvidence(changeDir, '评审重新登记（新轮次）') } catch { /* 读态失败按无残留 */ }
         writeReviewEvidence(changeDir, reviewRaw)
       }
-      console.log(`✅ 独立评审通过（reviewer=${v.review.reviewer}${tier.sampled ? '，豁免抽查采样命中' : ''}）`)
+      console.log(`✅ 独立评审通过（reviewer=${v.review.reviewer}）`)
       reviewOutcome = { required: true, sampled: tier.sampled, verdict: 'PASS', findingsP1: 0 }
       mark('review')
       await writeReviewBinding(changeDir, { dispatchId: boundDispatchId, kind: 'real', reviewSha256: reviewDigest, verdict: 'PASS' })
@@ -5932,11 +5946,14 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     }
     if (!tier.required) {
       // 按需独立评审（2026-12-30-review-on-demand-simplification）：默认豁免——风险信号只作
-      // 非阻断提示（不阻塞收口）；用户可在需要时显式要求独立评审（flow start --review）。
+      // 非阻断提示（不阻塞收口）。显式 --no-review（review_force=false）尊重用户声明：不出
+      // 风险提示与推销，只留一行豁免声明；未声明（null）照常出非阻断风险提示。
       const hints = Array.isArray(tier.riskHints) ? tier.riskHints : (tier.reasons || [])
-      if (hints.length > 0) {
+      if (st.review_force === false) {
+        console.log('⚖️ 独立评审已按显式 --no-review 声明豁免（review_force=false）')
+      } else if (hints.length > 0) {
         console.log(`💡 风险提示（非阻断）：${hints.join('；')}`)
-        console.log(`   独立评审为按需能力：如需独立评审，运行 sillyspec flow start --change ${change} --review 后重跑 flow done`)
+        console.log('   本变更已按需豁免独立评审；如需对后续变更启用独立评审，请在 flow start 时带 --review')
       } else {
         console.log(`⚖️ 独立评审按需豁免（默认不要求；未命中风险提示信号）：${tier.exemptEvidence.join('；')}`)
       }
@@ -7346,7 +7363,7 @@ export function flowHelpLines(target) {
  * 只渲染 micro 专属指引（三步收口 + done --verify/--scope 用法 + 正式验证单次执行指引）；
  * 能力事实/边界自检/知识摘要行保留（防重复检索），材料只列 tasks.md 与 flow-state。
  */
-function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase }) {
+function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase, reviewForce = null }) {
   return [
     `🏃 flow start（micro 极简变更）: ${change}`,
     renderChangeIdentityLine(change, changeTitle),
@@ -7359,7 +7376,12 @@ function renderMicroStartLines({ change, changeTitle, approved = false, scope = 
       pathLine: `- **路径规则**：本变更文件写入 ${join(specBase, 'changes', change)}/（tasks.md / flow-state.yaml）；源码改动写源码目录`,
     }),
     ``,
-    `【你要做的】三步收口（无 spec 断点/无三断点/无独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`,
+    reviewForce === true
+      ? `【你要做的】三步收口（无 spec 断点/无三断点/已声明 --review：收口要求独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`
+      : `【你要做的】三步收口（无 spec 断点/无三断点/无独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`,
+    ...(reviewForce === true
+      ? [`⚖️ 已声明 --review：收口时下发独立评审任务书（L2 完整评审），回收 review.json（verdict=PASS 且无开放 P1）后归档。`]
+      : []),
     `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
     `   ② 提交交付（显式 pathspec，消息尾缀带 (${change})）——未提交且未声明范围时收口拦 dirty 缺口；`,
     `   ③ 收口：sillyspec flow done --change ${change} --verify "<实际验证命令>"（--verify 可多次；或 --check <local.yaml checks 项名>）`,

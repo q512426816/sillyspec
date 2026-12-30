@@ -19,7 +19,8 @@ import { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE } from './risk-
 import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } from './risk-triage.js'
 export { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE } from './risk-signals.js'
 
-/** 高危交付语义承诺词（一票升级）。2026-09-25-platform-feedback-batch2 D 收敛：移除「幂等」
+/** 高危交付语义承诺词（按需评审风险提示信号——命中入 riskHints，不再自动要求评审）。
+ * 2026-09-25-platform-feedback-batch2 D 收敛：移除「幂等」
  * （实现手段非交付语义，由 diff 原语面覆盖）；保留的七个词均为面向用户的交付语义承诺。 */
 const PROMISE_RE = /at[- ]least[- ]once|exactly[- ]once|不丢失|不重复|不丢不重|不重不漏|串台/i
 
@@ -32,24 +33,25 @@ const MECHANISM_RE = /乱序|并发写|竞态|死锁|事务隔离|AbortSignal|�
  *  起子代理评审）。窄口径只认整声明开头：可选前缀 + 可选冒号 + 可选限定词 + 不适用|n/a；
  *  逐问编号形态（「1. 乱序：n/a。…」）不聚合——该形态常含逐维实质推理，升级是设计内行为。
  *  前缀声明语义与旧 /^不适用/ 同型（「不适用，但…」旧版本就按开头豁免），加宽词表不加新
- *  语义维度；漏报兜底：豁免面 1/4 抽查采样 + 承诺词/diff 原语/edit_ratio 三路独立信号。 */
+ *  语义维度；漏报兜底：承诺词/diff 原语/edit_ratio 三路风险提示信号（按需独立评审下仅非阻断提示，
+ *  不再自动要求评审）。 */
 const NA_ANSWER_RE = /^(?:盲维四问|边界并发四问|四问)?\s*[:：]?\s*(?:全部|均|皆|都|全)?\s*(?:不适用|n\/a\b)/i
 
 /** design 作答面否定语境消解（2026-10-05-review-promise-negation）：盲维第 4 问作答讨论
- * 作用域风险时，「无串台面」「不会串台」「杜绝串台」等否定短语按字面命中 PROMISE_RE 一票
- * 升级（实测：两行 console.log 的变更被定档高危起子代理评审）。「串台」是名词性风险词——
+ * 作用域风险时，「无串台面」「不会串台」「杜绝串台」等否定短语按字面命中 PROMISE_RE 触发
+ * 误报（实测：两行 console.log 的变更被定档高危起子代理评审）。「串台」是名词性风险词——
  * 承诺语态必有断言修饰（与「不丢失」类「不X」形态承诺词本质不同），否定前缀 + 短距内的
- * 「串台」先替换为占位符再扫；「解决串台」「仍有串台」等非否定语境保留一票升级。仅 design
+ * 「串台」先替换为占位符再扫；「解决串台」「仍有串台」等非否定语境保留命中。仅 design
  * 作答面应用——input/proposal/requirements 承载用户原话，承诺口径零放松。后缀否定
  * （「串台为零」）不覆盖：中文技术作答主流为前缀否定，为此加规则的复杂度不划算。
  * 整词「不串台」追加（2026-10-06-review-anchor-and-negation 实测：词表无裸「不」形态，
- * design 作答「前缀过滤不串台」字面命中一票升级）——只加三字整词不加裸「不」前缀：
- * 「不排除串台」「不排除有串台」是风险自认（保留升级），裸前缀会把它们误消解。 */
+ * design 作答「前缀过滤不串台」字面误报）——只加三字整词不加裸「不」前缀：
+ * 「不排除串台」「不排除有串台」是风险自认（保留命中），裸前缀会把它们误消解。 */
 const NEGATED_CROSSTALK_RE = /(?:不会|不存在|没有|无|零|防|杜绝|避免|不含|免)[^\n]{0,8}?串台|不串台/g
 
 /** 风险自认形态（评审 P2 修复）：「无法杜绝串台」「难免串台」「避免不了串台」否定的是
- * 「阻止」而非风险本身——语义=承认风险在场，必须保留一票升级。这类形态在场时整段保守
- * 不消解（宁可多评不可漏报）；「杜绝串台」等安全声明无引导词不受影响。 */
+ * 「阻止」而非风险本身——语义=承认风险在场，必须保留命中。这类形态在场时整段保守
+ * 不消解（宁可多提示不可漏报）；「杜绝串台」等安全声明无引导词不受影响。 */
 const RISK_ADMITTING_RE = /(?:无法|未能|没能|不可能不)[^\n]{0,8}?(?:杜绝|避免|防止|阻止|消除|防)[^\n]{0,8}?串台|(?:难免|避免不了|避不了|少不了)[^\n]{0,4}?串台/
 function stripNegatedCrosstalk(text) {
   const t = String(text || '')
@@ -263,6 +265,20 @@ function readFlowStateSafe(changeDir) {
   } catch { return null }
 }
 
+/**
+ * micro 极简变更形态判定（评审任务书材料/检查单按形态适配）：flow-state 写有 `mode: micro`
+ * （flow start --micro 落盘），或 requirements.md 与 design.md 均缺席而 tasks.md 在场
+ * （micro 只起草 tasks.md + micro_anchor，无三件规格文档）。非 micro 一律 false。
+ */
+function detectMicroForm(changeDir) {
+  if (!changeDir) return false
+  const raw = readFlowStateSafe(changeDir)
+  if (raw && /^mode:\s*['"]?micro['"]?\s*$/m.test(raw)) return true
+  return !existsSync(join(changeDir, 'requirements.md'))
+    && !existsSync(join(changeDir, 'design.md'))
+    && existsSync(join(changeDir, 'tasks.md'))
+}
+
 function stateDocProtocol(changeDir, st) {
   if (st && typeof st === 'object' && st.doc_protocol) return st.doc_protocol
   const raw = readFlowStateSafe(changeDir)
@@ -374,7 +390,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
   }
   const all = texts.join('\n')
   const hit = all.match(PROMISE_RE)
-  if (hit) reasons.push(`高危交付语义承诺词命中「${hit[0]}」（一票升级）`)
+  if (hit) reasons.push(`高危交付语义承诺词命中「${hit[0]}」`)
   else exemptEvidence.push('无高危承诺词')
 
   // ② 盲维四问作答：实质作答=风险面（adopted 无槽退化机制词扫描）
@@ -464,6 +480,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
 export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null, budget = null, originalInput = null }) {
   const headFull = String(head || '').trim()
   const scopeSignals = detectScopeSignals({ changeDir, originalInput })
+  const isMicro = detectMicroForm(changeDir)
   // 前轮 findings 注入（2026-10-07-wave-auto-adopt-review-dedup task-02）：复审场景（前轮 FAIL/
   // 评审隔离重评）下任务书带上前轮清单——已报项只验修复与回归，重点找新增问题，勿整轮重报
   // （postmortem 实证评审员两轮报同类问题，多跑一整轮成本）。读不到/无 findings 零注入
@@ -522,8 +539,15 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     ]),
     ``,
     `【材料（按需 Read，请求预算硬帽 12 次——超帽即止，包不足以作答写 cannot_verify）】`,
-    `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 每条 FR 的测试绑定作答）`,
-    `  - ${join(changeDir, 'design.md')}（设计承诺：做法/接口契约/盲维四问作答/风险）`,
+    ...(isMicro
+      ? [
+          `  - ${join(changeDir, 'tasks.md')}（micro 任务清单——任务与完成状态）`,
+          `  - ${join(changeDir, 'flow-state.yaml')}（micro_anchor：成功标准 criteria / 原 input / scope）`,
+        ]
+      : [
+          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 每条 FR 的测试绑定作答）`,
+          `  - ${join(changeDir, 'design.md')}（设计承诺：做法/接口契约/盲维四问作答/风险）`,
+        ]),
     ...(hasMainPatchFile
       ? [`  - ${join(changeDir, 'change.patch')}（交付 diff 冻结件——代码事实的唯一来源）`]
       : repoPatchKeys.length > 0
@@ -539,13 +563,23 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     ...originalInputLines(originalInput, changeDir),
     ``,
     `【检查单（逐条作答，P1=承诺被违反或有数据正确性风险）】`,
-    `  1. FR↔实现↔测试三方一致：每条 FR 的实现兑现承诺？绑定作答声称的测试真存在且断言该行为？`,
-    `  2. 盲维四问真实性：design 作答说「不适用」的维度，diff 代码真的没有该风险面吗？（重点：乱序到达/并发写/切换清理/多工作区作用域）`,
-    `  3. 披露边界显式裁决（必答，不许默认放行——R16 实证：已披露的取舍最易被放行）：design/requirements 里每条**声明的设计边界或取舍**`,
-    `     （如「晚到事件不再重发，是交付语义的显式边界」），逐条写明「可接受/不可接受」+一句理由——`,
-    `     可接受 → dimensionNotes 对应维度写「边界已裁决：可接受」；不可接受 → 按严重度进 findings（P1=数据正确性风险）。`,
-    `     没有任何声明边界时写「无声明边界」。未裁决=未审。`,
-    `  4. 作答中的防护声明（如有）：声称的防护机制在代码里真实存在且生效？`,
+    ...(isMicro
+      ? [
+          `  1. 任务/成功标准↔实现↔测试一致：micro 的每条成功标准（micro_anchor.criteria）与 tasks.md 任务在实现中兑现？验证覆盖有效？（micro 无 requirements/design 三件文档）`,
+          `  2. 风险面自查（micro 无 design 盲维四问作答）：直接核对 diff 代码是否存在乱序到达/并发写/切换清理/多工作区作用域风险面？`,
+          `  3. 披露边界显式裁决（必答，不许默认放行）：micro 以 micro_anchor.scope 与 tasks.md 为声明面——diff 超出 scope 或含未声明的取舍逐条写明「可接受/不可接受」+一句理由；`,
+          `     可接受 → dimensionNotes 对应维度写「边界已裁决：可接受」；不可接受 → 按严重度进 findings（P1=数据正确性风险）。没有任何声明边界时写「无声明边界」。未裁决=未审。`,
+          `  4. 声称的防护机制（如有）：评审材料里声称的防护机制在代码里真实存在且生效？`,
+        ]
+      : [
+          `  1. FR↔实现↔测试三方一致：每条 FR 的实现兑现承诺？绑定作答声称的测试真存在且断言该行为？`,
+          `  2. 盲维四问真实性：design 作答说「不适用」的维度，diff 代码真的没有该风险面吗？（重点：乱序到达/并发写/切换清理/多工作区作用域）`,
+          `  3. 披露边界显式裁决（必答，不许默认放行——R16 实证：已披露的取舍最易被放行）：design/requirements 里每条**声明的设计边界或取舍**`,
+          `     （如「晚到事件不再重发，是交付语义的显式边界」），逐条写明「可接受/不可接受」+一句理由——`,
+          `     可接受 → dimensionNotes 对应维度写「边界已裁决：可接受」；不可接受 → 按严重度进 findings（P1=数据正确性风险）。`,
+          `     没有任何声明边界时写「无声明边界」。未裁决=未审。`,
+          `  4. 作答中的防护声明（如有）：声称的防护机制在代码里真实存在且生效？`,
+        ]),
     `  5. 生成物同步（如涉及）：类型/契约文件与实现对齐？`,
     // 测试有效性与根因性（2026-10-29-open-metrics-gate task-04，ub-mode「Test Behavior, Not
     // Implementation」/「Fix Root Causes」转写）：从「测试存在且绿」升级到「测试有效」——空实现
@@ -748,6 +782,7 @@ function groupFilesByRuleset(codeFiles) {
 export function renderQuickReviewTaskbook({ change, changeDir, head = null, codeFiles = [], budget = null, originalInput = null } = {}) {
   const headFull = String(head || '').trim()
   const scopeSignals = detectScopeSignals({ changeDir, originalInput })
+  const isMicro = detectMicroForm(changeDir)
   const groups = groupFilesByRuleset(codeFiles)
   const L = [
     `⚖️ 轻量快评任务书（L1）— ${change}`,
@@ -758,9 +793,16 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
       ? [`【评审对象】工作区实态 + git HEAD（${headFull}）——review.json 的 reviewedAgainst 照抄该 sha。`]
       : [`【评审对象】工作区实态 + git HEAD——review.json 的 reviewedAgainst 填 git rev-parse HEAD 的完整 sha。`]),
     ``,
-    `【材料（按需 Read，取证动作 ≤6 次；单文件整读仅限 requirements/design，其余用 grep/sed 批量取段）】`,
-    `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 测试绑定）`,
-    `  - ${join(changeDir, 'design.md')}（做法/接口契约/盲维四问作答/声明边界）`,
+    `【材料（按需 Read，取证动作 ≤6 次；单文件整读仅限 ${isMicro ? 'tasks.md/flow-state.yaml' : 'requirements/design'}，其余用 grep/sed 批量取段）】`,
+    ...(isMicro
+      ? [
+          `  - ${join(changeDir, 'tasks.md')}（micro 任务清单与完成状态）`,
+          `  - ${join(changeDir, 'flow-state.yaml')}（micro_anchor：成功标准 criteria / 原 input / scope）`,
+        ]
+      : [
+          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 测试绑定）`,
+          `  - ${join(changeDir, 'design.md')}（做法/接口契约/盲维四问作答/声明边界）`,
+        ]),
     `  - ${join(changeDir, 'change.patch')}（交付 diff 冻结件——代码事实唯一来源）`,
     ...(groups.length > 0
       ? ['', `【代码面分组（${groups.reduce((n, g) => n + g.files.length, 0)} 个文件）】`,
@@ -770,9 +812,17 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
     ...originalInputLines(originalInput, changeDir),
     ``,
     `【检查单（只查 4 条 P1，逐条作答：pass 给证据锚点 / fail 给违诺实证 / 不足以作答写 cannot_verify）】`,
-    `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
-    `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
-    `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+    ...(isMicro
+      ? [
+          `  1. 成功标准兑现：micro 的每条成功标准（micro_anchor.criteria）的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
+          `  2. 风险面真实性（micro 无 design 盲维作答）：diff 代码是否存在乱序/并发/切换/作用域风险面？`,
+          `  3. 声明边界显式裁决：micro 以 micro_anchor.scope 与 tasks.md 为声明面，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+        ]
+      : [
+          `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
+          `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
+          `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+        ]),
     `  4. ${buildDeliveryScopeItem('L1', scopeSignals)}`,
     ...(groups.length > 0
       ? ['', `【按目录规则集（命中组逐条对照）】`,

@@ -367,7 +367,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
   // 已确认快照——摘要锚定快照内容，冻结后投递面被覆盖不改变收据证据。
   const reviewLine = review
     ? review.verdict === 'exempt'
-      ? '豁免（按需独立评审：默认不要求' + (review.sampled ? '，抽查采样命中' : '') + '）'
+      ? '豁免（按需独立评审：默认不要求）'
       : `${review.verdict}（reviewer 见 review.json${Number.isFinite(review.findingsP1) ? `，P1 ${review.findingsP1}` : ''}${reviewEvidenceSha256 ? `；已确认证据快照 sha256 ${String(reviewEvidenceSha256).slice(0, 12)}…（review-evidence.json）` : ''}）`
     : '—'
   const headNote = head && baseline && head === baseline
