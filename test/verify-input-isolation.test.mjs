@@ -342,3 +342,82 @@ test('createVerificationInput：own 提交之上仍有未提交 own hunk → 进
     rmSync(repo.root, { recursive: true, force: true })
   }
 })
+
+test('own 文件本地依赖闭包：own import baseline 后他侧新增模块（含传递依赖）→ 快照包含且可执行', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'export const own = 1\n',
+  })
+  try {
+    // own 提交先落盘（此时新依赖尚未存在，父提交=base）
+    write(repo.root, 'src/own.js', "import { dep } from './newdep.js'\nexport const own = dep + 1\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own imports future dep (chg-dep task-01)'])
+    // 他侧后提交 baseline 后新增模块 + 传递依赖
+    write(repo.root, 'src/newdep.js', "import { deep } from './deep.js'\nexport const dep = deep + 1\n")
+    write(repo.root, 'src/deep.js', 'export const deep = 1\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: foreign adds new module (other-change task-01)'])
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.js'], changeName: 'chg-dep',
+    })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/newdep.js')), 'baseline 后新增直接依赖进入快照')
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/deep.js')), '传递依赖进入快照')
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', "import('./src/own.js').then(m=>console.log('VAL='+m.own))"], { cwd: vi.snapshotRoot, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /VAL=3/)
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('own 文件本地依赖闭包：未跟踪在途新增依赖（HEAD 不存在）→ 按工作区补入并可 import', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'export const own = 1\n',
+  })
+  try {
+    write(repo.root, 'src/own.js', "import { u } from './dep-untracked.js'\nexport const own = u\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own imports untracked dep (chg-dep2 task-01)'])
+    // 未跟踪（HEAD 无）依赖 + 传递依赖
+    write(repo.root, 'src/dep-untracked.js', "import { d } from './deep-untracked.js'\nexport const u = d + 1\n")
+    write(repo.root, 'src/deep-untracked.js', 'export const d = 1\n')
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.js'], changeName: 'chg-dep2',
+    })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/dep-untracked.js')))
+      assert.ok(existsSync(join(vi.snapshotRoot, 'src/deep-untracked.js')))
+      assert.ok((vi.dependencyClosure?.copied || []).includes('src/dep-untracked.js'))
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', "import('./src/own.js').then(m=>console.log('VAL='+m.own))"], { cwd: vi.snapshotRoot, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /VAL=2/)
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})
+
+test('own 文件本地依赖闭包：依赖在任何来源都无法解析 → fail-closed 返回 D（不构造半成品快照）', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/own.js': 'export const own = 1\n',
+  })
+  try {
+    write(repo.root, 'src/own.js', "import { nope } from './missing-local.js'\nexport const own = nope\n")
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own.js'], changeName: null,
+    })
+    assert.equal(vi.ok, false)
+    assert.equal(vi.kind, 'D')
+    assert.ok(vi.reasons.join('').includes('本地依赖无法解析'))
+    assert.ok(vi.reasons.join('').includes('./missing-local.js'))
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})

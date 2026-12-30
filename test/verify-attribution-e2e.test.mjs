@@ -349,3 +349,20 @@ test('同一归属快照贯穿选测验证冻结与归档口径一致：inputMan
     cleanupRepo(repo.root)
   }
 })
+
+test('e2e 归属 D：own 文件本地依赖无法解析 → 构建 fail-closed D 阻断（不以 module not found 崩成测试失败）', async () => {
+  const repo = makeGateRepo({ baseline: { 'src/base.js': 'export const base = 1\n' } })
+  try {
+    write(repo.root, 'src/own.js', "import { x } from './missing-local.js'\nexport const own = x\n")
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase, changedFiles: ['src/own.js'], changeName: 'chg-dep-d', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership: null },
+    })
+    assert.equal(gate.action, 'fail')
+    assert.equal(gate.attribution.verdict, 'D')
+    assert.equal(gate.attribution.allowed, false)
+    assert.ok(String(gate.attribution.reason).includes('本地依赖无法解析'))
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})

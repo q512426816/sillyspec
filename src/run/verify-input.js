@@ -18,7 +18,7 @@ import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync, writeFileSync,
 } from 'node:fs'
-import { join, dirname, basename } from 'node:path'
+import { join, dirname, basename, posix } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
   discoverEnvDirs, cleanupSnapshot, applyGateSnapshotCopy,
@@ -357,6 +357,106 @@ function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouche
   }
 }
 
+/** 提取 JS/TS 文件里的本地相对模块引用（静态 import/export from、动态 import()、require()）。 */
+function extractLocalImportSpecifiers(content) {
+  const out = []
+  const seen = new Set()
+  const push = (s) => { if (typeof s === 'string' && s && !seen.has(s)) { seen.add(s); out.push(s) } }
+  const text = String(content || '')
+  const patterns = [
+    /\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
+    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+  ]
+  for (const re of patterns) {
+    let m
+    while ((m = re.exec(text)) !== null) push(m[1])
+  }
+  return out.filter((s) => s.startsWith('./') || s.startsWith('../'))
+}
+
+function normalizeRelPath(rel) {
+  const norm = posix.normalize(String(rel || '').replace(/\\/g, '/'))
+  if (!norm || norm === '.' || norm.startsWith('../') || norm.startsWith('/')) return null
+  return norm.replace(/^\.\//, '')
+}
+
+const LOCAL_DEP_SUFFIXES = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '/index.js', '/index.mjs', '/index.cjs']
+
+/** 解析本地相对 specifier → 候选仓库相对路径集合（扩展名/index 补全）。 */
+function resolveLocalDependencyCandidates(fromFile, spec) {
+  const baseDir = posix.dirname(String(fromFile || '').replace(/\\/g, '/'))
+  const base = normalizeRelPath(posix.join(baseDir, String(spec || '').split(/[?#]/)[0]))
+  if (!base) return null
+  return { base, candidates: LOCAL_DEP_SUFFIXES.map((suf) => normalizeRelPath(base + suf)).filter(Boolean) }
+}
+
+/**
+ * own 文件本地依赖闭包（P0-6 flow done 实测：own src/flow.js 引用 baseline 后他侧新增的
+ * src/flow-snapshot.js，快照缺该依赖导致全部 CLI e2e Cannot find module 被误判测试失败）。
+ * 从 own 文件出发沿静态 import/require 递归解析本地模块：快照已有则跳过；缺失但 HEAD 存在
+ * （baseline 后已提交新增）按 HEAD 树补入；HEAD 无但工作区存在（未跟踪在途文件）按工作区补入；
+ * 仍无法解析 → 记入 unresolved（调用方 fail-closed 返回 D，不构造半成品快照）。
+ */
+function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles }) {
+  const headRes = safeGit(cwd, ['ls-tree', '-r', '--name-only', '-z', 'HEAD'])
+  const headFiles = new Set(headRes.ok ? String(headRes.out || '').split('\0').map((x) => x.trim()).filter(Boolean) : [])
+  const existsInSnapshot = (rel) => {
+    try { return statSync(join(snapshotRoot, rel)).isFile() } catch { return false }
+  }
+  const detectSource = (rel) => {
+    if (existsInSnapshot(rel)) return 'snapshot'
+    if (headFiles.has(rel)) return 'head'
+    try { if (statSync(join(cwd, rel)).isFile()) return 'worktree' } catch { /* 不存在 */ }
+    return null
+  }
+  const queue = []
+  const visited = new Set()
+  for (const f of Array.isArray(seedFiles) ? seedFiles : []) {
+    const rel = normalizeRelPath(f)
+    if (!rel || !existsInSnapshot(rel) || visited.has(rel)) continue
+    visited.add(rel)
+    queue.push(rel)
+  }
+  const copied = []
+  const unresolved = []
+  while (queue.length > 0) {
+    const file = queue.shift()
+    if (!/\.(?:[cm]?js|jsx|tsx?)$/i.test(file)) continue
+    let content = ''
+    try { content = readFileSync(join(snapshotRoot, file), 'utf8') } catch { continue }
+    for (const spec of extractLocalImportSpecifiers(content)) {
+      const resolved = resolveLocalDependencyCandidates(file, spec)
+      if (!resolved) { unresolved.push({ from: file, specifier: spec, reason: '路径越界或非法' }); continue }
+      let found = null
+      let source = null
+      for (const cand of resolved.candidates) {
+        const s = detectSource(cand)
+        if (s) { found = cand; source = s; break }
+      }
+      if (!found) { unresolved.push({ from: file, specifier: spec, reason: `候选不存在（${resolved.base}*）` }); continue }
+      if (source === 'snapshot') continue
+      try {
+        mkdirSync(dirname(join(snapshotRoot, found)), { recursive: true })
+        if (source === 'head') {
+          const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `HEAD:${found}`], {
+            cwd, maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          writeFileSync(join(snapshotRoot, found), buf)
+        } else {
+          copyFileSync(join(cwd, found), join(snapshotRoot, found))
+        }
+        copied.push({ path: found, from: file, specifier: spec, source })
+      } catch (e) {
+        unresolved.push({ from: file, specifier: spec, reason: `读取/拷贝失败：${e && e.message ? e.message : e}` })
+        continue
+      }
+      if (!visited.has(found)) { visited.add(found); queue.push(found) }
+    }
+  }
+  return { copied, unresolved, checked: visited.size }
+}
+
 /**
  * 构造隔离验证输入：基线 commit worktree + 本变更 own 交付 overlay + 依赖供给 + 变更文档。
  * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
@@ -467,6 +567,15 @@ export function createVerificationInput({
       }
     } catch { /* fail-soft：闭包失败不中断（隔离输入仍按 own 面判定） */ }
 
+    // own 文件本地依赖闭包（P0-6 返修）：补齐 own 可达的 baseline 后新增本地模块（HEAD/工作区），
+    // 无法解析 → fail-closed 返回 D（不以 module not found 在测试里崩成假 A/F）
+    const seedFiles = [...new Set([...ownFiles, ...touchedSet])]
+    const depClosure = closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles })
+    if (depClosure.unresolved.length > 0) {
+      const sample = depClosure.unresolved.slice(0, 5).map((u) => `${u.from} → ${u.specifier}（${u.reason}）`)
+      return fail([`own 文件本地依赖无法解析（${depClosure.unresolved.length} 项）：${sample.join('；')}`])
+    }
+
     // 依赖供给 + 解析冒烟（真实布局）
     const layout = detectDependencyLayout(cwd)
     if (layout.kind === 'unreadable') return fail('依赖目录不可读（环境目录存在但无法扫描）')
@@ -525,6 +634,7 @@ export function createVerificationInput({
       ok: true, snapshotRoot, cleanup, baselineCommit: base, files: ownFiles,
       unseparableFiles, manifestSha: fp.composite, layout: layout.kind, changeName,
       overlaid: ownFiles.length, sourceRoot: null, carriedFiles: [], carried: 0,
+      dependencyClosure: { copied: depClosure.copied.map((x) => x.path), checked: depClosure.checked },
     }
   } catch (e) {
     if (snapshotRoot && existsSync(snapshotRoot)) {
