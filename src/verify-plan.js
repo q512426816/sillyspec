@@ -519,3 +519,7 @@ export function shouldAutoTickFromEvidence({ verifyPlan, metaNow, expectedPlan =
   const r = evaluateVerifyEvidenceShared({ verifyPlan, metaNow, expectedPlan })
   return { ok: r.ok, reasons: r.reasons }
 }
+
+// 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：合并改变 command 后按同源算法
+// 重算 dedupKey 与 planHash——verify-plan-dedup.js 消费（与 buildVerifyPlan 内部算法单一源）。
+export { makeDedupKey as makeVerifyDedupKey, canonicalPlanHash as canonicalVerifyPlanHash }

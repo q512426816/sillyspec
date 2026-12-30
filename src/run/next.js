@@ -615,6 +615,18 @@ function inferChange(changeDir, name, specBase) {
   if (has('flow-state.yaml')) {
     const st = readFlowState(changeDir)
     const facts = flowFacts(changeDir, st)
+    // 升档后被用户拒绝（2026-12-30-micro-escalation-precheck-recovery FR-04）：停止，不推荐重新批准——
+    // 只有用户重新决定继续时才显式再确认（approve --user-confirmed）。
+    if (st && st.escalated_from_micro && st.spec_rejected === true && !st.spec_rejected_superseded_at) {
+      return {
+        state: `${name}：micro 升档已被用户拒绝——已停止（不自动归档、不伪造同意）`,
+        next: `按用户决定处置：如用户重新决定继续 → sillyspec flow approve --change ${name} --user-confirmed（或另开新变更）`,
+        evidence: [ev('flow-state.yaml')],
+        nextCommand: null,
+        requiresUser: true,
+        reasonCode: 'escalated_v3',
+      }
+    }
     // P0-2 FR-01：与 flow status / flow done 前置门共用的只读有效性判定（零写盘）。
     let validity = null
     try { validity = evaluateSpecValidity({ changeDir, change: name, st }) } catch { validity = null }
@@ -635,6 +647,18 @@ function inferChange(changeDir, name, specBase) {
     const ph = resolveFlowPhase(_stForPhase, facts)
     const approved = (st?.spec_approved === true || st?.autopilot === true) && (!validity || validity.current.valid)
     const allChecked = t.total > 0 && t.checked >= t.total
+    // micro 升档恢复路径（2026-12-30-micro-escalation-precheck-recovery FR-04）：未批准前统一指向
+    // verify-drafts 自查 + 用户确认 approve --user-confirmed + 验收选择（与 flow done / status / JSON 同源）。
+    if (st?.escalated_from_micro && !approved) {
+      return {
+        state: `${name}：micro 已升档 v3（待用户确认升档与规格；缺口自查 sillyspec flow verify-drafts --change ${name}）`,
+        next: `补齐 design/requirements 待填项后由用户确认升档与规格：sillyspec flow approve --change ${name} --user-confirmed → sillyspec flow done --change ${name} --acceptance <self|agent|skip>`,
+        evidence: [ev('design.md'), ev('requirements.md'), ev('flow-state.yaml')],
+        nextCommand: { argv: ['flow', 'approve', '--change', name, '--user-confirmed'] },
+        requiresUser: true,
+        reasonCode: 'escalated_v3',
+      }
+    }
     // 最近一次验证失败摘要（2026-12-30-verify-failure-diagnosis）：只读 flow-state；存在时
     // state 指出失败摘要、next 指向修复后重跑 flow done（不改相位判定与 apply 语义）。
     const _vf = (st && st.verify_failure && typeof st.verify_failure === 'object') ? st.verify_failure : null
