@@ -74,6 +74,46 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
 }
 
 /**
+ * 交付面证据 meta 比对（2026-12-30-verify-evidence-final-consistency FR-02）：用于「验证证据 ↔
+ * 最终冻结交付」一致性判定（重入失效重验 / 归档守卫 / 回执结论），只绑定本变更交付面相关分量
+ * （planHash / anchorHash / checksConfigHash / depsHash / inputManifestSha / codeVersion.patchSha256）。
+ * 刻意忽略全仓口径的 codeVersion.head（HEAD^{tree} 随他侧并行提交漂移）与 dirtyFaceHash（含他侧
+ * 未提交 WIP 文件内容）——own 交付文件的内容/清单/未提交改动已由 inputManifestSha 覆盖，共享仓
+ * 并行他侧提交/脏改不误伤本变更证据；五条件复用判定（compareVerifyEvidenceMeta）保持原口径不变。
+ */
+export function compareDeliveryEvidenceMeta(metaNow, metaStored) {
+  const drift = []
+  if (!metaStored || typeof metaStored !== 'object') return { valid: false, drift: ['meta_stored_missing'] }
+  if (!metaNow || typeof metaNow !== 'object') return { valid: false, drift: ['meta_now_missing'] }
+  const eq = (a, b) => (a ?? null) === (b ?? null)
+  if (!eq(metaNow.planHash, metaStored.planHash)) drift.push('planHash')
+  if (!eq(metaNow.anchorHash, metaStored.anchorHash)) drift.push('anchorHash')
+  if (!eq(metaNow.checksConfigHash, metaStored.checksConfigHash)) drift.push('checksConfigHash')
+  if (!eq(metaNow.depsHash, metaStored.depsHash)) drift.push('depsHash')
+  if (!eq(metaNow.inputManifestSha, metaStored.inputManifestSha)) drift.push('inputManifestSha')
+  const a = metaNow.codeVersion || {}
+  const b = metaStored.codeVersion || {}
+  if (!eq(a.patchSha256, b.patchSha256)) drift.push('codeVersion.patchSha256')
+  return { valid: drift.length === 0, drift }
+}
+
+/**
+ * 交付面证据一致性的统一评估（v3 / 非 micro / 非升档）：结构+状态+充分性+预期计划对账（
+ * evaluateVerifyEvidence，metaNow 传 null 避免全仓 meta 误伤）+ 交付面 meta 比对
+ * （compareDeliveryEvidenceMeta）。allowAllSkipped 同 evaluateVerifyEvidence。
+ */
+export function evaluateDeliveryEvidence({ verifyPlan, metaNow = null, expectedPlan = null, allowAllSkipped = false } = {}) {
+  const base = evaluateVerifyEvidence({ verifyPlan, metaNow: null, expectedPlan, allowAllSkipped })
+  const reasons = [...base.reasons]
+  if (metaNow != null) {
+    const m = compareDeliveryEvidenceMeta(metaNow, verifyPlan && verifyPlan.meta)
+    for (const d of m.drift) reasons.push(`meta_drift:${d}`)
+  }
+  const uniq = [...new Set(reasons)]
+  return { ...base, ok: uniq.length === 0, reasons: uniq }
+}
+
+/**
  * 计划项身份投影（P0-2 r3）：统一比较当前预期计划项与持久化证据项的字段集。
  * 只取可判定身份字段（name/sources/required/repo/cwd/command/dedupKey/presetStatus），
  * 证据与预期计划经同一投影后逐项对账。

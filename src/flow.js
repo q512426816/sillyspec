@@ -3293,9 +3293,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   if (!turbo && st.mode !== 'micro' && !(st.escalated_from_micro && st.micro_anchor) && st.substeps?.ledger === 'done') {
     let _evV3Bp = null
     try {
-      const { evaluateVerifyEvidence } = await import('./flow-state.js')
+      const { evaluateDeliveryEvidence } = await import('./flow-state.js')
       const _nowV3 = await computeV3VerifyMetaNow()
-      _evV3Bp = evaluateVerifyEvidence({ verifyPlan: st.verify_plan, metaNow: _nowV3.meta, expectedPlan: _nowV3.plan, allowAllSkipped: true })
+      _evV3Bp = evaluateDeliveryEvidence({ verifyPlan: st.verify_plan, metaNow: _nowV3.meta, expectedPlan: _nowV3.plan, allowAllSkipped: true })
       if (!_evV3Bp.ok) {
         const { planVerifyReuse } = await import('./verify-reuse.js')
         const _rV3 = planVerifyReuse({ priorVerifyPlan: st.verify_plan, expectedPlan: _nowV3.plan, metaNow: _nowV3.meta })
@@ -6377,7 +6377,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
     } else {
       try {
-        const { evaluateVerifyEvidence } = await import('./flow-state.js')
+        const { evaluateVerifyEvidence, evaluateDeliveryEvidence } = await import('./flow-state.js')
         const _escArch = Boolean(_latestEv.escalated_from_micro && _latestEv.micro_anchor)
         let _planArch
         let _metaArch
@@ -6390,7 +6390,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           _planArch = _vnA.plan
           _metaArch = _vnA.meta
         }
-        const _evA = evaluateVerifyEvidence({ verifyPlan: _latestEv.verify_plan, metaNow: _metaArch, expectedPlan: _planArch, ...(_escArch ? {} : { allowAllSkipped: true }) })
+        const _evA = _escArch
+          ? evaluateVerifyEvidence({ verifyPlan: _latestEv.verify_plan, metaNow: _metaArch, expectedPlan: _planArch })
+          : evaluateDeliveryEvidence({ verifyPlan: _latestEv.verify_plan, metaNow: _metaArch, expectedPlan: _planArch, allowAllSkipped: true })
         _evidenceVerdict = { ok: _evA.ok, reasons: _evA.reasons }
         if (!_evA.ok) {
           console.error(`❌ 归档守卫阻断（验证证据与最终交付不一致：${_evA.reasons.join('、')}）——验证后交付文件发生变化或验证证据缺失，重跑 flow done 重新验证后再归档；未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)

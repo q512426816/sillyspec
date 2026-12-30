@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { pickResumeGateSummary, renderVerifyReceipt } from '../src/flow-parity.js'
-import { appendVerifyFailureHistory, readFlowState } from '../src/flow-state.js'
+import { appendVerifyFailureHistory, evaluateDeliveryEvidence, readFlowState } from '../src/flow-state.js'
 import { writeFlowState } from '../src/flow.js'
 import { evaluateReuseChecks } from '../src/verify-reuse.js'
 import { DESIGN_QUESTIONS } from '../src/flow-draft.js'
@@ -127,6 +127,46 @@ test('FR-04 跨轮五条件复用保持：代码面漂移不判可复用、五�
   const anchor = evaluateReuseChecks({ priorItem, priorMeta, expectedItem: planItem, metaNow: { ...metaNow, anchorHash: 'a2' } })
   assert.equal(anchor.reusable, false)
   assert.ok(anchor.reasons.includes('inputAndScopeSame'))
+})
+
+test('FR-02 交付面口径：他侧 HEAD 树/dirtyFaceHash 漂移不误伤，own 输入清单/计划/锚/依赖漂移即失效', () => {
+  const mkPlan = (metaOverride = {}) => {
+    const items = [{ name: 'test', sources: ['inferred'], required: false, repo: 'main', cwd: '/r', command: 'node --test', dedupKey: 'k', presetStatus: null, status: 'executed', exitCode: 0, outputSha256: 'o' }]
+    return {
+      items,
+      expected_items: items.map(({ name, sources, required, repo, cwd, command, dedupKey, presetStatus }) => ({ name, sources, required, repo, cwd, command, dedupKey, presetStatus })),
+      sufficiency: 'sufficient',
+      meta: {
+        planHash: 'p', anchorHash: 'a', checksConfigHash: 'c', depsHash: 'dep', inputManifestSha: 'in',
+        codeVersion: { head: 't1', patchSha256: null, dirtyFaceHash: 'd1' },
+        ...metaOverride,
+      },
+    }
+  }
+  const vp = mkPlan()
+  const okMeta = { ...vp.meta, codeVersion: { ...vp.meta.codeVersion } }
+  assert.equal(evaluateDeliveryEvidence({ verifyPlan: vp, metaNow: okMeta, expectedPlan: vp.items, allowAllSkipped: true }).ok, true)
+  // 他侧并行提交改 HEAD 树 / 他侧 WIP 改全仓 dirtyFaceHash → 交付面证据仍有效（不误伤）
+  const foreign = evaluateDeliveryEvidence({
+    verifyPlan: vp,
+    metaNow: { ...vp.meta, codeVersion: { head: 't-foreign', patchSha256: null, dirtyFaceHash: 'd-foreign' } },
+    expectedPlan: vp.items,
+    allowAllSkipped: true,
+  })
+  assert.equal(foreign.ok, true)
+  // own 交付文件内容变化（inputManifestSha 变）→ 失效
+  const ownChange = evaluateDeliveryEvidence({ verifyPlan: vp, metaNow: { ...vp.meta, inputManifestSha: 'in2' }, expectedPlan: vp.items, allowAllSkipped: true })
+  assert.equal(ownChange.ok, false)
+  assert.ok(ownChange.reasons.includes('meta_drift:inputManifestSha'))
+  // 计划 / 锚 / 配置 / 依赖变化 → 失效
+  for (const k of ['planHash', 'anchorHash', 'checksConfigHash', 'depsHash']) {
+    const r = evaluateDeliveryEvidence({ verifyPlan: vp, metaNow: { ...vp.meta, [k]: 'changed' }, expectedPlan: vp.items, allowAllSkipped: true })
+    assert.equal(r.ok, false, `${k} 漂移必须失效`)
+    assert.ok(r.reasons.includes(`meta_drift:${k}`))
+  }
+  // 证据缺失 / expected plan 不符仍拒绝
+  assert.equal(evaluateDeliveryEvidence({ verifyPlan: null, metaNow: okMeta, expectedPlan: vp.items, allowAllSkipped: true }).ok, false)
+  assert.equal(evaluateDeliveryEvidence({ verifyPlan: vp, metaNow: okMeta, expectedPlan: [{ ...vp.items[0], command: 'other' }], allowAllSkipped: true }).ok, false)
 })
 
 // ── FR-02 e2e：真实 CLI 流程 ──────────────────────────────────────────────
