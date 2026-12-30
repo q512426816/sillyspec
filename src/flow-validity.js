@@ -275,7 +275,10 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
       const exp = Date.parse(rd.expires_at)
       if (Number.isFinite(exp) && exp <= now) { reviewStale = true; reviewStaleReasons.push('派发已过期') }
     }
-    if (rd.state && rd.state !== 'active') { reviewStale = true; reviewStaleReasons.push(`派发状态=${rd.state}`) }
+    if (rd.state && rd.state !== 'active') {
+      const consumedAndDone = rd.state === 'consumed' && state.substeps?.review === 'done'
+      if (!consumedAndDone) { reviewStale = true; reviewStaleReasons.push(`派发状态=${rd.state}`) }
+    }
   }
   const review = {
     recorded: state.substeps?.review === 'done' || Boolean(state.review_binding),
