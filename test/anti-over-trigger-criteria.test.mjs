@@ -49,9 +49,11 @@ test('AOT-2. Design Grill / 独立审查清单 / flow L1&L2 / 交付边界提示
   const tmp = mkdtempSync(join(tmpdir(), 'aot-'))
   try {
     const tb = renderQuickReviewTaskbook({ change: '2026-12-14-x', changeDir: tmp, originalInput: { available: true, text: '多模块完整功能需求' } })
-    assert.ok(tb.includes('MASTER 防误触发'), 'flow L1 任务书含 MASTER 防误触发核查')
-    const tb2 = renderQuickReviewTaskbook({ change: '2026-12-14-x', changeDir: tmp, codeFiles: ['src/a.js'], originalInput: { available: true, text: '多模块完整功能需求' } })
-    assert.ok(tb2.includes('MASTER 防误触发') || tb2.includes('防误触发'), 'flow 评审任务书含防误触发口径')
+    assert.ok(!tb.includes('MASTER 防误触发'), 'P1-2：明确无拆分信号时省略 MASTER 细则')
+    const tbSig = renderQuickReviewTaskbook({ change: '2026-12-14-x', changeDir: tmp, originalInput: { available: true, text: '需求涉及拆分多个子包并按 MASTER 交付' } })
+    assert.ok(tbSig.includes('MASTER 防误触发'), '有拆分信号时保留 MASTER 防误触发核查')
+    const tb2 = renderQuickReviewTaskbook({ change: '2026-12-14-x', changeDir: tmp, codeFiles: ['src/a.js'], originalInput: { available: false, text: '' } })
+    assert.ok(tb2.includes('MASTER 防误触发') || tb2.includes('防误触发'), '信号缺失不确定时保守保留防误触发口径')
   } finally { rmSync(tmp, { recursive: true, force: true }) }
   const flowSrc = readFileSync(join(ROOT, 'src', 'flow-review.js'), 'utf8')
   assert.ok(flowSrc.includes("'MASTER 防误触发'") || flowSrc.includes('防误触发'), 'flow-review L1/L2 SCOPE_ITEM 同判据')

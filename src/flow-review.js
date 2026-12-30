@@ -139,8 +139,65 @@ function originalInputLines(originalInput, changeDir) {
   const body = text.length > 2400 ? [text.slice(0, 2400), `…（原文超 2400 字符截断——需全文时 Read ${join(changeDir, 'flow-state.yaml')}）`] : text.split('\n').map((l) => '  ' + l)
   return ['', head, '  （来源通道未核验：用户亲手输入 vs agent 代传 --input 未知——按原文对照，不默认等同完整原话）', ...body]
 }
-const SCOPE_ITEM_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；同时核查 MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过；同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场且覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）；缺口标 gap。'
-const SCOPE_ITEM_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；同时核查 MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；原始来源缺失标 cannot_verify，禁止假装通过；同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）缺则标 gap。'
+// P1-2 FR-02（2026-12-30-cli-tick-hint-and-review-prompt-slim）：交付范围完整性项按信号三态裁剪。
+// 核心范围检查（多独立目标/隐式缩减/遗漏/口头拆分/原来源缺失 cannot_verify）恒在；
+// MASTER 防误触发与延期/architectureAssessment 细则仅在「有信号」或「不确定（null）」时保留，
+// 明确无信号（false）时省略以缩短任务书。
+const SCOPE_CORE_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过。'
+const SCOPE_MASTER_L2 = ' MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；'
+const SCOPE_DEFER_L2 = ' 同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场且覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）；缺口标 gap。'
+const SCOPE_CORE_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；原始来源缺失标 cannot_verify，禁止假装通过。'
+const SCOPE_MASTER_L1 = ' MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；'
+const SCOPE_DEFER_L1 = ' 同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）缺则标 gap。'
+
+const SPLIT_SIGNAL_RE = /拆分|MASTER|master\.md|split-child|子包|delivery-proposal|独立(?:交付|验收)/i
+const DEFER_SIGNAL_RE = /延期|延后|deferred|cancelled|architecture[\s_-]*assessment|masterAlternative/i
+
+/**
+ * 交付范围裁剪信号三态检测（FR-02）：true=有信号；false=明确无信号（可省略细则）；
+ * null=信号不可判定（原来源缺失/目录不可读 → 保守保留）。纯只读。
+ * @returns {{ split: boolean|null, deferral: boolean|null, uncertain: boolean, sources: string[] }}
+ */
+export function detectScopeSignals({ changeDir = null, originalInput = null } = {}) {
+  const sources = []
+  if (!originalInput || originalInput.available !== true || !String(originalInput.text || '').trim()) {
+    return { split: null, deferral: null, uncertain: true, sources }
+  }
+  if (!changeDir || !existsSync(changeDir)) return { split: null, deferral: null, uncertain: true, sources }
+  const parts = [String(originalInput.text || '')]
+  sources.push('originalInput')
+  try {
+    for (const f of ['requirements.md', 'design.md', 'proposal.md', 'delivery-proposal.json']) {
+      const p = join(changeDir, f)
+      if (existsSync(p)) {
+        parts.push(readFileSync(p, 'utf8'))
+        sources.push(f)
+      }
+    }
+  } catch { return { split: null, deferral: null, uncertain: true, sources } }
+  const text = parts.join('\n')
+  let split = SPLIT_SIGNAL_RE.test(text)
+  let deferral = DEFER_SIGNAL_RE.test(text)
+  try {
+    if (existsSync(join(changeDir, 'delivery-proposal.json'))) split = true
+    const names = readdirSync(changeDir)
+    if (names.some((n) => /architecture[\s_-]*assessment/i.test(n))) deferral = true
+  } catch { return { split: null, deferral: null, uncertain: true, sources } }
+  return { split, deferral, uncertain: false, sources }
+}
+
+/** 按三态信号拼装交付范围完整性检查项（L1/L2）。 */
+export function buildDeliveryScopeItem(level = 'L2', signals = null) {
+  const isL2 = level === 'L2'
+  const s = signals || {}
+  const core = isL2 ? SCOPE_CORE_L2 : SCOPE_CORE_L1
+  const master = isL2 ? SCOPE_MASTER_L2 : SCOPE_MASTER_L1
+  const defer = isL2 ? SCOPE_DEFER_L2 : SCOPE_DEFER_L1
+  let out = core
+  if (s.split !== false) out += master
+  if (s.deferral !== false) out += defer
+  return out
+}
 
 function budgetLine(budget) {
   if (!budget) return null
@@ -396,6 +453,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
  */
 export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null, budget = null, originalInput = null }) {
   const headFull = String(head || '').trim()
+  const scopeSignals = detectScopeSignals({ changeDir, originalInput })
   // 前轮 findings 注入（2026-10-07-wave-auto-adopt-review-dedup task-02）：复审场景（前轮 FAIL/
   // 评审隔离重评）下任务书带上前轮清单——已报项只验修复与回归，重点找新增问题，勿整轮重报
   // （postmortem 实证评审员两轮报同类问题，多跑一整轮成本）。读不到/无 findings 零注入
@@ -489,7 +547,7 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     `  7. 开放发现（清单之外的独立判断，必答不许「无」式敷衍）：基于已读材料回答三问并给依据——(a) diff 是否存在显著更简单的实现路径（重复造轮子/过度设计）？(b) 仓内是否已有可复用的实现被绕过（点名锚点）？(c) 清单之外最高风险面是什么？各项「有/无 + 一句依据」；有发现按严重度进 findings（无数据正确性风险按 P2/P3）。`,
     // 交付范围完整性（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-010@v1）：独立语义审查层——对照 CLI 直采的
     // 真实用户原始来源核查多独立目标/隐式缩减/口头拆分未提案；缺源 gap/cannot_verify，禁止假装通过。
-    `  8. ${SCOPE_ITEM_L2}`,
+    `  8. ${buildDeliveryScopeItem('L2', scopeSignals)}`,
     // 项目评审探针（2026-10-12-review-probe-injection）：local.yaml review_probes 数据驱动注入——
     // 检查单生产权收归 CLI 的项目特有面（dogfood 实证：主代理手写清单没想到的面无人查）。
     // 未配置零注入——本段缺省时任务书与历史形态逐字一致（零回归）。
@@ -679,6 +737,7 @@ function groupFilesByRuleset(codeFiles) {
  */
 export function renderQuickReviewTaskbook({ change, changeDir, head = null, codeFiles = [], budget = null, originalInput = null } = {}) {
   const headFull = String(head || '').trim()
+  const scopeSignals = detectScopeSignals({ changeDir, originalInput })
   const groups = groupFilesByRuleset(codeFiles)
   const L = [
     `⚖️ 轻量快评任务书（L1）— ${change}`,
@@ -704,7 +763,7 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
     `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
     `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
     `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
-    `  4. ${SCOPE_ITEM_L1}`,
+    `  4. ${buildDeliveryScopeItem('L1', scopeSignals)}`,
     ...(groups.length > 0
       ? ['', `【按目录规则集（命中组逐条对照）】`,
         ...groups.flatMap((g) => [`  - ${g.rs.name}：`, ...g.rs.rules.map((r) => `    · ${r}`)])]
