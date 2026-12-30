@@ -22,3 +22,24 @@ created_at: 2026-12-30T06:17:52.544Z
 摘要：（无场景名）
 全文：.sillyspec/changes/archive/2026-12-30-clean-expired-verify-whitelist/requirements.md#FR-02
 最近确认：62c989873492376dd7968682123d6ac271296c5e
+
+## FR-auto-analysis-6apgd7nh 白名单中已接线落地的过期条目全部删除（按 check-syntax 同口径 token 匹配审计）
+变更：2026-12-30-clean-expired-pending-whitelist
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-clean-expired-pending-whitelist/requirements.md#FR-01
+最近确认：db698725839a50d4e779a6024cb0917de47af314
+
+## FR-auto-analysis-47h338j6 真正零引用的在途导出条目保留并注明归属
+变更：2026-12-30-clean-expired-pending-whitelist
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-clean-expired-pending-whitelist/requirements.md#FR-02
+最近确认：db698725839a50d4e779a6024cb0917de47af314
+
+## FR-auto-analysis-1nvg7w09 node test/check-syntax.mjs 通过（未引用导出 0 项 / module-map 覆盖全 / ESLint 门）
+变更：2026-12-30-clean-expired-pending-whitelist
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-clean-expired-pending-whitelist/requirements.md#FR-03
+最近确认：db698725839a50d4e779a6024cb0917de47af314
