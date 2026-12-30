@@ -390,3 +390,69 @@ test('依赖闭包范围：检查集合限于 own 面与测试种子可达（非
     } finally { vi.cleanup && vi.cleanup() }
   } finally { cleanup(repo) }
 })
+
+test('HEAD 主干：真实 ownership 形态的 untracked 声明面新文件不被 hunk 分支吞掉（仍进快照）', () => {
+  // 评审 P1 回归：真实 change-ownership 对 untracked 文件固定产出 side:'unstaged' hunk；
+  // 旧实现先判 hasWorktreeHunks → overlay 内部 git diff HEAD 对 untracked 输出为空 → none 吞掉，
+  // 导致声明面 own 新文件漏出快照（验证不覆盖 own 新交付）。
+  const repo = makeRepo({ 'package.json': JSON.stringify({ type: 'module' }) })
+  try {
+    write(repo.root, 'src/new-own.js', "export const newOwn = 1\n")
+    const ownership = {
+      files: [{
+        path: 'src/new-own.js', attribution: 'own',
+        hunks: [{ side: 'unstaged', attribution: 'own', anchorOwnership: [], patchHash: sha256('+export const newOwn = 1') }],
+      }],
+    }
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/new-own.js'], changeName: null, ownership })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.equal(readFileSync(join(vi.snapshotRoot, 'src/new-own.js'), 'utf8'), 'export const newOwn = 1\n', 'untracked 声明面新文件必须进快照（hunk 分支不吞）')
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally { cleanup(repo) }
+})
+
+test('HEAD 主干：ownership hunk 归属未决（ambiguous）且工作区有差异 → fail-closed D', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/tracked.js': 'line1\nline2\nline3\n',
+  })
+  try {
+    write(repo.root, 'src/tracked.js', 'line1-own?\nline2\nline3\n')
+    const hashes = diffHunkHashesFromHead(repo.root, 'src/tracked.js')
+    const ownership = {
+      files: [{
+        path: 'src/tracked.js', attribution: 'ambiguous',
+        hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['ambiguous'], patchHash: hashes[0] }],
+      }],
+    }
+    const vi = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/tracked.js'], changeName: null, ownership })
+    assert.equal(vi.ok, false, '归属未决 hunk 不得静默忽略保持 HEAD（假绿）')
+    assert.equal(vi.kind, 'D')
+    assert.ok(vi.reasons.join('').includes('无法判定工作区改动的归属'))
+  } finally { cleanup(repo) }
+})
+
+test('revert-own 对照：own 新增模块不被依赖闭包从 HEAD 回写（他侧测试引用时报 D 不误判 C）', () => {
+  const repo = makeRepo({ 'package.json': JSON.stringify({ type: 'module' }) })
+  try {
+    // own 提交新增模块
+    write(repo.root, 'src/own-mod.js', 'export const ownMod = 1\n')
+    commitAll(repo.root, 'feat: own module (chg-ro2 task-01)')
+    // 他侧提交新增消费测试（import own 新增模块）
+    write(repo.root, 'test/his.test.mjs', "import { ownMod } from '../src/own-mod.js'\nconsole.log(ownMod)\n")
+    commitAll(repo.root, 'test: foreign test uses own module (other-change task-01)')
+
+    // revert-own：own 新增模块被移除；依赖闭包不得从 HEAD/工作区把 own-mod.js 回写（否则对照仍复现 own 失败 → 误判 C）
+    const ro = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own-mod.js'], changeName: 'chg-ro2', revertOwn: true,
+    })
+    if (ro.ok) {
+      assert.equal(existsSync(join(ro.snapshotRoot, 'src/own-mod.js')), false, 'revert-own 快照不得回写 own 新增模块')
+      ro.cleanup && ro.cleanup()
+    } else {
+      // 保守方向：闭包对他侧测试引用已移除 own 模块无法解析 → fail-closed D（revert-own unavailable → classify 保持 A）
+      assert.equal(ro.kind, 'D')
+    }
+  } finally { cleanup(repo) }
+})
