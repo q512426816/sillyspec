@@ -131,6 +131,14 @@ const PENDING_EXPORT_WHITELIST = new Map([
   ['runControlCommand', 'src/run/verify-input.js'],
   // 并发会话在途文件（2026-12-30 收口实测发现，跨文件接线前零引用）——接线或去 export 后删条目。
   ['createFlowSnapshot', 'src/flow-snapshot.js'],
+  // 并发会话在途文件 src/review-fingerprint.js（2026-12-30 收口实测发现，跨文件接线前零引用）——
+  // 接线或去 export 后删条目。
+  ['REVIEW_CONTENT_FP_VERSION', 'src/review-fingerprint.js'],
+  ['REVIEW_CONTENT_FIELD_LABELS', 'src/review-fingerprint.js'],
+  ['computeReviewContentFingerprint', 'src/review-fingerprint.js'],
+  ['diffReviewContentFields', 'src/review-fingerprint.js'],
+  ['shortContentHash', 'src/review-fingerprint.js'],
+  ['renderReviewContentDiff', 'src/review-fingerprint.js'],
 ])
 const dynamicEntryPatterns = [
   /await import\('\.\/stages\/(\w+)\.js'\)/,   // stages/index.js registry
