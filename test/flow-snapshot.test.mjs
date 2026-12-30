@@ -13,9 +13,9 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  beginFlowSnapshot, endFlowSnapshot, getActiveFlowSnapshot,
+  createFlowSnapshot, beginFlowSnapshot, endFlowSnapshot, getActiveFlowSnapshot,
   sharedHead, sharedStatusRaw, snapshotStatusZ, sharedCommitLogText,
-  sharedDiffNameOnlyPaths, sharedNameStatusRaw, sharedDeletedPaths,
+  sharedDiffNameOnlyPaths, sharedDiffNameOnlyRead, sharedNameStatusRaw, sharedDeletedPaths,
   noteFlowSnapshotSignature, noteFlowSnapshotHead, flowSnapshotEnabled, flowSnapshotShadow,
 } from '../src/flow-snapshot.js'
 
@@ -93,6 +93,13 @@ test('快照同参读取只发起一次 git', () => {
       assert.equal(sharedCommitLogText(cwd, range), gitLogRaw(cwd, range))
       assert.equal(sharedStatusRaw(cwd), '')
       assert.equal(sharedHead(cwd), git(cwd, ['rev-parse', 'HEAD']))
+      // createFlowSnapshot 直调（不设活跃）与 sharedDiffNameOnlyRead（hunk 归属门读侧）也被测试引用
+      const direct = createFlowSnapshot({ cwd })
+      assert.equal(direct.cwdNorm, snap.cwdNorm)
+      assert.equal(direct.head(), git(cwd, ['rev-parse', 'HEAD']))
+      const rd = sharedDiffNameOnlyRead(cwd, range)
+      assert.equal(rd.ok, true)
+      assert.deepEqual(String(rd.value || '').split('\0').filter(Boolean), sharedDiffNameOnlyPaths(cwd, range) || [])
     } finally { endFlowSnapshot(); trace.stop() }
   })
 })

@@ -221,7 +221,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
     _advisories.push(a)
   }
   return {
-    findings, dirtyCount, dirtyOutsideFace, snapshotSig, face,
+    findings, dirtyCount, dirtyOutsideFace, snapshotSig, ...(typeof face !== 'undefined' ? { face } : {}),
     blockers, advisories: _advisories, nextAction, pendingReview, supplements,
     validity: _validity, reconcile: reconcile || null,
   }
