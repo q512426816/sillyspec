@@ -16,7 +16,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync,
+  copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync, writeFileSync,
 } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -393,7 +393,26 @@ export function createVerificationInput({
         const ap = spawnSync('git', ['apply', '--whitespace=nowarn', '-'], {
           cwd: snapshotRoot, input: patchRes.out, encoding: 'utf8', timeout: 60000, windowsHide: true,
         })
-        if (ap.status !== 0) return fail(`own 提交补丁 apply 失败（${sha.slice(0, 8)}）：${String(ap.stderr || '').slice(0, 200)}`)
+        if (ap.status !== 0) {
+          // 2026-12-30-init-and-spec-experience-p1-3 兼容：共享 main 上 own 提交与并行会话提交交错时，
+          // own 提交的 diff 上下文可能依赖中间他侧提交（基线与快照不含它们）→ 顺序 apply 必冲突。
+          // 退回「最终态物化」：对本次 touched 的每个文件直接取该提交树内版本（二进制安全）写入快照
+          // （该提交已删除则移除快照文件）——语义等价于 own 交付的该提交最终内容，且不夹带他侧后续改动。
+          let materialized = true
+          for (const f of touched) {
+            const dst = join(snapshotRoot, f)
+            try {
+              const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${sha}:${f}`], {
+                cwd, maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+              })
+              mkdirSync(dirname(dst), { recursive: true })
+              writeFileSync(dst, buf)
+            } catch {
+              try { rmSync(dst, { force: true }) } catch { materialized = false }
+            }
+          }
+          if (!materialized) return fail(`own 提交补丁 apply 失败（${sha.slice(0, 8)}）：${String(ap.stderr || '').slice(0, 200)}`)
+        }
       }
       // 未提交 own 面（FR-01 已提交 + 未提交）：own hunk 过滤后应用进快照；未由 own 提交触及的
       // own 声明文件（新增未跟踪 own 文件）按 own 归属拷贝；他侧未提交 hunk 不进入快照。
