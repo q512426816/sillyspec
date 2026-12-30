@@ -150,3 +150,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-30-verify-failure-diagnosis | 验证失败诊断：结构化失败证据与精准恢复
 - 2026-12-30-flow-snapshot-dedup | 收口流程 Git 读快照共享与重复调用去重；flow done 主路径上归属解析、预检与补丁冻结对同…
 - 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化
+- 2026-12-30-verify-input-isolation-attribution | 验证输入隔离与失败归属治理——以可信基线+本变更实际交付构造独立验证输入并输出结构化失败归属
