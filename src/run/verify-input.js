@@ -398,7 +398,8 @@ export function createVerificationInput({
       }
     } catch { /* 同上 */ }
 
-    const fp = computeVerificationFingerprint({ cwd, files: ownFiles, baselineCommit: base, selection: { changeName, unseparableFiles: [...unseparableFiles].sort() } })
+    // 清单/指纹按隔离快照内容计算（快照=实际验证输入；共享主仓工作区其后被并行会话改动不影响本输入）
+    const fp = computeVerificationFingerprint({ cwd: snapshotRoot, files: ownFiles, baselineCommit: base, selection: { changeName, unseparableFiles: [...unseparableFiles].sort() } })
     const cleanup = () => {
       try {
         const { dirRemoved, worktreeCleaned } = cleanupSnapshot({ snapshotRoot, cwd })

@@ -598,12 +598,15 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   // 验证输入指纹（P0-4 FR-03）：验证开始前记录实际参与验证的输入指纹；结束后重算比对
   // 隔离基线取实际生效基线（own 提交父提交等，见 verify-input 可信隔离基线）；回退时用 flow 基线。
   const effectiveBaseline = (isolationInfo && isolationInfo.baselineCommit) || (verifyInput && verifyInput.baselineCommit) || null
+  // 隔离模式指纹以隔离快照（实际验证输入）为准：共享主仓工作区被并行会话改动不影响本输入；
+  // 回退主仓模式才以主仓 cwd + HEAD/status 为输入面。
+  const fingerprintDir = isolationInfo && snapshot && snapshot.snapshotRoot ? snapshot.snapshotRoot : cwd
   if (verifyInput && verifyInput.baselineCommit) {
     try {
       const { computeVerificationFingerprint } = await import('./verify-input.js')
       fpFilesSnapshot = files.map((f) => String(f).replace(/\\/g, '/')).sort()
       fpBefore = computeVerificationFingerprint({
-        cwd, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
+        cwd: fingerprintDir, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
         selection: { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
       })
     } catch { fpBefore = null }
@@ -794,7 +797,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         try {
           const { computeVerificationFingerprint, compareVerificationFingerprints } = await import('./verify-input.js')
           const fpAfter = computeVerificationFingerprint({
-            cwd, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
+            cwd: fingerprintDir, files: fpFilesSnapshot, baselineCommit: effectiveBaseline,
             selection: { changeName, files: fpFilesSnapshot }, includeGitState: !isolationInfo,
           })
           drift = compareVerificationFingerprints(fpBefore, fpAfter)
