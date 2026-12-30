@@ -107,6 +107,7 @@ modules:
       - src/ask-resume.js
       - src/close-trace.js
       - test/micro-verify-reuse-e2e.test.mjs
+      - src/review-fingerprint.js
 
   progress:
     status: active
