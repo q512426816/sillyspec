@@ -2307,6 +2307,14 @@ async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
 export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null, confirmArchive = true, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, allowBatchTick = false, acceptUnmapped = false, acceptEmptyFace = false, acceptContractDrift = false, acceptance = null, evidence = null, acceptRiskGap = null, verifyCmds = [], namedChecks = [], scopeSupplement = null, skipApply = false }) {
   const changeDir = join(specBase, 'changes', change)
   const st = readFlowState(changeDir)
+  const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+  // 2026-12-30-fr-rot-summary-and-close-timing FR-03：本地收口分段计时 trace（单调时钟；fail-open）。
+  // 入口即启动以覆盖 ownership 快照等首个子步之前的耗时；exit/SIGINT/SIGTERM 由模块内钩子 flush 部分记录。
+  let _closeTrace = null
+  try {
+    const { startCloseTrace } = await import('./close-trace.js')
+    _closeTrace = startCloseTrace({ runtimeRoot, change, entry: 'flow done' })
+  } catch { _closeTrace = null }
   // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：execute 相块三落点之三——首次 flow done（substeps 全空）入口
   // 渲染执行相规则（断点②/交付纪律/验收门预告/评审定档/冻结面）；重入（任一子步已标记）不重印；micro 不适用（自有精简横幅）。
   try {
@@ -2325,7 +2333,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const _snap = await _resolveOwnership({ cwd, specBase, change })
     if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
   } catch { ownershipSnap = null }
-  const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+  try { _closeTrace?.mark('ownership') } catch { /* trace fail-open */ }
   // 预检时点 dirty 缺口数（2026-11-19-closeout-noise-fix 负面③）：函数体级作用域——收口预检块
   // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
   // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
@@ -2850,6 +2858,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   const _patchSeg = {}
   const mark = (k) => {
     const _nowMs = Date.now()
+    try { _closeTrace?.mark(k) } catch { /* trace fail-open */ }
     if (st.mode === 'micro') {
       _substepTimings[k] = Math.max(0, _nowMs - _substepClockAt)
       writeFlowState(markDir, { substeps: { [k]: 'done' }, substep_timings: { ..._substepTimings } })
@@ -3750,6 +3759,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 原侧悬空）——归属文件面触达域的 active FR 出收口 advisory 与遥测（2026-09-29 起不落盘）。advisory 不阻断。
     try {
       const rot = await rotSuspectFlow({ specBase, change, changeDir, files: changedFiles, cwd })
+      try { _closeTrace?.cache('frRotSummary', rot.summaryStatus || 'unknown', rot.pending ? `pending=${rot.pending}` : null) } catch { /* trace fail-open */ }
       if (rot.warn) console.warn(rot.warn)
       if (rot.warnInfo) console.warn(rot.warnInfo)
     } catch { /* rot fail-open */ }
@@ -5782,6 +5792,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       console.log(renderArchiveLandingEpilogue(archiveLanding))
     }
   } catch { /* 尾块 best-effort，不阻断协议面 */ }
+  // 2026-12-30-fr-rot-summary-and-close-timing FR-03：收口成功结束 → flush 完整 trace（归档态/结果）
+  try {
+    const _archived = doneList.some((d) => String(d).startsWith('archive')) || st.substeps?.archive === 'done'
+    _closeTrace?.finish({ archived: _archived, outcome: _archived ? 'archived' : 'completed', exitCode: 0 })
+  } catch { /* trace fail-open */ }
   return { change, substeps: doneList }
 }
 

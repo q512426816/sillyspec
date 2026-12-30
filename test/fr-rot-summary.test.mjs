@@ -18,7 +18,10 @@ const frIndexMod = await import(pathToFileURL(join(ROOT, '..', 'src', 'fr-index.
 const summaryMod = await import(pathToFileURL(join(ROOT, '..', 'src', 'fr-history-summary.js')).href)
 const { rotSuspectFlow } = await import(pathToFileURL(join(ROOT, '..', 'src', 'flow.js')).href)
 const { activeFrCoverageHits, frCoverageFiles } = frIndexMod
-const { readFrHistorySummary, refreshFrHistorySummary, frHistorySummaryPath } = summaryMod
+const {
+  readFrHistorySummary, refreshFrHistorySummary, frHistorySummaryPath,
+  buildFrHistorySummary, FR_HISTORY_SUMMARY_SCHEMA, FR_HISTORY_SUMMARY_FILENAME,
+} = summaryMod
 
 /** 临时 git 仓 + 最小 specBase：一条 active FR 来源 hist-change-a（无归档目录，覆盖只能从 git 历史恢复）。 */
 function mkRepo() {
@@ -103,9 +106,13 @@ test('fr-rot --refresh 单批快照生成摘要并可读回', async () => {
     const { r: res, traceRaw } = await withTraceEnv(() => refreshFrHistorySummary({ specBase, cwd: base }))
     assert.equal(res.ok, true)
     const sp = frHistorySummaryPath(specBase)
+    assert.ok(frHistorySummaryPath(specBase).endsWith(FR_HISTORY_SUMMARY_FILENAME))
     assert.ok(existsSync(sp))
     const j = JSON.parse(readFileSync(sp, 'utf8'))
-    assert.equal(j.schemaVersion, 1)
+    assert.equal(j.schemaVersion, FR_HISTORY_SUMMARY_SCHEMA)
+    const built = buildFrHistorySummary({ specBase, cwd: base })
+    assert.equal(built.ok, true)
+    assert.ok(built.summary.coverage['hist-change-a'].includes('src/cli/a.js'))
     assert.ok(j.builtAt && j.refsSig)
     assert.ok(Array.isArray(j.coverage['hist-change-a']) && j.coverage['hist-change-a'].includes('src/cli/a.js'))
     assert.equal(readFrHistorySummary(specBase, { cwd: base }).status, 'ok')
