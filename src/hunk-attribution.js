@@ -398,3 +398,5 @@ export function renderHunkAttributionLines(r, opts = {}) {
   for (const n of r.notes || []) L.push(`- ℹ️ ${n}`)
   return L
 }
+
+// 2026-12-30-cli-tick-hint-and-review-prompt-slim own 最终态刷新：本文件属 baseline 后他侧 micro-contract-and-hunk-noise 接线面——隔离验证输入快照需含 HEAD 版（否则 hunk-attribution 并行噪音断言在快照内失效）。
