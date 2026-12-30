@@ -316,6 +316,60 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
 }
 
 /**
+ * 重新批准 / 补答内容变化时的依赖失效计划（FR-03）：按分量比较决定哪些子步失效，
+ * 替代「全量清空」。旧档无 dependency_basis → legacyFallback（沿用旧全量失效兼容）。
+ * @param {{ st?: object|null, oldBasis?: object|null, newBasis?: object|null, cwd?: string|null }} args
+ * @returns {{
+ *   legacyFallback: boolean, contractChanged: boolean, riskChanged: boolean, designChanged: boolean,
+ *   acceptanceAction: 'none'|'carry_over'|'invalidate', acceptanceApplicable: boolean,
+ *   acceptanceReasons: Array<{code:string,detail:string}>, invalidated: string[],
+ *   clearRiskState: boolean, clearReview: boolean,
+ * }}
+ */
+export function planReapprovalInvalidation({ st = null, oldBasis = null, newBasis = null, cwd = null } = {}) {
+  const state = st || {}
+  if (!oldBasis || !newBasis) {
+    const invalidated = ['artifacts', 'contract', 'acceptance', 'risk-recheck', 'review']
+    return {
+      legacyFallback: true,
+      contractChanged: true,
+      riskChanged: true,
+      designChanged: true,
+      acceptanceAction: state.acceptance ? 'invalidate' : 'none',
+      acceptanceApplicable: false,
+      acceptanceReasons: [{ code: 'basis_missing', detail: '旧依赖分量缺失，按全量失效兼容' }],
+      invalidated,
+      clearRiskState: true,
+      clearReview: true,
+    }
+  }
+  const contractChanged = oldBasis.contractSha !== newBasis.contractSha
+    || oldBasis.requirementsSha !== newBasis.requirementsSha
+  const riskChanged = oldBasis.riskProfileSha !== newBasis.riskProfileSha
+  const designChanged = oldBasis.designSha !== newBasis.designSha
+  let acc = { recorded: false, applicable: false, state: 'none', reasons: [] }
+  if (state.acceptance) acc = evaluateAcceptanceApplicability({ st: state, basisNow: newBasis, cwd })
+  const acceptanceApplicable = Boolean(state.acceptance && acc.applicable)
+  const invalidated = []
+  if (contractChanged) invalidated.push('artifacts', 'contract')
+  if (contractChanged || riskChanged) invalidated.push('risk-recheck')
+  if (state.acceptance && !acceptanceApplicable) invalidated.push('acceptance')
+  if (designChanged) invalidated.push('review')
+  return {
+    legacyFallback: false,
+    contractChanged,
+    riskChanged,
+    designChanged,
+    acceptanceAction: !state.acceptance ? 'none' : (acceptanceApplicable ? 'carry_over' : 'invalidate'),
+    acceptanceApplicable,
+    acceptanceReasons: acc.reasons || [],
+    invalidated,
+    clearRiskState: contractChanged || riskChanged,
+    clearReview: designChanged,
+  }
+}
+
+/**
  * 文本渲染辅助（单一源，status / precheck 共用）：历史批准行 + 当前有效性行 + 原因行。
  * 既有 `spec 批准：…` 行由调用方保留（兼容既有测试/脚本），本函数只产出增量行。
  * @returns {{ historyLine: string|null, currentLine: string, reasonLines: string[] }}
@@ -365,5 +419,6 @@ export default {
   computeSpecDependencyBasis,
   evaluateAcceptanceApplicability,
   evaluateSpecValidity,
+  planReapprovalInvalidation,
   renderValidityLines,
 }

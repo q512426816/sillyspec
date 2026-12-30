@@ -27,7 +27,7 @@
  */
 import { existsSync, readFileSync, writeFileSync, readdirSync, appendFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { runtimeStatePath, runtimeTempPath } from './runtime-paths.js'
-import { join, relative, dirname } from 'node:path'
+import { join, relative, dirname, isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import yaml from 'js-yaml'
@@ -187,6 +187,30 @@ function invalidateSpecDependentResults(changeDir, reason, { clearRiskState = fa
     review_dispatch: null,
     ...(clearRiskState ? { risk_recheck: {} } : {}),
   })
+}
+
+/**
+ * P0-2 FR-03：按依赖分量失效计划执行选择性失效（替代全量清空）。
+ * 只清 invalidated 列出的子步及其耦合字段；未列出的保持既有记录（含验收 carried_over）。
+ */
+function applySpecInvalidationPlan(changeDir, sel, { reason = '依赖分量变化' } = {}) {
+  const invalidated = Array.isArray(sel && sel.invalidated) ? sel.invalidated : []
+  const substeps = {}
+  for (const k of invalidated) substeps[k] = null
+  const patch = { substeps }
+  if (sel.clearReview) {
+    quarantineReviewJson(changeDir, reason)
+    invalidateReviewEvidence(changeDir, reason)
+    patch.review_binding = null
+    patch.review_dispatch = null
+  }
+  if (sel.clearRiskState) patch.risk_recheck = {}
+  if (invalidated.includes('acceptance')) {
+    patch.acceptance = null
+    patch.acceptance_rendered_at = null
+  }
+  if (invalidated.includes('contract')) patch.accept_contract_drift = null
+  writeFlowState(changeDir, patch)
 }
 
 /** 批准通道取值（2026-10-12-approve-channel-attest）：flow done 回显与遥测同源——历史变更
@@ -1469,24 +1493,30 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           const w = await spawnWatcher(cwd, change, { specBase })
           if (w.status === 'spawned') console.log(`🔄 [watcher] 观测旁路已拉起：事件流 .sillyspec/.runtime/state/watcher-events-${change}.jsonl（恒带 provisional:true）`)
         } catch { /* 观测旁路 best-effort */ }
-        // adopt 标题（2026-09-29；2026-10-16-short-change-title 提炼；2026-10-16-title-range-gate
-        // 硬区间 10-30）：头脑风暴 proposal H1 人写语义标题（纯模板 H1 回退动机首句）→ --title
-        // 优先（合区间校验，超界 exit 2）→ --input 首行提炼 → 兜底变更名。收编是既成事实的
-        // 延续面，非 flag 的超界不硬断（收编半态不可恢复）打 ⚠️ 强提示。
+        // adopt 标题（2026-09-29；2026-10-16-short-change-title 提炼；2026-12-30 FR-02 长度降建议）：
+        // 头脑风暴 proposal H1 人写语义标题（纯模板 H1 回退动机首句）→ --title 优先（归一化；
+        // 超 30 字提炼展示标题并 ⚠️，不再 exit 2）→ --input 首行提炼 → 兜底变更名。
         try {
-          const { deriveTitleFromLinkedChange, deriveShortChangeTitle, isValidChangeTitle, shortTitleRejectMessage, shortTitleRangeWarnLine } = await import('./quicklog.js')
-          if (titleFlag && !isValidChangeTitle(titleFlag)) {
-            console.error(shortTitleRejectMessage(titleFlag))
-            process.exit(2)
+          const { deriveTitleFromLinkedChange, deriveShortChangeTitle, isValidChangeTitle, shortTitleRangeWarnLine, normalizeChangeTitle, distillShortTitleEx, shortTitleDistillWarnLine } = await import('./quicklog.js')
+          let adoptTitle = null
+          let _adoptOrig = null
+          if (titleFlag) {
+            const _norm = normalizeChangeTitle(titleFlag)
+            if (_norm) {
+              const _d = [..._norm].length > 30 ? distillShortTitleEx(_norm) : { title: _norm, hardCut: false }
+              adoptTitle = _d.title
+              if (adoptTitle !== _norm) _adoptOrig = _norm
+            }
           }
-          const adoptTitle = titleFlag || deriveTitleFromLinkedChange(specBase, change) || deriveShortChangeTitle(input) || change
+          adoptTitle = adoptTitle || deriveTitleFromLinkedChange(specBase, change) || deriveShortChangeTitle(input) || change
           pm.initChange(cwd, change, { title: adoptTitle })
           const _arow = pm._ensureDB(cwd).getDb().prepare('SELECT title FROM changes WHERE name = ?').get(change)
           if (_arow && !_arow.title) pm.updateChangeMeta(cwd, change, { title: adoptTitle })
-          console.log(`🏷️ 变更标题：${adoptTitle}（收编自头脑风暴产物；重入 --title 可改）`)
+          console.log(`🏷️ 变更标题：${adoptTitle}（收编自头脑风暴产物；建议 10-30 字、~20 字；重入 --title 可改）`)
           // 变更身份行（2026-11-15-change-key-visibility）：收编时点同款转述指令——推导失败随 try 块
           // 静默跳过（best-effort，横幅 🧲 行仍含 key）
           console.log(renderChangeIdentityLine(change, adoptTitle))
+          if (_adoptOrig) console.log(shortTitleDistillWarnLine(_adoptOrig, adoptTitle))
           if (!isValidChangeTitle(adoptTitle)) console.log(shortTitleRangeWarnLine(adoptTitle))
         } catch { /* adopt 标题 best-effort */ }
         const materials = materialPaths(specBase, change, changeDir)
@@ -1634,23 +1664,30 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       }
     }
     // 变更标题补写（2026-09-29 title=中文概括；2026-10-16-short-change-title 提炼 ≤30；
-    // 2026-10-16-title-range-gate 硬区间 10-30）——存量在途变更 title 空/缺失时的回填通道：
-    // 显式 --title 恒生效（重入改标题）且必须合区间（超界 exit 2，参数面最易修正）；提炼补写
-    // 仅当库内 title 为空才写（首写者胜），超界不阻断（resume 不可断）打 ⚠️ 强提示。
+    // 2026-12-30 FR-02 长度降建议）——存量在途变更 title 空/缺失时的回填通道：
+    // 显式 --title 恒生效（重入改标题；归一化 + 超长提炼展示标题 + ⚠️，不再 exit 2）；
+    // 提炼补写仅当库内 title 为空才写（首写者胜），超短/超长仅 ⚠️。
     try {
-      const { deriveShortChangeTitleEx, isValidChangeTitle, shortTitleRejectMessage, shortTitleRangeWarnLine, SHORT_TITLE_HARDCUT_HINT } = await import('./quicklog.js')
-      if (titleFlag && !isValidChangeTitle(titleFlag)) {
-        console.error(shortTitleRejectMessage(titleFlag))
-        process.exit(2)
+      const { deriveShortChangeTitleEx, isValidChangeTitle, shortTitleRangeWarnLine, normalizeChangeTitle, distillShortTitleEx, shortTitleDistillWarnLine, SHORT_TITLE_HARDCUT_HINT } = await import('./quicklog.js')
+      let _flagTitle = null
+      let _flagOrig = null
+      if (titleFlag) {
+        const _norm = normalizeChangeTitle(titleFlag)
+        if (_norm) {
+          const _d = [..._norm].length > 30 ? distillShortTitleEx(_norm) : { title: _norm, hardCut: false }
+          _flagTitle = _d.title
+          if (_flagTitle !== _norm) _flagOrig = _norm
+        }
       }
       const _row = pm._ensureDB(cwd).getDb().prepare('SELECT title FROM changes WHERE name = ?').get(change)
       const _cur = _row ? (_row.title || '') : ''
-      const _derived = titleFlag ? { title: titleFlag, hardCut: false } : deriveShortChangeTitleEx(input)
-      if (_derived && _derived.title && (titleFlag || !_cur)) {
+      const _derived = _flagTitle ? { title: _flagTitle, hardCut: false } : deriveShortChangeTitleEx(input)
+      if (_derived && _derived.title && (_flagTitle || !_cur)) {
         pm.updateChangeMeta(cwd, change, { title: _derived.title })
-        console.log(`🏷️ 变更标题${titleFlag ? '已更新' : '已补写'}：${_derived.title}（面板显示用；须 10-30 字、建议 ~20 字，重入 --title 可改）`)
+        console.log(`🏷️ 变更标题${_flagTitle ? '已更新' : '已补写'}：${_derived.title}（面板显示用；建议 10-30 字、~20 字；重入 --title 可改）`)
+        if (_flagOrig) console.log(shortTitleDistillWarnLine(_flagOrig, _derived.title))
         if (_derived.hardCut) console.log(SHORT_TITLE_HARDCUT_HINT)
-        if (!titleFlag && !isValidChangeTitle(_derived.title)) console.log(shortTitleRangeWarnLine(_derived.title))
+        if (!isValidChangeTitle(_derived.title) && !_derived.hardCut) console.log(shortTitleRangeWarnLine(_derived.title))
       }
     } catch { /* 标题补写 best-effort */ }
     // 知识注入（2026-09-25-thin-fr-inject-parity）：resume 路径域路由走基线以来文件面——
@@ -1762,21 +1799,13 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     process.exit(2)
   }
 
-  // 变更标题硬区间门（2026-10-16-title-range-gate：10-30 字必须、建议 ~20、强制 agent 命名；
-  // 提炼口径见 2026-10-16-short-change-title）：--title 显式 > --input 首行提炼 > 变更名兜底。
-  // agent 命名时刻强制：不在区间/无 --input 兜底 → 拒绝启动（exit 2，在任何状态写入前——
-  // 零半态）；平台 writer 预建空目录（自动派发，无 agent 对话面）豁免硬门仅 ⚠️ 留痕。
+  // 变更标题解析（2026-10-16-title-range-gate 曾以 10-30 硬区间拒启；2026-12-30 FR-02 降为建议）：
+  // --title 显式 > --input 首行提炼 > 变更名兜底；长度不再阻断（超长提炼展示标题、过短/回退仅 ⚠️）。
   let _st = null
-  let _rejectMsg = null
   try {
     const _q = await import('./quicklog.js')
     _st = _q.resolveStartTitle({ titleFlag, input, change, enforce: !proceedFreshEmptyDir })
-    if (!_st.ok) _rejectMsg = _q.shortTitleRejectMessage(_st.kind === 'fallback' ? _st.rejectedTitle : _st.title)
-  } catch { /* quicklog 不可用（实践不可达）：降级保持旧行为兜底 */ _st = { title: titleFlag || change, ok: true, kind: titleFlag ? 'flag' : 'fallback', hardCut: false } }
-  if (_rejectMsg) {
-    console.error(_rejectMsg)
-    process.exit(2)
-  }
+  } catch { /* quicklog 不可用（实践不可达）：降级保持旧行为兜底 */ _st = { title: titleFlag || change, ok: true, kind: titleFlag ? 'flag' : 'fallback', hardCut: false, originalTitle: null, warn: false } }
   const changeTitle = _st.title
   // micro 结构化声明权威锚（2026-12-21-micro-spec-core D-001@v1）：title / input / criteria /
   // scope（--scope 逗号条 + --input 路径 token 同口径并入）/ approach / risk / checks（named + ad-hoc）。
@@ -1807,11 +1836,12 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     }
   }
   pm.initChange(cwd, change, { title: changeTitle })
-  console.log(`🏷️ 变更标题：${changeTitle}（面板显示用；须 10-30 字、建议 ~20 字，重入 flow start --title 可改）`)
+  console.log(`🏷️ 变更标题：${changeTitle}（面板显示用；建议 10-30 字、~20 字；重入 flow start --title 可改）`)
   try {
-    const { isValidChangeTitle, shortTitleRangeWarnLine, SHORT_TITLE_HARDCUT_HINT } = await import('./quicklog.js')
+    const { isValidChangeTitle, shortTitleRangeWarnLine, shortTitleDistillWarnLine, SHORT_TITLE_HARDCUT_HINT } = await import('./quicklog.js')
+    if (_st.originalTitle) console.log(shortTitleDistillWarnLine(_st.originalTitle, changeTitle))
     if (_st.hardCut) console.log(SHORT_TITLE_HARDCUT_HINT)
-    if (proceedFreshEmptyDir && !isValidChangeTitle(changeTitle)) console.log(shortTitleRangeWarnLine(changeTitle))
+    if (!isValidChangeTitle(changeTitle) && !_st.hardCut) console.log(shortTitleRangeWarnLine(changeTitle))
   } catch { /* 提示行 best-effort */ }
   try {
     const { resolveSessionIdentity } = await import('./progress.js')
@@ -2561,9 +2591,30 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const supplementChanged = storedDigest != null ? storedDigest !== suppNow.digest : suppNow.keys.length > 0
     if (supplementChanged) {
       const oldRisk = latestEarly.risk_recheck || {}
-      try { invalidateSpecDependentResults(changeDir, '补答内容变化', { clearRiskState: false }) } catch (e) { console.error(`❌ 补答内容变化且旧结果隔离失败：${e?.message || e}`); process.exit(1) }
-      writeFlowState(changeDir, { risk_recheck: { ...oldRisk, supplemented_digest: suppNow.digest } })
-      console.warn(`⚠️ 补答内容变化：已失效 artifacts/contract/acceptance/risk-recheck/review 并隔离旧 review.json（supplemented=${suppNow.keys.join('、') || '无'}），本轮重新校验`)
+      try {
+        const { computeSpecDependencyBasis, planReapprovalInvalidation } = await import('./flow-validity.js')
+        const oldBasis = latestEarly.spec_baseline && latestEarly.spec_baseline.dependency_basis ? latestEarly.spec_baseline.dependency_basis : null
+        const newBasis = computeSpecDependencyBasis({ changeDir, st: latestEarly, designText: designTextEarly })
+        const sel = planReapprovalInvalidation({ st: latestEarly, oldBasis, newBasis, cwd })
+        if (sel.legacyFallback) {
+          invalidateSpecDependentResults(changeDir, '补答内容变化', { clearRiskState: false })
+        } else {
+          if (sel.acceptanceAction !== 'none' && latestEarly.acceptance) {
+            const hist = [...(Array.isArray(latestEarly.acceptance_history) ? latestEarly.acceptance_history : []), {
+              ...latestEarly.acceptance,
+              status: sel.acceptanceAction === 'carry_over' ? 'carried_over' : 'invalidated',
+              ...(sel.acceptanceAction === 'carry_over'
+                ? { carried_over_at: new Date().toISOString() }
+                : { invalidated_at: new Date().toISOString(), reasons: sel.acceptanceReasons }),
+            }]
+            writeFlowState(changeDir, { acceptance_history: hist })
+            latestEarly.acceptance_history = hist
+          }
+          applySpecInvalidationPlan(changeDir, sel, { reason: '补答内容变化' })
+        }
+        writeFlowState(changeDir, { risk_recheck: { ...oldRisk, supplemented_digest: suppNow.digest } })
+        console.warn(`⚠️ 补答内容变化：按依赖分量失效（${sel.legacyFallback ? 'legacy 全量兼容' : (sel.invalidated.join('、') || '无子步失效')}）并隔离旧 review.json（supplemented=${suppNow.keys.join('、') || '无'}），本轮重新校验`)
+      } catch (e) { console.error(`❌ 补答内容变化且旧结果隔离失败：${e?.message || e}`); process.exit(1) }
       latestEarly = readFlowState(changeDir) || latestEarly
     }
     if (latestEarly.substeps?.review === 'done') {
@@ -2588,6 +2639,34 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (stAfterEarly) Object.assign(st, stAfterEarly)
   }
 
+  // P0-2 FR-03：验收选择历史与当前适用性分离——已记录验收按当前依赖分量复核适用性；
+  // 不适用则移入 acceptance_history（只追加）并清当前记录，本轮验收门重新询问（不静默沿用）。
+  if (st.acceptance && acceptance == null && st.doc_protocol === 'v3') {
+    try {
+      const { computeSpecDependencyBasis, evaluateAcceptanceApplicability } = await import('./flow-validity.js')
+      const basisNow = computeSpecDependencyBasis({ changeDir, st })
+      const app = evaluateAcceptanceApplicability({ st, basisNow, cwd })
+      if (app.recorded && app.state === 'stale') {
+        const hist = [...(Array.isArray(st.acceptance_history) ? st.acceptance_history : []), {
+          ...st.acceptance,
+          status: 'invalidated',
+          invalidated_at: new Date().toISOString(),
+          reasons: app.reasons,
+        }]
+        writeFlowState(changeDir, {
+          acceptance: null,
+          acceptance_rendered_at: null,
+          substeps: { acceptance: null },
+          acceptance_history: hist,
+        })
+        st.acceptance = null
+        st.acceptance_history = hist
+        if (st.substeps) st.substeps.acceptance = null
+        console.warn(`⚠️ 验收选择当前不适用，已移入 acceptance_history（历史保留、需重新确认）：${app.reasons.map((r) => r.detail).join('；')}`)
+      }
+    } catch { /* 适用性复核 fail-safe：异常按现状继续（权威验收门仍在） */ }
+  }
+
   // 验收三态记录（2026-11-29-flow-entry-table-acceptance D-001@v1/D-010@v1 FR-10）：先校验后
   // 写盘，且先于一切子步（contract/实测门前生效）——agent 模式 evidence 空 exit 2 零落盘；
   // 通过则写 flow-state.acceptance（by=会话身份）并同步内存 st，预检与权威子步同轮放行。
@@ -2604,8 +2683,43 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     let by = 'user'
     try { const { resolveSessionIdentity } = await import('./progress.js'); by = (resolveSessionIdentity({ cwd }) || {}).session || 'user' } catch { /* 身份降级 */ }
     const acceptanceRecord = { mode: acceptance, at: new Date().toISOString(), by, ...(evidence ? { evidence: String(evidence) } : {}) }
-    writeFlowState(changeDir, { acceptance: acceptanceRecord })
+    // P0-2 FR-03：验收记录固化依赖分量 basis（后续按行为/清单/范围/风险复核当前适用性）；agent 证据记内容摘要。
+    try {
+      const { computeSpecDependencyBasis } = await import('./flow-validity.js')
+      const basis = computeSpecDependencyBasis({ changeDir, st })
+      acceptanceRecord.basis = {
+        contractSha: basis.contractSha,
+        inventorySha: basis.inventorySha,
+        scopeSha: basis.scopeSha,
+        riskProfileSha: basis.riskProfileSha,
+        requirementsSha: basis.requirementsSha,
+      }
+      if (acceptance === 'agent') {
+        let evPath = String(evidence)
+        if (!isAbsolute(evPath)) evPath = join(cwd, evPath)
+        try { acceptanceRecord.basis.evidenceSha256 = createHash('sha256').update(readFileSync(evPath)).digest('hex') } catch { acceptanceRecord.basis.evidenceSha256 = null }
+      }
+    } catch { /* basis 固化 fail-soft：无 basis 记录属 legacy 兼容（沿用既有语义） */ }
+    const _prevAcc = st.acceptance
+    let _accHistPatch = {}
+    if (_prevAcc && typeof _prevAcc === 'object') {
+      const same = _prevAcc.mode === acceptanceRecord.mode
+        && JSON.stringify(_prevAcc.basis || null) === JSON.stringify(acceptanceRecord.basis || null)
+        && String(_prevAcc.evidence || '') === String(acceptanceRecord.evidence || '')
+      if (!same) {
+        _accHistPatch = {
+          acceptance_history: [...(Array.isArray(st.acceptance_history) ? st.acceptance_history : []), {
+            ..._prevAcc,
+            status: 'superseded',
+            superseded_at: acceptanceRecord.at,
+            superseded_by: by,
+          }],
+        }
+      }
+    }
+    writeFlowState(changeDir, { acceptance: acceptanceRecord, ..._accHistPatch })
     st.acceptance = acceptanceRecord
+    if (_accHistPatch.acceptance_history) st.acceptance_history = _accHistPatch.acceptance_history
     if (!st.acceptance_rendered_at) {
       console.warn(`⚠️ 验收清单未经预检拦截渲染（advisory 留痕不阻断；若已经 flow status 预呈现清单可忽略）`)
     }
@@ -6125,19 +6239,66 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     try {
       const designText = readFileSync(join(changeDir, 'design.md'), 'utf8')
       const nextBaseline = await buildV3SpecBaseline(designText, 'approve', approvedBy)
+      const { computeSpecDependencyBasis, planReapprovalInvalidation } = await import('./flow-validity.js')
+      const newBasis = computeSpecDependencyBasis({ changeDir, st: { ...st, risk_recheck: {} }, designText })
+      // 审批时声明快照 + 依赖分量落基线（后续验收适用性/补答失效比较的锚点）
+      nextBaseline.declared_paths = newBasis.declaredPaths
+      nextBaseline.dependency_basis = {
+        contractSha: newBasis.contractSha,
+        inventorySha: newBasis.inventorySha,
+        scopeSha: newBasis.scopeSha,
+        riskProfileSha: newBasis.riskProfileSha,
+        requirementsSha: newBasis.requirementsSha,
+        designSha: newBasis.designSha,
+      }
+      const oldBasis = st.spec_baseline && st.spec_baseline.dependency_basis ? st.spec_baseline.dependency_basis : null
+      const sel = planReapprovalInvalidation({ st, oldBasis, newBasis, cwd })
       const history = Array.isArray(st.spec_baseline_history) ? [...st.spec_baseline_history] : []
       if (st.spec_baseline && typeof st.spec_baseline === 'object') {
         history.push({ ...st.spec_baseline, superseded_at: at, superseded_by: approvedBy })
       }
       patch.spec_baseline = nextBaseline
       patch.spec_baseline_history = history
-      patch.risk_recheck = {}
-      patch.accept_risk_gap = null
       patch.spec_baseline_drift = false
-      patch.review_binding = null
-      // 新批准基线使受影响的校验与审查结果失效：重跑 artifacts/contract/acceptance/risk-recheck/review
-      // （ledger 实测与 patch 冻结与 spec 正文无关，保持 done 幂等跳过）
-      invalidateSpecDependentResults(changeDir, '重新批准', { clearRiskState: true })
+      // P0-2 FR-03：验收历史（只追加）与当前适用性分离——适用保留（carried_over），不适用清当前入历史
+      if (sel.acceptanceAction !== 'none' && st.acceptance) {
+        const accHist = Array.isArray(st.acceptance_history) ? [...st.acceptance_history] : []
+        accHist.push({
+          ...st.acceptance,
+          status: sel.acceptanceAction === 'carry_over' ? 'carried_over' : 'invalidated',
+          ...(sel.acceptanceAction === 'carry_over'
+            ? { carried_over_at: at, carried_over_by: approvedBy }
+            : { invalidated_at: at, invalidated_by: approvedBy, reasons: sel.acceptanceReasons }),
+        })
+        patch.acceptance_history = accHist
+        if (sel.acceptanceAction === 'invalidate') {
+          patch.acceptance = null
+          patch.acceptance_rendered_at = null
+        }
+      }
+      if (sel.legacyFallback) {
+        // 旧档无 dependency_basis：沿用旧全量失效兼容（不改历史档）
+        invalidateSpecDependentResults(changeDir, '重新批准', { clearRiskState: true })
+      } else {
+        // 按依赖分量选择性失效：仅失效受影响子步（行为/清单/授权范围未变的验收选择保留）
+        const substeps = {}
+        for (const k of sel.invalidated) substeps[k] = null
+        if (Object.keys(substeps).length > 0) patch.substeps = substeps
+        if (sel.clearRiskState) { patch.risk_recheck = {}; patch.accept_risk_gap = null }
+        if (sel.clearReview) {
+          // 设计变化 = 评审材料变化：隔离旧评审与派发（新派发下次 done 按新 ID 生成）
+          quarantineReviewJson(changeDir, '重新批准')
+          invalidateReviewEvidence(changeDir, '重新批准')
+          patch.review_binding = null
+          patch.review_dispatch = null
+        }
+      }
+      if (sel.acceptanceAction === 'carry_over') {
+        console.log('♻️ 验收选择当前仍适用（行为/清单/授权范围未变）——保留原记录并记 carried_over 入 acceptance_history')
+      } else if (sel.acceptanceAction === 'invalidate') {
+        console.log(`⚠️ 验收选择当前不适用已入 acceptance_history（${(sel.acceptanceReasons || []).map((r) => r.detail).join('；')}）——需重新确认验收`)
+      }
+      if (sel.legacyFallback) console.log('ℹ️ 旧档无依赖分量基线：按 legacy 全量失效兼容处理')
     } catch (e) {
       console.error(`❌ v3 重新批准基线/旧审查失效处理失败（未写批准状态）：${e?.message || e}——修复后重跑 flow approve`)
       process.exit(1)
