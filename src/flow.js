@@ -3103,7 +3103,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // 留在推断项原执行通道内）；不可证明等价或命令过长原样不裁剪。excludedTestFiles 供 gate 同口径剔除。
     const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     const _cov = applySameRoundCoverage({ items: plan0.items, inferred }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-    const plan = _cov.changed ? { ...plan0, items: _cov.items, planHash: _cov.planHash, coverage: _cov.decisions } : plan0 /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+    const plan = { ...plan0, ...(_cov.changed ? { items: _cov.items, planHash: _cov.planHash } : {}), coverage: _cov.decisions } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     const inferredEff = _cov.changed ? _cov.inferred : inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     // 代码树内容指纹取代 commit 哈希（2026-12-30-verify-plan-dedup-and-reuse FR-04）：amend/merge 仅改提交
     // 元信息时 tree 不变 → 证据不失效；内容真变 tree 必变（fail-closed）。
@@ -3883,7 +3883,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('ledger')
         process.exit(1)
       }
-      const _verifyPlanRec = { items: _evidence, meta: _meta.meta, sufficiency: 'sufficient', expected_items: projectVerifyPlanItems(_meta.plan) }
+      const _verifyPlanRec = { items: _evidence, meta: _meta.meta, sufficiency: 'sufficient', expected_items: projectVerifyPlanItems(_meta.plan), coverage: Array.isArray(_meta.plan.coverage) ? _meta.plan.coverage : null }
       const { evaluateVerifyEvidence } = await import('./flow-state.js')
       const _evFinal = evaluateVerifyEvidence({ verifyPlan: _verifyPlanRec, metaNow: _meta.meta, expectedPlan: _meta.plan })
       if (!_evFinal.ok) {
@@ -4294,13 +4294,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         const _cov3 = applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         if (_cov3.changed) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash, coverage: _cov3.decisions } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+          _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           _inferredEntries = _cov3.inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           for (const _d of _cov3.decisions) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
             if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
             else if (_d.action === 'covered-pruned') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，推断命令裁剪为剩余 ${_d.remainingFiles ? _d.remainingFiles.length : 0} 文件`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
           } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
+        // 覆盖决策（含 kept 原因）始终入 plan 供审计留痕（changed=false 也不丢弃）
+        _plan = { ..._plan, coverage: _cov3.decisions }
         _exclude3 = Array.isArray(_cov3.excludedTestFiles) ? _cov3.excludedTestFiles : []
       } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 证据 meta 先于执行计算（2026-12-30-verify-plan-dedup-and-reuse FR-03/FR-04）：head 取代码树
@@ -4353,7 +4355,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         gate = { ...gate, action: 'fail', reason: `显式验证项失败：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}` }
       }
       const _suf = assessVerifySufficiency(_evidence)
-      _verifyPlanRecord = { items: _evidence, meta: _meta, sufficiency: _suf.sufficient ? 'sufficient' : 'insufficient', expected_items: projectVerifyPlanItems(_plan) }
+      _verifyPlanRecord = { items: _evidence, meta: _meta, sufficiency: _suf.sufficient ? 'sufficient' : 'insufficient', expected_items: projectVerifyPlanItems(_plan), coverage: Array.isArray(_plan.coverage) ? _plan.coverage : null }
     }
     if (gate && gate.action === 'fail') {
       // 失败轮也落盘 verify_plan（2026-12-30-verify-plan-dedup-and-reuse FR-03）：不置 ledger=done、不翻格；
