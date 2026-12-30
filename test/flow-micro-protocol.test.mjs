@@ -1149,3 +1149,71 @@ test('D-023@v1 manual fail-closed：routing: manual 仓 --micro 无 --authorized
     } finally { cleanup(cwd) }
   }
 })
+
+// ══ D-026@v1 官方验证纠错路径（task-36）：验证命令写错时 --replace-verify 留痕替换 ══
+
+test('D-026 --replace-verify：整体替换 ad-hoc 验证项（named 强制检查保留）、旧证据随重锚失效', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-replace-verify'
+    // 立项：named（--check）+ 必失败的 ad-hoc（--verify）
+    const s0 = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--verify', 'node -e "process.exit(1)"', '--input', INPUT_OK])
+    assert.equal(s0.status, 0, s0.stderr)
+    // 重入：官方纠错——替换 ad-hoc（named 不可删）
+    const s1 = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'smoke', '--verify', 'node -e 0', '--replace-verify'])
+    assert.equal(s1.status, 0, s1.stderr)
+    const st1 = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    const checks1 = st1.micro_anchor.checks
+    assert.equal(checks1.filter((c) => c.source === 'ad-hoc').length, 1, 'ad-hoc 替换为 1 项')
+    assert.equal(checks1.find((c) => c.source === 'ad-hoc').command, 'node -e 0', '新命令在场')
+    assert.equal(checks1.find((c) => c.source === 'ad-hoc').command.includes('process.exit(1)'), false, '旧错命令已作废')
+    // named 项在场（不可删除）
+    const named = checks1.filter((c) => c.source === 'named')
+    assert.equal(named.length, 1, 'named 项目强制检查保留')
+    assert.equal(named[0].name, 'smoke', 'named 强制检查名')
+    assert.equal(named[0].command, 'node -e 0', 'named 命令解析自 local.yaml checks')
+    // 恢复简报回显替换语义
+    assert.match(s1.stdout + s1.stderr, /替换 ad-hoc 验证项|作废 1 项/, '输出替换留痕')
+  } finally {
+    cleanup(r.cwd)
+  }
+})
+
+test('D-026 --replace-verify 基线守卫：漂移时替换被拒零写入并指引重锚', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-rv-drift'
+    const s0 = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--verify', 'node -e 0', '--input', INPUT_OK])
+    assert.equal(s0.status, 0, s0.stderr)
+    // 制造基线漂移：手改 tasks.md 头部块（tasks_head_sha256 覆盖头部）
+    const tasksPath = join(r.cwd, '.sillyspec', 'changes', change, 'tasks.md')
+    writeFileSync(tasksPath, '# drift-marker\n' + readFileSync(tasksPath, 'utf8'), 'utf8')
+    const s1 = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--verify', 'node -e 0', '--replace-verify'])
+    console.error('[rv-drift][debug] rc:', s1.status, '| stderr tail:', s1.stderr.slice(-260))
+    assert.notEqual(s1.status, 0, '漂移时替换被拒')
+    assert.match(s1.stderr, /漂移|重锚/, '守卫指引重锚')
+    const st1 = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st1.spec_baseline_drift, true, '漂移标记落盘')
+  } finally {
+    cleanup(r.cwd)
+  }
+})
+
+test('D-026 flow done 测试门 FAIL 输出官方纠错指引（禁止手改 flow-state 的替代路径）', () => {
+  const r = makeRepo()
+  try {
+    const change = '2026-09-01-micro-rv-fail-hint'
+    const s0 = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--verify', 'node -e "process.exit(1)"', '--input', INPUT_OK])
+    assert.equal(s0.status, 0, s0.stderr)
+    // 先实施：给测试文件与实现，让 patch 在场（flow done 需要 patch）
+    writeFileSync(join(r.cwd, 'lib.js'), 'export function patched() { return 2 }\n', 'utf8')
+    execFileSync('git', ['add', 'lib.js'], { cwd: r.cwd, stdio: 'pipe' })
+    execFileSync('git', ['commit', '-q', '-m', 'patch (2026-09-01-micro-rv-fail-hint)', '--', 'lib.js'], { cwd: r.cwd, stdio: 'pipe' })
+    const d = cli(r.cwd, ['flow', 'done', '--change', change])
+    assert.notEqual(d.status, 0, '必失败验证命令 → 收口阻断（stderr 尾：' + d.stderr.slice(-400) + '）')
+    assert.match(d.stderr, /官方纠错路径|replace-verify/, 'FAIL 输出含官方纠错指引（实际 stderr：' + d.stderr.slice(-400) + '）')
+    assert.match(d.stderr, /修代码|不得绕过|不能绕过/, '明示换命令不得绕过测试失败')
+  } finally {
+    cleanup(r.cwd)
+  }
+})

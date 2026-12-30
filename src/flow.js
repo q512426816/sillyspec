@@ -1281,7 +1281,7 @@ function rejectDeletedChangeReuse(pm, cwd, change) {
   } catch { /* DB 不可读 fail-open：后续 initChange 自会有既有报错路径 */ }
 }
 
-export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], authorized = null, routeBasis = null, routeBy = null }) {
+export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], replaceVerify = false, authorized = null, routeBasis = null, routeBy = null }) {
   // local.yaml 缺席 fail-fast（R22 实证：缺 local.yaml 时 flow done 测试门静默兜底裸
   // python -m pytest → aiobotocore 假红/全量 860s 撞 600s 帽 → 11 轮重试 135min）。
   // local.yaml 是 init 的职责面——flow start 在此拒绝，不让 agent 在错误的测试配置上走完全程
@@ -1693,30 +1693,51 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // 裁决口径）；非 micro 变更回显去向（验证项是 done 时临时参数，不入声明面）。
     const _resumeVerify = (Array.isArray(verifyCmds) ? verifyCmds : []).filter((s) => typeof s === 'string' && s.trim())
     const _resumeChecks = (Array.isArray(checks) ? checks : []).filter((n) => typeof n === 'string' && n.trim())
+    // D-026@v1 官方验证纠错路径（task-36）：--replace-verify 整体替换 ad-hoc 验证项（验证命令写错时的留痕修正）——
+    // named 项目强制检查（local.yaml checks）不可删除（保留既有 named 并允许本次 --check 追加 named）；
+    // 替换与追加同走基线完整性守卫（不得洗白漂移）。仅 micro 重入态支持（立项态 --verify 直接入 anchor）。
+    const _rvActive = replaceVerify && st.mode === 'micro' && _resumeVerify.length > 0
     if (_resumeVerify.length > 0 || _resumeChecks.length > 0) {
       if (st.mode === 'micro') {
         try {
           const curAnchor = { ...((readFlowState(changeDir) || {}).micro_anchor || {}) }
           const prevChecks = Array.isArray(curAnchor.checks) ? curAnchor.checks : []
           const _chkCfgR = readChecksConfigFromLocal(specBase, cwd)
-          const nextChecks = [...prevChecks]
+          const nextChecks = []
           const _added = []
-          for (const name of _resumeChecks) {
-            if (prevChecks.some((c) => c && c.source === 'named' && c.name === name)) continue
-            const cfg = _chkCfgR[name]
-            const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
-            nextChecks.push({ name: String(name), source: 'named', command: cmd })
-            _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+          let replacedCount = 0
+          if (_rvActive) {
+            // 替换语义：named 全保留（既有+本次新增 named），ad-hoc 整体替换为本次 --verify
+            const keptNamed = [...prevChecks.filter((c) => c && c.source === 'named')]
+            replacedCount = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
+            for (const name of _resumeChecks) {
+              if (keptNamed.some((c) => c.name === name)) continue
+              const cfg = _chkCfgR[name]
+              const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
+              keptNamed.push({ name: String(name), source: 'named', command: cmd })
+              _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+            }
+            nextChecks.push(...keptNamed, ..._resumeVerify.map((cmd, i) => ({ name: `ad-hoc-${i + 1}`, source: 'ad-hoc', command: String(cmd) })))
+          } else {
+            nextChecks.push(...prevChecks)
+            for (const name of _resumeChecks) {
+              if (prevChecks.some((c) => c && c.source === 'named' && c.name === name)) continue
+              const cfg = _chkCfgR[name]
+              const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
+              nextChecks.push({ name: String(name), source: 'named', command: cmd })
+              _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+            }
+            const _adhocBase = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
+            let _adhocI = 0
+            for (const cmd of _resumeVerify) {
+              if (prevChecks.some((c) => c && c.source === 'ad-hoc' && c.command === cmd)) continue
+              _adhocI++
+              nextChecks.push({ name: `ad-hoc-${_adhocBase + _adhocI}`, source: 'ad-hoc', command: String(cmd) })
+              _added.push(`--verify "${cmd}"`)
+            }
           }
-          const _adhocBase = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
-          let _adhocI = 0
-          for (const cmd of _resumeVerify) {
-            if (prevChecks.some((c) => c && c.source === 'ad-hoc' && c.command === cmd)) continue
-            _adhocI++
-            nextChecks.push({ name: `ad-hoc-${_adhocBase + _adhocI}`, source: 'ad-hoc', command: String(cmd) })
-            _added.push(`--verify "${cmd}"`)
-          }
-          if (_added.length > 0) {
+          const _changed = _rvActive || _added.length > 0
+          if (_changed) {
             // 2026-12-24-micro-baseline-supplement-guard FR-01/FR-02：写入前先验旧基线完整性——
             // resume 通道与 done --scope 同源守卫（P0 实测：重入 --verify 曾重锚洗白漂移后 done 归档）
             const _gResume = await assertMicroBaselineIntactOrDie({ changeDir, st: readFlowState(changeDir) || st })
@@ -1724,7 +1745,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
               writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
               // 独立复核返修：resume 通道补缓存隔离（与 done 侧两通道动作一致——防重批后复用漂移期旧结果）
               try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（resume 补充前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
-              console.error(`❌ micro ${_gResume.reason}——已清空 spec_approved；补充验证项不得洗白漂移，零写入——运行 sillyspec flow start --change ${change} 重锚基线后重跑（Micro 免审批）`)
+              console.error(`❌ micro ${_gResume.reason}——已清空 spec_approved；${_rvActive ? '替换' : '补充'}验证项不得洗白漂移，零写入——运行 sillyspec flow start --change ${change} 重锚基线后重跑（Micro 免审批）`)
               process.exit(1)
             }
             const microAnchorNext = { ...curAnchor, checks: nextChecks }
@@ -1735,7 +1756,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
               micro_anchor: microAnchorNext,
               spec_baseline: buildMicroSpecBaseline({ tasksMd: _tasksNow, microAnchor: microAnchorNext, by: process.env.SILLYSPEC_SESSION_ID || 'flow', source: 'resume' }),
             })
-            console.log(`✅ 恢复简报已补验证项（micro_anchor.checks 新增 ${_added.length} 项）：${_added.join('、')}——flow done 时自动进统一验证计划，无需重新立项`)
+            console.log(_rvActive
+              ? `✅ 已替换 ad-hoc 验证项（作废 ${replacedCount} 项 → 新 ${_resumeVerify.length} 项；named 项目强制检查保留 ${nextChecks.filter((c) => c.source === 'named').length} 项）——旧验证证据随基线重锚失效，flow done 将重新实测：${_resumeVerify.join('；')}`
+              : `✅ 恢复简报已补验证项（micro_anchor.checks 新增 ${_added.length} 项）：${_added.join('、')}——flow done 时自动进统一验证计划，无需重新立项`)
           } else {
             console.log('ℹ️ --verify/--check 与既有声明一致（零新增）——flow done 时照常执行')
           }
@@ -3544,6 +3567,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _failedRequired = _evidence.filter((e) => e.required === true && e.status !== 'executed')
       if (_failedRequired.length > 0) {
         console.error(`❌ micro 验证失败（显式验证项非零 / 不可执行）——阻断收口：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`)
+        // D-026@v1：验证命令本身写错的官方纠错路径（rt-ctl-micro 实证手改 flow-state 的替代）——
+        // 留痕替换 ad-hoc 验证项；named 项目强制检查不可删除；测试失败本身修代码，换命令不得绕过。
+        const _adhocFailed = _failedRequired.filter((e) => String(e.name || '').startsWith('ad-hoc'))
+        if (_adhocFailed.length > 0) {
+          console.error(`   官方纠错路径：若失败原因是验证命令本身写错（而非代码错误），可留痕替换验证项——`)
+          console.error(`   sillyspec flow start --change ${change} --verify "<修正后命令>" --replace-verify（整体替换 ad-hoc 验证项；local.yaml named 强制检查不可删除；替换后旧证据失效、重跑 flow done 重新实测）。测试失败本身请修代码，换命令不得绕过失败；禁止手改 flow-state.yaml。`)
+        }
         reportMidFail('ledger')
         process.exit(1)
       }
@@ -3944,6 +3974,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (gate && gate.action === 'fail') {
       console.error(`❌ 测试门 FAIL（整单 FAIL——实测失败/超时=失败，不继续 distill/归档）：`)
       console.error(`   ${gate.reason || gate.message || JSON.stringify(gate)}`)
+      // D-026@v1：验证命令本身写错的官方纠错路径——留痕替换 ad-hoc 验证项（禁止手改 flow-state；
+      // named 项目强制检查不可删除；失败测试本身要修代码，不是换命令能绕的）
+      try {
+        const _stNow = readFlowState(join(specBase, 'changes', change))
+        const _adhocN = (Array.isArray(_stNow?.micro_anchor?.checks) ? _stNow.micro_anchor.checks : []).filter((c) => c && c.source === 'ad-hoc').length
+        if (_adhocN > 0) {
+          console.error(`   官方纠错路径：若失败原因是验证命令本身写错（而非代码错误），可留痕替换验证项——`)
+          console.error(`   sillyspec flow start --change ${change} --verify "<修正后命令>" --replace-verify（整体替换 ad-hoc 验证项 ${_adhocN} 项；local.yaml named 强制检查不可删除；替换后旧证据失效、flow done 重新实测）。测试失败本身请修代码，换命令不得绕过失败。`)
+        }
+      } catch { /* 提示面不阻断 */ }
       // FAIL 三件套（2026-09-28-split-guard-and-gate-report，P6）：失败行样本 + 结果文件全路径 +
       // 可粘贴重放的批命令——排障不再手翻 .runtime（快照模式回拷后同样可读）。
       try {
@@ -6820,6 +6860,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       risk: getFlag('--risk'),
       checks: getAllFlags('--check'),
       verifyCmds: getAllFlags('--verify'),
+      // D-026@v1 官方验证纠错：整体替换 ad-hoc 验证项（named 强制检查不可删）
+      replaceVerify: hasFlag('--replace-verify'),
       authorized: getFlag('--authorized'),
       // 2026-12-25-intelligent-change-routing：路由依据与来源（auto|user）
       routeBasis: getFlag('--route-basis'),
