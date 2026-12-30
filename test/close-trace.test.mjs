@@ -48,7 +48,7 @@ test('close-trace 记录步骤起止/墙钟与嵌套累计/缓存事件/重入�
     assert.ok(rec.wallMs >= 0 && rec.nestedMs >= 0)
     assert.ok(rec.nestedMs <= rec.wallMs + 0.5, '嵌套累计不应超过墙钟（含 0.1ms 取整容差）')
     assert.deepEqual(rec.caches[0], { name: 'frRotSummary', status: 'missing', reason: 'pending=2' })
-    assert.equal(rec.git.available, false, '独立 env 未注入 GIT_TRACE2_EVENT → available false')
+    assert.equal(rec.git.available, false, '无 git 子进程调用 → trace 文件未生成 → available false')
 
     // 同 change 第二次 → attempt=2 / reentries=1
     const t2 = startCloseTrace({ runtimeRoot: rt, change: 'c-1', entry: 'flow done', env })
@@ -93,6 +93,23 @@ test('GIT_TRACE2_EVENT 聚合为子命令分类次数与耗时且不保留参数
     assert.ok(rec.git.calls >= 1)
     assert.ok((rec.git.bySubcommand['rev-parse']?.count || 0) >= 1)
     assert.ok(!JSON.stringify(rec.git).includes('argv'))
+  } finally { rmSync(rt, { recursive: true, force: true }) }
+})
+
+test('env 已带 GIT_TRACE2_EVENT（嵌套场景）仍用自身 trace 路径并在 finish 后还原', () => {
+  const rt = mkdtempSync(join(tmpdir(), 'ctl4-'))
+  try {
+    const inheritedTrace = join(rt, 'inherited-trace2.jsonl')
+    const env = { ...process.env, GIT_TRACE2_EVENT: inheritedTrace }
+    const t = startCloseTrace({ runtimeRoot: rt, change: 'c-nested', entry: 'flow done', env })
+    assert.notEqual(env.GIT_TRACE2_EVENT, inheritedTrace, '启动后应改用本进程独立 trace 路径')
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: join(ROOT, '..'), env, stdio: 'ignore' })
+    t.mark('git')
+    t.finish({ archived: false, outcome: 'completed', exitCode: 0 })
+    const rec = readLines(join(rt, 'temp', CLOSE_TRACE_FILENAME))[0]
+    assert.equal(rec.git.available, true, 'env 已带 GIT_TRACE2_EVENT 仍应聚合本进程 git trace')
+    assert.ok((rec.git.bySubcommand['rev-parse']?.count || 0) >= 1)
+    assert.equal(env.GIT_TRACE2_EVENT, inheritedTrace, 'finish 后还原 env 原值')
   } finally { rmSync(rt, { recursive: true, force: true }) }
 })
 

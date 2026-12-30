@@ -84,11 +84,14 @@ export function startCloseTrace({ runtimeRoot, change, entry = 'flow done', env 
   let record = null
 
   // GIT_TRACE2_EVENT 临时文件（仅本进程生命周期；flush 时解析 + 删除 + 恢复 env）
+  // 即使 env 已带 GIT_TRACE2_EVENT（收口实测子进程继承父进程 trace env 的嵌套场景）也总是为本进程
+  // 设独立临时路径并记录 prev 原值，finish 时恢复——否则父进程的 env 会「抢走」本进程的 trace 路径
+  // 导致本进程 git.available 恒 false。
   let gitTracePath = null
   let prevEnvVal
   let envWasSet = false
   try {
-    if (env && !env.GIT_TRACE2_EVENT) {
+    if (env) {
       const dir = join(tmpdir(), 'sillyspec-trace2')
       mkdirSync(dir, { recursive: true })
       gitTracePath = join(dir, `trace2-${process.pid}-${Date.now().toString(36)}.jsonl`)
