@@ -134,7 +134,9 @@ test('⑤ e2e 键未配置：评审缺席分支与改前一致（任务书+exit 
     writeFileSync(join(cwd, 'base.txt'), 'base\n')
     run(['add', '.']); run(['commit', '-q', '-m', 'base'])
     const env = { ...process.env, SILLYSPEC_WATCHER: '0' }
-    const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--input', 'inline 派发 e2e 夹具面\n\n成功标准：\n- 回退行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
+    // 2026-12-31-fix-p0-15-legacy-red-tests：评审按需化（P0-15）后，design 盲维信号仅出风险提示
+    // 不再触发必评 → 夹具加 --review 显式声明必评，保留「进评审缺席分支（任务书+exit 1）」断言强度。
+    const s1 = spawnSync(process.execPath, [CLI, '--dir', cwd, 'flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--review', '--input', 'inline 派发 e2e 夹具面\n\n成功标准：\n- 回退行为'], { cwd, encoding: 'utf8', timeout: 120_000, env })
     assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
     const base = join(cwd, '.sillyspec', 'changes', cn)
     writeFileSync(join(base, 'design.md'), readFileSync(join(base, 'design.md'), 'utf8')
