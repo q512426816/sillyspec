@@ -61,7 +61,7 @@ export function acceptanceRequired({ st, anchor, turbo = false, designExists = f
     && turbo !== true
 }
 
-export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false, ownership = undefined }) {
+export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false, ownership = undefined, validity = undefined, advisories = [], reconcile = null }) {
   const findings = []
   let dirtyCount = null
   let dirtyOutsideFace = [] // FR-01 advisory 披露面（不阻断）
@@ -156,7 +156,57 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
     // 预检时点签名（D-005@v2）：与冻结计算前的重算比对；ownership 不可得 → null（续跑冻结路径保守重解析）
     snapshotSig = ownershipSnapshotSig({ cwd, specBase, ownership: ownershipSnap })
   }
-  return { findings, dirtyCount, dirtyOutsideFace, snapshotSig }
+  // P0-2 FR-01/FR-03：收口预检汇总扩展（旧字段 findings/dirtyCount/dirtyOutsideFace/snapshotSig 原样保留）
+  // blockers / advisories / nextAction（唯一下一操作）/ pendingReview（待评审派发）/ supplements（执行期补充）
+  // / validity（统一只读有效性判定）/ reconcile（对账结果，调用方装配时传入）。
+  let _validity = validity
+  if (_validity === undefined) {
+    try {
+      const { evaluateSpecValidity } = await import('./flow-validity.js')
+      _validity = evaluateSpecValidity({ changeDir: join(specBase, 'changes', change), change, st, cwd })
+    } catch { _validity = null }
+  }
+  const blockers = findings.map((f) => ({ ...f }))
+  let nextAction = null
+  const has = (id) => findings.some((f) => f.id === id)
+  if (has('dirty-gap')) {
+    nextAction = {
+      description: '处置未提交交付缺口（三选一：--accept-dirty-gap / --freeze-dirty / 先 commit 后重跑）',
+      command: `sillyspec flow done --change ${change} --accept-dirty-gap`,
+      requiresUser: true,
+    }
+  } else if (has('acceptance')) {
+    nextAction = {
+      description: '向用户呈现验收清单三选一并带 --acceptance 重跑（与断点②合并为同一次 AskUserQuestion）',
+      command: `sillyspec flow done --change ${change} --acceptance <self|agent|skip>`,
+      requiresUser: true,
+    }
+  } else if (has('orphan-face')) {
+    nextAction = {
+      description: '处置会话专属 worktree 冻结面外交付（rebase/cherry-pick 或显式签收）',
+      command: `sillyspec flow done --change ${change} --accept-orphan-face`,
+      requiresUser: true,
+    }
+  } else if (has('micro-out-of-scope')) {
+    nextAction = {
+      description: '升档为 v3 并补 design 四节后重新批准',
+      command: `sillyspec flow approve --change ${change}`,
+      requiresUser: true,
+    }
+  } else if (_validity && _validity.nextAction) {
+    nextAction = _validity.nextAction
+  }
+  const rd = st?.review_dispatch && st.review_dispatch.id ? st.review_dispatch : null
+  const pendingReview = (rd && (rd.state || 'active') === 'active' && st.substeps?.review !== 'done')
+    ? { active: true, dispatchId: rd.id, issuedAt: rd.issued_at || null, expiresAt: rd.expires_at || null, state: rd.state || 'active' }
+    : null
+  const supplements = Array.isArray(st?.execution_supplements) ? st.execution_supplements : []
+  const _advisories = Array.isArray(advisories) ? [...advisories] : []
+  return {
+    findings, dirtyCount, dirtyOutsideFace, snapshotSig,
+    blockers, advisories: _advisories, nextAction, pendingReview, supplements,
+    validity: _validity, reconcile: reconcile || null,
+  }
 }
 
 /**

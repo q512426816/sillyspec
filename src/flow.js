@@ -2353,6 +2353,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
   // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
   let _preflightDirtyCount = null
+  // P0-2：统一只读有效性判定结果从 v3 前置门传递到预检（同一次收口只算一次）
+  let _validityForPreflight = undefined
   // 归属快照四分量签名与 micro 分支内预检标志（2026-12-24-micro-scope-delivery-governance D-005@v2 / D-012@v1）：
   // _preflightSig 由预检（micro 分支内或既有预检块）记录，patch 子步任何冻结计算前重算比对——任一分量漂移
   // 重解析留痕、无签名保守重解析留痕；_microPreflightPassed 置位后既有预检块对 micro 整块跳过（防重复预检）。
@@ -2503,6 +2505,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       try { quarantineReviewJson(changeDir, '显式重派 --redispatch-review') } catch { /* 隔离失败按后续登记校验兜底 */ }
     }
   }
+  // P0-2 FR-01：待评审派发提示（等待评审期间每次 done 可见——预检查询在 ledger 已完成续跑轮会被跳过）
+  if (st.review_dispatch && st.review_dispatch.id && (st.review_dispatch.state || 'active') === 'active'
+    && st.substeps?.review !== 'done' && !existsSync(join(changeDir, 'review.json'))) {
+    console.log(`ℹ️ 待评审：有效派发 ID ${st.review_dispatch.id}（issued_at=${st.review_dispatch.issued_at || '?'}，expires_at=${st.review_dispatch.expires_at || '?'}）——同材料重入复用同一派发 ID`)
+  }
 
   // 2026-12-24-micro-agent-experience：flow done --scope 补充交付范围（仅 micro 通道）——
   // AI 立项时尚未查找代码、无法预知交付文件，无 scope 时 66 个 dirty 全算面内被保守阻断，
@@ -2583,6 +2590,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       _validityEarly = evaluateSpecValidity({ changeDir, change, st: latestEarly, cwd, designQuestions: designQuestionsEarly })
     } catch { _validityEarly = null }
     try { _closeTrace?.mark('validity') } catch { /* trace fail-open */ }
+    _validityForPreflight = _validityEarly
     if (_validityEarly && !_validityEarly.current.valid) {
       const _driftReasons = (_validityEarly.current.reasons || []).filter((r) => r.code !== 'spec_not_approved' && r.code !== 'spec_rejected')
       const _isDrift = _validityEarly.current.state === 'drifted'
@@ -3697,7 +3705,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       closeoutDesignExists = existsSync(join(changeDir, 'design.md'))
       // ownership 复用（2026-12-24-micro-scope-delivery-governance D-005@v2）：顶部快照直接传入，预检不再自解析
       // ——同次收口无漂移恰 1 次归属解析；其余入参逐字不变。
-      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists, ownership: ownershipSnap })
+      const pre = await collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace, turbo, anchor: closeoutAnchor, designExists: closeoutDesignExists, ownership: ownershipSnap, validity: _validityForPreflight })
+      try { _closeTrace?.mark('precheck') } catch { /* trace fail-open */ }
       // 预检时点缺口数（2026-11-19-closeout-noise-fix 负面③）：null=预检未算（patchDone 守卫
       // 跳过/异常 fail-safe）；数值供 patch 子步权威门对比——数字增大时输出时点快照解释行。
       _preflightDirtyCount = (pre && typeof pre.dirtyCount === 'number') ? pre.dirtyCount : null
@@ -3706,6 +3715,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // FR-01 advisory 披露（预检侧与权威门同源，2026-11-28-dirty-gate-deliverable-scope）
       if (pre && Array.isArray(pre.dirtyOutsideFace) && pre.dirtyOutsideFace.length > 0) {
         console.log(`ℹ️ ${pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${pre.dirtyOutsideFace.slice(0, 5).join('、')}${pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
+      }
+      // P0-2 FR-01：待评审派发 / 非阻断提醒分组 / 执行期补充披露（预检汇总单源）
+      if (pre && pre.pendingReview && pre.pendingReview.active) {
+        console.log(`ℹ️ 待评审：有效派发 ID ${pre.pendingReview.dispatchId}（issued_at=${pre.pendingReview.issuedAt || '?'}，expires_at=${pre.pendingReview.expiresAt || '?'}）——同材料重入复用同一派发 ID`)
+      }
+      if (pre && Array.isArray(pre.supplements) && pre.supplements.length > 0) {
+        console.log(`ℹ️ 执行期补充（已记录 ${pre.supplements.length} 项，不扩大批准范围）：${pre.supplements.slice(-5).map((s) => `${s.path}（${s.kind || 'test'}）`).join('、')}`)
+      }
+      if (pre && Array.isArray(pre.advisories) && pre.advisories.length > 0) {
+        for (const a of pre.advisories) console.log(`ℹ️ [非阻断提醒] ${a && a.message ? a.message : String(a)}`)
       }
       if (pre.findings.length > 0) {
         console.error(`⛔ 收口预检未过——${pre.findings.length} 项阻断条件（fail-together 一次报全；实测未启动，处置后重跑同一条命令从断点续）：`)
@@ -3763,6 +3782,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (_ids.has('dirty-gap') && _ids.has('acceptance')) {
           console.error(`   💡 双阻断处置序列（处置后一次重跑即终跑）：① 先按上方现成命令提交交付面（或 dirty 三选一）→ ② 用 AskUserQuestion 呈验收清单三选一（与断点②合并为同一次询问，不连续问两次）→ ③ flow done --change ${change} --acceptance <self|agent|skip> 重跑`)
         }
+        const _action = pre.nextAction || (pre.validity && pre.validity.nextAction) || null
+        if (_action) console.error(`   👉 唯一下一操作：${_action.description}：${_action.command}`)
         await emitFlowBlock({ change, reasonCode: _ids.has('dirty-gap') ? 'dirty_gap' : (_ids.has('acceptance') ? 'acceptance_required' : 'gate_failed'), reason: `收口预检未过——${pre.findings.length} 项阻断条件，见上方逐项清单`, missing: pre.findings.map((f) => f.id === 'dirty-gap' ? `${f.count} 个未提交交付文件未入冻结面` : String(f.id || '预检项')) })
         reportMidFail('patch')
         process.exit(1)
@@ -6081,13 +6102,44 @@ async function computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootO
  * 被 exit 1 硬拒」的往返消灭在 agent 侧。零写盘、零状态副作用（通过≠批准——批准仍走 approve
  * 留痕）。--json 与人类渲染同判定同退出码（对齐 flow status --json 双态同源先例）。
  */
-async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = null, json = false }) {
+async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = null, json = false, fix = false }) {
   const changeDir = join(specBase, 'changes', change)
   if (!existsSync(changeDir)) {
     const msg = `❌ 变更不存在：${change}（flow verify-drafts 在 flow start 之后、approve 之前运行——起草面自查）`
     if (json) console.log(JSON.stringify({ change, status: 'missing' }))
     else console.error(msg)
     process.exit(2)
+  }
+  // --fix（2026-12-30-init-and-spec-experience-p1-3 FR-04）：批准前 v3 设计草稿的结构自动补齐——
+  // 只插入缺失结构件（受管章节/风险表行/维度节问题模板），不改写已有正文、不填相关性/依据/答案；
+  // 已在 spec_baseline（已批准）或非 v3 ledger 一律拒绝写盘（不改冻结块、不绕基线漂移判定）。
+  let fixInfo = { requested: fix === true, applied: false, inserted: [] }
+  if (fix === true) {
+    try {
+      const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
+      const { repairDesignStructure, draftLedgerPath, DRAFT_SCHEMA_V3 } = await import('./flow-draft.js')
+      const st0 = readFlowState(changeDir) || {}
+      let ledger = null
+      try { ledger = JSON.parse(readFileSync(draftLedgerPath(runtimeRoot, change), 'utf8')) } catch { ledger = null }
+      if (st0.doc_protocol === 'v3' && ledger && ledger.schemaVersion === DRAFT_SCHEMA_V3 && !st0.spec_baseline && st0.spec_approved !== true) {
+        let dText = ''
+        try { dText = readFileSync(join(changeDir, 'design.md'), 'utf8') } catch { dText = '' }
+        const eff = await v3EffectiveRelevant(st0, dText)
+        const rep = repairDesignStructure({ changeDir, ledger, effectiveRelevant: eff })
+        if (rep.changed && typeof rep.text === 'string') {
+          const { writeAtomicSync } = await import('./fs-atomic.js')
+          writeAtomicSync(join(changeDir, 'design.md'), rep.text)
+          fixInfo = { requested: true, applied: true, inserted: rep.inserted }
+          if (!json) console.log(`🔧 已自动补齐设计结构（只插入、不改写已有正文、不填相关性/依据/答案）：${rep.inserted.join('、')}`)
+        } else {
+          fixInfo = { requested: true, applied: false, inserted: [] }
+        }
+      } else if (!json) {
+        console.warn('⚠️ --fix 不适用：仅批准前的 v3 设计草稿支持结构自动补齐（已批准/spec_baseline 在场或非 v3 ledger 一律不改写）')
+      }
+    } catch (e) {
+      if (!json) console.warn(`⚠️ --fix 结构补齐失败（best-effort 不阻断自查）: ${(e && e.message) || e}`)
+    }
   }
   const r = await computeSpecFaceChecks({ changeDir, change, specBase, runtimeRootOpt, cwd })
   const hasViolations = r.applicable && r.violations.length > 0
@@ -6099,6 +6151,7 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
       change, passed, applicable: r.applicable, schema: r.schema,
       violations: r.violations, advisories: r.advisories,
       skipDesign: r.skipDesign, degraded: r.degraded, v1EmptySlots: r.v1EmptySlots, boundaryViolations: r.boundaryViolations || [],
+      fix: fixInfo,
     }))
     if (!passed) process.exit(1) // 与人类渲染同退出码（json 不分叉）
   } else if (passed) {
@@ -6117,6 +6170,7 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
     if (hasViolations) {
       console.error(`❌ spec 面自查未通过——${r.violations.length} 处违规（与 flow approve 批准门同判定；一次全列，修复后重跑本命令）：`)
       for (const v of r.violations) console.error(`   - ${v}`)
+      if (r.schema === 3) console.error(`   结构类缺失（缺维度节/表行/章节标题/问题锚）可先自动补齐：sillyspec flow verify-drafts --change ${change} --fix（只插入不改写已有正文，实质作答仍须你自己写）`)
     }
     if (hasBoundaryViolations && !(r.applicable && r.violations.length > 0)) {
       console.error(`❌ spec 面自查未通过——交付边界 ${r.boundaryViolations.length} 处阻断（独立于 spec 面降级；与 flow approve 批准门同判定）：`)
@@ -6456,7 +6510,7 @@ const FLOW_SUBCOMMAND_USAGE = {
   start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name 仅兼容] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
   done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>] [--skip-apply] [--redispatch-review] [--cancel-review]',
   status: 'sillyspec flow status --change <名> [--json]',
-  'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json]',
+  'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json] [--fix]',
   diff: 'sillyspec flow diff --change <名> [--json]',
   approve: 'sillyspec flow approve --change <名> [--user-confirmed | --self-approved] [--by <标识>]',
   reject: 'sillyspec flow reject --change <名> --reason <理由>',
@@ -6467,7 +6521,7 @@ const FLOW_SUBCOMMAND_NOTE = {
   start: '立项并起草治理工件（协议调用 1/2）；变更已存在则输出恢复简报',
   done: '收口归档（协议调用 2/2；CLI 亲测变更测试面）',
   status: '查看或恢复当前阶段、槽位与子步进度',
-  'verify-drafts': 'spec 面只读自查（与批准门同判定，通过再请批准）',
+  'verify-drafts': 'spec 面只读自查（与批准门同判定，通过再请批准；--fix 批准前自动补齐 v3 缺失结构，只插入不改正文）',
   diff: '变更粒度文件统计（只读）',
   approve: 'spec 断点批准留痕（attest 通道二选一）',
   reject: '否决方案留痕',
@@ -6669,6 +6723,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--route-basis', '--route-by',
       // 2026-12-25-thin-managed-skip-apply：轻量受管子包他路集成收口留痕（轮次 cancelled + skip-apply.record.json）
       '--skip-apply',
+      // 2026-12-30-init-and-spec-experience-p1-3：verify-drafts 批准前 v3 结构自动补齐
+      '--fix',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {
@@ -6814,7 +6870,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     if (!change) { console.error('❌ flow verify-drafts 需 --change <名>'); process.exit(2) }
     validateChangeName(change)
     await reportAgentLog(change, sub)
-    return cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt, json: jsonGlobal || hasFlag('--json') })
+    return cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt, json: jsonGlobal || hasFlag('--json'), fix: hasFlag('--fix') })
   }
   if (sub === 'diff') {
     // 只读查询面（2026-10-13-flow-diff-cmd）：change 粒度文件统计双态口——与 status 同级自愿面
