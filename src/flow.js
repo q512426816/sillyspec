@@ -494,7 +494,7 @@ async function v3EffectiveRelevant(st, designText) {
 }
 
 /** v3：从 design 当前正文构造新 spec_baseline。 */
-async function buildV3SpecBaseline(designText, source, by) {
+async function buildV3SpecBaseline(designText, source, by, extra = null) {
   const { splitDesignBlocks } = await import('./flow-draft.js')
   const split = splitDesignBlocks(designText || '')
   return {
@@ -504,6 +504,10 @@ async function buildV3SpecBaseline(designText, source, by) {
     recorded_at: new Date().toISOString(),
     recorded_by: by || 'flow',
     source: source || 'approve',
+    ...(extra && typeof extra === 'object' ? {
+      ...(Array.isArray(extra.declared_paths) ? { declared_paths: extra.declared_paths } : {}),
+      ...(extra.dependency_basis && typeof extra.dependency_basis === 'object' ? { dependency_basis: extra.dependency_basis } : {}),
+    } : {}),
   }
 }
 
@@ -5360,30 +5364,26 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         patch_fingerprint: reviewCtx.patch_fingerprint,
         requirements_sha256: taskbookBaseSha,
       }))
-      const { planReviewDispatch, withReviewDispatchLock, resolveReviewDispatchTtlMs } = await import('./review-dispatch.js')
+      const { ensureReviewDispatch, resolveReviewDispatchTtlMs } = await import('./review-dispatch.js')
       const ttlMs = resolveReviewDispatchTtlMs(readFlowLocalYamlText(specBase, cwd))
-      const dec = withReviewDispatchLock(changeDir, () => {
-        const cur = readFlowState(changeDir) || st
-        const d = planReviewDispatch({
-          existing: cur.review_dispatch || null,
-          history: cur.review_dispatch_history || [],
-          materialKey,
-          head: taskbookHead,
-          designSha256: reviewCtx.design_sha256,
-          patchFingerprint: reviewCtx.patch_fingerprint,
-          requirementsSha256: taskbookBaseSha,
-          explicitRedispatch: redispatchReview === true,
-          ttlMs,
-        })
-        if (d.action !== 'reused' && d.changed) {
+      const dec = ensureReviewDispatch({
+        changeDir,
+        readState: () => readFlowState(changeDir) || st,
+        writeState: (d) => {
           // 新派发 = 新轮次（九次复核返修）：旧轮次冻结残留（快照/标记/收据）整体失效
           invalidateReviewEvidence(changeDir, '评审重新派发')
           writeFlowState(changeDir, {
             review_dispatch: d.dispatch,
             ...(d.history ? { review_dispatch_history: d.history } : {}),
           })
-        }
-        return d
+        },
+        materialKey,
+        head: taskbookHead,
+        designSha256: reviewCtx.design_sha256,
+        patchFingerprint: reviewCtx.patch_fingerprint,
+        requirementsSha256: taskbookBaseSha,
+        explicitRedispatch: redispatchReview === true,
+        ttlMs,
       })
       const dispatchId = dec.id
       if (dec.action === 'reused') {
@@ -6343,19 +6343,20 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   if (st.doc_protocol === 'v3') {
     try {
       const designText = readFileSync(join(changeDir, 'design.md'), 'utf8')
-      const nextBaseline = await buildV3SpecBaseline(designText, 'approve', approvedBy)
       const { computeSpecDependencyBasis, planReapprovalInvalidation } = await import('./flow-validity.js')
       const newBasis = computeSpecDependencyBasis({ changeDir, st: { ...st, risk_recheck: {} }, designText })
       // 审批时声明快照 + 依赖分量落基线（后续验收适用性/补答失效比较的锚点）
-      nextBaseline.declared_paths = newBasis.declaredPaths
-      nextBaseline.dependency_basis = {
-        contractSha: newBasis.contractSha,
-        inventorySha: newBasis.inventorySha,
-        scopeSha: newBasis.scopeSha,
-        riskProfileSha: newBasis.riskProfileSha,
-        requirementsSha: newBasis.requirementsSha,
-        designSha: newBasis.designSha,
-      }
+      const nextBaseline = await buildV3SpecBaseline(designText, 'approve', approvedBy, {
+        declared_paths: newBasis.declaredPaths,
+        dependency_basis: {
+          contractSha: newBasis.contractSha,
+          inventorySha: newBasis.inventorySha,
+          scopeSha: newBasis.scopeSha,
+          riskProfileSha: newBasis.riskProfileSha,
+          requirementsSha: newBasis.requirementsSha,
+          designSha: newBasis.designSha,
+        },
+      })
       const oldBasis = st.spec_baseline && st.spec_baseline.dependency_basis ? st.spec_baseline.dependency_basis : null
       const sel = planReapprovalInvalidation({ st, oldBasis, newBasis, cwd })
       const history = Array.isArray(st.spec_baseline_history) ? [...st.spec_baseline_history] : []

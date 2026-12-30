@@ -1300,6 +1300,25 @@ export function planReviewDispatch({
 }
 
 /**
+ * 评审派发幂等入口（锁内 读→决策→写）：相同有效材料等待期间重入复用同一 active 派发 ID；
+ * 显式重派 / 取消 / 材料变化 / 过期才 generation+1 换新 ID 并写 history。
+ * 调用方注入 readState/writeState（本模块不直接读写 flow-state，保持可测与低耦合）。
+ * @param {{ changeDir: string, readState: () => object, writeState: (dec: object) => void } & Parameters<typeof planReviewDispatch>[0]} opts
+ */
+export function ensureReviewDispatch({ changeDir, readState, writeState, ...planOpts } = {}) {
+  return withReviewDispatchLock(changeDir, () => {
+    const cur = (typeof readState === 'function' ? readState() : null) || {}
+    const dec = planReviewDispatch({
+      ...planOpts,
+      existing: cur.review_dispatch || null,
+      history: cur.review_dispatch_history || [],
+    })
+    if (dec.action !== 'reused' && dec.changed && typeof writeState === 'function') writeState(dec)
+    return dec
+  })
+}
+
+/**
  * 派发记录写路径独占锁（.review-dispatch.lock，O_EXCL 原子创建 + mtime 陈旧回收，同步退避等待）。
  * 保证并发重入的「读-决策-写」串行化；同材料算得同一确定性 ID 且写记录幂等、只产生一条 active。
  */
