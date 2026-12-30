@@ -48,7 +48,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    执行循环：Working on task N/M → 做一件 → 测试绿后当场勾一格（sillyspec task tick --change <名> --task task-NN
 #    即时回显进度与下一任务）→ 下一行；每格勾选要有对应提交（消息带 task-NN），一把勾收口被拒。
 #    交付代码显式 pathspec 提交（patch 冻结面=baseline..HEAD 提交面，未提交不进审计件）
-# ④ 收口（CLI 亲自实测 test/lint + 独立评审定档 + 契约对账 + 验收门 + patch 留档；--turbo 自动跳过实测与重仪式门）：
+# ④ 收口（CLI 亲自实测 test/lint + 契约对账 + 验收门 + patch 留档；独立评审为按需能力——默认不要求，风险信号仅非阻断提示，flow start --review 显式要求才评审；--turbo 自动跳过实测与重仪式门）：
 sillyspec flow done --change <变更名>
 #    收口问询单次化：断点②执行断点（测试结果+确认收口/继续修/有问题）与验收门三选一合并为同一次
 #    AskUserQuestion（不连续问两次）——验收门适用时先 flow status 预呈现验收清单，一次问清：
@@ -74,6 +74,7 @@ sillyspec flow status --change <变更名>
 - 显式 pathspec 提交（`git commit -m "..." -- 文件…`），禁 git add -A。
 - 漂移与对账：`flow status` / `next` / `flow done` 共用只读有效性判定——status 分开显示「历史批准 / 当前有效性 / 变化原因」（`--json` 含 `specValidity`）；漂移时 done 只读阻断并给唯一恢复动作 `flow approve`，不提前清空 `acceptance`/`review_dispatch`。执行期新增的合格测试文件（归属证据 + 新增/无弱化 + 契约/清单/范围/风险未变）自动对账记入 `execution_supplements`，**不要为夹带提醒去编辑已批准的 design「文件变更清单」**（改删该块仍使审批失效）；夹带非测试文件只出非阻断提醒。
 - 验收复用：`acceptance_history` 只追加保留历史；行为/清单/授权范围未变的 `skip`/`self` 在重新批准后保留适用（carried_over），`agent` 证据须内容一致；不适用时失效原因一次列出并需重新确认验收。
+- 独立评审按需：默认不要求独立评审——危险证据信号（承诺词/盲维实质作答/不可逆面/diff 原语/决策密度/交付边界载体）只作非阻断风险提示（1/4 抽查采样已关闭）；需要时重启 `flow start --change <名> --review`（显式要求，PASS 归档/FAIL 阻断保持）。厚道 stage review 门默认不强制（风险档仅提示），显式要求走 `local.yaml ceremony.force_tier: S2/S3` 或 MASTER 子包；确定性检查（实测门/验证证据一致性/交付归属对账/risk-recheck）不变。
 - 评审派发幂等：同材料（HEAD/design/补丁/评审要求）等待期间重入复用同一派发 ID；显式重派 `--redispatch-review`、显式取消 `--cancel-review`、材料变化或过期（`review_dispatch_ttl_hours` 缺省 24h）才换新 ID，旧派发迟到结果拒收；并发重入只建一次有效派发，通过后派发标 consumed 不重复消费。
 
 # 边界声明

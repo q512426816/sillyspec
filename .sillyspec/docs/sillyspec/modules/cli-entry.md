@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: cli-entry
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-25T00:20:00+08:00
+updated_at: 2026-12-30T23:24:00+08:00
 ---
 # cli-entry
 
@@ -149,3 +149,9 @@ plan-adopt-waves.js adoptPlanWaves 加 mode 参：proposal 只读产拓扑布局
 
 - `src/handoff.js`：`detectReviewPending({specRoot, changeName, currentStage, stageData})` 只查当前变更当前 stage 的 marker 登记（不全量扫全局 stage-reviews）；已消费（阶段 completed 或评审步骤 completed）/无登记 → null。三形态：A 登记在场 review.json 缺失 / B review.json 在场但 verdict 未落（含 register-stage-review 骨架占位：双 cannot_verify + reviewerNotes 骨架标记 → MUST 归 B 不误判 C）/ C verdict 已落（含 fail）但评审步未 --done 消费。
 - `buildHandoff` 返回增量 `reviewPending: { form, runId, verdict? } | null`（--json 字段名 `reviewPending`，verdict 仅形态 C）；文本输出对应恢复命令（A/B）或「评审结论已出待消费」+ 按 verdict 分叉指引（C，不提示重跑评审）。
+
+## 按需独立评审（2026-12-30-review-on-demand-simplification）
+
+- `src/flow-review.js` `classifyReviewNeed`：默认 `required=false`（仅 `review_force===true` / `flow start --review` 时 `required=true`）；危险证据信号（承诺词/盲维实质作答/不可逆面/diff 原语/决策密度/交付边界载体）仅作非阻断风险提示 `riskHints`；1/4 抽查采样关闭（`sampled` 恒 false，`sampleBucket` 保留兼容不参与定档）。
+- `flow done` review 子步：默认豁免 + 风险提示输出（`review_binding=exempt` / `substeps.review=done`），显式要求时既有任务书/review.json/派发幂等/内容指纹/FAIL 阻断/PASS 归档链路不变；`flow-parity.js` 回执豁免行文案按需化；`machine-interface.js` gate 预检 stage review 提示按需化。
+- 确定性检查零改动：实测门（test/lint）、验证证据一致性、交付归属/范围对账、risk-recheck、验收门、micro 升档不变。

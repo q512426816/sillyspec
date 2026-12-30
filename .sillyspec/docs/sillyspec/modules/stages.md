@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: stages
 author: qinyi
 created_at: 2026-06-04T16:55:00+08:00
-updated_at: 2026-11-14T00:00:00+08:00
+updated_at: 2026-12-30T23:24:00+08:00
 ---
 
 # stages
@@ -115,3 +115,8 @@ archive extract-module-impact 步的三重核对（module-impact × diff × modu
 - `src/stages/brainstorm.js` Design Grill 评审步骤：新增 `{REVIEW_HOST_GUIDANCE}` 占位符（由 `src/run/prompt.js` 注入，`src/stage-review.js` 的 `renderReviewHostGuidance(env)` 渲染）+ 四支分流：① `SILLYSPEC_MANAGED_CHILD=1` 受管会话 → 必须同步等待（禁止 run_in_background）；② `SILLYSPEC_BG_TASK_AWARE=1`（daemon 按 hasLiveBackgroundTasks 门面真值探测注入）→ 可用后台；③ 宿主自识别（CLAUDECODE / CLAUDE_CODE_ENTRYPOINT 环境标志在场）→ 保留既有后台能力；④ 无信号 → 缺省同步等待（fail-safe）。
 - 「Grill 并行化（fire-and-forget）」条目条件化（仅宿主能力允许后台时）+ S3 双视角并行派发条件化；同步等待分支明确禁止 run_in_background、会话结束≠阶段完成。
 - `docs/prompt/brainstorm.md` 与 `docs/prompt/_extracted.json` 镜像随再生同步。
+
+## 按需独立评审模板口径（2026-12-30-review-on-demand-simplification）
+
+- `src/stages/brainstorm.js`（Design Grill）、`plan.js`（review_plan）、`execute.js`（对照设计检查/直写模式）prompt 的 tier 文案改为按需口径：`tier=self` 为默认（不强制独立评审，S2/S3 风险档仅非阻断提示）；`tier=independent` 仅用户显式要求（local.yaml ceremony.force_tier S2/S3 或 MASTER 子包）时走独立子代理评审。
+- `src/run/prompt.js` `{REVIEW_TIER}` 注入：默认 self；`ceremony.force_tier` S2/S3 时 independent（显式要求）；`docs/prompt` brainstorm/plan/execute 镜像同步。

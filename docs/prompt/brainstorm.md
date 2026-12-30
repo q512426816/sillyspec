@@ -587,10 +587,10 @@ design.md 文件路径 + 自审结果
 
 ### 审查执行方式（CLI 按 ceremony_tier 风险定价，占位符由 run.js 注入）
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
-- tier=self（ceremony 档 S0/S1）：当前 agent 按「仪式档位菜单」执行对应档轻仪交叉审查（S0=CLI 清单核验 / S1=CLI 清单核验+定向探针抽查）——轻仪是风险定价的正常形态而非降级，清单机械项一条不省
+- tier=self（默认按需独立评审）：当前 agent 按「仪式档位菜单」执行对应档轻仪交叉审查（S0=CLI 清单核验 / S1=CLI 清单核验+定向探针抽查；S2/S3 风险档按需默认同样不强制独立评审，CLI 已出非阻断风险提示）——清单机械项一条不省
 {{include: review-unsupervised-exempt}}
 {REVIEW_HOST_GUIDANCE}
-- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动独立的设计审查子代理（独立上下文，不共享你的分析与倾向），子代理按下方交叉审查模型审查 design.md 并输出 review.json——S2=独立评审×1；**S3=双视角并联评审**：A 视角（设计机制×现有代码，按下方「交叉审查模型」与「交叉点抽取」）+ B 视角（四件套横向对账，按下方「B 视角对账清单」）两路子代理并行派发（后台方式见下方「Grill 并行化」的宿主能力前提；同步等待分支改为同步等待回传），各自写 review-A.json / review-B.json 中间件（同 stage-reviews 目录；Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json——checklist 项加 lens:"A"|"B" 标注来源视角，verdict 取严（任一路 fail → fail），A/B 结论冲突项在 reviewerNotes 标「双视角分歧」；第二轮只复核分歧项与首轮未决项，不重开全文。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值）:
+- tier=independent（仅用户显式要求：local.yaml ceremony.force_tier 为 S2/S3，或 MASTER 子包）：必须用 Agent tool 启动独立的设计审查子代理（独立上下文，不共享你的分析与倾向），子代理按下方交叉审查模型审查 design.md 并输出 review.json——S2=独立评审×1；**S3=双视角并联评审**：A 视角（设计机制×现有代码，按下方「交叉审查模型」与「交叉点抽取」）+ B 视角（四件套横向对账，按下方「B 视角对账清单」）两路子代理并行派发（后台方式见下方「Grill 并行化」的宿主能力前提；同步等待分支改为同步等待回传），各自写 review-A.json / review-B.json 中间件（同 stage-reviews 目录；Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json——checklist 项加 lens:"A"|"B" 标注来源视角，verdict 取严（任一路 fail → fail），A/B 结论冲突项在 reviewerNotes 标「双视角分歧」；第二轮只复核分歧项与首轮未决项，不重开全文。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值）:
 {PRIOR_REVIEW_FACTS}
 {REVIEW_JSON_CONTRACT}
   子代理只产出 review + Unresolved Blockers，**是否调用 sillyspec run brainstorm --wait 仍由你（主 agent）根据其 verdict 决定**（子代理不直接操作 CLI 状态机）。
@@ -611,7 +611,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 - S1：CLI 清单核验 + 定向探针抽查——机械项全查之外，对最高风险的 1-2 个交叉点做定向源码探针（读相关实现验证设计假设），无需独立子代理
 - S2：独立评审×1——一个独立审查子代理完整执行下方交叉审查模型并产出 review.json
 - S3：双视角并联评审 + Grill 深查——A 视角查设计机制与现有代码的结构性矛盾/一致性，B 视角查四件套横向对账（数据模型完整性/FR↔决策↔任务覆盖/计数与路径一致/文档自洽）；两路并行、合并后标 lens，仅分歧项与首轮未决项进第二轮复核；对 P0 歧义逐一压力测试（Grill 深查）
-当前档以注入的 ceremony_tier 行为准（run.js 注入 {REVIEW_TIER} 时随附菜单并标注）；档位由 blast/span/friction 三轴客观计算，agent 自报只可升不可降——按当前档如实执行，不自行升仪或降仪。S2/S3 评审通道全不可用时按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）；S0/S1 的 self 是档位定价的正常形态，不是降级。
+当前档以注入的 ceremony_tier 行为准（run.js 注入 {REVIEW_TIER} 时随附菜单并标注）；档位由 blast/span/friction 三轴客观计算，agent 自报只可升不可降——按当前档如实执行，不自行升仪或降仪。按需独立评审：tier=self 为默认（不强制独立评审；S2/S3 风险档仅出非阻断提示），仅 tier=independent（用户显式要求 ceremony.force_tier S2/S3 或 MASTER 子包）时走独立评审；独立评审通道全不可用时按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）。
 
 ### 默认行为
 1. 默认必须执行一次交叉审查；不要让用户凭主观判断决定"要不要 Grill"。
