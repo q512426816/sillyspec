@@ -106,6 +106,19 @@ const PENDING_EXPORT_WHITELIST = new Map([
   // protocolOf 当前仅同文件内使用、跨文件引用接线前零文本引用——接线或去 export 后删条目。
   ['DECLARATION_HEADING', 'src/flow-validity.js'],
   ['protocolOf', 'src/flow-validity.js'],
+  // 并发会话在途文件（2026-12-30 收口实测发现）：src/verify-diagnosis.js（配套 test/verify-failure-diagnosis.test.mjs）
+  // 落盘时 VERIFY_DIAGNOSIS_SCHEMA 尚无跨文件引用——接线或去 export 后删条目（2026-12-30-init-and-spec-experience-p1-3 代录解阻 lint 门）。
+  ['VERIFY_DIAGNOSIS_SCHEMA', 'src/verify-diagnosis.js'],
+  // 并发会话在途文件 src/run/verify-attribution.js（2026-12-30 收口实测发现，跨文件接线前零引用）——
+  // 接线或去 export 后删条目（2026-12-30-init-and-spec-experience-p1-3 代录解阻 lint 门）。
+  ['ATTRIBUTION_LABELS', 'src/run/verify-attribution.js'],
+  ['ALLOWED_VERDICTS', 'src/run/verify-attribution.js'],
+  ['extractFailureSignatures', 'src/run/verify-attribution.js'],
+  ['compareFailureSets', 'src/run/verify-attribution.js'],
+  ['classifyVerifyFailure', 'src/run/verify-attribution.js'],
+  ['formatAttributionLines', 'src/run/verify-attribution.js'],
+  ['persistAttribution', 'src/run/verify-attribution.js'],
+  ['readLatestAttribution', 'src/run/verify-attribution.js'],
 ])
 const dynamicEntryPatterns = [
   /await import\('\.\/stages\/(\w+)\.js'\)/,   // stages/index.js registry
