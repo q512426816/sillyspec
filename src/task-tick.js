@@ -362,11 +362,8 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     // task token——照抄即得具名提交，收口的提交归属按名字定；只带 token 时共享仓并行会话下
     // 分不清是谁的 task（他侧任务提交曾被算成本变更的，冻结补丁与漂移检测双双失真）。
     try {
-      const { relative } = await import('node:path')
       const { gitQuiet } = await import('./git-helper.js')
-      const rel = (p) => relative(cwd, p).split('\\').join('/')
       const sidecar = join(changesRoot, changeName, 'task-ticks.jsonl')
-      const paths = `${rel(tasksPath)}${existsSync(sidecar) ? ` ${rel(sidecar)}` : ''}`
       // 候选交付面（2026-12-03-closeout-guidance-polish FR-02）：<交付文件…> 占位符要 agent 自拼——
       // CLI 读工作区改动面（非 .sillyspec/，collectCandidateDeliverables 口径）作候选填进 pathspec，
       // 把「拼」换成「删」。多会话共享仓第一约束：候选可能含他侧 dirty 文件——标注「含他侧文件
@@ -380,7 +377,6 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       const hasCand = cand.candidates.length > 0 && !cand.overLimit
       const quotePathspec = (p) => (/\s/.test(p) ? `"${p}"` : p)
       const deliverable = hasCand ? cand.candidates.map(quotePathspec).join(' ') : '<交付文件…>'
-      console.log(`📦 勾选随交付入库（add 与 commit 同一清单——勾选修改随任务交付同一提交）：`)
       if (hasCand && cand.ownershipFiltered) {
         const ex = cand.excluded || { foreign: 0, ambiguous: 0 }
         const parts = [ex.foreign ? `剔除他侧 ${ex.foreign}` : '', ex.ambiguous ? `归属不明 ${ex.ambiguous}` : ''].filter(Boolean)
@@ -394,11 +390,19 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       } else if (cand.overLimit) {
         console.log(`   ⚠️ 工作区改动面过大（非 .sillyspec/ 文件 ${cand.candidates.length} 个）——请按本任务实际交付自拼 <交付文件…>：`)
       }
-      console.log(`   git add -- ${deliverable} ${paths}`)
-      console.log(`   git commit -m "<本任务交付概括> (${changeName} ${normalizeTaskId(taskId) || taskId})" -- ${deliverable} ${paths}`)
+      // 跟踪/忽略感知唯一可执行提示（2026-12-30-cli-tick-hint-and-review-prompt-slim FR-01）：按
+      // git ls-files/check-ignore 判定证据路径可入库性；被忽略未跟踪路径绝不进 git add/commit。
+      const { resolveTickCommitHint, renderTickCommitHint } = await import('./tick-commit-hint.js')
+      const hint = resolveTickCommitHint({ cwd, tasksPath, sidecarPath: sidecar })
+      const rendered = renderTickCommitHint({ hint, deliverable, changeName, taskId: normalizeTaskId(taskId) || taskId, hasDeliverableCandidate: hasCand })
+      for (const line of rendered.lines) console.log(line)
       const touched = gitQuiet(cwd, ['log', '-n', '1', '--format=%h', '--', tasksPath])
       if (r.checked >= 2 && touched === '') {
-        console.log(`ℹ️ tasks.md 尚无任何提交（此前勾选未随交付入库）——上面两行命令已把它带进清单，照抄即闭环`)
+        if (rendered.tasksCommittable) {
+          console.log(`ℹ️ tasks.md 尚无任何提交（此前勾选未随交付入库）——上面两行命令已把它带进清单，照抄即闭环`)
+        } else {
+          console.log(`ℹ️ tasks.md 尚无任何提交且当前不可入库（被忽略且未跟踪）——勾选证据走 task-ticks.jsonl 侧车与交付提交消息 token / review.json`)
+        }
       }
     } catch { /* 教学面 best-effort：失败不影响翻格 */ }
   }
