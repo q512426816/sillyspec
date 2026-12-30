@@ -146,3 +146,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-24-deps-gate-hardening | worktree 依赖门控加固与失败可诊断
 - 2026-12-25-thin-managed-skip-apply | 轻量受管子包他路集成收口死路修复
 - 2026-12-25-thin-skip-apply-pre-cancelled | 已取消轮次的 skip-apply 留痕归档
+- 2026-12-30-closure-no-rework-on-declaration-drift | 收口漂移免重跑：只读有效性、声明对账与派单幂等；动机与背景：收口链（flow status/next…
