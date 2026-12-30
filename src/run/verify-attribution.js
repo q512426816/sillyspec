@@ -9,7 +9,10 @@
  *   - classifyVerifyFailure 按固定规则输出 A–F（A 本变更 / B 基线存量 / C 他侧并行 /
  *     D 环境依赖 / E 输入漂移 / F 未决），仅 passed/B/C 允许放行，A 与 D/E/F 阻断；
  *   - 不允许「仅凭文件路径/scope/变更声明」自动放行：B 必须有基线-only 对照失败签名集合
- *     覆盖且无新增；C 必须有 revert-own 对照（去掉本变更后失败仍存在）证据；证据不足一律 F。
+ *     覆盖且无新增；C 必须有 revert-own 对照（去掉本变更后失败仍存在）证据——隔离分支同用
+ *     revert-own 隔离对照且要求 subject 全部失败签名为可定位签名（非仅用例名的 test: 签名）；
+ *     证据不足一律保持阻断（A/F）。2026-12-30-verify-snapshot-semantics-v2 起隔离分支亦启用
+ *     revertOwn 入参；禁止依据失败文件位置/归属面判 C（失败位置 ≠ 失败原因）。
  * 纯 ESM、无新依赖；全程纯函数 + 小文件落盘，异常 fail-closed 归 F。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -229,6 +232,19 @@ export function classifyVerifyFailure(input = {}) {
     return makeResult('F', false, '验证失败输出无可解析的结构化失败签名——证据不足，未决（禁止伪绿）', evidence, { subjectRole })
   }
 
+  // 隔离失败的 revert-own 因果对照（2026-12-30-verify-snapshot-semantics-v2）：同 HEAD 外部输入下
+  // 移除本变更 own 交付后重跑同命令。仅当对照 failed 且覆盖 subject 全部失败签名、且 subject 全部失败
+  // 签名均为「可定位签名」（带 `文件 :: 消息` 的非 test: 签名；test: 仅用例名可能因缺符号/断言差异等
+  // 不同原因失败，不足以作因果证据）时返回覆盖差分；否则 null（保持阻断 A）。禁止凭失败位置判 C。
+  const isolatedRevertOwnCovered = () => {
+    if (!revertOwn || revertOwn.status !== 'failed' || revertOwn.parseable === false) return null
+    if (sigsOf(revertOwn).length === 0 || subjSigs.length === 0) return null
+    if (subjSigs.some((s) => /^test:/.test(String(s)))) return null
+    const cmpR = compareFailureSets(revertOwn, subjSigs)
+    if (cmpR.added.length > 0) return null
+    return cmpR
+  }
+
   let verdict
   let reason
   let extra = { subjectRole }
@@ -238,10 +254,17 @@ export function classifyVerifyFailure(input = {}) {
       return makeResult('F', false, '隔离输入失败但基线-only 对照不可执行——无法区分本变更与基线存量，未决', evidence, extra)
     }
     if (baseline.status === 'passed') {
-      verdict = 'A'
-      reason = '隔离输入（基线 + 本变更交付）失败而基线-only 对照通过——失败由本变更引入'
       evidence.setDiff = { added: subjSigs, removed: [], common: [], counts: { baseline: 0, subject: subjSigs.length } }
-      extra = { ...extra, addedSignatures: subjSigs.slice(0, 10) }
+      const cmpR = isolatedRevertOwnCovered()
+      if (cmpR) {
+        verdict = 'C'
+        reason = '隔离失败在移除本变更（revert-own 隔离对照）后同一失败仍存在（对照覆盖全部失败签名）——他侧并行变更引入'
+        extra = { ...extra, revertOwnCovered: true }
+      } else {
+        verdict = 'A'
+        reason = '隔离输入（HEAD 最终态主干 + 本变更交付）失败而基线-only 对照通过——失败由本变更引入'
+        extra = { ...extra, addedSignatures: subjSigs.slice(0, 10) }
+      }
     } else if (baseline.status === 'failed') {
       if (baseline.parseable === false || sigsOf(baseline).length === 0) {
         return makeResult('F', false, '基线-only 对照失败但输出无可解析签名——无法比较失败集合，未决', evidence, extra)
@@ -252,9 +275,16 @@ export function classifyVerifyFailure(input = {}) {
         verdict = 'B'
         reason = `失败签名全部已在基线-only 对照中存在（基线 ${cmp.counts.baseline} 项 / 本侧 ${cmp.counts.subject} 项，新增 0）——基线存量失败，本变更未新增或扩大`
       } else {
-        verdict = 'A'
-        reason = `隔离输入出现基线-only 对照没有的新失败 ${cmp.added.length} 项——本变更引入或扩大失败`
-        extra.addedSignatures = cmp.added.slice(0, 10)
+        const cmpR = isolatedRevertOwnCovered()
+        if (cmpR) {
+          verdict = 'C'
+          reason = `隔离新增失败 ${cmp.added.length} 项在移除本变更（revert-own 隔离对照）后同一失败仍存在（对照覆盖全部失败签名）——他侧并行变更引入`
+          extra = { ...extra, revertOwnCovered: true }
+        } else {
+          verdict = 'A'
+          reason = `隔离输入出现基线-only 对照没有的新失败 ${cmp.added.length} 项——本变更引入或扩大失败`
+          extra = { ...extra, addedSignatures: cmp.added.slice(0, 10) }
+        }
       }
     } else {
       return makeResult('F', false, `基线-only 对照状态不可用（${baseline.status || 'unknown'}）——归属未决`, evidence, extra)
