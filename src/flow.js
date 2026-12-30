@@ -3120,6 +3120,45 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
     return { plan, inferred: inferredEff, checksConfig, adHoc, meta, inputManifestSha, coverage: _cov.changed ? _cov.decisions : [], excludedTestFiles: Array.isArray(_cov.excludedTestFiles) ? _cov.excludedTestFiles : [] } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
   }
+  // v3/普通轻量证据 meta 现值复算（2026-12-30-verify-evidence-final-consistency FR-02）：ledger 执行主路径、
+  // ledger 重入失效预检、归档守卫二次对账、close-receipt 证据判定四处共用同一份计划+meta 计算单源
+  // （口径与 ledger v3 分支既有公式逐字一致：同轮覆盖裁剪 + 代码树/脏面内容指纹 + 输入清单摘要 + 语义锚）。
+  const computeV3VerifyMetaNow = async ({ log = false } = {}) => {
+    const { buildVerifyPlan, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace, computeDepsFingerprint } = await import('./verify-plan.js')
+    const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
+    const { applySameRoundCoverage } = await import('./verify-plan-dedup.js')
+    const { computeCodeTreeHash, semanticAnchorHash } = await import('./verify-code-identity.js')
+    const _changedForPlan = await attributedChangedFiles()
+    const _sel = resolveChecksSelection({ checksConfig: readChecksConfigFromLocal(specBase, cwd), selectedNames: [] })
+    const checksConfig = _sel.effective
+    const adHoc = Array.isArray(verifyCmds) ? verifyCmds.filter((s) => typeof s === 'string' && s.trim()) : []
+    let inferred = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles: _changedForPlan })
+    let plan = buildVerifyPlan({ inferred, checksConfig, adHoc, cwd })
+    if (_sel.errors.length > 0) plan.errors = [..._sel.errors, ...(plan.errors || [])]
+    const cov = applySameRoundCoverage({ items: plan.items, inferred })
+    if (cov.changed) {
+      plan = { ...plan, items: cov.items, planHash: cov.planHash }
+      inferred = cov.inferred
+      if (log) {
+        for (const _d of cov.decisions) {
+          if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`)
+          else if (_d.action === 'covered-pruned') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，推断命令裁剪为剩余 ${_d.remainingFiles ? _d.remainingFiles.length : 0} 文件`)
+        }
+      }
+    }
+    plan = { ...plan, coverage: cov.decisions }
+    const head = computeCodeTreeHash({ cwd })
+    const dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash
+    const inputManifestSha = await computeInputManifestSha(_changedForPlan)
+    const meta = bindVerifyEvidenceMeta({
+      plan, head, patchSha256: null, dirtyFaceHash,
+      anchorHash: semanticAnchorHash(st.spec_baseline),
+      checksConfigHash: digestChecksConfig(checksConfig),
+      depsHash: computeDepsFingerprint({ cwd }),
+      inputManifestSha,
+    })
+    return { plan, inferred, checksConfig, adHoc, errors: _sel.errors, meta, inputManifestSha, coverage: cov.decisions, excludedTestFiles: Array.isArray(cov.excludedTestFiles) ? cov.excludedTestFiles : [], changedFiles: _changedForPlan }
+  }
   // 统一验证计划 inferred 角色结果 → gate 预计算注入（P0-3 / task-02 返修）：合入 named/ad-hoc
   // shell 的 inferred test/lint 命令已由计划执行（或确实 skipped），gate 侧不得重跑同命令；
   // 传入真实状态后 gate 仍照常跑 metrics / 路由等侧门（未配 checks 判定不变）。
@@ -3246,6 +3285,32 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       _evEarly = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
     }
     if (!_evEarly.ok) await invalidateMicroEvidenceState(`micro 验证证据失效（${_evEarly.reasons.join('、')}）`)
+  }
+  // v3/普通轻量证据失效重验（2026-12-30-verify-evidence-final-consistency FR-02）：ledger 已 done 的
+  // 重入按当前交付面重算计划+meta 并用统一判定对账（verify_plan 缺失 / 代码面/命令/输入/依赖任一漂移
+  // 即失效）→ 重置 ledger 子步本轮重新验证；保留 verify_plan 供五条件按项复用（漂移项不判可复用）。
+  // micro / 升档走各自既有复核（上文 + 升档段）；极速模式显式跳过实测不在此列。
+  if (!turbo && st.mode !== 'micro' && !(st.escalated_from_micro && st.micro_anchor) && st.substeps?.ledger === 'done') {
+    let _evV3Bp = null
+    try {
+      const { evaluateVerifyEvidence } = await import('./flow-state.js')
+      const _nowV3 = await computeV3VerifyMetaNow()
+      _evV3Bp = evaluateVerifyEvidence({ verifyPlan: st.verify_plan, metaNow: _nowV3.meta, expectedPlan: _nowV3.plan, allowAllSkipped: true })
+      if (!_evV3Bp.ok) {
+        const { planVerifyReuse } = await import('./verify-reuse.js')
+        const _rV3 = planVerifyReuse({ priorVerifyPlan: st.verify_plan, expectedPlan: _nowV3.plan, metaNow: _nowV3.meta })
+        const _rn = _rV3.decisions.filter((d) => d.reused).map((d) => d.name)
+        const _rr = _rV3.decisions.filter((d) => !d.reused).map((d) => d.name)
+        console.log(`⚠️ 验证证据已失效（${_evV3Bp.reasons.join('、')}）——交付文件在验证后发生变化或证据缺失，ledger 失效重验（本轮按项可复用 ${_rn.length}/${_rV3.decisions.length}${_rn.length ? `：${_rn.join('、')}` : ''}，重跑 ${_rr.length}${_rr.length ? `：${_rr.join('、')}` : ''}）`)
+      }
+    } catch (e) {
+      _evV3Bp = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
+      console.log(`⚠️ 验证证据复核异常（${_evV3Bp.reasons.join('、')}）——按失效处理，ledger 失效重验`)
+    }
+    if (!_evV3Bp.ok) {
+      try { writeFlowState(changeDir, { substeps: { ledger: null } }) } catch { /* best-effort */ }
+      if (st.substeps) st.substeps.ledger = null
+    }
   }
   let markDir = changeDir
   // 子步计时（micro 收据「各子步计时」MUST，仅 micro 写 flow-state 字段——v3 零新增字段）：每步耗时=距
@@ -3397,7 +3462,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         for (const line of formatVerifyFailureLines(diag, { change, resumeCommand: `sillyspec flow done --change ${change}` })) console.error(line)
         summary = summarizeVerifyFailure(diag)
         if (summary) {
-          try { writeFlowState(changeDir, { verify_failure: summary }) } catch { /* 摘要落盘 best-effort */ }
+          try {
+            const { appendVerifyFailureHistory } = await import('./flow-state.js')
+            const _prevSt = readFlowState(changeDir) || {}
+            const _hist = appendVerifyFailureHistory(_prevSt, summary)
+            writeFlowState(changeDir, {
+              verify_failure: summary,
+              ...(_hist.length > 0 ? { verify_failure_history: _hist } : {}),
+              gate_summary: null,
+            })
+          } catch { /* 摘要落盘 best-effort */ }
         }
       }
     } catch { /* 诊断渲染失败不影响阻断与退出码 */ }
@@ -3635,11 +3709,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         console.log(`♻️ micro 幂等补勾：verify_plan.items + meta 一致 → 补勾 ${_t.total} 格 + auto_ticked`)
       } catch { /* best-effort */ }
     }
-    // 实测面回填（2026-09-25-thin-r16-patches 修复③：断点续跑收口的回执不失忆——review 回填同族）
+    // 实测面回填（2026-09-25-thin-r16-patches 修复③：断点续跑收口的回执不失忆——review 回填同族；
+    // 2026-12-30-verify-evidence-final-consistency FR-01：flow-state 当前 gate_summary 优先，仅缺失才回落 verify-runs）
     if (!gateSummaryText) {
       try {
-        const { backfillGateSummary } = await import('./flow-parity.js')
-        gateSummaryText = backfillGateSummary(runtimeRoot, change)
+        const { backfillGateSummary, pickResumeGateSummary } = await import('./flow-parity.js')
+        let _stGate = null
+        try { _stGate = (readFlowState(changeDir) || {}).gate_summary || null } catch { /* 无 flow-state 记录 */ }
+        const _bf = _stGate ? null : backfillGateSummary(runtimeRoot, change)
+        gateSummaryText = pickResumeGateSummary({ stGateSummary: _stGate, backfill: _bf })
       } catch { /* 回填 best-effort */ }
     }
   } else {
@@ -3901,11 +3979,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         reportMidFail('ledger')
         process.exit(1)
       }
-      writeFlowState(changeDir, {
-        verify_plan: _verifyPlanRec,
-        gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}${_gate && _gate.attribution ? `｜归属 ${_gate.attribution.verdict}` : ''}`,
-        verify_failure: null,
-      })
+      {
+        const { appendVerifyFailureHistory } = await import('./flow-state.js')
+        const _histMicro = appendVerifyFailureHistory(readFlowState(changeDir) || {}, null)
+        writeFlowState(changeDir, {
+          verify_plan: _verifyPlanRec,
+          gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}${_gate && _gate.attribution ? `｜归属 ${_gate.attribution.verdict}` : ''}`,
+          verify_failure: null,
+          ...(_histMicro.length > 0 ? { verify_failure_history: _histMicro } : {}),
+        })
+      }
       mark('ledger')
       const _tick = autoTickAfterGate({ changeName: change, cwd, specBase, runtimeRoot })
       const { isMicroAutoTicked } = await import('./flow-state.js')
@@ -4261,76 +4344,37 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       gate = { action: 'skip', failed: [], reason: `⚡ 极速模式（${turboLabel}）——test+lint 实测跳过（审计留痕；本次收口不含测试客观核验）`, test: { status: 'skipped', command: null, exitCode: null, durationMs: null, outputTail: null, reason: `⚡ 极速模式（${turboLabel}）——本次收口不含测试客观核验（审计留痕）`, resultPath: null }, lint: { status: 'skipped', command: null, exitCode: null, durationMs: null, outputTail: null, reason: '⚡ 极速模式——lint 实测跳过（审计留痕）', resultPath: null } }
     } else {
       const { verifyPlanRunnerAdapter } = await import('./run/quick-audit.js')
-      const { buildVerifyPlan, runVerifyPlan, assessVerifySufficiency, bindVerifyEvidenceMeta, digestChecksConfig, resolveChecksSelection, computeCodeDirtyFace, computeDepsFingerprint } = await import('./verify-plan.js')
-      const { resolveVerifyInferredEntries } = await import('./verify-postcheck.js')
+      const { runVerifyPlan, assessVerifySufficiency } = await import('./verify-plan.js')
       // P1-1：v3/完整道无 --check 选择时仅项目强制项（checks.<name>.required:true）进 named 源；
       // 其余 checks 定义是能力目录不得被隐式执行。P1-2：inferred 执行前解析为实际命令再进 plan 去重。
       // 升档自 micro 的变更复用 micro 同款计划/meta 口径（anchorHash=micro_anchor、含 depsHash）——fixture 级
       // 五条件核对与升档前证据同形，流程切换不导致一律重跑。
+      // 2026-12-30-verify-evidence-final-consistency FR-02：非升档 v3 计划+meta 改由 computeV3VerifyMetaNow
+      // 单源计算（与重入预检/归档守卫/回执判定同一口径），消除双写漂移。
       const _escMode = Boolean(st.escalated_from_micro && st.micro_anchor)
-      let _checksSel = null
-      let checksConfig
       let _inferredEntries
       let _plan
       let _exclude3 = []
+      let _meta
       if (_escMode) {
         const _mm = await computeMicroMetaNow()
         _inferredEntries = _mm.inferred
-        checksConfig = _mm.checksConfig
         _plan = _mm.plan
         _exclude3 = Array.isArray(_mm.excludedTestFiles) ? _mm.excludedTestFiles : []
+        _meta = _mm.meta
       } else {
-        _checksSel = resolveChecksSelection({ checksConfig: readChecksConfigFromLocal(specBase, cwd), selectedNames: [] })
-        checksConfig = _checksSel.effective
-        const _verifyAdHoc = Array.isArray(verifyCmds) ? verifyCmds.filter((s) => typeof s === 'string' && s.trim()) : []
-        _inferredEntries = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles })
-        _plan = buildVerifyPlan({
-          inferred: _inferredEntries,
-          checksConfig,
-          adHoc: _verifyAdHoc,
-          cwd,
-        })
+        const _vn = await computeV3VerifyMetaNow({ log: true })
+        _inferredEntries = _vn.inferred
+        _plan = _vn.plan
+        _exclude3 = _vn.excludedTestFiles
+        _meta = _vn.meta
       }
-      if (_checksSel && _checksSel.errors.length > 0) _plan.errors = [..._checksSel.errors, ..._plan.errors]
       if (Array.isArray(_plan.errors) && _plan.errors.length > 0) {
         console.error('❌ 显式验证项不可解析（named / ad-hoc）——阻断收口：')
         for (const e of _plan.errors) console.error(`   - ${e}`)
         reportMidFail('ledger')
         process.exit(1)
       }
-      // 同轮覆盖裁剪（2026-12-30-verify-plan-dedup-and-reuse FR-01）：非升档分支同口径接线
-      // （升档分支经 computeMicroMetaNow 已带覆盖裁剪）。
-      if (!_escMode) {
-        const { applySameRoundCoverage } = await import('./verify-plan-dedup.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        const _cov3 = applySameRoundCoverage({ items: _plan.items, inferred: _inferredEntries }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        if (_cov3.changed) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          _plan = { ..._plan, items: _cov3.items, planHash: _cov3.planHash } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          _inferredEntries = _cov3.inferred /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          for (const _d of _cov3.decisions) { /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-            if (_d.action === 'covered-skipped') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 全部 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖——不重复执行`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-            else if (_d.action === 'covered-pruned') console.log(`♻️ 同轮覆盖裁剪（去重）：${_d.name} 的 ${_d.coveredFiles ? _d.coveredFiles.length : 0} 文件已由 ${_d.coveredBy} 覆盖，推断命令裁剪为剩余 ${_d.remainingFiles ? _d.remainingFiles.length : 0} 文件`) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-          } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        // 覆盖决策（含 kept 原因）始终入 plan 供审计留痕（changed=false 也不丢弃）
-        _plan = { ..._plan, coverage: _cov3.decisions }
-        _exclude3 = Array.isArray(_cov3.excludedTestFiles) ? _cov3.excludedTestFiles : []
-      } /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      // 证据 meta 先于执行计算（2026-12-30-verify-plan-dedup-and-reuse FR-03/FR-04）：head 取代码树
-      // 内容指纹（tree）；非升档 v3 的 anchorHash 取设计语义锚（审批记账字段不失效）且补 depsHash
-      // （此前 v3 缺 depsHash 使 depsUnchanged 恒 false、复用不可能成立）。
-      const { computeCodeTreeHash, semanticAnchorHash } = await import('./verify-code-identity.js') /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      const _headNow = computeCodeTreeHash({ cwd }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      const _dirtyFaceHash = computeCodeDirtyFace({ cwd }).dirtyFaceHash /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      const _anchorHash = _escMode /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        ? sha256Text(JSON.stringify(st.micro_anchor || {})) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        : semanticAnchorHash(st.spec_baseline) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      const _inputManifestSha = await computeInputManifestSha(changedFiles) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      const _meta = bindVerifyEvidenceMeta({ /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        plan: _plan, head: _headNow, patchSha256: null, dirtyFaceHash: _dirtyFaceHash, anchorHash: _anchorHash, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        checksConfigHash: digestChecksConfig(checksConfig), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        depsHash: computeDepsFingerprint({ cwd }), /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-        inputManifestSha: _inputManifestSha, /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
-      }) /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
       // 按项复用（FR-03）：升档前证据（_escalatedReuse）优先；其余 v3 重入（失败轮/中断残留 verify_plan）
       // 同口径五条件判定（planVerifyReuse fail-closed：仅已通过且五条件全满足项 reused:true）。
       let _v3Reuse = _escalatedReuse /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
@@ -4438,7 +4482,15 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       : '—'
     gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}`
     console.log(`🧾 实测面对账 — ${gateSummaryText}`)
-    try { writeFlowState(changeDir, { gate_summary: gateSummaryText, verify_failure: null }) } catch { /* 存档 best-effort */ }
+    try {
+      const { appendVerifyFailureHistory } = await import('./flow-state.js')
+      const _histSucc = appendVerifyFailureHistory(readFlowState(changeDir) || {}, null)
+      writeFlowState(changeDir, {
+        gate_summary: gateSummaryText,
+        verify_failure: null,
+        ...(_histSucc.length > 0 ? { verify_failure_history: _histSucc } : {}),
+      })
+    } catch { /* 存档 best-effort */ }
     if (_verifyPlanRecord) {
       try { writeFlowState(changeDir, { verify_plan: _verifyPlanRecord }) } catch { /* 存档 best-effort */ }
     }
@@ -6302,6 +6354,55 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (Array.isArray(rr.supplemented) && rr.supplemented.length > 0 && !latestBeforeArchive.spec_baseline) fail('补答存在但 spec_baseline 缺失')
       }
     }
+    // 验证证据 ↔ 最终交付一致性守卫（2026-12-30-verify-evidence-final-consistency FR-02/FR-03）：
+    // 在一切归档副作用（close-receipt / 归档目录）之前按当前交付面重算计划与 meta 并对账 verify_plan；
+    // 不匹配或缺失 → 阻断归档（重跑 flow done 会触发重入失效重验）；极速模式显式豁免并以「未验证」呈现。
+    const _latestEv = readFlowState(changeDir) || st
+    let _evidenceVerdict = null
+    if (turbo) {
+      _evidenceVerdict = { ok: false, turbo: true, reasons: ['极速模式跳过实测（不含测试客观核验）'] }
+    } else if (_latestEv.mode === 'micro') {
+      try {
+        const { evaluateVerifyEvidence } = await import('./flow-state.js')
+        const { plan: _planM, meta: _metaM } = await computeMicroMetaNow()
+        const _evM = evaluateVerifyEvidence({ verifyPlan: _latestEv.verify_plan, metaNow: _metaM, expectedPlan: _planM })
+        _evidenceVerdict = { ok: _evM.ok, reasons: _evM.reasons }
+      } catch (e) {
+        _evidenceVerdict = { ok: false, reasons: [`evidence_recheck_error:${(e && e.message) || e}`] }
+      }
+      if (!_evidenceVerdict.ok) {
+        console.error(`❌ 归档守卫阻断（验证证据与最终交付不一致：${(_evidenceVerdict.reasons || []).join('、')}）——未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
+        reportMidFail('archive')
+        process.exit(1)
+      }
+    } else {
+      try {
+        const { evaluateVerifyEvidence } = await import('./flow-state.js')
+        const _escArch = Boolean(_latestEv.escalated_from_micro && _latestEv.micro_anchor)
+        let _planArch
+        let _metaArch
+        if (_escArch) {
+          const _mmA = await computeMicroMetaNow()
+          _planArch = _mmA.plan
+          _metaArch = _mmA.meta
+        } else {
+          const _vnA = await computeV3VerifyMetaNow()
+          _planArch = _vnA.plan
+          _metaArch = _vnA.meta
+        }
+        const _evA = evaluateVerifyEvidence({ verifyPlan: _latestEv.verify_plan, metaNow: _metaArch, expectedPlan: _planArch, ...(_escArch ? {} : { allowAllSkipped: true }) })
+        _evidenceVerdict = { ok: _evA.ok, reasons: _evA.reasons }
+        if (!_evA.ok) {
+          console.error(`❌ 归档守卫阻断（验证证据与最终交付不一致：${_evA.reasons.join('、')}）——验证后交付文件发生变化或验证证据缺失，重跑 flow done 重新验证后再归档；未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
+          reportMidFail('archive')
+          process.exit(1)
+        }
+      } catch (e) {
+        console.error(`❌ 归档守卫阻断（验证证据复核异常：${(e && e.message) || e}）——fail-closed；未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
+        reportMidFail('archive')
+        process.exit(1)
+      }
+    }
     // verify-result 机器回执（2026-09-25-thin-parity-assets：人类可读收口结论，随归档留档）
     try {
       const { renderVerifyReceipt } = await import('./flow-parity.js')
@@ -6314,7 +6415,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (!gateSummaryText) {
         try {
           const stNow = readFlowState(changeDir)
-          if (stNow && stNow.gate_summary) gateSummaryText = String(stNow.gate_summary) + '（断点续跑回读）'
+          if (stNow && stNow.gate_summary) {
+            const { pickResumeGateSummary } = await import('./flow-parity.js')
+            gateSummaryText = pickResumeGateSummary({ stGateSummary: stNow.gate_summary })
+          }
         } catch { /* 回读失败留 — */ }
       }
       const headNow = gitQuiet(cwd, ['rev-parse', 'HEAD'])
@@ -6346,6 +6450,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           change, baseline: st.baseline_commit, head: typeof headNow === 'string' ? headNow.trim() : null,
           gateSummary: gateSummaryText, review: reviewOutcome, traceCount, patchMeta,
           reviewEvidenceSha256: confirmedReviewEvidence?.sha256 ?? null,
+          evidenceVerdict: _evidenceVerdict,
+          verifyFailureHistory: Array.isArray(_stReceipt.verify_failure_history) ? _stReceipt.verify_failure_history : null,
           verifyPlan: _stReceipt.verify_plan || null,
           substepTimings: _stReceipt.substep_timings || null,
           micro: _stReceipt.mode === 'micro' ? {

@@ -317,7 +317,40 @@ function fmtSubstepTimings(t) {
  * 2026-12-21-micro-spec-core：可选入参 verifyPlan（含 items / meta / sufficiency）、substepTimings、
  * micro（{ anchor, diffstat, diffClip }）——v3 追加「验证证据」节；micro 输出需求 / 变更 / 验证 / 风险 / 交付五节。
  */
-export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null, verifyPlan = null, substepTimings = null, micro = null }) {
+export function pickResumeGateSummary({ stGateSummary = null, backfill = null } = {}) {
+  // 当前生效证据优先（2026-12-30-verify-evidence-final-consistency FR-01）：flow-state 的
+  // gate_summary 是上一轮成功实测/失败更新的现状；verify-runs 里可能有更早的失败 run 目录，
+  // 仅在 flow-state 无记录时才回退（避免旧失败摘要冒充当前实测面）。
+  if (typeof stGateSummary === 'string' && stGateSummary.trim()) return `${stGateSummary}（断点续跑回读）`
+  if (typeof backfill === 'string' && backfill.trim()) return backfill
+  return null
+}
+
+function fmtFailureHistorySection(list) {
+  if (!Array.isArray(list) || list.length === 0) return []
+  const L = ['## 历史验证记录（非当前）', '']
+  for (const h of list) {
+    if (!h || typeof h !== 'object') continue
+    const at = h.at || '—'
+    const summary = String(h.summary || '（无摘要）').replace(/\r?\n/g, ' ')
+    L.push(`- ${at}：${summary}${h.result_path ? ` 结果：${h.result_path}` : ''}`)
+  }
+  if (L.length === 2) return []
+  L.push('')
+  return L
+}
+
+function evidenceConclusionLine(evidenceVerdict, { passSuffix = '' } = {}) {
+  if (evidenceVerdict == null) return null
+  if (evidenceVerdict.ok === true) return `- **结论**：PASS（flow done 2/2 协议调用收口${passSuffix}；验证证据与最终交付一致）`
+  if (evidenceVerdict.turbo === true) return '- **结论**：未验证（⚡极速模式：本次收口不含测试客观核验）'
+  const reasons = Array.isArray(evidenceVerdict.reasons) && evidenceVerdict.reasons.length > 0
+    ? evidenceVerdict.reasons.join('、')
+    : '验证证据与最终交付不一致'
+  return `- **结论**：未验证 / 需重验（${reasons}）`
+}
+
+export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null, verifyPlan = null, substepTimings = null, micro = null, evidenceVerdict = null, verifyFailureHistory = null }) {
   const sha = patchMeta && patchMeta.patchSha256 ? patchMeta.patchSha256.slice(0, 12) : null
   // 空面跨仓冻结（2026-10-19-thin-empty-face-cross-repo-freeze）：JSON-only 留档没有顶级
   // patchSha256，但 scopeAudit.repos[] 内有跨仓 patch 正文——回执须如实报「跨仓 N 仓」，
@@ -352,6 +385,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
       '---',
       `# 验证回执（flow · micro）— ${change}`,
       '',
+      ...(evidenceVerdict != null ? [evidenceConclusionLine(evidenceVerdict), ''] : []),
       '## 需求',
       `- **标题**：${anchor.title || '—'}`,
       `- **需求原文**：${String(anchor.input || '—').replace(/\r?\n/g, ' ')}`,
@@ -379,6 +413,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
       `- **独立评审**：${reviewLine}`,
       `- **风险复核**：${micro.riskNote || '—'}`,
       '',
+      ...fmtFailureHistorySection(verifyFailureHistory),
       '## 交付',
       `- **交付冻结**：${freezeLine}`,
       `- **测试绑定**：${traceCount > 0 ? `${traceCount} 行（test-trace.json，已随发号提升）` : '0（无锚行）'}`,
@@ -394,7 +429,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
     `---`,
     `# 验证回执（flow）— ${change}`,
     ``,
-    `- **结论**：PASS（flow done 2/2 协议调用收口）`,
+    evidenceVerdict != null ? evidenceConclusionLine(evidenceVerdict) : '- **结论**：PASS（flow done 2/2 协议调用收口）',
     `- **基线..收口时 HEAD**：${fade}`,
     `- **实测面**：${gateSummary || '—'}`,
     `- **独立评审**：${reviewLine}`,
@@ -418,6 +453,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
     }
     lines.push('')
   }
+  lines.push(...fmtFailureHistorySection(verifyFailureHistory))
   return lines.join('\n')
 }
 
@@ -438,7 +474,7 @@ export function harvestSlot4Decision({ changeDir, change }) {
   return { harvested: false, reason: '底稿收割已下线（2026-11-02-slot4-harvest-retire）——风险分析保留在 design.md 归档件，不再合成伪决策条目' }
 }
 
-export default { reconcileModuleDocs, renderVerifyReceipt, harvestSlot4Decision, collectFreezeFiles, backfillGateSummary, motiveFromInput }
+export default { reconcileModuleDocs, renderVerifyReceipt, pickResumeGateSummary, harvestSlot4Decision, collectFreezeFiles, backfillGateSummary, motiveFromInput }
 
 /**
  * patch 冻结面的提交面过滤（2026-09-27-tool-debt-cleanup 抽出为纯函数供单测锁定）：

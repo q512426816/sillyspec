@@ -21,6 +21,35 @@ export function readFlowState(changeDir) {
 }
 
 /**
+ * 验证失败历史维护（2026-12-30-verify-evidence-final-consistency FR-01）：当前 `verify_failure`
+ * 与历史单列——写入新失败摘要或成功清空当前失败前，把旧当前失败移入 `verify_failure_history`
+ * （最多保留 limit 条，按时间顺序追加）。与 nextSummary 完全同一条时不重复入史（幂等重写）。
+ * @param {object|null} prevState 读到的既有 flow-state
+ * @param {object|null} nextSummary 即将写入的新当前失败摘要（成功清空时传 null）
+ * @returns {Array<object>} 新的历史数组（不含 nextSummary 本身）
+ */
+export function appendVerifyFailureHistory(prevState, nextSummary = null, { limit = 20 } = {}) {
+  const prev = prevState && typeof prevState === 'object' ? prevState : {}
+  const hist = Array.isArray(prev.verify_failure_history) ? [...prev.verify_failure_history] : []
+  const cur = prev.verify_failure && typeof prev.verify_failure === 'object' ? prev.verify_failure : null
+  if (cur) {
+    const same = nextSummary && typeof nextSummary === 'object'
+      && (cur.at ?? null) === (nextSummary.at ?? null)
+      && (cur.summary ?? null) === (nextSummary.summary ?? null)
+      && (cur.run_id ?? null) === (nextSummary.run_id ?? null)
+    if (!same) {
+      hist.push({
+        at: cur.at ?? null,
+        summary: cur.summary ?? null,
+        run_id: cur.run_id ?? null,
+        result_path: cur.result_path ?? null,
+      })
+    }
+  }
+  return hist.slice(-Math.max(1, Number.isFinite(limit) ? limit : 20))
+}
+
+/**
  * 证据 meta 四元组比对（verify-plan revalidateVerifyEvidence 与统一评估共用）：实质分量
  * 任一漂移即失效（时间戳 / 日志路径不在 meta 内，非实质漂移自然不失效）。
  */
@@ -122,9 +151,12 @@ function reconcileVerifyPlanItems(expectedItems, evidenceItems) {
  *   {name,sources,required,repo,cwd,command,dedupKey,presetStatus} 多重集完全一致；
  *   缺失强制项/重复/替换/required 降级/身份不匹配均拒绝，无预期计划快照亦 fail-closed
  * - 提供 metaNow 时四元组一致（实质漂移即失效）；无 metaNow 仅做结构/状态判定
+ * - allowAllSkipped（v3/v2 交付面一致性口径，2026-12-30-verify-evidence-final-consistency）：
+ *   允许全部项 skipped（无测试面/未配置 lint 的合法跳过——失败/非零退出/required 未执行仍拒收），
+ *   micro 首次登记/归档守卫保持默认严格（要求至少一项 executed ∧ exit 0）。
  * @returns {{ ok: boolean, reasons: string[], executedPassed: number, skippedCount: number, failedCount: number }}
  */
-export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPlan = null } = {}) {
+export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPlan = null, allowAllSkipped = false } = {}) {
   const vp = verifyPlan
   if (!vp || typeof vp !== 'object' || !Array.isArray(vp.items) || vp.items.length === 0) {
     return { ok: false, reasons: ['verify_plan_missing'], executedPassed: 0, skippedCount: 0, failedCount: 0 }
@@ -176,8 +208,10 @@ export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPla
       reasons.push(...reconcileVerifyPlanItems(expectedList, vp.items))
     }
   }
-  if (executedPassed === 0) reasons.push('sufficiency_insufficient')
-  if (vp.sufficiency !== 'sufficient') reasons.push('sufficiency_insufficient')
+  if (!allowAllSkipped) {
+    if (executedPassed === 0) reasons.push('sufficiency_insufficient')
+    if (vp.sufficiency !== 'sufficient') reasons.push('sufficiency_insufficient')
+  }
   if (metaNow != null) {
     const r = compareVerifyEvidenceMeta(metaNow, vp.meta)
     if (!r.valid) for (const d of r.drift) reasons.push(`meta_drift:${d}`)
