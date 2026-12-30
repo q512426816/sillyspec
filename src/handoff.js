@@ -196,11 +196,6 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
   const currentStage = progress.currentStage || '';
   const stageData = (progress.stages && progress.stages[currentStage]) || null;
   const stageCompleted = !!(stageData && stageData.status === 'completed');
-  // 评审恢复三形态检测（D-012@v1）：只查当前变更当前 stage 的登记；已消费/无登记 → null
-  let reviewPending = null;
-  try {
-    reviewPending = detectReviewPending({ specRoot, changeName: target, currentStage, stageData });
-  } catch { reviewPending = null; }
   let suggestion = nextStageSuggestion(currentStage, stageCompleted);
   // 轻量变更（thin/flow）感知（2026-09-25-quick-channel-retire 评审 P1）：flow-state.yaml 在场 =
   // 轻量变更，续跑/收口走 flow 协议——run <stage> 对 thin 变更会被混跑守卫拒（升厚须用户同意
@@ -212,6 +207,14 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
   // 受管 MASTER 目标（P0-1/P0-2）：复用 next 的统一状态评估，不用进度库线性推导覆盖
   const changeDirAbs = join(specRoot, 'changes', target);
   const isManaged = existsSync(join(changeDirAbs, 'master-ownership.json')) || existsSync(join(changeDirAbs, 'master.json'));
+  // 评审恢复三形态检测（D-012@v1）：仅受管目标（FR-05 属受管会话评审恢复；FR-04 普通变更零新字段零行为变化）；
+  // 只查当前变更当前 stage 的登记（marker 归属）；已消费/无登记 → null
+  let reviewPending = null;
+  if (isManaged) {
+    try {
+      reviewPending = detectReviewPending({ specRoot, changeName: target, currentStage, stageData });
+    } catch { reviewPending = null; }
+  }
   let managedNext = null;
   if (isManaged) {
     try {
@@ -308,7 +311,7 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
   if (reviewPending) {
     if (reviewPending.form === 'C') {
       lines.push(`📋 评审结论已出待消费（${reviewPending.reviewPath || 'review.json'}，specVerdict=${reviewPending.verdict}；登记 ${reviewPending.runId}）——评审步骤未 --done 消费`)
-      lines.push(reviewPending.verdict === 'fail'
+      lines.push((reviewPending.verdict === 'fail' || reviewPending.qualityVerdict === 'fail')
         ? '👉 先读 review.json 阻断项按修复闭环处理，修复后增量复审（不要重跑评审）'
         : `👉 运行 sillyspec run ${currentStage} --change ${target} --done 收口评审步（消费已落盘结论；不要重跑评审）`)
     } else if (reviewPending.form === 'B') {
@@ -381,7 +384,7 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
     allowedActions: managedNext && Array.isArray(managedNext.allowedActions) ? managedNext.allowedActions : [],
     preconditions: managedNext && Array.isArray(managedNext.preconditions) ? managedNext.preconditions : [],
     masterCoordinationRequired: managedNext && Array.isArray(managedNext.masterCoordinationRequired) ? managedNext.masterCoordinationRequired : [],
-    reviewPending: reviewPending ? { form: reviewPending.form, runId: reviewPending.runId, ...(reviewPending.form === 'C' ? { verdict: reviewPending.verdict } : {}) } : null,
+    ...(isManaged ? { reviewPending: reviewPending ? { form: reviewPending.form, runId: reviewPending.runId, ...(reviewPending.form === 'C' ? { verdict: reviewPending.verdict } : {}) } : null } : {}),
     ...cliFields,
   };
 }

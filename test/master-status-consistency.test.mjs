@@ -381,6 +381,11 @@ test('handoff 评审恢复三形态检测（A/B/C）与已消费不提示', asyn
   try {
     const cn = '2026-12-10-review-pending'
     await seedStageWithSteps(repo.specBase, cn, 'brainstorm', 'in-progress', [{ name: 'Design Grill 交叉审查', status: 'pending' }])
+    // 评审恢复检测仅对受管目标生效（FR-05 受管会话评审恢复；FR-04 普通变更零新字段零行为变化）
+    writeFileSync(join(repo.specBase, 'changes', cn, 'master-ownership.json'), JSON.stringify({
+      schemaVersion: 1, project: PROJECT, parentId: '2026-12-10-parent-x', childId: 'c-x', publishedRevision: 1,
+      roundSeq: 0, deliveryRoundId: null, roundState: 'pending', deliveredAt: null, invalidatedAt: null,
+    }, null, 2))
     const runtimeRoot = join(repo.specBase, '.runtime')
     const runId = 'review-2026-12-30-120000'
     const markerPath = stageReviewMarkerPath(runtimeRoot, 'brainstorm', cn)
@@ -575,7 +580,7 @@ test('生命周期与准入分离：cancelled 不入 ready/dispatchable/resumabl
   }
 })
 
-test('普通变更零额外负担（无 MASTER 关系零新字段）', () => {
+test('普通变更零额外负担（无 MASTER 关系零新字段）', async () => {
   const repo = initRepo()
   try {
     const cn = '2026-12-10-plain-change'
@@ -591,6 +596,17 @@ test('普通变更零额外负担（无 MASTER 关系零新字段）', () => {
     }
     assert.notEqual(r.changeKind, 'master_parent')
     assert.notEqual(r.changeKind, 'master_child')
+    // 即使 stage 有评审 marker 登记，普通（非受管）变更的 handoff 也不得新增 reviewPending 字段/提示（FR-04 零变化）
+    const runtimeRoot = join(repo.specBase, '.runtime')
+    const runId = 'review-2026-12-30-130000'
+    const markerPath = stageReviewMarkerPath(runtimeRoot, 'brainstorm', cn)
+    mkdirSync(dirname(markerPath), { recursive: true })
+    writeFileSync(markerPath, runId + '\n')
+    await seedChildStageCompleted(repo.specBase, cn, 'brainstorm', 'in-progress')
+    const ho = await buildHandoff({ cwd: repo.cwd, specBase: repo.specBase, changeName: cn })
+    assert.equal(ho.ok, true, ho.error)
+    assert.ok(!Object.prototype.hasOwnProperty.call(ho, 'reviewPending'), '普通变更 handoff 不得新增 reviewPending 字段')
+    assert.ok(!ho.lines.join('\n').includes('独立评审未完成'), '普通变更 handoff 不得新增评审提示行')
   } finally {
     try { rmSync(repo.cwd, { recursive: true, force: true }) } catch { /* ignore */ }
   }

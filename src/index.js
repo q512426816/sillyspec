@@ -4694,7 +4694,7 @@ SillySpec worktree — git worktree 隔离管理
           allowed_actions: ho.allowedActions,
           preconditions: ho.preconditions,
           master_coordination_required: ho.masterCoordinationRequired,
-          reviewPending: ho.reviewPending ?? null,
+          ...(Object.prototype.hasOwnProperty.call(ho, 'reviewPending') ? { reviewPending: ho.reviewPending } : {}),
           status: ho.status, reason_code: ho.reason_code, next_actions: ho.next_actions,
           resume_command: ho.resume_command, required_reads: ho.required_reads, requires_user: ho.requires_user,
         }, 0, { change: ho.change, stage: ho.currentStage, command: 'handoff', cwd: dir });
