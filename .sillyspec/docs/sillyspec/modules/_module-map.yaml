@@ -94,6 +94,9 @@ modules:
       - src/flow-start-preflight.js
       - src/micro-risk-face.js
       - src/verify-diagnosis.js
+      - src/verify-code-identity.js
+      - src/verify-plan-dedup.js
+      - src/verify-precheck.js
       - src/verify-reuse.js
       - src/ask-resume.js
       - src/close-trace.js
