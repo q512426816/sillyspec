@@ -550,24 +550,11 @@ export function createVerificationInput({
     // 当 ownership 快照标明 `declared === false` 且无任何 own 证据（attribution=own / own hunk）时，视为非 own
     // 脏扫文件：剔除出 own 面（不进快照 overlay、不触发 D、不进返回 files 选测面），记 skippedForeignFiles。
     // declared 字段缺失（旧/手工夹具）或 ownership 缺失 → 保持既有判定（fail-closed D / hunk 过滤等不回归）。
-    let ownFiles = rawOwnFiles
-    const skippedForeignFiles = []
-    if (ownership && Array.isArray(ownership.files) && rawOwnFiles.length > 0) {
-      const ownEvidence = (fe) => {
-        if (!fe) return null // 无条目 → 保持既有判定
-        if (fe.declared !== false) return true // declared=true 或字段缺失 → 保持既有判定
-        if (fe.attribution === 'own') return true
-        const hs = Array.isArray(fe.hunks) ? fe.hunks : []
-        return hs.some((h) => h && (h.attribution === 'own' || (Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own'))))
-      }
-      const kept = []
-      for (const f of rawOwnFiles) {
-        const fe = ownership.files.find((x) => x && String(x.path).replace(/\\/g, '/') === f) || null
-        if (ownEvidence(fe) === false) skippedForeignFiles.push(f)
-        else kept.push(f)
-      }
-      ownFiles = kept
-    }
+    // 2026-12-30-closeout-evidence-head-drift-immunity FR-04：过滤逻辑抽为 filterOwnFaceFiles 单源——快照 own 面
+    // 与 flow.js computeInputManifestSha（证据 meta 绑定面）共用同一口径。
+    const ownFace = filterOwnFaceFiles(rawOwnFiles, ownership)
+    const ownFiles = ownFace.files
+    const skippedForeignFiles = ownFace.skippedForeignFiles
     // HEAD 锚点一次固化（其后 diff/log/show/worktree 全用该 sha，构建期间主仓 HEAD 移动不影响本快照）
     const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
     const headSha = headRes.ok ? String(headRes.out).trim() : null
@@ -809,6 +796,50 @@ export function createVerificationInput({
 }
 
 /**
+ * own 文件面过滤（2026-12-30-verify-snapshot-face-sync 口径抽出；2026-12-30-closeout-evidence-head-drift-immunity
+ * FR-04 单源化）。两种模式：
+ *   - mode='snapshot'（缺省，快照 own 叠加面）：ownership 快照标明 `declared === false` 且无任何 own 证据
+ *     （attribution=own / own hunk）的文件视为非 own 脏扫文件剔除（并行会话未提交/untracked/他侧提交文件），
+ *     其余保留。无条目 / declared 字段缺失（旧/手工夹具）/ ownership 缺失 / files 非数组 → 保持全量（fail-closed 不回归）。
+ *   - mode='evidence'（证据 meta 绑定面，inputManifestSha 文件面）：只剔「明确他侧」——attribution=foreign 且无
+ *     own hunk，或文件级 claimedBy=other（他会话 claim 命中）且无 own hunk；ambiguous / 无 claim / 无条目一律
+ *     保留参与（宁多失效不漏失效：dirty own 文件未经 claim 追踪时内容变化仍必使证据失效）。
+ * @param {string[]} files POSIX 归一路径列表
+ * @param {object|null} ownership ChangeOwnership 快照（files: [{path, declared, attribution, claimedBy, hunks}]）
+ * @param {{ mode?: 'snapshot'|'evidence' }} opts
+ * @returns {{ files: string[], skippedForeignFiles: string[] }}
+ */
+export function filterOwnFaceFiles(files = [], ownership = null, { mode = 'snapshot' } = {}) {
+  const list = (Array.isArray(files) ? files : []).map((f) => String(f).replace(/\\/g, '/')).filter(Boolean)
+  if (!ownership || !Array.isArray(ownership.files) || list.length === 0) return { files: list, skippedForeignFiles: [] }
+  const hasOwnHunk = (fe) => (Array.isArray(fe && fe.hunks) ? fe.hunks : [])
+    .some((h) => h && (h.attribution === 'own' || (Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own'))))
+  const snapshotEvidence = (fe) => {
+    if (!fe) return null // 无条目 → 保持既有判定
+    if (fe.declared !== false) return true // declared=true 或字段缺失 → 保持既有判定
+    if (fe.attribution === 'own') return true
+    return hasOwnHunk(fe)
+  }
+  const evidenceMode = (fe) => {
+    if (!fe) return true // 无条目 → 保留参与（fail-closed）
+    if (hasOwnHunk(fe)) return true
+    if (fe.attribution === 'foreign') return false
+    if (fe.claimedBy === 'other') return false
+    if (Array.isArray(fe.competingDeclarers) && fe.competingDeclarers.length > 0) return false // 他侧变更 design 清单声明
+    return true
+  }
+  const keep = mode === 'evidence' ? evidenceMode : snapshotEvidence
+  const kept = []
+  const skipped = []
+  for (const f of list) {
+    const fe = ownership.files.find((x) => x && String(x.path).replace(/\\/g, '/') === f) || null
+    if (keep(fe) === false) skipped.push(f)
+    else kept.push(f)
+  }
+  return { files: kept, skippedForeignFiles: skipped }
+}
+
+/**
  * 验证输入指纹（FR-03）：实际参与验证的 own 面内容 + 基线 + 选择摘要（隔离模式）；
  * includeGitState=true 时附加 HEAD/status（主仓回退模式）。
  * @returns {{ baselineCommit:string|null, ownContentSha:string, selectionSha:string,
@@ -879,6 +910,7 @@ export function runControlCommand({ command, cwd, timeoutMs = 600000 } = {}) {
 export default {
   detectDependencyLayout,
   createVerificationInput,
+  filterOwnFaceFiles,
   computeVerificationFingerprint,
   compareVerificationFingerprints,
   runControlCommand,

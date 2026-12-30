@@ -65,9 +65,12 @@ function lintLineSignature(line, cwd) {
     const rawPath = m[1]
     const rel = relToCwd(rawPath, cwd)
     if (!rel) continue
-    // 去掉路径本体后的行文本作为消息体（剥离行号/标点），保持两侧消息可比
+    // 去掉路径本体后的行文本作为消息体（剥离行号/标点），保持两侧消息可比。
+    // 2026-12-30-closeout-evidence-head-drift-immunity FR-03：tsc 形态 `file(line,col): error TSxxxx: msg`
+    // 的位置前缀 `(line,col)` 一并剥除——主仓 subject 与 revert-own 对照快照的他侧文件行号可能因
+    // 并行脏改错位，位置不是因果证据；消息体（错误码 + 文本）才是可比签名。
     const withoutPath = clean.slice(0, m.index) + clean.slice(m.index + m[0].length)
-    const msg = normLine(withoutPath.replace(/^[-*>\s:：|]+/, '').replace(/[:：,，;；]+$/, ''))
+    const msg = normLine(withoutPath.replace(/^\(\d+(?:,\d+)*\)\s*/, '').replace(/^[-*>\s:：|]+/, '').replace(/[:：,，;；]+$/, ''))
     return { file: rel, signature: msg ? `${rel} :: ${msg}` : rel }
   }
   return null
@@ -109,6 +112,10 @@ export function extractFailureSignatures({ kind = 'generic', output = '', exitCo
       if (m) { push(testCaseSignature(m[1])); continue }
       m = /^\s*FAIL\s+(.+?)\s*$/.exec(clean)
       if (m && !/^FAIL\s*$/i.test(clean)) { push(testCaseSignature(m[1])); continue }
+      // pytest 简略行 `FAILED path::test - Error`（2026-12-30-closeout-evidence-head-drift-immunity FR-03）：
+      // 既有 `FAIL\s+` 正则不命中 FAILED；用例名截到 ` - ` 断言消息前
+      m = /^\s*FAILED\s+(.+?)\s*$/.exec(clean)
+      if (m) { push(testCaseSignature(m[1].split(/\s+-\s+/)[0])); continue }
     }
     return { signatures: [...seen], parseable: seen.size > 0 }
   }
