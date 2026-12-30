@@ -30,7 +30,8 @@
     "lint": "node test/check-syntax.mjs",
     "eval:dry": "node eval/run.mjs --dry-run",
     "eval:pilot": "node eval/run.mjs --pilot",
-    "eval:knowledge": "node eval/knowledge/run.mjs"
+    "eval:knowledge": "node eval/knowledge/run.mjs",
+    "replay:flow-start": "node eval/replay/run.mjs"
   },
   "dependencies": {
     "@inquirer/prompts": "^7.10.1",
