@@ -1270,7 +1270,9 @@ describe('E10b fault-inject 中断（patch 已 done）→ 新增 own 提交 → 
       // 既有预检块 + 无预检签名保守重解析」在现实链路不可达（head 漂移必先踏 ledger 证据失效），保守分支保留为防御。
       const m = measuredDone(cwd, change)
       assert.equal(m.r.status, 0, `${m.r.stdout}\n${m.r.stderr}`)
-      assert.match(m.r.stdout, /meta_drift:codeVersion\.head/, '既有验证证据 meta_drift 失效重跑')
+      // 2026-12-30-closeout-evidence-head-drift-immunity：own 新提交使 own 交付面变化 → inputManifestSha 漂移失效
+      //（head/dirtyFaceHash 不再参与比对——他侧并行漂移免疫）；失效重跑 + 归档含新提交的行为断言不变
+      assert.match(m.r.stdout, /meta_drift:inputManifestSha/, '既有验证证据 meta_drift 失效重跑')
       assert.doesNotMatch(m.r.stdout, /归属快照重解析（无预检签名/, '预检随 ledger 重跑重新记录签名（不走无签名保守分支）')
       assert.equal(m.hits, 2, '验证脚本重跑（首轮 1 + 重跑 1）')
       assert.equal(m.st.archived, true)
