@@ -30,12 +30,11 @@ const routeRow = (text) => {
   return row
 }
 
-test('FR-01：模板选道表完整流程行与 AGENTS.md 逐字同款，四阶段且含「verify 已退役」', () => {
+test('FR-01：模板选道表完整流程行与 AGENTS.md 逐字同款，四阶段且不再出现 verify', () => {
   const row = routeRow(read('templates/agents-instruction.md'))
   assert.equal(row, routeRow(read('AGENTS.md')), '模板与 AGENTS.md「大改动」行逐字一致')
   assert.match(row, /run brainstorm → plan → execute → archive/, '完整流程为四阶段')
-  assert.match(row, /verify 已退役/, '括注 verify 已退役')
-  assert.doesNotMatch(row, /→ verify →/, '流程链不含 verify 节点')
+  assert.doesNotMatch(row, /verify/, '大改动行不再出现 verify 字样')
 })
 
 test('FR-01：模板全文不含「execute → verify → archive」序列与「完整流程五阶段」', () => {
