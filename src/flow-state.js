@@ -81,7 +81,7 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
  * 未提交 WIP 文件内容）——own 交付文件的内容/清单/未提交改动已由 inputManifestSha 覆盖，共享仓
  * 并行他侧提交/脏改不误伤本变更证据；五条件复用判定（compareVerifyEvidenceMeta）保持原口径不变。
  */
-export function compareDeliveryEvidenceMeta(metaNow, metaStored) {
+function compareDeliveryEvidenceMeta(metaNow, metaStored) {
   const drift = []
   if (!metaStored || typeof metaStored !== 'object') return { valid: false, drift: ['meta_stored_missing'] }
   if (!metaNow || typeof metaNow !== 'object') return { valid: false, drift: ['meta_now_missing'] }
