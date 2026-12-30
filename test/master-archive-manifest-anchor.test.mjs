@@ -99,7 +99,7 @@ test('D-021@v1 形态 A：半残归档（锚一致但 risk_recheck≠done）→ 
   } finally { rmSync(repo.cwd, { recursive: true, force: true }) }
 })
 
-test('D-021@v1 形态 B：手改 flow-state（sha 与锚不一致）→ delivered=false（防 sed 翻转）', async () => {
+test('D-021@v1 形态 B：手改 flow-state（substeps/risk 语义与锚不一致）→ delivered=false（防 sed 翻转）', async () => {
   const repo = initRepo('b')
   const childDir = '2026-12-30-child-b'
   try {
@@ -107,12 +107,27 @@ test('D-021@v1 形态 B：手改 flow-state（sha 与锚不一致）→ delivere
     writeOwnership(repo.specBase, childDir, { roundState: 'delivered', roundId: 'r1-9783a9a1' })
     const { dir, fsText } = writeArchivedChild(repo.specBase, childDir, { riskStatus: 'escalated', escalated: true })
     writeManifest(dir, fsText, { riskStatus: 'escalated', escalated: true })
-    // 模拟 agent sed：risk_recheck.status escalated→done（flow-state 变了，锚没变）
+    // 模拟 agent sed：risk_recheck.status escalated→done（flow-state 变了，锚没变——语义字段不一致）
     const tampered = fsText.replace('  status: escalated', '  status: done')
     writeFileSync(join(dir, 'flow-state.yaml'), tampered)
     const c = await deliveredOf(repo, childDir)
     assert.equal(c.delivered, false, `手改后不得翻转交付判定：${JSON.stringify(c.blockers)}`)
     assert.ok(c.blockers.some((b) => /签发锚不一致|被改动/.test(String(b))), `blocker 含锚不一致：${JSON.stringify(c.blockers)}`)
+  } finally { rmSync(repo.cwd, { recursive: true, force: true }) }
+})
+
+test('D-021@v1 形态 E：归档终写 updatedAt 漂移（语义字段一致）→ delivered=true（不误伤）', async () => {
+  const repo = initRepo('e')
+  const childDir = '2026-12-30-child-e'
+  try {
+    writeParent(repo, childDir)
+    writeOwnership(repo.specBase, childDir, { roundState: 'delivered', roundId: 'r1-9783a9a1' })
+    const { dir, fsText } = writeArchivedChild(repo.specBase, childDir, { riskStatus: 'done', escalated: true })
+    writeManifest(dir, fsText, { riskStatus: 'done', escalated: true })
+    // 模拟归档链终写：updatedAt 变化但 substeps/risk_recheck 语义不变
+    writeFileSync(join(dir, 'flow-state.yaml'), fsText + "updatedAt: '2026-12-30T01:00:00.000Z'\n")
+    const c = await deliveredOf(repo, childDir)
+    assert.equal(c.delivered, true, `终写漂移不得误伤：${JSON.stringify(c.blockers)}`)
   } finally { rmSync(repo.cwd, { recursive: true, force: true }) }
 })
 

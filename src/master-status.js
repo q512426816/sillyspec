@@ -266,6 +266,8 @@ function reviewPasses(review) {
 // 「全 done」须核心子步全部在场且为 done——中途失败/升厚未完成的 flow-state 只记录已完成子步，缺席键不得视作 done（E2E-5 实证）
 const FLOW_CORE_SUBSTEPS = ['artifacts', 'contract', 'acceptance', 'ledger', 'patch', 'review', 'probes', 'distill', 'archive', 'events']
 
+const SUBSTEP_KEYS_MANIFEST = ['artifacts', 'contract', 'ledger', 'acceptance', 'patch', 'risk-recheck', 'review', 'probes', 'distill', 'archive', 'events']
+
 function lighterSubstepsAllDone(flowState) {
   if (!flowState) return false
   const sub = flowState.substeps
@@ -412,11 +414,19 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     if (archivedExists && existsSync(manifestPath)) {
       try {
         const mf = JSON.parse(readFileSync(manifestPath, 'utf8'))
-        const fsTextNow = readFileSync(join(archivedDir, 'flow-state.yaml'), 'utf8')
-        const shaNow = createHash('sha256').update(fsTextNow, 'utf8').digest('hex')
-        if (mf.flow_state_sha256 !== shaNow) {
+        // 2026-12-30 D-021@v1 语义级校验（复测修正）：归档链 distill/events 子步在锚签发后仍会写
+        // flow-state（updatedAt 漂移）——全文 sha 比较会误伤合法归档，改比语义字段（substeps +
+        // risk_recheck.status）：手改 substeps/risk 字段（ctl-master L829 sed 形态）仍被检出。
+        let cur = null
+        try { cur = yaml.load(readFileSync(join(archivedDir, 'flow-state.yaml'), 'utf8')) } catch { cur = null }
+        const curSub = cur && typeof cur.substeps === 'object' && cur.substeps ? cur.substeps : {}
+        const curRisk = cur && cur.risk_recheck && typeof cur.risk_recheck === 'object' ? (cur.risk_recheck.status ?? null) : null
+        const anchorSub = mf.substeps && typeof mf.substeps === 'object' ? mf.substeps : {}
+        const subMismatch = SUBSTEP_KEYS_MANIFEST.some((k) => (curSub[k] ?? null) !== (anchorSub[k] ?? null))
+        const riskMismatch = (curRisk ?? null) !== (mf.risk_recheck_status ?? null)
+        if (subMismatch || riskMismatch) {
           manifestOk = false
-          blockers.push('归档 flow-state 与 archive-manifest.json 签发锚不一致（归档记录在归档后被改动——D-021@v1 防手改锚，不得以手改翻转交付判定）')
+          blockers.push('归档 flow-state 与 archive-manifest.json 签发锚不一致（substeps/risk_recheck 语义字段在归档后被改动——D-021@v1 防手改锚，不得以手改翻转交付判定）')
         } else if (mf.escalated_from_micro && mf.risk_recheck_status !== 'done') {
           manifestOk = false
           blockers.push(`归档锚记录升档风险复核未完成（risk_recheck_status=${mf.risk_recheck_status}）——半残归档不计交付（D-021@v1）`)
