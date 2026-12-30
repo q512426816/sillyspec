@@ -456,3 +456,75 @@ test('revert-own 对照：own 新增模块不被依赖闭包从 HEAD 回写（�
     }
   } finally { cleanup(repo) }
 })
+
+test('文件面过滤：declared=false 且无 own 证据的脏扫文件不进快照也不进返回 files 面（记 skippedForeignFiles）', () => {
+  // P2 收口实测根因（2026-12-30-verify-snapshot-face-sync）：changedFilesSinceBaseline 的全工作区 status 脏扫
+  // 会把并行会话未提交/untracked 文件带进 files 面；ownership 证据（declared/own 归属/own hunk）才属 own 面。
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/lib.js': 'export const a = 1\n',
+  })
+  try {
+    // 他侧未提交脏改（tracked 修改）+ 他侧未跟踪测试文件
+    write(repo.root, 'src/lib.js', 'export const a = 1\nexport const CHILD = 1\n')
+    write(repo.root, 'test/foreign-wip.test.mjs', "import { CHILD } from '../src/lib.js'\nconsole.log(CHILD)\n")
+    // 本变更 own 声明面 untracked 新文件
+    write(repo.root, 'src/own-new.js', 'export const ownNew = 1\n')
+    const ownership = {
+      files: [
+        { path: 'src/lib.js', attribution: 'ambiguous', declared: false,
+          hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['ambiguous'], patchHash: sha256('p1') }] },
+        { path: 'test/foreign-wip.test.mjs', attribution: 'ambiguous', declared: false,
+          hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: [], patchHash: sha256('p2') }] },
+        { path: 'src/own-new.js', attribution: 'ambiguous', declared: true,
+          hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: [], patchHash: sha256('p3') }] },
+      ],
+    }
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base,
+      files: ['src/lib.js', 'test/foreign-wip.test.mjs', 'src/own-new.js'],
+      changeName: null, ownership,
+    })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.deepEqual(vi.files, ['src/own-new.js'], '返回 files 面只含过滤后的 own 面')
+      assert.deepEqual(vi.skippedForeignFiles, ['src/lib.js', 'test/foreign-wip.test.mjs'], '非 own 脏扫文件记 skippedForeignFiles')
+      assert.equal(existsSync(join(vi.snapshotRoot, 'test/foreign-wip.test.mjs')), false, '他侧 untracked 测试不进快照')
+      assert.equal(existsSync(join(vi.snapshotRoot, 'src/own-new.js')), true, 'own 声明面 untracked 新文件仍进快照')
+      assert.equal(readFileSync(join(vi.snapshotRoot, 'src/lib.js'), 'utf8'), 'export const a = 1\n', '他侧已跟踪脏改保持 HEAD 版（不再触发 ambiguous-hunk D）')
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally { cleanup(repo) }
+})
+
+test('他侧 untracked 测试不被拷入快照；own 声明面 untracked 新文件仍进快照', () => {
+  const repo = makeRepo({ 'package.json': JSON.stringify({ type: 'module' }) })
+  try {
+    write(repo.root, 'test/his-untracked.test.mjs', "import { nope } from '../src/missing.js'\nexport const x = nope\n")
+    write(repo.root, 'src/own-new.js', 'export const ownNew = 1\n')
+    const ownership = {
+      files: [
+        { path: 'test/his-untracked.test.mjs', attribution: 'ambiguous', declared: false, hunks: [] },
+        { path: 'src/own-new.js', attribution: 'own', declared: true, hunks: [] },
+      ],
+    }
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base,
+      files: ['test/his-untracked.test.mjs', 'src/own-new.js'], changeName: null, ownership,
+    })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.deepEqual(vi.files, ['src/own-new.js'])
+      assert.equal(existsSync(join(vi.snapshotRoot, 'test/his-untracked.test.mjs')), false, '他侧 untracked 测试不得拷贝进快照')
+      assert.equal(existsSync(join(vi.snapshotRoot, 'src/own-new.js')), true, 'own 声明面 untracked 新文件仍进快照')
+    } finally { vi.cleanup && vi.cleanup() }
+    // ownership 缺失（旧/测试调用）→ 不过滤、untracked 声明面照旧拷贝（兼容）
+    const vi2 = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/own-new.js'], changeName: null, ownership: null,
+    })
+    try {
+      assert.equal(vi2.ok, true, JSON.stringify(vi2.reasons || vi2))
+      assert.deepEqual(vi2.skippedForeignFiles, [])
+      assert.equal(existsSync(join(vi2.snapshotRoot, 'src/own-new.js')), true)
+    } finally { vi2.cleanup && vi2.cleanup() }
+  } finally { cleanup(repo) }
+})

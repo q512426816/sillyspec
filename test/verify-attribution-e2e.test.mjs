@@ -486,3 +486,43 @@ test('e2e 反例：他侧缺陷导致本变更测试失败 → 证据不足保�
     cleanupRepo(repo.root)
   }
 })
+
+test('e2e P2 场景回归：他侧 untracked 测试混入 changedFiles 不被选测/拷贝，隔离 gate 通过不判 A', async () => {
+  // 复现 P2 收口实测（2026-12-30-verify-snapshot-face-sync）：flow done 的 changedFiles 含他侧未提交/untracked 文件，
+  // 旧行为把 untracked 测试拷入快照并选测（其 import 的他侧未提交 src 导出在快照 HEAD 版不存在）→ SyntaxError → 误判 A。
+  const repo = makeGateRepo({
+    baseline: {
+      'src/lib.js': 'export const a = 1\n',
+      'test/base.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('base ok', () => assert.equal(1, 1))\n",
+    },
+    testCmd: 'node --test',
+  })
+  try {
+    // 本变更 own 提交
+    write(repo.root, 'src/own.js', 'export const own = 1\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own change (chg-face task-01)'])
+    // 并行会话未提交脏改：src/lib.js 加导出 CHILD + untracked 消费测试（HEAD 版 lib 无 CHILD → SyntaxError）
+    write(repo.root, 'src/lib.js', 'export const a = 1\nexport const CHILD = 1\n')
+    write(repo.root, 'test/foreign-wip.test.mjs', "import { test } from 'node:test'\nimport { CHILD } from '../src/lib.js'\ntest('foreign wip', () => CHILD())\n")
+    const ownership = {
+      files: [
+        { path: 'src/own.js', attribution: 'own', declared: true, hunks: [] },
+        { path: 'src/lib.js', attribution: 'ambiguous', declared: false, hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['ambiguous'], patchHash: 'p1' }] },
+        { path: 'test/foreign-wip.test.mjs', attribution: 'ambiguous', declared: false, hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: [], patchHash: 'p2' }] },
+      ],
+    }
+    const gate = await runQuickTestLintGate({
+      cwd: repo.root, specBase: repo.specBase,
+      changedFiles: ['src/own.js', 'src/lib.js', 'test/foreign-wip.test.mjs'],
+      changeName: 'chg-face', skipSentinel: true,
+      verifyInput: { baselineCommit: repo.base, ownership },
+    })
+    assert.equal(gate.action, 'pass', `P2 场景不应误判（他侧 untracked 测试不得混入）：${gate.reason}`)
+    assert.equal(gate.attribution, null)
+    assert.ok(gate.isolation, '应走隔离模式')
+    assert.deepEqual(gate.isolation.skippedForeignFiles, ['src/lib.js', 'test/foreign-wip.test.mjs'], '非 own 脏扫文件被过滤并留痕')
+  } finally {
+    cleanupRepo(repo.root)
+  }
+})
