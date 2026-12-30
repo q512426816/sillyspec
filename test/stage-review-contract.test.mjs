@@ -43,9 +43,9 @@ console.log('=== renderReviewJsonContract independent 输出契约要素 ===')
 console.log('\n=== tier=self 简短提示 ===')
 {
   const md = renderReviewJsonContract({ stage: 'plan', tier: 'self' })
-  // 坑3：self 提示不再硬承诺「无需产出 review.json」——Stage Review Gate 会以 --done 时刻 design.md
-  // 重判，design 扩大会升级 independent 仍需独立审查产出 review.json。改为非承诺式 + TOCTOU 警告。
-  assert(md.includes('tier=self') && md.includes('--done') && md.includes('independent'), 'self 非承诺式提示：标 tier=self + 提 gate 以 --done 重判 + 可能升级 independent')
+  // 按需独立评审（2026-12-30-review-on-demand-simplification）：tier=self 为默认（不强制，
+  // 风险档仅非阻断提示）；仅用户显式要求（force_tier S2/S3 或 MASTER 子包）时才 independent。
+  assert(md.includes('tier=self') && md.includes('按需独立评审') && md.includes('independent'), 'self 按需提示：标 tier=self + 默认不强制 + 显式要求才 independent')
   assert(!md.includes('schemaVersion'), 'self 不含 schema（仍为简短提示）')
 }
 

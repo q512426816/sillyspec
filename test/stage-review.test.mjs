@@ -99,13 +99,20 @@ console.log('=== 1. classifyReviewTier（规模分级）===\n')
   const t5 = classifyReviewTier({ designPath: writeDesign(makeTmpDir('rt-'), []) })
   assert(t5.tier === 'self', `design 有清单章节但 0 文件 → self（字面 0）`)
 
-  // 无 planLevel + 无 designPath → independent（fail-safe，宁严）
+  // 按需独立评审（2026-12-30-review-on-demand-simplification）：默认 tier=self，风险档记在
+  // riskTier + advisory（非阻断提示）；仅显式要求（explicitIndependent）才 independent。
   const t6 = classifyReviewTier({})
-  assert(t6.tier === 'independent', `无 planLevel 无 designPath → independent（fail-safe）`)
+  assert(t6.tier === 'self' && t6.riskTier === 'independent' && typeof t6.advisory === 'string',
+    `无 planLevel 无 designPath → 按需 self（风险档 riskTier=independent + advisory 提示）`)
 
-  // plan_level=full + 无 designPath → independent
+  // plan_level=full + 无 designPath → 按需 self（风险档 independent）
   const t7 = classifyReviewTier({ planLevel: 'full' })
-  assert(t7.tier === 'independent', `plan_level=full 无 designPath → independent`)
+  assert(t7.tier === 'self' && t7.riskTier === 'independent' && typeof t7.advisory === 'string',
+    `plan_level=full 无 designPath → 按需 self（riskTier=independent）`)
+
+  // 显式要求 → 保持原 independent 判定（用户显式要求独立评审）
+  const t7x = classifyReviewTier({ planLevel: 'full', explicitIndependent: true })
+  assert(t7x.tier === 'independent', `explicitIndependent:true → independent（显式要求保持原语义）`)
 }
 
 // ────────────────────────────────────────────────────────────
@@ -137,37 +144,37 @@ console.log('\n=== 1b. classifyReviewTier 委托定价引擎（ceremony-tier 接
     `risk=unit-sufficient → S1 → self ＋ CLI 清单核验提示`)
 
   const r2 = classifyReviewTier({ riskDetection: { level: 'contract-required' }, designPath: writeDesign(makeTmpDir('rt-'), ['a.js']) })
-  assert(r2.ceremonyTier === 'S2' && r2.tier === 'independent',
-    `risk=contract-required → S2 → independent×1（1 文件也强制——文件数不再独自决定）`)
+  assert(r2.ceremonyTier === 'S2' && r2.tier === 'self' && r2.riskTier === 'independent' && typeof r2.advisory === 'string',
+    `risk=contract-required → S2 风险档 → 按需 self + advisory（riskTier=independent）`)
 
   const r3 = classifyReviewTier({ riskDetection: { level: 'deployment-critical' }, designPath: writeDesign(makeTmpDir('rt-'), ['a.js']) })
-  assert(r3.ceremonyTier === 'S3' && r3.tier === 'independent',
-    `risk=deployment-critical → S3 → independent（多轮语义由 prompt 侧渲染）`)
+  assert(r3.ceremonyTier === 'S3' && r3.tier === 'self' && r3.riskTier === 'independent' && typeof r3.advisory === 'string',
+    `risk=deployment-critical → S3 风险档 → 按需 self + advisory（riskTier=independent）`)
 
-  // riskDetection 优先于 plan_level 代理：light + integration-critical → S3 independent
+  // riskDetection 优先于 plan_level 代理：light + integration-critical → S3 风险档
   const px = classifyReviewTier({ planLevel: 'light', riskDetection: { level: 'integration-critical' }, designPath: writeDesign(makeTmpDir('rt-'), ['a.js']) })
-  assert(px.ceremonyTier === 'S3' && px.tier === 'independent',
-    `riskDetection 优先于 plan_level 代理（light + integration-critical → S3 → independent）`)
+  assert(px.ceremonyTier === 'S3' && px.tier === 'self' && px.riskTier === 'independent',
+    `riskDetection 优先于 plan_level 代理（light + integration-critical → S3 风险档，按需 self）`)
 
   // friction 透传起爆：S2 基础上 +1 → S3（ql-20260918-007：实判接管后需真实 S2 底座，显式 risk 钉）
   const fx = classifyReviewTier({ riskDetection: { level: 'contract-required' }, designPath: writeDesign(makeTmpDir('rt-'), ['a.js']), frictionCounts: { gate_rollback: 1, review_rejected: 1 } })
-  assert(fx.ceremonyTier === 'S3' && fx.tier === 'independent',
-    `friction 起爆（两键合计 2 ≥ 阈值）→ S2+1=S3 → independent（真实信号底座）`)
+  assert(fx.ceremonyTier === 'S3' && fx.tier === 'self' && fx.riskTier === 'independent',
+    `friction 起爆（两键合计 2 ≥ 阈值）→ S2+1=S3 风险档（按需 self）`)
 
-  // span 起爆：声明文件 ≥ SPAN_FILES_THRESHOLD(8) → 至少 S2 → independent（brownfield 之上叠加）
+  // span 起爆：声明文件 ≥ SPAN_FILES_THRESHOLD(8) → 至少 S2 → 风险档
   const sx = classifyReviewTier({ designPath: writeDesign(makeTmpDir('rt-'), Array(8).fill(0).map((_, i) => `f${i}.js`)) })
-  assert(sx.ceremonyTier === 'S2' && sx.tier === 'independent',
-    `span 起爆（8 文件 ≥ SPAN_FILES_THRESHOLD）→ S2 → independent`)
+  assert(sx.ceremonyTier === 'S2' && sx.tier === 'self' && sx.riskTier === 'independent',
+    `span 起爆（8 文件 ≥ SPAN_FILES_THRESHOLD）→ S2 风险档（按需 self）`)
 
   // 未知 riskDetection.level → 引擎保守缺省 S2（不静默降级）
   const ux = classifyReviewTier({ riskDetection: { level: 'garbage' }, designPath: writeDesign(makeTmpDir('rt-'), ['a.js']) })
-  assert(ux.ceremonyTier === 'S2' && ux.tier === 'independent',
-    `未知 riskDetection.level → blast 保守缺省 S2 → independent（fail-safe）`)
+  assert(ux.ceremonyTier === 'S2' && ux.tier === 'self' && ux.riskTier === 'independent',
+    `未知 riskDetection.level → blast 保守缺省 S2 风险档（按需 self）`)
 
-  // 无任何输入（fail-safe 极端）：fileCount=null → 断路器不适用 → S2 independent
+  // 无任何输入（fail-safe 极端）：fileCount=null → S2 风险档（按需 self）
   const n0 = classifyReviewTier({})
-  assert(n0.ceremonyTier === 'S2' && n0.tier === 'independent' && n0.fileCount === null,
-    `全空输入 → ceremonyTier='S2' → independent（fileCount=null fail-safe）`)
+  assert(n0.ceremonyTier === 'S2' && n0.tier === 'self' && n0.riskTier === 'independent' && n0.fileCount === null,
+    `全空输入 → ceremonyTier='S2' 风险档（按需 self，fileCount=null）`)
 
   // task-07 补漏：旧「文件数≤3」断路器的 self 结果在 S0/S1 档内仍生效——真实 risk 输入判
   // S0/S1 时 >3 文件不再独自推翻 self（文件数启发式不产生隐式 independent；对照 brownfield
@@ -196,8 +203,8 @@ console.log('\n=== 1c. 双轨修复回归组（ql-20260918-007：实判/档位�
   const dR = join(changeDirR, 'design.md')
   writeFileSync(dR, '# Design\n本次改动 http client 请求封装\n## 文件变更清单\n| 操作 | 文件路径 | 说明 |\n| --- | --- | --- |\n| 修改 | src/contract/a.js | x |\n')
   const c1 = classifyReviewTier({ planLevel: 'full', designPath: dR })
-  assert(c1.ceremonyTier === 'S2' && c1.tier === 'independent' && c1.reason.includes('声明面判级'),
-    `声明面 S2 命中实判 → S2 independent（实际 ${c1.ceremonyTier}/${c1.tier}）`)
+  assert(c1.ceremonyTier === 'S2' && c1.tier === 'self' && c1.riskTier === 'independent' && c1.reason.includes('声明面判级'),
+    `声明面 S2 命中实判 → S2 风险档（按需 self，实际 ${c1.ceremonyTier}/${c1.tier}）`)
 
   // 档位文件兜底并入：specBase/.runtime/ceremony-tier-<change>.json S2 + 零命中实判 S1 → S2
   const dirT = makeTmpDir('rt-')
@@ -210,8 +217,8 @@ console.log('\n=== 1c. 双轨修复回归组（ql-20260918-007：实判/档位�
   mkdirSync(join(dirT, '.runtime', 'state'), { recursive: true })
   writeFileSync(join(dirT, '.runtime', 'state', 'ceremony-tier-c-demo.json'), JSON.stringify({ tier: 'S2', components: {}, reasons: [], transitions: [] }))
   const c2 = classifyReviewTier({ planLevel: 'full', designPath: dT })
-  assert(c2.ceremonyTier === 'S2' && c2.tier === 'independent' && c2.reason.includes('档位文件 S2 兜底并入'),
-    `档位文件 S2 + 零命中实判 S1 → S2 independent（兜底并入，实际 ${c2.ceremonyTier}）`)
+  assert(c2.ceremonyTier === 'S2' && c2.tier === 'self' && c2.riskTier === 'independent' && c2.reason.includes('档位文件 S2 兜底并入'),
+    `档位文件 S2 + 零命中实判 S1 → S2 风险档（按需 self，兜底并入，实际 ${c2.ceremonyTier}）`)
 
   // 档位文件低于实判不生效：file S1 + 声明面命中 S2 → 取高 S2（只升不降）
   mkdirSync(join(dirT, 'state'), { recursive: true })

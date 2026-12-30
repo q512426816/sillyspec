@@ -81,10 +81,10 @@ test('D2 复入短输出的动态附录含评审六值（tier 菜单值 / run-id
   assert.ok(s2text.includes('动态注入段'), '复入含动态附录标题')
   // 附录打印的是「注入值」本身（静态前缀如 'tier: ' 不在值内）——按值形态断言：
   // tier 值 = tierValue + 档位菜单（首行 = independent/self 档位词，含 ceremony_tier 菜单行）
-  assert.ok(s2text.split(NL).some((l) => l.startsWith('independent')), '附录含 tier 注入值（含档位菜单块）')
+  assert.ok(s2text.split(NL).some((l) => l.startsWith('self')), '附录含 tier 注入值（按需默认 self + 档位菜单块）')
   assert.ok(s2text.includes('ceremony_tier: S2'), '附录含档位菜单的 ceremony_tier 行')
   assert.ok(/review-\d{4}-\d{2}-\d{2}-\d{6}/.test(s2text), '附录含 STAGE_REVIEW_RUN_ID 值')
-  assert.ok(s2text.includes('schemaVersion'), '附录含 REVIEW_JSON_CONTRACT 值（契约文本特征词）')
+  assert.ok(s2text.includes('按需独立评审'), '附录含 REVIEW_JSON_CONTRACT 值（按需 self 契约文本特征词）')
 })
 
 test('D3 guide 静态文件：三个补登 token 已掩码（⟦dyn⟧），静态面无裸占位符', async () => {

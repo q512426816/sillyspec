@@ -75,13 +75,19 @@ test('H1b 默认档 verify 不产 hint（期望面对齐：Gate 只拦 brainstor
   assert.equal(checkById(v.envelope, 'stage-review-hint'), undefined, 'verify 默认档无 stage-review-hint（提示命令不可执行，不再误导）')
 })
 
-test('H2 --full 档 full-stage-review 的 id 与 error 语义不变', async () => {
+test('H2 --full 档 full-stage-review 按需：默认 ok；显式 force_tier 才 error 语义', async () => {
   const { cwd, specBase, changeName } = await fixture({ withReview: false })
   const f = await runGate('execute', changeName, { cwd, specBase, full: true })
   const full = checkById(f.envelope, 'full-stage-review')
   assert.ok(full, 'full-stage-review 检查在场（id 不变）')
-  assert.equal(full.informational, undefined, '非 informational（error 语义）')
-  assert.equal(full.ok, false, '缺 review → error（--done 将拦）')
+  assert.equal(full.informational, undefined, '非 informational')
+  assert.equal(full.ok, true, '按需默认：缺 review 不再 error（不要求独立评审）')
+  // 显式要求（local.yaml ceremony.force_tier S2）→ error 语义恢复（--done 将拦）
+  writeFileSync(join(specBase, 'local.yaml'), 'ceremony:\n  force_tier: S2\n')
+  const fx = await runGate('execute', changeName, { cwd, specBase, full: true })
+  const fullX = checkById(fx.envelope, 'full-stage-review')
+  assert.equal(fullX.ok, false, '显式要求：缺 review → error（--done 将拦）')
+  assert.ok((fullX.errors || []).some((e) => e.includes('execute --done') && e.includes('register-stage-review')), `显式要求错误文案含指引：${fullX.errors}`)
 })
 
 test('H1c 默认档 brainstorm/plan 产 hint 且文案按 stage 参数化（2026-10-21-p0-p1-hardening FR-04 扩面——dsh z1 实证 brainstorm 收口被伏击 46 分钟）', async () => {
@@ -97,14 +103,19 @@ test('H1c 默认档 brainstorm/plan 产 hint 且文案按 stage 参数化（2026
   }
 })
 
-test('H2b --full 档 brainstorm/plan 的 full-stage-review 在场（与 gates.js 拦截面三阶段对齐）', async () => {
+test('H2b --full 档 brainstorm/plan 按需：默认 ok；显式 force_tier 才 error 语义', async () => {
   for (const st of ['brainstorm', 'plan']) {
     const { cwd, specBase, changeName } = await fixture({ withReview: false, stage: st })
     const f = await runGate(st, changeName, { cwd, specBase, full: true })
     const chk = checkById(f.envelope, 'full-stage-review')
     assert.ok(chk, `${st} --full 档探测在场`)
-    assert.equal(chk.ok, false, `${st} 缺 review → error 语义（--done 将拦）`)
-    assert.ok((chk.errors || []).some((e) => e.includes(`${st} --done`) && e.includes('register-stage-review')), `${st} 错误文案按 stage 参数化：${chk.errors}`)
+    assert.equal(chk.ok, true, `${st} 按需默认：缺 review 不再 error`)
+    // 显式要求（force_tier S3）→ error 语义 + 文案按 stage 参数化
+    writeFileSync(join(specBase, 'local.yaml'), 'ceremony:\n  force_tier: S3\n')
+    const fe = await runGate(st, changeName, { cwd, specBase, full: true })
+    const chkE = checkById(fe.envelope, 'full-stage-review')
+    assert.equal(chkE.ok, false, `${st} 显式要求：缺 review → error 语义`)
+    assert.ok((chkE.errors || []).some((e) => e.includes(`${st} --done`) && e.includes('register-stage-review')), `${st} 错误文案按 stage 参数化：${chkE.errors}`)
   }
   // review 在场 → --full 探测静默 ok（brainstorm 形态）
   const present = await fixture({ withReview: true, stage: 'brainstorm' })

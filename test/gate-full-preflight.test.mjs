@@ -108,5 +108,5 @@ test('F5 默认档 hint：verify 无 stage-review-hint；execute 有（坑 stage
   const e = await runGate('execute', fx.changeName, { cwd: fx.cwd, specBase: fx.specBase })
   const hint = checkById(e.envelope, 'stage-review-hint')
   assert.ok(hint, 'execute 默认档 stage-review-hint 在场（真实硬拦面的预告）')
-  assert.ok((hint.warnings || []).some((w) => w.includes('execute --done 的 Stage Review Gate 会拦')), 'hint 文案指称 execute（不再笼统 verify/execute）')
+  assert.ok((hint.warnings || []).some((w) => w.includes('按需独立评审') && w.includes('execute --done')), '默认档 hint 按需口径指称 execute（不再声称 gate 会拦）')
 })

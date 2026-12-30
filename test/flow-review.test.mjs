@@ -34,23 +34,25 @@ const DESIGN_SLOTS = [
   '',
 ].join('\n')
 
-test('① 定档矩阵：五路信号与豁免举证', () => {
-  // 承诺词一票（requirements 命中「不丢失」——D 收敛后幂等已移除，用交付语义词）
+test('① 定档矩阵：风险信号只作非阻断提示（按需独立评审），--review 才必评', () => {
+  // 承诺词命中 → 风险提示（riskHints），required=false（按需独立评审，2026-12-30-review-on-demand-simplification）
   let { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n写入不丢失\n')
   let t = classifyReviewNeed({ changeDir, patchText: '', change: 'q1' })
-  assert.equal(t.required, true)
-  assert.ok(t.reasons.some((r) => /承诺词/.test(r)), `承诺词一票: ${t.reasons}`)
+  assert.equal(t.required, false, '承诺词仅非阻断风险提示，不再自动要求评审')
+  assert.ok(t.riskHints.some((r) => /承诺词/.test(r)), `承诺词入 riskHints: ${t.riskHints}`)
   rmSync(root, { recursive: true, force: true })
 
   // 盲维实质作答（非「不适用」开头）
   ;({ root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '1. 乱序：用队列缓冲晚到事件'), '# 需求\n普通\n'))
   t = classifyReviewNeed({ changeDir, patchText: '', change: 'q2' })
-  assert.ok(t.reasons.some((r) => /盲维四问有实质作答/.test(r)), `盲维信号: ${t.reasons}`)
+  assert.equal(t.required, false, '盲维实质作答仅风险提示')
+  assert.ok(t.riskHints.some((r) => /盲维四问有实质作答/.test(r)), `盲维信号: ${t.riskHints}`)
   rmSync(root, { recursive: true, force: true })
 
   // diff 危险原语（物证）
   t = classifyReviewNeed({ changeDir: mkdtempSync(join(tmpdir(), 'frv-')), patchText: '+++ x\n+asyncio.Lock()', change: 'q3' })
-  assert.ok(t.reasons.some((r) => /原语/.test(r)), `原语信号: ${t.reasons}`)
+  assert.equal(t.required, false, 'diff 原语仅风险提示')
+  assert.ok(t.riskHints.some((r) => /原语/.test(r)), `原语信号: ${t.riskHints}`)
 
   // cursor 收窄两向（2026-10-06-litest-p1-fixes 实测：原 \bcursor\b 意图抓 DB 游标却撞本仓
   // harness 名 cursor——纯文案变更因断言 includes('cursor') 被判危险原语起子代理评审）：
@@ -65,24 +67,26 @@ test('① 定档矩阵：五路信号与豁免举证', () => {
       changeDir: quietC.changeDir, change: offBucket1,
       patchText: "+++ a\n+assert(out.includes('cursor') && harness === 'cursor-agent')\n+const cur = detectCursor(ctx)",
     })
-    assert.equal(t.required, false, `cursor 纯名词/harness 名不再触发原语: ${t.reasons}`)
+    assert.equal(t.required, false, `cursor 纯名词/harness 名不触发原语: ${t.riskHints}`)
+    assert.ok(!t.riskHints.some((r) => /原语/.test(r)), 'cursor 纯名词/harness 名不产原语风险提示')
     t = classifyReviewNeed({
       changeDir: quietC.changeDir, change: offBucket2,
       patchText: '+++ a\n+const cur = db.cursor()\n+const page = res.next_cursor',
     })
-    assert.ok(t.reasons.some((r) => /原语/.test(r)), `db.cursor()/next_cursor 用法形态仍触发: ${t.reasons}`)
+    assert.ok(t.riskHints.some((r) => /原语/.test(r)), `db.cursor()/next_cursor 用法形态仍触发: ${t.riskHints}`)
     rmSync(quietC.root, { recursive: true, force: true })
   }
 
   // 决策密度
   t = classifyReviewNeed({ changeDir: mkdtempSync(join(tmpdir(), 'frv-')), patchText: '', editRatio: 0.75, change: 'q4' })
-  assert.ok(t.reasons.some((r) => /决策密度/.test(r)), `密度信号: ${t.reasons}`)
+  assert.equal(t.required, false, '决策密度仅风险提示')
+  assert.ok(t.riskHints.some((r) => /决策密度/.test(r)), `密度信号: ${t.riskHints}`)
 
-  // 声明一票（双向）
+  // 声明一票（双向）：--review 显式要求 → required=true（按需独立评审唯一要求入口）
   t = classifyReviewNeed({ changeDir: mkdtempSync(join(tmpdir(), 'frv-')), patchText: 'x', reviewForce: true, change: 'q5' })
   assert.equal(t.required, true)
   t = classifyReviewNeed({ changeDir: mkdtempSync(join(tmpdir(), 'frv-')), patchText: '+++ a\n+asyncio.Lock()', reviewForce: false, change: 'q6' })
-  assert.equal(t.required, false, '--no-review 压过原语命中')
+  assert.equal(t.required, false, '--no-review 与默认同按豁免（原语不改变 required）')
 
   // 全静 + 非采样桶名 → 豁免且证据可列
   const quiet = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无风险面'), '# 需求\n普通\n')
@@ -93,13 +97,12 @@ test('① 定档矩阵：五路信号与豁免举证', () => {
   assert.ok(t.exemptEvidence.length >= 3, `豁免证据齐全: ${t.exemptEvidence}`)
   rmSync(quiet.root, { recursive: true, force: true })
 
-  // 全静 + 采样桶名 → 抽查必评
+  // 全静 + 采样桶名 → 1/4 抽查采样已关闭：不再自动要求评审
   let bucket0 = 'b0'
   for (let i = 0; !sampleBucket(bucket0); i++) bucket0 = `b0-${i}`
   t = classifyReviewNeed({ changeDir: mkdtempSync(join(tmpdir(), 'frv-')), patchText: '', change: bucket0 })
-  assert.equal(t.required, true)
-  assert.equal(t.sampled, true)
-  assert.ok(t.reasons.some((r) => /抽查采样/.test(r)))
+  assert.equal(t.required, false, '采样桶名不再触发评审（1/4 抽评已关闭）')
+  assert.equal(t.sampled, false, 'sampled 恒 false')
 })
 
 // ── 否定语境消解（2026-10-05-review-promise-negation）：盲维第4问作答的否定式「串台」
@@ -141,14 +144,14 @@ test('④ 否定语境消解：design 作答否定式「串台」不再一票升
   }
 })
 
-test('⑤ 用户原话口径：requirements 非否定「串台」仍一票升级', () => {
+test('⑤ 用户原话口径：requirements 非否定「串台」仍入风险提示（按需不自动要求评审）', () => {
   const { root, changeDir } = makeChangeDir(
     DESIGN_V2_BND.replace('__ANSWER__', '不适用：无。'),
     '# 需求\n修复跨实例数据串台问题\n',
   )
   const t = classifyReviewNeed({ changeDir, patchText: '+++ a\n+let x = 1', change: 'neg-req-hit' })
-  assert.equal(t.required, true, 'requirements 非否定串台升级')
-  assert.ok(t.reasons.some((r) => /承诺词命中「串台」/.test(r)), `承诺词条在场: ${t.reasons}`)
+  assert.equal(t.required, false, '按需独立评审：承诺词命中只作风险提示')
+  assert.ok(t.riskHints.some((r) => /承诺词命中「串台」/.test(r)), `承诺词条在场: ${t.riskHints}`)
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -410,18 +413,18 @@ import {
   filterReviewableFiles, renderQuickReviewTaskbook, factCheckFindings, REVIEW_RULESETS,
 } from '../src/flow-review.js'
 
-test('FR-01 lane 定档矩阵：不可逆→L2/五路信号→L1/全静→L0/声明通道', () => {
+test('FR-01 lane 定档矩阵：按需评审下 lane 仍按风险信号分层，required 仅显式 --review 为真', () => {
   const emptyDir = mkdtempSync(join(tmpdir(), 'frv-'))
   {
     const t = classifyReviewNeed({ changeDir: emptyDir, patchText: '+++ b/migrations/versions/0001_x.py\n+ALTER TABLE t ADD COLUMN c int\n', change: 'lane-l2' })
-    assert.equal(t.required, true)
+    assert.equal(t.required, false, '不可逆面仅风险提示，不自动要求评审')
     assert.equal(t.lane, 'L2')
-    assert.ok(t.reasons.some((r) => /不可逆/.test(r)), `L2 reasons: ${t.reasons}`)
+    assert.ok(t.riskHints.some((r) => /不可逆/.test(r)), `L2 riskHints: ${t.riskHints}`)
   }
   {
     const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n写入不丢失\n')
     const t = classifyReviewNeed({ changeDir, patchText: '', change: 'lane-l1' })
-    assert.equal(t.required, true)
+    assert.equal(t.required, false, '五路信号仅风险提示，不自动要求评审')
     assert.equal(t.lane, 'L1')
     rmSync(root, { recursive: true, force: true })
   }
@@ -438,7 +441,7 @@ test('FR-01 lane 定档矩阵：不可逆→L2/五路信号→L1/全静→L0/声
   {
     const t = classifyReviewNeed({ changeDir: emptyDir, patchText: '', reviewForce: true, change: 'lane-l2-force' })
     assert.equal(t.lane, 'L2')
-    assert.equal(t.required, true)
+    assert.equal(t.required, true, '--review 显式要求 → required=true（L2 完整评审）')
   }
   rmSync(emptyDir, { recursive: true, force: true })
 })
@@ -515,8 +518,7 @@ test('FR-05 预算键注入与未配置零差异', () => {
 })
 
 // ── 交付边界结构信号（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2）──
-test('classifyReviewNeed：交付边界载体在场强制最低 L1（不被 --no-review 豁免；纯结构信号）；普通单目标零影响', () => {
-  const bucket = (name) => name // 在桶外名（L0 1/4 抽查不确定性用）
+test('classifyReviewNeed：交付边界载体在场仅风险提示（按需不自动要求评审）；--review 仍 L2', () => {
   // 普通单目标：无载体 + --no-review → 不要求（L0）零变化
   {
     const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n普通单目标\n')
@@ -524,26 +526,27 @@ test('classifyReviewNeed：交付边界载体在场强制最低 L1（不被 --no
     assert.equal(t.required, false, '无交付边界载体：--no-review 仍直接 L0')
     rmSync(root, { recursive: true, force: true })
   }
-  // 仅 delivery-boundary.json 在场：--no-review 不豁免，最低 L1
+  // 仅 delivery-boundary.json 在场：按需独立评审——仅风险提示（lane L1），不自动 required
   {
     const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n普通\n')
     writeFileSync(join(changeDir, 'delivery-boundary.json'), JSON.stringify({ schemaVersion: 1, mode: 'single-change-with-triage', handoff: { status: 'none' }, reassessment: { status: 'none' } }))
     const t = classifyReviewNeed({ changeDir, patchText: '', change: 'with-ledger-x', reviewForce: false })
-    assert.equal(t.required, true, 'delivery-boundary.json 在场 → 强制 required（--no-review 不豁免）')
-    assert.equal(t.lane, 'L1', '最低 L1')
-    assert.ok(t.reasons.some((r) => /delivery-boundary\.json/.test(r)), `理由点名结构载体: ${t.reasons}`)
+    assert.equal(t.required, false, 'delivery-boundary.json 在场 → 按需不自动要求评审（风险提示）')
+    assert.equal(t.lane, 'L1', '风险等级 L1')
+    assert.ok(t.riskHints.some((r) => /delivery-boundary\.json/.test(r)), `风险提示点名结构载体: ${t.riskHints}`)
     assert.ok(t.boundarySignal, 'boundarySignal 标记在场')
     rmSync(root, { recursive: true, force: true })
   }
-  // 仅 delivery-proposal.json 在场：同样强制最低 L1；--review 仍 L2（一票优先）
+  // 仅 delivery-proposal.json 在场：同样仅风险提示；--review 仍 L2（显式要求优先）
   {
     const { root, changeDir } = makeChangeDir(DESIGN_SLOTS.replace('__ANSWER__', '不适用：无'), '# 需求\n普通\n')
     writeFileSync(join(changeDir, 'delivery-proposal.json'), JSON.stringify({ mode: 'single-change-with-triage', sourceRefs: [], items: [], children: [], dependencies: [], contracts: [] }))
     const t = classifyReviewNeed({ changeDir, patchText: '', change: 'with-proposal-x', reviewForce: false })
-    assert.equal(t.required, true); assert.equal(t.lane, 'L1')
-    assert.ok(t.reasons.some((r) => /delivery-proposal\.json/.test(r)), 'proposal 理由点名')
+    assert.equal(t.required, false, 'delivery-proposal.json 在场 → 按需不自动要求评审'); assert.equal(t.lane, 'L1')
+    assert.ok(t.riskHints.some((r) => /delivery-proposal\.json/.test(r)), 'proposal 风险提示点名')
     const t2 = classifyReviewNeed({ changeDir, patchText: '', change: 'with-proposal-x', reviewForce: true })
-    assert.equal(t2.lane, 'L2', '--review 一票优先 L2 不变')
+    assert.equal(t2.lane, 'L2', '--review 显式要求 L2 不变')
+    assert.equal(t2.required, true)
     rmSync(root, { recursive: true, force: true })
   }
 })
@@ -564,7 +567,8 @@ test('classifyReviewNeed：首行不适用+后续实质行判升档；纯整节�
   {
     const { root, changeDir } = makeChangeDir(mixedV2, '# 需求\n普通\n')
     const t = classifyReviewNeed({ changeDir, patchText: '', change: 'mixed-v2' })
-    assert.equal(t.required, true, '首行不适用+后续实质行应升档')
+    assert.equal(t.required, false, '按需独立评审：首行不适用+后续实质行仅风险提示')
+    assert.ok(t.riskHints.some((r) => /盲维四问有实质作答/.test(r)), '实质行入 riskHints')
     rmSync(root, { recursive: true, force: true })
   }
   const naOnlyV2 = mixedV2.replace('不适用：无并发面\n实际存在并发写需要加锁处理', '不适用：无并发面')
@@ -589,8 +593,36 @@ test('classifyReviewNeed：首行不适用+后续实质行判升档；纯整节�
     writeFileSync(join(changeDir, 'design.md'), v3Mixed)
     writeFileSync(join(changeDir, 'flow-state.yaml'), 'doc_protocol: v3\nrisk_recheck:\n  supplemented: []\n')
     const t = classifyReviewNeed({ changeDir, patchText: '', change: 'v3-mixed', st: { doc_protocol: 'v3', risk_recheck: { supplemented: [] } } })
-    assert.equal(t.required, true)
-    assert.ok(t.reasons.some((r) => r.includes('盲维四问有实质作答')))
+    assert.equal(t.required, false, '按需独立评审：v3 混合作答仅风险提示')
+    assert.ok(t.riskHints.some((r) => r.includes('盲维四问有实质作答')))
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ── 按需独立评审（2026-12-30-review-on-demand-simplification FR-03）：显式要求语义不变 ──
+test('显式 --review 仍必评且任务书/schema/锚定契约不变', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'frv-explicit-'))
+  try {
+    // 显式 --review：required=true → L2，理由为显式声明（风险信号不参与 required 计算）
+    const t = classifyReviewNeed({ changeDir: dir, patchText: '+++ b/src/a.js\n+const x = 1\n', change: 'explicit-review', reviewForce: true })
+    assert.equal(t.required, true, '--review 显式要求 → required=true')
+    assert.equal(t.lane, 'L2', '显式要求走 L2 完整评审任务书')
+    assert.ok(t.reasons.some((r) => /显式 --review/.test(r)), `显式声明理由在场: ${t.reasons}`)
+    // 旧 flow-state 兼容：review_force=true 恢复后表达式同源（同上 required=true）
+    const tLegacy = classifyReviewNeed({ changeDir: dir, patchText: '', change: 'legacy-review', reviewForce: true })
+    assert.equal(tLegacy.required, true, '存量 review_force=true 恢复仍必评')
+    // 任务书契约（既有断言 ② 钉死，这里固定存在性）
+    const book = renderReviewerTaskbook({ change: 'c1', changeDir: '/x/c1' })
+    assert.match(book, /review\.json/, '任务书含 review.json 契约')
+    assert.match(book, /请求预算硬帽 12/, '任务书含请求预算硬帽')
+    // schema 校验三态（既有断言 ③ 钉死，这里固定 FAIL/PASS 形状容忍）
+    const rp = join(dir, 'review.json')
+    writeFileSync(rp, JSON.stringify({
+      schemaVersion: 1, change: 'explicit-review', reviewer: 'subagent', verdict: 'PASS',
+      reviewDispatchId: 'dispatch-1', findings: [], dimensionNotes: {}, reviewedAt: '2026-12-30',
+    }))
+    assert.equal(validateReviewJson(rp).ok, true, '显式评审 review.json 合法形状仍通过 schema')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
