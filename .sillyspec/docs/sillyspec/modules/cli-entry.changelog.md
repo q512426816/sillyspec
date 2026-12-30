@@ -184,3 +184,4 @@
 | 2026-12-30 | 2026-12-30-verify-input-own-dep-closure | 验证输入隔离补齐 own 文件本地依赖闭包与缺失 fail-safe |
 | 2026-12-30 | 2026-12-30-micro-contract-and-hunk-noise | Micro 契约判定精度与并行归因告警降噪；真实使用中暴露两类流程噪音：一是 Micro 收口把内部… |
 | 2026-12-30 | 2026-12-30-verify-input-own-final-state | 验证输入隔离 own 提交改为最终态重建，解除交错提交 apply 冲突 |
+| 2026-12-30 | 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v… |

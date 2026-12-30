@@ -183,3 +183,4 @@
 | 2026-12-30 | 2026-12-30-fr-rot-summary-and-close-timing | FR 腐烂提醒读摘要与收口分段计时；2026-12-30 收口耗时实测：flow done 86s … |
 | 2026-12-30 | 2026-12-30-flow-snapshot-dedup | 收口流程 Git 读快照共享与重复调用去重；flow done 主路径上归属解析、预检与补丁冻结对同… |
 | 2026-12-30 | 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化 |
+| 2026-12-30 | 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v… |
