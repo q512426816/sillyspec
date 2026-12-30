@@ -21,9 +21,8 @@ test('flow done 指引：不再出现 reset --soft 压扁命令，改为 sillysp
 
 test('AGENTS 模板注入推送纪律', () => {
   const tpl = readFileSync(join(ROOT, '..', 'templates', 'agents-instruction.md'), 'utf8')
-  assert.match(tpl, /推送前压扁/)
-  assert.match(tpl, /sillyspec push/)
-  assert.match(tpl, /git reset --soft/)
+  assert.match(tpl, /推送统一使用 `sillyspec push`/)
+  assert.match(tpl, /推送、发布、部署及破坏性操作须有相应授权/)
 })
 
 test('入口表与契约格式横幅引导（2026-11-29-flow-entry-table-acceptance FR-14）', async () => {

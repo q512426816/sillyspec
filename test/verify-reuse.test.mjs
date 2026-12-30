@@ -36,12 +36,12 @@ test('FR-02 REUSE_CONDITIONS 5 条 + describeReuseRule 含五条件 / 漂移只�
 })
 
 test('FR-03 复用规则在 prompt / agents-instruction / 文档同源在场', () => {
-  for (const f of ['templates/agents-instruction.md', 'docs/sillyspec/agent-verify-reuse.md']) {
-    const t = readFileSync(join(ROOT, '..', f), 'utf8')
-    assert.ok(t.includes('只重跑受影响项'), `${f} 含漂移只重跑受影响项`)
-    assert.ok(t.includes('独立全量门'), `${f} 含独立全量门`)
-    assert.ok(t.includes('相同验证命令及运行环境') || t.includes('验证证据复用'), `${f} 含复用五条件说明`)
-  }
+  const tpl = readFileSync(join(ROOT, '..', 'templates/agents-instruction.md'), 'utf8')
+  assert.ok(tpl.includes('可信验证证据') && tpl.includes('独立全量检查'), '模板含验证证据复用要点')
+  const doc = readFileSync(join(ROOT, '..', 'docs/sillyspec/agent-verify-reuse.md'), 'utf8')
+  assert.ok(doc.includes('只重跑受影响项'), '文档含漂移只重跑受影响项')
+  assert.ok(doc.includes('独立全量门'), '文档含独立全量门')
+  assert.ok(doc.includes('相同验证命令及运行环境') || doc.includes('验证证据复用'), '文档含复用五条件说明')
   // 2026-12-25 分栏：阶段栏（含验证证据复用行）由 output-slim.js stageRuleLines 经 describeReuseRule 单源生成，prompt.js 渲染时注入
   const p = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8') + readFileSync(join(ROOT, '..', 'src', 'output-slim.js'), 'utf8')
   assert.ok(p.includes('verify-reuse.js') && p.includes('describeReuseRule'), 'prompt.js ∪ output-slim.js 引用单源注入复用规则')

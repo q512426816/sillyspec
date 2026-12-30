@@ -205,6 +205,11 @@ test('规则文案载体同步含新规则', () => {
     const p = join(ROOT, f)
     assert.ok(existsSync(p), `${f} 存在`)
     const text = readFileSync(p, 'utf8')
+    if (f === 'AGENTS.md' || f === 'templates/agents-instruction.md') {
+      assert.match(text, /智能选道/, `${f} 含智能选道规则`)
+      assert.match(text, /--route-basis/, `${f} 含 --route-basis 留痕要求`)
+      continue
+    }
     assert.match(text, /routing/, `${f} 提及 routing 开关`)
     assert.match(text, /智能选道|自动选|可自动/, `${f} 含智能选道/自动选规则`)
   }

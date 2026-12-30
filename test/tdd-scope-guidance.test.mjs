@@ -41,8 +41,8 @@ for (const n of ['1. **覆盖**', '2. **断言**', '3. **行为 vs 实现**', '4
   assertTrue(tcd.includes(n), `既有检查逐字保留：${n}`)
 }
 
-// ② 规则 3 三实例：分层尾注
-for (const p of ['templates/agents-instruction.md', 'AGENTS.md', 'CLAUDE.md']) {
+// ② 规则 3 实例：分层尾注（模板与 AGENTS.md 已精简为概况，详细规则留在 CLAUDE.md）
+for (const p of ['CLAUDE.md']) {
   assertTrue(read(p).includes('测试按层适用'), `${p} 规则含「测试按层适用」尾注`)
 }
 

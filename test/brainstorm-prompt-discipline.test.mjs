@@ -42,14 +42,8 @@ test('推荐依据锚纪律（2026-11-22-recommend-anchor-recorrect）：推荐�
   assert.match(src, /无一手依据时不给推荐[^`]*?降级为开放式提问/, '无一手依据不给推荐，降级为开放式提问')
 })
 
-test('子代理豁免条款双文件同步断言', () => {
+test('模板源与仓库 AGENTS.md 正文同源（防双份漂移）', () => {
   const tpl = readFileSync(join(ROOT, '..', 'templates', 'agents-instruction.md'), 'utf8')
   const repoAgents = readFileSync(join(ROOT, '..', 'AGENTS.md'), 'utf8')
-  const tplSection = extractSection(tpl, '## 子代理豁免')
-  const repoSection = extractSection(repoAgents, '## 子代理豁免')
-  assert.ok(tplSection, '模板源必须含「## 子代理豁免」节')
-  assert.ok(repoSection, '仓库 AGENTS.md 必须含「## 子代理豁免」节')
-  assert.equal(tplSection, repoSection, '两份豁免节文本必须逐字一致（防双份漂移）')
-  assert.match(tplSection, /禁止运行[^`]*?sillyspec 流程命令|不运行[^`]*?流程命令/, '豁免语义：子代理不跑流程命令')
-  assert.match(tplSection, /主会话/, '状态所有权归主会话')
+  assert.equal(extractSection(repoAgents, '# Agent 指引'), extractSection(tpl, '# Agent 指引'), '两份指引正文必须逐字一致')
 })

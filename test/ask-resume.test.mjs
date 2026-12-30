@@ -33,7 +33,7 @@ test('FR-02 resumeHint：带变更名 → sillyspec next --change <名>；缺省
 test('FR-03 问询与恢复原则在 prompt / 模板 / 文档同源在场', () => {
   for (const f of ['templates/agents-instruction.md', 'docs/sillyspec/agent-ask-resume.md']) {
     const t = readFileSync(join(ROOT, '..', f), 'utf8')
-    assert.ok(t.includes('无需询问'), `${f} 含无需询问句`)
+    assert.ok(t.includes('无需询问') || t.includes('不重复询问'), `${f} 含无需询问句`)
     assert.ok(t.includes('sillyspec next'), `${f} 含恢复命令指引`)
   }
   const p = readFileSync(join(ROOT, '..', 'src', 'run', 'prompt.js'), 'utf8')

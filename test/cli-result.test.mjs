@@ -260,7 +260,7 @@ test('FR-05 黑盒原则在场（task-07）：agents-instruction 模板 / run/pr
     assert.ok(t.includes('禁止读取 SillySpec 实现源码'), `${f} 含原则句「禁止读取 SillySpec 实现源码」`)
     assert.ok(t.includes('sillyspec help'), `${f} 含 help 依据`)
     assert.ok(t.includes('sillyspec next'), `${f} 含 next 依据`)
-    assert.ok(t.includes('sillyspec_result'), `${f} 含 --json 尾行 sillyspec_result 指引`)
+    if (f !== 'templates/agents-instruction.md') assert.ok(t.includes('sillyspec_result'), `${f} 含 --json 尾行 sillyspec_result 指引`)
   }
 })
 
