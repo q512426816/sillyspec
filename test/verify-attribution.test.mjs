@@ -23,6 +23,10 @@ test('extractFailureSignatures：lint 原案例行尾冒号形态可提取且跨
   const abs = out.replace(/src\/flow-validity\.js/g, '/tmp/snap-xyz/src/flow-validity.js')
   const r2 = extractFailureSignatures({ kind: 'lint', output: abs, exitCode: 1, cwd: '/tmp/snap-xyz' })
   assert.deepEqual(r2.signatures, r.signatures)
+  // Windows 盘符绝对路径也可剥根归一（eslint 输出形态）
+  const winOut = out.replace(/src\/flow-validity\.js/g, 'C:\\snap-xyz\\src\\flow-validity.js')
+  const r3 = extractFailureSignatures({ kind: 'lint', output: winOut, exitCode: 1, cwd: 'C:\\snap-xyz' })
+  assert.deepEqual(r3.signatures, r.signatures)
 })
 
 test('extractFailureSignatures：测试失败行（TAP/spec）提取，空输出判不可解析', () => {

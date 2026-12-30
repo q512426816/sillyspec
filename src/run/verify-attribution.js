@@ -31,7 +31,7 @@ export const ALLOWED_VERDICTS = Object.freeze(['passed', 'B', 'C'])
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g
 const LINT_EXT_RE = '(?:js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|pyw|go|rs|java|kt|kts|rb|php|cs|c|h|cpp|cc|hpp|swift|scala|css|scss)'
-const FILE_TOKEN_RE = new RegExp(`([A-Za-z0-9_@./\\\\-]+\\.${LINT_EXT_RE})(?::\\d+(?::\\d+)*)?`, 'g')
+const FILE_TOKEN_RE = new RegExp(`((?:[A-Za-z]:[\\\\/])?[A-Za-z0-9_@./\\\\-]+\\.${LINT_EXT_RE})(?::\\d+(?::\\d+)*)?`, 'g')
 
 function normPath(p) {
   return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '')
@@ -41,8 +41,10 @@ function normPath(p) {
 function relToCwd(p, cwd) {
   let out = normPath(p)
   if (!cwd) return out
-  const base = normPath(cwd).replace(/\/+$/, '') + '/'
-  if (out.startsWith(base)) out = out.slice(base.length)
+  const base = normPath(cwd).replace(/\/+$/, '')
+  if (process.platform === 'win32') {
+    if (out.toLowerCase().startsWith((base + '/').toLowerCase())) out = out.slice(base.length + 1)
+  } else if (out.startsWith(base + '/')) out = out.slice(base.length + 1)
   return out
 }
 
