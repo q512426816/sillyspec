@@ -3422,7 +3422,6 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       process.exit(1)
     }
     for (const a of _bg.advisories) {
-      console.warn(`⚠️ [交付边界] ${a}`)
       _preflightAdv.push({ id: 'delivery-boundary', message: `[交付边界] ${a}` })
     }
   }
@@ -3477,7 +3476,6 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         process.exit(1)
       }
       for (const a of r.advisories) {
-        console.warn(`⚠️ [门柱漂移 advisory] ${a}`)
         _preflightAdv.push({ id: 'post-guard-drift', message: `[门柱漂移 advisory] ${a}` })
       }
       if (adoptedDesign) console.log('ℹ️ 头脑风暴预段设计在场——豁免 design 四节槽门（adopted_from=brainstorm，设计承诺以 brainstorm design 为准）')
@@ -3724,6 +3722,10 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         _preflightSig = _pre ? _pre.snapshotSig : null
         if (_pre && Array.isArray(_pre.dirtyOutsideFace) && _pre.dirtyOutsideFace.length > 0) {
           console.log(`ℹ️ ${_pre.dirtyOutsideFace.length} 个交付面外 dirty 已按 advisory 放行（预检判定，不阻断收口）：${_pre.dirtyOutsideFace.slice(0, 5).join('、')}${_pre.dirtyOutsideFace.length > 5 ? ' 等' : ''}`)
+        }
+        // P1-2 FR-03：预检非阻断提醒（已按 message 合并去重）——micro 分支同样输出
+        if (_pre && Array.isArray(_pre.advisories) && _pre.advisories.length > 0) {
+          for (const a of _pre.advisories) console.log(`ℹ️ [非阻断提醒] ${a && a.message ? a.message : String(a)}`)
         }
         const _gap = _pre.findings.find((f) => f.id === 'dirty-gap')
         const _oos = _pre.findings.find((f) => f.id === 'micro-out-of-scope')
