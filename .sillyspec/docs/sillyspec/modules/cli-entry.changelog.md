@@ -186,3 +186,4 @@
 | 2026-12-30 | 2026-12-30-verify-input-own-final-state | 验证输入隔离 own 提交改为最终态重建，解除交错提交 apply 冲突 |
 | 2026-12-30 | 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v… |
 | 2026-12-30 | 2026-12-30-verify-input-ts-js-specifier | verify-input 依赖闭包支持 TS .js specifier 映射；平台仓 daemon… |
+| 2026-12-30 | 2026-12-30-cli-tick-hint-and-review-prompt-slim | 收口提示瘦身与评审契约补全：跟踪感知提示、任务书裁剪、状态机契约；动机与背景：P1-2 要求 CLI… |
