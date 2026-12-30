@@ -185,13 +185,21 @@ test('E. readConfirmPubkey 读 local.yaml platform.confirm_pubkey（缺失 → n
   } finally { rm(d) }
 })
 
-test('F. consumeDecisionReceipt / isDecisionConsumed 的幂等与留痕', () => {
+test('F. consumeDecisionReceipt / isDecisionConsumed 的幂等与留痕（final8：留痕含回执绑定三元组）', () => {
   const d = mk()
   try {
     assert.equal(isDecisionConsumed({ cwd: d, decisionId: 'did-x' }), false)
-    consumeDecisionReceipt({ cwd: d, decisionId: 'did-x' })
+    consumeDecisionReceipt({ cwd: d, decisionId: 'did-x', receipt: { questionId: PQ.questionId, revision: PQ.revision, digest: PQ.digest, kind: PQ.kind } })
     assert.equal(isDecisionConsumed({ cwd: d, decisionId: 'did-x' }), true)
-    consumeDecisionReceipt({ cwd: d, decisionId: 'did-x' }) // 幂等
+    const marker = JSON.parse(readFileSync(join(d, CONFIRM_CONSUMED_DIR, 'did-x.json'), 'utf8'))
+    // Daemon 重启后以此（decisionId + 绑定三元组吻合）作为可信已消费记录恢复原结果——任意同名文件不算消费
+    assert.equal(marker.decisionId, 'did-x')
+    assert.equal(marker.questionId, PQ.questionId)
+    assert.equal(marker.revision, PQ.revision)
+    assert.equal(marker.digest, PQ.digest)
+    assert.equal(marker.kind, PQ.kind)
+    assert.ok(marker.consumedAt)
+    consumeDecisionReceipt({ cwd: d, decisionId: 'did-x' }) // 幂等（无 receipt 时不写绑定）
     assert.equal(existsSync(join(d, CONFIRM_CONSUMED_DIR, 'did-x.json')), true)
   } finally { rm(d) }
 })

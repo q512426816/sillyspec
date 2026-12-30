@@ -415,7 +415,7 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
     console.log(`✅ 交付边界已批准：r${pq.revision} → handoff=${r.handoffStatus}${r.approvalRef ? `（approvalRef=${r.approvalRef}，C 真实回执）` : '（待 C 应用——未建包、未谎报生效）'}；maxSeenRevision=${r.maxSeenRevision}；确认证据=${evidence.via}`)
     if (evidence.receipt) {
       const { consumeDecisionReceipt } = await import('../confirm-evidence.js')
-      consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId })
+      consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId, receipt: evidence.receipt })
     }
     return { blocked: false, decisionKind: 'approve', result: r, question: pq }
   }
@@ -426,7 +426,7 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
       console.log(`✅ 已记录拒拆（确认证据=${evidence.via}）：保留单变更（mode=single-change-rejected-split，r${next.currentRevision}）——零触碰 master.json 与 approvals/。`)
       if (evidence.receipt) {
         const { consumeDecisionReceipt } = await import('../confirm-evidence.js')
-        consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId })
+        consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId, receipt: evidence.receipt })
       }
       return { blocked: false, decisionKind: 'reject_split', question: pq }
     } catch (e) {
@@ -439,7 +439,7 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
     console.log(`✅ 已记录拒绝修订（确认证据=${evidence.via}）：保留旧版基线、旧交付状态与已完成证据（reassessment=rejected，旧批准不用于新版）。`)
     if (evidence.receipt) {
       const { consumeDecisionReceipt } = await import('../confirm-evidence.js')
-      consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId })
+      consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId, receipt: evidence.receipt })
     }
     return { blocked: false, decisionKind: 'reject_revision', question: pq }
   } catch (e) {

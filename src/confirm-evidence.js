@@ -127,11 +127,24 @@ export function isDecisionConsumed({ cwd, decisionId }) {
   try { return existsSync(consumedMarker(cwd, decisionId)) } catch { return false }
 }
 
-/** 消费成功后写 decisionId 留痕（同 id 再次消费被拒）。 */
-export function consumeDecisionReceipt({ cwd, decisionId }) {
+/**
+ * 消费成功后写 decisionId 留痕（同 id 再次消费被拒）。
+ * final8：留痕同时记录回执绑定三元组（questionId/revision/digest）——Daemon 重启后内存登记丢失时，
+ * 以「decisionId + 绑定三元组同时吻合」作为可信已消费记录恢复原结果（任意同名文件不算消费）。
+ * @param {{cwd:string, decisionId:string, receipt?:{questionId?:string, revision?:number, digest?:string, kind?:string}}} args
+ */
+export function consumeDecisionReceipt({ cwd, decisionId, receipt }) {
   try {
     mkdirSync(join(cwd, CONFIRM_CONSUMED_DIR), { recursive: true })
-    writeFileSync(consumedMarker(cwd, decisionId), JSON.stringify({ decisionId, consumedAt: new Date().toISOString() }) + '\n', 'utf8')
+    writeFileSync(
+      consumedMarker(cwd, decisionId),
+      JSON.stringify({
+        decisionId,
+        consumedAt: new Date().toISOString(),
+        ...(receipt ? { questionId: receipt.questionId, revision: receipt.revision, digest: receipt.digest, kind: receipt.kind } : {}),
+      }) + '\n',
+      'utf8',
+    )
   } catch { /* 留痕失败不阻断已成立的消费（下次同 id 会被重放的 receipt 拒绝侧兜底） */ }
 }
 
