@@ -1,6 +1,6 @@
 ---
 name: sillyspec:flow
-description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」或智能选道判定满足 Micro 条件（默认开启，local.yaml routing: manual 可关）时走 micro 档。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
+description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」或智能选道判定满足 Micro 条件（默认开启，local.yaml routing: manual 可关）时走 micro 档。协议链：flow start → 补 spec 面（FR 绑定+design 作答）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
 ---
 
 ## 交互规范
@@ -18,7 +18,7 @@ description: 轻量变更（默认快道）与 micro 极简变更——需求明
 
 ## micro 极简变更选道（智能选道默认开启，可关闭）
 
-**触发判据**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro` 并**必须用 `--route-basis "<判定依据>"` 记录依据**；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认（`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
+**触发判据**：需求明确（改什么、成功标准说得清），且满足 Micro 自动候选条件——意图明确且成功标准可从需求或既有事实直接得到、修改范围局部可确定、不需要技术方案取舍、不涉及高风险行为或重要契约变化、有充分且成本合理的验证方式（交付仍经风险复核与自动升档）。**默认开启智能选道**：`.sillyspec/local.yaml` `routing: auto`（缺省）时可直接带 `--micro`，并应带 `--route-basis "<判定依据>"` 记录依据（协议要求；CLI 缺失仅弱提示不阻断，落盘 `routing.basis: null`）；`routing: manual` 关闭自动选道，回退为仅用户显式授权（用户原话含「极简变更 / 走 micro / 不用写三件文档 / 不用写规格文档」类信号）。用户显式指定流程最高优先级；`--turbo` 与风险豁免仍需用户明确授权。**auto 选道不得写 user-instruction**：`--authorized "<用户原话>"` 仅在用户真的说过原话时才用；auto 选道须经 `flow approve` 用户单击确认（`--authorized` 与 `--route-basis` 互斥）。不写死开发语言、框架、文件数量或需求关键词。
 
 ```bash
 sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括>；动机
@@ -29,7 +29,7 @@ sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-ba
 
 两次调用收口：`flow start --micro` →（`--authorized "<用户原话摘要>"` 零点击；否则 `flow approve --user-confirmed` 单击确认）→ 干活 → `flow done --change <名>`。只产 tasks.md（无三件规格文档），验证通过自动翻格（auto_ticked，`task tick` 对 micro 拒绝）。
 
-**自动升档 v3 并继承证据的判据**（升档后补 design 四节再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
+**自动升档 v3 并继承证据的判据**（升档后补 design 作答——缺失结构可 `verify-drafts --fix` 补齐——再 `flow approve` 收口）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
 
 ## 协议链与顺序纪律
 
@@ -38,15 +38,15 @@ sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-ba
 ### ① flow start（立项 + 锁基线）
 
 ```bash
-sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）；随后动机与背景
+sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括（首行即变更标题，建议 10-30 字、~20 字；过长自动提炼，过短不阻断）；随后动机与背景
 
 成功标准：
 - <可验证标准>"
 ```
 
-`--input` 过门格式（清晰度门按此提取，缺「成功标准」条目会被拦下）：引号内换行合法，上方命令即完整可照抄实例。
+`--input` 过门格式（清晰度门按此提取，缺「成功标准」条目会被拦下）：引号内换行合法，上方命令即完整可照抄实例。`sillyspec init` 会在缺 `.sillyspec/local.yaml` 时生成最小可用配置（不覆盖已有配置/凭据）——新仓离线可直接 flow start。
 
-变更标题（面板显示用）：总结一句中文概括，≤50 字、建议 ~20 字——`--input` 首行写这句即成标题（缺省取首行推导），或显式 `--title "<标题>"` 指定（重入 start 可改）。
+变更标题（面板显示用）：总结一句中文概括，建议 10-30 字、~20 字（**建议非硬门**：8 字短句照常立项只打 ⚠️；超 30 字自动提炼 ≤30 展示标题；空标题回退变更名；不改写 `--input` 原文）——`--input` 首行写这句即成标题（缺省取首行推导），或显式 `--title "<标题>"` 指定（重入 start 可改）。
 
 示例：
 
@@ -60,15 +60,16 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 ### ② 补 spec 面（动码前）
 
 - requirements：每条 FR 行为句（带强度词 必须/禁止/SHOULD）+ 测试绑定行（无测试面写「不适用：理由」）
-- design.md 五节作答（做法概述/接口契约/边界并发四问/风险与死路/入口与边界）——**动码前完成**，每节至少一行，写「不适用：<理由>」也算答，空节 flow done 拒收；列改动文件用独立「## 文件变更清单」节
-- 第五节「入口与边界」五列表（`| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |`）：逐行列出功能全部操作入口×改动后预期行为；确定性「高」须在依据列注明既有 FR/文档/代码，「低」须 approve 前用 AskUserQuestion 问用户落 decisions.md D-xxx 并在依据列引用（approve 对未裁决低行拒批并渲染待裁决问题块）
-- 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断可 --accept-contract-drift 签收）：`- 新增 \`sym\` @src/path.js`、`- 删除 \`sym\` @src/path.js`、`- 改签名 \`old\` → \`new\` @src/path.js`、`- 行为：<自由文本>`；无契约变更写「无接口变更」
+- design（v3）**动码前完成**：`## 做法概述` 实质作答 + `## 风险自判` 四维表（`| 维度 | 相关性 | 依据 |`；四维全不相关可写单行「全部不相关：<依据>」，表格与简写不得混用）+ 判「相关」的维度展开同名维度节并实质作答 + 独立「## 文件变更清单」节（勿写进其他节）
+- 结构缺口（缺相关维度节/表行/章节标题）可 `sillyspec flow verify-drafts --change <名> --fix` 自动补齐骨架——只插入不改写已有正文、**不填相关性/依据/答案**（实质作答仍须自己写）；已批准（有 spec_baseline）拒绝结构改写
+- 「入口与边界」维度节五列表（`| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |`，判相关时展开）：逐行列出功能全部操作入口×改动后预期行为；确定性「高」须在依据列注明既有 FR/文档/代码，「低」须 approve 前用 AskUserQuestion 问用户落 decisions.md D-xxx 并在依据列引用（approve 对未裁决低行拒批并渲染待裁决问题块）；无行为入口写「不适用：理由」
+- 「接口契约」维度节动词前缀格式（done 按行 git grep 对账，偏离阻断可 --accept-contract-drift 签收）：`- 新增 \`sym\` @src/path.js`、`- 删除 \`sym\` @src/path.js`、`- 改签名 \`old\` → \`new\` @src/path.js`、`- 行为：<自由文本>`；无契约变更写「无接口变更」
 - 变更目录若已有收割生成的 decisions.md（frontmatter `author: flow-machine-draft`），它是底稿不是终稿：槽4 作答含「放弃方案」的，收口前把每个放弃方案拆成独立 rejected 条目（问题=决策专属问句、否决理由=放弃理由、复潮条件=重提前提），风险与对策留在主条目——rejected 条目才走蒸馏防复潮通道，埋在散文里的否决理由进不了通道；无实质放弃方案则不动
 - tasks.md 改写为真实工作分解（机器种子按实现路径改写，保持 `- [ ] task-NN:` 行形态）
 
 ### ③ 断点①：批准后才动码
 
-用 AskUserQuestion 把 FR 条目+design 五节摘要与选项（批准开始实现 / 需要调整 / 否决）呈现给用户——不要用纯文字提问等回复 → 用户批准后运行 `sillyspec flow approve --change <名>`（agent 代跑如实声明通道 `--user-confirmed` / `--self-approved`，无 flag 按 unattested 留痕）；用户明确说「直接跑完/不用问我」→ 重跑 `flow start --autopilot` 声明豁免（用户显式授权，非 agent 自选补救）。未批准且未声明 --autopilot 时 flow done 拒收。
+用 AskUserQuestion 把 FR 条目+design 作答摘要与选项（批准开始实现 / 需要调整 / 否决）呈现给用户——不要用纯文字提问等回复 → 用户批准后运行 `sillyspec flow approve --change <名>`（agent 代跑如实声明通道 `--user-confirmed` / `--self-approved`，无 flag 按 unattested 留痕）；用户明确说「直接跑完/不用问我」→ 重跑 `flow start --autopilot` 声明豁免（用户显式授权，非 agent 自选补救）。未批准且未声明 --autopilot 时 flow done 拒收。
 
 ### ④ 干活（已批准）
 
