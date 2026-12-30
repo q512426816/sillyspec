@@ -96,7 +96,9 @@ export function renderTickCommitHint({ hint, deliverable = '<交付文件…>', 
   let addCommand = null
   let commitCommand = null
   let evidenceAdvice = null
-  const deliverablePathspec = hasDeliverableCandidate ? deliverable : null
+  // 无候选交付时保留 <交付文件…> 占位符（2026-12-03-closeout-guidance-polish FR-02 旧契约：空/超限退回
+  // 占位符；2026-12-30-cli-tick-hint-and-review-prompt-slim 跟踪/忽略感知不得丢占位符形态）。
+  const deliverablePathspec = hasDeliverableCandidate ? deliverable : '<交付文件…>'
 
   if (h.fallback) {
     addCommand = `git add -- ${deliverable} ${committable.join(' ')}`
