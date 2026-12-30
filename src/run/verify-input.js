@@ -562,11 +562,15 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef = 'HE
  *   - `revertOwn: true` → revert-own 隔离对照：同 HEAD 锚点、own 提交触及文件按 base 版本还原（base 无则删）、
  *     不叠任何未提交 overlay（供 classifyVerifyFailure 辨别「是否本变更引入」的因果对照证据）；
  *   - `files` 为空 → 基线-only 对照树（worktree at base + 既有测试/依赖闭包）。
+ *   - `acceptedGapFiles` → 已签收 / 本轮将签收的 dirty 缺口排除面（--accept-dirty-gap）：命中路径在 own 面
+ *     循环最前跳过——保持 HEAD（已提交）内容，不叠加未提交、不拷贝 untracked、不触发 ambiguous fail-closed；
+ *     与 `freezeDirty` 语义相反（freeze 纳入 / accept 排除）；签收时效由 patch 门 acceptedGapCovers 权威判定。
  * 依赖按真实布局供给（flat → junction；symlink-store → link-farm + 解析冒烟）；`manifestSha` 覆盖
  * snapshotMode/base/headSha/HEAD tree sha/own 快照内容/依赖闭包内容/unseparableFiles（任一变化即变）。
  * 环境/依赖/归属构造失败归 D，不静默回退盲跑。
  * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
- *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null, revertOwn?:boolean, freezeDirty?:boolean }} opts
+ *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null, revertOwn?:boolean, freezeDirty?:boolean,
+ *   acceptedGapFiles?:string[] }} opts
  * @returns {{ ok:true, snapshotRoot:string, cleanup:()=>void, baselineCommit:string, files:string[],
  *   skippedForeignFiles:string[], snapshotMode:string, inputManifest:object,
  *   unseparableFiles:string[], manifestSha:string, layout:string, changeName:string|null,
@@ -575,7 +579,7 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef = 'HE
  */
 export function createVerificationInput({
   cwd, specBase = null, changeName = null, baselineCommit, files = [], ownership = null,
-  runtimeRoot = null, failRef = null, revertOwn = false, freezeDirty = false,
+  runtimeRoot = null, failRef = null, revertOwn = false, freezeDirty = false, acceptedGapFiles = [],
 }) {
   const fail = (reasons) => {
     const rs = Array.isArray(reasons) ? reasons : [String(reasons)]
@@ -672,7 +676,14 @@ export function createVerificationInput({
         if (!ownership || !Array.isArray(ownership.files)) return null
         return ownership.files.find((x) => x && String(x.path).replace(/\\/g, '/') === f) || null
       }
+      // 已签收 / 本轮将签收的 dirty 缺口排除面（--accept-dirty-gap）：明确不进交付与验证的未提交内容——
+      // 循环最前命中即跳过（保持 HEAD 已提交内容；不叠加未提交、不拷贝 untracked、不触发 ambiguous D）。
+      // 与 --freeze-dirty 语义相反（freeze 纳入 / accept 排除）；签收时效（内容再改是否仍覆盖）由 patch 门
+      // acceptedGapCovers 三元锚点覆盖权威判定，本处不越权。
+      const acceptedGapSet = new Set((Array.isArray(acceptedGapFiles) ? acceptedGapFiles : [])
+        .map((x) => normalizeRelPath(x)).filter(Boolean))
       for (const f of [...ownFaceSet].sort()) {
+        if (acceptedGapSet.has(f)) continue
         const fe = ownershipEntry(f)
         const hunks = fe && Array.isArray(fe.hunks) ? fe.hunks : []
         const hasWorktreeHunks = hunks.some((h) => h && (h.side === 'staged' || h.side === 'unstaged'))

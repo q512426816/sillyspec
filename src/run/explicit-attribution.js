@@ -89,6 +89,7 @@ function infoOf(run, cwd) {
  * @param {{
  *   cwd: string, specBase: string, runtimeRoot?: string|null, changeName: string,
  *   baselineCommit?: string|null, ownership?: object|null, freezeDirty?: boolean, files?: string[],
+ *   acceptedGapFiles?: string[],
  *   item: { name?: string, command: string, cwd?: string, env?: object, timeoutMs?: number },
  *   evidence: { status: string, exitCode?: number|null, output?: string, logPath?: string|null },
  *   testResultPath?: string|null, persist?: boolean,
@@ -99,6 +100,7 @@ function infoOf(run, cwd) {
 export async function attributeExplicitVerifyFailure(opts = {}) {
   const {
     cwd, specBase, runtimeRoot = null, changeName, baselineCommit = null, ownership = null, freezeDirty = false,
+    acceptedGapFiles = [],
     files = [], item = null, evidence = null, testResultPath = null, persist = true, impl = null,
   } = opts
   if (!item || typeof item.command !== 'string' || !item.command.trim()) return { attempted: false, attribution: null, signatures: [] }
@@ -151,7 +153,7 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
   let viSubject = null
   try {
     // 3. subject'：HEAD 最终态主干快照（含 own、不含他侧未提交脏改）
-    viSubject = createInput({ baselineCommit, files, ownership, freezeDirty })
+    viSubject = createInput({ baselineCommit, files, ownership, freezeDirty, acceptedGapFiles })
     if (!viSubject || !viSubject.ok) {
       return done({
         verdict: 'D', allowed: false, item: itemMeta,
@@ -208,7 +210,7 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
     if (baselineInfo.status !== 'unavailable') {
       let viRo = null
       try {
-        viRo = createInput({ baselineCommit, files, ownership, revertOwn: true })
+        viRo = createInput({ baselineCommit, files, ownership, revertOwn: true, acceptedGapFiles })
         revertOwnInfo = (viRo && viRo.ok)
           ? runIn(viRo)
           : { status: 'unavailable', signatures: [], parseable: false, reason: (viRo && Array.isArray(viRo.reasons) ? viRo.reasons.join('；') : 'revert-own 对照快照构建失败') }

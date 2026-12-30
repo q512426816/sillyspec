@@ -555,6 +555,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
           cwd, specBase, changeName, baselineCommit: verifyInput.baselineCommit, files,
           ownership: verifyInput.ownership || null, runtimeRoot,
           freezeDirty: verifyInput.freezeDirty === true,
+          acceptedGapFiles: Array.isArray(verifyInput.acceptedGapFiles) ? verifyInput.acceptedGapFiles : [],
         })
         if (vi && vi.ok) {
           snapshot = vi
@@ -881,6 +882,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
             const roInput = createVerificationInput({
               cwd, specBase, changeName, baselineCommit: verifyInput.baselineCommit, files,
               ownership: verifyInput.ownership || null, runtimeRoot, revertOwn: true,
+              acceptedGapFiles: Array.isArray(verifyInput.acceptedGapFiles) ? verifyInput.acceptedGapFiles : [],
             })
             if (!roInput || !roInput.ok) {
               revertOwnInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (roInput && Array.isArray(roInput.reasons) ? roInput.reasons.join('；') : 'revert-own 对照快照构建失败') }

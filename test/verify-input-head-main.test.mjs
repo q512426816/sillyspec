@@ -555,3 +555,50 @@ test('HEAD 主干：freeze-dirty 时 ambiguous 工作区 hunk 按 own 叠加（�
     } finally { vi.cleanup && vi.cleanup() }
   } finally { cleanup(repo) }
 })
+
+test('HEAD 主干：accept-dirty-gap 签收排除面保持 HEAD 内容、未签收 ambiguous 仍 fail-closed D', () => {
+  // 2026-12-31-accept-dirty-gap-verify-isolation：--accept-dirty-gap 签收（或 flow-state 已签收面）的
+  // dirty 缺口经 acceptedGapFiles 排除面传入——保持 HEAD（已提交）内容、不叠加未提交、不拷贝 untracked、
+  // 不触发 ambiguous fail-closed D；未签收的 ambiguous 文件仍 D（排除面只认明确路径集，不一律放行）。
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/a.js': 'const a = 0\n',
+    'src/b.js': 'const b = 0\n',
+  })
+  try {
+    write(repo.root, 'src/a.js', 'const a = 1\n')
+    write(repo.root, 'src/b.js', 'const b = 1\n')
+    write(repo.root, 'src/new.js', 'const n = 1\n') // untracked 新文件（已签收面）
+    const hashes = diffHunkHashesFromHead(repo.root, 'src/a.js')
+    const ownership = {
+      files: [
+        { path: 'src/a.js', attribution: 'ambiguous', declared: true,
+          hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['ambiguous'], patchHash: hashes[0] }] },
+        { path: 'src/b.js', attribution: 'ambiguous', declared: true,
+          hunks: [{ side: 'unstaged', attribution: 'ambiguous', anchorOwnership: ['ambiguous'], patchHash: 'deadbeef' }] },
+        { path: 'src/new.js', attribution: 'ambiguous', declared: true, hunks: [] },
+      ],
+    }
+    // 未签收：保持既有 fail-closed D
+    const d0 = createVerificationInput({ cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js'], changeName: null, ownership })
+    assert.equal(d0.ok, false, '未签收 ambiguous 必须 fail-closed D')
+    assert.equal(d0.kind, 'D')
+    // 签收 src/a.js + src/new.js（排除面）：a 保持 HEAD 内容、untracked 新文件不拷入、不 D
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js', 'src/new.js'], changeName: null, ownership,
+      acceptedGapFiles: ['src/a.js', 'src/new.js'],
+    })
+    try {
+      assert.equal(vi.ok, true, JSON.stringify(vi.reasons || vi))
+      assert.equal(readFileSync(join(vi.snapshotRoot, 'src/a.js'), 'utf8'), 'const a = 0\n', '已签收排除面保持 HEAD 内容（不叠加未提交）')
+      assert.equal(existsSync(join(vi.snapshotRoot, 'src/new.js')), false, '已签收 untracked 新文件不拷入快照')
+    } finally { vi.cleanup && vi.cleanup() }
+    // 只签收 src/a.js：src/b.js 仍未签收 ambiguous → 仍 D（不因传入集合放行全部 ambiguous）
+    const d1 = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/a.js', 'src/b.js'], changeName: null, ownership,
+      acceptedGapFiles: ['src/a.js'],
+    })
+    assert.equal(d1.ok, false, '未签收的 ambiguous 文件 b.js 仍必须 fail-closed D')
+    assert.ok((d1.reasons || []).some((x) => String(x).includes('src/b.js')), `D 应点名未签收文件：${JSON.stringify(d1.reasons)}`)
+  } finally { cleanup(repo) }
+})
