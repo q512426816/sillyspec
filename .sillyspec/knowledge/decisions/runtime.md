@@ -1000,3 +1000,30 @@ supersedes：D-007@v1
 文件：src/run/verify-input.js, test/verify-input-isolation.test.mjs
 最近确认：42fecefb1883b2164307490e730423c2474aaf04
 理由：在 `src/run/verify-input.js` 的 `resolveLocalDependencyCandidates` 中补 TS NodeNext 扩展名映射：取 normalized base 的扩展名，若为 `.js`/`.jsx`/`.mjs`/`.cjs`，先按映射表（`.js`→`.ts/.tsx/.mts/.cts/.d.ts`、`.jsx`→`.tsx`、`.mjs`→`.mts`、`.cjs`→`.cts`）生成去掉原扩展名后的 TS 候选并排在前面，再追加既有 `LOCAL_DEP_SUFFIXES` 字面候选（含原 `.js` 路径）；`LOCAL_DEP_SUFFIXES` 补 `/index.ts`、`/index.tsx`。候选经 `normalizeRelPath` 归一、去重保序；`closeOwnLocalDependencies` 的 snapshot→head→worktree 查找、递归传递依赖与 fail-closed（全部候选不存在才 unresolved→D）逻辑不变。新增两个隔离闭包回归用例覆盖 TS 映射与 `.js` 字面回退。
+
+## D-runtime-1uqsjpnm@v1 七项外部核查独立复现结论与归因
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-001@v1
+锚点：src/run/next.js:386
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「我的判断（2026-12-30 正常权限环境只读复现，样本=平台仓 2026-12-28-multimachine-reliability-managed r2）：①next 摘要『8 个未启动』但明细有 T4 轻量进行中——复现，真实实现缺陷（src/run/next.js:386 `total=requiredUndelivered.length` 文案写『未启动』，未交付≠未启动）；②master status 将 brainstorm in-progress 的 P2/T1/T2/T3 标 skeleton——复现，真实实现缺陷（src/master-status.js:605 isChildBrainstormIncomplete 把 brainstorm 非 completed 一律判骨架，lifecycle 判定复用准入门判据）；③P1/T0 已归档——复现，行为正确（lifecycle=archived delivered=true）；④P3/T5 未启动——复现，行为正确但 T5 附加 identity_conflict:dir_missing 噪声（未启动子包无目录是常态非冲突，src/master-status.js:294）；⑤ready 含已启动 T4——复现，语义表达缺陷（ready 真实语义=child-start 准入允许，src/master-cli.js:542，被误读为『应新开会话』）；⑥readyForExecute=[] 与设计并行不冲突——复现，行为正确（execute 准入+codeAvailable 合取，设计阶段自然不满足）；⑦EPERM/进度库访问失败——正常权限环境全部命令成功，归因外部执行环境限制，但工具对读取失败 catch→null→skeleton（src/master-status.js:69 readProgressFacts 四种 null 不分）会把环境限制放大成错误『骨架』结论，缺 unknown 态是真实实现缺陷。跨仓读取（r14 归集）工作正常，progress 字段正确来自归属仓。」
+故障面：复现样本为活的 MASTER（用户 12-30 冻结设计续跑），若用户后续推进子包，行号与状态可能漂移——设计以机制定性为准，不以样本瞬时值为准。
+
+## D-runtime-5oyaiq2b@v1 复用 next.js 单源与四类结构化字段，不另造命令体系
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-003@v1
+锚点：src/run/next.js:125
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户硬约束：优先兼容现有 JSON 契约，能够通过现有字段和少量扩展解决的，不另造新的命令体系。既有机制已确立 next.js 为受管目标状态评估单源（changeKind/allowedActions/preconditions/masterCoordinationRequired 四类结构化字段），且 src/handoff.js:169 对受管变更已复用 detectNextStep——handoff 与 next 天然同源。统一状态语义落在既有 master status --json 增量字段 + next.js 单源评估上。」
+
+## D-core-engine-1uyg5h16@v1 方案选定：判定下沉单源 + phase 正交字段（方案 A）
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-004@v1
+锚点：src/master-status.js:605
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户选定方案 A：在 src/master-status.js 新增互斥 10 态 phase 判定（skeleton_pending/brainstorming/planning/plan_completed/executing/flow_in_progress/delivered/archived/cancelled/unknown），输入=既有 inspectChild 事实，readProgressFacts 拆分读取失败原因；lifecycle 既有 7 态枚举与值不变（平台消费契约零破坏），phase 为 additive 新字段；门禁判据（isChildBrainstormIncomplete 准入消费）原样不动，仅展示语义拆分；next 摘要计数按 phase 分桶、明细文案按 phase 出、handoff 自动同源。」
+故障面：phase 与 lifecycle 双枚举并存，消费方需理解两轴关系（lifecycle=交付/生命周期轴，phase=流程阶段轴）——接口文档必须写明映射表。
+退役判据：若未来平台消费面全部切换到 phase 且 lifecycle 无消费者，可评估合并单字段（需单独变更证明）。

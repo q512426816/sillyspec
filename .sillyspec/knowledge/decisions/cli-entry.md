@@ -1607,3 +1607,42 @@ supersedes：D-005@v1
 文件：docs/sillyspec/file-lifecycle.md, src/change-ownership.js, src/config-cat.js, src/flow-parity.js, src/flow-preflight.js, src/flow-review.js, src/flow-snapshot.js, src/flow.js, src/foreign-declared.js, src/hunk-attribution.js, src/scope-audit.js, src/semantic-guard.js, src/task-tick.js, src/tick-commit-hint.js, test/anti-over-trigger-criteria.test.mjs, test/flow-done-advisory-summary.test.mjs, test/flow-review-pack.test.mjs, test/flow-status-pending-review.test.mjs, test/review-taskbook-scope-slim.test.mjs, test/tick-commit-hint.test.mjs
 最近确认：a8cc40cf81924a573b1cd38167c17d20737251aa
 理由：P1-2 的 CLI 侧重做四件 additive 改动（不动既有对外行为、不改流程协议）： 1. **task tick 跟踪感知提交提示**（新增 `src/tick-commit-hint.js`，`src/task-tick.js` 接线）：新模块导出 `classifyRepoPath({ cwd, path, git })` 与 `resolveTickCommitHint({ cwd, tasksPath, sidecarPath, git })`。逐路径用 `git ls-files --error-unmatch -- <path>` 判跟踪、`git check-ignore -q -- <path>` 判忽略（含 .gitignore/.git/info/exclude），产出 `{ tracked, ignored, committable, note }`：`tracked && ignored` 仍可入库（常规 git add 更新，不需 `-f`）；`!tracked && ignored` 不可入库；`!ignored` 可入库。`renderTickCommitHint({ hint, deliverable, changeName, taskId })` 生成唯一一段可执行提示：可入库证据路径按实际集合输出（都行→两条、仅一条→只给该条）；均不可入库时不输出含忽略路径的 `git add/commit`——有可提交交付候选时只给交付提交（消息带 `(<变更名> task-NN)`），否则给出交付提交/`review.json`/侧车留痕的证据说明并明确「禁止 git add -f 强加忽略路径」；`tasks.md` 零提交提醒仅在其可入库时输出；任务证据与逐项勾选要求逐字保留。 2. **评审任务书条件裁剪**（`src/flow-review.js`）：新增 `detectScopeSignals({ changeDir, originalInput })` → `{ split: true|false|null, deferral: true|false|null }`。判定：`originalInput.available !== true` 或文本读取失败 → 对应信号 `null`（不确定，保守保留）；扫描原始需求 + requirements + design + 存在 `delivery-proposal.json`/`architecture-assessment` 等 markdown：命中 拆分/MASTER/子包/独立验收/多包/多子包 等词 → `split=true`；命中 延期/延后/deferred/cancelled/architectureAssessment/masterAlternative/延迟交付 等 → `deferral=true`；否则 `false`。`buildDeliveryScopeItem(level, signals)` 拼装：核心范围完整性句恒在（多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案 + 原来源缺失标 `cannot_verify`、禁止假装通过）；`split !== false` 时才拼 MASTER 防误触发细则；`deferral !== false` 时才拼延期/architectureAssessment 细则。`renderReviewerTaskbook`/`renderQuickReviewTaskbook` 改调该函数并传入按 `changeDir+originalInput` 现算的信号；必查条数、fact-check 契约、`cannot_verify` 文案、产物 schema 全保留。 3. **flow done 输出瘦身**（`src/flow.js` + `src/flow-preflight.js`）：预检阻断段此前已一次报全并给唯一动作，补齐标题句「必须做的事」；非阻断提醒合并且去重：`collectCloseoutPreflight` 对 advisories 按 message 去重；`flow done` 的 FR 腐烂/FR 待分析提醒合并为至多一行并附详情入口（`sillyspec knowledge fr-rot --change <名>` / `flow status --json`），保留原关键词以免回归测试失锚；归档结束行沿用 `renderArchiveBreakpointLine`（已按 `archiveEndAuthorized` 分岔，授权态显示「已按用户授权直接归档——无需结束问询」，不新增确认；未授权保持原文）。在归档成功后对授权态补充一行「已结束」状态不改既有行。 4. **宿主续跑契约补齐**（`src/flow.js`）：评审任务书渲染完成后（新派发与复用两条路都走）写入 `join(changeDir, 'review-taskbook.md')`（同内容幂等覆盖）；`flow status --json` 顶层增 `pendingReview`：从 `st.review_dispatch` 与 `st.substeps.review` / `review.json` 存在性派生 `{ active, dispatchId, materialKey, designSha256, patchFingerprint, requirementsSha256, issuedAt, expiresAt, taskbookPath, generation }`（无待评审 → null）；只读不改既有字段/退出码。
+
+## D-runtime-5oyaiq2b@v1 复用 next.js 单源与四类结构化字段，不另造命令体系
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-003@v1
+锚点：src/run/next.js:125
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户硬约束：优先兼容现有 JSON 契约，能够通过现有字段和少量扩展解决的，不另造新的命令体系。既有机制已确立 next.js 为受管目标状态评估单源（changeKind/allowedActions/preconditions/masterCoordinationRequired 四类结构化字段），且 src/handoff.js:169 对受管变更已复用 detectNextStep——handoff 与 next 天然同源。统一状态语义落在既有 master status --json 增量字段 + next.js 单源评估上。」
+
+## D-core-engine-1uyg5h16@v1 方案选定：判定下沉单源 + phase 正交字段（方案 A）
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-004@v1
+锚点：src/master-status.js:605
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户选定方案 A：在 src/master-status.js 新增互斥 10 态 phase 判定（skeleton_pending/brainstorming/planning/plan_completed/executing/flow_in_progress/delivered/archived/cancelled/unknown），输入=既有 inspectChild 事实，readProgressFacts 拆分读取失败原因；lifecycle 既有 7 态枚举与值不变（平台消费契约零破坏），phase 为 additive 新字段；门禁判据（isChildBrainstormIncomplete 准入消费）原样不动，仅展示语义拆分；next 摘要计数按 phase 分桶、明细文案按 phase 出、handoff 自动同源。」
+故障面：phase 与 lifecycle 双枚举并存，消费方需理解两轴关系（lifecycle=交付/生命周期轴，phase=流程阶段轴）——接口文档必须写明映射表。
+退役判据：若未来平台消费面全部切换到 phase 且 lifecycle 无消费者，可评估合并单字段（需单独变更证明）。
+
+## D-cli-entry-3coksvyx@v1 handoff 评审恢复三形态检测（结论已出待消费不提示重跑）
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-012@v1
+锚点：src/handoff.js:169
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「统筹主会话 2026-12-30 绑定主控只读核实实证：T2 受管子会话的 review.json 已写入 specVerdict=fail 但宿主会话被 worker_auto_done_fallback 结束后无人消费——评审结果丢失（T1/T3）与结论已出待消费（T2）两种残留形态并存。我的判断：handoff 检测从两形态扩为三形态——形态 A（登记在场 review.json 缺失）/形态 B（verdict 未落，含 register-stage-review 骨架占位=双 cannot_verify+骨架标记——MUST 归 B 不得误判 C）→ 提示评审未完成+恢复命令；形态 C（verdict 已落但评审步未 --done 消费）→ 提示「评审结论已出（路径，specVerdict=<值>）待消费」+ 按 verdict 分叉下一步（fail→读阻断项走修复闭环后增量复审、pass→--done 收口），MUST NOT 提示重跑评审（重跑与已落盘结论冲突且浪费）。闭环已走完的评审不提示。门禁与 review.json 契约零变化。」
+故障面：形态 C 判定依赖「评审步是否 --done 消费」的阶段事实——若进度库读失败退形态 A/B 保守提示（宁可多提示恢复命令，不错报「待消费」）。
+退役判据：平台侧评审结论自动消费闭环（daemon 收评审结果后自动唤醒续跑）落地后，形态 C 提示降级为观察日志。
+
+## D-stages-5z0se6kl@v2 评审分流缺省反转：无能力声明→同步等待
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-009@v2
+锚点：src/stages/brainstorm.js
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「平台侧精确定位 fallback 误判根因（统筹主会话 2026-12-30 补充）：daemon 已有 `hasLiveBackgroundTasks` 门面，但 turn-report.ts:406 的 90s 定时器与 turn-events.ts:212 探测均未消费它、后台子代理对 backend 不可见、patrol.py:1828 的 idle_completed 派生也不读后台任务——**平台修复落地前所有 daemon 管理宿主都不具备可靠后台回调能力**。我的判断（用户原话的忠实实现）：用户原话按能力判定（『不具备后台任务可靠回调能力的宿主独立评审同步等待；支持可靠回调的宿主继续使用已有能力』），标记只是能力的代理信号——v1 的『标记缺席→保留既有后台指引』在修复落地前的平台宿主上会重演 T1/T2/T3 事故，故缺省反转：SILLYSPEC_MANAGED_CHILD 在场恒同步（双保险不变）；能力声明缺席→缺省同步等待（fail-safe）；能力声明在场（平台定稿 SILLYSPEC_BG_TASK_AWARE=1，daemon 门面真值探测注入）→ 保留后台能力指引+前提说明；本地交互宿主经能力声明或宿主自识别进入后台分支（自识别口径=CLAUDECODE/CLAUDE_CODE_ENTRYPOINT 环境标志在场，既有先例 src/agent-session-log.js:222；判定序：受管标记>能力声明>自识别>无信号缺省同步），不得静默收窄其既有能力。」
+supersedes：D-009@v1
+故障面：缺省同步会让具备真实后台能力的宿主（未声明能力的边缘形态，如某些本地 harness）多等评审墙钟——安全侧代价，可接受；能力声明误报（声明有能力实际无）会回到 v1 风险面，故声明信号必须来自平台门面真值而非静态配置。
+退役判据：平台修复落地且门面信号全宿主透传后，三态收敛为按信号二态。

@@ -3457,11 +3457,13 @@ superseded_by：FR-cli-entry-102
 
 ## FR-runtime-204 统一 MASTER 状态评估，next 与 handoff 推荐一致且区分推荐/允许/前提/主控协调
 变更：2026-12-28-master-lifecycle-recovery
-状态：active
+状态：superseded
+superseded_by：FR-stages-4l76y9hs
+取代链：FR-runtime-204 ← FR-stages-4l76y9hs（2026-12-30-master-status-consistency 承接）
 摘要：（无场景名）
 依据决策：D-001@v1
 全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-01
-最近确认：acc211bc
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
 
 ## FR-runtime-205 handoff 启动块按目标 shell 可直接执行并保留所有权保护
 变更：2026-12-28-master-lifecycle-recovery

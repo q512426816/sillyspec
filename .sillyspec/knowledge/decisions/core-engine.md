@@ -1978,3 +1978,70 @@ supersedes：D-005@v1
 最近确认：e0b7bbfa
 理由：改放冲突路径 classifyConflictEquivalence（r12 四信号）判不出之后、且 replayed.length === 0（此前无 applied 提交、parent 仍为 onto）时：命中即对 commits.slice(idx) 整体 tree_equivalent 空映射跳过（附 evidence.matchedCommit）并 break。理由：预检会抢先命中 r12 既有 fixture（main 历史含同树提交）→ 把 patch_id_match/contained_in_default_branch 的 reason 改为 tree_equivalent，致 r12 4 用例失败（不可改既有测试放水）；兜底位置保留 r12 分类覆盖率与语义，且真实现场（main 前进后）仍命中（639003b4 empty_diff、8881e9e9 contained 之后 d3282358 冲突→兜底→剩余 4 条 tree_equivalent）。
 退役判据：若将来统一 reason 语义并接受改 r12 断言，可重议预检位置。
+
+## D-runtime-1uqsjpnm@v1 七项外部核查独立复现结论与归因
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-001@v1
+锚点：src/run/next.js:386
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「我的判断（2026-12-30 正常权限环境只读复现，样本=平台仓 2026-12-28-multimachine-reliability-managed r2）：①next 摘要『8 个未启动』但明细有 T4 轻量进行中——复现，真实实现缺陷（src/run/next.js:386 `total=requiredUndelivered.length` 文案写『未启动』，未交付≠未启动）；②master status 将 brainstorm in-progress 的 P2/T1/T2/T3 标 skeleton——复现，真实实现缺陷（src/master-status.js:605 isChildBrainstormIncomplete 把 brainstorm 非 completed 一律判骨架，lifecycle 判定复用准入门判据）；③P1/T0 已归档——复现，行为正确（lifecycle=archived delivered=true）；④P3/T5 未启动——复现，行为正确但 T5 附加 identity_conflict:dir_missing 噪声（未启动子包无目录是常态非冲突，src/master-status.js:294）；⑤ready 含已启动 T4——复现，语义表达缺陷（ready 真实语义=child-start 准入允许，src/master-cli.js:542，被误读为『应新开会话』）；⑥readyForExecute=[] 与设计并行不冲突——复现，行为正确（execute 准入+codeAvailable 合取，设计阶段自然不满足）；⑦EPERM/进度库访问失败——正常权限环境全部命令成功，归因外部执行环境限制，但工具对读取失败 catch→null→skeleton（src/master-status.js:69 readProgressFacts 四种 null 不分）会把环境限制放大成错误『骨架』结论，缺 unknown 态是真实实现缺陷。跨仓读取（r14 归集）工作正常，progress 字段正确来自归属仓。」
+故障面：复现样本为活的 MASTER（用户 12-30 冻结设计续跑），若用户后续推进子包，行号与状态可能漂移——设计以机制定性为准，不以样本瞬时值为准。
+
+## D-core-engine-1eowdcvm@v1 「skeleton」双语义矛盾是状态误判的结构性根因
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-002@v1
+锚点：src/master-status.js:605
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「我的判断：『skeleton』一词承载两种语义——契约语义（2026-12-28-master-lifecycle-recovery 生命周期契约表：child-start 事件使子包 skeleton→in_progress，即 skeleton=未派发）与判据语义（isChildBrainstormIncomplete=brainstorm 未 completed，用于准入门拦骨架进 plan/execute/archive）。准入门复用判据语义是安全正确的；但 lifecycle 展示也用同一判据，把『已派发正在做 brainstorm』拉回 skeleton，与契约表矛盾，并与 next 明细（childStageLabel 同样不分 pending/in-progress，src/run/next.js:179）、next 摘要计数（requiredUndelivered 标『未启动』）叠加成多套口径。」
+故障面：拆分语义时若误动准入门判据，会削弱骨架门禁（禁止削弱清单）——门禁与展示必须走不同消费路径。
+
+## D-core-engine-1uyg5h16@v1 方案选定：判定下沉单源 + phase 正交字段（方案 A）
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-004@v1
+锚点：src/master-status.js:605
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户选定方案 A：在 src/master-status.js 新增互斥 10 态 phase 判定（skeleton_pending/brainstorming/planning/plan_completed/executing/flow_in_progress/delivered/archived/cancelled/unknown），输入=既有 inspectChild 事实，readProgressFacts 拆分读取失败原因；lifecycle 既有 7 态枚举与值不变（平台消费契约零破坏），phase 为 additive 新字段；门禁判据（isChildBrainstormIncomplete 准入消费）原样不动，仅展示语义拆分；next 摘要计数按 phase 分桶、明细文案按 phase 出、handoff 自动同源。」
+故障面：phase 与 lifecycle 双枚举并存，消费方需理解两轴关系（lifecycle=交付/生命周期轴，phase=流程阶段轴）——接口文档必须写明映射表。
+退役判据：若未来平台消费面全部切换到 phase 且 lifecycle 无消费者，可评估合并单字段（需单独变更证明）。
+
+## D-core-engine-3u0ozm1p@v1 落选：直接扩展 lifecycle 枚举拆 skeleton（方案 B）
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-005@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案 B：把 lifecycle 从 7 态扩到 10+ 态（skeleton 拆 not_started/brainstorming/planning/plan_completed/executing，加 unknown）。
+否决理由：破坏既有 JSON 契约（C1）——平台仓 master-card-state-truth/patrol 等既有消费按 lifecycle 值走分支，拆枚举属破坏性变更需两仓同步改造；且 lifecycle 混「交付轴」与「阶段轴」，互斥枚举会压扁「已取消但曾 plan 完成」类组合事实。
+复潮条件：平台消费面完成 lifecycle→phase 全量切换且 lifecycle 无剩余消费者后，可评估合并单字段。
+
+## D-core-engine-65sltx7a@v1 落选：仅修文案与计数（方案 C）
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-006@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案 C：不动 JSON 结构，只改 next.js 计数文案、childStageLabel 文案、master status 文本行。
+否决理由：违反 C2/C3——JSON 里 progress=null 无法区分「未注册/库缺失/读取失败」，机器接口拿不到 unknown 态，信息不可用仍会被平台消费方解释为骨架。
+复潮条件：不适用（结构性不满足红线，无复潮价值）。
+
+## D-core-engine-07r8e3e7@v1 ready 保留原义 + 新增 dispatchable/resumable 分列
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-007@v1
+锚点：src/master-cli.js:542
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户选定：ready 含义不变（child-start 准入允许），新增 dispatchable（未启动且准入允许，可派发）与 resumable（已有流程应续跑）两个 ID 数组；文本渲染分列『可派发 / 可续跑』。零契约破坏。」
+故障面：dispatchable 判定依赖 phase=skeleton_pending——若 phase 误判则分列失真，与 phase 判定共担故障面。
+
+## D-core-engine-1mhpmskq@v1 落选：直接改 ready 语义
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-008@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案：ready 改为只含「未启动且准入允许」的子包，已启动的移入新字段。
+否决理由：破坏性变更——平台现有按 ready 派发的逻辑行为静默改变，需两仓同步改造并回归，违反 C1 兼容优先。
+复潮条件：平台派发消费面显式声明切换到 dispatchable 且 ready 无剩余派发消费者后可评估。
