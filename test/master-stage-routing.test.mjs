@@ -13,6 +13,21 @@ import { makeRepo, initChange, seedStage, cleanup } from './_complete-step-harne
 import { ensureDeliveryPendingQuestion, consumeDeliveryAnswer } from '../src/run/complete.js'
 import { submitApprovedPending, readMaster, approvalPathFor } from '../src/master-manifest.js'
 import { applyApproved } from '../src/master-apply.js'
+
+// D-024：CLI 子进程 stdin 非 TTY——按平台通路写一次性确认凭证（daemon 签发形态）供合法裁决消费；证据门语义归 test/confirm-evidence.test.mjs
+async function writeGrantFor(cwd, specBase, changeName) {
+  const ledgerPath = join(specBase, 'changes', changeName, 'delivery-boundary.json')
+  if (!existsSync(ledgerPath)) return null
+  const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+  const pq = ledger.pendingQuestion
+  if (!pq) return null
+  const token = `approve:${pq.questionId}:${pq.revision}:${String(pq.digest).slice(0, 8)}`
+  const gdir = join(cwd, '.sillyspec', '.runtime', 'confirm-grants')
+  mkdirSync(gdir, { recursive: true })
+  writeFileSync(join(gdir, `${pq.questionId}-r${pq.revision}.json`), JSON.stringify({ questionId: pq.questionId, revision: pq.revision, digest: pq.digest, grantedAt: new Date(Date.parse(pq.createdAt) + 1000).toISOString(), match: token }), 'utf8')
+  return token
+}
+
 import { issueChildDeliveryRound, inspectMaster, readChildOwnership } from '../src/master-status.js'
 import { resolveCanonicalProjectIdentity, computeManifestDigest } from '../src/delivery-canonical.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
@@ -317,6 +332,10 @@ test('C-CLI-1 真实 CLI：多独立交付→专属确认→C pending 回执→b
       writeFileSync(join(cd, 'delivery-proposal.json'), JSON.stringify(cliProposal(prefix, true), null, 2))
       writeCliArtifacts(cd, cn)
       let r = runCliReal(cwd, ['run', 'brainstorm', '--continue', '--answer', '确认拆分', '--change', cn])
+      // D-024：首次消费因无真实回复证据被拒（CLI 子进程非 TTY、无凭证）→ 按平台通路写一次性凭证后再消费
+      assert.notEqual(r.status, 0, '无证据裁决被拒（confirm_evidence_missing）')
+      await writeGrantFor(cwd, specBase, cn)
+      r = runCliReal(cwd, ['run', 'brainstorm', '--continue', '--answer', '确认拆分', '--change', cn])
       assert.equal(r.status, 0, r.out.slice(-400))
       assert.equal(existsSync(join(cd, 'master.json')), true, 'B approve 后 C 已登记 pending')
       assert.equal(existsSync(join(cd, 'approvals', 'r1.json')), true, '独立批准回执在场')
@@ -350,8 +369,12 @@ test('C-CLI-1 真实 CLI：多独立交付→专属确认→C pending 回执→b
       mkdirSync(cd, { recursive: true })
       writeFileSync(join(cd, 'delivery-proposal.json'), JSON.stringify(cliProposal('2026-12-15-ccli-r', true), null, 2))
       writeCliArtifacts(cd, cn)
-      const r = runCliReal(cwd, ['run', 'brainstorm', '--continue', '--answer', '不拆', '--change', cn])
-      assert.equal(r.status, 0, r.out.slice(-400))
+      await writeGrantFor(cwd, specBase, cn)
+      let rr = runCliReal(cwd, ['run', 'brainstorm', '--continue', '--answer', '不拆', '--change', cn])
+      assert.notEqual(rr.status, 0, '拒拆同样须真实用户回复证据')
+      await writeGrantFor(cwd, specBase, cn)
+      rr = runCliReal(cwd, ['run', 'brainstorm', '--continue', '--answer', '不拆', '--change', cn])
+      assert.equal(rr.status, 0, rr.out.slice(-400))
       assert.equal(existsSync(join(cd, 'master.json')), false)
       assert.equal(existsSync(join(cd, 'approvals')), false)
       assert.equal(existsSync(join(specBase, 'changes', '2026-12-15-ccli-r-child-a')), false)
@@ -387,7 +410,7 @@ test('C-CLI-2 真实 CLI D-015 旧批准恢复：C 旧 pending 发布 active 保
     console.log = () => {}
     let a1
     try {
-      a1 = await consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: cn, specBase, cwd, answer: '确认拆分', moduleUrl: absentUrl })
+      a1 = await consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: cn, specBase, cwd, answer: '确认拆分', moduleUrl: absentUrl, isTTY: true })
     } finally { console.log = prevLog }
     assert.equal(a1.blocked, false)
     let L = JSON.parse(readFileSync(join(cd, 'delivery-boundary.json'), 'utf8'))
@@ -405,6 +428,8 @@ test('C-CLI-2 真实 CLI D-015 旧批准恢复：C 旧 pending 发布 active 保
     // 首次接入 C：C 侧已有旧 r1 pending + 回执（模拟 B 已交接旧批准）
     const sub = await submitApprovedPending({ project: L.project, parentId: cn, revision: 1, digest: L.handoff.digest, manifest: L.handoff.pendingManifest, approval: L.handoff.pendingApproval, expectedRevision: 0, specBase })
     assert.equal(sub.ok, true, JSON.stringify(sub))
+    await writeGrantFor(cwd, specBase, cn)
+    await writeGrantFor(cwd, specBase, cn)
     r = runCliReal(cwd, ['run', 'execute', '--continue', '--answer', token, '--change', cn])
     assert.notEqual(r.status, 0, '旧版 pending 时新修订确认被阻断')
     let master = readMaster({ specBase, parentId: cn })
@@ -414,6 +439,10 @@ test('C-CLI-2 真实 CLI D-015 旧批准恢复：C 旧 pending 发布 active 保
     L = JSON.parse(readFileSync(join(cd, 'delivery-boundary.json'), 'utf8'))
     assert.equal(L.pendingQuestion?.questionId, pq.questionId, 'r2 待确认问题保留')
     assert.equal(L.decisions.some((d) => d.outcome === 'approved' && d.revision === 2), false, '不自动批准 r2')
+    // 重答 r2：独立确认 → 增量发布 active r2（首次消费被阻断未焚毁 grant；重写幂等）
+    await writeGrantFor(cwd, specBase, cn)
+    // 重答 r2：独立确认 → 增量发布 active r2（首次消费被阻断未焚毁 grant；重写幂等）
+    await writeGrantFor(cwd, specBase, cn)
     // 重答 r2：独立确认 → 增量发布 active r2
     r = runCliReal(cwd, ['run', 'execute', '--continue', '--answer', token, '--change', cn])
     assert.equal(r.status, 0, r.out.slice(-600))

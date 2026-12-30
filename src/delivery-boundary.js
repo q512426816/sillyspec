@@ -245,12 +245,12 @@ export function diffDelivery(baselineManifest, nextManifest) {
 }
 
 /** 严格授权语法的有限完整答案集（D-015@v1）：只做整段精确匹配，禁止 includes/前缀/关键词黑名单推断语义。 */
-const APPROVE_PHRASES = Object.freeze({
+export const APPROVE_PHRASES = Object.freeze({
   'delivery-split': Object.freeze(['确认拆分', '确认按此清单拆分']),
   'delivery-reassessment': Object.freeze(['确认修订']),
 })
-const REJECT_SPLIT_ANSWERS = Object.freeze(['不拆', '拒绝拆分', '不要拆', '保持单变更', '拒绝拆分，保留单变更'])
-const REJECT_REVISION_ANSWERS = Object.freeze(['拒绝修订', '保持旧版', '不改范围', '拒绝变更'])
+export const REJECT_SPLIT_ANSWERS = Object.freeze(['不拆', '拒绝拆分', '不要拆', '保持单变更', '拒绝拆分，保留单变更'])
+export const REJECT_REVISION_ANSWERS = Object.freeze(['拒绝修订', '保持旧版', '不改范围', '拒绝变更'])
 const QUESTION_KINDS = Object.freeze(['delivery-split', 'delivery-reassessment'])
 
 /**
@@ -463,7 +463,7 @@ export async function approveDelivery(parentId, questionId, revision, digest, an
   const project = projectOf(ctx)
   const changeId = ctx.changeId ?? parentId
   const errors = []
-  const approval = { project, parentId, questionId, revision, digest, answerRef }
+  const approval = { project, parentId, questionId, revision, digest, answerRef, confirmed_via: typeof ctx.confirmedVia === 'string' ? ctx.confirmedVia : null }
   // ① B 锁内核验；通过即同锁落盘批准证据（approved decision + 完整 approval 载荷）并把 handoff 置 pending_c_apply
   //    （先按「待 C 应用」记账——崩于其后任一点均可凭账本内证据经迁移自愈）
   const step1 = await withStrictLock(lockSpec(ctx.specBase, project, changeId), () => {
@@ -504,6 +504,7 @@ export async function approveDelivery(parentId, questionId, revision, digest, an
     }
     const next = { ...cur, handoff: { status: 'pending_c_apply', revision, digest, approvalRef: null, pendingManifest: manifest, pendingApproval: approval },
       decisions: [...cur.decisions, { questionId, revision, digest, outcome: 'approved', answerRef, approval, recordedAt: now(),
+        confirmedVia: typeof ctx.confirmedVia === 'string' ? ctx.confirmedVia : null,
         masterAlternativeShown: pq.masterAlternativeShown === true,
         masterAlternativeSummary: typeof pq.masterAlternativeSummary === 'string' ? pq.masterAlternativeSummary : null,
         masterAlternativeCardPresented: typeof pq.masterAlternativeCardPresented === 'boolean' ? pq.masterAlternativeCardPresented : null }] }
@@ -555,6 +556,7 @@ export async function approveDelivery(parentId, questionId, revision, digest, an
       reassessment,
       handoff: contract.present ? { status: 'submitted_to_master', revision, digest, approvalRef } : { status: 'pending_c_apply', revision, digest, approvalRef: null, pendingManifest: manifest, pendingApproval: approval },
       revisions: [...cur.revisions, { revision, digest, approvedAt: now(), answerRef,
+        confirmedVia: typeof ctx.confirmedVia === 'string' ? ctx.confirmedVia : null,
         masterAlternativeShown: cur.pendingQuestion?.masterAlternativeShown === true,
         masterAlternativeSummary: typeof cur.pendingQuestion?.masterAlternativeSummary === 'string' ? cur.pendingQuestion.masterAlternativeSummary : null,
         masterAlternativeCardPresented: typeof cur.pendingQuestion?.masterAlternativeCardPresented === 'boolean' ? cur.pendingQuestion.masterAlternativeCardPresented : null }],
@@ -582,7 +584,7 @@ async function revertHandoff(changeDir, ctx, project, changeId, revision, digest
 }
 
 /** 记录拒拆（零触碰 master.json/approvals；仅首次拆分问题合法，保留全部 item→targetChildId 映射于 baseline.manifest）。 */
-export function recordRejectedSplit({ changeDir, specBase, project, changeId, sourceRefs, manifest, answerRef }) {
+export function recordRejectedSplit({ changeDir, specBase, project, changeId, sourceRefs, manifest, answerRef, confirmedVia = null }) {
   return writeLedger({ changeDir, specBase, project, changeId, mutate: (cur) => {
     const pq = cur.pendingQuestion
     if (!pq || pq.kind !== 'delivery-split') {
@@ -592,12 +594,12 @@ export function recordRejectedSplit({ changeDir, specBase, project, changeId, so
     return { ...cur, mode: 'single-change-rejected-split', sourceRefs: sourceRefs ?? cur.sourceRefs, activeDraft: null, pendingQuestion: null,
       baseline: { manifest, digest: computeManifestDigest(manifest), revision: cur.currentRevision + 1 }, currentRevision: cur.currentRevision + 1, maxSeenRevision: Math.max(cur.maxSeenRevision, cur.currentRevision + 1),
       reassessment: { ...cur.reassessment, status: 'none', baseRevision: null, targetRevision: null, digest: null, affectedIds: [], affectedChildIds: [], affectedContracts: [], pendingQuestionId: null, recordedAt: now() },
-      decisions: [...cur.decisions, { questionId: pq.questionId, revision: pq.revision, digest: pq.digest, outcome: 'rejected_split', answerRef, recordedAt: now() }] }
+      decisions: [...cur.decisions, { questionId: pq.questionId, revision: pq.revision, digest: pq.digest, outcome: 'rejected_split', answerRef, confirmedVia: confirmedVia ?? null, recordedAt: now() }] }
   } })
 }
 
 /** 拒绝修订：置 rejected、新增留 pendingRequests、保留旧基线/handoff/已完成证据、拉齐 maxSeenRevision；仅复评问题合法；常规零触碰 master.json。 */
-export function recordRejectedRevision({ changeDir, specBase, project, changeId, reason, answerRef, cancel = null }) {
+export function recordRejectedRevision({ changeDir, specBase, project, changeId, reason, answerRef, cancel = null, confirmedVia = null }) {
   return writeLedger({ changeDir, specBase, project, changeId, mutate: (cur) => {
     const pq = cur.pendingQuestion
     if (!cur.baseline) throw new BoundaryError('decision_kind_mismatch', '拒绝修订仅适用于已有批准基线的修订复评（当前无 baseline）')
@@ -608,7 +610,7 @@ export function recordRejectedRevision({ changeDir, specBase, project, changeId,
       reassessment: { ...cur.reassessment, status: 'rejected', recordedAt: now() },
       pendingRequests: [...cur.pendingRequests, { reason, answerRef, at: now() }, ...(cur.activeDraft?.manifest?.items ?? []).filter((i) => i.disposition === 'tbd' || !cur.baseline?.manifest?.items?.some((b) => b.id === i.id)).map((i) => ({ id: i.id, acceptance: i.acceptance, sourceRef: i.sourceRef }))],
       maxSeenRevision: cancel?.maxSeenRevision != null ? Math.max(cur.maxSeenRevision, cancel.maxSeenRevision) : cur.maxSeenRevision,
-      decisions: [...cur.decisions, { questionId: pq?.questionId ?? null, revision: pq?.revision ?? null, digest: pq?.digest ?? null, outcome: 'rejected_revision', answerRef, reason, recordedAt: now() }] }
+      decisions: [...cur.decisions, { questionId: pq?.questionId ?? null, revision: pq?.revision ?? null, digest: pq?.digest ?? null, outcome: 'rejected_revision', answerRef, confirmedVia: confirmedVia ?? null, reason, recordedAt: now() }] }
   } })
 }
 

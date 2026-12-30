@@ -666,7 +666,7 @@ test('19. ③ 批准前实时复核（D-009@v1）：digest 匹配 + 合法 appro
     const p2 = triageWithEvidence(); delete p2.architectureAssessment
     writeProposal(ctx, p2)
     const token = deliveryControlledOptions(question)[0]
-    const r = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: token }))
+    const r = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: token, isTTY: true }))
     assert.equal(r.blocked, true); assert.equal(r.reason, 'proposal_invalid')
     assert.equal(readLedger(ctx).baseline, null, '未批准、账本零写入')
   } finally { rm(d) }

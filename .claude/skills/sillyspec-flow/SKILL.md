@@ -1,6 +1,6 @@
 ---
 name: sillyspec:flow
-description: 最小充分流程选道——micro 极简变更优先（满足 Micro 条件，或用户说「极简变更 / 走 micro / 不用写三件文档」，改个文案、修个小 bug 等小改动优先走它）与轻量变更（micro 不满足时，需 FR 绑定+design 规格约束）。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；按最小充分阶梯判断：micro 优先 → 轻量 → 完整流程 → MASTER，更重流程必须有具体额外治理需要，选道是一次逻辑判断、不得逐级创建变更试错。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。真实确认纪律（D-022@v1）：需用户确认的节点（升档/方案批准/规格批准）唯一依据是用户真实回复；无交互工具时输出待确认事项并结束本轮——禁代答、禁 `--self-approved` 冒充、CLI 已拒 `--by`。
+description: 最小充分流程选道——micro 极简变更优先（满足 Micro 条件，或用户说「极简变更 / 走 micro / 不用写三件文档」，改个文案、修个小 bug 等小改动优先走它）与轻量变更（micro 不满足时，需 FR 绑定+design 规格约束）。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；按最小充分阶梯判断：micro 优先 → 轻量 → 完整流程 → MASTER，更重流程必须有具体额外治理需要，选道是一次逻辑判断、不得逐级创建变更试错。协议链：flow start → 补 spec 面（FR 绑定+design 五节）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。真实确认纪律（D-022/D-024）：需用户确认的节点唯一依据是用户真实回复；无交互工具时输出待确认事项并结束本轮——禁代答、禁 `--self-approved` 冒充、CLI 已拒 `--by`；交付边界专属确认（approve/reject 拆分/修订）有 CLI 硬门：非 TTY 且无平台凭证（daemon 按用户真实回复签发）时消费被拒、零写入保持等待。
 ---
 
 ## 交互规范
@@ -23,6 +23,13 @@ description: 最小充分流程选道——micro 极简变更优先（满足 Mic
 - 多子包独立交付（多个可独立验收交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择；仅因工作量/复杂度/文件数/模块数/上下文压力不得建议拆分）
 
 **自动选重的理由协议（D-007@v1）**：自动选 thin 时 `flow start` 带 `--route-basis "<一句真实理由>"`（CLI 非阻断——缺失仅一行弱提示 exit 0）；自动选完整流程 / MASTER 时理由写进 decisions.md / MASTER.md frontmatter `routing` 块的 `basis` 字段（完整流程 / MASTER 不经 flow start）。
+
+## 轻量道文档协议 v3（普通轻量变更）
+
+- 新变更默认 doc_protocol: v3；`--doc-protocol v2` 或 local.yaml `doc_protocol: v2` 可回退；v1/v2 存量校验零影响。
+- requirements：FR 标题锚 + `- 行为规定：复用成功标准原文`（含糊标准改写含强度词 MUST/必须/禁止/SHOULD 行为句）；测试绑定必填。
+- design：做法概述 + 风险自判表（4 维度「相关/不相关 + 依据」；四维全不相关可写单行「全部不相关：<依据>」）。
+- `flow done` 在 patch 后 review 前执行 risk-recheck 子步：按冻结 diff 信号复核展开集合，遗漏补答后下轮重验收敛；多任务引导见 tasks.md（唯一进度源）。
 
 ## micro 极简变更选道（智能选道默认开启，可关闭）
 
