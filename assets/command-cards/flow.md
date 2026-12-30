@@ -22,7 +22,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    极速变体：用户显式说「极速/别验证/只要 spec 和代码」类原话时才加 --turbo（仅用户显式触发，
 #    禁止你自行启用）——flow-state 留痕，收口跳过实测与重仪式门（hunk/dirty/ui 探针/评审），
 #    spec 结构校验、tasks 全勾、ledger、patch 冻结、distill、归档照常；升厚即失效恢复全量仪式。
-#    micro 变体：智能选道默认开启（local.yaml routing: auto；写 routing: manual 关闭回退仅用户显式授权）——
+#    micro 变体：智能选道默认开启（local.yaml routing: auto；写 routing: manual 关闭智能选道——manual 仓 --micro 无 --authorized 拒绝立项，D-023@v1）——
 #    满足 Micro 条件（意图明确/范围局部可确定/无方案取舍/非高风险契约变化/有合理验证）时 flow start 带
 #    --micro --route-basis "<判定依据>" 自动选道；用户显式指定流程最高优先（可加 --scope <a,b> / --approach /
 #    --risk / --check <name> / --verify "<cmd>" / --authorized "<用户原话摘要>"）——变更名由 AI 按需求生成 <YYYY-MM-DD>-英文语义短语（kebab-case，简短可检索，如 2026-12-25-add-project-readme），所有变更类型（micro / 轻量 / 完整流程 / MASTER）一致，流程类型由元数据表达不占名称；--auto-name 仅兼容保留不再推荐——只产
@@ -69,7 +69,7 @@ sillyspec flow status --change <变更名>
 - 触及 src/test 的改动 flow done 会亲自实测 local.yaml 的 test/lint（实测失败阻断收口，修好重跑即可）——想省一轮就先自跑。
 - 轻量→完整转道是用户决策：征得同意后以 `sillyspec run <stage> --change <名> --upgrade-thick` 进入完整流程（同意门留痕，无 flag 拒跑）；实测失败自动升厚。
 - 极速模式（--turbo）触发判据：仅用户显式极速原话（「极速/别验证/只要 spec 和代码」类）才携带——你不得自行启用（实证核验是默认价值，fast 是用户让渡的例外）；跳过面只覆盖验证仪式，spec 面与证据面（patch/distill）全保留；收口输出会显式标注「本次收口不含测试客观核验」。预段组合极速：头脑风暴预段走轻量跑判定（需求已收敛直书结论）+ 单轮合并问询 + burst 一次 --done，收编时若用户要求极速则 start 带 --turbo。
-- micro 极简变更（--micro）触发判据：智能选道默认开启（local.yaml `routing: auto` 缺省）——需求明确且满足 Micro 条件可自动携带，须以 `--route-basis` 记录判定依据，auto 不写 user-instruction（Micro 免规格审批直接实施；--authorized 与 --route-basis 互斥）；`routing: manual` 关闭回退仅用户显式授权；用户显式指定流程最高优先；`--turbo` 与风险豁免仍需用户明确授权。零手写三件、flow done 验证通过自动勾选、命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据。不写死开发语言、框架、文件数量或需求关键词。
+- micro 极简变更（--micro）触发判据：智能选道默认开启（local.yaml `routing: auto` 缺省）——需求明确且满足 Micro 条件可自动携带，须以 `--route-basis` 记录判定依据，auto 不写 user-instruction（Micro 免规格审批直接实施；--authorized 与 --route-basis 互斥）；`routing: manual` 关闭智能选道（无 --authorized 拒绝立项，D-023@v1）；用户显式指定流程最高优先且必须走结构化归因通道（micro→--authorized；thin/full/master→--route-by user）；真实确认纪律（D-022@v1）：需用户确认的节点唯一依据是用户真实回复，无交互工具时输出待确认事项并结束本轮——禁代答、禁 --self-approved 冒充、CLI 已拒 --by；`--turbo` 与风险豁免仍需用户明确授权。零手写三件、flow done 验证通过自动勾选、命中风险信号/越界/patch unavailable 或测试弱化（新增·删除·重命名测试文件、用例或断言净减少、加 skip/only 类标记；同步修改既有断言不升档）自动升档 v3 并继承证据。不写死开发语言、框架、文件数量或需求关键词。
 - 多子包独立交付（满足三条件：多个可独立验收交付结果 + 分别交付/验收/发布/归档/回滚/独立治理的真实需要 + 单变更与 Wave/批量/跨仓无法合理满足）→ MASTER 编排（按独立交付与依赖关系选择）；仅因工作量/复杂度/文件数/模块数/上下文压力不得建议拆分。
 - 显式 pathspec 提交（`git commit -m "..." -- 文件…`），禁 git add -A。
 
