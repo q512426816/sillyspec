@@ -872,7 +872,8 @@ async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) 
   const stPath = join(changeDir, 'flow-state.yaml')
   const st = yaml.load(readFileSync(stPath, 'utf8'))
   const specBase = join(cwd, '.sillyspec')
-  const head = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  // 2026-12-30-verify-plan-dedup-and-reuse FR-04：codeVersion.head 取代码树内容指纹（HEAD^{tree}）——种子镜像同口径
+  const head = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim()
   const anchor = st.micro_anchor || {}
   const allChecks = (yaml.load(readFileSync(join(specBase, 'local.yaml'), 'utf8')) || {}).checks || {}
   const selectedNames = (Array.isArray(anchor.checks) ? anchor.checks : []).filter((c) => c && c.source === 'named').map((c) => c.name)
@@ -1003,7 +1004,7 @@ test('证据漂移重跑：ledger 已 done 但 meta.head 失配 → ledger 失�
     assert.match(d.stdout, /证据漂移|验证证据失效/)
     const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
     const stAfter = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
-    const headNow = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    const headNow = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim()
     assert.equal(stAfter.verify_plan.meta.codeVersion.head, headNow)
     assert.equal(stAfter.auto_ticked, true)
     const tasksMd = readFileSync(join(arch, 'tasks.md'), 'utf8')
