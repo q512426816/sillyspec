@@ -6189,7 +6189,7 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
     if (hasViolations) {
       console.error(`❌ spec 面自查未通过——${r.violations.length} 处违规（与 flow approve 批准门同判定；一次全列，修复后重跑本命令）：`)
       for (const v of r.violations) console.error(`   - ${v}`)
-      if (r.schema === 3) console.error(`   结构类缺失（缺维度节/表行/章节标题/问题锚）可先自动补齐：sillyspec flow verify-drafts --change ${change} --fix（只插入不改写已有正文，实质作答仍须你自己写）`)
+      if (r.schema === 3 && fix !== true) console.error(`   结构类缺失（缺维度节/表行/章节标题/问题锚）可先自动补齐：sillyspec flow verify-drafts --change ${change} --fix（只插入不改写已有正文，实质作答仍须你自己写）`)
     }
     if (hasBoundaryViolations && !(r.applicable && r.violations.length > 0)) {
       console.error(`❌ spec 面自查未通过——交付边界 ${r.boundaryViolations.length} 处阻断（独立于 spec 面降级；与 flow approve 批准门同判定）：`)
