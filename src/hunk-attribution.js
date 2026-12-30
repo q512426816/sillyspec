@@ -18,6 +18,12 @@
  * 分级：local.yaml hunk_gate（warn 默认 / error / off）。error 档由接线方（flow.js probes
  * 子步）阻断收口；本模块只产结果不执法。fail-soft：非 git 环境与异常降级跳过。
  *
+ * 并行降噪（2026-12-30-micro-contract-and-hunk-noise FR-04/05）：窗口提交面按互斥桶汇总（本变更声明面
+ * 归因 / 他侧归因 / 同文件混合 / 未归因）；已被可靠判为纯他侧且不在声明面的窗口文件不再重复列入
+ * 跨变更竞争，其工作树未提交修改（无本变更 working own 锚点）归 foreignWip 信息桶（不阻 ok、不报残留）；
+ * 声明面内/混合/他侧提交叠加本变更 WIP（ownership working own 锚点）/无 ownership 或 degraded 保持 ⚠️；
+ * warn 默认聚合同类条目（render opts.verbose 全量）。
+ *
  * ownership 适配（2026-12-18-shared-repo-change-ownership task-03）：传入 ChangeOwnership 快照
  * （opts.ownership）时，①②按 hunk 级归属细分——提交面无本变更 own 行 → 他侧归因（ownership）；
  * 同文件同时含 own 行与他侧行 → 跨变更竞争（ownership 混合）；全部 own 但不在声明面 → 仍未归因
@@ -141,7 +147,7 @@ function collectWorkingTreeModified(gitFn, cwd) {
  *   contended: Array, residue: Array, notes: string[] }}
  */
 export async function runHunkAttributionGate({ cwd, specBase, changeName, baselineCommit, committedFiles, gitFn, gate = 'warn', ownership = null }) {
-  const result = { ok: true, degraded: false, gate, faceCount: 0, unattributed: [], foreignByCommit: [], contended: [], residue: [], notes: [] }
+  const result = { ok: true, degraded: false, gate, faceCount: 0, unattributed: [], foreignByCommit: [], contended: [], residue: [], foreignWip: [], summary: null, notes: [] }
   if (gate === 'off') {
     result.notes.push('hunk_gate=off——归属门关闭')
     return result
@@ -186,11 +192,19 @@ export async function runHunkAttributionGate({ cwd, specBase, changeName, baseli
   }
 
   // ① 未归因文件（声明面全空时降为提示，不指认夹带——advisory 同口径）
+  const declaredList = [...declared]
+  const isDeclared = (f) => declaredList.some((d) => scopeEntryMatches(f, d))
+  const ownershipUsable = Boolean(ownership && ownership.legacyFallback !== true)
+  // ownership 可信纯他侧（无本变更 own 证据、非 degraded）——用于在途残留降噪（他侧 WIP 归 foreignWip 信息桶）
+  const ownershipReliableForeign = (f) => {
+    if (!ownershipUsable) return false
+    const fe = ownFace.get(f)
+    if (!fe || fe.degraded === true) return false
+    const hasOwn = fe.attribution === 'own' || (fe.hunks || []).some((h) => (h.anchorOwnership || []).includes('own')) || Object.keys(fe.fileLevelOwned || {}).length > 0
+    const hasForeign = fe.attribution === 'foreign' || (fe.hunks || []).some((h) => h.attribution === 'foreign' || (h.anchorOwnership || []).includes('foreign'))
+    return hasForeign && !hasOwn
+  }
   if (declared.size > 0) {
-    // 声明面匹配（2026-12-24-micro-scope-delivery-governance D-011@v1 矩阵）：Set.has 精确 → scopeEntryMatches
-    // ——目录 scope（micro `src/`）/ design 目录条目下文件保留 declared 标签
-    const declaredList = [...declared]
-    const isDeclared = (f) => declaredList.some((d) => scopeEntryMatches(f, d))
     const undeclared = deliverables.filter((f) => !isDeclared(f))
     // 他侧归因改判（提交事实，2026-10-05-hunk-gate-commit-attribution）：collectForeignDeclarations
     // 只扫活跃变更（排 archive/）——归档他侧交付落本窗口时报「未归因」，指引「pathspec 隔离/
@@ -236,63 +250,137 @@ export async function runHunkAttributionGate({ cwd, specBase, changeName, baseli
     result.notes.push('本变更无文件声明面（design 无清单、requirements 无绑定）——未归因判定降为提示')
   }
 
-  // ② 跨变更竞争（同文件无法按行归属——显式暴露）；已按 ownership 判混合的文件不重复列
+  const foreignFileSet = new Set(result.foreignByCommit.map((x) => x.file))
+  const mixedFileSet = new Set(result.contended.filter((c) => c.byOwnership).map((c) => c.file))
+
+  // ② 跨变更竞争（同文件无法按行归属——显式暴露）；已按 ownership 判混合的文件不重复列；
+  //    已可靠判为纯他侧且不在本变更声明面的窗口文件不属本变更交付面——不因其他活跃变更声明而重复报竞争。
   const foreign = await collectForeignDeclarations(specBase, changeName)
   for (const f of deliverables) {
     const by = foreign.get(f)
-    if (by && by.size > 0 && !result.contended.some((c) => c.file === f)) {
-      result.contended.push({ file: f, by: [...by], hunks: countHunks(gitFn, cwd, baselineCommit, f) })
-    }
+    if (!by || by.size === 0) continue
+    if (result.contended.some((c) => c.file === f)) continue
+    if (foreignFileSet.has(f) && !isDeclared(f)) continue
+    result.contended.push({ file: f, by: [...by], hunks: countHunks(gitFn, cwd, baselineCommit, f) })
   }
 
-  // ③ 在途残留（提交面文件当前仍有未提交修改——活跃并发 WIP）
+  // ③ 在途残留：本变更相关（声明面/混合/未归因）文件 dirty 仍 ⚠️；纯他侧文件（非声明面 + ownership 可信
+  //    纯他侧无 own 锚点）的 dirty 归他侧在途 WIP 信息桶（foreignWip，不重复报警）；「他侧提交叠加本变更
+  //    未提交修改」时 ownership 因 working own 锚点判混合（不落 foreignFileSet）→ 仍走 residue；无 ownership
+  //    快照或证据不完整（degraded）时保持旧口径 ⚠️（不放宽）。
   const modified = collectWorkingTreeModified(gitFn, cwd)
   if (modified) {
     for (const f of deliverables) {
-      if (modified.has(f)) result.residue.push({ file: f })
+      if (!modified.has(f)) continue
+      if (foreignFileSet.has(f) && !isDeclared(f) && ownershipReliableForeign(f)) {
+        result.foreignWip.push({ file: f })
+        continue
+      }
+      result.residue.push({ file: f })
     }
+  }
+
+  // 汇总口径（互斥分桶）：窗口提交面 = 本变更声明面归因 + 他侧归因 + 同文件混合 + 未归因。
+  result.summary = {
+    windowFace: deliverables.length,
+    declaredFace: declared.size > 0,
+    declaredOwn: declared.size > 0
+      ? Math.max(0, deliverables.length - result.foreignByCommit.length - mixedFileSet.size - result.unattributed.length)
+      : null,
+    foreign: result.foreignByCommit.length,
+    mixed: mixedFileSet.size,
+    unattributed: result.unattributed.length,
+    contended: result.contended.filter((c) => !c.byOwnership).length,
+    residue: result.residue.length,
+    foreignWip: result.foreignWip.length,
   }
 
   result.ok = result.unattributed.length === 0 && result.contended.length === 0
   return result
 }
 
-/** 渲染（warn/error 由接线方选择输出流；本函数只产行）。 */
-export function renderHunkAttributionLines(r) {
+/**
+ * 渲染（warn/error 由接线方选择输出流；本函数只产行）。
+ * opts.verbose=true 时同类条目全量展开；缺省（warn）同类超过 MAX_INLINE 条时聚合（保留示例 + 总数 +
+ * 完整明细指引「变更目录 hunk-gate-report.json / flow done --hunk-verbose」），减少并行开发刷屏。
+ */
+export function renderHunkAttributionLines(r, opts = {}) {
+  const verbose = Boolean(opts && opts.verbose)
+  const MAX_INLINE = 3
+  const namesHint = (list, n = 5) => `${list.slice(0, n).join('、')}${list.length > n ? ' 等' : ''}`
+  const fullHint = '完整明细见变更目录 hunk-gate-report.json 或重跑 flow done --hunk-verbose'
   const L = []
   if (!r || r.gate === 'off' || r.degraded) {
     L.push(`- 不适用（${r && r.gate === 'off' ? 'hunk_gate=off' : '降级跳过（非 git 环境或异常）'}）`)
     for (const n of (r && r.notes) || []) L.push(`- ℹ️ ${n}`)
     return L
   }
-  const attributed = r.faceCount - r.unattributed.length - (r.foreignByCommit || []).length
-  L.push(`- ℹ️ 提交面 ${r.faceCount} 个交付文件对账：声明面归因 ${attributed}、他侧归因（提交事实）${(r.foreignByCommit || []).length}、未归因 ${r.unattributed.length}、跨变更竞争 ${r.contended.length}、在途残留 ${r.residue.length}`)
-  for (const fb of (r.foreignByCommit || [])) {
-    if (fb.ownershipForeign) {
-      L.push((fb.owners || []).length > 0
-        ? `- ℹ️ 他侧归因（ownership hunk 级）：\`${fb.file}\` 提交面无本变更 own 行（窗口提交属 ${fb.owners.join('、')}）——patch 冻结面同口径剔除`
-        : `- ℹ️ 他侧归因（ownership hunk 级）：\`${fb.file}\` 提交面无本变更 own 行（窗口提交未带变更名）——patch 冻结面同口径剔除；若确属本变更交付，带变更名重新提交或补 write-claims 证据`)
-      continue
+  const fb = r.foreignByCommit || []
+  const un = r.unattributed || []
+  const ct = r.contended || []
+  const rs = r.residue || []
+  const fw = r.foreignWip || []
+  const s = r.summary || null
+  if (s && s.declaredFace === false) {
+    L.push(`- ℹ️ 提交窗口（baseline..HEAD）${s.windowFace} 个文件：本变更无文件声明面——未归因判定降为提示`)
+  } else if (s) {
+    L.push(`- ℹ️ 提交窗口（baseline..HEAD）${s.windowFace} 个文件：本变更声明面归因 ${s.declaredOwn}、他侧归因 ${s.foreign}、同文件混合 ${s.mixed}、未归因 ${s.unattributed}`)
+  } else {
+    // 旧形态（无 summary 字段，如外部采样对象）：按既有字段推算互斥口径
+    const mixedN = new Set(ct.filter((c) => c.byOwnership).map((c) => c.file)).size
+    const ownN = Math.max(0, (r.faceCount || 0) - un.length - fb.length - mixedN)
+    L.push(`- ℹ️ 提交窗口（baseline..HEAD）${r.faceCount || 0} 个文件：本变更声明面归因 ${ownN}、他侧归因 ${fb.length}、同文件混合 ${mixedN}、未归因 ${un.length}`)
+  }
+  const renderForeign = (x) => {
+    if (x.ownershipForeign) {
+      return (x.owners || []).length > 0
+        ? `- ℹ️ 他侧归因（ownership hunk 级）：\`${x.file}\` 提交面无本变更 own 行（窗口提交属 ${x.owners.join('、')}）——patch 冻结面同口径剔除`
+        : `- ℹ️ 他侧归因（ownership hunk 级）：\`${x.file}\` 提交面无本变更 own 行（窗口提交未带变更名）——patch 冻结面同口径剔除；若确属本变更交付，带变更名重新提交或补 write-claims 证据`
     }
-    L.push((fb.owners || []).length > 0
-      ? `- ℹ️ 他侧归因（提交事实）：\`${fb.file}\` 窗口提交全部属 ${fb.owners.join('、')}——已归档他侧交付非本变更未归因，patch 冻结面同口径剔除`
-      : `- ℹ️ 他侧归因（提交事实）：\`${fb.file}\` 窗口内仅纯裸提交（无名无 task token——release 生成器/Merge/归档 chore 形态）触碰——坑②污染源剔除，patch 冻结面同口径剔除；若确属本变更交付，补 design 自声明或带 task token 重新提交`)
+    return (x.owners || []).length > 0
+      ? `- ℹ️ 他侧归因（提交事实）：\`${x.file}\` 窗口提交全部属 ${x.owners.join('、')}——非本变更交付（他侧变更），patch 冻结面同口径剔除`
+      : `- ℹ️ 他侧归因（提交事实）：\`${x.file}\` 窗口内仅纯裸提交（无名无 task token——release 生成器/Merge/归档 chore 形态）触碰——坑②污染源剔除，patch 冻结面同口径剔除；若确属本变更交付，补 design 自声明或带 task token 重新提交`
   }
-  for (const u of r.unattributed) {
-    L.push(`- ⚠️ 未归因：\`${u.file}\`（${u.hunks >= 0 ? `${u.hunks} hunk` : 'hunk 数不可得'}）不在 design 清单与 requirements 测试绑定——属并行会话在途交付则须显式 pathspec 隔离并协调归属；属本变更则补 design 自声明`)
+  if (fb.length <= MAX_INLINE || verbose) {
+    for (const x of fb) L.push(renderForeign(x))
+  } else {
+    for (const x of fb.slice(0, MAX_INLINE)) L.push(renderForeign(x))
+    L.push(`- ℹ️ 其余 ${fb.length - MAX_INLINE} 个他侧归因文件已聚合（${namesHint(fb.slice(MAX_INLINE).map((x) => x.file))}）——${fullHint}`)
   }
-  for (const c of r.contended) {
+  const renderUn = (u) => `- ⚠️ 未归因：\`${u.file}\`（${u.hunks >= 0 ? `${u.hunks} hunk` : 'hunk 数不可得'}）不在 design 清单与 requirements 测试绑定——属并行会话在途交付则须显式 pathspec 隔离并协调归属；属本变更则补 design 自声明`
+  if (un.length <= MAX_INLINE || verbose) {
+    for (const u of un) L.push(renderUn(u))
+  } else {
+    for (const u of un.slice(0, MAX_INLINE)) L.push(renderUn(u))
+    L.push(`- ⚠️ 其余 ${un.length - MAX_INLINE} 个未归因文件已聚合（${namesHint(un.slice(MAX_INLINE).map((u) => u.file))}）——${fullHint}`)
+  }
+  const renderCt = (c) => {
     if (c.byOwnership) {
-      L.push(`- ⚠️ 同文件混合提交（ownership）：\`${c.file}\` 提交面同时含本变更 own 行与他侧行（${(c.by || []).join('、') || '他侧提交'}；${c.hunks >= 0 ? `${c.hunks} hunk` : '?'}）——收口前逐 hunk 核对；冻结面按 anchorOwnership 只取 own 行`)
-      continue
+      return `- ⚠️ 同文件混合提交（ownership）：\`${c.file}\` 提交面同时含本变更 own 行与他侧行（${(c.by || []).join('、') || '他侧提交'}；${c.hunks >= 0 ? `${c.hunks} hunk` : '?'}）——收口前逐 hunk 核对；冻结面按 anchorOwnership 只取 own 行`
     }
-    L.push(`- ⚠️ 跨变更竞争：\`${c.file}\` 同时被活跃变更 ${c.by.join('、')} 声明（${c.hunks >= 0 ? `${c.hunks} hunk` : '?'}）——同文件无法按行归属，收口前逐 hunk 核对全部改动确属本变更，否则协调串行或拆分提交`)
+    return `- ⚠️ 跨变更竞争：\`${c.file}\` 同时被活跃变更 ${c.by.join('、')} 声明（${c.hunks >= 0 ? `${c.hunks} hunk` : '?'}）——同文件无法按行归属，收口前逐 hunk 核对全部改动确属本变更，否则协调串行或拆分提交`
   }
-  for (const s of r.residue) {
-    L.push(`- ⚠️ 在途残留：\`${s.file}\` 已进提交面但当前工作树仍有未提交修改——活跃并发 WIP 信号，确认无 interleaved 提交风险`)
+  if (ct.length <= MAX_INLINE || verbose) {
+    for (const c of ct) L.push(renderCt(c))
+  } else {
+    for (const c of ct.slice(0, MAX_INLINE)) L.push(renderCt(c))
+    L.push(`- ⚠️ 其余 ${ct.length - MAX_INLINE} 个跨变更竞争/同文件混合条目已聚合（${namesHint(ct.slice(MAX_INLINE).map((c) => c.file))}）——${fullHint}`)
   }
-  if (r.unattributed.length === 0 && r.contended.length === 0 && r.residue.length === 0) {
-    L.push('- ✅ 提交面全部文件归属清晰（声明面覆盖、无跨变更竞争、无在途残留）')
+  const renderRs = (x) => `- ⚠️ 在途残留：\`${x.file}\` 已进提交面但当前工作树仍有未提交修改——活跃并发 WIP 信号，确认无 interleaved 提交风险`
+  if (rs.length <= MAX_INLINE || verbose) {
+    for (const x of rs) L.push(renderRs(x))
+  } else {
+    for (const x of rs.slice(0, MAX_INLINE)) L.push(renderRs(x))
+    L.push(`- ⚠️ 其余 ${rs.length - MAX_INLINE} 个在途残留文件已聚合（${namesHint(rs.slice(MAX_INLINE).map((x) => x.file))}）——${fullHint}`)
+  }
+  if (fw.length > 0) {
+    const list = fw.map((x) => x.file)
+    L.push(verbose || list.length <= 8
+      ? `- ℹ️ 他侧在途 WIP：${list.length} 个纯他侧提交文件当前工作树仍有未提交修改（非本变更归属，不报本变更残留）：${list.join('、')}`
+      : `- ℹ️ 他侧在途 WIP：${list.length} 个纯他侧提交文件当前工作树仍有未提交修改（非本变更归属，不报本变更残留）：${namesHint(list)}（${fullHint}）`)
+  }
+  if (un.length === 0 && ct.length === 0 && rs.length === 0) {
+    L.push('- ✅ 提交窗口无本变更归属风险（无未归因、无跨变更竞争、无本变更在途残留）')
   }
   for (const n of r.notes || []) L.push(`- ℹ️ ${n}`)
   return L
