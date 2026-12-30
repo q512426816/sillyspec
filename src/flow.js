@@ -5418,6 +5418,11 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
       const dispatchLine = `\n\n【评审派发一致性】本次评审派发 ID：${dispatchId}。review.json 必须原样写入字段 "reviewDispatchId": "${dispatchId}"。派发后 design/冻结补丁变化或 ID 不匹配的迟到结果将被判过期并隔离，不得归档。\n`
       const taskbookText = baseTaskbookText + dispatchLine
+      // P1-2 FR-04：评审任务书写入 changeDir（宿主派发/续跑读取；幂等覆盖同内容）
+      try {
+        const { writeAtomicSync } = await import('./fs-atomic.js')
+        writeAtomicSync(join(changeDir, 'review-taskbook.md'), taskbookText)
+      } catch { /* 任务书落盘 best-effort，不阻断匹配输出 */ }
       let inlineWritten = false
       if (inlineWaitSec > 0) {
         try {
@@ -7096,12 +7101,32 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       const docsFilled = designFilled && frFilled && bindingsFilled >= bindingsTotal && bindingsTotal > 0
       const needsApproval = (phaseInfo.key === 'spec' && docsFilled && !specApproved && !autopilotOn)
         || Boolean(validity && validity.current && validity.current.state === 'drifted')
+      // P1-2 FR-04：待评审派发机读契约（宿主派发/续跑依据；无等待评审 → null）
+      const _prDisp = st.review_dispatch && st.review_dispatch.id ? st.review_dispatch : null
+      const _prDone = st.substeps?.review === 'done' || Boolean(st.review_binding)
+      const _prJson = existsSync(join(changeDir, 'review.json'))
+      const _prActive = Boolean(_prDisp && (_prDisp.state || 'active') === 'active' && !_prDone && !_prJson)
+      const _prExpMs = _prDisp && _prDisp.expires_at ? Date.parse(_prDisp.expires_at) : NaN
+      const pendingReview = _prActive ? {
+        active: true,
+        dispatchId: _prDisp.id,
+        materialKey: _prDisp.material_key || null,
+        designSha256: _prDisp.design_sha256 || null,
+        patchFingerprint: _prDisp.patch_fingerprint || null,
+        requirementsSha256: _prDisp.requirements_sha256 || null,
+        issuedAt: _prDisp.issued_at || null,
+        expiresAt: _prDisp.expires_at || null,
+        expired: Number.isFinite(_prExpMs) ? _prExpMs <= Date.now() : false,
+        generation: _prDisp.generation ?? 0,
+        taskbookPath: join(changeDir, 'review-taskbook.md'),
+      } : null
       console.log(JSON.stringify({
         change, status: 'active', phase, title: changeTitle,
         designFilled, frFilled, bindingsFilled, bindingsTotal,
         tasksChecked, tasksTotal,
         substeps: subDone, substepsTotal: SUBSTEPS.length,
         specApproved, specApprovedChannel: specApproved ? approveChannelOf(st) : null,
+        pendingReview,
         ...(validity ? {
           specCurrentlyValid: validity.current.valid,
           specValidity: {
