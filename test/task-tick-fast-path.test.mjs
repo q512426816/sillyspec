@@ -19,7 +19,10 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ownershipSnapshotFresh, resolveChangeOwnership } from '../src/change-ownership.js'
-import { collectCandidateDeliverables, shouldDebounceTickSync } from '../src/task-tick.js'
+import {
+  collectCandidateDeliverables, parseStatusPaths, resolveTickSyncDebounceMs, shouldDebounceTickSync,
+  tickSyncDebouncePath, tickTracePath, appendTickTrace,
+} from '../src/task-tick.js'
 import { computeCheckpointFingerprint, createCheckpoint, listCheckpoints } from '../src/checkpoint.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -213,6 +216,39 @@ function seedChange(cwd, name, taskCount = 3) {
   await test('shouldDebounceTickSync：时钟回拨（now < at） → false（不误吞同步）', () => {
     assert.equal(shouldDebounceTickSync({ at: 200_000 }, 150_000, 60_000), false)
   })
+  await test('resolveTickSyncDebounceMs：env 缺省 60s / 覆盖 / 0 保留 / 非法回缺省', () => {
+    assert.equal(resolveTickSyncDebounceMs({}), 60_000)
+    assert.equal(resolveTickSyncDebounceMs({ SILLYSPEC_TICK_SYNC_DEBOUNCE_MS: '5000' }), 5000)
+    assert.equal(resolveTickSyncDebounceMs({ SILLYSPEC_TICK_SYNC_DEBOUNCE_MS: '0' }), 0)
+    assert.equal(resolveTickSyncDebounceMs({ SILLYSPEC_TICK_SYNC_DEBOUNCE_MS: 'abc' }), 60_000)
+    assert.equal(resolveTickSyncDebounceMs({ SILLYSPEC_TICK_SYNC_DEBOUNCE_MS: '-3' }), 60_000)
+  })
+  await test('tickSyncDebouncePath / tickTracePath：落在 runtime state/temp 族（与既有运行时文件同族）', () => {
+    const rr = join(tmpdir(), 'p15-rr')
+    const dp = tickSyncDebouncePath(rr, '2026-12-30-x/y')
+    assert.ok(dp.includes('tick-sync-debounce-2026-12-30-x_y'), `去抖状态文件名含归一变更名：${dp}`)
+    assert.ok(dp.includes('state'), '落 state/')
+    const tp = tickTracePath(rr)
+    assert.ok(tp.includes('temp'), 'trace 落 temp/')
+    assert.ok(tp.endsWith('task-tick-trace.jsonl'))
+  })
+  await test('appendTickTrace：追加 JSONL 一行/多行；写失败静默不抛', () => {
+    const rr = join(tmpdir(), `p15-tr-${process.pid}`)
+    try {
+      appendTickTrace(rr, { kind: 'task-tick-trace', change: 'c1', wallMs: 1 })
+      appendTickTrace(rr, { kind: 'task-tick-trace', change: 'c2', wallMs: 2 })
+      const lines = readFileSync(tickTracePath(rr), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+      assert.deepEqual(lines.map((l) => l.change), ['c1', 'c2'])
+      // 失败静默：trace 文件路径位置被目录占位 → append EISDIR → 不外抛
+      const rr2 = join(rr, 'sub2')
+      mkdirSync(tickTracePath(rr2), { recursive: true })
+      assert.doesNotThrow(() => appendTickTrace(rr2, { kind: 'x' }))
+    } finally { rmFixture(rr) }
+  })
+  await test('parseStatusPaths：全集解析（含 .sillyspec/ 条目）、rename 取后格、剥引号、反斜杠归一', () => {
+    const porcelain = [' M src/a.js', '?? .sillyspec/changes/x/tasks.md', 'R  old.js -> new.js', '?? "sp ace.js"', ' M src\\win\\p.js', ''].join('\n')
+    assert.deepEqual(parseStatusPaths(porcelain), ['src/a.js', '.sillyspec/changes/x/tasks.md', 'new.js', 'sp ace.js', 'src/win/p.js'])
+  })
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -346,7 +382,10 @@ function seedChange(cwd, name, taskCount = 3) {
       assert.equal(second.r.status, 0, second.r.stderr)
       assert.match(second.r.stdout, /指纹命中短路/)
       console.log(`   [耗时对照] resolveChangeOwnership 直算 ${ownMs}ms；tick 首格(created) ${first.ms}ms；tick 第二格(deduped) ${second.ms}ms`)
-      assert.ok(second.ms <= 2000, `连续第二格 tick 端到端应 ≤2s（实测 ${second.ms}ms；ownership 直算 ${ownMs}ms）`)
+      // 绝对上限防 flaky 取 5s（实测门并行+Windows spawn 抖动；正常态本机 ~1s）；性能语义由相对断言
+      // 钉死：deduped 第二格必须显著快于 ownership 直算（快路径没生效时两者同量级，必红）
+      assert.ok(second.ms <= 5000, `连续第二格 tick 端到端应 ≤5s（实测 ${second.ms}ms；ownership 直算 ${ownMs}ms）`)
+      assert.ok(second.ms < ownMs, `deduped 第二格（${second.ms}ms）必须快于 ownership 直算（${ownMs}ms）——快路径失效信号`)
       assert.equal(statSync(cachePath).mtimeMs, mtimeBefore, 'tick 全程不得重写 ownership 缓存')
     })
   } finally { rmFixture(cwd) }

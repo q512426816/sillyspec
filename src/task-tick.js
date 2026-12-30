@@ -412,8 +412,8 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     // 同因连续 skip 静默（2026-12-03-closeout-guidance-polish FR-03）：大仓机器忙 git ETIMEDOUT 时
     // 每次 tick 一行「影子存档跳过」刷屏——同变更同原因第 1 次照常提示、第 2 次起静默（.runtime/state
     // 计数留痕）；原因变化重新提示一次；created/noop 重置。计数读写 fail-open（失败当无前态=照常提示）。
+    const cpT = Date.now()
     try {
-      const cpT = Date.now()
       const { createCheckpoint, advanceCheckpointSkipState, checkpointSkipStatePath, readCheckpointSkipState, writeCheckpointSkipState, resetCheckpointSkipState } = await import('./checkpoint.js')
       const { resolveRuntimeRoot } = await import('./run/shared.js')
       const cp = await createCheckpoint({
