@@ -5555,12 +5555,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // ownership 快照（task-04 接线 task-03 的可选参数）：按 anchorOwnership 细分他侧归因/同文件混合
         ownership: ownershipSnap,
       })
-      for (const line of renderHunkAttributionLines(hunkResult)) {
-        if (line.startsWith('- ✅') || line.startsWith('- ℹ️')) console.log(`🔍 ${line.slice(2)}`)
+      // 渲染流按严重度选流；行内自带图标，不再叠加前缀（修复 ⚠️ ⚠️ / ❌ ⚠️ 重复图标）。
+      // warn 默认聚合（完整明细在 changeDir/hunk-gate-report.json）；error 档与 --hunk-verbose 全量展开。
+      const hunkVerbose = gate === 'error' || process.argv.includes('--hunk-verbose')
+      for (const line of renderHunkAttributionLines(hunkResult, { verbose: hunkVerbose })) {
+        const body = line.replace(/^- /, '')
+        if (line.startsWith('- ✅') || line.startsWith('- ℹ️')) console.log(body)
         else if (line.startsWith('- ⚠️')) {
-          if (gate === 'error') console.error(`❌ ${line.slice(2)}`)
-          else console.warn(`⚠️ ${line.slice(2)}`)
-        } else if (line.startsWith('- ❌')) console.error(`❌ ${line.slice(2)}`)
+          if (gate === 'error') console.error(body)
+          else console.warn(body)
+        } else if (line.startsWith('- ❌')) console.error(body)
       }
       if (gate === 'error' && !hunkResult.ok) {
         console.error('   修复：未归因文件补 design 自声明或协调归属；竞争文件逐 hunk 核对后协调串行或拆分提交。清零后重跑（断点续）。')
@@ -6776,6 +6780,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--skip-apply',
       // 2026-12-30-init-and-spec-experience-p1-3：verify-drafts 批准前 v3 结构自动补齐
       '--fix',
+      // 2026-12-30-micro-contract-and-hunk-noise：hunk 归属门 warn 档强制全量展开（默认聚合）
+      '--hunk-verbose',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {
