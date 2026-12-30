@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
-import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } from './risk-triage.js'
+import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant, dimensionKeyOfLabel } from './risk-triage.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { wrapSection, verifyMarkers, reanchorText, bodyHash, parseMarkerBlocks } from './machine-draft.js'
 // 占位句常量真同源（2026-10-03-fr-skeleton-gate 评审 P3 清偿）：起草端 Then 兜底与骨架判据
@@ -32,14 +32,22 @@ import { detectFileListSectionIssue } from './change-list.js'
 import { parseEntryTable, isEntryTableGeneration, ENTRY_TABLE_EXAMPLE_ROW } from './entry-table.js'
 import { verifyMicro } from './flow-micro.js'
 
-/** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头）。 */
+/** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头；半角冒号同等有效，2026-12-30 FR-04）。 */
 function hasNaExemptionLine(lines, start, end) {
   for (let i = start + 1; i < end; i++) {
     const t = lines[i].trim()
-    if (t.startsWith('不适用：') && !t.startsWith('|')) return true
+    if (/^不适用[：:]/.test(t) && !t.startsWith('|')) return true
   }
   return false
 }
+
+/** v3 三个固定受管章节（骨架/校验/受管标题集合单一来源，2026-12-30 FR-04）。 */
+const V3_MANAGED = Object.freeze({
+  approach: '做法概述',
+  risk: '风险自判',
+  fileList: '文件变更清单',
+})
+const V3_FILELIST_HEADING = V3_MANAGED.fileList
 
 /** 读文件并归一化 CRLF→LF（2026-09-25-feedback-fixes④：Python/编辑器写盘 CRLF 会破坏 
  锚定的槽位识别 regex）。 */
@@ -418,11 +426,11 @@ function draftDesignRecordV3({ change }) {
   return [
     '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
     `# 设计记录（Design Record）— ${change}`, '',
-    '## 做法概述', '本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。', '',
-    '## 风险自判', '',
+    `## ${V3_MANAGED.approach}`, '本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。', '',
+    `## ${V3_MANAGED.risk}`, '',
     '> 四维全不相关时可单行写「全部不相关：<共享依据>」；表格与简写不得混用。', '',
     '| 维度 | 相关性 | 依据 |', '|---|---|---|', ...rows, '',
-    '## 文件变更清单', '',
+    `## ${V3_FILELIST_HEADING}`, '',
     '| 操作 | 文件路径 | 说明 |', '|---|---|---|',
     '',
   ].join('\n')
@@ -511,7 +519,7 @@ export function splitDesignBlocks(designText) {
 }
 
 function managedHeadings(designQuestions = [], baseline = null) {
-  const set = new Set(['## 做法概述', '## 风险自判', '## 文件变更清单'])
+  const set = new Set([`## ${V3_MANAGED.approach}`, `## ${V3_MANAGED.risk}`, `## ${V3_FILELIST_HEADING}`])
   for (const d of RISK_DIMENSIONS) set.add(`## ${d.heading}`)
   for (const s of DESIGN_QUESTIONS.sections) set.add(`## ${s.heading}`)
   for (const s of (Array.isArray(designQuestions) ? designQuestions : [])) {
@@ -616,6 +624,28 @@ export function computeSupplementDigest({ designText, specBaseline, designQuesti
   }
 }
 
+/**
+ * 维度节定位（2026-12-30 FR-04）：先按锚/常量完整标题逐字匹配，再按别名等价（`## 边界与并发`
+ * 等短标题或带注记标题）兜底——别名只对维度节的标题行生效，受管章节（做法/风险自判/清单）不受影响。
+ * @returns {number} 命中行下标；-1 未找到
+ */
+function findDimensionSectionIndex(lines, d, anchorSections) {
+  const sec = (Array.isArray(anchorSections) ? anchorSections : []).find((s) => s && s.key === d.key)
+  const exact = new Set([`## ${d.heading}`])
+  if (sec && sec.heading) exact.add(`## ${sec.heading}`)
+  for (let i = 0; i < lines.length; i++) {
+    if (exact.has(lines[i].trim())) return i
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim()
+    // 受管章节优先于别名（`## 风险自判` 含「风险」不得被误认成「风险与死路」维度节）
+    if (t === `## ${V3_MANAGED.approach}` || t === `## ${V3_MANAGED.risk}` || new RegExp(`^##\\s+${V3_FILELIST_HEADING}`).test(t)) continue
+    const m = /^##\s+(.+)$/.exec(t)
+    if (m && dimensionKeyOfLabel(m[1]) === d.key) return i
+  }
+  return -1
+}
+
 /** v3 工件校验（design 2026-12-18-thin-flow-doc-protocol）。 */
 export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair = true, specBaseline = null, effectiveRelevant = [] }) {
   const violations = []
@@ -627,24 +657,24 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
     if (dText === null) violations.push('design.md 缺失——删除后重入 flow start 补生成')
     else {
       const lines = dText.split('\n')
-      const approachHead = lines.findIndex((l) => /^##\s+做法概述\s*$/.test(l.trim()))
-      if (approachHead === -1) violations.push('design「## 做法概述」节缺失')
+      const approachHead = lines.findIndex((l) => l.trim() === `## ${V3_MANAGED.approach}`)
+      if (approachHead === -1) violations.push(`design「## ${V3_MANAGED.approach}」节缺失`)
       else {
         let end = lines.findIndex((l, i) => i > approachHead && /^##\s/.test(l))
         if (end === -1) end = lines.length
         const ans = lines.slice(approachHead + 1, end).some((l) => { const t = l.trim(); return t && !t.startsWith('>') && !/^本变更怎么解决问题/.test(t) })
-        if (!ans) violations.push('design「做法概述」未作答')
+        if (!ans) violations.push(`design「${V3_MANAGED.approach}」未作答`)
       }
       const triage = parseRiskTriage(dText)
-      if (triage.invalid.length > 0) violations.push(`design「风险自判」无效：${triage.invalid.join('；')}`)
-      if (triage.missing.length > 0) violations.push(`design「风险自判」缺维度：${triage.missing.join('、')}`)
+      if (triage.invalid.length > 0) violations.push(`design「${V3_MANAGED.risk}」无效：${triage.invalid.join('；')}`)
+      if (triage.missing.length > 0) violations.push(`design「${V3_MANAGED.risk}」缺维度：${triage.missing.join('、')}`)
       const baseRel = computeEffectiveRelevant({ triage, supplemented: [] })
       const eff = [...new Set([...baseRel, ...(Array.isArray(effectiveRelevant) ? effectiveRelevant : [])])]
       const anchorSections = ledger?.anchor?.designQuestions?.sections || DESIGN_QUESTIONS.sections
       for (const d of RISK_DIMENSIONS) {
         const sec = anchorSections.find((s) => s.key === d.key)
         const heading = sec ? sec.heading : d.heading
-        const hIdx = lines.findIndex((l) => l.trim() === `## ${heading}` || l.trim() === `## ${d.heading}`)
+        const hIdx = findDimensionSectionIndex(lines, d, anchorSections)
         if (hIdx === -1) {
           if (eff.includes(d.key)) violations.push(`design 缺少相关维度节「${heading}」（effectiveRelevant 强制应存）`)
           continue
@@ -653,23 +683,22 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
         if (end === -1) end = lines.length
         const secLines = lines.slice(hIdx + 1, end)
         if (d.key === 'entries') {
-          const { rows, invalid } = parseEntryTable(dText)
+          // 以定位到的节内容构造规范标题子文本喂单源解析器（别名标题 `## 入口` 也能解析）
+          const entriesText = `## ${d.heading}\n${lines.slice(hIdx + 1, end).join('\n')}`
+          const { rows, invalid } = parseEntryTable(entriesText)
           for (const inv of invalid) violations.push(`design「${heading}」入口表无效行：${inv}`)
           // 「未作答」只对有效相关维度判（2026-12-24-micro-escalation-governance）：风险自判表判「不相关」的预置节
           // 无需作答；「相关性未填」已由风险自判 invalid 独立拦截——不放松任何门
           if (rows.length === 0 && eff.includes(d.key) && !hasNaExemptionLine(lines, hIdx, end)) violations.push(`design「${heading}」未作答——至少一行有效入口表或「不适用：<理由>」`)
         } else {
-          const qList = sec ? sec.lines : []
-          for (const q of qList) {
-            if (!secLines.some((l) => l.trim() === q || l.trim().includes(q))) violations.push(`design「${heading}」缺少问题原文：${q}`)
-          }
-          const qSet = new Set(qList)
+          // 2026-12-30 FR-04：v3 不再强制问题原文逐字在场（问句是引导模板非语义契约；实质作答判定仍在下方）
+          const qSet = new Set(sec ? sec.lines : [])
           const substantive = secLines.some((l) => { const t = l.trim(); return t && !qSet.has(t) && !t.startsWith('>') && !/^\d+[.、)]\s.*[？?]/.test(t) })
           if (!substantive && eff.includes(d.key)) violations.push(`design「${heading}」未作答——问题原文下方至少一行实质作答`) // 同上：仅有效相关维度要求实质作答
         }
       }
-      const flHead = lines.findIndex((l) => /^##\s+文件变更清单/.test(l.trim()))
-      if (flHead === -1) violations.push('design「## 文件变更清单」节缺失')
+      const flHead = lines.findIndex((l) => new RegExp(`^##\\s+${V3_FILELIST_HEADING}`).test(l.trim()))
+      if (flHead === -1) violations.push(`design「## ${V3_FILELIST_HEADING}」节缺失`)
       else {
         const issue = detectFileListSectionIssue(join(changeDir, 'design.md'))
         if (issue) violations.push(`design 文件变更清单节未解析出有效路径（标题「${issue.headingLine}」在场）`)
@@ -735,6 +764,105 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
   if (pText === null) violations.push('proposal.md 缺失')
   else if (!/^##\s+成功标准/m.test(pText)) violations.push('proposal「## 成功标准」节缺失')
   return { violations, advisories, repairs, triage: dText != null ? parseRiskTriage(dText) : null }
+}
+
+/**
+ * v3 design 结构补齐（2026-12-30 FR-04；verify-drafts --fix 专用，批准前才调用）：只对当前
+ * design.md **插入**缺失结构件，绝不改写/删除已有正文、不填相关性/依据/任何答案：
+ *   - 缺受管章节（做法概述 / 风险自判 / 文件变更清单）→ 补标题与模板表头/引导问句；
+ *   - 风险自判表缺维度行 → 补空行（`| 维度 |  |  |`；「全部不相关」简写在场则不补表）；
+ *   - effectiveRelevant 中缺节的相关维度 → 追加 `## <heading>` + 逐字问题原文（`> ` 引用行）；
+ *   - 已有维度节完全无问题原文 → 标题行后插入 `> <q>` 行（其下答案原样不动）。
+ * 纯计算返回新文本，写盘由调用方执行（已批准/有 spec_baseline 的文档调用方须拒绝调用）。
+ * @returns {{ changed: boolean, inserted: string[], text: string|null }}
+ */
+export function repairDesignStructure({ changeDir, ledger, effectiveRelevant = [] }) {
+  const inserted = []
+  const p = join(changeDir, 'design.md')
+  let orig = ''
+  try { orig = normalizeLf(readFileSync(p, 'utf8')) } catch { return { changed: false, inserted, text: null } }
+  const anchorSections = ledger?.anchor?.designQuestions?.sections || DESIGN_QUESTIONS.sections
+  const secSpec = (key) => anchorSections.find((s) => s && s.key === key) || DESIGN_QUESTIONS.sections.find((s) => s.key === key)
+  const lines = orig.split('\n')
+  const sectionEnd = (hIdx) => {
+    let end = lines.findIndex((l, i) => i > hIdx && /^##\s/.test(l))
+    if (end === -1) end = lines.length
+    return end
+  }
+  const appendBlock = (block) => {
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop()
+    lines.push('', ...block)
+  }
+
+  // 1) 受管章节：做法概述 / 风险自判
+  if (!lines.some((l) => l.trim() === `## ${V3_MANAGED.approach}`)) {
+    const q = (DESIGN_QUESTIONS.sections.find((s) => s.key === 'approach') || {}).lines || []
+    const block = [`## ${V3_MANAGED.approach}`, ...q.map((x) => `> ${x}`), '']
+    const riskAt = lines.findIndex((l) => l.trim() === `## ${V3_MANAGED.risk}`)
+    if (riskAt !== -1) lines.splice(riskAt, 0, ...block)
+    else appendBlock(block)
+    inserted.push(`section:${V3_MANAGED.approach}`)
+  }
+  const riskIdx = lines.findIndex((l) => l.trim() === `## ${V3_MANAGED.risk}`)
+  if (riskIdx === -1) {
+    const rows = RISK_DIMENSIONS.map((d) => `| ${d.heading} |  |  |`)
+    appendBlock([`## ${V3_MANAGED.risk}`, '', '> 四维全不相关时可单行写「全部不相关：<共享依据>」；表格与简写不得混用。', '', '| 维度 | 相关性 | 依据 |', '|---|---|---|', ...rows, ''])
+    inserted.push(`section:${V3_MANAGED.risk}`)
+  } else {
+    const riskEnd = sectionEnd(riskIdx)
+    const secLines = lines.slice(riskIdx + 1, riskEnd)
+    const hasShorthand = secLines.some((l) => /^\s*全部不相关\s*[：:]\s*\S/.test(l))
+    if (!hasShorthand) {
+      const present = new Set()
+      for (const l of secLines) {
+        if (!l.trim().startsWith('|')) continue
+        const cells = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim())
+        if (cells.length < 3 || cells.every((c) => /^:?-{2,}:?$/.test(c))) continue
+        const key = dimensionKeyOfLabel(cells[0].replace(/[*`]/g, ''))
+        if (key) present.add(key)
+      }
+      const missing = RISK_DIMENSIONS.filter((d) => !present.has(d.key))
+      if (missing.length > 0) {
+        let lastTable = -1
+        for (let i = riskIdx + 1; i < riskEnd; i++) { if (lines[i].trim().startsWith('|')) lastTable = i }
+        const ins = missing.map((d) => `| ${d.heading} |  |  |`)
+        lines.splice(lastTable !== -1 ? lastTable + 1 : riskEnd, 0, ...ins)
+        for (const d of missing) inserted.push(`risk-row:${d.key}`)
+      }
+    }
+  }
+
+  // 2) 维度节：相关维度缺节补模板；已有节缺问题原文在标题行后补 `> <q>`
+  for (const d of RISK_DIMENSIONS) {
+    const hIdx = findDimensionSectionIndex(lines, d, anchorSections)
+    const spec = secSpec(d.key)
+    const qs = (spec && Array.isArray(spec.lines)) ? spec.lines : []
+    if (hIdx === -1) {
+      if (!Array.isArray(effectiveRelevant) || !effectiveRelevant.includes(d.key)) continue
+      appendBlock([`## ${(spec && spec.heading) || d.heading}`, ...qs.map((q) => `> ${q}`), ''])
+      inserted.push(`dimension-section:${d.key}`)
+      continue
+    }
+    if (qs.length > 0) {
+      const end = sectionEnd(hIdx)
+      const body = lines.slice(hIdx + 1, end)
+      const hasAny = qs.some((q) => body.some((l) => l.trim() === q || l.trim().includes(q)))
+      if (!hasAny) {
+        lines.splice(hIdx + 1, 0, ...qs.map((q) => `> ${q}`))
+        inserted.push(`questions:${d.key}`)
+      }
+    }
+  }
+
+  // 3) 文件变更清单节（缺节补标题与表头；已有节不重写其行）
+  if (!lines.some((l) => new RegExp(`^##\\s+${V3_FILELIST_HEADING}`).test(l.trim()))) {
+    appendBlock([`## ${V3_FILELIST_HEADING}`, '', '| 操作 | 文件路径 | 说明 |', '|---|---|---|', ''])
+    inserted.push(`section:${V3_FILELIST_HEADING}`)
+  }
+
+  const changed = inserted.length > 0
+  const text = changed ? lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n*$/, '\n') : orig
+  return { changed, inserted, text }
 }
 
 export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair = true }) {

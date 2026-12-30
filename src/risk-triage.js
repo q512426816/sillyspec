@@ -24,6 +24,12 @@ function dimByLabel(label) {
   return null
 }
 
+/** 标签 → 维度 key（别名等价识别单源；章节标题如「边界与并发」「接口契约（含契约草案）」同样适用）。 */
+export function dimensionKeyOfLabel(label) {
+  const d = dimByLabel(label)
+  return d ? d.key : null
+}
+
 function splitTableRow(line) {
   const t = String(line || '').trim()
   if (!t.startsWith('|')) return null
@@ -71,7 +77,14 @@ export function parseRiskTriage(designText) {
   }
   const seen = new Map()
   for (const r of tableRows) {
-    if (seen.has(r.dim.key)) { invalid.push(`维度重复：${r.dim.heading}`); continue }
+    if (seen.has(r.dim.key)) {
+      const prev = seen.get(r.dim.key)
+      // 2026-12-30 FR-04：同值重复行容错（整行取值一致＝复制粘贴噪声，按一行算）；
+      // 取值不一致的重复仍判无效（矛盾判断不得静默取首行）。
+      if (prev.rel.trim() === r.rel.trim() && prev.basis.trim() === r.basis.trim()) continue
+      invalid.push(`维度重复：${r.dim.heading}`)
+      continue
+    }
     seen.set(r.dim.key, r)
     const relRaw = r.rel.trim()
     let relevant = null
@@ -99,4 +112,4 @@ export function computeEffectiveRelevant({ triage, supplemented = [] } = {}) {
   return RISK_DIMENSIONS.map((d) => d.key).filter((k) => rel.has(k))
 }
 
-export default { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant }
+export default { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant, dimensionKeyOfLabel }
