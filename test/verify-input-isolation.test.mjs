@@ -420,3 +420,44 @@ test('own 文件本地依赖闭包：依赖在任何来源都无法解析 → fa
     rmSync(repo.root, { recursive: true, force: true })
   }
 })
+
+test('own 提交最终态重建：own 与并行会话交错改同文件（上下文依赖他侧中间提交）不再 apply 冲突归 D', () => {
+  const repo = makeRepo({
+    'package.json': JSON.stringify({ type: 'module' }),
+    'src/flow.js': 'import { a } from \'./a.js\'\nexport const flow = 1\n',
+    'src/a.js': 'export const a = 1\n',
+    'src/own-only.js': 'export const ownOnly = 1\n',
+  })
+  try {
+    // own O1：改 flow.js + 新增 own-only
+    write(repo.root, 'src/flow.js', "import { a } from './a.js'\nexport const flow = 2\nexport const ownOne = 1\n")
+    write(repo.root, 'src/own-only.js', 'export const ownOnly = 2\n')
+    write(repo.root, 'src/gone.js', 'delete later\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: own O1 (chg-interleave task-01)'])
+    // 并行会话 F1：同文件 flow.js 中间改动（构成 O2 diff 上下文依赖）+ 新增他侧模块
+    write(repo.root, 'src/flow.js', "import { a } from './a.js'\nimport { b } from './b.js'\nexport const flow = 3\nexport const ownOne = 1\n")
+    write(repo.root, 'src/b.js', 'export const b = 1\n')
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['commit', '-q', '-m', 'feat: foreign F1 (other-change task-01)'])
+    // own O2：改 flow.js（diff 上下文含 F1 的 import b 行，逐提交 apply 到只含 O1 的快照必冲突）；删除 gone.js
+    write(repo.root, 'src/flow.js', "import { a } from './a.js'\nimport { b } from './b.js'\nexport const flow = 4\nexport const ownOne = 1\n")
+    git(repo.root, ['add', '-A'])
+    git(repo.root, ['rm', '-q', 'src/gone.js'])
+    git(repo.root, ['commit', '-q', '-m', 'fix: own O2 (chg-interleave task-02)'])
+    const vi = createVerificationInput({
+      cwd: repo.root, baselineCommit: repo.base, files: ['src/flow.js', 'src/own-only.js', 'src/gone.js'],
+      changeName: 'chg-interleave',
+    })
+    try {
+      assert.equal(vi.ok, true, `交错 own 提交不应 apply 冲突归 D：${JSON.stringify(vi.reasons || vi)}`)
+      const flow = readFileSync(join(vi.snapshotRoot, 'src/flow.js'), 'utf8')
+      assert.match(flow, /flow = 4/, 'own 最终提交版本物化')
+      assert.match(flow, /import \{ b \} from '\.\/b\.js'/, 'own 最终提交树含其前置依赖行')
+      assert.match(readFileSync(join(vi.snapshotRoot, 'src/own-only.js'), 'utf8'), /ownOnly = 2/, '较早 own 提交触及的文件保留最终态')
+      assert.equal(existsSync(join(vi.snapshotRoot, 'src/gone.js')), false, 'own 删除文件不在快照')
+    } finally { vi.cleanup && vi.cleanup() }
+  } finally {
+    rmSync(repo.root, { recursive: true, force: true })
+  }
+})

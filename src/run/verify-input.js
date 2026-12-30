@@ -568,7 +568,11 @@ export function createVerificationInput({
     const unseparableFiles = []
     const touchedSet = new Set()
     if (ownCommits.length > 0) {
-      // own 提交补丁按提交序 apply 到可信基线（干净 own 交付，不夹带并行会话未提交脏 hunk）
+      // own 提交最终态重建（P0-4 返修：共享 main 交错提交下 own 提交的 diff 上下文可能依赖中间他侧
+      // 提交，逐提交 git apply 到快照必冲突被误归 D）：按文件记录最后一次触及它的 own 提交 sha，
+      // 直接 git show <sha>:<path> 物化该文件在 own 最终提交树中的完整版本（删除则从快照移除）；
+      // 不依赖逐提交 patch 上下文，也不把整棵树 reset 到某 own 提交（避免带入他侧提交内容）。
+      const lastOwnShaByFile = new Map()
       for (const sha of ownCommits) {
         const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
         // own 提交触及的文件全部进入快照（不以调用方 files 面再收窄——声明面遗漏/他侧竞争
@@ -577,22 +581,23 @@ export function createVerificationInput({
           && !x.startsWith('.sillyspec/.runtime/') && !x.startsWith('.sillyspec/quicklog/')
           && x !== '.sillyspec/local.yaml' && x !== '.sillyspec/.sillyspec-platform.json') : []
         if (touched.length === 0) continue
-        for (const f of touched) touchedSet.add(f)
-        const patchRes = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--binary', '--no-color', '--no-ext-diff', `${sha}^`, sha, '--', ...touched])
-        if (!patchRes.ok) return fail(`own 提交补丁生成失败（${sha.slice(0, 8)}）：${patchRes.err}`)
-        if (!patchRes.out || !patchRes.out.trim()) continue
-        const ap = spawnSync('git', ['apply', '--whitespace=nowarn', '-'], {
-          cwd: snapshotRoot, input: patchRes.out, encoding: 'utf8', timeout: 60000, windowsHide: true,
-        })
-        if (ap.status !== 0) {
-          // 2026-12-30-init-and-spec-experience-p1-3 兼容：共享 main 上 own 提交与并行会话提交交错时，
-          // own 提交的 diff 上下文可能依赖中间他侧提交（基线快照不含它们）→ 顺序 apply 必冲突。
-          // 退回「该提交树整体置位」：快照 reset --hard 到该 own 提交的完整树——内容自洽（含其依赖的
-          // 前置代码），且不含其后并行会话提交；后续 own 提交继续 apply，冲突则再次置位到其树。
-          const jump = spawnSync('git', ['reset', '--hard', '--quiet', sha], {
-            cwd: snapshotRoot, encoding: 'utf8', timeout: 60000, windowsHide: true,
-          })
-          if (jump.status !== 0) return fail(`own 提交补丁 apply 失败（${sha.slice(0, 8)}）：${String(ap.stderr || '').slice(0, 200)}`)
+        for (const f of touched) { touchedSet.add(f); lastOwnShaByFile.set(f, sha) }
+      }
+      for (const [f, sha] of lastOwnShaByFile) {
+        const dst = join(snapshotRoot, f)
+        try {
+          const inCommit = safeGit(cwd, ['cat-file', '-e', `${sha}:${f}`])
+          if (inCommit.ok) {
+            const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${sha}:${f}`], {
+              cwd, maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+            })
+            mkdirSync(dirname(dst), { recursive: true })
+            writeFileSync(dst, buf)
+          } else {
+            try { rmSync(dst, { force: true }) } catch { /* 删除同步失败忽略 */ }
+          }
+        } catch (e) {
+          return fail(`own 提交最终态物化失败（${sha.slice(0, 8)}:${f}）：${e && e.message ? e.message : e}`)
         }
       }
       // 未提交 own 面（FR-01 已提交 + 未提交）：own hunk 过滤后应用进快照；未由 own 提交触及的
