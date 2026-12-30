@@ -143,3 +143,9 @@ plan-adopt-waves.js adoptPlanWaves 加 mode 参：proposal 只读产拓扑布局
 - micro 分支内预检前移（`flow done` 的 micro ledger 分支 `runVerifyPlan` 之前）：`collectCloseoutPreflight({ ownership: 顶部快照, anchor: null })` 零写盘——范围内 dirty 缺口阻断 exit 1（文案与既有预检块同步）优先于越界升档；`micro-out-of-scope` finding（`freeze.files` 中不匹配 scope 者）→ 渲染层 `escalateToV3`（升档写盘唯一入口，闭包 `escalateMicroOutOfScope`；出路仅「升档不可逆，范围修正在 v3 design 清单」）；通过置 `_microPreflightPassed` 使既有预检块对 micro 整块跳过；ledger 已 done 续跑走既有预检块（该块 `micro-out-of-scope` 同渲染）。
 - 归属快照复用与四分量签名（`ownershipSnapshotSig({ cwd, specBase, ownership })`，`src/flow-preflight.js`；null/legacyFallback → null）：`head`=实时 `rev-parse HEAD`、`statusSha`=status -z 全量条目、`contentSha`=交付 dirty 文件（剔 `.sillyspec/**`）worktree 字节 + `ls-files -s -z` index blob、`claimsSig`=`.runtime/state` 下 write-claims/claims/cli-claims 文件 name:size:mtime。预检（micro 分支内或既有预检块）复用顶部快照（`collectCloseoutPreflight` 新增 `ownership` 入参，undefined 自解析 / 显式 null 或快照直接复用）并记录 `_preflightSig`；patch 冻结块入口（首次冻结与漂移重冻结）重算比对——一致复用（同次收口恰 1 次归属解析）、任一漂移重解析 1 次留痕并供 `acceptedGapCovers` 用新锚点、无签名/签名不可得保守重解析留痕（防御分支，D-016）；patch 已 done 幂等跳过不重解析。
 - 执行期事实（D-014/D-015/D-016）：hunk 归属门声明面并入 micro scope；glob-only 声明面维持既有 advisory 放行；验证后 HEAD 前进由既有归档守卫 meta_drift 保守阻断（非归档），patch 已 done 续跑新增 own 提交先踏 ledger 证据 meta_drift 失效重跑、预检重记签名。
+
+
+## handoff 评审恢复三形态检测（2026-12-30-master-status-consistency）
+
+- `src/handoff.js`：`detectReviewPending({specRoot, changeName, currentStage, stageData})` 只查当前变更当前 stage 的 marker 登记（不全量扫全局 stage-reviews）；已消费（阶段 completed 或评审步骤 completed）/无登记 → null。三形态：A 登记在场 review.json 缺失 / B review.json 在场但 verdict 未落（含 register-stage-review 骨架占位：双 cannot_verify + reviewerNotes 骨架标记 → MUST 归 B 不误判 C）/ C verdict 已落（含 fail）但评审步未 --done 消费。
+- `buildHandoff` 返回增量 `reviewPending: { form, runId, verdict? } | null`（--json 字段名 `reviewPending`，verdict 仅形态 C）；文本输出对应恢复命令（A/B）或「评审结论已出待消费」+ 按 verdict 分叉指引（C，不提示重跑评审）。

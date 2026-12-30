@@ -104,3 +104,4 @@
 | 2026-12-19 | 2026-12-19-test-guidance-slimming | 测试引导减负与验证口径统一；动机：用户独立审计证实过度测试——近14天两仓新增测试占新增代码54%、… |
 | 2026-12-30 | 2026-12-30-fr-rot-summary-and-close-timing | FR 腐烂提醒读摘要与收口分段计时；2026-12-30 收口耗时实测：flow done 86s … |
 | 2026-12-30 | 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化 |
+| 2026-12-30 | 2026-12-30-master-status-consistency | brainstorm Grill 评审指引宿主能力四支分流：{REVIEW_HOST_GUIDANCE} 占位符 + 条件化 Grill 并行化（受管/无信号→同步等待，SILLYSPEC_BG_TASK_AWARE/宿主自识别→后台） |

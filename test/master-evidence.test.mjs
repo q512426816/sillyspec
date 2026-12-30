@@ -2237,7 +2237,10 @@ test('C-E26 Wave 9 next 目标归属/阶段推荐/nextCommand（D-017@v1）：�
       const r = NEXT.detectNextStep({ cwd: specBase, specDir: specBase })
       assert.equal(r.nextCommand, null)
       assert.ok(!new RegExp(`run brainstorm --change ${dirs[0]}`).test(r.next), r.next)
-      assert.ok(/受阻|归属|缺/.test((r.detailLines || []).join('\n')), JSON.stringify(r.detailLines))
+      // 2026-12-30-master-status-consistency（D-004@v1）：目录缺失 ∧ 无轮次记录的合法未启动形态不再判 blocked/problems，
+      // 明细展示 phase 文案「骨架未启动」，next 给主控协调 master start-child（仍保持 nextCommand=null 且不推荐 run brainstorm）
+      assert.ok(/骨架未启动/.test((r.detailLines || []).join('\n')), JSON.stringify(r.detailLines))
+      assert.ok(r.next.includes('master start-child'), r.next)
     } finally { rmSync(specBase, { recursive: true, force: true }) }
   }
   // ⑦ 归属异常 fail-closed（D-017@v1 审查 P1）：ownership 损坏 / 缺失（仍在父 active 清单）/ mixed_role 不得回落普通变更推荐

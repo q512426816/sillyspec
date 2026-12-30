@@ -493,3 +493,24 @@ test('r11 删除面共享口径（evaluateLiveness）：合法删除 files∩del
     } finally { cleanup(repo2) }
   } finally { cleanup(repo) }
 })
+
+
+test('2026-12-30 增量：phase/phaseReason/resumeCommand/dispatchable/resumable/phaseSummary additive；旧字段名保持', async () => {
+  const repo = initRepo('master-cli-status-inc-')
+  try {
+    const children = [{ id: 'c-a', dir: '2026-12-10-child-a' }, { id: 'c-b', dir: '2026-12-10-child-b' }]
+    writeParent(repo, { children })
+    writeChild(repo, PARENT, children[0])
+    writeChild(repo, PARENT, children[1])
+    await seedChildBrainstormCompleted(repo.specBase, children[1].dir)
+    const snap = await buildMasterSnapshot({ cwd: repo.cwd, specBase: repo.specBase })
+    for (const k of ['dispatchable', 'resumable', 'phaseSummary']) assert.ok(k in snap, `缺增量顶层字段 ${k}`)
+    for (const c of snap.children) {
+      for (const k of ['phase', 'phaseReason', 'resumeCommand']) assert.ok(k in c, `子包缺增量字段 ${k}`)
+      assert.ok(typeof c.phase === 'string')
+      // 旧字段原位保持
+      for (const k of ['lifecycle', 'delivered', 'codeAvailable', 'blockers']) assert.ok(k in c)
+    }
+    assert.equal(Object.values(snap.phaseSummary).reduce((a, b) => a + b, 0), snap.children.length)
+  } finally { cleanup(repo) }
+})

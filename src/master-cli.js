@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { git, gitQuiet, probeGit } from './git-helper.js'
 import { resolveSpecDir, assertSafeChangeName } from './run/shared.js'
 import { runMasterAdmission } from './run/gates.js'
-import { inspectMaster, isChildBrainstormIncomplete, childDeliveryTerminalGuard, validateJointRecord, ROUND_ID_RE } from './master-status.js'
+import { inspectMaster, isChildBrainstormIncomplete, childDeliveryTerminalGuard, validateJointRecord, ROUND_ID_RE, CHILD_PHASES, PHASE_LABELS, PHASE_BUCKETS, RESUMABLE_PHASES, childPhaseAction } from './master-status.js'
 import { dependencyAppliesToStage, resolveCanonicalProjectIdentity } from './delivery-canonical.js'
 import { readMaster, appendMasterHistoryEvent } from './master-manifest.js'
 import { withMainRepoLock } from './worktree-apply.js'
@@ -557,11 +557,15 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     const revKey = c.deliveryRoundId ? `${c.childId}|${c.deliveryRoundId}` : null
     const reverted = Boolean(revKey && revertedByChildRound.has(revKey))
     const revertedAt = reverted ? (revertedByChildRound.get(revKey) ?? null) : null
+    const resumeAction = childPhaseAction(c)
     children.push({
       id: c.childId,
       dir: c.dir,
       lane: c.lane,
       lifecycle,
+      phase: c.phase ?? null,
+      phaseReason: c.phaseReason ?? null,
+      resumeCommand: resumeAction ? resumeAction.display : null,
       stage: c.progress ? c.progress.currentStage : null,
       progress: c.progress ? { currentStage: c.progress.currentStage, stages: c.progress.stages } : null,
       delivered: Boolean(c.delivered),
@@ -575,6 +579,14 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
       dependsOn,
     })
   }
+
+  // 准入与建议分列（D-004@v1 / D-007@v1）：dispatchable=ready∩phase=skeleton_pending；resumable=phase∈RESUMABLE_PHASES；
+  // phaseSummary=10 态全量计数（机器面）。既有 ready/readyForExecute/codeAvailable 语义零变化。
+  const phaseById = new Map(children.map((c) => [c.id, c]))
+  const dispatchable = ready.filter((id) => phaseById.get(id)?.phase === 'skeleton_pending')
+  const resumable = children.filter((c) => RESUMABLE_PHASES.includes(c.phase)).map((c) => c.id)
+  const phaseSummary = {}
+  for (const p of CHILD_PHASES) phaseSummary[p] = children.filter((c) => c.phase === p).length
 
   // joint（只读 present / validity）：轮次失效（joint_round_* 全族）单独标 stale_round，其他原因保持原口径
   const jointRaw = summary.joint
@@ -608,6 +620,9 @@ export async function buildMasterSnapshot({ cwd, specBase, parentId = null } = {
     children,
     ready,
     readyForExecute,
+    dispatchable,
+    resumable,
+    phaseSummary,
     blocked,
     warnings: [...warnings],
     verificationIssues,
@@ -1546,8 +1561,18 @@ async function runStatusCommand(args, ctx) {
     return 0
   }
   console.log(`MASTER ${snapshot.parentId}（r${snapshot.revision}${snapshot.pendingRevision ? ` / pending r${snapshot.pendingRevision}` : ''}，digest ${String(snapshot.digest || '').slice(0, 8)}）`)
+  // Phase 2 文本分桶摘要 + 分列建议（主会话消费面；机器细节留 --json）——N 桶归并消费 PHASE_BUCKETS 常量单源
+  const bucketCounts = PHASE_BUCKETS.map((b) => ({ b, count: b.phases.reduce((n, p) => n + (snapshot.phaseSummary?.[p] ?? 0), 0) }))
+  const bucketLine = bucketCounts.filter(({ b, count }) => count > 0 || b.key === 'unknown').map(({ b, count }) => `${b.label} ${count}`).join(' · ')
+  console.log(`${snapshot.children.length} 子包 = ${bucketLine}`)
+  const resumableDisplay = (snapshot.resumable || []).map((id) => {
+    const c = snapshot.children.find((x) => x.id === id)
+    return c ? `${id}（${PHASE_LABELS[c.phase] || c.phase}）` : id
+  }).join('、')
+  console.log(`👉 可派发：${snapshot.dispatchable && snapshot.dispatchable.length ? snapshot.dispatchable.join('、') : '无'}    🔄 可续跑：${resumableDisplay || '无'}`)
   for (const c of snapshot.children) {
-    console.log(`  - ${c.id} ${c.dir} [${c.lifecycle}] ready=${snapshot.ready.includes(c.id)} readyForExecute=${snapshot.readyForExecute.includes(c.id)} codeAvailable=${c.codeAvailable}`)
+    const phaseText = c.phase === 'unknown' ? `状态不可核验（${c.phaseReason || 'unknown'}）` : (PHASE_LABELS[c.phase] || c.phase || '')
+    console.log(`  - ${c.id} ${c.dir} [${c.lifecycle}] ready=${snapshot.ready.includes(c.id)} readyForExecute=${snapshot.readyForExecute.includes(c.id)} codeAvailable=${c.codeAvailable} ${phaseText}`)
   }
   if (snapshot.warnings.length) console.log(`  warnings: ${snapshot.warnings.join(', ')}`)
   return 0

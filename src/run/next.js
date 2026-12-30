@@ -24,7 +24,7 @@
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { resolveSpecDir } from './shared.js'
-import { inspectMaster, checkAdmission, childFlowLaneAdmission, findActiveParentChildEntry, isManagedSkeletonScaffold } from '../master-status.js'
+import { inspectMaster, checkAdmission, childFlowLaneAdmission, findActiveParentChildEntry, isManagedSkeletonScaffold, PHASE_LABELS, PHASE_BUCKETS, PHASE_SUMMARY_GROUPS, childPhaseAction } from '../master-status.js'
 import { identifyManagedRelation } from '../master-manifest.js'
 import { openDatabase } from '../db-engine.js'
 // 轻量态相位单源（2026-12-24-agent-blackbox-contract task-02）：flow status 与本模块同一状态同一判定；
@@ -125,10 +125,17 @@ function classifyTarget(specBase, changesRoot, name) {
 function nextActionForChild(summary, child, specBase) {
   const dir = String(child.dir)
   if (child.delivered) return { delivered: true, dir }
+  const phase = child.phase ?? null
+  const phaseReason = child.phaseReason ?? null
+  // 未启动形态（目录缺失 ∧ 无轮次记录）problems 整体豁免（D-004@v1 三面一致）：
+  // 不再因目录缺失/缺归属判 blocked；唯一合法动作是主控协调 master start-child。
+  const dirMissingSkeleton = phase === 'skeleton_pending' && phaseReason === 'dir_missing'
   const problems = []
-  if (!child.activeExists) problems.push(child.archivedExists ? '活动目录缺失（仅归档目录在场）' : '目录缺失')
-  if (child.identityOk === false) problems.push(`归属身份冲突（${(child.identityConflicts || []).join('、') || 'identity'}）`)
-  if (child.ownershipIssue) problems.push(child.ownershipIssue)
+  if (!dirMissingSkeleton) {
+    if (!child.activeExists) problems.push(child.archivedExists ? '活动目录缺失（仅归档目录在场）' : '目录缺失')
+    if (child.identityOk === false) problems.push(`归属身份冲突（${(child.identityConflicts || []).join('、') || 'identity'}）`)
+    if (child.ownershipIssue) problems.push(child.ownershipIssue)
+  }
   let kind = 'run'
   let stage = null
   if (child.flowStatePresent) {
@@ -162,25 +169,19 @@ function nextActionForChild(summary, child, specBase) {
     admNext = `准入核验异常（${(e && e.message) || e}）——fail-closed，不推荐该子包`
   }
   const blocked = problems.length > 0 || blockReasons.length > 0
-  return { delivered: false, dir, kind, stage, problems, blockReasons, admNext, blocked }
+  return { delivered: false, dir, kind, stage, phase, phaseReason, problems, blockReasons, admNext, blocked }
 }
 
-/** 子包候选的命令与展示文案（展示文本携带中文解释，nextCommand.argv 为结构化参数）。 */
-function childActionCommand(dir, stage, kind) {
-  if (kind === 'flow') return { argv: ['flow', 'start', '--change', dir], display: `sillyspec flow start --change ${dir}` }
-  if (stage === 'plan') return { argv: ['run', 'plan', '--change', dir], display: `sillyspec run plan --change ${dir}` }
-  if (stage === 'execute') return { argv: ['run', 'execute', '--change', dir], display: `sillyspec run execute --change ${dir}` }
-  if (stage === 'archive') return { argv: ['run', 'archive', '--change', dir], display: `sillyspec run archive --change ${dir}` }
-  return { argv: ['run', 'brainstorm', '--change', dir], display: `sillyspec run brainstorm --change ${dir}` }
+/** 子包候选的命令与展示文案（按 phase 消费 childPhaseAction 单源；dir_missing/unknown/终态 → null）。 */
+function childActionCommand(child) {
+  return childPhaseAction(child)
 }
 
-function childStageLabel(stage, kind) {
-  if (kind === 'flow') return '轻量流程进行中'
-  if (stage === 'brainstorm') return '骨架/未完成，待 brainstorm'
-  if (stage === 'plan') return 'brainstorm 已完成，待 plan'
-  if (stage === 'execute') return '待 execute'
-  if (stage === 'archive') return 'execute 已完成，待补交付/归档'
-  return String(stage || '')
+/** 子包阶段文案：按 phase 出（PHASE_LABELS 单源；unknown 带 phaseReason）。 */
+function childStageLabel(phase, phaseReason) {
+  if (!phase) return ''
+  if (phase === 'unknown') return `状态不可核验（${phaseReason || 'unknown'}）`
+  return PHASE_LABELS[phase] || String(phase)
 }
 
 /** 受管目标结构化字段构造（P0-1/P0-2）：四类分离——推荐/允许动作/未满足前提/需主控协调。 */
@@ -198,7 +199,7 @@ function parentCoordinationFields({ name, requiredUndelivered = [], recommended 
   if (recommended) allowedActions.push(recommended)
   allowedActions.push(masterAction('parent-execute-coordination', `sillyspec run execute --change ${name}`, '父包协调期可显式进入 execute 执行协调任务并留痕；阶段收口须全部必需子包交付 + 父包 QA + 结构化联验报告', { allowed: true }))
   allowedActions.push(masterAction('start-child', 'sillyspec master start-child <child> --json', '子包派发前由主控核对授权边界并建树/建会话', { allowed: true, requiresMasterCoordination: true }))
-  const preconditions = requiredUndelivered.map((x) => masterPrecondition(`required_child_not_delivered:${x.child.dir}`, false, `必需子包 ${x.child.dir} 未有效交付（${childStageLabel(x.info.stage, x.info.kind)}）`))
+  const preconditions = requiredUndelivered.map((x) => masterPrecondition(`required_child_not_delivered:${x.child.dir}`, false, `必需子包 ${x.child.dir} 未有效交付（${childStageLabel(x.info.phase, x.info.phaseReason)}）`))
   if (jointReady) preconditions.push(masterPrecondition('all_required_children_delivered', true, '全部必需子包已交付'))
   else preconditions.push(masterPrecondition('parent_joint_acceptance', false, `父包联合验收未完成：需全部必需子包交付、父包 execute QA pass 与结构化联验报告（${admReason || '经 run execute --done 落盘 joint-acceptance.json'}）`))
   const masterCoordinationRequired = [
@@ -283,7 +284,7 @@ function inferParentChange(changeDir, name, specBase) {
       else if (others.length) body = `受阻（${others.join('；')}）`
       else body = '受阻'
     } else {
-      body = childStageLabel(info.stage, info.kind)
+      body = childStageLabel(info.phase, info.phaseReason)
     }
     lines.push(`- ${child.dir}（子包 ${child.childId}${child.required === false ? '，可选' : ''}）：${body}${ownerNoteOf(child.childId)}`)
   }
@@ -383,15 +384,46 @@ function inferParentChange(changeDir, name, specBase) {
       masterCoordinationRequired: [],
     }
   }
-  const total = requiredUndelivered.length
   const blockedCount = requiredUndelivered.filter((x) => x.info.blocked).length
-  const state = `${name}：MASTER 父包（active r${summary.active.revision}）待子包推进（${total} 个未启动${blockedCount > 0 ? `，${blockedCount} 个受阻` : ''}${optionalUndelivered.length ? `；可选 ${optionalUndelivered.length} 个未交付` : ''}）`
+  // 摘要计数按 PHASE_BUCKETS → PHASE_SUMMARY_GROUPS 分桶（常量单源；不再把未交付计数标注为「未启动」）
+  const bucketCounts = new Map(PHASE_BUCKETS.map((b) => [b.key, 0]))
+  for (const c of summary.children) {
+    const b = PHASE_BUCKETS.find((x) => x.phases.includes(c.phase))
+    if (b) bucketCounts.set(b.key, bucketCounts.get(b.key) + 1)
+  }
+  const bucketLine = PHASE_SUMMARY_GROUPS.map((g) => `${g.label} ${g.buckets.reduce((n, k) => n + (bucketCounts.get(k) || 0), 0)}`).join(' · ')
+  const state = `${name}：MASTER 父包（active r${summary.active.revision}）待子包推进（${bucketLine}${blockedCount > 0 ? `，${blockedCount} 个受阻` : ''}${optionalUndelivered.length ? `；可选 ${optionalUndelivered.length} 个未交付` : ''}）`
   if (free.length > 0) {
     // 可启动子包优先必需（required !== false），可选仅在无必需可启动时作候选（显式 --change <子包> 不受此限）
     const pick = free.find((x) => x.child.required !== false) || free[0]
     const { child, info } = pick
-    const cmd = childActionCommand(String(child.dir), info.stage, info.kind)
-    const suffix = info.stage === 'brainstorm'
+    if (info.phase === 'skeleton_pending' && info.phaseReason === 'dir_missing') {
+      // 未启动未派发形态：唯一合法入口是主控协调 master start-child（不推荐对不存在目录 run brainstorm）
+      return {
+        state,
+        next: `主控协调：sillyspec master start-child ${child.dir}（子包未派发，目录尚未创建；不推荐 run brainstorm）`,
+        evidence: [ev('master.json'), ...undelivered.map((x) => ev(`../${x.child.dir}`))],
+        nextCommand: null,
+        detailLines: lines,
+        ...parentCoordinationFields({
+          name,
+          requiredUndelivered,
+          recommended: masterAction('start-child', `sillyspec master start-child ${child.dir}`, `子包 ${child.dir} 未派发（dir_missing）——派发/建树/建会话由主控协调`, { requiresMasterCoordination: true }),
+        }),
+      }
+    }
+    const cmd = childActionCommand(child)
+    if (!cmd) {
+      return {
+        state,
+        next: `子包 ${child.dir} 状态：${childStageLabel(info.phase, info.phaseReason)}——无可执行推荐命令（先按 phaseReason 核验）`,
+        evidence: [ev('master.json'), ...undelivered.map((x) => ev(`../${x.child.dir}`))],
+        nextCommand: null,
+        detailLines: lines,
+        ...parentCoordinationFields({ name, requiredUndelivered, recommended: null }),
+      }
+    }
+    const suffix = info.phase === 'brainstorming'
       ? `（父包 plan 后先推进可启动子包，不自动进入父包 execute；受阻/缺件见 evidence）`
       : info.kind === 'flow'
         ? `（轻量子包恢复简报；干完跑 flow done 收口；不自动进入父包 execute）`
@@ -405,7 +437,7 @@ function inferParentChange(changeDir, name, specBase) {
       ...parentCoordinationFields({
         name,
         requiredUndelivered,
-        recommended: masterAction('dispatch-child', `sillyspec ${cmd.argv.join(' ')}`, `推荐先推进可启动子包 ${child.dir}（${info.stage || info.kind}）`),
+        recommended: masterAction('dispatch-child', `sillyspec ${cmd.argv.join(' ')}`, `推荐先推进可启动子包 ${child.dir}（${info.phase || info.stage}）`),
       }),
     }
   }
@@ -426,7 +458,7 @@ function inferParentChange(changeDir, name, specBase) {
         recommended: null,
       }),
       preconditions: [
-        ...requiredUndelivered.map((x) => masterPrecondition(`required_child_not_delivered:${x.child.dir}`, false, `必需子包 ${x.child.dir} 未有效交付（${childStageLabel(x.info.stage, x.info.kind)}）`)),
+        ...requiredUndelivered.map((x) => masterPrecondition(`required_child_not_delivered:${x.child.dir}`, false, `必需子包 ${x.child.dir} 未有效交付（${childStageLabel(x.info.phase, x.info.phaseReason)}）`)),
         masterPrecondition('parent_joint_acceptance', false, '父包联合验收未完成：需全部必需子包交付、父包 execute QA pass 与结构化联验报告'),
         ...(depOwners.length ? [masterPrecondition('upstream_delivery_pending', false, `等待上游有效交付：${upstreamDirs.join('、')}`)] : []),
       ],
@@ -519,7 +551,7 @@ function inferChildChange(specBase, dir, name) {
     for (const r of (info.blockReasons || []).filter((x) => !x.startsWith('dependency_unmet:'))) preconditions.push(masterPrecondition(String(r), false, info.admNext || String(r)))
     if (preconditions.length === 0) preconditions.push(masterPrecondition('child_admission', false, info.admNext || '准入未满足'))
     return {
-      state: `${name}：受管子包（${parentNote}，未交付）${childStageLabel(info.stage, info.kind)}`,
+      state: `${name}：受管子包（${parentNote}，未交付）${childStageLabel(info.phase, info.phaseReason)}`,
       next: `${why}${info.admNext ? `；${info.admNext}` : ''}`,
       evidence: [ev('master-ownership.json')],
       nextCommand: null,
@@ -530,9 +562,22 @@ function inferChildChange(specBase, dir, name) {
       masterCoordinationRequired: [masterCoord('start-child', `sillyspec master start-child ${name} --json`, '若尚未建树/建会话需由主控协调')],
     }
   }
-  const cmd = childActionCommand(name, info.stage, info.kind)
+  const cmd = childActionCommand(child)
+  if (!cmd) {
+    return {
+      state: `${name}：受管子包（${parentNote}，未交付）${childStageLabel(info.phase, info.phaseReason)}`,
+      next: `状态${childStageLabel(info.phase, info.phaseReason)}——无可执行推荐命令（先按 phaseReason 核验）`,
+      evidence: [ev('master-ownership.json')],
+      nextCommand: null,
+      applyBlockedReason: 'admission_blocked',
+      changeKind: 'master_child',
+      allowedActions: [],
+      preconditions: [masterPrecondition('child_phase_verifiable', false, `状态不可核验（${child.phaseReason || 'unknown'}）`)],
+      masterCoordinationRequired: [],
+    }
+  }
   return {
-    state: `${name}：受管子包（${parentNote}，未交付）${childStageLabel(info.stage, info.kind)}`,
+    state: `${name}：受管子包（${parentNote}，未交付）${childStageLabel(info.phase, info.phaseReason)}`,
     next: `${cmd.display}（${info.kind === 'flow' ? '轻量子包恢复简报；干完跑 flow done 收口' : `子包真实进度下一阶段：${info.stage}`}）`,
     evidence: [ev('master-ownership.json')],
     nextCommand: { argv: cmd.argv },

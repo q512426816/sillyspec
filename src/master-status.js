@@ -66,21 +66,158 @@ function readOwnershipFrom(dir) {
   return { exists: true, record: j, reason: null }
 }
 
+/**
+ * 进度库只读事实读取（四态，2026-12-30-master-status-consistency / D-004@v1）：
+ *   { status:'ok', changeStatus, currentStage, stages } | { status:'no_db' } | { status:'no_row' } | { status:'read_error', error }
+ * 四态让下游区分「库缺失 / 无行 / 读取异常 / 正常」——信息不可用不得默认判骨架。
+ * 模块内部函数（非导出），全仓两个内部调用点：inspectChild 与 childFlowLaneAdmission。
+ */
 function readProgressFacts(specBase, changeName) {
   const dbPath = join(specBase, '.runtime', 'sillyspec.db')
-  if (!existsSync(dbPath)) return null
+  if (!existsSync(dbPath)) return { status: 'no_db' }
   let db = null
   try {
     db = openDatabase(dbPath, { readOnly: true })
     const row = db.prepare('SELECT id, current_stage, status FROM changes WHERE name = ?').get(changeName)
-    if (!row) return null
+    if (!row) return { status: 'no_row' }
     const stages = db.prepare('SELECT stage, status, completed_at FROM stages WHERE change_id = ? ORDER BY id').all(row.id)
-    return { changeStatus: row.status, currentStage: row.current_stage, stages }
-  } catch {
-    return null
+    return { status: 'ok', changeStatus: row.status, currentStage: row.current_stage, stages }
+  } catch (e) {
+    return { status: 'read_error', error: String((e && e.message) || e) }
   } finally {
     try { if (db && typeof db.close === 'function') db.close() } catch { /* ignore */ }
   }
+}
+
+/** 10 态互斥 phase 枚举（流程轴）——与 lifecycle（交付/生命周期轴）正交；判定序见 classifyChildPhase。 */
+export const CHILD_PHASES = Object.freeze([
+  'archived', 'cancelled', 'delivered', 'skeleton_pending', 'unknown',
+  'flow_in_progress', 'brainstorming', 'planning', 'plan_completed', 'executing',
+])
+
+/** 续跑集合（已有流程应继续；依赖受阻不剔除——受阻在 blockers/preconditions 表达）。 */
+export const RESUMABLE_PHASES = Object.freeze(['brainstorming', 'planning', 'plan_completed', 'executing', 'flow_in_progress'])
+
+/** phase 文案单源（master-cli 文本渲染 / next childStageLabel / blockers 文案共用）。 */
+export const PHASE_LABELS = Object.freeze({
+  archived: '已归档',
+  cancelled: '已取消',
+  delivered: '已交付',
+  skeleton_pending: '骨架未启动',
+  unknown: '状态不可核验',
+  flow_in_progress: '轻量流程进行中',
+  brainstorming: 'brainstorm 进行中',
+  planning: 'plan 进行中',
+  plan_completed: 'plan 已完成，待执行',
+  executing: '执行中',
+})
+
+/** 文本渲染 N 桶归并单源（10 态全覆盖、桶和 = 子包总数）；master-cli 与 run/next 同 import，禁止各自硬编码映射。 */
+export const PHASE_BUCKETS = Object.freeze([
+  Object.freeze({ key: 'archived', label: '已归档', phases: Object.freeze(['archived']) }),
+  Object.freeze({ key: 'cancelled', label: '已取消', phases: Object.freeze(['cancelled']) }),
+  Object.freeze({ key: 'delivered', label: '已交付', phases: Object.freeze(['delivered']) }),
+  Object.freeze({ key: 'designing', label: '设计中', phases: Object.freeze(['brainstorming', 'planning']) }),
+  Object.freeze({ key: 'plan_completed', label: '计划完成', phases: Object.freeze(['plan_completed']) }),
+  Object.freeze({ key: 'executing', label: '执行中', phases: Object.freeze(['executing']) }),
+  Object.freeze({ key: 'flow_in_progress', label: '轻量进行中', phases: Object.freeze(['flow_in_progress']) }),
+  Object.freeze({ key: 'skeleton_pending', label: '未启动', phases: Object.freeze(['skeleton_pending']) }),
+  Object.freeze({ key: 'unknown', label: '不可核验', phases: Object.freeze(['unknown']) }),
+])
+
+/** next 摘要 4 桶归并（消费 PHASE_BUCKETS.key，与 PHASE_BUCKETS 同为单一源；不遗漏任何 bucket）。 */
+export const PHASE_SUMMARY_GROUPS = Object.freeze([
+  Object.freeze({ key: 'delivered', label: '已交付', buckets: Object.freeze(['delivered', 'archived', 'cancelled']) }),
+  Object.freeze({ key: 'in_progress', label: '进行中', buckets: Object.freeze(['designing', 'plan_completed', 'executing', 'flow_in_progress']) }),
+  Object.freeze({ key: 'skeleton_pending', label: '未启动', buckets: Object.freeze(['skeleton_pending']) }),
+  Object.freeze({ key: 'unknown', label: '不可核验', buckets: Object.freeze(['unknown']) }),
+])
+
+/** 未进入 lane（undecided）时的 blockers 文案：skeleton 保留原文案，其余按 phase 细分（展示面，不动准入判定）。 */
+function undecidedBlockerText(phaseInfo) {
+  const { phase, phaseReason } = phaseInfo || {}
+  if (!phase || phase === 'skeleton_pending') return '子包尚未进入轻量或完整流程（骨架未启动）'
+  if (phase === 'unknown') return `子包状态不可核验（${phaseReason || 'unknown'}），不可进入交付`
+  const word = { brainstorming: 'brainstorm', planning: 'plan', plan_completed: 'plan', executing: 'execute', flow_in_progress: '轻量流程' }[phase] || phase
+  return `子包 ${word} 未完成，不可进入交付（当前 ${PHASE_LABELS[phase] || phase}）`
+}
+
+/**
+ * 子包 phase 判定单源（纯函数，2026-12-30-master-status-consistency / D-004@v1）。
+ * 输入=inspectChild 已采集事实（或调用方按同形构造的纯对象）。输出互斥 10 态之一 + phaseReason。
+ * 判定序（从上到下，先中先停）：
+ *   1 archived     归档目录在场且活动目录不在场
+ *   2 cancelled    roundState === 'cancelled'
+ *   3 delivered    inspectChild 既有 delivered 事实（轮次签发≠集成，合入看 integrated[]）
+ *   5a crossRepo   crossRepo.available === false（跨仓 specBase 不可用，r14 fail-closed 同源）
+ *   4 skeleton_pending 早判：纯 CLI 骨架目录且无进度行（即使 no_db 也判未启动）→ scaffold_no_progress
+ *   5 unknown      活动目录在场且非纯骨架，但进度不可核验（no_db / read_error / no_row）→ 机器可读原因
+ *   6 flow_in_progress  flowStatePresent
+ *   7 brainstorming    brainstorm in-progress
+ *   8 planning         brainstorm completed 且 plan 未完成
+ *   10 executing       execute/archive in-progress 或 execute 已 completed（未交付）
+ *   9 plan_completed   plan completed 且 execute 未完成（也未开始）
+ *   11 skeleton_pending 进度行全 pending（all_pending）/ 目录缺失且无轮次记录（dir_missing）
+ * 未匹配的异常形态 fail-closed → unknown（unclassified）。
+ */
+export function classifyChildPhase(child) {
+  const c = child && typeof child === 'object' ? child : {}
+  const stages = c.progress && Array.isArray(c.progress.stages) ? c.progress.stages : []
+  const stageStatus = (name) => {
+    const row = stages.find((s) => s && s.stage === name)
+    return row && typeof row.status === 'string' ? row.status : null
+  }
+  const progressStatus = typeof c.progressStatus === 'string' ? c.progressStatus : (c.progress ? 'ok' : null)
+  // 1 已归档
+  if (c.archivedExists && !c.activeExists) return { phase: 'archived', phaseReason: null }
+  // 2 已取消
+  if (c.roundState === 'cancelled') return { phase: 'cancelled', phaseReason: null }
+  // 3 已交付（inspectChild 既有 delivered 事实）
+  if (c.delivered === true) return { phase: 'delivered', phaseReason: null }
+  // 5a 跨仓 specBase 不可用 → unknown（fail-closed，与 r14 同源）
+  if (c.crossRepo && c.crossRepo.available === false) return { phase: 'unknown', phaseReason: 'cross_repo_specbase_unavailable' }
+  // 4 早判 skeleton：纯 CLI 骨架目录且无进度行（即使 no_db 也判未启动）
+  if (c.scaffold === true && progressStatus !== 'ok' && progressStatus !== 'read_error') {
+    return { phase: 'skeleton_pending', phaseReason: 'scaffold_no_progress' }
+  }
+  // 5 unknown：活动目录在场且非纯骨架，但进度不可核验（机器可读原因）
+  if (c.activeExists) {
+    if (progressStatus === 'no_db') return { phase: 'unknown', phaseReason: 'progress_db_missing' }
+    if (progressStatus === 'read_error') {
+      const err = c.progressError ? String(c.progressError).replace(/\s+/g, ' ').slice(0, 120) : 'unknown'
+      return { phase: 'unknown', phaseReason: `read_error:${err}` }
+    }
+    if (progressStatus === 'no_row') return { phase: 'unknown', phaseReason: 'unregistered' }
+  }
+  // 6 轻量进行中
+  if (c.flowStatePresent) return { phase: 'flow_in_progress', phaseReason: null }
+  // 7 brainstorm 进行中
+  const bs = stageStatus('brainstorm')
+  const pl = stageStatus('plan')
+  const ex = stageStatus('execute')
+  const ar = stageStatus('archive')
+  if (bs === 'in-progress') return { phase: 'brainstorming', phaseReason: null }
+  // 8 plan 进行中（brainstorm completed 且 plan 未完成）
+  if (bs === 'completed' && pl !== 'completed') return { phase: 'planning', phaseReason: null }
+  // 10 执行中（execute/archive in-progress，或 execute 已 completed 未交付）
+  if (bs === 'completed' && pl === 'completed' && (ex === 'in-progress' || ex === 'completed' || ar === 'in-progress' || ar === 'completed')) {
+    return { phase: 'executing', phaseReason: null }
+  }
+  // 9 plan 已完成，待执行
+  if (bs === 'completed' && pl === 'completed') return { phase: 'plan_completed', phaseReason: null }
+  // 11 初始化未开跑（进度行全 pending）
+  if (progressStatus === 'ok') {
+    const allPending = stages.length === 0 || stages.every((s) => !s || s.status === 'pending' || s.status == null)
+    if (allPending) return { phase: 'skeleton_pending', phaseReason: c.scaffold === true ? 'scaffold_no_progress' : 'all_pending' }
+  }
+  // 11 目录缺失（未派发）
+  if (!c.activeExists && !c.archivedExists) {
+    const hasRoundRecord = Boolean(c.roundState) || Boolean(c.deliveryRoundId)
+    if (!hasRoundRecord) return { phase: 'skeleton_pending', phaseReason: 'dir_missing' }
+    return { phase: 'unknown', phaseReason: 'unregistered' }
+  }
+  // 兜底：异常形态 fail-closed 显式 unknown
+  return { phase: 'unknown', phaseReason: 'unclassified' }
 }
 
 function readTasksFacts(dir) {
@@ -282,6 +419,26 @@ function lighterSubstepsAllDone(flowState) {
 export const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r01-… 与 roundSeq 数值化后撞车）
 
 /**
+ * phase×形态 感知的续跑/协调命令单源（2026-12-30-master-status-consistency / D-004@v1）：
+ * master-cli 的 resumeCommand 与 next 子包推荐命令同源消费。dir_missing（未派发）/unknown/终态 → null。
+ */
+export function childPhaseAction(child) {
+  const dir = child && child.dir ? String(child.dir) : ''
+  const phase = child && child.phase ? String(child.phase) : ''
+  if (!dir || !phase) return null
+  const run = (stage) => ({ argv: ['run', stage, '--change', dir], display: `sillyspec run ${stage} --change ${dir}` })
+  if (phase === 'brainstorming') return run('brainstorm')
+  if (phase === 'planning') return run('plan')
+  if (phase === 'plan_completed' || phase === 'executing') return run('execute')
+  if (phase === 'flow_in_progress') return { argv: ['flow', 'start', '--change', dir], display: `sillyspec flow start --change ${dir}` }
+  if (phase === 'skeleton_pending') {
+    if (child.phaseReason === 'dir_missing') return null
+    return run('brainstorm')
+  }
+  return null
+}
+
+/**
  * 子包归属身份独立核验（task-10 / D-010@v1，纯同步只读）：ownership 不自证——以当前规范化项目身份、
  * 父包 active 清单条目（id/dir）与目录位置为独立依据逐字段比对；活动与归档目录并存不拼接证据。
  * @returns {{ ok: boolean, conflicts: string[] }}
@@ -289,6 +446,13 @@ export const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r
 export function verifyChildOwnershipIdentity(specBase, child, own, { project = null, parentId = null, active = null, activeExists = false, archivedExists = false } = {}) {
   const conflicts = []
   const dir = String(child?.dir ?? '')
+  // 未启动形态身份豁免（2026-12-30-master-status-consistency）：目录缺失 ∧ 无轮次记录时，
+  // identity_conflict:dir_missing 与 identity_conflict:ownership_unavailable 是同一事实的重复噪声
+  // （无目录即无归属文件），一并不再推送、返回 ok:true。有轮次记录而目录缺失仍保留双冲突码（fail-closed）；
+  // 该形态交付类门禁仍被 isChildBrainstormIncomplete 骨架门恒拦（brainstorm 无 completed），不会误放行。
+  const rec0 = own && own.record ? own.record : null
+  const hasRoundRecord = rec0 ? (Boolean(rec0.roundState) || Boolean(rec0.deliveryRoundId)) : false
+  if (!activeExists && !archivedExists && !hasRoundRecord) return { ok: true, conflicts: [] }
   // 目录位置判定独立于归属文件是否可读（活动/归档并存、目录缺失都要如实列出，不被归属缺位掩盖）
   if (activeExists && archivedExists) conflicts.push('identity_conflict:dir_duplicated')
   if (!activeExists && !archivedExists) conflicts.push('identity_conflict:dir_missing')
@@ -394,7 +558,9 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
   // 活动与归档目录并存 → 不拼接证据（task-10 / D-010@v1）：证据只取活动目录，缺件即冲突，不回落归档目录
   const baseDir = activeExists ? activeDir : (archivedExists ? archivedDir : null)
   const flowState = baseDir ? readFlowState(baseDir) : null
-  const progress = readProgressFacts(effectiveSpecBase, dir)
+  const progressFact = readProgressFacts(effectiveSpecBase, dir)
+  const progress = progressFact.status === 'ok' ? progressFact : null
+  const scaffoldPresent = baseDir ? isManagedSkeletonScaffold(baseDir) : false
   const tasks = readTasksFacts(baseDir)
   // ownership 读父 specBase 子包目录（跨仓时父骨架持 master-ownership.json；非跨仓 ownBaseDir=baseDir 原样）
   let ownBaseDir = baseDir
@@ -465,7 +631,8 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     delivered = Boolean(identity.ok && rState === 'delivered' && deliveryRoundId && executeCompleted && qaReview?.pass)
       || Boolean(crossRepoDeliverable && executeCompleted && qaReview?.pass)
   } else {
-    blockers.push('子包尚未进入轻量或完整流程（骨架未启动）')
+    // phase 未定前的占位文案：classifyChildPhase 计算后按 phase 细分替换（skeleton 保留原文案）
+    blockers.push('__undecided_placeholder__')
   }
   const evidenceRefs = []
   const addEv = (abs) => {
@@ -481,8 +648,21 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     for (const f of ['plan.md', 'design.md', 'requirements.md', 'tasks.md']) addEv(join(d, f))
     if (qaReview) addEv(qaReview.path)
   }
+  // phase 判定单源（D-004@v1）：三面（master status / next / handoff）同源消费
+  const phaseInfo = classifyChildPhase({
+    activeExists, archivedExists,
+    roundState: rState, deliveryRoundId,
+    delivered, flowStatePresent: Boolean(flowState),
+    progress, progressStatus: progressFact.status, progressError: progressFact.error ?? null,
+    scaffold: scaffoldPresent, crossRepo,
+  })
+  if (lane === 'undecided') {
+    const idx = blockers.indexOf('__undecided_placeholder__')
+    if (idx >= 0) blockers[idx] = undecidedBlockerText(phaseInfo)
+  }
   return {
     childId, dir, required: child.required !== false,
+    phase: phaseInfo.phase, phaseReason: phaseInfo.phaseReason,
     responsibility: child.responsibility ?? null, acceptanceRefs: Array.isArray(child.acceptanceRefs) ? child.acceptanceRefs : [],
     activeDir, archivedDir, baseDir, activeExists, archivedExists,
     lane, laneReason, path: lane === 'full' ? 'run' : (flowState ? 'flow' : null),
@@ -1587,7 +1767,8 @@ export function childFlowLaneAdmission(specBase, changeName, { cwd = null } = {}
   if (!inActive) return { managed: true, allowed: false, reasons: [`child_not_in_active:${changeName}`], next: `子包「${changeName}」未列入父包 ${own.record.parentId} 的 active 清单（或父包未发布）——未正式发布骨架不得启动/收编，请回父包完成门处理`, ...base }
   const delivered = own.record.roundState === 'delivered' && Boolean(own.record.deliveryRoundId)
   const cancelled = own.record.roundState === 'cancelled'
-  const progress = readProgressFacts(specBase, changeName)
+  const progressFact = readProgressFacts(specBase, changeName)
+  const progress = progressFact.status === 'ok' ? progressFact : null
   const runPathCompleted = Boolean(progress && Array.isArray(progress.stages) && progress.stages.some((s) => s.stage === 'execute' && s.status === 'completed'))
   const reasons = []
   if (cancelled) reasons.push('child_cancelled_lane_frozen')

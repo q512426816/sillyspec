@@ -1696,7 +1696,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   if (['brainstorm', 'plan', 'execute'].includes(stageName) && promptText.includes('{REVIEW_TIER}')) {
     try {
       const { classifyReviewTier } = await import('../review-tier.js')
-      const { generateStageReviewRunId, renderReviewJsonContract, stageReviewMarkerPath, readReviewChannelPriority, getLatestStageReviewRunId, collectSameStagePriorReview, renderPriorRoundFindingsMd } = await import('../stage-review.js')
+      const { generateStageReviewRunId, renderReviewJsonContract, stageReviewMarkerPath, readReviewChannelPriority, getLatestStageReviewRunId, collectSameStagePriorReview, renderPriorRoundFindingsMd, renderReviewHostGuidance } = await import('../stage-review.js')
       const tierSpecBase = resolvePromptSpecBase(platformOpts, cwd)
       const tierChangeDir = changeName ? join(tierSpecBase, 'changes', changeName) : null
       const designPath = tierChangeDir ? join(tierChangeDir, 'design.md') : null
@@ -1805,6 +1805,8 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       substituteRaw('{REVIEW_JSON_CONTRACT}', reviewContractMd)
       substituteRaw('{PRIOR_REVIEW_FACTS}', priorFactsMd)
       substituteRaw('{REVIEW_MATERIALS}', reviewMaterialsMd) // 三阶段材料包槽（CLI 组装注入，Gap 1 收口——此前恒空串靠主代理手组，机械保证断一半；主代理点名半边由模板补位指引接手）
+      // 宿主能力四支分流（D-009@v2）：仅模板含槽时注入（brainstorm 评审步）——受管/无信号→同步等待；能力声明/宿主自识别→后台
+      if (promptText.includes('{REVIEW_HOST_GUIDANCE}')) substituteRaw('{REVIEW_HOST_GUIDANCE}', renderReviewHostGuidance(process.env))
     } catch (e) {
       // 降级 self，避免 prompt 残留占位符（降级值同样收编进 dynSegments——附录如实呈现降级态）
       substituteRaw('{REVIEW_TIER}', 'self')
@@ -1813,6 +1815,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       substituteRaw('{REVIEW_JSON_CONTRACT}', '(review 契约注入失败,按 schemaVersion=1 + reviewType + verdicts∈pass/fail/cannot_verify + reviewedFiles + docHash=主文档 sha256 产出)')
       substituteRaw('{PRIOR_REVIEW_FACTS}', '')
       substituteRaw('{REVIEW_MATERIALS}', '') // 降级分支同步 join（plan 审查提示：防占位符字面量残留）
+      if (promptText.includes('{REVIEW_HOST_GUIDANCE}')) substituteRaw('{REVIEW_HOST_GUIDANCE}', '### 宿主能力判定：降级 → **缺省同步等待**（fail-safe）\n独立评审 MUST 同步等待回传（禁止 run_in_background）。')
     }
   }
 

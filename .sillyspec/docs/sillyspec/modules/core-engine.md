@@ -275,3 +275,12 @@ detectWorktreeHealth（复用 WorktreeManager.doctor 薄适配 + sillyspec/* 残
 - 兼容：旧格式 commit log（无 `%x1e`/正文）行为不变；review 写入签名与 schema 不变。
 - 测试锚：test/commit-attribution-split.test.mjs「正文 footer 的变更名/task token 参与归属」「正文 footer 归属贯通 filterCommittedFace」；test/review-write.test.mjs 用例 6/7；test/flowdone-disposition-drift.test.mjs 夹具剥离 `GIT_AUTHOR_*` 环境。
 
+
+## MASTER 状态一致性（2026-12-30-master-status-consistency）
+
+- `src/master-status.js` 新增导出：`classifyChildPhase(child)` 10 态互斥 phase 判定单源（archived / cancelled / delivered / skeleton_pending / unknown / flow_in_progress / brainstorming / planning / plan_completed / executing）+ `phaseReason`（unknown 机器可读原因 progress_db_missing / unregistered / read_error:<摘要> / cross_repo_specbase_unavailable；skeleton_pending 形态 scaffold_no_progress / dir_missing / all_pending）；常量单源 `CHILD_PHASES` / `RESUMABLE_PHASES` / `PHASE_LABELS` / `PHASE_BUCKETS` / `PHASE_SUMMARY_GROUPS`；`childPhaseAction(child)` phase×形态 感知续跑命令（dir_missing/unknown/终态 → null）。
+- `readProgressFacts` 四态化（`{status:'ok'|'no_db'|'no_row'|'read_error'}`；模块内部函数，两个内部调用点 inspectChild / childFlowLaneAdmission）——信息不可用显式 unknown，不再默认判骨架。
+- `verifyChildOwnershipIdentity` 未启动形态身份双码豁免：目录缺失 ∧ 无轮次记录 → ok:true/conflicts:[]（dir_missing + ownership_unavailable 一并不再推送）；有轮次记录仍保留双冲突码 fail-closed；交付类门禁仍被 `isChildBrainstormIncomplete` 骨架门恒拦（不放行）。
+- `inspectChild` 返回值追加 `phase`/`phaseReason`；lane=undecided 分支 blockers 文案按 phase 细分（展示面，不改准入判定）。
+- `src/master-cli.js`：`master status --json` 增量 `children[].phase/phaseReason/resumeCommand` + 顶层 `dispatchable`（ready ∩ skeleton_pending）/ `resumable`（phase ∈ RESUMABLE_PHASES）/ `phaseSummary`（10 态全量计数）；文本渲染新增分桶摘要行 + 可派发/可续跑分列 + 子包行尾 phase 文案。既有 lifecycle/ready/readyForExecute/codeAvailable 字段零变化。
+- 测试锚：`test/master-status-consistency.test.mjs`（矩阵十项）+ `test/master-cli-status.test.mjs` 增量断言。

@@ -46,6 +46,39 @@ const REVIEW_CHANNELS = ['agent-tool', 'platform', 'host-mcp', 'self']
 /** 缺省序 = 现状行为（agent-tool 打头），未配置用户零行为变化。 */
 export const DEFAULT_REVIEW_CHANNEL_PRIORITY = ['agent-tool', 'platform', 'host-mcp', 'self']
 
+// ── 评审指引宿主能力判定（2026-12-30-master-status-consistency / D-009@v2）───────────────────
+// 判定按能力四支（优先序从高到低）：
+//   ① SILLYSPEC_MANAGED_CHILD=1（受管会话，daemon 对 mission_worker 全集注入）→ 恒同步
+//   ② SILLYSPEC_BG_TASK_AWARE=1（daemon 按 hasLiveBackgroundTasks 门面真值探测注入）→ 可用后台
+//   ③ 宿主自识别：CLAUDECODE / CLAUDE_CODE_ENTRYPOINT 环境标志在场（先例 agent-session-log.js:222）→ 本机交互宿主→保留后台能力
+//   ④ 无信号 → 缺省同步等待（fail-safe）
+export function resolveReviewHostMode(env = process.env) {
+  const e = env || {}
+  if (String(e.SILLYSPEC_MANAGED_CHILD || '') === '1') return 'managed_child'
+  if (String(e.SILLYSPEC_BG_TASK_AWARE || '') === '1') return 'bg_task_aware'
+  if (e.CLAUDECODE || e.CLAUDE_CODE_ENTRYPOINT) return 'local_interactive'
+  return 'unknown'
+}
+
+/** 评审指引宿主能力段（注入 {REVIEW_HOST_GUIDANCE}）。返回 markdown 文本，四支各一段。 */
+export function renderReviewHostGuidance(env = process.env) {
+  const mode = resolveReviewHostMode(env)
+  if (mode === 'managed_child') {
+    return '### 宿主能力判定：受管会话 → **必须同步等待**\n' +
+      '本会话为受管会话（SILLYSPEC_MANAGED_CHILD=1）：独立评审 MUST 同步运行——派发审查子代理时**禁止 run_in_background**，本轮内等评审结果回传后再继续/收口；**会话结束≠阶段完成**（未等回传即结束会丢失评审结果）。'
+  }
+  if (mode === 'bg_task_aware') {
+    return '### 宿主能力判定：宿主具备后台任务感知能力 → 可用后台\n' +
+      '宿主声明具备后台任务感知能力（SILLYSPEC_BG_TASK_AWARE=1，平台门面真值探测）：可沿用既有并行评审（run_in_background: true），前提=宿主会在评审子代理回传时唤醒会话（见下方 Grill 并行化）。'
+  }
+  if (mode === 'local_interactive') {
+    return '### 宿主能力判定：本机交互宿主 → 保留既有后台评审能力\n' +
+      '本机交互宿主（CLAUDECODE / CLAUDE_CODE_ENTRYPOINT 环境标志在场）：保留既有后台评审能力（run_in_background: true 并行派发，见下方 Grill 并行化），须在本轮结束前回收评审结果。'
+  }
+  return '### 宿主能力判定：无后台能力信号 → **缺省同步等待**（fail-safe）\n' +
+    '未检测到后台任务感知能力声明（无 SILLYSPEC_MANAGED_CHILD=1 / SILLYSPEC_BG_TASK_AWARE=1）：独立评审 MUST 缺省按同步等待执行——派发审查子代理时**禁止 run_in_background**，本轮内等评审结果回传后再继续/收口；**会话结束≠阶段完成**。宿主确有能力时可声明 SILLYSPEC_BG_TASK_AWARE=1 走后台分支。'
+}
+
 /**
  * 读 local.yaml `review_dispatch.channel_priority`（best-effort 绝不抛）。
  * 语义规则：未知通道名过滤（warn 一次）；`self` 永远隐式垫底（防「全配置但全不可用 → 无路可走」）；
