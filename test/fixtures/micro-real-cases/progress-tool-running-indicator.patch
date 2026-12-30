@@ -1,0 +1,682 @@
+diff --git a/.sillyspec/docs/frontend/modules/components-daemon.md b/.sillyspec/docs/frontend/modules/components-daemon.md
+index 5b44eeddf..4ebab2595 100644
+--- a/.sillyspec/docs/frontend/modules/components-daemon.md
++++ b/.sillyspec/docs/frontend/modules/components-daemon.md
+@@ -209 +209,7 @@ runtime-session-helpers 纯函数）。2026-07-11-unify-runtime-session-dialog 
+-  `isToolResultDenied` / `statusFromToolUseRaw`（→ ok|deny|running）/
++  `isToolResultDenied`（2026-12-30-progress-tool-running-indicator 收紧：保守强信号——
++  `<tool_use_error>` 前缀 / Exit code 尾标取最后一个非零 / 行首错误前缀 / Runtime Policy
++  拒绝；正文含「失败」「拒绝」等词不再误判 ✗；trajectory 同源）/
++  `statusFromToolUseRaw`（→ ok|deny|running；2026-12-30-progress-tool-running-indicator
++  语义修正：tool_call 的 `success:true` 只是「已放行」，起始态恒 running，完成态唯一
++  权威是后续 `[TOOL_RESULT]` 配对翻 ok/deny；历史批量 `logsToSegments` 收尾对未配对
++  running 段按 success 兜底 ok——`finalizeUnpairedToolStatus`，防已结束会话假转圈）/
+@@ -210,0 +217,3 @@ runtime-session-helpers 纯函数）。2026-07-11-unify-runtime-session-dialog 
++- `tool-card-primitives.tsx`：工具卡共用小件（`StatusPill` / `FieldGrid` / `badgeToneOf`
++  / `RunningSpinner` 运行中转圈 / `RunningElapsed` 运行中已等待时长走秒——2026-12-30-progress-tool-running-indicator；
++  ToolRowView / SillySpec CLI 卡 / MCP 卡共用）。
+@@ -217 +226,3 @@ runtime-session-helpers 纯函数）。2026-07-11-unify-runtime-session-dialog 
+-  工具输出）/ `InteractiveSessionChatSection` / `SessionHistoryView`
++  工具输出）/ `reviveUnpairedToolSegments`（2026-12-30-progress-tool-running-indicator：
++  活跃轮历史回灌段级修正——未配对 result 的 ok tool 段恢复 running，等实时配对）/
++  `InteractiveSessionChatSection` / `SessionHistoryView`
+diff --git a/frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx b/frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx
+index e8ff4f453..f73f30470 100644
+--- a/frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx
++++ b/frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx
+@@ -364,0 +365 @@ describe("McpToolCardView（经 SegmentView 分发）", () => {
++          startedAt: 1_000,
+@@ -369,0 +371,3 @@ describe("McpToolCardView（经 SegmentView 分发）", () => {
++    // 2026-12-30-progress-tool-running-indicator：运行中转圈 + 已等待时长走秒。
++    expect(running.getByTestId("tool-running-spinner").className).toContain("animate-spin");
++    expect(running.getByTestId("tool-running-elapsed").textContent).toContain("已等待");
+diff --git a/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx b/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx
+index d86aeb42c..97444820b 100644
+--- a/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx
++++ b/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx
+@@ -21 +21 @@ vi.mock("next/navigation", () => ({
+-import { logsToTurns, runTerminalTurnStatus } from "../runtime-session-helpers";
++import { logsToTurns, reviveUnpairedToolSegments, runTerminalTurnStatus } from "../runtime-session-helpers";
+@@ -247 +247,6 @@ describe("logsToTurns 对话/过程分流（ql-20260730-003 processItems 有序
+-      makeLog("1", "run-1", "stdout", "[TOOL_RESULT] 操作失败：权限不足"),
++      makeLog(
++        "1",
++        "run-1",
++        "stdout",
++        "[TOOL_RESULT] Runtime Policy 拒绝本次写入。原因：目标目录未配置为可写目录。",
++      ),
+@@ -251 +256,6 @@ describe("logsToTurns 对话/过程分流（ql-20260730-003 processItems 有序
+-      { kind: "tool", raw: "", result: "操作失败：权限不足", status: "deny" },
++      {
++        kind: "tool",
++        raw: "",
++        result: "Runtime Policy 拒绝本次写入。原因：目标目录未配置为可写目录。",
++        status: "deny",
++      },
+@@ -1161,0 +1172,44 @@ describe("历史回放同毫秒乱序配对（2026-12-02-toolresult-callid-pairi
++
++describe("reviveUnpairedToolSegments（2026-12-30-progress-tool-running-indicator）", () => {
++  type ToolSeg = Extract<TurnSegment, { kind: "tool" }>;
++  function toolSeg(overrides: Partial<ToolSeg>): ToolSeg {
++    return {
++      kind: "tool",
++      id: "t-default",
++      raw: '{"tool":"Bash","args":{"command":"ls"},"success":true}',
++      status: "ok",
++      toolName: "Bash",
++      primary: "ls",
++      startedAt: 1_000,
++      endedAt: null,
++      children: [],
++      subagentType: null,
++      ...overrides,
++    };
++  }
++
++  it("活跃轮历史兜底成 ok 的未配对 tool 段恢复 running；已配对 result 的段原引用不动", () => {
++    const unpaired = toolSeg({ id: "t-unpaired" });
++    const paired = toolSeg({ id: "t-paired", result: "输出", endedAt: 2_000 });
++    const next = reviveUnpairedToolSegments([unpaired, paired]);
++    const revived = next[0] as ToolSeg;
++    expect(revived.status).toBe("running");
++    // 已配对 result 的段不受影响（原引用稳定，path-copy 经济性）
++    expect(next[1]).toBe(paired);
++  });
++
++  it("无未配对段 → 原引用返回", () => {
++    const paired = toolSeg({ id: "t-paired", result: "输出", endedAt: 2_000 });
++    const segments: TurnSegment[] = [paired];
++    expect(reviveUnpairedToolSegments(segments)).toBe(segments);
++  });
++
++  it("递归 children：子代理桶内未配对的 ok tool 段同样恢复 running", () => {
++    const inner = toolSeg({ id: "t-inner" });
++    const outer = toolSeg({ id: "t-outer", children: [inner], status: "running" });
++    const next = reviveUnpairedToolSegments([outer]);
++    const outerNext = next[0] as ToolSeg;
++    expect(outerNext.status).toBe("running");
++    expect((outerNext.children[0] as ToolSeg).status).toBe("running");
++  });
++});
+diff --git a/frontend/src/components/daemon/__tests__/session-log-assembler.test.ts b/frontend/src/components/daemon/__tests__/session-log-assembler.test.ts
+index a05af8a80..465587323 100644
+--- a/frontend/src/components/daemon/__tests__/session-log-assembler.test.ts
++++ b/frontend/src/components/daemon/__tests__/session-log-assembler.test.ts
+@@ -132 +132,3 @@ describe("分段（FR-01：续接 / 打断 / thinking 合并）", () => {
+-    expect(tool.status).toBe("ok");
++    // 2026-12-30-progress-tool-running-indicator：无 [TOOL_RESULT] 配对 → 保持 running
++    // （tool_call 的 success:true 只是「已放行」，不是执行成功）。
++    expect(tool.status).toBe("running");
+@@ -170 +172 @@ describe("分段（FR-01：续接 / 打断 / thinking 合并）", () => {
+-      { kind: "tool", raw, status: "ok" },
++      { kind: "tool", raw, status: "running" },
+@@ -200 +202 @@ describe("归属嵌套（FR-03：parent_tool_use_id 路由）", () => {
+-      { kind: "tool", raw, status: "ok" },
++      { kind: "tool", raw, status: "running" },
+@@ -289 +291 @@ describe("override 撤回（R-06：前缀路由 × variant × 跨段撤回）",
+-      { kind: "tool", raw, status: "ok" },
++      { kind: "tool", raw, status: "running" },
+@@ -309 +311 @@ describe("override 撤回（R-06：前缀路由 × variant × 跨段撤回）",
+-      { kind: "tool", raw, status: "ok" },
++      { kind: "tool", raw, status: "running" },
+@@ -813 +815 @@ describe("历史与实时一致性（§9.1 同一装配语义 / §9.4 投影映
+-      { kind: "tool", raw, status: "ok", ts: Date.parse(t2) },
++      { kind: "tool", raw, status: "running", ts: Date.parse(t2) },
+@@ -890 +892 @@ describe("streaming 置位与清除（§5 Phase3）", () => {
+-        status: "ok",
++        status: "running",
+@@ -1253 +1255,3 @@ describe("技能装载注入行（ql-20260824-017：不进对话正文，挂 Ski
+-        status: "ok",
++        // 2026-12-30-progress-tool-running-indicator：fixture 无 [TOOL_RESULT] 配对
++        // → 保持 running（skill 注入行不重判状态）。
++        status: "running",
+@@ -2113,0 +2118,87 @@ describe("AI 输入索引行（[AI_INPUT] 前缀门）", () => {
++
++/* ───────── tool 段状态时序（2026-12-30-progress-tool-running-indicator） ───────── */
++
++describe("tool 段起始 running → result 配对翻 ok/deny（2026-12-30-progress-tool-running-indicator）", () => {
++  const raw = '{"tool":"Bash","args":{"command":"ls"},"tool_use_id":"tu_run","success":true}';
++
++  it("实时：tool_call(success:true) 到达 → running（未执行完不打勾）；[TOOL_RESULT] 配对 → ok", () => {
++    const started = applyLogToSegments(createEmptyAssembledTurn(), makeLog("1", "tool_call", raw));
++    const tool = expectTool(started.segments[0]);
++    expect(tool.status).toBe("running");
++    expect(tool.endedAt).toBeNull();
++    const done = applyLogToSegments(
++      started,
++      makeLog("2", "stdout", "[TOOL_RESULT] ok-output", { callId: "tu_run" }),
++    );
++    const finished = expectTool(done.segments[0]);
++    expect(finished.status).toBe("ok");
++    expect(finished.result).toBe("ok-output");
++  });
++
++  it("实时：result 拒绝文本配对 → deny（优先于 running）", () => {
++    let turn = applyLogToSegments(createEmptyAssembledTurn(), makeLog("1", "tool_call", raw));
++    turn = applyLogToSegments(
++      turn,
++      makeLog("2", "stdout", "[TOOL_RESULT] Runtime Policy 拒绝本次写入。原因：目标目录未配置为可写目录。", {
++        callId: "tu_run",
++      }),
++    );
++    expect(expectTool(turn.segments[0]).status).toBe("deny");
++  });
++
++  it("实时：成功输出正文含「失败」字样（非行首强信号）→ 不误判 deny", () => {
++    let turn = applyLogToSegments(createEmptyAssembledTurn(), makeLog("1", "tool_call", raw));
++    turn = applyLogToSegments(
++      turn,
++      makeLog("2", "stdout", "[TOOL_RESULT] 测试报告：0 失败，全部通过", { callId: "tu_run" }),
++    );
++    expect(expectTool(turn.segments[0]).status).toBe("ok");
++  });
++
++  it("历史批量 logsToSegments：无 result 配对 → 收尾按 success 兜底 ok（不永久转圈）", () => {
++    const segments = logsToSegments([makeLog("1", "tool_call", raw)]);
++    expect(expectTool(segments[0]).status).toBe("ok");
++  });
++
++  it("历史批量 logsToSegments：有 result 配对 → 正常 ok 且有 result", () => {
++    const segments = logsToSegments([
++      makeLog("1", "tool_call", raw),
++      makeLog("2", "stdout", "[TOOL_RESULT] ls-out", { callId: "tu_run" }),
++    ]);
++    const tool = expectTool(segments[0]);
++    expect(tool.status).toBe("ok");
++    expect(tool.result).toBe("ls-out");
++  });
++
++  it("历史批量兜底沿 children 树递归：子代理桶内未配对 tool 段同样收口", () => {
++    const segments = logsToSegments([
++      makeLog(
++        "1",
++        "tool_call",
++        '{"tool":"Task","args":{"description":"子"},"tool_use_id":"tu_pt","success":true}',
++      ),
++      makeLog(
++        "2",
++        "tool_call",
++        '{"tool":"Bash","args":{"command":"ls"},"tool_use_id":"tu_ct","success":true}',
++        { parentToolUseId: "tu_pt" },
++      ),
++    ]);
++    const outer = toolById(segments, "tu_pt");
++    expect(outer.status).toBe("ok");
++    const inner = toolById(outer.children, "tu_ct");
++    expect(inner.status).toBe("ok");
++  });
++
++  it("success:false（审批拒绝）起始即 deny，不参与 running 兜底", () => {
++    const deniedRaw =
++      '{"tool":"Write","args":{},"tool_use_id":"tu_d","status":"denied","success":false}';
++    const denied = applyLogToSegments(
++      createEmptyAssembledTurn(),
++      makeLog("1", "tool_call", deniedRaw),
++    );
++    expect(expectTool(denied.segments[0]).status).toBe("deny");
++    const hist = logsToSegments([makeLog("1", "tool_call", deniedRaw)]);
++    expect(expectTool(hist[0]).status).toBe("deny");
++  });
++});
+diff --git a/frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts b/frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts
+index 98d1c6b28..1d55b44d3 100644
+--- a/frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts
++++ b/frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts
+@@ -12 +12 @@ import { describe, it, expect } from "vitest";
+-import { classifySessionLog, extractDialogQA, extractDialogResponse, sanitizeSessionLogContent, statusFromToolUseRaw } from "../session-log-sanitize";
++import { classifySessionLog, extractDialogQA, extractDialogResponse, isToolResultDenied, sanitizeSessionLogContent, statusFromToolUseRaw } from "../session-log-sanitize";
+@@ -293,2 +293,3 @@ describe("classifySessionLog", () => {
+- * ql-20260730-003 修正：statusFromToolUseRaw 从 tool_call JSON 的 success 字段定状态徽章
+- * （权威源，不再靠 [TOOL_RESULT] 文本关键词猜测）。
++ * 2026-12-30-progress-tool-running-indicator：statusFromToolUseRaw 定工具段**起始**
++ * 状态——daemon tool_call JSON 的 success:true 是硬编码「已放行」，不是「执行成功」，
++ * 起始态只能是 running，完成态由后续 tool_result 配对决定。
+@@ -297,2 +298,2 @@ describe("statusFromToolUseRaw", () => {
+-  it("success: true → ok（✓）", () => {
+-    expect(statusFromToolUseRaw('{"tool":"Bash","success":true}')).toBe("ok");
++  it("success: true → running（已放行 ≠ 执行成功，等 result 配对翻 ok）", () => {
++    expect(statusFromToolUseRaw('{"tool":"Bash","success":true}')).toBe("running");
+@@ -303 +304 @@ describe("statusFromToolUseRaw", () => {
+-  it("无 success 字段 → running（回退靠后续 result 配对兜底）", () => {
++  it("无 success 字段 → running（等 result 配对兜底）", () => {
+@@ -313,0 +315,34 @@ describe("statusFromToolUseRaw", () => {
++/**
++ * 2026-12-30-progress-tool-running-indicator：isToolResultDenied 改「保守强信号」口径
++ * （行首锚点 + Exit code 尾标）——正文里出现「失败」「拒绝」等词不再误判 ✗。
++ */
++describe("isToolResultDenied", () => {
++  it("成功输出正文含「失败」「拒绝」「denied」「not allowed」→ 不误判", () => {
++    expect(isToolResultDenied("测试报告：0 失败，全部通过")).toBe(false);
++    expect(isToolResultDenied("设计文档讨论拒绝策略与 not allowed 使用方式")).toBe(false);
++    expect(isToolResultDenied("grep 命中：permission denied 的日志样例")).toBe(false);
++  });
++
++  it("Exit code 尾标：非零 → 失败；0 → 成功（正文含 error 字样也不算）；取最后一个", () => {
++    expect(isToolResultDenied("Exit code 1\nno such file")).toBe(true);
++    expect(isToolResultDenied("Exit code 0\nerror.log:1: error: harmless")).toBe(false);
++    expect(isToolResultDenied("编译输出\n...\nExit code 2")).toBe(true);
++    // 取最后一个：正文引用前段 Exit code 1，尾标 Exit code 0 → 成功
++    expect(isToolResultDenied("参考 Exit code 1 的说明\nExit code 0")).toBe(false);
++  });
++
++  it("<tool_use_error> 前缀 / 行首强错误前缀 / Runtime Policy 拒绝 → 失败", () => {
++    expect(isToolResultDenied("<tool_use_error>permission denied</tool_use_error>")).toBe(true);
++    expect(isToolResultDenied("Error: File has not been read yet")).toBe(true);
++    expect(isToolResultDenied("Traceback (most recent call last):\n  ...")).toBe(true);
++    expect(
++      isToolResultDenied("Runtime Policy 拒绝本次写入。原因：目标目录未配置为可写目录。"),
++    ).toBe(true);
++  });
++
++  it("空串 / 普通文本 → 成功", () => {
++    expect(isToolResultDenied("")).toBe(false);
++    expect(isToolResultDenied("文件内容 A")).toBe(false);
++  });
++});
++
+diff --git a/frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx b/frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx
+index 1913d1512..b3e2fb188 100644
+--- a/frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx
++++ b/frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx
+@@ -299 +299,8 @@ describe("SillyspecCliCardView（经 SegmentView 分发）", () => {
+-    const running = render(<SegmentView segment={specSeg("sillyspec run plan --change x", undefined, { status: "running" })} />);
++    const running = render(
++      <SegmentView
++        segment={specSeg("sillyspec run plan --change x", undefined, { status: "running", startedAt: 1_000 })}
++      />,
++    );
++    // 2026-12-30-progress-tool-running-indicator：运行中转圈 + 已等待时长走秒。
++    expect(running.getByTestId("tool-running-spinner").className).toContain("animate-spin");
++    expect(running.getByTestId("tool-running-elapsed").textContent).toContain("已等待");
+diff --git a/frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx b/frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx
+index e843882ef..8d634e957 100644
+--- a/frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx
++++ b/frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx
+@@ -430 +430 @@ describe("ToolRowView 工具行", () => {
+-  it("running：⏳ 徽章 + 行容器含 seg-sweep 扫动类；无 result 展开显示「执行中…」占位", () => {
++  it("running：转圈徽章 + 已等待时长走秒 + 行容器含 seg-sweep 扫动类；无 result 展开显示「执行中…」占位", () => {
+@@ -432 +432,5 @@ describe("ToolRowView 工具行", () => {
+-    expect(screen.getByTitle("执行中").textContent).toBe("⏳");
++    // 2026-12-30-progress-tool-running-indicator：运行中不打勾——转圈图标 + 等待时长。
++    const badge = screen.getByTitle("执行中");
++    expect(badge.textContent).toBe("");
++    expect(screen.getByTestId("tool-running-spinner").className).toContain("animate-spin");
++    expect(screen.getByTestId("tool-running-elapsed").textContent).toContain("已等待");
+@@ -439,0 +444,6 @@ describe("ToolRowView 工具行", () => {
++  it("running 但缺 startedAt：转圈保留、不伪造等待时长；终态无运行中走秒", () => {
++    render(<ToolRowView segment={makeBashRunningSeg({ startedAt: null })} />);
++    expect(screen.getByTestId("tool-running-spinner")).toBeInTheDocument();
++    expect(screen.queryByTestId("tool-running-elapsed")).toBeNull();
++  });
++
+diff --git a/frontend/src/components/daemon/mcp-tool-card.tsx b/frontend/src/components/daemon/mcp-tool-card.tsx
+index 33e95a7de..1c607058e 100644
+--- a/frontend/src/components/daemon/mcp-tool-card.tsx
++++ b/frontend/src/components/daemon/mcp-tool-card.tsx
+@@ -35 +34,0 @@ import {
+-  Loader2,
+@@ -52,0 +52,2 @@ import {
++  RunningElapsed,
++  RunningSpinner,
+@@ -877 +878 @@ const STATUS_MARK: Record<ToolTurnSegment["status"], { icon: ReactNode; cls: str
+-  running: { icon: <Loader2 className="h-3 w-3" />, cls: "text-brand-600", title: "执行中" },
++  running: { icon: <RunningSpinner />, cls: "text-brand-600", title: "执行中" },
+@@ -968,0 +970,3 @@ export const McpToolCardView = memo(function McpToolCardView({ segment }: McpToo
++        {/* 2026-12-30-progress-tool-running-indicator：运行中段显示旋转态已等待
++            时长走秒。 */}
++        {running && <RunningElapsed startedAt={segment.startedAt} />}
+diff --git a/frontend/src/components/daemon/runtime-session-helpers.tsx b/frontend/src/components/daemon/runtime-session-helpers.tsx
+index bf2c3f21a..a8804108e 100644
+--- a/frontend/src/components/daemon/runtime-session-helpers.tsx
++++ b/frontend/src/components/daemon/runtime-session-helpers.tsx
+@@ -888,0 +889,35 @@ export function logsToTurns(logs: AgentRunLogEntry[]): SessionTurnView[] {
++/**
++ * 2026-12-30-progress-tool-running-indicator：活跃轮（会话 current_run_id 对应轮）
++ * 历史回灌段级修正——logsToTurns 批量收尾把未配对 result 的 tool 段按 success 兜底
++ * 成 ok（防已结束会话永久转圈，见 assembler finalizeUnpairedToolStatus），但活跃轮
++ * 还在跑：尾部未配对结果的 tool 段应恢复 running（转圈 + 走秒），等实时
++ * tool_result 配对再翻终态。树内（含 children）全扫；无变化原引用返回。
++ */
++export function reviveUnpairedToolSegments(segments: TurnSegment[]): TurnSegment[] {
++  let changed = false;
++  const walk = (list: TurnSegment[]): TurnSegment[] => {
++    let listChanged = false;
++    const out: TurnSegment[] = [];
++    for (const s of list) {
++      if (s.kind === "tool" || s.kind === "subagent_stub") {
++        const nextChildren = s.children.length > 0 ? walk(s.children) : s.children;
++        let next: TurnSegment =
++          nextChildren !== s.children ? { ...s, children: nextChildren } : s;
++        if (next.kind === "tool" && next.status === "ok" && next.result === undefined) {
++          next = { ...next, status: "running" };
++        }
++        if (next !== s) {
++          changed = true;
++          listChanged = true;
++        }
++        out.push(next);
++        continue;
++      }
++      out.push(s);
++    }
++    return listChanged ? out : list;
++  };
++  const next = walk(segments);
++  return changed ? next : segments;
++}
++
+diff --git a/frontend/src/components/daemon/session-log-assembler.ts b/frontend/src/components/daemon/session-log-assembler.ts
+index 5320a0364..0e44a27f2 100644
+--- a/frontend/src/components/daemon/session-log-assembler.ts
++++ b/frontend/src/components/daemon/session-log-assembler.ts
+@@ -516,0 +517,4 @@ export function classifySessionLog(
++/** 行首强错误前缀（与 trajectory/build-trajectory.ts toolResultStatus 同口径）。 */
++const TOOL_RESULT_ERROR_PREFIX_RE =
++  /^(?:<tool_use_error>|Error:|error:|FATAL:|Fatal:|Traceback \(most recent call last\)|Command failed|FAILED?\b)/;
++
+@@ -518,8 +522,2 @@ export function classifySessionLog(
+- * ql-20260730-003：判断 tool_result 文本是否表示工具执行失败/被拒（→ deny 状态徽章 ✗）。
+- * ql-20260801-004：收紧关键词——去掉 error/fail（成功输出正文常含这些字样会误判，如
+- *   grep 命中 "fail"、测试报告 "0 errors"），改为只匹配明确拒绝/失败信号。
+- *
+- * 配对逻辑让 result 拒绝**覆盖** tool_use 的 success（daemon task-runner.ts:1895 把
+- * tool_call JSON 的 success 硬编码为 true，语义是「已放行执行」而非「执行成功」，不可作
+- * 最终结果权威；真正的 Runtime Policy 拒绝只体现在 result 文本）。故关键词必须精准，
+- * 宁可漏判（success 仍兜底 ok）不可误判成功输出正文。
++ * ql-20260730-003 / ql-20260801-004 / 2026-12-30-progress-tool-running-indicator：
++ * 判断 tool_result 文本是否表示工具执行失败/被拒（→ deny 状态徽章 ✗）。
+@@ -527,2 +525,11 @@ export function classifySessionLog(
+- * 命中「拒绝|denied|失败|禁止写入|not allowed」任一（大小写不敏感）即判 deny。
+- * 实时（applyLogToSegments）与历史（logsToSegments）共用，避免两处正则不一致。
++ * 旧实现是全文关键词（拒绝|denied|失败|禁止写入|not allowed）——成功输出正文里
++ * 出现这些词（读到的代码/文档、测试报告、SillySpec 输出、grep 命中）就会被误判
++ * ✗（用户反馈：明明跑好、结果正确的命令也显示打叉）。改为「保守强信号」口径
++ * （与 trajectory/build-trajectory.ts toolResultStatus 同源）：
++ *   - `<tool_use_error>` 前缀 → 失败（Claude CLI 工具错误载体）
++ *   - `Exit code N`（取最后一个——Bash 尾标恒在末行；取首个会被正文援引带偏）：
++ *     N≠0 → 失败；N=0 → 成功（正文含 error 字样也不算）
++ *   - 行首强错误前缀（Error: / FATAL: / Traceback / Command failed / FAILED…）→ 失败
++ *   - Runtime Policy 拒绝对话（daemon filesystem-policy 文案起首）→ 失败
++ * 其余一律视为成功——宁可漏判，不可误判（与 ql-20260801-004 旧注同向）。
++ * 实时（applyLogToSegments）与历史（logsToSegments）共用，避免两处规则不一致。
+@@ -531 +538,14 @@ export function isToolResultDenied(text: string): boolean {
+-  return /拒绝|denied|失败|禁止写入|not allowed/i.test(text ?? "");
++  const body = (text ?? "").trimStart();
++  if (body.startsWith("<tool_use_error>")) return true;
++  // Exit code 尾标：取最后一个匹配（尾标恒在末行；正文中间的引用不带偏）
++  let lastExit: number | null = null;
++  const exitRe = /Exit code\s+(-?\d+)/g;
++  let m: RegExpExecArray | null;
++  while ((m = exitRe.exec(body)) !== null) {
++    const code = Number(m[1]);
++    if (Number.isFinite(code)) lastExit = code;
++  }
++  if (lastExit !== null) return lastExit !== 0;
++  if (TOOL_RESULT_ERROR_PREFIX_RE.test(body)) return true;
++  if (body.startsWith("Runtime Policy 拒绝")) return true;
++  return false;
+@@ -535 +555,2 @@ export function isToolResultDenied(text: string): boolean {
+- * ql-20260730-003 修正：从 tool_call JSON raw 解析工具执行状态（状态徽章权威源）。
++ * 工具调用初始状态（2026-12-30-progress-tool-running-indicator 语义修正）：从
++ * tool_call JSON raw 解析工具段的**起始**状态，不是完成状态。
+@@ -538,7 +559,8 @@ export function isToolResultDenied(text: string): boolean {
+- *   {"tool":"Bash","args":{...},"tool_use_id":"call_xxx","success":true}
+- * 含 `success` 布尔字段——工具执行结果真值。以此定状态徽章，不靠 [TOOL_RESULT] 文本
+- * 关键词猜测（避免结果正文里出现 "error"/"fail" 字样误判 ✗）。
+- *
+- *   - success: true  → "ok"（✓）
+- *   - success: false → "deny"（✗）
+- *   - 解析失败 / 无 success 字段 → "running"（回退靠后续 result 配对兜底）
++ *   {"tool":"Bash","args":{...},"tool_use_id":"call_xxx","status":"allowed","success":true}
++ * 其中 success:true 是硬编码常量（event-wire.ts tool_use 分支写死），语义是「已放行
++ * 执行」而非「执行成功」——tool_use 行到达时工具才刚开始跑，结果要等后续
++ * [TOOL_RESULT] 行配对才到。故：
++ *   - success: false（含审批拒绝 status:'denied'）→ "deny"（✗）
++ *   - 其余（含 success: true）→ "running"（⏳ 转圈，等 result 配对翻 ok/deny）
++ * 完成态唯一权威是 result 配对（配对分支 running→ok / 拒绝文本→deny）。
++ * 历史批量收尾另走 finalizeUnpairedToolStatus 兜底（logsToSegments 末尾）。
+@@ -549,2 +571,2 @@ export function statusFromToolUseRaw(raw: string): "ok" | "deny" | "running" {
+-    if (obj && typeof obj.success === "boolean") {
+-      return obj.success ? "ok" : "deny";
++    if (obj && typeof obj.success === "boolean" && obj.success === false) {
++      return "deny";
+@@ -1337,0 +1360,52 @@ function drainPendingResultsToSegments(
++/** tool_call JSON raw 的 success 布尔值（非布尔 / 解析失败 → null）。 */
++function rawSuccessFlag(raw: string): boolean | null {
++  try {
++    const obj = JSON.parse((raw ?? "").trim());
++    if (obj && typeof obj.success === "boolean") return obj.success;
++  } catch {
++    // 非 JSON（人类可读摘要等）→ null
++  }
++  return null;
++}
++
++/**
++ * 历史批量收尾兜底（2026-12-30-progress-tool-running-indicator）：logsToSegments
++ * 全部日志消费完后仍未配对 [TOOL_RESULT] 的 tool 段按 tool_call JSON 的 success
++ * 兜底收口——success:true → ok（历史日志不会再有结果行到达，不收口会永远转圈：
++ * 已结束会话假运行）。success:false 初始已判 deny、无 success 字段 / 解析失败保持
++ * running（旧行为）；实时增量路径不调用（结果可能仍在路上，保持 running 等待配对）。
++ * 遍历树内（含 tool / subagent_stub children）全部 tool 段；无变化原引用返回。
++ */
++function finalizeUnpairedToolStatus(segments: TurnSegment[]): TurnSegment[] {
++  let changed = false;
++  const walk = (list: TurnSegment[]): TurnSegment[] => {
++    let listChanged = false;
++    const out: TurnSegment[] = [];
++    for (const s of list) {
++      if (s.kind === "tool" || s.kind === "subagent_stub") {
++        const nextChildren = s.children.length > 0 ? walk(s.children) : s.children;
++        let next: TurnSegment =
++          nextChildren !== s.children ? { ...s, children: nextChildren } : s;
++        if (
++          next.kind === "tool" &&
++          next.status === "running" &&
++          next.result === undefined &&
++          rawSuccessFlag(next.raw) === true
++        ) {
++          next = { ...next, status: "ok" };
++        }
++        if (next !== s) {
++          changed = true;
++          listChanged = true;
++        }
++        out.push(next);
++        continue;
++      }
++      out.push(s);
++    }
++    return listChanged ? out : list;
++  };
++  const next = walk(segments);
++  return changed ? next : segments;
++}
++
+@@ -2066,2 +2140,2 @@ export function applyLogToSegments(
+-        // 初始状态取 tool_call JSON 的 success（权威源）；running 靠后续
+-        // result 配对兜底（statusFromToolUseRaw 注）。
++        // 起始状态恒 running（success:true 只是「已放行」，非完成信号），
++        // 等后续 result 配对翻 ok/deny（statusFromToolUseRaw 注）。
+@@ -2683 +2757,3 @@ export function logsToSegments(
+-  return markOrphanedStubs(drainPendingResultsToSegments(turn, () => ids));
++  return finalizeUnpairedToolStatus(
++    markOrphanedStubs(drainPendingResultsToSegments(turn, () => ids)),
++  );
+diff --git a/frontend/src/components/daemon/session-panel/session-panel-page.tsx b/frontend/src/components/daemon/session-panel/session-panel-page.tsx
+index 9ab493b20..0e8cc3a84 100644
+--- a/frontend/src/components/daemon/session-panel/session-panel-page.tsx
++++ b/frontend/src/components/daemon/session-panel/session-panel-page.tsx
+@@ -40,7 +40,7 @@ import { useRouter } from "next/navigation";
+ import { CitationPanel } from "@/components/daemon/citation-panel";
+ import { type AttachmentRead } from "@/lib/api/session-attachments";
+ import {
+-  joinAttachmentMarkers, logsToTurns, parseAttachmentMarkers } from "@/components/daemon/runtime-session-helpers";
++  joinAttachmentMarkers, logsToTurns, parseAttachmentMarkers, reviveUnpairedToolSegments } from "@/components/daemon/runtime-session-helpers";
+ import {
+   substituteAttRefsForSend,
+   substituteWsRefsForSend,
+@@ -351,6 +351,20 @@ const PREPEND_ANCHOR_USER_QUIET_MS = 120;
+ /** 贴底抑制最长时长（ms）：锚存在期间随锚解除，防异常滞留永久抑制 RO。 */
+ const PREPEND_ANCHOR_GUARD_MAX_MS = 10_000;
+ 
++/**
++ * 2026-12-30-progress-tool-running-indicator：活跃轮历史回灌修正——logsToTurns 把
++ * 历史轮一律标 completed，真实活跃 run 要翻回 running；同时历史批量收尾会把未配对
++ * result 的 tool 段按 success 兜底成 ok，活跃轮还在跑时这些段应恢复 running
++ * （转圈 + 走秒），等待实时 tool_result 配对翻终态。
++ */
++function reviveActiveRunTurn(t: SessionTurnView): SessionTurnView {
++  return {
++    ...t,
++    status: "running",
++    segments: t.segments ? reviveUnpairedToolSegments(t.segments) : t.segments,
++  };
++}
++
+ 
+ /**
+  * daemon 注册报文 features 中的运行中切换能力键（与后端
+@@ -2059,7 +2073,7 @@ export function SessionPanelPage({
+             turns: cur
+               ? restored.map((t) =>
+                   t.realRunId === cur && t.status === "completed"
+-                    ? { ...t, status: "running" }
++                    ? reviveActiveRunTurn(t)
+                     : t,
+                 )
+               : restored,
+@@ -2119,7 +2133,7 @@ export function SessionPanelPage({
+             const cur = currentRunIdRef.current;
+             const prependTurns = merge.prependTurns.map((t): SessionTurnView =>
+               t.realRunId === cur && t.status === "completed"
+-                ? { ...t, status: "running" }
++                ? reviveActiveRunTurn(t)
+                 : t,
+             );
+             for (const t of prependTurns) {
+@@ -4355,7 +4369,7 @@ export function SessionPanelPage({
+         // logsToTurns 把历史 turn 一律标 completed；运行中的真实 run 修正为 running。
+         turns: prev.turns.map((t) =>
+           t.realRunId === runId && t.status === "completed"
+-            ? { ...t, status: "running" }
++            ? reviveActiveRunTurn(t)
+             : t,
+         ),
+       };
+
+diff --git a/frontend/src/components/daemon/sillyspec-cli-card.tsx b/frontend/src/components/daemon/sillyspec-cli-card.tsx
+index b7b61cb22..5177d08df 100644
+--- a/frontend/src/components/daemon/sillyspec-cli-card.tsx
++++ b/frontend/src/components/daemon/sillyspec-cli-card.tsx
+@@ -21,0 +22,2 @@ import {
++  RunningElapsed,
++  RunningSpinner,
+@@ -455 +457,2 @@ const STATUS_MARK: Record<ToolTurnSegment["status"], { icon: ReactNode; cls: str
+-  running: { icon: <span>⏳</span>, cls: "text-brand-600", title: "执行中" },
++  // 2026-12-30-progress-tool-running-indicator：运行中改转圈图标（配已等待时长走秒）。
++  running: { icon: <RunningSpinner />, cls: "text-brand-600", title: "执行中" },
+@@ -596,0 +600,3 @@ export const SillyspecCliCardView = memo(function SillyspecCliCardView({
++        {/* 2026-12-30-progress-tool-running-indicator：运行中段显示旋转态已等待
++            时长走秒。 */}
++        {running && <RunningElapsed startedAt={segment.startedAt} />}
+diff --git a/frontend/src/components/daemon/tool-card-primitives.tsx b/frontend/src/components/daemon/tool-card-primitives.tsx
+index 757e94936..c620ab987 100644
+--- a/frontend/src/components/daemon/tool-card-primitives.tsx
++++ b/frontend/src/components/daemon/tool-card-primitives.tsx
+@@ -7 +7 @@
+-import type { ReactNode } from "react";
++import { useEffect, useState, type ReactNode } from "react";
+@@ -12,0 +13,45 @@ export type BadgeTone = "neutral" | "brand" | "ok" | "warn" | "danger";
++/**
++ * 2026-12-30-progress-tool-running-indicator：运行中状态徽章图标——转圈（替代静态
++ * ⏳），在跑一眼可辨；配色走品牌语义阶（随主题换肤）。
++ */
++export function RunningSpinner() {
++  return (
++    <span
++      data-testid="tool-running-spinner"
++      aria-hidden
++      className="inline-block h-3 w-3 animate-spin rounded-full border-[1.5px] border-brand-600/30 border-t-brand-600"
++    />
++  );
++}
++
++/** 运行中等待时长格式（与终态 duration 同口径：<10s 一位小数，≥10s 取整）。 */
++function formatRunningDuration(ms: number): string {
++  const s = Math.max(0, ms) / 1000;
++  return s < 10 ? `${s.toFixed(1)}s` : `${Math.round(s)}s`;
++}
++
++/**
++ * 2026-12-30-progress-tool-running-indicator：运行中工具行的已等待时长——自段
++ * startedAt 起每秒走秒（计时局部 state，仅挂载期间启动 interval）。startedAt 缺失
++ * 不渲染（不伪造时长）。
++ */
++export function RunningElapsed({ startedAt }: { startedAt: number | null }) {
++  const [now, setNow] = useState(() => Date.now());
++  const active = startedAt != null;
++  useEffect(() => {
++    if (!active) return;
++    const id = window.setInterval(() => setNow(Date.now()), 1000);
++    return () => window.clearInterval(id);
++  }, [active]);
++  if (startedAt == null) return null;
++  return (
++    <span
++      data-testid="tool-running-elapsed"
++      className="shrink-0 font-mono text-[10.5px] text-brand-600"
++      title="已等待时长（每秒更新）"
++    >
++      已等待 {formatRunningDuration(Math.max(0, now - startedAt))}
++    </span>
++  );
++}
++
+diff --git a/frontend/src/components/daemon/trajectory/build-trajectory.ts b/frontend/src/components/daemon/trajectory/build-trajectory.ts
+index 208f08cbc..39ae300fb 100644
+--- a/frontend/src/components/daemon/trajectory/build-trajectory.ts
++++ b/frontend/src/components/daemon/trajectory/build-trajectory.ts
+@@ -26,0 +27 @@ import type { AgentRunLogEntry } from "@/lib/agent";
++import { isToolResultDenied } from "@/components/daemon/session-log-assembler";
+@@ -232,3 +233,2 @@ const KNOWN_PREFIX_RE =
+-/** 工具结果里「失败」的保守判定：只看行首强信号 + Exit code，避免读取文件正文误判。 */
+-const TOOL_ERROR_PREFIX_RE =
+-  /^(?:<tool_use_error>|Error:|error:|FATAL:|Fatal:|Traceback \(most recent call last\)|Command failed|FAILED?\b)/;
++/** 工具结果里「失败」的保守判定：2026-12-30-progress-tool-running-indicator 起统一走
++ * 装配器 isToolResultDenied（行首强信号 + Exit code，避免读取文件正文误判）。 */
+@@ -355,9 +355 @@ function toolResultStatus(text: string): "ok" | "error" {
+-  const trimmed = text.trimStart();
+-  if (trimmed.startsWith("<tool_use_error>")) return "error";
+-  const exit = /Exit code\s+(-?\d+)/.exec(text);
+-  if (exit) {
+-    const code = Number(exit[1]);
+-    return Number.isFinite(code) && code !== 0 ? "error" : "ok";
+-  }
+-  if (TOOL_ERROR_PREFIX_RE.test(trimmed)) return "error";
+-  return "ok";
++  return isToolResultDenied(text) ? "error" : "ok";
+diff --git a/frontend/src/components/daemon/turn-segment-views.tsx b/frontend/src/components/daemon/turn-segment-views.tsx
+index 1c9074fe4..21cc33d25 100644
+--- a/frontend/src/components/daemon/turn-segment-views.tsx
++++ b/frontend/src/components/daemon/turn-segment-views.tsx
+@@ -52 +52,2 @@
+- * store / 本地时钟（运行中段不显示实时秒数——live 计时归 task-07/08 状态条）；
++ * store（2026-12-30-progress-tool-running-indicator 例外：运行中工具行自带局部
++ * 走秒，显示已等待时长，见 tool-card-primitives RunningElapsed）；
+@@ -87,0 +89 @@ import { ToolExpandBody } from "@/components/daemon/tool-args-detail";
++import { RunningElapsed, RunningSpinner } from "@/components/daemon/tool-card-primitives";
+@@ -344 +346,2 @@ function toolCopyText(raw: string, toolName: string | null): string | null {
+-/** 工具状态徽章元数据（图标/颜色/提示文案平移现有 ToolEventCard）。 */
++/** 工具状态徽章元数据（图标/颜色/提示文案平移现有 ToolEventCard；2026-12-30
++ * progress-tool-running-indicator：running 改转圈图标，并配已等待时长走秒）。 */
+@@ -347 +350 @@ const TOOL_STATUS_META: Record<
+-  { icon: string; cls: string; title: string }
++  { icon: ReactNode; cls: string; title: string }
+@@ -351 +354 @@ const TOOL_STATUS_META: Record<
+-  running: { icon: "⏳", cls: "text-brand-600", title: "执行中" },
++  running: { icon: <RunningSpinner />, cls: "text-brand-600", title: "执行中" },
+@@ -1093,0 +1097,3 @@ export const ToolRowView = memo(function ToolRowView({ segment }: ToolRowViewPro
++        {/* 2026-12-30-progress-tool-running-indicator：运行中段显示旋转态已等待
++            时长走秒（TaskOutput 等待行已有自己走秒，互斥不重复）。 */}
++        {running && !waiting && <RunningElapsed startedAt={segment.startedAt} />}
