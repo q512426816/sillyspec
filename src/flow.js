@@ -845,15 +845,27 @@ export async function flowKnowledgeDigest({ specBase, change, changeDir, input, 
  * advisory 零阻断，fail-open。
  * @returns={{ warn: string|null, warnInfo?: string|null, domains: string[], strong: number, unknown: number, skip: number }}
  */
-export async function rotSuspectFlow({ specBase, change, changeDir, files }) {
+export async function rotSuspectFlow({ specBase, change, changeDir, files, cwd = null }) {
   // 查询核迁 fr-index.activeFrCoverageHits 单源（2026-09-26-dynamic-test-inference）——
   // 同一「覆盖面∩触碰文件」查询双消费：本函数出收口 advisory 与遥测（信号面）；verify 门
   // collectFrLinkedTests 反用为需求关联回归测试面。判据语义逐字不变。
+  // 2026-12-30-fr-rot-summary-and-close-timing FR-01：历史覆盖改读版本化摘要（收口前台零 git 历史
+  // 调用：不触发 git log --all / git rev-parse --all）；摘要缺失/损坏/陈旧或缺条目 → 待分析提示，
+  // 不阻断、不伪报无问题。
   const { activeFrCoverageHits } = await import('./fr-index.js')
-  const q = activeFrCoverageHits({ specBase, change, changeDir, files })
+  const { readFrHistorySummary, makeFrHistoryLookup } = await import('./fr-history-summary.js')
+  const sumState = readFrHistorySummary(specBase, { cwd })
+  const lookup = sumState.status === 'ok' && sumState.summary ? makeFrHistoryLookup(sumState.summary) : null
+  const q = activeFrCoverageHits({
+    specBase, change, changeDir, files,
+    // 摘要不可用时也传函数（一律 null → 待分析）：禁止回退原历史回溯
+    historyLookup: lookup || (() => null),
+  })
   const { domains, hits: strong, unknownSources, unknownFrCount, skip } = q
+  const pending = q.pendingFrCount || 0
+  const summaryStatus = sumState.status
   if (domains.length === 0) {
-    return { warn: null, warnInfo: null, domains, strong: 0, unknown: 0, skip: 0 }
+    return { warn: null, warnInfo: null, domains, strong: 0, unknown: 0, skip: 0, pending: 0, summaryStatus }
   }
   const { appendKnowledgeHit } = await import('./knowledge-hits.js')
   appendKnowledgeHit(join(specBase, '.runtime'), {
@@ -865,14 +877,25 @@ export async function rotSuspectFlow({ specBase, change, changeDir, files }) {
     // frIds（2026-10-03-fr-governance-telemetry）：strong 命中条目 id 帽 20——L3 裁决从域级计数
     // 升为条目级有的放矢（stats 裁决候选视图的聚合键）。
     frIds: strong.slice(0, 20).map((h) => h.id),
+    // 2026-12-30-fr-rot-summary-and-close-timing：摘要状态与待分析计数（纯增量字段）
+    summary: summaryStatus, pending,
   })
   const warn = strong.length > 0
     ? `⚠️ [FR 腐烂 suspect·advisory] 触达 ${domains.join('、')} 域的 ${strong.length} 条 active FR 与本次交付文件面有覆盖交集——若改动影响这些行为，请在 requirements 承接/supersede 对账（收口提示即止，不留账）`
     : null
-  const warnInfo = unknownFrCount > 0
+  let warnInfo = unknownFrCount > 0
     ? `ℹ️ 另有 ${unknownFrCount} 条 active FR 无法判定覆盖面（来源变更无归档件且无测试绑定，不计入 suspect）：${unknownSources.slice(0, 5).join('、')}${unknownSources.length > 5 ? ' 等' : ''}`
     : null
-  return { warn, warnInfo, domains, strong: strong.length, unknown: unknownFrCount, skip }
+  if (pending > 0) {
+    const stLabel = summaryStatus === 'missing' ? '缺失'
+      : summaryStatus === 'stale' ? '陈旧'
+        : summaryStatus === 'corrupt' ? '损坏'
+          : '缺少对应来源条目'
+    const reasonPart = sumState.reason ? `（${sumState.reason}）` : ''
+    const pendLine = `⚠️ [FR 腐烂 suspect·advisory] 历史覆盖摘要${stLabel}${reasonPart}：${pending} 条 active FR 待分析（本次不做历史回溯，不计入 suspect）——运行 sillyspec knowledge fr-rot --refresh 生成/刷新摘要`
+    warnInfo = warnInfo ? `${warnInfo}\n${pendLine}` : pendLine
+  }
+  return { warn, warnInfo, domains, strong: strong.length, unknown: unknownFrCount, skip, pending, summaryStatus }
 }
 
 /**
@@ -3726,7 +3749,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     // FR 腐烂 suspect（2026-09-25-thin-fr-inject-parity）：quick-done 钩子迁轻量道（quick 退役后
     // 原侧悬空）——归属文件面触达域的 active FR 出收口 advisory 与遥测（2026-09-29 起不落盘）。advisory 不阻断。
     try {
-      const rot = await rotSuspectFlow({ specBase, change, changeDir, files: changedFiles })
+      const rot = await rotSuspectFlow({ specBase, change, changeDir, files: changedFiles, cwd })
       if (rot.warn) console.warn(rot.warn)
       if (rot.warnInfo) console.warn(rot.warnInfo)
     } catch { /* rot fail-open */ }
