@@ -16,7 +16,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  copyFileSync, unlinkSync, rmSync, symlinkSync, realpathSync, statSync, writeFileSync,
+  copyFileSync, rmSync, symlinkSync, realpathSync, statSync, writeFileSync,
 } from 'node:fs'
 import { join, dirname, basename, posix } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -193,69 +193,22 @@ function hunkPatchHash(block) {
   return sha256(body.join('\n'))
 }
 
-function overlayOwnFileWithBaseline({ cwd, snapshotRoot, file, ownership, baselineCommit }) {
-  const existsSrc = existsSync(join(cwd, file))
-  const dstAbs = join(snapshotRoot, file)
-  if (!existsSrc) {
-    if (existsSync(dstAbs)) { try { unlinkSync(dstAbs) } catch { /* 忽略 */ } }
-    return { mode: 'delete' }
-  }
-  const fe = ownership && Array.isArray(ownership.files) ? ownership.files.find((x) => x && x.path === file) : null
-  const hunks = fe && Array.isArray(fe.hunks) ? fe.hunks : []
-  if (!fe || hunks.length === 0) {
-    try { mkdirSync(dirname(dstAbs), { recursive: true }); copyFileSync(join(cwd, file), dstAbs); return { mode: 'copy' } }
-    catch (e) { return { mode: 'baseline', unseparable: true, reason: `拷贝失败：${e && e.message ? e.message : e}` } }
-  }
-  const ownHashes = new Set()
-  const dropHashes = new Set()
-  const mixedHashes = new Set()
-  for (const h of hunks) {
-    if (!h || !h.patchHash) continue
-    const ao = Array.isArray(h.anchorOwnership) ? h.anchorOwnership : []
-    const hasOwn = h.attribution === 'own' || ao.includes('own')
-    const hasNonOwn = h.attribution === 'foreign' || h.attribution === 'ambiguous'
-      || ao.some((o) => o !== 'own')
-    if (hasOwn && !hasNonOwn) ownHashes.add(h.patchHash)
-    else if (!hasOwn) dropHashes.add(h.patchHash)
-    else mixedHashes.add(h.patchHash)
-  }
-  const foreignish = dropHashes.size > 0 || mixedHashes.size > 0
-  if (!foreignish) {
-    try { mkdirSync(dirname(dstAbs), { recursive: true }); copyFileSync(join(cwd, file), dstAbs); return { mode: 'copy' } }
-    catch (e) { return { mode: 'baseline', unseparable: true, reason: `拷贝失败：${e && e.message ? e.message : e}` } }
-  }
-  // 混合：对「基线 → 工作区最终态」做 -U0 切 hunk，只保留 own 块
-  const diffRes = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-renames', '--no-ext-diff', baselineCommit, '--', file])
-  if (!diffRes.ok) return { mode: 'baseline', unseparable: true, reason: `工作区 diff 失败：${diffRes.err}` }
-  const diffText = diffRes.out
-  if (!diffText || !diffText.trim()) return { mode: 'copy' } // 最终内容与基线一致（如他侧 hunk 已被还原）→ 直接拷同内容
-  if (/\bBinary files\b/.test(diffText)) return { mode: 'baseline', unseparable: true, reason: '二进制文件无法按 hunk 切分' }
-  const { header, blocks } = splitDiffBlocks(diffText)
-  if (blocks.length === 0) return { mode: 'baseline', unseparable: true, reason: 'diff 无 hunk 块' }
-  const keep = []
-  let unseparable = null
-  for (const blk of blocks) {
-    const h = hunkPatchHash(blk)
-    if (mixedHashes.has(h)) { unseparable = '存在 own 与他侧混合 hunk（无法按行再切分）'; break }
-    if (ownHashes.has(h)) { keep.push(blk); continue }
-    if (dropHashes.has(h)) continue
-    unseparable = 'hunk 与归属快照对不上（基线或内容已漂移）'
-    break
-  }
-  if (unseparable) return { mode: 'baseline', unseparable: true, reason: unseparable }
-  if (keep.length === 0) return { mode: 'baseline' } // 该文件最终 diff 全是他侧 hunk（本变更 own 变更已被覆盖）→ 基线版
-  if (keep.length === blocks.length) {
-    try { mkdirSync(dirname(dstAbs), { recursive: true }); copyFileSync(join(cwd, file), dstAbs); return { mode: 'copy' } }
-    catch (e) { return { mode: 'baseline', unseparable: true, reason: `拷贝失败：${e && e.message ? e.message : e}` } }
-  }
-  const patchText = [...header, ...keep.flat()].join('\n') + '\n'
-  const apply = spawnSync('git', ['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], {
-    cwd: snapshotRoot, input: patchText, encoding: 'utf8', timeout: 30000, windowsHide: true,
-  })
-  if (apply.status !== 0) {
-    return { mode: 'baseline', unseparable: true, reason: `own hunk 补丁 apply 失败：${String(apply.stderr || '').slice(0, 200)}` }
-  }
-  return { mode: 'patch' }
+function isRuntimePath(p) {
+  return p.startsWith('.sillyspec/.runtime/') || p.startsWith('.sillyspec/quicklog/')
+    || p === '.sillyspec/local.yaml' || p === '.sillyspec/.sillyspec-platform.json'
+}
+
+function isTestLikePath(p) {
+  return /(^|\/)(?:test|tests|__tests__)\//.test(p) || /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(p)
+}
+
+function fileContentEquals(a, b) {
+  try {
+    const sa = statSync(a)
+    const sb = statSync(b)
+    if (sa.size !== sb.size) return false
+    return readFileSync(a).equals(readFileSync(b))
+  } catch { return false }
 }
 
 /** 本变更 own 提交（提交消息含 `(changeName` 前缀）：用于确定可信隔离基线。 */
@@ -280,7 +233,7 @@ function collectOwnCommits(cwd, baselineCommit, changeName) {
  * own 提交之外的未提交 own 改动（staged/unstaged own hunk）：按归属快照 own hunk patchHash 过滤
  * HEAD→工作区 diff 并应用进快照（FR-01「已提交 + 未提交 own 面」；他侧未提交 hunk 被丢弃）。
  */
-function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership }) {
+function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership, headRef = 'HEAD' }) {
   const fe = ownership && Array.isArray(ownership.files) ? ownership.files.find((x) => x && x.path === file) : null
   if (!fe || !Array.isArray(fe.hunks) || fe.hunks.length === 0) return { mode: 'none' }
   const ownHashes = new Set()
@@ -297,7 +250,7 @@ function overlayUncommittedOwnChanges({ cwd, snapshotRoot, file, ownership }) {
     else mixedHashes.add(h.patchHash)
   }
   if (ownHashes.size === 0 && mixedHashes.size === 0) return { mode: 'none' }
-  const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', 'HEAD', '--', file])
+  const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', headRef, '--', file])
   if (!d.ok) return { mode: 'none', unseparable: true, reason: `未提交 own diff 读取失败：${d.err}` }
   if (!d.out || !d.out.trim()) return { mode: 'none' }
   if (/\bBinary files\b/.test(d.out)) return { mode: 'baseline', unseparable: true, reason: '未提交 own 二进制文件无法按 hunk 切分' }
@@ -338,16 +291,14 @@ function copyDirRecursive(srcDir, dstDir) {
  * 缺失源码由后续 `closeOwnLocalDependencies` 以这些测试为种子按需补入）。
  * @returns {string[]} 实际补入的测试文件路径
  */
-function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched, ownFilesSet }) {
-  const skipRuntime = (p) => p.startsWith('.sillyspec/.runtime/') || p.startsWith('.sillyspec/quicklog/')
-    || p === '.sillyspec/local.yaml' || p === '.sillyspec/.sillyspec-platform.json'
-  const isTestLike = (p) => /(^|\/)(?:test|tests|__tests__)\//.test(p) || /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(p)
+function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched, ownFilesSet, copy = true }) {
   const r = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', base, headSha])
   if (!r.ok) return []
   const paths = String(r.out || '').split('\0').map((x) => x.trim()).filter(Boolean)
   const copied = []
   for (const p of paths) {
-    if (skipRuntime(p) || ownTouched.has(p) || ownFilesSet.has(p) || !isTestLike(p)) continue
+    if (isRuntimePath(p) || ownTouched.has(p) || ownFilesSet.has(p) || !isTestLikePath(p)) continue
+    if (!copy) { copied.push(p); continue } // HEAD 主干已含该文件，仅列名单供依赖闭包作种子（无需重写）
     const dst = join(snapshotRoot, p)
     try {
       const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${headSha}:${p}`], {
@@ -484,8 +435,8 @@ function resolveLocalDependencyCandidates(fromFile, spec) {
  * （baseline 后已提交新增）按 HEAD 树补入；HEAD 无但工作区存在（未跟踪在途文件）按工作区补入；
  * 仍无法解析 → 记入 unresolved（调用方 fail-closed 返回 D，不构造半成品快照）。
  */
-function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles }) {
-  const headRes = safeGit(cwd, ['ls-tree', '-r', '--name-only', '-z', 'HEAD'])
+function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef = 'HEAD' }) {
+  const headRes = safeGit(cwd, ['ls-tree', '-r', '--name-only', '-z', headRef])
   const headFiles = new Set(headRes.ok ? String(headRes.out || '').split('\0').map((x) => x.trim()).filter(Boolean) : [])
   const existsInSnapshot = (rel) => {
     try { return statSync(join(snapshotRoot, rel)).isFile() } catch { return false }
@@ -525,7 +476,7 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles }) {
       try {
         mkdirSync(dirname(join(snapshotRoot, found)), { recursive: true })
         if (source === 'head') {
-          const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `HEAD:${found}`], {
+          const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${headRef}:${found}`], {
             cwd, maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
           })
           writeFileSync(join(snapshotRoot, found), buf)
@@ -544,16 +495,27 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles }) {
 }
 
 /**
- * 构造隔离验证输入：基线 commit worktree + 本变更 own 交付 overlay + 依赖供给 + 变更文档。
+ * 构造隔离验证输入（v2「HEAD 最终态主干」语义，2026-12-30-verify-snapshot-semantics-v2）：
+ *   - `files` 非空（本变更有交付面）→ 以当前 HEAD 提交树为主干（锚点 headSha 入口一次固化）：
+ *     own 已提交交付 / 他侧对既有文件的修改 / 他侧新增 / 重命名 / 删除一律按 HEAD 最终态进入快照
+ *     （不做先验排除——动态 import、插件/配置/资源、运行时加载等无法靠静态可达性完备判定）；
+ *     未提交 own 改动以 HEAD 为基按 ownership 证据过滤叠加（无归属证据且已跟踪工作区有差异 → fail-closed D）；
+ *   - `revertOwn: true` → revert-own 隔离对照：同 HEAD 锚点、own 提交触及文件按 base 版本还原（base 无则删）、
+ *     不叠任何未提交 overlay（供 classifyVerifyFailure 辨别「是否本变更引入」的因果对照证据）；
+ *   - `files` 为空 → 基线-only 对照树（worktree at base + 既有测试/依赖闭包）。
+ * 依赖按真实布局供给（flat → junction；symlink-store → link-farm + 解析冒烟）；`manifestSha` 覆盖
+ * snapshotMode/base/headSha/HEAD tree sha/own 快照内容/依赖闭包内容/unseparableFiles（任一变化即变）。
+ * 环境/依赖/归属构造失败归 D，不静默回退盲跑。
  * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
- *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null }} opts
+ *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null, revertOwn?:boolean }} opts
  * @returns {{ ok:true, snapshotRoot:string, cleanup:()=>void, baselineCommit:string, files:string[],
- *   unseparableFiles:string[], manifestSha:string, layout:string, changeName:string|null }
+ *   unseparableFiles:string[], manifestSha:string, layout:string, changeName:string|null,
+ *   snapshotMode:'head-main'|'baseline-only'|'revert-own', inputManifest:object }
  *   | { ok:false, kind:'D', reasons:string[] }}
  */
 export function createVerificationInput({
   cwd, specBase = null, changeName = null, baselineCommit, files = [], ownership = null,
-  runtimeRoot = null, failRef = null,
+  runtimeRoot = null, failRef = null, revertOwn = false,
 }) {
   const fail = (reasons) => {
     const rs = Array.isArray(reasons) ? reasons : [String(reasons)]
@@ -569,49 +531,54 @@ export function createVerificationInput({
     const flowBase = String(revRes.out).trim()
     const ownFiles = (Array.isArray(files) ? files : [])
       .map((f) => String(f).replace(/\\/g, '/'))
-      .filter((f) => f && !f.startsWith('.sillyspec/.runtime/') && !f.startsWith('.sillyspec/quicklog/')
-        && f !== '.sillyspec/local.yaml' && f !== '.sillyspec/.sillyspec-platform.json')
+      .filter((f) => f && !isRuntimePath(f))
     // 可信隔离基线（P0-4 返修）：共享主仓线性提交下，本变更 own 提交若建立在并行会话已提交代码之上
-    // （own 提交父提交 ≠ flow 立项 baseline），以最早 own 提交的父提交为可信基线 + own 提交补丁构造
-    // 验证输入——否则把 own hunk 硬套到旧 baseline 会缺失依赖代码（半成品输入→假 A）。无 own 提交时
-    // 退回 flow baseline + 工作区 own hunk overlay。
+    // （own 提交父提交 ≠ flow 立项 baseline），以最早 own 提交的父提交为可信基线。无 own 提交时退回 flow baseline。
     const ownCommits = ownFiles.length > 0 ? collectOwnCommits(cwd, flowBase, changeName) : []
     let base = flowBase
     if (ownCommits.length > 0) {
       const par = safeGit(cwd, ['rev-parse', `${ownCommits[0]}^`])
       if (par.ok && String(par.out).trim()) base = String(par.out).trim()
     }
+    // HEAD 锚点一次固化（其后 diff/show/worktree 全用该 sha，构建期间主仓 HEAD 移动不影响本快照）
+    const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
+    const headSha = headRes.ok ? String(headRes.out).trim() : null
+    const headTreeRes = headSha ? safeGit(cwd, ['rev-parse', `${headSha}^{tree}`]) : null
+    const headTreeSha = headTreeRes && headTreeRes.ok ? String(headTreeRes.out).trim() : null
+    const baseTreeRes = safeGit(cwd, ['rev-parse', `${base}^{tree}`])
+    const baseTreeSha = baseTreeRes.ok ? String(baseTreeRes.out).trim() : null
+    const useHeadMain = revertOwn !== true && ownFiles.length > 0
+    const useRevertOwn = revertOwn === true && ownFiles.length > 0
+    if (revertOwn === true && ownFiles.length === 0) return fail('revert-own 对照需要 own 交付面（files 非空）')
+    const snapshotMode = useHeadMain ? 'head-main' : useRevertOwn ? 'revert-own' : 'baseline-only'
+    if ((useHeadMain || useRevertOwn) && !headSha) return fail('HEAD commit 不可解析——无法构建 HEAD 主干快照')
+    const anchorSha = (useHeadMain || useRevertOwn) ? headSha : base
     snapshotRoot = mkdtempSync(join(tmpdir(), 'sillyspec-gate-'))
-    const add = safeGit(cwd, ['worktree', 'add', '--detach', '--quiet', snapshotRoot, base])
-    if (!add.ok) return fail(`基线 worktree 创建失败：${add.err}`)
+    const add = safeGit(cwd, ['worktree', 'add', '--detach', '--quiet', snapshotRoot, anchorSha])
+    if (!add.ok) return fail(`快照 worktree 创建失败（锚点 ${String(anchorSha).slice(0, 8)}）：${add.err}`)
     registerGateSnapshot({ runtimeRoot, snapshotRoot })
     registered = true
 
-    // 本变更 own 交付进入快照（跳过运行时面）
+    // own 提交触及集（仅用于 own 面界定与 revert-own 还原；HEAD 树干里已含 own 最终态，不再逐文件物化）
     const unseparableFiles = []
     const touchedSet = new Set()
-    if (ownCommits.length > 0) {
-      // own 提交最终态重建（P0-4 返修：共享 main 交错提交下 own 提交的 diff 上下文可能依赖中间他侧
-      // 提交，逐提交 git apply 到快照必冲突被误归 D）：按文件记录最后一次触及它的 own 提交 sha，
-      // 直接 git show <sha>:<path> 物化该文件在 own 最终提交树中的完整版本（删除则从快照移除）；
-      // 不依赖逐提交 patch 上下文，也不把整棵树 reset 到某 own 提交（避免带入他侧提交内容）。
-      const lastOwnShaByFile = new Map()
+    if (useHeadMain || useRevertOwn) {
       for (const sha of ownCommits) {
         const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
-        // own 提交触及的文件全部进入快照（不以调用方 files 面再收窄——声明面遗漏/他侧竞争
-        // 声明不得让 own 提交的真实交付在隔离验证中丢失；运行时面跳过）
-        const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => x
-          && !x.startsWith('.sillyspec/.runtime/') && !x.startsWith('.sillyspec/quicklog/')
-          && x !== '.sillyspec/local.yaml' && x !== '.sillyspec/.sillyspec-platform.json') : []
-        if (touched.length === 0) continue
-        for (const f of touched) { touchedSet.add(f); lastOwnShaByFile.set(f, sha) }
+        const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => x && !isRuntimePath(x)) : []
+        for (const f of touched) touchedSet.add(f)
       }
-      for (const [f, sha] of lastOwnShaByFile) {
+    }
+    const ownFaceSet = new Set([...ownFiles, ...touchedSet])
+
+    if (useRevertOwn) {
+      // revert-own 隔离对照：own 提交触及文件按 base 版本还原（base 无该文件则删）；不叠任何未提交 overlay
+      for (const f of [...touchedSet].sort()) {
         const dst = join(snapshotRoot, f)
         try {
-          const inCommit = safeGit(cwd, ['cat-file', '-e', `${sha}:${f}`])
-          if (inCommit.ok) {
-            const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${sha}:${f}`], {
+          const inBase = safeGit(cwd, ['cat-file', '-e', `${base}:${f}`])
+          if (inBase.ok) {
+            const buf = execFileSync('git', ['-c', 'core.quotepath=false', 'show', `${base}:${f}`], {
               cwd, maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
             })
             mkdirSync(dirname(dst), { recursive: true })
@@ -620,50 +587,72 @@ export function createVerificationInput({
             try { rmSync(dst, { force: true }) } catch { /* 删除同步失败忽略 */ }
           }
         } catch (e) {
-          return fail(`own 提交最终态物化失败（${sha.slice(0, 8)}:${f}）：${e && e.message ? e.message : e}`)
+          return fail(`revert-own 还原失败（${f}）：${e && e.message ? e.message : e}`)
         }
       }
-      // 未提交 own 面（FR-01 已提交 + 未提交）：own hunk 过滤后应用进快照；未由 own 提交触及的
-      // own 声明文件（新增未跟踪 own 文件）按 own 归属拷贝；他侧未提交 hunk 不进入快照。
-      for (const f of ownFiles) {
-        if (touchedSet.has(f)) {
-          const r = overlayUncommittedOwnChanges({ cwd, snapshotRoot, file: f, ownership })
+    } else if (useHeadMain) {
+      // 未提交 own 改动按 ownership 证据叠加/判定（HEAD 版为底）：
+      //   有 staged/unstaged hunks → 按 own hunk 过滤叠加（他侧 hunk 剔除，混合/失配 unseparable 保持 HEAD）
+      //   无 hunks 但文件级 attribution=own（含降级大文件）→ 整文件按工作区口径
+      //   文件级 attribution=foreign → 不叠加（他侧未提交）
+      //   无归属证据（ownership 缺失/无条目/ambiguous）：own 提交已触及 → 保持 HEAD；
+      //     声明面 untracked 新文件 → 拷贝；已跟踪且工作区与 HEAD 有差异 → fail-closed D（禁止静默带入无法归属的改动）
+      const ownershipEntry = (f) => {
+        if (!ownership || !Array.isArray(ownership.files)) return null
+        return ownership.files.find((x) => x && String(x.path).replace(/\\/g, '/') === f) || null
+      }
+      for (const f of [...ownFaceSet].sort()) {
+        const fe = ownershipEntry(f)
+        const hunks = fe && Array.isArray(fe.hunks) ? fe.hunks : []
+        const hasWorktreeHunks = hunks.some((h) => h && (h.side === 'staged' || h.side === 'unstaged'))
+        if (hasWorktreeHunks) {
+          const r = overlayUncommittedOwnChanges({ cwd, snapshotRoot, file: f, ownership, headRef: headSha })
           if (r && r.unseparable) unseparableFiles.push(f)
-        } else {
-          const fe = ownership && Array.isArray(ownership.files) ? ownership.files.find((x) => x && x.path === f) : null
-          const foreignDeclared = fe && (fe.attribution === 'foreign'
-            || (Array.isArray(fe.hunks) && fe.hunks.some((h) => h && h.attribution === 'foreign' && !(Array.isArray(h.anchorOwnership) && h.anchorOwnership.includes('own')))))
-          if (foreignDeclared) continue
-          if (existsSync(join(cwd, f))) {
-            try {
-              mkdirSync(dirname(join(snapshotRoot, f)), { recursive: true })
-              copyFileSync(join(cwd, f), join(snapshotRoot, f))
-            } catch { unseparableFiles.push(f) }
-          }
+          continue
         }
-      }
-    } else {
-      for (const f of ownFiles) {
-        const r = overlayOwnFileWithBaseline({ cwd, snapshotRoot, file: f, ownership, baselineCommit: base })
-        if (r && r.unseparable) unseparableFiles.push(f)
+        const feAttr = fe && typeof fe.attribution === 'string' ? fe.attribution : null
+        if (feAttr === 'foreign') continue
+        const workAbs = join(cwd, f)
+        const snapAbs = join(snapshotRoot, f)
+        const wExists = existsSync(workAbs)
+        const sExists = existsSync(snapAbs)
+        if (feAttr === 'own') {
+          try {
+            if (wExists) { mkdirSync(dirname(snapAbs), { recursive: true }); copyFileSync(workAbs, snapAbs) }
+            else if (sExists) { rmSync(snapAbs, { force: true }) }
+          } catch { unseparableFiles.push(f) }
+          continue
+        }
+        if (touchedSet.has(f)) continue // own 提交已触及且无 ownership 证据 → 保持 HEAD（不读工作区）
+        if (sExists && wExists && fileContentEquals(workAbs, snapAbs)) continue
+        if (!sExists) {
+          if (wExists) { // 声明面 untracked 新文件 → 新增归属明确，可拷贝
+            try { mkdirSync(dirname(snapAbs), { recursive: true }); copyFileSync(workAbs, snapAbs) }
+            catch { unseparableFiles.push(f) }
+          }
+          continue
+        }
+        return fail(`无法判定工作区改动的归属（ownership 缺失/无条目/ambiguous）：${f}`)
       }
     }
-    // 时间闭包（收窄为测试闭包）：把 own 提交之后 foreign 补录的测试文件按 HEAD 树补入快照，
-    // 避免 foreign 中途提交的半成品造成假 A；其导入的缺失源码由下列依赖闭包按需补入。
+
+    // 时间闭包（测试闭包名单）：base..HEAD 中非 own 的测试文件。HEAD 主干已含其内容（copy=false 仅列名单
+    // 供依赖闭包作种子）；基线-only 对照维持旧 copy 语义。
     let foreignTestFiles = []
     try {
-      const headRes = safeGit(cwd, ['rev-parse', 'HEAD'])
-      const headSha = headRes.ok ? String(headRes.out).trim() : ''
       if (headSha && headSha !== base) {
-        foreignTestFiles = overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched: touchedSet, ownFilesSet: new Set(ownFiles) })
+        foreignTestFiles = overlayHeadForeignClosure({
+          cwd, snapshotRoot, base, headSha, ownTouched: touchedSet, ownFilesSet: new Set(ownFiles),
+          copy: !(useHeadMain || useRevertOwn),
+        })
       }
     } catch { /* fail-soft：闭包失败不中断（隔离输入仍按 own 面判定） */ }
 
-    // own 文件本地依赖闭包（P0-6 返修）：补齐 own 可达的 baseline 后新增本地模块（HEAD/工作区），
+    // own 文件本地依赖闭包（P0-6 返修）：补齐 own 可达的缺失本地模块（按 HEAD 锚点/工作区），
     // 无法解析 → fail-closed 返回 D（不以 module not found 在测试里崩成假 A/F）；补入的 foreign
     // 测试作为种子递归补齐其导入依赖。
     const seedFiles = [...new Set([...ownFiles, ...touchedSet, ...foreignTestFiles])]
-    const depClosure = closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles })
+    const depClosure = closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef: headSha || 'HEAD' })
     if (depClosure.unresolved.length > 0) {
       const sample = depClosure.unresolved.slice(0, 5).map((u) => `${u.from} → ${u.specifier}（${u.reason}）`)
       return fail([`own 文件本地依赖无法解析（${depClosure.unresolved.length} 项）：${sample.join('；')}`])
@@ -715,8 +704,37 @@ export function createVerificationInput({
       }
     } catch { /* 同上 */ }
 
-    // 清单/指纹按隔离快照内容计算（快照=实际验证输入；共享主仓工作区其后被并行会话改动不影响本输入）
-    const fp = computeVerificationFingerprint({ cwd: snapshotRoot, files: ownFiles, baselineCommit: base, selection: { changeName, unseparableFiles: [...unseparableFiles].sort() } })
+    // 输入摘要（manifestSha）覆盖全部实际验证输入分量：snapshotMode / 可信基线 base / headSha 与
+    // HEAD tree sha（实际参与验证的 HEAD 文件内容 O(1) 摘要）/ own 面快照内容 / 依赖闭包写入内容 /
+    // unseparableFiles / changeName——任一成分变化 → manifestSha 变化（证据失效契约）。
+    const manifestFiles = []
+    for (const p of [...ownFaceSet].sort()) {
+      let digest = '<absent>'
+      try {
+        const abs = join(snapshotRoot, p)
+        if (statSync(abs).isFile()) digest = sha256(readFileSync(abs))
+      } catch { /* 不可读按 absent */ }
+      manifestFiles.push({ path: p, sha256: digest })
+    }
+    const closureEntries = []
+    for (const c of depClosure.copied) {
+      try { closureEntries.push({ path: c.path, sha256: sha256(readFileSync(join(snapshotRoot, c.path))) }) }
+      catch { closureEntries.push({ path: c.path, sha256: '<absent>' }) }
+    }
+    closureEntries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    const inputManifest = {
+      v: 2,
+      snapshotMode,
+      changeName: changeName || null,
+      base,
+      headSha: headSha || null,
+      headTreeSha: headTreeSha || null,
+      baseTreeSha: baseTreeSha || null,
+      unseparableFiles: [...unseparableFiles].sort(),
+      files: manifestFiles,
+      closure: closureEntries,
+    }
+    const manifestSha = sha256(JSON.stringify(inputManifest))
     const cleanup = () => {
       try {
         const { dirRemoved, worktreeCleaned } = cleanupSnapshot({ snapshotRoot, cwd })
@@ -725,7 +743,7 @@ export function createVerificationInput({
     }
     return {
       ok: true, snapshotRoot, cleanup, baselineCommit: base, files: ownFiles,
-      unseparableFiles, manifestSha: fp.composite, layout: layout.kind, changeName,
+      unseparableFiles, manifestSha, snapshotMode, inputManifest, layout: layout.kind, changeName,
       overlaid: ownFiles.length, sourceRoot: null, carriedFiles: [], carried: 0,
       dependencyClosure: { copied: depClosure.copied.map((x) => x.path), checked: depClosure.checked },
     }
