@@ -1028,7 +1028,11 @@ test('micro 基线漂移：tasks.md 头部块被改动 → flow done 只读阻�
   }
 })
 
-test('证据漂移重跑：ledger 已 done 但 meta.head 失配 → ledger 失效 + 翻格回滚 + 重跑收口', async () => {
+test('证据复用 head 免疫：ledger 已 done 且 meta.head 失配但 patchSha256 与 inputManifestSha 一致 → 证据仍复用补勾不重跑（26c3597a）', async () => {
+  // 2026-12-30-closeout-evidence-head-drift-immunity / 26c3597a：codeVersion.head 是整棵代码树指纹，
+  // 他会话的提交也会改 head——own 交付面绑定改用 patchSha256 + inputManifestSha，head/dirtyFaceHash
+  // 漂移不再使证据失效。旧断言「head 失配 → 失效重跑」在种子补齐 inputManifestSha 前靠缺席 fail-closed
+  // 副作用假绿，本用例按现行契约改为 head 免疫正例（与 inputManifestSha 篡改反例成对照）。
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-drift'
@@ -1042,20 +1046,19 @@ test('证据漂移重跑：ledger 已 done 但 meta.head 失配 → ledger 失�
     const changeDir = join(cwd, '.sillyspec', 'changes', change)
     const stPath = join(changeDir, 'flow-state.yaml')
     const stObj = yaml.load(readFileSync(stPath, 'utf8'))
-    stObj.auto_ticked = true
-    stObj.autopilot_ticked = 2
-    stObj.verify_plan.meta.codeVersion.head = '0'.repeat(40)
+    stObj.verify_plan.meta.codeVersion.head = '0'.repeat(40) // 唯一篡改点：整树指纹（own 交付面指纹不动）
     writeFileSync(stPath, yaml.dump(stObj))
     const d = cli(cwd, ['flow', 'done', '--change', change])
     assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
-    assert.match(d.stdout, /证据漂移|验证证据失效/)
+    assert.doesNotMatch(d.stdout, /验证证据失效|meta_drift/, 'head 漂移不再使证据失效（他会话提交改代码树不应让本变更重跑）')
+    assert.match(d.stdout, /幂等补勾/, '证据按 patchSha256/inputManifestSha 等价复用补勾')
+    assert.doesNotMatch(d.stdout, /micro 验证通过并自动翻格/)
     const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    assert.ok(existsSync(arch), '归档在场')
     const stAfter = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
-    const headNow = execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim()
-    assert.equal(stAfter.verify_plan.meta.codeVersion.head, headNow)
     assert.equal(stAfter.auto_ticked, true)
-    const tasksMd = readFileSync(join(arch, 'tasks.md'), 'utf8')
-    assert.equal((tasksMd.match(/^- \[x\] /gm) || []).length, 2)
+    assert.equal(stAfter.autopilot_ticked, 2)
+    assert.equal((readFileSync(join(arch, 'tasks.md'), 'utf8').match(/^- \[x\] /gm) || []).length, 2)
   } finally {
     cleanup(cwd)
   }
