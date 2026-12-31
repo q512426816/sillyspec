@@ -72,3 +72,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-30 | 2026-12-30-micro-escalation-precheck-recovery | Micro 升档前置判定与恢复协议；动机与背景：真实案例 2026-12-30-rewrite-ag… |
 | 2026-12-30 | 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化 |
 | 2026-12-30 | 2026-12-30-review-on-demand-simplification | 独立评审按需化：默认不强制，仅显式要求才评审；动机：平台开关已默认关闭但 SillySpec 自身仍… |
+| 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
