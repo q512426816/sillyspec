@@ -121,7 +121,7 @@ export const REVIEW_RULESETS = [
     name: '镜像一致',
     rules: ['镜像正文须与 src/stages 源逐字一致；改源后重跑 _extract/_sync/_verify'],
   },
-  { match: /.*/, name: '通用行为', rules: ['行为契约与 FR 一致', '新增分支有测试断言', '错误路径 fail 语义明确'] },
+  { match: /.*/, name: '通用行为', rules: ['行为契约与 FR 一致', '高风险行为有自动化测试或有效验证', '错误路径 fail 语义明确'] },
 ]
 
 /** 预算行（effort / max_tokens / timeout）——未配置返回 null（零注入）。 */
@@ -545,7 +545,7 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
           `  - ${join(changeDir, 'flow-state.yaml')}（micro_anchor：成功标准 criteria / 原 input / scope）`,
         ]
       : [
-          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 每条 FR 的测试绑定作答）`,
+          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 每条 FR 的验证方式作答）`,
           `  - ${join(changeDir, 'design.md')}（设计承诺：做法/接口契约/盲维四问作答/风险）`,
         ]),
     ...(hasMainPatchFile
@@ -572,7 +572,7 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
           `  4. 声称的防护机制（如有）：评审材料里声称的防护机制在代码里真实存在且生效？`,
         ]
       : [
-          `  1. FR↔实现↔测试三方一致：每条 FR 的实现兑现承诺？绑定作答声称的测试真存在且断言该行为？`,
+          `  1. FR↔实现↔验证方式三方一致：每条 FR 的实现兑现承诺？验证方式行声称的验证是否真实成立（自动化测试真存在且断言该行为；命令验证/行为实测/人工验收如实）？`,
           `  2. 盲维四问真实性：design 作答说「不适用」的维度，diff 代码真的没有该风险面吗？（重点：乱序到达/并发写/切换清理/多工作区作用域）`,
           `  3. 披露边界显式裁决（必答，不许默认放行——R16 实证：已披露的取舍最易被放行）：design/requirements 里每条**声明的设计边界或取舍**`,
           `     （如「晚到事件不再重发，是交付语义的显式边界」），逐条写明「可接受/不可接受」+一句理由——`,
@@ -800,7 +800,7 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
           `  - ${join(changeDir, 'flow-state.yaml')}（micro_anchor：成功标准 criteria / 原 input / scope）`,
         ]
       : [
-          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 测试绑定）`,
+          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 验证方式）`,
           `  - ${join(changeDir, 'design.md')}（做法/接口契约/盲维四问作答/声明边界）`,
         ]),
     `  - ${join(changeDir, 'change.patch')}（交付 diff 冻结件——代码事实唯一来源）`,

@@ -1,6 +1,6 @@
 ---
 name: sillyspec:flow
-description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」或智能选道判定满足 Micro 条件（默认开启，local.yaml routing: manual 可关）时走 micro 档。协议链：flow start → 补 spec 面（FR 绑定+design 作答）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码写测试）→ flow done（实测门+测试绑定+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
+description: 轻量变更（默认快道）与 micro 极简变更——需求明确的小/中改动。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、需求很明确、开干吧、把这个改了"；用户显式授权「极简变更 / 走 micro / 不用写三件文档」或智能选道判定满足 Micro 条件（默认开启，local.yaml routing: manual 可关）时走 micro 档。协议链：flow start → 补 spec 面（FR 验证方式+design 作答）→ 批准（flow approve / 用户显式 --autopilot）→ 干活（改代码按需写测试）→ flow done（实测门+验证方式+patch 留档）。顺序纪律：先答 spec 面、批准后才动码（读代码探究不算动码）。
 ---
 
 ## 交互规范
@@ -59,7 +59,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 
 ### ② 补 spec 面（动码前）
 
-- requirements：每条 FR 行为句（带强度词 必须/禁止/SHOULD）+ 测试绑定行（无测试面写「不适用：理由」）
+- requirements：每条 FR 行为句（带强度词 必须/禁止/SHOULD）+ 验证方式行（`## 验证方式`，每条 FR 至少一行；低风险可写一行 `统一：<验证方式>`；可选手段：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证；规格阶段不要求测试路径与用例名）
 - design（v3）**动码前完成**：`## 做法概述` 实质作答 + `## 风险自判` 四维表（`| 维度 | 相关性 | 依据 |`；四维全不相关可写单行「全部不相关：<依据>」，表格与简写不得混用）+ 判「相关」的维度展开同名维度节并实质作答 + 独立「## 文件变更清单」节（勿写进其他节）
 - 结构缺口（缺相关维度节/表行/章节标题）可 `sillyspec flow verify-drafts --change <名> --fix` 自动补齐骨架——只插入不改写已有正文、**不填相关性/依据/答案**（实质作答仍须自己写）；已批准（有 spec_baseline）拒绝结构改写
 - 「入口与边界」维度节五列表（`| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |`，判相关时展开）：逐行列出功能全部操作入口×改动后预期行为；确定性「高」须在依据列注明既有 FR/文档/代码，「低」须 approve 前用 AskUserQuestion 问用户落 decisions.md D-xxx 并在依据列引用（approve 对未裁决低行拒批并渲染待裁决问题块）；无行为入口写「不适用：理由」
@@ -73,7 +73,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 
 ### ④ 干活（已批准）
 
-写测试、改代码（按层适用——纯逻辑先写测试、行为契约断言用户可见行为、视觉样式与纯配置不写测试）。以 tasks.md 为进度源：做一件 → 勾一格（`- [ ]` → `- [x]`）→ 继续下一条，勿攒一把勾（勾选是收口哨兵的证据面——逐 task 核提交 token/review.json）；`flow status --change <名>` 为自愿查看/恢复面（②阶段给下一任务指针与进度，非协议必需——D-007）；交付代码用显式 pathspec 提交（`git commit -m "..." -- 文件1 文件2`；patch 冻结面=baseline..HEAD 提交面，未提交的代码不进审计件）
+按需写测试、改代码（TDD 按层适用·风险三档——仅高风险强制测试先行；普通按需、低风险默认不新增自动化测试；判据见 `templates/prompts/testcase-design.md`）。以 tasks.md 为进度源：做一件 → 勾一格（`- [ ]` → `- [x]`）→ 继续下一条，勿攒一把勾（勾选是收口哨兵的证据面——逐 task 核提交 token/review.json）；`flow status --change <名>` 为自愿查看/恢复面（②阶段给下一任务指针与进度，非协议必需——D-007）；交付代码用显式 pathspec 提交（`git commit -m "..." -- 文件1 文件2`；patch 冻结面=baseline..HEAD 提交面，未提交的代码不进审计件）
 
 ### ⑤ flow done（收口）
 

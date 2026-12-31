@@ -100,7 +100,7 @@ SillySpec 进度库使用 SQLite 持久化（基于 Node.js 内置的 `node:sqli
 | `/sillyspec:scan` | 棕地项目：扫描代码库，生成 7 份架构文档 + 模块映射 |
 | `/sillyspec:brainstorm` | 需求探索 + 规范生成：产出 design.md + tasks.md |
 | `/sillyspec:plan` | 实现计划：文件路径 + 任务描述 + Wave 拓扑分组 |
-| `/sillyspec:execute` | TDD 执行：子代理并行 + worktree 隔离 |
+| `/sillyspec:execute` | 按风险分档测试策略执行：子代理并行 + worktree 隔离 |
 | `/sillyspec:verify` | 验证：对照规范 + 测试套件 + 代码审查 |
 | `/sillyspec:archive` | 归档：规范沉淀到 knowledge/ |
 | `/sillyspec:auto` | 全自动推进全部阶段 |

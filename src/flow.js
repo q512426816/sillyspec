@@ -1559,7 +1559,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           const r = redraftMissingArtifacts({ changeDir, change, input: null, runtimeRoot })
           if (r.drafted.length > 0) console.log(`📌 收编补生成缺失机器稿：${r.drafted.join('、')}（brainstorm 未产的工件机器补齐，criteria 从 proposal 成功标准回提；已存在文件未动）`)
           const b = ensureBindingSlots({ changeDir })
-          if (b.appended) console.log(`📌 收编追加测试绑定槽 ${b.slots} 枚（brainstorm requirements 无绑定面——动码前作答，flow done 校验）`)
+          if (b.appended) console.log(`📌 收编追加验证方式槽 ${b.slots} 枚（brainstorm requirements 无验证方式面——动码前作答，flow done 校验）`)
         } catch (e) { console.warn(`⚠️ 收编补件失败（best-effort）: ${(e && e.message) || e}`) }
         // route-hindsight 首版快照（收编时点=redraftMissingArtifacts 首次落盘后）：adopt 的
         // design 是头脑风暴产物、机器只补缺件——快照取收编时点内容，此后 agent 改写计入指标。
@@ -1621,9 +1621,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
             ? `🖼️ 原型在场（${prototypePaths.length} 个 HTML）：实现前必看，界面/交互/流程按原型对齐；有出入以 design.md 承诺为准并在回复中说明。`
             : null,
           `【你要做的】① spec 阶段先定稿任务面：把 tasks.md 改写为工作分解（每行=可独立完成并当场验证的一步：做什么+怎么验证；全 \`- [ ]\`——代码开动前工作队列先存在）；`,
-          `🛑 断点①（机器门）：spec 面（任务面+测试绑定槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
+          `🛑 断点①（机器门）：spec 面（任务面+验证方式槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
           `② 执行走任务循环：对 tasks.md 每个 pending 行——展示「Working on task N/M: <任务>」→ 做 → 测试绿后当场勾一格（\`- [ ]\`→\`- [x]\`：sillyspec task tick --change ${change} --task task-NN 或直接 Edit）→ 下一行；全勾后 flow done（收口硬门拒单拍多格勾选）。design/decisions 是本变更的承诺锚（flow done 豁免 design 四节槽，以其为准）。`,
-          `requirements 测试绑定槽（收编追加）每条 FR 至少一行作答；写码前作答（动码前，与任务面定稿同批）。`,
+          `requirements 验证方式槽（收编追加）每条 FR 至少一行作答（低风险可统一写一行 \`统一：<验证方式>\`）；写码前作答（动码前，与任务面定稿同批）。`,
           `✅ 任务面归你（工作分解契约）：tasks.md 是你的工作队列（机器种子可增删改，保持 \`- [ ] task-NN:\` 行形态）——CLI 以 checkbox 为进度状态机（task tick/flow status 实时读它），TodoWrite 类工具不替代；`,
           `   勾选是收口证据面（逐格核提交 token/review.json）：做一件 → 勾一格（task tick 即时回显进度与下一任务）→ 继续下一条，勿攒一把勾；勾选修改与任务交付同一提交入库（pathspec 带上本变更 tasks.md——task tick 回显给现成命令）；`,
           `   任务拟法：收口/推送/发布类动作不单列 task（协议自身承担，成功标准照写 requirements）；确需单列的，勾选前先有消息预埋 task-NN token 的交付提交（回执类证据写进提交消息）。`,
@@ -2158,15 +2158,15 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // （做法概述 + 风险自判表 + 相关维度节 + 文件变更清单；结构缺口可 --fix），v2 保留原五节文案。
     ...(effectiveDocProtocol === 'v2'
       ? [
-          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+测试绑定行、design.md 五节作答（动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码（测试按最小充分验证：写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
+          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+验证方式行、design.md 五节作答（动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——按需写测试、改代码（测试按最小充分验证：写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
           // 收口拒收红线前置（2026-10-11-flow-start-redline-frontload）：钉死/空槽/绑定三面都是文档
           // 先行校验，实证第一次最容易踩（四问文本被改写、区间 task-NN 写法零证据被拒）——横幅
           // 头部先行告知，收口才暴露的规则前置到动笔前。
           `🚫 收口拒收红线（文档须先于动码——动笔前先读，第一次最容易踩的就是这三条）：`,
           `   ① design 五节问题/指引文本与 FR 标题锚逐字钉死勿改写——问题原文保持原样、答案写在问题下方，改写/删除即收口拒收（文档↔锚逐字对比）；`,
           `   ② design.md 五节（做法/接口契约/边界并发四问/风险/入口与边界）每节至少一行——空节拒收（写「不适用：<理由>」也算答；动码前作答）；`,
-          `   ③ requirements 每条 FR 须有带强度词的行为句（必须/禁止/SHOULD）+ 测试绑定行——缺任一即拒收（动码前作答）。`,
-          `书写面（纯 markdown 起草）：requirements FR 正文/design 五节作答/测试绑定行都直接写正文——`,
+          `   ③ requirements 每条 FR 须有带强度词的行为句（必须/禁止/SHOULD）+ 验证方式行（\`## 验证方式\`；每条 FR 至少一行，低风险可统一一行）——缺任一即拒收（动码前作答）。`,
+          `书写面（纯 markdown 起草）：requirements FR 正文/design 五节作答/验证方式行都直接写正文——`,
           `   文档内零指纹标记、零槽注释、零书写指导（规则以本横幅与命令卡为唯一源）；成功标准漂移只出 advisory 不拒收。`,
           `⚠️ design.md 五节动码前作答（它是断点① 批准的输入——后补属超期补写、留痕可审计）；列改动文件用独立「## 文件变更清单」节+表格（| 操作 | 路径 | 说明 |）`,
           `   ——勿写在「接口契约」节内（收口按节名解析声明面）。`,
@@ -2177,12 +2177,12 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           `🧾 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断）：- 新增 \`sym\` @src/path.js、- 删除 \`sym\` @src/path.js、- 改签名 \`old(params)\` → \`new(params)\` @src/path.js、- 行为：<自由文本>；无契约变更写「无接口变更」。`,
         ]
       : [
-          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+测试绑定行、design 作答（做法概述 + 风险自判表 + 相关维度节 + 文件变更清单；动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码（测试按最小充分验证：写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
+          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+验证方式行、design 作答（做法概述 + 风险自判表 + 相关维度节 + 文件变更清单；动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——按需写测试、改代码（测试按最小充分验证：写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
           `🚫 收口拒收红线（文档须先于动码——动笔前先读，第一次最容易踩的就是这三条）：`,
-          `   ① requirements 每条 FR 须有带强度词的行为句（必须/禁止/SHOULD）+ 测试绑定行——缺任一即拒收（动码前作答）；`,
+          `   ① requirements 每条 FR 须有带强度词的行为句（必须/禁止/SHOULD）+ 验证方式行（\`## 验证方式\`；每条 FR 至少一行，低风险可统一一行）——缺任一即拒收（动码前作答）；`,
           `   ② design「风险自判」表四维逐行填「相关/不相关 + 依据」（表头 | 维度 | 相关性 | 依据 |；四维全不相关可单行「全部不相关：<依据>」，表格与简写不得混用）；判「相关」的维度须展开同名维度节并实质作答——缺节/空节拒收；`,
           `   ③ design「做法概述」须实质作答；列改动文件用独立「## 文件变更清单」节+表格（| 操作 | 路径 | 说明 |，勿写进其他节）——缺节/空表拒收。`,
-          `书写面（纯 markdown 起草）：requirements FR 正文/design 各节作答/测试绑定行都直接写正文——`,
+          `书写面（纯 markdown 起草）：requirements FR 正文/design 各节作答/验证方式行都直接写正文——`,
           `   文档内零指纹标记、零槽注释、零书写指导（规则以本横幅与命令卡为唯一源）；成功标准漂移只出 advisory 不拒收。`,
           `🧩 结构缺口不必手抄模板：sillyspec flow verify-drafts --change ${change} --fix 只补齐缺失结构（相关维度节骨架/缺表行/缺章节标题/问题原文模板），不改写已有正文、不填相关性/依据/答案；`,
           `   维度节标题用四维全名（## 接口契约 / ## 边界与并发（盲维四问——每问必答，答不了即设计缺口） / ## 风险与死路 / ## 入口与边界）；`,
@@ -2192,7 +2192,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         ]),
     ...crossRepoHintLines,
     `📜 requirements 每条 FR = 标题锚 + 行为句 + 按需场景块（#### 场景：名 + Given/When/Then）；`,
-    `   测试绑定节每条 FR 一行 \`FR-NN: test/路径「用例」\`（无测试面写「不适用：理由」）。`,
+    `   验证方式节每条 FR 一行 \`FR-NN: <验证方式>\`（自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证；低风险可写一行 \`统一：<验证方式>\`）。`,
     `✅ 任务面归你（工作分解契约，2026-10-07-thin-tasks-v3）：tasks.md 是你的工作队列——机器种子按真实实现路径改写`,
     `   （每行=可独立完成并当场验证的一步：做什么+怎么验证；增删改随意，保持 \`- [ ] task-NN:\` 行形态）；`,
     `   执行循环：对每个未勾行 Working on task N/M → 做一件 → 测试绿后当场勾这一格 → 下一行——CLI 以 checkbox 为进度状态机`,
@@ -2550,7 +2550,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const { verifyFlowDrafts } = await import('./flow-draft.js')
       const _vr = verifyFlowDrafts({ changeDir, change, runtimeRoot, repair: false })
       const _viol = Array.isArray(_vr?.violations) ? _vr.violations : []
-      _gaps = { design: _viol.filter((v) => /^design/.test(String(v))).length, bindings: _viol.filter((v) => /测试绑定/.test(String(v))).length }
+      _gaps = { design: _viol.filter((v) => /^design/.test(String(v))).length, bindings: _viol.filter((v) => /(测试绑定|验证方式)/.test(String(v))).length }
     } catch { _gaps = null }
     if (oos) {
       console.warn(`⬆️ micro 自动升档为 v3（${_reasons.join('、')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
@@ -4598,8 +4598,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         if (_autoFilled > 0) _rb = _vrb({ changeDir })
       } catch { /* 自动补全 fail-soft */ }
       if (_rb.applicable && _rb.emptySlots.length > 0 && _autoFilled === 0) {
-        console.error(`❌ 需求测试绑定未作答：requirements.md ${_rb.emptySlots.length} 处（${_rb.emptySlots.slice(0, 4).join('、')}${_rb.emptySlots.length > 4 ? ' 等' : ''}）`)
-        console.error(`   每条 FR 至少一行：测试文件项目相对全路径＋用例名；无测试面写「不适用：<理由>」`)
+        console.error(`❌ 需求验证方式未作答：requirements.md ${_rb.emptySlots.length} 处（${_rb.emptySlots.slice(0, 4).join('、')}${_rb.emptySlots.length > 4 ? ' 等' : ''}）`)
+        console.error(`   每条 FR 至少一行验证方式（自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）；低风险可写一行 统一：<验证方式>；旧「不适用：<理由>」等价「无需独立验证」`)
         reportMidFail('ledger')
         process.exit(1)
       }

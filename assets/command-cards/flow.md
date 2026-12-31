@@ -31,7 +31,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    一次——开发期自测跑最小相关测试即可，不必预跑同款命令；验证失败修复后重跑同一条命令断点续。
 #    dirty 阻断且存在归属可信候选时首选提示 --scope 现成命令；--accept-dirty-gap 仅确认 dirty 全部
 #    与本变更无关时用。已授权（--authorized/autopilot）收口免归档结束问询，直接汇报收口结果。
-# ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 测试绑定行、design（v3）作答——
+# ② 补 spec 面（动码前）：requirements FR 行为句（强度词）+ 验证方式行（`## 验证方式`；每条 FR 至少一行，低风险可统一一行）、design（v3）作答——
 #    `## 做法概述` 实质作答 + `## 风险自判` 四维表（相关/不相关 + 依据；四维全不相关可写单行
 #    「全部不相关：<依据>」）+ 判「相关」的维度展开同名维度节并实质作答（空节 flow done 拒收）+
 #    独立「## 文件变更清单」节。结构缺口可用 `flow verify-drafts --change <名> --fix` 自动补齐骨架
@@ -44,7 +44,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    然后过断点①：用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户
 #    ——不要用纯文字提问等回复；用户批准后运行 sillyspec flow approve --change <名>（批准留痕；
 #    用户显式说「直接跑完」→ 重跑 start --autopilot 豁免）。批准是动码前置义务，不是收口补救。
-# ③ 干活（已批准）：写测试、改代码（按层适用——纯逻辑先写、行为契约断用户所见、样式/纯配置不写）；
+# ③ 干活（已批准）：按需写测试、改代码（TDD 按层适用·风险三档——仅高风险强制测试先行；普通按需、低风险默认不新增自动化测试）；
 #    执行循环：Working on task N/M → 做一件 → 测试绿后当场勾一格（sillyspec task tick --change <名> --task task-NN
 #    即时回显进度与下一任务）→ 下一行；每格勾选要有对应提交（消息带 task-NN），一把勾收口被拒。
 #    交付代码显式 pathspec 提交（patch 冻结面=baseline..HEAD 提交面，未提交不进审计件）
@@ -85,7 +85,7 @@ sillyspec flow status --change <变更名>
 
 - 新变更默认 `doc_protocol: v3`；`--doc-protocol v2` 或 local.yaml `doc_protocol: v2` 可回退；v1/v2 存量校验零影响。
 - design：做法概述 + 风险自判表（4 维度「相关/不相关 + 依据」；四维全不相关可写单行「全部不相关：<依据>」）；相关维度按需展开，补答仅追加维度节。
-- requirements：FR 标题锚 + `- 行为规定：复用成功标准原文`（仅成功标准可判定时允许，含糊标准改写含强度词 MUST/必须/禁止/SHOULD 行为句）；测试绑定必填。
+- requirements：FR 标题锚 + `- 行为规定：复用成功标准原文`（仅成功标准可判定时允许，含糊标准改写含强度词 MUST/必须/禁止/SHOULD 行为句）；验证方式必填（`## 验证方式`：每条 FR 至少一行，低风险可写一行 `统一：<验证方式>`）。
 - flow done 在 patch 后 review 前执行 `risk-recheck` 子步：按冻结 diff 信号复核展开集合；遗漏补答登记 `supplemented` 后失效前置子步（ledger 实测不重跑）并立即中止，下轮真正重验后收敛；`--accept-risk-gap "<理由>"` 仅豁免 risk-recheck 缺失并审计，不可越过审批/基线/补答范围/低确定性门；risk-recheck 与归档前置守卫按最新落盘状态判定；基线漂移清空 `spec_approved` 后，`flow approve` 以当前正文建立新基线（旧基线入 `spec_baseline_history`）。
 - 多任务引导：一次写全 tasks.md 任务队列、`[blocked-by: ...]`、`--with-tasks`；完成一格立即 `sillyspec task tick --change <名> --task task-NN`；tasks.md 始终是唯一进度源（不新增 JSONL）。
 - 引导与回退细节见 `assets/command-cards/flow.md` 与 `.claude/skills/sillyspec-flow/SKILL.md`。

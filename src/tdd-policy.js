@@ -16,7 +16,7 @@ import { join } from 'node:path'
 export const TDD_MODES = Object.freeze(['auto', 'off', 'strict'])
 
 /** 缺省档位。 */
-export const TDD_DEFAULT_MODE = 'auto'
+const TDD_DEFAULT_MODE = 'auto'
 
 /** 各档一条统一的策略提示行（注入提示词用，单一来源，禁止各入口另写）。 */
 export const TDD_POLICY_LINES = Object.freeze({
