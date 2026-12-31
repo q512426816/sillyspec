@@ -369,7 +369,7 @@ export function validatePlanForExecute(tasksContent, planContent) {
 export const definition = {
   name: 'execute',
   title: '波次执行',
-  description: '子代理并行 + 风险分档测试策略 + 两阶段审查',
+  description: '子代理并行 + 按 TDD 档位的测试策略 + 两阶段审查',
   steps: [] // 动态构建，由 buildExecuteSteps() 生成
 }
 
@@ -519,7 +519,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
   **审查范围（Task Review 层已退役 2026-09-26——task 粒度不再有前置 review.json 可分层）**：QA 子代理对照 design×实际 diff 逐 task 核验实现一致性（含改动文件与 allowed_paths 对照），以下三项始终必查（task 粒度无前置评审兜底，全靠本层）：
 ${REVIEW_CHECKLISTS.execute.map((item, index) => '  ' + (index + 1) + '. ' + item).join('\n')}
   **交付边界对账（变更目录在场 \`delivery-proposal.json\` / \`delivery-boundary.json\` 时必查，2026-12-14-delivery-boundary-review / FR-04）**：实际交付是否覆盖提案全部 items（split-child 子包归属正确、无静默缩减）；执行期提案若发生承诺级变动，核对是否经 CLI 复评专属确认（\`reassessment\` 不得停在 \`pending_review\`）；\`handoff=pending_c_apply\` 只能写成「待 C 应用」，不得写成已生效。
-  **反例测试核对**（R5 接线，2026-09-26 起随 Task Review 退役自 task 级评审铁律移驻本层）：本次变更新增高风险守卫/门控/校验分支时（高风险按风险分档判定，非一律强制），核对配套反例测试——「守卫不该生效的场景确实不生效」断言（如：特性关闭时零写盘/无 spec 根零目录创建）。坑实证（R5 batch2 W1）：写盘分支守卫写成死赋值，三轮污染实证才修对——有反例一轮抓死。
+  **反例测试核对**（R5 接线，2026-09-26 起随 Task Review 退役自 task 级评审铁律移驻本层）：本次变更新增守卫/门控/校验分支且配有测试时，核对配套反例断言——「守卫不该生效的场景确实不生效」（如：特性关闭时零写盘/无 spec 根零目录创建）。坑实证（R5 batch2 W1）：写盘分支守卫写成死赋值，三轮污染实证才修对——有反例一轮抓死。
   **变异造红自证**（mattpocock diagnosing-bugs Phase 5 同款纪律）：通过临时改代码/fixture 强制造红验证测试灵敏度时，必须 diff 干净副本确认变异真实生效后再信该红——变异未落盘/未生效时红来自别处，属假灵敏度，一轮骗过。
 
   **产物唯一化（省重复消耗）**：本步逐项对照结论**只落盘一份**——直接写进 review.json 的 \`checklist\` 数组（item=设计要点/FR/决策，note=实现状态 ✅/⚠️/❌ + 偏差说明 + commit 锚点），reviewerNotes 写汇总。**不要**另写独立的 design-check.md 长文（同一份 design×diff 二次消费；2026-08-22 实测该重复一遍 ≈8 分钟全量重读）。
@@ -550,7 +550,7 @@ review.json 已落盘（checklist=逐项核验表）+ checklist 摘要与偏差�
 ### 操作
 1. 构建命令（CLI 自 local.yaml 注入，勿再读文件；未配置时按注入说明跑 local detect）：
 {LOCAL_COMMANDS}
-2. 运行受本次改动影响的测试面（本变更测试文件 + 直接受影响既有面；全量归 CI 与门禁；测试按风险分档——低风险可只做必要的命令验证）
+2. 运行受本次改动影响的测试面（本变更测试文件 + 直接受影响既有面；全量归 CI 与门禁；验证手段按 requirements 验证方式——自动化测试 / 命令验证 / 行为实测 / 人工验收）
 3. 运行 lint 检查 **+ 格式化**：凡变更涉及的源码，既跑 lint check 也跑 formatter（如 \`ruff format\` / \`prettier --write\` / \`black\`），不要只跑 check——只 check 不 format 会把格式问题留到 commit 时被 pre-commit hook 拦截
 4. 如果有测试失败 → 分析原因，标注是代码问题还是测试本身的问题
 5. 汇总测试结果
@@ -1508,7 +1508,7 @@ ${worktreeNoticeSingle}
 
 **主代理直写（execution_mode: main）——你直接实现，不派子代理。**
 
-逐任务闭环（串行，完成一个再下一个）：读 task 卡（路径见下方任务摘要）→ 在 worktree 内实现（TDD 按层适用·风险三档：仅高风险强制测试先行；普通按需、低风险默认不新增自动化测试——判据见「测试用例设计」）→ 跑该 task 卡 verify 命令 → **本 task 的全部文件编辑攒到 task 完成时合并为一次提交**（不要每改一个文件就 wt-commit——合并提交省协议轮次，消息一次带全 task token）→ \`sillyspec wt-commit --change <change-name> -- <task-files>\` 逐任务提交 → 手动勾选 tasks.md 对应 checkbox（完成=实现+测试绿+wt-commit 即勾，2026-09-26 Task Review 退役起勾选回归 agent 手动，同 thin 工作单元语义）→ 下一任务。
+逐任务闭环（串行，完成一个再下一个）：读 task 卡（路径见下方任务摘要）→ 在 worktree 内实现（先读后写；测试先行规则按当前 TDD 档位——{TDD_POLICY}；判据见「测试用例设计」）→ 跑该 task 卡 verify 命令 → **本 task 的全部文件编辑攒到 task 完成时合并为一次提交**（不要每改一个文件就 wt-commit——合并提交省协议轮次，消息一次带全 task token）→ \`sillyspec wt-commit --change <change-name> -- <task-files>\` 逐任务提交 → 手动勾选 tasks.md 对应 checkbox（完成=实现+测试绿+wt-commit 即勾，2026-09-26 Task Review 退役起勾选回归 agent 手动，同 thin 工作单元语义）→ 下一任务。
 
 worktree 隔离 / 写入守卫（allowed_paths）/ 收口门禁（archive 前置）全部保留——只换执行宿主，不换任何防线。
 
@@ -1545,7 +1545,7 @@ ${roleItem1}
     : '如存在模块文档（{SPEC_ROOT}/docs/*/modules/），按需读取涉及模块的 <module>.md 参考接口约定和数据流——读主仓路径（CLI 已替换为绝对路径），不要读 worktree 副本'
 
   const mainPointsSection = `实现要点：
-1. 编码铁律：先读后写、按风险分档的 TDD（仅高风险强制测试先行）、不编造方法、只做蓝图里写的事、遵守边界处理规则、不超出 allowed_paths
+1. 编码铁律：先读后写、遵守当前 TDD 档位的测试策略（见下方「测试用例设计」）、不编造方法、只做蓝图里写的事、遵守边界处理规则、不超出 allowed_paths
 2. ${modulePointMain}
 3. 任务含测试代码时，按下方「测试用例设计」整节设计测试用例
 4. **增量落盘与中断接手指引**：每完成一个可见产出（代码/测试/文档），立即写盘并执行一次最小验证（如语法检查、单跑相关测试）。工作过程中如被 429/API 配额/会话中断，应在最终回复里输出「已完成清单」（含文件路径、测试命令、当前卡点），不要只输出结论——续跑时依据磁盘产物和该清单判断哪些已完成，避免重做已落盘的工作

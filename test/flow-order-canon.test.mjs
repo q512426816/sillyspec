@@ -140,7 +140,7 @@ test('⑤ 命令卡与 SKILL.md：生命周期含补 spec 面 → 批准 → 干
   assert.ok(card.includes('flow approve'), '命令卡含 approve 环节')
   assert.ok(card.includes('批准'), '命令卡含批准环节')
   assert.ok(card.includes('AskUserQuestion'), '命令卡断点①要求工具问询')
-  assert.ok(card.includes('按层适用'), '按层适用限定保留（tdd-scope-guidance 锚）')
+  assert.ok(card.includes('TDD 档位'), '干活行按当前 TDD 档位引用（不写死档位规则——2026-12-31-test-policy-consistency-fixes）')
   assert.ok(!card.includes('# ② 直接干活'), '步骤②不再是直接干活')
 
   const skill = read('.claude/skills/sillyspec-flow/SKILL.md')

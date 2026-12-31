@@ -44,7 +44,7 @@ sillyspec flow start --change <变更名> --input "<一句 10-30 字中文概括
 #    然后过断点①：用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户
 #    ——不要用纯文字提问等回复；用户批准后运行 sillyspec flow approve --change <名>（批准留痕；
 #    用户显式说「直接跑完」→ 重跑 start --autopilot 豁免）。批准是动码前置义务，不是收口补救。
-# ③ 干活（已批准）：按需写测试、改代码（TDD 按层适用·风险三档——仅高风险强制测试先行；普通按需、低风险默认不新增自动化测试）；
+# ③ 干活（已批准）：写测试、改代码（测试先行要求按当前 TDD 档位——local.yaml `tdd`，缺省 auto，CLI 渲染时注入策略行；各档通用判据见 testcase-design）；
 #    执行循环：Working on task N/M → 做一件 → 测试绿后当场勾一格（sillyspec task tick --change <名> --task task-NN
 #    即时回显进度与下一任务）→ 下一行；每格勾选要有对应提交（消息带 task-NN），一把勾收口被拒。
 #    交付代码显式 pathspec 提交（patch 冻结面=baseline..HEAD 提交面，未提交不进审计件）

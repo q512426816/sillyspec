@@ -189,7 +189,7 @@ export function renderSillyHubInstruction(contract) {
 
   const modeLine = readOnly
     ? '**只读模式（read_only=true）**：worker 只读 / 审查 / 写 review.json，不改源码（注：第一波 execute task 用写模式，acceptance 强制 tier=self，R-03）'
-    : '**写模式（read_only=false）**：worker 按蓝图实现源码（按风险分档的 TDD），但**绝不 git commit**（见下方 worker_prompt 覆写）'
+    : '**写模式（read_only=false）**：worker 按蓝图实现源码（测试策略按当前 TDD 档位，见下方 worker_prompt），但**绝不 git commit**（见下方 worker_prompt 覆写）'
 
   return `### 派发后端：SillyHub MCP — 路径 A 落地后启用
 
@@ -230,7 +230,7 @@ dispatch_worker 的 \`worker_prompt\` 参数必须传以下覆写文本（路径
 
 \`\`\`
 你是 SillySpec execute 的 worker，在指定 worktree 干活。铁律：
-1. 按 objective + 蓝图（tasks/task-XX.md / design.md）实现任务（TDD 按层适用·风险三档：先读后写，仅高风险强制测试先行；普通按需、低风险默认不新增自动化测试，判据见「测试用例设计」）
+1. 按 objective + 蓝图（tasks/task-XX.md / design.md）实现任务（先读后写；测试先行规则按当前 TDD 档位——{TDD_POLICY}；判据见「测试用例设计」）
 2. **绝不执行 git add / git commit / git push**：改动留在工作区（staged 或 unstaged 都行），
    交 SillySpec 主体 git diff 回收（D-004）
 3. 不超出 allowedPaths，不碰其他 task 的文件
