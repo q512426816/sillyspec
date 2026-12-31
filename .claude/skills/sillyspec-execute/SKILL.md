@@ -66,17 +66,15 @@ execute 前缀步「加载上下文」的 `--done` 会硬校验符号影响面�
 - 🔧 **骨架生成**：`sillyspec symbol-impact --change <变更名>` 从 tasks.md 生成逐 task `<!--TODO-->` 骨架（撞 gate 时 CLI 也会自动落一份），逐行替换为结论即可；**未替换的 TODO 占位会被 gate 拒绝**（骨架不能直接过门）。
 - 文件缺失或未覆盖全部 task → `--done` 被阻断（进度不推进），补全后重跑即可。
 
-### 评审门（Task Review Gate + Stage Review Gate）
+### 评审门（Task Review 已退役；Stage Review Gate 按需）
 
-execute 完成时**每个 task 必须有 `review.json` 且 verdict 通过**（`low_risk: true` 的 task 缺失只 warning），整个阶段另需一个 **stage 级 acceptance `review.json`**。两道门的路径/字段/CLI 代算规则见 `references/review-gates.md`——**到 `--done` 撞门或产出 review 时现读**。首选命令式写入，不要手拼 JSON：
+Task Review 层已于 2026-09-26 退役——execute `--done` **不再**要求或校验 per-task `review.json`，也不再自动补 `cannot_verify` 草稿；归档完成度改按确定性证据（tasks.md 勾选 × task tick 侧车 / 提交 task token / 显式 review.json），`cannot_verify` 自动草稿仅信息注记，不要求派子代理复核、不阻断。显式独立评审走按需通道（`flow start --review` 或 `ceremony.force_tier`，产出 stage 级 acceptance `review.json`），契约见 `references/review-gates.md`——**到 `--done` 撞 Stage Review Gate 时现读**。兼容读侧命令仍在（非门禁）：
 
 ```bash
-sillyspec review write --change <变更名> --task task-NN --spec pass --quality pass --notes "评审备注"   # task 级
-sillyspec register-stage-review --change <变更名> --stage execute                                     # stage 级（卡住/缺 marker 时）
+sillyspec review write --change <变更名> --task task-NN --spec pass --quality pass --notes "评审备注"   # 兼容写侧
+sillyspec register-stage-review --change <变更名> --stage execute                                     # stage 级（按需评审/卡住时）
 sillyspec backfill-reviews --change <变更名> --adopt                                                   # 手写后一键代填 mechanics
 ```
-
-`cannot_verify` 的 task 必须在归档前由独立复核升级（verify 阶段已退役，归档是最后一道完成度注视）。
 
 ## 派发模式（SillyHub MCP，可选）
 
@@ -107,11 +105,11 @@ sillyspec worktree cleanup <变更名>            # 清理 worktree（受管子�
 plan → execute → archive
 ```
 
-execute 完成后（所有 Wave/task 完成 + Task Review Gate 通过），运行 `sillyspec run archive --change <变更名>` 收口归档（verify 阶段已退役）。
+execute 完成后（所有 Wave/task 完成），运行 `sillyspec run archive --change <变更名>` 收口归档（verify 阶段已退役）。
 
 ### 批量完成（一次 --done 收尾）
 
-当 `tasks.md`（任务注册表唯一真相）所有 task checkbox 已勾（agent 按 review gate 手动勾或基于各 task `review.json` pass 由 CLI `autoCheckPlanFromReviews` 自动勾，双路都写 tasks.md、文件锁 `.tasks.md.lock` 串行化）且代码客观核验通过（`checkExecuteCodeEvidence` 非"零变更"）时，任一 execute `--done` 会**一次性补完所有剩余 step** 直达阶段完成，不必逐次 +1 推进。日志会打印 `🚀 execute 批量完成` 提示。条件不满足（tasks.md 未全勾 / 代码零变更）时仍按单步推进，要求补 review 后重跑 `--done` 直至满足。
+当 `tasks.md`（任务注册表唯一真相）所有 task checkbox 已勾（agent 手动勾或 CLI `autoCheckPlanFromReviews` 基于显式 review 自动勾，双路都写 tasks.md、文件锁 `.tasks.md.lock` 串行化）且代码客观核验通过（`checkExecuteCodeEvidence` 非"零变更"）时，任一 execute `--done` 会**一次性补完所有剩余 step** 直达阶段完成，不必逐次 +1 推进。日志会打印 `🚀 execute 批量完成` 提示。条件不满足（tasks.md 未全勾 / 代码零变更）时仍按单步推进，补齐后重跑 `--done`。
 
 ## 铁律
 

@@ -193,3 +193,4 @@
 - 2026-12-29-minimum-sufficient-routing | 最小充分流程选道 CLI 核心：flow-state.routing 全模式留痕（decided_by/selected/basis/authorization/recorded_at，首写者胜）+ --route-basis/--route-by 全流程化；D-017 Micro 免规格审批（flow-validity microExempt）；D-018@v2 越界并集与升档相位；D-024@v2 裁决回答证据门（新增 src/confirm-evidence.js）；D-026 --replace-verify 纠错；main 合并适配（公开面分类器/只读有效性门并存）
 | 2026-12-31 | 2026-12-31-flow-start-knowledge-perf | flow start 知识注入冷路径性能治理 |
 | 2026-12-31 | 2026-12-31-flow-done-perf | flow done 收口性能：归属快照复用与验证快照短路 |
+| 2027-01-01 | 2027-01-01-archive-taskreview-legacy | 清理已退役 Task Review 层遗留回路：execute 批量完成（`detectExecuteBatchFinish`）不再自动补 `cannot_verify` 草稿与读 review.json 阻断；`summarizeTaskCompletion` 完成度改确定性证据口径（tasks.md 勾选 × task tick 侧车 / 提交 task token / 显式 review.json / micro verify 闸门；cannot_verify 自动草稿仅信息注记不要求补复核不阻断）；archive 与 task-review 文案改写 |

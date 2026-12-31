@@ -41,21 +41,20 @@ test('① gates.js 三处消费门退役', () => {
   assert.ok(src.includes('readReviewUnsupervisedWaiver'), 'review-unsupervised 豁免凭据保留（Stage Review/align 消费）')
 })
 
-test('② complete.js 生成侧停写（批量完成与代码证据核验保留；批量路径草稿重接线 2026-10-15）', () => {
+test('② complete.js 生成侧停写（批量完成与代码证据核验保留；2027-01-01 清理批量路径草稿重接线）', () => {
   const src = read('src/run/complete.js')
   assert.ok(!src.includes('await autoCheckPlanFromReviews('), '无 autoCheckPlanFromReviews 调用（--done/完成提示两处均删）')
   assert.ok(src.includes('detectExecuteBatchFinish'), 'detectExecuteBatchFinish 保留（批量完成）')
-  // 2026-10-15-pitfall-batch-clearance FR-07（坑 task-review-retired-archive-mismatch）：退役时
-  // 「生成侧停写」钉已过时——archive step2 真相源仍要 review.json，正常五阶段变更到归档门口
-  // 全量缺失。新契约：generateTaskReviewDrafts 只允许在 detectExecuteBatchFinish 函数体内
-  // （批量完成路径幂等补缺失草稿）；completeStep 主体/单步完成提示仍零草稿兜底。
+  // 2027-01-01-archive-taskreview-legacy：反向 2026-10-15 FR-07 的「批量路径草稿重接线」——
+  // 用户裁决该回路把已退役的 Task Review 借 cannot_verify 草稿复活。新契约：complete.js 任何位置
+  // 不得调用 generateTaskReviewDrafts（生成器仅保留给 backfill-reviews 手动命令）。
   const fnStart = src.indexOf('export async function detectExecuteBatchFinish')
   assert.ok(fnStart >= 0, 'detectExecuteBatchFinish 函数体定位')
-  const callIdx = src.indexOf('generateTaskReviewDrafts({ changeName, cwd, platformOpts })')
-  assert.ok(callIdx > fnStart, '草稿生成调用在 detectExecuteBatchFinish 函数体内（批量路径限定）')
-  // completeStep 主体（detectExecuteBatchFinish 定义之前的区域）不得出现草稿兜底调用
-  // （注释里的「与 generateTaskReviewDrafts 同源」提及不算调用——只匹配调用形态）
-  assert.ok(!/generateTaskReviewDrafts\(/.test(src.slice(0, fnStart)), 'completeStep/单步路径无草稿兜底调用')
+  assert.ok(!/generateTaskReviewDrafts\(/.test(src), 'complete.js 全文件无草稿生成调用（批量完成不再补 review 草稿）')
+  const fnEnd = src.indexOf('\nfunction formatWaitHistory', fnStart)
+  const fnBody = src.slice(fnStart, fnEnd > fnStart ? fnEnd : undefined)
+  assert.ok(!/readReview|reviewPath|review\.json['"`]|resolveExecuteRun/.test(fnBody), 'detectExecuteBatchFinish 函数体不再读取 review.json（退役后语义）')
+  assert.ok(!fnBody.includes('blockedTasks'), 'detectExecuteBatchFinish 不再有 blockedTasks 复核阻断')
   // 模块内 autoCheckPlanFromReviews 定义保留（兼容读侧：index.js review-write 钩子 / task-done 消费）
   assert.ok(src.includes('export async function autoCheckPlanFromReviews'), 'autoCheckPlanFromReviews 定义保留（兼容导出）')
 })

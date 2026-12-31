@@ -1400,12 +1400,11 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       break;
     }
     case 'backfill-reviews': {
-      // 手动补 task（reopen execute / 直接实现）缺 review.json 的官方入口（坑 verify-archive-flow-pitfalls 坑2）。
-      // 复用 generateTaskReviewDrafts（execute --done 同源兜底，幂等、fail-open）：据 git diff base..head + working-tree
-      // 按 task allowed_paths 归属生成 cannot_verify 草稿，agent 复核后升级 pass/fail。execute 完成后手动补的 task
-      // 无子代理 review 落盘 → archive step1 客观完成度（真相源=review.json verdict）判缺 → 阻断归档；本命令补齐
-      // 缺失草稿，独立可随时跑（不必再 execute --done）。缺数据（无 tasks/ 目录 / 改动未 commit / 无 worktree meta）
-      // 时 generateTaskReviewDrafts 提前返回 reason，如实打印不报错。
+      // 手动补 task 缺 review.json 的兼容入口（2027-01-01-archive-taskreview-legacy：Task Review 层已退役，
+      // execute 批量完成不再自动补草稿，归档完成度也不再要求 review.json——本命令仅保留作手动兼容读侧）。
+      // 复用 generateTaskReviewDrafts（幂等、fail-open）：据 git diff base..head + working-tree
+      // 按 task allowed_paths 归属生成 cannot_verify 草稿，agent 复核后升级 pass/fail。缺数据（无 tasks/ 目录 /
+      // 改动未 commit / 无 worktree meta）时 generateTaskReviewDrafts 提前返回 reason，如实打印不报错。
       // --adopt（2026-08-21 agent-手工产出审计项①）：已存在 review.json 的 mechanics 字段
       // （schemaVersion/task/base/head/changedFiles/diffPaths/repo）一键重算代填，agent/子代理只写
       // verdict——手算 hash、手抄 diff 清单是纯错误面，gate 校验的恰是这些字段。与草稿互补：
@@ -1414,7 +1413,7 @@ task done 四合一（r5l 方案1）：review write（落 review.json+自动勾�
       const brChange = brChangeIdx >= 0 && args[brChangeIdx + 1] && !String(args[brChangeIdx + 1]).startsWith("--") ? args[brChangeIdx + 1] : null;
       const brAdopt = args.includes('--adopt');
       if (!brChange) {
-        console.error('用法: sillyspec backfill-reviews --change <name> [--adopt] [--json] [--spec-dir <path>]\n  缺失 review.json → 生成 cannot_verify 草稿（解 archive 客观完成度阻断）\n  --adopt → 已存在 review.json 的 base/head/changedFiles/diffPaths 等 mechanics 字段一键重算代填（verdict 保留；统一 commit 模式 diffPaths=task 卡 allowed_paths）');
+        console.error('用法: sillyspec backfill-reviews --change <name> [--adopt] [--json] [--spec-dir <path>]\n  缺失 review.json → 生成 cannot_verify 草稿（兼容读侧；归档完成度已不依赖 review.json）\n  --adopt → 已存在 review.json 的 base/head/changedFiles/diffPaths 等 mechanics 字段一键重算代填（verdict 保留；统一 commit 模式 diffPaths=task 卡 allowed_paths）');
         process.exit(2);
       }
       // 与 run 入口同源消毒（防路径穿越；backfill 下游拼 marker/changes/review 路径）

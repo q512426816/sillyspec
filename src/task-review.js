@@ -1,8 +1,10 @@
 /**
- * SillySpec Task Review Gate — execute 阶段任务级评审校验
+ * SillySpec Task Review — execute 阶段任务级评审（Task Review 层已于 2026-09-26 退役）
  *
- * execute 阶段每个 task 完成后，controller 必须写入 review.json。
- * execute --done 时 CLI 硬校验：缺失 review 或 verdict 不通过则阻断。
+ * 退役后本模块保留导出作兼容读侧：review.json 格式校验、历史回放、backfill-reviews 手动命令与
+ * 归档完成度读侧（显式 verdict 的读取/展示）。execute --done 不再要求 review.json，也不自动补
+ * cannot_verify 草稿（generateTaskReviewDrafts 仅保留作 backfill-reviews 手动入口）。
+ * 归档完成度真相源已改为确定性证据（见 summarizeTaskCompletion）。
  *
  * 目录结构：
  *   .sillyspec/.runtime/execute-runs/<runId>/tasks/<taskId>/review.json
@@ -16,7 +18,9 @@ import { git, unquoteGitPath } from './git-helper.js'
 import { pathMatches } from './change-list.js'
 import { parseAllowedPaths, parseRepo, parseBaseCommit, parseHeadCommit } from './stages/plan-postcheck.js'
 import { resolveVerifyChangedFiles } from './verify-postcheck.js'
-import { splitOwnVsForeignDiffFiles } from './foreign-declared.js'
+import { splitOwnVsForeignDiffFiles, COMMIT_LOG_ARGS, parseCommitLog, partitionCommitsByOwnership, changesDirPrefixFor } from './foreign-declared.js'
+import { pairTaskTokensToChange } from './sentinel-assertions.js'
+import { readFlowState, isMicroAutoTicked } from './flow-state.js'
 import { WorktreeManager } from './worktree.js'
 import { resolveRuntimeRoot } from './run/shared.js'
 import { DB } from './db.js'
@@ -63,56 +67,118 @@ export function normalizeRepoKey(repo) {
 export const VALID_VERDICTS = ['pass', 'fail', 'cannot_verify']
 
 /**
+ * 解析 tasks.md/plan.md 中的任务行（id + 勾选态，文档序去重）。
+ * @param {string} planContent
+ * @returns {Array<{id:string, checked:boolean}>}
+ */
+function parseTaskRows(planContent) {
+  if (!planContent) return []
+  const rows = []
+  const seen = new Set()
+  const re = /^\s*[-*]\s*\[([ xX])\]\s*task-(\d+)/gm
+  let m
+  while ((m = re.exec(String(planContent))) !== null) {
+    const id = `task-${m[2].padStart(2, '0')}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    rows.push({ id, checked: m[1].toLowerCase() === 'x' })
+  }
+  return rows
+}
+
+/**
  * 解析 plan.md 中的 task 列表
  * @param {string} planContent - plan.md 文件内容
  * @returns {string[]} task id 列表，如 ['task-01', 'task-02']
  */
 function parseTaskIdsFromPlan(planContent) {
-  if (!planContent) return []
-  const ids = new Set()
-  const re = /^\s*[-*]\s*\[[ x]\]\s*task-(\d+)/gim
-  for (const m of planContent.matchAll(re)) {
-    ids.add(`task-${m[1].padStart(2, '0')}`)
-  }
-  return [...ids].sort()
+  return parseTaskRows(planContent).map(r => r.id).sort()
 }
 
 /**
- * 统计 plan.md/tasks.md 中 task-NN checkbox 的勾选情况（降级口径）。
- * 与 progress.js readPlanCheckboxStatus 同语义，但纯函数、无类依赖，供 summarizeTaskCompletion 降级复用。
+ * 读取 JSONL 侧车里的 task 清单（task-ticks.jsonl / task-evidence.jsonl）。
+ * 坏行/缺文件/读失败按空（fail-safe，不抛）。
+ * @param {string} filePath
+ * @returns {Set<string>} 归一的 task-NN 集合
  */
-function countPlanCheckboxes(planContent) {
-  const re = /^\s*[-*]\s+\[([ xX])\]\s+task-\d+/gm
-  let total = 0
-  let checked = 0
-  let m
-  while ((m = re.exec(planContent)) !== null) {
-    total++
-    if (m[1] === 'x' || m[1] === 'X') checked++
-  }
-  return { total, checked }
+function readJsonlTaskSet(filePath) {
+  const out = new Set()
+  try {
+    if (!existsSync(filePath)) return out
+    for (const line of readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+      const t = line.trim()
+      if (!t) continue
+      try {
+        const obj = JSON.parse(t)
+        const raw = typeof obj?.task === 'string' ? obj.task.trim() : ''
+        const m = /^task-(\d+)$/.exec(raw)
+        if (m) out.add(`task-${String(Number(m[1])).padStart(2, '0')}`)
+      } catch { /* 坏行忽略 */ }
+    }
+  } catch { /* 读取失败按空 */ }
+  return out
 }
 
 /**
- * 汇总变更的任务完成度 —— archive Step1「任务完成度检查」的客观真相源。
+ * review.json 是否为 generateTaskReviewDrafts 自动草稿（cannot_verify 兜底草稿，已退役任务评审层残留）。
+ * 显式 CLI 写入（writeTaskReview / adopt 通道）一律不算草稿（与 isExplicitReviewWrite 同口径）。
+ * @param {object|null} review
+ * @returns {boolean}
+ */
+function isReviewDraft(review) {
+  if (!review || typeof review !== 'object') return false
+  if (isExplicitReviewWrite(review)) return false
+  if (typeof review.writtenBy === 'string' && review.writtenBy.startsWith('generateTaskReviewDrafts')) return true
+  return typeof review.reviewerNotes === 'string' && review.reviewerNotes.includes('auto-generated draft')
+}
+
+/**
+ * 提交 task token 完成证据（确定性证据之一）：baseline..HEAD 内归属本变更的提交 × 任务配对。
+ * 复用哨兵/代勾同一套判定（foreign-declared partitionCommitsByOwnership + sentinel-assertions
+ * pairTaskTokensToChange），口径零漂移。git 不可用/无基线/异常 → 空集 + scanned=false（fail-safe）。
+ * @param {{ cwd?: string|null, changeName?: string, specBase?: string, baseline?: string }} opts
+ * @returns {{ tasks: Set<string>, scanned: boolean, reason: string }}
+ */
+function collectCommitTaskEvidence({ cwd, changeName, specBase, baseline }) {
+  const tasks = new Set()
+  if (!cwd) return { tasks, scanned: false, reason: '无 cwd' }
+  if (!baseline) return { tasks, scanned: false, reason: '无 baseline_commit（flow-state）' }
+  try {
+    const logText = git(cwd, [...COMMIT_LOG_ARGS, `${baseline}..HEAD`], { trim: false })
+    if (!logText || !String(logText).trim()) return { tasks, scanned: true, reason: '' }
+    const commits = parseCommitLog(logText)
+    const prefix = changesDirPrefixFor(cwd, specBase)
+    const { own } = partitionCommitsByOwnership(commits, changeName, prefix)
+    for (const c of own) {
+      for (const t of pairTaskTokensToChange(c, changeName, prefix)) tasks.add(t)
+    }
+    return { tasks, scanned: true, reason: '' }
+  } catch (e) {
+    return { tasks, scanned: false, reason: `git log 失败: ${(e && e.message) || e}` }
+  }
+}
+
+/**
+ * 汇总变更的任务完成度 —— archive「任务完成度判定」的确定性真相源。
  *
- * 以 execute 阶段产出的 review.json verdict 为准（task-NN 的 specVerdict + qualityVerdict 均 ≠ fail
- * 视为完成），而非 plan.md checkbox。原因：plan.md checkbox 依赖 autoCheckPlanFromReviews 回填，
- * 而 runId marker / review.json 缺失时回填静默 no-op，checkbox 会停在未勾态，导致完成度失真
- * （archive 误判「全未完成」）。review.json 是 task 级客观 verdict，不受回填断裂影响。
+ * 口径（2027-01-01-archive-taskreview-legacy）：以确定性证据为准——tasks.md 每格勾选 [x]
+ * 且具备任一完成证据才算完成：
+ *   - task-ticks.jsonl / task-evidence.jsonl 侧车（task tick 留痕）
+ *   - 本变更归属提交的 task token 配对（baseline..HEAD，复用哨兵口径）
+ *   - 显式 review.json verdict 非 fail（pass / cannot_verify；fail 仍判未通过）
+ *   - micro 自动翻格闸门（flow-state isMicroAutoTicked：verify 回执 = 该 gate run）
+ * review.json 的 cannot_verify 自动草稿（generateTaskReviewDrafts 产物）仅作信息注记——不要求
+ * 派子代理复核、不计 pending、不阻断归档（Task Review 层已退役，草稿属残留）。
+ * 失败/缺失 review.json 不再是待办：无 review.json 时按上述确定性证据判定即可。
  *
- * runId 解析：优先 current-execute-run-id-<changeName> marker（最新一次 execute run）；
- * marker 缺失则扫描 execute-runs/ 下子目录、取 mtime 最新的，尽力定位。
+ * fail-safe：无 plan/tasks → no-plan；无 task 行 → no-tasks；任何异常不抛。
  *
- * fail-safe：无 plan / 无 runId / review 全缺等任何异常，降级到 plan.md checkbox 统计 + 标注 source，
- * 绝不抛错、绝不阻断 archive（最坏退回「数 checkbox」现状，不比修复前差）。
- *
- * @param {{ changeDir: string, runtimeRoot: string, changeName: string }} opts
- * @returns {{ source: string, total: number, completed: number, pending: Array<{id:string,reason:string}>, report: string }}
- *   source: 'review.json'（客观源可用）/ 'plan-checkbox-fallback'（降级）/ 'no-plan' / 'no-tasks'
+ * @param {{ changeDir: string, runtimeRoot: string, changeName: string, cwd?: string|null }} opts
+ * @returns {{ source: string, total: number, completed: number, pending: Array<{id:string,reason:string}>, report: string, runId?: string|null, cannotVerify?: number, cannotVerifyDrafts?: number }}
+ *   source: 'task-evidence'（确定性证据）/ 'no-plan' / 'no-tasks'
  *   report: 人类可读报告，供 prompt {TASK_COMPLETION_REPORT} 注入
  */
-export function summarizeTaskCompletion({ changeDir, runtimeRoot, changeName }) {
+export function summarizeTaskCompletion({ changeDir, runtimeRoot, changeName, cwd = null }) {
   const noPlan = {
     source: 'no-plan', total: 0, completed: 0, pending: [],
     report: '⚠️ 未找到 plan.md/tasks.md，无法计算任务完成度。请确认变更目录完整。'
@@ -128,78 +194,118 @@ export function summarizeTaskCompletion({ changeDir, runtimeRoot, changeName }) 
   else if (existsSync(planPath)) planContent = readFileSync(planPath, 'utf8')
   else return noPlan
 
-  const taskIds = parseTaskIdsFromPlan(planContent)
-  if (taskIds.length === 0) {
+  const rows = parseTaskRows(planContent)
+  if (rows.length === 0) {
     return { source: 'no-tasks', total: 0, completed: 0, pending: [],
       report: '⚠️ tasks.md 未解析出任何 task-NN 条目（任务注册表可能未按规范写 checkbox 列表）。' }
   }
+  const taskIds = rows.map(r => r.id)
+  const specBase = dirname(dirname(changeDir))
 
-  // runId 解析（坑 worktree-cleanup-marker-chain 根治）：归属化解析 resolveExecuteRunForChange——
-  // marker 优先但校验覆盖度；marker 断裂（worktree cleanup / 归档清理 / 并行误删）时按 change 戳
-  // 精确归属，旧 run 退覆盖度启发。不再盲目 mtime 最新（曾把其他变更的 run 错配给本变更 →
-  // 全部 task 误报「review.json 缺失」→ 手工回填 7 份实际存在于正确 run 里的 review）。
+  // ── 确定性完成证据采集 ──
+  const tickEvidence = readJsonlTaskSet(join(changeDir, 'task-ticks.jsonl'))
+  const statedEvidence = readJsonlTaskSet(join(changeDir, 'task-evidence.jsonl'))
+  let flowState = null
+  try { flowState = readFlowState(changeDir) } catch { flowState = null }
+  let microGate = false
+  try { microGate = isMicroAutoTicked(flowState) } catch { microGate = false }
+  const baseline = flowState && typeof flowState.baseline_commit === 'string' ? flowState.baseline_commit.trim() : ''
+  const commitEvidence = collectCommitTaskEvidence({ cwd, changeName, specBase, baseline })
+
+  // review.json 读侧（信息注记 + 显式 verdict 证据）：runId 归属化解析（坑 worktree-cleanup-marker-chain）
   const resolved = resolveExecuteRunForChange({ runtimeRoot, changeName, taskIds })
   const runId = resolved ? resolved.runId : null
   if (resolved && resolved.relocated) {
     console.warn(`[sillyspec] execute run 归属修正：marker 指向的 run 对变更 ${changeName} 零覆盖，改用 ${resolved.origin === 'stamp' ? 'change 戳' : '覆盖度'}命中的 run ${runId}（真实 review 所在）`)
   }
 
-  // 无归属 run → 降级 plan.md checkbox 统计；报告区分「无法归属」与「没跑过 execute」，
-  // 避免把定位失败误导成「review 全缺、需手工回填」
-  if (!runId) {
-    const { total, checked } = countPlanCheckboxes(planContent)
-    let runsNote = '无 execute-runs 目录（本变更未跑过 execute？）'
-    try {
-      const runsDir = join(runtimeRoot, 'execute-runs')
-      if (existsSync(runsDir)) {
-        const n = readdirSync(runsDir).filter(e => { try { return statSync(join(runsDir, e)).isDirectory() } catch { return false } }).length
-        if (n > 0) runsNote = `execute-runs/ 有 ${n} 个 run 但无一能归属到本变更（无 change 戳且零覆盖——marker 链断裂且 review 可能从未生成）`
-      }
-    } catch {}
-    return {
-      source: 'plan-checkbox-fallback', total, completed: checked,
-      pending: taskIds.slice(0, Math.max(0, total - checked)).map(id => ({ id, reason: 'checkbox 未勾（降级口径）' })),
-      report:
-        '⚠️ 客观源不可用（execute run 无法归属到本变更：' + runsNote + '）→ 降级用 plan.md checkbox。\n' +
-        `- 总任务：${total}\n- plan.md 已勾选：${checked}\n` +
-        '⚠️ checkbox 可能因 autoCheckPlanFromReviews 回填断裂而失真，务必交叉核对 .runtime/execute-runs/*/tasks/task-NN/review.json 的 verdict 再下结论。'
-    }
-  }
-
-  // 有 runId → 读 review.json verdict；cannot_verify 草稿单列（不是真正复核，归档前应可见）
   const completed = []
   const pending = []
   let cannotVerifyCount = 0
-  for (const id of taskIds) {
-    const reviewPath = join(runtimeRoot, 'execute-runs', runId, 'tasks', id, 'review.json')
-    const r = readReview(reviewPath)
-    if (r.ok && r.review && r.review.specVerdict !== 'fail' && r.review.qualityVerdict !== 'fail') {
-      completed.push(id)
-      if (r.review.specVerdict === 'cannot_verify' || r.review.qualityVerdict === 'cannot_verify') cannotVerifyCount++
-    } else if (r.ok && r.review) {
-      pending.push({ id, reason: `verdict 未通过（spec=${r.review.specVerdict}, quality=${r.review.qualityVerdict}）` })
-    } else {
-      pending.push({ id, reason: 'review.json 缺失（task 未走完 execute 评审）' })
+  let draftCount = 0
+  const explicitCounts = { pass: 0, fail: 0, cannot_verify: 0 }
+
+  for (const row of rows) {
+    const { id, checked } = row
+    let review = null
+    if (runId) {
+      const r = readReview(join(runtimeRoot, 'execute-runs', runId, 'tasks', id, 'review.json'))
+      if (r.ok && r.review) review = r.review
     }
+    const draft = isReviewDraft(review)
+    const reviewFail = !!review && (review.specVerdict === 'fail' || review.qualityVerdict === 'fail')
+    const reviewCannotVerify = !!review && (review.specVerdict === 'cannot_verify' || review.qualityVerdict === 'cannot_verify')
+    if (review) {
+      if (reviewCannotVerify) cannotVerifyCount++
+      if (draft) draftCount++
+      else if (reviewFail) explicitCounts.fail++
+      else if (reviewCannotVerify) explicitCounts.cannot_verify++
+      else explicitCounts.pass++
+    }
+
+    const evidence = []
+    if (tickEvidence.has(id)) evidence.push('task-tick')
+    if (statedEvidence.has(id)) evidence.push('task-evidence')
+    if (commitEvidence.tasks.has(id)) evidence.push('commit-token')
+    if (microGate) evidence.push('verify-gate')
+    if (review && !draft && !reviewFail) evidence.push('review.json')
+
+    if (!checked) {
+      pending.push({ id, reason: '未勾选（tasks.md checkbox 未勾）' })
+      continue
+    }
+    if (!draft && reviewFail) {
+      pending.push({ id, reason: `显式 review.json verdict 未通过（spec=${review.specVerdict}, quality=${review.qualityVerdict}）` })
+      continue
+    }
+    if (evidence.length === 0) {
+      pending.push({ id, reason: '已勾选但无完成证据（无 task tick 侧车 / 无本变更提交 task token / 无显式 review.json）' })
+      continue
+    }
+    completed.push(id)
   }
 
   const pendingLines = pending.length > 0
     ? pending.map(p => `  - ${p.id}: ${p.reason}`).join('\n')
     : '  （无）'
-  const draftLines = cannotVerifyCount > 0
-    ? `- cannot_verify 草稿（未真正复核）: ${cannotVerifyCount}\n` +
-      '  ⚠️ 这些 task 的 review 是 cannot_verify（含自动草稿兜底）而非 pass——verify 阶段已退役，归档是最后一道完成度注视：派独立子代理对照 task brief + git diff 兑现其 requiredEvidence 补真实复核（升级 pass/fail），勿静默放行\n'
+  const draftLine = draftCount > 0
+    ? `- review.json 注记：cannot_verify 自动草稿 ${draftCount}（已退役 Task Review 层残留，仅信息注记——不要求派子代理复核，不阻断归档）\n`
     : ''
+  const explicitTotal = explicitCounts.pass + explicitCounts.fail + explicitCounts.cannot_verify
+  const explicitLine = explicitTotal > 0
+    ? `- 显式 review.json verdict：pass ${explicitCounts.pass} / cannot_verify ${explicitCounts.cannot_verify} / fail ${explicitCounts.fail}（读侧展示；fail 仍判未通过）\n`
+    : ''
+  const commitNote = !commitEvidence.scanned
+    ? `- 注：提交 task token 证据未扫描（${commitEvidence.reason}）\n`
+    : ''
+  let runNote = ''
+  if (!runId) {
+    let runCount = 0
+    try {
+      const runsDir = join(runtimeRoot, 'execute-runs')
+      if (existsSync(runsDir)) runCount = readdirSync(runsDir).filter(e => { try { return statSync(join(runsDir, e)).isDirectory() } catch { return false } }).length
+    } catch { runCount = 0 }
+    runNote = runCount > 0
+      ? `- 注：execute-runs 有 ${runCount} 个 run 但无法归属到本变更（review.json 读侧不可用；确定性证据判定不受影响）\n`
+      : '- 注：无 execute-run（review.json 读侧不可用；确定性证据判定不受影响）\n'
+  }
+
   return {
-    source: 'review.json', total: taskIds.length, completed: completed.length, pending, cannotVerify: cannotVerifyCount, runId,
+    source: 'task-evidence',
+    total: rows.length,
+    completed: completed.length,
+    pending,
+    runId,
+    cannotVerify: cannotVerifyCount,
+    cannotVerifyDrafts: draftCount,
     report:
-      `客观任务完成度（真相源 = review.json verdict，runId=${runId}${resolved.origin !== 'marker' ? `，归属=${resolved.origin}` : ''}）:\n` +
-      `- 总任务：${taskIds.length}\n` +
-      `- 已通过（spec + quality verdict 均非 fail）：${completed.length}\n` +
-      draftLines +
-      `- 未通过 / 缺失：${pending.length}\n` +
+      `任务完成度（真相源 = 确定性证据：tasks.md 勾选 × 完成证据[task tick 侧车 / 提交 task token / 显式 review.json]${runId ? `；execute runId=${runId}${resolved.origin !== 'marker' ? `，归属=${resolved.origin}` : ''}` : ''}）:\n` +
+      `- 总任务：${rows.length}\n` +
+      `- 已完成（已勾 + 有完成证据）：${completed.length}\n` +
+      `- 未完成 / 缺证据：${pending.length}\n` +
       `- 未完成列表:\n${pendingLines}\n` +
-      '注：以 review.json verdict 为准；plan.md checkbox 仅作显示态（回填断裂时会与客观 verdict 不一致，以下方客观点为准）。'
+      draftLine + explicitLine + commitNote + runNote +
+      '注：判定以确定性证据为准；review.json 的 cannot_verify 自动草稿属已退役任务评审层残留，仅信息注记——不要求派子代理复核，不阻断归档。'
   }
 }
 
@@ -397,9 +503,9 @@ export function validateCheckedTaskReviews({ planContent, runtimeRoot, executeRu
  * 规则：
  *   - 每个 plan task 必须有 review.json
  *   - specVerdict 或 qualityVerdict 为 fail → 整体 fail
- *   - specVerdict 或 qualityVerdict 为 cannot_verify → warning（requiredEvidence 非空）
+ *   - specVerdict 或 qualityVerdict 为 cannot_verify → warning（requiredEvidence 非空；仅信息注记，不要求补复核）
  *   - cannot_verify + requiredEvidence 为空 → fail（agent 逃避判断）
- *   - cannot_verify 的 requiredEvidence 汇总到 requiredEvidence 字段，供 archive 归档前补复核消费（verify 阶段已退役）
+ *   - cannot_verify 的 requiredEvidence 汇总到 requiredEvidence 字段（信息展示用）
  *
  * @param {object} opts
  * @param {string} opts.planContent - plan.md 内容
@@ -577,7 +683,7 @@ export function validateTaskReviews(opts) {
         const verdicts = []
         if (review.specVerdict === 'cannot_verify') verdicts.push('spec')
         if (review.qualityVerdict === 'cannot_verify') verdicts.push('quality')
-        warnings.push(`${taskId}: ${verdicts.join('+')}=cannot_verify，requiredEvidence 必须在 archive 归档前补复核满足（verify 阶段已退役）`)
+        warnings.push(`${taskId}: ${verdicts.join('+')}=cannot_verify（信息注记；任务评审层已退役，不要求补复核）`)
         requiredEvidence.push({
           task: taskId,
           verdict: verdicts.join('+'),

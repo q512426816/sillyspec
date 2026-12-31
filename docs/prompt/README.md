@@ -153,7 +153,7 @@ prompt 正文中出现的占位符，运行时由 `outputStep` 替换。下表�
 | `{STAGE_REVIEW_RUN_ID}` | stage review 运行 ID（从 `.runtime/current-stage-review-run-id-<stage>(-<change>)` 读，无则 `generateStageReviewRunId()` 生成并落盘；注入到 `{REVIEW_JSON_CONTRACT}` 的路径内，保证 prompt 注入的 ID == Stage Review Gate 读取的 ID） | 同上（经契约块内嵌） |
 | `{REVIEW_JSON_CONTRACT}` | `stage-review.js` 的 `renderReviewJsonContract()` 产出的 review.json 产物契约 markdown：含 schema（schemaVersion=1、reviewType、verdicts∈pass/fail/cannot_verify、reviewedFiles、docHash）、完整示例、docHash 算法（主审查文档 sha256）。各阶段主审查文档：brainstorm/execute→design.md，plan→plan.md，propose→proposal.md | 同上 |
 | `{REVIEW_SCHEMA_VERSION}` | task review.json 示例模板用，替换为 CLI 当前 `REVIEW_SCHEMA_VERSION` 常量值（`src/task-review.js`，现=1）。避免 agent 照抄 design 目标版本（1→2）与 CLI 写侧常量漂移；升 v2 时随常量走，prompt 自动跟。与 `{REVIEW_JSON_CONTRACT}` 内 schemaVersion 同源（均取自该常量） | execute（task review 示例模板） |
-| `{TASK_COMPLETION_REPORT}` | `task-review.js` 的 `summarizeTaskCompletion({changeDir, runtimeRoot, changeName})` 产出的客观完成度报告：以 execute run 的 review.json verdict（specVerdict+qualityVerdict 均≠fail 视为完成）为准，替代 plan.md checkbox（依赖 autoCheckPlanFromReviews 回填，断裂时失真）；无 runId marker 时降级 checkbox 统计 + 标注 source | archive（Step 1 任务完成度检查） |
+| `{TASK_COMPLETION_REPORT}` | `task-review.js` 的 `summarizeTaskCompletion({changeDir, runtimeRoot, changeName, cwd})` 产出的确定性完成度报告：以 tasks.md 勾选 × 完成证据（task tick 侧车 / 提交 task token / 显式 review.json / micro verify 闸门）为准；review.json 的 cannot_verify 自动草稿仅信息注记（不要求补复核、不阻断） | archive（extract-module-impact 与归档语义收尾 / 确认归档） |
 | `{WORKTREE_BASELINE_INFO}` | `run/prompt.js` 注入的 worktree 基线锚点：变更 worktree 分支名 + 真实基点（git merge-base）+「勿用主仓 HEAD 当基点」警示（主仓在 execute 期间被并行推进时，用错基点会把别人的演进误判为越权改动）。分支/meta 不可读时降级自查指引，占位符绝不残留 | verify（Step 2 加载规范并锚定） |
 | `{EVIDENCE_AUTO_RECOMMENDATION}` | evidence-auto 推荐注入（`run/prompt.js` outputStep，原 verify 专属）：`verify-postcheck.js` 的 `resolveTestStrategy({yamlText, changeDir})` 按 local.yaml `test_strategy` 与变更文件解析出的 `evidence_auto_recommendation.summary`（含推荐理由、降级注记与「可在 verify-result.md 否决并改跑全量」路径——prompt 时点注入供 agent 预知并否决，与 --done 事后对账闭环）。仅 `test_strategy: evidence-auto` 且推荐非空时渲染；full/module/skip/未配置替换为空串；fail-soft：读取/解析异常降级单行说明不抛 | verify（运行测试和质量扫描步） |
 | `{LOCAL_COMMANDS}` | 构建命令注入（2026-09-07 注入缺口批次）：local.yaml `commands:` 段原文（块级缩进扫描到下一顶层 key 止）；local.yaml 缺失/无 commands 段 → `sillyspec local detect` 指引文案。fail-soft 不留残留占位符 | brainstorm / plan / execute / quick（各「加载上下文/构建命令」步） |
@@ -184,7 +184,7 @@ prompt 正文中出现的占位符，运行时由 `outputStep` 替换。下表�
 
 - 步骤构成：4 个固定前缀步骤（进度确认 → 加载上下文 → 确认 worktree 路径 → 确认执行范围）+ N 个 Wave 执行步骤（`buildWavePrompt`，N = plan.md 的 Wave 数，无 plan 时默认 3）+ 3 个全局验收步骤（对照设计检查 → 运行测试 → 代码审查）+ 2 个固定后缀步骤（知识库审阅 → 完成确认）。
 - Wave prompt 含 contractInjection（跨 task 端点/字段契约，无契约时为空）、prototypeInjection（HTML 原型引用，无原型时为空）、worktree 路径段、task 摘要。本目录展示的是**默认 3-wave、无契约/原型**的生成结果，3 个 Wave prompt 内容相同（默认任务名）。
-- 每个 Wave prompt 内嵌 **Task Review Gate**（强制每个 task 完成后、勾 checkbox 前写 `review.json`）和 **知识沉淀**段（Wave 收尾由主代理统一追加 `knowledge/uncategorized.md`，避免并行子代理改同一文件冲突）。
+- 每个 Wave prompt 内嵌 **知识沉淀**段（Wave 收尾由主代理统一追加 `knowledge/uncategorized.md`，避免并行子代理改同一文件冲突）；Task Review Gate 已随 2026-09-26 退役（不再强制写 `review.json`）。
 
 ---
 

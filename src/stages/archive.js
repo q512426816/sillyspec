@@ -51,13 +51,13 @@ export const definition = {
       waitOptions: ['确认继续', '跳过该项'],
       prompt: `归档语义收尾：完成度判定 → module-impact 终审 → 模块文档同步 → 路线图更新，一次完成。
 
-### ① 任务完成度判定（真相源 = review.json）
-#### 客观完成度报告（CLI 已注入，勿自行数 checkbox）
+### ① 任务完成度判定（真相源 = 确定性证据：tasks.md 勾选 × 完成证据）
+#### 任务完成度报告（CLI 已注入，勿自行数 checkbox）
 {TASK_COMPLETION_REPORT}
-- tasks.md 的 - [x] checkbox 仅作显示态参考（自动回填可能停在未勾态，与客观 verdict 不一致时以报告为准）。
-- 报告「未通过 / 缺失」= 0 且 source 为 review.json → 完成度合格，继续 ②。
-- 「cannot_verify 草稿（未真正复核）」计数 > 0 → 派独立子代理对照 task brief + git diff 补真实复核（升级 pass/fail），勿静默放行（verify 阶段已退役，归档是最后一道完成度注视）。
-- source 为 plan-checkbox-fallback（客观源不可用）或存在未完成任务 → --wait 请用户裁决，勿自行放行。
+- 判定口径：tasks.md 每格勾选须有完成证据（task tick 侧车 / 提交 task token / 显式 review.json pass）才算完成；报告已按该确定性证据汇总。
+- 报告「未完成 / 缺证据」= 0 → 完成度合格，继续 ②。
+- review.json 的 cannot_verify 自动草稿属已退役任务评审层残留，仅信息注记——不要求派子代理复核，不作为阻断或等待理由。
+- 存在未完成 / 缺证据任务 → --wait 请用户裁决，勿自行放行。
 
 ### ② module-impact 终审（机械核对已由 CLI 代算——不要重跑 git diff 手工比对，直接消费报告）
 {ARCHIVE_IMPACT_AUDIT}

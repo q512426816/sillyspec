@@ -1,15 +1,16 @@
 /**
- * 2026-10-15-pitfall-batch-clearance FR-07 — execute 批量完成自动补 per-task review 草稿
+ * 2027-01-01-archive-taskreview-legacy — execute 批量完成不再自动补 per-task review 草稿
  *
- * 坑 task-review-retired-archive-mismatch（消费仓 archive step2 实证）：Task Review 层退役后
- * execute 不再产 per-task review.json，archive 完成度判定（真相源=review.json）全量
- * 「4/4 缺失」卡归档门口，被迫 review write 手工誊写。
- * 锁死契约：detectExecuteBatchFinish 在复核循环前对缺失面调 generateTaskReviewDrafts（幂等），
- * 草稿落 execute-runs/<runId>/tasks/task-NN/review.json——批量复核与 archive 真相源天然在场。
+ * 反向契约（替换 2026-10-15-pitfall-batch-clearance FR-07 旧锁定「批量路径草稿重接线」）：
+ * 旧行为：detectExecuteBatchFinish 自动调 generateTaskReviewDrafts 补 cannot_verify 草稿，再按
+ * review.json 复核阻断批量——Task Review 层已退役，草稿反而复活了「派子代理补复核」回路。
+ * 新契约（用户裁决：遗留不合理）：
+ *   - 批量完成不再生成 review.json 草稿（execute-runs / marker 不因批量完成创建）
+ *   - 全勾 + 代码客观核验非零变更 → 批量完成（剩余 pending step 标 completed），不因缺 review.json 阻断
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
@@ -19,8 +20,7 @@ import { initChange, cleanup } from './_complete-step-harness.mjs'
 const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
 
 async function fixture(prefix, changeName) {
-  const { mkdtempSync: mk } = await import('node:fs')
-  const proj = mk(join(tmpdir(), prefix))
+  const proj = mkdtempSync(join(tmpdir(), prefix))
   git(proj, ['init', '-q', '-b', 'main'])
   git(proj, ['config', 'core.autocrlf', 'false'])
   writeFileSync(join(proj, '.gitignore'), '.sillyspec/\n')
@@ -54,30 +54,33 @@ async function fixture(prefix, changeName) {
 
 test.after(() => { cleanup() })
 
-test('FR-07：批量完成前自动补 per-task 草稿（marker/run 一并建立，幂等）', async () => {
+test('批量完成不再自动补 review 草稿：全勾 + 代码证据 → 直接批量完成', async () => {
   const f = await fixture('pbr-', 'pbr-x')
   const runtimeRoot = join(f.specBase, '.runtime')
+  const steps = f.steps.map(s => ({ ...s }))
 
-  const r1 = await detectExecuteBatchFinish({ pm: f.pm, stageName: 'execute', changeName: f.changeName, cwd: f.proj, specBase: f.specBase, platformOpts: {}, steps: f.steps.map(s => ({ ...s })) })
-  // 草稿已产（run 目录 + marker）
+  const r = await detectExecuteBatchFinish({ pm: f.pm, stageName: 'execute', changeName: f.changeName, cwd: f.proj, specBase: f.specBase, platformOpts: {}, steps })
+
+  assert.equal(r.batched, true, `全勾 + 代码证据应批量完成（reason=${r.reason}）`)
+  assert.equal(r.aligned, 2, '剩余 2 个 pending step 全部对齐完成')
+  assert.ok(steps.every(s => s.status === 'completed'), 'steps 内存态全部标 completed')
+
+  // 不再生成草稿：无 execute-runs 目录 / 无 review.json / 无 marker
   const runsDir = join(runtimeRoot, 'execute-runs')
   const runs = existsSync(runsDir) ? readdirSync(runsDir) : []
-  assert.ok(runs.length > 0, `execute-runs 已建立（got ${JSON.stringify(runs)}；batched=${r1.batched} reason=${r1.reason}）`)
-  const runId = runs[0]
-  for (const t of ['task-01', 'task-02']) {
-    const p = join(runsDir, runId, 'tasks', t, 'review.json')
-    assert.ok(existsSync(p), `${t} review.json 草稿在场`)
-    const rv = JSON.parse(readFileSync(p, 'utf8'))
-    assert.equal(rv.specVerdict, 'cannot_verify', `${t} 草稿 verdict=cannot_verify（待复核升级，不冒充 pass）`)
-  }
-  assert.ok(existsSync(join(runtimeRoot, 'state', `current-execute-run-id-${f.changeName}`)), 'runId marker 建立')
-  if (r1.batched) assert.equal(r1.aligned, 2, '批量对齐剩余 step')
-  else assert.ok(!String(r1.reason || '').includes('review 缺失') || String(r1.reason).includes('草稿零 diff'),
-    `若阻断须为草稿零 diff 而非 review 缺失（reason=${r1.reason}）`)
+  assert.deepEqual(runs, [], `不得生成 execute-runs 草稿目录（实际 ${JSON.stringify(runs)}）`)
+  assert.equal(existsSync(join(runtimeRoot, 'state', `current-execute-run-id-${f.changeName}`)), false, '不得写 runId marker')
+  // tasks.md 保持全勾，未被回改
+  const tasksMd = readFileSync(join(f.changeDir, 'tasks.md'), 'utf8')
+  assert.equal((tasksMd.match(/\[x\]/g) || []).length, 2, 'tasks.md 保持已勾')
+})
 
-  // 幂等：再次触发不覆盖、不重复生成
-  const before = JSON.parse(readFileSync(join(runsDir, runId, 'tasks', 'task-01', 'review.json'), 'utf8'))
-  await detectExecuteBatchFinish({ pm: f.pm, stageName: 'execute', changeName: f.changeName, cwd: f.proj, specBase: f.specBase, platformOpts: {}, steps: f.steps.map(s => ({ ...s })) })
-  const after = JSON.parse(readFileSync(join(runsDir, runId, 'tasks', 'task-01', 'review.json'), 'utf8'))
-  assert.deepEqual(after, before, '已存在 review 不被覆盖（幂等）')
+test('未全勾 → 不批量（既有安全门保留）', async () => {
+  const f = await fixture('pbr2-', 'pbr-y')
+  writeFileSync(join(f.changeDir, 'tasks.md'), `- [x] task-01: a\n- [ ] task-02: b\n`)
+  const steps = f.steps.map(s => ({ ...s }))
+  const r = await detectExecuteBatchFinish({ pm: f.pm, stageName: 'execute', changeName: f.changeName, cwd: f.proj, specBase: f.specBase, platformOpts: {}, steps })
+  assert.equal(r.batched, false, '未全勾不批量')
+  assert.ok(String(r.reason || '').includes('未全勾'), `reason 标注未全勾（${r.reason}）`)
+  assert.ok(steps.every(s => s.status === 'pending'), 'steps 保持 pending')
 })

@@ -1875,10 +1875,9 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     substituteRaw('{WORKTREE_META}', metaInfo)
   }
 
-  // archive Step1「任务完成度检查」客观真相源注入：以 review.json verdict 算完成度，
-  // 替代「机械数 plan.md checkbox」（checkbox 依赖 autoCheckPlanFromReviews 回填，runId marker /
-  // review 缺失时回填静默 no-op，会停在未勾态导致完成度失真 → archive 误判「全未完成」）。
-  // summarizeTaskCompletion 内部已 fail-safe 降级（无 plan / 无 runId → checkbox 统计 + 标注 source），
+  // archive「任务完成度判定」确定性真相源注入：以 tasks.md 勾选 × 完成证据（task tick 侧车 /
+  // 提交 task token / 显式 review.json）算完成度；cannot_verify 自动草稿仅信息注记（不要求补复核）。
+  // summarizeTaskCompletion 内部已 fail-safe（无 plan → no-plan / 无 task 行 → no-tasks），
   // 此处仅兜底注入异常，绝不阻断 archive。
   if (stageName === 'archive' && promptText.includes('{TASK_COMPLETION_REPORT}')) {
     try {
@@ -1887,11 +1886,11 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       const tcrRuntimeRoot = resolveRuntimeRoot(platformOpts, tcrSpecBase)
       const tcrChangeDir = changeName ? join(tcrSpecBase, 'changes', changeName) : null
       const summary = tcrChangeDir
-        ? summarizeTaskCompletion({ changeDir: tcrChangeDir, runtimeRoot: tcrRuntimeRoot, changeName })
+        ? summarizeTaskCompletion({ changeDir: tcrChangeDir, runtimeRoot: tcrRuntimeRoot, changeName, cwd })
         : null
       substituteRaw('{TASK_COMPLETION_REPORT}', summary ? summary.report : '（无法计算完成度：变更目录缺失）')
     } catch (e) {
-      substituteRaw('{TASK_COMPLETION_REPORT}', '（完成度计算异常：' + e.message + '，请手动核对 plan.md 与 .runtime/execute-runs/*/tasks/task-NN/review.json）')
+      substituteRaw('{TASK_COMPLETION_REPORT}', '（完成度计算异常：' + e.message + '，请手动核对 tasks.md 勾选与完成证据（提交 task token / task-ticks.jsonl））')
     }
   }
 

@@ -2287,11 +2287,12 @@ export async function autoCheckPlanFromReviews({ stageName, changeName, cwd, pla
  * + checkExecuteCodeEvidence（代码客观核验，与 doctor --align-execute-progress 同源，D-002/D-004）。
  * 仅在 stageName==='execute' && changeName 触发。
  *
- * W2 task-05 FR-04：全勾后逐 task 复核——review 缺失或草稿零 diff → 阻断批量，
- * 返回 blockedTasks 列表（task id 数组），调用方打印 reason。
+ * 退役后语义（2027-01-01-archive-taskreview-legacy）：不再读 per-task review.json、不再自动补
+ * cannot_verify 草稿、不再因缺 review / 草稿零 diff 阻断批量——全勾 + 代码客观核验非零变更即
+ * 批量完成（Task Review 层 2026-09-26 已退役；归档完成度由确定性证据汇总承担）。
  *
  * 安全门：注册表零 checkbox / 未全勾 / 代码零变更（unchanged）均不批量——信任声明但用代码核验兜底。
- * @returns {Promise<{batched:boolean, aligned:number, reason?:string, blockedTasks?:string[]}>}
+ * @returns {Promise<{batched:boolean, aligned:number, reason?:string}>}
  */
 export async function detectExecuteBatchFinish({ pm, stageName, changeName, cwd, specBase, platformOpts, steps }) {  if (stageName !== 'execute' || !changeName) return { batched: false, aligned: 0 }
   try {
@@ -2308,111 +2309,7 @@ export async function detectExecuteBatchFinish({ pm, stageName, changeName, cwd,
       return { batched: false, aligned: 0, reason: `代码零变更（${evidence.detail}）` }
     }
 
-    // W2 task-05 FR-04：逐 task 复核（草稿零 diff 守卫——批量层）
-    // 读取 tasks.md 提取已勾 task id 列表（正则 `- [x] task-NN`；勾选唯一落点 tasks.md）
-    const tasksMdPath = join(changeDir, 'tasks.md')
-    const tasksContent = readFileSync(tasksMdPath, 'utf8')
-    const taskCheckboxRegex = /-\s\[x\]\s+task-(\d+)/gi
-    const taskMatches = [...tasksContent.matchAll(taskCheckboxRegex)]
-    const taskIds = taskMatches.map(m => `task-${m[1].padStart(2, '0')}`)
-
-    if (taskIds.length === 0) {
-      return { batched: false, aligned: 0, reason: 'tasks.md 无已勾 task checkbox' }
-    }
-
-    // 构造 ctx 供草稿零 diff 校验用（与 task-04 同源）
-    const ctx = prefetchDiffFileSet(await buildDraftContext(cwd, changeName))
-    // runtimeRoot 走 platformOpts 感知解析（与 autoCheckPlanFromReviews 同口径）：
-    // 平台模式 runtimeRoot / worktree 漂移 specDriftAnchor 不透传时 marker 恒读不到
-    // → 每个 task 进 blockedTasks → 批量完成静默失效
-    const runtimeRoot = resolveRuntimeRoot(platformOpts, specBase)
-    const runIdFile = runtimeStatePath(runtimeRoot, `current-execute-run-id-${changeName}`)
-    // ── 缺席草稿自动补齐（坑 task-review-retired-archive-mismatch，2026-10-15 归档门口实证）──
-    // Task Review 层退役（2026-09-26）后 execute 批量完成不再产 per-task review.json，但本函数
-    // 下方复核循环与 archive step2 完成度判定（真相源=review.json verdict）仍以它在场为前提——
-    // 正常走完完整流程的变更到归档门口必然全量「review.json 缺失」。退役时 generateTaskReviewDrafts
-    // 只摘了调用点（函数本体与 backfill-reviews 手动通道都在）：此处对缺失面重新接线——机械
-    // 幂等（已存在不覆盖人工/子代理 verdict），失败 fail-open 不阻断批量（最坏退回修复前形态，
-    // 下方复核循环照旧拦）。挂在 runId marker 读取之前：run 缺失时生成器建 run + 写 marker，
-    // 下方循环一次读盘即见。
-    try {
-      const { generateTaskReviewDrafts } = await import('../task-review.js')
-      const draftOut = await generateTaskReviewDrafts({ changeName, cwd, platformOpts })
-      if (draftOut && draftOut.generated > 0) {
-        console.log(`📝 [批量完成前置] 自动补 ${draftOut.generated} 份 per-task review 草稿（机械幂等；archive 完成度真相源在场——草稿 verdict=cannot_verify 仍由 verify 兑证/人工复核升级，summarizeTaskCompletion 单列可见）`)
-      }
-    } catch (e) {
-      console.warn(`⚠️ per-task 草稿自动补齐异常（fail-open，批量完成继续走既有复核循环）: ${(e && e.message) || e}`)
-    }
-    const blockedTasks = []
-    const { readReview, isValidExecuteRunId } = await import('../task-review.js')
-    // runId marker 对全部 task 恒定：循环外一次读盘（原实现逐 task 重复 readFileSync 同一文件）
-    let executeRunId = null
-    try {
-      const c = readFileSync(runIdFile, 'utf8').trim()
-      if (c && isValidExecuteRunId(c)) executeRunId = c
-    } catch {}
-
-    for (const taskId of taskIds) {
-      let review = null
-      if (!executeRunId) {
-        blockedTasks.push(taskId)
-        continue
-      }
-      try {
-        const reviewPath = join(runtimeRoot, 'execute-runs', executeRunId, 'tasks', taskId, 'review.json')
-        const r = readReview(reviewPath)
-        if (!r?.ok) {
-          blockedTasks.push(taskId)
-          continue
-        }
-        review = r.review
-      } catch {
-        blockedTasks.push(taskId)
-        continue
-      }
-
-      // review 存在：判定是否为自动草稿且零 diff
-      // （ql-20260915-001 修复②：显式 CLI 写入（writeTaskReview 通道）按非草稿处理——不阻断
-      // 批量，与勾选层 shouldAutoCheckTask 同口径；agent 已显式给 verdict 的 review 不该因
-      // notes 字面残留 'auto-generated draft' 被当草稿拦截）
-      if (!isExplicitReviewWrite(review) && review?.reviewerNotes && review.reviewerNotes.includes('auto-generated draft')) {
-        const changedFiles = review.changedFiles || []
-        // 草稿且 changedFiles 为空 → 阻断
-        if (changedFiles.length === 0) {
-          blockedTasks.push(taskId)
-          continue
-        }
-        // 草稿且有 changedFiles → 实测 diff 校验（ctx 与 task-04 同源；优先用预取全量集，
-        // 免去每 task 一次 spawn——与 shouldAutoCheckTask 同口径）
-        if (ctx && ctx.gitDir && ctx.base && ctx.head) {
-          try {
-            let hit = null
-            if (ctx.diffFileSet) {
-              hit = changedFiles.filter(f => ctx.diffFileSet.has(f))
-            } else {
-              const diffResult = gitQuiet(ctx.gitDir, ['diff', '--name-only', `${ctx.base}..${ctx.head}`, '--', ...changedFiles], { trim: true })
-              hit = diffResult && diffResult.trim() !== '' ? changedFiles : []
-            }
-            if (hit.length === 0) {
-              blockedTasks.push(taskId)
-            }
-          } catch (e) {
-            // diff 校验失败保守处理：阻断（避免误批量）
-            blockedTasks.push(taskId)
-          }
-        }
-      }
-    }
-
-    // blockedTasks 非空 → 阻断批量
-    if (blockedTasks.length > 0) {
-      const reason = `以下 task 复核未过（review 缺失或草稿零 diff）：${blockedTasks.join(', ')}`
-      console.warn(`⚠️ 批量完成被阻断：${reason}`)
-      return { batched: false, aligned: 0, reason, blockedTasks }
-    }
-
-    // 全部复核通过 → 批量标 completed
+    // 全勾 + 代码非零变更 → 批量标 completed（不再依赖 / 生成 per-task review.json）
     const now = new Date().toLocaleString('zh-CN', { hour12: false })
     let aligned = 0
     for (const step of steps) {

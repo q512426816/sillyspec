@@ -596,13 +596,11 @@ execute 是**动态阶段**，steps 由 `buildExecuteSteps(planFilePath, options
 - **prototypeInjection（HTML 原型引用）**：扫描 changeDir 下 `prototype-*.html`，命中则生成 `### 📐 原型参考（brainstorm 可视化确认）`，提示前端/UI task 照原型实现而非凭文字重新发明。本文档示例无原型文件，故 prototypeInjection 为空字符串。
 - **worktreeSection**：`options.worktreePath` 非空时生成 `### 工作目录`，含 `"workdir": "${worktreePath}"` 的子代理调用模板。跨仓 task 支持下（`options.ctx` 传入 MultiRepoContext 且本 Wave 含跨仓 task 时），worktreeSection 切换为 **per-task 多值表**（主仓 task workdir=主仓 worktreePath，跨仓 task workdir=跨仓仓根）+ 跨仓 task commit 指引（直接改跨仓仓主干+commit，不经主仓 worktree）+ 双锡点（base_commit/head_commit）说明；无 ctx 或单仓 Wave 时沿用单值 worktreePath（零回归）。本文档示例由 `_extract.mjs` 不传 ctx 跑出，故展示单值版（零回归分支）。
 
-### Task Review Gate 机制
+### Task Review 层已退役（2026-09-26；2027-01-01 清理遗留回路）
 
-每个 Wave prompt 内嵌 **Task Review Gate** 段（强制每个 task 完成后、勾 checkbox 前写 `review.json`），原文见 [Step 5（Wave 1）](#step-512wave-1-执行) 的完整 prompt。要点：
-
-- `review.json` 路径：`{SPEC_ROOT}/.runtime/execute-runs/{EXECUTE_RUN_ID}/tasks/task-XX/review.json`，其中 `{EXECUTE_RUN_ID}` 是本 execute run 的固定 ID。
-- 必填字段：`schemaVersion`、`task`、`base`/`head`（git commit）、`changedFiles`、`specVerdict`/`qualityVerdict`（`pass|fail|cannot_verify`）、`reviewerNotes`、`requiredEvidence`。
-- `cannot_verify` 必须配合非空 `requiredEvidence`；归档前由独立子代理对照 task brief + git diff 补真实复核兑现（verify 阶段已退役，归档是最后一道完成度注视）。
-- `sillyspec run execute --done` 会校验所有 task 的 review.json，缺失或 `fail` 会阻断 execute 完成。
+- 每个 Wave prompt **不再内嵌 Task Review Gate 段**（不再强制每 task 写 `review.json`）；`execute --done` 不再校验 `review.json`、不因缺失阻断。
+- execute 批量完成（tasks.md 全勾 + 代码客观核验非零变更）不再自动补 `cannot_verify` 草稿——`generateTaskReviewDrafts` 仅保留给 `sillyspec backfill-reviews` 手动兼容通道。
+- 归档完成度判定改为确定性证据（`summarizeTaskCompletion`：tasks.md 勾选 × task tick 侧车 / 提交 task token / 显式 review.json）；`review.json` 的 `cannot_verify` 自动草稿仅信息注记，不要求派子代理补复核、不阻断。
+- 显式独立评审走按需通道（`flow start --review` 或 `ceremony.force_tier` → Stage Review Gate），不属本层。
 
 机制总览见 [README.md「动态阶段说明 → execute」](./README.md#动态阶段说明)。

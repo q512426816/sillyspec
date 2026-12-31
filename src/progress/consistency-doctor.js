@@ -381,9 +381,10 @@ export class ConsistencyDoctor {
         });
       }
 
-      // Fix e: execute 阶段 completed stage 有 pending/stale/in-progress step，但 review.json 客观产出已全通过 → 状态脱钩自动修
-      // （坑 verify-archive-flow-pitfalls 坑1+坑5：plan 加 Wave / execute Wave step 未走 --done，但 task 实际有 review.json verdict 且非 fail）
-      // 安全边界：仅当 changeName 有效、source=review.json（客观源可用）且 pending=0（所有 task verdict 通过）才自动修，
+      // Fix e: execute 阶段 completed stage 有 pending/stale/in-progress step，但任务确定性完成度全过 → 状态脱钩自动修
+      // （坑 verify-archive-flow-pitfalls 坑1+坑5：plan 加 Wave / execute Wave step 未走 --done，但 task 实际
+      // 有 tasks.md 勾选 + 完成证据）
+      // 安全边界：仅当 changeName 有效、source=task-evidence（确定性证据源可用）且 pending=0（所有 task 已完成）才自动修，
       // 否则回落到 Manual a（保守不动）。不碰非 execute 阶段。
       let executeAutoFixed = false;
       if (stageName === 'execute' && changeName && sd.status === 'completed' && sd.steps) {
@@ -393,9 +394,9 @@ export class ConsistencyDoctor {
             const changeDir = this.pm._changePath(cwd, changeName);
             if (changeDir && existsSync(changeDir)) {
               const runtimeRoot = this.pm._runtimePath(cwd);
-              const summary = summarizeTaskCompletion({ changeDir, runtimeRoot, changeName });
-              if (summary.source === 'review.json' && summary.total > 0 && summary.pending.length === 0) {
-                const desc = `execute: ${badSteps.length} 个 step 状态脱钩（${badSteps.map(st => st.name).join(', ')}）——review.json 客观产出全通过（${summary.completed}/${summary.total}），自动标 completed`;
+              const summary = summarizeTaskCompletion({ changeDir, runtimeRoot, changeName, cwd });
+              if (summary.source === 'task-evidence' && summary.total > 0 && summary.pending.length === 0) {
+                const desc = `execute: ${badSteps.length} 个 step 状态脱钩（${badSteps.map(st => st.name).join(', ')}）——任务确定性完成度全过（${summary.completed}/${summary.total}），自动标 completed`;
                 fixable.push({
                   stage: stageName,
                   action: 'align_execute_steps_to_reviews',

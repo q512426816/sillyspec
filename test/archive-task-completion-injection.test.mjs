@@ -41,8 +41,8 @@ console.log('--- ① review.json 全 pass → 占位符替换为客观报告（�
   const r = await runCapturing(() => outputStep('archive', 0, [STEP], cwd, cn, null, {}, null))
   assert(!r.error, 'archive step 渲染不 process.exit')
   assert(!r.stdout.includes('{TASK_COMPLETION_REPORT}'), '{TASK_COMPLETION_REPORT} 被替换（不残留裸占位符）')
-  assert(r.stdout.includes('客观完成度') || r.stdout.includes('已通过'), '注入客观完成度报告')
-  assert(r.stdout.includes('run-x'), '报告含 runId（review.json 源生效）')
+  assert(r.stdout.includes('确定性证据') || r.stdout.includes('已完成'), '注入确定性证据完成度报告')
+  assert(r.stdout.includes('run-x'), '报告含 runId（review.json 读侧生效）')
 }
 
 console.log('\n--- ② 无 plan/marker → 降级报告仍注入（占位符不残留）---')
@@ -52,7 +52,7 @@ console.log('\n--- ② 无 plan/marker → 降级报告仍注入（占位符不�
   const r = await runCapturing(() => outputStep('archive', 0, [STEP], cwd, cn, null, {}, null))
   assert(!r.error, 'archive step 渲染不 process.exit')
   assert(!r.stdout.includes('{TASK_COMPLETION_REPORT}'), '降级场景占位符仍被替换（不残留）')
-  assert(r.stdout.includes('无法计算') || r.stdout.includes('降级') || r.stdout.includes('plan-checkbox-fallback'), '降级报告内容注入')
+  assert(r.stdout.includes('无法计算') || r.stdout.includes('未找到'), '降级报告内容注入')
 }
 
 cleanup()

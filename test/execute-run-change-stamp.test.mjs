@@ -12,7 +12,8 @@ import { mkdirSync } from 'node:fs'
  *     旧 run 无戳 → 覆盖度启发；都不中 → null
  *   - resolveLatestExecuteRunId fallback 按戳过滤（不再盲目 mtime 最新）
  *   - resolveLatestExecuteRunIdWithTasks({ changeName }) 戳优先
- *   - summarizeTaskCompletion：cannot_verify 草稿单列计数 + 无法归属时报告区分「定位失败」≠「全缺」
+ *   - summarizeTaskCompletion：确定性证据口径（source=task-evidence）；cannot_verify 自动草稿仅信息注记；
+ *     无法归属 run 时报告区分「定位失败」≠「全缺」
  */
 import fs from 'fs'
 import path from 'path'
@@ -87,8 +88,8 @@ console.log('--- ② marker 断裂后不再盲目 mtime 最新：跨变更不串
   stampExecuteRunChange(ctx.runtimeRoot, RUN_B, OTHER)
   // marker 无（cleanup 后断裂）
   const s = summarizeTaskCompletion({ changeDir: ctx.changeDir, runtimeRoot: ctx.runtimeRoot, changeName: CN })
-  assert(s.source === 'review.json' && s.completed === 1 && s.pending.length === 0,
-    'marker 断裂 + 混入他变更 run → 按戳归属正确 run，完成度 1/1（旧逻辑会 mtime 拿 RUN_B 报缺失）')
+  assert(s.source === 'task-evidence' && s.completed === 1 && s.pending.length === 0 && s.runId === RUN_A,
+    'marker 断裂 + 混入他变更 run → 按戳归属正确 run，完成度 1/1（review 作显式证据）')
   cleanup(ctx.root)
 }
 
@@ -165,7 +166,7 @@ console.log('--- ⑦ resolveLatestExecuteRunIdWithTasks({ changeName }) 戳优�
   cleanup(ctx.root)
 }
 
-console.log('--- ⑧ summarizeTaskCompletion：cannot_verify 草稿单列可见 ---')
+console.log('--- ⑧ summarizeTaskCompletion：显式 cannot_verify 仅信息注记，草稿不要求补复核 ---')
 {
   const ctx = setup()
   writePlan(ctx.changeDir, ['01', '02'])
@@ -173,23 +174,24 @@ console.log('--- ⑧ summarizeTaskCompletion：cannot_verify 草稿单列可见 
   writeReview(ctx.runtimeRoot, RUN_A, '02')
   writeMarker(ctx.runtimeRoot, CN, RUN_A)
   const s = summarizeTaskCompletion({ changeDir: ctx.changeDir, runtimeRoot: ctx.runtimeRoot, changeName: CN })
-  assert(s.completed === 2, 'cannot_verify 仍计 completed（语义零回归）')
+  assert(s.completed === 2, '全勾 + 显式 review 非 fail → completed=2')
   assert(s.cannotVerify === 1, 'cannotVerify 单列计数 = 1')
-  assert(s.report.includes('cannot_verify 草稿（未真正复核）: 1'), 'report 含草稿计数行')
-  assert(s.report.includes('requiredEvidence'), 'report 引导兑现 requiredEvidence / 补真实复核')
+  assert(s.report.includes('显式 review.json verdict'), 'report 含显式 verdict 汇总（信息展示）')
+  assert(!s.report.includes('派独立子代理') && !s.report.includes('补真实复核'), 'report 不含旧「派子代理补复核」指引')
   cleanup(ctx.root)
 }
 
-console.log('--- ⑨ 无法归属 run → 降级报告区分「定位失败」而非「review 全缺」---')
+console.log('--- ⑨ 无法归属 run → 确定性证据照判，报告注明 review 读侧不可用 ---')
 {
   const ctx = setup()
   writePlan(ctx.changeDir, ['01'])
-  // 有 run 但属于他变更（有戳），本变更零归属
+  // 有 run 但属于他变更（有戳），本变更零归属；plan 勾选但无任何完成证据
   writeReview(ctx.runtimeRoot, RUN_B, '01')
   stampExecuteRunChange(ctx.runtimeRoot, RUN_B, OTHER)
   const s = summarizeTaskCompletion({ changeDir: ctx.changeDir, runtimeRoot: ctx.runtimeRoot, changeName: CN })
-  assert(s.source === 'plan-checkbox-fallback', '无归属 → 降级 checkbox 口径')
-  assert(s.report.includes('无法归属'), '报告明示「无法归属」（定位失败 ≠ review 全缺）')
+  assert(s.source === 'task-evidence', 'source 恒为 task-evidence（确定性证据口径）')
+  assert(s.completed === 0 && s.pending.length === 1, '勾选但无证据 → pending 1')
+  assert(s.report.includes('无法归属'), '报告明示 run「无法归属」（定位失败 ≠ 全缺）')
   assert(s.report.includes('1 个 run'), '报告列出候选 run 数量辅助排查')
   cleanup(ctx.root)
 }
