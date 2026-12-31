@@ -10,6 +10,17 @@
 - 已发布 npm（版本以 package.json 为准，不在此手写以防漂移）；`.sillyspec/` 进度库、测试 fixture、quicklog 可重置，不要求历史兼容。
 - 文档 / 提示词 / 错误信息默认中文，必要专业术语除外。
 
+## dogfood 仓补充规则（AGENTS.md 未覆盖；2026-12-29 合并 main 时自 CLAUDE.md 丢失，2027-01-01 恢复）
+
+- **实证核验再收口**：触及 `src`/`test` 的改动，CLI 会在 `flow done` 时**亲自实测**测试面与 lint（lint 走 `.sillyspec/local.yaml` 的 `commands.lint`——未配置/标 `unavailable` → 收口跳过并留痕理由，归 pre-push/CI 门；门禁：实测失败阻断收口，修好重跑即可；纯 doc/配置与未配置命令自动跳过）。agent 侧预跑**可选**——想省「被拦→修复→重跑」一轮时才预跑；纯 doc/配置改动可跳过（lint 不扫 docs/，空转无信息），以落盘文件与测试结果为准，不信口头"已完成"。自验口径＝变更测试面（新增测试+受影响既有面）即收口证据（lint 已配置时一并实测；标 `unavailable` 的仓归 git 钩子/CI 门）——全量套件归 pre-push 门，勿每变更重复手跑（共享仓全量红先做归属判别，非本变更引入如实留痕不阻断）；跑批输出落 `.sillyspec/.runtime/logs/` 日志回看尾部，勿整段吞掉。
+- **代码必须兼容 Windows / Linux / macOS**（路径 / 换行 / 并发都要顾）。
+- **CLI 一律在主仓库根跑，永不 `cd` worktree**（会写分裂进度库）；读用绝对路径或 `git -C`。
+- **任务记录隔离**：永不重置 / reset / 清零已存在的 change；多个活跃 change 各自 `--change <名>` 隔离不重叠；存量 quick 同一 QUICKLOG 按 ql-ID 条目追加，不冲突（quick 已退役，新工作不再产生 quicklog 条目）。**主文件超 500 行时 CLI 自动轮转**：历史条目整体挪到同目录 `QUICKLOG-<user>-<日期>.md`，主文件仅剩新条目——git diff 上主文件呈大幅删除是正常轮转不是数据丢失，勿从 git 恢复（会与轮转副本重复），提交时带上轮转归档文件。
+- **quicklog 手动精修（存量通道）**：CLI 只写骨架，存量 quick 会话 `--done` 后手动补语义化标题 / 文件多行带括注 / 结果四段；新工作的记录以变更级归档为准（flow done 机器产出）。
+- **代码可能随时在修改**（多 agent 并行），Edit 前重跑 + 查最新态；破坏性 git op 前先备份。
+- **发现 SillySpec 自身缺陷或改进点**：故障排查记 `docs/troubleshooting.md`；决策/否决/坑走 knowledge 通道（变更内 `decisions add` 随收口蒸馏，机器检索防复潮）；路线/规划类资产归 `.sillyspec/docs/sillyspec/ROADMAP.md`（工具工作区，勿放项目 docs/）。处理好后归档。
+- **推送前压扁**：本地未推送提交统一走 `sillyspec push`（默认 by-change；`--mode one` 需明确归属），禁止直接 `git push`、`git push --force` 或手工 `git reset --soft` 压扁；已推送历史不改写，并行会话的 staged/Dirty 文件不替人提交或清理。
+
 ## 文件生命周期文档同步
 每次修改 `src/stages/` 下的阶段定义（prompt、步骤、输出文件名等）或 `src/run.js`、`src/progress.js` 等影响文件生命周期的代码后，**必须同步更新** `docs/sillyspec/file-lifecycle.md`，确保文档与代码一致。
 修改后，如涉及到对应的 SillySpec SKILLS，要同步更新 `.claude/skills/`。
