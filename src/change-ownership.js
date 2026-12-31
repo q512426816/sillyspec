@@ -41,8 +41,9 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
 import { safeGit, git as gitRaw, batchCatFileContent } from './git-helper.js'
-import { sharedCommitLogText, sharedStatusRaw, sharedNameStatusRaw, noteFlowSnapshotHead } from './flow-snapshot.js'
+import { sharedCommitLogText, sharedStatusRaw, sharedNameStatusRaw, noteFlowSnapshotHead, snapshotStatusZ } from './flow-snapshot.js'
 import { splitUnifiedDiffByFile } from './diff-split.js'
 import {
   changesDirPrefixFor, collectForeignDeclaredFiles, loadOwnDeclaredSet,
@@ -588,18 +589,28 @@ function degradedSideLevel({ baseText, targetText, textEvidence, ownClaims, othe
 /** 二进制 diff 判定必须行锚：源码/文档内容里出现该字样不得被误判（复审回归 R1）。 */
 const BINARY_DIFF_RE = /^Binary files .* differ$/m
 
-/** 收尾：聚合 degraded、计算 own 交付面 digest、落盘审计快照。 */
-function finishSnapshot(snap, { spec }) {
+/**
+ * 收尾：聚合 degraded、计算 own 交付面 digest、落盘审计快照。
+ * 2026-12-31-flow-done-perf：cacheSignature（输入签名）仅在快照非降级且非 legacyFallback 时
+ * 随缓存副本落盘（`inputSignature` 字段）——降级/回退快照不带签名，永不被跨进程复用。
+ */
+function finishSnapshot(snap, { spec, cacheSignature = null }) {
   snap.degraded = snap.degraded === true || snap.files.some((f) => f.degraded === true)
   snap.digest = computeOwnershipDigest(snap)
-  if (snap.change) writeOwnershipCache({ specBase: spec, change: snap.change, snapshot: snap })
+  if (snap.change) {
+    const cacheObj = cacheSignature && snap.degraded !== true && snap.legacyFallback !== true
+      ? { ...snap, inputSignature: String(cacheSignature) }
+      : snap
+    writeOwnershipCache({ specBase: spec, change: snap.change, snapshot: cacheObj })
+  }
   return snap
 }
 
 /**
  * 解析本变更归属快照。
  * @param {{ cwd?: string, specBase?: string, change: string, sessionId?: string|null, now?: number|null, opts?: object }} args
- *   opts: { claimSessionId?, baselineCommit?, maxBlameLines?, exclusiveWorktree?, runtimeRoot?, gitTimeout? }
+ *   opts: { claimSessionId?, baselineCommit?, maxBlameLines?, exclusiveWorktree?, runtimeRoot?, gitTimeout?, cacheSignature? }
+ *   cacheSignature（2026-12-31-flow-done-perf）：非降级快照落盘缓存时附带 inputSignature 字段（返回值形态不变）
  * @returns {Promise<object>} ChangeOwnership 快照（design v4 结构）
  */
 export async function resolveChangeOwnership({ cwd, specBase, change, sessionId = null, now = null, opts = {} } = {}) {
@@ -655,7 +666,8 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const runtimeRoot = o.runtimeRoot || join(spec, '.runtime')
   const stateDir = join(runtimeRoot, 'state')
   const maxLines = Number(o.maxBlameLines) > 0 ? Number(o.maxBlameLines) : DEFAULT_MAX_LINES
-  const finish = () => finishSnapshot(snap, { spec })
+  const cacheSignature = typeof o.cacheSignature === 'string' && o.cacheSignature ? o.cacheSignature : null
+  const finish = () => finishSnapshot(snap, { spec, cacheSignature })
   snap.head = (_rp ? _rp.head : git(['rev-parse', 'HEAD']).value) || null
   try { noteFlowSnapshotHead(root, snap.head) } catch { /* 快照播种 no-op 失败不影响本体 */ }
   const meta = readWorktreeMeta(root)
@@ -848,8 +860,18 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       e.degradedReasons.push('file-level')
       continue
     }
-    const blameMap = newLines.length === 0 ? new Map()
-      : parseBlamePorcelain(git(['blame', '--line-porcelain', 'HEAD', '--', it.path], { trim: false }).value || '')
+    // blame 调用失败（常规）标记 degraded：瞬态超时/失败产出的归属不可靠，不得被输入签名缓存复用
+    // （2026-12-31-flow-done-perf）。空值 '' 解析为空 Map 属正常；value === null 才是 git 失败。
+    let blameMap = new Map()
+    if (newLines.length > 0) {
+      const blameRes = git(['blame', '--line-porcelain', 'HEAD', '--', it.path], { trim: false })
+      if (blameRes.value === null) {
+        e.degraded = true
+        if (!e.degradedReasons.includes('blame-failed')) e.degradedReasons.push('blame-failed')
+      } else {
+        blameMap = parseBlamePorcelain(blameRes.value)
+      }
+    }
     parsed.forEach((h, idx) => {
       const hk = buildHunk(h, idx, 'committed', it.path, oldLines, newLines)
       const ownership = new Array(hk.anchors.length).fill('ambiguous')
@@ -1361,8 +1383,195 @@ export function writeOwnershipCache({ specBase, change, snapshot }) {
   } catch { return false }
 }
 
+/** 稳定序列化（对象键递归排序；undefined → null）——签名输入规范化，键序变化不产生假失效。 */
+function stableJson(value) {
+  const norm = (v) => {
+    if (Array.isArray(v)) return v.map(norm)
+    if (v && typeof v === 'object') {
+      const out = {}
+      for (const k of Object.keys(v).sort()) out[k] = norm(v[k])
+      return out
+    }
+    return v === undefined ? null : v
+  }
+  return JSON.stringify(norm(value))
+}
+
+/**
+ * ownership 快照输入签名（2026-12-31-flow-done-perf P1-10）：跨进程/重入复用 ownership 快照的
+ * 新鲜度判据。覆盖 resolveChangeOwnership 实际读取的全部输入：
+ *   - root / head / baseline（opts.baselineCommit > worktree meta.baselineCommit > flow-state.baseline_commit）
+ *   - flow-state 归属相关字段（baseline_commit / mode / freeze_dirty / accept_dirty_gap / micro_anchor / spec_baseline）
+ *   - worktree meta.json 原文与 linked worktree 事实
+ *   - `status --porcelain -z -uall` 全量条目（xy/path/orig）
+ *   - 脏文件工作区字节内容 sha256 与 index blob（ls-files -s）
+ *   - claims 状态文件内容（write-claims-*.jsonl / claims-*.jsonl / cli-claims-*.json / claim-bindings.json）
+ *   - 本变更声明面（declaredPathsOf）与他者声明面（collectForeignDeclarersUnified，含时效/活性收敛）
+ *   - 解析选项（maxBlameLines / claimSessionId / exclusiveWorktree / runtimeRoot）
+ * 任一输入读取失败或环境不可归属（无 git/无 HEAD/无 baseline/status 或 index 不可得）→ null——
+ * 调用方不得复用缓存，必须重解析（fail-closed）。纯读零写盘；与 resolveChangeOwnership 共用
+ * 同一读源口径（snapshotStatusZ/shared 读快照），任一输入变化必然得到不同签名。
+ * @param {{ cwd?: string, specBase?: string, change: string, sessionId?: string|null, opts?: object }} args
+ * @returns {{ sig: string, head: string, baseline: string, statusSha: string, contentSha: string,
+ *   indexSha: string, claimsSha: string, declarationsSha: string, foreignSha: string,
+ *   flowSha: string, metaSha: string } | null}
+ */
+export function ownershipInputSignature({ cwd, specBase, change, sessionId = null, opts = {} } = {}) {
+  try {
+    if (!change) return null
+    const o = opts || {}
+    let root = resolve(cwd || process.cwd())
+    const git = (args, gitOpts = {}) => safeGit(root, args, { timeout: o.gitTimeout || 15000, ...gitOpts })
+    let toplevel = null
+    let head = null
+    let gitDir = null
+    let gitCommon = null
+    {
+      const r = git(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-dir', '--git-common-dir', 'HEAD'], { trim: false })
+      const rv = r && r.value != null ? String(r.value) : ''
+      const lines = rv.split(/\r?\n/)
+      if (lines.length >= 5 && lines[0].trim() === 'true') {
+        toplevel = lines[1].trim()
+        gitDir = lines[2].trim()
+        gitCommon = lines[3].trim()
+        head = lines[4].trim()
+      }
+    }
+    if (!head) return null
+    if (toplevel) root = resolve(toplevel)
+    const spec = specBase || join(root, '.sillyspec')
+    const runtimeRoot = o.runtimeRoot || join(spec, '.runtime')
+    const stateDir = join(runtimeRoot, 'state')
+    const maxLines = Number(o.maxBlameLines) > 0 ? Number(o.maxBlameLines) : DEFAULT_MAX_LINES
+    const claimSessionId = o.claimSessionId || process.env.CLAUDE_CODE_SESSION_ID || sessionId || process.env.SILLYSPEC_SESSION_ID || null
+    const linkedWorktree = !!(gitDir && gitCommon && resolve(root, gitDir) !== resolve(root, gitCommon))
+    const meta = readWorktreeMeta(root)
+    let metaSha = '<absent>'
+    try { metaSha = createHash('sha256').update(readFileSync(join(root, 'meta.json'))).digest('hex') } catch { /* 无 meta.json */ }
+    const flowState = readFlowState(join(spec, 'changes', change))
+    let baseline = o.baselineCommit || null
+    if (!baseline && meta && typeof meta.changeName === 'string' && meta.changeName === change && meta.baselineCommit) baseline = String(meta.baselineCommit)
+    if (!baseline && flowState && flowState.baseline_commit) baseline = String(flowState.baseline_commit)
+    if (!baseline) return null
+    // status 全量条目（与 resolveChangeOwnership 同一共享读源；含 .sillyspec 可见条目）
+    const entries = snapshotStatusZ(root)
+    if (entries === null) return null
+    const statusLines = []
+    const statusPaths = []
+    const addPath = (p) => { const n = toPosix(p); if (n && !statusPaths.includes(n)) statusPaths.push(n) }
+    for (const e of entries) {
+      if (!e || typeof e.path !== 'string') continue
+      statusLines.push(`${e.x || ''}${e.y || ''}\0${e.path}\0${e.orig || ''}`)
+      addPath(e.path)
+      if (e.orig) addPath(e.orig)
+    }
+    const contentParts = []
+    for (const p of statusPaths) {
+      let digest = '<absent>'
+      try { digest = createHash('sha256').update(readFileSync(join(root, p))).digest('hex') } catch { /* 删除态/不可读 → 占位 */ }
+      contentParts.push(`${p}\0${digest}`)
+    }
+    const indexBatch = lsFilesStageBatch(root, statusPaths, { timeout: o.gitTimeout || 15000 })
+    if (!indexBatch.ok) return null
+    const indexParts = statusPaths.map((p) => `${p}\0${indexBatch.map.get(p) || '<none>'}`)
+    // claims 状态文件内容（loadClaims 的 stateDir 与 readWriteClaims 的 specBase/.runtime/state 两处）
+    const claimsParts = []
+    try {
+      const stateDirs = [...new Set([resolve(stateDir), resolve(join(spec, '.runtime', 'state'))])]
+      const files = []
+      for (const d of stateDirs) {
+        try {
+          for (const f of readdirSync(d)) {
+            if (!/^(?:write-claims-.*\.jsonl|claims-.*\.jsonl|cli-claims-.*\.json|claim-bindings\.json)$/.test(f)) continue
+            files.push(join(d, f))
+          }
+        } catch { /* 目录缺失 → 无文件 */ }
+      }
+      files.sort()
+      for (const p of files) {
+        let h = '<err>'
+        try { h = createHash('sha256').update(readFileSync(p)).digest('hex') } catch { /* 读失败占位 */ }
+        claimsParts.push(`${toPosix(p)}\0${h}`)
+      }
+    } catch { claimsParts.push('<err>') }
+    // 声明面（与 resolve 同一计算口径：own 声明集 ∪ 他者声明者表；含时效/活性收敛结果）
+    const own = declaredPathsOf(spec, runtimeRoot, change)
+    const ownDecl = [...own.set].map(toPosix).sort()
+    const sources = [...(own.sources || [])].map(String).sort()
+    let foreignEntries = []
+    try {
+      const foreignMap = collectForeignDeclarersUnified(root, change, { specBase: spec, runtimeRoot })
+      foreignEntries = [...foreignMap.entries()]
+        .map(([f, os]) => `${toPosix(f)}:${[...(os || [])].map(String).sort().join(',')}`)
+        .sort()
+    } catch { foreignEntries = ['<err>'] }
+    const flowFields = flowState && typeof flowState === 'object' ? {
+      baseline_commit: flowState.baseline_commit == null ? null : String(flowState.baseline_commit),
+      mode: flowState.mode == null ? null : flowState.mode,
+      freeze_dirty: flowState.freeze_dirty == null ? null : flowState.freeze_dirty,
+      accept_dirty_gap: flowState.accept_dirty_gap == null ? null : flowState.accept_dirty_gap,
+      micro_anchor: flowState.micro_anchor == null ? null : flowState.micro_anchor,
+      spec_baseline: flowState.spec_baseline == null ? null : flowState.spec_baseline,
+    } : null
+    const optSig = {
+      maxLines,
+      claimSessionId: claimSessionId == null ? null : String(claimSessionId),
+      exclusiveWorktree: o.exclusiveWorktree === true ? true : (o.exclusiveWorktree === false ? false : null),
+      runtimeRoot: toPosix(resolve(runtimeRoot)),
+    }
+    const sha = (s) => createHash('sha256').update(String(s), 'utf8').digest('hex')
+    const comp = {
+      v: 'ownsig-v1',
+      root: toPosix(root),
+      head,
+      baseline: String(baseline),
+      linkedWorktree,
+      metaSha,
+      flowSha: sha(stableJson(flowFields)),
+      statusSha: sha(statusLines.join('\n')),
+      contentSha: sha(contentParts.join('\n')),
+      indexSha: sha(indexParts.join('\n')),
+      claimsSha: sha(claimsParts.join('\n')),
+      declarationsSha: sha(stableJson({ own: ownDecl, sources })),
+      foreignSha: sha(foreignEntries.join('\n')),
+      optsSha: sha(stableJson(optSig)),
+    }
+    return { ...comp, sig: sha(stableJson(comp)) }
+  } catch { return null }
+}
+
+/**
+ * 带输入签名缓存的归属解析（2026-12-31-flow-done-perf P1-10）：签名一致且落盘快照带同一
+ * inputSignature、非降级、非 legacyFallback、head/baseline 一致 → 直接复用（跨进程/重入）；
+ * 否则重解析并把签名随快照落盘。任何不确定/输入变化 → 重解析（fail-closed）。
+ * @param {{ cwd?: string, specBase?: string, change: string, sessionId?: string|null, now?: number|null, opts?: object }} args
+ * @returns {Promise<{ snapshot: object|null, cached: boolean, sig: string|null, reason: string }>}
+ */
+export async function resolveChangeOwnershipCached({ cwd, specBase, change, sessionId = null, now = null, opts = {} } = {}) {
+  const o = opts || {}
+  const sigInfo = ownershipInputSignature({ cwd, specBase, change, sessionId, opts: o })
+  const sig = sigInfo && sigInfo.sig ? sigInfo.sig : null
+  let missReason = sig ? 'cache-missing' : 'sig-unavailable'
+  if (sig) {
+    const cached = readOwnershipCache({ specBase, change })
+    if (cached) {
+      if (cached.inputSignature !== sig) missReason = 'signature-mismatch'
+      else if (cached.legacyFallback === true || cached.degraded === true
+        || cached.head !== sigInfo.head || cached.baseline !== sigInfo.baseline) missReason = 'degraded-cache'
+      else return { snapshot: cached, cached: true, sig, reason: 'hit' }
+    }
+  }
+  const snap = await resolveChangeOwnership({
+    cwd, specBase, change, sessionId, now,
+    opts: { ...o, ...(sig ? { cacheSignature: sig } : {}) },
+  })
+  const usable = snap && snap.legacyFallback !== true ? snap : null
+  return { snapshot: usable, cached: false, sig, reason: missReason }
+}
+
 export default {
-  resolveChangeOwnership, computeOwnershipDigest, ownedWorkingFiles, ownershipFacePaths,
+  resolveChangeOwnership, resolveChangeOwnershipCached, ownershipInputSignature,
+  computeOwnershipDigest, ownedWorkingFiles, ownershipFacePaths,
   dirtyGapEntries, hunkFingerprints, readOwnershipCache, writeOwnershipCache,
   ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy, buildOwnHunkPatch,
   hunkAnchorsOmitted, workingUntrackedAnchors, ownershipSnapshotFresh,
