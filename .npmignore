@@ -82,3 +82,12 @@ packages/dashboard/package-lock.json
 /analyze-transcript.cjs
 /.zcodeignore
 /SillySpec-能力亮点全景-2026-09-14.pptx
+
+# 本地多工具技能落点副本（.codex/.opencode 由 init/refresh 在开发者本机生成；npm 包源与 init 读的是 .claude/skills/，
+# 二者是重复 skill + 备份目录，非运行时依赖）——2026-12-31-404-release-packaging
+.codex/
+.opencode/
+
+# 指引刷新备份（AGENTS.md.bak-v* 等同目录/同级 .bak-v* 备份）：含旧版正文，非运行时依赖，不进 npm 包
+*.bak-v*
+*.bak
