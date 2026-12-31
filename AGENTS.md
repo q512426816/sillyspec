@@ -1,4 +1,4 @@
-<!-- SillySpec v4.0.2 — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->
+<!-- SillySpec v4.0.3 — 由 sillyspec init 生成，可自由编辑；重跑 init 同版本不更新 -->
 
 # Agent 指引
 
