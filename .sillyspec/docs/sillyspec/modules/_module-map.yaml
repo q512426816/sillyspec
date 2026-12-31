@@ -359,6 +359,7 @@ modules:
       - src/local-detect.js
       - templates/
       - assets/command-cards/
+      - .claude/commands/
 
   change-management:
     status: active
