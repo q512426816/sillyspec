@@ -23,6 +23,8 @@ import { join } from 'path'
 import { parseKnowledgeIndex, parseDecisionEntries, anchorFilePaths, normalizeAnchorForCompare, matchKnowledge, isRecallRelevant } from './knowledge-match.js'
 import { modulePathMatches, parseModuleMapSimple } from './modules.js'
 import { readHotCache, writeHotCache, dirStamp, fileDirStamp } from './hot-cache.js'
+import { writeAtomicSync } from './fs-atomic.js'
+import { ensureGraphRefresh } from './knowledge-graph-warm.js'
 import { buildDecisionWithVersionRegex, buildFrSectionRegex, buildFrIdFindAllRegex } from './knowledge-id.js'
 
 // ── 本体常量（design.md 总体方案 §1 的代码化） ──
@@ -103,7 +105,7 @@ function sectionFilePaths(knowledgeDir, ent, cache) {
 
 // ── 构建器 ──
 
-function buildKnowledgeGraphFresh(specRoot) {
+function buildKnowledgeGraphFresh(specRoot, opts = {}) {
   const nodes = new Map()
   const edges = []
   const byEdgeType = new Map()
@@ -111,6 +113,16 @@ function buildKnowledgeGraphFresh(specRoot) {
   // 改 O(1) Set；supersedeTargetIds 等价承载「已有指向 t 的 supersedes 边」判定。
   const edgeKeys = new Set()
   const supersedeTargetIds = new Set()
+  // 时间预算检查（2026-12-31-flow-start-knowledge-perf）：getKnowledgeGraph 热路径无旧缓存时
+  // 带 deadline 尝试同步构建，超时抛 GRAPH_BUILD_BUDGET_EXCEEDED 由调用方降级（不截断输出）。
+  const deadline = Number.isFinite(opts.deadline) ? opts.deadline : null
+  const checkBudget = () => {
+    if (deadline !== null && Date.now() >= deadline) {
+      const err = new Error('知识图谱同步构建超出时间预算')
+      err.code = 'GRAPH_BUILD_BUDGET_EXCEEDED'
+      throw err
+    }
+  }
 
   const addNode = (id, type, label, attrs = {}) => {
     const key = String(id)
@@ -144,6 +156,7 @@ function buildKnowledgeGraphFresh(specRoot) {
     addNode('doc:INDEX', 'doc', 'knowledge/INDEX.md', { kind: 'manual-index' })
     const docCache = new Map()
     for (const ent of indexEntries) {
+      checkBudget()
       if (/^(decisions|fr|proposed)\//.test(posix(ent.file))) continue // 决策/FR 有自己的节点面
       const id = ent.anchor ? `entry:${ent.file}#${ent.anchor}` : `entry:${ent.file}`
       addNode(id, 'entry', ent.display || ent.anchor || ent.file, {
@@ -167,6 +180,7 @@ function buildKnowledgeGraphFresh(specRoot) {
   const decisionHits = existsSync(join(knowledgeDir, 'INDEX.md')) ? parseDecisionEntries(knowledgeDir) : []
   const supersedesRefs = []
   for (const h of decisionHits) {
+    checkBudget()
     const id = `decision:${h.file}#${h.id}${h.change ? `@${h.change}` : ''}`
     addNode(id, 'decision', `${h.id} ${h.title || ''}`.trim(), {
       // attrs 保留 parseDecisionEntries 全量字段——scopeRecall 构造 decisionHits 时零重解析
@@ -231,6 +245,7 @@ function buildKnowledgeGraphFresh(specRoot) {
   const frRows = []
   if (existsSync(frDir)) {
     for (const f of readdirSync(frDir)) {
+      checkBudget()
       if (!f.endsWith('.md')) continue
       const domain = f.replace(/\.md$/, '')
       const content = readFileSync(join(frDir, f), 'utf8').replace(/\r\n/g, '\n')
@@ -260,6 +275,7 @@ function buildKnowledgeGraphFresh(specRoot) {
   for (const r of frRows) addNode(r.id, 'fr', `${r.id} ${r.title}`.trim(), { domain: r.domain, status: r.supersededBy ? 'superseded' : 'active' })
   const frIdSet = new Set(frRows.map((x) => x.id))
   for (const r of frRows) {
+    checkBudget()
     if (r.domain) { addNode(r.domain, 'module', r.domain, { fromFrDomain: true }); addEdge(r.id, r.domain, 'belongs-module') }
     if (r.change) { addNode(r.change, 'change', r.change); addEdge(r.id, r.change, 'from-change') }
     for (const old of r.supersedes) {
@@ -300,6 +316,7 @@ function buildKnowledgeGraphFresh(specRoot) {
   // ── ④ 模块图 + 模块卡 + changelog（docs/<项目>/modules/） ──
   if (existsSync(docsDir)) {
     for (const proj of readdirSync(docsDir, { withFileTypes: true })) {
+      checkBudget()
       if (!proj.isDirectory()) continue
       const mapDir = join(docsDir, proj.name, 'modules')
       const mapPath = join(mapDir, '_module-map.yaml')
@@ -310,6 +327,7 @@ function buildKnowledgeGraphFresh(specRoot) {
       // 模块 paths 扁平索引（change-modules 最长前缀派生用）
       const modulePathIndex = []
       for (const [modId, mod] of Object.entries(mods || {})) {
+        checkBudget()
         const mid = `module:${modId}`
         addNode(mid, 'module', modId, { project: proj.name })
         for (const p of (mod.paths || []).map(posix)) {
@@ -349,6 +367,7 @@ function buildKnowledgeGraphFresh(specRoot) {
       const scanDir = join(docsDir, proj.name, 'scan')
       if (existsSync(scanDir)) {
         for (const f of readdirSync(scanDir)) {
+          checkBudget()
           if (!f.endsWith('.md')) continue
           const sid = `doc:scan:${proj.name}/${f}`
           addNode(sid, 'doc', `${proj.name}/scan/${f}`, { kind: 'scan', project: proj.name })
@@ -375,6 +394,7 @@ function buildKnowledgeGraphFresh(specRoot) {
           return hit
         }
         for (const n of [...nodes.values()].filter((n) => n.type === 'change')) {
+          checkBudget()
           const addFile = (f) => {
             // 剥反引号与 NEW: 前缀（fr-index deliverableFilesFromDesignText 同款契约——29.4% 厚道条目带壳）
             // + 尾部中文括号注记（`test/x.test.mjs`（或同名）形态）；glob 形态（docs/** 等）跳过——
@@ -401,6 +421,7 @@ function buildKnowledgeGraphFresh(specRoot) {
     try {
       const rows = JSON.parse(readFileSync(tbPath, 'utf8')).rows || {}
       for (const arr of Object.values(rows)) {
+        checkBudget()
         for (const r of (Array.isArray(arr) ? arr : [])) {
           if (!r || r.status === 'superseded') continue
           for (const t of (Array.isArray(r.tests) ? r.tests : []).slice(0, 3)) {
@@ -519,14 +540,79 @@ function writeGraphCache(specRoot, fingerprint, graph) {
   })
 }
 
-/** 强制全量重建并写缓存（不读热缓存）：归档后预构建子侧入口（knowledge-graph-warm.js）——
- *  指纹未变也重写，顺带收敛指纹盲区（深层就地重写不触 stat 面）的陈旧。返回结构与
- *  buildKnowledgeGraph 一致。 */
-export function rebuildKnowledgeCache(specRoot) {
-  const fingerprint = knowledgeGraphFingerprint(specRoot)
-  const graph = buildKnowledgeGraphFresh(specRoot)
-  writeGraphCache(specRoot, fingerprint, graph)
-  return graph
+/** 读旧缓存（指纹失配也返回——stale-while-revalidate 用；版本/形状两闸仍严）。
+ *  逃生阀 SILLYSPEC_HOT_CACHE=off → null（与 readHotCache 同纪律）。 */
+function readStaleGraphCache(specRoot) {
+  if (process.env.SILLYSPEC_HOT_CACHE === 'off') return null
+  try {
+    const obj = JSON.parse(readFileSync(graphCachePath(specRoot), 'utf-8'))
+    if (!obj || obj.version !== GRAPH_CACHE_VERSION) return null
+    const p = obj.payload
+    if (!p || !Array.isArray(p.nodes) || !Array.isArray(p.edges)) return null
+    return p
+  } catch { return null }
+}
+
+const GRAPH_DEGRADE_TRACE_FILENAME = 'knowledge-graph.degrade.json'
+const GRAPH_BUILD_BUDGET_MS = 2500
+
+function graphDegradeTracePath(specRoot) {
+  return join(specRoot, '.runtime', 'cache', GRAPH_DEGRADE_TRACE_FILENAME)
+}
+
+/** 降级留痕（2026-12-31-flow-start-knowledge-perf FR-01）：无旧缓存且预算内未能同步构建完时
+ *  记一笔（count + last{at,reason,specRoot}），原子写 fail-soft 不阻断调用方降级返回。 */
+function recordGraphDegrade(specRoot, reason) {
+  try {
+    const p = graphDegradeTracePath(specRoot)
+    let prev = null
+    try { prev = JSON.parse(readFileSync(p, 'utf8')) } catch { /* 首次或坏文件按 0 */ }
+    const next = {
+      schemaVersion: 1,
+      count: (prev && Number.isFinite(prev.count) ? prev.count : 0) + 1,
+      last: { at: new Date().toISOString(), reason: String(reason || ''), specRoot: String(specRoot || '') },
+    }
+    writeAtomicSync(p, JSON.stringify(next, null, 2) + '\n')
+  } catch { /* 留痕失败不阻断降级 */ }
+}
+
+/** 后台刷新触发（fire-and-forget，detached 子进程单飞锁见 ensureGraphRefresh；不 await 不拖进程）。 */
+function triggerBackgroundGraphRefresh(specRoot, opts = {}) {
+  try {
+    const p = ensureGraphRefresh(specRoot, opts)
+    if (p && typeof p.catch === 'function') p.catch(() => {})
+  } catch { /* 后台刷新触发失败不阻断 */ }
+}
+
+/**
+ * 强制全量重建并写缓存（不读热缓存）：归档后预构建与运维重建入口。
+ * 2026-12-31-flow-start-knowledge-perf FR-02（修 warm 与归档写盘竞态）：构建前后各算一次
+ * 输入面指纹，仅两次一致才写缓存；不一致重试（默认共 2 次尝试），仍不稳定不写盘（不得把
+ * 按旧指纹构建的图写入新指纹缓存/覆盖新缓存）。返回图对象与原契约一致；opts.withMeta=true
+ * 时返回 { graph, attempts, converged, fingerprint }（子侧 marker 用）。
+ */
+export function rebuildKnowledgeCache(specRoot, opts = {}) {
+  const maxAttempts = Number.isInteger(opts.maxAttempts) && opts.maxAttempts > 0 ? opts.maxAttempts : 2
+  const fpOf = typeof opts.fingerprint === 'function' ? opts.fingerprint : knowledgeGraphFingerprint
+  let attempts = 0
+  let lastGraph = null
+  let converged = false
+  let finalFingerprint = null
+  for (let i = 0; i < maxAttempts; i++) {
+    attempts++
+    const before = fpOf(specRoot)
+    const graph = buildKnowledgeGraphFresh(specRoot)
+    const after = fpOf(specRoot)
+    lastGraph = graph
+    if (before && after && JSON.stringify(before) === JSON.stringify(after)) {
+      writeGraphCache(specRoot, after, graph)
+      converged = true
+      finalFingerprint = after
+      break
+    }
+  }
+  if (opts.withMeta) return { graph: lastGraph, attempts, converged, fingerprint: finalFingerprint }
+  return lastGraph
 }
 
 /** changelog 三态行解析（表格行 ∪ 列表行 ∪ 标题态——backend 侧主形态；坏行跳过 fail-soft）。 */
@@ -1113,15 +1199,56 @@ export function graphPathCandidates(files) {
 /** 进程级图 memo（CLI 短进程生命周期）：路由命中后的融合每次多付 ~45ms 图读取，
  *  同进程多次调用（多 Wave）复用同一图对象。
  *  注（2026-11-02-knowledge-engine-tail FR-03）：本 memo 无失效机制——长驻消费方（daemon 等）
- *  需自行调用 buildKnowledgeGraph 或注入失效；当前无长驻进程走此路径，standalone 分支也保持
- *  buildKnowledgeGraph（指纹缓存）不统一到 memo（同进程陈旧图有实测）。 */
+ *  需自行调用 buildKnowledgeGraph 或注入失效；standalone 分支保持 buildKnowledgeGraph 指纹缓存。
+ *  2026-12-31-flow-start-knowledge-perf FR-01：热路径入口改 stale-while-revalidate——指纹失配
+ *  但存在版本匹配旧缓存时立即返回旧图并后台异步刷新；无旧缓存时预算内尝试同步构建，超预算
+ *  降级返回 null（调用方跳过 scope 融合）、写 knowledge-graph.degrade.json 留痕并后台刷新，
+ *  不无界阻塞（平台仓冷全量 ~75s 实测）。SILLYSPEC_HOT_CACHE=off 保持旧同步构建语义。 */
 const graphMemo = new Map()
-export function getKnowledgeGraph(specRoot) {
+export function getKnowledgeGraph(specRoot, opts = {}) {
   const key = String(specRoot || '')
   if (graphMemo.has(key)) return graphMemo.get(key)
-  const g = buildKnowledgeGraph(specRoot)
-  graphMemo.set(key, g)
-  return g
+  if (process.env.SILLYSPEC_HOT_CACHE === 'off') {
+    const g = buildKnowledgeGraph(specRoot)
+    graphMemo.set(key, g)
+    return g
+  }
+  const fingerprint = knowledgeGraphFingerprint(specRoot)
+  if (fingerprint) {
+    const cached = readHotCache(graphCachePath(specRoot), { version: GRAPH_CACHE_VERSION, fingerprint, ttlMs: 0 })
+    if (cached && Array.isArray(cached.nodes) && Array.isArray(cached.edges)) {
+      const g = reviveGraph(cached, specRoot)
+      graphMemo.set(key, g)
+      return g
+    }
+  }
+  // stale-while-revalidate：版本匹配旧缓存（指纹失配）立即服务 + 后台刷新
+  const stale = readStaleGraphCache(specRoot)
+  if (stale) {
+    const g = reviveGraph(stale, specRoot)
+    graphMemo.set(key, g)
+    triggerBackgroundGraphRefresh(specRoot, opts)
+    return g
+  }
+  // 无旧缓存：预算内尝试同步构建（小仓即时完成；大仓超预算降级跳过 scope 融合并留痕）
+  const budgetMs = Number.isFinite(opts.budgetMs) && opts.budgetMs >= 0 ? opts.budgetMs : GRAPH_BUILD_BUDGET_MS
+  try {
+    const g = buildKnowledgeGraphFresh(specRoot, { deadline: Date.now() + budgetMs })
+    const after = knowledgeGraphFingerprint(specRoot)
+    if (fingerprint && after && JSON.stringify(fingerprint) === JSON.stringify(after)) {
+      writeGraphCache(specRoot, after, g)
+    }
+    graphMemo.set(key, g)
+    return g
+  } catch (e) {
+    if (e && e.code === 'GRAPH_BUILD_BUDGET_EXCEEDED') {
+      recordGraphDegrade(specRoot, 'budget-exceeded')
+      try { console.warn('⚠️ 知识图谱冷缓存同步构建超时——本次跳过 scope 融合（已触发后台重建）') } catch { /* 输出失败无碍降级 */ }
+      triggerBackgroundGraphRefresh(specRoot, opts)
+      return null
+    }
+    throw e
+  }
 }
 
 /** 同步融合入口：matchKnowledge（路由+词片回退）→ scope 融合 → 失败原样返回路由结果。
@@ -1132,7 +1259,9 @@ export function matchKnowledgeWithScope(indexDir, query, opts = {}) {
   if (!base || !base.matched || scopeFiles.length === 0) return base
   try {
     const specRoot = String(indexDir).replace(/[\\/]knowledge[\\/]?$/, '')
-    const recall = scopeRecall(getKnowledgeGraph(specRoot), scopeFiles)
+    const graph = getKnowledgeGraph(specRoot)
+    if (!graph) return base // 降级：跳过 scope 融合（图谱冷/超预算）
+    const recall = scopeRecall(graph, scopeFiles)
     return fuseScopeRecall(base, recall) || base
   } catch {
     return base // fail-soft：scope 构建失败不掉词片回退（FR-05）

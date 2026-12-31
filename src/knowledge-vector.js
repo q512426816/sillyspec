@@ -339,7 +339,9 @@ async function fuseBaseWithScope(base, indexDir, scopeFiles) {
     const files = graphPathCandidates(raw)
     if (files.length === 0) return base
     const specRoot = String(indexDir).replace(/[\\/]knowledge[\\/]?$/, '')
-    return fuseScopeRecall(base, scopeRecall(getKnowledgeGraph(specRoot), files)) || base
+    const graph = getKnowledgeGraph(specRoot)
+    if (!graph) return base // 2026-12-31-flow-start-knowledge-perf：图谱冷/超预算降级跳过 scope 融合（已留痕）
+    return fuseScopeRecall(base, scopeRecall(graph, files)) || base
   } catch { return base }
 }
 
@@ -398,10 +400,13 @@ export async function matchKnowledgeHybrid(indexDir, taskContext, opts = {}) {
   // scope 遍历层（第三层）：只在 scope 非空且向量零命中后接管；fail-soft（图构建异常静默降级词片）
   if (scopeFiles.length > 0) {
     try {
-      const { buildKnowledgeGraph, scopeRecall, buildScopeRecallResult } = await import('./knowledge-graph.js')
+      const { getKnowledgeGraph, scopeRecall, buildScopeRecallResult } = await import('./knowledge-graph.js')
       const specRoot = String(indexDir).replace(/[\\/]knowledge[\\/]?$/, '')
-      const built = buildScopeRecallResult(scopeRecall(buildKnowledgeGraph(specRoot), scopeFiles))
-      if (built) return built
+      const graph = getKnowledgeGraph(specRoot)
+      if (graph) {
+        const built = buildScopeRecallResult(scopeRecall(graph, scopeFiles))
+        if (built) return built
+      }
     } catch { /* 图构建 fail-soft——降级词片层 */ }
   }
   const fb = fallbackByQueryShingles(indexDir, taskContext)

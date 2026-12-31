@@ -21,11 +21,21 @@
  */
 import { spawn } from 'child_process'
 import { join } from 'path'
+import { mkdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { createHash } from 'node:crypto'
 import { writeAtomicSync } from './fs-atomic.js'
 import { awaitSpawnSettled } from './spawn-settle.js'
 
 export const WARM_MARKER_FILENAME = 'knowledge-graph.warm.json'
 const ENV_SPEC_ROOT = 'SILLYSPEC_GRAPH_WARM_SPEC_ROOT'
+/** 子进程持有单飞锁标记（ensureGraphRefresh 签发；子进程结束时仅在此标记下删锁）。 */
+const ENV_LOCK_OWNED = 'SILLYSPEC_GRAPH_WARM_LOCKED'
+export const WARM_LOCK_FILENAME = 'knowledge-graph.warm.lock'
+const WARM_LOCK_STALE_MS = 15 * 60 * 1000
+
+function warmLockPath(specRoot) {
+  return join(specRoot, '.runtime', 'cache', WARM_LOCK_FILENAME)
+}
 
 /** 子进程 bootstrap：node -e 动态 import 本模块（file URL 精确定位，不依赖 CLI 安装形态）。 */
 function buildChildBootstrap() {
@@ -57,8 +67,50 @@ export async function spawnGraphCacheWarm(specRoot, { spawnImpl = spawn, env = p
 }
 
 /**
+ * 单飞刷新入口（2026-12-31-flow-start-knowledge-perf FR-01）：stale-while-revalidate 后台刷新
+ * 与归档 warm 共用——O_EXCL 锁文件防重复 spawn（锁含 {pid, at}，超 15min 视为陈旧回收），
+ * 子进程结束时（ENV_LOCK_OWNED 标记下）删锁。fail-soft 永不 reject。
+ * @returns {Promise<{status:'spawned'|'skipped'|'failed', reason?:string, error?:string, pid?:number|null}>}
+ */
+export async function ensureGraphRefresh(specRoot, { spawnImpl = spawn, env = process.env, now = Date.now } = {}) {
+  try {
+    if (!specRoot) return { status: 'skipped', reason: 'no-spec-root' }
+    if (env.SILLYSPEC_GRAPH_WARM_BG === '0') return { status: 'skipped', reason: 'SILLYSPEC_GRAPH_WARM_BG=0' }
+    if (env.SILLYSPEC_HOT_CACHE === 'off') return { status: 'skipped', reason: 'SILLYSPEC_HOT_CACHE=off' }
+    const lockPath = warmLockPath(specRoot)
+    let acquired = false
+    try {
+      mkdirSync(join(specRoot, '.runtime', 'cache'), { recursive: true })
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, at: new Date(now()).toISOString() }), { flag: 'wx' })
+      acquired = true
+    } catch (e) {
+      if (e && e.code === 'EEXIST') {
+        try {
+          const age = now() - statSync(lockPath).mtimeMs
+          if (age > WARM_LOCK_STALE_MS) {
+            try { unlinkSync(lockPath) } catch { /* 竞态 */ }
+            writeFileSync(lockPath, JSON.stringify({ pid: process.pid, at: new Date(now()).toISOString() }), { flag: 'wx' })
+            acquired = true
+          }
+        } catch { /* 锁刚释放等竞态：按占用处理 */ }
+      } else {
+        return { status: 'failed', error: (e && e.message) || String(e) }
+      }
+    }
+    if (!acquired) return { status: 'skipped', reason: 'refresh-in-flight', lock: lockPath }
+    const r = await spawnGraphCacheWarm(specRoot, { spawnImpl, env: { ...env, [ENV_LOCK_OWNED]: '1' } })
+    if (r.status !== 'spawned') { try { unlinkSync(lockPath) } catch { /* 清理失败无碍 */ } }
+    return r
+  } catch (e) {
+    return { status: 'failed', error: (e && e.message) || String(e) }
+  }
+}
+
+/**
  * 子侧入口（bootstrap 调用）：按 env 的 specRoot 强制重建并写 marker。
- * @returns {Promise<{ok:boolean, warmedAt?:string, durationMs?:number, nodeCount?:number, edgeCount?:number, specRoot?:string, error?:string}>} 永不 reject
+ * 2026-12-31-flow-start-knowledge-perf FR-02：rebuildKnowledgeCache 返回指纹稳定性元信息
+ * （attempts/converged/fingerprint），marker 追加记录（指纹记 sha256 前 16 位）。
+ * @returns {Promise<{ok:boolean, warmedAt?:string, durationMs?:number, nodeCount?:number, edgeCount?:number, specRoot?:string, attempts?:number, converged?:boolean, fingerprint?:string|null, error?:string}>} 永不 reject
  */
 export async function warmGraphCacheFromEnv(env = process.env) {
   const specRoot = env[ENV_SPEC_ROOT]
@@ -66,13 +118,20 @@ export async function warmGraphCacheFromEnv(env = process.env) {
   const t0 = Date.now()
   try {
     const { rebuildKnowledgeCache } = await import('./knowledge-graph.js')
-    const graph = rebuildKnowledgeCache(specRoot)
+    const rebuilt = rebuildKnowledgeCache(specRoot, { withMeta: true })
+    const graph = rebuilt.graph
+    const fpHash = rebuilt.fingerprint
+      ? createHash('sha256').update(JSON.stringify(rebuilt.fingerprint), 'utf8').digest('hex').slice(0, 16)
+      : null
     const result = {
       warmedAt: new Date(t0).toISOString(),
       durationMs: Date.now() - t0,
       nodeCount: graph.stats.nodeCount,
       edgeCount: graph.stats.edgeCount,
       specRoot: String(specRoot),
+      attempts: rebuilt.attempts,
+      converged: rebuilt.converged,
+      fingerprint: fpHash,
     }
     try {
       writeAtomicSync(join(specRoot, '.runtime', 'cache', WARM_MARKER_FILENAME), JSON.stringify(result) + '\n')
@@ -80,5 +139,9 @@ export async function warmGraphCacheFromEnv(env = process.env) {
     return { ok: true, ...result }
   } catch (e) {
     return { ok: false, error: (e && e.message) || String(e) }
+  } finally {
+    if (specRoot && env[ENV_LOCK_OWNED] === '1') {
+      try { unlinkSync(warmLockPath(specRoot)) } catch { /* 已被回收等 */ }
+    }
   }
 }
