@@ -961,7 +961,7 @@ test('gate_summary 伪绿反例：ledger 已 done 但 verify_plan 缺失 → 不
   }
 })
 
-test('micro 基线漂移：tasks.md 头部块被改动 → flow done 拒收并清 spec_approved', () => {
+test('micro 基线漂移：tasks.md 头部块被改动 → flow done 只读阻断零写盘（不清 spec_approved）', () => {
   const { cwd } = makeRepo()
   try {
     const change = '2026-09-01-micro-base-drift'
@@ -969,12 +969,17 @@ test('micro 基线漂移：tasks.md 头部块被改动 → flow done 拒收并�
     assert.equal(s.status, 0, s.stderr)
     const tasksPath = join(cwd, '.sillyspec', 'changes', change, 'tasks.md')
     writeFileSync(tasksPath, '<!-- tampered -->\n' + readFileSync(tasksPath, 'utf8'))
+    const statePath = join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    const stateBefore = readFileSync(statePath, 'utf8')
     const d = cli(cwd, ['flow', 'done', '--change', change])
     assert.notEqual(d.status, 0, `${d.stdout}\n${d.stderr}`)
     assert.match(d.stderr, /micro spec_baseline 漂移/)
-    const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
-    assert.equal(st.spec_approved, false)
-    assert.equal(st.spec_baseline_drift, true)
+    // 2026-12-30-closure-no-rework-on-declaration-drift FR-01：漂移由前置门只读判定，阻断零写盘
+    // （旧契约「清 spec_approved + 写 spec_baseline_drift」已退役）
+    assert.equal(readFileSync(statePath, 'utf8'), stateBefore, '漂移阻断为只读判定：flow-state 零写盘')
+    const st = yaml.load(readFileSync(statePath, 'utf8'))
+    assert.equal(st.spec_approved, true, '不再清 spec_approved')
+    assert.notEqual(st.spec_baseline_drift, true, '不再写 spec_baseline_drift 标记')
     assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', change)), false)
   } finally {
     cleanup(cwd)
