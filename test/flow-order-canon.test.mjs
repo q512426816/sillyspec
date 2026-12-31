@@ -76,7 +76,8 @@ test('① flow start 横幅：【你要做的】正典顺序句 + 断点纪律�
   // 2026-11-08-flow-askuser-confirm：断点①要求 AskUserQuestion 呈现摘要与选项
   assert.ok(todoSeg.includes('AskUserQuestion'), '断点①要求工具问询')
   assert.ok(!s.stdout.includes('直接干活：改代码、写测试'), '旧首行动指令退役')
-  assert.match(s.stdout, /三断点纪律（顺序纪律：①未过不动码/, '断点纪律标题=顺序语义')
+  // 2026-12-25-agent-efficiency-review-fix 起标题改「相位化渲染」，顺序语义（①未过不动码）不变——断言对齐现行文案（基线红清偿）
+  assert.match(s.stdout, /三断点纪律（相位化渲染）：① spec 断点【机器门】未过不动码/, '断点纪律标题含顺序语义（①未过不动码）')
   assert.ok(!s.stdout.includes('动码前后顺手'), '横幅无顺手作答措辞')
   rmSync(cwd, { recursive: true, force: true })
 })
