@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { splitOwnVsForeignDiffFiles, commitAttributionForChange, isForeignByCommit, isOwnCommitForChange, COMMIT_LOG_ARGS, parseCommitLog } from './foreign-declared.js'
 import { collectModuleMaps, normalizeMapPath } from './module-resolve.js'
-import { computeDocsDebt } from './docs-debt.js'
+import { computeDocsDebt, spawnDocsDebtWarm } from './docs-debt.js'
 import { anchorBackfillCandidate } from './decision-distill.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { resolveLocalYaml } from './config-cat.js'
@@ -254,20 +254,37 @@ export function deriveRecordedChangeIndexTargets({ specBase, modules, change } =
  * 不配噪音）。git 锚按 projectRoot；平台模式（specBase 在仓外）走 computeDocsDebt 既有降级。
  * @returns {string[]} 空数组=无债/无图/全降级
  */
-export function renderThinDocsDebt({ specBase, projectRoot, changedFiles } = {}) {
+export function renderThinDocsDebt({ specBase, projectRoot, changedFiles, budgetMs } = {}) {
   const out = []
   let maps = []
   try { maps = collectModuleMaps({ cwd: projectRoot || specBase, specBase }) } catch { return out }
   const rows = []
+  // 2026-12-31-flow-start-knowledge-perf FR-04：thin 渲染共享一个时间预算（默认 1500ms）——
+  // 冷缓存超预算模块延迟（本次不出行）、computeDocsDebt 记 docs-debt.degrade.json 留痕，
+  // 下方触发 detached 后台预热把缓存补热；thin 不需要卡内失效引用行（includeInline:false）。
+  const totalBudget = Number.isFinite(budgetMs) && budgetMs >= 0 ? budgetMs : 1500
+  const deadline = Date.now() + totalBudget
+  const headMemo = new Map()
+  let deferredCount = 0
   for (const map of maps) {
     let r = null
-    try { r = computeDocsDebt({ projectRoot: projectRoot || specBase, specBase, projectName: map.project, changedFiles }) } catch { continue }
+    const remaining = Math.max(0, deadline - Date.now())
+    try {
+      r = computeDocsDebt({ projectRoot: projectRoot || specBase, specBase, projectName: map.project, changedFiles, budgetMs: remaining, includeInline: false, _headMemo: headMemo })
+    } catch { continue }
+    if (r && Array.isArray(r.deferred) && r.deferred.length > 0) deferredCount += r.deferred.length
     if (!r || !r.ok || !Array.isArray(r.entries)) continue
     for (const e of r.entries) {
       if (!e || !e.module) continue
       if (e.neverCommitted === true) rows.push(`  - ${e.module}：模块卡 ${e.doc || '?'} 从未提交（欠账最重）`)
       else if (Number.isFinite(e.behind) && e.behind > 0) rows.push(`  - ${e.module}：模块卡落后源码 ${e.behind} 个提交${e.doc ? `（${e.doc}）` : ''}`)
     }
+  }
+  if (deferredCount > 0) {
+    try {
+      const p = spawnDocsDebtWarm(specBase, projectRoot || specBase, Array.isArray(changedFiles) ? changedFiles : [])
+      if (p && typeof p.catch === 'function') p.catch(() => {})
+    } catch { /* 预热触发失败不阻断渲染 */ }
   }
   if (rows.length > 0) {
     out.push(`📚 模块卡欠账（behind 计数，advisory——本次若改行为/接口请顺带补卡，收口对账会再提醒）：`)

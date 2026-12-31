@@ -22,6 +22,11 @@ const { buildKnowledgeGraph, getKnowledgeGraph, rebuildKnowledgeCache } = await 
 const {
   resolveCoverageMap, rankFrDigestForInjection, frCoverageFiles, historyCoverageForNames,
 } = await import('../src/fr-index.js')
+const {
+  computeDocsDebt, spawnDocsDebtWarm, warmDocsDebtCache, warmDocsDebtFromEnv,
+  DOCS_DEBT_WARM_LOCK_FILENAME,
+} = await import('../src/docs-debt.js')
+const { renderThinDocsDebt } = await import('../src/flow-parity.js')
 
 function fakeChild() {
   const c = new EventEmitter()
@@ -292,5 +297,163 @@ test('FR-03 rankFrDigestForInjection 经覆盖缓存排序：归档覆盖与历�
     const frs2 = [{ id: 'FR-y-001', change: '2026-01-01-c2', domain: 'x', title: 'B', bindings: [] }]
     const r2 = rankFrDigestForInjection({ archiveRoot, frs: frs2, changed: ['src/zzz.js'], historyLookup: (n) => (n === '2026-01-01-c2' ? ['src/zzz.js'] : null) })
     assert.equal(r2.tierAIds.has('FR-y-001'), true, 'historyLookup 命中优先驱动 TierA')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+// ───────────────────────── FR-04：docs debt 缓存 / 增量 / 预算延迟 ─────────────────────────
+
+function debtFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'fskp-debt-'))
+  execSync('git init -q', { cwd: root, stdio: 'pipe' })
+  execSync('git config user.email t@t.com', { cwd: root, stdio: 'pipe' })
+  execSync('git config user.name t', { cwd: root, stdio: 'pipe' })
+  const specBase = join(root, '.sillyspec')
+  const cardsDir = join(specBase, 'docs', 'demo', 'modules')
+  mkdirSync(cardsDir, { recursive: true })
+  mkdirSync(join(root, 'src', 'core'), { recursive: true })
+  writeFileSync(join(cardsDir, '_module-map.yaml'), 'schema_version: 2\nmodules:\n  core:\n    status: active\n    doc: modules/core.md\n    paths:\n      - src/core/\n')
+  writeFileSync(join(cardsDir, 'core.md'), '# 核心\n')
+  writeFileSync(join(root, 'src', 'core', 'a.js'), 'export const a = 1\n')
+  execSync('git add -A', { cwd: root, stdio: 'pipe' })
+  execSync('git commit -q -m base', { cwd: root, stdio: 'pipe' })
+  const debtCachePath = join(specBase, '.runtime', 'cache', 'docs-debt-cache.json')
+  return { root, specBase, cardsDir, debtCachePath }
+}
+function dcommit(root, msg, rel, content) {
+  if (rel) {
+    mkdirSync(join(root, rel, '..'), { recursive: true })
+    writeFileSync(join(root, rel), content)
+  }
+  execSync('git add -A', { cwd: root, stdio: 'pipe' })
+  execSync(`git commit -q --allow-empty -m "${msg}"`, { cwd: root, stdio: 'pipe' })
+}
+
+test('FR-04 computeDocsDebt 缓存命中、HEAD 前进受影响重算、无关提交复用', () => {
+  const { root, specBase, debtCachePath } = debtFixture()
+  try {
+    dcommit(root, 'c1 advance src', 'src/core/b.js', 'export const b = 1\n')
+    const r1 = computeDocsDebt({ projectRoot: root, specBase, projectName: 'demo', changedFiles: ['src/core/b.js'] })
+    const e1 = r1.entries.find((x) => x.module === 'core')
+    assert.equal(e1.behind, 1, `首次计算 behind=1（实际 ${e1.behind}）`)
+    assert.ok(existsSync(debtCachePath), 'docs-debt 缓存落盘')
+    const cache1 = JSON.parse(readFileSync(debtCachePath, 'utf-8'))
+    assert.equal(cache1.schemaVersion, 1)
+    const pk = Object.keys(cache1.projects)[0]
+    assert.ok(pk.startsWith('demo|'), '项目键含 projectName')
+    assert.ok(cache1.projects[pk].modules.core && cache1.projects[pk].modules.core.head, '模块条目含 head')
+    // 缓存命中证明：篡改缓存 behind 值（HEAD 未变）→ 直接复用不重算
+    cache1.projects[pk].modules.core.behind = 77
+    writeFileSync(debtCachePath, JSON.stringify(cache1))
+    const r2 = computeDocsDebt({ projectRoot: root, specBase, projectName: 'demo', changedFiles: ['src/core/b.js'] })
+    assert.equal(r2.entries.find((x) => x.module === 'core').behind, 77, 'HEAD 未变 → 复用缓存（不再 git log）')
+    // 无关提交（HEAD 前进但不触达模块路径）→ 增量 diff 判定不受影响，仍复用并刷新 head
+    dcommit(root, 'c2 unrelated', 'unrelated/x.js', 'x\n')
+    const r3 = computeDocsDebt({ projectRoot: root, specBase, projectName: 'demo', changedFiles: ['src/core/b.js'] })
+    assert.equal(r3.entries.find((x) => x.module === 'core').behind, 77, '无关提交 → 增量判定未受影响，复用缓存值')
+    const cache3 = JSON.parse(readFileSync(debtCachePath, 'utf-8'))
+    assert.equal(cache3.projects[pk].modules.core.behind, 77, '复用同时 head 推进写回缓存')
+    // 相关提交触达模块文件 → 受影响重算（真实 behind 覆盖 sentinel 77）
+    dcommit(root, 'c3 touch b again', 'src/core/b.js', 'export const b = 2\n')
+    const r4 = computeDocsDebt({ projectRoot: root, specBase, projectName: 'demo', changedFiles: ['src/core/b.js'] })
+    const e4 = r4.entries.find((x) => x.module === 'core')
+    assert.notEqual(e4.behind, 77, '受影响模块重算（不沿用篡改缓存）')
+    assert.equal(e4.behind, 3, `doc base..c3 共 3 个提交（c1/c2/c3，实际 ${e4.behind}）`)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-04 computeDocsDebt 预算耗尽：未算模块 deferred 跳过 + docs-debt.degrade.json 留痕 + 不写不完整缓存', () => {
+  const { root, specBase, debtCachePath } = debtFixture()
+  try {
+    const r = computeDocsDebt({ projectRoot: root, specBase, projectName: 'demo', changedFiles: ['src/core/b.js'], budgetMs: 0 })
+    assert.deepEqual(r.deferred, ['core'], '预算 0 → 未命中模块延迟跳过')
+    assert.equal(r.entries.length, 0, '本轮无条目输出（延迟计算）')
+    assert.equal(r.facts, '', '无欠账行输出')
+    const tracePath = join(specBase, '.runtime', 'cache', 'docs-debt.degrade.json')
+    assert.ok(existsSync(tracePath), '写延迟留痕文件')
+    const trace = JSON.parse(readFileSync(tracePath, 'utf-8'))
+    assert.equal(trace.count, 1)
+    assert.equal(trace.last.deferred, 1)
+    assert.equal(trace.last.reason, 'budget-exceeded')
+    assert.equal(existsSync(debtCachePath), false, '延迟路径不写不完整缓存')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-04 renderThinDocsDebt 预算内正常出欠账行 / 预算 0 延迟跳过并留痕（不阻塞）', () => {
+  const { root, specBase } = debtFixture()
+  try {
+    dcommit(root, 'advance', 'src/core/b.js', 'export const b = 1\n')
+    const prevEnv = process.env.SILLYSPEC_DOCS_DEBT_WARM_BG
+    process.env.SILLYSPEC_DOCS_DEBT_WARM_BG = '0' // 禁后台预热子进程，测试只验主路径
+    try {
+      const deferred = renderThinDocsDebt({ specBase, projectRoot: root, changedFiles: ['src/core/b.js'], budgetMs: 0 })
+      assert.deepEqual(deferred, [], '预算 0 当轮不出行（延迟计算）')
+      const tracePath = join(specBase, '.runtime', 'cache', 'docs-debt.degrade.json')
+      assert.ok(existsSync(tracePath), '延迟留痕落盘')
+      const slow = renderThinDocsDebt({ specBase, projectRoot: root, changedFiles: ['src/core/b.js'], budgetMs: 5000 })
+      assert.ok(slow.some((l) => /模块卡欠账/.test(l)), '预算充足出欠账块')
+      assert.ok(slow.some((l) => /core.*落后源码 1 个提交/.test(l)), '欠账行含模块与 behind 事实')
+    } finally {
+      if (prevEnv === undefined) delete process.env.SILLYSPEC_DOCS_DEBT_WARM_BG
+      else process.env.SILLYSPEC_DOCS_DEBT_WARM_BG = prevEnv
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-04 预热子进程与单飞锁：spawn 契约/锁占用跳过/spawn 失败删锁/子侧算完落缓存删锁', async () => {
+  const { root, specBase, debtCachePath } = debtFixture()
+  try {
+    dcommit(root, 'advance', 'src/core/b.js', 'export const b = 1\n')
+    const sp = capturingSpawn()
+    const r1 = await spawnDocsDebtWarm(specBase, root, ['src/core/b.js'], { spawnImpl: sp, env: cleanEnv() })
+    assert.equal(r1.status, 'spawned')
+    assert.equal(sp.calls.length, 1)
+    assert.equal(sp.calls[0].opts.detached, true, '预热子进程 detached')
+    assert.equal(sp.calls[0].opts.stdio, 'ignore')
+    assert.equal(sp.calls[0].opts.env.SILLYSPEC_DOCS_DEBT_WARM_SPEC, specBase)
+    assert.equal(sp.calls[0].opts.env.SILLYSPEC_DOCS_DEBT_WARM_ROOT, root)
+    assert.deepEqual(JSON.parse(sp.calls[0].opts.env.SILLYSPEC_DOCS_DEBT_WARM_FILES), ['src/core/b.js'])
+    const lockPath = join(specBase, '.runtime', 'cache', DOCS_DEBT_WARM_LOCK_FILENAME)
+    assert.ok(existsSync(lockPath), '单飞锁落盘')
+    const r2 = await spawnDocsDebtWarm(specBase, root, ['src/core/b.js'], { spawnImpl: sp, env: cleanEnv() })
+    assert.equal(r2.status, 'skipped')
+    assert.equal(r2.reason, 'refresh-in-flight')
+    assert.equal(sp.calls.length, 1, '锁占用期不重复 spawn')
+    // 子侧入口：环境变量驱动全量计算 + marker + 删锁
+    const rr = await warmDocsDebtFromEnv({
+      SILLYSPEC_DOCS_DEBT_WARM_SPEC: specBase,
+      SILLYSPEC_DOCS_DEBT_WARM_ROOT: root,
+      SILLYSPEC_DOCS_DEBT_WARM_FILES: JSON.stringify(['src/core/b.js']),
+      SILLYSPEC_DOCS_DEBT_WARM_LOCKED: '1',
+    })
+    assert.equal(rr.ok, true, `预热失败：${rr.error || ''}`)
+    assert.equal(rr.modules, 1, '预热算出 1 个模块')
+    assert.equal(existsSync(lockPath), false, '持锁子侧 finally 删锁')
+    assert.ok(existsSync(debtCachePath), '预热写入 docs-debt 缓存')
+    const marker = JSON.parse(readFileSync(join(specBase, '.runtime', 'cache', 'docs-debt.warm.json'), 'utf-8'))
+    assert.equal(marker.modules, 1)
+    assert.equal(marker.specBase, specBase)
+    // spawn 失败自动删锁（可重试）
+    const failSp = () => { throw new Error('EPERM spawn') }
+    const rf = await spawnDocsDebtWarm(specBase, root, ['src/core/b.js'], { spawnImpl: failSp, env: cleanEnv() })
+    assert.equal(rf.status, 'failed')
+    assert.equal(existsSync(lockPath), false, 'spawn 失败不留锁')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-04 warmDocsDebtCache 直调落缓存后 computeDocsDebt 直接命中', async () => {
+  const { root, specBase } = debtFixture()
+  try {
+    dcommit(root, 'advance', 'src/core/b.js', 'export const b = 1\n')
+    const w = await warmDocsDebtCache({ specBase, projectRoot: root, changedFiles: ['src/core/b.js'] })
+    assert.equal(w.ok, true)
+    assert.equal(w.modules, 1)
+    // 预热后把缓存 behind 改成 sentinel：computeDocsDebt 直接复用（HEAD 未变）
+    const cachePath = join(specBase, '.runtime', 'cache', 'docs-debt-cache.json')
+    const c = JSON.parse(readFileSync(cachePath, 'utf-8'))
+    const pk = Object.keys(c.projects)[0]
+    c.projects[pk].modules.core.behind = 42
+    writeFileSync(cachePath, JSON.stringify(c))
+    const r = computeDocsDebt({ projectRoot: root, specBase, projectName: 'demo', changedFiles: ['src/core/b.js'] })
+    assert.equal(r.entries.find((x) => x.module === 'core').behind, 42, '预热缓存被后续 computeDocsDebt 命中')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

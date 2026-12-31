@@ -10,12 +10,15 @@
  *   behind = rev-list --count docCommit..srcCommit；untracked 卡 behind=null 显式"卡片从未提交"；
  *   git 失败/超时 5s → 该模块 behind=null + 降级注记，不抛。
  */
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { spawn } from 'node:child_process'
 import { safeGit } from './git-helper.js'
 import { modulePathMatches, parseModuleMapSimple } from './modules.js'
 import { runDocsCheck, readDocsCheckConfig, parseDecisionEntries, anchorFilePath } from './docs-check.js'
 import { decisionChangeQualifier } from './knowledge-match.js'
+import { writeAtomicSync } from './fs-atomic.js'
+import { awaitSpawnSettled } from './spawn-settle.js'
 
 /** safeGit 超时（大仓 git log 慢时降级该模块，不挂起 Wave 渲染） */
 const GIT_TIMEOUT_MS = 5000
@@ -23,6 +26,195 @@ const GIT_TIMEOUT_MS = 5000
 /** realpath 归一（失败回退原值——路径不可及时保持调用方原有行为） */
 function realpathSafe(p) {
   try { return realpathSync(p) } catch { return p }
+}
+
+// ── behind 结果缓存与后台预热（2026-12-31-flow-start-knowledge-perf FR-04）──────────────
+// 背景：平台仓 flow start 的 renderThinDocsDebt 实测 23s——15 个模块逐个 2 次
+// `git log -1 -- <path>`（1.4-1.6s/次）+ `rev-list --count`（0.35s/次）。
+// 方案：computeDocsDebt 按「模块 + 源码路径集 + 文档路径」缓存 behind 结果到
+// .runtime/cache/docs-debt-cache.json；条目带计算时 repo HEAD（src/doc 两侧）：
+//   - HEAD 未变 → 直接复用（零 git log）；
+//   - HEAD 前进 → 一次 `git merge-base --is-ancestor` + 一次 `git diff --name-only old..new`
+//     判定受影响模块（精确路径交集），仅重算受影响者；非祖先（rebase/amend）则全量重算；
+//   - 预算（renderThinDocsDebt 传 budgetMs）：超预算的未算模块 deferred 跳过（本次不出行）、
+//     写 docs-debt.degrade.json 留痕，并由 renderThinDocsDebt 触发后台预热子进程
+//     （spawnDocsDebtWarm → warmDocsDebtCache 全量算完落缓存；O_EXCL 单飞锁）。
+// 缓存/留痕均锚定 specBase/.runtime/cache；SILLYSPEC_HOT_CACHE=off 关闭缓存读写；fail-soft。
+
+const DOCS_DEBT_CACHE_FILENAME = 'docs-debt-cache.json'
+const DOCS_DEBT_CACHE_SCHEMA = 1
+const DOCS_DEBT_DEFER_TRACE_FILENAME = 'docs-debt.degrade.json'
+const DOCS_DEBT_WARM_MARKER_FILENAME = 'docs-debt.warm.json'
+export const DOCS_DEBT_WARM_LOCK_FILENAME = 'docs-debt.warm.lock'
+const DOCS_DEBT_WARM_LOCK_STALE_MS = 15 * 60 * 1000
+const ENV_WARM_SPEC = 'SILLYSPEC_DOCS_DEBT_WARM_SPEC'
+const ENV_WARM_ROOT = 'SILLYSPEC_DOCS_DEBT_WARM_ROOT'
+const ENV_WARM_FILES = 'SILLYSPEC_DOCS_DEBT_WARM_FILES'
+const ENV_WARM_LOCK_OWNED = 'SILLYSPEC_DOCS_DEBT_WARM_LOCKED'
+
+function docsDebtCachePath(specBase) {
+  return join(specBase, '.runtime', 'cache', DOCS_DEBT_CACHE_FILENAME)
+}
+function docsDebtWarmLockPath(specBase) {
+  return join(specBase, '.runtime', 'cache', DOCS_DEBT_WARM_LOCK_FILENAME)
+}
+function readDocsDebtCache(specBase) {
+  if (process.env.SILLYSPEC_HOT_CACHE === 'off') return null
+  try {
+    const j = JSON.parse(readFileSync(docsDebtCachePath(specBase), 'utf8'))
+    if (!j || j.schemaVersion !== DOCS_DEBT_CACHE_SCHEMA) return null
+    if (!j.projects || typeof j.projects !== 'object' || Array.isArray(j.projects)) return null
+    return j
+  } catch { return null }
+}
+function writeDocsDebtCache(specBase, obj) {
+  if (process.env.SILLYSPEC_HOT_CACHE === 'off') return
+  try { writeAtomicSync(docsDebtCachePath(specBase), JSON.stringify(obj)) } catch { /* 写失败 fail-soft */ }
+}
+function docsDebtProjectKey(projectName, projectRoot, docGitRoot) {
+  return `${String(projectName || '')}|${String(projectRoot || '')}|${String(docGitRoot || '')}`
+}
+function moduleEntryKey(files, docGitPath) {
+  const norm = [...new Set((Array.isArray(files) ? files : []).map((f) => String(f || '').replace(/\\/g, '/')))].sort()
+  return `${norm.join('\n')}|${String(docGitPath || '')}`
+}
+function repoHeadOf(gitRoot, memo = null) {
+  if (!gitRoot) return null
+  if (memo && memo.has(`head:${gitRoot}`)) return memo.get(`head:${gitRoot}`)
+  const r = safeGit(gitRoot, ['rev-parse', 'HEAD'], { timeout: GIT_TIMEOUT_MS })
+  const sha = (!r.error && r.value) ? String(r.value).trim() || null : null
+  if (memo) memo.set(`head:${gitRoot}`, sha)
+  return sha
+}
+/** old..new 间变更文件集；非祖先/失败 → null（调用方按全量重算）。 */
+function changedFilesBetween(gitRoot, oldHead, newHead, memo = null) {
+  if (!oldHead || !newHead) return null
+  if (oldHead === newHead) return new Set()
+  const key = `diff:${gitRoot}|${oldHead}..${newHead}`
+  if (memo && memo.has(key)) return memo.get(key)
+  let out = null
+  const anc = safeGit(gitRoot, ['merge-base', '--is-ancestor', oldHead, newHead], { timeout: GIT_TIMEOUT_MS })
+  if (!anc.error) {
+    const diff = safeGit(gitRoot, ['diff', '--name-only', `${oldHead}..${newHead}`], { timeout: GIT_TIMEOUT_MS, trim: false })
+    if (!diff.error) {
+      out = new Set()
+      for (const line of String(diff.value || '').split(/\r?\n/)) {
+        const v = line.trim().replace(/\\/g, '/')
+        if (v) out.add(v)
+      }
+    }
+  }
+  if (memo) memo.set(key, out)
+  return out
+}
+function recordDocsDebtDefer(specBase, deferredCount) {
+  try {
+    const p = join(specBase, '.runtime', 'cache', DOCS_DEBT_DEFER_TRACE_FILENAME)
+    let prev = null
+    try { prev = JSON.parse(readFileSync(p, 'utf8')) } catch { /* 首次/坏文件 */ }
+    const next = {
+      schemaVersion: 1,
+      count: (prev && Number.isFinite(prev.count) ? prev.count : 0) + 1,
+      last: { at: new Date().toISOString(), specBase: String(specBase || ''), deferred: Number(deferredCount) || 0, reason: 'budget-exceeded' },
+    }
+    writeAtomicSync(p, JSON.stringify(next, null, 2) + '\n')
+  } catch { /* 留痕失败不阻断 */ }
+}
+function buildWarmBootstrap() {
+  const selfUrl = new URL('./docs-debt.js', import.meta.url).href
+  return `import(${JSON.stringify(selfUrl)}).then(m=>m.warmDocsDebtFromEnv()).catch(e=>{console.error('[docs-debt-warm] 预热进程异常退出:',(e&&e.message)||e);process.exit(1)});`
+}
+/**
+ * 父侧单飞预热：O_EXCL 锁（>15min 陈旧回收）+ detached 子进程全量算 docs-debt 缓存写盘。
+ * fail-soft 永不 reject。
+ */
+export async function spawnDocsDebtWarm(specBase, projectRoot, changedFiles = [], { spawnImpl = spawn, env = process.env, now = Date.now } = {}) {
+  try {
+    if (!specBase) return { status: 'skipped', reason: 'no-spec-base' }
+    if (env.SILLYSPEC_DOCS_DEBT_WARM_BG === '0') return { status: 'skipped', reason: 'SILLYSPEC_DOCS_DEBT_WARM_BG=0' }
+    if (env.SILLYSPEC_HOT_CACHE === 'off') return { status: 'skipped', reason: 'SILLYSPEC_HOT_CACHE=off' }
+    const lockPath = docsDebtWarmLockPath(specBase)
+    let acquired = false
+    try {
+      mkdirSync(join(specBase, '.runtime', 'cache'), { recursive: true })
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, at: new Date(now()).toISOString() }), { flag: 'wx' })
+      acquired = true
+    } catch (e) {
+      if (e && e.code === 'EEXIST') {
+        try {
+          if (now() - statSync(lockPath).mtimeMs > DOCS_DEBT_WARM_LOCK_STALE_MS) {
+            try { unlinkSync(lockPath) } catch { /* 竞态 */ }
+            writeFileSync(lockPath, JSON.stringify({ pid: process.pid, at: new Date(now()).toISOString() }), { flag: 'wx' })
+            acquired = true
+          }
+        } catch { /* 竞态按占用处理 */ }
+      } else {
+        return { status: 'failed', error: (e && e.message) || String(e) }
+      }
+    }
+    if (!acquired) return { status: 'skipped', reason: 'refresh-in-flight', lock: lockPath }
+    const child = spawnImpl(process.execPath, ['-e', buildWarmBootstrap()], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: {
+        ...env,
+        [ENV_WARM_SPEC]: String(specBase),
+        [ENV_WARM_ROOT]: String(projectRoot || ''),
+        [ENV_WARM_FILES]: JSON.stringify(Array.isArray(changedFiles) ? changedFiles.map(String) : []),
+        [ENV_WARM_LOCK_OWNED]: '1',
+      },
+    })
+    child.unref?.()
+    await awaitSpawnSettled(child)
+    return { status: 'spawned', pid: child?.pid ?? null }
+  } catch (e) {
+    try { unlinkSync(docsDebtWarmLockPath(specBase)) } catch { /* ignore */ }
+    return { status: 'failed', error: (e && e.message) || String(e) }
+  }
+}
+/** 全量算命中模块的 behind 并落缓存（无预算；预热子侧与测试用）。 */
+export async function warmDocsDebtCache({ specBase, projectRoot, changedFiles = [] } = {}) {
+  if (!specBase) return { ok: false, error: 'missing specBase', modules: 0 }
+  let maps = []
+  try {
+    // 动态 import 防静态环（module-resolve → stages/execute → docs-debt）
+    const { collectModuleMaps } = await import('./module-resolve.js')
+    maps = collectModuleMaps({ cwd: projectRoot || specBase, specBase })
+  } catch (e) { return { ok: false, error: (e && e.message) || String(e), modules: 0 } }
+  let modules = 0
+  const headMemo = new Map()
+  for (const map of maps) {
+    try {
+      const r = computeDocsDebt({ projectRoot: projectRoot || specBase, specBase, projectName: map.project, changedFiles, _headMemo: headMemo })
+      if (Array.isArray(r && r.entries)) modules += r.entries.length
+    } catch { /* 单项目失败跳过 */ }
+  }
+  return { ok: true, modules, projects: maps.length }
+}
+/** 子侧入口（bootstrap 调用）：全量预热 + marker + 删锁。永不 reject。 */
+export async function warmDocsDebtFromEnv(env = process.env) {
+  const specBase = env[ENV_WARM_SPEC]
+  const projectRoot = env[ENV_WARM_ROOT] || ''
+  if (!specBase) return { ok: false, error: `missing ${ENV_WARM_SPEC}` }
+  let changedFiles = []
+  try { changedFiles = JSON.parse(env[ENV_WARM_FILES] || '[]') } catch { changedFiles = [] }
+  if (!Array.isArray(changedFiles)) changedFiles = []
+  const t0 = Date.now()
+  try {
+    const r = await warmDocsDebtCache({ specBase, projectRoot, changedFiles })
+    const result = { warmedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0, specBase: String(specBase), projectRoot: String(projectRoot), modules: r.modules || 0, ok: !!r.ok }
+    try {
+      writeAtomicSync(join(specBase, '.runtime', 'cache', DOCS_DEBT_WARM_MARKER_FILENAME), JSON.stringify(result) + '\n')
+    } catch { /* marker 写失败静默 */ }
+    return { ...result, ...(r.ok ? {} : { error: r.error }) }
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || String(e) }
+  } finally {
+    if (env[ENV_WARM_LOCK_OWNED] === '1') {
+      try { unlinkSync(docsDebtWarmLockPath(specBase)) } catch { /* 已被回收 */ }
+    }
+  }
 }
 
 /**
@@ -186,33 +378,37 @@ export function computeModuleBehind(moduleId, lastConfirmedCommit, opts = {}) {
 
 /**
  * IO 入口：算模块文档欠账事实。
- * @param {{ projectRoot: string, specBase: string, projectName: string, changedFiles: string[] }} opts
- *   projectRoot：git 锚（worktree 根或 cwd）；specBase/projectName：module-map 与卡片定位
- * @returns {{ ok: boolean, facts: string, entries: object[], unmapped: string[] }}
+ * @param {{ projectRoot: string, specBase: string, projectName: string, changedFiles: string[],
+ *   budgetMs?: number, includeInline?: boolean, _headMemo?: Map }} opts
+ *   projectRoot：git 锚（worktree 根或 cwd）；specBase/projectName：module-map 与卡片定位；
+ *   budgetMs（可选）：给定则超预算的未命中模块 deferred 跳过（{ deferred: string[] } 返回）；
+ *   includeInline（默认 true）：false 时跳过卡内失效引用检查（不展示该行的 thin 渲染用）
+ * @returns {{ ok: boolean, facts: string, entries: object[], unmapped: string[], deferred: string[] }}
  *   ok=false = 归属数据缺失（map 不存在/解析空）→ facts 为单行说明
  *   facts 空 = 无债（调用方零输出）
  */
 export function computeDocsDebt(opts) {
-  const { projectRoot, specBase, projectName, changedFiles = [] } = opts || {}
+  const { projectRoot, specBase, projectName, changedFiles = [], budgetMs, includeInline = true, _headMemo = null } = opts || {}
   const cardsDir = specBase && projectName ? join(specBase, 'docs', projectName, 'modules') : null
   const mapPath = cardsDir ? join(cardsDir, '_module-map.yaml') : null
   if (!mapPath || !existsSync(mapPath)) {
-    return { ok: false, facts: '[docs-debt] 无 _module-map.yaml，模块归属数据缺失（跑 sillyspec modules rebuild 生成）', entries: [], unmapped: changedFiles }
+    return { ok: false, facts: '[docs-debt] 无 _module-map.yaml，模块归属数据缺失（跑 sillyspec modules rebuild 生成）', entries: [], unmapped: changedFiles, deferred: [] }
   }
   let moduleIndex
   try {
     moduleIndex = parseModuleMapSimple(readFileSync(mapPath, 'utf8'))
   } catch (e) {
-    return { ok: false, facts: `[docs-debt] module-map 解析失败（${e.message}），跳过欠账计算`, entries: [], unmapped: changedFiles }
+    return { ok: false, facts: `[docs-debt] module-map 解析失败（${e.message}），跳过欠账计算`, entries: [], unmapped: changedFiles, deferred: [] }
   }
   if (!moduleIndex || Object.keys(moduleIndex.modules ? moduleIndex.modules : moduleIndex).length === 0) {
-    return { ok: false, facts: '[docs-debt] module-map 解析为空（0 模块），归属数据缺失', entries: [], unmapped: changedFiles }
+    return { ok: false, facts: '[docs-debt] module-map 解析为空（0 模块），归属数据缺失', entries: [], unmapped: changedFiles, deferred: [] }
   }
   const { byModule, unmapped } = matchFilesToModules(changedFiles, moduleIndex, { cardsDir })
   if (byModule.size === 0) {
-    return { ok: true, facts: '', entries: [], unmapped }
+    return { ok: true, facts: '', entries: [], unmapped, deferred: [] }
   }
   const entries = []
+  const deferred = []
   // doc 的 git 锚定（execute 审查 FAIL-1 修复）：卡片查询按 specBase 所在 git 仓根算相对路径，
   // 不按 projectRoot——dogfood execute 场景 projectRoot=worktree 而 specBase=主仓/.sillyspec，
   // linked worktree 共享 git 历史，git -C <worktree> log -- <主仓相对路径> 查得到卡片真实历史；
@@ -231,13 +427,99 @@ export function computeDocsDebt(opts) {
       if (rel && !rel.startsWith('..')) docPathPrefix = rel.replace(/\\/g, '/')
     }
   } catch { /* 保持 null */ }
+  // ── behind 缓存与预算（2026-12-31-flow-start-knowledge-perf FR-04）──
+  const headMemo = _headMemo instanceof Map ? _headMemo : new Map()
+  const deadline = Number.isFinite(budgetMs) ? Date.now() + Math.max(0, budgetMs) : null
+  const budgetExhausted = () => deadline !== null && Date.now() >= deadline
+  const canUseCache = !!specBase && process.env.SILLYSPEC_HOT_CACHE !== 'off'
+  const cacheObj = canUseCache ? (readDocsDebtCache(specBase) || { schemaVersion: DOCS_DEBT_CACHE_SCHEMA, projects: {} }) : null
+  const projectKey = canUseCache ? docsDebtProjectKey(projectName, projectRoot, docGitRoot) : null
+  let projectEntry = null
+  if (cacheObj) {
+    const cur = cacheObj.projects[projectKey]
+    projectEntry = (cur && typeof cur === 'object') ? cur : { modules: {} }
+    if (!projectEntry.modules || typeof projectEntry.modules !== 'object' || Array.isArray(projectEntry.modules)) projectEntry.modules = {}
+    cacheObj.projects[projectKey] = projectEntry
+  }
+  const headSrc = repoHeadOf(projectRoot, headMemo)
+  const docRoot = docGitRoot || projectRoot
+  const headDoc = repoHeadOf(docRoot, headMemo)
+  let cacheDirty = false
   for (const [id, entry] of byModule) {
     const docGitPath = docPathPrefix && entry.doc ? `${docPathPrefix}/${entry.doc.replace(/^modules\//, '')}` : null
-    entries.push(moduleDebt(projectRoot, id, entry, docGitPath, docGitPath ? docGitRoot : null))
+    const key = moduleEntryKey(entry.files, docGitPath)
+    const cached = canUseCache ? projectEntry.modules[id] : null
+    const cacheValid = !!(cached && cached.key === key)
+    const reuseEntry = () => ({
+      module: id, ...entry,
+      srcCommit: cached.srcCommit, docCommit: cached.docCommit,
+      behind: cached.behind, neverCommitted: cached.neverCommitted,
+      notes: Array.isArray(cached.notes) ? cached.notes : [],
+    })
+    if (cacheValid && cached.head === headSrc && cached.docHead === headDoc) {
+      entries.push(reuseEntry())
+      continue
+    }
+    if (budgetExhausted()) { deferred.push(id); continue }
+    let srcReuse = false
+    let docReuse = false
+    if (cacheValid) {
+      if (cached.head === headSrc) srcReuse = true
+      else if (cached.head && headSrc) {
+        const ch = changedFilesBetween(projectRoot, cached.head, headSrc, headMemo)
+        if (ch) srcReuse = !entry.files.some((f) => ch.has(String(f || '').replace(/\\/g, '/')))
+      }
+      if (docGitPath) {
+        if (cached.docHead === headDoc) docReuse = true
+        else if (cached.docHead && headDoc) {
+          const ch = changedFilesBetween(docRoot, cached.docHead, headDoc, headMemo)
+          if (ch) docReuse = !ch.has(String(docGitPath).replace(/\\/g, '/'))
+        }
+      } else {
+        docReuse = cached.docHead === headDoc
+      }
+    }
+    if (cacheValid && srcReuse && docReuse) {
+      entries.push(reuseEntry())
+      if (cached.head !== headSrc || cached.docHead !== headDoc) {
+        cached.head = headSrc
+        cached.docHead = headDoc
+        cacheDirty = true
+      }
+      continue
+    }
+    if (budgetExhausted()) { deferred.push(id); continue }
+    const computed = moduleDebt(projectRoot, id, entry, docGitPath, docGitPath ? docGitRoot : null)
+    entries.push(computed)
+    if (canUseCache) {
+      const cacheable = !(computed.behind === null && !computed.neverCommitted)
+      if (cacheable) {
+        projectEntry.modules[id] = {
+          key, head: headSrc, docHead: headDoc,
+          srcCommit: computed.srcCommit, docCommit: computed.docCommit,
+          behind: computed.behind, neverCommitted: computed.neverCommitted,
+          notes: Array.isArray(computed.notes) ? computed.notes : [],
+        }
+        cacheDirty = true
+      } else if (cacheValid) {
+        // 降级结果（behind=null 且非 neverCommitted）不缓存：移除旧条目避免下次按旧 HEAD 误复用
+        delete projectEntry.modules[id]
+        cacheDirty = true
+      }
+    }
   }
+  if (canUseCache && cacheDirty) {
+    try {
+      const latest = readDocsDebtCache(specBase) || { schemaVersion: DOCS_DEBT_CACHE_SCHEMA, projects: {} }
+      if (!latest.projects || typeof latest.projects !== 'object') latest.projects = {}
+      latest.projects[projectKey] = projectEntry
+      writeDocsDebtCache(specBase, latest)
+    } catch { /* 缓存写失败 fail-soft */ }
+  }
+  if (deferred.length > 0 && specBase) recordDocsDebtDefer(specBase, deferred.length)
   // 只报欠账（behind>0 / neverCommitted / behind=null 降级注记）；behind=0 不出（无债零输出）
   const debtEntries = entries.filter(e => e.neverCommitted || (e.behind !== null && e.behind > 0) || (e.behind === null && !e.neverCommitted))
-  if (debtEntries.length === 0) return { ok: true, facts: '', entries, unmapped }
+  if (debtEntries.length === 0) return { ok: true, facts: '', entries, unmapped, deferred }
   const lines = ['[docs-debt] 本变更已触及以下模块（CLI 算，diff × _module-map.yaml，累计）：']
   for (const e of debtEntries) {
     if (e.neverCommitted) {
@@ -249,12 +531,14 @@ export function computeDocsDebt(opts) {
     }
     // O-2（docs-signals-o12）：内联卡片失效引用 + 建议行号——agent 从"知道欠账"到"知道改哪行"。
     // 守卫 docGitPath && docGitRoot（D-004 同锚；平台模式仓外跳过）；每模块上限 3 条（D-002）；
-    // 异常整块降级跳过（advisory 链不因增强而脆）。
-    const inline = inlineCardInvalidRefs(e, docGitRoot, docPathPrefix)
-    if (inline) lines.push(inline)
+    // 异常整块降级跳过（advisory 链不因增强而脆）。thin 渲染 includeInline=false 跳过。
+    if (includeInline) {
+      const inline = inlineCardInvalidRefs(e, docGitRoot, docPathPrefix)
+      if (inline) lines.push(inline)
+    }
     lines.push(`    涉及文件：${e.files.join(', ')}`)
   }
-  return { ok: true, facts: lines.join('\n'), entries, unmapped }
+  return { ok: true, facts: lines.join('\n'), entries, unmapped, deferred }
 }
 
 /** O-2：欠账模块卡片的失效引用内联行（docs check 层1 单文档）。无失效/不可跑 → null。 */
