@@ -75,3 +75,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-30 | 2026-12-30-rewrite-agents-instruction-template | 重写 sillyspec init 生成的 AGENTS.md 指引模板；现行模板含历史逻辑与兼容说… |
 | 2026-12-31 | 2026-12-31-test-policy-consistency-fixes | 测试策略渲染一致性与共享验证追踪修复 |
 | 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
+| 2026-12-31 | 2026-12-31-merge-leftover-fixes | 合并遗留修复：指引口径、参数与锚版本 |
