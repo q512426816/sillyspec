@@ -14,7 +14,7 @@ const EXPECTED = [
   ['src/contract-reconcile.js', 1],
   ['src/delivery-canonical.js', 1],
   ['src/deps-symbol-narrow.js', 1],
-  ['src/fr-index.js', 2],
+  ['src/fr-index.js', 5],
   ['src/merge-driver.js', 1],
   ['src/worktree.js', 2],
   ['src/write-claims.js', 2],
@@ -66,5 +66,5 @@ test('7 个文件 execFileSync/spawnSync 调用均带 windowsHide', () => {
     })
     total += calls.length
   }
-  assert.equal(total, 10, '7 个文件应共覆盖 10 处调用（9 处本次补齐 + worktree 既有 cmd.exe）')
+  assert.equal(total, 13, '7 个文件应共覆盖 13 处调用（12 处补齐 + worktree 既有 cmd.exe）')
 })
