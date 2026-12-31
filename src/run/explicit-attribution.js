@@ -51,8 +51,8 @@ export function extractExplicitSignatures(opts) {
   return extractExplicitSignaturesWithLocated(opts).signatures
 }
 
-/** 同上并返回 test 型签名的文件定位 `located`（2026-12-31-verify-own-test-attribution-guard：own 面守卫入参）。 */
-export function extractExplicitSignaturesWithLocated({ output = '', exitCode = null, cwd = null } = {}) {
+/** 同上并返回 test 型签名的文件定位 `located`（2026-12-31-verify-own-test-attribution-guard：own 面守卫入参；模块内使用）。 */
+function extractExplicitSignaturesWithLocated({ output = '', exitCode = null, cwd = null } = {}) {
   const lint = extractFailureSignatures({ kind: 'lint', output, exitCode, cwd })
   const test = extractFailureSignatures({ kind: 'test', output, exitCode, cwd })
   const seen = new Set()
@@ -259,4 +259,4 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
   }
 }
 
-export default { mapItemCwdToSnapshot, extractExplicitSignatures, extractExplicitSignaturesWithLocated, attributeExplicitVerifyFailure }
+export default { mapItemCwdToSnapshot, extractExplicitSignatures, attributeExplicitVerifyFailure }
