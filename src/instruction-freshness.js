@@ -185,7 +185,7 @@ export function contractBasisCheck(basis) {
 }
 
 /** 文本命中的显式流程指定信号（thin/full/master；无命中 null）。 */
-export function explicitFlowSignal(text) {
+function explicitFlowSignal(text) {
   const t = String(text || '')
   if (EXPLICIT_THIN_RE.test(t)) return 'thin'
   if (EXPLICIT_FULL_RE.test(t)) return 'full'
@@ -238,4 +238,4 @@ export function mergeInstructionSections({ currentText, templateText, header } =
   return { text, keptSections: kept.map((s) => s.heading), replacedSections: replaced.map((s) => s.heading) }
 }
 
-export default { parseInstructionState, checkInstructionFreshness, instructionFreshnessHint, microAuthorizationHint, flowDeclarationHint, explicitFlowSignal, mergeInstructionSections }
+export default { parseInstructionState, checkInstructionFreshness, instructionFreshnessHint, microAuthorizationHint, flowDeclarationHint, mergeInstructionSections }

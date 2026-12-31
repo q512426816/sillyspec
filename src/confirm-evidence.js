@@ -29,7 +29,7 @@ import { APPROVE_PHRASES, REJECT_SPLIT_ANSWERS, REJECT_REVISION_ANSWERS } from '
 /** 已消费 decisionId 留痕目录（防重放；消费成功后写标记）。 */
 export const CONFIRM_CONSUMED_DIR = '.sillyspec/.runtime/confirm-consumed'
 /** Ed25519 原始 32 字节公钥 → SPKI DER 的前缀（RFC 8410）。 */
-export const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
 
 /** 与 parseDeliveryDecision / deliveryControlledOptions 同口径的完整受控答案集（token + 各类型短语）。 */
 export function confirmAnswerSet(question) {
