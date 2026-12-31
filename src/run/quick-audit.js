@@ -500,7 +500,7 @@ function mergeControlParts(parts) {
   return { status: 'unavailable', signatures: [], parseable: false, reason: list.map((p) => p.reason).filter(Boolean).join('；') || '对照状态不可用' }
 }
 
-export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, precomputedRoles = null, verifyInput = null, excludeTestFiles = null }) {
+export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, precomputedRoles = null, verifyInput = null, excludeTestFiles = null, externalExecutable = false }) {
   if (process.env.SILLYSPEC_QUICK_TEST_GATE === 'skip') {
     return { action: 'skip', failed: [], reason: 'SILLYSPEC_QUICK_TEST_GATE=skip 显式跳过（审计留痕）', test: null, lint: null, metrics: null, metricsRoutes: null }
   }
@@ -542,6 +542,33 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
 
   const { runVerifyTestCheck, runVerifyLintCheck, runVerifyMetricsCheck, runVerifyMetricsRoutesCheck } = await import('../verify-postcheck.js')
 
+  // ── 无会执行验证项时短路隔离验证快照（2026-12-31-flow-done-perf P1-10）──
+  // 本次调用不会执行 test/lint（precomputedRoles 两者皆 skipped）、调用方声明无外部可执行项
+  // （显式 --verify/--check shell 项）、且 commands.metrics / metrics_routes 均不会执行时，
+  // 走 verifyInput 隔离路径的 createVerificationInput 属纯空转成本（worktree add/reset 十余秒）。
+  // 短路只跳过快照构建与输入指纹计算；test/lint 照旧按 precomputed 角色如实产出 skipped 与原
+  // reason，对账与 gate 结论不变。任何不确定（缺角色/角色非 skipped/有侧门/判定异常）一律照旧
+  // 构建（fail-closed）；非 verifyInput 老路径（createGateSnapshot）不受影响。
+  const _preTestRole = precomputedRoles && typeof precomputedRoles === 'object' && precomputedRoles.test
+    ? normalizePrecomputedRole(precomputedRoles.test) : null
+  const _preLintRole = precomputedRoles && typeof precomputedRoles === 'object' && precomputedRoles.lint
+    ? normalizePrecomputedRole(precomputedRoles.lint) : null
+  let _nothingToRun = false
+  if (verifyInput && verifyInput.baselineCommit && _preTestRole && _preLintRole
+    && _preTestRole.status === 'skipped' && _preLintRole.status === 'skipped' && externalExecutable !== true) {
+    try {
+      const { sideGatesWillExecute } = await import('../verify-postcheck.js')
+      const _side = sideGatesWillExecute({ specBase, changeFiles: files })
+      _nothingToRun = !!(_side && _side.any === false)
+    } catch { _nothingToRun = false /* 判定异常 fail-closed：照旧构建 */ }
+  }
+  if (_nothingToRun) {
+    try {
+      const { noteVerifyCache } = await import('../close-trace.js')
+      noteVerifyCache('verificationSnapshot', 'skipped', 'no-executable-items')
+    } catch { /* trace 上报 fail-open */ }
+  }
+
   // ── 隔离快照执行（2026-09-10 驾驭小结第六批②，用户实证「lint 实测对账在主仓跑被并行
   // 会话脏文件拦门」）：HEAD 干净快照 + 本会话文件 overlay 后在快照内跑 test+lint——并行
   // 会话的未提交改动不再污染本会话门禁。快照基建失败 → 回退主仓现行为（零回归）。
@@ -561,7 +588,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   let fpLiveBefore = null
   let liveOwnFiles = []
   const snapshotBuildStart = Date.now()
-  if (files.length > 0 && !process.env.SILLYSPEC_QUICK_GATE_SNAPSHOT_OFF) {
+  if (files.length > 0 && !process.env.SILLYSPEC_QUICK_GATE_SNAPSHOT_OFF && !_nothingToRun) {
     if (verifyInput && verifyInput.baselineCommit) {
       // P0-4：基线 + 本变更交付隔离验证输入（而非 HEAD 快照——HEAD 可能已混入并行会话提交）
       try {
@@ -647,7 +674,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   // 隔离模式指纹以隔离快照（实际验证输入）为准：共享主仓工作区被并行会话改动不影响本输入；
   // 回退主仓模式才以主仓 cwd + HEAD/status 为输入面。
   const fingerprintDir = isolationInfo && snapshot && snapshot.snapshotRoot ? snapshot.snapshotRoot : cwd
-  if (verifyInput && verifyInput.baselineCommit) {
+  if (verifyInput && verifyInput.baselineCommit && !_nothingToRun) {
     try {
       const { computeVerificationFingerprint } = await import('./verify-input.js')
       fpFilesSnapshot = files.map((f) => String(f).replace(/\\/g, '/')).sort()
@@ -700,8 +727,8 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
     const _preLint = precomputedRoles && typeof precomputedRoles === 'object' ? precomputedRoles.lint : null
     // 分段计时（2026-12-30-closeout-verify-cost FR-04）：快照构建/test/lint/基线对照/revert-own 耗时
     const timing = { snapshotBuildMs, testMs: null, lintMs: null, baselineControlMs: null, revertOwnMs: null }
-    if (_preTest) test = normalizePrecomputedRole(_preTest)
-    if (_preLint) lint = normalizePrecomputedRole(_preLint)
+    if (_preTest && _preTestRole) test = _preTestRole
+    if (_preLint && _preLintRole) lint = _preLintRole
     const hasVerifyInput = !!(verifyInput && verifyInput.baselineCommit)
 
     /** 执行 test 实测（ledger 咨询/记账 + 快照超时回退主仓；precomputedRoles 分支在外部）。 */
@@ -1284,12 +1311,12 @@ function normalizePrecomputedRole(role) {
  * impl 可注入供单测（默认 runQuickTestLintGate）；onGate 供调用方取回原始 gate 对象
  * （flow.js 的 gate_summary/fail 细渲染复用同一份实测结果，不重跑）。
  */
-export function verifyPlanRunnerAdapter({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, impl = null, onGate = null, precomputedRolesFor = null, verifyInput = null, excludeTestFiles = null } = {}) {
+export function verifyPlanRunnerAdapter({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, impl = null, onGate = null, precomputedRolesFor = null, verifyInput = null, excludeTestFiles = null, externalExecutable = false } = {}) {
   let pending = null
   const run = typeof impl === 'function' ? impl : runQuickTestLintGate
   const invokeGate = (precomputedRoles = null) => {
     if (!pending) {
-      const opts = { cwd, specBase, changedFiles, declaredFiles, changeName, skipSentinel, ...(verifyInput ? { verifyInput } : {}), ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}) }
+      const opts = { cwd, specBase, changedFiles, declaredFiles, changeName, skipSentinel, ...(verifyInput ? { verifyInput } : {}), ...(Array.isArray(excludeTestFiles) && excludeTestFiles.length > 0 ? { excludeTestFiles } : {}), ...(externalExecutable === true ? { externalExecutable: true } : {}) }
       if (precomputedRoles && typeof precomputedRoles === 'object') opts.precomputedRoles = precomputedRoles
       pending = Promise.resolve().then(() => run(opts))
     }

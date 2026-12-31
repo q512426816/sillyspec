@@ -723,6 +723,31 @@ export function runVerifyMetricsRoutesCheck({ cwd, specBase, timeoutMs, changeFi
 }
 
 /**
+ * 侧门（commands.metrics / metrics_routes）是否会在本次 gate 调用中实际执行（只读判定，不执行）。
+ * 2026-12-31-flow-done-perf P1-10：供 quick-audit 在无会执行验证项时短路隔离快照——有任一
+ * 侧门会执行就必须照旧建快照（fail-closed：任何读取/判定异常按「会执行」处理）。
+ * @param {{ specBase?: string, changeFiles?: string[] }} args
+ * @returns {{ metrics: boolean, metricsRoutes: boolean, any: boolean }}
+ */
+export function sideGatesWillExecute({ specBase, changeFiles = [] } = {}) {
+  try {
+    if (!specBase) return { metrics: true, metricsRoutes: true, any: true }
+    const localYamlPath = join(specBase, 'local.yaml')
+    const yamlText = existsSync(localYamlPath) ? readFileSync(localYamlPath, 'utf8') : null
+    const metrics = !!extractMetricsCommand(yamlText)
+    let metricsRoutes = false
+    const routes = extractMetricsRoutes(yamlText)
+    if (routes) {
+      const files = (Array.isArray(changeFiles) ? changeFiles : []).map((f) => String(f).replace(/\\/g, '/')).filter(Boolean)
+      metricsRoutes = Object.values(routes).some((g) => files.some((f) => g.paths.some((p) => matchesPathPrefix(f, p))))
+    }
+    return { metrics, metricsRoutes, any: metrics || metricsRoutes }
+  } catch {
+    return { metrics: true, metricsRoutes: true, any: true }
+  }
+}
+
+/**
  * lint 硬门决策（2026-09-09 升硬，外部数据驱动）：观察期 tally 14 次 5 败全真阳性零误伤，
  * 且 pre-push 钩子本就硬拦——verify 侧硬门只是同一标准 fail-fast 前移。
  * 逃生档：SILLYSPEC_VERIFY_LINT_GATE=advisory（审计留痕，对齐 quick 门 skip env 先例）。
