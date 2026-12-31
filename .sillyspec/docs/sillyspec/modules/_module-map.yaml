@@ -354,6 +354,7 @@ modules:
       - src/merge-driver-install.js
       - src/config-schema.js
       - src/config-validate.js
+      - src/tdd-policy.js
       - src/local-detect.js
       - templates/
       - assets/command-cards/

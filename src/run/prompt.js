@@ -30,6 +30,7 @@ import jsYaml from 'js-yaml'
 import { writeAtomicSync } from '../fs-atomic.js'
 import { stageRegistry } from '../stages/index.js'
 import { resolvePromptIncludes, resolveRuntimeRoot, safeGit, parsePorcelainPath, WAIT_MARKER_RE, QUICK_SID_RE, triggerStepStartSync, resolveProjectName } from './shared.js'
+import { readTddMode, renderTddPolicyLine } from '../tdd-policy.js'
 
 /**
  * step-guide 旧指纹清理（2026-10-06-verify-docs-prefill task-05）：guide 文件名 =
@@ -1416,6 +1417,17 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       localBlock = `（构建命令注入失败：${e.message}——可自行读 local.yaml）`
     }
     substitute(/\{LOCAL_COMMANDS\}/g, localBlock)
+  }
+
+  // ①t {TDD_POLICY}（2026-12-31-test-strategy-slimming）：项目级 tdd 档位统一策略行。
+  // 各入口（testcase-design 单一来源/flow 提示词等）用同一占位符，替换为当前档位的一句策略；
+  // fail-soft：读不到/坏值回落 auto（与 readTddMode 同口径）。
+  if (promptText.includes('{TDD_POLICY}')) {
+    let tddMode = 'auto'
+    try {
+      tddMode = readTddMode(resolvePromptSpecBase(platformOpts, cwd))
+    } catch { /* fail-soft → auto */ }
+    substitute(/\{TDD_POLICY\}/g, renderTddPolicyLine(tddMode))
   }
 
   // ①b {QUICK_CONTEXT_DIGEST}（刀①，2026-09-08）：quick step1 的项目/约定上下文 CLI 代读注入
