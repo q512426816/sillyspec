@@ -2162,7 +2162,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // （做法概述 + 风险自判表 + 相关维度节 + 文件变更清单；结构缺口可 --fix），v2 保留原五节文案。
     ...(effectiveDocProtocol === 'v2'
       ? [
-          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+验证方式行、design.md 五节作答（动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码（测试先行规则按当前 TDD 档位：${tddPolicyLine}；写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
+          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+验证方式行、design.md 五节作答（动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码（${tddPolicyLine}写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
           // 收口拒收红线前置（2026-10-11-flow-start-redline-frontload）：钉死/空槽/绑定三面都是文档
           // 先行校验，实证第一次最容易踩（四问文本被改写、区间 task-NN 写法零证据被拒）——横幅
           // 头部先行告知，收口才暴露的规则前置到动笔前。
@@ -2181,7 +2181,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           `🧾 接口契约节动词前缀格式（done 按行 git grep 对账，偏离阻断）：- 新增 \`sym\` @src/path.js、- 删除 \`sym\` @src/path.js、- 改签名 \`old(params)\` → \`new(params)\` @src/path.js、- 行为：<自由文本>；无契约变更写「无接口变更」。`,
         ]
       : [
-          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+验证方式行、design 作答（做法概述 + 风险自判表 + 相关维度节 + 文件变更清单；动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码（测试先行规则按当前 TDD 档位：${tddPolicyLine}；写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
+          `【你要做的】先答 spec 面，批准后才动码：① 答 spec——requirements FR 行为句+验证方式行、design 作答（做法概述 + 风险自判表 + 相关维度节 + 文件变更清单；动码前；读代码探究不算动码）；② 断点①——用 AskUserQuestion 呈现摘要+选项（批准开始实现/需要调整/否决），用户批准后 flow approve --change ${change}（或用户显式 --autopilot）；③ 才干活——写测试、改代码（${tddPolicyLine}写前先查已有覆盖，已有测试能充分验证时直接复用、允许零新增；有缺口优先扩展已有用例/参数化/共享 fixture；每新增用例能说明独立防范的失败场景——完整引导见 templates/prompts/testcase-design.md）。治理工件骨架 CLI 已起草、收口机器做（协议记账单位=change 级）。`,
           `🚫 收口拒收红线（文档须先于动码——动笔前先读，第一次最容易踩的就是这三条）：`,
           `   ① requirements 每条 FR 须有带强度词的行为句（必须/禁止/SHOULD）+ 验证方式行（\`## 验证方式\`；每条 FR 至少一行，低风险可统一一行）——缺任一即拒收（动码前作答）；`,
           `   ② design「风险自判」表四维逐行填「相关/不相关 + 依据」（表头 | 维度 | 相关性 | 依据 |；四维全不相关可单行「全部不相关：<依据>」，表格与简写不得混用）；判「相关」的维度须展开同名维度节并实质作答——缺节/空节拒收；`,
