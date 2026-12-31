@@ -107,6 +107,10 @@ function buildKnowledgeGraphFresh(specRoot) {
   const nodes = new Map()
   const edges = []
   const byEdgeType = new Map()
+  // 2026-12-31-flow-start-knowledge-perf：去重从 byEdgeType 线性 some 扫描（53k 边实证占构建 63%）
+  // 改 O(1) Set；supersedeTargetIds 等价承载「已有指向 t 的 supersedes 边」判定。
+  const edgeKeys = new Set()
+  const supersedeTargetIds = new Set()
 
   const addNode = (id, type, label, attrs = {}) => {
     const key = String(id)
@@ -117,7 +121,9 @@ function buildKnowledgeGraphFresh(specRoot) {
     if (!nodes.has(String(s)) || !nodes.has(String(t))) return false
     if (s === t) return false
     const key = `${s}|${t}|${type}`
-    if (byEdgeType.get(type)?.some((e) => `${e.s}|${e.t}|${e.type}` === key)) return false
+    if (edgeKeys.has(key)) return false
+    edgeKeys.add(key)
+    if (type === 'supersedes') supersedeTargetIds.add(String(t))
     const e = { s: String(s), t: String(t), type, note: String(note || '') }
     edges.push(e)
     if (!byEdgeType.has(type)) byEdgeType.set(type, [])
@@ -252,16 +258,43 @@ function buildKnowledgeGraphFresh(specRoot) {
   // 两端节点已在场，而取代链目标行排在引用行之后时（含哈希尾 FR）节点尚未 addNode → 边静默丢失；
   // 与决策面「边统一在节点面建齐后补挂」同口径，addNode 幂等，先全量注册再建边）
   for (const r of frRows) addNode(r.id, 'fr', `${r.id} ${r.title}`.trim(), { domain: r.domain, status: r.supersededBy ? 'superseded' : 'active' })
+  const frIdSet = new Set(frRows.map((x) => x.id))
   for (const r of frRows) {
     if (r.domain) { addNode(r.domain, 'module', r.domain, { fromFrDomain: true }); addEdge(r.id, r.domain, 'belongs-module') }
     if (r.change) { addNode(r.change, 'change', r.change); addEdge(r.id, r.change, 'from-change') }
     for (const old of r.supersedes) {
-      if (frRows.some((x) => x.id === old)) addEdge(r.id, old, 'supersedes', '取代链')
+      if (frIdSet.has(old)) addEdge(r.id, old, 'supersedes', '取代链')
     }
-    if (r.supersededBy && frRows.some((x) => x.id === r.supersededBy) && !byEdgeType.get('supersedes')?.some((e) => e.t === r.id)) {
+    if (r.supersededBy && frIdSet.has(r.supersededBy) && !supersedeTargetIds.has(String(r.id))) {
       addEdge(r.supersededBy, r.id, 'supersedes', 'superseded_by 反向补链')
     }
     for (const t of r.tests.slice(0, 3)) { addNode(t, 'test', t.split('/').pop()); addEdge(r.id, t, 'test-binding') }
+  }
+
+  // 归档交付面解析记忆化（2026-12-31-flow-start-knowledge-perf）：原实现每个项目循环重读
+  // 该仓全部归档 design.md/change-patch.json（平台仓 5 项目 × 1660 归档，profile 占 16.5%）。
+  // 结果对项目无关，按 change id 缓存原始文件列表（项目内仍各自 addFile 建项目相关边）。
+  const archiveDeliverablesCache = new Map()
+  const readArchiveDeliverables = (changeId) => {
+    if (archiveDeliverablesCache.has(changeId)) return archiveDeliverablesCache.get(changeId)
+    const dir = join(archiveRoot, changeId)
+    const out = []
+    const dp = join(dir, 'design.md')
+    if (existsSync(dp)) {
+      for (const line of readFileSync(dp, 'utf8').split(/\r?\n/)) {
+        const m = line.match(/^\|\s*(?:新增|修改|删除)\s*\|\s*(?:NEW:)?([^\s|]+)\s*\|/)
+        if (m) out.push(m[1])
+      }
+    }
+    const pp = join(dir, 'change-patch.json')
+    if (existsSync(pp)) {
+      try {
+        const j = JSON.parse(readFileSync(pp, 'utf8'))
+        for (const f of (Array.isArray(j?.files) ? j.files : [])) out.push(f)
+      } catch { /* 坏 JSON fail-soft */ }
+    }
+    archiveDeliverablesCache.set(changeId, out)
+    return out
   }
 
   // ── ④ 模块图 + 模块卡 + changelog（docs/<项目>/modules/） ──
@@ -329,16 +362,19 @@ function buildKnowledgeGraphFresh(specRoot) {
       //    + change-modules（deliverables ∩ 模块 paths 最长前缀派生）
       if (existsSync(archiveRoot)) {
         modulePathIndex.sort((a, b) => b[1].length - a[1].length)
+        const moduleOfCache = new Map()
         const moduleOf = (p) => {
           const v = posix(p)
+          if (moduleOfCache.has(v)) return moduleOfCache.get(v)
+          let hit = null
           for (const [mid, mp] of modulePathIndex) {
             // 模块 paths 目录/glob 语义——modulePathMatches 统一入口（**/*.tsx 等扫描卡形态可命中）
-            if (modulePathMatches(v, mp)) return mid
+            if (modulePathMatches(v, mp)) { hit = mid; break }
           }
-          return null
+          moduleOfCache.set(v, hit)
+          return hit
         }
         for (const n of [...nodes.values()].filter((n) => n.type === 'change')) {
-          const dir = join(archiveRoot, n.id)
           const addFile = (f) => {
             // 剥反引号与 NEW: 前缀（fr-index deliverableFilesFromDesignText 同款契约——29.4% 厚道条目带壳）
             // + 尾部中文括号注记（`test/x.test.mjs`（或同名）形态）；glob 形态（docs/** 等）跳过——
@@ -353,20 +389,7 @@ function buildKnowledgeGraphFresh(specRoot) {
             const mid = moduleOf(v)
             if (mid) { addNode(mid, 'module', mid.replace(/^module:/, '')); addEdge(n.id, mid, 'change-modules') }
           }
-          const dp = join(dir, 'design.md')
-          if (existsSync(dp)) {
-            for (const line of readFileSync(dp, 'utf8').split(/\r?\n/)) {
-              const m = line.match(/^\|\s*(?:新增|修改|删除)\s*\|\s*(?:NEW:)?([^\s|]+)\s*\|/)
-              if (m) addFile(m[1])
-            }
-          }
-          const pp = join(dir, 'change-patch.json')
-          if (existsSync(pp)) {
-            try {
-              const j = JSON.parse(readFileSync(pp, 'utf8'))
-              for (const f of (Array.isArray(j?.files) ? j.files : [])) addFile(f)
-            } catch { /* 坏 JSON fail-soft */ }
-          }
+          for (const f of readArchiveDeliverables(n.id)) addFile(f)
         }
       }
     }
