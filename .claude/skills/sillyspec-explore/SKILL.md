@@ -105,4 +105,4 @@ cat .sillyspec/ROADMAP.md 2>/dev/null
 - ❌ 主动生成原型（必须用户明确要求；最多提议）
 - ❌ 强行下结论
 - ❌ 强行结构化（让模式自然涌现）
-<!-- sillyspec-skill: v4.0.1 sha256=6121d7471525210920f8a541020ffb1eec9e33de593bfdb064f77e79b36836fe files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=6121d7471525210920f8a541020ffb1eec9e33de593bfdb064f77e79b36836fe files=1 -->

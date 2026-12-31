@@ -7890,6 +7890,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       '--fix',
       // 2026-12-30-micro-contract-and-hunk-noise：hunk 归属门 warn 档强制全量展开（默认聚合）
       '--hunk-verbose',
+      // 2026-12-31-merge-leftover-fixes：补登记已在用法/消费面但遗漏的 3 个 flag（D-026 纠错 / 评审重新派发·取消）
+      '--replace-verify', '--redispatch-review', '--cancel-review',
     ])
     const _unknownFlags = rest.filter((t) => typeof t === 'string' && t.startsWith('--') && !KNOWN_FLOW_FLAGS.has(t.split('=')[0]))
     if (_unknownFlags.length > 0) {

@@ -23,4 +23,4 @@ $ARGUMENTS
 ## 黑盒使用（原则）
 
 禁止读取 SillySpec 实现源码（node_modules/sillyspec/src 或工具仓 src/）查命令、门禁或恢复方式；依据只有 CLI 输出、`sillyspec help <命令>`、`sillyspec next --change <名>`；阻断按 `next_actions` / `resume_command` 执行；`--json` 下看 stderr 尾行 `sillyspec_result`。
-<!-- sillyspec-skill: v4.0.1 sha256=dc85b494952656e76bc27a136f9d01d00e53423cae3daa19d58061ac59767f0e files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=dc85b494952656e76bc27a136f9d01d00e53423cae3daa19d58061ac59767f0e files=1 -->

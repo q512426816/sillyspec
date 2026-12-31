@@ -14,4 +14,4 @@ description: 已废弃重定向 — 生成结构化规范四件套请直接走 b
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.1 sha256=d2e3e255ddd883252e21332da4d1d7d9ec67067046c08fab98dbd9d7e2c5945d files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=d2e3e255ddd883252e21332da4d1d7d9ec67067046c08fab98dbd9d7e2c5945d files=1 -->

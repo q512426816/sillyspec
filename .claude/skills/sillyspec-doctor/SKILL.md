@@ -74,4 +74,4 @@ sillyspec runtime list                                              # 枚举 .si
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.1 sha256=c7346a47deec6f330abc725f706a8e8c578c4144199a3ff35046c27f16632a0b files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=c7346a47deec6f330abc725f706a8e8c578c4144199a3ff35046c27f16632a0b files=1 -->

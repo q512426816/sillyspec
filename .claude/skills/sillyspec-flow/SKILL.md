@@ -46,7 +46,7 @@ sillyspec flow start --micro --change <YYYY-MM-DD-英文语义短语> --route-ba
 
 **Micro 执行纪律**：先定位目标业务文件与直接关联测试；依据足够即停止扩展调查；只有发现具体依赖、矛盾或风险才扩大阅读；禁止与本次需求无关的治理、整理和文档建设。收口只交付本次需求相关文件；发现工具缺陷只在收口汇报中说明，由用户另开变更。
 
-**自动升档 v3 并继承证据的判据**（升档后向用户说明原因并确认，补 design 作答后按 v3 规则 `flow approve --user-confirmed` 收口；不继承 Micro 免审批）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——新增·删除·重命名测试文件、修改致用例或断言净减少、加 skip/only 类标记；**同步修改既有断言、与用例数不减的测试编辑不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
+**自动升档 v3 并继承证据的判据**（升档后向用户说明原因并确认，补 design 作答后按 v3 规则 `flow approve --user-confirmed` 收口；不继承 Micro 免审批）：命中风险信号 / 越界 / patch unavailable，或**测试弱化**——删除·重命名测试文件、用例或断言净减少（带增删证据交用户判断）、加 skip/only/todo/xfail 类标记；测试基础设施或 lint 豁免改动（白名单/抑制注释/lint 配置）升档；**新增测试文件不升档、同步修改既有断言不升档、内部实现不升档**。可用 `--scope <a,b>` 声明范围、`--check <name>` / `--verify "<cmd>"` 显式验证项。**变更命名统一（所有变更类型 micro / 轻量 / 完整流程 / MASTER）**：变更名默认由 AI 根据实际需求生成 `<YYYY-MM-DD>-英文语义短语`（kebab-case，简短可检索，如 `2026-12-25-add-project-readme`），流程类型由独立元数据表达、不占变更名；`--auto-name` 仅兼容保留、不再推荐，禁止作为默认路径。
 
 ## 协议链与顺序纪律
 

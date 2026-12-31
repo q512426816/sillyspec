@@ -1213,6 +1213,7 @@ test('D-026 --replace-verify：整体替换 ad-hoc 验证项（named 强制检�
     // 重入：官方纠错——替换 ad-hoc（named 不可删）
     const s1 = cli(r.cwd, ['flow', 'start', '--micro', '--change', change, '--check', 'smoke', '--verify', 'node -e 0', '--replace-verify'])
     assert.equal(s1.status, 0, s1.stderr)
+    assert.doesNotMatch(s1.stdout + s1.stderr, /未识别的 flow 参数/, 'KNOWN_FLOW_FLAGS 已登记 --replace-verify（不再误报告警）')
     const st1 = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
     const checks1 = st1.micro_anchor.checks
     assert.equal(checks1.filter((c) => c.source === 'ad-hoc').length, 1, 'ad-hoc 替换为 1 项')
@@ -1243,6 +1244,7 @@ test('D-026 --replace-verify 基线守卫：漂移时替换被拒零写入并指
     console.error('[rv-drift][debug] rc:', s1.status, '| stderr tail:', s1.stderr.slice(-260))
     assert.notEqual(s1.status, 0, '漂移时替换被拒')
     assert.match(s1.stderr, /漂移|重锚/, '守卫指引重锚')
+    assert.doesNotMatch(s1.stdout + s1.stderr, /未识别的 flow 参数/, 'KNOWN_FLOW_FLAGS 已登记 --replace-verify')
     const st1 = yaml.load(readFileSync(join(r.cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
     assert.equal(st1.spec_baseline_drift, true, '漂移标记落盘')
   } finally {

@@ -290,7 +290,7 @@ console.log('\n--- Case 13: 刷新产物含智能选道 Micro 行与 --route-bas
   injectAgentsInstructions(root, { refreshInstructions: true })
   const after = readFileSync(join(root, 'AGENTS.md'), 'utf8')
   assert(after.includes('`--route-basis`'), '刷新产物含 --route-basis 自动选道记录命令')
-  assert(after.includes('满足 Micro 条件时优先采用'), '刷新产物含 Micro 优先选道句')
+  assert(after.includes('满足 Micro 条件**必须优先** micro'), '刷新产物含 Micro 优先选道句（现行模板措辞）')
   assert(!after.includes('旧选道表'), '旧选道表被替换')
   assert(!after.includes('爸爸~爸爸~') && !after.includes('multi-agent-platform'), '模板合规：不含 dogfood 内容')
   rmSync(root, { recursive: true, force: true })

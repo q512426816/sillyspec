@@ -23,4 +23,4 @@ sillyspec progress reset [--stage <阶段>]  # 重置进度（破坏性，慎用
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.1 sha256=837d69ab679862f52c865ff8f30f40f2779788c445c63a85caa3af425702ae0a files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=837d69ab679862f52c865ff8f30f40f2779788c445c63a85caa3af425702ae0a files=1 -->

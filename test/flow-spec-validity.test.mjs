@@ -165,6 +165,9 @@ test('⑤ micro 基线漂移：tasks 头部块改动 → micro_baseline_drift；
     assert.equal(bad.current.state, 'drifted')
     assert.ok(bad.current.reasons.some((r) => r.code === 'micro_baseline_drift'))
     assert.equal(bad.drift.microDrift, true)
+    // 2026-12-31-merge-leftover-fixes：未升档 micro 免审批——恢复入口是 flow start 重锚，不是 flow approve
+    assert.ok(bad.nextAction && /flow start --change/.test(bad.nextAction.command), `micro 漂移应指向 flow start 重锚（实际 ${bad.nextAction && bad.nextAction.command}）`)
+    assert.equal(bad.nextAction.requiresUser, false, 'micro 重锚非用户动作')
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 })
 

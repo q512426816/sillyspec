@@ -87,4 +87,4 @@ archive 完成后，按 `.sillyspec/local.yaml` 的 `changes.doc_tracking` 决�
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.1 sha256=ac544c712086e29c88986213e238021d3c403496c7eaca4e2f2b924f7cd34462 files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=ac544c712086e29c88986213e238021d3c403496c7eaca4e2f2b924f7cd34462 files=1 -->

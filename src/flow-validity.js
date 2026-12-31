@@ -305,6 +305,13 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
         command: changeName ? `sillyspec flow approve --change ${changeName} --user-confirmed` : 'sillyspec flow approve --change <名> --user-confirmed',
         requiresUser: true,
       }
+    } else if (protocol === 'micro' && !state.escalated_from_micro) {
+      // 2026-12-31-merge-leftover-fixes：未升档 micro 免审批（D-017@v1）——漂移恢复入口是 flow start 重入重锚，不是 flow approve
+      nextAction = {
+        description: 'Micro 基线漂移——运行 flow start 重入重锚后重跑 flow done（Micro 免审批）',
+        command: changeName ? `sillyspec flow start --change ${changeName}` : 'sillyspec flow start --change <名>',
+        requiresUser: false,
+      }
     } else {
       nextAction = {
         description: '按当前正文重新批准 spec 变更（用户确认后；agent 不得代批）',

@@ -77,4 +77,4 @@ sillyspec push --mode one --change <名>
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.1 sha256=c1833a55162cea49a88853f094dd2d3e7aa8bb9df81312a9aa369e72399f9e6d files=1 -->
+<!-- sillyspec-skill: v4.0.2 sha256=c1833a55162cea49a88853f094dd2d3e7aa8bb9df81312a9aa369e72399f9e6d files=1 -->

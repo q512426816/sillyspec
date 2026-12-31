@@ -502,7 +502,7 @@ execute --done 批量完成（2026-07-28，`run/complete.js`）
 - 规格审批：Micro 免规格审批直接执行（D-017@v1）——`flow start --micro` 不写 `spec_approved`/`approval`（`--authorized` 仅作 routing 真实记录）；`flow approve` 对 mode: micro 无写盘 exit 0；旧存量 micro 带 spec_approved/approval 读取兼容；升档后 mode 删除按 v3 规则显式 user-confirmed/authorized 审批；`spec_baseline` 为对象 `{ kind: 'micro', tasks_head_sha256, anchor_sha256, recorded_at, recorded_by, source }`（无 blocks）。
 - 收口：`flow done` micro 固定序（充分性预判 → 统一验证计划执行 → 证据与 `verify_plan.meta` 四元组先写 flow-state → 自动翻格 `auto_ticked: true` + `autopilot_ticked` → 后置完成态校验共享谓词 `isMicroAutoTicked`）；close-receipt 五节（需求 / 变更 / 验证 / 风险 / 交付）+ 验证证据表 + 子步计时；`task tick` 对 micro 拒绝；`redraftMissingArtifacts` 对代别 4 no-op。
 - 验证：`src/verify-plan.js` 三源（inferred 经 runner 适配器 × local.yaml `checks` named × `--verify` ad-hoc）单通道执行；archive 首步门 checks 非空接入、指纹并入 checks 段；充分性硬门仅 micro。
-- 升档：冻结 diff 命中风险信号（±行内容 / 完整清单路径 / 测试文件 / 越界 / patch unavailable）→ `escalated_from_micro`、删 `mode`、清 `spec_approved`、ledger 4→3 并补 v3 骨架；补 design 四节后重新 `flow approve`。2026-12-30-micro-escalation-precheck-recovery 起：可提前识别风险前置到 ledger 实测与 patch 冻结之前判定（见下节）。
+- 升档：冻结 diff 命中风险信号（±行内容 / 完整清单路径 / 测试文件 / 越界 / patch unavailable）→ `escalated_from_micro`、删 `mode`、清 `spec_approved`、ledger 4→3 并补 v3 骨架；补 design 缺失项后重新 `flow approve --user-confirmed`。2026-12-30-micro-escalation-precheck-recovery 起：可提前识别风险前置到 ledger 实测与 patch 冻结之前判定（见下节）。
 - 时间线去重：task-done 写入层按跳去重 + `renderTimeline` 同窗口合并。
 
 ## 最小充分流程选道留痕、事后信号与收编 --micro（2026-12-29-minimum-sufficient-routing）
