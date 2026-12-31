@@ -347,13 +347,13 @@ function copyDirRecursive(srcDir, dstDir) {
  * 缺失源码由后续 `closeOwnLocalDependencies` 以这些测试为种子按需补入）。
  * @returns {string[]} 实际补入的测试文件路径
  */
-function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched, ownFilesSet, copy = true }) {
+function overlayHeadForeignClosure({ cwd, snapshotRoot, base, headSha, ownTouched, ownFilesSet, excludeSet = null, copy = true }) {
   const r = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', base, headSha])
   if (!r.ok) return []
   const paths = String(r.out || '').split('\0').map((x) => x.trim()).filter(Boolean)
   const copied = []
   for (const p of paths) {
-    if (isRuntimePath(p) || ownTouched.has(p) || ownFilesSet.has(p) || !isTestLikePath(p)) continue
+    if (isRuntimePath(p) || ownTouched.has(p) || ownFilesSet.has(p) || (excludeSet && excludeSet.has(p)) || !isTestLikePath(p)) continue
     if (!copy) { copied.push(p); continue } // HEAD 主干已含该文件，仅列名单供依赖闭包作种子（无需重写）
     const dst = join(snapshotRoot, p)
     try {
@@ -561,7 +561,11 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef = 'HE
  *     未提交 own 改动以 HEAD 为基按 ownership 证据过滤叠加（无归属证据且已跟踪工作区有差异 → fail-closed D）；
  *   - `revertOwn: true` → revert-own 隔离对照：同 HEAD 锚点、own 提交触及文件按 base 版本还原（base 无则删）、
  *     不叠任何未提交 overlay（供 classifyVerifyFailure 辨别「是否本变更引入」的因果对照证据）；
- *   - `files` 为空 → 基线-only 对照树（worktree at base + 既有测试/依赖闭包）。
+ *   - `files` 为空 → 基线-only 对照树（worktree at base + 既有测试/依赖闭包）。**2026-12-31-verify-own-test-attribution-guard
+ *     FR-05**：基线-only 快照不得含本变更 own 交付面——`excludeOwnFiles`（调用方 own 面）∪ own 提交（提交消息含
+ *     `(changeName`，changeName 非空时自动推导）触及集从测试闭包 overlay 中排除（own 新增测试不拷入、own 修改的既有测试
+ *     保持 base 版）；他侧测试仍按 HEAD 补入（时间闭包不弱化）。他侧测试 import own 新增模块时依赖闭包仍必须补入该 src
+ *     （否则 unresolved 假 D），此类实际写入快照的 own 面文件经 `ownContamination` 回传供归属守卫兜底。
  *   - `acceptedGapFiles` → 已签收 / 本轮将签收的 dirty 缺口排除面（--accept-dirty-gap）：命中路径在 own 面
  *     循环最前跳过——保持 HEAD（已提交）内容，不叠加未提交、不拷贝 untracked、不触发 ambiguous fail-closed；
  *     与 `freezeDirty` 语义相反（freeze 纳入 / accept 排除）；签收时效由 patch 门 acceptedGapCovers 权威判定。
@@ -570,16 +574,18 @@ function closeOwnLocalDependencies({ cwd, snapshotRoot, seedFiles, headRef = 'HE
  * 环境/依赖/归属构造失败归 D，不静默回退盲跑。
  * @param {{ cwd:string, specBase?:string, changeName?:string|null, baselineCommit:string, files?:string[],
  *   ownership?:object|null, runtimeRoot?:string|null, failRef?:object|null, revertOwn?:boolean, freezeDirty?:boolean,
- *   acceptedGapFiles?:string[] }} opts
+ *   acceptedGapFiles?:string[], excludeOwnFiles?:string[] }} opts
  * @returns {{ ok:true, snapshotRoot:string, cleanup:()=>void, baselineCommit:string, files:string[],
  *   skippedForeignFiles:string[], snapshotMode:string, inputManifest:object,
  *   unseparableFiles:string[], manifestSha:string, layout:string, changeName:string|null,
- *   snapshotMode:'head-main'|'baseline-only'|'revert-own', inputManifest:object }
+ *   snapshotMode:'head-main'|'baseline-only'|'revert-own', inputManifest:object,
+ *   excludedOwnFiles?:string[], ownContamination?:string[] }
  *   | { ok:false, kind:'D', reasons:string[] }}
  */
 export function createVerificationInput({
   cwd, specBase = null, changeName = null, baselineCommit, files = [], ownership = null,
   runtimeRoot = null, failRef = null, revertOwn = false, freezeDirty = false, acceptedGapFiles = [],
+  excludeOwnFiles = [],
 }) {
   const fail = (reasons) => {
     const rs = Array.isArray(reasons) ? reasons : [String(reasons)]
@@ -617,6 +623,20 @@ export function createVerificationInput({
     if (ownCommits.length > 0) {
       const par = safeGit(cwd, ['rev-parse', `${ownCommits[0]}^`])
       if (par.ok && String(par.out).trim()) base = String(par.out).trim()
+    }
+    // 基线-only 对照的 own 排除面（2026-12-31-verify-own-test-attribution-guard FR-05）：此前 files=[] 的对照构建
+    // ownTouched/ownFilesSet 恒空 → base..HEAD 中本变更 own 提交的测试文件被当作他侧测试拷入基线快照（依赖闭包再
+    // 补入 own src）→ own 新增验收测试在基线同名失败 → 集合差分 added=0 → 误判 B 存量放行。排除集 = 调用方显式
+    // excludeOwnFiles ∪ own 提交（提交消息含 `(changeName`）触及集（内聚兜底：调用方未传时仍按提交消息识别）。
+    // 仅 baseline-only 模式使用；head-main / revert-own 已各自按 own 面处理，语义不变。
+    const baselineExcludeOwn = new Set((Array.isArray(excludeOwnFiles) ? excludeOwnFiles : [])
+      .map((f) => String(f).replace(/\\/g, '/')).filter((f) => f && !isRuntimePath(f)))
+    if (ownFiles.length === 0 && changeName && headSha && headSha !== flowBase) {
+      for (const sha of collectOwnCommits(cwd, flowBase, changeName, headSha)) {
+        const d = safeGit(cwd, ['-c', 'core.quotepath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', sha])
+        const touched = d.ok ? String(d.out || '').split('\n').map((x) => x.trim()).filter((x) => x && !isRuntimePath(x)) : []
+        for (const f of touched) baselineExcludeOwn.add(f)
+      }
     }
     const headTreeRes = headSha ? safeGit(cwd, ['rev-parse', `${headSha}^{tree}`]) : null
     const headTreeSha = headTreeRes && headTreeRes.ok ? String(headTreeRes.out).trim() : null
@@ -730,12 +750,13 @@ export function createVerificationInput({
     }
 
     // 时间闭包（测试闭包名单）：base..HEAD 中非 own 的测试文件。HEAD 主干已含其内容（copy=false 仅列名单
-    // 供依赖闭包作种子）；基线-only 对照维持旧 copy 语义。
+    // 供依赖闭包作种子）；基线-only 对照维持旧 copy 语义，但排除 own 面（FR-05：own 测试不拷入、own 修改的既有测试保持 base 版）。
     let foreignTestFiles = []
     try {
       if (headSha && headSha !== base) {
         foreignTestFiles = overlayHeadForeignClosure({
           cwd, snapshotRoot, base, headSha, ownTouched: touchedSet, ownFilesSet: new Set(ownFiles),
+          excludeSet: (useHeadMain || useRevertOwn) ? null : baselineExcludeOwn,
           copy: !(useHeadMain || useRevertOwn),
         })
       }
@@ -753,6 +774,11 @@ export function createVerificationInput({
       const sample = depClosure.unresolved.slice(0, 5).map((u) => `${u.from} → ${u.specifier}（${u.reason}）`)
       return fail([`own 文件本地依赖无法解析（${depClosure.unresolved.length} 项）：${sample.join('；')}`])
     }
+    // 基线-only 对照：依赖闭包实际写入快照的 own 面文件（他侧测试 import own 新增模块的合法闭包）——
+    // 回传供 classifyVerifyFailure own 面守卫兜底（对照快照混入 own 测试且签名不可定位 → F）；head-main/revert-own 恒空。
+    const ownContamination = (useHeadMain || useRevertOwn)
+      ? []
+      : [...new Set(depClosure.copied.map((c) => c.path).filter((p) => baselineExcludeOwn.has(p)))].sort()
 
     // 依赖供给 + 解析冒烟（真实布局）
     const layout = detectDependencyLayout(cwd)
@@ -842,6 +868,7 @@ export function createVerificationInput({
       ok: true, snapshotRoot, cleanup, baselineCommit: base, files: ownFiles,
       skippedForeignFiles: [...skippedForeignFiles].sort(),
       unseparableFiles, manifestSha, snapshotMode, inputManifest, layout: layout.kind, changeName,
+      excludedOwnFiles: [...baselineExcludeOwn].sort(), ownContamination,
       overlaid: ownFiles.length, sourceRoot: null, carriedFiles: [], carried: 0,
       dependencyClosure: { copied: depClosure.copied.map((x) => x.path), checked: depClosure.checked },
       linkFarmCache: linkFarmCacheStats,

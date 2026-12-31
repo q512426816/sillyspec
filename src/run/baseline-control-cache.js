@@ -17,7 +17,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-const CACHE_VERSION = 1
+// v2（2026-12-31-verify-own-test-attribution-guard）：v1 条目是「基线对照快照含本变更 own 测试文件」的污染结果
+//（own 验收测试同名失败 → added=0 → 误判 B 放行）；修后同 key 的基线对照语义变化（own 面排除），升版令旧条目自然 miss。
+const CACHE_VERSION = 2
 const STALE_MS = 7 * 24 * 60 * 60 * 1000
 const LOCKFILE_NAMES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lockb', 'bun.lock']
 
@@ -93,7 +95,10 @@ export function readBaselineControlCache({ runtimeRoot = null, key, now = Date.n
     }
     return {
       hit: true,
-      result: { status: r.status, signatures: Array.isArray(r.signatures) ? r.signatures : [], parseable: r.parseable !== false, reason: r.reason || '' },
+      result: {
+        status: r.status, signatures: Array.isArray(r.signatures) ? r.signatures : [], parseable: r.parseable !== false, reason: r.reason || '',
+        ...(Array.isArray(r.ownContamination) ? { ownContamination: r.ownContamination } : {}),
+      },
       recordedAt: entry.recordedAt || null,
     }
   } catch (e) {
@@ -123,6 +128,8 @@ export function writeBaselineControlCache({ runtimeRoot = null, key, result, now
         signatures: Array.isArray(result.signatures) ? result.signatures : [],
         parseable: result.parseable !== false,
         reason: result.reason || '',
+        // v2：基线对照快照混入的 own 面文件（归属守卫兜底入参）随条目缓存，命中时不丢
+        ...(Array.isArray(result.ownContamination) ? { ownContamination: result.ownContamination } : {}),
       },
     }
     const tmp = `${file}.tmp-${process.pid}-${now.toString(36)}`

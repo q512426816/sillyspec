@@ -47,12 +47,17 @@ export function mapItemCwdToSnapshot(itemCwd, snapshotRoot, mainRoot) {
 }
 
 /** 显式项输出签名：lint 型（`文件 :: 消息`，含 tsc 归一）与 test 型（`test:用例名`）合并去重。 */
-export function extractExplicitSignatures({ output = '', exitCode = null, cwd = null } = {}) {
+export function extractExplicitSignatures(opts) {
+  return extractExplicitSignaturesWithLocated(opts).signatures
+}
+
+/** 同上并返回 test 型签名的文件定位 `located`（2026-12-31-verify-own-test-attribution-guard：own 面守卫入参）。 */
+export function extractExplicitSignaturesWithLocated({ output = '', exitCode = null, cwd = null } = {}) {
   const lint = extractFailureSignatures({ kind: 'lint', output, exitCode, cwd })
   const test = extractFailureSignatures({ kind: 'test', output, exitCode, cwd })
   const seen = new Set()
   for (const s of [...lint.signatures, ...test.signatures]) if (s) seen.add(s)
-  return [...seen]
+  return { signatures: [...seen], located: Array.isArray(test.located) ? test.located : [] }
 }
 
 /** 主仓 cwd 下执行显式项命令（子进程 shell；env 合并 item.env；超时按 item.timeoutMs）。 */
@@ -80,8 +85,16 @@ function infoOf(run, cwd) {
     return { status: 'unavailable', signatures: [], parseable: false, reason: (run && run.reason) || '对照不可执行' }
   }
   if (run.status === 'passed') return { status: 'passed', signatures: [], parseable: true }
-  const sigs = extractExplicitSignatures({ output: run.output || '', exitCode: run.exitCode, cwd })
-  return { status: 'failed', signatures: sigs, parseable: sigs.length > 0, ...(run.reason ? { reason: String(run.reason) } : {}) }
+  const { signatures: sigs, located } = extractExplicitSignaturesWithLocated({ output: run.output || '', exitCode: run.exitCode, cwd })
+  return { status: 'failed', signatures: sigs, parseable: sigs.length > 0, ...(located.length > 0 ? { located } : {}), ...(run.reason ? { reason: String(run.reason) } : {}) }
+}
+
+const TEST_DIR_SEGMENT_RE = /(^|\/)(?:test|tests|__tests__)\//
+/** own 面中的测试文件（ownTestFiles 守卫入参；与 quick-audit ownTestFilesOf 同口径）。 */
+function ownTestFilesOf(files) {
+  return (Array.isArray(files) ? files : [])
+    .map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, ''))
+    .filter((p) => TEST_DIR_SEGMENT_RE.test(p) || /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(p))
 }
 
 /**
@@ -123,9 +136,9 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
     try { output = readFileSync(evidence.logPath, 'utf8') } catch { output = '' }
   }
   const exitCode = typeof evidence.exitCode === 'number' ? evidence.exitCode : 1
-  const subjSigs = extractExplicitSignatures({ output, exitCode, cwd })
+  const { signatures: subjSigs, located: subjLocated } = extractExplicitSignaturesWithLocated({ output, exitCode, cwd })
   const done = (a) => finish(a, subjSigs)
-  const subjectMain = { status: 'failed', signatures: subjSigs, parseable: subjSigs.length > 0 }
+  const subjectMain = { status: 'failed', signatures: subjSigs, parseable: subjSigs.length > 0, ...(subjLocated.length > 0 ? { located: subjLocated } : {}) }
   if (subjSigs.length === 0) {
     return done({
       verdict: 'F', allowed: false, item: itemMeta,
@@ -196,13 +209,17 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
     }
     const shortcutBlocked = subjIso.status === 'passed' && !shortcutOk
     // 4. 基线-only 对照 + revert-own 对照 → classifyVerifyFailure（规则单源）
+    // 2026-12-31-verify-own-test-attribution-guard FR-05：基线-only 对照排除本变更 own 面（own 验收测试不得拷入基线对照）；
+    // 快照实际混入的 own 面文件（他侧测试依赖闭包）回传 ownContamination 供守卫兜底。
     let baselineInfo = null
+    let baselineOwnFiles = []
     let viBase = null
     try {
-      viBase = createInput({ baselineCommit, files: [], ownership: null })
+      viBase = createInput({ baselineCommit, files: [], ownership: null, excludeOwnFiles: files })
       baselineInfo = (viBase && viBase.ok)
         ? runIn(viBase)
         : { status: 'unavailable', signatures: [], parseable: false, reason: (viBase && Array.isArray(viBase.reasons) ? viBase.reasons.join('；') : '基线对照快照构建失败') }
+      baselineOwnFiles = (viBase && viBase.ok && Array.isArray(viBase.ownContamination)) ? viBase.ownContamination : []
     } catch (e) {
       baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: `基线对照执行异常：${(e && e.message) || e}` }
     } finally { try { viBase && viBase.cleanup && viBase.cleanup() } catch { /* 清理失败留账本 */ } }
@@ -226,6 +243,9 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
       main: shortcutBlocked ? subjectMain : null,
       baseline: baselineInfo, revertOwn: revertOwnInfo,
       drift: null, env: null, unseparableFiles: unseparable,
+      // FR-01/FR-03：own 面测试文件内失败用例 → 强制 A；基线混入 own 测试且不可定位 → F
+      ownTestFiles: ownTestFilesOf(files),
+      baselineOwnFiles,
     })
     attribution.evidence = {
       ...(attribution.evidence || {}), main: subjectMain,
@@ -239,4 +259,4 @@ export async function attributeExplicitVerifyFailure(opts = {}) {
   }
 }
 
-export default { mapItemCwdToSnapshot, extractExplicitSignatures, attributeExplicitVerifyFailure }
+export default { mapItemCwdToSnapshot, extractExplicitSignatures, extractExplicitSignaturesWithLocated, attributeExplicitVerifyFailure }

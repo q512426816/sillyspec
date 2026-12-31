@@ -43,7 +43,11 @@ test('extractFailureSignatures：测试失败行（TAP/spec）提取，空输出
     'test:其他失败用例',
   ])
   assert.equal(extractFailureSignatures({ kind: 'test', output: 'only noise', exitCode: 1 }).parseable, false)
-  assert.deepEqual(extractFailureSignatures({ kind: 'test', output: 'whatever', exitCode: 0 }), { signatures: [], parseable: true })
+  // 2026-12-31-verify-own-test-attribution-guard：kind=test 契约增量返回 located（exitCode 0 → 空数组）；lint/generic 不带该字段
+  assert.deepEqual(extractFailureSignatures({ kind: 'test', output: 'whatever', exitCode: 0 }), { signatures: [], parseable: true, located: [] })
+  assert.deepEqual(extractFailureSignatures({ kind: 'generic', output: 'whatever', exitCode: 0 }), { signatures: [], parseable: true })
+  // 既有用例形态签名不变（located 为增量旁路，不参与签名本体）
+  assert.deepEqual(extractFailureSignatures({ kind: 'test', output: out, exitCode: 1 }).signatures, ['test:FR-01：模板断言一致', 'test:FR-02：SKILL 不再指路 verify', 'test:其他失败用例'])
 })
 
 test('compareFailureSets：新增/相同/消失集合差分', () => {

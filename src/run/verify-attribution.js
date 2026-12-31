@@ -13,6 +13,9 @@
  *     revert-own 隔离对照且要求 subject 全部失败签名为可定位签名（非仅用例名的 test: 签名）；
  *     证据不足一律保持阻断（A/F）。2026-12-30-verify-snapshot-semantics-v2 起隔离分支亦启用
  *     revertOwn 入参；禁止依据失败文件位置/归属面判 C（失败位置 ≠ 失败原因）。
+ *   - own 面守卫（2026-12-31-verify-own-test-attribution-guard）：kind=test 签名尽力定位到测试文件
+ *     （`located`，签名本体格式不变），subject 失败用例属本变更 own 面测试文件 → 不得判 B/C（基线同名失败 /
+ *     revert-own 覆盖均不豁免——本变更验收测试未通过 = 交付未达成），改判 A；基线对照混入 own 测试且不可定位 → F。
  * 纯 ESM、无新依赖；全程纯函数 + 小文件落盘，异常 fail-closed 归 F。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -84,15 +87,34 @@ function testCaseSignature(rawName) {
   return `test:${name}`
 }
 
+// ── kind=test 文件上下文追踪与汇总噪声过滤（2026-12-31-verify-own-test-attribution-guard）──
+// 背景：`✖ (.+)` 把 node spec reporter 汇总行 `✖ failing tests:` 抽成噪声签名；`test:<用例名>` 无文件维度，
+// 归属守卫无法分辨失败用例属本变更 own 面测试还是他侧/存量测试。签名本体格式不变（兼容既有证据/缓存），
+// 仅增量返回 `located: [{signature, file}]`（file 为仓相对 POSIX 路径；无上下文行时 null，不猜）。
+const TEST_FILE_LIKE_RE = /(^|\/)(?:test|tests|__tests__|spec)(\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.(?:go|py|rb)$/i
+const TEST_SUMMARY_NOISE_RES = [
+  /^(?:failing|passing|flaky|cancelled|skipped|todo)\s+tests?:?\s*$/i,
+  /^(?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\s+[\d.]+\s*(?:ms)?$/i,
+]
+function looksLikeTestFile(s) {
+  const p = normPath(s)
+  return !!p && !/\s/.test(p) && TEST_FILE_LIKE_RE.test(p)
+}
+function isTestSummaryNoise(name) {
+  const n = normLine(name)
+  return TEST_SUMMARY_NOISE_RES.some((re) => re.test(n))
+}
+
 /**
  * 抽取结构化失败签名（纯函数）。exitCode === 0 → 空签名且 parseable=true；
  * 非零但无可解析签名 → parseable=false（调用方按 F 未决，不得猜测放行）。
+ * kind=test 额外返回 `located`（签名 → 测试文件的尽力定位；lint/generic 契约不变不带该字段）。
  * @param {{ kind?: 'lint'|'test'|'generic', output?: string, exitCode?: number|null, cwd?: string|null }} opts
- * @returns {{ signatures: string[], parseable: boolean }}
+ * @returns {{ signatures: string[], parseable: boolean, located?: Array<{signature:string, file:string|null}> }}
  */
 export function extractFailureSignatures({ kind = 'generic', output = '', exitCode = null, cwd = null } = {}) {
   const text = String(output || '')
-  if (exitCode === 0) return { signatures: [], parseable: true }
+  if (exitCode === 0) return kind === 'test' ? { signatures: [], parseable: true, located: [] } : { signatures: [], parseable: true }
   const seen = new Set()
   const push = (s) => { if (s && !seen.has(s)) seen.add(s) }
   const lines = text.split('\n')
@@ -104,20 +126,53 @@ export function extractFailureSignatures({ kind = 'generic', output = '', exitCo
     return { signatures: [...seen], parseable: seen.size > 0 }
   }
   if (kind === 'test') {
+    const located = []
+    const locatedSeen = new Set()
+    let currentFile = null // 当前文件上下文（TAP 顶层 Subtest / spec `test at` / 裸文件行 / jest FAIL 头）
+    const locate = (sig, file) => {
+      if (!sig) return
+      const key = `${file || ''}\0${sig}`
+      if (locatedSeen.has(key)) return
+      locatedSeen.add(key)
+      located.push({ signature: sig, ...(file ? { file } : { file: null }) })
+    }
     for (const raw of lines) {
       const clean = raw.replace(ANSI_RE, '').replace(/\r/g, '')
-      let m = /^\s*not ok\s+\d+\s*[-–—]\s*(.+?)\s*$/.exec(clean)
-      if (m) { push(testCaseSignature(m[1])); continue }
-      m = /^\s*(?:✖|✗|×)\s+(.+?)\s*$/.exec(clean)
-      if (m) { push(testCaseSignature(m[1])); continue }
+      let m = /^\s*test at\s+(\S+?):\d+(?::\d+)?\s*$/.exec(clean)
+      if (m) { const f = relToCwd(m[1], cwd); if (looksLikeTestFile(f)) currentFile = f; continue }
+      m = /^\s*(?:#\s*Subtest:|▶)\s*(.+?)\s*$/.exec(clean)
+      if (m) { const f = relToCwd(m[1], cwd); if (looksLikeTestFile(f)) currentFile = f; continue }
+      m = /^\s*(\S+?):\s*$/.exec(clean)
+      if (m) { const f = relToCwd(m[1], cwd); if (looksLikeTestFile(f)) { currentFile = f; continue } }
+      m = /^\s*not ok\s+\d+\s*[-–—]\s*(.+?)\s*$/.exec(clean)
+      if (m) { const sig = testCaseSignature(m[1]); push(sig); locate(sig, currentFile); continue }
+      m = /^\s*(?:✖|✗|×|✕)\s+(.+?)\s*$/.exec(clean)
+      if (m) {
+        if (isTestSummaryNoise(m[1])) continue // `✖ failing tests:` 等 reporter 汇总行不是用例
+        const sig = testCaseSignature(m[1]); push(sig); locate(sig, currentFile); continue
+      }
       m = /^\s*FAIL\s+(.+?)\s*$/.exec(clean)
-      if (m && !/^FAIL\s*$/i.test(clean)) { push(testCaseSignature(m[1])); continue }
+      if (m && !/^FAIL\s*$/i.test(clean)) {
+        // jest 形态：`FAIL <file>` 文件头仅作上下文（不是用例，不再抽成 `test:<file>` 噪声签名）；
+        // `FAIL <file> > suite > case` 签名保持整个尾部文本（既有口径），文件头作上下文
+        const parts = m[1].split(/\s*>\s*/)
+        const head = relToCwd(parts[0], cwd)
+        const headIsFile = looksLikeTestFile(head)
+        if (headIsFile) currentFile = head
+        if (headIsFile && parts.length === 1) continue
+        const sig = testCaseSignature(m[1]); push(sig); locate(sig, headIsFile ? head : currentFile); continue
+      }
       // pytest 简略行 `FAILED path::test - Error`（2026-12-30-closeout-evidence-head-drift-immunity FR-03）：
-      // 既有 `FAIL\s+` 正则不命中 FAILED；用例名截到 ` - ` 断言消息前
+      // 既有 `FAIL\s+` 正则不命中 FAILED；用例名截到 ` - ` 断言消息前；文件取 `::` 前路径
       m = /^\s*FAILED\s+(.+?)\s*$/.exec(clean)
-      if (m) { push(testCaseSignature(m[1].split(/\s+-\s+/)[0])); continue }
+      if (m) {
+        const body = m[1].split(/\s+-\s+/)[0]
+        const sig = testCaseSignature(body); push(sig)
+        const file = relToCwd(body.split('::')[0], cwd)
+        locate(sig, looksLikeTestFile(file) ? file : currentFile); continue
+      }
     }
-    return { signatures: [...seen], parseable: seen.size > 0 }
+    return { signatures: [...seen], parseable: seen.size > 0, located }
   }
   // generic：非空非汇总行归一化作为签名（仅当显式请求 generic 时）
   for (const raw of lines) {
@@ -169,6 +224,7 @@ function subjectFailureInfo(subject) {
     status: subject && subject.status ? subject.status : 'unavailable',
     parseable: subject ? subject.parseable !== false : false,
     signatures: sigsOf(subject),
+    ...(subject && Array.isArray(subject.located) ? { located: subject.located } : {}),
     ...(subject && subject.reason ? { reason: String(subject.reason) } : {}),
   }
 }
@@ -182,25 +238,69 @@ function mentionsAnyFile(signatures, files) {
   })
 }
 
+const TEST_PATH_FOR_GUARD_RE = /(^|\/)(?:test|tests|__tests__|spec)(\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.(?:go|py|rb)$/i
+
+/**
+ * own 面守卫（2026-12-31-verify-own-test-attribution-guard FR-01/FR-03）：本变更交付面（新增/修改的测试文件）
+ * 内失败用例在 subject 最终态失败 = 交付未达成——无论基线-only 对照是否同名失败、无论 revert-own 对照结果，
+ * 不得判 B/C 放行，改判 A 阻断。仅当 verdict 将为 B/C 时调用；非 own 面测试（他侧/存量）不受影响。
+ * 兜底：基线对照快照混入 own 测试文件（层 1 排除失效）且 subject test 签名不可定位 → 存量结论不可信 → F。
+ * @returns {{ verdict: 'A'|'F'|null, signatures?: string[], contaminatedTests?: string[], reason?: string }}
+ */
+function ownFaceGuard({ subject, ownTestFiles, baselineOwnFiles }) {
+  const ownSet = new Set((Array.isArray(ownTestFiles) ? ownTestFiles : [])
+    .map((f) => normPath(f).toLowerCase()).filter(Boolean))
+  const contaminated = (Array.isArray(baselineOwnFiles) ? baselineOwnFiles : [])
+    .map((f) => normPath(f)).filter((f) => TEST_PATH_FOR_GUARD_RE.test(f))
+  if (ownSet.size === 0 && contaminated.length === 0) return { verdict: null }
+  const located = Array.isArray(subject.located) ? subject.located : []
+  const ownSigs = [...new Set(located
+    .filter((l) => l && typeof l.file === 'string' && ownSet.has(normPath(l.file).toLowerCase()))
+    .map((l) => String(l.signature)).filter((s) => /^test:/.test(s)))]
+  if (ownSigs.length > 0) {
+    return {
+      verdict: 'A', signatures: ownSigs,
+      reason: `本变更交付面测试未通过（${ownSigs.slice(0, 5).map((s) => s.replace(/^test:/, '')).join('、')}${ownSigs.length > 5 ? ' 等' : ''}）——交付未达成，不得以基线存量/他侧引入放行`,
+    }
+  }
+  const ownContaminatedTests = contaminated.filter((f) => ownSet.has(f.toLowerCase()))
+  if (ownContaminatedTests.length > 0) {
+    const sigs = sigsOf(subject)
+    const unlocatable = sigs.filter((s) => /^test:/.test(String(s)) && !located.some((l) => l && l.signature === s && typeof l.file === 'string'))
+    if (unlocatable.length > 0) {
+      return {
+        verdict: 'F', signatures: unlocatable, contaminatedTests: ownContaminatedTests,
+        reason: `基线-only 对照快照混入本变更 own 测试文件（${ownContaminatedTests.join('、')}）且失败签名不可定位到文件——无法确认交付面测试通过，未决（禁止伪绿）`,
+      }
+    }
+  }
+  return { verdict: null }
+}
+
 /**
  * 客观归属分类（纯函数）。规则顺序固定：环境 D / 漂移 E / 通过 / 无法解析 F / 隔离输入
  * 与基线-only 对照集合差分 → A 或 B / 隔离不可用回退主仓 → 仅凭基线对照相等判 B，
  * revert-own 对照可证 C，其余 F（禁止路径猜测放行）。
+ * own 面守卫（2026-12-31-verify-own-test-attribution-guard）：将判 B/C 时若 subject 失败签名可定位到
+ * `ownTestFiles`（本变更 own 面测试文件）→ 改判 A；基线对照混入 own 测试且签名不可定位 → F。
  *
  * @param {{
- *   isolated?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
+ *   isolated?: {status:string, signatures?:string[], parseable?:boolean, reason?:string, located?:Array<{signature:string,file:string|null}>},
  *   baseline?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
- *   main?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
+ *   main?: {status:string, signatures?:string[], parseable?:boolean, reason?:string, located?:Array<{signature:string,file:string|null}>},
  *   revertOwn?: {status:string, signatures?:string[], parseable?:boolean, reason?:string},
  *   drift?: {drifted?:boolean, changed?:string[]},
  *   env?: {failed?:boolean, reasons?:string[]},
  *   unseparableFiles?: string[],
+ *   ownTestFiles?: string[],
+ *   baselineOwnFiles?: string[],
  * }} input
  */
 export function classifyVerifyFailure(input = {}) {
   const {
     isolated = null, baseline = null, main = null, revertOwn = null,
     drift = null, env = null, unseparableFiles = [],
+    ownTestFiles = [], baselineOwnFiles = [],
   } = input || {}
   const evidence = {
     isolated: isolated ? subjectFailureInfo(isolated) : null,
@@ -255,12 +355,17 @@ export function classifyVerifyFailure(input = {}) {
   let verdict
   let reason
   let extra = { subjectRole }
+  // 基线-only 对照 skipped（2026-12-31-verify-own-test-attribution-guard）：排除本变更 own 面后基线快照可能零测试面
+  //（基线无任何相关测试可跑）→ 对照无失败签名 = 基线零失败，与 passed 等价处理（subject 为 failed 才会走到这里；
+  // 对照命令不可用的情形两侧同配置不会单侧 skipped）。evidence 留痕 baselineSkippedAsPassed。
+  const baselinePassed = baseline && (baseline.status === 'passed' || baseline.status === 'skipped')
+  if (baseline && baseline.status === 'skipped') evidence.baselineSkippedAsPassed = true
   if (subjectRole === 'isolated') {
     // 隔离输入失败：必须拿基线-only 对照做集合差分
     if (!baseline || baseline.status === 'unavailable') {
       return makeResult('F', false, '隔离输入失败但基线-only 对照不可执行——无法区分本变更与基线存量，未决', evidence, extra)
     }
-    if (baseline.status === 'passed') {
+    if (baselinePassed) {
       evidence.setDiff = { added: subjSigs, removed: [], common: [], counts: { baseline: 0, subject: subjSigs.length } }
       const cmpR = isolatedRevertOwnCovered()
       if (cmpR) {
@@ -269,7 +374,9 @@ export function classifyVerifyFailure(input = {}) {
         extra = { ...extra, revertOwnCovered: true }
       } else {
         verdict = 'A'
-        reason = '隔离输入（HEAD 最终态主干 + 本变更交付）失败而基线-only 对照通过——失败由本变更引入'
+        reason = evidence.baselineSkippedAsPassed
+          ? '隔离输入（HEAD 最终态主干 + 本变更交付）失败而基线-only 对照无相关测试面（排除本变更 own 面后基线零测试）——失败由本变更引入'
+          : '隔离输入（HEAD 最终态主干 + 本变更交付）失败而基线-only 对照通过——失败由本变更引入'
         extra = { ...extra, addedSignatures: subjSigs.slice(0, 10) }
       }
     } else if (baseline.status === 'failed') {
@@ -315,10 +422,12 @@ export function classifyVerifyFailure(input = {}) {
       } else {
         return makeResult('F', false, '主仓出现基线-only 对照没有的新失败且无 revert-own 对照——无法判断本变更 / 他侧，未决', evidence, extra)
       }
-    } else if (baseline && baseline.status === 'passed') {
+    } else if (baselinePassed) {
       if (revertOwn && revertOwn.status === 'passed') {
         verdict = 'A'
-        reason = '主仓失败、基线对照通过、去掉本变更后失败消失——失败由本变更引入'
+        reason = evidence.baselineSkippedAsPassed
+          ? '主仓失败、基线对照无相关测试面（排除本变更 own 面后基线零测试）、去掉本变更后失败消失——失败由本变更引入'
+          : '主仓失败、基线对照通过、去掉本变更后失败消失——失败由本变更引入'
       } else if (revertOwn && revertOwn.status === 'failed' && revertOwn.parseable !== false && sigsOf(revertOwn).length > 0) {
         const cmpR = compareFailureSets(revertOwn, subjSigs)
         evidence.setDiff = { added: cmpR.added, removed: cmpR.removed, common: cmpR.common, counts: cmpR.counts }
@@ -339,6 +448,20 @@ export function classifyVerifyFailure(input = {}) {
   // 不可安全切分的 own 文件出现在失败签名中 → 证据不足以判 B/A，强制 F
   if (verdict !== 'passed' && mentionsAnyFile(subjSigs, unseparableFiles)) {
     return makeResult('F', false, `失败涉及无法按 hunk 安全隔离的文件（${unseparableFiles.join('、')}）——无法排除他侧 hunk 影响，未决`, evidence, extra)
+  }
+  // own 面守卫（2026-12-31-verify-own-test-attribution-guard FR-01/FR-03）：将判 B/C 放行前，交付面测试失败一律改判 A
+  //（基线同名失败 / revert-own 覆盖均不能洗白「本变更验收测试未通过」）；基线对照混入 own 测试且不可定位 → F。
+  if (verdict === 'B' || verdict === 'C') {
+    const guard = ownFaceGuard({ subject, ownTestFiles, baselineOwnFiles })
+    if (guard.verdict) {
+      evidence.ownFaceGuard = {
+        ownTestFiles: (Array.isArray(ownTestFiles) ? ownTestFiles : []).slice(),
+        baselineOwnFiles: (Array.isArray(baselineOwnFiles) ? baselineOwnFiles : []).slice(),
+        signatures: Array.isArray(guard.signatures) ? guard.signatures : [],
+        ...(Array.isArray(guard.contaminatedTests) ? { contaminatedTests: guard.contaminatedTests } : {}),
+      }
+      return makeResult(guard.verdict, false, guard.reason, evidence, { ...extra, ...(Array.isArray(guard.signatures) && guard.signatures.length > 0 ? { ownFaceSignatures: guard.signatures.slice(0, 10) } : {}) })
+    }
   }
   return makeResult(verdict, verdict === 'B' || verdict === 'C', reason, evidence, extra)
 }
@@ -373,6 +496,7 @@ export function mergeKindAttributions(byKind) {
     const blocks = entries.map(([, a]) => a.evidence && a.evidence[field]).filter(Boolean)
     if (blocks.length === 0) return null
     const sigs = [...new Set(blocks.flatMap((b) => (Array.isArray(b.signatures) ? b.signatures : [])))]
+    const located = blocks.flatMap((b) => (Array.isArray(b.located) ? b.located : []))
     const status = blocks.some((b) => b.status === 'failed') ? 'failed'
       : blocks.every((b) => b.status === 'passed') ? 'passed'
         : (blocks.find((b) => b.status && b.status !== 'passed') || {}).status || 'unavailable'
@@ -380,6 +504,7 @@ export function mergeKindAttributions(byKind) {
     return {
       status, signatures: sigs,
       parseable: blocks.every((b) => b.parseable !== false) && (status !== 'failed' || sigs.length > 0),
+      ...(located.length > 0 ? { located } : {}),
       ...(reason ? { reason } : {}),
     }
   }
@@ -426,6 +551,9 @@ export function formatAttributionLines(attribution) {
   }
   if (Array.isArray(a.addedSignatures) && a.addedSignatures.length > 0) {
     lines.push(`   新增失败签名（前 10）：${a.addedSignatures.map((s) => String(s).slice(0, 100)).join('；')}`)
+  }
+  if (Array.isArray(a.ownFaceSignatures) && a.ownFaceSignatures.length > 0) {
+    lines.push(`   交付面失败用例：${a.ownFaceSignatures.map((s) => String(s).replace(/^test:/, '').slice(0, 100)).join('；')}`)
   }
   if (Array.isArray(ev.unseparableFiles) && ev.unseparableFiles.length > 0) {
     lines.push(`   不可隔离文件：${ev.unseparableFiles.join('、')}`)

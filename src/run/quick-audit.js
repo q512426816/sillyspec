@@ -441,11 +441,18 @@ export function mergeGateFiles(audited, declared) {
   return out
 }
 
-/** 从 runVerifyTestCheck 结果对象提取测试失败签名（结果文件全文口径优先，outputTail 兜底）。 */
+/** 从 runVerifyTestCheck 结果对象提取测试失败签名（结果文件全文口径优先，outputTail 兜底）；located 随签名透传（2026-12-31-verify-own-test-attribution-guard）。 */
 function testFailureSignatures(testResult, cwd, extractFn) {
   if (!testResult || testResult.status === 'passed') return { signatures: [], parseable: true }
   if (testResult.status === 'skipped') return { signatures: [], parseable: false }
   const sigs = []
+  const located = []
+  const exitCode = testResult.exitCode != null ? testResult.exitCode : 1
+  const collect = (text) => {
+    const r = extractFn({ kind: 'test', output: text, exitCode, cwd })
+    sigs.push(...r.signatures)
+    if (Array.isArray(r.located)) located.push(...r.located)
+  }
   try {
     if (testResult.resultPath && existsSync(testResult.resultPath)) {
       const j = JSON.parse(readFileSync(testResult.resultPath, 'utf8'))
@@ -456,25 +463,35 @@ function testFailureSignatures(testResult, cwd, extractFn) {
       }
       if (typeof j.output_tail === 'string') parts.push(j.output_tail)
       const out = parts.join('\n')
-      if (out.trim()) sigs.push(...extractFn({ kind: 'test', output: out, exitCode: testResult.exitCode != null ? testResult.exitCode : 1, cwd }).signatures)
+      if (out.trim()) collect(out)
     }
   } catch { /* 结果文件不可读 → 兜底 outputTail */ }
-  if (sigs.length === 0) {
-    sigs.push(...extractFn({ kind: 'test', output: String(testResult.outputTail || ''), exitCode: testResult.exitCode != null ? testResult.exitCode : 1, cwd }).signatures)
-  }
+  if (sigs.length === 0) collect(String(testResult.outputTail || ''))
   const uniq = [...new Set(sigs)]
-  return { signatures: uniq, parseable: uniq.length > 0 }
+  const seenLoc = new Set()
+  const uniqLoc = located.filter((l) => l && typeof l.signature === 'string' && (() => { const k = `${l.file || ''}\0${l.signature}`; if (seenLoc.has(k)) return false; seenLoc.add(k); return true })())
+  return { signatures: uniq, parseable: uniq.length > 0, ...(uniqLoc.length > 0 ? { located: uniqLoc } : {}) }
 }
 
-/** 合并多个验证/对照分项结果 → 单一 { status, signatures, parseable, reason }。 */
+/** own 面中的测试文件（2026-12-31-verify-own-test-attribution-guard：ownTestFiles 守卫入参；与 verify-input isTestLikePath 同口径）。 */
+const TEST_DIR_SEGMENT_RE = /(^|\/)(?:test|tests|__tests__)\//
+function ownTestFilesOf(files) {
+  return (Array.isArray(files) ? files : [])
+    .map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, ''))
+    .filter((p) => TEST_DIR_SEGMENT_RE.test(p) || /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(p))
+}
+
+/** 合并多个验证/对照分项结果 → 单一 { status, signatures, parseable, reason, located? }。 */
 function mergeControlParts(parts) {
   const list = Array.isArray(parts) ? parts.filter(Boolean) : []
   const failedParts = list.filter((p) => p.status === 'failed')
   if (failedParts.length > 0) {
     const signatures = [...new Set(failedParts.flatMap((p) => Array.isArray(p.signatures) ? p.signatures : []))]
+    const located = failedParts.flatMap((p) => (Array.isArray(p.located) ? p.located : []))
     return {
       status: 'failed', signatures,
       parseable: failedParts.every((p) => p.parseable !== false) && signatures.length > 0,
+      ...(located.length > 0 ? { located } : {}),
       reason: failedParts.map((p) => p.reason).filter(Boolean).join('；') || undefined,
     }
   }
@@ -798,6 +815,8 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         ? { status: 'passed', signatures: [], parseable: true }
         : mergeControlParts(subjectParts)
       let baselineInfo = null
+      // 基线-only 对照快照实际混入的 own 面文件（他侧测试 import own 新增模块的合法闭包；2026-12-31-verify-own-test-attribution-guard）
+      let baselineOwnFiles = []
       if (pendingKinds.length > 0) {
         try {
           const { createVerificationInput } = await import('./verify-input.js')
@@ -815,14 +834,18 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
               const look = bcMod.readBaselineControlCache({ runtimeRoot, key: baseKey })
               if (look && look.hit && look.result) {
                 baselineInfo = { ...look.result, baselineCache: 'hit' }
+                baselineOwnFiles = Array.isArray(look.result.ownContamination) ? look.result.ownContamination : []
                 timing.baselineControlMs = 0
               }
             }
           } catch { baseKey = null }
           if (!baselineInfo) {
             const baseT0 = Date.now()
+            // 2026-12-31-verify-own-test-attribution-guard FR-05：基线-only 对照排除本变更 own 面（own 新增验收测试不得
+            // 拷入基线对照——否则同名失败 → added=0 → 误判 B 存量放行）；他侧测试仍按 HEAD 补入；own 闭包补入回传 ownContamination。
             const baseInput = createVerificationInput({
               cwd, specBase, changeName, baselineCommit: effectiveBaseline || verifyInput.baselineCommit, files: [], ownership: null, runtimeRoot,
+              excludeOwnFiles: gateFaceFiles,
             })
             if (!baseInput || !baseInput.ok) {
               baselineInfo = { status: 'unavailable', signatures: [], parseable: false, reason: (baseInput && Array.isArray(baseInput.reasons) ? baseInput.reasons.join('；') : '基线对照快照构建失败') }
@@ -839,6 +862,8 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
                   baseParts.push({ kind: 'lint', ...lintSigsOf(bl, baseInput.snapshotRoot) })
                 }
                 baselineInfo = mergeControlParts(baseParts)
+                baselineOwnFiles = Array.isArray(baseInput.ownContamination) ? baseInput.ownContamination : []
+                if (baselineOwnFiles.length > 0) baselineInfo.ownContamination = baselineOwnFiles
               } finally {
                 try { baseInput.cleanup() } catch { /* 清理失败留账本 */ }
               }
@@ -920,6 +945,10 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
           ? { failed: true, reasons: isolationEnvFailure.reasons }
           : (fingerprintFailure ? { failed: true, reasons: [fingerprintFailure] } : null),
         unseparableFiles: (isolationInfo && isolationInfo.unseparableFiles) || [],
+        // 2026-12-31-verify-own-test-attribution-guard FR-01：own 面测试文件内失败用例 → 强制 A 阻断；
+        // 基线对照混入 own 测试且签名不可定位 → F（守卫单源在 classifyVerifyFailure）
+        ownTestFiles: ownTestFilesOf(gateFaceFiles),
+        baselineOwnFiles,
       })
       // FR-03：基线对照来源（hit/miss）记入 evidence 供排障与测试断言
       if (attrResult && attrResult.evidence && baselineInfo && baselineInfo.baselineCache) {
