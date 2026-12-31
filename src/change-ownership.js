@@ -104,14 +104,19 @@ function readWorktreeMeta(root) {
   } catch { return null }
 }
 
-/** requirements.md「测试绑定」行的 test 路径（`FR-NN: test/x.mjs「…」`）——声明面的第三来源。 */
+/** requirements.md「验证方式 / 测试绑定」行的 test 路径（`FR-NN: … test/x.mjs「…」`）——声明面的第三来源。 */
 function parseRequirementBindings(requirementsPath) {
   const out = []
   try {
     const text = readFileSync(requirementsPath, 'utf8')
-    for (const m of text.matchAll(/^(?:FR|NFR)-[A-Za-z0-9]+:\s*(\S+)「/gm)) {
-      const p = toPosix(m[1])
-      if (p && !out.includes(p)) out.push(p)
+    // 2026-12-31-test-strategy-slimming：验证方式行首 token 可为「自动化测试」等，改为行内扫描路径 token
+    const pathTokenRe = /[A-Za-z0-9_/.-]+\.(?:mjs|cjs|tsx|ts|js|py)/g
+    for (const line of text.split('\n')) {
+      if (!/^(?:FR|NFR)-[A-Za-z0-9]+[：:]/.test(line)) continue
+      for (const m of line.matchAll(pathTokenRe)) {
+        const p = toPosix(m[0])
+        if (p && !out.includes(p)) out.push(p)
+      }
     }
   } catch { /* 无 requirements.md → 空 */ }
   return out

@@ -313,7 +313,7 @@ function draftRequirementsV2({ change, criteria }) {
     ].join('\n')
   })
   const bindingRows = Array.from({ length: n }, (_, i) =>
-    `FR-${String(i + 1).padStart(2, '0')}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
+    `FR-${String(i + 1).padStart(2, '0')}: （待填——写验证方式：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）`)
   return [
     '---',
     `author: flow-machine-draft`,
@@ -324,7 +324,7 @@ function draftRequirementsV2({ change, criteria }) {
     '## 功能需求',
     '',
     ...frBlocks.flatMap((b) => [b, '']),
-    '## 测试绑定（每条 FR 至少一行——`FR-NN: test/路径「用例名」`；空行/待填在 flow done 拒收）',
+    '## 验证方式（每条 FR 至少一行——`FR-NN: <验证方式>`；低风险可写一行 `统一：<验证方式>`；空行/待填在 flow done 拒收）',
     '',
     ...bindingRows.join('\n').split('\n'),
     '',
@@ -410,12 +410,12 @@ function draftRequirementsV3({ change, criteria }) {
     const id = `FR-${String(i + 1).padStart(2, '0')}`
     return [`### ${id}: ${c}`, '', '- 行为规定：复用成功标准原文', '']
   })
-  const rows = list.map((_, i) => `FR-${String(i + 1).padStart(2, '0')}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
+  const rows = list.map((_, i) => `FR-${String(i + 1).padStart(2, '0')}: （待填——写验证方式：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）`)
   return [
     '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
     `# 需求规格（Requirements）— ${change}`, '', '## 功能需求', '',
     ...blocks.flatMap((b) => b),
-    '## 测试绑定（每条 FR 至少一行——`FR-NN: test/路径「用例名」`；空行/待填在 flow done 拒收）', '',
+    '## 验证方式（每条 FR 至少一行——`FR-NN: <验证方式>`；低风险可写一行 `统一：<验证方式>`；空行/待填在 flow done 拒收）', '',
     ...rows,
     '',
   ].join('\n')
@@ -742,18 +742,21 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
       i = j - 1
     }
     if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为规定')
-    const bindStart = rLines.findIndex((l) => /^##\s*测试绑定/.test(l))
-    if (bindStart === -1) violations.push('requirements「## 测试绑定」节缺失——每条 FR 至少一行绑定')
+    const bindStart = rLines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
+    if (bindStart === -1) violations.push('requirements「## 验证方式」节缺失——每条 FR 至少一行验证方式（兼容旧「## 测试绑定」）')
     else {
       const bindRows = new Map()
+      let unified = false
       for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
         const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
         if (bm) bindRows.set(bm[1], bm[2].trim())
+        else if (/^统一[：:]\s*\S/.test(rLines[i].trim())) unified = true
       }
       for (const id of frIds) {
         const v = bindRows.get(id)
-        if (v === undefined) violations.push(`${id} 测试绑定行缺失——格式 \`FR-NN: test/路径「用例名」\`（无测试面写「不适用：理由」）`)
-        else if (!v || v.startsWith('（待填')) violations.push(`${id} 测试绑定未作答——空行/待填在收口拒收`)
+        if (v === undefined) {
+          if (!unified) violations.push(`${id} 验证方式行缺失——格式 \`FR-NN: <验证方式>\`（低风险可写一行 \`统一：<验证方式>\`）`)
+        } else if (!v || v.startsWith('（待填')) violations.push(`${id} 验证方式未作答——空行/待填在收口拒收`)
       }
     }
   }
@@ -1015,18 +1018,21 @@ export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair
     }
     if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为句')
     // 绑定行：## 测试绑定 节内 `FR-NN: 内容`
-    const bindStart = rLines.findIndex((l) => /^##\s*测试绑定/.test(l))
-    if (bindStart === -1) violations.push('requirements「## 测试绑定」节缺失——每条 FR 至少一行绑定')
+    const bindStart = rLines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
+    if (bindStart === -1) violations.push('requirements「## 验证方式」节缺失——每条 FR 至少一行验证方式（兼容旧「## 测试绑定」）')
     else {
       const bindRows = new Map()
+      let unified = false
       for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
         const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
         if (bm) bindRows.set(bm[1], bm[2].trim())
+        else if (/^统一[：:]\s*\S/.test(rLines[i].trim())) unified = true
       }
       for (const id of frIds) {
         const v = bindRows.get(id)
-        if (v === undefined) violations.push(`${id} 测试绑定行缺失——格式 \`FR-NN: test/路径「用例名」\`（无测试面写「不适用：理由」）`)
-        else if (!v || v.startsWith('（待填')) violations.push(`${id} 测试绑定未作答——空行/待填在收口拒收`)
+        if (v === undefined) {
+          if (!unified) violations.push(`${id} 验证方式行缺失——格式 \`FR-NN: <验证方式>\`（低风险可写一行 \`统一：<验证方式>\`）`)
+        } else if (!v || v.startsWith('（待填')) violations.push(`${id} 验证方式未作答——空行/待填在收口拒收`)
       }
     }
   }
@@ -1141,20 +1147,22 @@ export function verifyRequirementBindings({ changeDir }) {
   const path = join(changeDir, 'requirements.md')
   if (!existsSync(path)) return { applicable: false, emptySlots: [] }
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
-  // v2 纯文本绑定：文档含 ## 测试绑定 节且无 AGENT 绑定槽 → 走行级校验
-  if (/^##\s*测试绑定/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
+  // v2 纯文本验证方式（兼容旧 `## 测试绑定`）：文档含节点且无 AGENT 绑定槽 → 走行级校验
+  if (/^##\s*(验证方式|测试绑定)/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
     const lines = text.split('\n')
     const frIds = [...text.matchAll(/^### (FR-\d{2}):/gm)].map((m) => m[1])
-    const bindStart = lines.findIndex((l) => /^##\s*测试绑定/.test(l))
+    const bindStart = lines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
     const rows = new Map()
+    let unified = false
     for (let i = bindStart + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
       const bm = lines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
       if (bm) rows.set(bm[1], bm[2].trim())
+      else if (/^统一[：:]\s*\S/.test(lines[i].trim())) unified = true
     }
     const emptySlots = []
     for (const id of frIds.length > 0 ? frIds : ['FR-01']) {
       const v = rows.get(id)
-      if (v === undefined) emptySlots.push(`测试绑定${id}（行缺失）`)
+      if (v === undefined) { if (!unified) emptySlots.push(`测试绑定${id}（行缺失）`) }
       else if (!v || v.startsWith('（待填')) emptySlots.push(`测试绑定${id}`)
     }
     if (frIds.length === 0) emptySlots.push('FR区（agent 未填写功能需求——每条 FR 格式 ### FR-NN: 标题 + 强度词行为句）')
@@ -1284,9 +1292,9 @@ export function extractRequirementBindings({ changeDir, change }) {
   const path = join(changeDir, 'requirements.md')
   if (!existsSync(path)) return []
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
-  // v2 纯文本绑定行（`## 测试绑定` 节内 `FR-NN: 内容`）——tests 锚与 v1 同规则
-  // （extractTestAnchors：路径 token＋可选用例锚；「不适用」/「（待填」不产行）。
-  if (/^##\s*测试绑定/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
+  // v2 纯文本验证方式/测试绑定行（`## 验证方式` 兼容旧 `## 测试绑定` 节内 `FR-NN: 内容`）——tests 锚与 v1 同规则
+  // （extractTestAnchors：路径 token＋可选用例锚；「不适用」/「（待填」/「无需独立验证」不产行）。
+  if (/^##\s*(验证方式|测试绑定)/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
     let root = null
     try {
       const r = dirname(dirname(dirname(changeDir)))
@@ -1294,7 +1302,7 @@ export function extractRequirementBindings({ changeDir, change }) {
     } catch { root = process.cwd() }
     const indexRef = { files: null }
     const lines = text.split('\n')
-    const bindStart = lines.findIndex((l) => /^##\s*测试绑定/.test(l))
+    const bindStart = lines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
     const rows = []
     for (let i = bindStart + 1; i >= 0 && i < lines.length && !/^##\s/.test(lines[i]); i++) {
       const bm = lines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
@@ -1820,7 +1828,7 @@ export function ensureBindingSlots({ changeDir }) {
   if (!existsSync(path)) return { appended: false, slots: 0 }
   let text = readText(path)
   // 双格式在场即 no-op：v1 AGENT 槽或 v2 纯文本节任一在场（redraft 先产新稿自带绑定面）
-  if (/<!--\s*AGENT:测试绑定/.test(text) || /^##\s*测试绑定/m.test(text)) return { appended: false, slots: 0 }
+  if (/<!--\s*AGENT:测试绑定/.test(text) || /^##\s*(验证方式|测试绑定)/m.test(text)) return { appended: false, slots: 0 }
   const ids = []
   for (const m of text.matchAll(/(?:^|\n)#{2,4}\s*(FR-\d+)[^\n]*/g)) {
     const id = m[1]
@@ -1829,8 +1837,8 @@ export function ensureBindingSlots({ changeDir }) {
   const list = ids.length > 0 ? ids : ['FR-01']
   // v2 纯文本绑定节（2026-10-04-thin-docs-v2）：行式 `FR-NN: （待填…）`——与 draftRequirementsV2
   // 及 verifyRequirementBindings/extractRequirementBindings 的 v2 分支同格式
-  const slots = list.map((id) => `${id}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
-  const section = `\n## 测试绑定（每条 FR 至少一行：\`FR-NN: test/路径「用例名」\`；不适用要写理由；flow done 空行拒收）\n\n${slots.join('\n')}\n`
+  const slots = list.map((id) => `${id}: （待填——写验证方式：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）`)
+  const section = `\n## 验证方式（每条 FR 至少一行：\`FR-NN: <验证方式>\`；低风险可写一行 \`统一：<验证方式>\`；flow done 空行拒收）\n\n${slots.join('\n')}\n`
   writeAtomicSync(path, text.endsWith('\n') ? text + section : text + '\n' + section)
   return { appended: true, slots: list.length }
 }

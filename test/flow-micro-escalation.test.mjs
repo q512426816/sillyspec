@@ -161,7 +161,7 @@ test('escalateToV3：骨架回填 micro_anchor——proposal/requirements/design
     assert.equal(designViol.length, 1, `design 待填项应合并为一条风险自判 invalid（实际 ${designViol.length}）：${designJoined}`)
     assert.equal((designJoined.match(/相关性未填/g) || []).length, 3, '恰三维度相关性待填')
     assert.equal((designJoined.match(/依据为空/g) || []).length, 3, '恰三维度依据待填')
-    for (const viol of v.violations.filter((s) => !s.startsWith('design'))) assert.ok(/测试绑定未作答/.test(viol), `requirements 只允许测试绑定槽待填：${viol}`)
+    for (const viol of v.violations.filter((s) => !s.startsWith('design'))) assert.ok(/验证方式未作答/.test(viol), `requirements 只允许验证方式槽待填：${viol}`)
   } finally {
     rmSync(specBase, { recursive: true, force: true })
   }
