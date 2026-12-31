@@ -1259,7 +1259,7 @@ export function matchKnowledgeWithScope(indexDir, query, opts = {}) {
   if (!base || !base.matched || scopeFiles.length === 0) return base
   try {
     const specRoot = String(indexDir).replace(/[\\/]knowledge[\\/]?$/, '')
-    const graph = getKnowledgeGraph(specRoot)
+    const graph = getKnowledgeGraph(specRoot, opts.graphOpts)
     if (!graph) return base // 降级：跳过 scope 融合（图谱冷/超预算）
     const recall = scopeRecall(graph, scopeFiles)
     return fuseScopeRecall(base, recall) || base

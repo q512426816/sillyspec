@@ -330,7 +330,7 @@ export function buildResultFromPlatform(indexDir, pvResults) {
  * 路由命中与向量命中两条路径共用本实现（消除「同一 early-return 病只修一半」）：
  * scopeFiles 经 graphPathCandidates 规整；scope 构建/遍历失败返回 base 原对象（fail-soft）。
  */
-async function fuseBaseWithScope(base, indexDir, scopeFiles) {
+async function fuseBaseWithScope(base, indexDir, scopeFiles, graphOpts = {}) {
   if (!base || !base.matched) return base
   const raw = Array.isArray(scopeFiles) ? scopeFiles.filter(Boolean) : []
   if (raw.length === 0) return base
@@ -339,7 +339,7 @@ async function fuseBaseWithScope(base, indexDir, scopeFiles) {
     const files = graphPathCandidates(raw)
     if (files.length === 0) return base
     const specRoot = String(indexDir).replace(/[\\/]knowledge[\\/]?$/, '')
-    const graph = getKnowledgeGraph(specRoot)
+    const graph = getKnowledgeGraph(specRoot, graphOpts)
     if (!graph) return base // 2026-12-31-flow-start-knowledge-perf：图谱冷/超预算降级跳过 scope 融合（已留痕）
     return fuseScopeRecall(base, scopeRecall(graph, files)) || base
   } catch { return base }
@@ -387,7 +387,7 @@ export async function matchKnowledgeHybrid(indexDir, taskContext, opts = {}) {
     // scope 构建失败原样返回路由结果；仍不跑平台向量（路由命中零网络）。
     // 正文词片并联（2026-11-06-knowledge-body-recall FR-02）：同一 early-return 也遮正文——
     // body 兜底先行并联（零网络），scope 融合照旧。
-    return fuseBaseWithScope(fuseRoutingWithBodyFallback(r, indexDir, taskContext), indexDir, scopeFiles)
+    return fuseBaseWithScope(fuseRoutingWithBodyFallback(r, indexDir, taskContext), indexDir, scopeFiles, opts.graphOpts)
   }
   const cwd = opts.cwd || dirname(dirname(String(indexDir)))
   if (vectorEnabled(cwd)) {
@@ -395,14 +395,14 @@ export async function matchKnowledgeHybrid(indexDir, taskContext, opts = {}) {
     const built = pv ? buildResultFromPlatform(indexDir, pv.results) : null
     // 向量命中路径同样融合（FR-01 对称性）：平台向量自动探测开启、词面弱、路由零命中时，
     // scope 增量不应因向量 early-return 丢失。
-    if (built) return fuseBaseWithScope(built, indexDir, scopeFiles)
+    if (built) return fuseBaseWithScope(built, indexDir, scopeFiles, opts.graphOpts)
   }
   // scope 遍历层（第三层）：只在 scope 非空且向量零命中后接管；fail-soft（图构建异常静默降级词片）
   if (scopeFiles.length > 0) {
     try {
       const { getKnowledgeGraph, scopeRecall, buildScopeRecallResult } = await import('./knowledge-graph.js')
       const specRoot = String(indexDir).replace(/[\\/]knowledge[\\/]?$/, '')
-      const graph = getKnowledgeGraph(specRoot)
+      const graph = getKnowledgeGraph(specRoot, opts.graphOpts)
       if (graph) {
         const built = buildScopeRecallResult(scopeRecall(graph, scopeFiles))
         if (built) return built
