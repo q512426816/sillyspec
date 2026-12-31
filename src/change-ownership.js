@@ -591,14 +591,16 @@ const BINARY_DIFF_RE = /^Binary files .* differ$/m
 
 /**
  * 收尾：聚合 degraded、计算 own 交付面 digest、落盘审计快照。
- * 2026-12-31-flow-done-perf：cacheSignature（输入签名）仅在快照非降级且非 legacyFallback 时
- * 随缓存副本落盘（`inputSignature` 字段）——降级/回退快照不带签名，永不被跨进程复用。
+ * 2026-12-31-flow-done-perf：cacheSignature（输入签名）仅在快照非 legacyFallback 且无瞬态 git 读失败
+ * （cacheUnsafe）时随缓存副本落盘（`inputSignature` 字段）——确定性降级（over-max-lines/lossy-utf8/
+ * file-level/deletion-unmatched 等，输入签名已覆盖其内容输入，输入变即失效）仍可缓存复用；瞬态失败
+ * （blame/status/log/diff 超时或批量失败）或回退快照不带签名，永不被跨进程复用（fail-closed）。
  */
-function finishSnapshot(snap, { spec, cacheSignature = null }) {
+function finishSnapshot(snap, { spec, cacheSignature = null, cacheUnsafe = false }) {
   snap.degraded = snap.degraded === true || snap.files.some((f) => f.degraded === true)
   snap.digest = computeOwnershipDigest(snap)
   if (snap.change) {
-    const cacheObj = cacheSignature && snap.degraded !== true && snap.legacyFallback !== true
+    const cacheObj = cacheSignature && cacheUnsafe !== true && snap.legacyFallback !== true
       ? { ...snap, inputSignature: String(cacheSignature) }
       : snap
     writeOwnershipCache({ specBase: spec, change: snap.change, snapshot: cacheObj })
@@ -667,7 +669,13 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const stateDir = join(runtimeRoot, 'state')
   const maxLines = Number(o.maxBlameLines) > 0 ? Number(o.maxBlameLines) : DEFAULT_MAX_LINES
   const cacheSignature = typeof o.cacheSignature === 'string' && o.cacheSignature ? o.cacheSignature : null
-  const finish = () => finishSnapshot(snap, { spec, cacheSignature })
+  // 瞬态 git 读失败标记：确定性降级可缓存，瞬态失败产出的快照不落签名（不跨进程复用，fail-closed）
+  let _transientFailure = false
+  const _markTransient = (reason) => {
+    _transientFailure = true
+    if (reason && !snap.degradedReasons.includes(reason)) snap.degradedReasons.push(reason)
+  }
+  const finish = () => finishSnapshot(snap, { spec, cacheSignature, cacheUnsafe: _transientFailure })
   snap.head = (_rp ? _rp.head : git(['rev-parse', 'HEAD']).value) || null
   try { noteFlowSnapshotHead(root, snap.head) } catch { /* 快照播种 no-op 失败不影响本体 */ }
   const meta = readWorktreeMeta(root)
@@ -721,6 +729,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const prefix = changesDirPrefixFor(root, spec)
   // A1：基线窗口 COMMIT_LOG 走快照共享（无快照/关闭开关/不匹配 cwd 回退原 safeGit 调用）
   const logText = sharedCommitLogText(root, `${baseline}..HEAD`, { timeout: o.gitTimeout || 15000 })
+  if (logText === null) _markTransient('commit-log-failed')
   const commits = logText === null ? [] : parseCommitLog(logText).filter((c) => c.sha)
   const part = partitionCommitsByOwnership(commits, change, prefix)
   const ownershipOf = new Map()
@@ -773,12 +782,14 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
 
   // ── 已提交侧：baseline..HEAD（新增侧 blame + 删除侧逐提交反查，逐锚点归属）──
   const nsText = sharedNameStatusRaw(root, `${baseline}..HEAD`, { timeout: o.gitTimeout || 15000 })
+  if (nsText === null) _markTransient('name-status-failed')
   const committedItems = nsText === null ? [] : parseNameStatusZ(nsText)
   const committedVisible = committedItems.filter((it) => !(managedMetaAbs && join(root, it.path) === managedMetaAbs)) // SillySpec 自管 meta.json 不进归属面（已提交侧同样排除）
   // 批量预取（2026-12-24-change-ownership-batch-git）：两端版本内容一次 cat-file、全量 diff 一次 + 按文件切分——
   // 循环内零 git（blame 除外，git 无批量 blame）。任一批不可用 → 访问器回退逐文件（null 语义与逐文件失败一致）
   const committedTexts = readCatFileBatch(root, committedVisible.flatMap((it) => [`${baseline}:${it.orig || it.path}`, `HEAD:${it.path}`]))
   const committedDiffFull = git(['diff', '-U0', '--no-color', '-M', `${baseline}..HEAD`], { trim: false }).value
+  if (committedDiffFull === null) _markTransient('committed-diff-failed')
   const committedDiffs = committedDiffFull === null ? null : splitUnifiedDiffByFile(committedDiffFull, { knownPaths: committedVisible.map((it) => it.path) })
   const committedTextOf = (rev) => {
     if (committedTexts.ok) { const b = committedTexts.map.get(rev); return b == null ? null : b.toString('utf8') }
@@ -825,6 +836,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       const d = byFile === undefined
         ? git(['diff', '-U0', '--no-color', `${c.sha}^`, c.sha, '--', path], { trim: false }).value // 预取未覆盖（防御）：逐文件
         : byFile === null ? null : byFile.get(path) ?? null
+      if (d === null) _markTransient('removed-diff-failed')
       if (pre !== null && d !== null && !BINARY_DIFF_RE.test(d)) {
         const preLines = toLines(pre)
         for (const h of parseUnifiedHunks(d)) {
@@ -868,6 +880,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
       if (blameRes.value === null) {
         e.degraded = true
         if (!e.degradedReasons.includes('blame-failed')) e.degradedReasons.push('blame-failed')
+        _markTransient()
       } else {
         blameMap = parseBlamePorcelain(blameRes.value)
       }
@@ -915,6 +928,7 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   // ── 工作区：暂存侧（HEAD→index）与未暂存侧（index→worktree）分层独立解析 ──
   // A3：status 原始文本走快照共享（本文件仍用本地 parseStatusZ 解析，输出与旧实现逐字一致）
   const stText = sharedStatusRaw(root, { timeout: o.gitTimeout || 15000 })
+  if (stText === null) _markTransient('status-failed')
   const statusList = stText === null ? [] : parseStatusZ(stText)
   const claims = statusList.length === 0 ? { own: [], other: [] }
     : loadClaims({ stateDir, spec, change, claimSessionId, declaredList, uniqueDeclared })
@@ -935,9 +949,11 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
     ...trackedStatus.map((s) => `HEAD:${s.path}`),
     ...trackedStatus.filter((s) => !isUnmerged(s)).map((s) => `:${s.path}`),
   ])
+  if (!headShaBatch.ok || !indexBatch.ok || !workBatch.ok || !contentBatch.ok) _markTransient('git-batch-fallback')
   // 显式 a/ b/ 前缀：覆盖用户 diff.mnemonicPrefix / noprefix 配置，切分键解析口径恒定
   const stagedDiffFull = git(['diff', '--cached', '-U0', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', 'HEAD'], { trim: false }).value
   const unstagedDiffFull = git(['diff', '-U0', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], { trim: false }).value
+  if (stagedDiffFull === null || unstagedDiffFull === null) _markTransient('working-diff-failed')
   const statusKnown = [...statusVisible.map((s) => s.path), ...statusVisible.map((s) => s.orig).filter(Boolean)]
   // freeze_dirty 显式声明路径集（2026-12-28-ownership-snapshot-slim：声明的 untracked 文件保留行锚点供 matchFreezeDirty 覆盖判定）
   const freezeDirtyPaths = new Set((((flowState || {}).freeze_dirty || {}).files || []).map((f) => (f && typeof f.path === 'string' ? toPosix(f.path) : null)).filter(Boolean))
@@ -1547,6 +1563,29 @@ export function ownershipInputSignature({ cwd, specBase, change, sessionId = nul
  * @param {{ cwd?: string, specBase?: string, change: string, sessionId?: string|null, now?: number|null, opts?: object }} args
  * @returns {Promise<{ snapshot: object|null, cached: boolean, sig: string|null, reason: string }>}
  */
+/**
+ * 缓存快照可复用判定（纯函数，2026-12-31-flow-done-perf）：omitted 缓存无 inputSignature（旧版/
+ * 瞬态失败快照）、签名/head/baseline 任一不一致、legacyFallback → false（必须重解析）。
+ * 确定性降级快照（如 over-max-lines）仍可携带签名并复用——其输入已由签名全量覆盖。
+ */
+export function ownershipCacheReusable(cached, sigInfo) {
+  if (!cached || typeof cached !== 'object') return false
+  if (!sigInfo || typeof sigInfo.sig !== 'string' || !sigInfo.sig) return false
+  if (cached.legacyFallback === true) return false
+  if (cached.inputSignature !== sigInfo.sig) return false
+  if (cached.head !== sigInfo.head) return false
+  if (cached.baseline !== sigInfo.baseline) return false
+  return true
+}
+
+/**
+ * 带输入签名缓存的归属解析（2026-12-31-flow-done-perf P1-10）：签名一致且落盘快照带同一
+ * inputSignature、非 legacyFallback、head/baseline 一致 → 直接复用（跨进程/重入）；
+ * 否则重解析并把签名随快照落盘（瞬态失败/回退快照不带签名）。任何不确定/输入变化 →
+ * 重解析（fail-closed）。
+ * @param {{ cwd?: string, specBase?: string, change: string, sessionId?: string|null, now?: number|null, opts?: object }} args
+ * @returns {Promise<{ snapshot: object|null, cached: boolean, sig: string|null, reason: string }>}
+ */
 export async function resolveChangeOwnershipCached({ cwd, specBase, change, sessionId = null, now = null, opts = {} } = {}) {
   const o = opts || {}
   const sigInfo = ownershipInputSignature({ cwd, specBase, change, sessionId, opts: o })
@@ -1555,10 +1594,9 @@ export async function resolveChangeOwnershipCached({ cwd, specBase, change, sess
   if (sig) {
     const cached = readOwnershipCache({ specBase, change })
     if (cached) {
-      if (cached.inputSignature !== sig) missReason = 'signature-mismatch'
-      else if (cached.legacyFallback === true || cached.degraded === true
-        || cached.head !== sigInfo.head || cached.baseline !== sigInfo.baseline) missReason = 'degraded-cache'
-      else return { snapshot: cached, cached: true, sig, reason: 'hit' }
+      if (ownershipCacheReusable(cached, sigInfo)) return { snapshot: cached, cached: true, sig, reason: 'hit' }
+      missReason = cached.legacyFallback === true ? 'legacy-cache'
+        : (cached.inputSignature !== sig ? (cached.inputSignature ? 'signature-mismatch' : 'unsigned-cache') : 'baseline-or-head-mismatch')
     }
   }
   const snap = await resolveChangeOwnership({
@@ -1570,7 +1608,7 @@ export async function resolveChangeOwnershipCached({ cwd, specBase, change, sess
 }
 
 export default {
-  resolveChangeOwnership, resolveChangeOwnershipCached, ownershipInputSignature,
+  resolveChangeOwnership, resolveChangeOwnershipCached, ownershipInputSignature, ownershipCacheReusable,
   computeOwnershipDigest, ownedWorkingFiles, ownershipFacePaths,
   dirtyGapEntries, hunkFingerprints, readOwnershipCache, writeOwnershipCache,
   ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy, buildOwnHunkPatch,

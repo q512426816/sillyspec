@@ -7,7 +7,7 @@
  *      A2 各输入分量变化即失效：head / baseline / status / content / index / claims /
  *         声明面 / 他者声明面 / flow-state 字段（freeze_dirty、accept_dirty_gap、spec_baseline、
  *         micro_anchor+mode）/ 越界脏改 / meta.json / 解析选项；恢复输入后签名回归
- *      A3 缓存命中复用（跨调用重入）、输入变化失效重解析、降级快照不缓存不复用、legacyFallback
+ *      A3 缓存命中复用（跨调用重入）、输入变化失效重解析、确定性降级快照随签名复用、无签名缓存不复用、无 git 回退
  *   B. 验证全 skipped 短路隔离快照（FR-03）：
  *      B1 全 skipped（无侧门、无外部可执行项）→ 不建隔离快照、skipped 状态与 reason 不变
  *      B2 有显式 shell 项（externalExecutable:true）→ 仍建快照
@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ownershipInputSignature, resolveChangeOwnershipCached, readOwnershipCache,
+  ownershipInputSignature, resolveChangeOwnershipCached, readOwnershipCache, ownershipCacheReusable,
 } from '../src/change-ownership.js'
 import { runQuickTestLintGate, verifyPlanRunnerAdapter } from '../src/run/quick-audit.js'
 import { sideGatesWillExecute } from '../src/verify-postcheck.js'
@@ -265,9 +265,17 @@ test('A3 resolveChangeOwnershipCached：缓存命中复用、输入变化失效�
     // 缓存读侧兼容（task tick 轻路径仍可读）
     const cached = readOwnershipCache({ specBase: fx.specBase, change: CHANGE })
     assert.ok(cached && Array.isArray(cached.files))
+    // 无签名缓存（unsigned）不得复用：抹掉 inputSignature 后命中失效重新解析
+    const cachePath = join(fx.specBase, '.runtime', 'state', `ownership-${CHANGE}.json`)
+    const unsigned = JSON.parse(readFileSync(cachePath, 'utf8'))
+    delete unsigned.inputSignature
+    writeFileSync(cachePath, JSON.stringify(unsigned) + '\n')
+    const rUnsigned = await resolveChangeOwnershipCached(args)
+    assert.equal(rUnsigned.cached, false, '无 inputSignature 的缓存不得复用')
+    assert.equal(rUnsigned.reason, 'unsigned-cache')
   } finally { rmFixture(fx.root) }
 
-  // 降级快照不缓存不复用
+  // 确定性降级（over-max-lines）快照仍随签名缓存复用（平台仓大文件常态；输入变即失效）
   const fxDeg = makeOwnershipRepo()
   try {
     write(fxDeg.root, 'src/app.js', 'export const a = 2\nexport const b = 3\nexport const c = 4\n')
@@ -276,12 +284,27 @@ test('A3 resolveChangeOwnershipCached：缓存命中复用、输入变化失效�
     const args = { cwd: fxDeg.root, specBase: fxDeg.specBase, change: CHANGE, opts: { maxBlameLines: 1 } }
     const r1 = await resolveChangeOwnershipCached(args)
     assert.equal(r1.cached, false)
-    assert.equal(r1.snapshot.degraded, true, '超帽解析降级')
+    assert.equal(r1.snapshot.degraded, true, '超帽解析降级（确定性）')
     const cacheFile = JSON.parse(readFileSync(join(fxDeg.specBase, '.runtime', 'state', `ownership-${CHANGE}.json`), 'utf8'))
-    assert.equal('inputSignature' in cacheFile, false, '降级快照不落签名')
+    assert.equal(cacheFile.inputSignature, r1.sig, '确定性降级快照仍落签名')
     const r2 = await resolveChangeOwnershipCached(args)
-    assert.equal(r2.cached, false, '降级快照不得作为缓存命中')
+    assert.equal(r2.cached, true, '确定性降级快照同输入可复用')
+    assert.equal(r2.snapshot.digest, r1.snapshot.digest)
   } finally { rmFixture(fxDeg.root) }
+
+  // 缓存复用判定纯函数：命中/签名不一致/无签名/legacy/head/baseline 不符各自裁决
+  {
+    const sigInfo = { sig: 's1', head: 'h1', baseline: 'b1' }
+    const base = { inputSignature: 's1', head: 'h1', baseline: 'b1', legacyFallback: false }
+    assert.equal(ownershipCacheReusable(base, sigInfo), true)
+    assert.equal(ownershipCacheReusable(null, sigInfo), false)
+    assert.equal(ownershipCacheReusable(base, null), false)
+    assert.equal(ownershipCacheReusable({ ...base, inputSignature: 's2' }, sigInfo), false)
+    assert.equal(ownershipCacheReusable({ ...base, inputSignature: undefined }, sigInfo), false)
+    assert.equal(ownershipCacheReusable({ ...base, legacyFallback: true }, sigInfo), false)
+    assert.equal(ownershipCacheReusable({ ...base, head: 'h2' }, sigInfo), false)
+    assert.equal(ownershipCacheReusable({ ...base, baseline: 'b2' }, sigInfo), false)
+  }
 
   // 无 git 环境：签名不可算 → 不复用，回退 null（与旧口径一致）
   const plain = mkdtempSync(join(tmpdir(), 'own-nogit-c-'))
