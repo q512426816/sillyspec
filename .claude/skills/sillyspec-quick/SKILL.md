@@ -1,7 +1,9 @@
 ---
 name: sillyspec:quick
-description: 用于明确、低风险、范围很小的直接任务。适合用户说"直接改、快速修、顺手调整、改个文案、修个小 bug、更新一个文件、不要完整流程"。跳过 brainstorm/plan，但仍按 sillyspec quick 流程执行。
+description: 【已退役，仅存量会话参考】quick 通道已于 v3.30.0 退役——新工作一律走 /sillyspec:flow（满足 Micro 条件优先 micro 极简变更）。原用于明确、低风险、范围很小的直接任务。
 ---
+
+> ⚠️ **已退役（v3.30.0）**：quick 通道不再用于新工作——请改用 `/sillyspec:flow`：满足 Micro 条件**优先** `flow start --micro --route-basis "<判定依据>"`，不满足再普通轻量 `flow start`（见 `.claude/skills/sillyspec-flow/SKILL.md`）。本文件仅保留给既有存量 quick 会话（历史 quicklog 档案）参考。
 
 ## 何时使用
 
@@ -114,4 +116,4 @@ sillyspec run quick --files src/phone.ts,src/phone.test.ts
 
 ## 用户指令
 $ARGUMENTS
-<!-- sillyspec-skill: v4.0.2 sha256=e446fd1822e5ee7bf23ed15948812853e697b648fac80a9418e2b545ad826155 files=1 -->
+<!-- sillyspec-skill: v4.0.3 sha256=21f9c5f7945f3affc4f46820d77a8e79ff628767223720fe68f41090b29f8716 files=1 -->

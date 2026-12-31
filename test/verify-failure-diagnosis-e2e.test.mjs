@@ -68,7 +68,7 @@ function makeMicroRepo(change) {
   writeFileSync(join(cwd, 'base.txt'), 'base\n')
   writeFileSync(join(cwd, '.gitignore'), '.sillyspec/.runtime/\n.sillyspec/changes/\n')
   run(['add', '.']); run(['commit', '-q', '-m', 'base'])
-  const st = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '用户说直接做这个小修', '--input', '验证失败诊断端到端测试\n\n成功标准：\n- 失败输出含诊断'])
+  const st = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro（用户说直接做这个小修）', '--input', '验证失败诊断端到端测试\n\n成功标准：\n- 失败输出含诊断'])
   assert.equal(st.status, 0, `start 失败：${st.stdout}\n${st.stderr}`)
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')

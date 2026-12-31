@@ -308,7 +308,7 @@ test('FR-01 e2e 案例夹具：micro 并行他侧提交+脏改后重入 ledger(s
   const { cwd, git } = makeMicroRepo()
   const change = '2026-12-30-cehdi-micro'
   try {
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', 'test fixture', '--input', INPUT])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', '走 micro（test fixture）', '--input', INPUT])
     assert.equal(s.status, 0, s.stdout + s.stderr)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     git('add', '--', 'src/a.js'); git('commit', '-q', '-m', `fix: own (${change})`)
@@ -341,7 +341,7 @@ test('FR-02 e2e own 交付变化必失效重验（他侧漂移免疫的对照面
   const { cwd, git } = makeMicroRepo()
   const change = '2026-12-30-cehdi-own'
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', 'test fixture', '--input', INPUT]).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', '走 micro（test fixture）', '--input', INPUT]).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     git('add', '--', 'src/a.js'); git('commit', '-q', '-m', `fix: own (${change})`)
     const d1 = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node check.cjs'], { SILLYSPEC_TEST_FAULT_INJECT: 'archive-move-eperm' })
@@ -362,7 +362,7 @@ test('FR-03 e2e 他侧已提交类型错误显式项失败 → C 放行留痕同
   const { cwd, git } = makeMicroRepo()
   const change = '2026-12-30-cehdi-c'
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', 'test fixture', '--input', INPUT]).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', '走 micro（test fixture）', '--input', INPUT]).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
     git('add', '--', 'src/a.js'); git('commit', '-q', '-m', `fix: own (${change})`)
     // 他侧已提交含类型错误的文件
@@ -390,7 +390,7 @@ test('FR-03 e2e 本变更文件引入失败 → A 阻断（不归档）', () => 
   const { cwd, git } = makeMicroRepo()
   const change = '2026-12-30-cehdi-a'
   try {
-    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', 'test fixture', '--input', INPUT]).status, 0)
+    assert.equal(cli(cwd, ['flow', 'start', '--micro', '--change', change, '--scope', 'src/a.js', '--authorized', '走 micro（test fixture）', '--input', INPUT]).status, 0)
     writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 9\n')
     git('add', '--', 'src/a.js'); git('commit', '-q', '-m', `fix: own bad (${change})`)
     const d = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node check.cjs'])

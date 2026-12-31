@@ -56,7 +56,7 @@ const readState = (cwd, change) => {
   return { dir, archived: existsSync(arch), st: raw ? (yaml.load(raw) || {}) : {}, raw }
 }
 function startMicro(cwd, change, scope) {
-  const args = ['flow', 'start', '--micro', '--change', change, '--authorized', 'e2e fixture', '--input', 'P0-5 恢复协议夹具\n\n成功标准：\n- 验证脚本通过', '--scope', scope.join(',')]
+  const args = ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro（e2e fixture）', '--input', 'P0-5 恢复协议夹具\n\n成功标准：\n- 验证脚本通过', '--scope', scope.join(',')]
   const s = cli(cwd, args)
   assert.equal(s.status, 0, `flow start 失败：${s.stdout}\n${s.stderr}`)
 }
@@ -265,7 +265,7 @@ test('FR-05 验收矩阵：计时与执行次数证据', () => {
   try {
     let calls = 0
     const run = (args) => { calls++; return cli(normal.cwd, args) }
-    const s = run(['flow', 'start', '--micro', '--change', c1, '--authorized', 'e2e fixture', '--input', 'P0-5 矩阵正常夹具\n\n成功标准：\n- 验证脚本通过', '--scope', 'src/a.js'])
+    const s = run(['flow', 'start', '--micro', '--change', c1, '--authorized', '走 micro（e2e fixture）', '--input', 'P0-5 矩阵正常夹具\n\n成功标准：\n- 验证脚本通过', '--scope', 'src/a.js'])
     assert.equal(s.status, 0)
     commitFiles(normal.cwd, normal.git, c1, { 'src/a.js': 'const a = 1\n' })
     const d = run(['flow', 'done', '--change', c1])

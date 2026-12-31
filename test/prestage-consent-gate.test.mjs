@@ -148,3 +148,41 @@ test('⑦ 单元面：readHindsightMark 结构化读取 / clearHindsightMark 幂
   assert.equal(clearHindsightMark({ specBase }), false, '重复清除 → false 幂等')
   rmSync(cwd, { recursive: true, force: true })
 })
+
+
+// ── 2026-12-29-minimum-sufficient-routing task-03：micro 类标记不触发同意门（D-003@v2） ──
+
+function plantMicroMark(cwd, change = '2026-09-01-prior-micro-shaped') {
+  mkdirSync(join(cwd, SPEC, '.runtime'), { recursive: true })
+  writeFileSync(MARK_PATH(cwd), JSON.stringify({
+    change, marked_at: '2026-12-29T00:00:00.000Z', metrics: {}, reasons: ['thin-but-micro-shaped'],
+  }, null, 2) + '\n')
+}
+
+test('thin-but-micro-shaped 标记存在时 flow start exit 0（不阻断）+ 首次提醒 + 二次不再提醒', () => {
+  const { cwd } = makeRepo()
+  plantMicroMark(cwd)
+  const s1 = cli(cwd, ['flow', 'start', '--change', '2026-12-29-pcg-micro-1', '--input', INPUT_OK])
+  assert.equal(s1.status, 0, `micro 类标记不应阻断: ${s1.stdout}\n${s1.stderr}`)
+  assert.ok(!(s1.stdout + s1.stderr).includes('预段选道同意门'), '不触发同意门文案')
+  assert.ok(s1.stderr.includes('事后信号') && s1.stderr.includes('2026-09-01-prior-micro-shaped') && s1.stderr.includes('--micro'), 'stderr 一次性提醒行')
+  assert.equal(JSON.parse(readFileSync(MARK_PATH(cwd), 'utf8')).reminded_at != null, true, 'reminded_at 持久化')
+  const s2 = cli(cwd, ['flow', 'start', '--change', '2026-12-29-pcg-micro-2', '--input', INPUT_OK])
+  assert.equal(s2.status, 0, `第二次 start 应正常: ${s2.stderr}`)
+  assert.ok(!(s2.stdout + s2.stderr).includes('事后信号'), 'reminded_at 后不再提醒')
+  rmSync(cwd, { recursive: true, force: true })
+})
+
+test('混合标记（brainstorm+micro）仍 exit 2 同意门（brainstorm 类优先）且点名含 micro 原因', () => {
+  const { cwd } = makeRepo()
+  mkdirSync(join(cwd, SPEC, '.runtime'), { recursive: true })
+  writeFileSync(MARK_PATH(cwd), JSON.stringify({
+    change: '2026-09-01-mixed', marked_at: 't',
+    metrics: { designRewriteRatio: 0.8 }, reasons: ['design 机器稿改写比 0.8 > 0.5', 'thin-but-micro-shaped'],
+  }, null, 2) + '\n')
+  const s = cli(cwd, ['flow', 'start', '--change', '2026-12-29-pcg-mixed', '--input', INPUT_OK])
+  assert.equal(s.status, 2, `混合标记仍应 exit 2: ${s.stdout}\n${s.stderr}`)
+  assert.ok((s.stdout + s.stderr).includes('预段选道同意门'), '同意门仍在')
+  assert.ok((s.stdout + s.stderr).includes('交付呈 micro 形态'), '点名文案含 micro 原因')
+  rmSync(cwd, { recursive: true, force: true })
+})

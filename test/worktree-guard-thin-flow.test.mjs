@@ -494,6 +494,25 @@ try {
     assert(shouldBlockWrite(join(cwdD, 'src', 'owned.js'), cwdD).blocked === false, '8d 归属变更已归档：不计入归属集，放行')
   }
 
+  // ── 9. Micro 免规格审批 Hook 放行 / 升档后拦截 ──
+  console.log('\n[9] Micro 免规格审批：未升档 mode: micro 放行；escalated_from_micro 拦截')
+  {
+    const cwdM = mkProject('wg-micro-noapproval')
+    seedDb(cwdM, [{ name: 'c-micro' }])
+    writeFlowState(cwdM, 'c-micro', { tier: 'thin', mode: 'micro' })
+    const blkM = shouldBlockWrite(join(cwdM, 'src', 'foo.js'), cwdM)
+    assert(blkM.blocked === false, '9a mode: micro 无 spec_approved：主仓写源码放行（免规格审批）')
+    const bashM = shouldBlock({ tool: 'Bash', command: 'git status', cwd: cwdM })
+    assert(bashM.blocked === false, '9a2 mode: micro：常规 Bash 放行')
+
+    const cwdE = mkProject('wg-micro-escalated')
+    seedDb(cwdE, [{ name: 'c-esc' }])
+    writeFlowState(cwdE, 'c-esc', { tier: 'thin', escalated_from_micro: '2026-12-29T00:00:00Z' })
+    const blkE = shouldBlockWrite(join(cwdE, 'src', 'foo.js'), cwdE)
+    assert(blkE.blocked === true, '9b 升档后（无 mode）仍拦截等待 v3 审批')
+    assert(String(blkE.reason || '').includes('flow approve'), '9b2 升档拦截提示指向 v3 flow approve')
+  }
+
   // ── 汇总 ──
   console.log(`\n${'='.repeat(60)}`)
   console.log(`✅ 通过: ${passed}  ❌ 失败: ${failed}`)

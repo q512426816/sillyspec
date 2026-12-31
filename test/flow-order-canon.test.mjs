@@ -155,8 +155,9 @@ test('⑤ 命令卡与 SKILL.md：生命周期含补 spec 面 → 批准 → 干
 test('⑥ 模板与本仓指令文件同步 + 版本提升', () => {
   const tpl = read('templates/agents-instruction.md')
   assert.ok(!tpl.includes('flow start → 直接干活 → flow done'), '旧简写链退役')
-  const claude = read('CLAUDE.md')
-  assert.ok(claude.includes('补 spec 面'), 'CLAUDE.md 轻量道行同步')
+  // 2026-12-29-minimum-sufficient-routing task-06：CLAUDE.md 迁移为 @AGENTS.md 指针（协议正文统一在 AGENTS.md 单向导入）
+  assert.ok(read('AGENTS.md').includes('补 spec 面'), 'AGENTS.md 轻量道行同步')
+  assert.match(read('CLAUDE.md'), /(^|\n)@AGENTS\.md\b/, 'CLAUDE.md 为 @AGENTS.md 指针（单向导入，防双写漂移）')
   const v = read('package.json')
   const m = v.match(/"version":\s*"(\d+)\.(\d+)\.(\d+)"/)
   assert.ok(m, 'version 可解析')

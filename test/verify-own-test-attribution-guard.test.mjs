@@ -302,7 +302,7 @@ function cli(cwd, args) {
 async function microScenario({ label, baseImpl, newImpl, legacyRed, change }) {
   const { cwd, git } = makeMicroRepo({ baseImpl, legacyRed })
   try {
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'test fixture', '--input', '修复 multiply 返回乘积并补验收测试\n\n成功标准：\n- multiply(2,3) 返回 6\n- 验收测试通过'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro（test fixture）', '--input', '修复 multiply 返回乘积并补验收测试\n\n成功标准：\n- multiply(2,3) 返回 6\n- 验收测试通过'])
     assert.equal(s.status, 0, `start 失败：${s.out.slice(-600)}`)
     writeFileSync(join(cwd, 'src', 'multiply.js'), `export function multiply(a, b) { return ${newImpl} }\n`)
     writeFileSync(join(cwd, 'test', 'multiply.test.mjs'), OWN_TEST)

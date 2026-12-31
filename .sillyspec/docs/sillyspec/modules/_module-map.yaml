@@ -202,6 +202,7 @@ modules:
       - src/delivery-lock.js
       - src/delivery-boundary.js
       - src/delivery-architecture.js
+      - src/confirm-evidence.js
       - src/master-manifest.js
       - src/master-cli.js
       - src/master-branch-ops.js

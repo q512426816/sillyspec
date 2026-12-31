@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,22 @@ import { isContractFormatGeneration } from '../src/contract-reconcile.js'
 import { isEntryTableGeneration } from '../src/entry-table.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
 import { DECLARATION_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE } from '../src/risk-signals.js'
+
+/** 公开面分类器夹具（micro-contract-and-hunk-noise）：应用型仓（private 无入口）——内部组件非公开面。 */
+function makeAppFace() {
+  const dir = mkdtempSync(join(tmpdir(), 'micro-esc-app-'))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'web-app', private: true }))
+  return dir
+}
+/** 库型仓夹具：src/index.ts 为公开入口（exports/main 指向 dist/index.js，源码入口经 re-export 暴露）。 */
+function makeLibFace() {
+  const dir = mkdtempSync(join(tmpdir(), 'micro-esc-lib-'))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'my-lib', main: './dist/index.js', exports: { '.': { import: './dist/index.js', types: './dist/index.d.ts' } } }, null, 2))
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  writeFileSync(join(dir, 'src', 'index.ts'), "export * from './helpers'\nexport function topLevel() { return 1 }\n")
+  writeFileSync(join(dir, 'src', 'helpers.ts'), 'export function helperA() { return 1 }\n')
+  return dir
+}
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
@@ -40,14 +56,48 @@ function cli(cwd, args) {
   })
 }
 
+
+/** v2 起草槽作答（照抄 flow-protocol 夹具约定）——design 五节 + FR 行为句 + 测试绑定行。 */
+function fillDesignSlotsV2(cwd, change) {
+  const base = join(cwd, '.sillyspec', 'changes', change)
+  const dp = join(base, 'design.md')
+  const rp = join(base, 'requirements.md')
+  const dText = readFileSync(dp, 'utf8')
+  if (/<!--AGENT:槽\d+/.test(dText)) {
+    writeFileSync(dp, dText.replace(/(<!--AGENT:槽\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——一行作答即合规'))
+    writeFileSync(rp, readFileSync(rp, 'utf8')
+      .replace(/(<!--AGENT:FR区[^\n]*-->)/g, '$1\n### FR-01: 协议测试夹具行为\nGiven 轻量变更在跑\nWhen flow done 执行\nThen 全部子步通过')
+      .replace(/(<!--AGENT:测试绑定FR-\d+[^\n]*-->)/g, '$1\n不适用：协议测试夹具——无独立测试面'))
+  } else {
+    const lines = dText.split('\n')
+    const out = []
+    for (const ln of lines) {
+      out.push(ln)
+      if (/^(本变更怎么解决问题|动哪些函数|逐行列出|1\. 乱序|2\. 并发写|3\. 切换|4\. 作用域|本方案最大的风险)([^\n]*)$/.test(ln)) {
+        out.push('不适用：协议测试夹具——一行作答即合规')
+      }
+    }
+    writeFileSync(dp, out.join('\n'))
+    writeFileSync(rp, readFileSync(rp, 'utf8')
+      .replace(/^- （待撰写.*$/gm, '- 系统 MUST 达成该条标准行为（协议夹具行为句）')
+      .replace(/^FR-\d{2}: （待填.*$/gm, (m) => m.split(':')[0] + ': 不适用：协议测试夹具——无独立测试面'))
+  }
+}
+
 test('evaluateMicroEscalation：上下文行不命中；±行内容信号 / 完整清单路径信号 / 测试文件 / 越界 / patchUnavailable', () => {
+  // 公开面分类器需 cwd 判定（无 cwd 保守升档，micro-contract-and-hunk-noise 契约）：内部组件用应用型仓，公开入口用库型仓
+  const appCwd = makeAppFace()
+  const libCwd = makeLibFace()
+  try {
   // 上下文行（无 +/-）含 role/policy 等词 → 不命中
   const ctx = ' context role policy permission auth\n+const x = 1\n'
-  assert.equal(evaluateMicroEscalation({ patchText: ctx, frozenFiles: ['src/a.js'], scope: [] }).escalate, false)
-  // + 增删行命中内容信号（DECLARATION_RE）
-  const decl = evaluateMicroEscalation({ patchText: '+export function f() {}\n', frozenFiles: ['src/a.js'], scope: [] })
+  assert.equal(evaluateMicroEscalation({ patchText: ctx, frozenFiles: ['src/a.js'], scope: [], cwd: appCwd }).escalate, false)
+  // 公共入口路径新增导出声明命中内容信号（DECLARATION_RE）；普通实现文件内新增 export 不单独升档（D-018@v1）
+  const decl = evaluateMicroEscalation({ patchText: segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function f() {}\n'), frozenFiles: ['src/index.ts'], scope: [], cwd: libCwd })
   assert.ok(decl.escalate)
   assert.ok(decl.reasons.some((r) => r.includes('DECLARATION_RE')))
+  const innerExport = evaluateMicroEscalation({ patchText: segMod('src/components/X.tsx', '@@ -1,0 +2 @@\n+export function verifyOutcome() {}\n'), frozenFiles: ['src/components/X.tsx'], scope: [], cwd: appCwd })
+  assert.equal(innerExport.escalate, false, '普通实现文件新增内部 export 不单独升档')
   // 路径信号扫完整冻结文件清单（即使 diff 内容无 +/- 命中）
   const pathHit = evaluateMicroEscalation({ patchText: '+const x = 1\n', frozenFiles: ['migrations/001.sql'], scope: [] })
   assert.ok(pathHit.reasons.some((r) => r.startsWith('path_signal:')))
@@ -62,6 +112,7 @@ test('evaluateMicroEscalation：上下文行不命中；±行内容信号 / 完�
   assert.equal(evaluateMicroEscalation({ patchText: '+const x = 1\n', frozenFiles: ['other/b.js'], scope: [] }).escalate, false)
   // patch unavailable → 升档
   assert.ok(evaluateMicroEscalation({ patchUnavailable: true }).reasons.includes('patch_unavailable'))
+  } finally { cleanup(appCwd); cleanup(libCwd) }
 })
 
 test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + ledger 4→3 删 mode + 补 v3 骨架', async () => {
@@ -73,6 +124,7 @@ test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + l
     const microAnchor = { title: '标题', input: '输入', criteria: [], scope: [], approach: '', risk: '', checks: [] }
     writeFileSync(join(changeDir, 'flow-state.yaml'), yaml.dump({
       tier: 'thin', legacy_fallback: false, mode: 'micro', micro_anchor: microAnchor,
+      routing: { decided_by: 'auto', selected: 'micro', basis: 'b', authorization: 'auto-default', recorded_at: 't' },
       spec_approved: true, spec_baseline: { kind: 'micro', tasks_head_sha256: 'a', anchor_sha256: 'b' },
       substeps: { artifacts: 'done', ledger: 'done' }, auto_ticked: true,
     }))
@@ -81,13 +133,16 @@ test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + l
     const ledgerPath = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
     mkdirSync(dirname(ledgerPath), { recursive: true })
     writeFileSync(ledgerPath, JSON.stringify({ schemaVersion: 4, mode: 'micro', change, anchor: microAnchor }, null, 2))
-    const r = await escalateToV3({ changeDir, runtimeRoot, change })
+    const r = await escalateToV3({ changeDir, runtimeRoot, change, reasons: ['content_signal:ENTRY_RE', 'touches_test_files'] })
     assert.equal(r.migrated, true)
     const st = yaml.load(readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8'))
     assert.equal('mode' in st, false)
     assert.ok(st.escalated_from_micro)
     assert.equal(st.spec_approved, false)
+    assert.equal(st.escalated_to, 'v3', 'escalated_to 落盘 v3')
     assert.equal(st.risk_recheck.status, 'escalated')
+    assert.deepEqual(st.risk_recheck.escalate_reasons, ['content_signal:ENTRY_RE', 'touches_test_files'], 'escalate_reasons 数组落盘')
+    assert.equal(st.routing.selected, 'micro', 'routing.selected 保持立项值不被改写')
     const led = JSON.parse(readFileSync(ledgerPath, 'utf8'))
     assert.equal(led.schemaVersion, 3)
     assert.equal('mode' in led, false)
@@ -171,11 +226,11 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
   const cwd = makeRepo()
   try {
     const change = '2026-09-01-micro-esc'
-    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', '修复测试流程中的一个小问题示例'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', '修复测试流程中的一个小问题示例'])
     assert.equal(s.status, 0, s.stderr)
     mkdirSync(join(cwd, 'src'), { recursive: true })
-    writeFileSync(join(cwd, 'src', 'a.js'), 'export const a = 1\n')
-    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    writeFileSync(join(cwd, 'src', 'index.js'), 'export const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/index.js'])
     execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat: x (${change})`])
     const d = cli(cwd, ['flow', 'done', '--change', change])
     assert.equal(d.status, 1, `应升档 exit 1：${d.stdout}\n${d.stderr}`)
@@ -185,6 +240,10 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
     assert.equal('mode' in st, false)
     assert.ok(st.escalated_from_micro)
     assert.equal(st.spec_approved, false)
+    assert.equal(st.escalated_to, 'v3', 'escalated_to: v3 落盘')
+    assert.ok(Array.isArray(st.risk_recheck.escalate_reasons) && st.risk_recheck.escalate_reasons.length > 0, 'escalate_reasons 数组落盘')
+    assert.ok((d.stdout + d.stderr).includes(st.risk_recheck.escalate_reasons[0]), 'reasons 与 console 输出一致')
+    assert.equal(st.routing?.selected, 'micro', 'selected 保持立项值不被改写')
     const led = JSON.parse(readFileSync(runtimeStatePath(join(cwd, '.sillyspec', '.runtime'), `draft-ledger-${change}.json`), 'utf8'))
     assert.equal(led.schemaVersion, 3)
     assert.equal('mode' in led, false)
@@ -193,6 +252,12 @@ test('升档 e2e：命中信号 → flow done 升档（exit 1）→ 无 mode / e
     const d2 = cli(cwd, ['flow', 'done', '--change', change])
     assert.equal(d2.status, 1)
     assert.match(d2.stdout + d2.stderr, /spec (断点)?未批准|spec 断点已撤销/)
+    // 升档后禁止 unattested / --self-approved 批准通道
+    const noFlag = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(noFlag.status, 2, '升档后无通道 approve 必须拒绝（防自批）')
+    assert.match(noFlag.stderr, /升档后必须先由用户确认|禁止无通道/)
+    const selfAp = cli(cwd, ['flow', 'approve', '--change', change, '--self-approved'])
+    assert.equal(selfAp.status, 2, '升档后 --self-approved 必须拒绝')
     // design 未填 → flow approve（v3 verifyThinDocsV3）拒收
     const ap = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed'])
     assert.equal(ap.status, 1, `${ap.stdout}\n${ap.stderr}`)
@@ -278,17 +343,25 @@ test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例�
 })
 
 test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测试断言 + 组件内新增 type/function 不升档；export 声明仍升档；放行测试文件的行不进内容信号', () => {
+  // 公开面分类器需 cwd 判定（main 契约）：内部组件用应用型仓，公开入口用库型仓
+  const appCwd = makeAppFace()
+  const libCwd = makeLibFace()
+  try {
   // 2026-12-23-micro-card-verify-status-color 真实 patch 形态：业务文件新增内部 type/function + 测试同步断言
   const biz = segMod(BIZ, '@@ -1,0 +2,3 @@\n+type VerifyTone = "passed" | "failed" | "skipped";\n+function verifyOutcome(x) { return x }\n+function OutcomeBadge() { return null }\n')
   const tst = segMod(T, '@@ -10 +10 @@\n-  expect(tone).toBe("x")\n+  expect(tone).toBe("passed")\n')
   const scope = [BIZ, T]
-  const ok = evaluateMicroEscalation({ patchText: biz + tst, frozenFiles: [BIZ, T], scope })
+  const ok = evaluateMicroEscalation({ patchText: biz + tst, frozenFiles: [BIZ, T], scope, cwd: appCwd })
   assert.equal(ok.escalate, false, `真实形态应留在 micro：${JSON.stringify(ok.reasons)}`)
   assert.ok(ok.checkedSignals.includes(`test_edit_checked:${T}`))
   assert.ok(ok.checkedSignals.includes('DECLARATION_RE:micro-narrow'), '内容信号标注 micro 收窄实现')
-  // 业务文件出现导出声明 → 仍升档（reason 类别名沿用 DECLARATION_RE，既有消费面/断言按类别名匹配）
-  const exp = segMod(BIZ, '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
-  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: [BIZ, T], scope })
+  // 普通实现文件新增内部 export（Round4 复刻：export function verifyOutcome）→ 不单独升档（D-018@v1）
+  const internalExp = segMod(BIZ, '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
+  const rInner = evaluateMicroEscalation({ patchText: internalExp + tst, frozenFiles: [BIZ, T], scope, cwd: appCwd })
+  assert.equal(rInner.escalate, false, `内部 export 不应误升档：${JSON.stringify(rInner.reasons)}`)
+  // 公共入口文件新增导出声明 → 仍升档（reason 类别名沿用 DECLARATION_RE）
+  const exp = segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
+  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: ['src/index.ts', T], scope: ['src/index.ts', T], cwd: libCwd })
   assert.equal(r2.escalate, true)
   assert.ok(r2.reasons.includes('content_signal:DECLARATION_RE'))
   // 放行测试文件的行不进内容信号：断言里出现 permission（权限原语词）不击穿放行；业务文件含裸 role 不升档
@@ -306,4 +379,183 @@ test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测�
   const r5 = evaluateMicroEscalation({ patchText: segDel(T, '@@ -1 +0,0 @@\n-test("a", () => {})\n'), frozenFiles: [T], scope })
   assert.ok(r5.reasons.includes('touches_test_files'))
   assert.ok(r5.checkedSignals.some((s) => s.startsWith(`test_file:deleted:${T}`)))
+  } finally { cleanup(appCwd); cleanup(libCwd) }
+})
+
+// ── 2026-12-29-minimum-sufficient-routing task-02：escalated_to: thick 两条升厚路径 ──
+
+test('失败升厚路径写 escalated_to: thick 且 routing.selected 不改写', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'micro-thick-'))
+  try {
+    const run = (args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString().trim()
+    run(['init', '-q'])
+    run(['config', 'user.email', 't@t'])
+    run(['config', 'user.name', 't'])
+    mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
+    writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n')
+    writeFileSync(join(cwd, 'base.txt'), 'base\n')
+    run(['add', '.'])
+    run(['commit', '-q', '-m', 'base'])
+    const change = '2026-12-29-fail-upgrade'
+    const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--no-review', '--change', change, '--input', '轻量变更实测失败自动升厚留痕用例\n成功标准：\n- 失败升厚写 escalated_to thick'])
+    assert.equal(s.status, 0, `start 失败: ${s.stdout}\n${s.stderr}`)
+    writeFileSync(join(cwd, 'work.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('flip', () => { assert.ok(false, '故意失败') })\n")
+    run(['add', 'work.test.mjs'])
+    run(['commit', '-q', '-m', `work (${change} task-01)`])
+    fillDesignSlotsV2(cwd, change)
+    const ap = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(ap.status, 0, `approve 失败: ${ap.stdout}\n${ap.stderr}`)
+    delete process.env.NODE_TEST_CONTEXT
+    const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
+    assert.equal(d.status, 1, `实测失败应 exit 1: ${d.stdout}\n${d.stderr}`)
+    const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.tier, 'thick', '失败自动升厚 tier=thick')
+    assert.equal(st.escalated_to, 'thick', '失败升厚路径写 escalated_to: thick')
+    assert.match(String(st.upgrade_reason || ''), /失败自动升厚/)
+    assert.equal(st.routing?.selected, 'thin', 'selected 保持立项值')
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('distill 异态升厚路径写 escalated_to: thick', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'micro-distill-'))
+  try {
+    const run = (args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString().trim()
+    run(['init', '-q'])
+    run(['config', 'user.email', 't@t'])
+    run(['config', 'user.name', 't'])
+    mkdirSync(join(cwd, '.sillyspec'), { recursive: true })
+    writeFileSync(join(cwd, '.sillyspec', 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: node -e "0"\nflow:\n  mode: thin\n')
+    writeFileSync(join(cwd, 'base.txt'), 'base\n')
+    run(['add', '.'])
+    run(['commit', '-q', '-m', 'base'])
+    const change = '2026-12-29-distill-upgrade'
+    const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--no-review', '--change', change, '--input', '蒸馏异态自动升厚留痕用例标题\n成功标准：\n- 蒸馏异态写 escalated_to thick'])
+    assert.equal(s.status, 0, `start 失败: ${s.stdout}\n${s.stderr}`)
+    // 缺字段 rejected 否决 → distill needsWait 非空（异态）
+    writeFileSync(join(cwd, '.sillyspec', 'changes', change, 'decisions.md'), [
+      '# 决策记录', '',
+      '## D-001@v1 缺字段的否决',
+      '- 状态：rejected',
+      '- 类型：architecture',
+      '- 模块域：core-engine',
+      '- 答案：某方案被否', '',
+    ].join('\n') + '\n')
+    writeFileSync(join(cwd, 'work.txt'), 'done\n')
+    run(['add', 'work.txt'])
+    run(['commit', '-q', '-m', `work (${change} task-01)`])
+    fillDesignSlotsV2(cwd, change)
+    const ap = cli(cwd, ['flow', 'approve', '--change', change])
+    assert.equal(ap.status, 0, `approve 失败: ${ap.stdout}\n${ap.stderr}`)
+    delete process.env.NODE_TEST_CONTEXT
+    const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
+    const srcDir = join(cwd, '.sillyspec', 'changes', change)
+    let stateDir = srcDir
+    if (!existsSync(join(srcDir, 'flow-state.yaml'))) {
+      const arch = join(cwd, '.sillyspec', 'changes', 'archive')
+      const hit = existsSync(arch) ? readdirSync(arch).find((n) => n.includes(change)) : null
+      if (hit) stateDir = join(arch, hit)
+    }
+    assert.ok(existsSync(join(stateDir, 'flow-state.yaml')), `flow-state 可读（done status=${d.status}）: ${d.stdout}\n${d.stderr}`)
+    const st = yaml.load(readFileSync(join(stateDir, 'flow-state.yaml'), 'utf8'))
+    assert.equal(st.tier, 'thick', '蒸馏异态升厚 tier=thick')
+    assert.equal(st.escalated_to, 'thick', '蒸馏异态路径写 escalated_to: thick')
+    assert.match(String(st.upgrade_reason || ''), /distill 异态/)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+
+test('越界预检升档 reasons 并集内容信号（D-018@v2）：scope 外文件 + 既有导出改名 → escalate_reasons 同含 out_of_scope 与 DECLARATION_RE；next 指向 approve --user-confirmed', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-09-01-micro-oos-union'
+    // 既有公共导出（立项前已存在）
+    writeFileSync(join(cwd, 'lib.js'), 'export function oldName() { return 1 }\n')
+    execFileSync('git', ['-C', cwd, 'add', 'lib.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', 'lib'])
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '越界并集内容信号升档验收标题\n\n成功标准：\n- reasons 同含越界与声明信号', '--route-basis', '局部改动；契约评估：无契约变化（局部修正不改变接口与外部行为）', '--scope', 'lib.js'])
+    assert.equal(s.status, 0, s.stderr)
+    // 改既有导出（内容信号）+ 新增 scope 外文件（越界）→ 同一提交
+    writeFileSync(join(cwd, 'lib.js'), 'export function newName() { return 1 }\n')
+    mkdirSync(join(cwd, 'docs'), { recursive: true })
+    writeFileSync(join(cwd, 'docs', 'x.md'), 'x\n')
+    execFileSync('git', ['-C', cwd, 'add', 'lib.js', 'docs/x.md'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat: rename + doc (${change})`])
+    const d = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(d.status, 1, `应升档 exit 1：${d.stdout}\n${d.stderr}`)
+    const out = d.stdout + d.stderr
+    assert.match(out, /自动升档/, '升档发生')
+    const st = yaml.load(readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8'))
+    const reasons = st.risk_recheck?.escalate_reasons || []
+    assert.ok(reasons.some((r) => String(r).startsWith('out_of_scope:')), `越界原因在场：${reasons}`)
+    assert.ok(reasons.includes('content_signal:DECLARATION_RE'), `内容信号并集报出（不得被越界短路）：${reasons}`)
+    assert.match(out, /同时命中：[^\n]*DECLARATION_RE/, 'console 明示同时命中')
+    assert.match(out, /即使补全 scope 也不满足 Micro 条件/, '告知补 scope 不可回 micro')
+    // 升档后 next 指向 approve --user-confirmed（不得指向 flow done）
+    const nx = cli(cwd, ['next', '--change', change])
+    assert.equal(nx.status, 0, nx.stderr)
+    // 升档后 next 的状态/下一步须指向用户显式确认（main 2026-12-30-micro-escalation-precheck-recovery FR-04：
+    // verify-drafts 自查 + flow approve --user-confirmed），不得误报归档相 / flow done
+    const nxOut = nx.stdout + nx.stderr
+    assert.match(nxOut, /micro 已升档 v3（待用户确认升档与规格/, '状态指向升档后显式确认')
+    assert.doesNotMatch(nxOut, /③ 归档/, '不得误报归档相')
+    assert.match(nxOut.split('\n').filter((l) => l.includes('下一步')).join('\n'), /flow approve --change 2026-09-01-micro-oos-union --user-confirmed/, '下一步指向用户显式确认 --user-confirmed')
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+
+test('D-021@v1 升档态收口：MASTER 骨架形态（无 doc_protocol）升档后重入不得静默归档、不得产生半残归档（复核/批准门先于 review/archive）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-09-01-micro-esc-nodoc'
+    const s0 = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--input', '升档态复核强制验收标题', '--route-basis', '局部改动；契约评估：无契约变化（局部修正不改变接口与外部行为）', '--scope', 'lib.js'])
+    assert.equal(s0.status, 0, s0.stderr)
+    // MASTER 骨架形态模拟：删 doc_protocol（master 收编 flow-state 不含该键——ctl-master 实证形态）
+    const fsPath = join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    writeFileSync(fsPath, readFileSync(fsPath, 'utf8').replace(/^doc_protocol: .*\n/m, ''))
+    writeFileSync(join(cwd, 'lib.js'), 'export function newName() { return 1 }\n')
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.test.js'), "import { test } from 'node:test'\ntest('x', () => {})\n")
+    execFileSync('git', ['-C', cwd, 'add', 'lib.js', 'src/a.test.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat (${change})`])
+    const d1 = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(d1.status, 1, `应升档：${d1.stdout}\n${d1.stderr}`)
+    const st1 = yaml.load(readFileSync(fsPath, 'utf8'))
+    assert.ok(st1.escalated_from_micro, '升档态在场')
+    assert.equal(st1.doc_protocol, undefined, '夹具保持无 doc_protocol（MASTER 骨架形态）')
+    // 升档后重入（spec 未补齐）→ 必须被前置门拦，不得静默跳过复核走到归档；归档目录不得出现
+    const d2 = cli(cwd, ['flow', 'done', '--change', change, '--verify', 'node -e 0'])
+    assert.equal(d2.status, 1, `升档后重入必须被拦：${(d2.stdout + d2.stderr).slice(-400)}`)
+    const out2 = d2.stdout + d2.stderr
+    assert.doesNotMatch(out2, /归档实际已完成/, '恢复指引不得误报「归档已完成」（D-021 修复面）')
+    assert.equal(existsSync(join(cwd, '.sillyspec', 'changes', 'archive', change)), false, '不得静默归档（半残归档禁止产生）')
+    const st2 = yaml.load(readFileSync(fsPath, 'utf8'))
+    assert.ok(st2.escalated_from_micro, '升档态保持（未清）')
+  } finally { cleanup(cwd) }
+})
+
+test('D-022@v1 approve 拒 --by（批准人身份取环境，禁 agent 代填他人名）', () => {
+  const cwd = makeRepo()
+  try {
+    const change = '2026-09-01-micro-esc'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro', '--input', '修复测试流程中的一个小问题示例'])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'index.js'), 'export const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/index.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `feat (${change})`])
+    cli(cwd, ['flow', 'done', '--change', change]) // 升档
+    const r = cli(cwd, ['flow', 'approve', '--change', change, '--user-confirmed', '--by', 'qinyi'])
+    assert.equal(r.status, 2, '升档后 --by 必须拒绝（防冒名）')
+    const out = r.stdout + r.stderr
+    assert.match(out, /不接受 --by|--by/)
+    assert.match(out, /真实回复|代填/)
+    const fsRaw = readFileSync(join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml'), 'utf8')
+    assert.doesNotMatch(fsRaw, /spec_approved_by: qinyi/, '拒绝后零写入（不得出现冒名批准人）')
+  } finally { cleanup(cwd) }
 })

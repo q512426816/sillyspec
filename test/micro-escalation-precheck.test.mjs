@@ -64,7 +64,7 @@ const state = (cwd, change) => {
   return { dir, archived: existsSync(arch), st: raw ? (yaml.load(raw) || {}) : {}, raw }
 }
 function startMicro(cwd, change, scope, extra = []) {
-  const args = ['flow', 'start', '--micro', '--change', change, '--authorized', 'e2e fixture', '--input', 'P0-5 前置判定夹具验证\n\n成功标准：\n- 验证脚本通过', ...extra]
+  const args = ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro（e2e fixture）', '--input', 'P0-5 前置判定夹具验证\n\n成功标准：\n- 验证脚本通过', ...extra]
   if (scope && scope.length) args.push('--scope', scope.join(','))
   const s = cli(cwd, args)
   assert.equal(s.status, 0, `flow start 失败：${s.stdout}\n${s.stderr}`)
@@ -116,7 +116,7 @@ test('FR-01 正常低风险 micro 不增调用且照常归档', () => {
     // 协议调用恰 2 次：start + done（无额外新旧命令）
     let calls = 0
     const run = (args) => { calls++; return cli(cwd, args) }
-    const s = run(['flow', 'start', '--micro', '--change', change, '--authorized', 'e2e fixture', '--input', 'P0-5 正常低风险夹具\n\n成功标准：\n- 验证脚本通过', '--scope', 'src/a.js'])
+    const s = run(['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro（e2e fixture）', '--input', 'P0-5 正常低风险夹具\n\n成功标准：\n- 验证脚本通过', '--scope', 'src/a.js'])
     assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
     commitFiles(cwd, git, change, { 'src/a.js': 'const a = 1\n' })
     const d = run(['flow', 'done', '--change', change])

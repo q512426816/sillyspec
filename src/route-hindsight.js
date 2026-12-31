@@ -37,9 +37,12 @@
 import { existsSync, readFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, basename, dirname } from 'node:path'
+import yaml from 'js-yaml'
 import { writeAtomicSync } from './fs-atomic.js'
 import { computeEditRatio } from './flow-draft.js'
 import { runtimeStatePath } from './runtime-paths.js'
+import { splitUnifiedDiffByFile } from './diff-split.js'
+import { PRIMITIVE_RE, IRREVERSIBLE_DDL_RE, ENTRY_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
 
 /** 超阈判定常量（可调；口径：比例路为严格大于——恰等于阈值不算超，保守防误标 R-01；
  * 计数两路为大于等于——2 维/2 次即系统性信号）。
@@ -56,6 +59,24 @@ export const HINDSIGHT_THRESHOLDS = {
 
 const BASELINE_PREFIX = 'route-hindsight-baseline-'
 const MARK_FILE = 'route-hindsight.json'
+
+/** thin-but-micro-shaped 事后信号 reason 标识（2026-12-29-minimum-sufficient-routing D-003@v2）。
+ * 标记 reasons 数组里含本标识的为 micro 类（不阻断），其余 reason 属 brainstorm 类（同意门 exit 2 既有行为）。 */
+export const ROUTING_HINDSIGHT_REASON = 'thin-but-micro-shaped'
+
+/** 与 flow-micro.js 同源的测试路径判定（源模块 isTestPath 未导出，此处复用同正则——单源口径）。 */
+const RT_TEST_PATH_RE = /(^|\/)(tests?|__tests__)\//i
+const RT_TEST_FILE_RE = /\.(test|spec)\.[A-Za-z0-9]+$/
+function isTestLikePath(f) {
+  return RT_TEST_PATH_RE.test(String(f)) || RT_TEST_FILE_RE.test(String(f))
+}
+
+/** 标记是否含 brainstorm 类 reasons（除 thin-but-micro-shaped 外的任何 reason；无 reasons 视为 brainstorm 类保旧行为）。 */
+export function hindsightMarkHasBrainstormReason(mark) {
+  if (!mark || typeof mark !== 'object') return false
+  if (!Array.isArray(mark.reasons) || mark.reasons.length === 0) return true
+  return mark.reasons.some((r) => r !== ROUTING_HINDSIGHT_REASON)
+}
 
 /** CRLF/LF 归一（Windows/Linux/macOS 换行兼容——未归一的行比对会把换行差异计成改写）。 */
 function norm(text) {
@@ -246,7 +267,18 @@ export function markHindsight({ cwd, specBase, change, metrics }) {
   if (reasons.length === 0) return { marked: false, reasons: [] }
   const runtimeRoot = join(base, '.runtime')
   mkdirSync(runtimeRoot, { recursive: true })
-  writeAtomicSync(join(runtimeRoot, MARK_FILE), JSON.stringify({
+  // 同一变更双信号合并（2026-12-29-minimum-sufficient-routing task-03 写入规则③）：既有标记属同一变更时
+  // reasons 合并数组（保留 micro 事后信号与既有提醒时间），不覆盖丢弃
+  const markPath = join(runtimeRoot, MARK_FILE)
+  let prev = null
+  try {
+    const raw = readTextSafe(markPath)
+    if (raw) { const j = JSON.parse(raw); if (j && typeof j === 'object' && j.change === change) prev = j }
+  } catch { prev = null }
+  const mergedReasons = prev && Array.isArray(prev.reasons)
+    ? [...new Set([...reasons, ...prev.reasons])]
+    : reasons
+  const payload = {
     change,
     marked_at: new Date().toISOString(),
     metrics: {
@@ -255,9 +287,11 @@ export function markHindsight({ cwd, specBase, change, metrics }) {
       blindDims: num(m.blindDims),
       testFailures: num(m.testFailures),
     },
-    reasons,
-  }, null, 2) + '\n')
-  return { marked: true, reasons }
+    reasons: mergedReasons,
+  }
+  if (prev && prev.reminded_at) payload.reminded_at = prev.reminded_at
+  writeAtomicSync(markPath, JSON.stringify(payload, null, 2) + '\n')
+  return { marked: true, reasons: mergedReasons }
 }
 
 /**
@@ -270,9 +304,13 @@ export function readHindsightHint({ specBase }) {
     const raw = readFileSync(join(specBase, '.runtime', MARK_FILE), 'utf8')
     const j = JSON.parse(raw)
     if (!j || typeof j !== 'object' || !j.change) return null
+    // 仅 micro 类标记不属「该走预段未走」——走专用一次性提醒通道（consumeRoutingHindsightReminder）
+    if (Array.isArray(j.reasons) && j.reasons.length > 0 && j.reasons.every((r) => r === ROUTING_HINDSIGHT_REASON)) return null
     const m = j.metrics || {}
     const pct = (v) => (Number.isFinite(Number(v)) ? `${Math.round(Number(v) * 100)}%` : '?')
-    const why = Array.isArray(j.reasons) && j.reasons.length > 0 ? j.reasons.join('；') : '过程形态超阈'
+    const why = Array.isArray(j.reasons) && j.reasons.length > 0
+      ? j.reasons.map((r) => (r === ROUTING_HINDSIGHT_REASON ? '交付呈 micro 形态且未记录选道依据（事后信号）' : r)).join('；')
+      : '过程形态超阈'
     return `🕰️ route-hindsight：上个轻量变更「${j.change}」疑似该走头脑风暴预段未走（${why}；形态计数——design 改写比 ${pct(m.designRewriteRatio)}、tasks 改写率 ${pct(m.tasksRewriteRatio)}、评审盲维命中 ${m.blindDims ?? '?'}、实测失败 ${m.testFailures ?? '?'} 次）。「疑似」是过程形态信号非定罪——本次需求确实已含决策可无视；若拿不准，先 run brainstorm --change <名> 再回来收编。`
   } catch {
     return null
@@ -296,6 +334,160 @@ export function readHindsightMark({ specBase }) {
 }
 
 /**
+ * 事后信号判定（纯函数，2026-12-29-minimum-sufficient-routing D-003@v2 / FR-04）：八条件全成立才匹配。
+ *   1. mode: micro 不在场 且 routing.selected === 'thin' 且无 escalated_to: thick
+ *   2. escalated_from_micro 为空
+ *   3. routing.decided_by === 'auto'
+ *   4. 当前仓 routing 配置 auto（调用方按 fail-soft 解析后传入，缺省 auto）
+ *   5. patch 可用且冻结面可解析（否则 fail-open 不标）
+ *   6. routing 块在场（旧协议产物不标）
+ *   7. routing.basis 为空
+ *   8. 冻结 diff 呈 micro 形态：非测试代码文件 ≤2 且非测试文件 +/- 行 ≤80 且 micro 收窄信号集全不命中
+ * 判定全部确定性；只产信号不阻断（不 exit 2）。
+ */
+export function evaluateRoutingHindsight({ flowState = null, routingMode = 'auto', patchText = '', frozenFiles = null } = {}) {
+  const miss = (condition) => ({ match: false, condition })
+  const st = flowState && typeof flowState === 'object' ? flowState : null
+  if (!st) return miss(6)
+  const routing = st.routing && typeof st.routing === 'object' ? st.routing : null
+  if (!routing) return miss(6)
+  if (st.mode === 'micro') return miss(1)
+  if (routing.selected !== 'thin') return miss(1)
+  if (st.escalated_to === 'thick') return miss(1)
+  if (st.escalated_from_micro) return miss(2)
+  if (routing.decided_by !== 'auto') return miss(3)
+  if (String(routingMode || 'auto') !== 'auto') return miss(4)
+  if (routing.basis != null && String(routing.basis).trim() !== '') return miss(7)
+  const text = String(patchText || '')
+  if (!text.trim() || !text.includes('diff --git ')) return miss(5)
+  const split = splitUnifiedDiffByFile(text, { knownPaths: Array.isArray(frozenFiles) ? frozenFiles : null })
+  if (!split || typeof split.get !== 'function' || split.size === 0) return miss(5)
+  const face = Array.isArray(frozenFiles) && frozenFiles.length > 0 ? frozenFiles : [...split.keys()]
+  const nonTest = face.filter((f) => !isTestLikePath(f))
+  if (nonTest.length === 0) return miss(5)
+  if (nonTest.some((f) => !split.has(f))) return miss(5)
+  if (nonTest.length > 2) return { match: false, condition: 8 }
+  let lines = 0
+  const changed = []
+  for (const f of nonTest) {
+    const seg = split.get(f) || ''
+    for (const line of seg.split('\n')) {
+      if (/^\+\+\+|^---/.test(line)) continue
+      if (line[0] === '+' || line[0] === '-') { lines++; changed.push(line.slice(1)) }
+    }
+  }
+  if (lines > 80) return { match: false, condition: 8 }
+  const contentText = changed.join('\n')
+  const contentSignals = [PRIMITIVE_RE, IRREVERSIBLE_DDL_RE, ENTRY_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE]
+  if (contentSignals.some((re) => re.test(contentText))) return { match: false, condition: 8 }
+  if (face.some((f) => IRREVERSIBLE_PATH_RE.test(String(f)))) return { match: false, condition: 8 }
+  return { match: true, condition: null, detail: { nonTestFiles: nonTest.length, lines } }
+}
+
+/**
+ * 乐观并发写（D-011@v1）：rawBefore 为上次读到的原文（文件不存在为 null）；写前重读比对，
+ * 槽位被并行会话改写（rawNow !== rawBefore）则放弃本次写返回 false（不覆盖新写入的标记）。
+ */
+export function rewriteHindsightMarkIfUnchanged({ markPath, rawBefore, next }) {
+  try {
+    const rawNow = existsSync(markPath) ? readTextSafe(markPath) : null
+    if (rawNow !== rawBefore) return false
+    mkdirSync(dirname(markPath), { recursive: true })
+    writeAtomicSync(markPath, JSON.stringify(next, null, 2) + '\n')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 事后信号留痕（2026-12-29-minimum-sufficient-routing task-03）：八条件成立 → 写 route-hindsight.json
+ * 标记 reasons 含 thin-but-micro-shaped。写入规则（单槽 latest-wins 保护）：
+ *   ① pending brainstorm 类标记（他变更）在场 → 跳过写入（保同意门优先，R-12 损失已登记）；
+ *   ② 空槽或 micro 类槽 → 正常写；
+ *   ③ 同一变更已有标记（双信号）→ reasons 合并数组。
+ * 写前重读比对乐观并发（D-011@v1）。只留痕不阻断。
+ */
+export function markRoutingHindsight({ cwd = null, specBase = null, change, routingMode = 'auto', flowState = null, patchText = undefined, frozenFiles = undefined } = {}) {
+  try {
+    const base = specBase || join(cwd || '.', '.sillyspec')
+    const changeDir = join(base, 'changes', change)
+    let st = flowState
+    if (!st) {
+      try { st = yaml.load(readFileSync(join(changeDir, 'flow-state.yaml'), 'utf8')) || null } catch { st = null }
+    }
+    let pt = patchText
+    if (pt === undefined) { try { pt = readFileSync(join(changeDir, 'change.patch'), 'utf8') } catch { pt = '' } }
+    let ff = frozenFiles
+    if (ff === undefined) {
+      try {
+        const meta = JSON.parse(readFileSync(join(changeDir, 'change-patch.json'), 'utf8'))
+        ff = Array.isArray(meta.files) ? meta.files : null
+      } catch { ff = null }
+    }
+    const ev = evaluateRoutingHindsight({ flowState: st, routingMode, patchText: pt, frozenFiles: ff })
+    if (!ev.match) return { marked: false, event: ev }
+    const runtimeRoot = join(base, '.runtime')
+    const markPath = join(runtimeRoot, MARK_FILE)
+    const rawBefore = existsSync(markPath) ? readTextSafe(markPath) : null
+    let existing = null
+    if (rawBefore) {
+      try { const j = JSON.parse(rawBefore); if (j && typeof j === 'object' && j.change) existing = j } catch { existing = null }
+    }
+    if (existing && existing.change !== change && hindsightMarkHasBrainstormReason(existing)) {
+      return { marked: false, skipped: 'pending-brainstorm', existingChange: existing.change }
+    }
+    let next
+    if (existing && existing.change === change) {
+      const prevReasons = Array.isArray(existing.reasons) ? existing.reasons : []
+      next = {
+        ...existing,
+        reasons: [...new Set([...prevReasons, ROUTING_HINDSIGHT_REASON])],
+        marked_at: existing.marked_at || new Date().toISOString(),
+      }
+    } else {
+      next = {
+        change,
+        marked_at: new Date().toISOString(),
+        metrics: {},
+        reasons: [ROUTING_HINDSIGHT_REASON],
+      }
+    }
+    const ok = rewriteHindsightMarkIfUnchanged({ markPath, rawBefore, next })
+    if (!ok) return { marked: false, skipped: 'slot-changed' }
+    return { marked: true, reasons: next.reasons, merged: Boolean(existing && existing.change === change) }
+  } catch (e) {
+    return { marked: false, error: (e && e.message) || String(e) }
+  }
+}
+
+/**
+ * 下一次 flow start 一次性提醒（仅 micro 类标记；混合标记走同意门 brainstorm 类优先）。
+ * 返回提醒行（未提醒过时）并写 reminded_at（乐观并发：消费间隙槽位被改写则放弃本次更新、
+ * 保新标记，下次 flow start 重新提醒）。无提醒需要 → null。
+ */
+export function consumeRoutingHindsightReminder({ specBase } = {}) {
+  try {
+    const markPath = join(specBase, '.runtime', MARK_FILE)
+    const rawBefore = existsSync(markPath) ? readTextSafe(markPath) : null
+    if (rawBefore == null) return null
+    let mark = null
+    try { mark = JSON.parse(rawBefore) } catch { return null }
+    if (!mark || typeof mark !== 'object' || !Array.isArray(mark.reasons)) return null
+    const hasMicro = mark.reasons.includes(ROUTING_HINDSIGHT_REASON)
+    const hasBrainstorm = mark.reasons.some((r) => r !== ROUTING_HINDSIGHT_REASON)
+    if (!hasMicro || hasBrainstorm) return null
+    if (mark.reminded_at) return null
+    const line = `ℹ️ 事后信号：变更「${mark.change || '?'}」自动选了 thin 但交付呈 micro 形态且未记录选道依据——如本次需求满足 micro 准入请优先 --micro`
+    const next = { ...mark, reminded_at: new Date().toISOString() }
+    rewriteHindsightMarkIfUnchanged({ markPath, rawBefore, next })
+    return line
+  } catch {
+    return null
+  }
+}
+
+/**
  * 消费标记（声明放行 --no-prestage / adopt 头脑风暴收编时由 flow.js 调用）：删除标记文件。
  * 一次性反馈语义——声明只豁免下一次 start，不豁免之后所有（之后再被标记会重新落盘重新拦）。
  * @returns {boolean} 是否真删（无标记/删除失败 = false，幂等零副作用）
@@ -311,4 +503,4 @@ export function clearHindsightMark({ specBase }) {
   }
 }
 
-export default { HINDSIGHT_THRESHOLDS, snapshotBaseline, computeHindsightMetrics, markHindsight, readHindsightHint, readHindsightMark, clearHindsightMark }
+export default { HINDSIGHT_THRESHOLDS, ROUTING_HINDSIGHT_REASON, snapshotBaseline, computeHindsightMetrics, markHindsight, readHindsightHint, readHindsightMark, clearHindsightMark, evaluateRoutingHindsight, markRoutingHindsight, consumeRoutingHindsightReminder, rewriteHindsightMarkIfUnchanged }

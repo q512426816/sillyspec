@@ -83,7 +83,8 @@ export function collectFlowStartBlockers({
     }
     if (!proceedFreshEmptyDir && prestageMark && !prestageAck) {
       const _why = Array.isArray(prestageMark.reasons) && prestageMark.reasons.length > 0
-        ? prestageMark.reasons.join('；') : '过程形态超阈'
+        ? prestageMark.reasons.map((r) => (r === 'thin-but-micro-shaped' ? '交付呈 micro 形态且未记录选道依据（事后信号）' : r)).join('；')
+        : '过程形态超阈'
       push('prestage_consent', [
         `❓ 预段选道同意门：上个轻量变更「${prestageMark.change}」被 route-hindsight 标记「疑似该走头脑风暴预段未走」（${_why}）。本次全新 start 须显式选道（声明即过——标记是过程形态信号非定罪）：`,
         `   ① 确认需求已含决策（成功标准来自用户原话或既有文档转写，而非你的推断）：sillyspec flow start --change ${change} --input "<原输入>" --no-prestage（声明留痕 flow-state.prestage_ack，标记消费）`,

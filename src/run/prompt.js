@@ -812,7 +812,20 @@ const PREFLIGHT_VALIDATORS = {
       if (sm) scale = sm[1]
     }
     const r = evaluateRules('brainstorm', { changeDir, scale })
-    return { errors: (r && Array.isArray(r.errors)) ? r.errors : [] }
+    const errors = (r && Array.isArray(r.errors)) ? r.errors : []
+    // D-007@v1 自动选重理由协议：完整流程自动选道理由写 decisions.md frontmatter routing 块——
+    // 此处只做存在性提示（进 prompt 已知失败项清单，不阻断 gate；存量缺失可忽略）
+    try {
+      const decPath = join(changeDir, 'decisions.md')
+      if (existsSync(decPath)) {
+        const dec = readFileSync(decPath, 'utf8')
+        const fm = dec.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n/)
+        if (!fm || !/^routing:[ \t]*$/m.test(fm[1])) {
+          errors.push('提示（不阻断，存量缺失可忽略）：decisions.md 建议 frontmatter 补 routing 块（decided_by: auto / selected: full / basis: "<一句真实理由>" / authorization: auto-default / recorded_at: "<ISO>"）——自动选完整流程的理由协议 D-007@v1')
+        }
+      }
+    } catch { /* 提示面 best-effort */ }
+    return { errors }
   },
 }
 

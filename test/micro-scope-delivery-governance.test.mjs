@@ -706,7 +706,7 @@ function cli(cwd, args, env = {}) {
 }
 
 function startMicro(cwd, change, scope, extra = []) {
-  const args = ['flow', 'start', '--micro', '--change', change, '--authorized', 'e2e fixture', '--input', INPUT_OK, '--check', 'build', ...extra]
+  const args = ['flow', 'start', '--micro', '--change', change, '--authorized', '走 micro e2e fixture', '--input', INPUT_OK, '--check', 'build', ...extra]
   if (scope && scope.length > 0) args.push('--scope', scope.join(','))
   const s = cli(cwd, args)
   assert.equal(s.status, 0, `flow start 失败：${s.stdout}\n${s.stderr}`)

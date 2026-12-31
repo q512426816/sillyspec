@@ -144,7 +144,7 @@ console.log('=== quick 通道退役：拒绝门与在途收尾 ===\n')
   const agents = readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8')
   assert(!agents.includes('quick'), 'R5 仓库 AGENTS.md：与模板同源（无 quick 通道指引）')
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
-  assert(pkg.version === '4.0.3', `R5 package.json 版本 4.0.3（实际 ${pkg.version}，init 按版本差刷新存量 AGENTS.md）`)
+  assert(pkg.version === '4.0.4', `R5 package.json 版本 4.0.4（实际 ${pkg.version}，init 按版本差刷新存量 AGENTS.md）`)
 }
 
 cleanupTmpDirs()

@@ -15,6 +15,9 @@ const load = (rel) => import(new URL('../' + rel, import.meta.url).href)
 const db = await load('src/delivery-boundary.js')
 const { computeManifestDigest, validateDeliveryStructure } = await load('src/delivery-canonical.js')
 const { ensureDeliveryPendingQuestion, consumeDeliveryAnswer, deliveryControlledOptions, checkBrainstormDeliveryUnresolved } = await load('src/run/complete.js')
+const consumeWithTty = (o) => consumeDeliveryAnswer({ ...o, isTTY: true })
+import { installConfirmPubkey, buildDecisionArg } from './_confirm-receipt-helper.mjs'
+// round3 测裁决解析与 B/C 交接：证据门以 isTTY 注入放行；无证据拒绝/凭证校验归 test/confirm-evidence.test.mjs
 const { validateDeliveryBoundarySync, runValidators } = await load('src/stage-contract.js')
 const { runBoundaryStageGate } = await load('src/run/gates.js')
 const { makeRepo, initChange, seedStage, runCLI, cleanup: cleanupCli } = await import('./_cli-step-harness.mjs')
@@ -115,7 +118,7 @@ test('R3-2. P0-1 生产消费路径：恶意回答不写 approved 证据、不�
       const q = (await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
       const tok = deliveryControlledOptions(q)[0]
       const before = readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8')
-      const r = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: makeAnswer(tok), masterSubmitter: c.submitter }))
+      const r = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: makeAnswer(tok), masterSubmitter: c.submitter }))
       assert.equal(r.blocked, true); assert.equal(r.decisionKind, 'revise')
       assert.equal(c.state.calls.length, 0, '恶意回答零调 C（无 submit/无新回执）')
       const after = readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8')
@@ -155,9 +158,16 @@ test('R3-2. P0-1 生产消费路径：恶意回答不写 approved 证据、不�
       const tok = deliveryControlledOptions(readLedger({ changeDir: R.changeDir }).pendingQuestion)[0]
       const rBad = await run(R.cwd, ['--continue', '--answer', `不批准 ${tok}`, '--change', R.cn])
       assert.notEqual(rBad.status, 0, '路径③：引用 token 的否定回答被拦')
-      const rOk = await run(R.cwd, ['--continue', '--answer', '确认拆分', '--change', R.cn])
+      // D-024@v2（final6）：CLI 子进程 stdin 非 TTY——合法消费须平台签发的 Ed25519 裁决回执
+      // （--decision-receipt；公钥 local.yaml platform.confirm_pubkey）；测试侧临时 keypair 验签链端到端
+      const pqPre = readLedger({ changeDir: R.changeDir }).pendingQuestion
+      installConfirmPubkey(R.specBase)
+      const decisionArg = buildDecisionArg(pqPre, { answer: '确认拆分', decisionId: 'did-r3-2' })
+      const rOk = await run(R.cwd, ['--continue', '--answer', '确认拆分', '--decision-receipt', decisionArg, '--change', R.cn])
       assert.equal(rOk.status, 0, `路径③：合法完整确认「确认拆分」放行：${rOk.combined.slice(-300)}`)
       const L = readLedger({ changeDir: R.changeDir }); assert.equal(L.baseline.revision, 1); assert.equal(L.pendingQuestion, null)
+      assert.equal(L.decisions[0].confirmedVia, 'platform-receipt', 'approved 决策诚实记录证据来源（平台回执）')
+      assert.equal(existsSync(join(R.cwd, '.sillyspec', '.runtime', 'confirm-consumed', 'did-r3-2.json')), true, 'decisionId 消费留痕（防重放）')
       // C（master-manifest）落地后真实 CLI 子进程可见三契约：合法确认 → submitted_to_master + C 真实回执（approvalRef 只来自 C）；
       // 无 C 诚实降级（pending_c_apply）形态由 moduleUrl 隔离用例覆盖（2026-12-14-master-lifecycle 落地后校准）
       assert.ok(['pending_c_apply', 'submitted_to_master'].includes(L.handoff.status), `handoff 状态：${L.handoff.status}`)
@@ -193,14 +203,14 @@ test('R3-3. P0-2 裁决类型与状态一致性：复评问题回答「不拆」
   try {
     writeProposal(ctx, proposal())
     const q1 = (await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
-    const a1 = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认拆分', masterSubmitter: c.submitter }))
+    const a1 = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认拆分', masterSubmitter: c.submitter }))
     assert.equal(a1.blocked, false); assert.equal(readLedger(ctx).baseline.revision, 1)
     writeProposal(ctx, proposal({ items: [...proposal().items, { id: 'i-new', sourceRef: 'A0', acceptance: '新增交付项', disposition: 'in-scope' }] }))
     const q2 = (await ensureDeliveryPendingQuestion({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
     assert.equal(q2.kind, 'delivery-reassessment')
     const before = JSON.stringify(readLedger(ctx))
     const beforeFile = readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8')
-    const r = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '不拆', masterSubmitter: c.submitter }))
+    const r = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '不拆', masterSubmitter: c.submitter }))
     assert.equal(r.blocked, true, '复评问题回答「不拆」不得形成裁决'); assert.equal(r.reason, 'decision_kind_mismatch')
     assert.equal(JSON.stringify(readLedger(ctx)), before, '跨类型回答零改写（mode/baseline/revision/handoff/reassessment/pendingQuestion 原样）')
     const Lnow = readLedger(ctx)
@@ -214,7 +224,7 @@ test('R3-3. P0-2 裁决类型与状态一致性：复评问题回答「不拆」
     // 合法拒修：保留旧批准基线、旧交付状态与已完成证据；清问题；新增项留 pendingRequests
     const revisionsBefore = Lnow.revisions.length
     const handoffBefore = JSON.stringify(Lnow.handoff)
-    const rj = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '拒绝修订', masterSubmitter: c.submitter }))
+    const rj = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '拒绝修订', masterSubmitter: c.submitter }))
     assert.equal(rj.blocked, false); assert.equal(rj.decisionKind, 'reject_revision')
     const L = readLedger(ctx)
     assert.equal(L.reassessment.status, 'rejected'); assert.equal(L.pendingQuestion, null); assert.equal(L.activeDraft, null)
@@ -245,7 +255,7 @@ test('R3-3. P0-2 裁决类型与状态一致性：复评问题回答「不拆」
 async function pendingWithR2(ctx, d) {
   writeProposal(ctx, proposal())
   const q1 = (await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
-  const a1 = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认拆分', moduleUrl: absent(d) }))
+  const a1 = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认拆分', moduleUrl: absent(d) }))
   assert.equal(a1.blocked, false); assert.equal(readLedger(ctx).handoff.status, 'pending_c_apply')
   writeProposal(ctx, proposal({ items: [...proposal().items, { id: 'i-new', sourceRef: 'A0', acceptance: '新增交付项', disposition: 'in-scope' }] }))
   const q2 = (await ensureDeliveryPendingQuestion({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
@@ -268,7 +278,7 @@ for (const st of ['not_found', 'pending_no_receipt', 'pending_with_receipt', 'ac
       assert.equal(vBefore.ok, false, '恢复/确认前阶段不得收口')
       assert.ok(vBefore.errors.some((e) => e.startsWith('delivery_question_pending')))
       // 回答消费 r2 token（生产路径）
-      const a1 = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
+      const a1 = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
       if (st === 'active') {
         assert.equal(a1.blocked, false, '旧批准已 active → 恢复后直接确认 r2'); assert.equal(a1.decisionKind, 'approve')
         const L = readLedger(ctx)
@@ -290,7 +300,7 @@ for (const st of ['not_found', 'pending_no_receipt', 'pending_with_receipt', 'ac
         assert.equal(sv.errors.some((e) => /delivery_handoff_payload_mismatch|delivery_state_inconsistent/.test(e)), false, `合法恢复现场不误报载荷失配：${JSON.stringify(sv.errors)}`)
         // C 侧旧 r1 升为 active 后再确认 r2 → 成功
         c.state.active = { ...c.state.pending }; c.state.pending = null
-        const a2 = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
+        const a2 = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
         assert.equal(a2.blocked, false, '旧版 active 后确认 r2 成功'); assert.equal(a2.decisionKind, 'approve')
         const L2 = readLedger(ctx)
         assert.equal(L2.baseline.revision, 2); assert.equal(L2.handoff.revision, 2); assert.equal(L2.handoff.status, 'submitted_to_master')
@@ -317,7 +327,7 @@ test('R3-5. P1 旧批准恢复严格核验：篡改旧证据/旧载荷/旧版本
       if (v === 'manifest_digest') writeFileSync(join(ctx.changeDir, 'delivery-boundary.json'), JSON.stringify({ ...L, handoff: { ...L.handoff, pendingManifest: { ...L.handoff.pendingManifest, children: L.handoff.pendingManifest.children.map((ch) => ch.id === 'c-kernel' ? { ...ch, dir: '2026-12-14-tampered' } : ch) } } }))
       if (v === 'evidence_missing') writeFileSync(join(ctx.changeDir, 'delivery-boundary.json'), JSON.stringify({ ...L, handoff: { ...L.handoff, pendingApproval: null }, decisions: L.decisions.filter((x) => x.outcome !== 'approved') }))
       const beforeLedger = readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8')
-      const r = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
+      const r = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
       assert.equal(r.blocked, true, `[${v}] 旧批准核验失败 → 不批准 r2`); assert.equal(r.decisionKind, 'approve')
       assert.equal(c.state.calls.length, 0, `[${v}] 失配在本地核验拦截，零调 C`)
       assert.equal(readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8'), beforeLedger, `[${v}] 账本原样（r2 草案/问题保留）`)
@@ -333,10 +343,10 @@ test('R3-6. 重复回答与旧回答重放：旧 r1 token 重放到 r2 问题被
     writeProposal(ctx, proposal())
     const q1 = (await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
     const tok1 = deliveryControlledOptions(q1)[0]
-    const a1 = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok1, masterSubmitter: c.submitter }))
+    const a1 = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok1, masterSubmitter: c.submitter }))
     assert.equal(a1.blocked, false); const submits1 = c.state.calls.filter((x) => x[0] === 'submit').length
     // 批准后同 token 重放：pendingQuestion 已清，不重复消费/提交
-    const replay = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok1, masterSubmitter: c.submitter }))
+    const replay = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok1, masterSubmitter: c.submitter }))
     assert.equal(replay, null, '批准后重放旧回答不重复拦截/提交')
     assert.equal(c.state.calls.filter((x) => x[0] === 'submit').length, submits1, '零重复 submit')
     // 承诺级变动挂 r2；旧 r1 token 重放到 r2 问题 → 不构成裁决（问题/账本不变）
@@ -344,21 +354,21 @@ test('R3-6. 重复回答与旧回答重放：旧 r1 token 重放到 r2 问题被
     const q2 = (await ensureDeliveryPendingQuestion({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
     assert.equal(q2.kind, 'delivery-reassessment'); assert.notEqual(q2.questionId, q1.questionId)
     const before = JSON.stringify(readLedger(ctx))
-    const r = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok1, masterSubmitter: c.submitter }))
+    const r = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok1, masterSubmitter: c.submitter }))
     assert.equal(r.blocked, true, '旧版本 token 重放不得批准新修订'); assert.equal(r.decisionKind, 'revise')
     assert.equal(JSON.stringify(readLedger(ctx)), before, '旧 token 重放零改写'); assert.equal(c.state.calls.filter((x) => x[0] === 'submit').length, submits1, '零 C submit')
     // 旧版 r1 仍为 C pending：新 r2 token 不提交（old_revision_pending_activation），问题/草案原样
     const tok2 = deliveryControlledOptions(q2)[0]
     const beforePend = JSON.stringify(readLedger(ctx))
-    const rPend = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok2, masterSubmitter: c.submitter }))
+    const rPend = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok2, masterSubmitter: c.submitter }))
     assert.equal(rPend.blocked, true, '已交接旧版仍 pending → 新修订不提交'); assert.equal(rPend.reason, 'old_revision_pending_activation')
     assert.equal(JSON.stringify(readLedger(ctx)), beforePend, '账本原样（未写 r2 批准证据/问题保留）')
     assert.equal(c.state.calls.filter((x) => x[0] === 'submit').length, submits1, '零 r2 submit')
     // 旧版 r1 升 active 后再答 r2 → 成功；r2 重放零重复 submit
     c.state.active = { ...c.state.pending }; c.state.pending = null
-    const a2 = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok2, masterSubmitter: c.submitter }))
+    const a2 = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok2, masterSubmitter: c.submitter }))
     assert.equal(a2.blocked, false); const submits2 = c.state.calls.filter((x) => x[0] === 'submit').length
-    const replay2 = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok2, masterSubmitter: c.submitter }))
+    const replay2 = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: tok2, masterSubmitter: c.submitter }))
     assert.equal(replay2, null); assert.equal(c.state.calls.filter((x) => x[0] === 'submit').length, submits2, 'r2 重放零重复 submit')
   } finally { rm(d) }
   // 拒拆重复回答零副作用
@@ -366,10 +376,10 @@ test('R3-6. 重复回答与旧回答重放：旧 r1 token 重放到 r2 问题被
   try {
     writeProposal(ctx2, proposal())
     await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd })
-    const r1 = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd, answer: '不拆' }))
+    const r1 = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd, answer: '不拆' }))
     assert.equal(r1.blocked, false); assert.equal(r1.decisionKind, 'reject_split')
     const led = JSON.stringify(readLedger(ctx2))
-    const r2 = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd, answer: '不拆' }))
+    const r2 = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.changeId, specBase: ctx2.specBase, cwd: ctx2.cwd, answer: '不拆' }))
     assert.equal(r2, null, '拒拆后重复回答不重复落账')
     assert.equal(JSON.stringify(readLedger(ctx2)), led, '账本不变')
   } finally { rm(d2) }
@@ -382,19 +392,19 @@ test('R3-7. 拒修后 rejectedDraft 跨入口同源：ensure/check/validator/gat
     try {
       writeProposal(ctx, proposal())
       const q1 = (await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
-      const a1 = await silence(async () => consumeDeliveryAnswer({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认拆分', masterSubmitter: c.submitter }))
+      const a1 = await silence(async () => consumeWithTty({ stageName: 'brainstorm', stepName: 's', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认拆分', masterSubmitter: c.submitter }))
       assert.equal(a1.blocked, false)
       writeProposal(ctx, proposal({ items: [...proposal().items, { id: 'i-new', sourceRef: 'A0', acceptance: '新增', disposition: 'in-scope' }] }))
       const q2 = (await ensureDeliveryPendingQuestion({ stageName: 'plan', stepName: 'P2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })).question
       assert.equal(q2.kind, 'delivery-reassessment')
-      const rj = await silence(async () => consumeDeliveryAnswer({ stageName: 'plan', stepName: 'P2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '拒绝修订', masterSubmitter: c.submitter }))
+      const rj = await silence(async () => consumeWithTty({ stageName: 'plan', stepName: 'P2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '拒绝修订', masterSubmitter: c.submitter }))
       assert.equal(rj.blocked, false); assert.equal(rj.decisionKind, 'reject_revision')
       const v = validateDeliveryBoundarySync(d, ctx.changeId, { specRoot: ctx.specBase, stageName: 'plan' })
       assert.equal(v.ok, true, `拒修后 validator 放行：${JSON.stringify(v.errors)}`)
       const again = await ensureDeliveryPendingQuestion({ stageName: 'plan', stepName: '审查计划确认', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd })
       assert.equal(again.question, null, '同一被拒草案不重复挂起复评问题')
       assert.equal(await checkBrainstormDeliveryUnresolved({ changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd }), null, 'brainstorm 收口守卫同样放行被拒草案')
-      const normal = await silence(async () => consumeDeliveryAnswer({ stageName: 'plan', stepName: '审查计划确认', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认', masterSubmitter: c.submitter }))
+      const normal = await silence(async () => consumeWithTty({ stageName: 'plan', stepName: '审查计划确认', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '确认', masterSubmitter: c.submitter }))
       assert.equal(normal, null, '正常回答不被重复问题拦截')
       const g = await silence(async () => runBoundaryStageGate(gateArgs(ctx, fakePm(), { masterSubmitter: c.submitter }, 'plan')))
       assert.equal(g, null, '阶段门放行')
@@ -409,7 +419,7 @@ test('R3-7. 拒修后 rejectedDraft 跨入口同源：ensure/check/validator/gat
     const d = mk(); const ctx = ctxFor(d); const c = fakeMaster()
     try {
       const { q1 } = await pendingWithR2(ctx, d)
-      const rj = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '拒绝修订', masterSubmitter: c.submitter }))
+      const rj = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: '拒绝修订', masterSubmitter: c.submitter }))
       assert.equal(rj.blocked, false); assert.equal(rj.decisionKind, 'reject_revision')
       const L = readLedger(ctx)
       assert.equal(L.reassessment.status, 'rejected'); assert.equal(L.pendingQuestion, null); assert.equal(L.handoff.status, 'pending_c_apply'); assert.equal(L.baseline.revision, 1)
@@ -440,7 +450,7 @@ test('R3-8. 旧批准证据 parentId 严格核验：缺失/他变更在迁移、
     writeFileSync(join(ctx.changeDir, 'delivery-boundary.json'), JSON.stringify(stripped))
     const before = readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8')
     // 回答消费 r2：旧批准恢复先于确认，parentId 缺失本地拒绝零 C
-    const r = await silence(async () => consumeDeliveryAnswer({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
+    const r = await silence(async () => consumeWithTty({ stageName: 'execute', stepName: 'W2', changeName: ctx.changeId, specBase: ctx.specBase, cwd: ctx.cwd, answer: r2Token, masterSubmitter: c.submitter }))
     assert.equal(r.blocked, true); assert.equal(c.state.calls.length, 0, '回答消费本地拒绝零调 C')
     assert.equal(readFileSync(join(ctx.changeDir, 'delivery-boundary.json'), 'utf8'), before, '账本原样')
     // 直调迁移/对账同样拒绝零 C

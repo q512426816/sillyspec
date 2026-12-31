@@ -562,6 +562,8 @@ export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [
     risk_recheck: { ...(cur.risk_recheck || {}), status: 'escalated', mode: 'micro', at, escalate_reasons: escalateReasons },
     updatedAt: at,
   }
+  // 2026-12-29 D-017@v1/D-018：升档后整体失效旧审批证据，不得残留 trusted/approval 造成自相矛盾
+  for (const k of ['spec_approved_at', 'spec_approved_by', 'spec_approved_channel', 'spec_approved_trusted', 'spec_attested_by', 'approval', 'approval_nonces']) delete next[k]
   writeAtomicSync(join(changeDir, FLOW_STATE_FILE), yaml.dump(next, { lineWidth: 120 }) + '\n')
   try {
     const { redraftMissingArtifacts, DESIGN_QUESTIONS } = await import('./flow-draft.js')

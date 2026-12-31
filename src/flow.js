@@ -231,14 +231,24 @@ export function approveChannelOf(st) {
 }
 
 /**
- * 统一审批有效性判定：未被显式重新授权覆盖的拒绝优先于历史 autopilot。
- * 显式覆盖 = flow approve 带通道写入 spec_rejected_superseded_at；历史 autopilot 不能覆盖拒绝。
+ * 统一审批有效性判定（2026-12-29 D-017@v1）：
+ * - 未升档 Micro 免规格审批（mode: micro，不写 spec_approved/approval）。
+ * - 升档（escalated_from_micro）后按普通轻量 v3：必须 spec_approved=true 且显式 user-confirmed/user-instruction 通道；
+ *   无 flag unattested / agent-self 不算有效（cmdFlowApprove 拒绝写入）。
+ * - 非 micro 旧规则不变：拒绝优先、autopilot 豁免、spec_approved=true。
  */
 function specApprovalValid(st) {
   const s = st || {}
+  if (s.mode === 'micro' && !s.escalated_from_micro) return true
   if (s.spec_rejected === true && !s.spec_rejected_superseded_at) return false
   if (s.autopilot === true) return true
-  return s.spec_approved === true
+  if (s.spec_approved !== true) return false
+  if (s.escalated_from_micro) {
+    const ch = s.spec_approved_channel
+    const trusted = ch === 'user-confirmed' || s.approval?.channel === 'user-instruction'
+    if (!trusted) return false
+  }
+  return true
 }
 
 /** flow 侧 local.yaml 定位单一源：与 `config cat`（src/config-cat.js resolveLocalYaml）同候选链
@@ -1342,7 +1352,7 @@ async function flowBoundaryGateCheck({ changeDir, change, cwd = null, specBase =
     const idIssue = flowBoundaryIdentityIssue({ changeDir, cwd, specBase })
     if (idIssue) return { violations: [`project_identity_mismatch：${idIssue}——历史账本不得充当当前运行环境身份证明，请在原项目目录操作或人工核实账本/提案归属`], advisories: [] }
     const r = flowBoundaryStructureCheck({ changeDir, change, inspect })
-    if (inspect.splitState) r.violations.push(`交付边界拆分态（${inspect.describe}）：轻量道不承载拆分审批——须经完整 brainstorm 的 CLI 专属确认/拒拆，或由用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+    if (inspect.splitState) r.violations.push(`交付边界拆分态（${inspect.describe}）：轻量道不承载拆分审批——须经完整 brainstorm 的 CLI 专属确认/拒拆，或由用户显式决定转厚：sillyspec run brainstorm --change ${change} --upgrade-thick`)
     if (inspect.pending) r.violations.push(`交付边界待确认/复评未裁决（pendingQuestion=${inspect.ledger?.pendingQuestion?.questionId ?? '无'}，reassessment=${inspect.ledger?.reassessment?.status ?? 'none'}）——轻量道不消费拆分/修订确认，回完整道受控裁决或 --upgrade-thick`)
     if (inspect.state === 'triage') r.advisories.push('交付取舍（deferred/cancelled）随 flow approve 批准记入 delivery-boundary.json（single-change-with-triage）')
     // 轻量道 MASTER 备选输出（D-011@v1 / D-002@v1）：证据块 masterAlternative.viable === true 时把备选块并入 triage advisory
@@ -1393,7 +1403,22 @@ async function recordThinLaneBoundaryOnApprove({ changeDir, specBase, change, ap
   })
 }
 
-export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], authorized = null, routeBasis = null, routeBy = null }) {
+/**
+ * 2026-12-29 D-017@v1/D-018@v1：禁止删除变更后同名重建规避升档/流程治理。
+ * flow start 前检查 DB 同名 status=deleted 行；命中则拒绝（不自动复活/不覆盖）。
+ */
+function rejectDeletedChangeReuse(pm, cwd, change) {
+  try {
+    const row = pm._ensureDB(cwd).getDb().prepare('SELECT status FROM changes WHERE name = ?').get(change)
+    if (row && row.status === 'deleted') {
+      console.error(`❌ 变更 ${change} 已被删除（status=deleted）——禁止同名重建绕过升档/流程治理`)
+      console.error('   请使用新的变更名；如属误删，请人工核实数据后再恢复，禁止 Agent 手工改库清理变更记录。')
+      process.exit(2)
+    }
+  } catch { /* DB 不可读 fail-open：后续 initChange 自会有既有报错路径 */ }
+}
+
+export async function cmdFlowStart({ change, input, title: titleFlag = null, thick = false, withTasks = false, reviewForce = null, autopilot = false, prestageAck = false, turbo = false, cwd, specBase, runtimeRootOpt = null, json = false, docProtocol: docProtocolFlag = null, micro = false, scope = null, approach = null, risk = null, checks = [], verifyCmds = [], replaceVerify = false, authorized = null, routeBasis = null, routeBy = null }) {
   // 前置检查聚合（2026-12-30-init-and-spec-experience-p1-3 FR-03）：local.yaml / 参数 / 配置
   // 类阻断先一次收集全列（保留各条原文案），全通过才进分支与落盘——任何阻断零副作用。
   // 原 local.yaml 缺席 fail-fast（R22 实证）语义不变：恢复/adopt 变更目录已存在时豁免该门。
@@ -1405,7 +1430,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 智能选道（2026-12-25-intelligent-change-routing D-001/D-008@v1）：local.yaml routing 开关 +
   // 路由留痕。auto（缺省）= 授权 Agent 在满足条件时自动选 Micro；manual = 回退仅用户显式授权。
   // auto 路径不写审批通道（不写 --authorized/spec_approved），spec 批准仍走既有 --authorized 或
-  // flow approve 单击确认；authorization 三值不得由 input 关键词正则推导。
+  // Micro 免规格审批直接实施（D-017@v1）；authorization 三值不得由 input 关键词正则推导。
   const _microAuthorized = typeof authorized === 'string' && authorized.trim().length > 0
   const _routeBasisText = typeof routeBasis === 'string' && routeBasis.trim() ? routeBasis.trim().slice(0, 500) : null
   const _baseBlockers = collectFlowStartBlockers({
@@ -1425,22 +1450,84 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   }
   if (_baseBlockers.length === 0) {
   if (_microAuthorized) {
+    // P0 审批真实性（2026-12-29-minimum-sufficient-routing D-012@v1）：--micro --authorized 的
+    // 引文必须真的含 micro 流程授权信号；禁止拿任务原话（如「帮我修一下」）冒充用户流程授权
+    // 走零点击自批。非 micro 的 --authorized 不做 micro 词表校验（避免误伤 thin/full 原话）。
+    if (micro) {
+      try {
+        const { hasMicroSignal } = await import('./instruction-freshness.js')
+        if (!hasMicroSignal(authorized)) {
+          console.error('❌ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——不能用任务原话冒充用户流程授权；自动选道请改用 --route-basis "<判定依据>"（Micro 免规格审批，直接实施，无需 flow approve）')
+          process.exit(2)
+        }
+      } catch { /* import 异常不阻断（极罕见）；正常路径已硬拦 */ }
+    }
+  }
+  if (routeBy === 'user') {
+    // 声明通道回显（R-06 缓解）：--route-by user 由 agent 声明「用户原话指定了流程」，与用户原话授权通道可审计区分
+    console.error('🧭 声明通道：确认用户原话含流程指定（--route-by user → decided_by: user / authorization: user-declared）')
+  } else if (!micro && !thick && !_microAuthorized) {
+    // D-025@v1 显式流程指定归因 fail-closed（task-35）：用户原话显式指定流程而 agent 未走结构化归因通道时，
+    // 首写者胜会把用户指定记录成 auto-default（归因失真）——routing 落盘前拒绝立项，零写入。
     try {
-      const { hasMicroSignal } = await import('./instruction-freshness.js')
-      if (!hasMicroSignal(authorized)) {
-        console.warn('⚠️ --authorized 引文未含 micro 授权信号（极简变更 / 走 micro / 不用写三件文档）——请确认用户原话确实授权极简变更；自动选道请改用 --route-basis "<判定依据>"（不带 --authorized，随后 flow approve 单击确认）')
+      const { flowDeclarationHint } = await import('./instruction-freshness.js')
+      const _decline = flowDeclarationHint(input, { routeBy, micro, authorized, thick })
+      if (_decline) {
+        console.error(_decline)
+        process.exit(2)
       }
-    } catch { /* 提示面不阻断 */ }
+    } catch { /* 提示面缺失不阻断立项 */ }
+  }
+  // D-025@v2 契约维度自判（task-34）：auto 选 micro 的 --route-basis 必须显式作答契约维度——
+  // 「需求明确」与「变更风险低」是两个独立维度（cov9 实证：数值明确被误当低风险）。
+  // 需求明确只说明不需要头脑风暴，能否走 micro 还要看是否改变外部可观察行为/契约。
+  // 已带 basis 即须含契约作答（含糊/自认契约变化 → 拒绝）；basis 缺失维持弱提示 + route-hindsight 事后统计兜底。
+  if (micro && !_microAuthorized && _routeBasisText) {
+    try {
+      const { contractBasisCheck } = await import('./instruction-freshness.js')
+      const _cb = contractBasisCheck(_routeBasisText)
+      if (!_cb.ok) {
+        if (_cb.missing === 'basis_absent') {
+          console.error('❌ 智能选道自动选择 --micro 未带 --route-basis——判定依据必须可审计（routing 首写者胜不可补写）。请重跑并携带逐项判定依据：--route-basis "意图明确：…；范围局部：…；无方案取舍：…；契约评估：无契约变化 <依据>"')
+        } else if (_cb.missing === 'declares_contract_change') {
+          console.error('❌ --route-basis 自认存在契约变化（外部可观察行为/接口变化）仍选 micro 自相矛盾——契约变化属「需规格约束的行为变化」，请改走普通轻量：flow start（不带 --micro）')
+        } else {
+          console.error('❌ --route-basis 缺契约维度作答——「需求明确」与「变更风险低」是两个独立维度：数值/参数明确只说明无需讨论数值，不排除外部可观察行为变化（分页默认值/上限/错误响应语义等）。请重跑补契约评估段：…；契约评估：无契约变化 <依据>；若有契约变化请改走普通轻量（flow start 不带 --micro）')
+        }
+        process.exit(2)
+      }
+    } catch { /* 校验面缺失不阻断立项 */ }
   }
   if (cfg.routingMode === 'manual') {
-    console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——Micro 仍要求用户显式授权（--authorized / flow approve），用户显式指定流程优先')
+    console.log('🧭 智能选道：已关闭（local.yaml routing: manual）——仅用户显式指定 Micro（--authorized / 用户原话）时自动选道，用户显式指定流程优先；Micro 仍免规格审批')
     if (micro && !_microAuthorized) {
-      console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权（--authorized "<用户原话摘要>" 或经 flow approve 由用户单击确认）——本次不阻断')
+      // 2026-12-30 D-023@v1（P1，cov8 实证）：manual 仓 --micro 无用户显式授权 = 智能选道关闭失效
+      // （警告不阻断且头部告警会被客户端截断）——fail-closed：新立项 exit 2 零写入；存量变更重入
+      //（目录已在：升档/恢复/收编路径）不拦，避免把恢复面锁死。
+      if (!existsSync(join(specBase, 'changes', change))) {
+        console.error('❌ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权——拒绝立项（零写入）：')
+        console.error('   ① 用户原话显式要求 micro → sillyspec flow start --micro --change <名> --authorized "<用户原话摘要>" --input "<...>"')
+        console.error('   ② 用户未指定 → 按最小充分阶梯走标准轻量变更：sillyspec flow start --change <名> --input "<...>"（需方案探索先 run brainstorm --change <名>）')
+        console.error('   ③ 确要恢复智能选道：删除 .sillyspec/local.yaml 的 routing: manual 行（仅用户显式操作）')
+        process.exit(2)
+      }
+      console.warn('⚠️ 本仓已关闭智能选道（local.yaml routing: manual）：--micro 需用户显式授权——本命令为存量变更重入（不拦），新立项将被拒绝')
     }
   } else {
-    console.log('🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual')
+    const _residentLine = '🧭 智能选道：默认开启（local.yaml routing: auto）——满足条件的小改动可直接 --micro --route-basis "<判定依据>"；用户显式指定流程优先；关闭写 routing: manual'
+    // 弱提示（2026-12-29-minimum-sufficient-routing D-001@v1）：thin/thick 自动选且无 basis 时
+    // 与既有常驻行同通道（stdout console.log）合并为一行——既有信息逐字保留、不新增行、不阻断
+    const _needBasisHint = !micro && !_routeBasisText && !(_microAuthorized || routeBy === 'user')
+    if (_needBasisHint) {
+      console.log(_residentLine + '——未记录选道依据：满足 micro 准入的话本变更宜优先 --micro；下一变更可带 --route-basis（本次已写 routing 块，首写者胜不可补写）')
+    } else {
+      console.log(_residentLine)
+    }
     if (micro && !_microAuthorized && !_routeBasisText) {
       console.warn('⚠️ 智能选道自动选择 --micro 未带 --route-basis——本次不阻断；协议要求自动选道带 --route-basis "<判定依据>" 记录选道依据（依据与授权来源须可审计）')
+    }
+    if (routeBy === 'user' && !_routeBasisText) {
+      console.warn('⚠️ --route-by user 未带 --route-basis——建议 --route-basis "<用户原话摘要>" 让归因可审计（routing 首写者胜，本次落盘不可补写）')
     }
   }
   // 指引新鲜度提示已迁至全局命令入口（src/index.js main，2026-12-24-instruction-capability-sync D-012@v1）——
@@ -1459,18 +1546,29 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   const { ProgressManager } = await import('./progress.js')
   const pm = new ProgressManager({ specDir: specBase })
   const runtimeRoot = resolveRuntimeRoot(runtimeRootOpt ? { runtimeRoot: runtimeRootOpt } : {}, specBase)
-  // 智能选道路由留痕（D-003/D-005/D-008@v1）：仅 --micro 或带 --route-basis/--route-by 时写；
-  // 首写者胜（重入不覆盖）；authorization 三值 auto-default / user-declared / user-instruction
-  // 严格区分——auto 路径不写审批通道（approval/spec_approved 仍只由 --authorized 路径写）。
+  // 智能选道路由留痕（2026-12-29-minimum-sufficient-routing：全模式 always 写——plain thin 也留痕；
+  // 首写者胜（重入不覆盖）；resume 路径早退不补写（旧协议豁免不破）；
+  // authorization 三值 auto-default / user-declared / user-instruction 严格区分——auto 路径不写审批
+  // 通道（approval/spec_approved 仍只由 --authorized 路径写）；selected 记立项档位，升档不改写。
+  const _routingSelected = micro ? 'micro' : (thick ? 'thick' : 'thin')
   const _existingRouting = (() => { try { return (readFlowState(changeDir) || {}).routing || null } catch { return null } })()
-  const _routingRecord = (!_existingRouting && (micro || _routeBasisText || routeBy))
+  const _routingRecord = !_existingRouting
     ? {
         decided_by: (_microAuthorized || routeBy === 'user') ? 'user' : 'auto',
+        selected: _routingSelected,
         basis: _routeBasisText,
         authorization: _microAuthorized ? 'user-instruction' : (routeBy === 'user' ? 'user-declared' : 'auto-default'),
         recorded_at: new Date().toISOString(),
       }
     : null
+
+  // 事后信号一次性提醒（2026-12-29-minimum-sufficient-routing task-03 / D-003@v2）：thin-but-micro-shaped
+  // 标记 → stderr 一行提醒，exit 0 不阻断（MUST NOT exit 2）。挂载在 resume 早退分支之前（fresh 与 resume 共用）。
+  try {
+    const { consumeRoutingHindsightReminder } = await import('./route-hindsight.js')
+    const _rRemind = consumeRoutingHindsightReminder({ specBase })
+    if (_rRemind) console.warn(_rRemind)
+  } catch { /* 提醒 best-effort 不阻断 */ }
 
   let proceedFreshEmptyDir = false
   let _flowOwn = null
@@ -1531,7 +1629,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           const _bb = await flowBoundaryInspect({ changeDir })
           if (_bb.splitState || _bb.pending) {
             console.error(`❌ 头脑风暴产物含交付拆分态/待确认问题（${_bb.describe}）——轻量道不承载拆分审批，拒绝收编为单变更：`)
-            console.error(`   出路：① 回完整流程（sillyspec run brainstorm --change ${change}）经 CLI 专属确认（approve token / 「不拆」/「拒绝修订」）后，拆分态按完整四阶段走、拒拆态再 flow start 收编；② 确需转厚由用户显式决定：sillyspec flow start --change ${change} --upgrade-thick。`)
+            console.error(`   出路：① 回完整流程（sillyspec run brainstorm --change ${change}）经 CLI 专属确认（approve token / 「不拆」/「拒绝修订」）后，拆分态按完整四阶段走、拒拆态再 flow start 收编；② 确需转厚由用户显式决定：sillyspec run brainstorm --change ${change} --upgrade-thick。`)
             process.exit(2)
           }
         }
@@ -1551,16 +1649,41 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         } catch { /* 消费 best-effort */ }
         const head = gitQuiet(cwd, ['rev-parse', 'HEAD'])
         const baseline = typeof head === 'string' && head.trim() ? head.trim() : null
+        // task-04（2026-12-29-minimum-sufficient-routing D-001@v1）：adopt --micro 收编——从 brainstorm 产物合成
+        // micro_anchor；四件套不删不覆盖（后续 redraftMissingArtifacts 以 ledger schemaVersion 4 恒 no-op 保护）。
+        const _adoptMicroAnchor = micro ? await buildAdoptMicroAnchor({ changeDir, change, input, title: titleFlag }) : null
         writeFlowState(changeDir, { tier: 'thin', born_face: 'thin', adopted_from: _isMasterSkeleton ? 'master-skeleton' : 'brainstorm', review_force: reviewForce, baseline_commit: baseline, substeps: {},
           // 极速模式留痕（2026-10-14-thin-turbo-mode D-005）：--turbo 用户显式触发声明性落盘；
           // flow done 读态以 turbo && tier!=='thick' 判定（D-007 升厚即失效）
-          ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}) })
+          ...(turbo ? { turbo: true, turbo_since: new Date().toISOString() } : {}),
+          ...(micro ? { mode: 'micro', micro_anchor: _adoptMicroAnchor } : {}),
+          ...(_routingRecord ? { routing: _routingRecord } : {}) })
+        if (micro) {
+          try {
+            const { draftMicroTasks, buildMicroSpecBaseline } = await import('./flow-micro.js')
+            const _tasksPath = join(changeDir, 'tasks.md')
+            if (!existsSync(_tasksPath)) {
+              writeAtomicSync(_tasksPath, draftMicroTasks({ change, anchor: _adoptMicroAnchor }))
+              console.log('📌 收编补生成 micro 唯一工作文档：tasks.md（brainstorm 未产）')
+            }
+            const _led = alignAdoptMicroLedger({ runtimeRoot, change, anchor: _adoptMicroAnchor })
+            if (_led.written) console.log(`🧾 收编 ledger 对齐：draft-ledger schemaVersion 4 + mode: micro${_led.preserved ? '（既有条目保留）' : ''}`)
+            const _tasksMdNow = readFileSync(_tasksPath, 'utf8')
+            const _by = process.env.SILLYSPEC_SESSION_ID || 'flow'
+            const _mpatch = { spec_baseline: buildMicroSpecBaseline({ tasksMd: _tasksMdNow, microAnchor: _adoptMicroAnchor, by: _by, source: 'adopt' }) }
+            writeFlowState(changeDir, _mpatch)
+          } catch (e) {
+            console.warn(`⚠️ 收编 micro 初始化失败（best-effort）: ${(e && e.message) || e}`)
+          }
+        }
         try {
           const { redraftMissingArtifacts, ensureBindingSlots } = await import('./flow-draft.js')
           const r = redraftMissingArtifacts({ changeDir, change, input: null, runtimeRoot })
           if (r.drafted.length > 0) console.log(`📌 收编补生成缺失机器稿：${r.drafted.join('、')}（brainstorm 未产的工件机器补齐，criteria 从 proposal 成功标准回提；已存在文件未动）`)
-          const b = ensureBindingSlots({ changeDir })
-          if (b.appended) console.log(`📌 收编追加验证方式槽 ${b.slots} 枚（brainstorm requirements 无验证方式面——动码前作答，flow done 校验）`)
+          if (!micro) {
+            const b = ensureBindingSlots({ changeDir })
+            if (b.appended) console.log(`📌 收编追加验证方式槽 ${b.slots} 枚（brainstorm requirements 无验证方式面——动码前作答，flow done 校验）`)
+          }
         } catch (e) { console.warn(`⚠️ 收编补件失败（best-effort）: ${(e && e.message) || e}`) }
         // route-hindsight 首版快照（收编时点=redraftMissingArtifacts 首次落盘后）：adopt 的
         // design 是头脑风暴产物、机器只补缺件——快照取收编时点内容，此后 agent 改写计入指标。
@@ -1591,6 +1714,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
             }
           }
           adoptTitle = adoptTitle || deriveTitleFromLinkedChange(specBase, change) || deriveShortChangeTitle(input) || change
+          rejectDeletedChangeReuse(pm, cwd, change)
           pm.initChange(cwd, change, { title: adoptTitle })
           const _arow = pm._ensureDB(cwd).getDb().prepare('SELECT title FROM changes WHERE name = ?').get(change)
           if (_arow && !_arow.title) pm.updateChangeMeta(cwd, change, { title: adoptTitle })
@@ -1610,7 +1734,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         // 运行时能力事实（2026-12-14-runtime-capability-facts FR-03）：独立采集，知识异常不吞事实
         const adoptCapFacts = await collectFlowCapabilityFacts({ cwd, specBase })
         console.log([
-          `🧲 头脑风暴产物已收编进轻量跑道: ${change}（adopted_from=${_isMasterSkeleton ? 'master-skeleton' : 'brainstorm'}，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
+          `🧲 头脑风暴产物已收编进${micro ? ' micro 极简' : '轻量'}跑道: ${change}（adopted_from=${_isMasterSkeleton ? 'master-skeleton' : 'brainstorm'}${micro ? '，mode=micro，四件套保留不删不覆盖' : ''}，baseline=${baseline ? baseline.slice(0, 10) : '（无 git 历史）'}）`,
           // 极速指引行（2026-10-14-thin-turbo-mode FR-01）：--turbo 在场才输出，缺省路径逐字不变
           ...(turbo ? [`⚡ 极速模式（用户显式触发）：只产 spec+代码，收口自动跳过实测与重仪式门（必留面照常）；本次收口不含测试客观核验`] : []),
           `══════════════════════════════════════`,
@@ -1621,17 +1745,27 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
           prototypePaths.length > 0
             ? `🖼️ 原型在场（${prototypePaths.length} 个 HTML）：实现前必看，界面/交互/流程按原型对齐；有出入以 design.md 承诺为准并在回复中说明。`
             : null,
-          `【你要做的】① spec 阶段先定稿任务面：把 tasks.md 改写为工作分解（每行=可独立完成并当场验证的一步：做什么+怎么验证；全 \`- [ ]\`——代码开动前工作队列先存在）；`,
-          `🛑 断点①（机器门）：spec 面（任务面+验证方式槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
-          `② 执行走任务循环：对 tasks.md 每个 pending 行——展示「Working on task N/M: <任务>」→ 做 → 测试绿后当场勾一格（\`- [ ]\`→\`- [x]\`：sillyspec task tick --change ${change} --task task-NN 或直接 Edit）→ 下一行；全勾后 flow done（收口硬门拒单拍多格勾选）。design/decisions 是本变更的承诺锚（flow done 豁免 design 四节槽，以其为准）。`,
-          `requirements 验证方式槽（收编追加）每条 FR 至少一行作答（低风险可统一写一行 \`统一：<验证方式>\`）；写码前作答（动码前，与任务面定稿同批）。`,
-          `✅ 任务面归你（工作分解契约）：tasks.md 是你的工作队列（机器种子可增删改，保持 \`- [ ] task-NN:\` 行形态）——CLI 以 checkbox 为进度状态机（task tick/flow status 实时读它），TodoWrite 类工具不替代；`,
-          `   勾选是收口证据面（逐格核提交 token/review.json）：做一件 → 勾一格（task tick 即时回显进度与下一任务）→ 继续下一条，勿攒一把勾；勾选修改与任务交付同一提交入库（pathspec 带上本变更 tasks.md——task tick 回显给现成命令）；`,
-          `   任务拟法：收口/推送/发布类动作不单列 task（协议自身承担，成功标准照写 requirements）；确需单列的，勾选前先有消息预埋 task-NN token 的交付提交（回执类证据写进提交消息）。`,
-          `   flow status --change ${change} 为自愿查看/恢复面（非协议必需，D-007 中间零必需交互；恢复时给下一任务指针与进度）。`,
-          `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的 tasks.md 勾选证据走侧车（勿 git add 被忽略路径）。`,
-          ``,
-          `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
+          ...(micro ? [
+            `【你要做的】micro 三步收口（无 spec 断点/无三断点/无独立评审——四件套保留不删不覆盖，按 micro 语义收口；验证通过自动翻格，task tick 对 micro 拒绝）：`,
+            `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
+            `   ② 提交交付（显式 pathspec，消息尾缀带 (${change})）——未声明范围时收口拦 dirty 缺口；`,
+            `   ③ 收口：sillyspec flow done --change ${change} --verify "<实际验证命令>"（--verify 可多次；或 --check <local.yaml checks 项名>）`,
+            `      · 规格审批：无需（Micro 免审批，直接实施）`,
+            `      · 交付范围可在收口时补充：--scope "路径,路径"（声明后范围外 dirty 自动 advisory 免签收）`,
+            `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的勾选证据走侧车（勿 git add 被忽略路径）。`,
+          ] : [
+            `【你要做的】① spec 阶段先定稿任务面：把 tasks.md 改写为工作分解（每行=可独立完成并当场验证的一步：做什么+怎么验证；全 \`- [ ]\`——代码开动前工作队列先存在）；`,
+            `🛑 断点①（机器门）：spec 面（任务面+验证方式槽）定稿后用 AskUserQuestion 把摘要与选项（批准开始实现/需要调整/否决）呈现给用户，不要用纯文字提问等回复 → 用户批准后 flow approve --change ${change}（或用户显式 --autopilot）——批准后才动码。${_isMasterSkeleton ? '纯骨架不豁免：design 四/五节须补齐，批准门照常。' : 'design 四节槽收编豁免（以 brainstorm design 为准）。'}`,
+            `② 执行走任务循环：对 tasks.md 每个 pending 行——展示「Working on task N/M: <任务>」→ 做 → 测试绿后当场勾一格（\`- [ ]\`→\`- [x]\`：sillyspec task tick --change ${change} --task task-NN 或直接 Edit）→ 下一行；全勾后 flow done（收口硬门拒单拍多格勾选）。design/decisions 是本变更的承诺锚（flow done 豁免 design 四节槽，以其为准）。`,
+            `requirements 验证方式槽（收编追加）每条 FR 至少一行作答（低风险可统一写一行 \`统一：<验证方式>\`）；写码前作答（动码前，与任务面定稿同批）。`,
+            `✅ 任务面归你（工作分解契约）：tasks.md 是你的工作队列（机器种子可增删改，保持 \`- [ ] task-NN:\` 行形态）——CLI 以 checkbox 为进度状态机（task tick/flow status 实时读它），TodoWrite 类工具不替代；`,
+            `   勾选是收口证据面（逐格核提交 token/review.json）：做一件 → 勾一格（task tick 即时回显进度与下一任务）→ 继续下一条，勿攒一把勾；勾选修改与任务交付同一提交入库（pathspec 带上本变更 tasks.md——task tick 回显给现成命令）；`,
+            `   任务拟法：收口/推送/发布类动作不单列 task（协议自身承担，成功标准照写 requirements）；确需单列的，勾选前先有消息预埋 task-NN token 的交付提交（回执类证据写进提交消息）。`,
+            `   flow status --change ${change} 为自愿查看/恢复面（非协议必需，D-007 中间零必需交互；恢复时给下一任务指针与进度）。`,
+            `⚠️ 交付纪律（按仓形态）：worktree 内未提交交付自动并入、无需提交；共享主仓三选一（--accept-dirty-gap / --freeze-dirty / 显式 pathspec 提交）；.sillyspec gitignore 仓的 tasks.md 勾选证据走侧车（勿 git add 被忽略路径）。`,
+            ``,
+            `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}`,
+          ]),
           ``,
           `材料路径清单（按需 Read）：`,
           ...materials.map((p) => `  - ${p}`),
@@ -1694,30 +1828,51 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // 裁决口径）；非 micro 变更回显去向（验证项是 done 时临时参数，不入声明面）。
     const _resumeVerify = (Array.isArray(verifyCmds) ? verifyCmds : []).filter((s) => typeof s === 'string' && s.trim())
     const _resumeChecks = (Array.isArray(checks) ? checks : []).filter((n) => typeof n === 'string' && n.trim())
+    // D-026@v1 官方验证纠错路径（task-36）：--replace-verify 整体替换 ad-hoc 验证项（验证命令写错时的留痕修正）——
+    // named 项目强制检查（local.yaml checks）不可删除（保留既有 named 并允许本次 --check 追加 named）；
+    // 替换与追加同走基线完整性守卫（不得洗白漂移）。仅 micro 重入态支持（立项态 --verify 直接入 anchor）。
+    const _rvActive = replaceVerify && st.mode === 'micro' && _resumeVerify.length > 0
     if (_resumeVerify.length > 0 || _resumeChecks.length > 0) {
       if (st.mode === 'micro') {
         try {
           const curAnchor = { ...((readFlowState(changeDir) || {}).micro_anchor || {}) }
           const prevChecks = Array.isArray(curAnchor.checks) ? curAnchor.checks : []
           const _chkCfgR = readChecksConfigFromLocal(specBase, cwd)
-          const nextChecks = [...prevChecks]
+          const nextChecks = []
           const _added = []
-          for (const name of _resumeChecks) {
-            if (prevChecks.some((c) => c && c.source === 'named' && c.name === name)) continue
-            const cfg = _chkCfgR[name]
-            const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
-            nextChecks.push({ name: String(name), source: 'named', command: cmd })
-            _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+          let replacedCount = 0
+          if (_rvActive) {
+            // 替换语义：named 全保留（既有+本次新增 named），ad-hoc 整体替换为本次 --verify
+            const keptNamed = [...prevChecks.filter((c) => c && c.source === 'named')]
+            replacedCount = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
+            for (const name of _resumeChecks) {
+              if (keptNamed.some((c) => c.name === name)) continue
+              const cfg = _chkCfgR[name]
+              const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
+              keptNamed.push({ name: String(name), source: 'named', command: cmd })
+              _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+            }
+            nextChecks.push(...keptNamed, ..._resumeVerify.map((cmd, i) => ({ name: `ad-hoc-${i + 1}`, source: 'ad-hoc', command: String(cmd) })))
+          } else {
+            nextChecks.push(...prevChecks)
+            for (const name of _resumeChecks) {
+              if (prevChecks.some((c) => c && c.source === 'named' && c.name === name)) continue
+              const cfg = _chkCfgR[name]
+              const cmd = typeof cfg === 'string' ? cfg : (cfg && typeof cfg.command === 'string' ? cfg.command : '')
+              nextChecks.push({ name: String(name), source: 'named', command: cmd })
+              _added.push(`--check ${name}${cmd ? '' : '（未解析到命令——done 时将阻断，请核对 local.yaml checks）'}`)
+            }
+            const _adhocBase = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
+            let _adhocI = 0
+            for (const cmd of _resumeVerify) {
+              if (prevChecks.some((c) => c && c.source === 'ad-hoc' && c.command === cmd)) continue
+              _adhocI++
+              nextChecks.push({ name: `ad-hoc-${_adhocBase + _adhocI}`, source: 'ad-hoc', command: String(cmd) })
+              _added.push(`--verify "${cmd}"`)
+            }
           }
-          const _adhocBase = prevChecks.filter((c) => c && c.source === 'ad-hoc').length
-          let _adhocI = 0
-          for (const cmd of _resumeVerify) {
-            if (prevChecks.some((c) => c && c.source === 'ad-hoc' && c.command === cmd)) continue
-            _adhocI++
-            nextChecks.push({ name: `ad-hoc-${_adhocBase + _adhocI}`, source: 'ad-hoc', command: String(cmd) })
-            _added.push(`--verify "${cmd}"`)
-          }
-          if (_added.length > 0) {
+          const _changed = _rvActive || _added.length > 0
+          if (_changed) {
             // 2026-12-24-micro-baseline-supplement-guard FR-01/FR-02：写入前先验旧基线完整性——
             // resume 通道与 done --scope 同源守卫（P0 实测：重入 --verify 曾重锚洗白漂移后 done 归档）
             const _gResume = await assertMicroBaselineIntactOrDie({ changeDir, st: readFlowState(changeDir) || st })
@@ -1725,7 +1880,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
               writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
               // 独立复核返修：resume 通道补缓存隔离（与 done 侧两通道动作一致——防重批后复用漂移期旧结果）
               try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（resume 补充前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
-              console.error(`❌ micro ${_gResume.reason}——已清空 spec_approved；补充验证项不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑`)
+              console.error(`❌ micro ${_gResume.reason}——已清空 spec_approved；${_rvActive ? '替换' : '补充'}验证项不得洗白漂移，零写入——运行 sillyspec flow start --change ${change} 重锚基线后重跑（Micro 免审批）`)
               process.exit(1)
             }
             const microAnchorNext = { ...curAnchor, checks: nextChecks }
@@ -1736,7 +1891,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
               micro_anchor: microAnchorNext,
               spec_baseline: buildMicroSpecBaseline({ tasksMd: _tasksNow, microAnchor: microAnchorNext, by: process.env.SILLYSPEC_SESSION_ID || 'flow', source: 'resume' }),
             })
-            console.log(`✅ 恢复简报已补验证项（micro_anchor.checks 新增 ${_added.length} 项）：${_added.join('、')}——flow done 时自动进统一验证计划，无需重新立项`)
+            console.log(_rvActive
+              ? `✅ 已替换 ad-hoc 验证项（作废 ${replacedCount} 项 → 新 ${_resumeVerify.length} 项；named 项目强制检查保留 ${nextChecks.filter((c) => c.source === 'named').length} 项）——旧验证证据随基线重锚失效，flow done 将重新实测：${_resumeVerify.join('；')}`
+              : `✅ 恢复简报已补验证项（micro_anchor.checks 新增 ${_added.length} 项）：${_added.join('、')}——flow done 时自动进统一验证计划，无需重新立项`)
           } else {
             console.log('ℹ️ --verify/--check 与既有声明一致（零新增）——flow done 时照常执行')
           }
@@ -1807,6 +1964,25 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
         filesOverride: [...new Set([...filterPreChangeUntracked(cwd, diffFace, birthTs), ...inputFace])],
       })
     } catch { /* 注入 best-effort */ }
+    // 2026-12-29 D-017@v1：Micro 免审批恢复——缺 baseline / 漂移时 flow start 重入显式重锚
+    //（不要求 flow approve；验证证据按五条件复核）。
+    if (st.mode === 'micro' && !st.escalated_from_micro) {
+      try {
+        const { buildMicroSpecBaseline } = await import('./flow-micro.js')
+        const _tasksPath = join(changeDir, 'tasks.md')
+        if (existsSync(_tasksPath)) {
+          const _tasksMd = readFileSync(_tasksPath, 'utf8')
+          const _expected = buildMicroSpecBaseline({ tasksMd: _tasksMd, microAnchor: st.micro_anchor || {}, by: process.env.SILLYSPEC_SESSION_ID || 'flow', source: 'resume-reanchor' })
+          const _cur = st.spec_baseline
+          if (!_cur || _cur.tasks_head_sha256 !== _expected.tasks_head_sha256 || _cur.anchor_sha256 !== _expected.anchor_sha256) {
+            writeFlowState(changeDir, { spec_baseline: _expected, spec_baseline_drift: false })
+            st.spec_baseline = _expected
+            st.spec_baseline_drift = false
+            console.log('🔁 Micro spec_baseline 已按当前 tasks.md/micro_anchor 重锚（免审批恢复路径；既有验证证据将按五条件复核）')
+          }
+        }
+      } catch (e) { console.warn(`⚠️ Micro 基线重锚失败（不阻断恢复简报）: ${(e && e.message) || e}`) }
+    }
     // 恢复简报标题（2026-10-06-resume-title）：getChangeTitle 单源只读（与 flow status 同族），
     // best-effort——读取失败按无标题渲染（与现状输出一致）
     let resumeTitle = null
@@ -1828,8 +2004,11 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   let _prestageMark = null
   if (!proceedFreshEmptyDir) {
     try {
-      const { readHindsightMark } = await import('./route-hindsight.js')
-      _prestageMark = readHindsightMark({ specBase })
+      // 2026-12-29-minimum-sufficient-routing task-03（D-003@v2）：仅 brainstorm 类标记走同意门；
+      // 纯 micro 类标记（thin-but-micro-shaped）不阻断——走一次性提醒通道（consumeRoutingHindsightReminder）。
+      const { readHindsightMark, hindsightMarkHasBrainstormReason } = await import('./route-hindsight.js')
+      const _pm = readHindsightMark({ specBase })
+      _prestageMark = _pm && hindsightMarkHasBrainstormReason(_pm) ? _pm : null
     } catch { /* 标记读取 fail-open */ }
   }
   let _criteriaCount = 0
@@ -1885,7 +2064,13 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       _criteria = extractSuccessCriteria(input) || []
     } catch { _criteria = [] }
     const _scopeRaw = typeof scope === 'string' ? scope.split(',').map((s) => s.trim()).filter(Boolean) : (Array.isArray(scope) ? scope : [])
-    const _scope = [...new Set([..._scopeRaw, ...extractInputPaths(input)])]
+    // 2026-12-29-minimum-sufficient-routing D-015@v1：显式 --scope 与 --input 自动候选分离——
+    // 自动候选仅保留当前工作树真实存在的路径（executed/skipped/failed、react/display-name、
+    // MarkdownText/pre 等技术术语/枚举样文本不再污染 scope）；显式声明原样保留。
+    const _autoScope = extractInputPaths(input).filter((p) => {
+      try { return existsSync(join(cwd, p)) } catch { return false }
+    })
+    const _scope = [...new Set([..._scopeRaw, ..._autoScope])]
     const _chkCfg = readChecksConfigFromLocal(specBase, cwd)
     const _namedChecks = (Array.isArray(checks) ? checks : []).filter(Boolean).map((name) => {
       const cfg = _chkCfg[name]
@@ -1903,6 +2088,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       checks: [..._namedChecks, ..._adHocChecks],
     }
   }
+  rejectDeletedChangeReuse(pm, cwd, change)
   pm.initChange(cwd, change, { title: changeTitle })
   console.log(`🏷️ 变更标题：${changeTitle}（面板显示用；建议 10-30 字、~20 字；重入 flow start --title 可改）`)
   try {
@@ -1985,7 +2171,6 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
   // 全件机器起草（R7 切片三 / FR-07：工件回填轮=0——治理工件 CLI 写，agent 只裁例外）。
   // 任务卡分岔（用户裁定#3）：默认 thin+直写零任务卡；--thick/--with-tasks 才生成任务卡。
   let drafted = []
-  let _microApproved = false
   if (micro) {
     try {
       const { draftMicroTasks, writeMicroDraftLedger, buildMicroSpecBaseline } = await import('./flow-micro.js')
@@ -1995,17 +2180,7 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
       drafted = ['tasks.md']
       const _by = process.env.SILLYSPEC_SESSION_ID || 'flow'
       const _baselineObj = buildMicroSpecBaseline({ tasksMd, microAnchor, by: _by, source: 'start' })
-      const _mpatch = { spec_baseline: _baselineObj }
-      if (typeof authorized === 'string' && authorized.trim()) {
-        const _at = new Date().toISOString()
-        _mpatch.spec_approved = true
-        _mpatch.spec_approved_at = _at
-        _mpatch.spec_approved_by = _by
-        _mpatch.spec_approved_channel = 'user-confirmed'
-        _mpatch.approval = { channel: 'user-instruction', by: _by, at: _at, quote: authorized.trim().slice(0, 300) }
-        _microApproved = true
-      }
-      writeFlowState(changeDir, _mpatch)
+      writeFlowState(changeDir, { spec_baseline: _baselineObj })
     } catch (e) {
       console.warn(`⚠️ micro 起草失败（best-effort）: ${(e && e.message) || e}`)
     }
@@ -2121,8 +2296,9 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
     // 2026-12-24-micro-agent-experience FR-01：micro 专属精简输出——普通轻量道仪式指令
     // （spec 断点/design 五节红线/三断点纪律/task tick/评审定档）与 micro 机制冲突，整块不渲染
     ? renderMicroStartLines({
-        change, changeTitle, approved: _microApproved, scope: microAnchor?.scope || [],
-        capLines: freshCapFacts.lines, digestLines: digest.lines, specBase,
+        change, changeTitle, scope: microAnchor?.scope || [],
+        checks: microAnchor?.checks || [],
+        capLines: freshCapFacts.lines, digestLines: digest.lines, specBase, cwd,
         boundaryLines: await flowBoundarySelfCheckLines({ changeDir, cwd, specBase }),
         reviewForce,
       })
@@ -2250,6 +2426,90 @@ export async function cmdFlowStart({ change, input, title: titleFlag = null, thi
 /** 恢复简报：盘面状态（checkbox/提交/账本/dirty files）→ 做到哪、剩什么、下一步。
  * title（2026-10-06-resume-title）：进度库登记的变更标题（string|null）——仅非空时在头两行后渲染。
  * factsLines（2026-12-14-runtime-capability-facts FR-03）：当次运行时能力事实（只读刷新），先于「下一步」渲染。 */
+/**
+ * 从 brainstorm 产物合成 micro_anchor（2026-12-29-minimum-sufficient-routing task-04 D-001@v1）：
+ * title=方案标题（proposal/design H1）、input=需求原文（proposal 动机/首节）、criteria=成功标准
+ * （proposal 成功标准节）、scope=design 文件变更清单、approach=方案核心思路、risk=风险登记摘要。
+ * 四件套缺失/缺节时逐项降级为空（micro 允许空 criteria / 无 scope），绝不抛错。
+ */
+async function buildAdoptMicroAnchor({ changeDir, change, input = null, title = null }) {
+  const rd = (f) => { try { return readFileSync(join(changeDir, f), 'utf8') } catch { return '' } }
+  const stripFm = (x) => String(x || '').replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
+  const h1 = (x) => { const m = stripFm(x).match(/^\s*#\s+(.+?)\s*$/m); return m ? m[1].trim() : '' }
+  const sectionBody = (x, re) => {
+    const lines = stripFm(x).replace(/\r\n/g, '\n').split('\n')
+    const idx = lines.findIndex((l) => re.test(l))
+    if (idx === -1) return ''
+    const lvl = (lines[idx].match(/^(#{1,6})/) || ['', '##'])[1].length
+    const out = []
+    for (let i = idx + 1; i < lines.length; i++) {
+      const h = lines[i].match(/^(#{1,6})\s/)
+      if (h && h[1].length <= lvl) break
+      out.push(lines[i])
+    }
+    return out.join('\n').trim()
+  }
+  const summarize = (text, n = 6) => String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, n).join('\n')
+  const proposal = rd('proposal.md')
+  const design = rd('design.md')
+  const titleStr = (typeof title === 'string' && title.trim()) || h1(proposal) || h1(design) || change
+  let inputStr = typeof input === 'string' && input.trim() ? input.trim() : ''
+  if (!inputStr && proposal) {
+    const motive = sectionBody(proposal, /^#{1,6}\s*(?:\d+[.)]\s*)?(动机|背景|需求|关键问题)/)
+    const body = stripFm(proposal).replace(/^#\s+.*\n?/m, '').trim()
+    inputStr = (motive || body || '').trim()
+  }
+  if (!inputStr) inputStr = titleStr
+  let criteria = []
+  try {
+    const parseBullets = (body) => String(body || '').split('\n').map((l) => l.trim())
+      .filter((l) => /^[-*•]/.test(l) || /^\d+[.)、]\s+/.test(l))
+      .map((l) => l.replace(/^(?:[-*•]|\d+[.)、])\s*/, '').trim())
+      .filter(Boolean)
+    const propSection = sectionBody(proposal, /^#{1,6}\s*(?:\d+[.)]\s*)?(成功标准|验收标准|验收|acceptance)/i)
+    criteria = parseBullets(propSection)
+    if (criteria.length === 0 && proposal) {
+      const { extractSuccessCriteria } = await import('./flow-draft.js')
+      const fromProp = extractSuccessCriteria(proposal, { numberedChannel: false })
+      criteria = Array.isArray(fromProp) ? fromProp : []
+    }
+    if (criteria.length === 0 && design) {
+      criteria = parseBullets(sectionBody(design, /^#{1,6}\s*(?:\d+[.)]\s*)?(成功标准|验收标准|验收|acceptance)/i))
+    }
+  } catch { criteria = [] }
+  let scope = []
+  try {
+    const { parseFileChangeList } = await import('./change-list.js')
+    scope = [...parseFileChangeList(join(changeDir, 'design.md'))]
+  } catch { scope = [] }
+  const approach = summarize(sectionBody(design, /^#{1,6}\s*(?:\d+[.)]\s*)?(总体方案|方案|做法|设计目标)/))
+  const risk = summarize(sectionBody(design, /^#{1,6}\s*(?:\d+[.)]\s*)?(风险登记|风险|风险与对策)/), 4)
+  return { title: titleStr, input: inputStr, criteria, scope, approach, risk, checks: [] }
+}
+
+/**
+ * 收编 micro 的 draft-ledger 对齐（task-04 七面契约之 2）：schemaVersion 4 + mode micro + anchor；
+ * 既有条目（files/amendments/generatedAt 等）保留不重置；已对齐则幂等跳过零写入。
+ */
+function alignAdoptMicroLedger({ runtimeRoot, change, anchor }) {
+  const p = runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`)
+  let prev = null
+  try { prev = JSON.parse(readFileSync(p, 'utf8')) } catch { prev = null }
+  if (prev && typeof prev === 'object' && prev.schemaVersion === 4 && prev.mode === 'micro' && prev.anchor) {
+    return { written: false, idempotent: true }
+  }
+  const merged = { ...(prev && typeof prev === 'object' ? prev : {}), schemaVersion: 4, mode: 'micro', change, anchor: anchor || {} }
+  if (prev && typeof prev === 'object') {
+    if (prev.generatedAt) merged.generatedAt = prev.generatedAt
+    if (!merged.files || typeof merged.files !== 'object') merged.files = {}
+    if (!Array.isArray(merged.amendments)) merged.amendments = []
+  } else {
+    merged.generatedAt = new Date().toISOString()
+  }
+  writeAtomicSync(p, JSON.stringify(merged, null, 2) + '\n')
+  return { written: true, preserved: Boolean(prev) }
+}
+
 function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, st, digestLines = [], title = null, factsLines = [] }) {
   const done = []
   const left = []
@@ -2266,14 +2526,17 @@ function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, 
   const dirty = changedFilesSinceBaseline(cwd, st.baseline_commit).length
   const hasLedger = existsSync(runtimeStatePath(runtimeRoot, `archive-quality-scan-${change}.json`))
   console.log([
-    `🔁 flow start 恢复简报（重入）: ${change}（tier=${st.tier}${st.legacy_fallback ? '，legacy_fallback=true 混跑回退中' : ''}）`,
+    `🔁 flow start 恢复简报（重入）: ${change}（tier=${st.tier}${st.mode === 'micro' ? '，mode=micro（极简变更）' : ''}${st.legacy_fallback ? '，legacy_fallback=true 混跑回退中' : ''}）`,
     `══════════════════════════════════════════════════════`,
     ...(title ? [`- 标题：${title}`] : []),
+    ...(st.mode === 'micro' ? [`- 模式：micro 极简变更${st.adopted_from === 'brainstorm' ? '（收编自头脑风暴，四件套保留不删不覆盖）' : ''}——flow done 按 micro 语义收口（无独立评审；验证通过自动翻格），task tick 对 micro 拒绝`] : []),
     `- 做到哪：任务勾选 ${checked}/${total}；基线以来提交 ${commits} 个；变更/dirty 文件 ${dirty} 个；P2 质量扫描记录 ${hasLedger ? '在场' : '无'}。`,
     `- 六子步标记：${done.length ? `已完成 ${done.join('/')}` : '（无）'}${left.length ? `；待办 ${left.join('/')}` : '；全部完成'}`,
     // 顺序正典（2026-10-19-thin-order-canon）：恢复面带批准状态——重入时 agent 只看简报，
     // 未批准时「下一步」必须指向补批而非「继续干活」（防先码后批在恢复路径复发）。
-    `- spec 批准：${st.spec_approved ? `✅ 已批准（channel=${approveChannelOf(st)}）` : st.autopilot ? '🔑 autopilot 豁免（用户显式授权）' : '⬜ 未批准——动码前先过断点①（用 AskUserQuestion 呈请批准 → flow approve）'}`,
+    ...(st.mode === 'micro' && !st.escalated_from_micro
+      ? [`- 规格审批：✅ Micro 免规格审批（无需 flow approve / --authorized）`]
+      : [`- spec 批准：${st.spec_approved ? `✅ 已批准（channel=${approveChannelOf(st)}）` : st.autopilot ? '🔑 autopilot 豁免（用户显式授权）' : '⬜ 未批准——动码前先过断点①（用 AskUserQuestion 呈请批准 → flow approve）'}`]),
     // 红线重申（2026-10-11-flow-start-redline-frontload）：重入不出首进横幅——钉死规则与
     // task-NN token 形态随简报补位，断点续跑生命周期内规则不丢。
     `- 红线重申：design 四问文本/FR 标题锚逐字钉死勿改写（改写即拒收）；勾选证据提交消息逐个带 task-NN 或 /、，连写（「task-01..task-05」区间写法不认）。`,
@@ -2281,7 +2544,7 @@ function printRecoveryBriefing({ cwd, specBase, change, changeDir, runtimeRoot, 
     // 运行时能力事实（A 包 FR-03）：恢复入口当次重读当前配置（旧事实不当当前证据），只读不改
     // cross_baselines/审批/任务；置于「下一步」之前——范围/选道判断先看事实。
     ...(factsLines.length > 0 ? factsLines : []),
-    `- 下一步：${left.length === 0 ? `sillyspec flow done --change ${change}` : !st.spec_approved && !st.autopilot ? `未批准先补批（用 AskUserQuestion 呈请批准 → sillyspec flow approve --change ${change}）；随后继续干活，干完跑 flow done（断点续）` : `继续干活；干完跑 flow done（断点续）`}`,
+    `- 下一步：${left.length === 0 ? `sillyspec flow done --change ${change}` : (st.mode === 'micro' && !st.escalated_from_micro) ? `直接实施；干完跑 flow done（断点续）` : !st.spec_approved && !st.autopilot ? `未批准先补批（用 AskUserQuestion 呈请批准 → sillyspec flow approve --change ${change}）；随后继续干活，干完跑 flow done（断点续）` : `继续干活；干完跑 flow done（断点续）`}`,
     ...(digestLines.length > 0 ? ['', ...digestLines] : []),
     // 尾部原型锚（2026-10-14-guide-anchor-adopt-proto）：收编/含原型变更重入时原型指针不隐身
     //（首进 adopt 输出的 🖼️ 行在会话切换后已丢，简报尾部补可发现面；置于 digestLines 后＝绝对
@@ -2385,6 +2648,17 @@ function readChecksConfigFromLocal(specBase, cwd = null) {
   } catch { return {} }
 }
 
+/** 读 local.yaml 的 commands 节（test/lint/metrics；2026-12-29 D-018@v2：micro 立项按项目实际配置渲染可用验证方式）。 */
+function readCommandsFromLocal(specBase, cwd = null) {
+  try {
+    const p = resolveFlowLocalYamlPath(specBase, cwd)
+    if (!existsSync(p)) return {}
+    const doc = yaml.load(readFileSync(p, 'utf8'))
+    const c = doc && typeof doc === 'object' ? doc.commands : null
+    return c && typeof c === 'object' && !Array.isArray(c) ? c : {}
+  } catch { return {} }
+}
+
 /** local.yaml test_strategy 读取（micro 充分性/跳过策略透传用；同 resolveFlowLocalYamlPath 口径）。 */
 function readTestStrategyFromLocal(specBase, cwd = null) {
   try {
@@ -2451,8 +2725,9 @@ async function assertMicroBaselineIntactOrDie({ changeDir, st }) {
   // 同一 patch」，缺失+批准有效仅经手改可达（与 P0 同权限级威胁模型）；flow approve 恒可重建
   // baseline，无死锁。未批准态缺失放行（后续审批有效性门必拦）。
   if (!st.spec_baseline) {
+    // 2026-12-29 D-017@v1：Micro 免审批但基线缺失仍 fail-closed；恢复入口 = flow start 重入重锚（无需 flow approve）
     return specApprovalValid(st)
-      ? { ok: false, reason: 'spec_baseline 缺失（已批准态基线不在场——疑似手改，fail-closed）' }
+      ? { ok: false, reason: 'spec_baseline 缺失（疑似手改，fail-closed）——运行 sillyspec flow start --change 重锚基线后重跑（Micro 免审批）' }
       : { ok: true, tasksMd }
   }
   const now = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: 'guard', source: 'guard' })
@@ -2558,7 +2833,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } catch { _gaps = null }
     if (oos) {
       console.warn(`⬆️ micro 自动升档为 v3（${_reasons.join('、')}）：flow-state 已写 escalated_from_micro、删 mode、清 spec_approved；ledger schemaVersion 3 + 已补 v3 骨架${r.migrated ? '' : '（ledger 迁移未完成）'}`)
-      console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${(oos.files || []).slice(0, 5).join('、')}${(oos.files || []).length > 5 ? ' 等' : ''}`)
+      const _extraNote = _reasons.length > 1 ? `（同时命中：${_reasons.slice(1).join('、')}——即使补全 scope 也不满足 Micro 条件）` : ''
+      console.error(`⛔ 实际交付越界（micro，实测未启动）——冻结面含 ${oos.count} 个 micro_anchor.scope 范围外文件：${(oos.files || []).slice(0, 5).join('、')}${(oos.files || []).length > 5 ? ' 等' : ''}${_extraNote}`)
       console.error('   出路（唯一）：升档不可逆——mode 已删、ledger 已迁移 4→3，micro_anchor.scope 不再是声明面；范围修正在 v3 design「文件变更清单」进行（已按 scope 回填，含目录条目），补缺失项后 flow approve --user-confirmed 再 flow done')
     }
     let _summaryLines = []
@@ -2588,12 +2864,22 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       // 归档完成态判定（八次复核返修精确化）：archive/events 两终态子步必须显式 done——
       // 旧正则把「键不在场」当 done，会把待终裁可恢复态误报成「归档已完成」。
       let allDone = false
+      let halfBrokenArchive = null
       try {
         const stA = readFlowState(archivedDir)
         const ssA = (stA && stA.substeps) || {}
         allDone = ssA.archive === 'done' && ssA.events === 'done'
+        // 2026-12-30 D-021@v1（P0-1）：升档变更归档半残检测——risk-recheck 未真实完成不得报「归档已完成」
+        if (allDone && stA && stA.escalated_from_micro) {
+          const rrOk = stA.risk_recheck && stA.risk_recheck.status === 'done'
+          const ssOk = ssA['risk-recheck'] === 'done'
+          if (!rrOk || !ssOk) { allDone = false; halfBrokenArchive = { risk: (stA.risk_recheck && stA.risk_recheck.status) || 'missing', substep: ssA['risk-recheck'] ?? 'absent' } }
+        }
       } catch { /* 归档 flow-state 不可读按未完成 */ }
-      if (allDone) {
+      if (halfBrokenArchive) {
+        console.error(`   ⛔ 归档半残（D-021@v1）：${archivedDir} 子步虽标 done，但升档风险复核未真实完成（risk_recheck.status=${halfBrokenArchive.risk}/substeps.risk-recheck=${halfBrokenArchive.substep}）——禁止手工补 done（父包按 archive-manifest.json 锚检出不一致仍判未交付）`)
+        console.error('      出路：归档不可经 flow done 修补；由用户决策——① 复核确未做：把归档目录迁回 .sillyspec/changes/<名> 后按 flow done 正常重跑（复核+批准+归档）；② 不得用编辑 flow-state 字段的方式「修复」')
+      } else if (allDone) {
         console.error(`   ℹ️ 检测到归档目录已存在且 flow-state 子步全 done（${archivedDir}）——归档实际已完成，无需重跑：直接以精确 pathspec 提交归档目录（chore(archive): ${change} 归档留档）；源目录不必重建`)
       } else {
         // 2026-12-25-thin-managed-skip-apply（评审 P1×2 恢复）：归档搬迁完成但 --skip-apply 轮次冻结
@@ -2777,7 +3063,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (!_gScope.ok) {
         writeFlowState(changeDir, { spec_approved: false, spec_baseline_drift: true })
         try { invalidateSpecDependentResults(changeDir, 'micro 基线漂移（补充通道前置守卫）', { clearRiskState: false }) } catch { /* best-effort */ }
-        console.error(`❌ micro ${_gScope.reason}——已清空 spec_approved；补充参数不得洗白漂移，零写入——重新 flow approve 建立新基线后重跑`)
+        console.error(`❌ micro ${_gScope.reason}——已清空 spec_approved；补充参数不得洗白漂移，零写入——运行 sillyspec flow start --change ${change} 重锚基线后重跑（Micro 免审批）`)
         process.exit(1)
       }
       const microAnchorNext = { ...(st.micro_anchor || {}), scope: [..._prevScope, ..._newPaths] }
@@ -2849,6 +3135,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (_isDrift) {
         console.error('❌ v3 审批有效性前置门：spec 基线已漂移（只读判定阻断，未清空既有验收/评审记录——重新批准时按依赖分量失效）：')
         for (const r of _driftReasons) console.error(`   - ${r.detail}（${r.code}）`)
+        if (latestEarly.mode === 'micro' && !latestEarly.escalated_from_micro) console.error(`   micro 免审批（D-017@v1）：无需 flow approve——运行 sillyspec flow start --change ${change} 重锚基线后重跑 flow done`)
       } else {
         console.error(`❌ spec 断点${_validityEarly.current.state === 'rejected' ? '被拒绝且未翻越' : '未批准/已撤销'}：审批有效性先于所有缓存跳过——先 sillyspec flow approve --change ${change}（或 autopilot）后重跑`)
       }
@@ -3512,7 +3799,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     if (_bg.violations.length > 0) {
       console.error(`❌ 交付边界复核拒收（flow done 前置，独立于续跑/autopilot/v1 轨；${_bg.violations.length} 处）：`)
       for (const v of _bg.violations) console.error(`   - ${v}`)
-      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）或用户显式 --upgrade-thick；结构非法修 delivery-proposal.json；账本损坏人工核实（勿手改绕过）。`)
+      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）或用户显式 run <stage> --upgrade-thick；结构非法修 delivery-proposal.json；账本损坏人工核实（勿手改绕过）。`)
       reportMidFail('boundary')
       process.exit(1)
     }
@@ -4005,6 +4292,13 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       const _failedRequired = _evidence.filter((e) => e.required === true && e.status !== 'executed')
       if (_failedRequired.length > 0) {
         console.error(`❌ micro 验证失败（显式验证项非零 / 不可执行）——阻断收口：${_failedRequired.map((e) => `${e.name}（${e.status}${e.exitCode != null ? ` exit ${e.exitCode}` : ''}）`).join('、')}`)
+        // D-026@v1：验证命令本身写错的官方纠错路径（rt-ctl-micro 实证手改 flow-state 的替代）——
+        // 留痕替换 ad-hoc 验证项；named 项目强制检查不可删除；测试失败本身修代码，换命令不得绕过。
+        const _adhocFailed = _failedRequired.filter((e) => String(e.name || '').startsWith('ad-hoc'))
+        if (_adhocFailed.length > 0) {
+          console.error(`   官方纠错路径：若失败原因是验证命令本身写错（而非代码错误），可留痕替换验证项——`)
+          console.error(`   sillyspec flow start --change ${change} --verify "<修正后命令>" --replace-verify（整体替换 ad-hoc 验证项；local.yaml named 强制检查不可删除；替换后旧证据失效、重跑 flow done 重新实测）。测试失败本身请修代码，换命令不得绕过失败；禁止手改 flow-state.yaml。`)
+        }
         for (const b of _explicitAttr.blocked) if (_failedRequired.some((e) => e.name === b.name)) console.error(`   ▸ 归属 ${b.verdict}：${b.reason}`) /* 2026-12-30-closeout-evidence-head-drift-immunity */
         _persistFailedPlan() /* 2026-12-30-verify-plan-dedup-and-reuse-own-hunk */
         await reportVerifyFailure({
@@ -4500,6 +4794,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       if (_verifyPlanRecord) { try { writeFlowState(changeDir, { verify_plan: _verifyPlanRecord }) } catch { /* 留痕 best-effort */ } }
       console.error(`❌ 测试门 FAIL（整单 FAIL——实测失败/超时=失败，不继续 distill/归档）：`)
       console.error(`   ${gate.reason || gate.message || JSON.stringify(gate)}`)
+      // D-026@v1：验证命令本身写错的官方纠错路径——留痕替换 ad-hoc 验证项（禁止手改 flow-state；
+      // named 项目强制检查不可删除；失败测试本身要修代码，不是换命令能绕的）
+      try {
+        const _stNow = readFlowState(join(specBase, 'changes', change))
+        const _adhocN = (Array.isArray(_stNow?.micro_anchor?.checks) ? _stNow.micro_anchor.checks : []).filter((c) => c && c.source === 'ad-hoc').length
+        if (_adhocN > 0) {
+          console.error(`   官方纠错路径：若失败原因是验证命令本身写错（而非代码错误），可留痕替换验证项——`)
+          console.error(`   sillyspec flow start --change ${change} --verify "<修正后命令>" --replace-verify（整体替换 ad-hoc 验证项 ${_adhocN} 项；local.yaml named 强制检查不可删除；替换后旧证据失效、flow done 重新实测）。测试失败本身请修代码，换命令不得绕过失败。`)
+        }
+      } catch { /* 提示面不阻断 */ }
       for (const b of _explicitAttrBlocked) console.error(`   ▸ 显式项 ${b.name} 归属 ${b.verdict}：${b.reason}`) /* 2026-12-30-closeout-evidence-head-drift-immunity */
       // FAIL 三件套（2026-09-28-split-guard-and-gate-report，P6）：失败行样本 + 结果文件全路径 +
       // 可粘贴重放的批命令——排障不再手翻 .runtime（快照模式回拷后同样可读）。
@@ -4551,7 +4855,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         missing: Array.isArray(gate.failed) && gate.failed.length ? gate.failed.map((x) => `${x} 验证未通过`) : ['验证未通过'],
       })
       // 失败触发升级（R7 切片四 / FR-10 / 护栏#4：不依赖 agent 主动）——剩余流程按厚档走
-      writeFlowState(changeDir, { tier: 'thick', upgrade_reason: `verify 实测失败（${gate.reason || 'test fail'}）——失败自动升厚` })
+      writeFlowState(changeDir, { tier: 'thick', escalated_to: 'thick', upgrade_reason: `verify 实测失败（${gate.reason || 'test fail'}）——失败自动升厚` })
       resetThinStageRowOnUpgrade(cwd, change, specBase)
       console.error('   ⬆️ 已自动升厚档（tier=thick）：重入修复后剩余流程按厚档语义（归档不跳过 plan.md 校验）')
       reportMidFail('ledger')
@@ -5612,13 +5916,17 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } catch { /* 指纹比较 best-effort */ }
     if (_ev.escalate) {
       await escalateMicroToV3({ stage: 'final', ev: _ev })
+      // D-022@v1 真实确认纪律（2026-12-29-minimum-sufficient-routing task-27）：升档/关键决策出口补「无交互工具时结束本轮禁止代答」
+      console.error('   🛑 真实确认纪律（D-022@v1）：升档确认必须来自用户真实回复——执行侧无交互工具时，把升档原因/文件/拟升流程输出给用户并结束本轮；禁止代答、禁止 --self-approved / --by 冒名')
       reportMidFail('risk-recheck')
       process.exit(1)
     }
     const _scopeDeclared = Array.isArray(st.micro_anchor?.scope) && st.micro_anchor.scope.length > 0
     writeFlowState(changeDir, { risk_recheck: { status: 'done', mode: 'micro', checkedSignals: _ev.checkedSignals, escalate: false, scope_declared: _scopeDeclared, at: new Date().toISOString() } })
     mark('risk-recheck')
-  } else if (st.doc_protocol === 'v3') {
+  } else if (st.doc_protocol === 'v3' || st.escalated_from_micro) {
+    // 2026-12-30 D-021@v1（P0-1，ctl-master 实证）：升档态（mode 已删 + escalated_from_micro）必须走 v3
+    // 真实复核——MASTER 骨架收编的升档子包可能无 doc_protocol，旧条件两分支都不进 → 复核从未执行即归档。
     let latest = readFlowState(changeDir) || st
     let riskDoneSkip = false
     if (latest.substeps?.['risk-recheck'] === 'done' && latest.risk_recheck?.status === 'done') {
@@ -5785,6 +6093,16 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     } else {
       skip('risk-recheck')
     }
+    // 事后信号判定（2026-12-29-minimum-sufficient-routing task-03 FR-04 / D-003@v2）：risk-recheck 收口时点
+    // 评估 thin-but-micro-shaped（只留痕+下次 start 一次性提醒，MUST NOT 阻断；异常 fail-open 不标）
+    try {
+      const { markRoutingHindsight } = await import('./route-hindsight.js')
+      const _routingMode = readFlowConfig(specBase, cwd).routingMode
+      const _mr = markRoutingHindsight({ cwd, specBase, change, routingMode: _routingMode })
+      if (_mr && _mr.marked) {
+        console.log('ℹ️ 事后信号：本变更自动选了 thin 但交付呈 micro 形态且未记录选道依据——已留痕（下次 flow start 一行提醒，不阻断）')
+      }
+    } catch { /* 事后信号 best-effort 不阻断 */ }
   }
 
   // ②c review：按需独立评审（2026-09-25-thin-review-slice；2026-12-30-review-on-demand-simplification
@@ -6315,7 +6633,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       for (const r of (res && res.receipts) || []) distillReceipts.push({ ...r, source: 'decision-distill' })
       const abnormal = isDistillAbnormal(res)
       if (abnormal) {
-        writeFlowState(changeDir, { tier: 'thick', upgrade_reason: `distill 异态（needsWait=${res.needsWait}）——升厚留人工裁决` })
+        writeFlowState(changeDir, { tier: 'thick', escalated_to: 'thick', upgrade_reason: `distill 异态（needsWait=${res.needsWait}）——升厚留人工裁决` })
         resetThinStageRowOnUpgrade(cwd, change, specBase)
         console.warn(`⚠️ distill 异态 → 已升厚档（tier=thick）。剩余流程按厚档走 run <stage> 完整仪式；归档子步仍将执行（厚档语义不跳过 plan.md 校验）。`)
       }
@@ -6397,7 +6715,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         try { _tNow = readFileSync(join(changeDir, 'tasks.md'), 'utf8') } catch { /* 缺件按漂移 */ }
         const _bNow = buildMicroSpecBaseline({ tasksMd: _tNow, microAnchor: latestBeforeArchive.micro_anchor || {}, by: latestBeforeArchive.spec_baseline?.recorded_by || 'flow', source: latestBeforeArchive.spec_baseline?.source || 'start' })
         if (!latestBeforeArchive.spec_baseline || latestBeforeArchive.spec_baseline.tasks_head_sha256 !== _bNow.tasks_head_sha256 || latestBeforeArchive.spec_baseline.anchor_sha256 !== _bNow.anchor_sha256) failMicro('micro spec_baseline 漂移（tasks.md 头部块或 micro_anchor 被改动）')
-      } else if (latestBeforeArchive.doc_protocol === 'v3') {
+      } else if (latestBeforeArchive.doc_protocol === 'v3' || latestBeforeArchive.escalated_from_micro) {
+        // 2026-12-30 D-021@v1（P0-1）：升档变更必须过 v3 归档守卫（risk_recheck.status=done 等）——
+        // MASTER 骨架升档子包无 doc_protocol 时旧条件不进 → 半残归档（ctl-master L807-830 实证）。
         const fail = (msg) => {
           console.error(`❌ 归档守卫阻断（${msg}）——未产生任何归档副作用（无 close-receipt/归档目录/child round/回填）`)
           reportMidFail('archive')
@@ -6698,6 +7018,23 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     })
     // 归档后 changeDir 已搬走——后续子步标记随归档目录走（flow-state 随变更包留存审计）
     markDir = destDir
+    // 2026-12-30 D-021@v1（P0-1）防手改锚：CLI 归档时签发 archive-manifest.json（子步终态 +
+    // risk_recheck.status + flow-state sha256）。父包 delivered 判定校验现值与锚一致：手工 sed 翻转
+    // substeps/risk 字段会因 sha 不一致判未交付（ctl-master L829 实证形态）。签发失败仅告警（父包
+    // 走 legacy 口径），不阻断归档。
+    try {
+      const _mfsText = readFileSync(join(destDir, FLOW_STATE_FILE), 'utf8')
+      const _mst = readFlowState(destDir) || {}
+      const manifest = {
+        version: 1, change, archived_at: new Date().toISOString(),
+        escalated_from_micro: _mst.escalated_from_micro || null,
+        risk_recheck_status: (_mst.risk_recheck && _mst.risk_recheck.status) || null,
+        substeps: _mst.substeps || {},
+        flow_state_sha256: sha256Text(_mfsText),
+      }
+      writeFileSync(join(destDir, 'archive-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
+      console.log('🔒 归档防手改锚已签发：archive-manifest.json（flow-state sha256 + 子步终态 + risk_recheck 终态）')
+    } catch (e) { console.warn(`⚠️ archive-manifest.json 签发失败（父包按 legacy 口径判定）：${e?.message || e}`) }
     // 2026-12-25-thin-managed-skip-apply（FR-01/FR-02）：--skip-apply 显式跳过 apply 留痕归档——
     // 归档链完成后把当轮终态冻结（roundState=cancelled）：子包关闭但本轮未经正式交付，cancelled
     // 被联验轮检查跳过（master-branch-ops.js:564 口径），不毒化父包联验/合并门。**必须在归档链之后**
@@ -7002,6 +7339,14 @@ async function cmdFlowVerifyDrafts({ change, cwd, specBase, runtimeRootOpt = nul
  */
 async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = null, runtimeRootOpt = null }) {
   const changeDir = join(specBase, 'changes', change)
+  // 2026-12-30 D-022@v1（P0-2，ctl-master L735 实证 --by qinyi）：--by 由 agent 代填他人名即冒名——
+  // 批准人身份只取环境会话标识；经办人区分由平台侧批注，CLI 不提供代填通道。
+  if (by && String(by).trim()) {
+    console.error('❌ flow approve 不接受 --by（批准人身份取自会话/环境标识，禁止 agent 代填他人名）：')
+    console.error(`   重跑：sillyspec flow approve --change ${change} --user-confirmed（不带 --by；确认必须来自用户真实回复）`)
+    console.error('   🛑 执行侧无交互工具时：把待确认事项输出给用户并结束本轮，等待用户回复后再批准')
+    process.exit(2)
+  }
   if (!existsSync(changeDir)) {
     console.error(`❌ 变更不存在：${change}（flow approve 在 flow start 之后运行）`)
     process.exit(2)
@@ -7022,57 +7367,24 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     }
   }
   const st = readFlowState(changeDir) || {}
+  // 2026-12-29 D-017@v1：Micro 免规格审批——flow approve 对 mode: micro 为显式无操作（不写盘）。
+  if (st.mode === 'micro' && !st.escalated_from_micro) {
+    console.log(`ℹ️ Micro 无需规格审批，无需 flow approve：直接实施，完成后运行 sillyspec flow done --change ${change}`)
+    return
+  }
+  // 升档后（escalated_from_micro）按普通轻量 v3：必须显式用户确认通道（禁止 unattested/--self-approved 自批）
+  if (st.escalated_from_micro && (!channelFlag || channelFlag === 'self-approved')) {
+    console.error('❌ Micro 升档后必须先由用户确认：用 AskUserQuestion 说明升档原因/文件/拟升流程并获确认，再运行：')
+    console.error(`   sillyspec flow approve --change ${change} --user-confirmed`)
+    console.error('   （禁止无通道 unattested 或 --self-approved 自批）')
+    process.exit(2)
+  }
   if (st.spec_rejected && !st.spec_rejected_superseded_at && !channelFlag) {
     console.error(`❌ 本变更存在未翻越的拒绝记录（spec_rejected，reason=${String(st.spec_rejected_reason || '?').slice(0, 80)}）——拒绝后的批准必须显式声明通道：`)
     console.error(`   用 AskUserQuestion 征得用户重新确认后：sillyspec flow approve --change ${change} --user-confirmed（agent 转述用户确认）`)
     console.error(`   agent 自批如实声明：sillyspec flow approve --change ${change} --self-approved`)
     console.error(`   （拒绝后派生授权须显式再确认——2026-10-12-approve-channel-attest）`)
     process.exit(2)
-  }
-  // micro 审批分支（2026-12-21-micro-spec-core D-027@v1）：无 design.md——不读该文件，以 tasks.md +
-  // micro_anchor 写对象基线；记 approval.channel=confirm；spec_approved_channel 按显式 attest 通道留痕
-  // （2026-12-25-micro-approve-channel-attest：--user-confirmed / --self-approved / 无 flag=unattested+警示，不再恒记 user-confirmed）。
-  if (st.mode === 'micro') {
-    let approvedBy = by
-    if (!approvedBy) {
-      try {
-        const { resolveSessionIdentity } = await import('./progress.js')
-        approvedBy = (resolveSessionIdentity({ cwd }) || {}).session || 'user'
-      } catch { approvedBy = 'user' }
-    }
-    const at = new Date().toISOString()
-    const tasksPath = join(changeDir, 'tasks.md')
-    if (!existsSync(tasksPath)) {
-      console.error(`❌ micro 变更缺 tasks.md——先 sillyspec flow start --micro --change ${change} 起草`)
-      process.exit(1)
-    }
-    const tasksMd = readFileSync(tasksPath, 'utf8')
-    const { buildMicroSpecBaseline } = await import('./flow-micro.js')
-    const baseline = buildMicroSpecBaseline({ tasksMd, microAnchor: st.micro_anchor || {}, by: approvedBy, source: 'approve' })
-    const channel = channelFlag === 'user-confirmed' ? 'user-confirmed'
-      : channelFlag === 'self-approved' ? 'agent-self' : 'unattested'
-    const patch = {
-      spec_approved: true, spec_approved_at: at, spec_approved_by: approvedBy,
-      spec_approved_channel: channel,
-      spec_baseline: baseline,
-      spec_baseline_drift: false,
-      approval: { channel: 'confirm', by: approvedBy, at },
-    }
-    if (channelFlag) patch.spec_attested_by = approvedBy
-    else patch.spec_attested_by = null
-    if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
-    writeFlowState(changeDir, patch)
-    const chLabel = channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
-      : channelFlag === 'self-approved' ? 'agent-self（agent 自批如实声明）' : 'unattested（未声明通道）'
-    console.log(`✅ spec 断点已批准（micro · change=${change}）`)
-    console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：${chLabel}（approval.channel=confirm）`)
-    if (!channelFlag) {
-      console.warn(`⚠️ 本次批准未带 attest 通道（--user-confirmed / --self-approved）——按 unattested 留痕，评审/审计无法区分用户确认与 agent 自批。`)
-    }
-    if (channelFlag === 'self-approved') {
-      console.warn(`⚠️ agent 自批留痕：如用户实际未确认，请撤销——sillyspec flow reject --change ${change} --reason <理由>`)
-    }
-    return
   }
   // 批准前文档完整性校验（2026-10-19-approve-gate-tick-nudge FR-01/02）：批准=有内容的机器
   // 事实（批时文档必齐）。复用 done 门同源校验（verifyFlowDrafts 双轨）；repair:false——批准
@@ -7089,7 +7401,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     if (Array.isArray(r.boundaryViolations) && r.boundaryViolations.length > 0 && !(r.applicable && r.violations.length > 0)) {
       console.error(`❌ spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）：`)
       for (const v of r.boundaryViolations) console.error(`   - ${v}`)
-      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）经专属确认/拒拆；或用户显式决定转厚：sillyspec flow start --change ${change} --upgrade-thick`)
+      console.error(`   出路：拆分态回完整流程（sillyspec run brainstorm --change ${change}）经专属确认/拒拆；或用户显式决定转厚：sillyspec run brainstorm --change ${change} --upgrade-thick`)
       await emitFlowBlock({ change, command: 'flow approve', reasonCode: 'spec_not_approved', reason: `spec 断点未批准——交付边界 ${r.boundaryViolations.length} 处阻断（轻量道不承载拆分审批）`, missing: r.boundaryViolations.map(String) })
       process.exit(1)
     }
@@ -7135,6 +7447,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
     spec_approved: true, spec_approved_at: at, spec_approved_by: approvedBy,
     spec_approved_channel: channel,
   }
+  if (channelFlag === 'user-confirmed') patch.confirmed_via = 'cli-flag' // D-022@v1：CLI 旗标不能证明用户确认（诚实标注，区别于平台交互确认）
   if (channelFlag) patch.spec_attested_by = approvedBy
   else patch.spec_attested_by = null // 评审 P3① 清偿：无通道再批准清除旧声明者，防 unattested 态残留陈旧 attest
   if (st.spec_rejected && !st.spec_rejected_superseded_at) patch.spec_rejected_superseded_at = at
@@ -7226,6 +7539,7 @@ async function cmdFlowApprove({ change, cwd, specBase, by = null, channelFlag = 
   const chLabel = channelFlag === 'user-confirmed' ? 'user-confirmed（agent 转述用户确认）'
     : channelFlag === 'self-approved' ? 'agent-self（agent 自批如实声明）' : 'unattested（未声明通道）'
   console.log(`   批准人：${approvedBy}｜时间：${at}｜通道：${chLabel}`)
+  if (channelFlag === 'user-confirmed') console.warn('⚠️ D-022@v1：CLI 旗标不能证明用户确认（confirmed_via=cli-flag）——本批准仅在用户真实回复后执行；无人值守场景应停在待确认，真实确认以平台交互/用户回复为准')
   if (!channelFlag) {
     console.warn(`⚠️ 本次批准未带 attest 通道（--user-confirmed / --self-approved）——按 unattested 留痕，评审/审计无法区分用户确认与 agent 自批。`)
   }
@@ -7307,7 +7621,7 @@ const FLOW_HELP_FLAGS = new Set(['--help', '-h']);
  * test/flow-help-flag 对两者做双向相等断言：子命令增删旗标须同步改这里。
  */
 const FLOW_SUBCOMMAND_USAGE = {
-  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name 仅兼容] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--json]',
+  start: 'sillyspec flow start --change <名> --input "<需求>" [--title <标题>] [--thick | --with-tasks] [--review | --no-review] [--autopilot] [--no-prestage] [--turbo] [--doc-protocol v2|v3] [--micro [--auto-name 仅兼容] [--authorized "<用户原话摘要>"] [--scope <a,b>] [--approach "<做法>"] [--risk "<风险>"]] [--route-basis "<判定依据>"] [--route-by auto|user] [--check <名>] [--verify "<命令>"] [--replace-verify] [--json]',
   done: 'sillyspec flow done --change <名> [--refreeze] [--freeze-dirty] [--accept-dirty-gap] [--accept-orphan-face] [--allow-batch-tick] [--accept-unmapped] [--accept-empty-face] [--accept-contract-drift] [--accept-risk-gap "<理由>"] [--acceptance <self|agent|skip>] [--evidence <路径>] [--verify "<命令>"] [--check <名>] [--scope <a,b>] [--skip-apply] [--redispatch-review] [--cancel-review]',
   status: 'sillyspec flow status --change <名> [--json]',
   'verify-drafts': 'sillyspec flow verify-drafts --change <名> [--json] [--fix]',
@@ -7367,18 +7681,61 @@ export function flowHelpLines(target) {
  * 只渲染 micro 专属指引（三步收口 + done --verify/--scope 用法 + 正式验证单次执行指引）；
  * 能力事实/边界自检/知识摘要行保留（防重复检索），材料只列 tasks.md 与 flow-state。
  */
-function renderMicroStartLines({ change, changeTitle, approved = false, scope = [], capLines = [], digestLines = [], boundaryLines = [], specBase, reviewForce = null }) {
+function renderMicroStartLines({ change, changeTitle, scope = [], checks = [], capLines = [], digestLines = [], boundaryLines = [], specBase, cwd = null, reviewForce = null }) {
+  const checkLines = (Array.isArray(checks) ? checks : []).map((c) => c && c.source === 'named'
+    ? `   · --check ${c.name}${c.command ? ` → ${c.command}` : '（未解析到命令——核对 local.yaml checks）'}`
+    : `   · --verify "${c?.command || ''}"`)
+  // 2026-12-29 D-018@v2（收敛验收实测：local.yaml 无 checks 节的仓 agent 猜用 --check test/--check lint 被阻断）
+  // ——按项目实际配置渲染可用验证方式与推荐收口命令，不再给「--check <checks 项名>」泛化提示。
+  const _checksCfg = cwd ? readChecksConfigFromLocal(specBase, cwd) : {}
+  const _cmds = cwd ? readCommandsFromLocal(specBase, cwd) : {}
+  const _namedNames = Object.keys(_checksCfg || {}).filter((n) => _checksCfg[n] && typeof _checksCfg[n] === 'object')
+  const _inferred = []
+  if (typeof _cmds?.test === 'string' && _cmds.test !== 'unavailable') _inferred.push(`test → ${_cmds.test}`)
+  if (typeof _cmds?.lint === 'string' && _cmds.lint !== 'unavailable') _inferred.push(`lint → ${_cmds.lint}`)
+  let verifyLines
+  if (checkLines.length > 0) {
+    verifyLines = [...checkLines, ...(_namedNames.length > 0 ? [`   · 本项目 checks 命名项可用：${_namedNames.slice(0, 6).map((n) => `--check ${n}${_checksCfg[n].required ? '(必)' : ''}`).join('、')}`] : []), ...(_inferred.length > 0 ? [`   · 自动推断项（无需传参）：${_inferred.join('；')}`] : [])]
+  } else if (_namedNames.length > 0) {
+    verifyLines = [
+      `   · 本项目 checks 命名项（--check <名>；required 项自动进计划）：${_namedNames.slice(0, 6).map((n) => `--check ${n}${_checksCfg[n].required ? '(必)' : ''}${_checksCfg[n].command ? ` → ${_checksCfg[n].command}` : ''}`).join('、')}`,
+      ...(_inferred.length > 0 ? [`   · 自动推断项（无需传参，按变更测试面动态子集）：${_inferred.join('；')}`] : []),
+      `   · 额外临时验证：--verify "<命令>"（可多次）`,
+    ]
+  } else if (_inferred.length > 0) {
+    verifyLines = [
+      `   · 自动推断项（无需传参，按变更测试面动态子集）：${_inferred.join('；')}`,
+      `   · 本项目 local.yaml 未配置 checks 命名项——不要用 --check test / --check lint（显式验证项不可解析会阻断收口）；额外验证用 --verify "<命令>"`,
+      `   · 变更面不在自动项范围时（如纯文档）flow done 会提示验证计划空——届时追加 --verify "<命令>"`,
+    ]
+  } else {
+    verifyLines = [`   · 本项目未配置 commands.test/lint 与 checks——flow done 时必须 --verify "<实际验证命令>"（可多次）`]
+  }
+  const _hasNamed = _namedNames.length > 0
+  const _doneTail = checkLines.length > 0
+    ? ` --verify "<实际验证命令>"（--verify 可多次；或 --check <名>）`
+    : _hasNamed
+      ? ` [--check <名>...]（命名项见上；required 项自动进计划；额外验证 --verify "<命令>"）`
+      : _inferred.length > 0
+        ? ` --verify "<实际验证命令>"（本项目自动推断项已配置：变更面在其范围内时 --verify 可省略；flow done 提示验证计划空再追加）`
+        : ` --verify "<实际验证命令>"（可多次）`
   return [
     `🏃 flow start（micro 极简变更）: ${change}`,
     renderChangeIdentityLine(change, changeTitle),
     `══════════════════════════════════════`,
-    `⚡ micro 极简变更（mode: micro）：仅起草 tasks.md + micro_anchor（无三件规格文档）${approved ? '；--authorized 零点击审批留痕（user-instruction）' : '；审批：--authorized 或 flow approve 单击确认'}`,
+    `⚡ micro 极简变更（mode: micro）：仅起草 tasks.md + micro_anchor（无三件规格文档）；规格审批：无需（Micro 免审批）`,
+    `✅ 本次为 Micro，需求明确且符合极简变更条件，无需规格审批，直接实施；完成后执行 flow done。`,
     `⚠️ 铁律（全形态恒在）：`,
     ...hardRuleLines({
       inquiryLine: inquiryRuleLine({ needsQuestion: needsUserQuestion('approved-task-done'), resumeHintText: `sillyspec next --change ${change}` }),
       slimLine: '- **输出精简与读码顺序**：' + stageOutputHint('micro') + ' ' + readOrderHint(),
       pathLine: `- **路径规则**：本变更文件写入 ${join(specBase, 'changes', change)}/（tasks.md / flow-state.yaml）；源码改动写源码目录`,
     }),
+    ``,
+    `🧭 调查纪律：先定位目标业务文件与直接关联测试；依据足够即停止扩展调查；只有发现具体依赖、矛盾或风险才扩大阅读；禁止与本次需求无关的治理、整理和文档建设。`,
+    `🧪 预计验证项（正式验证由 flow done 执行；开发期不要预跑同款命令）：`,
+    ...verifyLines,
+    `📦 收口纪律：只交付本次需求相关文件；发现工具缺陷只在收口汇报中说明，不在本变更内创建/提交无关文档。`,
     ``,
     reviewForce === true
       ? `【你要做的】三步收口（无 spec 断点/无三断点/已声明 --review：收口要求独立评审——验证通过自动翻格，task tick 对 micro 拒绝）：`
@@ -7388,13 +7745,14 @@ function renderMicroStartLines({ change, changeTitle, approved = false, scope = 
       : []),
     `   ① 改代码（含必要测试）——正式验证由第 ③ 步 flow done 执行一次；开发期自测跑最小相关测试即可，不必预跑同款命令；`,
     `   ② 提交交付（显式 pathspec，消息尾缀带 (${change})）——未提交且未声明范围时收口拦 dirty 缺口；`,
-    `   ③ 收口：sillyspec flow done --change ${change} --verify "<实际验证命令>"（--verify 可多次；或 --check <local.yaml checks 项名>）`,
+    `   ③ 收口：sillyspec flow done --change ${change}${_doneTail}`,
     `      · 交付范围可在收口时补充：--scope "路径,路径"（声明后范围外 dirty 自动 advisory 免签收）——立项时不必预知文件面${Array.isArray(scope) && scope.length > 0 ? `；本次已声明 ${scope.length} 项` : ''}。`,
+    `      · scope 尽量覆盖全部交付文件（含会同步的文档/测试）：收口时实际交付超出声明范围会不可逆升档 v3。`,
     ``,
     ...capLines,
     ...(capLines.length > 0 ? [''] : []),
     ...boundaryLines,
-    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change} --verify "<验证命令>"`,
+    `【协议调用 2/2（干完后）】sillyspec flow done --change ${change}${_doneTail}`,
     ``,
     `材料路径（按需 Read）：`,
     `  - ${join(specBase, 'changes', change, 'tasks.md')}`,
@@ -7638,6 +7996,8 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       risk: getFlag('--risk'),
       checks: getAllFlags('--check'),
       verifyCmds: getAllFlags('--verify'),
+      // D-026@v1 官方验证纠错：整体替换 ad-hoc 验证项（named 强制检查不可删）
+      replaceVerify: hasFlag('--replace-verify'),
       authorized: getFlag('--authorized'),
       // 2026-12-25-intelligent-change-routing：路由依据与来源（auto|user）
       routeBasis: getFlag('--route-basis'),
@@ -7656,6 +8016,10 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
     // attest 通道（2026-10-12-approve-channel-attest）：互斥二选一，无 flag=unattested（留痕+警示）
     const userConfirmed = hasFlag('--user-confirmed')
     const selfApproved = hasFlag('--self-approved')
+    if (getFlag('--authorized')) {
+      console.error('❌ flow approve 不接受 --authorized（--authorized 仅用于 flow start 的用户原话记录）；请使用 --user-confirmed / --self-approved')
+      process.exit(2)
+    }
     if (userConfirmed && selfApproved) {
       console.error('❌ --user-confirmed 与 --self-approved 互斥（一次只能声明一个 attest 通道）')
       process.exit(2)
@@ -7790,7 +8154,7 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       ? [`   📋 执行相规则（断点②/交付纪律/验收门预告/评审定档/冻结面）：flow approve 输出或首次 flow done 入口按相位渲染；跨会话恢复可重看本面`]
       : []
     // 2026-12-25-agent-efficiency-review-fix FR-05：归档相授权态提示（needsApproval 是 spec 相批准信号，不动）
-    if (phase.startsWith('③') && archiveEndAuthorized(st)) phaseRulePointer.push('   📦 已授权（autopilot / user-instruction）：归档后无需结束问询，直接汇报收口结果')
+    if (phase.startsWith('③') && archiveEndAuthorized(st)) phaseRulePointer.push(st.mode === 'micro' && !st.escalated_from_micro ? '   📦 Micro 免审批直接执行：归档后无需结束问询，直接汇报收口结果' : '   📦 已授权（autopilot / user-instruction）：归档后无需结束问询，直接汇报收口结果')
     // 任务心跳（2026-09-29-flow-task-heartbeat + d007-incontext 纠偏）：②执行阶段把「下一个任务」
     // 交给机器指——当场重读 tasks.md（唯一进度源）取第一个未勾行 + 进度。进度推进本身零 CLI
     // （做一件→勾一格→继续下一条，D-007 中间零协议必需交互）；本面是自愿查看/恢复面——用户
@@ -7861,6 +8225,17 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         }
       }
     } catch { /* 验收块 fail-safe 静默——status 是查询面不拦 */ }
+    const _verifyPlan = Array.isArray(st.micro_anchor?.checks) ? st.micro_anchor.checks : []
+    const _verifyPlanLines = st.mode === 'micro'
+      ? [
+          `   预计验证项（正式验证由 flow done 执行；开发期不要预跑同款命令）：`,
+          ...(_verifyPlan.length > 0
+            ? _verifyPlan.map((c) => c?.source === 'named'
+              ? `     · --check ${c.name}${c.command ? ` → ${c.command}` : '（未解析到命令——核对 local.yaml checks）'}`
+              : `     · --verify "${c?.command || ''}"`)
+            : [`     · （未声明 --verify/--check；flow done 时必须提供验证命令）`]),
+        ]
+      : []
     // P0-4：最近一次验证归属摘要（只读 attribution.json，不重跑验证）
     let latestAttribution = null
     try {
@@ -7899,12 +8274,30 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
         generation: _prDisp.generation ?? 0,
         taskbookPath: join(changeDir, 'review-taskbook.md'),
       } : null
+      // 2026-12-29-minimum-sufficient-routing task-05（FR-06 / D-009@v1）：选道投影字段源
+      const _statusRouting = st.routing && typeof st.routing === 'object'
+        ? {
+            decided_by: st.routing.decided_by ?? null,
+            selected: st.routing.selected ?? null,
+            basis: st.routing.basis ?? null,
+          }
+        : null
+      const _statusEscalations = Array.isArray(st.risk_recheck?.escalate_reasons)
+        ? st.risk_recheck.escalate_reasons.map(String)
+        : []
       console.log(JSON.stringify({
         change, status: 'active', phase, title: changeTitle,
+        // 2026-12-29-minimum-sufficient-routing task-05（FR-06 / D-009@v1）：选道投影（只增不删；
+        // 无 routing 块 / 非 micro fail-soft：routing=null / mode=null / escalate_reasons=[]）
+        routing: _statusRouting,
+        mode: typeof st.mode === 'string' ? st.mode : null,
+        escalate_reasons: _statusEscalations,
+        verify_plan: _verifyPlan.map((c) => ({ name: c?.name || null, source: c?.source || null, command: c?.command || null })),
         designFilled, frFilled, bindingsFilled, bindingsTotal,
         tasksChecked, tasksTotal,
         substeps: subDone, substepsTotal: SUBSTEPS.length,
         specApproved, specApprovedChannel: specApproved ? approveChannelOf(st) : null,
+        approval_required: !(st.mode === 'micro' && !st.escalated_from_micro),
         pendingReview,
         ...(validity ? {
           specCurrentlyValid: validity.current.valid,
@@ -7944,11 +8337,14 @@ export async function cmdFlow(args, cwd, specDir = null, opts = {}) {
       `📋 ${change}`,
       ...(changeTitle ? [`   标题：${changeTitle}`] : []),
       `   阶段：${phase}`,
-      `   spec 批准：${specApproved ? '✅ 已批准' : autopilotOn ? '🔑 autopilot 豁免（用户显式授权）' : '⬜ 未批准（动码前先过断点①：用 AskUserQuestion 呈请批准）'}`,
+      ...(st.mode === 'micro' && !st.escalated_from_micro
+        ? ['   spec 批准：✅ Micro 免规格审批（无需 flow approve）']
+        : [`   spec 批准：${specApproved ? '✅ 已批准' : autopilotOn ? '🔑 autopilot 豁免（用户显式授权）' : '⬜ 未批准（动码前先过断点①：用 AskUserQuestion 呈请批准）'}`]),
       ...validityLines,
       `   design 槽：${designFilled ? '✅ 已填' : '⬜ 未填'}｜FR 区：${frFilled ? '✅ 已填' : '⬜ 未填'}｜绑定槽：${bindingsFilled}/${bindingsTotal}`,
       hasTasks ? `   任务勾选：${tasksChecked}/${tasksTotal}` : null,
       ...(heartbeat || []),
+      ..._verifyPlanLines,
       ...phaseRulePointer,
       ...(latestAttribution && latestAttribution.attribution ? [
         `   🔎 最近验证归属：${latestAttribution.attribution.verdict || '?'}（${latestAttribution.attribution.allowed === true ? '允许放行并留痕' : '阻断收口'}）${latestAttribution.attribution.reason ? ` — ${String(latestAttribution.attribution.reason).slice(0, 160)}` : ''}`,

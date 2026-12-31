@@ -2,6 +2,25 @@
 
 本文件记录 sillyspec 各发布版本的变更内容。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。条目源自各已归档变更的提交（Conventional Commits），括号内为来源变更名（`.sillyspec/changes/archive/` 下同名目录）或提交短哈希，可逐条对账。
 
+## [4.0.4] - 2026-12-29
+
+> 上一发布 [4.0.3]（2026-12-28）。本版落地「最小充分流程原则」选道体系——文案阶梯重排、CLI routing 全流程留痕、事后信号（仅留痕提醒不阻断）、brainstorm 收编 `--micro`、CLI 投影字段与平台 parser 单路径投影展示（跨仓 sillyhub）；来源变更 `2026-12-29-minimum-sufficient-routing`。
+
+### Added
+
+- **最小充分流程选道阶梯**（`2026-12-29-minimum-sufficient-routing`）：模板 / flow SKILL / 命令卡 / 平台档案建议稿重排为 micro 优先 → 轻量 → 完整流程 → MASTER 阶梯，补流程充分性判断维度与禁止单独理由清单、D-007@v1 分档理由协议与 frontmatter `routing` 块 YAML 契约；CLAUDE.md / `.claude/CLAUDE.md` 迁移为 `@AGENTS.md` 指针（保留仓特定节）；quick SKILL 补已退役标注。
+- **CLI routing 全流程留痕**：`flow start` 全模式（含 adopt）首写者胜写入 `routing{decided_by, selected, basis, authorization, recorded_at}`（resume 不补写）；`--route-basis` / `--route-by user` 全流程化与互斥约束；非 micro 自动选道无 basis 弱提示合并既有常驻行（stdout 同通道）；`--authorized` micro 词表告警收窄到 `--micro`。
+- **升档审计落盘**：`escalateToV3` 落 `risk_recheck.escalate_reasons[]` 与 `escalated_to: v3`（越界预检合成 `out_of_scope:<files>`）；失败升厚与 distill 异态升厚写 `escalated_to: thick`；`routing.selected` 保持立项值不改写。
+- **事后信号 `thin-but-micro-shaped`**：`flow done` risk-recheck 对「自动选 thin 无依据且交付呈 micro 形态」八条件判定留痕 `route-hindsight.json`（reasons + 一次性 `reminded_at` 提醒、单槽写入保护、乐观并发重读比对）；仅提醒不阻断（exit 0），既有 brainstorm 同意门按 reasons 分流。
+- **brainstorm 收编 `--micro`**：adopt 支持 `--micro`——从 proposal/design 产物合成 `micro_anchor`、flow-state 迁 `mode: micro`、draft-ledger 对齐 `schemaVersion: 4`（既有条目保留）、brainstorm 四件套不删不覆盖且按 micro 语义收口；恢复简报按 micro 模式渲染；`--upgrade-thick` 失实指引修正为 `run <stage>` 入口。
+- **CLI 投影字段**：`serializeForSync` 与 `flow status --json` 旁读 flow-state 透出 `routing` / `mode` / `escalate_reasons`（只增字段，无块 fail-soft）。
+- **平台侧（sillyhub 仓同变更）**：change parser 从 flow-state routing 块与 decisions.md / MASTER.md frontmatter 解析选道投影写入 `changes.stages["routing"]`（parser 文档行单路径、flow-state 优先/冲突告警、行锁 RMW 不抹心跳子键）；详情/列表输出 routing 字段与前端「选道依据」卡（三态展示）；平台纪律段与预置档案阶梯化同步；daemon 心跳白名单有意不扩。
+- **Micro 免规格审批直接执行（用户 2026-12-29 正式裁决，D-017@v1）**：Micro 适用于明确实施需求（局部、低风险、成功标准明确可验证）——用户实施意图即授权，`flow start --micro` → 直接实施 → `flow done`（自动验证→风险复核→自动归档→汇报），0 规格审批/flow approve/--user-confirmed/--authorized 前提/平台 token；不写 spec_approved/approval 伪造批准记录，保留 routing 真实记录与 spec_baseline；删除 D-012@v1 审批 token/Ed25519/凭据文件/平台签发端点过设计（含实现 817a3491/9d434e19/efa7c88a 审批部分与平台 884d49494/dd183b933/7fc353684，保留调查纪律/验证计划/scope/收口纪律及 hasMicroSignal）；升档（escalated_from_micro）清空旧审批、显式用户确认后按 v3 审批，风险信号校准区分局部声明与真实公共契约（D-018@v1）；平台不将免审批显示为已批准；保留 Micro 调查/收口纪律、验证计划前置、scope 真实路径过滤（D-013~D-015）。
+
+### Docs & Chore
+
+- 提示词镜像再生（`docs/prompt/_extracted.json` + `docs/prompt/brainstorm.md`）；`docs/sillyspec/file-lifecycle.md` 登记 flow-state 新键 / route-hindsight 新 reason / frontmatter routing 块；模块 changelog 三处（cli-entry / setup / stages）追加本变更条目。
+
 ## [4.0.3] - 2026-12-28
 
 > 上一发布 [4.0.2]（2026-12-25）。本版累积 27 个提交（feat 2 / fix 11 / perf 2 / test 3 / docs 1 / chore 1，另有 chore(archive) 流程留痕 7 个不计），涵盖 skip-apply 收口死路修复系列、ownership 快照瘦身与变更命名统一。对账区间 `137dc604..b5cea680`。
@@ -12,6 +31,8 @@
 - **patch 子步细分计时**（`2026-12-28-ownership-snapshot-slim`）：patch 子步四段细分计时（sig/resolve/freeze/build）随 mark 落 `substep_timings`——消除 21s 计时盲区。
 
 ### Fixed
+
+- **Micro 收敛验收修正**（`2026-12-29-minimum-sufficient-routing`，D-018@v2）：micro 立项验证指引按项目 local.yaml `checks`/`commands` 实际配置渲染可用方式与推荐收口命令（无 checks 时明示勿用 `--check test/lint`，全无配置要求 `--verify`）；升档后未批准态 `next`/`flow status` 相位回 spec 并指向 `flow approve --user-confirmed`（不再误指 `flow done`）；越界预检升档对已提交面补扫内容信号，`escalate_reasons` 并集报出（防「补 scope 可回 micro」误判）。
 
 - **skip-apply 他路集成收口死路**（`2026-12-25-thin-managed-skip-apply`）：轻量受管子包 `flow done --skip-apply` 打通他路集成收口死路；中断恢复系列——搬迁后 cancel 前窄窗口恢复、pend 终裁分支恢复、恢复 fail-closed（cancel 失败不写 done 不 exit 0）、终裁恢复过闸门（resumeFinalize 带 skipApply + 闸门归档侧派生/落点）；补 v3 终裁恢复用例。
 - **skip-apply 已取消轮次留痕归档**（`2026-12-25-thin-skip-apply-pre-cancelled`）：对已 cancelled 轮次不重签发轮次直接留痕归档（此前 `child_cancelled_terminal` 中止归档）；归档后按归档侧 ownership 分流——已 cancelled 幂等确认不调 cancel（父包归档冻结形态不误报），终写守卫仅旗标下接受 cancelled。

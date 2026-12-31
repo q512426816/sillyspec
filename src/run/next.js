@@ -678,6 +678,17 @@ function inferChange(changeDir, name, specBase) {
     if (validity && validity.current && !validity.current.valid) {
       const stateVal = validity.current.state
       if (stateVal === 'drifted' || stateVal === 'rejected') {
+        // micro 免规格审批（D-017@v1）：未升档 micro 的基线漂移恢复入口是 flow start 重入重锚，不是 flow approve
+        if (stateVal === 'drifted' && st && st.mode === 'micro' && !st.escalated_from_micro) {
+          return {
+            state: `${name}：Micro 基线已漂移（tasks.md 头部块或 micro_anchor 与基线不一致）`,
+            next: `sillyspec flow start --change ${name}（重入重锚 Micro 基线后重跑 flow done；Micro 免审批）`,
+            evidence: [ev('flow-state.yaml')],
+            nextCommand: { argv: ['flow', 'start', '--change', name] },
+            requiresUser: false,
+            reasonCode: 'baseline_drift',
+          }
+        }
         return {
           state: `${name}：轻量变更 spec 基线${stateVal === 'drifted' ? '已漂移（历史批准与当前正文不一致）' : '被拒绝且未翻越'}`,
           next: `sillyspec flow approve --change ${name}（按当前正文重新批准——用户动作）`,
@@ -726,11 +737,15 @@ function inferChange(changeDir, name, specBase) {
       }
     }
     if (ph.key === 'spec' && facts.docsFilled && !approved) {
+      // 2026-12-29 D-018@v2：升档后 approve 必须带 --user-confirmed（无通道/--self-approved exit 2）——next 指引照抄即可用
+      const _esc = st?.escalated_from_micro != null && st?.escalated_from_micro !== false && st?.mode !== 'micro'
       return {
         state: `${name}：轻量变更 ${ph.label}`,
-        next: `sillyspec flow approve --change ${name}（批准是动码前置义务——用户动作）`,
+        next: _esc
+          ? `sillyspec flow approve --change ${name} --user-confirmed（升档后须用户显式确认；禁止无通道 / --self-approved）`
+          : `sillyspec flow approve --change ${name}（批准是动码前置义务——用户动作）`,
         evidence: [ev('design.md'), ev('requirements.md')],
-        nextCommand: { argv: ['flow', 'approve', '--change', name] },
+        nextCommand: { argv: ['flow', 'approve', '--change', name, ...(_esc ? ['--user-confirmed'] : [])] },
         requiresUser: true,
         reasonCode: 'spec_not_approved',
       }

@@ -177,6 +177,9 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
 
   const historicallyApproved = state.spec_approved === true || state.autopilot === true
   const rejectedPending = state.spec_rejected === true && !state.spec_rejected_superseded_at
+  // 2026-12-29-minimum-sufficient-routing（D-017@v1 用户正式裁决）：micro 免规格审批——正常 micro（未升档）
+  // 不走 spec 批准门（仅核 micro 基线漂移）；升档后（escalated_from_micro）或 v3 仍须批准。
+  const microExempt = protocol === 'micro' && !state.escalated_from_micro
   const channel = state.autopilot === true
     ? 'autopilot'
     : (state.spec_approved_channel ? String(state.spec_approved_channel) : (state.spec_approved === true ? 'unattested-legacy' : 'none'))
@@ -194,7 +197,7 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
   const reasons = []
   if (rejectedPending) {
     reasons.push({ code: 'spec_rejected', detail: 'spec 断点被拒绝且未翻越（拒绝优先于历史 autopilot）' })
-  } else if (!historicallyApproved) {
+  } else if (!historicallyApproved && !microExempt) {
     reasons.push({ code: 'spec_not_approved', detail: '未批准（动笔前先过断点①：用 AskUserQuestion 呈请批准 → flow approve）' })
   }
 
@@ -218,7 +221,7 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
       }
     }
   }
-  if (!rejectedPending && historicallyApproved && protocol === 'micro') {
+  if (!rejectedPending && protocol === 'micro') {
     const sb = state.spec_baseline
     if (!sb) {
       microDrift = true
@@ -242,7 +245,7 @@ export function evaluateSpecValidity({ changeDir, change = null, st = null, cwd 
   let stateLabel = 'valid'
   if (!valid) {
     if (rejectedPending) stateLabel = 'rejected'
-    else if (!historicallyApproved) stateLabel = 'unapproved'
+    else if (!historicallyApproved && !microExempt) stateLabel = 'unapproved'
     else stateLabel = 'drifted'
   } else if (state.autopilot === true && state.spec_approved !== true) {
     stateLabel = 'autopilot_valid'

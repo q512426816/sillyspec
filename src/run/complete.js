@@ -233,6 +233,8 @@ export async function ensureDeliveryPendingQuestion({ stageName, stepName, chang
     masterAlternativeCardPresented: null,
   }
   await db.upsertPendingQuestion({ changeDir, specBase, project, changeId: changeName, question })
+  // D-024@v2（final6）：平台确认改走「waiting 步骤上报 wait_confirm → 卡片结构化选择 → 平台签发
+  // Ed25519 裁决回执 → daemon 本地核验转交」——不再落本地待答清单文件（平台后端不可跨机读写工作区）。
   return { question, created: true, assessment }
 }
 
@@ -242,7 +244,7 @@ export async function ensureDeliveryPendingQuestion({ stageName, stepName, chang
  * approve → approveDelivery（无嵌套锁序交接 C / 无 C 诚实 pending_c_apply）；reject_split → recordRejectedSplit；
  * reject_revision → recordRejectedRevision；revise → 阻断不授权。返回 { blocked, decisionKind, reason, result?, question }。
  */
-export async function interceptDeliveryConfirmation({ stageName, stepName, changeName, specBase, cwd, answer, masterSubmitter = undefined, moduleUrl = undefined, project: projectArg = null }) {
+export async function interceptDeliveryConfirmation({ stageName, stepName, changeName, specBase, cwd, answer, masterSubmitter = undefined, moduleUrl = undefined, project: projectArg = null, isTTY = undefined, decisionReceipt = undefined }) {
   if (!changeName || !specBase || !answer || !DELIVERY_STAGES.has(stageName)) return null
   const changeDir = join(specBase, 'changes', changeName)
   const db = await import('../delivery-boundary.js')
@@ -309,7 +311,25 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
     console.error(`❌ 裁决类型 ${decision.decisionKind} 与当前问题类型 ${pq.kind} 不匹配——不落盘、不推进。`)
     return { blocked: true, decisionKind: 'revise', reason: 'decision_kind_mismatch', question: pq }
   }
-  const ctx = { changeDir, specBase, cwd, changeId: changeName, project, ...(masterSubmitter !== undefined ? { masterSubmitter } : {}), ...(moduleUrl !== undefined ? { moduleUrl } : {}) }
+  // D-024@v2 裁决回答证据门（final6 分机部署架构）：approve/reject 是本来就需要用户确认的裁决节点，
+  // 答案形态正确不等于回答来自真实用户。受控 token 印在 CLI 输出里，执行侧复读即「形态正确」——
+  // 故裁决类消费须叠加真实用户回复证据：stdin 为 TTY（用户亲自在终端消费）或平台签发的 Ed25519
+  // 可验证裁决回执（--decision-receipt，由本地 Daemon 核验后原样转交；公钥 local.yaml platform.confirm_pubkey）。
+  // 无证据 → 拒绝消费、零写入、待确认问题与草案原样保留（保持等待；禁止 sleep 重试、禁止以需求原文推断代答）。
+  let evidence = null
+  if (decision.decisionKind !== 'revise') {
+    const { checkDecisionEvidence } = await import('../confirm-evidence.js')
+    evidence = checkDecisionEvidence({ cwd, pendingQuestion: pq, isTTY, decisionReceipt, specBase, answer, decisionKind: decision.decisionKind })
+    if (!evidence.ok) {
+      console.error(`❌ 裁决类回答缺少真实用户回复证据（${evidence.reason}）——拒绝消费、零写入；待确认问题 ${pq.questionId}（${pq.kind}）r${pq.revision} 与草案原样保留。`)
+      console.error('   专属确认的批准/拒绝必须由真实用户回复驱动：执行侧不得以需求原文推断、复读受控 token、代填裁决或自批。')
+      console.error('   • 交互终端：由用户亲自运行 sillyspec run <stage> --continue --answer "<裁决>"（stdin 为 TTY 时放行）')
+      console.error('   • 平台会话：用户在结构化确认卡片上明确选择 → 平台签发 Ed25519 裁决回执 → 本地 Daemon 核验后原样转交 --decision-receipt（公钥 platform.confirm_pubkey）')
+      console.error('   • 无真实回复证据：本轮到此结束并如实告知用户待确认问题；等待期间保持现状，不推进、不归档、不手改账本。')
+      return { blocked: true, decisionKind: decision.decisionKind, reason: 'confirm_evidence_missing', evidenceReason: evidence.reason, question: pq }
+    }
+  }
+  const ctx = { changeDir, specBase, cwd, changeId: changeName, project, ...(evidence ? { confirmedVia: evidence.via } : {}), ...(masterSubmitter !== undefined ? { masterSubmitter } : {}), ...(moduleUrl !== undefined ? { moduleUrl } : {}) }
   if (decision.decisionKind === 'approve') {
     // 校验点 ③（D-009@v1）：批准前实时复核——兜底 ①② 与批准之间的 TOCTOU（盘上提案此刻缺证据块则 blocked）
     if (proposal) {
@@ -392,14 +412,22 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
       if (r.handoffStatus === 'pending_c_apply') console.error('   账本保持 pending_c_apply（锁层/缺件类保守停止）：保留现场，按上方错误码处置后重跑迁移。')
       return { blocked: true, decisionKind: 'approve', reason: (r.errors || [])[0], result: r, question: pq }
     }
-    console.log(`✅ 交付边界已批准：r${pq.revision} → handoff=${r.handoffStatus}${r.approvalRef ? `（approvalRef=${r.approvalRef}，C 真实回执）` : '（待 C 应用——未建包、未谎报生效）'}；maxSeenRevision=${r.maxSeenRevision}`)
+    console.log(`✅ 交付边界已批准：r${pq.revision} → handoff=${r.handoffStatus}${r.approvalRef ? `（approvalRef=${r.approvalRef}，C 真实回执）` : '（待 C 应用——未建包、未谎报生效）'}；maxSeenRevision=${r.maxSeenRevision}；确认证据=${evidence.via}`)
+    if (evidence.receipt) {
+      const { consumeDecisionReceipt } = await import('../confirm-evidence.js')
+      consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId, receipt: evidence.receipt })
+    }
     return { blocked: false, decisionKind: 'approve', result: r, question: pq }
   }
   const manifest = deliveryManifestOf(proposal ?? { items: pq.manifest?.items ?? [], children: pq.manifest?.children ?? [], dependencies: pq.manifest?.dependencies ?? [], contracts: pq.manifest?.contracts ?? [] }, project, pq.parentId, pq.revision)
   if (decision.decisionKind === 'reject_split') {
     try {
-      const next = await db.recordRejectedSplit({ changeDir, specBase, project, changeId: changeName, sourceRefs: ledger.sourceRefs?.length ? ledger.sourceRefs : (proposal?.sourceRefs ?? []), manifest, answerRef: answer })
-      console.log(`✅ 已记录拒拆：保留单变更（mode=single-change-rejected-split，r${next.currentRevision}）——零触碰 master.json 与 approvals/。`)
+      const next = await db.recordRejectedSplit({ changeDir, specBase, project, changeId: changeName, sourceRefs: ledger.sourceRefs?.length ? ledger.sourceRefs : (proposal?.sourceRefs ?? []), manifest, answerRef: answer, confirmedVia: evidence.via })
+      console.log(`✅ 已记录拒拆（确认证据=${evidence.via}）：保留单变更（mode=single-change-rejected-split，r${next.currentRevision}）——零触碰 master.json 与 approvals/。`)
+      if (evidence.receipt) {
+        const { consumeDecisionReceipt } = await import('../confirm-evidence.js')
+        consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId, receipt: evidence.receipt })
+      }
       return { blocked: false, decisionKind: 'reject_split', question: pq }
     } catch (e) {
       console.error(`❌ 拒拆未记录（${e.code || e.message}）——账本未改写、待确认问题与既有批准保持原样。`)
@@ -407,8 +435,12 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
     }
   }
   try {
-    await db.recordRejectedRevision({ changeDir, specBase, project, changeId: changeName, reason: answer, answerRef: answer })
-    console.log('✅ 已记录拒绝修订：保留旧版基线、旧交付状态与已完成证据（reassessment=rejected，旧批准不用于新版）。')
+    await db.recordRejectedRevision({ changeDir, specBase, project, changeId: changeName, reason: answer, answerRef: answer, confirmedVia: evidence.via })
+    console.log(`✅ 已记录拒绝修订（确认证据=${evidence.via}）：保留旧版基线、旧交付状态与已完成证据（reassessment=rejected，旧批准不用于新版）。`)
+    if (evidence.receipt) {
+      const { consumeDecisionReceipt } = await import('../confirm-evidence.js')
+      consumeDecisionReceipt({ cwd, decisionId: evidence.receipt.decisionId, receipt: evidence.receipt })
+    }
     return { blocked: false, decisionKind: 'reject_revision', question: pq }
   } catch (e) {
     console.error(`❌ 拒绝修订未记录（${e.code || e.message}）——账本未改写、待确认问题与既有批准保持原样。`)
@@ -417,9 +449,9 @@ export async function interceptDeliveryConfirmation({ stageName, stepName, chang
 }
 
 /** 4 条路径共用：首次检测（ensure）→ 裁决消费（intercept）。抛错（legacy_master_conflict/proposal_invalid/账本损坏）由调用方 fail-closed。 */
-export async function consumeDeliveryAnswer({ stageName, stepName, changeName, specBase, cwd, answer, factsContext = null, masterSubmitter = undefined, moduleUrl = undefined, project = null }) {
+export async function consumeDeliveryAnswer({ stageName, stepName, changeName, specBase, cwd, answer, factsContext = null, masterSubmitter = undefined, moduleUrl = undefined, project = null, isTTY = undefined, decisionReceipt = undefined }) {
   await ensureDeliveryPendingQuestion({ stageName, stepName, changeName, specBase, cwd, factsContext, project })
-  return interceptDeliveryConfirmation({ stageName, stepName, changeName, specBase, cwd, answer, masterSubmitter, moduleUrl, project })
+  return interceptDeliveryConfirmation({ stageName, stepName, changeName, specBase, cwd, answer, masterSubmitter, moduleUrl, project, isTTY, decisionReceipt })
 }
 
 /**
@@ -690,7 +722,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     const _wIdx = steps.findIndex(s => s && s.status === 'waiting')
     if (_wIdx !== -1) {
       try {
-        const _hitRaw = await consumeDeliveryAnswer({ stageName, stepName: steps[_wIdx].name, changeName: _casChange, specBase, cwd, answer: _doneAnswer, factsContext: platformOpts?._factsContext || null })
+        const _hitRaw = await consumeDeliveryAnswer({ stageName, stepName: steps[_wIdx].name, changeName: _casChange, specBase, cwd, answer: _doneAnswer, factsContext: platformOpts?._factsContext || null, decisionReceipt: options.decisionReceipt })
         const _hRes = await handleMasterAfterAnswer({ stageName, hit: _hitRaw, changeName: _casChange, specBase, cwd })
         if (_hRes.masterAppliedNewRevision) _masterAppliedNewRevision = true
         if (_hRes.hit && _hRes.hit.blocked) process.exit(1)
@@ -845,7 +877,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     }
     if (_deliveryBound && doneAnswer) {
       try {
-        const _hitRaw = await interceptDeliveryConfirmation({ stageName, stepName: currentStep.name, changeName: _casChange, specBase, cwd, answer: doneAnswer })
+        const _hitRaw = await interceptDeliveryConfirmation({ stageName, stepName: currentStep.name, changeName: _casChange, specBase, cwd, answer: doneAnswer, decisionReceipt: options.decisionReceipt })
         const _hRes = await handleMasterAfterAnswer({ stageName, hit: _hitRaw, changeName: _casChange, specBase, cwd })
         if (_hRes.masterAppliedNewRevision) _masterAppliedNewRevision = true
         if (_hRes.hit && _hRes.hit.blocked) process.exit(1)
@@ -2489,6 +2521,7 @@ export async function waitStep(pm, progress, stageName, cwd, outputText, waitRea
     waitOptions = JSON.stringify(_opts) // waitStep 既有形态：JSON 数组文本或逗号串
     console.log(`📋 交付边界专属确认已挂起：${deliveryQuestion.questionId}（${deliveryQuestion.kind}）r${deliveryQuestion.revision}${cls}`)
     console.log(`   受控选项（普通「继续/确认」不授权）：${_opts.join(' ｜ ')}`)
+    console.log(`   ⚠ 裁决须真实用户回复（D-024）：执行侧无真实回复证据（TTY 交互或平台确认凭证）时消费将被拒绝——请向用户原文转述本问题并等待回复，不得以需求原文推断、复读 token 或代填裁决`)
     if (deliveryQuestion.masterAlternativeShown === true) {
       const alt = renderMasterAlternative({ masterAlternative: { viable: true, summary: deliveryQuestion.masterAlternativeSummary } })
       if (alt) console.log(alt)
@@ -2759,7 +2792,7 @@ export async function continueStep(pm, progress, stageName, cwd, answer, options
   if (DELIVERY_STAGES.has(stageName) && answer && changeName) {
     try {
       const _dqSpecBase = platformOpts?.specRoot || platformOpts?.specDriftAnchor || specBase // 账本/提案在主仓 changes/（worktree 漂移锚定口径）
-      const _hitRaw = await consumeDeliveryAnswer({ stageName, stepName: currentStep.name, changeName, specBase: _dqSpecBase, cwd, answer, factsContext: platformOpts?._factsContext || null })
+      const _hitRaw = await consumeDeliveryAnswer({ stageName, stepName: currentStep.name, changeName, specBase: _dqSpecBase, cwd, answer, factsContext: platformOpts?._factsContext || null, decisionReceipt: options.decisionReceipt })
       const _hRes = await handleMasterAfterAnswer({ stageName, hit: _hitRaw, changeName, specBase: _dqSpecBase, cwd })
       if (_hRes.masterAppliedNewRevision) _masterAppliedNewRevision = true
       if (_hRes.hit && _hRes.hit.blocked) process.exit(1)

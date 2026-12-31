@@ -241,11 +241,18 @@ created_at: ${createdAt}
 generated_by: sillyspec-master-apply
 master_schema: v1
 parent_change: ${parentId}
+routing:
+  decided_by: auto
+  selected: master
+  basis: ""
+  authorization: auto-default
+  recorded_at: ${createdAt}
 ---
 
 # MASTER — ${parentId}
 
 > 本总纲由 CLI 在已批准拆分清单自动建包时生成，仅作人类可读索引；权威关系与版本以同目录 master.json 与 approvals/r<N>.json 为准。
+> routing 块（frontmatter，D-007@v1）：自动选 MASTER 的选道理由写在 basis 字段（与 decisions.md 同形；平台 parser 读此块作 full/master 选道显示来源）。
 > 子包按自身节奏独立 brainstorm / plan / execute 或轻量收口，父包不自动进入 execute，不替代用户批准。
 
 ## 子包清单（r${manifest?.revision ?? '?'}）

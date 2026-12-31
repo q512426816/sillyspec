@@ -31,7 +31,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const load = (rel) => import(pathToFileURL(join(HERE, '..', ...rel.split('/'))).href)
 const { REASSESSMENT_STATUSES, DECISION_KINDS, assessDelivery, classifyFacts, initLedgerFromProposal, diffDelivery, parseDeliveryDecision, loadMasterContract, approveDelivery, reconcileHandoffWithMaster, tryMigratePendingHandoff, readBoundaryLedger, readProposal, upsertPendingQuestion, recordRejectedSplit, recordRejectedRevision, detectLegacyMasterConflict, BoundaryError } = await load('src/delivery-boundary.js')
+
 const { readFacts } = await load('src/runtime-capability-facts.js')
+import { confirmReceiptFor } from './_confirm-receipt-helper.mjs'
 
 function mk() { return mkdtempSync(join(tmpdir(), 'dlb-')) }
 function rm(d) { try { rmSync(d, { recursive: true, force: true }) } catch { /* ignore */ } }
@@ -649,7 +651,7 @@ test('16. interceptDeliveryConfirmation：revise 不授权；approve 无 C 诚�
   assert.equal(readBoundaryLedger(ctx.changeDir).decisions.length, 0, 'revise 不写任何决策')
   // approve 无 C：pending_c_apply、零 master.json/approvals
   const tok = deliveryControlledOptions(pq)[0]
-  const ra = await silence(async () => interceptDeliveryConfirmation({ ...base, answer: tok, moduleUrl: absent(d) }))
+  const ra = await silence(async () => interceptDeliveryConfirmation({ ...base, answer: tok, moduleUrl: absent(d), isTTY: true }))
   assert.equal(ra.blocked, false); assert.equal(ra.decisionKind, 'approve'); assert.equal(ra.result.handoffStatus, 'pending_c_apply'); assert.equal(ra.result.approvalRef, null)
   const la = readBoundaryLedger(ctx.changeDir); assert.equal(la.baseline.revision, 1); assert.equal(la.pendingQuestion, null); assert.equal(la.handoff.status, 'pending_c_apply')
   assert.equal(existsSync(join(ctx.changeDir, 'master.json')), false); assert.equal(existsSync(join(ctx.changeDir, 'approvals')), false)
@@ -657,12 +659,12 @@ test('16. interceptDeliveryConfirmation：revise 不授权；approve 无 C 诚�
   // 有 C：submitted_to_master + 真实 approvalRef（expectedRevision=0 首版）
   const d2 = mk(); const ctx2 = ctxFor(d2); writeProposal(ctx2, splitProposal()); const c2 = fakeMaster()
   await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.parentId, specBase: ctx2.specBase, cwd: d2 })
-  const ra2 = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.parentId, specBase: ctx2.specBase, cwd: d2, answer: '确认拆分', masterSubmitter: c2.submitter }))
+  const ra2 = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx2.parentId, specBase: ctx2.specBase, cwd: d2, answer: '确认拆分', masterSubmitter: c2.submitter, isTTY: true }))
   assert.equal(ra2.blocked, false); assert.equal(ra2.result.handoffStatus, 'submitted_to_master'); assert.equal(ra2.result.approvalRef, 'approvals/r1.json'); assert.deepEqual(submits(c2)[0], ['submit', 1, 0], 'expectedRevision=activeRevision=0 首版')
   // 拒拆
   const d3 = mk(); const ctx3 = ctxFor(d3); writeProposal(ctx3, splitProposal())
   await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx3.parentId, specBase: ctx3.specBase, cwd: d3 })
-  const rs = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx3.parentId, specBase: ctx3.specBase, cwd: d3, answer: '不拆' }))
+  const rs = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx3.parentId, specBase: ctx3.specBase, cwd: d3, answer: '不拆', isTTY: true }))
   assert.equal(rs.blocked, false); assert.equal(rs.decisionKind, 'reject_split')
   const ls = readBoundaryLedger(ctx3.changeDir); assert.equal(ls.mode, 'single-change-rejected-split'); assert.equal(ls.pendingQuestion, null); assert.equal(ls.baseline.revision, 1); assert.equal(existsSync(join(ctx3.changeDir, 'approvals')), false)
   // 拒修（须针对已有批准基线的 delivery-reassessment 问题；首次拆分问题回答「拒绝修订」属跨类型必须阻断）
@@ -671,10 +673,10 @@ test('16. interceptDeliveryConfirmation：revise 不授权；approve 无 C 诚�
   const crossReject = await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: '拒绝修订' }))
   assert.equal(crossReject.blocked, true); assert.equal(crossReject.reason, 'decision_kind_mismatch', '首次拆分问题回答「拒绝修订」不构成合法裁决')
   assert.equal(readBoundaryLedger(ctx4.changeDir).pendingQuestion.questionId, q4split.questionId, '跨类型回答不清空问题')
-  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: '确认拆分', masterSubmitter: c4.submitter }))
+  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: '确认拆分', masterSubmitter: c4.submitter, isTTY: true }))
   writeProposal(ctx4, { ...splitProposal(), items: [...splitProposal().items, { id: 'i-new', sourceRef: 'D1', acceptance: '新增交付项', disposition: 'in-scope' }] })
   await ensureDeliveryPendingQuestion({ stageName: 'plan', stepName: 'p', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4 })
-  const rr = await silence(async () => interceptDeliveryConfirmation({ stageName: 'plan', stepName: 'p', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: '拒绝修订' }))
+  const rr = await silence(async () => interceptDeliveryConfirmation({ stageName: 'plan', stepName: 'p', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: '拒绝修订', isTTY: true }))
   assert.equal(rr.blocked, false); assert.equal(rr.decisionKind, 'reject_revision'); assert.equal(readBoundaryLedger(ctx4.changeDir).reassessment.status, 'rejected')
   assert.equal(readBoundaryLedger(ctx4.changeDir).baseline.revision, 1, '拒修保留旧批准基线'); assert.equal(readBoundaryLedger(ctx4.changeDir).handoff.status, 'submitted_to_master', '拒修保留旧交付状态/已完成证据')
   // 后补目录致 digest 变化：刷新 pendingQuestion + 旧 token 失效
@@ -700,17 +702,17 @@ test('17. checkBrainstormDeliveryUnresolved：未决拆分提案 → 阻断早�
   await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx.parentId, specBase: ctx.specBase, cwd: d })
   const b2 = await checkBrainstormDeliveryUnresolved({ changeName: ctx.parentId, specBase: ctx.specBase, cwd: d })
   assert.equal(b2.kind, 'pending_question'); assert.match(b2.message, /受控选项/)
-  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx.parentId, specBase: ctx.specBase, cwd: d, answer: '不拆' }))
+  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx.parentId, specBase: ctx.specBase, cwd: d, answer: '不拆', isTTY: true }))
   assert.equal(await checkBrainstormDeliveryUnresolved({ changeName: ctx.parentId, specBase: ctx.specBase, cwd: d }), null, '拒拆后放行')
   const d2 = mk(); const ctx2 = ctxFor(d2); writeProposal(ctx2, singleProposal)
   assert.equal(await checkBrainstormDeliveryUnresolved({ changeName: ctx2.parentId, specBase: ctx2.specBase, cwd: d2 }), null, '单目标无取舍放行')
   // 批准后：提案未发生承诺级变动（仅 acceptance 文案外的普通变化＝摘要同）→ 放行；承诺级变动（新增交付项）→ 旧批准不得复用于新版
   const d3 = mk(); const ctx3 = ctxFor(d3); writeProposal(ctx3, splitProposal())
   await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx3.parentId, specBase: ctx3.specBase, cwd: d3 })
-  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx3.parentId, specBase: ctx3.specBase, cwd: d3, answer: '不拆' }))
+  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx3.parentId, specBase: ctx3.specBase, cwd: d3, answer: '不拆', isTTY: true }))
   const d4 = mk(); const ctx4 = ctxFor(d4); writeProposal(ctx4, splitProposal())
   const { question: pq4 } = await ensureDeliveryPendingQuestion({ stageName: 'brainstorm', stepName: 's', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4 })
-  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: deliveryControlledOptions(pq4)[0] }))
+  await silence(async () => interceptDeliveryConfirmation({ stageName: 'brainstorm', stepName: 's', changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4, answer: deliveryControlledOptions(pq4)[0], isTTY: true }))
   assert.equal(await checkBrainstormDeliveryUnresolved({ changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4 }), null, '批准后提案未变 → 放行（旧批准有效）')
   writeProposal(ctx4, { ...splitProposal(), items: [...splitProposal().items, { id: 'i-new', sourceRef: 'D1', acceptance: '新增交付项', disposition: 'in-scope' }] })
   const b4 = await checkBrainstormDeliveryUnresolved({ changeName: ctx4.parentId, specBase: ctx4.specBase, cwd: d4 })
@@ -749,7 +751,8 @@ test('18. 路径③ --continue --answer：绑定步骤「继续」被拦（不�
     assert.equal(st.status, 'waiting', '步骤保持 waiting'); assert.equal(st.waitAnswer, undefined, '答案未落盘')
     const led = readBoundaryLedger(R.changeDir); assert.equal(led.pendingQuestion.stepName, R.names[2], 'pendingQuestion 精确绑定当前 waiting 步')
     const tok = deliveryControlledOptions(led.pendingQuestion)[0]
-    const r2 = await run(R.cwd, ['--continue', '--answer', tok, '--change', R.cn])
+    const _rcpt1 = confirmReceiptFor(R.specBase, R.cn, tok)
+    const r2 = await run(R.cwd, ['--continue', '--answer', tok, '--decision-receipt', _rcpt1, '--change', R.cn])
     assert.equal(r2.status, 0, `受控 token 放行：${r2.combined.slice(-400)}`)
     p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].waitAnswer, tok, 'waitAnswer=受控 token')
     const led2 = readBoundaryLedger(R.changeDir); assert.equal(led2.baseline.revision, 1)
@@ -786,7 +789,8 @@ test('19. 路径① --done --answer 解 waiting 步 + 路径② priorConfirmed �
       assert.notEqual(r1.status, 0, '路径①「确认」被拦'); assert.match(r1.combined, /不授权/)
       let p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].status, 'waiting', '仍 waiting')
       const tok = deliveryControlledOptions(readBoundaryLedger(R.changeDir).pendingQuestion)[0]
-      const r2 = await run(R.cwd, ['--done', '--answer', tok, '--output', '摘要', '--change', R.cn])
+      const _rcpt2 = confirmReceiptFor(R.specBase, R.cn, tok)
+      const r2 = await run(R.cwd, ['--done', '--answer', tok, '--decision-receipt', _rcpt2, '--output', '摘要', '--change', R.cn])
       assert.equal(r2.status, 0, `路径① token 放行 --done：${r2.combined.slice(-500)}`)
       p = await R.pm.read(R.cwd, R.cn); assert.equal(p.stages.brainstorm.steps[2].status, 'completed', '步骤 completed'); assert.equal(readBoundaryLedger(R.changeDir).baseline.revision, 1)
     } finally { rm(R.cwd) }
@@ -837,7 +841,8 @@ test('19. 路径① --done --answer 解 waiting 步 + 路径② priorConfirmed �
       const rw = await run(R2.cwd, ['--wait', '--reason', '确认交付拆分', '--change', R2.cn])
       assert.equal(rw.status, 0, `--wait 挂起：${rw.combined.slice(-300)}`); assert.match(rw.combined, /交付边界专属确认已挂起/)
       const pw = await R2.pm.read(R2.cwd, R2.cn); assert.deepEqual(JSON.parse(pw.stages.brainstorm.steps[1].waitOptions), deliveryControlledOptions(readBoundaryLedger(R2.changeDir).pendingQuestion), 'waitOptions = 受控选项（approve token/不拆/拒绝修订）')
-      const r2 = await run(R2.cwd, ['--continue', '--answer', '不拆', '--change', R2.cn])
+      const _rcpt3 = confirmReceiptFor(R2.specBase, R2.cn, '不拆')
+      const r2 = await run(R2.cwd, ['--continue', '--answer', '不拆', '--decision-receipt', _rcpt3, '--change', R2.cn])
       assert.equal(r2.status, 0, `「不拆」消费：${r2.combined.slice(-300)}`)
       const r3 = await run(R2.cwd, ['--done', '--output', '用户不拆，按单变更走轻量', '--change', R2.cn])
       assert.equal(r3.status, 0, `拒拆后 --done 放行：${r3.combined.slice(-300)}`)
