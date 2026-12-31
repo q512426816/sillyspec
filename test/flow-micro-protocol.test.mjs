@@ -881,6 +881,16 @@ async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) 
   const { resolveVerifyInferredEntries } = await import('../src/verify-postcheck.js')
   const inferred = resolveVerifyInferredEntries({ cwd, specBase, changeName: change, changedFiles: ['src/a.js'] })
   const plan = buildVerifyPlan({ inferred, checksConfig: sel.effective, adHoc: [], cwd })
+  // 2026-12-30-closeout-evidence-head-drift-immunity / 26c3597a：inputManifestSha 升格为 own 交付面唯一内容绑定，
+  // compareDeliveryEvidenceMeta 对任一侧缺席即判 drift（fail-closed）——种子必须镜像 CLI ledger 同口径
+  // （computeInputManifestSha = filterOwnFaceFiles(mode=evidence) → computeVerificationFingerprint.composite；
+  //  本夹具 baseline..HEAD 仅 src/a.js 一个 own 交付文件、无 foreign/他会话 claim，过滤后不变）。
+  const ownFiles = ['src/a.js']
+  const { computeVerificationFingerprint } = await import('../src/run/verify-input.js')
+  const inputManifestSha = computeVerificationFingerprint({
+    cwd, files: ownFiles, baselineCommit: st.baseline_commit,
+    selection: { changeName: change, files: [...ownFiles].sort() },
+  }).composite
   // 2026-12-25-agent-efficiency-review-fix FR-03：CLI 真实落盘的 meta 含 depsHash（computeDepsFingerprint）——种子镜像同口径，否则对账判漂移
   const meta = bindVerifyEvidenceMeta({
     plan, head, patchSha256: null,
@@ -888,6 +898,7 @@ async function seedMicroLedgerDone(cwd, change, { fakeGateGreen = false } = {}) 
     anchorHash: sha256Text(JSON.stringify(anchor)),
     checksConfigHash: digestChecksConfig(sel.effective),
     depsHash: computeDepsFingerprint({ cwd }),
+    inputManifestSha,
   })
   st.substeps = { ...(st.substeps || {}), artifacts: 'done', contract: 'done', acceptance: 'done', ledger: 'done' }
   st.auto_ticked = false
@@ -930,6 +941,37 @@ test('幂等补勾 e2e：ledger 已 done 且 verify_plan+meta 一致 → 不重�
     const st = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
     assert.equal(st.auto_ticked, true)
     assert.equal(st.autopilot_ticked, 2)
+    assert.equal((readFileSync(join(arch, 'tasks.md'), 'utf8').match(/^- \[x\] /gm) || []).length, 2)
+  } finally {
+    cleanup(cwd)
+  }
+})
+
+test('inputManifestSha 漂移反例：ledger 已 done 但 meta.inputManifestSha 篡改 → 证据失效重跑实测后收口（26c3597a fail-closed）', async () => {
+  const { cwd } = makeRepo()
+  try {
+    const change = '2026-09-01-micro-ims-drift'
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', change, '--authorized', 'ok', '--input', INPUT_OK])
+    assert.equal(s.status, 0, s.stderr)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'a.js'), 'const a = 1\n')
+    execFileSync('git', ['-C', cwd, 'add', 'src/a.js'])
+    execFileSync('git', ['-C', cwd, 'commit', '-q', '-m', `fix: demo (${change})`])
+    await seedMicroLedgerDone(cwd, change)
+    // 唯一篡改点：own 交付面内容绑定被伪造——其余 meta 全部一致，仍必须判漂移
+    const stPath = join(cwd, '.sillyspec', 'changes', change, 'flow-state.yaml')
+    const st = yaml.load(readFileSync(stPath, 'utf8'))
+    st.verify_plan.meta.inputManifestSha = 'deadbeef'
+    writeFileSync(stPath, yaml.dump(st))
+    const d = cli(cwd, ['flow', 'done', '--change', change])
+    assert.equal(d.status, 0, `${d.stdout}\n${d.stderr}`)
+    assert.match(d.stdout, /meta_drift:inputManifestSha/, 'inputManifestSha 失配按 fail-closed 判漂移')
+    assert.match(d.stdout, /验证证据失效|ledger 失效重跑/, d.stdout)
+    assert.doesNotMatch(d.stdout, /幂等补勾/, '漂移证据不得被复用补勾')
+    const arch = join(cwd, '.sillyspec', 'changes', 'archive', change)
+    assert.ok(existsSync(arch), '重跑实测后归档在场')
+    const stA = yaml.load(readFileSync(join(arch, 'flow-state.yaml'), 'utf8'))
+    assert.equal(stA.auto_ticked, true)
     assert.equal((readFileSync(join(arch, 'tasks.md'), 'utf8').match(/^- \[x\] /gm) || []).length, 2)
   } finally {
     cleanup(cwd)
