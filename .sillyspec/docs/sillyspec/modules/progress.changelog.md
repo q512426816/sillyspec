@@ -28,3 +28,4 @@ ql-20260911-030-bad4 | updateStep stepId 查找收进 UPDATE 同一事务+阶段
 | 2026-12-01 | 2026-12-01-knowledge-backflow-guard | 查堵知识库跨仓污染回潮通道；2026-12-01-knowledge-decontam 已清 .si… |
 | 2026-12-15 | 2026-12-15-autotick-change-attribution | 修复自动勾选跨变更提交归属误勾缺陷；动机：execute --done 的 autoTickTask… |
 - 2026-12-29-minimum-sufficient-routing | serializeForSync 投影补 routing 与 mode 字段（旁读 flow-state，只增字段 fail-soft）
+| 2026-12-31 | 2027-01-01-archive-taskreview-legacy | 清理归档完成度遗留任务评审草稿复核回路 |

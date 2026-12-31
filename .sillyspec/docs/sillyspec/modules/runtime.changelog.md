@@ -168,3 +168,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-31-verify-own-test-attribution-guard | 验证归属：本变更验收测试失败禁止判存量放行；基线-only 对照排除 own 面文件，test 签名…
 - 2026-12-29-minimum-sufficient-routing | run/prompt four-piece-rules 扩 decisions.md frontmatter routing 块存在性提示；run/complete 裁决回答证据门接线（D-024@v2）；run/next micro 漂移指引 flow start 重锚
 - 2026-12-31-flow-done-perf | flow done 收口性能：归属快照复用与验证快照短路
+- 2027-01-01-archive-taskreview-legacy | 清理归档完成度遗留任务评审草稿复核回路
