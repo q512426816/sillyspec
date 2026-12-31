@@ -110,17 +110,32 @@ console.log('--- ① task review 缺失（tier=self）→ 放行对齐（Task Re
   cleanup()
 }
 
-console.log('--- ② plan_level=full 无 stage review → 阻断并给 register-stage-review 指引 ---')
+console.log('--- ② plan_level=full 无 stage review → 按需默认放行；显式 force_tier 才阻断并给 register-stage-review 指引 ---')
 {
+  // 按需独立评审（2026-12-30-review-on-demand-simplification）：默认不要求 stage review.json
+  // （旧契约「full → independent 必评」改为风险提示 + 仅显式要求强制）
   const repo = mkRepo('full')
   const cn = '2026-08-20-align-full'
   const { pm } = await seed(repo, cn, { planLevel: 'full' })
   writeReviews(repo, cn, 'exec-2026-08-20-100000', ['task-01', 'task-02'])
   const r = run(`node "${binCLI}" --dir "${repo}" doctor --align-execute-progress --change ${cn} --confirm`)
-  assert(r.status !== 0, `exit 非 0（实际 ${r.status}）`)
-  assert(r.out.includes('register-stage-review'), '给出 register-stage-review 补救指引')
+  assert(r.status === 0, `按需默认放行：exit 0（实际 ${r.status}，输出尾：${r.out.slice(-300)}）`)
+  assert(r.out.includes('按需独立评审'), '默认按需放行日志（tier=self 提示）')
   const after = pm.read(repo, cn)
-  assert(after.stages.execute.status === 'in-progress', 'execute 未被置 completed')
+  assert(after.stages.execute.status === 'completed', '默认按需放行 → execute 对齐为 completed')
+  cleanup()
+
+  // 显式要求（local.yaml ceremony.force_tier S2）→ 仍强制校验 stage review.json（阻断保持）
+  const repo2 = mkRepo('full-explicit')
+  const cn2 = '2026-08-20-align-full-explicit'
+  const { pm: pm2 } = await seed(repo2, cn2, { planLevel: 'full' })
+  writeFileSync(join(repo2, '.sillyspec', 'local.yaml'), 'ceremony:\n  force_tier: S2\n')
+  writeReviews(repo2, cn2, 'exec-2026-08-20-100000', ['task-01', 'task-02'])
+  const r2 = run(`node "${binCLI}" --dir "${repo2}" doctor --align-execute-progress --change ${cn2} --confirm`)
+  assert(r2.status !== 0, `显式要求：exit 非 0（实际 ${r2.status}）`)
+  assert(r2.out.includes('register-stage-review'), '显式要求：给出 register-stage-review 补救指引')
+  const after2 = pm2.read(repo2, cn2)
+  assert(after2.stages.execute.status === 'in-progress', '显式要求：execute 未被置 completed')
   cleanup()
 }
 

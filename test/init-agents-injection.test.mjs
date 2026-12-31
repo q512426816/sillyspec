@@ -52,7 +52,7 @@ console.log('--- Case 1: AGENTS.md 无文件 → 写完整模板 + 顶部版本�
   const content = readFileSync(p, 'utf8')
   assert(content.startsWith(`<!-- SillySpec v${VER} — `), '顶部版本注释')
   assert(content.includes('# Agent 指引'), '含模板标题（跨工具通用）')
-  assert(content.includes('改代码前必须先说明依据'), '含核心规则（依据先行）')
+  assert(content.includes('改代码前说明依据'), '含核心规则（依据先行）')
   // 模板合规：不含个人/dogfood/multi-agent 内容（承 2026-08-02 方案 FR-05）
   assert(!content.includes('爸爸~爸爸~'), '不含 爸爸~爸爸~')
   assert(!content.includes('multi-agent-platform'), '不含 multi-agent-platform')
@@ -74,7 +74,7 @@ console.log('\n--- Case 2: AGENTS.md 已存在无标记 → 追加完整受管�
   assert(content.includes(`<!-- SillySpec v${VER} START`), '追加态块开始标记')
   assert(content.includes('<!-- SillySpec END -->'), '追加态块结束标记')
   assert(content.includes('# Agent 指引'), '受管块含完整模板标题（全量注入）')
-  assert(content.includes('改代码前必须先说明依据'), '受管块含核心规则（完整模板全文）')
+  assert(content.includes('改代码前说明依据'), '受管块含核心规则（完整模板全文）')
   assert(!content.includes('## SillySpec — 规范驱动开发'), '不再注入旧小段标题')
   rmSync(root, { recursive: true, force: true })
 }
@@ -111,7 +111,7 @@ console.log('\n--- Case 4a: AGENTS.md 异版本追加态 → 受管块刷新，�
   assert(content.includes(`<!-- SillySpec v${VER} START`), '块升级为新版本标记')
   assert(!content.includes(`v${OLDV}`), '旧版本标记已替换')
   assert(!content.includes('旧规则行'), '旧块内容已被新受管段替换')
-  assert(content.includes('改代码前必须先说明依据'), '升级后受管块为完整模板全文')
+  assert(content.includes('改代码前说明依据'), '升级后受管块为完整模板全文')
   assert(content.includes('<!-- SillySpec END -->'), '块结束标记保留')
   rmSync(root, { recursive: true, force: true })
 }
@@ -162,7 +162,7 @@ console.log('\n--- Case 6: AGENTS.md 含旧 ## SillySpec 段 → 迁移替换，
   assert(content.includes(`<!-- SillySpec v${VER} START`), '新受管段已追加')
   const headingCount = (content.match(/^## SillySpec — 规范驱动开发$/gm) || []).length
   assert(headingCount === 0, `旧小段标题已截除、新块不含旧标题（got ${headingCount} 份）`)
-  assert(content.includes('改代码前必须先说明依据'), '新受管段为完整模板全文')
+  assert(content.includes('改代码前说明依据'), '新受管段为完整模板全文')
   rmSync(root, { recursive: true, force: true })
 }
 
@@ -266,7 +266,7 @@ console.log('\n--- Case 12: --refresh-instructions 完整态异版本 → 同目
   assert(!after.includes('旧模板节内容'), '与新模板同名的节取新模板（旧手改被替换）')
   assert(after.includes('## 仓特定节') && after.includes('保留我'), '仓特定节原样保留')
   assert(after.split('# Agent 指引').length - 1 === 1, '一级标题不重复')
-  assert(after.includes('改代码前必须先说明依据'), '含当前模板核心规则')
+  assert(after.includes('改代码前说明依据'), '含当前模板核心规则')
   const baks = readdirSync(root).filter((f) => f.startsWith(`AGENTS.md.bak-v${OLDV}-`))
   assert(baks.length === 1, '同目录备份在场（AGENTS.md.bak-v<旧版>-<时间戳>-<pid>）')
   assert(readFileSync(join(root, baks[0]), 'utf8') === fullOld, '备份为旧文件原文')
@@ -281,15 +281,16 @@ console.log('\n--- Case 12: --refresh-instructions 完整态异版本 → 同目
   rmSync(root, { recursive: true, force: true })
 }
 
-// ── Case 13: 刷新产物含 micro 选道行（以当前包模板为准；2026-12-24-agent-instructions-refresh）──
-console.log('\n--- Case 13: 刷新产物含 micro 选道行与 --micro（以当前包模板为准） ---')
+// ── Case 13: 刷新产物含智能选道与 Micro 行（以当前包模板为准；2026-12-24-agent-instructions-refresh；
+// 锚点随 e090940b 简洁指引稿更新：--micro 命令/触发原话 → --route-basis 选道记录/Micro 优先句）──
+console.log('\n--- Case 13: 刷新产物含智能选道 Micro 行与 --route-basis（以当前包模板为准） ---')
 {
   const root = makeTempProject()
   writeFileSync(join(root, 'AGENTS.md'), `<!-- SillySpec v${OLDV} — 由 sillyspec init 生成 -->\n# Agent 指引\n\n## 选道（动手前先对号入座）\n\n| 旧选道表 | 无 micro |\n`)
   injectAgentsInstructions(root, { refreshInstructions: true })
   const after = readFileSync(join(root, 'AGENTS.md'), 'utf8')
-  assert(after.includes('`flow start --micro'), '刷新产物含 --micro 选道命令')
-  assert(after.includes('micro / 极简 / 不用写三件文档'), '刷新产物含 micro 触发原话')
+  assert(after.includes('`--route-basis`'), '刷新产物含 --route-basis 自动选道记录命令')
+  assert(after.includes('满足 Micro 条件时优先采用'), '刷新产物含 Micro 优先选道句')
   assert(!after.includes('旧选道表'), '旧选道表被替换')
   assert(!after.includes('爸爸~爸爸~') && !after.includes('multi-agent-platform'), '模板合规：不含 dogfood 内容')
   rmSync(root, { recursive: true, force: true })

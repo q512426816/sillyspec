@@ -34,7 +34,11 @@ import { runDecisionRules, DECISIONS_DEFAULT_BEHIND_THRESHOLD } from '../src/doc
 const HEAD = 'a1b2c3d' // 注入的确定性 headHash（「最近确认」落行用）
 
 let root
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'dlife-')) })
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'dlife-'))
+  // 2026-12-29-default-mint-scheme-hash：本文件断言数字号语境 → 显式 numeric
+  writeFileSync(join(root, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
+})
 afterEach(() => { try { rmSync(root, { recursive: true, force: true }) } catch {} })
 
 // ── fixture helpers ─────────────────────────────────────────────────────────

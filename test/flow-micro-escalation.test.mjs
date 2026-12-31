@@ -13,6 +13,22 @@ import { isEntryTableGeneration } from '../src/entry-table.js'
 import { runtimeStatePath } from '../src/runtime-paths.js'
 import { DECLARATION_RE, PERMISSION_RE, MICRO_CONTRACT_RE, MICRO_PERMISSION_RE } from '../src/risk-signals.js'
 
+/** 公开面分类器夹具（micro-contract-and-hunk-noise）：应用型仓（private 无入口）——内部组件非公开面。 */
+function makeAppFace() {
+  const dir = mkdtempSync(join(tmpdir(), 'micro-esc-app-'))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'web-app', private: true }))
+  return dir
+}
+/** 库型仓夹具：src/index.ts 为公开入口（exports/main 指向 dist/index.js，源码入口经 re-export 暴露）。 */
+function makeLibFace() {
+  const dir = mkdtempSync(join(tmpdir(), 'micro-esc-lib-'))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'my-lib', main: './dist/index.js', exports: { '.': { import: './dist/index.js', types: './dist/index.d.ts' } } }, null, 2))
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  writeFileSync(join(dir, 'src', 'index.ts'), "export * from './helpers'\nexport function topLevel() { return 1 }\n")
+  writeFileSync(join(dir, 'src', 'helpers.ts'), 'export function helperA() { return 1 }\n')
+  return dir
+}
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'src', 'index.js')
 
@@ -69,14 +85,18 @@ function fillDesignSlotsV2(cwd, change) {
 }
 
 test('evaluateMicroEscalation：上下文行不命中；±行内容信号 / 完整清单路径信号 / 测试文件 / 越界 / patchUnavailable', () => {
+  // 公开面分类器需 cwd 判定（无 cwd 保守升档，micro-contract-and-hunk-noise 契约）：内部组件用应用型仓，公开入口用库型仓
+  const appCwd = makeAppFace()
+  const libCwd = makeLibFace()
+  try {
   // 上下文行（无 +/-）含 role/policy 等词 → 不命中
   const ctx = ' context role policy permission auth\n+const x = 1\n'
-  assert.equal(evaluateMicroEscalation({ patchText: ctx, frozenFiles: ['src/a.js'], scope: [] }).escalate, false)
+  assert.equal(evaluateMicroEscalation({ patchText: ctx, frozenFiles: ['src/a.js'], scope: [], cwd: appCwd }).escalate, false)
   // 公共入口路径新增导出声明命中内容信号（DECLARATION_RE）；普通实现文件内新增 export 不单独升档（D-018@v1）
-  const decl = evaluateMicroEscalation({ patchText: segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function f() {}\n'), frozenFiles: ['src/index.ts'], scope: [] })
+  const decl = evaluateMicroEscalation({ patchText: segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function f() {}\n'), frozenFiles: ['src/index.ts'], scope: [], cwd: libCwd })
   assert.ok(decl.escalate)
   assert.ok(decl.reasons.some((r) => r.includes('DECLARATION_RE')))
-  const innerExport = evaluateMicroEscalation({ patchText: segMod('src/components/X.tsx', '@@ -1,0 +2 @@\n+export function verifyOutcome() {}\n'), frozenFiles: ['src/components/X.tsx'], scope: [] })
+  const innerExport = evaluateMicroEscalation({ patchText: segMod('src/components/X.tsx', '@@ -1,0 +2 @@\n+export function verifyOutcome() {}\n'), frozenFiles: ['src/components/X.tsx'], scope: [], cwd: appCwd })
   assert.equal(innerExport.escalate, false, '普通实现文件新增内部 export 不单独升档')
   // 路径信号扫完整冻结文件清单（即使 diff 内容无 +/- 命中）
   const pathHit = evaluateMicroEscalation({ patchText: '+const x = 1\n', frozenFiles: ['migrations/001.sql'], scope: [] })
@@ -92,6 +112,7 @@ test('evaluateMicroEscalation：上下文行不命中；±行内容信号 / 完�
   assert.equal(evaluateMicroEscalation({ patchText: '+const x = 1\n', frozenFiles: ['other/b.js'], scope: [] }).escalate, false)
   // patch unavailable → 升档
   assert.ok(evaluateMicroEscalation({ patchUnavailable: true }).reasons.includes('patch_unavailable'))
+  } finally { cleanup(appCwd); cleanup(libCwd) }
 })
 
 test('escalateToV3：写 escalated_from_micro + 删 mode + 清 spec_approved + ledger 4→3 删 mode + 补 v3 骨架', async () => {
@@ -195,7 +216,7 @@ test('escalateToV3：骨架回填 micro_anchor——proposal/requirements/design
     assert.equal(designViol.length, 1, `design 待填项应合并为一条风险自判 invalid（实际 ${designViol.length}）：${designJoined}`)
     assert.equal((designJoined.match(/相关性未填/g) || []).length, 3, '恰三维度相关性待填')
     assert.equal((designJoined.match(/依据为空/g) || []).length, 3, '恰三维度依据待填')
-    for (const viol of v.violations.filter((s) => !s.startsWith('design'))) assert.ok(/测试绑定未作答/.test(viol), `requirements 只允许测试绑定槽待填：${viol}`)
+    for (const viol of v.violations.filter((s) => !s.startsWith('design'))) assert.ok(/验证方式未作答/.test(viol), `requirements 只允许验证方式槽待填：${viol}`)
   } finally {
     rmSync(specBase, { recursive: true, force: true })
   }
@@ -275,7 +296,7 @@ const segRen = (o, n, body) => `diff --git a/${o} b/${n}\nsimilarity index 90%\n
 const T = 'src/__tests__/card.test.tsx'
 const BIZ = 'src/components/card.tsx'
 
-test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例净减 / 断言净减 / skip-only-todo-xfail 标记升档；新增 / 删除 / 重命名 / 不可切分保守升档', () => {
+test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例净减 / 断言净减 / skip-only-todo-xfail 标记升档；新增测试文件不升档；删除 / 重命名 / 测试基础设施 / 不可切分保守升档', () => {
   // 无弱化：同步断言值 + 新增一个用例
   const ok = classifyTestFileEdits({ files: [T], patchText: segMod(T, '@@ -10 +10 @@\n-  expect(x).toBe(1)\n+  expect(x).toBe(2)\n@@ -20,0 +21 @@\n+  it("renders new", () => {})\n') })
   assert.equal(ok.escalate, false)
@@ -295,10 +316,22 @@ test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例�
     if (marker === '+def test_y():') { assert.equal(m.escalate, false, `新增 python 用例不是弱化：${marker}`); continue }
     assert.equal(m.escalate, true, `弱化标记应升档：${marker}`)
   }
-  // 新增 / 删除 / 重命名测试文件 → 升档
-  assert.equal(classifyTestFileEdits({ files: ['test/new.test.mjs'], patchText: segAdd('test/new.test.mjs', '@@ -0,0 +1 @@\n+test("a", () => {})\n') }).escalate, true)
+  // 新增测试文件 = 纯增量 → 不单独升档（clearedFiles 含之，其 + 行进白名单不参与内容信号）；删除 / 重命名 → 升档
+  const addedTest = classifyTestFileEdits({ files: ['test/new.test.mjs'], patchText: segAdd('test/new.test.mjs', '@@ -0,0 +1 @@\n+test("a", () => {})\n') })
+  assert.equal(addedTest.escalate, false, '新增测试文件不单独升档')
+  assert.deepEqual(addedTest.clearedFiles, ['test/new.test.mjs'])
+  assert.ok(addedTest.checkedSignals.includes('test_file:added:test/new.test.mjs'))
   assert.equal(classifyTestFileEdits({ files: ['test/old.test.mjs'], patchText: segDel('test/old.test.mjs', '@@ -1 +0,0 @@\n-test("a", () => {})\n') }).escalate, true)
   assert.equal(classifyTestFileEdits({ files: ['test/renamed.test.mjs'], patchText: segRen('test/orig.test.mjs', 'test/renamed.test.mjs', '@@ -1 +1 @@\n-test("a", () => {})\n+test("a2", () => {})\n') }).escalate, true)
+  // 测试基础设施（测试路径下非用例文件：脚本/夹具/白名单）→ 升档（独立 reason，不用 touches_test_files）
+  const infra = classifyTestFileEdits({ files: ['test/check-syntax.mjs'], patchText: segMod('test/check-syntax.mjs', '@@ -1 +1 @@\n+const whitelist = 1\n') })
+  assert.equal(infra.escalate, true, '修改测试基础设施应升档')
+  assert.ok(infra.checkedSignals.includes('test_infra_changed:test/check-syntax.mjs'))
+  assert.equal(infra.findings[0].type, 'test_infra')
+  // 断言净减归 user-confirm 并带增删证据样例
+  assert.equal(fewerAsserts.findings.find((x) => x.rule === 'test-asserts-decrease').decision, 'user-confirm')
+  assert.ok(fewerAsserts.findings.find((x) => x.rule === 'test-asserts-decrease').evidence.some((e) => e.startsWith('- expect(b)')))
+  assert.ok(fewerAsserts.findings.find((x) => x.rule === 'test-asserts-decrease').evidence.some((e) => e.startsWith('+ expect(a)')))
   // 不可切分（无 diff --git 头）→ 保守升档
   assert.equal(classifyTestFileEdits({ files: [T], patchText: '+const x = 1\n' }).escalate, true)
   // 段缺失（清单含测试路径但 patch 无该段）→ 保守升档
@@ -310,21 +343,25 @@ test('classifyTestFileEdits：无弱化的既有断言修改不升档；用例�
 })
 
 test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测试断言 + 组件内新增 type/function 不升档；export 声明仍升档；放行测试文件的行不进内容信号', () => {
+  // 公开面分类器需 cwd 判定（main 契约）：内部组件用应用型仓，公开入口用库型仓
+  const appCwd = makeAppFace()
+  const libCwd = makeLibFace()
+  try {
   // 2026-12-23-micro-card-verify-status-color 真实 patch 形态：业务文件新增内部 type/function + 测试同步断言
   const biz = segMod(BIZ, '@@ -1,0 +2,3 @@\n+type VerifyTone = "passed" | "failed" | "skipped";\n+function verifyOutcome(x) { return x }\n+function OutcomeBadge() { return null }\n')
   const tst = segMod(T, '@@ -10 +10 @@\n-  expect(tone).toBe("x")\n+  expect(tone).toBe("passed")\n')
   const scope = [BIZ, T]
-  const ok = evaluateMicroEscalation({ patchText: biz + tst, frozenFiles: [BIZ, T], scope })
+  const ok = evaluateMicroEscalation({ patchText: biz + tst, frozenFiles: [BIZ, T], scope, cwd: appCwd })
   assert.equal(ok.escalate, false, `真实形态应留在 micro：${JSON.stringify(ok.reasons)}`)
   assert.ok(ok.checkedSignals.includes(`test_edit_checked:${T}`))
   assert.ok(ok.checkedSignals.includes('DECLARATION_RE:micro-narrow'), '内容信号标注 micro 收窄实现')
   // 普通实现文件新增内部 export（Round4 复刻：export function verifyOutcome）→ 不单独升档（D-018@v1）
   const internalExp = segMod(BIZ, '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
-  const rInner = evaluateMicroEscalation({ patchText: internalExp + tst, frozenFiles: [BIZ, T], scope })
+  const rInner = evaluateMicroEscalation({ patchText: internalExp + tst, frozenFiles: [BIZ, T], scope, cwd: appCwd })
   assert.equal(rInner.escalate, false, `内部 export 不应误升档：${JSON.stringify(rInner.reasons)}`)
   // 公共入口文件新增导出声明 → 仍升档（reason 类别名沿用 DECLARATION_RE）
   const exp = segMod('src/index.ts', '@@ -1,0 +2 @@\n+export function verifyOutcome(x) { return x }\n')
-  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: ['src/index.ts', T], scope: ['src/index.ts', T] })
+  const r2 = evaluateMicroEscalation({ patchText: exp + tst, frozenFiles: ['src/index.ts', T], scope: ['src/index.ts', T], cwd: libCwd })
   assert.equal(r2.escalate, true)
   assert.ok(r2.reasons.includes('content_signal:DECLARATION_RE'))
   // 放行测试文件的行不进内容信号：断言里出现 permission（权限原语词）不击穿放行；业务文件含裸 role 不升档
@@ -342,6 +379,7 @@ test('evaluateMicroEscalation 接入：上级真实形态复刻——同步测�
   const r5 = evaluateMicroEscalation({ patchText: segDel(T, '@@ -1 +0,0 @@\n-test("a", () => {})\n'), frozenFiles: [T], scope })
   assert.ok(r5.reasons.includes('touches_test_files'))
   assert.ok(r5.checkedSignals.some((s) => s.startsWith(`test_file:deleted:${T}`)))
+  } finally { cleanup(appCwd); cleanup(libCwd) }
 })
 
 // ── 2026-12-29-minimum-sufficient-routing task-02：escalated_to: thick 两条升厚路径 ──
@@ -459,11 +497,12 @@ test('越界预检升档 reasons 并集内容信号（D-018@v2）：scope 外文
     // 升档后 next 指向 approve --user-confirmed（不得指向 flow done）
     const nx = cli(cwd, ['next', '--change', change])
     assert.equal(nx.status, 0, nx.stderr)
-    // spec 未填时下一步是恢复简报（填四节），相位标签须指向升档后显式确认，不得误报归档相 / flow done
+    // 升档后 next 的状态/下一步须指向用户显式确认（main 2026-12-30-micro-escalation-precheck-recovery FR-04：
+    // verify-drafts 自查 + flow approve --user-confirmed），不得误报归档相 / flow done
     const nxOut = nx.stdout + nx.stderr
-    assert.match(nxOut, /升档 v3·补 design 四节与 FR 绑定后 flow approve --user-confirmed/, '相位标签指向升档后显式确认')
+    assert.match(nxOut, /micro 已升档 v3（待用户确认升档与规格/, '状态指向升档后显式确认')
     assert.doesNotMatch(nxOut, /③ 归档/, '不得误报归档相')
-    assert.match(nxOut.split('\n').filter((l) => l.includes('下一步')).join('\n'), /flow start --change 2026-09-01-micro-oos-union/, 'spec 未填时下一步是恢复简报（填四节）')
+    assert.match(nxOut.split('\n').filter((l) => l.includes('下一步')).join('\n'), /flow approve --change 2026-09-01-micro-oos-union --user-confirmed/, '下一步指向用户显式确认 --user-confirmed')
   } finally {
     cleanup(cwd)
   }

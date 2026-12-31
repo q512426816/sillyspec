@@ -8499,3 +8499,98 @@ superseded_by：FR-core-engine-437
 - 场景：验收报告交付 — When 本变更收口；Then 验收报告 `sync-main-tree-equivalence-acceptance.md` MUST 落变更目录，含：根因证据、修复契约、验收命令与结果、提
 全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalence-shortcut/requirements.md#FR-05
 最近确认：926b38bf
+
+## FR-core-engine-475 跨仓子包有效 specBase 解析与读面切换
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：跨仓子包读子仓 specBase；父 specBase 保留归属与身份
+依据决策：D-001@v1、D-004@v1
+场景正文：
+- 场景：跨仓子包读子仓 specBase — When `inspectChild` / `master status` 读取该子包状态；Then MUST 以子仓 `.sillyspec` 为「有效 specBase」读取变更面：`changes/<dir>` / `changes/archive/<di
+- 场景：父 specBase 保留归属与身份 — Given 同上跨仓子包；When 读取 ownership/identity；Then MUST 仍从父 specBase 的子包目录读 `master-ownership.json`（roundState/deliveryRoundId 权威）；
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-01
+最近确认：92a8b64e
+
+## FR-core-engine-476 跨仓子包交付正式信号与 lifecycle
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：子仓归档后父快照识别 delivered；缺证据不放行；子仓进行中识别 in_progress 与 stage
+依据决策：D-002@v1、D-004@v1
+场景正文：
+- 场景：子仓归档后父快照识别 delivered — Given 跨仓子包在子仓真实 specBase 已归档且证据齐备（lightweight：archive 目录 + flow-state 子步全 done + close；When `master status` 产出快照；Then 该 child MUST `delivered===true`、`lifecycle==='delivered'`（master-cli lifecycle 判
+- 场景：缺证据不放行 — Given 跨仓子包归档证据不全（缺 close-receipt / change-patch / flow-state 未全 done）或 identity 失败或父 r；Then `delivered` MUST 为 false（不得伪报）；依赖 `dependency_unmet:<上游>` 的 phase 门禁规则 MUST 不变（`
+- 场景：子仓进行中识别 in_progress 与 stage — Given 跨仓子包在子仓 `.sillyspec/changes/<dir>` 处于 active，子仓进度库有行（如 current_stage=brainstorm）；When `master status`；Then child `lifecycle==='in_progress'`、`stage` === 子仓 DB current_stage、`progress.curr
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-02
+最近确认：92a8b64e
+
+## FR-core-engine-477 fail-closed 诊断与历史账本兼容
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：跨仓路径不可达；无跨仓上下文回退旧行为
+依据决策：D-003@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：跨仓路径不可达 — Given `childRepos[childId]` 含非 main 仓 key 但 `repoRoots[repoKey]` 未注册 / 路径不存在 / 子仓 `.si；When `inspectChild`；Then MUST `blockers` 含 `cross_repo_specbase_unavailable:<repo>:<path>`、`delivered` MU
+- 场景：无跨仓上下文回退旧行为 — Given 无 `master-repos.json` / `childRepos` 无该 child / 无 repoRoots；When `inspectChild`；Then 行为 MUST 与变更前逐项一致（只读父 specBase）；非跨仓子包零变化
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-03
+最近确认：92a8b64e
+
+## FR-core-engine-478 测试与兼容回归
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：隔离双仓 CLI 测试
+场景正文：
+- 场景：隔离双仓 CLI 测试 — Given 新增 `test/master-cross-repo-child-status.test.mjs`（真实隔离双仓：父仓 + 子仓 + 工作树）；Then MUST 覆盖：子仓归档→父快照 delivered；子仓进行中→in_progress+stage；路径缺失诊断；非跨仓/历史账本零变化；且既有回归面（mas
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-04
+最近确认：92a8b64e
+
+## FR-core-engine-479 文档与验收报告
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+状态：active
+摘要：文档与报告
+依据决策：D-004@v1
+场景正文：
+- 场景：文档与报告 — When 收口归档；Then `core-engine.md` 追加 r14 增量契约行 + changelog 追加本变更行；验收报告 `cross-repo-child-status-a
+全文：.sillyspec/changes/archive/2026-12-29-master-cross-repo-child-status-aggregation/requirements.md#FR-05
+最近确认：92a8b64e
+
+## FR-core-engine-1ldai63p 历史树精确匹配短路
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：main 前进后分支内容已在 main 历史；当前树相等（r13 原路径）
+依据决策：D-001@v1、D-002@v1、D-004@v1
+场景正文：
+- 场景：main 前进后分支内容已在 main 历史 — Given 集成分支 tip 树 === onto 可达历史某提交的树（如 926b38bf 是 main 祖先且 tree(926b38bf)===tree(6cbbb6；When 执行 `linearReplayOnto` / `master branch sync-main`；Then 在第一次重放提交前 MUST 命中短路：`commits.slice(idx)` 整体判 `tree_equivalent`——mapping 空映射栈 `{f
+- 场景：当前树相等（r13 原路径） — Given tip 树 === 当前 parent 树（r13 原判据）；Then 行为 MUST 与 r13 逐项一致（reason `tree_equivalent`；无证据字段亦可）
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-01
+最近确认：e0b7bbfa
+
+## FR-core-engine-2jeg1ssc fail-closed 与严格相等边界
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：无历史同树；git log 异常
+依据决策：D-003@v1、D-005@v1、D-006@v1
+场景正文：
+- 场景：无历史同树 — Given 两树不等且 onto 可达历史中无 tree===tipTree 的提交；Then MUST NOT 短路（走既有逐提交路径）；真冲突仍 `sync_main_conflict` fail-closed 零写；不得用 `-X ours` 归约树
+- 场景：git log 异常 — Given `git log --format=%H %T <onto>` 退出非 0 / 输出空 / 解析异常；Then `tipTreeHistoryMatch` MUST 为 null → 不短路（走既有逐提交路径）
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-02
+最近确认：e0b7bbfa
+
+## FR-core-engine-1h6a0m9a 字段兼容与文档
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：旧字段与 CLI
+依据决策：D-002@v1
+场景正文：
+- 场景：旧字段与 CLI — Given 任意命中/未命中路径；Then 旧字段（skipped/replayed/mapping/noop/fastForward/behindMain/diverged/conflicts）MUST
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-03
+最近确认：e0b7bbfa
+
+## FR-core-engine-1xxxcvg1 测试与回归
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+状态：active
+摘要：隔离仓测试
+依据决策：D-004@v1
+场景正文：
+- 场景：隔离仓测试 — Given 扩 test/master-sync-main-tree-equivalence.test.mjs；Then MUST 覆盖历史树包含命中（复刻现场：main 祖先同树 + 之后叠新提交）+ 无历史同树负例；既有 5 用例 + r12 13 + branch-ops/c
+全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-04
+最近确认：e0b7bbfa

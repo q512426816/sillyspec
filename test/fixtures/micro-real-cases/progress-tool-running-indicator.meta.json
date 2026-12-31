@@ -1,0 +1,59 @@
+{
+  "change": "2026-12-30-progress-tool-running-indicator",
+  "note": "业务仓归档 change.patch 副本（隔离回放用，只读数据）；scope 为归档 micro_anchor.scope，scopeSupplement 为当次 --scope supplement 补入（design 文件变更清单内），使 out_of_scope 不干扰内容信号回放",
+  "files": [
+    ".sillyspec/docs/frontend/modules/components-daemon.md",
+    "frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx",
+    "frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx",
+    "frontend/src/components/daemon/__tests__/session-log-assembler.test.ts",
+    "frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts",
+    "frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx",
+    "frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx",
+    "frontend/src/components/daemon/mcp-tool-card.tsx",
+    "frontend/src/components/daemon/runtime-session-helpers.tsx",
+    "frontend/src/components/daemon/session-log-assembler.ts",
+    "frontend/src/components/daemon/session-panel/session-panel-page.tsx",
+    "frontend/src/components/daemon/sillyspec-cli-card.tsx",
+    "frontend/src/components/daemon/tool-card-primitives.tsx",
+    "frontend/src/components/daemon/trajectory/build-trajectory.ts",
+    "frontend/src/components/daemon/turn-segment-views.tsx"
+  ],
+  "archiveScope": [
+    "ok/deny",
+    "frontend/src/components/daemon/session-log-assembler.ts",
+    "frontend/src/components/daemon/runtime-session-helpers.tsx",
+    "frontend/src/components/daemon/session-panel/session-panel-page.tsx",
+    "frontend/src/components/daemon/tool-card-primitives.tsx",
+    "frontend/src/components/daemon/turn-segment-views.tsx",
+    "frontend/src/components/daemon/sillyspec-cli-card.tsx",
+    "frontend/src/components/daemon/mcp-tool-card.tsx",
+    "frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts",
+    "frontend/src/components/daemon/__tests__/session-log-assembler.test.ts",
+    "frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx",
+    "frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx",
+    "frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx",
+    "frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx",
+    ".sillyspec/docs/frontend/modules/components-daemon.md"
+  ],
+  "scopeSupplement": [
+    "frontend/src/components/daemon/trajectory/build-trajectory.ts"
+  ],
+  "scope": [
+    "ok/deny",
+    "frontend/src/components/daemon/session-log-assembler.ts",
+    "frontend/src/components/daemon/runtime-session-helpers.tsx",
+    "frontend/src/components/daemon/session-panel/session-panel-page.tsx",
+    "frontend/src/components/daemon/tool-card-primitives.tsx",
+    "frontend/src/components/daemon/turn-segment-views.tsx",
+    "frontend/src/components/daemon/sillyspec-cli-card.tsx",
+    "frontend/src/components/daemon/mcp-tool-card.tsx",
+    "frontend/src/components/daemon/__tests__/session-log-sanitize.test.ts",
+    "frontend/src/components/daemon/__tests__/session-log-assembler.test.ts",
+    "frontend/src/components/daemon/__tests__/turn-segment-views.test.tsx",
+    "frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx",
+    "frontend/src/components/daemon/__tests__/sillyspec-cli-card.test.tsx",
+    "frontend/src/components/daemon/__tests__/mcp-tool-card.test.tsx",
+    ".sillyspec/docs/frontend/modules/components-daemon.md",
+    "frontend/src/components/daemon/trajectory/build-trajectory.ts"
+  ]
+}

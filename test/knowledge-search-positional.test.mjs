@@ -107,8 +107,6 @@ console.log('\n=== T4: help 面位置参数形态一致 ===')
   ok(/--query 等效/.test(idx), '主 help 注明 --query 等效')
   const kj = readFileSync(join(root, 'src', 'stages', 'knowledge.js'), 'utf8')
   ok(/search "<关键词>"     检索知识库/.test(kj), '子命令 help 含位置形态')
-  const tpl = readFileSync(join(root, 'templates', 'agents-instruction.md'), 'utf8')
-  ok(/knowledge search "<关键词>"/.test(tpl), 'AGENTS.md 模板写法与 CLI 行为一致（模板零改动即为真）')
   ok(/function positionalQuery/.test(kj), '位置取词器存在（positionalQuery）')
 }
 

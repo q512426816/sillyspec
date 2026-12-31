@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { recordPrecheckEvidence } from '../src/verify-precheck.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -26,4 +27,13 @@ test('L2 实际运行：lint 全绿且单次 <120s（旧串行 124s）', () => {
   assert.equal(r.status, 0, `lint exit 0（实际 ${r.status}）\n${(r.stdout || '') + (r.stderr || '')}`.slice(0, 1200))
   assert.ok(/Checked \d+ JavaScript files/.test(r.stdout || ''), '输出含检查统计')
   assert.ok(ms < 120_000, `单次 <120s（实际 ${ms}ms）`)
+  // 2026-12-30-verify-plan-dedup-and-reuse FR-02：真实运行通过后记录结构化外供证据——同轮独立
+  // lint 门同命令同 cwd 时据此复用（避免同轮二次完整 lint）；断言逐字保留，单跑/CI 真实运行不受影响。
+  try {
+    recordPrecheckEvidence({
+      specBase: join(ROOT, '.sillyspec'), name: 'lint',
+      command: 'node test/check-syntax.mjs', cwd: ROOT,
+      exitCode: r.status, durationMs: ms, stdout: r.stdout, stderr: r.stderr,
+    })
+  } catch { /* 记录 best-effort，不影响测试断言 */ }
 })

@@ -716,11 +716,12 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       '  renumber [--dry-run|--apply] [--duplicates]  存量决策号迁移 / 撞号人工修复（--duplicates：dry-run 出计划，--apply 按文件原子写）',
       '  redomain-unmapped [--face decisions|fr] [--apply]  unmapped 停车场存量批量清偿（文件锚/覆盖面投票目标域；dry-run 先行）',
       '  distill-backfill [--apply] [--change <名>]  对已归档变更完整重跑决策蒸馏（蒸馏规则变更后的存量回填；dry-run 先行）',
+      '  fr-rot [--refresh] [--change <名>] [--files a,b]  FR 腐烂提醒的历史覆盖版本化摘要：纯读状态 / --refresh 重建（独立诊断，不在收口前台跑历史回溯）',
       '',
       '写盘面子命令（refresh/propose/classify）先跑同名只读命令确认现状；探索用法先看本帮助。',
     ]
     for (const l of lines) console.log(l)
-    output(true, { help: true, subcommands: ['search', 'inspect', 'validate', 'digest', 'refresh', 'propose', 'accept', 'classify', 'inbox', 'graph', 'stats', 'scope', 'redomain-unmapped', 'distill-backfill'] })
+    output(true, { help: true, subcommands: ['search', 'inspect', 'validate', 'digest', 'refresh', 'propose', 'accept', 'classify', 'inbox', 'graph', 'stats', 'scope', 'redomain-unmapped', 'distill-backfill', 'fr-rot'] })
     return
   }
   const subCommand = args[0] || ''
@@ -803,6 +804,19 @@ export async function cmdKnowledge(args, dir, opts = {}) {
         return
       }
       return mod.cmdKnowledgeInbox(dir, args.slice(1), opts)
+    }
+    case 'fr-rot': {
+      if (!validateExplicitSpecDir(opts)) return
+      const mod = await tryImportSubcommandImpl('../fr-history-summary.js', 'fr-history-summary.js')
+      if (!mod || typeof mod.cmdFrRot !== 'function') {
+        output(false, {}, {
+          code: 'not_implemented',
+          subcommand: 'fr-rot',
+          message: '实现未落地（src/fr-history-summary.js cmdFrRot）',
+        })
+        return
+      }
+      return mod.cmdFrRot(dir, args.slice(1), opts)
     }
     case 'stats': {
       const mod = await tryImportSubcommandImpl('../knowledge-stats.js', 'knowledge-stats.js')

@@ -108,7 +108,7 @@ test('全声明零信号 → ok=true，渲染含 ✅ 清零行', async () => {
     assert.equal(r.unattributed.length, 0)
     const lines = renderHunkAttributionLines(r)
     assert.ok(lines.some((l) => l.startsWith('- ✅')))
-    assert.ok(lines[0].includes('提交面 2 个交付文件对账'))
+    assert.ok(lines[0].includes('提交窗口（baseline..HEAD）2 个文件：本变更声明面归因 2、他侧归因 0、同文件混合 0、未归因 0'))
     assert.ok(lines.some((l) => l.includes('test/x.test.mjs') || l.includes('声明面归因 2')))
   } finally { sc.cleanup() }
 })

@@ -177,3 +177,16 @@
 | 2026-12-28 | 2026-12-28-ownership-snapshot-slim | ownership 快照瘦身与收口签名提速；动机与背景：pzdj 仓 micro 单文件 READM… |
 | 2026-12-28 | 2026-12-28-master-sync-main-idempotent-replay | sync-main 同变更不同 SHA 等价重放：linearReplayOnto 四层等价判定（空 diff / patch-id / 冲突块包含 / 同变更归属兜底）+ skippedEquivalent/replayReport 与真冲突诊断（suggestion/diagnosis/matchedChange）+ CLI 文本；旧字段不变 |
 | 2026-12-29 | 2026-12-29-master-sync-main-tree-equivalence-shortcut | sync-main 树等价短路：linearReplayOnto 循环内每提交前比对 parent 树与分支 tip 树（缓存），相同则剩余提交整体 tree_equivalent 空映射跳过并终止循环——覆盖「同变更多次迭代被 push 压扁成一笔、逐提交重放必撞初版迭代伪冲突而两树早已相同」形态（2026-12-29 07:30 平台 patrol sync_main:sillyspec 真实现场）；优先于 r12 四信号、ref/锚/CAS 沿既有尾部三态、树不等价零行为变化；CLI 文本补 tree_equivalent 说明 |
+| 2026-12-29 | 2026-12-29-master-cross-repo-child-status-aggregation | 跨仓子包 specBase 状态归集：inspectChild 对跨仓子包（childRepos 非 main 仓）读子仓真实 specBase（父 specBase 保留 ownership/identity），inspectChildren/inspectMaster 默认自加载 repoRoots/childRepos；跨仓 delivered 判据（父 ownership 非终态+子仓证据齐备）+ cross_repo_specbase_unavailable 诊断 + master-cli lifecycle 跨仓 delivered 分支；依赖 phase 门禁不变 |
+| 2026-12-29 | 2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut | sync-main 树等价广义化：linearReplayOnto 冲突路径 r12 四信号判不出时，若 tip 树 === onto 可达历史某提交的树（main 前进后曾达同树）且此前无 applied 提交 → 剩余整体 tree_equivalent 跳过（evidence.matchedCommit）并 CAS 推进到 onto；git log 失败不短路；r12 分类不抢占 |
+| 2026-12-29 | 2026-12-29-default-mint-scheme-hash | 知识库发号缺省从 numeric 翻为 hash 防多机撞号；背景：c1-c3 已交付哈希发号与 m… |
+| 2026-12-30 | 2026-12-30-fr-rot-summary-and-close-timing | FR 腐烂提醒读摘要与收口分段计时；2026-12-30 收口耗时实测：flow done 86s … |
+| 2026-12-30 | 2026-12-30-flow-snapshot-dedup | 收口流程 Git 读快照共享与重复调用去重；flow done 主路径上归属解析、预检与补丁冻结对同… |
+| 2026-12-30 | 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化 |
+| 2026-12-30 | 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v… |
+| 2026-12-30 | 2026-12-30-cli-tick-hint-and-review-prompt-slim | 收口提示瘦身与评审契约补全：跟踪感知提示、任务书裁剪、状态机契约；动机与背景：P1-2 要求 CLI… |
+| 2026-12-30 | 2026-12-30-master-status-consistency | MASTER 状态一致性与主会话协调支持：classifyChildPhase 10 态 phase 判定单源（readProgressFacts 四态化/unknown/身份双码豁免）+ master status 六增量字段 + next/handoff 三面同源 + handoff 评审恢复三形态 + 宿主能力四支分流（D-004/D-009@v2/D-012） |
+| 2026-12-30 | 2026-12-30-task-tick-fast-path | task tick 勾选快路径性能治理；P1-5：新勾一格 task tick 同步做全量归属解析（… |
+| 2026-12-30 | 2026-12-30-review-on-demand-simplification | 独立评审按需化：默认不强制，仅显式要求才评审；动机：平台开关已默认关闭但 SillySpec 自身仍… |
+| 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
+| 2026-12-31 | 2026-12-31-test-policy-consistency-fixes | 测试策略渲染一致性与共享验证追踪修复 |

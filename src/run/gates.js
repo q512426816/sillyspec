@@ -269,8 +269,9 @@ function isCurrentWaveAllNoDepsVerify(stepName, changeDir) {
  *
  * 本函数供 CLI 层（index.js doctor align 分支）在 confirm 落盘前调用，跑与正常完成路径同源的
  * 只读校验（不自动生成 marker/runId——恢复读场景缺失就是缺失，如实报告）：
- *   1. Stage Review：tier=independent 时须存在有效 execute stage review.json（verdict 非 fail）；
- *      tier=self 放行（与正常 gate 分级一致）。
+ *   1. Stage Review（按需独立评审）：显式要求（local.yaml ceremony.force_tier S2/S3 或 MASTER
+ *      子包）时须存在有效 execute stage review.json（verdict 非 fail）；默认 tier=self 放行
+ *      并出风险非阻断提示（与正常 gate 分级一致）。
  *   2. Task Review 段已退役（2026-09-26-task-review-retire：R18 实证任务粒度评审在无嵌套
  *      派发环境全降自审表演、实质拦截为零——豁免通道不足以止损，层整体退役；残存 review.json
  *      由 task-review.js 保留导出作历史兼容读侧）。
@@ -295,9 +296,9 @@ export async function enforceAlignExecuteReviewGate({ cwd, changeName, specBase,
     return true
   }
 
-  // 1. Stage Review（tier 分级同正常 gate）
+  // 1. Stage Review（按需独立评审：默认不要求独立评审；仅显式要求时才强制）
   try {
-    const { classifyReviewTier } = await import('../review-tier.js')
+    const { classifyReviewTier, resolveIndependentReviewExplicit } = await import('../review-tier.js')
     const { validateStageReview, getLatestStageReviewRunId, printStageReviewResult } = await import('../stage-review.js')
     const designPath = reviewChangeDir ? join(reviewChangeDir, 'design.md') : null
     let planLevel = null
@@ -308,9 +309,10 @@ export async function enforceAlignExecuteReviewGate({ cwd, changeName, specBase,
         if (fmLine) planLevel = fmLine.split(':')[1].trim()
       }
     }
-    const tier = classifyReviewTier({ planLevel, designPath })
+    const explicitReview = resolveIndependentReviewExplicit({ cwd, changeDir: reviewChangeDir })
+    const tier = classifyReviewTier({ planLevel, designPath, explicitIndependent: explicitReview.required })
     if (tier.tier === 'self') {
-      console.log('ℹ️  Stage Review: execute tier=self（' + tier.reason + '），align 前置门放行（不强制独立审查）')
+      console.log('ℹ️  Stage Review: execute tier=self（按需独立评审默认不强制）：' + tier.reason + (tier.advisory ? `\n💡 ${tier.advisory}` : '') + '——align 前置门放行')
     } else {
       // 只读解析（不 generate/写 marker）：恢复场景下缺失即缺失
       const reviewRunId = getLatestStageReviewRunId(runtimeRoot, 'execute', changeName)
@@ -844,11 +846,12 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
     }
   }
 
-  // ── Stage Review Gate：brainstorm/plan/execute 独立审查（按 tier 分级）──
-  // tier=self 放行+审计打印；tier=independent 必须 review.json 且 verdict 非 fail，fail-closed
+  // ── Stage Review Gate：brainstorm/plan/execute 独立审查（按需独立评审）──
+  // 默认不要求独立评审（风险档 S2/S3 仅出非阻断提示）；仅显式要求（local.yaml ceremony.force_tier
+  // S2/S3 或 MASTER 子包）时要求 review.json 且 verdict 非 fail，fail-closed
   if (['brainstorm', 'plan', 'execute'].includes(stageName)) {
     try {
-      const { classifyReviewTier } = await import('../review-tier.js')
+      const { classifyReviewTier, resolveIndependentReviewExplicit } = await import('../review-tier.js')
       const { validateStageReviewWithAutoRefresh, getLatestStageReviewRunId, printStageReviewResult, generateStageReviewRunId, stageReviewMarkerPath } = await import('../stage-review.js')
       const effectiveSpecBase = platformOpts?.specRoot || specBase
       const reviewChangeDir = resolveChangeDir(cwd, progress, platformOpts?.specRoot)
@@ -861,11 +864,12 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
           if (fmLine) planLevel = fmLine.split(':')[1].trim()
         }
       }
-      const tier = classifyReviewTier({ planLevel, designPath })
+      const explicitReview = resolveIndependentReviewExplicit({ cwd, changeDir: reviewChangeDir })
+      const tier = classifyReviewTier({ planLevel, designPath, explicitIndependent: explicitReview.required })
       const runtimeRoot = resolveRuntimeRoot(platformOpts, effectiveSpecBase)
 
       if (tier.tier === 'self') {
-        console.log('\nℹ️  Stage Review: ' + stageName + ' tier=self（' + tier.reason + '），已降级为当前 agent 自审，不强制独立子代理。')
+        console.log('\nℹ️  Stage Review: ' + stageName + ' tier=self（按需独立评审默认不强制；' + tier.reason + '）' + (tier.advisory ? `\n💡 ${tier.advisory}` : '') + '——已降级为当前 agent 自审，不强制独立子代理。')
       } else if (readReviewUnsupervisedWaiver(reviewChangeDir)) {
         // 豁免凭据（review-unsupervised-exit）：无嵌套派发能力环境不强制独立审查也不接受自审表演
         await waiveWithTelemetry({ changeName, gate: 'stage-review:' + stageName, specBase: effectiveSpecBase })

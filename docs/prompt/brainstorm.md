@@ -99,14 +99,14 @@
 - **明显 small**（满足：单上下文可吞吐的纯执行类——改文案/修 bug/样式调整/配置微调，预计无 Wave 编排/上下文分片需求）→ 输出：「此变更规模较小，建议走轻量变更；满足 micro 准入时优先 micro 极简变更」+ 一句依据，给出可照抄建议命令（--input 引号内换行合法）：
   - 满足 micro 准入（意图明确且成功标准可从需求或既有事实直接得到、范围局部可确定、无技术方案取舍、非高风险或重要契约变化、有合理验证方式）→ 优先 micro：
     ```
-    sillyspec flow start --micro --change <YYYY-MM-DD-名> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）；随后动机与背景
+    sillyspec flow start --micro --change <YYYY-MM-DD-名> --route-basis "<判定依据>" --input "<一句 10-30 字中文概括（首行即变更标题，建议 10-30 字、~20 字；过长自动提炼，过短不阻断）；随后动机与背景
 
     成功标准：
     - <可验证标准>"
     ```
   - micro 不满足（需 FR 绑定+design 规格约束）→ 轻量变更：
     ```
-    sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）；随后动机与背景
+    sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文概括（首行即变更标题，建议 10-30 字、~20 字；过长自动提炼，过短不阻断）；随后动机与背景
 
     成功标准：
     - <可验证标准>"
@@ -496,7 +496,7 @@ design.md 第一行标题必须用中文：# 设计文档（Design）— <变更
    - design.md 或需求中出现上述关键词 → 必须生成此表
    - 确实不涉及 → 写**紧邻豁免短语**（照抄其一）：「不涉及生命周期契约」「不适用 lifecycle contract」「生命周期契约：无/N/A」
      ——「本变更无需 lifecycle 事件」「lifecycle 状态无变化」这类宽写法**不被识别**（否定词必须紧邻「生命周期契约/lifecycle contract」）
-   - 表中的每个事件 → 必须有对应代码任务、接口任务、测试任务
+   - 表中的每个事件 → 必须有对应代码任务、接口任务；高风险行为按测试策略配自动化测试（按风险分档，不机械强制）
    - 表中的必需字段 → 必须出现在相关 DTO/interface 定义中
    - 缺少任一事件 → 在 design.md 风险登记中明确记录
 
@@ -593,9 +593,10 @@ design.md 文件路径 + 自审结果
 
 ### 审查执行方式（CLI 按 ceremony_tier 风险定价，占位符由 run.js 注入）
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
-- tier=self（ceremony 档 S0/S1）：当前 agent 按「仪式档位菜单」执行对应档轻仪交叉审查（S0=CLI 清单核验 / S1=CLI 清单核验+定向探针抽查）——轻仪是风险定价的正常形态而非降级，清单机械项一条不省
+- tier=self（默认按需独立评审）：当前 agent 按「仪式档位菜单」执行对应档轻仪交叉审查（S0=CLI 清单核验 / S1=CLI 清单核验+定向探针抽查；S2/S3 风险档按需默认同样不强制独立评审，CLI 已出非阻断风险提示）——清单机械项一条不省
 {{include: review-unsupervised-exempt}}
-- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动独立的设计审查子代理（独立上下文，不共享你的分析与倾向），子代理按下方交叉审查模型审查 design.md 并输出 review.json——S2=独立评审×1；**S3=双视角并联评审**：A 视角（设计机制×现有代码，按下方「交叉审查模型」与「交叉点抽取」）+ B 视角（四件套横向对账，按下方「B 视角对账清单」）两路子代理 **run_in_background: true 并行派发**，各自写 review-A.json / review-B.json 中间件（同 stage-reviews 目录；Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json——checklist 项加 lens:"A"|"B" 标注来源视角，verdict 取严（任一路 fail → fail），A/B 结论冲突项在 reviewerNotes 标「双视角分歧」；第二轮只复核分歧项与首轮未决项，不重开全文。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值）:
+{REVIEW_HOST_GUIDANCE}
+- tier=independent（仅用户显式要求：local.yaml ceremony.force_tier 为 S2/S3，或 MASTER 子包）：必须用 Agent tool 启动独立的设计审查子代理（独立上下文，不共享你的分析与倾向），子代理按下方交叉审查模型审查 design.md 并输出 review.json——S2=独立评审×1；**S3=双视角并联评审**：A 视角（设计机制×现有代码，按下方「交叉审查模型」与「交叉点抽取」）+ B 视角（四件套横向对账，按下方「B 视角对账清单」）两路子代理并行派发（后台方式见下方「Grill 并行化」的宿主能力前提；同步等待分支改为同步等待回传），各自写 review-A.json / review-B.json 中间件（同 stage-reviews 目录；Stage Review Gate 只认 review.json，中间件仅审计）；主代理合并为单一 review.json——checklist 项加 lens:"A"|"B" 标注来源视角，verdict 取严（任一路 fail → fail），A/B 结论冲突项在 reviewerNotes 标「双视角分歧」；第二轮只复核分歧项与首轮未决项，不重开全文。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值）:
 {PRIOR_REVIEW_FACTS}
 {REVIEW_JSON_CONTRACT}
   子代理只产出 review + Unresolved Blockers，**是否调用 sillyspec run brainstorm --wait 仍由你（主 agent）根据其 verdict 决定**（子代理不直接操作 CLI 状态机）。
@@ -606,7 +607,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
   **审查经济学三律（2026-09-20 对撞实验实测驱动——前置阶段 23 分钟审查等待的结构性收口）**：
   - **批量取证预算硬钳（时间盒的数字化形态）**：子代理审查是「按清单作答」不是「自由调研」——取证动作硬上限 **10 次**（设计审查 ≤7 次必读取证+≤3 次定向补证），鼓励**批量取证**：一条 bash 内 `sed -n 'A,Bp;C,Dp'` 读多段、`grep -n` 批量锚点、多文件串联——单文件整读仅限主审文档 design.md 与决策台账 decisions.md（2026-12-03 dogfood 实证：逐个 Read 19 文件耗 29 分钟 vs 批量取证 33 次 bash 10 分 41 秒覆盖 20+ 文件，差距在取证密度不在模型）；到达即基于已读材料出 verdict，禁止「再确认一下」式续读（2026-09-20 实证：48 请求审一份 287 行 design = 17 分钟纯等待，根因是审查者陷入自由调研）。派发 prompt 必须明示此预算。
   - **FAIL 后增量复审（禁全文重审）**：首轮 verdict=fail → 你修复阻断项后，先跑 `sillyspec register-stage-review --change <变更名> --stage brainstorm --refresh-hash` 把 docHash 从占位钉成修订后真实值（增量复审必须对着修订后的文档），再 **resume 同一审查子代理**（SendMessage 回原 agent）只发修复说明与 diff，要求它仅验证「首轮阻断项是否解决」——不重开全文审（2026-09-20 实证：resume 增量复审 64s/8 调用 vs 新子代理全文审 322s/26 调用 = 5 倍差距）。复审 review.json 的 checklist 追加增量复核行（item 含「增量复审：首轮阻断项 N 条」），verdict 按增量结果改判；**改判 pass 时必须同时把 reviewScope 更新为 { "mode": "incremental", "coveredItems": [<首轮阻断项清单>], "fullReReview": false }**——gate 校验将对 pass+incremental 输出「增量通过：仅覆盖首轮 N 条，未全文复审」警示行，你的汇报必须原样带上该覆盖面声明，禁止把增量 pass 表述为整体通过（2026-12-03 dogfood 实证：9/9 增量 pass 被读成整体通过）。原 agent 已不可 resume（会话过期等）才允许新开子代理（此时 prompt 里附首轮 review.json 阻断项，仍只验阻断项）。
-  - **Grill 并行化（fire-and-forget）**：tier=independent 时派发审查子代理用 **run_in_background: true**，然后**立即进入 Step 8 生成规范文件**——不阻塞等待审查结果（Grill 平均可省 15 分钟墙钟）。Step 8 产出完成、即将 `--done` 本步骤前，回收子代理结果：verdict=pass → 直接完成；verdict=fail → 走上条增量复审流程；子代理仍在跑 → 轮询等待（它有 12 请求预算不会发散太久）。Stage Review Gate 在 `--done` 时仍硬校验 review.json 在场——并行化省的是墙钟不是门。
+  - **Grill 并行化（fire-and-forget，仅宿主能力允许后台时）**：**先核对上方「宿主能力判定」**——仅当判定为「可用后台」（SILLYSPEC_BG_TASK_AWARE=1 或本机交互宿主自识别）时：tier=independent 派发审查子代理用 **run_in_background: true**，然后**立即进入 Step 8 生成规范文件**——不阻塞等待审查结果（Grill 平均可省 15 分钟墙钟）。Step 8 产出完成、即将 `--done` 本步骤前，回收子代理结果：verdict=pass → 直接完成；verdict=fail → 走上条增量复审流程；子代理仍在跑 → 轮询等待（它有 12 请求预算不会发散太久）。Stage Review Gate 在 `--done` 时仍硬校验 review.json 在场——并行化省的是墙钟不是门。**同步等待分支（受管会话 / 无能力信号）禁止 run_in_background**：派发审查子代理后须在本次工具调用内等其回传结果，再进入 Step 8 / `--done`；会话结束≠阶段完成。
   - **审查只读纪律（审查员是法医不是外科医生——并行化的前置安全条件）**：审查子代理的工具面**只读**（Read/Grep/只读 Bash 如 cat/ls/git log/git diff）；**禁止 Edit/Write 任何被审产物**（design.md/四件套/源码），唯一可写文件是 review.json。发现问题 → 写进 review.json 的 checklist/blockers 由主代理修复（2026-09-20 实证：Grill 审查员在审查窗口直接 Edit design.md 15 处——主会话零请求窗口铁证——三重危害：独立性破坏〔自己审自己改，pass 有效性打折〕、责任链断裂〔修改未经主代理复核即生效〕、回合数爆炸〔边审边改 48 回合 vs 正常 12~15〕）。与上条并行化叠加时本纪律是硬前提：审查员后台改文件的同时主链在前台写后续产物 = 同文件双写竞态。
   - **三档平铺（产出面显性化）**：审查子代理的最终文本摘要必须三档平铺——①阻断项 ②实现者视角追问 ③**非阻断 gap**（checklist note 逐条外显，含文档一致性/计数/口径类发现），各成一节逐条列出；禁止只展开阻断项而把追问与非阻断项折叠进 review.json 不外显（2026-12-03 dogfood 实证：S2 实际发现 24 条只展示 9 条阻断项，非阻断面被折叠造成「发现少」错觉——同变更对照裸审全等级平铺 20 条的观感差）。
   - **子代理 model 档位建议**：审查任务是「读＋比对＋判定」，不共享主代理的实现上下文——派发 Agent tool 时 model 参数用宿主可用的轻快档（如 haiku/flash 级）；主模型档位留给设计与实现（2026-12-03 dogfood 实证：flash 级审查 10 分 41 秒产出全等级报告，单位 token 发现效率高于主档位子代理的逐文件审法）。
@@ -616,7 +617,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
 - S1：CLI 清单核验 + 定向探针抽查——机械项全查之外，对最高风险的 1-2 个交叉点做定向源码探针（读相关实现验证设计假设），无需独立子代理
 - S2：独立评审×1——一个独立审查子代理完整执行下方交叉审查模型并产出 review.json
 - S3：双视角并联评审 + Grill 深查——A 视角查设计机制与现有代码的结构性矛盾/一致性，B 视角查四件套横向对账（数据模型完整性/FR↔决策↔任务覆盖/计数与路径一致/文档自洽）；两路并行、合并后标 lens，仅分歧项与首轮未决项进第二轮复核；对 P0 歧义逐一压力测试（Grill 深查）
-当前档以注入的 ceremony_tier 行为准（run.js 注入 {REVIEW_TIER} 时随附菜单并标注）；档位由 blast/span/friction 三轴客观计算，agent 自报只可升不可降——按当前档如实执行，不自行升仪或降仪。S2/S3 评审通道全不可用时按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）；S0/S1 的 self 是档位定价的正常形态，不是降级。
+当前档以注入的 ceremony_tier 行为准（run.js 注入 {REVIEW_TIER} 时随附菜单并标注）；档位由 blast/span/friction 三轴客观计算，agent 自报只可升不可降——按当前档如实执行，不自行升仪或降仪。按需独立评审：tier=self 为默认（不强制独立评审；S2/S3 风险档仅出非阻断提示），仅 tier=independent（用户显式要求 ceremony.force_tier S2/S3 或 MASTER 子包）时走独立评审；独立评审通道全不可用时按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）。
 
 ### 默认行为
 1. 默认必须执行一次交叉审查；不要让用户凭主观判断决定"要不要 Grill"。
@@ -812,7 +813,7 @@ proposal.md / requirements.md / tasks.md / decisions.md 四份产物的完整格
 
 如果 MASTER.md 中规划了后续变更包（拆分后的子阶段）：
 1. **不要手工 mkdir 建子包目录或手写四件套骨架**（会与 CLI 自动应用双写/改摘要）：由 CLI 在 B 校验迁移之后自动执行 `applyApproved` 生成子包目录、四件套骨架、父回链与独立 `master-ownership.json` 并发布 active；失败保留现场补缺。
-2. 纯骨架不豁免设计四节与批准门：子包目录出现后仍须各自进入 `brainstorm`（或独立选轻量）补齐 design 四节/需求/测试绑定并完成批准，不得凭文件存在直接执行或计入交付。
+2. 纯骨架不豁免设计四节与批准门：子包目录出现后仍须各自进入 `brainstorm`（或独立选轻量）补齐 design 四节/需求/验证方式并完成批准，不得凭文件存在直接执行或计入交付。
 3. 父包 plan 完成后下一步指向可启动子包的 `brainstorm`（列出可启动子包、受阻原因、缺件与恢复位置），**不得自动进入父包 execute**，也不代用户启动子包或把目录存在视作交付。
 4. 子包可独立选择 small/large 与轻量/完整流程，不因父包是 MASTER 强制所有子包走完整流程；等待/交付时点以真实阶段完成、QA 证据与 `deliveryRoundId` 为准。
 

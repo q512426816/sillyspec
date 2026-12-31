@@ -19,6 +19,51 @@ import { runtimeStatePath } from './runtime-paths.js'
 import { MAIN_FLOW_ORDER, STAGE_LABELS } from './progress/shared.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { stageReviewMarkerPath, resolveStageReviewDir } from './stage-review.js'
+
+/** 三阶段评审步骤名（D-012@v1 形态 C 判「评审步是否 --done 消费」用；与 stages 定义同名）。 */
+const REVIEW_STEP_NAMES = Object.freeze({
+  brainstorm: 'Design Grill 交叉审查',
+  plan: '审查计划',
+  execute: '代码审查',
+})
+
+/**
+ * 评审恢复三形态检测（2026-12-30-master-status-consistency / D-012@v1，纯只读）：
+ * 只查当前变更当前 stage 的登记（marker 归属，不全量扫全局 stage-reviews 目录）；已消费/无登记 → null。
+ *   A = 登记在场但 review.json 缺失
+ *   B = review.json 在场但 verdict 未落（含 register-stage-review 骨架占位：双 cannot_verify + 骨架 notes）→ MUST NOT 误判 C
+ *   C = verdict 已落（含 fail）但评审步未 --done 消费（含 reviewPath）
+ */
+function detectReviewPending({ specRoot, changeName, currentStage, stageData }) {
+  if (!changeName || !['brainstorm', 'plan', 'execute'].includes(currentStage)) return null
+  const runtimeRoot = join(specRoot, '.runtime')
+  let runId = null
+  try {
+    const markerPath = stageReviewMarkerPath(runtimeRoot, currentStage, changeName)
+    if (!existsSync(markerPath)) return null
+    const content = readFileSync(markerPath, 'utf8').trim()
+    if (!/^review-/.test(content)) return null
+    runId = content
+  } catch { return null }
+  // 已消费闭环：当前阶段已完成，或评审步骤已完成 → 不提示
+  const steps = Array.isArray(stageData && stageData.steps) ? stageData.steps : []
+  const reviewStepName = REVIEW_STEP_NAMES[currentStage]
+  const reviewStep = steps.find((s) => s && (s.name === reviewStepName || s.stepName === reviewStepName))
+  if ((stageData && stageData.status === 'completed') || (reviewStep && reviewStep.status === 'completed')) return null
+  const reviewDir = resolveStageReviewDir(runtimeRoot, currentStage, runId)
+  const reviewPath = join(reviewDir, 'review.json')
+  if (!existsSync(reviewPath)) return { form: 'A', runId, reviewPath }
+  let review = null
+  try { review = JSON.parse(readFileSync(reviewPath, 'utf8')) } catch { review = null }
+  if (!review || typeof review !== 'object') return { form: 'B', runId, reviewPath }
+  const spec = typeof review.specVerdict === 'string' ? review.specVerdict.trim() : ''
+  const quality = typeof review.qualityVerdict === 'string' ? review.qualityVerdict.trim() : ''
+  const notes = String(review.reviewerNotes || '')
+  const isSkeleton = spec === 'cannot_verify' && quality === 'cannot_verify' && notes.includes('骨架由 register-stage-review')
+  if (isSkeleton || !spec || !quality) return { form: 'B', runId, reviewPath }
+  return { form: 'C', runId, reviewPath, verdict: spec, qualityVerdict: quality }
+}
 
 /** 交接块总行数帽（优化方案 C-2 B4a：把「任务太大爆窗」从硬墙变操作规程——块本身不许变大到失控） */
 const HANDOFF_LINE_CAP = 80;
@@ -162,6 +207,14 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
   // 受管 MASTER 目标（P0-1/P0-2）：复用 next 的统一状态评估，不用进度库线性推导覆盖
   const changeDirAbs = join(specRoot, 'changes', target);
   const isManaged = existsSync(join(changeDirAbs, 'master-ownership.json')) || existsSync(join(changeDirAbs, 'master.json'));
+  // 评审恢复三形态检测（D-012@v1）：仅受管目标（FR-05 属受管会话评审恢复；FR-04 普通变更零新字段零行为变化）；
+  // 只查当前变更当前 stage 的登记（marker 归属）；已消费/无登记 → null
+  let reviewPending = null;
+  if (isManaged) {
+    try {
+      reviewPending = detectReviewPending({ specRoot, changeName: target, currentStage, stageData });
+    } catch { reviewPending = null; }
+  }
   let managedNext = null;
   if (isManaged) {
     try {
@@ -255,6 +308,18 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
     }
   } catch { /* 预览段 best-effort，不影响交接块本体 */ }
 
+  if (reviewPending) {
+    if (reviewPending.form === 'C') {
+      lines.push(`📋 评审结论已出待消费（${reviewPending.reviewPath || 'review.json'}，specVerdict=${reviewPending.verdict}；登记 ${reviewPending.runId}）——评审步骤未 --done 消费`)
+      lines.push((reviewPending.verdict === 'fail' || reviewPending.qualityVerdict === 'fail')
+        ? '👉 先读 review.json 阻断项按修复闭环处理，修复后增量复审（不要重跑评审）'
+        : `👉 运行 sillyspec run ${currentStage} --change ${target} --done 收口评审步（消费已落盘结论；不要重跑评审）`)
+    } else if (reviewPending.form === 'B') {
+      lines.push(`⚠️ 独立评审未完成（评审登记 ${reviewPending.runId} 结论未落${reviewPending.reviewPath ? `，草稿：${reviewPending.reviewPath}` : ''}）——恢复命令：sillyspec run ${currentStage} --change ${target}（重跑当前步渲染评审任务书）`)
+    } else {
+      lines.push(`⚠️ 独立评审未完成（评审登记 ${reviewPending.runId} 无结果）——恢复命令：sillyspec run ${currentStage} --change ${target}（重跑当前步渲染评审任务书）`)
+    }
+  }
   lines.push(`➡️ ${suggestion.reason}`);
   if (isManaged && managedNext) {
     if (Array.isArray(managedNext.allowedActions) && managedNext.allowedActions.length > 0) {
@@ -319,6 +384,7 @@ export async function buildHandoff({ cwd, specBase, changeName, shell = 'auto' }
     allowedActions: managedNext && Array.isArray(managedNext.allowedActions) ? managedNext.allowedActions : [],
     preconditions: managedNext && Array.isArray(managedNext.preconditions) ? managedNext.preconditions : [],
     masterCoordinationRequired: managedNext && Array.isArray(managedNext.masterCoordinationRequired) ? managedNext.masterCoordinationRequired : [],
+    ...(isManaged ? { reviewPending: reviewPending ? { form: reviewPending.form, runId: reviewPending.runId, ...(reviewPending.form === 'C' ? { verdict: reviewPending.verdict } : {}) } : null } : {}),
     ...cliFields,
   };
 }

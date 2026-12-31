@@ -18,11 +18,11 @@
  *   - 行内替换只动 checkbox 态字符，其余字节（含 CRLF）逐字保留。
  *   - 归档件只读：变更已归档时拒收（exit 2）。
  */
-import { existsSync, readFileSync, appendFileSync } from 'node:fs'
-import { runtimeStatePath } from './runtime-paths.js'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, appendFileSync } from 'node:fs'
+import { runtimeStatePath, runtimeTempPath } from './runtime-paths.js'
 import { fenceScan } from './md-fence.js'
-import { join } from 'node:path'
-import { dirtyGapEntries, ownedWorkingFiles, resolveChangeOwnership } from './change-ownership.js'
+import { dirname, join, relative } from 'node:path'
+import { dirtyGapEntries, ownedWorkingFiles, ownershipSnapshotFresh, readOwnershipCache } from './change-ownership.js'
 import { readFlowState } from './flow-state.js'
 
 /** 任务行（宽容缩进/星号有序标记，与哨兵判集行锚同口径 + 缩进容差）。 */
@@ -78,6 +78,102 @@ export function collectCandidateDeliverables({ statusPorcelain, limit = CANDIDAT
     out.push(p)
   }
   return { candidates: out, overLimit: out.length > limit }
+}
+
+/**
+ * status porcelain 文本 → 路径全集（含 .sillyspec/，不滤）——ownership 快照新鲜度校验的
+ * 当前读数（2026-12-30-task-tick-fast-path FR-01）。解析口径与 collectCandidateDeliverables
+ * 旧分支同源（XY 后取路径、rename ` -> ` 取后格、剥引号、反斜杠归一），差别仅在不滤前缀不去重
+ * 语义（快照 working 集本身含 .sillyspec/ 条目）。调用方读数须带 `-c core.quotepath=false`
+ * （非 ASCII 路径否则被八进制转义引号包裹，与快照 UTF-8 路径恒不等 → 恒回退）。
+ */
+export function parseStatusPaths(statusPorcelain) {
+  const out = []
+  for (const raw of String(statusPorcelain || '').split('\n')) {
+    if (raw.length < 4) continue
+    let p = raw.slice(3).trim()
+    const arrow = p.indexOf(' -> ')
+    if (arrow !== -1) p = p.slice(arrow + 4)
+    p = p.replace(/^"|"$/g, '').replace(/\\/g, '/')
+    if (p) out.push(p)
+  }
+  return out
+}
+
+// ── 平台同步时间窗去抖（2026-12-30-task-tick-fast-path FR-03）──
+// 连续 tick 每格 spawn 一次后台同步子进程（bg-sync 单飞锁只合并活轮内的请求）——同一变更
+// 60s 窗内的重复 spawn 对平台面板无增量价值。窗内跳过并提示合并；收敛链 = 下条任意命令的
+// triggerSync / flow done 必同步 / watcher 3s 轮询采样 task-done 事件（事件直写不去抖）。
+// SILLYSPEC_TICK_SYNC_DEBOUNCE_MS 覆盖窗长，设 0 关闭去抖（逃生阀回退现网行为）。
+
+/** 去抖窗缺省（毫秒）。 */
+const TICK_SYNC_DEBOUNCE_DEFAULT_MS = 60_000
+
+/** 窗长解析：env 缺省 → 60s；非负有限数 → env 值（0=关闭）；非法 → 缺省。 */
+export function resolveTickSyncDebounceMs(env = process.env) {
+  const raw = String((env && env.SILLYSPEC_TICK_SYNC_DEBOUNCE_MS) ?? '').trim()
+  if (raw === '') return TICK_SYNC_DEBOUNCE_DEFAULT_MS
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : TICK_SYNC_DEBOUNCE_DEFAULT_MS
+}
+
+/**
+ * 去抖判定纯函数：前态缺失/损坏、窗长非法/0、时钟回拨（now < at） → false（宁多同步不少同步）。
+ * @param {{at?: number}|null} prev 上次同步尝试时刻状态
+ * @param {number} nowMs 当前墙钟
+ * @param {number} windowMs 窗长
+ */
+export function shouldDebounceTickSync(prev, nowMs, windowMs) {
+  if (!prev || typeof prev !== 'object' || !Number.isFinite(prev.at)) return false
+  const w = Number(windowMs)
+  if (!Number.isFinite(w) || w <= 0) return false
+  const delta = Number(nowMs) - prev.at
+  if (!(delta >= 0)) return false
+  return delta < w
+}
+
+/** 去抖状态文件路径（`.runtime/state/tick-sync-debounce-<change>.json`，机本位、与 checkpoint-skip 状态同族）。 */
+export function tickSyncDebouncePath(runtimeRoot, changeName) {
+  const safe = String(changeName || '').replace(/[^A-Za-z0-9._-]/g, '_') || 'unknown'
+  return runtimeStatePath(runtimeRoot, `tick-sync-debounce-${safe}.json`)
+}
+
+function readTickSyncDebounce(statePath) {
+  try {
+    if (!existsSync(statePath)) return null
+    const v = JSON.parse(readFileSync(statePath, 'utf8'))
+    return v && typeof v === 'object' ? v : null
+  } catch { return null }
+}
+
+function writeTickSyncDebounce(statePath, at) {
+  try {
+    mkdirSync(dirname(statePath), { recursive: true })
+    const tmp = `${statePath}.tmp-${process.pid}`
+    writeFileSync(tmp, JSON.stringify({ at }) + '\n', 'utf8')
+    renameSync(tmp, statePath)
+  } catch { /* 写失败：下次不去抖多同步一次，fail-open */ }
+}
+
+// ── 分阶段计时 trace（2026-12-30-task-tick-fast-path FR-04）──
+// tick 是「边干边勾」最高频动作，重阶段（checkpoint/ownership/sync/hint）成本必须可复核。
+// 轻量 JSONL（<runtimeRoot>/temp/task-tick-trace.jsonl，temp/ 可删产物，与 flow-done-trace
+// 同族；close-trace 的 exit 钩子 + GIT_TRACE2 对短命令过重不复用）。SILLYSPEC_TICK_TRACE=off
+// 关闭；一切写失败静默，不影响翻格与退出码。
+
+/** trace 文件路径（`.runtime/temp/task-tick-trace.jsonl`）。 */
+export function tickTracePath(runtimeRoot) {
+  return runtimeTempPath(runtimeRoot, 'task-tick-trace.jsonl')
+}
+
+/** 追加一行 trace（fail-open）。 */
+export function appendTickTrace(runtimeRoot, record) {
+  try {
+    if (String(process.env.SILLYSPEC_TICK_TRACE || '').trim().toLowerCase() === 'off') return
+    const p = tickTracePath(runtimeRoot)
+    mkdirSync(dirname(p), { recursive: true })
+    appendFileSync(p, JSON.stringify(record) + '\n', 'utf8')
+  } catch { /* trace 失败不影响主流程 */ }
 }
 
 /**
@@ -231,6 +327,12 @@ async function emitTickBlock(opts) {
 }
 
 export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence = null }) {
+  // 分阶段计时（2026-12-30-task-tick-fast-path FR-04）：重阶段耗时落 trace 便于复核（fail-open）
+  const tickT0 = Date.now()
+  const tickPhases = {}
+  let tickCheckpointKind = null
+  let tickSyncDebounced = false
+  let tickOwnershipSource = null
   const changesRoot = join(specBase, 'changes')
   const tasksPath = join(changesRoot, changeName, 'tasks.md')
   if (!existsSync(tasksPath)) {
@@ -310,6 +412,7 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     // 同因连续 skip 静默（2026-12-03-closeout-guidance-polish FR-03）：大仓机器忙 git ETIMEDOUT 时
     // 每次 tick 一行「影子存档跳过」刷屏——同变更同原因第 1 次照常提示、第 2 次起静默（.runtime/state
     // 计数留痕）；原因变化重新提示一次；created/noop 重置。计数读写 fail-open（失败当无前态=照常提示）。
+    const cpT = Date.now()
     try {
       const { createCheckpoint, advanceCheckpointSkipState, checkpointSkipStatePath, readCheckpointSkipState, writeCheckpointSkipState, resetCheckpointSkipState } = await import('./checkpoint.js')
       const { resolveRuntimeRoot } = await import('./run/shared.js')
@@ -317,7 +420,11 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
         repoRoot: cwd, changeName,
         session: process.env.SILLYSPEC_SESSION_ID,
         taskId: normalizeTaskId(taskId) || taskId,
+        // 勾选簿记面（changes/ 前缀，仓根相对）不参与内容指纹：翻格本身必改 tasks.md/侧车，
+        // 计入则连续 tick 永不短路（.sillyspec 入库仓形态）；非簿记变化照常触发完整存档
+        fingerprintExclude: [relative(cwd, join(specBase, 'changes')).replace(/\\/g, '/') + '/'],
       })
+      tickCheckpointKind = cp.deduped === true ? 'noop-deduped' : cp.kind
       const statePath = checkpointSkipStatePath(resolveRuntimeRoot({}, specBase), changeName)
       if (cp.kind === 'skipped') {
         const { state, muted } = advanceCheckpointSkipState(readCheckpointSkipState(statePath), cp.reason)
@@ -326,17 +433,33 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       } else {
         resetCheckpointSkipState(statePath)
         if (cp.kind === 'created') console.log(`🗂️  影子存档 ${String(cp.sha).slice(0, 8)}（${cp.files} 文件变更）→ refs/sillyspec/checkpoints/${changeName}`)
+        else if (cp.deduped === true) console.log(`🗂️  影子存档 noop（指纹命中短路：工作区与上次存档一致，零索引操作）`)
         else console.log(`🗂️  影子存档 noop（工作区无变化，零对象）`)
       }
+      tickPhases.checkpoint = Date.now() - cpT
     } catch (e) {
+      tickPhases.checkpoint = Date.now() - cpT
       console.warn(`⚠️ 影子存档失败（不阻断勾选）：${e && e.message ? e.message : e}`)
     }
     // 工件即时重推（2026-10-07-allticked-gate-docs-resync）：翻格即任务面变更——顺带触发
     // spec-sync，平台不再停留 start 时点快照（真实会话实证：改写后平台恒显初稿）。best-effort。
+    // 时间窗去抖（2026-12-30-task-tick-fast-path FR-03）：同变更窗内（缺省 60s，
+    // SILLYSPEC_TICK_SYNC_DEBOUNCE_MS 覆盖/0 关闭）跳过 spawn——每 tick 一个后台子进程对
+    // 平台面板无增量价值；收敛链 = 下条命令 / flow done / watcher 采样。
+    const syncT = Date.now()
     try {
-      const { triggerSync } = await import('./run/shared.js')
-      await triggerSync(cwd, changeName, { specRoot: specBase })
+      const { resolveRuntimeRoot, triggerSync } = await import('./run/shared.js')
+      const debounceMs = resolveTickSyncDebounceMs()
+      const dbStatePath = tickSyncDebouncePath(resolveRuntimeRoot({}, specBase), changeName)
+      if (shouldDebounceTickSync(readTickSyncDebounce(dbStatePath), Date.now(), debounceMs)) {
+        tickSyncDebounced = true
+        console.log(`🔄 [spec-sync] 平台同步已合并（${Math.round(debounceMs / 1000)}s 去抖窗内已同步过，本次跳过）——由下条命令 / flow done / watcher 收敛`)
+      } else {
+        await triggerSync(cwd, changeName, { specRoot: specBase })
+        writeTickSyncDebounce(dbStatePath, Date.now())
+      }
     } catch { /* 重推 best-effort：失败不影响翻格主流程 */ }
+    tickPhases.sync = Date.now() - syncT
   }
   // 软门留痕（2026-11-22-tasks-blocked-by FR-02）：被未勾任务阻塞仍翻格成功——warn 提示顺序存疑
   if (r.blockedWarning) console.warn(`⚠️ ${r.blockedWarning}`)
@@ -362,11 +485,8 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
     // task token——照抄即得具名提交，收口的提交归属按名字定；只带 token 时共享仓并行会话下
     // 分不清是谁的 task（他侧任务提交曾被算成本变更的，冻结补丁与漂移检测双双失真）。
     try {
-      const { relative } = await import('node:path')
       const { gitQuiet } = await import('./git-helper.js')
-      const rel = (p) => relative(cwd, p).split('\\').join('/')
       const sidecar = join(changesRoot, changeName, 'task-ticks.jsonl')
-      const paths = `${rel(tasksPath)}${existsSync(sidecar) ? ` ${rel(sidecar)}` : ''}`
       // 候选交付面（2026-12-03-closeout-guidance-polish FR-02）：<交付文件…> 占位符要 agent 自拼——
       // CLI 读工作区改动面（非 .sillyspec/，collectCandidateDeliverables 口径）作候选填进 pathspec，
       // 把「拼」换成「删」。多会话共享仓第一约束：候选可能含他侧 dirty 文件——标注「含他侧文件
@@ -374,13 +494,34 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       // 目录/失败 null）同走占位符。trim:false 保首行前导空格（porcelain 状态码的一部分）。
       // ownership 口径（2026-12-18-shared-repo-change-ownership task-03）：候选只取本变更 own 且
       // 工作区有改动的文件（零夹带），他侧/归属不明剔除并计数提示；解析失败/legacyFallback 回退旧口径。
+      // ownership 快路径（2026-12-30-task-tick-fast-path FR-01）：候选面是 advisory（「候选仍需核对后抄」），
+      // 不再同步跑全量 resolveChangeOwnership（大仓 15-40s）——读落盘 ownership 快照（flow done / preflight
+      // 任意一次归属解析的产物）+ 轻量新鲜度校验（HEAD 未变 + 工作区改动文件路径集合未变）即复用；
+      // 缺失/陈旧/legacy 回退旧口径（未过滤 + 他侧提示）并留痕。权威门（flow done / preflight /
+      // dirty 门）仍即时计算，不被本快路径替代。status 读数带 core.quotepath=false：非 ASCII 路径
+      // 否则被八进制转义引号包裹，与快照 UTF-8 路径恒不等 → 恒回退。
+      const ownT = Date.now()
+      const statusPorcelain = gitQuiet(cwd, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall'], { trim: false })
       let ownership = null
-      try { ownership = await resolveChangeOwnership({ cwd, specBase, change: changeName }) } catch { ownership = null }
-      const cand = collectCandidateDeliverables({ statusPorcelain: gitQuiet(cwd, ['status', '--porcelain', '-uall'], { trim: false }), ownership })
+      let ownershipFresh = 'missing'
+      try {
+        const snap = readOwnershipCache({ specBase, change: changeName })
+        ownershipFresh = ownershipSnapshotFresh(snap, { head: gitQuiet(cwd, ['rev-parse', 'HEAD']), statusPaths: parseStatusPaths(statusPorcelain) })
+        if (ownershipFresh === 'fresh') ownership = snap
+      } catch { ownership = null }
+      tickOwnershipSource = ownershipFresh === 'fresh' ? 'cache' : `fallback:${ownershipFresh}`
+      const cand = collectCandidateDeliverables({ statusPorcelain, ownership })
       const hasCand = cand.candidates.length > 0 && !cand.overLimit
       const quotePathspec = (p) => (/\s/.test(p) ? `"${p}"` : p)
       const deliverable = hasCand ? cand.candidates.map(quotePathspec).join(' ') : '<交付文件…>'
-      console.log(`📦 勾选随交付入库（add 与 commit 同一清单——勾选修改随任务交付同一提交）：`)
+      if (ownershipFresh !== 'fresh') {
+        // 提示只在候选面可能被消费时出（存在非 .sillyspec dirty）——零 dirty 场景无候选面可言，不出噪音行
+        const dirtyNonSpec = parseStatusPaths(statusPorcelain).some((p) => !p.startsWith('.sillyspec/'))
+        if (dirtyNonSpec) {
+          const why = { missing: '快照缺失（首次 flow done 前无归属缓存）', 'stale-head': 'HEAD 已推进', 'stale-status': '工作区改动面已变', legacy: '环境性不可归属（无 git/无基线）' }[ownershipFresh] || ownershipFresh
+          console.log(`   ℹ️ ownership 快照不可复用（${why}）——候选面未按归属过滤，归属判定由 flow done 即时重算：`)
+        }
+      }
       if (hasCand && cand.ownershipFiltered) {
         const ex = cand.excluded || { foreign: 0, ambiguous: 0 }
         const parts = [ex.foreign ? `剔除他侧 ${ex.foreign}` : '', ex.ambiguous ? `归属不明 ${ex.ambiguous}` : ''].filter(Boolean)
@@ -394,11 +535,22 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       } else if (cand.overLimit) {
         console.log(`   ⚠️ 工作区改动面过大（非 .sillyspec/ 文件 ${cand.candidates.length} 个）——请按本任务实际交付自拼 <交付文件…>：`)
       }
-      console.log(`   git add -- ${deliverable} ${paths}`)
-      console.log(`   git commit -m "<本任务交付概括> (${changeName} ${normalizeTaskId(taskId) || taskId})" -- ${deliverable} ${paths}`)
+      tickPhases.ownership = Date.now() - ownT
+      // 跟踪/忽略感知唯一可执行提示（2026-12-30-cli-tick-hint-and-review-prompt-slim FR-01）：按
+      // git ls-files/check-ignore 判定证据路径可入库性；被忽略未跟踪路径绝不进 git add/commit。
+      const hintT = Date.now()
+      const { resolveTickCommitHint, renderTickCommitHint } = await import('./tick-commit-hint.js')
+      const hint = resolveTickCommitHint({ cwd, tasksPath, sidecarPath: sidecar })
+      const rendered = renderTickCommitHint({ hint, deliverable, changeName, taskId: normalizeTaskId(taskId) || taskId, hasDeliverableCandidate: hasCand })
+      for (const line of rendered.lines) console.log(line)
+      tickPhases.hint = Date.now() - hintT
       const touched = gitQuiet(cwd, ['log', '-n', '1', '--format=%h', '--', tasksPath])
       if (r.checked >= 2 && touched === '') {
-        console.log(`ℹ️ tasks.md 尚无任何提交（此前勾选未随交付入库）——上面两行命令已把它带进清单，照抄即闭环`)
+        if (rendered.tasksCommittable) {
+          console.log(`ℹ️ tasks.md 尚无任何提交（此前勾选未随交付入库）——上面两行命令已把它带进清单，照抄即闭环`)
+        } else {
+          console.log(`ℹ️ tasks.md 尚无任何提交且当前不可入库（被忽略且未跟踪）——勾选证据走 task-ticks.jsonl 侧车与交付提交消息 token / review.json`)
+        }
       }
     } catch { /* 教学面 best-effort：失败不影响翻格 */ }
   }
@@ -427,7 +579,18 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
   if (!existsSync(join(changesRoot, changeName, 'decisions.md'))) {
     console.log(`💡 本变更 decisions.md 尚未落盘——执行期用户给过实现影响方向的话，当场 sillyspec decisions add --change ${changeName} --id D-001 --title "…" 记录（收口随蒸馏进知识防复潮；纯提示不阻断）`)
   }
+  // 分阶段耗时 trace（2026-12-30-task-tick-fast-path FR-04）：ticked/already 两态都记一行
+  //（already 走快路径零重阶段，phases 近空），供「勾选慢」复核归因。fail-open。
+  try {
+    const { resolveRuntimeRoot } = await import('./run/shared.js')
+    appendTickTrace(resolveRuntimeRoot({}, specBase), {
+      ts: new Date(tickT0).toISOString(), kind: 'task-tick-trace', version: 1,
+      change: changeName, task: normalizeTaskId(taskId) || taskId, tick: r.kind,
+      wallMs: Date.now() - tickT0, phases: tickPhases,
+      checkpointKind: tickCheckpointKind, syncDebounced: tickSyncDebounced, ownershipSource: tickOwnershipSource,
+    })
+  } catch { /* trace fail-open：不影响翻格与退出码 */ }
   return r
 }
 
-export default { tickTasksMd, runTaskTick, normalizeTaskId, resolveTickEvidence }
+export default { tickTasksMd, runTaskTick, normalizeTaskId, resolveTickEvidence, parseStatusPaths, resolveTickSyncDebounceMs, shouldDebounceTickSync, tickSyncDebouncePath, tickTracePath, appendTickTrace }

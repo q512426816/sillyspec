@@ -229,3 +229,49 @@ test('CLI·树等价：--json 透传 skippedEquivalent[].reason=tree_equivalent 
     } finally { f2.cleanup() }
   } finally { f.cleanup() }
 })
+
+test('树等价·历史树包含（r15）：main 曾在祖先提交达到与分支 tip 相同的树、之后又叠新提交（当前树不等）→ 仍整体 tree_equivalent 跳过（evidence.matchedCommit）', () => {
+  const f = fixture()
+  try {
+    // 分支迭代链：I1 → I2（tip 树 T = a:A / b:B1）
+    const i1 = commitOnRef(f.R, BR, { 'a.txt': 'A\n', 'b.txt': 'B0\n' }, 'feat: I1 (2026-12-29-hist-case)')
+    const i2 = commitOnRef(f.R, BR, { 'b.txt': 'B1\n' }, 'feat: I2 (2026-12-29-hist-case)')
+    // main：M0 恰好到达树 T（与分支 tip 同树），M1 再叠新提交（当前树 ≠ T）——复刻 2026-12-29 10:00 现场
+    const m0 = commitOnRef(f.R, 'main', { 'a.txt': 'A\n', 'b.txt': 'B1\n' }, 'feat: main reaches T (2026-12-29-hist-case)')
+    const m1 = commitOnRef(f.R, 'main', { 'c.txt': 'C\n' }, 'feat: main advances (2026-12-29-hist-case)')
+    assert.equal(out(f.R, ['rev-parse', `${m0}^{tree}`]), out(f.R, ['rev-parse', `${BR}^{tree}`]), '夹具前提：M0 树 === 分支 tip 树')
+    assert.notEqual(out(f.R, ['rev-parse', 'main^{tree}']), out(f.R, ['rev-parse', `${BR}^{tree}`]), '夹具前提：当前 main 树 ≠ 分支 tip 树（r13 精确相等不成立）')
+
+    const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: m1 })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.newTip, m1, '分支推进到 onto')
+    assert.equal(r.replayed.length, 0, '不新建提交')
+    assert.equal(r.skippedEquivalent.length, 2, '重放集 2 提交整体跳过')
+    for (const e of r.skippedEquivalent) {
+      assert.equal(e.reason, 'tree_equivalent')
+      assert.equal(e.evidence && e.evidence.matchedCommit, m0, '历史命中附 evidence.matchedCommit=M0')
+    }
+    assert.equal(r.replayReport.length, 2)
+    for (const e of r.replayReport) { assert.equal(e.status, 'skipped_equivalent'); assert.equal(e.reason, 'tree_equivalent') }
+    for (const m of r.mapping) { assert.equal(m.empty, true); assert.equal(m.to, m1) }
+    assert.equal(r.noop, undefined)
+    assert.equal(r.fastForward, undefined)
+    assert.equal(out(f.R, ['rev-parse', `refs/heads/${BR}`]), m1, 'ref 经 CAS 推进')
+    assert.equal(out(f.R, ['diff', '--stat', 'main', BR]), '', '同步后树一致')
+  } finally { f.cleanup() }
+})
+
+test('树等价·无历史同树对照（r15 不误触发）：main 历史从未出现分支 tip 树 → 仍走既有路径（真冲突 fail-closed）', () => {
+  const f = fixture({ 'f.txt': 'base\n' })
+  try {
+    const c1 = commitOnRef(f.R, BR, { 'f.txt': 'base\n- 分支新增行\n' }, 'feat: 分支新内容 (2026-12-29-hist-neg)')
+    const s1 = commitOnRef(f.R, 'main', { 'f.txt': 'base\n- main 新增行\n' }, 'feat: main 新增行 (2026-12-29-hist-neg)')
+
+    const r = linearReplayOnto({ repoRoot: f.R, branch: BR, base: f.base, onto: s1 })
+    assert.equal(r.ok, false)
+    assert.equal(r.code, 'sync_main_conflict')
+    assert.ok(!JSON.stringify(r).includes('tree_equivalent'), '无历史同树不得触发 tree_equivalent')
+    assert.ok(!JSON.stringify(r).includes('matchedCommit'), '无历史同树不得出现 matchedCommit evidence')
+    assert.equal(out(f.R, ['rev-parse', `refs/heads/${BR}`]), c1, 'ref 零写')
+  } finally { f.cleanup() }
+})

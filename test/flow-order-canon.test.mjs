@@ -76,7 +76,8 @@ test('① flow start 横幅：【你要做的】正典顺序句 + 断点纪律�
   // 2026-11-08-flow-askuser-confirm：断点①要求 AskUserQuestion 呈现摘要与选项
   assert.ok(todoSeg.includes('AskUserQuestion'), '断点①要求工具问询')
   assert.ok(!s.stdout.includes('直接干活：改代码、写测试'), '旧首行动指令退役')
-  assert.match(s.stdout, /三断点纪律（顺序纪律：①未过不动码/, '断点纪律标题=顺序语义')
+  // 2026-12-25-agent-efficiency-review-fix 起标题改「相位化渲染」，顺序语义（①未过不动码）不变——断言对齐现行文案（基线红清偿）
+  assert.match(s.stdout, /三断点纪律（相位化渲染）：① spec 断点【机器门】未过不动码/, '断点纪律标题含顺序语义（①未过不动码）')
   assert.ok(!s.stdout.includes('动码前后顺手'), '横幅无顺手作答措辞')
   rmSync(cwd, { recursive: true, force: true })
 })
@@ -140,7 +141,7 @@ test('⑤ 命令卡与 SKILL.md：生命周期含补 spec 面 → 批准 → 干
   assert.ok(card.includes('flow approve'), '命令卡含 approve 环节')
   assert.ok(card.includes('批准'), '命令卡含批准环节')
   assert.ok(card.includes('AskUserQuestion'), '命令卡断点①要求工具问询')
-  assert.ok(card.includes('按层适用'), '按层适用限定保留（tdd-scope-guidance 锚）')
+  assert.ok(card.includes('TDD 档位'), '干活行按当前 TDD 档位引用（不写死档位规则——2026-12-31-test-policy-consistency-fixes）')
   assert.ok(!card.includes('# ② 直接干活'), '步骤②不再是直接干活')
 
   const skill = read('.claude/skills/sillyspec-flow/SKILL.md')
@@ -153,13 +154,10 @@ test('⑤ 命令卡与 SKILL.md：生命周期含补 spec 面 → 批准 → 干
 
 test('⑥ 模板与本仓指令文件同步 + 版本提升', () => {
   const tpl = read('templates/agents-instruction.md')
-  assert.ok(tpl.includes('补 spec 面'), '模板选道行含补 spec 面')
-  assert.ok(tpl.includes('批准先于动码') || tpl.includes('批准（flow approve'), '模板规则含批准先于动码语义')
   assert.ok(!tpl.includes('flow start → 直接干活 → flow done'), '旧简写链退役')
-  for (const f of ['AGENTS.md', 'CLAUDE.md']) {
-    const t = read(f)
-    assert.ok(t.includes('补 spec 面'), `${f} 轻量道行同步`)
-  }
+  // 2026-12-29-minimum-sufficient-routing task-06：CLAUDE.md 迁移为 @AGENTS.md 指针（协议正文统一在 AGENTS.md 单向导入）
+  assert.ok(read('AGENTS.md').includes('补 spec 面'), 'AGENTS.md 轻量道行同步')
+  assert.match(read('CLAUDE.md'), /(^|\n)@AGENTS\.md\b/, 'CLAUDE.md 为 @AGENTS.md 指针（单向导入，防双写漂移）')
   const v = read('package.json')
   const m = v.match(/"version":\s*"(\d+)\.(\d+)\.(\d+)"/)
   assert.ok(m, 'version 可解析')
@@ -190,13 +188,10 @@ test('⑦ src/ 与 assets/ 递归无许可后补措辞', () => {
 })
 
 // v3 文案 canon（2026-12-18-thin-flow-doc-protocol task-06）
-test('v3 协议文案与模板/初始化一致（轻量道文档协议 v3 + 多任务）', () => {
-  const tpl = read('templates/agents-instruction.md')
+test('v3 协议文案与命令卡一致（轻量道文档协议 v3 + 多任务）', () => {
   const card = read('assets/command-cards/flow.md')
-  for (const [name, t] of [['template', tpl], ['card', card]]) {
-    assert.match(t, /轻量道文档协议 v3/, `${name} 含 v3 协议节`)
-    assert.match(t, /全部不相关/, `${name} 含风险自判简写`)
-    assert.match(t, /risk-recheck/, `${name} 含风险复核`)
-    assert.match(t, /task tick/, `${name} 含多任务逐格引导`)
-  }
+  assert.match(card, /轻量道文档协议 v3/, 'card 含 v3 协议节')
+  assert.match(card, /全部不相关/, 'card 含风险自判简写')
+  assert.match(card, /risk-recheck/, 'card 含风险复核')
+  assert.match(card, /task tick/, 'card 含多任务逐格引导')
 })

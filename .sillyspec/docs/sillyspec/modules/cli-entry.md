@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: cli-entry
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-25T00:20:00+08:00
+updated_at: 2026-12-30T23:24:00+08:00
 ---
 # cli-entry
 
@@ -143,3 +143,15 @@ plan-adopt-waves.js adoptPlanWaves 加 mode 参：proposal 只读产拓扑布局
 - micro 分支内预检前移（`flow done` 的 micro ledger 分支 `runVerifyPlan` 之前）：`collectCloseoutPreflight({ ownership: 顶部快照, anchor: null })` 零写盘——范围内 dirty 缺口阻断 exit 1（文案与既有预检块同步）优先于越界升档；`micro-out-of-scope` finding（`freeze.files` 中不匹配 scope 者）→ 渲染层 `escalateToV3`（升档写盘唯一入口，闭包 `escalateMicroOutOfScope`；出路仅「升档不可逆，范围修正在 v3 design 清单」）；通过置 `_microPreflightPassed` 使既有预检块对 micro 整块跳过；ledger 已 done 续跑走既有预检块（该块 `micro-out-of-scope` 同渲染）。
 - 归属快照复用与四分量签名（`ownershipSnapshotSig({ cwd, specBase, ownership })`，`src/flow-preflight.js`；null/legacyFallback → null）：`head`=实时 `rev-parse HEAD`、`statusSha`=status -z 全量条目、`contentSha`=交付 dirty 文件（剔 `.sillyspec/**`）worktree 字节 + `ls-files -s -z` index blob、`claimsSig`=`.runtime/state` 下 write-claims/claims/cli-claims 文件 name:size:mtime。预检（micro 分支内或既有预检块）复用顶部快照（`collectCloseoutPreflight` 新增 `ownership` 入参，undefined 自解析 / 显式 null 或快照直接复用）并记录 `_preflightSig`；patch 冻结块入口（首次冻结与漂移重冻结）重算比对——一致复用（同次收口恰 1 次归属解析）、任一漂移重解析 1 次留痕并供 `acceptedGapCovers` 用新锚点、无签名/签名不可得保守重解析留痕（防御分支，D-016）；patch 已 done 幂等跳过不重解析。
 - 执行期事实（D-014/D-015/D-016）：hunk 归属门声明面并入 micro scope；glob-only 声明面维持既有 advisory 放行；验证后 HEAD 前进由既有归档守卫 meta_drift 保守阻断（非归档），patch 已 done 续跑新增 own 提交先踏 ledger 证据 meta_drift 失效重跑、预检重记签名。
+
+
+## handoff 评审恢复三形态检测（2026-12-30-master-status-consistency）
+
+- `src/handoff.js`：`detectReviewPending({specRoot, changeName, currentStage, stageData})` 只查当前变更当前 stage 的 marker 登记（不全量扫全局 stage-reviews）；已消费（阶段 completed 或评审步骤 completed）/无登记 → null。三形态：A 登记在场 review.json 缺失 / B review.json 在场但 verdict 未落（含 register-stage-review 骨架占位：双 cannot_verify + reviewerNotes 骨架标记 → MUST 归 B 不误判 C）/ C verdict 已落（含 fail）但评审步未 --done 消费。
+- `buildHandoff` 返回增量 `reviewPending: { form, runId, verdict? } | null`（--json 字段名 `reviewPending`，verdict 仅形态 C）；文本输出对应恢复命令（A/B）或「评审结论已出待消费」+ 按 verdict 分叉指引（C，不提示重跑评审）。
+
+## 按需独立评审（2026-12-30-review-on-demand-simplification）
+
+- `src/flow-review.js` `classifyReviewNeed`：默认 `required=false`（仅 `review_force===true` / `flow start --review` 时 `required=true`）；危险证据信号（承诺词/盲维实质作答/不可逆面/diff 原语/决策密度/交付边界载体）仅作非阻断风险提示 `riskHints`；1/4 抽查采样关闭（`sampled` 恒 false，`sampleBucket` 保留兼容不参与定档）。
+- `flow done` review 子步：默认豁免 + 风险提示输出（`review_binding=exempt` / `substeps.review=done`），显式要求时既有任务书/review.json/派发幂等/内容指纹/FAIL 阻断/PASS 归档链路不变；`flow-parity.js` 回执豁免行文案按需化；`machine-interface.js` gate 预检 stage review 提示按需化。
+- 确定性检查零改动：实测门（test/lint）、验证证据一致性、交付归属/范围对账、risk-recheck、验收门、micro 升档不变。

@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: stages
 author: qinyi
 created_at: 2026-06-04T16:55:00+08:00
-updated_at: 2026-11-14T00:00:00+08:00
+updated_at: 2026-12-30T23:24:00+08:00
 ---
 
 # stages
@@ -108,3 +108,15 @@ brainstorm「提出 2-3 种方案」步 prompt 新增操作 0：生成方案前�
 
 ## archive 三重核对机械化（2026-09-09 ql-20260909-004）
 archive extract-module-impact 步的三重核对（module-impact × diff × module-map）由 CLI 代算：archive-delta 新增 auditModuleImpactAgainstDiff（resolveVerifyChangedFiles 三源取真实 diff × 矩阵反引号路径集合比对，输出一致/两类不一致清单）；run/prompt.js 经 {ARCHIVE_IMPACT_AUDIT} 注入报告——agent 只裁决不一致项（删「重跑 git diff 手工比对」教学）。
+
+
+## 受管会话评审指引宿主能力分流（2026-12-30-master-status-consistency）
+
+- `src/stages/brainstorm.js` Design Grill 评审步骤：新增 `{REVIEW_HOST_GUIDANCE}` 占位符（由 `src/run/prompt.js` 注入，`src/stage-review.js` 的 `renderReviewHostGuidance(env)` 渲染）+ 四支分流：① `SILLYSPEC_MANAGED_CHILD=1` 受管会话 → 必须同步等待（禁止 run_in_background）；② `SILLYSPEC_BG_TASK_AWARE=1`（daemon 按 hasLiveBackgroundTasks 门面真值探测注入）→ 可用后台；③ 宿主自识别（CLAUDECODE / CLAUDE_CODE_ENTRYPOINT 环境标志在场）→ 保留既有后台能力；④ 无信号 → 缺省同步等待（fail-safe）。
+- 「Grill 并行化（fire-and-forget）」条目条件化（仅宿主能力允许后台时）+ S3 双视角并行派发条件化；同步等待分支明确禁止 run_in_background、会话结束≠阶段完成。
+- `docs/prompt/brainstorm.md` 与 `docs/prompt/_extracted.json` 镜像随再生同步。
+
+## 按需独立评审模板口径（2026-12-30-review-on-demand-simplification）
+
+- `src/stages/brainstorm.js`（Design Grill）、`plan.js`（review_plan）、`execute.js`（对照设计检查/直写模式）prompt 的 tier 文案改为按需口径：`tier=self` 为默认（不强制独立评审，S2/S3 风险档仅非阻断提示）；`tier=independent` 仅用户显式要求（local.yaml ceremony.force_tier S2/S3 或 MASTER 子包）时走独立子代理评审。
+- `src/run/prompt.js` `{REVIEW_TIER}` 注入：默认 self；`ceremony.force_tier` S2/S3 时 independent（显式要求）；`docs/prompt` brainstorm/plan/execute 镜像同步。

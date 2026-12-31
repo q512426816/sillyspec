@@ -1,6 +1,6 @@
 ---
 name: sillyspec
-description: "多 agent 仓库的变更账本 + 确定性验收层，规范驱动开发工具包。默认快道=轻量变更（flow start/done 2 次调用：机器起草治理工件+每条 FR 测试绑定槽+收口实测门+patch 留档；需求不清晰 CLI 拦下指路头脑风暴预段，产物自动收编）。复杂变更走完整流程 scan → brainstorm → plan → execute → archive（verify 已退役；轻量变更实测失败自动升厚）；绿地 /sillyspec:init，棕地 /sillyspec:scan，全自动 /sillyspec:auto。核心能力：CLI 实测验收门禁（自报不算、亲测才算）、多 agent 并发控制（会话/worktree/跨仓隔离 + 竞态硬门）、SQLite 持久账本断点恢复、范围对账与 API 契约矩阵。兼容 Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini。"
+description: "多 agent 仓库的变更账本 + 确定性验收层，规范驱动开发工具包。默认快道=轻量变更（flow start/done 2 次调用：机器起草治理工件+每条 FR 验证方式槽+收口实测门+patch 留档；需求不清晰 CLI 拦下指路头脑风暴预段，产物自动收编）。复杂变更走完整流程 scan → brainstorm → plan → execute → archive（verify 已退役；轻量变更实测失败自动升厚）；绿地 /sillyspec:init，棕地 /sillyspec:scan，全自动 /sillyspec:auto。核心能力：CLI 实测验收门禁（自报不算、亲测才算）、多 agent 并发控制（会话/worktree/跨仓隔离 + 竞态硬门）、SQLite 持久账本断点恢复、范围对账与 API 契约矩阵。兼容 Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini。"
 ---
 
 # SillySpec
@@ -12,7 +12,7 @@ Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini 通用。
 
 | 场景 | 命令 |
 |---|---|
-| 常规变更（需求已明确）——默认快道 | `sillyspec flow start --change <名> --input "<含『成功标准：』条目的需求>"` → 干活 → `sillyspec flow done`（2 次调用，机器起草治理工件+测试绑定+patch 留档） |
+| 常规变更（需求已明确）——默认快道 | `sillyspec flow start --change <名> --input "<含『成功标准：』条目的需求>"` → 干活 → `sillyspec flow done`（2 次调用，机器起草治理工件+验证方式+patch 留档） |
 | 需求不明确（先头脑风暴预段） | `sillyspec run brainstorm --change <名>` → 完成后 `sillyspec flow start --change <名>` 收编续跑轻量变更 |
 | 全自动流程 | `/sillyspec:auto <需求描述>` |
 | 全新项目（空目录） | `/sillyspec:init` |
@@ -39,7 +39,7 @@ Claude Code / Cursor / Codex / OpenCode / OpenClaw / Gemini 通用。
 | `/sillyspec:scan` | 棕地项目扫描（生成 7 份文档） |
 | `/sillyspec:brainstorm` | 需求探索 + 生成设计文档 |
 | `/sillyspec:plan` | 编写实现计划（Wave 分组 + 拓扑排序） |
-| `/sillyspec:execute` | TDD 执行 + 子代理并行 |
+| `/sillyspec:execute` | 按风险分档测试策略执行 + 子代理并行 |
 | `/sillyspec:archive` | 归档变更 |
 
 ## 辅助命令

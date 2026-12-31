@@ -6,9 +6,11 @@
  *   跳过 waiting 步骤、--answer 静默丢失、步骤永久卡 WAITING、末步报「Step N 等待用户输入」无法 finish。
  *   修复：doneAnswer + 存在 waiting 步骤时，resolveWaitingStepWithAnswer 把首个 waiting 拉回 pending + 补 waitAnswer。
  *
- * 坑3：tier=self 提示不再硬承诺「无需 review.json」
+ * 坑3：tier=self 提示不硬承诺、以 gate 为准（2026-12-30 按需独立评审后口径）
  *   历史 bug：prompt 渲染时 design.md 文件清单可能未补全→fileCount=0→误判 self；gate 以 --done 时刻
  *   design.md 重判可升级 independent 硬要 review.json（TOCTOU）。修复：self 提示改为非承诺式，注明以 gate 为准。
+ *   按需独立评审化后：默认不强制独立评审（当前 agent 自审即可）；仅用户显式要求（local.yaml
+ *   ceremony.force_tier S2/S3 或 MASTER 子包）才 independent 并硬要求 review.json。
  */
 import { resolveWaitingStepWithAnswer } from '../src/run/complete.js'
 import { renderReviewJsonContract } from '../src/stage-review.js'
@@ -99,14 +101,16 @@ console.log('\n=== 坑1 端到端：CLI --done --answer 解 brainstorm 已 waiti
   assert(after.stages.brainstorm.steps[designIdx + 1].status === 'pending', '下一步仍 pending（未越权推进）')
 }
 
-console.log('\n=== 坑3：renderReviewJsonContract tier=self 提示含 TOCTOU 警告 ===\n')
+console.log('\n=== 坑3：renderReviewJsonContract tier=self 提示按需口径（不硬承诺、以 gate 为准） ===\n')
 {
   const md = renderReviewJsonContract({ stage: 'brainstorm', changeDir: 'changes/x', reviewRunId: 'review-t', tier: 'self' })
   assert(md.includes('tier=self'), '仍标 tier=self（不破坏现有 happy-path 断言）')
-  assert(md.includes('≤3'), '注明判定阈值（变更文件数 ≤3）')
-  assert(md.includes('--done'), '提及 gate 以 --done 时刻重判')
-  assert(md.includes('independent'), '提示可能升级 independent')
-  assert(md.includes('以 gate') || md.includes('以 Stage Review Gate'), '明确以 gate 实际校验为准')
+  assert(md.includes('按需独立评审默认不强制'), '声明按需独立评审默认不强制')
+  assert(md.includes('当前 agent 自审即可') && md.includes('无需 review.json'), 'tier=self 提示当前 agent 自审即可')
+  assert(md.includes('仅当用户显式要求独立评审'), '明示 independent 仅用户显式要求时触发')
+  assert(md.includes('force_tier') && md.includes('MASTER 子包'), '列出显式要求通道（force_tier S2/S3 / MASTER 子包）')
+  assert(md.includes('independent'), '提及 independent 档')
+  assert(md.includes('以 gate 实际校验结果为准'), '明确以 gate 实际校验为准')
 }
 
 cleanup()

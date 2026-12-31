@@ -104,7 +104,7 @@ function historyIndexFor(archiveRoot) {
 }
 
 /** 按变更名从索引分桶取文件（消息含变更名即可，与旧 --grep 子串口径对齐）。 */
-function coverageFromHistory(index, changeName) {
+export function coverageFromHistory(index, changeName) {
   const name = String(changeName || '');
   if (!name || !index || !Array.isArray(index.blocks)) return [];
   const out = new Set();
@@ -122,7 +122,7 @@ function coverageFromHistory(index, changeName) {
  * 统一剔 .sillyspec/ 前缀（内部产物≠交付面）；POSIX 归一；fail-soft（缺件=空贡献）。
  * 匹配口径（消费方约定）：changed 恒为文件级路径，判定用单向「相等 || changed.startsWith(cov 补/ 结尾)」。
  */
-export function frCoverageFiles({ archiveRoot, changeName, historyIndex = null }) {
+export function frCoverageFiles({ archiveRoot, changeName, historyIndex = null, historyLookup = null }) {
   const out = new Set();
   const dir = join(archiveRoot, String(changeName || ''));
   try {
@@ -151,7 +151,14 @@ export function frCoverageFiles({ archiveRoot, changeName, historyIndex = null }
   if (out.size === 0) {
     try {
       // 2026-11-30-redomain-history-index：调用方可传入一次构建的历史索引复用（免每次 rev-parse+首次全量 log）
-      for (const f of coverageFromHistory(historyIndex || historyIndexFor(archiveRoot), changeName)) out.add(f);
+      // 2026-12-30-fr-rot-summary-and-close-timing：rot 热读路径传 historyLookup（摘要映射，零 git）；
+      // 不传时保持原精确路径逐字不变（collectFrLinkedTests/rankFrDigestForInjection/redomain）。
+      if (typeof historyLookup === 'function') {
+        const looked = historyLookup(changeName);
+        if (Array.isArray(looked)) for (const f of looked) out.add(f);
+      } else {
+        for (const f of coverageFromHistory(historyIndex || historyIndexFor(archiveRoot), changeName)) out.add(f);
+      }
     } catch { /* 源3 fail-soft */ }
   }
   return [...out].filter((p) => !p.startsWith('.sillyspec/'));
@@ -591,7 +598,7 @@ function indexRequirementsCore({ changeDir, knowledgeRoot, headHash = '', delive
   const dirtyDomains = new Set();
   const primaryDomain = domains[0];
   const st = ensureDomain(primaryDomain);
-  // 发号方案（D-008）：local.yaml knowledge.mint_scheme——numeric 缺省逐字节同现状；hash 为确定性哈希尾
+  // 发号方案（2026-12-29-default-mint-scheme-hash 翻缺省）：local.yaml knowledge.mint_scheme——缺省 hash 确定性哈希尾；显式 numeric 逐字节同现状
   const mint = { scheme: readMintScheme(knowledgeRoot), changeName, localNumber: '', issued: new Set() };
   for (const fr of frsToIndex) {
     mint.localNumber = extractFrLocalId({ origin: fr.local }) ?? String(fr.local || '');
@@ -1016,21 +1023,32 @@ export function markSkeletonThin(knowledgeRoot) {
  *  active FR × 触碰文件 → hits（覆盖相交）/ skip（覆盖可判无交集）/ unknown（覆盖源缺失）。
  *  判据逐字不变——三消费方（rot/测试门/注入排序）共用同一实现，防口径漂移。
  *  covCache 供调用方跨查询复用归档读取。 */
-export function partitionActiveByCoverage({ archiveRoot, frs, changed, covCache = new Map() }) {
+export function partitionActiveByCoverage({ archiveRoot, frs, changed, covCache = new Map(), historyLookup = null }) {
   const hits = []
   const unknownSources = new Set()
+  const pendingSources = new Set()
   let skip = 0
   let unknownFrCount = 0
+  let pendingFrCount = 0
   for (const f of frs) {
-    if (!covCache.has(f.change)) covCache.set(f.change, frCoverageFiles({ archiveRoot, changeName: f.change }))
+    if (!covCache.has(f.change)) covCache.set(f.change, frCoverageFiles({ archiveRoot, changeName: f.change, historyLookup }))
     // bindings 可携带用例锚（2026-09-26-binding-anchor-fidelity）——覆盖判定按文件面取值走剥锚
     const cov = new Set([...(covCache.get(f.change) || []), ...(Array.isArray(f.bindings) ? f.bindings.map((b) => testAnchorFile(b)) : [])])
-    if (cov.size === 0) { unknownSources.add(f.change || '（无来源变更）'); unknownFrCount++; continue }
+    if (cov.size === 0) {
+      unknownSources.add(f.change || '（无来源变更）'); unknownFrCount++;
+      // historyLookup 在场但该来源在摘要中没有条目（lookup 返回 null）→ 待分析（未做历史回溯）
+      if (typeof historyLookup === 'function') {
+        let looked = null
+        try { looked = historyLookup(f.change) } catch { looked = null }
+        if (looked == null) { pendingFrCount++; pendingSources.add(f.change || '（无来源变更）') }
+      }
+      continue
+    }
     const hit = [...cov].some((p) => changed.some((c) => c === p || c.startsWith(p.endsWith('/') ? p : p + '/')))
     if (hit) hits.push({ domain: f.domain, id: f.id, title: f.title, change: f.change, bindings: f.bindings || [], coverage: cov })
     else skip++
   }
-  return { hits, skip, unknownFrCount, unknownSources: [...unknownSources] }
+  return { hits, skip, unknownFrCount, unknownSources: [...unknownSources], pendingFrCount, pendingSources: [...pendingSources] }
 }
 
 /**
@@ -1062,18 +1080,18 @@ export function rankFrDigestForInjection({ archiveRoot, frs, changed = [], covCa
  * @returns {{ domains: string[], hits: Array<{domain,id,title,change,bindings:string[],coverage:Set}>, unknownSources: string[] }}
  *   hits=覆盖面与触碰文件相交者；unknownSources=覆盖源缺失（无 patch 无绑定）的来源变更名。
  */
-export function activeFrCoverageHits({ specBase, change = null, changeDir = null, files = [] }) {
+export function activeFrCoverageHits({ specBase, change = null, changeDir = null, files = [], historyLookup = null }) {
   const knowledgeRoot = join(specBase, 'knowledge')
   const archiveRoot = join(specBase, 'changes', 'archive')
   const moduleIndex = discoverModuleIndex(knowledgeRoot)
   const changed = (Array.isArray(files) ? files : []).map((f) => String(f || '').replace(/\\/g, '/')).filter(Boolean)
   // changeDir 仅为 design.md 兜底路由用（files 在场时不读）；不可传 null——resolveTouchedDomains 无条件 join
   const domains = resolveTouchedDomains(changeDir || join(specBase, 'changes', String(change || 'x')), moduleIndex, changed, knowledgeRoot).filter((d) => d !== 'unmapped')
-  if (domains.length === 0) return { domains: [], hits: [], unknownSources: [] }
+  if (domains.length === 0) return { domains: [], hits: [], unknownSources: [], pendingFrCount: 0, pendingSources: [] }
   const frs = readActiveFrDigest(knowledgeRoot, domains)
-  if (frs.length === 0) return { domains, hits: [], unknownSources: [] }
-  const { hits, skip, unknownFrCount, unknownSources } = partitionActiveByCoverage({ archiveRoot, frs, changed })
-  return { domains, hits, unknownSources, unknownFrCount, skip, total: frs.length }
+  if (frs.length === 0) return { domains, hits: [], unknownSources: [], pendingFrCount: 0, pendingSources: [] }
+  const { hits, skip, unknownFrCount, unknownSources, pendingFrCount, pendingSources } = partitionActiveByCoverage({ archiveRoot, frs, changed, historyLookup })
+  return { domains, hits, unknownSources, unknownFrCount, skip, pendingFrCount, pendingSources, total: frs.length }
 }
 
 /**

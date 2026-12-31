@@ -42,9 +42,10 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { safeGit, git as gitRaw, batchCatFileContent } from './git-helper.js'
+import { sharedCommitLogText, sharedStatusRaw, sharedNameStatusRaw, noteFlowSnapshotHead } from './flow-snapshot.js'
 import { splitUnifiedDiffByFile } from './diff-split.js'
 import {
-  COMMIT_LOG_ARGS, changesDirPrefixFor, collectForeignDeclaredFiles, loadOwnDeclaredSet,
+  changesDirPrefixFor, collectForeignDeclaredFiles, loadOwnDeclaredSet,
   parseCommitLog, partitionCommitsByOwnership,
 } from './foreign-declared.js'
 import { parseFileChangeListDetailed, scopeEntryMatches } from './change-list.js'
@@ -103,14 +104,20 @@ function readWorktreeMeta(root) {
   } catch { return null }
 }
 
-/** requirements.md「测试绑定」行的 test 路径（`FR-NN: test/x.mjs「…」`）——声明面的第三来源。 */
+/** requirements.md「验证方式 / 测试绑定」行的 test 路径（`FR-NN: … test/x.mjs「…」`）——声明面的第三来源。 */
 function parseRequirementBindings(requirementsPath) {
   const out = []
   try {
     const text = readFileSync(requirementsPath, 'utf8')
-    for (const m of text.matchAll(/^(?:FR|NFR)-[A-Za-z0-9]+:\s*(\S+)「/gm)) {
-      const p = toPosix(m[1])
-      if (p && !out.includes(p)) out.push(p)
+    // 2026-12-31-test-strategy-slimming：验证方式行首 token 可为「自动化测试」等，改为行内扫描路径 token
+    const pathTokenRe = /[A-Za-z0-9_/.-]+\.(?:mjs|cjs|tsx|ts|js|py)/g
+    for (const line of text.split('\n')) {
+      // FR 行与 `统一：` 共享行（2026-12-31 P1-2：统一行锚同属本变更声明面）都扫路径 token
+      if (!/^(?:FR|NFR)-[A-Za-z0-9]+[：:]/.test(line) && !/^\s*统一[：:]/.test(line)) continue
+      for (const m of line.matchAll(pathTokenRe)) {
+        const p = toPosix(m[0])
+        if (p && !out.includes(p)) out.push(p)
+      }
     }
   } catch { /* 无 requirements.md → 空 */ }
   return out
@@ -599,7 +606,23 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const o = opts || {}
   let root = resolve(cwd || process.cwd())
   const git = (args, gitOpts = {}) => safeGit(root, args, { timeout: o.gitTimeout || 15000, ...gitOpts })
-  const inside = git(['rev-parse', '--is-inside-work-tree'])
+  // 2026-12-30-flow-snapshot-dedup A6：四个前置 rev-parse（is-inside / show-toplevel / HEAD / git-dir /
+  // git-common-dir）合并为一次调用；槽位不足/失败（空仓 unborn HEAD、非 git 目录等）回退逐项调用
+  // ——与旧实现逐字相同的降级语义（legacyFallback / no-head / toplevel 缺省）。
+  let _rp = null
+  try {
+    const r = git(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-dir', '--git-common-dir', 'HEAD'], { trim: false })
+    if (r.value !== null) {
+      const lines = String(r.value).split(/\r?\n/)
+      if (lines.length >= 5) {
+        _rp = {
+          inside: lines[0].trim(), toplevel: lines[1].trim(),
+          gitDir: lines[2].trim(), gitCommon: lines[3].trim(), head: lines[4].trim(),
+        }
+      }
+    }
+  } catch { _rp = null }
+  const inside = _rp ? { value: _rp.inside } : git(['rev-parse', '--is-inside-work-tree'])
   const claimSessionId = o.claimSessionId || process.env.CLAUDE_CODE_SESSION_ID || sessionId || process.env.SILLYSPEC_SESSION_ID || null
   const snap = {
     schemaVersion: 1,
@@ -626,19 +649,20 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   }
   // 仓内子目录调用：统一提升到 git toplevel——status（相对 cwd）与 --name-status（相对 toplevel）
   // 的路径口径必须一致，独占 worktree 的 meta.json 也只存在于工作树根
-  const toplevel = git(['rev-parse', '--show-toplevel']).value
+  const toplevel = _rp ? _rp.toplevel : git(['rev-parse', '--show-toplevel']).value
   if (toplevel) root = resolve(toplevel)
   const spec = specBase || join(root, '.sillyspec')
   const runtimeRoot = o.runtimeRoot || join(spec, '.runtime')
   const stateDir = join(runtimeRoot, 'state')
   const maxLines = Number(o.maxBlameLines) > 0 ? Number(o.maxBlameLines) : DEFAULT_MAX_LINES
   const finish = () => finishSnapshot(snap, { spec })
-  snap.head = git(['rev-parse', 'HEAD']).value || null
+  snap.head = (_rp ? _rp.head : git(['rev-parse', 'HEAD']).value) || null
+  try { noteFlowSnapshotHead(root, snap.head) } catch { /* 快照播种 no-op 失败不影响本体 */ }
   const meta = readWorktreeMeta(root)
   // 独占 worktree 证据必须真实成立：git 层为 linked worktree（git-dir ≠ git-common-dir）、cwd 根 meta.json
   // 登记给本变更、且 meta.worktreePath（若给出）解析后等于 cwd；meta.mode 不得单独生效
-  const gitDir = resolve(root, git(['rev-parse', '--git-dir']).value || '.git')
-  const gitCommon = resolve(root, git(['rev-parse', '--git-common-dir']).value || '.git')
+  const gitDir = resolve(root, (_rp ? _rp.gitDir : git(['rev-parse', '--git-dir']).value) || '.git')
+  const gitCommon = resolve(root, (_rp ? _rp.gitCommon : git(['rev-parse', '--git-common-dir']).value) || '.git')
   const linkedWorktree = gitDir !== gitCommon
   const metaMatches = !!meta && typeof meta.changeName === 'string' && meta.changeName === change
   const exclusiveWorktree = o.exclusiveWorktree === true
@@ -683,8 +707,9 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
 
   // ── 提交归属（复用 foreign-declared 三值切分：own / foreign / ambiguous）──
   const prefix = changesDirPrefixFor(root, spec)
-  const log = git([...COMMIT_LOG_ARGS, `${baseline}..HEAD`], { trim: false })
-  const commits = log.value === null ? [] : parseCommitLog(log.value).filter((c) => c.sha)
+  // A1：基线窗口 COMMIT_LOG 走快照共享（无快照/关闭开关/不匹配 cwd 回退原 safeGit 调用）
+  const logText = sharedCommitLogText(root, `${baseline}..HEAD`, { timeout: o.gitTimeout || 15000 })
+  const commits = logText === null ? [] : parseCommitLog(logText).filter((c) => c.sha)
   const part = partitionCommitsByOwnership(commits, change, prefix)
   const ownershipOf = new Map()
   for (const c of part.own) ownershipOf.set(c.sha, 'own')
@@ -735,8 +760,8 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   const workBlobOf = (p) => (git(['hash-object', '--', p]).value || null)
 
   // ── 已提交侧：baseline..HEAD（新增侧 blame + 删除侧逐提交反查，逐锚点归属）──
-  const ns = git(['diff', '--name-status', '-z', '-M', `${baseline}..HEAD`], { trim: false })
-  const committedItems = ns.value === null ? [] : parseNameStatusZ(ns.value)
+  const nsText = sharedNameStatusRaw(root, `${baseline}..HEAD`, { timeout: o.gitTimeout || 15000 })
+  const committedItems = nsText === null ? [] : parseNameStatusZ(nsText)
   const committedVisible = committedItems.filter((it) => !(managedMetaAbs && join(root, it.path) === managedMetaAbs)) // SillySpec 自管 meta.json 不进归属面（已提交侧同样排除）
   // 批量预取（2026-12-24-change-ownership-batch-git）：两端版本内容一次 cat-file、全量 diff 一次 + 按文件切分——
   // 循环内零 git（blame 除外，git 无批量 blame）。任一批不可用 → 访问器回退逐文件（null 语义与逐文件失败一致）
@@ -866,8 +891,9 @@ export async function resolveChangeOwnership({ cwd, specBase, change, sessionId 
   }
 
   // ── 工作区：暂存侧（HEAD→index）与未暂存侧（index→worktree）分层独立解析 ──
-  const st = git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { trim: false })
-  const statusList = st.value === null ? [] : parseStatusZ(st.value)
+  // A3：status 原始文本走快照共享（本文件仍用本地 parseStatusZ 解析，输出与旧实现逐字一致）
+  const stText = sharedStatusRaw(root, { timeout: o.gitTimeout || 15000 })
+  const statusList = stText === null ? [] : parseStatusZ(stText)
   const claims = statusList.length === 0 ? { own: [], other: [] }
     : loadClaims({ stateDir, spec, change, claimSessionId, declaredList, uniqueDeclared })
   // 批量预取（2026-12-24-change-ownership-batch-git）：路径集合 = 工作区条目 ∪ 已提交侧条目（归并阶段对已提交侧文件
@@ -1126,6 +1152,30 @@ export function ownedWorkingFiles(snapshot) {
   return out.sort()
 }
 
+/**
+ * 落盘 ownership 快照的轻量新鲜度判定（2026-12-30-task-tick-fast-path FR-01）：task tick 候选面
+ * 是 advisory（「候选仍需核对后抄」），不属权威门——复用 readOwnershipCache 的落盘快照免掉全量
+ * resolveChangeOwnership（大仓 15-40s）前，先按「HEAD 未变 + 工作区改动文件路径集合未变」判新鲜。
+ * 纯函数零 git 依赖（读数由调用方喂入）。权威判定（flow done / preflight / dirty 门）仍以即时
+ * 计算为准（R-03），不得用本函数替代。
+ * @param {object|null} snapshot readOwnershipCache 产物
+ * @param {{ head?: string|null, statusPaths?: string[] }} cur 当前读数（rev-parse HEAD + status 路径集）
+ * @returns {'fresh'|'stale-head'|'stale-status'|'missing'|'legacy'}
+ */
+export function ownershipSnapshotFresh(snapshot, { head, statusPaths } = {}) {
+  if (!snapshot || typeof snapshot !== 'object') return 'missing'
+  if (snapshot.legacyFallback === true) return 'legacy' // 环境性不可归属：回退旧口径（与 ownership=null 同向）
+  if (typeof snapshot.head !== 'string' || !snapshot.head) return 'missing'
+  if (String(head || '') !== snapshot.head) return 'stale-head'
+  const snapWorking = [...new Set((Array.isArray(snapshot.files) ? snapshot.files : [])
+    .filter((f) => f && f.working === true && typeof f.path === 'string')
+    .map((f) => toPosix(f.path)))].sort()
+  const cur = [...new Set((Array.isArray(statusPaths) ? statusPaths : [])
+    .map((p) => toPosix(String(p || ''))).filter(Boolean))].sort()
+  if (snapWorking.length !== cur.length || snapWorking.some((p, i) => p !== cur[i])) return 'stale-status'
+  return 'fresh'
+}
+
 /** module-impact/冻结用交付面：非 `.sillyspec` 且（文件级 own 或含 own hunk）的路径（含已提交 own 文件与 own 工作区文件）。 */
 export function ownershipFacePaths(snapshot) {
   const out = []
@@ -1315,5 +1365,7 @@ export default {
   resolveChangeOwnership, computeOwnershipDigest, ownedWorkingFiles, ownershipFacePaths,
   dirtyGapEntries, hunkFingerprints, readOwnershipCache, writeOwnershipCache,
   ownershipHasOwn, workingHunkAnchors, anchorsCoveredBy, buildOwnHunkPatch,
-  hunkAnchorsOmitted, workingUntrackedAnchors,
+  hunkAnchorsOmitted, workingUntrackedAnchors, ownershipSnapshotFresh,
 }
+
+// 2026-12-30-cli-tick-hint-and-review-prompt-slim own 最终态刷新：本文件属 baseline 后他侧 flow-snapshot-dedup 接线面——隔离验证输入快照按本变更 own 物化时需含 HEAD 版（否则 flow-snapshot 等价性断言 A1/A2/A7 在快照内失效）。

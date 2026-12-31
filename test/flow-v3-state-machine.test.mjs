@@ -61,19 +61,22 @@ test('v3 默认全链路：start→approve 基线→风险阻断→首次合法�
   s.cleanup()
 })
 
-test('正文漂移→撤销批准→用户重批建立新基线（旧基线入 history）→恢复收口', () => {
+test('正文漂移→只读阻断零写盘→用户重批建立新基线（旧基线入 history）→恢复收口', () => {
   const change = '2026-12-18-v3-fsm2'
   const s = setup(change)
   assert.equal(s.cli(['flow', 'start', '--change', change, '--input', INPUT, '--no-review']).status, 0)
   s.prepare()
   assert.equal(s.cli(['flow', 'approve', '--change', change, '--user-confirmed']).status, 0)
-  // 批准后改已批准正文 → 漂移拒收并清 spec_approved
+  const fsApproved = readFileSync(join(s.changeDir, 'flow-state.yaml'), 'utf8')
+  // 批准后改已批准正文 → 漂移由前置门只读阻断（2026-12-30-closure-no-rework-on-declaration-drift FR-01：
+  // 阻断零写盘，不再提前清 spec_approved/acceptance/review_dispatch）
   writeFileSync(join(s.changeDir, 'design.md'), s.baseDesign.replace('采用精简协议。', '改写已批准正文。'))
   const d1 = s.cli(['flow', 'done', '--change', change, '--acceptance', 'skip'])
   assert.notEqual(d1.status, 0)
   assert.match(d1.stderr, /spec_baseline/)
   const fsDrift = readFileSync(join(s.changeDir, 'flow-state.yaml'), 'utf8')
-  assert.match(fsDrift, /spec_approved: false/)
+  assert.equal(fsDrift, fsApproved, '漂移阻断为只读判定：flow-state 零写盘')
+  assert.match(fsDrift, /spec_approved: true/, '旧契约「漂移清 spec_approved」已退役')
   // 用户重新批准：可达，不允许旧基线永久阻断
   const ap2 = s.cli(['flow', 'approve', '--change', change, '--user-confirmed'])
   assert.equal(ap2.status, 0, ap2.stdout + ap2.stderr)

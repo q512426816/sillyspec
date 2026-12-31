@@ -14,7 +14,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { writeAtomicSync } from './fs-atomic.js'
 import yaml from 'js-yaml'
 import { readMaster, classifyDefect, resolveParentDir, identifyManagedRelation } from './master-manifest.js'
-import { verifyDeliveriesDisposed, verifyCurrentRoundIntegrated } from './master-branch-ops.js'
+import { verifyDeliveriesDisposed, verifyCurrentRoundIntegrated, readMasterReposFile } from './master-branch-ops.js'
+import { parseRepoRegistry } from './stages/plan-postcheck.js'
 import { findChildOwnershipForParent } from './master-relations.js'
 import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES, computeManifestDigest } from './delivery-canonical.js'
 import { withStrictLock, withStrictLockSync } from './delivery-lock.js'
@@ -65,21 +66,158 @@ function readOwnershipFrom(dir) {
   return { exists: true, record: j, reason: null }
 }
 
+/**
+ * 进度库只读事实读取（四态，2026-12-30-master-status-consistency / D-004@v1）：
+ *   { status:'ok', changeStatus, currentStage, stages } | { status:'no_db' } | { status:'no_row' } | { status:'read_error', error }
+ * 四态让下游区分「库缺失 / 无行 / 读取异常 / 正常」——信息不可用不得默认判骨架。
+ * 模块内部函数（非导出），全仓两个内部调用点：inspectChild 与 childFlowLaneAdmission。
+ */
 function readProgressFacts(specBase, changeName) {
   const dbPath = join(specBase, '.runtime', 'sillyspec.db')
-  if (!existsSync(dbPath)) return null
+  if (!existsSync(dbPath)) return { status: 'no_db' }
   let db = null
   try {
     db = openDatabase(dbPath, { readOnly: true })
     const row = db.prepare('SELECT id, current_stage, status FROM changes WHERE name = ?').get(changeName)
-    if (!row) return null
+    if (!row) return { status: 'no_row' }
     const stages = db.prepare('SELECT stage, status, completed_at FROM stages WHERE change_id = ? ORDER BY id').all(row.id)
-    return { changeStatus: row.status, currentStage: row.current_stage, stages }
-  } catch {
-    return null
+    return { status: 'ok', changeStatus: row.status, currentStage: row.current_stage, stages }
+  } catch (e) {
+    return { status: 'read_error', error: String((e && e.message) || e) }
   } finally {
     try { if (db && typeof db.close === 'function') db.close() } catch { /* ignore */ }
   }
+}
+
+/** 10 态互斥 phase 枚举（流程轴）——与 lifecycle（交付/生命周期轴）正交；判定序见 classifyChildPhase。 */
+export const CHILD_PHASES = Object.freeze([
+  'archived', 'cancelled', 'delivered', 'skeleton_pending', 'unknown',
+  'flow_in_progress', 'brainstorming', 'planning', 'plan_completed', 'executing',
+])
+
+/** 续跑集合（已有流程应继续；依赖受阻不剔除——受阻在 blockers/preconditions 表达）。 */
+export const RESUMABLE_PHASES = Object.freeze(['brainstorming', 'planning', 'plan_completed', 'executing', 'flow_in_progress'])
+
+/** phase 文案单源（master-cli 文本渲染 / next childStageLabel / blockers 文案共用）。 */
+export const PHASE_LABELS = Object.freeze({
+  archived: '已归档',
+  cancelled: '已取消',
+  delivered: '已交付',
+  skeleton_pending: '骨架未启动',
+  unknown: '状态不可核验',
+  flow_in_progress: '轻量流程进行中',
+  brainstorming: 'brainstorm 进行中',
+  planning: 'plan 进行中',
+  plan_completed: 'plan 已完成，待执行',
+  executing: '执行中',
+})
+
+/** 文本渲染 N 桶归并单源（10 态全覆盖、桶和 = 子包总数）；master-cli 与 run/next 同 import，禁止各自硬编码映射。 */
+export const PHASE_BUCKETS = Object.freeze([
+  Object.freeze({ key: 'archived', label: '已归档', phases: Object.freeze(['archived']) }),
+  Object.freeze({ key: 'cancelled', label: '已取消', phases: Object.freeze(['cancelled']) }),
+  Object.freeze({ key: 'delivered', label: '已交付', phases: Object.freeze(['delivered']) }),
+  Object.freeze({ key: 'designing', label: '设计中', phases: Object.freeze(['brainstorming', 'planning']) }),
+  Object.freeze({ key: 'plan_completed', label: '计划完成', phases: Object.freeze(['plan_completed']) }),
+  Object.freeze({ key: 'executing', label: '执行中', phases: Object.freeze(['executing']) }),
+  Object.freeze({ key: 'flow_in_progress', label: '轻量进行中', phases: Object.freeze(['flow_in_progress']) }),
+  Object.freeze({ key: 'skeleton_pending', label: '未启动', phases: Object.freeze(['skeleton_pending']) }),
+  Object.freeze({ key: 'unknown', label: '不可核验', phases: Object.freeze(['unknown']) }),
+])
+
+/** next 摘要 4 桶归并（消费 PHASE_BUCKETS.key，与 PHASE_BUCKETS 同为单一源；不遗漏任何 bucket）。 */
+export const PHASE_SUMMARY_GROUPS = Object.freeze([
+  Object.freeze({ key: 'delivered', label: '已交付', buckets: Object.freeze(['delivered', 'archived', 'cancelled']) }),
+  Object.freeze({ key: 'in_progress', label: '进行中', buckets: Object.freeze(['designing', 'plan_completed', 'executing', 'flow_in_progress']) }),
+  Object.freeze({ key: 'skeleton_pending', label: '未启动', buckets: Object.freeze(['skeleton_pending']) }),
+  Object.freeze({ key: 'unknown', label: '不可核验', buckets: Object.freeze(['unknown']) }),
+])
+
+/** 未进入 lane（undecided）时的 blockers 文案：skeleton 保留原文案，其余按 phase 细分（展示面，不动准入判定）。 */
+function undecidedBlockerText(phaseInfo) {
+  const { phase, phaseReason } = phaseInfo || {}
+  if (!phase || phase === 'skeleton_pending') return '子包尚未进入轻量或完整流程（骨架未启动）'
+  if (phase === 'unknown') return `子包状态不可核验（${phaseReason || 'unknown'}），不可进入交付`
+  const word = { brainstorming: 'brainstorm', planning: 'plan', plan_completed: 'plan', executing: 'execute', flow_in_progress: '轻量流程' }[phase] || phase
+  return `子包 ${word} 未完成，不可进入交付（当前 ${PHASE_LABELS[phase] || phase}）`
+}
+
+/**
+ * 子包 phase 判定单源（纯函数，2026-12-30-master-status-consistency / D-004@v1）。
+ * 输入=inspectChild 已采集事实（或调用方按同形构造的纯对象）。输出互斥 10 态之一 + phaseReason。
+ * 判定序（从上到下，先中先停）：
+ *   1 archived     归档目录在场且活动目录不在场
+ *   2 cancelled    roundState === 'cancelled'
+ *   3 delivered    inspectChild 既有 delivered 事实（轮次签发≠集成，合入看 integrated[]）
+ *   5a crossRepo   crossRepo.available === false（跨仓 specBase 不可用，r14 fail-closed 同源）
+ *   4 skeleton_pending 早判：纯 CLI 骨架目录且无进度行（即使 no_db 也判未启动）→ scaffold_no_progress
+ *   5 unknown      活动目录在场且非纯骨架，但进度不可核验（no_db / read_error / no_row）→ 机器可读原因
+ *   6 flow_in_progress  flowStatePresent
+ *   7 brainstorming    brainstorm in-progress
+ *   8 planning         brainstorm completed 且 plan 未完成
+ *   10 executing       execute/archive in-progress 或 execute 已 completed（未交付）
+ *   9 plan_completed   plan completed 且 execute 未完成（也未开始）
+ *   11 skeleton_pending 进度行全 pending（all_pending）/ 目录缺失且无轮次记录（dir_missing）
+ * 未匹配的异常形态 fail-closed → unknown（unclassified）。
+ */
+export function classifyChildPhase(child) {
+  const c = child && typeof child === 'object' ? child : {}
+  const stages = c.progress && Array.isArray(c.progress.stages) ? c.progress.stages : []
+  const stageStatus = (name) => {
+    const row = stages.find((s) => s && s.stage === name)
+    return row && typeof row.status === 'string' ? row.status : null
+  }
+  const progressStatus = typeof c.progressStatus === 'string' ? c.progressStatus : (c.progress ? 'ok' : null)
+  // 1 已归档
+  if (c.archivedExists && !c.activeExists) return { phase: 'archived', phaseReason: null }
+  // 2 已取消
+  if (c.roundState === 'cancelled') return { phase: 'cancelled', phaseReason: null }
+  // 3 已交付（inspectChild 既有 delivered 事实）
+  if (c.delivered === true) return { phase: 'delivered', phaseReason: null }
+  // 5a 跨仓 specBase 不可用 → unknown（fail-closed，与 r14 同源）
+  if (c.crossRepo && c.crossRepo.available === false) return { phase: 'unknown', phaseReason: 'cross_repo_specbase_unavailable' }
+  // 4 早判 skeleton：纯 CLI 骨架目录且无进度行（即使 no_db 也判未启动）
+  if (c.scaffold === true && progressStatus !== 'ok' && progressStatus !== 'read_error') {
+    return { phase: 'skeleton_pending', phaseReason: 'scaffold_no_progress' }
+  }
+  // 5 unknown：活动目录在场且非纯骨架，但进度不可核验（机器可读原因）
+  if (c.activeExists) {
+    if (progressStatus === 'no_db') return { phase: 'unknown', phaseReason: 'progress_db_missing' }
+    if (progressStatus === 'read_error') {
+      const err = c.progressError ? String(c.progressError).replace(/\s+/g, ' ').slice(0, 120) : 'unknown'
+      return { phase: 'unknown', phaseReason: `read_error:${err}` }
+    }
+    if (progressStatus === 'no_row') return { phase: 'unknown', phaseReason: 'unregistered' }
+  }
+  // 6 轻量进行中
+  if (c.flowStatePresent) return { phase: 'flow_in_progress', phaseReason: null }
+  // 7 brainstorm 进行中
+  const bs = stageStatus('brainstorm')
+  const pl = stageStatus('plan')
+  const ex = stageStatus('execute')
+  const ar = stageStatus('archive')
+  if (bs === 'in-progress') return { phase: 'brainstorming', phaseReason: null }
+  // 8 plan 进行中（brainstorm completed 且 plan 未完成）
+  if (bs === 'completed' && pl !== 'completed') return { phase: 'planning', phaseReason: null }
+  // 10 执行中（execute/archive in-progress，或 execute 已 completed 未交付）
+  if (bs === 'completed' && pl === 'completed' && (ex === 'in-progress' || ex === 'completed' || ar === 'in-progress' || ar === 'completed')) {
+    return { phase: 'executing', phaseReason: null }
+  }
+  // 9 plan 已完成，待执行
+  if (bs === 'completed' && pl === 'completed') return { phase: 'plan_completed', phaseReason: null }
+  // 11 初始化未开跑（进度行全 pending）
+  if (progressStatus === 'ok') {
+    const allPending = stages.length === 0 || stages.every((s) => !s || s.status === 'pending' || s.status == null)
+    if (allPending) return { phase: 'skeleton_pending', phaseReason: c.scaffold === true ? 'scaffold_no_progress' : 'all_pending' }
+  }
+  // 11 目录缺失（未派发）
+  if (!c.activeExists && !c.archivedExists) {
+    const hasRoundRecord = Boolean(c.roundState) || Boolean(c.deliveryRoundId)
+    if (!hasRoundRecord) return { phase: 'skeleton_pending', phaseReason: 'dir_missing' }
+    return { phase: 'unknown', phaseReason: 'unregistered' }
+  }
+  // 兜底：异常形态 fail-closed 显式 unknown
+  return { phase: 'unknown', phaseReason: 'unclassified' }
 }
 
 function readTasksFacts(dir) {
@@ -283,6 +421,26 @@ function lighterSubstepsAllDone(flowState) {
 export const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r01-… 与 roundSeq 数值化后撞车）
 
 /**
+ * phase×形态 感知的续跑/协调命令单源（2026-12-30-master-status-consistency / D-004@v1）：
+ * master-cli 的 resumeCommand 与 next 子包推荐命令同源消费。dir_missing（未派发）/unknown/终态 → null。
+ */
+export function childPhaseAction(child) {
+  const dir = child && child.dir ? String(child.dir) : ''
+  const phase = child && child.phase ? String(child.phase) : ''
+  if (!dir || !phase) return null
+  const run = (stage) => ({ argv: ['run', stage, '--change', dir], display: `sillyspec run ${stage} --change ${dir}` })
+  if (phase === 'brainstorming') return run('brainstorm')
+  if (phase === 'planning') return run('plan')
+  if (phase === 'plan_completed' || phase === 'executing') return run('execute')
+  if (phase === 'flow_in_progress') return { argv: ['flow', 'start', '--change', dir], display: `sillyspec flow start --change ${dir}` }
+  if (phase === 'skeleton_pending') {
+    if (child.phaseReason === 'dir_missing') return null
+    return run('brainstorm')
+  }
+  return null
+}
+
+/**
  * 子包归属身份独立核验（task-10 / D-010@v1，纯同步只读）：ownership 不自证——以当前规范化项目身份、
  * 父包 active 清单条目（id/dir）与目录位置为独立依据逐字段比对；活动与归档目录并存不拼接证据。
  * @returns {{ ok: boolean, conflicts: string[] }}
@@ -290,6 +448,13 @@ export const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r
 export function verifyChildOwnershipIdentity(specBase, child, own, { project = null, parentId = null, active = null, activeExists = false, archivedExists = false } = {}) {
   const conflicts = []
   const dir = String(child?.dir ?? '')
+  // 未启动形态身份豁免（2026-12-30-master-status-consistency）：目录缺失 ∧ 无轮次记录时，
+  // identity_conflict:dir_missing 与 identity_conflict:ownership_unavailable 是同一事实的重复噪声
+  // （无目录即无归属文件），一并不再推送、返回 ok:true。有轮次记录而目录缺失仍保留双冲突码（fail-closed）；
+  // 该形态交付类门禁仍被 isChildBrainstormIncomplete 骨架门恒拦（brainstorm 无 completed），不会误放行。
+  const rec0 = own && own.record ? own.record : null
+  const hasRoundRecord = rec0 ? (Boolean(rec0.roundState) || Boolean(rec0.deliveryRoundId)) : false
+  if (!activeExists && !archivedExists && !hasRoundRecord) return { ok: true, conflicts: [] }
   // 目录位置判定独立于归属文件是否可读（活动/归档并存、目录缺失都要如实列出，不被归属缺位掩盖）
   if (activeExists && archivedExists) conflicts.push('identity_conflict:dir_duplicated')
   if (!activeExists && !archivedExists) conflicts.push('identity_conflict:dir_missing')
@@ -346,31 +511,79 @@ export function isMicroChildArchiveDir(dir) {
   } catch { return false }
 }
 
-function inspectChild(specBase, child, { project = null, parentId = null, active = null } = {}) {
+/** 跨仓子包「真实 specBase」解析（2026-12-29 r14 / D-001@v1）：master-repos.json childRepos[childId] 含非 main 仓 key
+ *  → 仓根 = repoRoots[repoKey]（父 specBase local.yaml repos 注册）→ <repoRoot>/.sillyspec。
+ *  无跨仓上下文 / 非跨仓 → crossRepo=null、effectiveSpecBase=父 specBase（旧行为零变化）。 */
+function resolveChildSpecBase({ specBase, childId, repoRoots = null, childRepos = null } = {}) {
+  if (!childRepos || typeof childRepos !== 'object' || !Array.isArray(childRepos[childId])) return { crossRepo: null, effectiveSpecBase: specBase }
+  const otherKey = childRepos[childId].find((k) => typeof k === 'string' && k && k !== 'main') || null
+  if (!otherKey) return { crossRepo: null, effectiveSpecBase: specBase }
+  const repoRoot = repoRoots && typeof repoRoots === 'object' ? (repoRoots[otherKey] || null) : null
+  const crossRepoSpecBase = repoRoot ? join(repoRoot, '.sillyspec') : null
+  const available = Boolean(crossRepoSpecBase && isDir(crossRepoSpecBase))
+  return { crossRepo: { repo: otherKey, specBase: crossRepoSpecBase, available }, effectiveSpecBase: available ? crossRepoSpecBase : specBase }
+}
+
+/** 跨仓聚合默认上下文（inspectChildren ctx 缺省时自加载，2026-12-29 r14 / D-001@v1）：repoRoots 读 specBase/local.yaml
+ *  的 repos:；childRepos 读父包目录 master-repos.json。读失败 → null（回退旧行为，不抛）。 */
+function loadChildAggregationContext({ specBase, parentId }) {
+  let repoRoots = null
+  try {
+    const reg = parseRepoRegistry(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
+    if (reg && typeof reg.forEach === 'function') {
+      const roots = { main: dirname(specBase) }
+      for (const [key, p] of reg.entries()) {
+        if (!key || typeof p !== 'string' || !p) continue
+        roots[key] = isAbsolute(p) ? resolve(p) : resolve(dirname(specBase), p)
+      }
+      repoRoots = roots
+    }
+  } catch { repoRoots = null }
+  let childRepos = null
+  try {
+    const parentDir = resolveParentDir(specBase, parentId, { allowArchivedParent: true }).dir
+    const rf = readMasterReposFile(parentDir)
+    if (rf && rf.valid && rf.data && typeof rf.data === 'object' && rf.data.childRepos && typeof rf.data.childRepos === 'object') childRepos = rf.data.childRepos
+  } catch { childRepos = null }
+  return { repoRoots, childRepos }
+}
+
+function inspectChild(specBase, child, { project = null, parentId = null, active = null, repoRoots = null, childRepos = null } = {}) {
   const dir = String(child.dir)
   const childId = String(child.id)
-  const activeDir = join(specBase, 'changes', dir)
-  const archivedDir = join(specBase, 'changes', 'archive', dir)
+  // 跨仓子包：变更面读子仓真实 specBase（D-001@v1）；父 specBase 仍保留 ownership/identity。
+  const { crossRepo, effectiveSpecBase } = resolveChildSpecBase({ specBase, childId, repoRoots, childRepos })
+  const activeDir = join(effectiveSpecBase, 'changes', dir)
+  const archivedDir = join(effectiveSpecBase, 'changes', 'archive', dir)
   const activeExists = isDir(activeDir)
   const archivedExists = isDir(archivedDir)
   // 活动与归档目录并存 → 不拼接证据（task-10 / D-010@v1）：证据只取活动目录，缺件即冲突，不回落归档目录
   const baseDir = activeExists ? activeDir : (archivedExists ? archivedDir : null)
   const flowState = baseDir ? readFlowState(baseDir) : null
-  const progress = readProgressFacts(specBase, dir)
+  const progressFact = readProgressFacts(effectiveSpecBase, dir)
+  const progress = progressFact.status === 'ok' ? progressFact : null
+  const scaffoldPresent = baseDir ? isManagedSkeletonScaffold(baseDir) : false
   const tasks = readTasksFacts(baseDir)
+  // ownership 读父 specBase 子包目录（跨仓时父骨架持 master-ownership.json；非跨仓 ownBaseDir=baseDir 原样）
+  let ownBaseDir = baseDir
+  if (crossRepo) {
+    const parentActive = join(specBase, 'changes', dir)
+    const parentArchived = join(specBase, 'changes', 'archive', dir)
+    ownBaseDir = isDir(parentActive) ? parentActive : (isDir(parentArchived) ? parentArchived : null)
+  }
   // Wave 9 / D-017@v1：活动/归档目录均缺失（目录缺失子包）时不得对 null 调 path.join 抛错——fail-closed 仍按缺归属处理
-  const own = baseDir ? readOwnershipFrom(baseDir) : { exists: false, record: null, reason: 'missing' }
+  const own = ownBaseDir ? readOwnershipFrom(ownBaseDir) : { exists: false, record: null, reason: 'missing' }
   const ownership = own.record
   const ownershipIssue = own.exists && !own.record ? `master-ownership.json 损坏（${own.reason}）` : (!own.exists ? '缺 master-ownership.json' : null)
   // execute QA：活动子包以当前有效登记为准（Wave 7 对抗审查 P2-E：与终写守卫同源——marker 回拨/指向他人评审/类型错误在入口即不计 pass，
   // 登记缺失才算「缺评审」）；已归档子包的 runtime 取证随归档回收，改读归档目录内留档副本 execute-qa-review.json（task-12）
   let runtimeQa = null
   if (activeExists) {
-    const curQa = resolveCurrentExecuteQa(specBase, dir)
+    const curQa = resolveCurrentExecuteQa(effectiveSpecBase, dir)
     if (curQa.state === 'ok') runtimeQa = { path: curQa.qa.path, relPath: curQa.qa.relPath, sha256: curQa.qa.sha256, pass: curQa.qa.pass, specVerdict: curQa.qa.specVerdict, qualityVerdict: curQa.qa.qualityVerdict }
     else if (curQa.state !== 'missing') runtimeQa = { path: null, relPath: `.runtime/state/current-stage-review-run-id-execute-${dir}`, sha256: '0'.repeat(64), pass: false, specVerdict: null, qualityVerdict: null, registrationState: curQa.state, registrationReasons: curQa.reasons }
   }
-  const preservedQa = (!activeExists && archivedExists) ? readPreservedQa(specBase, archivedDir) : null
+  const preservedQa = (!activeExists && archivedExists) ? readPreservedQa(effectiveSpecBase, archivedDir) : null
   const qaReview = runtimeQa || preservedQa
   const rState0 = ownership?.roundState ?? null
   const dbExecuteCompleted = Boolean(progress && Array.isArray(progress.stages) && progress.stages.some((s) => s.stage === 'execute' && s.status === 'completed'))
@@ -388,11 +601,15 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
   else if (executeCompleted || qaReview || runPathStarted) { lane = 'full'; laneReason = 'run_path' }
   else if (flowState) { lane = 'lightweight'; laneReason = 'flow_in_progress' }
   const blockers = []
+  if (crossRepo && !crossRepo.available) blockers.push(`cross_repo_specbase_unavailable:${crossRepo.repo}:${crossRepo.specBase || 'repo_unregistered'}`)
   if (ownershipIssue) blockers.push(ownershipIssue)
   const identity = verifyChildOwnershipIdentity(specBase, child, own, { project, parentId, active, activeExists, archivedExists })
   for (const c of identity.conflicts) blockers.push(c)
   const rState = ownership?.roundState ?? null
   const deliveryRoundId = ownership?.deliveryRoundId ?? null
+  // 跨仓子包交付判据（2026-12-29 r14 / D-002@v1）：父 ownership 非终态 + 子仓真实 specBase 证据齐备
+  // （与既有 lightweight/full 证据同源）；roundState/deliveryRoundId 仍读父 ownership 原样透出（不改写）。
+  const crossRepoDeliverable = Boolean(crossRepo && crossRepo.available && identity.ok && rState !== 'cancelled' && rState !== 'invalidated')
   let delivered = false
   const closePatchOk = archivedExists && !activeExists && existsSync(join(archivedDir, 'close-receipt.md')) && existsSync(join(archivedDir, 'change-patch.json'))
   // micro 极简变更子包证据（2026-12-21-micro-spec-core）：接受 micro 形态——归档件 flow-state mode: micro
@@ -437,19 +654,22 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
       }
     }
     delivered = Boolean(identity.ok && rState === 'delivered' && deliveryRoundId && archivedExists && closePatchOk && substepsDone && manifestOk)
+      || Boolean(crossRepoDeliverable && archivedExists && closePatchOk && substepsDone && manifestOk)
   } else if (lane === 'full') {
     if (!executeCompleted) blockers.push('完整子包 execute 阶段未 completed')
     if (!qaReview) blockers.push('缺 execute QA review.json')
     else if (qaReview.registrationState) blockers.push(`execute QA 当前登记无效（${(qaReview.registrationReasons || []).join('、')}）`)
     else if (!qaReview.pass) blockers.push(`execute QA review 未 pass（spec=${qaReview.specVerdict} quality=${qaReview.qualityVerdict}）`)
     delivered = Boolean(identity.ok && rState === 'delivered' && deliveryRoundId && executeCompleted && qaReview?.pass)
+      || Boolean(crossRepoDeliverable && executeCompleted && qaReview?.pass)
   } else {
-    blockers.push('子包尚未进入轻量或完整流程（骨架未启动）')
+    // phase 未定前的占位文案：classifyChildPhase 计算后按 phase 细分替换（skeleton 保留原文案）
+    blockers.push('__undecided_placeholder__')
   }
   const evidenceRefs = []
   const addEv = (abs) => {
     if (!abs || !existsSync(abs)) return
-    const rel = relPosix(specBase, abs)
+    const rel = relPosix(effectiveSpecBase, abs)
     if (!evidenceRefs.some((e) => e.path === rel)) evidenceRefs.push({ path: rel, sha256: sha256File(abs) })
   }
   if (lane === 'lightweight' && archivedExists && !activeExists) {
@@ -460,8 +680,21 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     for (const f of ['plan.md', 'design.md', 'requirements.md', 'tasks.md']) addEv(join(d, f))
     if (qaReview) addEv(qaReview.path)
   }
+  // phase 判定单源（D-004@v1）：三面（master status / next / handoff）同源消费
+  const phaseInfo = classifyChildPhase({
+    activeExists, archivedExists,
+    roundState: rState, deliveryRoundId,
+    delivered, flowStatePresent: Boolean(flowState),
+    progress, progressStatus: progressFact.status, progressError: progressFact.error ?? null,
+    scaffold: scaffoldPresent, crossRepo,
+  })
+  if (lane === 'undecided') {
+    const idx = blockers.indexOf('__undecided_placeholder__')
+    if (idx >= 0) blockers[idx] = undecidedBlockerText(phaseInfo)
+  }
   return {
     childId, dir, required: child.required !== false,
+    phase: phaseInfo.phase, phaseReason: phaseInfo.phaseReason,
     responsibility: child.responsibility ?? null, acceptanceRefs: Array.isArray(child.acceptanceRefs) ? child.acceptanceRefs : [],
     activeDir, archivedDir, baseDir, activeExists, archivedExists,
     lane, laneReason, path: lane === 'full' ? 'run' : (flowState ? 'flow' : null),
@@ -474,6 +707,7 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     executeCompleted, qaReview: qaReview ? { path: qaReview.relPath, sha256: qaReview.sha256, pass: qaReview.pass, specVerdict: qaReview.specVerdict, qualityVerdict: qaReview.qualityVerdict, ...(qaReview.registrationState ? { registrationState: qaReview.registrationState, registrationReasons: qaReview.registrationReasons } : {}) } : null,
     tasks, progress: progress ? { currentStage: progress.currentStage, stages: progress.stages } : null,
     evidenceRefs, blockers,
+    crossRepo,
   }
 }
 
@@ -486,12 +720,18 @@ function safeReadJoint(specBase, parentDir, parentId) {
   return { exists: true, current: j.current ?? null, history: Array.isArray(j.history) ? j.history : [], corrupted: false, path: p, raw: j }
 }
 
-/** 全部 active 子包真实进度/身份/证据派生（inspectMaster 与归档锁内重验共用，task-10 同源）。 */
-export function inspectChildren(specBase, parentId, master, { project = null } = {}) {
+/** 全部 active 子包真实进度/身份/证据派生（inspectMaster 与归档锁内重验共用，task-10 同源）。
+ *  跨仓子包聚合上下文（repoRoots/childRepos）缺省时自加载（2026-12-29 r14 / D-001@v1），读失败回退旧行为。 */
+export function inspectChildren(specBase, parentId, master, { project = null, repoRoots = null, childRepos = null } = {}) {
   const active = master?.active ?? null
   const children = []
   if (active && Array.isArray(active.children)) {
-    for (const ch of active.children) children.push(inspectChild(specBase, ch, { project: project ?? master?.project ?? null, parentId, active }))
+    if (!repoRoots || !childRepos) {
+      const auto = loadChildAggregationContext({ specBase, parentId })
+      if (!repoRoots) repoRoots = auto.repoRoots
+      if (!childRepos) childRepos = auto.childRepos
+    }
+    for (const ch of active.children) children.push(inspectChild(specBase, ch, { project: project ?? master?.project ?? null, parentId, active, repoRoots, childRepos }))
   }
   return children
 }
@@ -529,7 +769,7 @@ export function inspectMaster(parentId, revision = null, ctx = {}) {
   // master-manifest.js:identifyManagedRelation 派生（含活动与已归档子包归属证据，task-09 / D-009@v1）；此处不再内联扫描。
   const active = master?.active ?? null
   const pending = master?.pending ?? null
-  const children = inspectChildren(specBase, parentId, master, { project: ctx.project ?? master?.project ?? null })
+  const children = inspectChildren(specBase, parentId, master, { project: ctx.project ?? master?.project ?? null, repoRoots: ctx.repoRoots ?? null, childRepos: ctx.childRepos ?? null })
   // orphan 检测（task-10 / D-010@v1）：指向本父包却不在 active 清单的归属凭据（活动或归档）——不得计入交付、不得联验/归档
   const relationConflicts = collectRelationConflicts(specBase, parentId, active)
   const joint = safeReadJoint(specBase, changeDir, parentId)
@@ -1305,7 +1545,6 @@ async function collectBranchAnchors({ cwd, specBase, parentId, changeDir }) {
     if (!Array.isArray(mb.branches) || mb.branches.length === 0) return anchors
     const roots = { main: resolve(cwd || dirname(specBase)) }
     try {
-      const { parseRepoRegistry } = await import('./stages/plan-postcheck.js')
       const reg = parseRepoRegistry(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
       if (reg && typeof reg.forEach === 'function') {
         for (const [key, p] of reg.entries()) {
@@ -1560,7 +1799,8 @@ export function childFlowLaneAdmission(specBase, changeName, { cwd = null } = {}
   if (!inActive) return { managed: true, allowed: false, reasons: [`child_not_in_active:${changeName}`], next: `子包「${changeName}」未列入父包 ${own.record.parentId} 的 active 清单（或父包未发布）——未正式发布骨架不得启动/收编，请回父包完成门处理`, ...base }
   const delivered = own.record.roundState === 'delivered' && Boolean(own.record.deliveryRoundId)
   const cancelled = own.record.roundState === 'cancelled'
-  const progress = readProgressFacts(specBase, changeName)
+  const progressFact = readProgressFacts(specBase, changeName)
+  const progress = progressFact.status === 'ok' ? progressFact : null
   const runPathCompleted = Boolean(progress && Array.isArray(progress.stages) && progress.stages.some((s) => s.stage === 'execute' && s.status === 'completed'))
   const reasons = []
   if (cancelled) reasons.push('child_cancelled_lane_frozen')

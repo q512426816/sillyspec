@@ -61,10 +61,13 @@ export class DB {
     // 2. 同步打开/创建数据库（主库 → .bak → 全新/报错 逐级回退，归 task-04）
     this.db = this._openWithFallback();
 
-    // 3. 设置 PRAGMA（node:sqlite 走真 SQLite，journal_mode=WAL 真生效；经 applyPragmas 逐条 exec）
+    // 3. 设置 PRAGMA（node:sqlite 走真 SQLite，journal_mode=WAL 真生效；经 applyPragmas 逐条 exec）。
+    // busy_timeout 必须最先设（2026-12-30-init-and-spec-experience-p1-3 并发首开实测）：两进程同
+    // 时新建库时后开者执行 journal_mode=WAL 会被前开者的库级锁挡住，此时 busy_timeout 仍为 0
+    // → 立即 `database is locked` 抛错；先设 5000 让它按 SQLite 引擎等待而非硬失败。
     applyPragmas(this.db, [
-      ['journal_mode', 'WAL'],
       ['busy_timeout', '5000'],
+      ['journal_mode', 'WAL'],
       ['foreign_keys', 'ON'],
       ['synchronous', 'NORMAL'],
     ]);
@@ -191,13 +194,31 @@ export class DB {
     }
 
     // 3. 都不可用
-    if (readValid(this.dbPath) === null) {
+    const primaryNow = readValid(this.dbPath);
+    if (primaryNow === null) {
       // 主库与备份都不存在 → 全新项目，建空库。
       // 全新标记（2026-10-06-status-multi-active-list）：schema 戳只对它伴生的库文件作证——
       // 库文件被删而戳残留时，init() 步骤4 的戳匹配会让全新空库跳过建表（孤儿戳空库，
       // 首个 SELECT 即 no such table 崩溃，实测）。全新空库必须无视残留戳重跑 _createSchema。
       this._freshCreate = true;
       return openDatabase(this.dbPath);
+    }
+    if (primaryNow === 'empty') {
+      // 并发首开窗口（2026-12-30-init-and-spec-experience-p1-3 实测）：多会话同时 flow start 时，
+      // 先开者刚创建库文件尚未落页，后开者会看到瞬态 0 字节——不是截断损坏。有限退避重试：
+      // 文件长成可打开的库即接管；期间文件被删按全新库处理；仍是 0 字节才按原语义 fail-loud。
+      for (let attempt = 0; attempt < MAX_BUSY_RETRIES; attempt++) {
+        _sleepSync(BUSY_BACKOFF_MS[attempt]);
+        const again = readValid(this.dbPath);
+        if (again === null) {
+          this._freshCreate = true;
+          return openDatabase(this.dbPath);
+        }
+        if (again === 'ok') {
+          const retryDb = tryOpen(this.dbPath);
+          if (retryDb) return retryDb;
+        }
+      }
     }
     // 主库曾存在（空/损坏）但无法恢复 → 数据丢失，必须 fail-loud（不静默建空库吞进度）
     throw new Error('sillyspec.db 损坏且 .bak 备份不可用，无法恢复。请从版本控制或其他备份恢复 .sillyspec/.runtime/ 后重试。');

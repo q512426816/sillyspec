@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p) => readFileSync(join(ROOT, p), 'utf8')
 
-test('初始化模板与 AGENTS/命令卡/SKILL 同步 v3 协议描述', () => {
+test('配置/命令卡/SKILL 同步 v3 协议描述', () => {
   const files = [
     'templates/agents-instruction.md',
     'AGENTS.md',

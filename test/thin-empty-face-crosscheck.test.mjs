@@ -179,13 +179,14 @@ test('--accept-empty-face：签收放行 + flow-state 持久化 + 无 flag 重�
   const change = '2026-10-13-tefc-signoff'
   const specBase = join(cwd, '.sillyspec')
   try {
-    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '签收形态放行持久化留痕\n成功标准：\n- 签收留痕免重拦', '--autopilot'])
+    // 按需独立评审（P0-15）：默认豁免评审，显式 --review 声明必评以使「signoff 后评审门仍在」断言成立
+    cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '签收形态放行持久化留痕\n成功标准：\n- 签收留痕免重拦', '--autopilot', '--review'])
     fillDocs(specBase, change, FLIST_TABLE(['libx/src/routes/X.js']))
     tickTasks(specBase, cwd, change)
     // 首跑无 flag：阻断在 patch
     const s1 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change])
     assert.notEqual(s1.status, 0, '首跑阻断')
-    // 带 flag：过 patch，断在 review（无 review.json——空面证据不足需代行评审）
+    // 带 flag：过 patch，断在 review（显式 --review 必评；无 review.json——空面证据不足需代行评审）
     const s2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', change, '--accept-empty-face'])
     const out2 = `${s2.stdout}\n${s2.stderr}`
     assert.match(out2, /--accept-empty-face：显式签收/, '签收提示在场')
@@ -300,7 +301,7 @@ test('空面 + 跨仓规范标注且跨仓有交付 → JSON-only 跨仓冻结',
     assert.equal(deadRepo.degraded, true, '降级仓条目不丢')
     assert.ok(deadRepo.degradedReason, '降级原因随条目留档')
     assert.doesNotMatch(String(deadRepo.degradedReason), /nonexistent-deadkey/, '降级原因不含本机路径')
-    const vr = readFileSync(join(arch, 'verify-result.md'), 'utf8')
+    const vr = readFileSync(join(arch, 'close-receipt.md'), 'utf8')
     assert.match(vr, /跨仓 1 仓/, '回执报跨仓冻结')
     assert.doesNotMatch(vr, /无冻结件/, '回执不再写无冻结件')
     assert.match(`${s2.stdout}\n${s2.stderr}`, /空面跨仓 patch 留档/, '收口输出点名 JSON 路线')
@@ -475,13 +476,15 @@ test('增量复审：resolved P1 + verdict PASS → 收口通过；open P1（显
       [cwdA, changeA, specA, [{ severity: 'P1', status: 'resolved', title: '已修复项', evidence: 'e', location: 'l' }], 0, null],
       [cwdB, changeB, specB, [{ severity: 'P1', status: 'open', title: '开放项', evidence: 'e', location: 'l' }], null, /开放 P1 发现 1 项/],
     ]) {
-      const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '增量复审 status 语义\n成功标准：\n- resolved 不拦 open 拦', '--autopilot'])
+      // 按需独立评审（P0-15）：风险信号仅提示不再自动必评，显式 --review 使评审链路生效——
+      // 否则预置 review.json 不进门（两臂都测不到 resolved/open P1 判定）
+      const s1 = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '增量复审 status 语义\n成功标准：\n- resolved 不拦 open 拦', '--autopilot', '--review'])
       assert.equal(s1.status, 0, `start 失败: ${s1.stderr}`)
       writeFileSync(join(cwd, 'work.txt'), 'done\n')
       git(cwd, ['add', 'work.txt'])
       git(cwd, ['commit', '-q', '-m', `work (${change}) (task-01)`])
       fillDocs(specBase, change)
-      // 承诺词强制评审必经（否则低风险夹具走豁免面，预置 review.json 不进门——门禁两臂都测不到）
+      // 承诺词（历史必评信号；按需化后仅风险提示，必评由上面的 --review 显式声明保证）
       const rq = join(specBase, 'changes', change, 'requirements.md')
       writeFileSync(rq, readFileSync(rq, 'utf8').replace('协议夹具行为句', '并发写入不丢失（协议夹具行为句）'))
       tickTasks(specBase, cwd, change)

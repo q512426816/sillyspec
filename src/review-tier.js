@@ -41,8 +41,39 @@ import { readCeremonyPricingConfig } from './ceremony-config.js'
 import { resolveChangeRisk, extractExplicitRiskLevel } from './change-risk-profile.js'
 import { readFileSync, existsSync } from 'fs'
 import { join, dirname, basename } from 'path'
+import jsYaml from 'js-yaml'
 import { loadBlastDeclarationsAllProjects } from './blast-surface.js'
 import { loadSpanRiskPatternsAllProjects } from './span-risk-surface.js'
+
+/**
+ * 独立评审显式要求判定（按需独立评审：2026-12-30-review-on-demand-simplification）。
+ * 厚道 stage review 的唯一显式入口（默认不要求独立评审）：
+ *   - local.yaml ceremony.force_tier 为 S2/S3（用户显式强制仪式档 = 要求独立评审）；
+ *   - MASTER 子包（changeDir/master-ownership.json 在场，独立交付治理面，QA 门依赖 stage review）。
+ * 未命中 → 默认按需不要求独立评审。读取 best-effort：缺文件/坏 YAML 按未要求（fail-soft 不拦主流程）。
+ * @returns {{required: boolean, source: string|null}}
+ */
+export function resolveIndependentReviewExplicit({ cwd = null, changeDir = null } = {}) {
+  try {
+    if (cwd) {
+      const p = join(cwd, '.sillyspec', 'local.yaml')
+      if (existsSync(p)) {
+        const raw = jsYaml.load(readFileSync(p, 'utf8'))
+        const c = raw && typeof raw === 'object' && raw.ceremony && typeof raw.ceremony === 'object' ? raw.ceremony : null
+        const forceRaw = c && typeof c.force_tier === 'string' ? c.force_tier.trim() : null
+        if (forceRaw === 'S2' || forceRaw === 'S3') {
+          return { required: true, source: `local.yaml ceremony.force_tier=${forceRaw}` }
+        }
+      }
+    }
+  } catch { /* 读失败按未要求（fail-soft） */ }
+  try {
+    if (changeDir && existsSync(join(changeDir, 'master-ownership.json'))) {
+      return { required: true, source: 'MASTER 子包（master-ownership.json 在场）' }
+    }
+  } catch { /* 判不了按未要求 */ }
+  return { required: false, source: null }
+}
 
 /**
  * 审查分级阈值：变更文件数 ≤ 此值 → 旧启发式断路器命中（brownfield 兼容倾向 self）。
@@ -89,9 +120,13 @@ function normalizePlanLevel(planLevel) {
  *   在场时优先于 plan_level 代理（plan_level 降级为编排标签，不再定价）
  * @param {object} [opts.frictionCounts] - friction-ledger 累计账口径 { gate_rollback, review_rejected }
  *   （携 verify_run_failed 第三键透传容忍）；缺省空账
- * @returns {{ tier: 'self'|'independent', ceremonyTier: 'S0'|'S1'|'S2'|'S3', reason: string, fileCount: number|null }}
+ * @param {boolean} [opts.explicitIndependent] - 按需独立评审显式要求（2026-12-30-review-on-demand-simplification）：
+ *   默认 false → tier 恒 'self'（不要求独立评审，风险档 S2/S3 仅给 advisory 非阻断提示）；
+ *   true（用户显式要求：ceremony.force_tier S2/S3 或 MASTER 子包，见 resolveIndependentReviewExplicit）
+ *   → 保持原 riskTier 判定（S2/S3/未明档位 → independent）
+ * @returns {{ tier: 'self'|'independent', riskTier: 'self'|'independent', ceremonyTier: 'S0'|'S1'|'S2'|'S3', reason: string, fileCount: number|null, advisory: string|null }}
  */
-export function classifyReviewTier({ planLevel, designPath, riskDetection, frictionCounts } = {}) {
+export function classifyReviewTier({ planLevel, designPath, riskDetection, frictionCounts, explicitIndependent = false } = {}) {
   const normalizedPlanLevel = normalizePlanLevel(planLevel)
   const hasRiskDetection = riskDetection != null && typeof riskDetection === 'object'
 
@@ -177,14 +212,30 @@ export function classifyReviewTier({ planLevel, designPath, riskDetection, frict
 
   // blast 来源文案已在组装段生成（blastSource，含实判/代理/缺省三态）；此处仅追加档位文件注记
 
+  // 按需独立评审（2026-12-30-review-on-demand-simplification）：定价风险档（riskTier）保留原
+  // 机械映射（S0/S1→self，S2/S3→independent）；实际评审 tier 默认 'self'（不要求独立评审），
+  // 仅显式要求（explicitIndependent=true：用户 force_tier S2/S3 或 MASTER 子包）才 independent。
+  // 风险档 S2/S3 在默认按需下返回 advisory 非阻断提示（不阻塞收口）。
+  const finalize = (riskTier, reason) => {
+    const explicit = explicitIndependent === true
+    const advisory = !explicit && riskTier === 'independent'
+      ? `风险档 ${ceremonyTier}：按需独立评审默认不阻塞（非阻断提示）；如需独立评审，在 .sillyspec/local.yaml 设 ceremony.force_tier: S2（或 S3）后重跑`
+      : null
+    return {
+      tier: explicit ? 'independent' : 'self',
+      riskTier,
+      ceremonyTier,
+      reason: explicit && riskTier === 'self'
+        ? `${reason}；用户显式要求独立评审（force_tier S2/S3 或 MASTER 子包）`
+        : reason,
+      fileCount,
+      advisory,
+    }
+  }
+
   // ── 旧文件数断路器（降级兼容，R-05 过渡期形态）──
   if (brownfieldPureDefault && fileCount !== null && fileCount <= SELF_REVIEW_FILE_THRESHOLD) {
-    return {
-      tier: 'self',
-      ceremonyTier,
-      reason: `无 plan_level，变更文件 ${fileCount} ≤ ${SELF_REVIEW_FILE_THRESHOLD}（启发式断路器保兼容）；ceremony 档 ${ceremonyTier}（blast：${blastSource}，span/friction 未起爆不升仪）${tierFileNote}`,
-      fileCount,
-    }
+    return finalize('self', `无 plan_level，变更文件 ${fileCount} ≤ ${SELF_REVIEW_FILE_THRESHOLD}（启发式断路器保兼容）；ceremony 档 ${ceremonyTier}（blast：${blastSource}，span/friction 未起爆不升仪）${tierFileNote}`)
   }
 
   // ── S0/S1 → self（S1 附 CLI 清单核验提示文案，D-005 轻仪菜单）──
@@ -197,15 +248,10 @@ export function classifyReviewTier({ planLevel, designPath, riskDetection, frict
     const s1Hint = ceremonyTier === 'S1'
       ? '；S1 仪式=CLI 清单核验（按 design 变更清单逐项自检核对，无需独立审查子代理）'
       : ''
-    return {
-      tier: 'self',
-      ceremonyTier,
-      reason: `${base}；ceremony 档 ${ceremonyTier}（blast：${blastSource}）${s1Hint}${tierFileNote}`,
-      fileCount,
-    }
+    return finalize('self', `${base}；ceremony 档 ${ceremonyTier}（blast：${blastSource}）${s1Hint}${tierFileNote}`)
   }
 
-  // ── S2/S3 → independent（S2=单轮；S3 多轮语义由 prompt 侧渲染）──
+  // ── S2/S3 → 风险档 independent（S2=单轮；S3 多轮语义由 prompt 侧渲染；按需默认仅提示）──
   const base = normalizedPlanLevel === 'full'
     ? 'plan_level=full（agent 自主判定大变更，独立审查防确认偏差）'
     : brownfieldPureDefault
@@ -216,10 +262,5 @@ export function classifyReviewTier({ planLevel, designPath, riskDetection, frict
   const independentForm = ceremonyTier === 'S2'
     ? 'independent×1（单轮独立审查子代理）'
     : 'independent（多轮语义由 prompt 侧渲染）'
-  return {
-    tier: 'independent',
-    ceremonyTier,
-    reason: `${base}；ceremony 档 ${ceremonyTier}（blast：${blastSource}）→ ${independentForm}${tierFileNote}`,
-    fileCount,
-  }
+  return finalize('independent', `${base}；ceremony 档 ${ceremonyTier}（blast：${blastSource}）→ ${independentForm}${tierFileNote}`)
 }

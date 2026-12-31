@@ -361,16 +361,19 @@ export async function runGate(stage, changeName, { cwd, specBase, runtimeRoot, s
       // gate 预检全绿而 --done 被拦，46 分钟+3 轮子代理评审才过）
       if (stage === 'execute' || stage === 'brainstorm' || stage === 'plan') try {
         const { getLatestStageReviewRunId } = await import('./stage-review.js');
+        const { resolveIndependentReviewExplicit } = await import('./review-tier.js');
         const rrRoot = runtimeRoot || join(specRoot, '.runtime');
         const runId = getLatestStageReviewRunId(rrRoot, stage, changeName);
+        const explicitReview = resolveIndependentReviewExplicit({ cwd, changeDir: join(specRoot, 'changes', changeName) });
+        const lacking = explicitReview.required && !runId;
         checks.push({
           id: 'full-stage-review',
           code: checkCode('full-stage-review') || 'full_stage_review_missing',
-          ok: !!runId,
-          errors: !runId
-            ? [`缺 ${stage} 阶段的 stage review.json（tier=independent 要求独立审查产出）——${stage} --done 将被 Stage Review Gate 拦；可先 sillyspec register-stage-review --change ${changeName} --stage ${stage} 生成骨架再填（降级条款照 review.json reviewerNotes 首行留痕）`]
+          ok: !lacking,
+          errors: lacking
+            ? [`缺 ${stage} 阶段的 stage review.json（显式要求独立评审：${explicitReview.source}）——${stage} --done 将被 Stage Review Gate 拦；可先 sillyspec register-stage-review --change ${changeName} --stage ${stage} 生成骨架再填（降级条款照 review.json reviewerNotes 首行留痕）`]
             : [],
-          data: { runId: runId || null },
+          data: { runId: runId || null, explicitRequired: explicitReview.required },
         });
       } catch (e) {
         checks.push({
@@ -398,17 +401,19 @@ export async function runGate(stage, changeName, { cwd, specBase, runtimeRoot, s
     if (!full && (stage === 'execute' || stage === 'brainstorm' || stage === 'plan')) {
       try {
         const { getLatestStageReviewRunId } = await import('./stage-review.js');
+        const { resolveIndependentReviewExplicit } = await import('./review-tier.js');
         const rrRoot = runtimeRoot || join(specRoot, '.runtime');
         const runId = getLatestStageReviewRunId(rrRoot, stage, changeName);
+        const explicitReview = resolveIndependentReviewExplicit({ cwd, changeDir: join(specRoot, 'changes', changeName) });
         checks.push({
           id: 'stage-review-hint',
           code: 'stage_review_hint',
           ok: true,
           informational: true,
-          warnings: runId ? [] : [
-            `缺 ${stage} 阶段的 stage review.json——${stage} --done 的 Stage Review Gate 会拦（本提示不改变 gate 结论）。先产出评审再注册：sillyspec register-stage-review --change ${changeName} --stage ${stage}（骨架生成后填，或 --from review.json 过继独立评审产出）`,
-          ],
-          data: { runId: runId || null },
+          warnings: runId ? [] : explicitReview.required
+            ? [`缺 ${stage} 阶段的 stage review.json（显式要求独立评审：${explicitReview.source}）——${stage} --done 的 Stage Review Gate 会拦（本提示不改变 gate 结论）。先产出评审再注册：sillyspec register-stage-review --change ${changeName} --stage ${stage}（骨架生成后填，或 --from review.json 过继独立评审产出）`]
+            : [`按需独立评审：默认不要求 stage review.json（${stage} --done 不再因缺评审被拦）；如需独立评审，设 local.yaml ceremony.force_tier: S2/S3 后重跑可注册：sillyspec register-stage-review --change ${changeName} --stage ${stage}`],
+          data: { runId: runId || null, explicitRequired: explicitReview.required },
         });
       } catch (e) {
         // fail-open：探测装配失败不留痕（默认档零行为变化承诺）

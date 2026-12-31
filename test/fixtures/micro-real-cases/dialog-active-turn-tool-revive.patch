@@ -1,0 +1,223 @@
+diff --git a/.sillyspec/docs/frontend/modules/components-daemon.md b/.sillyspec/docs/frontend/modules/components-daemon.md
+index 4ebab2595..f3a2dc6ad 100644
+--- a/.sillyspec/docs/frontend/modules/components-daemon.md
++++ b/.sillyspec/docs/frontend/modules/components-daemon.md
+@@ -227,0 +228,2 @@ runtime-session-helpers 纯函数）。2026-07-11-unify-runtime-session-dialog 
++  `reviveActiveRunTurn`（2026-12-30-dialog-active-turn-tool-revive：活跃轮历史回灌整轮
++  修正——completed→running + reviveUnpairedToolSegments；page / dialog 共用同一实现）/
+diff --git a/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx b/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx
+index 97444820b..51264ff2d 100644
+--- a/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx
++++ b/frontend/src/components/daemon/__tests__/runtime-session-helpers.test.tsx
+@@ -21 +21 @@ vi.mock("next/navigation", () => ({
+-import { logsToTurns, reviveUnpairedToolSegments, runTerminalTurnStatus } from "../runtime-session-helpers";
++import { logsToTurns, reviveActiveRunTurn, reviveUnpairedToolSegments, runTerminalTurnStatus } from "../runtime-session-helpers";
+@@ -1215,0 +1216,25 @@ describe("reviveUnpairedToolSegments（2026-12-30-progress-tool-running-indicato
++
++describe("reviveActiveRunTurn（2026-12-30-dialog-active-turn-tool-revive）", () => {
++  it("completed 历史轮翻回 running，且未配对 tool 段（历史收尾兜底 ok）恢复 running", () => {
++    const turns = logsToTurns([
++      makeLog("1", "run-live", "tool_call", '{"tool":"Bash","args":{"command":"ls"},"success":true}'),
++    ]);
++    expect(turns).toHaveLength(1);
++    const t = turns[0]!;
++    // logsToTurns 一律 completed；logsToSegments 收尾把未配对 tool 段兜底 ok
++    expect(t.status).toBe("completed");
++    expect(t.realRunId).toBe("run-live");
++    const before = (t.segments ?? []).find((s) => s.kind === "tool") as
++      | Extract<TurnSegment, { kind: "tool" }>
++      | undefined;
++    expect(before?.status).toBe("ok");
++
++    const revived = reviveActiveRunTurn(t);
++    expect(revived).not.toBe(t);
++    expect(revived.status).toBe("running");
++    const after = (revived.segments ?? []).find((s) => s.kind === "tool") as
++      | Extract<TurnSegment, { kind: "tool" }>
++      | undefined;
++    expect(after?.status).toBe("running");
++  });
++});
+diff --git a/frontend/src/components/daemon/__tests__/session-panel-dialog.test.tsx b/frontend/src/components/daemon/__tests__/session-panel-dialog.test.tsx
+index 2ba7c61db..053f16370 100644
+--- a/frontend/src/components/daemon/__tests__/session-panel-dialog.test.tsx
++++ b/frontend/src/components/daemon/__tests__/session-panel-dialog.test.tsx
+@@ -1430,0 +1431,63 @@ describe("SessionPanel（dialog）", () => {
++  it("2026-12-30-dialog-active-turn-tool-revive：attach 活跃会话 → 当前活跃轮 completed 翻 running 且未配对 tool 段 revive", async () => {
++    vi.useFakeTimers();
++    try {
++      const stream = makeStreamMock();
++      sessionApi.streamSession.mockImplementation(stream.factory);
++      const toolRaw = JSON.stringify({
++        tool: "Bash",
++        args: { command: "npm test" },
++        tool_use_id: "tu_live",
++        success: true,
++      });
++      sessionApi.getAgentSessionLogs.mockResolvedValue([
++        {
++          id: "log-1",
++          run_id: "run-live",
++          channel: "user_input",
++          content: "帮我跑个命令",
++          content_redacted: "帮我跑个命令",
++          timestamp: "2026-12-30T01:00:00.000Z",
++        },
++        {
++          id: "log-2",
++          run_id: "run-live",
++          channel: "tool_call",
++          content: toolRaw,
++          content_redacted: toolRaw,
++          timestamp: "2026-12-30T01:00:01.000Z",
++        },
++      ]);
++      sessionApi.getAgentSession.mockResolvedValue({
++        id: "sess-attach",
++        runtime_id: null,
++        lease_id: null,
++        provider: "claude",
++        status: "active",
++        agent_session_id: "ag-1",
++        config: null,
++        turn_count: 1,
++        created_at: "t",
++        last_active_at: null,
++        ended_at: null,
++        current_run_id: "run-live",
++      });
++
++      setupPanel({ attachSessionId: "sess-attach" });
++
++      // 推进 attach 轮询计时 → active + current_run_id 命中历史轮 → revive
++      await act(async () => {
++        await vi.advanceTimersByTimeAsync(1600);
++      });
++
++      // 切「进度」：工具行应为转圈（running）徽章，而非历史收尾兜底的打勾
++      fireEvent.click(screen.getByRole("tab", { name: "进度" }));
++      await act(async () => {
++        await vi.advanceTimersByTimeAsync(0);
++      });
++      expect(screen.getByTestId("tool-running-spinner")).toBeInTheDocument();
++      expect(screen.queryByTitle("执行成功")).toBeNull();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++
+diff --git a/frontend/src/components/daemon/runtime-session-helpers.tsx b/frontend/src/components/daemon/runtime-session-helpers.tsx
+index 856edff63..ba2fdaa79 100644
+--- a/frontend/src/components/daemon/runtime-session-helpers.tsx
++++ b/frontend/src/components/daemon/runtime-session-helpers.tsx
+@@ -930,0 +931,15 @@ export function reviveUnpairedToolSegments(segments: TurnSegment[]): TurnSegment
++/**
++ * 2026-12-30-dialog-active-turn-tool-revive：活跃轮历史回灌修正（page / dialog
++ * 共用单一实现）——logsToTurns 把历史轮一律标 completed，真实活跃 run 要翻回
++ * running；同时历史批量收尾会把未配对 result 的 tool 段按 success 兜底成 ok，
++ * 活跃轮还在跑时这些段应恢复 running（转圈 + 走秒），等待实时 tool_result 配对
++ * 翻终态。
++ */
++export function reviveActiveRunTurn(t: SessionTurnView): SessionTurnView {
++  return {
++    ...t,
++    status: "running",
++    segments: t.segments ? reviveUnpairedToolSegments(t.segments) : t.segments,
++  };
++}
++
+diff --git a/frontend/src/components/daemon/session-panel/session-panel-dialog.tsx b/frontend/src/components/daemon/session-panel/session-panel-dialog.tsx
+index 1c887ce30..0a1a727fa 100644
+--- a/frontend/src/components/daemon/session-panel/session-panel-dialog.tsx
++++ b/frontend/src/components/daemon/session-panel/session-panel-dialog.tsx
+@@ -85 +85 @@ import { QUEUE_MAX_PENDING, useMessageQueue } from "@/hooks/use-message-queue";
+-import { logsToTurns } from "@/components/daemon/runtime-session-helpers";
++import { logsToTurns, reviveActiveRunTurn } from "@/components/daemon/runtime-session-helpers";
+@@ -782,3 +782,18 @@ export function SessionPanelDialog(props: SessionPanelProps) {
+-            setView((prev) =>
+-              prev.turns.length > 0 ? prev : { ...prev, sessionId, turns },
+-            );
++            // 2026-12-30-dialog-active-turn-tool-revive：历史回灌若 currentRunId
++            // 已先到（attach 轮询先于 prefetch 返回），活跃轮按 page 模式口径
++            // revive（completed→running + 未配对 tool 段恢复 running）。
++            setView((prev) => {
++              if (prev.turns.length > 0) return prev;
++              const cur = prev.currentRunId;
++              return {
++                ...prev,
++                sessionId,
++                turns: cur
++                  ? turns.map((t) =>
++                      t.realRunId === cur && t.status === "completed"
++                        ? reviveActiveRunTurn(t)
++                        : t,
++                    )
++                  : turns,
++              };
++            });
+@@ -1375,9 +1390,21 @@ export function SessionPanelDialog(props: SessionPanelProps) {
+-          // 则保持 null。
+-          setView((prev) => ({
+-            ...prev,
+-            status: "active",
+-            suspended: false,
+-            errorMsg: null,
+-            currentRunId: detail.current_run_id ?? prev.currentRunId,
+-            terminatingAt: detailTermAt,
+-          }));
++          // 则保持 null。2026-12-30-dialog-active-turn-tool-revive：活跃 run 命中
++          // 历史回灌的 completed 轮时按 page 模式口径 revive（running + 未配对
++          // tool 段恢复 running）。
++          setView((prev) => {
++            const activeRunId = detail.current_run_id ?? null;
++            return {
++              ...prev,
++              status: "active",
++              suspended: false,
++              errorMsg: null,
++              currentRunId: activeRunId ?? prev.currentRunId,
++              terminatingAt: detailTermAt,
++              turns: activeRunId
++                ? prev.turns.map((t) =>
++                    t.realRunId === activeRunId && t.status === "completed"
++                      ? reviveActiveRunTurn(t)
++                      : t,
++                  )
++                : prev.turns,
++            };
++          });
+diff --git a/frontend/src/components/daemon/session-panel/session-panel-page.tsx b/frontend/src/components/daemon/session-panel/session-panel-page.tsx
+index e15b77db8..c2110c80e 100644
+--- a/frontend/src/components/daemon/session-panel/session-panel-page.tsx
++++ b/frontend/src/components/daemon/session-panel/session-panel-page.tsx
+@@ -40,7 +40,7 @@ import { useRouter } from "next/navigation";
+ import { CitationPanel } from "@/components/daemon/citation-panel";
+ import { type AttachmentRead } from "@/lib/api/session-attachments";
+ import {
+-  joinAttachmentMarkers, logsToTurns, parseAttachmentMarkers, reviveUnpairedToolSegments } from "@/components/daemon/runtime-session-helpers";
++  joinAttachmentMarkers, logsToTurns, parseAttachmentMarkers, reviveActiveRunTurn } from "@/components/daemon/runtime-session-helpers";
+ import {
+   substituteAttRefsForSend,
+   substituteWsRefsForSend,
+@@ -355,21 +355,6 @@ const PREPEND_ANCHOR_USER_QUIET_MS = 120;
+ /** 贴底抑制最长时长（ms）：锚存在期间随锚解除，防异常滞留永久抑制 RO。 */
+ const PREPEND_ANCHOR_GUARD_MAX_MS = 10_000;
+ 
+-/**
+- * 2026-12-30-progress-tool-running-indicator：活跃轮历史回灌修正——logsToTurns 把
+- * 历史轮一律标 completed，真实活跃 run 要翻回 running；同时历史批量收尾会把未配对
+- * result 的 tool 段按 success 兜底成 ok，活跃轮还在跑时这些段应恢复 running
+- * （转圈 + 走秒），等待实时 tool_result 配对翻终态。
+- */
+-function reviveActiveRunTurn(t: SessionTurnView): SessionTurnView {
+-  return {
+-    ...t,
+-    status: "running",
+-    segments: t.segments ? reviveUnpairedToolSegments(t.segments) : t.segments,
+-  };
+-}
+-
+-
+ /**
+  * daemon 注册报文 features 中的运行中切换能力键（与后端
+  * `COMPUTER_USE_TOGGLE_CAPABILITY` / daemon `computer-use-capability.ts`

@@ -56,6 +56,7 @@ function makeFixture() {
   const specBase = join(root, '.sillyspec')
   const knowledgeRoot = join(specBase, 'knowledge')
   mkdirSync(knowledgeRoot, { recursive: true })
+  writeFileSync(join(specBase, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n') // 2026-12-29-default-mint-scheme-hash：显式 numeric 保留数字号断言
   const mkChange = (name, req) => {
     const d = join(specBase, 'changes', name)
     mkdirSync(d, { recursive: true })
@@ -253,6 +254,7 @@ function makeFixture() {
   const mapDir = join(specBase, 'docs', 'p1', 'modules')
   mkdirSync(mapDir, { recursive: true })
   mkdirSync(knowledgeRoot, { recursive: true })
+  writeFileSync(join(specBase, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n')
   writeFileSync(join(mapDir, '_module-map.yaml'),
     'schema_version: 2\nmodules:\n  alpha:\n    status: active\n    doc: modules/alpha.md\n    paths:\n      - src/alpha\n  beta:\n    status: active\n    doc: modules/beta.md\n    paths:\n      - src/beta\n')
   const d = join(specBase, 'changes', '2026-09-18-multi')

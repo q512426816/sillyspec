@@ -82,18 +82,12 @@ test('② --failed flag E2E：env 临时清单 + 不存在项 → warn + No test
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('③ AGENTS 双文件自验口径句逐字一致', () => {
+test('③ CLAUDE.md 自验口径句在场（模板已精简为概况）', () => {
   const read = (p) => readFileSync(join(ROOT, p), 'utf8')
-  const a = read('AGENTS.md')
-  const tpl = read('templates/agents-instruction.md')
+  const t = read('CLAUDE.md')
   const KEY = '自验口径＝变更测试面（新增测试+受影响既有面）即收口证据'
-  for (const [name, text] of [['AGENTS.md', a], ['templates/agents-instruction.md', tpl]]) {
-    assert.ok(text.includes(KEY), `${name} 含口径句`)
-    assert.ok(text.includes('未配置/标 `unavailable` → 收口跳过并留痕理由，归 pre-push/CI 门'), `${name} lint unavailable 跳过语义`)
-    assert.ok(text.includes('全量套件归 pre-push 门，勿每变更重复手跑'), `${name} 全量归属句`)
-    assert.ok(text.includes('跑批输出落 `.sillyspec/.runtime/logs/` 日志回看尾部'), `${name} 日志落盘句`)
-  }
-  // 两文件口径段逐字一致（提取规则4整行比对）
-  const rule4 = (t) => t.split('\n').find(l => l.startsWith('4. **实证核验再收口**'))
-  assert.equal(rule4(a), rule4(tpl), '规则4两文件逐字一致')
+  assert.ok(t.includes(KEY), 'CLAUDE.md 含口径句')
+  assert.ok(t.includes('未配置/标 `unavailable` → 收口跳过并留痕理由，归 pre-push/CI 门'), 'CLAUDE.md lint unavailable 跳过语义')
+  assert.ok(t.includes('全量套件归 pre-push 门，勿每变更重复手跑'), 'CLAUDE.md 全量归属句')
+  assert.ok(t.includes('跑批输出落 `.sillyspec/.runtime/logs/` 日志回看尾部'), 'CLAUDE.md 日志落盘句')
 })

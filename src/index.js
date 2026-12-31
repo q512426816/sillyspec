@@ -205,7 +205,7 @@ SillySpec CLI — 规范驱动开发工具包
 示例:
   sillyspec init
   sillyspec run brainstorm --change 2026-07-03-add-login
-  sillyspec flow start --change 2026-07-03-my-fix --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）＋动机与背景详述＋独立一行『成功标准：』＋每行一条『- 可验证标准』>"   # 轻量变更（默认快道，2 次调用；变更名须 YYYY-MM-DD-<简短描述> 日期前缀)
+  sillyspec flow start --change 2026-07-03-my-fix --input "<一句 10-30 字中文概括（首行即变更标题，建议 10-30 字、~20 字；过长自动提炼，过短不阻断）＋动机与背景详述＋独立一行『成功标准：』＋每行一条『- 可验证标准』>"   # 轻量变更（默认快道，2 次调用；变更名须 YYYY-MM-DD-<简短描述> 日期前缀)
   sillyspec run archive --done --confirm --output "归档完成"   # execute 完成后直接归档（verify 阶段已退役）
   sillyspec run plan --reopen --from-step 2          # 修订 plan，从第 2 步重做
   sillyspec progress show
@@ -292,7 +292,7 @@ function refuseRetiredQuickFreshStart(stageArgs) {
   console.error('❌ quick 通道已退役，不再接受新会话（v3.30.0 起）。')
   // 可照抄实例（2026-10-05-input-teach-copyable）：引号内换行合法，行级 trim 容忍缩进
   console.error('   新工作请走轻量变更（--input 引号内换行合法，下例可照抄）：')
-  console.error('   sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）；随后动机与背景')
+  console.error('   sillyspec flow start --change <YYYY-MM-DD-名> --input "<一句 10-30 字中文概括（首行即变更标题，建议 10-30 字、~20 字；过长自动提炼，过短不阻断）；随后动机与背景')
   console.error('')
   console.error('   成功标准：')
   console.error('   - <可验证标准>"')
@@ -4694,6 +4694,7 @@ SillySpec worktree — git worktree 隔离管理
           allowed_actions: ho.allowedActions,
           preconditions: ho.preconditions,
           master_coordination_required: ho.masterCoordinationRequired,
+          ...(Object.prototype.hasOwnProperty.call(ho, 'reviewPending') ? { reviewPending: ho.reviewPending } : {}),
           status: ho.status, reason_code: ho.reason_code, next_actions: ho.next_actions,
           resume_command: ho.resume_command, required_reads: ho.required_reads, requires_user: ho.requires_user,
         }, 0, { change: ho.change, stage: ho.currentStage, command: 'handoff', cwd: dir });
@@ -5890,29 +5891,8 @@ SillySpec modules — 模块文档管理
         break;
       }
 
-      // 序列化为 local.yaml 文本（与 scan.js 生成本地配置步骤的 yaml 模板格式一致，向后兼容）
-      const c = detected.commands || {};
-      const lines = [];
-      lines.push('# SillySpec 本地配置（自动生成，可手动修改）');
-      lines.push('project:');
-      lines.push(`  type: ${detected.project.type}  # nodejs/maven/gradle/make/generic`);
-      lines.push('');
-      lines.push('commands:');
-      if (c.build) lines.push(`  build: "${c.build}"`);
-      if (c.test) lines.push(`  test: "${c.test}"`);
-      if (c.lint) lines.push(`  lint: "${c.lint}"`);
-      lines.push('');
-      lines.push('# 测试策略：full=全量测试, module=只测变更模块, skip=跳过测试');
-      lines.push('test_strategy: module');
-      lines.push('');
-      lines.push('# monorepo 子模块映射（test_strategy: module 时按 git diff 命中模块收窄测试；inline flow 形态）');
-      lines.push('# modules:');
-      lines.push('#   user-service: { path: "user/", test: "cd user && npm test" }');
-      lines.push('#   order-service: { path: "order/", test: "cd order && npm test" }');
-      lines.push('# 已知预存失败（可选）：verify 实测时这些失败被豁免、不阻断归档；fail-safe 仅豁免能检测到的失败行');
-      lines.push('# known_failures:');
-      lines.push('#   - "tests/test_legacy.py::test_old"');
-      const yamlText = lines.join('\n') + '\n';
+      // 序列化单源 = local-detect.renderLocalYamlSkeleton（与 init 缺省生成共用，防两处模板漂移）
+      const yamlText = (await import('./local-detect.js')).renderLocalYamlSkeleton(detected);
 
       // 原子写（tmp + rename + Windows EPERM 重试），避免半截 local.yaml
       mkdirSync(specRoot, { recursive: true });

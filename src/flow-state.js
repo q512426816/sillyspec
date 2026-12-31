@@ -21,6 +21,35 @@ export function readFlowState(changeDir) {
 }
 
 /**
+ * 验证失败历史维护（2026-12-30-verify-evidence-final-consistency FR-01）：当前 `verify_failure`
+ * 与历史单列——写入新失败摘要或成功清空当前失败前，把旧当前失败移入 `verify_failure_history`
+ * （最多保留 limit 条，按时间顺序追加）。与 nextSummary 完全同一条时不重复入史（幂等重写）。
+ * @param {object|null} prevState 读到的既有 flow-state
+ * @param {object|null} nextSummary 即将写入的新当前失败摘要（成功清空时传 null）
+ * @returns {Array<object>} 新的历史数组（不含 nextSummary 本身）
+ */
+export function appendVerifyFailureHistory(prevState, nextSummary = null, { limit = 20 } = {}) {
+  const prev = prevState && typeof prevState === 'object' ? prevState : {}
+  const hist = Array.isArray(prev.verify_failure_history) ? [...prev.verify_failure_history] : []
+  const cur = prev.verify_failure && typeof prev.verify_failure === 'object' ? prev.verify_failure : null
+  if (cur) {
+    const same = nextSummary && typeof nextSummary === 'object'
+      && (cur.at ?? null) === (nextSummary.at ?? null)
+      && (cur.summary ?? null) === (nextSummary.summary ?? null)
+      && (cur.run_id ?? null) === (nextSummary.run_id ?? null)
+    if (!same) {
+      hist.push({
+        at: cur.at ?? null,
+        summary: cur.summary ?? null,
+        run_id: cur.run_id ?? null,
+        result_path: cur.result_path ?? null,
+      })
+    }
+  }
+  return hist.slice(-Math.max(1, Number.isFinite(limit) ? limit : 20))
+}
+
+/**
  * 证据 meta 四元组比对（verify-plan revalidateVerifyEvidence 与统一评估共用）：实质分量
  * 任一漂移即失效（时间戳 / 日志路径不在 meta 内，非实质漂移自然不失效）。
  */
@@ -39,7 +68,52 @@ export function compareVerifyEvidenceMeta(metaNow, metaStored) {
   if (!eq(a.dirtyFaceHash, b.dirtyFaceHash)) drift.push('codeVersion.dirtyFaceHash')
   // 2026-12-25-agent-efficiency-review-fix FR-03（D-005@v2）：依赖指纹分量——stored 缺席视为漂移（fail-closed，旧记录一次性重跑后即带 depsHash）
   if (!eq(metaNow.depsHash, metaStored.depsHash)) drift.push('depsHash')
+  // P0-4：验证输入清单摘要（归属快照绑定）——变化即证据不可复用
+  if (!eq(metaNow.inputManifestSha, metaStored.inputManifestSha)) drift.push('inputManifestSha')
   return { valid: drift.length === 0, drift }
+}
+
+/**
+ * 交付面证据 meta 比对（2026-12-30-verify-evidence-final-consistency FR-02）：用于「验证证据 ↔
+ * 最终冻结交付」一致性判定（重入失效重验 / 归档守卫 / 回执结论），只绑定本变更交付面相关分量
+ * （planHash / anchorHash / checksConfigHash / depsHash / inputManifestSha / codeVersion.patchSha256）。
+ * 刻意忽略全仓口径的 codeVersion.head（HEAD^{tree} 随他侧并行提交漂移）与 dirtyFaceHash（含他侧
+ * 未提交 WIP 文件内容）——own 交付文件的内容/清单/未提交改动已由 inputManifestSha 覆盖，共享仓
+ * 并行他侧提交/脏改不误伤本变更证据。
+ * 2026-12-30-closeout-evidence-head-drift-immunity：inputManifestSha 升格为 own 交付面唯一内容绑定，
+ * 任一侧缺席（null / 旧存量无此字段）即判漂移（fail-closed，旧记录一次性重跑后即带非 null 值）——
+ * 忽略 head/dirtyFaceHash 后不得再让 null===null 放行；micro 复核点同样走本口径（FR-01）。
+ */
+function compareDeliveryEvidenceMeta(metaNow, metaStored) {
+  const drift = []
+  if (!metaStored || typeof metaStored !== 'object') return { valid: false, drift: ['meta_stored_missing'] }
+  if (!metaNow || typeof metaNow !== 'object') return { valid: false, drift: ['meta_now_missing'] }
+  const eq = (a, b) => (a ?? null) === (b ?? null)
+  if (!eq(metaNow.planHash, metaStored.planHash)) drift.push('planHash')
+  if (!eq(metaNow.anchorHash, metaStored.anchorHash)) drift.push('anchorHash')
+  if (!eq(metaNow.checksConfigHash, metaStored.checksConfigHash)) drift.push('checksConfigHash')
+  if (!eq(metaNow.depsHash, metaStored.depsHash)) drift.push('depsHash')
+  if (metaNow.inputManifestSha == null || metaStored.inputManifestSha == null || metaNow.inputManifestSha !== metaStored.inputManifestSha) drift.push('inputManifestSha')
+  const a = metaNow.codeVersion || {}
+  const b = metaStored.codeVersion || {}
+  if (!eq(a.patchSha256, b.patchSha256)) drift.push('codeVersion.patchSha256')
+  return { valid: drift.length === 0, drift }
+}
+
+/**
+ * 交付面证据一致性的统一评估（v3 / 非 micro / 非升档）：结构+状态+充分性+预期计划对账（
+ * evaluateVerifyEvidence，metaNow 传 null 避免全仓 meta 误伤）+ 交付面 meta 比对
+ * （compareDeliveryEvidenceMeta）。allowAllSkipped 同 evaluateVerifyEvidence。
+ */
+export function evaluateDeliveryEvidence({ verifyPlan, metaNow = null, expectedPlan = null, allowAllSkipped = false } = {}) {
+  const base = evaluateVerifyEvidence({ verifyPlan, metaNow: null, expectedPlan, allowAllSkipped })
+  const reasons = [...base.reasons]
+  if (metaNow != null) {
+    const m = compareDeliveryEvidenceMeta(metaNow, verifyPlan && verifyPlan.meta)
+    for (const d of m.drift) reasons.push(`meta_drift:${d}`)
+  }
+  const uniq = [...new Set(reasons)]
+  return { ...base, ok: uniq.length === 0, reasons: uniq }
 }
 
 /**
@@ -120,9 +194,12 @@ function reconcileVerifyPlanItems(expectedItems, evidenceItems) {
  *   {name,sources,required,repo,cwd,command,dedupKey,presetStatus} 多重集完全一致；
  *   缺失强制项/重复/替换/required 降级/身份不匹配均拒绝，无预期计划快照亦 fail-closed
  * - 提供 metaNow 时四元组一致（实质漂移即失效）；无 metaNow 仅做结构/状态判定
+ * - allowAllSkipped（v3/v2 交付面一致性口径，2026-12-30-verify-evidence-final-consistency）：
+ *   允许全部项 skipped（无测试面/未配置 lint 的合法跳过——失败/非零退出/required 未执行仍拒收），
+ *   micro 首次登记/归档守卫保持默认严格（要求至少一项 executed ∧ exit 0）。
  * @returns {{ ok: boolean, reasons: string[], executedPassed: number, skippedCount: number, failedCount: number }}
  */
-export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPlan = null } = {}) {
+export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPlan = null, allowAllSkipped = false } = {}) {
   const vp = verifyPlan
   if (!vp || typeof vp !== 'object' || !Array.isArray(vp.items) || vp.items.length === 0) {
     return { ok: false, reasons: ['verify_plan_missing'], executedPassed: 0, skippedCount: 0, failedCount: 0 }
@@ -174,8 +251,10 @@ export function evaluateVerifyEvidence({ verifyPlan, metaNow = null, expectedPla
       reasons.push(...reconcileVerifyPlanItems(expectedList, vp.items))
     }
   }
-  if (executedPassed === 0) reasons.push('sufficiency_insufficient')
-  if (vp.sufficiency !== 'sufficient') reasons.push('sufficiency_insufficient')
+  if (!allowAllSkipped) {
+    if (executedPassed === 0) reasons.push('sufficiency_insufficient')
+    if (vp.sufficiency !== 'sufficient') reasons.push('sufficiency_insufficient')
+  }
   if (metaNow != null) {
     const r = compareVerifyEvidenceMeta(metaNow, vp.meta)
     if (!r.valid) for (const d of r.drift) reasons.push(`meta_drift:${d}`)

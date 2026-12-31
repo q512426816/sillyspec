@@ -23,6 +23,7 @@
  * 预检不构成新失败面；全程零写盘（不落冻结件、不 mark 子步、不写 flow-state）。
  */
 import { gitQuiet, readGitStatusZ } from './git-helper.js'
+import { sharedDiffNameOnlyPaths, noteFlowSnapshotSignature } from './flow-snapshot.js'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -61,11 +62,12 @@ export function acceptanceRequired({ st, anchor, turbo = false, designExists = f
     && turbo !== true
 }
 
-export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false, ownership = undefined }) {
+export async function collectCloseoutPreflight({ cwd, specBase, change, st, freezeDirty = false, acceptDirtyGap = false, acceptOrphanFace = false, turbo = false, anchor = null, designExists = false, ownership = undefined, validity = undefined, advisories = [], reconcile = null }) {
   const findings = []
   let dirtyCount = null
   let dirtyOutsideFace = [] // FR-01 advisory 披露面（不阻断）
   let snapshotSig = null // 四分量签名（D-005@v2）：flow.js 冻结计算前比对，任一漂移重解析
+  let face = null // 2026-12-30-micro-escalation-precheck-recovery：冻结面预览（与最终冻结同源；前置风险判定复用，零额外 git 调用）
   const patchDone = st?.substeps?.patch === 'done'
   // ── acceptance 预判（2026-11-29-flow-entry-table-acceptance D-012@v1）──
   // 与 acceptance 权威子步同源谓词（漏报由子步兜底）；零写盘；谓词异常 fail-safe 静默放行。
@@ -87,8 +89,10 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
         } catch { /* 判定异常按共享主仓（权威门同款） */ }
       }
       const exclusive = exclusiveFrom != null
-      const committedRaw = String(gitQuiet(cwd, ['diff', '--name-only', `${st.baseline_commit}..HEAD`]) || '')
-        .split('\n').map((s) => s.trim().replace(/\\/g, '/')).filter(Boolean)
+      // 2026-12-30-flow-snapshot-dedup A5：基线窗口 diff --name-only 走快照共享数据源（统一 -z 解析；
+      // 快照关闭/不可用时 sharedDiffNameOnlyPaths 回退原 git 调用，路径集合与旧非 -z 输出一致）
+      const committedRaw = (sharedDiffNameOnlyPaths(cwd, `${st.baseline_commit}..HEAD`) || [])
+        .map((s) => String(s).trim().replace(/\\/g, '/')).filter(Boolean)
       // 声明优先（2026-11-30-freeze-declared-governance-face）：预检与权威门同口径，声明面
       // 一并喂给提交面过滤，避免预检冻结面/缺口计数漂移。
       // ownership 同源（2026-12-18-shared-repo-change-ownership task-04 / T32）→ 复用（2026-12-24-micro-scope-delivery-governance
@@ -99,7 +103,7 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       } else {
         try {
           const { resolveChangeOwnership } = await import('./change-ownership.js')
-          const _snap = await resolveChangeOwnership({ cwd, specBase, change })
+          const _snap = await resolveChangeOwnership({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
           if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
         } catch { ownershipSnap = null }
       }
@@ -115,6 +119,12 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
       const freeze = collectFreezeFiles({ cwd, specBase, change, committed, exclusive, declaredPaths: declaredFace, ownership: ownershipSnap, freezeDirty })
       dirtyCount = freeze.dirtyWarned.length
       dirtyOutsideFace = Array.isArray(freeze.dirtyOutsideFace) ? freeze.dirtyOutsideFace : []
+      // 冻结面预览（纯引用同一 freeze 对象字段，不新增 git 调用）：供 flow.js micro 前置风险判定构建低成本变更面
+      face = {
+        files: Array.isArray(freeze.files) ? [...freeze.files] : [],
+        dirtyAdded: Array.isArray(freeze.dirtyAdded) ? [...freeze.dirtyAdded] : [],
+        dirtyWarned: Array.isArray(freeze.dirtyWarned) ? [...freeze.dirtyWarned] : [],
+      }
       // micro 越界预判（2026-12-24-micro-scope-delivery-governance D-003@v1 / D-012@v1）：scope 非空时冻结面文件不匹配
       // scope 者为越界——渲染层据此在实测前升档 v3（升档写盘在 flow.js；预检零写盘）。共享主仓 freeze.files =
       // 提交面；独占 worktree（exclusive 无 --freeze-dirty）含 ownDirty 全量——范围内外未提交交付同判（R-10）。
@@ -156,7 +166,71 @@ export async function collectCloseoutPreflight({ cwd, specBase, change, st, free
     // 预检时点签名（D-005@v2）：与冻结计算前的重算比对；ownership 不可得 → null（续跑冻结路径保守重解析）
     snapshotSig = ownershipSnapshotSig({ cwd, specBase, ownership: ownershipSnap })
   }
-  return { findings, dirtyCount, dirtyOutsideFace, snapshotSig }
+  // P0-2 FR-01/FR-03：收口预检汇总扩展（旧字段 findings/dirtyCount/dirtyOutsideFace/snapshotSig 原样保留）
+  // blockers / advisories / nextAction（唯一下一操作）/ pendingReview（待评审派发）/ supplements（执行期补充）
+  // / validity（统一只读有效性判定）/ reconcile（对账结果，调用方装配时传入）。
+  let _validity = validity
+  if (_validity === undefined) {
+    try {
+      const { evaluateSpecValidity } = await import('./flow-validity.js')
+      _validity = evaluateSpecValidity({ changeDir: join(specBase, 'changes', change), change, st, cwd })
+    } catch { _validity = null }
+  }
+  const blockers = findings.map((f) => ({ ...f }))
+  let nextAction = null
+  const has = (id) => findings.some((f) => f.id === id)
+  if (has('dirty-gap')) {
+    nextAction = {
+      description: '处置未提交交付缺口（三选一：--accept-dirty-gap / --freeze-dirty / 先 commit 后重跑）',
+      command: `sillyspec flow done --change ${change} --accept-dirty-gap`,
+      requiresUser: true,
+    }
+  } else if (has('acceptance')) {
+    nextAction = {
+      description: '向用户呈现验收清单三选一并带 --acceptance 重跑（与断点②合并为同一次 AskUserQuestion）',
+      command: `sillyspec flow done --change ${change} --acceptance <self|agent|skip>`,
+      requiresUser: true,
+    }
+  } else if (has('orphan-face')) {
+    nextAction = {
+      description: '处置会话专属 worktree 冻结面外交付（rebase/cherry-pick 或显式签收）',
+      command: `sillyspec flow done --change ${change} --accept-orphan-face`,
+      requiresUser: true,
+    }
+  } else if (has('micro-out-of-scope')) {
+    nextAction = {
+      description: '升档为 v3 并补 design 四节后重新批准',
+      command: `sillyspec flow approve --change ${change}`,
+      requiresUser: true,
+    }
+  } else if (_validity && _validity.nextAction) {
+    nextAction = _validity.nextAction
+  }
+  const rd = st?.review_dispatch && st.review_dispatch.id ? st.review_dispatch : null
+  const pendingReview = (rd && (rd.state || 'active') === 'active' && st.substeps?.review !== 'done')
+    ? { active: true, dispatchId: rd.id, issuedAt: rd.issued_at || null, expiresAt: rd.expires_at || null, state: rd.state || 'active' }
+    : null
+  const supplements = Array.isArray(st?.execution_supplements) ? st.execution_supplements : []
+  // P1-2 FR-03：非阻断提醒合并去重（同 message 只留一条；顺序稳定）
+  // （own 文件最终态刷新：隔离验证输入按本变更 own 提交物化本文件——须含当前 HEAD 的 typeof face 守卫
+  //   与 maxBlameLines 传参，否则快照内 ReferenceError: face is not defined，见 verify-runs/20261230075144）
+  const _advisories = []
+  const _seenAdv = new Set()
+  for (const a of (Array.isArray(advisories) ? advisories : [])) {
+    // 去重键按 message（同 message 不同 id 也合并为一条；无 message 回退 id）
+    const key = typeof a === 'string' ? a : String((a && a.message) || (a && a.id) || '')
+    if (!key || _seenAdv.has(key)) continue
+    _seenAdv.add(key)
+    _advisories.push(a)
+  }
+  return {
+    // 2026-12-30-flow-snapshot-dedup：face 为 2026-12-30-micro-escalation-precheck-recovery 的冻结面预览字段；
+    // 隔离验证输入按「最早 own 提交父」重建基线时可能无该声明——typeof 守卫兼容，主仓声明在场时行为不变。
+    // eslint-disable-next-line no-undef
+    findings, dirtyCount, dirtyOutsideFace, snapshotSig, ...(typeof face !== 'undefined' ? { face } : {}),
+    blockers, advisories: _advisories, nextAction, pendingReview, supplements,
+    validity: _validity, reconcile: reconcile || null,
+  }
 }
 
 /**
@@ -215,12 +289,16 @@ export function ownershipSnapshotSig({ cwd, specBase, ownership = null } = {}) {
       }
     } catch { /* state 目录缺席 → 空序列（目录出现即签名变化） */ }
     claims.sort()
-    return {
+    const sig = {
       head,
       statusSha: sha(statusLines.join('\n')),
       contentSha: sha(contentParts.join('\n')),
       claimsSig: sha(claims.join('\n')),
     }
+    // 2026-12-30-flow-snapshot-dedup：签名成功后通知读快照（刷新 head、清 status 缓存、head 变则清 log/diff 缓存）；
+    // 签名本身仍逐次 fresh 读（不缓存），通知仅用于让后续读取重取一次，不弱化验证。
+    try { noteFlowSnapshotSignature({ cwd, head, entries }) } catch { /* 通知失败不影响签名 */ }
+    return sig
   } catch { return null }
 }
 

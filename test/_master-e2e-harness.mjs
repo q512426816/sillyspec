@@ -150,7 +150,10 @@ export function writeChildCode(repo, { fn, testFile, expr, expected, testName, c
 
 export function registerStageReview(repo, cn, stage, { specVerdict = 'pass', qualityVerdict = 'pass', reviewedFiles = null, generatedAt = new Date().toISOString() } = {}) {
   const rf = join(tmpdir(), `review-${stage}-${cn}-${Date.now()}.json`)
-  writeFileSync(rf, JSON.stringify({ schemaVersion: 1, reviewType: stage === 'execute' ? 'acceptance' : 'design', specVerdict, qualityVerdict, reviewedFiles: reviewedFiles || [`changes/${cn}/design.md`, `changes/${cn}/plan.md`], docHash: '0'.repeat(64), generatedAt, reviewerNotes: '评审通过（测试扮演评审子代理）' }, null, 2))
+  // reviewType 须与 src/stage-review.js STAGE_REVIEW_TYPE 同源映射（brainstorm→design / plan→plan / execute→acceptance）——
+  // 按需独立评审下 MASTER 子包 plan 阶段也为 independent（门硬校验 reviewType，写错即 gate_failed）。
+  const reviewType = stage === 'plan' ? 'plan' : stage === 'execute' ? 'acceptance' : 'design'
+  writeFileSync(rf, JSON.stringify({ schemaVersion: 1, reviewType, specVerdict, qualityVerdict, reviewedFiles: reviewedFiles || [`changes/${cn}/design.md`, `changes/${cn}/plan.md`], docHash: '0'.repeat(64), generatedAt, reviewerNotes: '评审通过（测试扮演评审子代理）' }, null, 2))
   return cli(repo.cwd, ['register-stage-review', '--change', cn, '--stage', stage, '--from', rf])
 }
 
@@ -261,8 +264,8 @@ export async function deliverChildFull(repo, pm, child, { fn = 'sub', testFile =
   return JSON.parse(readFileSync(ownPath, 'utf8'))
 }
 
-/** 子包走 flow 轻量路径交付：flow start 收编骨架 → 补 Design Record/FR → approve → 改码提交 → flow done（归档子步签发轮次）。 */
-export async function deliverChildLightweight(repo, child, { fn = 'multiply', testFile = 'test/multiply.test.mjs', expr = 'a * b', expected = 6, fr = { title: 'multiply 导出', then: '必须返回乘积', testName: 'multiply 返回乘积' }, autoThicken = false, logDir, afterAutoThicken = null } = {}) {
+/** 轻量子包收编 + 补 Design Record/FR + verify-drafts + approve（deliverChildLightweight 前半段；E2E-21 P0-16 复用）。 */
+export function prepareChildLightweightSpec(repo, child, { fn = 'multiply', testFile = 'test/multiply.test.mjs', fr = { title: 'multiply 导出', then: '必须返回乘积', testName: 'multiply 返回乘积' } } = {}) {
   const { cwd, specBase } = repo
   const cd = join(specBase, 'changes', child)
   let r = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', child, '--no-prestage'])
@@ -288,6 +291,14 @@ export async function deliverChildLightweight(repo, child, { fn = 'multiply', te
   if (r.status !== 0) throw new Error('verify-drafts failed: ' + r.out.slice(-1500))
   r = cli(cwd, ['flow', 'approve', '--change', child, '--user-confirmed'])
   if (r.status !== 0) throw new Error('flow approve failed: ' + r.out.slice(-300))
+}
+
+/** 子包走 flow 轻量路径交付：flow start 收编骨架 → 补 Design Record/FR → approve → 改码提交 → flow done（归档子步签发轮次）。 */
+export async function deliverChildLightweight(repo, child, { fn = 'multiply', testFile = 'test/multiply.test.mjs', expr = 'a * b', expected = 6, fr = { title: 'multiply 导出', then: '必须返回乘积', testName: 'multiply 返回乘积' }, autoThicken = false, logDir, afterAutoThicken = null } = {}) {
+  const { cwd, specBase } = repo
+  const cd = join(specBase, 'changes', child)
+  prepareChildLightweightSpec(repo, child, { fn, testFile, fr })
+  let r = null
   if (autoThicken) {
     // 真实自动升厚：先提交失败测试 → flow done 实测失败 → CLI 自动升厚（tier thick + upgrade_reason）
     writeChildCode(repo, { fn, testFile, expr, expected, testName: fr.testName, change: child, failFirst: true })

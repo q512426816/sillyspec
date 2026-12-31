@@ -2568,3 +2568,190 @@ created_at: 2026-10-15T01:21:44.811Z
   confirmed_at: null
   source_change: 2026-12-28-unify-change-naming
   status: active
+
+## FR-skills-docs-1418uw4i local.yaml tdd 三态配置的读取与缺省
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-01
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-strategy-slimming:flow:测试绑定FR-01
+  tests: test/tdd-policy.test.mjs「readTddMode 三态读取与 fail-soft 回落 auto」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-strategy-slimming
+  status: active
+
+## FR-skills-docs-44i2ir1d 三档语义边界
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-02
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-strategy-slimming:flow:测试绑定FR-02
+  tests: test/tdd-policy.test.mjs「renderTddPolicyLine 三档策略文案」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-strategy-slimming
+  status: active
+
+## FR-skills-docs-2dtwwgyf auto 模式风险分档判定
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-03
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+## FR-skills-docs-53gu55vb 测试策略单一来源与默认零新增
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-04
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+## FR-skills-docs-65123qk1 FR 验证方式（替代测试绑定）
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-05
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-strategy-slimming:flow:测试绑定FR-05
+  tests: test/flow-verify-methods.test.mjs「验证方式七类解析 + 统一行覆盖低风险 FR」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-strategy-slimming
+  status: active
+
+## FR-skills-docs-2fv5stae 校验轻量化与历史兼容
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-06
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-strategy-slimming:flow:测试绑定FR-06
+  tests: test/flow-verify-methods.test.mjs「旧测试绑定兼容 + 不适用等价 + 空槽拒收」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-strategy-slimming
+  status: active
+
+## FR-skills-docs-4z3qfnh2 传播链彻底统一
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-07
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+## FR-skills-docs-48yv01nf 修复 tdd-scope-guidance 失效断言
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-08
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-strategy-slimming:flow:测试绑定FR-08
+  tests: test/tdd-scope-guidance.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-strategy-slimming
+  status: active
+
+## FR-skills-docs-1u5aeg7f 存量测试治理清单
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-09
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+## FR-skills-docs-0kpk3wjb 本次改造自身的最小充分验证
+变更：2026-12-31-test-strategy-slimming
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-strategy-slimming/requirements.md#FR-10
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+
+## FR-skills-docs-3ect8bha off/auto/strict 三档经 outputStep、dispatch 双后端、flow 横幅最终渲染的完整提示词只含当前档位的测试先行规则，静态模板仅保留各档通用的风险判断/测试必要性/复用优先/质量要求
+变更：2026-12-31-test-policy-consistency-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-policy-consistency-fixes/requirements.md#FR-01
+最近确认：56c389ad8ffb5ee343d81ed8441f8d79fbb8715d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-policy-consistency-fixes:flow:测试绑定FR-01
+  tests: test/tdd-policy.test.mjs「三档完整渲染：outputStep execute 步 + dispatch 双后端 + flow start 横幅，只含当前档位规则、无静态冲突措辞」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-policy-consistency-fixes
+  status: active
+
+## FR-skills-docs-1cp3c1xs 统一：自动化测试 与 复用 FR-NN 的测试锚传播进 test-trace；引用不存在的 FR、变更级缺失、循环引用在校验门拒收
+变更：2026-12-31-test-policy-consistency-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-policy-consistency-fixes/requirements.md#FR-02
+最近确认：56c389ad8ffb5ee343d81ed8441f8d79fbb8715d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-policy-consistency-fixes:flow:测试绑定FR-02
+  tests: test/flow-verify-methods.test.mjs「统一行/复用引用传播 + 引用缺失/变更级缺失/循环引用拒收」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-policy-consistency-fixes
+  status: active
+
+## FR-skills-docs-1palghu4 init --refresh-instructions 后 .codex/.opencode/.zcode skills 与 .claude/skills 源口径一致且手改受保护
+变更：2026-12-31-test-policy-consistency-fixes
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-31-test-policy-consistency-fixes/requirements.md#FR-03
+最近确认：56c389ad8ffb5ee343d81ed8441f8d79fbb8715d
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-31-test-policy-consistency-fixes:flow:测试绑定FR-03
+  tests: test/tdd-policy.test.mjs「skills 源与在场副本口径守卫」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-31-test-policy-consistency-fixes
+  status: active

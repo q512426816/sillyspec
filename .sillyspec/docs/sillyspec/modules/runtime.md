@@ -166,3 +166,9 @@ runCommand 有独立于 `resolvePlatformSpecDir` 的平台参数恢复链（`com
 - 提升 `promoteSessionClaims`（**CLI 调用点未接线——如实留档**：函数与锁/绑定/账本语义已由 T11/T27/T36/T40 验证，但 `src/` 内无调用方，生产链路跨会话提升不会触发；新会话续跑时旧会话未提交 claims 判 ambiguous，保守不扩大认领；提升时机（每次变更写入命令 / 仅 task tick / flow done）待单独立项裁决）：按 claimId 跨进程锁（`state/claim-locks/<sha256>.lock`，O_EXCL，>10min 残留视为死锁清理）→ bindings 全局锁内读写 `state/claim-bindings.json` 权威绑定（已绑定他变更跳过；损坏 `bindings-unreadable` 不按空账本）→ 变更账本锁内 `state/claims-<change>.jsonl` 修复（仅尾行损坏，备份后截断，temp+rename 原子替换；中间损坏拒绝追加）+ 追加（条目含 `preHash/postHash` 以延续新会话可信链；末行缺换行先补）+ 补写核验；仅 verified 且 claim.change===当前 change（path ∈ 声明面）或 change 为空且 path 唯一声明者可提升。
 
 **状态家族登记**（`src/runtime-paths.js`）：`STATE_FAMILIES` 新增 `ownership-`、`claims-`、`write-claims-`、`cli-claims-`、`session-pin-`；`RUNTIME_STATE_SINGLETONS` 新增 `claim-bindings.json`——归档后由 `pruneArchivedChangeRuntime` 回收。文件清单与读写方见 `docs/sillyspec/file-lifecycle.md`「变更归属运行态文件」。锁点 test/write-claims-hook.test.mjs（40 例：真实 Pre/Post 钩子进程、tool_use_id 隔离、T26 写后态污染不认领、T34 既有 exit 2 保护、T28 字节验证、T40 两进程竞争同一 claimId、账本损坏/缺换行/并发追加）。
+
+
+## MASTER 状态三面同源（2026-12-30-master-status-consistency）
+
+- `src/run/next.js`：`childStageLabel` 按 phase 出文案（PHASE_LABELS 单源；unknown 带 phaseReason）；父包摘要计数按 `PHASE_BUCKETS`→`PHASE_SUMMARY_GROUPS` 分桶（「已交付 N · 进行中 N · 未启动 N · 不可核验 N」，不再把未交付计数标注「未启动」）；`childActionCommand` 改为消费 `childPhaseAction` 单源；未启动 dir_missing 形态 problems 整体豁免 + 推荐主控协调 `master start-child <child>`（nextCommand=null），不再推荐对不存在目录 run brainstorm；unknown 推荐 null + 核验提示；plan_completed 推荐 run execute（不重新 brainstorm）。
+- `src/run/prompt.js`：REVIEW_TIER 注入块同步替换 `{REVIEW_HOST_GUIDANCE}`（仅模板含槽时；异常降级为缺省同步文案）。

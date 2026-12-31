@@ -128,7 +128,7 @@ export const LOCAL_YAML_SCHEMA = {
       note: '可选段——缺省（未写整段/auto）跟随平台能力自动探测：端点在场自动启用、未部署缓存 1h 内跳过（部署后自动启用，零配置；2026-10-15-platform-vector-search）。off=显式逃生阀强制关，on=强制开跳过探测。能力缓存落 .runtime/vector-capability.json（gitignored）；提示触点：knowledge search hint 键、flow 注入零命中行（auto 未就绪时信息性提示）。',
       keys: [
         { path: 'knowledge.vector_search', type: 'string', optional: true, status: 'live', readers: ['vectorSwitchFromLocalYaml (src/knowledge-vector.js)'], desc: '【2026-10-15-vector-capability-autodetect 终态】平台向量语义召回开关——缺省（未写键/auto）跟随平台能力自动探测：端点在场自动启用、未部署缓存 1h 内跳过（部署后自动启用，零配置）；off=显式逃生阀强制关、on=强制开跳过探测。env SILLYSPEC_KNOWLEDGE_VECTOR=on|auto/off 同语义强制。四层检索第二层：路由 tag 零命中后平台向量召回（语料=knowledge/decisions 条目，词面不相交条目可语义召回）。', example: 'off' },
-        { path: 'knowledge.mint_scheme', type: 'enum', values: ['numeric', 'hash'], optional: true, status: 'live', readers: ['readMintScheme (src/decision-distill.js) → mintFor / nextIdForDomain'], desc: '【2026-12-14-sillyspec-c1-c3-knowledge D-008】知识库全局号发号方案——numeric（缺省）=全域扫描 max+1 数字尾（现状，多机离线会撞号）；hash=base36(sha256(变更名,kind,局部号)) 前 8 位确定性哈希尾（多机永不撞号，读侧双形态常开）。新写入开启权归总纲 P4：平台侧 P3 未落地前平台检索不认哈希号（新条目在平台 knowledge_search 隐身），config-validate 对 hash 值给 warn。', example: 'numeric' },
+        { path: 'knowledge.mint_scheme', type: 'enum', values: ['numeric', 'hash'], optional: true, status: 'live', readers: ['readMintScheme (src/decision-distill.js) → mintFor / nextIdForDomain'], desc: '【2026-12-29-default-mint-scheme-hash 翻缺省；原 D-008】知识库全局号发号方案——hash（缺省）=base36(sha256(变更名,kind,局部号)) 前 8 位确定性哈希尾（多机永不撞号，读侧双形态常开）；numeric（显式回退）=全域扫描 max+1 数字尾（现状，多机离线会撞号）。前置：平台侧 P3 双读（2026-12-21 已归档）支持哈希号；显式写 numeric 保持旧行为。', example: 'hash' },
       ],
     },
     {
@@ -260,6 +260,7 @@ export const LOCAL_YAML_SCHEMA = {
         // 各 reader 内联正则、schema 发现面缺失；校验器按注册面跟随）
         { path: 'turbo', type: 'enum', values: ['docs-auto'], optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-10-23-turbo-docs-auto】纯文档面常设极速授权档：docs-auto=CLI 按提交∪脏面自动判纯文档（代码分类器同源）降档 turbo（实测/评审/UI 探针跳过，授权源留痕）；不写=关（--turbo 旗标档不受影响，agent 仍不可自启）。', example: 'docs-auto' },
         { path: 'routing', type: 'enum', values: ['auto', 'manual'], optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-12-25-intelligent-change-routing】智能选道授权开关：auto（缺省）= 授权 Agent 在满足条件时自动选 Micro（记 flow-state.routing 依据与授权来源；auto 不写 user-instruction，仍须 flow approve 单击确认）；manual = 关闭自动选道，回退仅用户显式授权（--micro 无 --authorized 时告警不阻断）。缺省/坏值 fail-soft 按 auto。', example: 'auto' },
+        { path: 'tdd', type: 'enum', values: ['auto', 'off', 'strict'], optional: true, status: 'live', readers: ['readTddMode (src/tdd-policy.js)'], desc: '【2026-12-31-test-strategy-slimming】项目级 TDD 档位：auto（缺省）= 仅实际高风险行为强制测试先行、普通按需、低风险默认不新增自动化测试；off = 不强制测试先行、按需写测试；strict = 保留严格测试先行策略。三档均不关闭既有回归测试与收口实测门（收口实测门/G3 升档不动）。缺省/坏值 fail-soft 按 auto。', example: 'auto' },
         { path: 'review_inline_wait', type: 'integer', optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-10-23-review-inline-dispatch】薄道评审平台单调用通道等待预算秒数（1-600，钳 300s 帽）：>0 时 flow done 评审缺席分支经 SillyHub 派发 readOnly worker 有界轮询回收、同调用登记（missing→PASS 往返消灭）；任何失败回退任务书面零损失；不写/坏值=关。', example: '180' },
         { path: 'dirty_gate_ignore', type: 'string', optional: true, status: 'live', readers: ['readDirtyGateIgnore (src/flow-parity.js)'], desc: '【2026-10-23-dirty-gate-ignore】dirty 冻结缺口门的已知残渣前缀忽略清单（单行逗号分隔、posix 前缀匹配，module_gate_ignore 同款）：命中面从缺口剔除并每轮 ℹ️ 留痕；三态 fail-soft 未配置=现状。', example: 'quicklog, test/.sillyspec' },
         { path: 'module_gate_ignore', type: 'string', optional: true, status: 'live', readers: ['readFlowConfig (src/flow.js)'], desc: '【2026-10-12-thin-module-gate-and-feed】模块图未登记目录软门的固定忽略清单（单行逗号、目录前缀、posix）——合法未登记面（根级脚本/配置等）免登记签收。', example: 'scripts, .github' },
@@ -514,7 +515,7 @@ commands:
 # 启用，零配置）。仅显式逃生阀时才需要写：
 # knowledge:
 #   vector_search: off   # 强制关（on=强制开跳过探测）
-#   mint_scheme: numeric # 知识库全局号发号方案 numeric（缺省，现状数字尾）| hash（确定性哈希尾，多机不撞号；P3 双读落地前平台检索隐身）
+#   mint_scheme: hash    # 知识库全局号发号方案 hash（缺省，确定性哈希尾，多机不撞号）| numeric（显式回退，全域 max+1 数字尾，多机离线会撞号）
 
 # ── SillyHub MCP 客户端凭据（派发到 worker 用）──
 # agent 手填，或 sillyspec platform connect 在 mcp 段缺失时同源自动填。
@@ -545,6 +546,7 @@ dispatch:
 # ── 收口调优（根级键，缺省零配置即用——注释态=缺省已最优，确要调优再解注释）──
 # turbo: docs-auto   # 纯文档面自动极速档（实测/评审/UI 探针跳过，授权源留痕）；不写=关
 # routing: auto   # 智能选道授权：auto=缺省开启（Agent 可自动选 Micro 并留痕）；manual=关闭回退仅用户显式授权
+# tdd: auto   # 项目级 TDD 档位：auto=缺省（仅高风险强制先行、低风险默认零新增）| off=不强制测试先行 | strict=严格测试先行
 # review_inline_wait: 180   # 评审平台单调用等待秒（1-600，需 SillyHub）；不写=评审任务书面模式
 # dirty_gate_ignore: quicklog, test/.sillyspec   # dirty 门已知残渣前缀（单行逗号、posix 前缀）
 # module_gate_ignore: scripts   # 模块图软门固定忽略目录（单行逗号、前缀匹配）

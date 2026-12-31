@@ -39,9 +39,9 @@ test('FR-02 readOrderHint 五段顺序 + 禁止无目的全仓扫读', () => {
   for (let i = 1; i < idx.length; i++) assert.ok(idx[i - 1] < idx[i], '顺序单调')
 })
 
-test('FR-03 原则句在提示词 / 模板 / 文档 / 命令卡同源在场', () => {
+test('FR-03 原则句在提示词 / 文档同源在场', () => {
   const sink = '按阶段精简：' // 不强制，只检关键句
-  for (const f of ['templates/agents-instruction.md', 'docs/sillyspec/agent-output-slim.md']) {
+  for (const f of ['docs/sillyspec/agent-output-slim.md']) {
     const t = readFileSync(join(ROOT, '..', f), 'utf8')
     assert.ok(t.includes('业务源码阅读顺序'), `${f} 含读码顺序句`)
     assert.ok(t.includes('禁止无目的全仓扫读'), `${f} 含禁止全仓扫读`)

@@ -30,6 +30,7 @@ import jsYaml from 'js-yaml'
 import { writeAtomicSync } from '../fs-atomic.js'
 import { stageRegistry } from '../stages/index.js'
 import { resolvePromptIncludes, resolveRuntimeRoot, safeGit, parsePorcelainPath, WAIT_MARKER_RE, QUICK_SID_RE, triggerStepStartSync, resolveProjectName } from './shared.js'
+import { readTddMode, renderTddPolicyLine } from '../tdd-policy.js'
 
 /**
  * step-guide 旧指纹清理（2026-10-06-verify-docs-prefill task-05）：guide 文件名 =
@@ -124,12 +125,14 @@ import { withFileLock } from '../quicklog.js'
 /** ceremony 档位序（与 ceremony-tier.js CEREMONY_TIERS 同序；此处仅作消费侧排序/枚举校验，不 reimport） */
 const CEREMONY_TIER_ORDER = ['S0', 'S1', 'S2', 'S3']
 
-/** 档位→仪式菜单（消费侧映射，design「档位→仪式菜单」契约：引擎只定价不映射） */
+/** 档位→仪式菜单（消费侧映射，design「档位→仪式菜单」契约：引擎只定价不映射）。
+ *  按需独立评审（2026-12-30-review-on-demand-simplification）：S2/S3 默认为风险提示档
+ *  （不强制独立评审），仅显式设 local.yaml ceremony.force_tier 为 S2/S3 时才要求独立评审。 */
 const CEREMONY_TIER_MENUS = [
   ['S0', 'CLI 清单核验（stage-review-checklist 机械项逐条核对，零 token 发散）'],
   ['S1', 'CLI 清单核验 + 定向探针抽查（机械项全查 + 高风险交叉点定向源码探针，无需独立子代理）'],
-  ['S2', '独立评审×1（独立审查子代理单轮 + review.json）'],
-  ['S3', '两轮独立评审 + Grill 深查（两轮独立子代理交叉 + review.json）'],
+  ['S2', '风险提示档：按需独立评审默认不强制（当前 agent 自检）；如需独立评审×1（独立审查子代理单轮 + review.json），设 local.yaml ceremony.force_tier: S2'],
+  ['S3', '风险提示档：按需独立评审默认不强制（当前 agent 自检）；如需两轮独立评审 + Grill 深查（两轮独立子代理交叉 + review.json），设 local.yaml ceremony.force_tier: S3'],
 ]
 
 /**
@@ -1429,6 +1432,17 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
     substitute(/\{LOCAL_COMMANDS\}/g, localBlock)
   }
 
+  // ①t {TDD_POLICY}（2026-12-31-test-strategy-slimming）：项目级 tdd 档位统一策略行。
+  // 各入口（testcase-design 单一来源/flow 提示词等）用同一占位符，替换为当前档位的一句策略；
+  // fail-soft：读不到/坏值回落 auto（与 readTddMode 同口径）。
+  if (promptText.includes('{TDD_POLICY}')) {
+    let tddMode = 'auto'
+    try {
+      tddMode = readTddMode(resolvePromptSpecBase(platformOpts, cwd))
+    } catch { /* fail-soft → auto */ }
+    substitute(/\{TDD_POLICY\}/g, renderTddPolicyLine(tddMode))
+  }
+
   // ①b {QUICK_CONTEXT_DIGEST}（刀①，2026-09-08）：quick step1 的项目/约定上下文 CLI 代读注入
   // ——替代 agent cat projects/*.yaml 与 CONVENTIONS.md 两轮文件读取（quick 是最高频路径）。
   // fail-soft 同三件套；无 quick 占位符自然零输出。
@@ -1701,15 +1715,14 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
   }
 
   // Stage Review Tier：brainstorm/plan/execute 阶段注入审查分级占位符
-  // （scanProfile 只在 scan 生效、change-risk-profile 只管 apply/verify，都不约束这些阶段的审查方式，
-  //  故按 ceremony_tier 风险定价分级——2026-09-18-ceremony-risk-pricing task-05 起 plan_level 降级为
-  //  编排标签不再驱动仪式档：S0/S1 → self 轻仪，S2 → independent×1，S3 → independent 多轮；
+  // （按需独立评审，2026-12-30-review-on-demand-simplification：默认 tier=self 不强制独立评审；
+  //  仅显式要求（local.yaml ceremony.force_tier S2/S3 或 MASTER 子包）时 tier=independent；
   //  {REVIEW_TIER} 注入值 = tier 值 + 追加 ceremony 档位菜单块（renderCeremonyTierInjection），
   //  {REVIEW_TIER_REASON} 注入机制不动（reason 已含 ceremony 档与 blast 来源，task-02 契约））
   if (['brainstorm', 'plan', 'execute'].includes(stageName) && promptText.includes('{REVIEW_TIER}')) {
     try {
-      const { classifyReviewTier } = await import('../review-tier.js')
-      const { generateStageReviewRunId, renderReviewJsonContract, stageReviewMarkerPath, readReviewChannelPriority, getLatestStageReviewRunId, collectSameStagePriorReview, renderPriorRoundFindingsMd } = await import('../stage-review.js')
+      const { classifyReviewTier, resolveIndependentReviewExplicit } = await import('../review-tier.js')
+      const { generateStageReviewRunId, renderReviewJsonContract, stageReviewMarkerPath, readReviewChannelPriority, getLatestStageReviewRunId, collectSameStagePriorReview, renderPriorRoundFindingsMd, renderReviewHostGuidance } = await import('../stage-review.js')
       const tierSpecBase = resolvePromptSpecBase(platformOpts, cwd)
       const tierChangeDir = changeName ? join(tierSpecBase, 'changes', changeName) : null
       const designPath = tierChangeDir ? join(tierChangeDir, 'design.md') : null
@@ -1721,7 +1734,8 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
           if (fmLine) planLevel = fmLine.split(':')[1].trim()
         }
       }
-      const tier = classifyReviewTier({ planLevel, designPath })
+      const explicitReview = resolveIndependentReviewExplicit({ cwd, changeDir: tierChangeDir })
+      const tier = classifyReviewTier({ planLevel, designPath, explicitIndependent: explicitReview.required })
       // ceremony 档位菜单（第三消费面，task-05）：classifyReviewTier 双字段的 ceremonyTier 驱动
       // 仪式档渲染；force_tier 逃生阀只升不降（升向强制 S2/S3 时注入 tier 值随调 independent，
       // 与下方契约渲染/前序事实注入同用 effective 值，防 prompt 与注入块自相矛盾）
@@ -1818,6 +1832,8 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       substituteRaw('{REVIEW_JSON_CONTRACT}', reviewContractMd)
       substituteRaw('{PRIOR_REVIEW_FACTS}', priorFactsMd)
       substituteRaw('{REVIEW_MATERIALS}', reviewMaterialsMd) // 三阶段材料包槽（CLI 组装注入，Gap 1 收口——此前恒空串靠主代理手组，机械保证断一半；主代理点名半边由模板补位指引接手）
+      // 宿主能力四支分流（D-009@v2）：仅模板含槽时注入（brainstorm 评审步）——受管/无信号→同步等待；能力声明/宿主自识别→后台
+      if (promptText.includes('{REVIEW_HOST_GUIDANCE}')) substituteRaw('{REVIEW_HOST_GUIDANCE}', renderReviewHostGuidance(process.env))
     } catch (e) {
       // 降级 self，避免 prompt 残留占位符（降级值同样收编进 dynSegments——附录如实呈现降级态）
       substituteRaw('{REVIEW_TIER}', 'self')
@@ -1826,6 +1842,7 @@ async function outputStepImpl(stageName, stepIndex, steps, cwd, changeName, dbPr
       substituteRaw('{REVIEW_JSON_CONTRACT}', '(review 契约注入失败,按 schemaVersion=1 + reviewType + verdicts∈pass/fail/cannot_verify + reviewedFiles + docHash=主文档 sha256 产出)')
       substituteRaw('{PRIOR_REVIEW_FACTS}', '')
       substituteRaw('{REVIEW_MATERIALS}', '') // 降级分支同步 join（plan 审查提示：防占位符字面量残留）
+      if (promptText.includes('{REVIEW_HOST_GUIDANCE}')) substituteRaw('{REVIEW_HOST_GUIDANCE}', '### 宿主能力判定：降级 → **缺省同步等待**（fail-safe）\n独立评审 MUST 同步等待回传（禁止 run_in_background）。')
     }
   }
 

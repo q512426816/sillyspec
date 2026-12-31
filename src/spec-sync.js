@@ -72,16 +72,20 @@ const PUSH_MIN_BYTES_PER_SEC = 32 * 1024;
 const PUSH_SPLIT_MAX_DEPTH = 4;
 
 /**
- * 单块推送超时（FR-01）：env 显式值优先（向后兼容），否则按块字节自适应。
+ * 单块推送超时（FR-01）：按块字节自适应；env 显式值只作「下限」——返回
+ * `max(env, 自适应值)`，不得把预算压到按块字节算出的自适应值之下
+ * （2026-12-29 实证：持久 env=90000 把 35MB 块约 1108s 的自适应预算压成 90s，
+ * 巨型单 op 块永远推不完；见 2026-12-29-spec-sync-scope-and-adaptive-timeout）。
  * 无参调用 = 纯基线（等同旧 30s 缺省语义，仓内既有调用/测试零回归）。
  */
 export function resolvePushTimeoutMs(chunkBytes = 0) {
-  const raw = Number(process.env.SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS);
-  if (Number.isFinite(raw) && raw >= 1000) return Math.floor(raw);
   const transferMs = chunkBytes > 0
     ? Math.ceil((chunkBytes / PUSH_MIN_BYTES_PER_SEC) * 1000)
     : 0;
-  return Math.max(PUSH_TIMEOUT_DEFAULT_MS, PUSH_TIMEOUT_BASE_MS + transferMs);
+  const adaptive = Math.max(PUSH_TIMEOUT_DEFAULT_MS, PUSH_TIMEOUT_BASE_MS + transferMs);
+  const raw = Number(process.env.SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS);
+  if (Number.isFinite(raw) && raw >= 1000) return Math.max(Math.floor(raw), adaptive);
+  return adaptive;
 }
 
 function resolveChunkOps() {
@@ -928,6 +932,30 @@ function attributeChangeLabel(paths) {
 }
 
 /**
+ * changeName 范围判定（2026-12-29-spec-sync-scope-and-adaptive-timeout FR-02）：
+ * 带 --change 的 spec 树同步只保留该变更自有目录（`changes/<名>/...` 与
+ * `changes/archive/<名>/...`）以及非 `changes/` 顶层共享路径（knowledge/docs/
+ * quicklog/…）；其它变更目录的 ops 丢弃——否则一个变更的同步会被其它变更的
+ * 超大 change.patch 拖死（2026-12-29 生产实证：一个 27MB 归档 patch 卡死全树 73 ops）。
+ * changeName=null（platform sync 无 --change 全树入口）不做范围过滤。
+ */
+function isChangeScopedPath(relPath, changeName) {
+  if (!changeName) return true;
+  const segs = String(relPath).replace(/\\/g, '/').split('/');
+  if (segs[0] !== 'changes') return true; // 非 changes 共享路径保留
+  if (segs[1] === 'archive') return segs[2] === changeName;
+  return segs[1] === changeName;
+}
+
+/** 单条 op 是否在变更范围内：path 或 new_path 任一落入范围即保留（覆盖归档移动 rename）。 */
+function isOpInChangeScope(op, changeName) {
+  if (!changeName) return true;
+  if (isChangeScopedPath(op.path, changeName)) return true;
+  if (op.new_path && isChangeScopedPath(op.new_path, changeName)) return true;
+  return false;
+}
+
+/**
  * spec 树增量同步（以服务器清单为锚做全树 diff → POST ops）。
  *
  * 返回契约（2026-10-17-archive-half-state-location-stuck-active）：`ok` 字段表达
@@ -1078,6 +1106,16 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
       );
     }
     ops = filtered.ops;
+  }
+
+  // changeName 范围过滤（2026-12-29-spec-sync-scope-and-adaptive-timeout FR-02）：
+  // 带变更名的同步只推该变更自有目录 + 非 changes 共享路径；全树入口（changeName=null）不滤。
+  if (changeName) {
+    const beforeScope = ops.length;
+    ops = ops.filter((op) => isOpInChangeScope(op, changeName));
+    if (ops.length !== beforeScope) {
+      debugLog(`[spec-sync] change 范围过滤: ${beforeScope} → ${ops.length} ops（只保该变更目录与非 changes 共享路径）: ${logLabel}`);
+    }
   }
 
   if (ops.length === 0) {

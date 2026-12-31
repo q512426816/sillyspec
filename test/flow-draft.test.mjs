@@ -179,7 +179,7 @@ test('⑩ 测试绑定三件（v2 纯文本行）：起草带行/行位门/绑�
   draftAll({ changeDir, change: 'c1', input: INPUT_WITH_CRITERIA, runtimeRoot })
   const reqs = readFileSync(join(changeDir, 'requirements.md'), 'utf8')
   assert.equal((reqs.match(/^FR-\d{2}: （待填/gm) || []).length, 2, '两条 criteria→两行待填绑定')
-  assert.match(reqs, /## 测试绑定/, '绑定节标题在场')
+  assert.match(reqs, /## 验证方式/, '验证方式节标题在场（2026-12-31 改名；旧 测试绑定 兼容）')
 
   // 行位门（v2）：待填 → 2 行被点名；路径+不适用 → 放行
   let v = verifyRequirementBindings({ changeDir })

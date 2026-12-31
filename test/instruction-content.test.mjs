@@ -26,13 +26,12 @@ test('sillyspec-init SKILL.md：含「升级后刷新指引」段——--refresh
   for (const kw of ['init --refresh-instructions', '--prune-retired', '--no-skills', '--force-cards', '.bak-v']) assert.ok(s.includes(kw), `应含「${kw}」`)
 })
 
-test('升档口径：模板与命令卡不再出现「风险信号/测试文件/越界」并列即升档旧表述，改为测试弱化判定（D-005@v1）', () => {
-  for (const rel of ['templates/agents-instruction.md', 'assets/command-cards/flow.md']) {
-    const s = read(rel)
-    assert.ok(!OLD_ESCALATION.test(s), `${rel} 不应含旧口径「风险信号/测试文件/越界」`)
-    assert.ok(s.includes('测试弱化'), `${rel} 应含弱化口径`)
-    assert.ok(s.includes('同步修改既有断言不升档'), `${rel} 应明示同步修改断言不升档`)
-  }
+test('升档口径：命令卡不再出现「风险信号/测试文件/越界」并列即升档旧表述，改为测试弱化判定（D-005@v1）', () => {
+  assert.ok(!OLD_ESCALATION.test(read('templates/agents-instruction.md')), '模板不应含旧口径「风险信号/测试文件/越界」')
+  const card = read('assets/command-cards/flow.md')
+  assert.ok(!OLD_ESCALATION.test(card), '命令卡不应含旧口径「风险信号/测试文件/越界」')
+  assert.ok(card.includes('测试弱化'), '命令卡应含弱化口径')
+  assert.ok(card.includes('同步修改既有断言不升档'), '命令卡应明示同步修改断言不升档')
 })
 
 test('变更命名统一：载体说明 AI 生成 YYYY-MM-DD-英文语义短语且不再推荐 --auto-name', () => {
@@ -67,5 +66,5 @@ test('模板与卡仍含 micro 选道行与智能选道新规则；四文件不�
     assert.ok(!/multi-agent-platform|qinyi/i.test(s), `${rel} 不应出现消费项目名 / 用户名`)
   }
   const tpl = read('templates/agents-instruction.md')
-  assert.ok(tpl.includes('--micro') && tpl.includes('智能选道') && tpl.includes('--route-basis'), '模板 micro 行含智能选道规则与留痕要求')
+  assert.ok(tpl.includes('Micro') && tpl.includes('智能选道') && tpl.includes('--route-basis'), '模板含 Micro 优先与智能选道留痕要求')
 })

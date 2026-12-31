@@ -48,9 +48,16 @@ test('② 消费点接线钉（gates.js 源码；Task Review 层退役后收窄�
 })
 
 test('③ 生成侧三处指引钉', () => {
+  // 2026-12-31-fix-p0-15-legacy-red-tests：P0-15 将三处豁免句模板化为
+  // {{include: review-unsupervised-exempt}}——断言对齐现行形态：三阶段各含 include 位，
+  // 被引模板本体含声明文件名与不自审语义（字面或 include 任一形态均视为在场，检查目的不变）。
+  const tpl = readFileSync(join(ROOT, 'templates/prompts/review-unsupervised-exempt.md'), 'utf8')
+  assert.ok(tpl.includes('review-unsupervised.md'), '豁免模板含声明文件名')
+  assert.ok(tpl.includes('不做自审表演') || tpl.includes('不自审表演'), '豁免模板语义明确（不自审）')
   for (const f of ['src/stages/brainstorm.js', 'src/stages/plan.js', 'src/stages/execute.js']) {
     const t = readFileSync(join(ROOT, f), 'utf8')
-    assert.ok(t.includes('review-unsupervised.md'), `${f} 豁免句含声明文件名`)
-    assert.ok(t.includes('不做自审表演'), `${f} 豁免语义明确（不自审）`)
+    const hasInclude = t.includes('{{include: review-unsupervised-exempt}}')
+    assert.ok(hasInclude || t.includes('review-unsupervised.md'), `${f} 豁免声明句在场（include 模板或字面）`)
+    assert.ok(hasInclude || t.includes('不做自审表演') || t.includes('不自审表演'), `${f} 豁免语义明确（不自审；include 模板或字面）`)
   }
 })

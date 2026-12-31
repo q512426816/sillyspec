@@ -95,7 +95,7 @@ export function renderLocalInstruction(contract) {
 
   const modeLine = readOnly
     ? '5. **只读模式（readOnly=true）**：本子代理只读 / 审查 / 写 review.json，**不改源码**'
-    : '5. **写模式（readOnly=false）**：按蓝图实现源码（TDD：先读后写 → 写测试 → 写实现，按层适用——纯逻辑严格先行、行为契约断用户所见、样式/纯配置不写，判据见「测试用例设计」）'
+    : '5. **写模式（readOnly=false）**：按蓝图实现源码（先读后写；{TDD_POLICY}判据见「测试用例设计」）'
 
   return `### 派发后端：Local（本机 Agent tool）— 默认与降级路径
 
@@ -135,7 +135,7 @@ ${branchLine}
 在子代理 prompt 里写明：
 1. 任务目标（brief）：${briefLine}
 2. 蓝图文件路径（让子代理按需读取详情，不要内联整份蓝图污染上下文）
-3. 编码铁律：先读后写、TDD、不编造方法、只做蓝图里写的事、遵守边界处理规则、不超出 allowedPaths
+3. 编码铁律：先读后写、遵守当前 TDD 档位的测试策略（见下方「测试用例设计」）、不编造方法、只做蓝图里写的事、遵守边界处理规则、不超出 allowedPaths
 4. 如存在模块文档（\`{SPEC_ROOT}/docs/*/modules/\`），按需读取涉及模块的 <module>.md 参考接口约定与数据流（读主仓路径，不读 worktree 副本）
 5. 任务含测试代码时，把下方「测试用例设计」整段复制进子代理 prompt，要求子代理按此设计测试用例
 

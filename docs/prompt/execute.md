@@ -1,7 +1,7 @@
 # execute（波次执行）阶段提示词
 
 > **源文件**：`src/stages/execute.js`
-> **阶段定位**：子代理并行 + 强制 TDD + 两阶段审查
+> **阶段定位**：子代理并行 + 按 TDD 档位的测试策略 + 两阶段审查
 > **类型**：主流程阶段
 > **全局角色 persona**：高级工程师（先读规范再写代码，严格遵循 CONVENTIONS.md 和 plan.md；按 plan 搬砖，发现 plan 不合理就停下来反馈）
 > **全局护栏 _globalGuardrails**：无（仅有 CLI 统一铁律，见 [README](./README.md)）
@@ -199,11 +199,11 @@ worktree 路径 + 分支名 + 模式
 
 **主代理直写（execution_mode: main）——你直接实现，不派子代理。**
 
-逐任务闭环（串行，完成一个再下一个）：读 task 卡（路径见下方任务摘要）→ 在 worktree 内实现（TDD 按层适用：纯逻辑先写测试再实现，行为契约断言用户可见行为，样式/纯配置不写——判据见「测试用例设计」）→ 跑该 task 卡 verify 命令 → **本 task 的全部文件编辑攒到 task 完成时合并为一次提交**（不要每改一个文件就 wt-commit——合并提交省协议轮次，消息一次带全 task token）→ `sillyspec wt-commit --change <change-name> -- <task-files>` 逐任务提交 → 手动勾选 tasks.md 对应 checkbox（完成=实现+测试绿+wt-commit 即勾，2026-09-26 Task Review 退役起勾选回归 agent 手动，同 thin 工作单元语义）→ 下一任务。
+逐任务闭环（串行，完成一个再下一个）：读 task 卡（路径见下方任务摘要）→ 在 worktree 内实现（先读后写；{TDD_POLICY}判据见「测试用例设计」）→ 跑该 task 卡 verify 命令 → **本 task 的全部文件编辑攒到 task 完成时合并为一次提交**（不要每改一个文件就 wt-commit——合并提交省协议轮次，消息一次带全 task token）→ `sillyspec wt-commit --change <change-name> -- <task-files>` 逐任务提交 → 手动勾选 tasks.md 对应 checkbox（完成=实现+测试绿+wt-commit 即勾，2026-09-26 Task Review 退役起勾选回归 agent 手动，同 thin 工作单元语义）→ 下一任务。
 
 worktree 隔离 / 写入守卫（allowed_paths）/ 收口门禁（archive 前置）全部保留——只换执行宿主，不换任何防线。
 
-**评审派发保留（2026-09-23 R9 教训）**：直写只免「实现」的子代理派发——Stage Review（tier=independent）仍须派独立子代理执行（harness 有 Agent/Task 类工具必派：小上下文干重读活，省主会话 token 且保审查实效，R8 基线实证审查抓过真缺口）；确实无派发工具的环境按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）。
+**评审派发保留（2026-09-23 R9 教训）**：直写只免「实现」的子代理派发——Stage Review（tier=independent，仅用户显式要求独立评审时）仍须派独立子代理执行（harness 有 Agent/Task 类工具必派：小上下文干重读活，省主会话 token 且保审查实效，R8 基线实证审查抓过真缺口）；确实无派发工具的环境按上方评审豁免处理（写 review-unsupervised.md 声明，不自审表演）。
 
 
 ### 工作目录（主代理直写）
@@ -225,7 +225,7 @@ worktree 隔离 / 写入守卫（allowed_paths）/ 收口门禁（archive 前置
 task-01: 默认任务 1 (TBD) → task-01.md
 
 实现要点：
-1. 编码铁律：先读后写、TDD、不编造方法、只做蓝图里写的事、遵守边界处理规则、不超出 allowed_paths
+1. 编码铁律：先读后写、遵守当前 TDD 档位的测试策略（见下方「测试用例设计」）、不编造方法、只做蓝图里写的事、遵守边界处理规则、不超出 allowed_paths
 2. 如存在模块文档（{SPEC_ROOT}/docs/*/modules/），按需读取涉及模块的 <module>.md 参考接口约定和数据流——读主仓路径（CLI 已替换为绝对路径），不要读 worktree 副本
 3. 任务含测试代码时，按下方「测试用例设计」整节设计测试用例
 4. **增量落盘与中断接手指引**：每完成一个可见产出（代码/测试/文档），立即写盘并执行一次最小验证（如语法检查、单跑相关测试）。工作过程中如被 429/API 配额/会话中断，应在最终回复里输出「已完成清单」（含文件路径、测试命令、当前卡点），不要只输出结论——续跑时依据磁盘产物和该清单判断哪些已完成，避免重做已落盘的工作
@@ -364,9 +364,9 @@ Wave 3 的 prompt 结构与 Step 5（Wave 1）**完全相同**，由同一个 `b
 
 ### 执行方式（CLI 按变更规模判定，占位符由 run.js 注入）
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
-- tier=self：当前 agent 汇总执行（对照 design.md 逐项检查 + 偏差说明）
+- tier=self（默认按需独立评审）：当前 agent 汇总执行（对照 design.md 逐项检查 + 偏差说明）；S2/S3 风险档按需默认仅出非阻断提示，不强制独立评审
 {{include: review-unsupervised-exempt}}
-- tier=independent：必须用 Agent tool 启动一个独立的 QA 子代理（独立上下文，不共享实现者的分析），子代理对照 design.md 逐项检查实现一致性并输出 review.json。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值；reviewedFiles 除主文档 design.md 外可追加 git diff 涉及的源码文件）:
+- tier=independent（仅用户显式要求：local.yaml ceremony.force_tier 为 S2/S3，或 MASTER 子包）：必须用 Agent tool 启动一个独立的 QA 子代理（独立上下文，不共享实现者的分析），子代理对照 design.md 逐项检查实现一致性并输出 review.json。review.json 产物契约（CLI Stage Review Gate 将硬校验，schema + 完整示例 + docHash 算法如下，照抄改值；reviewedFiles 除主文档 design.md 外可追加 git diff 涉及的源码文件）:
 {PRIOR_REVIEW_FACTS}
 {REVIEW_JSON_CONTRACT}
   该 acceptance review 同时覆盖"代码审查"视角（风格/bug/安全/冗余），后续代码审查步骤仅需轻量复审。
@@ -376,7 +376,7 @@ tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
   2. design.md 整体对照（最终实现拼起来是否仍符合设计意图，而非仅各 task 局部合规）
   3. 组装行为（全量测试/构建/启动通过——单 task 测试全绿 ≠ 组装正确）
   **交付边界对账（变更目录在场 `delivery-proposal.json` / `delivery-boundary.json` 时必查，2026-12-14-delivery-boundary-review / FR-04）**：实际交付是否覆盖提案全部 items（split-child 子包归属正确、无静默缩减）；执行期提案若发生承诺级变动，核对是否经 CLI 复评专属确认（`reassessment` 不得停在 `pending_review`）；`handoff=pending_c_apply` 只能写成「待 C 应用」，不得写成已生效。
-  **反例测试核对**（R5 接线，2026-09-26 起随 Task Review 退役自 task 级评审铁律移驻本层）：本次变更新增守卫/门控/校验分支时，核对配套反例测试——「守卫不该生效的场景确实不生效」断言（如：特性关闭时零写盘/无 spec 根零目录创建）。坑实证（R5 batch2 W1）：写盘分支守卫写成死赋值，三轮污染实证才修对——有反例一轮抓死。
+  **反例测试核对**（R5 接线，2026-09-26 起随 Task Review 退役自 task 级评审铁律移驻本层）：本次变更新增守卫/门控/校验分支且配有测试时，核对配套反例断言——「守卫不该生效的场景确实不生效」（如：特性关闭时零写盘/无 spec 根零目录创建）。坑实证（R5 batch2 W1）：写盘分支守卫写成死赋值，三轮污染实证才修对——有反例一轮抓死。
   **变异造红自证**（mattpocock diagnosing-bugs Phase 5 同款纪律）：通过临时改代码/fixture 强制造红验证测试灵敏度时，必须 diff 干净副本确认变异真实生效后再信该红——变异未落盘/未生效时红来自别处，属假灵敏度，一轮骗过。
 
   **产物唯一化（省重复消耗）**：本步逐项对照结论**只落盘一份**——直接写进 review.json 的 `checklist` 数组（item=设计要点/FR/决策，note=实现状态 ✅/⚠️/❌ + 偏差说明 + commit 锚点），reviewerNotes 写汇总。**不要**另写独立的 design-check.md 长文（同一份 design×diff 二次消费；2026-08-22 实测该重复一遍 ≈8 分钟全量重读）。
@@ -408,7 +408,7 @@ review.json 已落盘（checklist=逐项核验表）+ checklist 摘要与偏差�
 **提示词原文**
 
 ````markdown
-运行所有测试，验证代码质量。
+运行受本次改动影响的测试面，验证代码质量。
 
 ### 执行方式
 本步骤由当前 agent 执行，不需要启动独立子代理。
@@ -416,7 +416,7 @@ review.json 已落盘（checklist=逐项核验表）+ checklist 摘要与偏差�
 ### 操作
 1. 构建命令（CLI 自 local.yaml 注入，勿再读文件；未配置时按注入说明跑 local detect）：
 {LOCAL_COMMANDS}
-2. 运行测试套件（单元测试、集成测试）
+2. 运行受本次改动影响的测试面（本变更测试文件 + 直接受影响既有面；全量归 CI 与门禁；验证手段按 requirements 验证方式——自动化测试 / 命令验证 / 行为实测 / 人工验收）
 3. 运行 lint 检查 **+ 格式化**：凡变更涉及的源码，既跑 lint check 也跑 formatter（如 `ruff format` / `prettier --write` / `black`），不要只跑 check——只 check 不 format 会把格式问题留到 commit 时被 pre-commit hook 拦截
 4. 如果有测试失败 → 分析原因，标注是代码问题还是测试本身的问题
 5. 汇总测试结果

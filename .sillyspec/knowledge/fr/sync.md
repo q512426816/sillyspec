@@ -1555,3 +1555,60 @@ created_at: 2026-09-22T09:42:59.537Z
   confirmed_at: null
   source_change: 2026-12-10-archive-dir-tombstone-fallback
   status: active
+
+## FR-sync-1gszp451 单块推送超时对巨型单 op 自适应生效：显式环境变量 SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS 不得把超时压到低于按块字节算出的自适应值（取二者较大值）
+变更：2026-12-29-spec-sync-scope-and-adaptive-timeout
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-29-spec-sync-scope-and-adaptive-timeout/requirements.md#FR-01
+最近确认：602285830c13ddb6c9ffa20dfe05dc0cc79c87c5
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-29-spec-sync-scope-and-adaptive-timeout:flow:测试绑定FR-01
+  tests: test/sync-push-adaptive-timeout.test.mjs「env 显式配置不得把超大块自适应超时压低」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-29-spec-sync-scope-and-adaptive-timeout
+  status: active
+
+## FR-sync-2n1bf2ca platform sync 带 --change 的 spec 树同步只推该变更自己的目录（changes 下的活动与归档目录）以及非 changes 共享路径，不再携带其它变更目录的 ops
+变更：2026-12-29-spec-sync-scope-and-adaptive-timeout
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-29-spec-sync-scope-and-adaptive-timeout/requirements.md#FR-02
+最近确认：602285830c13ddb6c9ffa20dfe05dc0cc79c87c5
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-29-spec-sync-scope-and-adaptive-timeout:flow:测试绑定FR-02
+  tests: test/spec-sync-change-scope.test.mjs「changeName 范围过滤只保留该变更目录与非 changes 共享路径」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-29-spec-sync-scope-and-adaptive-timeout
+  status: active
+
+## FR-sync-0khzymr1 新增单元测试覆盖上述两项行为，相关既有同步测试全绿
+变更：2026-12-29-spec-sync-scope-and-adaptive-timeout
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-29-spec-sync-scope-and-adaptive-timeout/requirements.md#FR-03
+最近确认：602285830c13ddb6c9ffa20dfe05dc0cc79c87c5
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-29-spec-sync-scope-and-adaptive-timeout:flow:测试绑定FR-03
+  tests: test/spec-sync-change-scope.test.mjs「changeName=null 全树不滤」 | test/sync-push-adaptive-timeout.test.mjs「既有自适应超时与二分降级回归全绿」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-29-spec-sync-scope-and-adaptive-timeout
+  status: active

@@ -3457,11 +3457,13 @@ superseded_by：FR-cli-entry-102
 
 ## FR-runtime-204 统一 MASTER 状态评估，next 与 handoff 推荐一致且区分推荐/允许/前提/主控协调
 变更：2026-12-28-master-lifecycle-recovery
-状态：active
+状态：superseded
+superseded_by：FR-stages-4l76y9hs
+取代链：FR-runtime-204 ← FR-stages-4l76y9hs（2026-12-30-master-status-consistency 承接）
 摘要：（无场景名）
 依据决策：D-001@v1
 全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-01
-最近确认：acc211bc
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
 
 ## FR-runtime-205 handoff 启动块按目标 shell 可直接执行并保留所有权保护
 变更：2026-12-28-master-lifecycle-recovery
@@ -3510,3 +3512,79 @@ superseded_by：FR-cli-entry-102
 依据决策：D-007@v1
 全文：.sillyspec/changes/archive/2026-12-28-master-lifecycle-recovery/requirements.md#FR-07
 最近确认：acc211bc
+
+## FR-runtime-10t33zi1 specifier 以 .js/.jsx/.mjs/.cjs 结尾时优先尝试对应 TS 扩展名候选（.js→.ts/.tsx/.mts/.cts/.d.ts，.jsx→.tsx），再回退字面候选；无扩展名候选补 /index.ts /index.tsx
+变更：2026-12-30-verify-input-ts-js-specifier
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-verify-input-ts-js-specifier/requirements.md#FR-01
+最近确认：42fecefb1883b2164307490e730423c2474aaf04
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-verify-input-ts-js-specifier:flow:测试绑定FR-01
+  tests: test/verify-input-isolation.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-verify-input-ts-js-specifier
+  status: active
+
+## FR-runtime-0hchzwly TS NodeNext 夹具（src/a.ts import ./b.js，b.ts 存在）依赖闭包解析成功不归 D
+变更：2026-12-30-verify-input-ts-js-specifier
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-verify-input-ts-js-specifier/requirements.md#FR-02
+最近确认：42fecefb1883b2164307490e730423c2474aaf04
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-verify-input-ts-js-specifier:flow:测试绑定FR-02
+  tests: test/verify-input-isolation.test.mjs
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-verify-input-ts-js-specifier
+  status: active
+
+## FR-runtime-5o5mb219 真实 .js 文件混存时字面候选仍可解析
+变更：2026-12-30-verify-input-ts-js-specifier
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-verify-input-ts-js-specifier/requirements.md#FR-03
+最近确认：42fecefb1883b2164307490e730423c2474aaf04
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-verify-input-ts-js-specifier:flow:测试绑定FR-03
+  tests: test/verify-input-isolation.test.mjs「own 文件本地依赖闭包：TS .js specifier 字面 .js 文件存在时回退字面候选（.jsx→.tsx 同测）」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-verify-input-ts-js-specifier
+  status: active
+
+## FR-runtime-1vrbhj7q 既有 verify-input isolation / time-closure 测试全绿
+变更：2026-12-30-verify-input-ts-js-specifier
+状态：active
+摘要：（无场景名）
+全文：.sillyspec/changes/archive/2026-12-30-verify-input-ts-js-specifier/requirements.md#FR-04
+最近确认：42fecefb1883b2164307490e730423c2474aaf04
+
+测试绑定：
+<!-- test-bindings: 机器字段（sillyspec tests 管理），勿手改 -->
+- row: 2026-12-30-verify-input-ts-js-specifier:flow:测试绑定FR-04
+  tests: test/verify-input-isolation.test.mjs「全部用例」 | test/verify-input-time-closure.test.mjs「全部用例」
+  reason: spec
+  state: candidate
+  discovery: machine
+  confirmed_by: null
+  confirmed_at: null
+  source_change: 2026-12-30-verify-input-ts-js-specifier
+  status: active

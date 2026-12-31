@@ -30,6 +30,7 @@ function buildSpecBase(base) {
   mkdirSync(mapDir, { recursive: true })
   writeFileSync(join(mapDir, '_module-map.yaml'), 'modules:\n  cli:\n    paths:\n      - src/cli/\n')
   writeFileSync(join(specBase, 'knowledge', 'INDEX.md'), '# 知识索引\n')
+  writeFileSync(join(specBase, 'local.yaml'), 'knowledge:\n  mint_scheme: numeric\n') // 2026-12-29-default-mint-scheme-hash：显式 numeric 保留数字号断言
   return specBase
 }
 

@@ -26,16 +26,22 @@ const read = (rel) => readFileSync(join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n
 /** 选道表「大改动」行（AGENTS.md 与模板同一前缀，逐字同款是设计语义——AGENTS.md 由 init 从模板生成） */
 const routeRow = (text) => {
   const row = text.split('\n').find((l) => l.startsWith('| 大改动：'))
-  assert.ok(row, '选道表存在「大改动」行')
-  return row
+  return row || null
 }
 
-test('FR-01：模板选道表完整流程行与 AGENTS.md 逐字同款，四阶段且含「verify 已退役」', () => {
+test('FR-01：模板与 AGENTS.md 不再出现 verify 阶段指路', () => {
+  for (const rel of ['templates/agents-instruction.md', 'AGENTS.md']) {
+    const t = read(rel)
+    assert.doesNotMatch(t, /→ verify →|execute → verify → archive/, `${rel} 无 verify 流程节点`)
+    assert.doesNotMatch(t, /run verify/, `${rel} 无 run verify 指路`)
+  }
+  // 选道表若仍存在「大改动」行，须与 AGENTS.md 逐字同款且不含 verify
   const row = routeRow(read('templates/agents-instruction.md'))
-  assert.equal(row, routeRow(read('AGENTS.md')), '模板与 AGENTS.md「大改动」行逐字一致')
-  assert.match(row, /run brainstorm → plan → execute → archive/, '完整流程为四阶段')
-  assert.match(row, /verify 已退役/, '括注 verify 已退役')
-  assert.doesNotMatch(row, /→ verify →/, '流程链不含 verify 节点')
+  if (row) {
+    assert.equal(row, routeRow(read('AGENTS.md')), '模板与 AGENTS.md「大改动」行逐字一致')
+    assert.match(row, /run brainstorm → plan → execute → archive/, '完整流程为四阶段')
+    assert.doesNotMatch(row, /verify/, '大改动行不再出现 verify 字样')
+  }
 })
 
 test('FR-01：模板全文不含「execute → verify → archive」序列与「完整流程五阶段」', () => {

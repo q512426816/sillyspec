@@ -1906,3 +1906,151 @@ supersedes：D-005@v1
 最近确认：926b38bf
 理由：采用方案 A「循环内每提交处理前比对 parent^{tree}===tip^{tree}，命中则剩余提交整体空映射跳过」。硬约束：C1 树等价时 sync-main 必须成功（ok=true、conflicts=[]、分支 CAS 推进到 onto，无 force/drop/reset）；C2 覆盖重放前与重放中两个位置；C3 逐提交留痕（reason tree_equivalent）且旧字段兼容（空映射→replayEmpty→assess 继承）；C4 树不等价场景四信号与真冲突 fail-closed 原样；C5 mergedThrough 锚/CAS/noop 既有语义不变。方案 A 逐条全 ✓（C1：idx=0 命中→parent=onto→尾部 CAS；C2：循环内检查天然覆盖两位置；C3：D-003@v1 字段形态；C4：树不等价不进短路分支，既有路径逐项不变；C5：D-002@v1 ref/锚沿既有尾部逻辑）。自检：合格方案穷尽后仅 1 个（淘汰项见 D-005@v1/D-006@v1）；方案 A 与淘汰项在「检查位置/检查时机」取舍轴上位置实质不同；核心思路+落点+成本+失败模式齐备。成本：src/master-branch-ops.js 一处循环内检查（约 15 行）+ 测试 + 文档。失败模式：rev-parse ^{tree} 异常/空值 → 不短路（fail-closed 走既有路径）。
 退役判据：不适用（方案选择记录）。
+
+## D-core-engine-152@v1 跨仓子包「真实 specBase」定位与读面切换——inspectChild 对跨仓子包改读子仓 specBase
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-001@v1
+锚点：src/master-status.js:347
+最近确认：92a8b64e
+理由：由 `childRepos[childId]` 中非 `main` 仓 key 判「跨仓」；仓根 = `repoRoots[repoKey]`；**真实 specBase = `<repoRoot>/.sillyspec`**。`inspectChild` 对跨仓子包把「变更面」读源切到该真实 specBase：activeDir/archivedDir/flowState/tasks/progress(`readProgressFacts(childSpecBase, dir)`)/QA(`resolveCurrentExecuteQa(childSpecBase, dir)`)/evidenceRefs(`relPosix(childSpecBase, abs)`)。**父 specBase 仍保留**：`master-ownership.json` 的读取（归属凭据/轮次权威）+ `verifyChildOwnershipIdentity`（对父 active 清单核验）+ parent 关系。通路：buildMasterSnapshot 把 `{repoRoots, childRepos}` 经 inspectMaster ctx 传入 inspectChildren→inspectChild（缺失时回落旧行为，见 D-003@v1）。不新增外部依赖、不改账本。
+退役判据：若未来跨仓子包统一改在父 specBase 走全流程（子仓仅作 worktree），本归集读源可退役。
+
+## D-core-engine-153@v1 跨仓子包「交付正式信号」——父 ownership 无终态 + 子仓真实 specBase 归档证据齐备即判 delivered
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-002@v1
+锚点：src/master-status.js:407
+最近确认：92a8b64e
+理由：① **roundState/deliveryRoundId 的权威仍是父 specBase 子包目录的 `master-ownership.json`**（`issueChildDeliveryRound` 语义不变：既有签发点是子仓 flow done 归档子步（src/flow.js:5612）与 run execute --done（src/run/gates.js:1787），两者都要求 changeDir 有 master-ownership.json——跨仓子包真实 changeDir 在子仓、无此文件，故历史 T0–T4 从未签发（roundState=pending）。**本变更不改写父 ownership 文件**，也不新增签发命令；「跨仓签轮入口」作为平台侧配合项写入验收报告契约（平台侧可经 master 动作/编排发起，CLI 侧签发语义保持 `issueChildDeliveryRound` 不变）。② **跨仓子包 delivered 判据（本变更新增，与既有 lightweight/full 证据判据同源、均基于子仓真实 specBase）**：`crossRepo && identity.ok && 父 roundState ∉ {cancelled, invalidated} && 子仓证据齐备`——lightweight（子仓 flow-state 子步全 done + archived + close-receipt + change-patch）或 full（execute completed + QA pass）；满足则 `delivered: true` 且快照 lifecycle 判 `delivered`。roundState/deliveryRoundId 字段仍原样透出（pending/null 不改写）。③ **integrated[]**：写**父 `master-branch.json` 对应 `repo=<跨仓 repo>` 的分支条目**（既有 `upsertIntegratedRecord` 字段形态 `{childId, deliveryRoundId, repo, commit, at}`，src/worktree-target-apply.js:192-217）——跨仓子包交付落地仓即该 repo 的集成分支；无签发轮次时不伪造 integrated 记录（当前不写）。④ 依赖语义不变：`dependency_unmet` 只看 `fromChild.delivered`（src/master-status.js:761），本变更不触碰 `dependencyAppliesToStage` 与 phase 门禁（brainstorm/execute 阶段规则原样）。
+退役判据：若平台侧补齐跨仓子包父签轮次入口并完成历史补签，crossRepo 归档证据即 delivered 的分支可收窄为「roundState=delivered 单一判据」。
+
+## D-core-engine-154@v1 fail-closed 诊断与历史账本兼容
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-003@v1
+锚点：src/master-status.js:355
+最近确认：92a8b64e
+理由：① 无 `childRepos` 上下文或其不含该 childId（旧调用方、历史账本缺 master-repos.json）→ 完全回退既有行为（只读父 specBase），零变化。② 跨仓但子仓仓根未注册/路径不存在/子仓 specBase 目录缺失 → **fail-closed 不伪报**：不按子仓读证据也不把父骨架当真实进度报「骨架未启动」？—— 折中：保留既有 blockers 计算但追加明确诊断 `cross_repo_specbase_unavailable:<repo>:<path>`，且不产生 delivered=true；inspectChild 结果附 `crossRepo: { repo, specBase, available: false }`。③ 正常可用时附 `crossRepo: { repo, specBase, available: true }`。④ 非跨仓子包零行为变化（同函数同分支原样）。⑤ `inspectMaster` 的其它调用方（gates/next）无 repoRoots/childRepos 时同样回退旧行为，不因缺 ctx 崩。
+退役判据：不适用（兼容性约定随跨仓子包形态存续）。
+
+## D-core-engine-155@v1 方案选定——inspectChild 一侧切换「有效 specBase」单一读源（方案 A）
+状态：implemented
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-004@v1
+锚点：src/master-status.js:347
+最近确认：92a8b64e
+理由：选定方案 A：`inspectChild` 内解析一次「有效 specBase」（跨仓→子仓 `.sillyspec`，否则父 specBase），后续所有变更面读取统一走该有效 specBase；父 ownership/identity 仍读父 specBase。硬约束 C1 子仓归档后父快照识别 delivered；C2 子仓进行中识别 in_progress 与 stage（progress 来自子仓 DB）；C3 路径缺失明确诊断不伪报；C4 历史账本/非跨仓零变化；C5 不扩大依赖语义/不改平台。方案 A 全 ✓。失败模式：跨仓判定不中（childRepos 缺失）→ 回退旧行为（不崩）；子仓元数据损坏 → 沿用既有 flowState/qa 读取的容错（null）。
+退役判据：不适用（方案选择记录）。
+
+## D-core-engine-03hz015g@v1 广义树等价——判定从「parent 树精确相等」扩为「tip 树 ∈ onto 可达历史树集合 ∪ {parent 树}」
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-001@v1
+锚点：src/master-branch-ops.js:480
+最近确认：e0b7bbfa
+理由：把树等价判定集合扩为「onto 可达历史中某提交的树」+「当前 parent 树」：循环前一次 `git log --format=%T <onto>` 扫 ≤tip 树是否在历史树集合（可通过 `git log --format=%H %T <onto>` 同时得匹配 commit 供 evidence）；命中则在首次迭代（idx=0）即触发与 r13 同一短路：commits.slice(idx) 整体 tree_equivalent 空映射跳过 + 尾部既有 CAS update-ref 推进分支到 onto。**精确 tree-id 相等**（不是相似度启发式）；仅命中历史时在 skippedEquivalent 条目加 `evidence: { matchedCommit }`（可选字段，failed closed，旧消费者忽略即可）。
+退役判据：若重放模型不再按 tree 等价短路判定（如改为三方合并归约），本判定可随 r13 一起退役。
+
+## D-core-engine-2ljfend0@v1 复用 r13 字段/交互语义，不新增 reason
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-002@v1
+锚点：src/master-branch-ops.js:485
+最近确认：e0b7bbfa
+理由：复用 r13：reason 仍 `tree_equivalent`（skippedEquivalent[] 与 replayReport[] 同 r13）；仅 history 命中（tip 树 !== parent 树）时给 skippedEquivalent 条目加 evidence `{ matchedCommit }`（可选）；ref 移动/锚/CAS/尾部三态完全沿用既有（全部跳过时 parent===onto，末尾 CAS update-ref 线性推进到 onto，无 force）；旧字段（skipped/replayed/mapping/noop/fastForward/behindMain/diverged/conflicts）形态与口径不变；CLI 文本无需改（既有 skippedEquivalent=N 与 tree_equivalent 说明照旧）。
+退役判据：不适用（字段契约随 r13 契约族存续）。
+
+## D-core-engine-1nbml1mi@v1 方案选定——历史树精确匹配（方案 A，唯一满足硬约束且不误跳）
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-004@v1
+锚点：src/master-branch-ops.js:480
+最近确认：e0b7bbfa
+理由：选方案 A「tip 树 ∈ onto 可达历史树集合（精确 tree oid 相等）」：现场即 tree(926b38bf)==tree(6cbbb627)，该 commit 是 main 祖先 → 判定成立且精确无可争议。硬约束：C1 main 前进后 sync-main 须再次成功（ok:true、skippedEquivalent 全 tree_equivalent、tip→onto、无 force）；C2 不误跳真冲突（仅精确 tree oid）；C3 既有 r13/r12 行为与旧字段零变化；C4 无 schema/账本变化。方案 A 全 ✓；方案 B、C 见 D-005@v1、D-006@v1。
+退役判据：不适用（方案选择记录）。
+
+## D-core-engine-1fzjm4wd@v1 执行期裁决——历史树匹配由「循环前预检」改为「冲突路径 r12 四信号之后兜底」（且要求 replayed.length===0）
+状态：implemented
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-007@v1
+锚点：src/master-branch-ops.js:521
+最近确认：e0b7bbfa
+理由：改放冲突路径 classifyConflictEquivalence（r12 四信号）判不出之后、且 replayed.length === 0（此前无 applied 提交、parent 仍为 onto）时：命中即对 commits.slice(idx) 整体 tree_equivalent 空映射跳过（附 evidence.matchedCommit）并 break。理由：预检会抢先命中 r12 既有 fixture（main 历史含同树提交）→ 把 patch_id_match/contained_in_default_branch 的 reason 改为 tree_equivalent，致 r12 4 用例失败（不可改既有测试放水）；兜底位置保留 r12 分类覆盖率与语义，且真实现场（main 前进后）仍命中（639003b4 empty_diff、8881e9e9 contained 之后 d3282358 冲突→兜底→剩余 4 条 tree_equivalent）。
+退役判据：若将来统一 reason 语义并接受改 r12 断言，可重议预检位置。
+
+## D-runtime-1uqsjpnm@v1 七项外部核查独立复现结论与归因
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-001@v1
+锚点：src/run/next.js:386
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「我的判断（2026-12-30 正常权限环境只读复现，样本=平台仓 2026-12-28-multimachine-reliability-managed r2）：①next 摘要『8 个未启动』但明细有 T4 轻量进行中——复现，真实实现缺陷（src/run/next.js:386 `total=requiredUndelivered.length` 文案写『未启动』，未交付≠未启动）；②master status 将 brainstorm in-progress 的 P2/T1/T2/T3 标 skeleton——复现，真实实现缺陷（src/master-status.js:605 isChildBrainstormIncomplete 把 brainstorm 非 completed 一律判骨架，lifecycle 判定复用准入门判据）；③P1/T0 已归档——复现，行为正确（lifecycle=archived delivered=true）；④P3/T5 未启动——复现，行为正确但 T5 附加 identity_conflict:dir_missing 噪声（未启动子包无目录是常态非冲突，src/master-status.js:294）；⑤ready 含已启动 T4——复现，语义表达缺陷（ready 真实语义=child-start 准入允许，src/master-cli.js:542，被误读为『应新开会话』）；⑥readyForExecute=[] 与设计并行不冲突——复现，行为正确（execute 准入+codeAvailable 合取，设计阶段自然不满足）；⑦EPERM/进度库访问失败——正常权限环境全部命令成功，归因外部执行环境限制，但工具对读取失败 catch→null→skeleton（src/master-status.js:69 readProgressFacts 四种 null 不分）会把环境限制放大成错误『骨架』结论，缺 unknown 态是真实实现缺陷。跨仓读取（r14 归集）工作正常，progress 字段正确来自归属仓。」
+故障面：复现样本为活的 MASTER（用户 12-30 冻结设计续跑），若用户后续推进子包，行号与状态可能漂移——设计以机制定性为准，不以样本瞬时值为准。
+
+## D-core-engine-1eowdcvm@v1 「skeleton」双语义矛盾是状态误判的结构性根因
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-002@v1
+锚点：src/master-status.js:605
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「我的判断：『skeleton』一词承载两种语义——契约语义（2026-12-28-master-lifecycle-recovery 生命周期契约表：child-start 事件使子包 skeleton→in_progress，即 skeleton=未派发）与判据语义（isChildBrainstormIncomplete=brainstorm 未 completed，用于准入门拦骨架进 plan/execute/archive）。准入门复用判据语义是安全正确的；但 lifecycle 展示也用同一判据，把『已派发正在做 brainstorm』拉回 skeleton，与契约表矛盾，并与 next 明细（childStageLabel 同样不分 pending/in-progress，src/run/next.js:179）、next 摘要计数（requiredUndelivered 标『未启动』）叠加成多套口径。」
+故障面：拆分语义时若误动准入门判据，会削弱骨架门禁（禁止削弱清单）——门禁与展示必须走不同消费路径。
+
+## D-core-engine-1uyg5h16@v1 方案选定：判定下沉单源 + phase 正交字段（方案 A）
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-004@v1
+锚点：src/master-status.js:605
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户选定方案 A：在 src/master-status.js 新增互斥 10 态 phase 判定（skeleton_pending/brainstorming/planning/plan_completed/executing/flow_in_progress/delivered/archived/cancelled/unknown），输入=既有 inspectChild 事实，readProgressFacts 拆分读取失败原因；lifecycle 既有 7 态枚举与值不变（平台消费契约零破坏），phase 为 additive 新字段；门禁判据（isChildBrainstormIncomplete 准入消费）原样不动，仅展示语义拆分；next 摘要计数按 phase 分桶、明细文案按 phase 出、handoff 自动同源。」
+故障面：phase 与 lifecycle 双枚举并存，消费方需理解两轴关系（lifecycle=交付/生命周期轴，phase=流程阶段轴）——接口文档必须写明映射表。
+退役判据：若未来平台消费面全部切换到 phase 且 lifecycle 无消费者，可评估合并单字段（需单独变更证明）。
+
+## D-core-engine-3u0ozm1p@v1 落选：直接扩展 lifecycle 枚举拆 skeleton（方案 B）
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-005@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案 B：把 lifecycle 从 7 态扩到 10+ 态（skeleton 拆 not_started/brainstorming/planning/plan_completed/executing，加 unknown）。
+否决理由：破坏既有 JSON 契约（C1）——平台仓 master-card-state-truth/patrol 等既有消费按 lifecycle 值走分支，拆枚举属破坏性变更需两仓同步改造；且 lifecycle 混「交付轴」与「阶段轴」，互斥枚举会压扁「已取消但曾 plan 完成」类组合事实。
+复潮条件：平台消费面完成 lifecycle→phase 全量切换且 lifecycle 无剩余消费者后，可评估合并单字段。
+
+## D-core-engine-65sltx7a@v1 落选：仅修文案与计数（方案 C）
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-006@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案 C：不动 JSON 结构，只改 next.js 计数文案、childStageLabel 文案、master status 文本行。
+否决理由：违反 C2/C3——JSON 里 progress=null 无法区分「未注册/库缺失/读取失败」，机器接口拿不到 unknown 态，信息不可用仍会被平台消费方解释为骨架。
+复潮条件：不适用（结构性不满足红线，无复潮价值）。
+
+## D-core-engine-07r8e3e7@v1 ready 保留原义 + 新增 dispatchable/resumable 分列
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-007@v1
+锚点：src/master-cli.js:542
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「用户选定：ready 含义不变（child-start 准入允许），新增 dispatchable（未启动且准入允许，可派发）与 resumable（已有流程应续跑）两个 ID 数组；文本渲染分列『可派发 / 可续跑』。零契约破坏。」
+故障面：dispatchable 判定依赖 phase=skeleton_pending——若 phase 误判则分列失真，与 phase 判定共担故障面。
+
+## D-core-engine-1mhpmskq@v1 落选：直接改 ready 语义
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-008@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案：ready 改为只含「未启动且准入允许」的子包，已启动的移入新字段。
+否决理由：破坏性变更——平台现有按 ready 派发的逻辑行为静默改变，需两仓同步改造并回归，违反 C1 兼容优先。
+复潮条件：平台派发消费面显式声明切换到 dispatchable 且 ready 无剩余派发消费者后可评估。
+
+## D-core-engine-09hi7exm@v1 2026-12-30-task-tick-fast-path——task tick 新勾一格的 `ticked` 分支当前同步串三件重活：① `createCheckpoint` 全套临时索引操作（read-tree + a
+状态：implemented
+变更：2026-12-30-task-tick-fast-path
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-30-task-tick-fast-path/design.md
+文件：docs/sillyspec/file-lifecycle.md, src/change-ownership.js, src/checkpoint.js, src/task-tick.js, test/task-tick-fast-path.test.mjs, test/task-tick.test.mjs
+最近确认：b715185a78d1e203c5cc820a042e41c68ef5e82e
+理由：task tick 新勾一格的 `ticked` 分支当前同步串三件重活：① `createCheckpoint` 全套临时索引操作（read-tree + add + write-tree + commit-tree，大仓秒级）；② `resolveChangeOwnership` 全量归属解析（逐文件 `git blame --line-porcelain` + 多轮批量 git，平台仓实测 39.8s / 本仓 15.5s）——而它只为「候选交付面提示」这一个 advisory 教学面服务；③ `triggerSync` 每 tick spawn 一次后台 node 子进程。勾选本该是毫秒级动作（P0-12 实测 5 格 3-4 分钟）。 方案：三条快路径 + 一条观测，全部 fail-open、不触碰权威门。 1. **ownership 快路径（大头，40s → ~0.3s）**：tick 不再调 `resolveChangeOwnership`，改为读落盘 ownership 缓存（`readOwnershipCache`，`.runtime/state/ownership-<change>.json`，此前只有写入方无读取方）+ 轻量新鲜度校验（纯函数 `ownershipSnapshotFresh`）：`rev-parse HEAD` 与快照 `head` 一致、且 `git status --porcelain -uall`（本就要跑的一次读数）解析出的路径集合与快照 `working` 文件集合一致 → 复用快照做候选面过滤并标注「ownership 快照复用」；不一致/缺失/legacyFallback → 回退现网旧口径（未过滤 + 「含他侧文件请删」）并提示原因。权威门（flow done / preflight 的即时 `resolveChangeOwnership`）零改动——R-03「判定以即时计算为准」不被削弱，tick 候选面本就是「候选仍需核对后抄」的 advisory。 2. **checkpoint 内容指纹短路**：`createCheckpoint` 在 read-tree 前先算工作区内容指纹（HEAD + `diff --name-only -z HEAD` ∪ `ls-files --others --exclude-standard -z` 的路径集，存在文件一次 `hash-object --stdin-paths` 批量取 blob sha，拼成清单文本——路径集是快照路径集的超集，超集指纹相同 ⇒ 快照树必然相同 ⇒ 短路无损）；指纹与上次成功存档后落盘的指纹一致 → 直接返回 `{kind:'noop', deduped:true}`，跳过全套索引操作。指纹文件放 gitDir（`sillyspec-cp-fp-<change>`，与 ref 同生命周期，`deleteCheckpointRef` 时一并清理）。指纹不用哈希摘要——blob sha 本身是内容哈希，清单全文即指纹，守住 checkpoint.js「仅 fs/path/仓内模块」零依赖测试钉。 3. **sync 时间窗去抖**：triggerSync 前查 `.runtime/state/tick-sync-debounce-<change>.json` 时间戳，窗内（缺省 60s，`SILLYSPEC_TICK_SYNC_DEBOUNCE_MS` 覆盖、0 关闭）跳过并提示「已合并，由下条命令 / flow done / watcher 收敛」；窗内跳过不写新戳。bg-sync 既有单飞锁 + rerunQueued 合并语义不变。 4. **计时观测**：tick 尾部往 `<runtimeRoot>/temp/task-tick-trace.jsonl`（temp/ 可删产物，与 flow-done-trace 同族）append 一行 `{ts, change, task, wallMs, phases:{checkpoint,ownership,sync,hint}, checkpointKind, syncDebounced, ownershipSource}`；`SILLYSPEC_TICK_TRACE=off` 关闭，写失败静默。

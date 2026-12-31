@@ -1,20 +1,16 @@
 /**
- * flow-review.js — 轻量变更独立评审（2026-09-25-thin-review-slice）。
+ * flow-review.js — 轻量变更独立评审（2026-09-25-thin-review-slice；2026-12-30 按需化）。
  *
- * 定档哲学：危险证据累积制，体积/文件数出局（撞实验 F-02 实证——几行 ref 清零的小改是 P1，
- * 30 文件的改名无风险）。信号五路，任一命中即需评审；缺省要评审、豁免要多证并举：
- *   ① 高危交付语义词（一票升级，任何信号压不住——唯⑤声明通道 --no-review 显式豁免除外；
- *      实现即此优先序：--no-review 先判，fr-governance-sweep 头注释清偿）——at-least-once/
- *      exactly-once/不丢失/
- *      不重复/串台类承诺是 P1 高发区（R15-F-01 即承诺-实现落差）；
- *   ② 盲维四问实质作答——设计记录「边界与并发」槽有非「不适用」开头的作答=该维风险面存在
- *      （作答即信号：没有那个维度就不会写出实质内容；adopted 无槽设计退化为机制词全文扫描）；
- *   ③ 交付 diff 原语——冻结 patch 里的并发/冲突/游标/取消类原语（物证，不依赖自述）；
- *   ④ 决策密度——edit_ratio 超阈（amend 改写比例=真实取舍密度的机械代理）；
- *   ⑤ 声明通道——--review / --no-review 一票（上下文最全的人直接表态）。
+ * 定档哲学（按需独立评审，2026-12-30-review-on-demand-simplification）：独立评审是可选能力，
+ * 默认不要求——正常收口走确定性检查（实测门 / 验证证据一致性 / 交付归属对账 / risk-recheck）。
+ *   ① 显式声明通道（唯一要求入口）——`flow start --review`（flow-state review_force=true）
+ *      一票要求完整评审（L2）；`--no-review` 兼容保留（默认已豁免）。
+ *   ② 风险提示信号（非阻断，仅提示用户可按需要求独立评审，不再自动升级）：
+ *      高危交付语义词（承诺词）/ 盲维四问实质作答 / 不可逆面 / 交付 diff 原语 / 决策密度 /
+ *      交付边界结构载体（delivery-boundary.json / delivery-proposal.json）。
+ *   ③ 1/4 抽查采样已关闭（sampled 恒 false；sampleBucket 保留导出兼容，不再参与定档）。
  *
- * 豁免 ≠ 免责：全信号不命中而豁免的变更按 1/4 定额抽查采样（确定性哈希分桶），采样命中照评
- * 并进遥测——误豁免率可测量可校准（先例：review-dispatch shadow 影子期 N=10 转正判据）。
+ * 豁免 ≠ 免责：确定性检查（实测门/证据一致性/交付归属/risk-recheck）仍是收口硬门。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,7 +19,8 @@ import { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE } from './risk-
 import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } from './risk-triage.js'
 export { PRIMITIVE_RE, IRREVERSIBLE_PATH_RE, IRREVERSIBLE_DDL_RE } from './risk-signals.js'
 
-/** 高危交付语义承诺词（一票升级）。2026-09-25-platform-feedback-batch2 D 收敛：移除「幂等」
+/** 高危交付语义承诺词（按需评审风险提示信号——命中入 riskHints，不再自动要求评审）。
+ * 2026-09-25-platform-feedback-batch2 D 收敛：移除「幂等」
  * （实现手段非交付语义，由 diff 原语面覆盖）；保留的七个词均为面向用户的交付语义承诺。 */
 const PROMISE_RE = /at[- ]least[- ]once|exactly[- ]once|不丢失|不重复|不丢不重|不重不漏|串台/i
 
@@ -36,24 +33,25 @@ const MECHANISM_RE = /乱序|并发写|竞态|死锁|事务隔离|AbortSignal|�
  *  起子代理评审）。窄口径只认整声明开头：可选前缀 + 可选冒号 + 可选限定词 + 不适用|n/a；
  *  逐问编号形态（「1. 乱序：n/a。…」）不聚合——该形态常含逐维实质推理，升级是设计内行为。
  *  前缀声明语义与旧 /^不适用/ 同型（「不适用，但…」旧版本就按开头豁免），加宽词表不加新
- *  语义维度；漏报兜底：豁免面 1/4 抽查采样 + 承诺词/diff 原语/edit_ratio 三路独立信号。 */
+ *  语义维度；漏报兜底：承诺词/diff 原语/edit_ratio 三路风险提示信号（按需独立评审下仅非阻断提示，
+ *  不再自动要求评审）。 */
 const NA_ANSWER_RE = /^(?:盲维四问|边界并发四问|四问)?\s*[:：]?\s*(?:全部|均|皆|都|全)?\s*(?:不适用|n\/a\b)/i
 
 /** design 作答面否定语境消解（2026-10-05-review-promise-negation）：盲维第 4 问作答讨论
- * 作用域风险时，「无串台面」「不会串台」「杜绝串台」等否定短语按字面命中 PROMISE_RE 一票
- * 升级（实测：两行 console.log 的变更被定档高危起子代理评审）。「串台」是名词性风险词——
+ * 作用域风险时，「无串台面」「不会串台」「杜绝串台」等否定短语按字面命中 PROMISE_RE 触发
+ * 误报（实测：两行 console.log 的变更被定档高危起子代理评审）。「串台」是名词性风险词——
  * 承诺语态必有断言修饰（与「不丢失」类「不X」形态承诺词本质不同），否定前缀 + 短距内的
- * 「串台」先替换为占位符再扫；「解决串台」「仍有串台」等非否定语境保留一票升级。仅 design
+ * 「串台」先替换为占位符再扫；「解决串台」「仍有串台」等非否定语境保留命中。仅 design
  * 作答面应用——input/proposal/requirements 承载用户原话，承诺口径零放松。后缀否定
  * （「串台为零」）不覆盖：中文技术作答主流为前缀否定，为此加规则的复杂度不划算。
  * 整词「不串台」追加（2026-10-06-review-anchor-and-negation 实测：词表无裸「不」形态，
- * design 作答「前缀过滤不串台」字面命中一票升级）——只加三字整词不加裸「不」前缀：
- * 「不排除串台」「不排除有串台」是风险自认（保留升级），裸前缀会把它们误消解。 */
+ * design 作答「前缀过滤不串台」字面误报）——只加三字整词不加裸「不」前缀：
+ * 「不排除串台」「不排除有串台」是风险自认（保留命中），裸前缀会把它们误消解。 */
 const NEGATED_CROSSTALK_RE = /(?:不会|不存在|没有|无|零|防|杜绝|避免|不含|免)[^\n]{0,8}?串台|不串台/g
 
 /** 风险自认形态（评审 P2 修复）：「无法杜绝串台」「难免串台」「避免不了串台」否定的是
- * 「阻止」而非风险本身——语义=承认风险在场，必须保留一票升级。这类形态在场时整段保守
- * 不消解（宁可多评不可漏报）；「杜绝串台」等安全声明无引导词不受影响。 */
+ * 「阻止」而非风险本身——语义=承认风险在场，必须保留命中。这类形态在场时整段保守
+ * 不消解（宁可多提示不可漏报）；「杜绝串台」等安全声明无引导词不受影响。 */
 const RISK_ADMITTING_RE = /(?:无法|未能|没能|不可能不)[^\n]{0,8}?(?:杜绝|避免|防止|阻止|消除|防)[^\n]{0,8}?串台|(?:难免|避免不了|避不了|少不了)[^\n]{0,4}?串台/
 function stripNegatedCrosstalk(text) {
   const t = String(text || '')
@@ -62,7 +60,8 @@ function stripNegatedCrosstalk(text) {
   return t.replace(NEGATED_CROSSTALK_RE, '〔已消解〕')
 }
 
-/** 豁免抽查采样：确定性哈希 1/4 定额（SALT 防碰巧连坐，调表需同步核对既有夹具零碰撞）。 */
+/** 豁免抽查采样：确定性哈希 1/4 定额（2026-12-30 按需独立评审起停用——sampleBucket 保留
+ *  导出仅作兼容/夹具命名参考，不再参与定档；SALT 防碰巧连坐）。 */
 const SAMPLE_SALT = 7
 
 // ── 三档判定与机械筛（2026-12-04-review-pipeline-tiers）──
@@ -122,7 +121,7 @@ export const REVIEW_RULESETS = [
     name: '镜像一致',
     rules: ['镜像正文须与 src/stages 源逐字一致；改源后重跑 _extract/_sync/_verify'],
   },
-  { match: /.*/, name: '通用行为', rules: ['行为契约与 FR 一致', '新增分支有测试断言', '错误路径 fail 语义明确'] },
+  { match: /.*/, name: '通用行为', rules: ['行为契约与 FR 一致', '高风险行为有自动化测试或有效验证', '错误路径 fail 语义明确'] },
 ]
 
 /** 预算行（effort / max_tokens / timeout）——未配置返回 null（零注入）。 */
@@ -139,8 +138,65 @@ function originalInputLines(originalInput, changeDir) {
   const body = text.length > 2400 ? [text.slice(0, 2400), `…（原文超 2400 字符截断——需全文时 Read ${join(changeDir, 'flow-state.yaml')}）`] : text.split('\n').map((l) => '  ' + l)
   return ['', head, '  （来源通道未核验：用户亲手输入 vs agent 代传 --input 未知——按原文对照，不默认等同完整原话）', ...body]
 }
-const SCOPE_ITEM_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；同时核查 MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过；同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场且覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）；缺口标 gap。'
-const SCOPE_ITEM_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；同时核查 MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；原始来源缺失标 cannot_verify，禁止假装通过；同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）缺则标 gap。'
+// P1-2 FR-02（2026-12-30-cli-tick-hint-and-review-prompt-slim）：交付范围完整性项按信号三态裁剪。
+// 核心范围检查（多独立目标/隐式缩减/遗漏/口头拆分/原来源缺失 cannot_verify）恒在；
+// MASTER 防误触发与延期/architectureAssessment 细则仅在「有信号」或「不确定（null）」时保留，
+// 明确无信号（false）时省略以缩短任务书。
+const SCOPE_CORE_L2 = '交付范围完整性（必答）：对照上方「用户原始需求输入」独立核查是否存在多个独立验收目标、隐式缩减、遗漏交付项或口头建议拆分但未落盘 delivery-proposal.json；原始来源缺失或仅确认类回答时标 gap/cannot_verify，禁止假装通过。'
+const SCOPE_MASTER_L2 = ' MASTER 防误触发——拆分建议/提案是否仅在用户明确要求或同时满足三条件（多个可独立验收的交付结果；分别交付/验收/发布/归档/回滚/独立治理的真实需要；单变更 + Wave/批量/跨仓无法合理满足）时提出，并说明了保持单变更的具体问题与拆分收益；仅因工作量/复杂度/文件数/模块数/角色数/页面数/上下文压力/并行开发需要而建议拆分，或对可单变更完整承接的多验收标准/多需求/多模块需求出现无必要拆分建议、MASTER.md、拆分提案、专属拆分确认或子包创建，应标 gap；普通单变更若被新增必填长表/必调命令/额外确认轮次或要求主动声明「不拆分」也应标 gap；'
+const SCOPE_DEFER_L2 = ' 同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场且覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）；缺口标 gap。'
+const SCOPE_CORE_L1 = '交付范围完整性：对照上方「用户原始需求输入」核查有无多独立验收目标/隐式缩减/遗漏交付项/口头拆分未提案；原始来源缺失标 cannot_verify，禁止假装通过。'
+const SCOPE_MASTER_L1 = ' MASTER 防误触发：是否出现无必要拆分建议/MASTER.md/拆分提案/专属拆分确认/子包创建（除非用户明确要求或同时满足三条件并说明单变更具体问题与拆分获得的实际收益，仅因规模/复杂度/工作量/文件数/模块数/角色数/页面数/上下文压力/并行开发建议拆分应标 gap）；'
+const SCOPE_DEFER_L1 = ' 同时核查延期绕过：有 deferred/cancelled 时 architectureAssessment 在场覆盖全部原始项、deferrals.kind 与用户原话一致、masterAlternative.viable 双向（true 须已展示 / false 须属实）缺则标 gap。'
+
+const SPLIT_SIGNAL_RE = /拆分|MASTER|master\.md|split-child|子包|delivery-proposal|独立(?:交付|验收|目标)|多(?:个)?独立|多目标/i
+const DEFER_SIGNAL_RE = /延期|延后|deferred|cancelled|architecture[\s_-]*assessment|masterAlternative/i
+
+/**
+ * 交付范围裁剪信号三态检测（FR-02）：true=有信号；false=明确无信号（可省略细则）；
+ * null=信号不可判定（原来源缺失/目录不可读 → 保守保留）。纯只读。
+ * @returns {{ split: boolean|null, deferral: boolean|null, uncertain: boolean, sources: string[] }}
+ */
+export function detectScopeSignals({ changeDir = null, originalInput = null } = {}) {
+  const sources = []
+  if (!originalInput || originalInput.available !== true || !String(originalInput.text || '').trim()) {
+    return { split: null, deferral: null, uncertain: true, sources }
+  }
+  if (!changeDir || !existsSync(changeDir)) return { split: null, deferral: null, uncertain: true, sources }
+  const parts = [String(originalInput.text || '')]
+  sources.push('originalInput')
+  try {
+    for (const f of ['requirements.md', 'design.md', 'proposal.md', 'delivery-proposal.json']) {
+      const p = join(changeDir, f)
+      if (existsSync(p)) {
+        parts.push(readFileSync(p, 'utf8'))
+        sources.push(f)
+      }
+    }
+  } catch { return { split: null, deferral: null, uncertain: true, sources } }
+  const text = parts.join('\n')
+  let split = SPLIT_SIGNAL_RE.test(text)
+  let deferral = DEFER_SIGNAL_RE.test(text)
+  try {
+    if (existsSync(join(changeDir, 'delivery-proposal.json'))) split = true
+    const names = readdirSync(changeDir)
+    if (names.some((n) => /architecture[\s_-]*assessment/i.test(n))) deferral = true
+  } catch { return { split: null, deferral: null, uncertain: true, sources } }
+  return { split, deferral, uncertain: false, sources }
+}
+
+/** 按三态信号拼装交付范围完整性检查项（L1/L2）。 */
+export function buildDeliveryScopeItem(level = 'L2', signals = null) {
+  const isL2 = level === 'L2'
+  const s = signals || {}
+  const core = isL2 ? SCOPE_CORE_L2 : SCOPE_CORE_L1
+  const master = isL2 ? SCOPE_MASTER_L2 : SCOPE_MASTER_L1
+  const defer = isL2 ? SCOPE_DEFER_L2 : SCOPE_DEFER_L1
+  let out = core
+  if (s.split !== false) out += master
+  if (s.deferral !== false) out += defer
+  return out
+}
 
 function budgetLine(budget) {
   if (!budget) return null
@@ -207,6 +263,20 @@ function readFlowStateSafe(changeDir) {
     if (!existsSync(p)) return null
     return readFileSync(p, 'utf8')
   } catch { return null }
+}
+
+/**
+ * micro 极简变更形态判定（评审任务书材料/检查单按形态适配）：flow-state 写有 `mode: micro`
+ * （flow start --micro 落盘），或 requirements.md 与 design.md 均缺席而 tasks.md 在场
+ * （micro 只起草 tasks.md + micro_anchor，无三件规格文档）。非 micro 一律 false。
+ */
+function detectMicroForm(changeDir) {
+  if (!changeDir) return false
+  const raw = readFlowStateSafe(changeDir)
+  if (raw && /^mode:\s*['"]?micro['"]?\s*$/m.test(raw)) return true
+  return !existsSync(join(changeDir, 'requirements.md'))
+    && !existsSync(join(changeDir, 'design.md'))
+    && existsSync(join(changeDir, 'tasks.md'))
 }
 
 function stateDocProtocol(changeDir, st) {
@@ -281,29 +351,31 @@ function stripV2QuestionLines(text) {
 }
 
 /**
- * 危险证据定档。@returns {{required: boolean, reasons: string[], exemptEvidence: string[], sampled: boolean}}
+ * 风险信号定档（按需独立评审：2026-12-30-review-on-demand-simplification）。
+ * 默认不要求独立评审；仅显式声明 reviewForce===true（flow start --review）时 required:true（L2）。
+ * 危险证据信号（承诺词/盲维实质作答/不可逆面/diff 原语/决策密度/交付边界载体）全部保留
+ * 检测，但只作非阻断风险提示（riskHints / reasons），不阻塞收口；1/4 抽查采样已关闭
+ * （sampled 恒 false）。
+ * @returns {{required: boolean, reasons: string[], riskHints: string[], exemptEvidence: string[], sampled: boolean, lane: string, boundarySignal?: string}}
  */
 export function classifyReviewNeed({ changeDir, input = '', patchText = null, editRatio = null, reviewForce = null, change = '', st = undefined }) {
   // 交付边界结构信号（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-008@v2）：纯文件存在性——
-  // 变更目录在场 delivery-boundary.json 或 delivery-proposal.json 时强制最低进 L1（不落 L0 跳过、不被
-  // --no-review 一票豁免）：已出现结构载体＝交付范围有取舍/拆分/复评，独立审查必须对照原始来源复核。
-  // 不用关键词或散文正则（D-unmapped-300@v1）；普通零文件单目标保持 L0 1/4 抽查与 --turbo 既有语义。
+  // 变更目录在场 delivery-boundary.json 或 delivery-proposal.json 时列为风险提示信号（按需独立评审
+  // 默认不据此强制；用户可显式 --review 让评审对照原始来源复核交付范围完整性）。
   let boundarySignal = null
   try {
     if (existsSync(join(changeDir, 'delivery-boundary.json'))) boundarySignal = '交付边界账本在场（delivery-boundary.json）'
     else if (existsSync(join(changeDir, 'delivery-proposal.json'))) boundarySignal = '交付提案在场（delivery-proposal.json）'
   } catch { /* changeDir 不可判定 → 无信号（与无文件同态） */ }
-  // 声明通道一票优先；档位：--review 要完整评审（L2），--no-review 直接 L0 退出（交付边界载体在场时不豁免）。
-  if (reviewForce === true) return { required: true, reasons: ['显式 --review 声明（一票）'], exemptEvidence: [], sampled: false, lane: 'L2' }
-  // micro 极简变更消费者分支（2026-12-21-micro-spec-core）：默认 exempt（reason=micro）；
-  // review_force 仍可强制（上方已判）；升档后 mode 删除按 v3 语义走后续判定。
-  if (st && st.mode === 'micro') {
-    return { required: false, reasons: [], exemptEvidence: ['micro 极简变更默认豁免（reason=micro；review_force 可强制）'], sampled: false, lane: 'L0' }
+
+  // 显式声明通道（按需独立评审唯一要求入口）：--review 一票要求完整评审（L2）。
+  if (reviewForce === true) {
+    return { required: true, reasons: ['显式 --review 声明（一票）'], riskHints: [], exemptEvidence: [], sampled: false, lane: 'L2' }
   }
-  if (reviewForce === false && !boundarySignal) return { required: false, reasons: [], exemptEvidence: ['显式 --no-review 声明（一票）'], sampled: false, lane: 'L0' }
+
   const reasons = []
   const exemptEvidence = []
-  if (boundarySignal) reasons.push(`${boundarySignal}——强制最低 L1（交付范围完整性须对照原始来源核查）`)
+  if (boundarySignal) reasons.push(`${boundarySignal}——按需独立评审提示：交付范围完整性可由显式评审对照原始来源核查`)
   // 不可逆面优先（L2）：迁移/DDL/权限/删除/加密/跨仓冻结。
   const irreversible = detectIrreversibleSignals(patchText, changeDir)
   if (irreversible.length > 0) reasons.push(...irreversible)
@@ -318,7 +390,7 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
   }
   const all = texts.join('\n')
   const hit = all.match(PROMISE_RE)
-  if (hit) reasons.push(`高危交付语义承诺词命中「${hit[0]}」（一票升级）`)
+  if (hit) reasons.push(`高危交付语义承诺词命中「${hit[0]}」`)
   else exemptEvidence.push('无高危承诺词')
 
   // ② 盲维四问作答：实质作答=风险面（adopted 无槽退化机制词扫描）
@@ -381,10 +453,21 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
     if (codeFiles.length === 0) exemptEvidence.push('无非文档/测试代码面')
   }
 
+  // 按需独立评审（2026-12-30-review-on-demand-simplification）：风险信号只作非阻断提示
+  // （riskHints），不改变 required；1/4 抽查采样已关闭（sampled 恒 false，不再自动要求评审）。
   const lane = irreversible.length > 0 ? 'L2' : reasons.length > 0 ? 'L1' : 'L0'
-  if (reasons.length > 0) return { required: true, reasons, exemptEvidence, sampled: false, lane, ...(boundarySignal ? { boundarySignal } : {}) }
-  if (sampleBucket(change)) return { required: true, reasons: ['豁免抽查采样（1/4 定额）'], exemptEvidence, sampled: true, lane: 'L1' }
-  return { required: false, reasons, exemptEvidence, sampled: false, lane: 'L0' }
+  if (reviewForce === false) exemptEvidence.push('显式 --no-review 声明（一票）')
+  if (st && st.mode === 'micro') exemptEvidence.push('micro 极简变更默认豁免（reason=micro；review_force 可强制）')
+  if (reasons.length === 0) exemptEvidence.push('按需独立评审：未命中风险提示信号')
+  return {
+    required: false,
+    reasons,
+    riskHints: reasons.slice(),
+    exemptEvidence,
+    sampled: false,
+    lane,
+    ...(boundarySignal ? { boundarySignal } : {}),
+  }
 }
 
 /**
@@ -396,6 +479,8 @@ export function classifyReviewNeed({ changeDir, input = '', patchText = null, ed
  */
 export function renderReviewerTaskbook({ change, changeDir, head = null, probeLines = null, packLines = null, budget = null, originalInput = null }) {
   const headFull = String(head || '').trim()
+  const scopeSignals = detectScopeSignals({ changeDir, originalInput })
+  const isMicro = detectMicroForm(changeDir)
   // 前轮 findings 注入（2026-10-07-wave-auto-adopt-review-dedup task-02）：复审场景（前轮 FAIL/
   // 评审隔离重评）下任务书带上前轮清单——已报项只验修复与回归，重点找新增问题，勿整轮重报
   // （postmortem 实证评审员两轮报同类问题，多跑一整轮成本）。读不到/无 findings 零注入
@@ -454,8 +539,15 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     ]),
     ``,
     `【材料（按需 Read，请求预算硬帽 12 次——超帽即止，包不足以作答写 cannot_verify）】`,
-    `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 每条 FR 的测试绑定作答）`,
-    `  - ${join(changeDir, 'design.md')}（设计承诺：做法/接口契约/盲维四问作答/风险）`,
+    ...(isMicro
+      ? [
+          `  - ${join(changeDir, 'tasks.md')}（micro 任务清单——任务与完成状态）`,
+          `  - ${join(changeDir, 'flow-state.yaml')}（micro_anchor：成功标准 criteria / 原 input / scope）`,
+        ]
+      : [
+          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 每条 FR 的验证方式作答）`,
+          `  - ${join(changeDir, 'design.md')}（设计承诺：做法/接口契约/盲维四问作答/风险）`,
+        ]),
     ...(hasMainPatchFile
       ? [`  - ${join(changeDir, 'change.patch')}（交付 diff 冻结件——代码事实的唯一来源）`]
       : repoPatchKeys.length > 0
@@ -471,13 +563,23 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     ...originalInputLines(originalInput, changeDir),
     ``,
     `【检查单（逐条作答，P1=承诺被违反或有数据正确性风险）】`,
-    `  1. FR↔实现↔测试三方一致：每条 FR 的实现兑现承诺？绑定作答声称的测试真存在且断言该行为？`,
-    `  2. 盲维四问真实性：design 作答说「不适用」的维度，diff 代码真的没有该风险面吗？（重点：乱序到达/并发写/切换清理/多工作区作用域）`,
-    `  3. 披露边界显式裁决（必答，不许默认放行——R16 实证：已披露的取舍最易被放行）：design/requirements 里每条**声明的设计边界或取舍**`,
-    `     （如「晚到事件不再重发，是交付语义的显式边界」），逐条写明「可接受/不可接受」+一句理由——`,
-    `     可接受 → dimensionNotes 对应维度写「边界已裁决：可接受」；不可接受 → 按严重度进 findings（P1=数据正确性风险）。`,
-    `     没有任何声明边界时写「无声明边界」。未裁决=未审。`,
-    `  4. 作答中的防护声明（如有）：声称的防护机制在代码里真实存在且生效？`,
+    ...(isMicro
+      ? [
+          `  1. 任务/成功标准↔实现↔测试一致：micro 的每条成功标准（micro_anchor.criteria）与 tasks.md 任务在实现中兑现？验证覆盖有效？（micro 无 requirements/design 三件文档）`,
+          `  2. 风险面自查（micro 无 design 盲维四问作答）：直接核对 diff 代码是否存在乱序到达/并发写/切换清理/多工作区作用域风险面？`,
+          `  3. 披露边界显式裁决（必答，不许默认放行）：micro 以 micro_anchor.scope 与 tasks.md 为声明面——diff 超出 scope 或含未声明的取舍逐条写明「可接受/不可接受」+一句理由；`,
+          `     可接受 → dimensionNotes 对应维度写「边界已裁决：可接受」；不可接受 → 按严重度进 findings（P1=数据正确性风险）。没有任何声明边界时写「无声明边界」。未裁决=未审。`,
+          `  4. 声称的防护机制（如有）：评审材料里声称的防护机制在代码里真实存在且生效？`,
+        ]
+      : [
+          `  1. FR↔实现↔验证方式三方一致：每条 FR 的实现兑现承诺？验证方式行声称的验证是否真实成立（自动化测试真存在且断言该行为；命令验证/行为实测/人工验收如实）？`,
+          `  2. 盲维四问真实性：design 作答说「不适用」的维度，diff 代码真的没有该风险面吗？（重点：乱序到达/并发写/切换清理/多工作区作用域）`,
+          `  3. 披露边界显式裁决（必答，不许默认放行——R16 实证：已披露的取舍最易被放行）：design/requirements 里每条**声明的设计边界或取舍**`,
+          `     （如「晚到事件不再重发，是交付语义的显式边界」），逐条写明「可接受/不可接受」+一句理由——`,
+          `     可接受 → dimensionNotes 对应维度写「边界已裁决：可接受」；不可接受 → 按严重度进 findings（P1=数据正确性风险）。`,
+          `     没有任何声明边界时写「无声明边界」。未裁决=未审。`,
+          `  4. 作答中的防护声明（如有）：声称的防护机制在代码里真实存在且生效？`,
+        ]),
     `  5. 生成物同步（如涉及）：类型/契约文件与实现对齐？`,
     // 测试有效性与根因性（2026-10-29-open-metrics-gate task-04，ub-mode「Test Behavior, Not
     // Implementation」/「Fix Root Causes」转写）：从「测试存在且绿」升级到「测试有效」——空实现
@@ -489,7 +591,7 @@ export function renderReviewerTaskbook({ change, changeDir, head = null, probeLi
     `  7. 开放发现（清单之外的独立判断，必答不许「无」式敷衍）：基于已读材料回答三问并给依据——(a) diff 是否存在显著更简单的实现路径（重复造轮子/过度设计）？(b) 仓内是否已有可复用的实现被绕过（点名锚点）？(c) 清单之外最高风险面是什么？各项「有/无 + 一句依据」；有发现按严重度进 findings（无数据正确性风险按 P2/P3）。`,
     // 交付范围完整性（2026-12-14-delivery-boundary-review task-05 / FR-04 / D-010@v1）：独立语义审查层——对照 CLI 直采的
     // 真实用户原始来源核查多独立目标/隐式缩减/口头拆分未提案；缺源 gap/cannot_verify，禁止假装通过。
-    `  8. ${SCOPE_ITEM_L2}`,
+    `  8. ${buildDeliveryScopeItem('L2', scopeSignals)}`,
     // 项目评审探针（2026-10-12-review-probe-injection）：local.yaml review_probes 数据驱动注入——
     // 检查单生产权收归 CLI 的项目特有面（dogfood 实证：主代理手写清单没想到的面无人查）。
     // 未配置零注入——本段缺省时任务书与历史形态逐字一致（零回归）。
@@ -679,6 +781,8 @@ function groupFilesByRuleset(codeFiles) {
  */
 export function renderQuickReviewTaskbook({ change, changeDir, head = null, codeFiles = [], budget = null, originalInput = null } = {}) {
   const headFull = String(head || '').trim()
+  const scopeSignals = detectScopeSignals({ changeDir, originalInput })
+  const isMicro = detectMicroForm(changeDir)
   const groups = groupFilesByRuleset(codeFiles)
   const L = [
     `⚖️ 轻量快评任务书（L1）— ${change}`,
@@ -689,9 +793,16 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
       ? [`【评审对象】工作区实态 + git HEAD（${headFull}）——review.json 的 reviewedAgainst 照抄该 sha。`]
       : [`【评审对象】工作区实态 + git HEAD——review.json 的 reviewedAgainst 填 git rev-parse HEAD 的完整 sha。`]),
     ``,
-    `【材料（按需 Read，取证动作 ≤6 次；单文件整读仅限 requirements/design，其余用 grep/sed 批量取段）】`,
-    `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 测试绑定）`,
-    `  - ${join(changeDir, 'design.md')}（做法/接口契约/盲维四问作答/声明边界）`,
+    `【材料（按需 Read，取证动作 ≤6 次；单文件整读仅限 ${isMicro ? 'tasks.md/flow-state.yaml' : 'requirements/design'}，其余用 grep/sed 批量取段）】`,
+    ...(isMicro
+      ? [
+          `  - ${join(changeDir, 'tasks.md')}（micro 任务清单与完成状态）`,
+          `  - ${join(changeDir, 'flow-state.yaml')}（micro_anchor：成功标准 criteria / 原 input / scope）`,
+        ]
+      : [
+          `  - ${join(changeDir, 'requirements.md')}（FR 承诺 + 验证方式）`,
+          `  - ${join(changeDir, 'design.md')}（做法/接口契约/盲维四问作答/声明边界）`,
+        ]),
     `  - ${join(changeDir, 'change.patch')}（交付 diff 冻结件——代码事实唯一来源）`,
     ...(groups.length > 0
       ? ['', `【代码面分组（${groups.reduce((n, g) => n + g.files.length, 0)} 个文件）】`,
@@ -701,10 +812,18 @@ export function renderQuickReviewTaskbook({ change, changeDir, head = null, code
     ...originalInputLines(originalInput, changeDir),
     ``,
     `【检查单（只查 4 条 P1，逐条作答：pass 给证据锚点 / fail 给违诺实证 / 不足以作答写 cannot_verify）】`,
-    `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
-    `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
-    `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
-    `  4. ${SCOPE_ITEM_L1}`,
+    ...(isMicro
+      ? [
+          `  1. 成功标准兑现：micro 的每条成功标准（micro_anchor.criteria）的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
+          `  2. 风险面真实性（micro 无 design 盲维作答）：diff 代码是否存在乱序/并发/切换/作用域风险面？`,
+          `  3. 声明边界显式裁决：micro 以 micro_anchor.scope 与 tasks.md 为声明面，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+        ]
+      : [
+          `  1. FR 承诺兑现：每条 FR 的实现是否真实存在？承诺语义（不丢失/不重复/至少一次等）是否被违反？`,
+          `  2. 盲维作答真实性：design 盲维四问说「不适用」的维度，diff 代码真的没有该风险面吗？`,
+          `  3. 声明边界显式裁决：design/requirements 里每条显式声明的取舍，逐条写「可接受/不可接受」+ 一句理由；未裁决=未审。`,
+        ]),
+    `  4. ${buildDeliveryScopeItem('L1', scopeSignals)}`,
     ...(groups.length > 0
       ? ['', `【按目录规则集（命中组逐条对照）】`,
         ...groups.flatMap((g) => [`  - ${g.rs.name}：`, ...g.rs.rules.map((r) => `    · ${r}`)])]

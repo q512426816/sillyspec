@@ -57,15 +57,19 @@ test('E2E 默认 v3 全链路 + 首次合法补答收敛（不重跑 ledger 实�
   s.cleanup()
 })
 
-test('E2E 正文漂移→撤销批准→重批建立新基线→恢复收口', () => {
+test('E2E 正文漂移→只读阻断零写盘→重批建立新基线→恢复收口', () => {
   const change = '2026-12-18-v3-e2e2'
   const s = setup(change)
   assert.equal(s.cli(['flow', 'start', '--change', change, '--input', INPUT, '--no-review']).status, 0)
   s.prepare()
   assert.equal(s.cli(['flow', 'approve', '--change', change, '--user-confirmed']).status, 0)
+  const fsApproved = readFileSync(join(s.changeDir, 'flow-state.yaml'), 'utf8')
+  // 漂移（改写正文 + 补答契约节）由前置门只读阻断：零写盘，不再清 spec_approved
   writeFileSync(join(s.changeDir, 'design.md'), s.baseDesign.replace('采用精简协议。', '改写已批准正文。') + `## 接口契约\n\n${CONTRACT_Q}\n\n- 新增 \`a\` @work.js\n具体答案：新增导出。\n`)
   assert.notEqual(s.cli(['flow', 'done', '--change', change, '--acceptance', 'skip']).status, 0)
-  assert.match(readFileSync(join(s.changeDir, 'flow-state.yaml'), 'utf8'), /spec_approved: false/)
+  const fsDrift = readFileSync(join(s.changeDir, 'flow-state.yaml'), 'utf8')
+  assert.equal(fsDrift, fsApproved, '漂移阻断为只读判定：flow-state 零写盘')
+  assert.match(fsDrift, /spec_approved: true/, '旧契约「漂移清 spec_approved」已退役')
   const ap2 = s.cli(['flow', 'approve', '--change', change, '--user-confirmed'])
   assert.equal(ap2.status, 0, ap2.stdout + ap2.stderr)
   const fsNew = readFileSync(join(s.changeDir, 'flow-state.yaml'), 'utf8')

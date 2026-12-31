@@ -407,3 +407,52 @@ supersedes：D-007@v1
 理由：否决：会跳过全部必需子包交付、父包 QA 与结构化联验报告，破坏联合验收与归档门禁强度。
 否决理由：降低门禁强度并允许未联验的父包进入归档，违背既有批准协议与任务书硬约束。
 复潮条件：仅在用户正式批准新的联合验收协议并显式豁免全量交付证据要求时重新评估（当前不满足）。
+
+## D-stages-1j554vt2@v1 落选：仅文案规则
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-010@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案：不依赖环境变量，仅在评审指引与 handoff 写明规则。
+否决理由：零机器强制，靠 agent 自觉——T1/T2/T3 三连事故证明纯指引不足以阻止后台评审被 auto_done 切断。
+复潮条件：不适用（与 D-009 的文案半边重叠，无独立复潮价值）。
+
+## D-stages-3rlj46o1@v1 落选：仅环境标记
+状态：rejected
+变更：2026-12-30-master-status-consistency
+原编号：D-011@v1
+锚点：未记录
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：方案：只按平台注入的标记切换同步/后台指引，不改通用文案。
+否决理由：完全依赖平台注入时机——标记未注入时受管会话仍走后台评审，有再次被切断风险；且通用宿主得不到可靠回调前提教育。
+复潮条件：不适用（与 D-009 的标记半边重叠，无独立复潮价值）。
+
+## D-stages-5z0se6kl@v2 评审分流缺省反转：无能力声明→同步等待
+状态：implemented
+变更：2026-12-30-master-status-consistency
+原编号：D-009@v2
+锚点：src/stages/brainstorm.js
+最近确认：7226ed38e9fef14eeae235c7bb24ce576612775c
+理由：「平台侧精确定位 fallback 误判根因（统筹主会话 2026-12-30 补充）：daemon 已有 `hasLiveBackgroundTasks` 门面，但 turn-report.ts:406 的 90s 定时器与 turn-events.ts:212 探测均未消费它、后台子代理对 backend 不可见、patrol.py:1828 的 idle_completed 派生也不读后台任务——**平台修复落地前所有 daemon 管理宿主都不具备可靠后台回调能力**。我的判断（用户原话的忠实实现）：用户原话按能力判定（『不具备后台任务可靠回调能力的宿主独立评审同步等待；支持可靠回调的宿主继续使用已有能力』），标记只是能力的代理信号——v1 的『标记缺席→保留既有后台指引』在修复落地前的平台宿主上会重演 T1/T2/T3 事故，故缺省反转：SILLYSPEC_MANAGED_CHILD 在场恒同步（双保险不变）；能力声明缺席→缺省同步等待（fail-safe）；能力声明在场（平台定稿 SILLYSPEC_BG_TASK_AWARE=1，daemon 门面真值探测注入）→ 保留后台能力指引+前提说明；本地交互宿主经能力声明或宿主自识别进入后台分支（自识别口径=CLAUDECODE/CLAUDE_CODE_ENTRYPOINT 环境标志在场，既有先例 src/agent-session-log.js:222；判定序：受管标记>能力声明>自识别>无信号缺省同步），不得静默收窄其既有能力。」
+supersedes：D-009@v1
+故障面：缺省同步会让具备真实后台能力的宿主（未声明能力的边缘形态，如某些本地 harness）多等评审墙钟——安全侧代价，可接受；能力声明误报（声明有能力实际无）会回到 v1 风险面，故声明信号必须来自平台门面真值而非静态配置。
+退役判据：平台修复落地且门面信号全宿主透传后，三态收敛为按信号二态。
+
+## D-stages-4ij3o4l8@v1 2026-12-30-review-on-demand-simplification——独立评审从「默认强制」改为「按需能力」，单一判定原则：默认不要求独立评审，只有用户显式要求才进入独立评审，风险信号仅作非阻断提示。
+状态：implemented
+变更：2026-12-30-review-on-demand-simplification
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-30-review-on-demand-simplification/design.md
+文件：.claude/skills/sillyspec-execute/references/review-gates.md, .claude/skills/sillyspec-flow/SKILL.md, assets/command-cards/flow.md, docs/prompt/_extracted.json, docs/prompt/brainstorm.md, docs/prompt/execute.md, docs/prompt/plan.md, docs/sillyspec/file-lifecycle.md, src/flow-parity.js, src/flow-review.js, src/flow.js, src/machine-interface.js, src/review-tier.js, src/run/gates.js, src/run/prompt.js, src/stage-review.js, src/stages/brainstorm.js, src/stages/execute.js, src/stages/plan.js, test/align-execute-review-gate.test.mjs
+最近确认：906b66af69a35d8270a529d914b79bf4c790c4a1
+理由：独立评审从「默认强制」改为「按需能力」，单一判定原则：默认不要求独立评审，只有用户显式要求才进入独立评审，风险信号仅作非阻断提示。 1) 轻量变更（thin flow）：`classifyReviewNeed` 保留全部危险信号检测（承诺词、盲维作答、不可逆面、diff 原语、决策密度、交付边界载体）作为 `riskHints` 提示；`required` 仅在 `reviewForce === true`（`flow start --review`）时为 true；关闭 1/4 抽样（`sampled` 恒 false）。`flow done` 的 review 子步默认打印风险提示后走豁免（保持 `review_binding=exempt`、`substeps.review=done`，不阻塞归档），显式要求时原样走任务书→review.json→FAIL 阻断/PASS 归档链路。 2) 完整流程（厚道）：`classifyReviewTier` 增加 `explicitIndependent` 入参与 `riskTier`/`advisory` 字段，默认 `tier='self'`；`gates.js` 的 Stage Review Gate 与 doctor align 前置门、`prompt.js` 的 `{REVIEW_TIER}` 注入统一调用新增的 `resolveIndependentReviewExplicit`（显式要求来源：`local.yaml ceremony.force_tier` 为 S2/S3，或 MASTER 子包 `master-ownership.json` 在场）。默认状态仅对 S2/S3 打印非阻断风险提示；显式要求时保持既有强制校验（FAIL 阻断/PASS 归档）。 3) 既有自动派发/指纹/review-dispatch 代码暂留不动（平台侧开关由平台侧治理）；确定性检查（实测门、证据一致性、交付归属、risk-recheck、micro 升档）零改动。 4) 文案、prompt 模板、命令卡、skills、模块文档与测试同步为按需口吻与新契约。
+
+## D-stages-4si511fg@v1 2026-12-31-test-policy-consistency-fixes——独立修复已归档变更 2026-12-31-test-strategy-slimming 的三处复核缺陷，不扩展执行效率优化范围。
+状态：implemented
+变更：2026-12-31-test-policy-consistency-fixes
+原编号：D-000@v1
+锚点：.sillyspec/changes/2026-12-31-test-policy-consistency-fixes/design.md
+文件：.claude/CLAUDE.md, .claude/skills/sillyspec-flow/SKILL.md, AGENTS.md, CLAUDE.md, assets/command-cards/flow.md, docs/prompt/_extracted.json, docs/prompt/execute.md, docs/prompt/plan.md, docs/sillyspec/file-lifecycle.md, src/change-ownership.js, src/dispatch/backends/local-agent.js, src/dispatch/backends/sillyhub-mcp.js, src/flow-draft.js, src/flow.js, src/stages/execute.js, src/stages/plan.js, src/tdd-policy.js, templates/agents-instruction.md, templates/prompts/testcase-design.md, test/flow-order-canon.test.mjs
+最近确认：56c389ad8ffb5ee343d81ed8441f8d79fbb8715d
+理由：独立修复已归档变更 2026-12-31-test-strategy-slimming 的三处复核缺陷，不扩展执行效率优化范围。 - **P1-1 渲染单源化**：测试先行规则只在 `src/tdd-policy.js` 的 `TDD_POLICY_LINES` 按档位生成（auto=仅高风险先行、off=均不先行、strict=纯逻辑与高风险先行）；`templates/prompts/testcase-design.md` 与 execute / dispatch 双后端 / flow / AGENTS / CLAUDE / skills / 命令卡的静态文本删掉写死的 auto 口径，只保留各档通用的风险分类、测试必要性（先判独立失败场景、复用优先、说不出来不写）、低价值禁令与质量条款；execute 步与 dispatch 指令改用 `{TDD_POLICY}` 占位符（outputStep 统一替换）；`flow start` 横幅不经 outputStep，直接嵌入 `renderTddPolicyLine(readTddMode(specBase))`。验收以三档最终渲染全文为准（仅当前档位标记在场、他档与旧静态措辞零命中）。 - **P1-2 共享/引用传播与门禁**：`src/flow-draft.js` 抽出 `parseVerificationSection`（行表 + `统一：`行）/ `resolveVerificationBasis`（沿 `复用|共享 FR-NN` / `复用变更级` 引用链求实际依据，visited 防环，缺失/循环/变更级缺失返回 problem）/ `verifyVerificationRows`（三处校验共用：空槽、缺行、无依据引用）；`extractRequirementBindings` 改为按解析后的实际依据产锚——统一行锚传播给无独立行的 FR，引用传播目标锚；`change-ownership.js` 声明面解析补 `统一：` 行。命令验证/行为实测/人工验收天然无测试路径不产锚，不新增任何表单。 - **P2 skills 副本刷新**：生成源 = 包内 `.claude/skills`（本仓经 npm link 即包源，`instruction-assets.js` INSTRUCTION_TARGETS 单源）；`.codex/.opencode/.zcode` 为 gitignored 安装副本，三态刷新（source==target 零写 / 锚 sha 不符=手改跳过 / 锚匹配=覆盖并备份）。修复源文件后运行 `node bin/sillyspec.js init --refresh-instructions` 刷新副本并核对口径；tdd-policy.test 增「源与在场副本口径守卫」。

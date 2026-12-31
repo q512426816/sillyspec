@@ -21,6 +21,7 @@ import { tickTasksMd } from './task-tick.js'
 import { MICRO_PERMISSION_RE, IRREVERSIBLE_DDL_RE, PRIMITIVE_RE, MICRO_CONTRACT_RE, ENTRY_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
 import { splitUnifiedDiffByFile } from './diff-split.js'
 import { scopeEntryMatches } from './change-list.js'
+import { classifyDeclarationEscalation, isDocLikeFile, maskNonCodeLine } from './micro-contract.js'
 
 const sha256Hex = (s) => createHash('sha256').update(String(s)).digest('hex')
 
@@ -172,7 +173,18 @@ export function verifyMicro({ changeDir, st = null, anchor = null } = {}) {
 /** 测试路径判定（范围不变）：tests?/ 与 __tests__/ 目录，或 *.test.* / *.spec.* 文件。 */
 const TEST_PATH_RE = /(^|\/)(tests?|__tests__)\//i
 const TEST_FILE_RE = /\.(test|spec)\.[A-Za-z0-9]+$/
-const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || TEST_FILE_RE.test(String(f))
+export const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || TEST_FILE_RE.test(String(f))
+/**
+ * 测试基础设施判定（2026-12-30-micro-escalation-precheck-recovery FR-03）：测试路径下但不是用例文件
+ * （*.test.* / *.spec.*）——脚本、夹具、白名单、运行器等。改动它可能放宽全局测试约束 → 升档。
+ */
+export function isTestInfraPath(f) {
+  return isTestPath(f) && !TEST_FILE_RE.test(String(f))
+}
+/** lint 豁免抑制标记（只看 + 行）：新增抑制注释视为放宽 lint 约束 → 升档。 */
+const LINT_EXEMPTION_RE = /\b(?:eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|@ts-nocheck|istanbul\s+ignore|c8\s+ignore|v8\s+ignore|pylint:\s*disable|ruff:\s*noqa|type:\s*ignore|noqa(?::|\b))/
+/** lint 配置路径（修改可能放宽/改规则）：工具名级匹配，不枚举业务语言。 */
+const LINT_CONFIG_PATH_RE = /(^|\/)(?:eslint[^/]*|\.eslintrc[^/]*|prettier[^/]*|\.prettierrc[^/]*|biome\.jsonc?|\.flake8|ruff\.toml|\.ruff\.toml|\.lintstagedrc[^/]*|lint-staged\.config\.[^/]+)$/i
 /** 用例声明行（js 系 test/it（含 .each 等链式）/ python test_ 函数）。 */
 const CASE_LINE_RE = /^\s*(?:test|it)(?:\.\w+)*\s*\(|^\s*(?:async\s+)?def\s+test_\w*\s*\(/
 /** 非空断言行（expect( / assert / assert.xxx( / python assert 语句）。 */
@@ -181,16 +193,20 @@ const ASSERT_LINE_RE = /\bexpect\s*\(|^\s*assert\b|\bassert\.\w+\s*\(/
 const WEAKEN_MARK_RE = /\b(?:\.skip\b|\.only\b|\.todo\b|\.fails?\b|\.skipIf\b|\.runIf\b|\bxit\b|\bxdescribe\b|\bxtest\b|pytest\.mark\.(?:skip|skipif|xfail)|@unittest\.skip|@pytest\.mark\.skip\b|pytest\.skip\s*\()/
 
 /**
- * 测试文件策略（2026-12-24-micro-escalation-governance，用户裁决边界）：按文件切分冻结 patch 后——
- *   段缺失 / 新增 / 删除 / 重命名 → 升档（保守）；
+ * 测试文件策略（2026-12-24-micro-escalation-governance 起点；2026-12-30-micro-escalation-precheck-recovery
+ * FR-03 精度校准）：按文件切分冻结 patch 后——
+ *   测试基础设施（测试路径下非用例文件，isTestInfraPath）→ 升档（可能放宽全局测试约束）；
+ *   用例文件：段缺失 / 不可切分 / 删除 / 重命名 → 升档；
+ *   新增用例文件 → 不升档（纯增量，记 clearedFiles）；
  *   修改 → 弱化判定：用例数净减少、非空断言行净减少、+ 行含 skip/only/todo/fail/xfail/skipif 标记 → 升档；
- *   无弱化（如同步既有断言值、新增用例）→ 不升档，记入 clearedFiles（其 +/- 行不再参与内容信号扫描——
- *   否则 python `def test_` / 断言里的权限原语词会击穿放行）。
- * 留痕：checkedSignals 记 `test_file:<kind>:<path>[:<weak>]` 或 `test_edit_checked:<path>`。
- * @returns {{ escalate: boolean, checkedSignals: string[], clearedFiles: string[] }}
+ *     其中断言净减归 decision:'user-confirm'（可能合并/等价/删除过时断言，也可能真实弱化——给证据交用户判断）；
+ *   无弱化（同步既有断言值、新增用例）→ 不升档，记入 clearedFiles（其 +/- 行不再参与内容信号扫描）。
+ * 留痕：checkedSignals 记 `test_file:<kind>:<path>[:<weak>]` / `test_infra_changed:<path>` / `test_edit_checked:<path>`；
+ * findings 结构化（rule/type/decision/files/evidence/reason）供升档汇总渲染与测试断言。
+ * @returns {{ escalate: boolean, checkedSignals: string[], clearedFiles: string[], findings: Array<object> }}
  */
 export function classifyTestFileEdits({ patchText = '', files = [], split = undefined } = {}) {
-  const out = { escalate: false, checkedSignals: [], clearedFiles: [] }
+  const out = { escalate: false, checkedSignals: [], clearedFiles: [], findings: [] }
   const all = Array.isArray(files) ? files : []
   const list = all.filter(isTestPath)
   if (list.length === 0) return out
@@ -199,10 +215,40 @@ export function classifyTestFileEdits({ patchText = '', files = [], split = unde
   if (map === undefined) map = text.includes('diff --git ') ? splitUnifiedDiffByFile(text, { knownPaths: all }) : null
   for (const f of list) {
     const seg = map ? map.get(f) : undefined
-    if (!map || seg === undefined) { out.escalate = true; out.checkedSignals.push(`test_file:unresolvable:${f}`); continue }
-    if (/^new file mode /m.test(seg)) { out.escalate = true; out.checkedSignals.push(`test_file:added:${f}`); continue }
-    if (/^deleted file mode /m.test(seg)) { out.escalate = true; out.checkedSignals.push(`test_file:deleted:${f}`); continue }
-    if (/^rename from /m.test(seg)) { out.escalate = true; out.checkedSignals.push(`test_file:renamed:${f}`); continue }
+    const infra = isTestInfraPath(f)
+    if (!map || seg === undefined) {
+      out.escalate = true
+      out.checkedSignals.push(`test_file:unresolvable:${f}`)
+      out.findings.push({ rule: 'test-unresolvable', type: infra ? 'test_infra' : 'test_weakening', decision: 'auto', files: [f], evidence: ['patch 段缺失或不可切分'], reason: '测试文件改动无法可靠解析（保守升档）' })
+      continue
+    }
+    const kind = /^new file mode /m.test(seg) ? 'added'
+      : /^deleted file mode /m.test(seg) ? 'deleted'
+        : /^rename from /m.test(seg) ? 'renamed' : 'modified'
+    if (infra) {
+      out.escalate = true
+      out.checkedSignals.push(`test_infra_changed:${f}`)
+      out.findings.push({ rule: 'test-infra-changed', type: 'test_infra', decision: 'auto', files: [f], evidence: [`kind=${kind}`], reason: '测试基础设施/测试脚本改动（可能放宽全局测试约束或改变测试入口）' })
+      continue
+    }
+    if (kind === 'added') {
+      // 新增用例文件 = 纯增量：不单独升档（其 + 行进 clearedFiles，不参与内容信号扫描）
+      out.checkedSignals.push(`test_file:added:${f}`)
+      out.clearedFiles.push(f)
+      continue
+    }
+    if (kind === 'deleted') {
+      out.escalate = true
+      out.checkedSignals.push(`test_file:deleted:${f}`)
+      out.findings.push({ rule: 'test-deleted', type: 'test_weakening', decision: 'auto', files: [f], evidence: ['deleted file mode'], reason: '测试文件被删除（覆盖丢失）' })
+      continue
+    }
+    if (kind === 'renamed') {
+      out.escalate = true
+      out.checkedSignals.push(`test_file:renamed:${f}`)
+      out.findings.push({ rule: 'test-renamed', type: 'test_weakening', decision: 'auto', files: [f], evidence: ['rename from/to'], reason: '测试文件被重命名（测试发现/路径依赖可能断裂）' })
+      continue
+    }
     const added = []
     const removed = []
     for (const line of seg.split('\n')) {
@@ -212,83 +258,201 @@ export function classifyTestFileEdits({ patchText = '', files = [], split = unde
     }
     const count = (arr, re) => arr.reduce((n, l) => n + (re.test(l) ? 1 : 0), 0)
     const weak = []
-    if (count(added, CASE_LINE_RE) < count(removed, CASE_LINE_RE)) weak.push('cases-net-decrease')
-    if (count(added, ASSERT_LINE_RE) < count(removed, ASSERT_LINE_RE)) weak.push('asserts-net-decrease')
-    if (added.some((l) => WEAKEN_MARK_RE.test(l))) weak.push('skip-only-todo-marker')
-    if (weak.length > 0) { out.escalate = true; out.checkedSignals.push(`test_file:weakened:${f}:${weak.join('+')}`) }
-    else { out.clearedFiles.push(f); out.checkedSignals.push(`test_edit_checked:${f}`) }
+    const casesAdd = count(added, CASE_LINE_RE)
+    const casesRem = count(removed, CASE_LINE_RE)
+    const assertsAdd = count(added, ASSERT_LINE_RE)
+    const assertsRem = count(removed, ASSERT_LINE_RE)
+    const markerHits = added.filter((l) => WEAKEN_MARK_RE.test(l))
+    if (casesAdd < casesRem) {
+      weak.push('cases-net-decrease')
+      out.findings.push({ rule: 'test-cases-decrease', type: 'test_weakening', decision: 'auto', files: [f], evidence: [`用例数 ${casesRem} → ${casesAdd}（净减 ${casesRem - casesAdd}）`], reason: '测试用例数净减少（覆盖减少）' })
+    }
+    if (assertsAdd < assertsRem) {
+      weak.push('asserts-net-decrease')
+      const remSamples = removed.filter((l) => ASSERT_LINE_RE.test(l)).slice(0, 5).map((l) => `- ${l.trim().slice(0, 140)}`)
+      const addSamples = added.filter((l) => ASSERT_LINE_RE.test(l)).slice(0, 5).map((l) => `+ ${l.trim().slice(0, 140)}`)
+      out.findings.push({
+        rule: 'test-asserts-decrease',
+        type: 'test_weakening',
+        decision: 'user-confirm',
+        files: [f],
+        evidence: [`断言行 ${assertsRem} → ${assertsAdd}（净减 ${assertsRem - assertsAdd}）`, ...remSamples, ...addSamples],
+        reason: '断言净减：可能合并/等价替换/删除过时断言，也可能是真实弱化——需用户对照增删证据判断（禁止 Agent 自证等价）',
+      })
+    }
+    if (markerHits.length > 0) {
+      weak.push('skip-only-todo-marker')
+      out.findings.push({ rule: 'test-skip-marker', type: 'test_weakening', decision: 'auto', files: [f], evidence: markerHits.slice(0, 3).map((l) => `+ ${l.trim().slice(0, 140)}`), reason: '新增 skip/only/todo/xfail 等弱化标记' })
+    }
+    if (weak.length > 0) {
+      out.escalate = true
+      out.checkedSignals.push(`test_file:weakened:${f}:${weak.join('+')}`)
+    } else {
+      out.clearedFiles.push(f)
+      out.checkedSignals.push(`test_edit_checked:${f}`)
+    }
   }
   return out
 }
 
 /**
- * micro 自动升档判据（父包 D-005@v2；2026-12-24-micro-escalation-governance 治理）：内容信号只扫 +/- 增删行
- * （上下文行不命中；已判定无弱化的测试文件行不参与）；路径信号扫完整冻结文件清单（含新增 / 删除 / 重命名）；
- * 测试文件按 classifyTestFileEdits 分流（升档时 reason 保持精确 `touches_test_files`，细节入 checkedSignals）；
- * 越界声明范围 / patch unavailable 升档；范围未声明 = advisory；禁止按文件数 / 行数 / 语言 / 框架 / 业务词硬编码。
- * 内容信号实现用 micro 收窄信号（MICRO_CONTRACT_RE / MICRO_PERMISSION_RE，D-001@v1）：reason 类别名沿用
- * DECLARATION_RE / PERMISSION_RE（消费面与既有断言按类别名匹配），checkedSignals 以 `:micro-narrow` 标注实现。
+ * micro 自动升档判据（父包 D-005@v2；2026-12-24-micro-escalation-governance 治理；2026-12-30 前置判定 + 精度校准）：
+ * 内容信号只扫 +/- 增删行（上下文行不命中；已判定放行的测试文件行不参与）；路径信号扫完整冻结文件清单；
+ * 测试文件按 classifyTestFileEdits 分流（弱化升档 reason 保持精确 `touches_test_files`，测试基础设施用
+ * `test_infra_changed:<path>`）；越界 / patch unavailable / 他会话文件混入升档；范围未声明 = advisory；
+ * 新增 lint 豁免标记或 lint 配置改动升档（`lint_exemption_added` / `lint_config_changed:<path>`）。
+ * 禁止按文件数 / 行数 / 语言 / 框架 / 业务词硬编码。前置判定与最终 risk-recheck 调用本函数（同一输入定义：
+ * frozenFiles + unified diff 文本）；返回结构新增 findings（结构化证据），reasons/checkedSignals 保持兼容。
  */
-export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scope = [], patchUnavailable = false } = {}) {
+export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scope = [], patchUnavailable = false, foreignFiles = [], cwd = null } = {}) {
   const reasons = []
   const checkedSignals = []
-  if (patchUnavailable) reasons.push('patch_unavailable')
+  const findings = []
+  const pushReason = (r) => { if (r && !reasons.includes(r)) reasons.push(r) }
+  if (patchUnavailable) {
+    pushReason('patch_unavailable')
+    findings.push({ rule: 'patch-unavailable', type: 'patch_unavailable', decision: 'auto', files: [], evidence: ['冻结变更面不可得（patch 缺失或构建失败）'], reason: '无法取得可信变更面（不能证明无风险）' })
+  }
   const files = Array.isArray(frozenFiles) ? frozenFiles : []
-  if (!Array.isArray(frozenFiles)) reasons.push('frozen_face_unresolvable')
+  if (!Array.isArray(frozenFiles)) {
+    pushReason('frozen_face_unresolvable')
+    findings.push({ rule: 'frozen-face-unresolvable', type: 'frozen_face_unresolvable', decision: 'auto', files: [], evidence: ['冻结文件清单缺失'], reason: '冻结文件清单不可解析' })
+  }
   const text = String(patchText || '')
   const split = text.includes('diff --git ') ? splitUnifiedDiffByFile(text, { knownPaths: files }) : null
   const testPolicy = classifyTestFileEdits({ patchText: text, files, split })
-  if (testPolicy.escalate) reasons.push('touches_test_files')
+  for (const f of testPolicy.findings) {
+    findings.push(f)
+    if (f.type === 'test_infra') for (const file of f.files || []) pushReason(`test_infra_changed:${file}`)
+    else pushReason('touches_test_files')
+  }
+  if (testPolicy.escalate && !testPolicy.findings.some((f) => f.type === 'test_infra' || f.type === 'test_weakening')) pushReason('touches_test_files')
   checkedSignals.push(...testPolicy.checkedSignals)
   const cleared = new Set(testPolicy.clearedFiles)
-  // 2026-12-29 D-018@v1：区分新增与既有改动，避免局部 export function 误升档。
-  // 声明信号：修改/删除既有导出/接口/入口声明 → 升档；新增导出仅在公共入口/barrel/API 路径升档。
-  const PUBLIC_SURFACE_RE = /(^|\/)(index|public-api|barrel|api|routes?|router|__init__)\.(?:[cm]?[jt]sx?|py)$|(^|\/)(api|routes?|public)\//i
-  const changedLines = []
-  const removedDeclLines = []
-  const addedDeclPublic = []
-  const take = (line, file = '') => {
-    if (/^\+\+\+|^---/.test(line)) return
-    if (!/^[+-]/.test(line)) return
-    const sign = line[0]
-    const body = line.slice(1)
-    if (file && cleared.has(file)) return
-    changedLines.push(body)
-    if (sign === '-') {
-      if (MICRO_CONTRACT_RE.test(body)) removedDeclLines.push(body)
-    } else if (PUBLIC_SURFACE_RE.test(String(file)) && MICRO_CONTRACT_RE.test(body)) {
-      addedDeclPublic.push(body)
+  // 逐文件增删行（带行号：+ 行新行号 / - 行旧行号，按 @@ 头推算）；文档文件不参与内容信号（留痕 doc_exempt）
+  const changedByFile = new Map()
+  const parseHunkEntries = (seg) => {
+    const arr = []
+    let oldNo = 0
+    let newNo = 0
+    for (const line of String(seg || '').split('\n')) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+      if (m) { oldNo = Number(m[1]); newNo = Number(m[2]); continue }
+      if (/^\+\+\+|^---/.test(line)) continue
+      if (line[0] === '+') { arr.push({ lineNo: newNo, sign: '+', text: line.slice(1) }); newNo++; continue }
+      if (line[0] === '-') { arr.push({ lineNo: oldNo, sign: '-', text: line.slice(1) }); oldNo++; continue }
+      if (line[0] === '\\') continue
+      if (line.length > 0) { newNo++; oldNo++ }
     }
+    return arr
   }
   if (split) {
     for (const [p, seg] of split) {
-      for (const line of seg.split('\n')) take(line, p)
+      if (cleared.has(p)) continue
+      if (isDocLikeFile(p)) { checkedSignals.push(`doc_exempt:${p}`); continue }
+      changedByFile.set(p, parseHunkEntries(seg))
     }
   } else {
-    for (const line of text.split(/\r?\n/)) take(line, '')
+    const arr = []
+    let ln = 0
+    for (const line of text.split(/\r?\n/)) {
+      ln++
+      if (/^\+\+\+|^---/.test(line)) continue
+      if (/^[+-]/.test(line)) arr.push({ lineNo: ln, sign: line[0], text: line.slice(1) })
+    }
+    changedByFile.set('(patch)', arr)
   }
-  const contentText = changedLines.join('\n')
+  const hitLabel = (h) => `${h.file}${h.lineNo > 0 ? `:${h.lineNo}` : ''}`
+  const scanSignal = (re, { mask = null } = {}) => {
+    const hits = []
+    for (const [f, entries] of changedByFile) {
+      for (const e of entries) {
+        const target = mask ? mask(e.text, f) : e.text
+        if (re.test(target)) { hits.push({ file: f, lineNo: e.lineNo, line: e.text.trim().slice(0, 160) }); break }
+      }
+    }
+    return hits
+  }
   const contentSignals = [
-    ['PERMISSION_RE', MICRO_PERMISSION_RE, 'micro-narrow'],
-    ['IRREVERSIBLE_DDL_RE', IRREVERSIBLE_DDL_RE, null],
-    ['PRIMITIVE_RE', PRIMITIVE_RE, null],
-    ['ENTRY_RE', ENTRY_RE, null],
+    ['PERMISSION_RE', MICRO_PERMISSION_RE, 'micro-narrow', 'permission', '权限/鉴权原语改动（micro 收窄信号）'],
+    ['IRREVERSIBLE_DDL_RE', IRREVERSIBLE_DDL_RE, null, 'irreversible_ddl', '不可逆 DDL 语句改动'],
+    ['PRIMITIVE_RE', PRIMITIVE_RE, null, 'primitive', '并发/锁/事务回滚等原语改动'],
+    ['DECLARATION_RE', MICRO_CONTRACT_RE, 'micro-narrow', 'public_contract', '公共导出/公开声明改动（micro 收窄信号：export/public/Python 公开 def/Go 导出 func）'],
+    ['ENTRY_RE', ENTRY_RE, null, 'entry', '入口/路由/命令注册改动'],
   ]
-  for (const [name, re, note] of contentSignals) {
+  for (const [name, re, note, type, desc] of contentSignals) {
     checkedSignals.push(note ? `${name}:${note}` : name)
-    if (re.test(contentText)) reasons.push(`content_signal:${name}`)
+    if (name === 'DECLARATION_RE') continue // 对外契约 vs 内部模块共享分类器单独处理（下方）
+    // 权限信号：先剥离注释与字符串/模板字面量内容（文案/注释不误判；标识符/对象键/调用仍命中）
+    const hits = name === 'PERMISSION_RE' ? scanSignal(re, { mask: maskNonCodeLine }) : scanSignal(re)
+    if (hits.length > 0) {
+      pushReason(`content_signal:${name}`)
+      findings.push({
+        rule: `content-signal:${name}`,
+        type,
+        decision: 'auto',
+        files: [...new Set(hits.map((h) => h.file))],
+        evidence: hits.slice(0, 3).map((h) => `${hitLabel(h)}: ${h.line}`),
+        reason: desc,
+      })
+    }
   }
-  checkedSignals.push('DECLARATION_RE:micro-narrow')
-  if (removedDeclLines.length > 0 || addedDeclPublic.length > 0) reasons.push('content_signal:DECLARATION_RE')
+  // DECLARATION_RE：公开面（入口/可达链/路由/DTO/SDK/契约路径/跨包依赖）或显式 re-export 仍升档；非公开面
+  // 文件的导出声明判内部模块共享（不升档，checkedSignals 留痕）；无法判定（无 cwd / 无 package.json /
+  // 解析失败）保守回退旧口径（升档）。不按「patch 内有 import」判安全。
+  {
+    const decl = classifyDeclarationEscalation({ cwd, patchText: text, files, split: split || null, cleared })
+    for (const s of decl.checkedSignals) if (!checkedSignals.includes(s)) checkedSignals.push(s)
+    if (decl.escalate) {
+      pushReason('content_signal:DECLARATION_RE')
+      findings.push({
+        rule: 'content-signal:DECLARATION_RE',
+        type: 'public_contract',
+        decision: 'auto',
+        files: [...new Set(decl.hits.map((h) => h.file))],
+        evidence: decl.hits.slice(0, 3).map((h) => `${h.file}${h.line > 0 ? `:${h.line}` : ''}: ${h.snippet}`),
+        reason: '公共导出/公开声明改动（对外契约面；micro 公开面分类器判定）',
+      })
+    }
+  }
   checkedSignals.push('IRREVERSIBLE_PATH_RE')
   for (const f of files) {
-    if (IRREVERSIBLE_PATH_RE.test(String(f))) reasons.push(`path_signal:${f}`)
+    if (IRREVERSIBLE_PATH_RE.test(String(f))) {
+      pushReason(`path_signal:${f}`)
+      const ev = findings.find((x) => x.rule === 'path-signal')
+      if (ev) ev.files.push(f); else findings.push({ rule: 'path-signal', type: 'path', decision: 'auto', files: [f], evidence: ['路径命中不可逆/敏感目录模式'], reason: '敏感路径改动（迁移/鉴权/权限/安全/密钥）' })
+    }
+  }
+  // lint 豁免规则改动（+ 行新增抑制注释 / lint 配置路径改动）
+  {
+    const lintHits = []
+    const re = LINT_EXEMPTION_RE
+    for (const [f, entries] of changedByFile) {
+      for (const e of entries) if (re.test(e.text)) lintHits.push({ file: f, lineNo: e.lineNo, line: e.text.trim().slice(0, 160) })
+    }
+    if (lintHits.length > 0) {
+      pushReason('lint_exemption_added')
+      findings.push({ rule: 'lint-exemption-added', type: 'lint_exemption', decision: 'auto', files: [...new Set(lintHits.map((h) => h.file))], evidence: lintHits.slice(0, 3).map((h) => `${hitLabel(h)}: ${h.line}`), reason: '新增 lint 抑制注释/豁免标记（放宽静态检查约束）' })
+    }
+    const lintConfigs = files.filter((f) => LINT_CONFIG_PATH_RE.test(String(f)))
+    if (lintConfigs.length > 0) {
+      for (const f of lintConfigs) pushReason(`lint_config_changed:${f}`)
+      findings.push({ rule: 'lint-config-changed', type: 'lint_exemption', decision: 'auto', files: lintConfigs, evidence: lintConfigs.slice(0, 3), reason: 'lint 配置/豁免规则文件改动' })
+    }
   }
   if (Array.isArray(scope) && scope.length > 0) {
     const outside = files.filter((f) => !scope.some((s) => scopeEntryMatches(f, s)))
-    if (outside.length > 0) reasons.push(`out_of_scope:${outside.slice(0, 3).join(',')}`)
+    if (outside.length > 0) {
+      pushReason(`out_of_scope:${outside.slice(0, 3).join(',')}`)
+      findings.push({ rule: 'out-of-scope', type: 'out_of_scope', decision: 'auto', files: outside, evidence: [`实际交付 ${outside.length} 个文件不在 micro_anchor.scope 声明范围`], reason: '交付范围越界' })
+    }
   }
-  return { escalate: reasons.length > 0, reasons, checkedSignals }
+  const ff = Array.isArray(foreignFiles) ? [...new Set(foreignFiles.filter((f) => files.includes(f)))] : []
+  if (ff.length > 0) {
+    pushReason(`foreign_session_files:${ff.slice(0, 3).join(',')}`)
+    findings.push({ rule: 'foreign-session-files', type: 'foreign_session_file', decision: 'auto', files: ff, evidence: ['归属非 own（foreign/ambiguous，可能混入他会话改动）'], reason: '交付面含归属其他会话或归属不明的文件' })
+  }
+  return { escalate: reasons.length > 0, reasons, checkedSignals, findings }
 }
 
 /**
@@ -357,19 +521,36 @@ function synthesizeInputFromAnchor(a) {
 }
 
 /**
- * 升档动作（D-005@v2 / D-030@v1；2026-12-24-micro-escalation-governance 骨架回填）：flow-state 写 escalated_from_micro、
- * 删 mode、清 spec_approved；draft-ledger 4→3、删 mode、补 v3 轨 designQuestions 锚（升档后契约对账/入口表门与
- * 常规 v3 同口径）；**先迁移再补件**——redraftMissingArtifacts 以 micro_anchor 合成 input + microAnchor 回填 v3 骨架
- * （title/input/criteria/scope/approach/risk 不再丢）。anchor 缺失/损坏 → 回落空骨架（best-effort）。
+ * 升档动作（D-005@v2 / D-030@v1；2026-12-24-micro-escalation-governance 骨架回填；2026-12-30 恢复协议/幂等/审计）：
+ * flow-state 写 escalated_from_micro + escalated_to + escalation 审计（reasons/findings/来源审批快照）、删 mode、
+ * 清 spec_approved、risk_recheck.escalate_reasons（字段名对齐 minimum-sufficient-routing 分支）；draft-ledger 4→3、
+ * 删 mode、补 v3 轨 designQuestions 锚；**先迁移再补件**——redraftMissingArtifacts 以 micro_anchor 合成 input +
+ * microAnchor 回填 v3 骨架（title/input/criteria/scope/approach/risk 不再丢；已存在文档不覆盖）。已升档（mode 已删且
+ * escalated_from_micro 在场）再次调用幂等：不改写既有升档记录/时间、不重建文档，返回首次结果。
  */
-export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [] } = {}) {
+export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [], escalation = null } = {}) {
   const at = new Date().toISOString()
   const cur = readFlowState(changeDir) || {}
+  if (cur.escalated_from_micro && cur.mode !== 'micro') {
+    const prevReasons = Array.isArray(cur.escalation?.reasons) ? cur.escalation.reasons
+      : (Array.isArray(cur.risk_recheck?.escalate_reasons) ? cur.risk_recheck.escalate_reasons : [])
+    return { migrated: true, already: true, at: cur.escalated_from_micro, reasons: prevReasons }
+  }
   const anchor = cur.micro_anchor && typeof cur.micro_anchor === 'object' ? cur.micro_anchor : null
   delete cur.mode
-  // 升档原因落盘（2026-12-29-minimum-sufficient-routing task-02 FR-03）：审计面可查为何升档；
-  // routing.selected 保持立项值不改写（D-006@v1/v2）
-  const escalateReasons = Array.isArray(reasons) ? reasons.map((r) => String(r)) : []
+  const escalateReasons = Array.isArray(reasons) ? [...new Set(reasons.map((r) => String(r || '')).filter(Boolean))] : []
+  const escalationRecord = {
+    from: 'micro',
+    to: 'v3',
+    stage: escalation && escalation.stage ? String(escalation.stage) : null,
+    at,
+    reasons: escalateReasons,
+    findings: sanitizeEscalationFindings(escalation?.findings),
+    fingerprint: escalation?.fingerprint ? String(escalation.fingerprint) : null,
+    source_approval: cur.approval && typeof cur.approval === 'object' ? { ...cur.approval } : null,
+    source_spec_approved_at: cur.spec_approved_at || null,
+    source_spec_approved_by: cur.spec_approved_by || null,
+  }
   const next = {
     tier: 'thin',
     ...cur,
@@ -377,6 +558,7 @@ export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [
     escalated_to: 'v3',
     spec_approved: false,
     spec_baseline_drift: false,
+    escalation: escalationRecord,
     risk_recheck: { ...(cur.risk_recheck || {}), status: 'escalated', mode: 'micro', at, escalate_reasons: escalateReasons },
     updatedAt: at,
   }
@@ -402,5 +584,71 @@ export async function escalateToV3({ changeDir, runtimeRoot, change, reasons = [
     }
     redraftMissingArtifacts({ changeDir, change, input: anchor ? synthesizeInputFromAnchor(anchor) : null, runtimeRoot, microAnchor: anchor })
   } catch { /* best-effort */ }
-  return { migrated: true, at }
+  return { migrated: true, at, reasons: escalateReasons }
+}
+
+/** 升档 findings 落盘瘦身（flow-state 体积控制：每项截断条数与长度，完整证据在 CLI 输出/测试可复现）。 */
+function sanitizeEscalationFindings(list) {
+  if (!Array.isArray(list)) return []
+  return list.slice(0, 16).map((f) => ({
+    rule: String(f?.rule || '').slice(0, 80),
+    type: String(f?.type || '').slice(0, 40),
+    decision: f?.decision === 'user-confirm' ? 'user-confirm' : 'auto',
+    files: Array.isArray(f?.files) ? f.files.slice(0, 8).map((x) => String(x).slice(0, 200)) : [],
+    evidence: Array.isArray(f?.evidence) ? f.evidence.slice(0, 6).map((x) => String(x).slice(0, 300)) : [],
+    reason: String(f?.reason || '').slice(0, 200),
+  }))
+}
+
+/**
+ * 升档汇总渲染（2026-12-30 FR-02）：八项要素——命中文件、diff/行为证据、风险类型、规则判定原因、拟升档位、
+ * 升档后新增工作量、可复用已有证据、用户需要决定的事项 + 按序可直接执行的恢复命令。纯函数返回行数组。
+ * @param {{ change: string, stage?: 'precheck'|'final'|string, ev?: object, anchor?: object|null, verifyPlan?: object|null, gaps?: { design?: number, bindings?: number }|null, oos?: object|null }} opts
+ * @returns {string[]}
+ */
+export function formatMicroEscalationSummary({ change, stage = 'precheck', ev = {}, anchor = null, verifyPlan = null, gaps = null, oos = null } = {}) {
+  const findings = Array.isArray(ev?.findings) ? ev.findings : []
+  const reasons = Array.isArray(ev?.reasons) ? ev.reasons : []
+  const lines = []
+  const stageLabel = stage === 'precheck'
+    ? '前置判定（ ledger 实测与 patch 冻结前命中，零验证执行）'
+    : '最终冻结复核（patch 冻结后命中；已有验证证据保留）'
+  lines.push(`⬆️ micro 自动升档为 v3 —— ${stageLabel}：${reasons.join('、') || '（见下）'}`)
+  if (findings.length > 0) {
+    lines.push('   ▸ 风险类型 / 规则判定 / 命中文件：')
+    for (const f of findings.slice(0, 8)) {
+      const dec = f.decision === 'user-confirm' ? '需用户判断' : '规则自动'
+      const fl = Array.isArray(f.files) && f.files.length ? f.files.slice(0, 5).join('、') : '—'
+      lines.push(`      · [${f.type || 'risk'}] ${f.rule || 'rule'}（${dec}）— ${f.reason || ''}｜文件：${fl}`)
+      for (const e of (Array.isArray(f.evidence) ? f.evidence : []).slice(0, 3)) lines.push(`         证据：${String(e).slice(0, 220)}`)
+    }
+    if (findings.length > 8) lines.push(`      … 另有 ${findings.length - 8} 项（完整清单见 flow-state.escalation.findings）`)
+  } else if (oos && Array.isArray(oos.files)) {
+    lines.push(`   ▸ 风险类型 / 规则判定 / 命中文件：[out_of_scope] out-of-scope — 实际交付越界｜文件：${oos.files.slice(0, 5).join('、')}`)
+  }
+  const scopeN = Array.isArray(anchor?.scope) ? anchor.scope.length : 0
+  const critN = Array.isArray(anchor?.criteria) ? anchor.criteria.length : 0
+  const executed = Array.isArray(verifyPlan?.items) ? verifyPlan.items.filter((it) => it && it.status === 'executed' && it.exitCode === 0).length : 0
+  const gapText = gaps && typeof gaps === 'object'
+    ? `design 待补 ${gaps.design ?? 0} 项、requirements 测试绑定待填 ${gaps.bindings ?? 0} 处（micro 已自动回填 title/input/成功标准/scope 与 design 问题行；只补真正缺的设计/风险内容）`
+    : 'design 待补相关性/依据/维度作答与 requirements 测试绑定（micro 已自动回填 title/input/成功标准/scope 与 design 问题行；只补真正缺的设计/风险内容）'
+  lines.push('   ▸ 拟升档位：v3（轻量道文档协议；升档不可逆——mode 已删、ledger 4→3、v3 骨架已补）')
+  lines.push(`   ▸ 升档后新增工作量：${gapText}；用户确认（flow approve --user-confirmed）；验收选择（flow done --acceptance <self|agent|skip>）`)
+  lines.push(executed > 0
+    ? `   ▸ 可复用证据：micro_anchor 已自动回填（title/input/成功标准 ${critN} 条/scope ${scopeN} 项）；已有验证证据 ${executed} 项成功执行 → 五条件满足时复用不重跑（交付未变不因流程切换重跑）`
+    : `   ▸ 可复用证据：micro_anchor 已自动回填（title/input/成功标准 ${critN} 条/scope ${scopeN} 项）；前置升档未执行验证 → 批准后按统一验证计划执行一次`)
+  const userConfirm = findings.filter((f) => f.decision === 'user-confirm')
+  let decisionNo = 1
+  lines.push('   ▸ 用户需要决定的事项：')
+  lines.push(`      ${decisionNo++}. 是否同意升档：同意→按恢复路径批准；拒绝→sillyspec flow reject --change ${change} --reason "<理由>" 后停止（不自动归档、不伪造同意）`)
+  if (userConfirm.length > 0) {
+    lines.push(`      ${decisionNo++}. 语义歧义需你判断：${userConfirm.map((f) => `${f.rule}（${(f.files || []).slice(0, 2).join('、')}）`).join('；')}——对照上方增删证据判断等价/更严格/真实弱化`)
+  }
+  lines.push(`      ${decisionNo++}. 验收方式：self（用户自验）/ agent（agent 冒烟附证据）/ skip（留痕跳过）`)
+  lines.push('   ▸ 恢复路径（按序，复制即用）：')
+  lines.push(`      ① sillyspec flow verify-drafts --change ${change}（自查并补齐 design/requirements 待填项）`)
+  lines.push(`      ② sillyspec flow approve --change ${change} --user-confirmed（用户确认升档与规格）`)
+  lines.push(`      ③ sillyspec flow done --change ${change} --acceptance <self|agent|skip>`)
+  lines.push('   ℹ️ 已保留：micro 原输入/范围/任务（micro_anchor 与 tasks.md 原样）；--scope 已自动转为 design「文件变更清单」（重试原命令无需改动）；--verify 原验证项继续可用')
+  return lines
 }

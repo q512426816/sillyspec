@@ -307,7 +307,9 @@ export const ACTION_SKELETONS = Object.freeze({
   change_missing: (c) => [act('列出变更核对拼写/日期前缀', 'sillyspec status'), ...(c.change ? [act('重新立项（确认需求已含决策）', `sillyspec flow start --change ${c.change}`)] : [])],
   change_archived: (c) => [act('查看归档件', `sillyspec flow diff --change ${c.change || '<归档变更名>'}`), act('查看全局下一步', 'sillyspec next')],
   spec_not_approved: (c) => [act('批准 spec 断点（用户动作）', `sillyspec flow approve --change ${c.change}`, true), act('查看断点详情', `sillyspec flow status${q(c.change)}`)],
-  baseline_drift: (c) => [act('按当前正文重新批准（用户动作）', `sillyspec flow approve --change ${c.change}`, true), act('查看断点详情', `sillyspec flow status${q(c.change)}`)],
+  baseline_drift: (c) => (c.microReanchor
+    ? [act('重跑 flow start 重锚 Micro 基线（免审批）', `sillyspec flow start --change ${c.change}`), act('查看断点详情', `sillyspec flow status${q(c.change)}`)]
+    : [act('按当前正文重新批准（用户动作）', `sillyspec flow approve --change ${c.change}`, true), act('查看断点详情', `sillyspec flow status${q(c.change)}`)]),
   acceptance_required: (c) => [act('照验收清单自验后记录（用户签收）', `${c.resume || `sillyspec flow done${q(c.change)}`} --acceptance self`, true)],
   gate_failed: (c) => [act('按上方逐门失败项修复后重跑', c.resume || `sillyspec next${q(c.change)}`)],
   stage_review_missing: (c) => [act('登记阶段评审结果', `sillyspec register-stage-review${q(c.change)} --stage ${c.stage || '<stage>'}`), act('重跑当前阶段收口', c.resume || `sillyspec next${q(c.change)}`)],
@@ -322,7 +324,7 @@ export const ACTION_SKELETONS = Object.freeze({
   dependency_blocked: (c) => [act('先推进上游子包交付', 'sillyspec next'), act('查看 MASTER 快照', `sillyspec master status${q(c.change)}`)],
   ownership_invalid: (c) => [act('与持有会话对齐或由用户裁决接管', `sillyspec handoff${q(c.change)}`, true)],
   required_child_not_delivered: (c) => [act('先交付必需子包', 'sillyspec next'), act('查看 MASTER 快照', `sillyspec master status${q(c.change)}`)],
-  escalated_v3: (c) => [act('补 design 四节', `sillyspec flow status${q(c.change)}`), act('重新批准（用户动作）', `sillyspec flow approve --change ${c.change}`, true)],
+  escalated_v3: (c) => [act('查看升档状态与恢复路径', `sillyspec flow status${q(c.change)}`), act('自查并补齐 design/requirements 缺口', `sillyspec flow verify-drafts --change ${c.change}`), act('用户确认升档与规格（重新批准）', `sillyspec flow approve --change ${c.change} --user-confirmed`, true)],
   escalated_full: (c) => [act('按全量仪式补齐评审与产物', `sillyspec gate <stage>${q(c.change)}`), act('重新批准（用户动作）', `sillyspec flow approve --change ${c.change}`, true)],
   user_decision_required: (c) => [act('回答挂起问题后继续', `${c.resume || `sillyspec run <stage>${q(c.change)}`} --continue --answer "<回答>"`, true)],
   confirm_evidence_missing: (c) => [act('由真实用户回复裁决（本会话无交互能力时结束本轮等待，不得代答）', `sillyspec run <stage>${q(c.change)} --continue --answer "<用户回复的裁决>"`, true), act('查看挂起问题与受控选项', `sillyspec gate <stage>${q(c.change)}`)],
@@ -353,9 +355,12 @@ export async function resolveRecovery({ changeName = null, stage = null, reasonC
   let detectedStage = stage
   let reasonOverride = null
   let requiresUser = null
+  let microReanchor = false
   try {
     const { detectNextStep, applyBlockedReasonCode } = await import('./run/next.js')
     const nx = detectNextStep({ cwd, change: changeName })
+    if (nx && nx.reasonCode === 'baseline_drift' && Array.isArray(nx.nextCommand?.argv)
+      && nx.nextCommand.argv[0] === 'flow' && nx.nextCommand.argv[1] === 'start') microReanchor = true
     if (nx && Array.isArray(nx.nextCommand?.argv) && nx.nextCommand.argv.length) {
       resume = `sillyspec ${nx.nextCommand.argv.join(' ')}`
       // 轻量态推荐可携带「需用户动作」（如 spec 待批准 → flow approve）与身份码（next.js 扩展，task-02）
@@ -367,7 +372,7 @@ export async function resolveRecovery({ changeName = null, stage = null, reasonC
     }
   } catch { /* 状态探测失败回落按 stage 推断（恢复指引不因探测失败而消失） */ }
   const effReason = reasonCode || reasonOverride
-  const ctx = { change: changeName, command, stage: detectedStage, resume: resume || fallbackResume(changeName, stage) }
+  const ctx = { change: changeName, command, stage: detectedStage, resume: resume || fallbackResume(changeName, stage), microReanchor }
   const builder = ACTION_SKELETONS[effReason]
   const actions = builder ? builder(ctx) : genericActions(ctx)
   const required_reads = []

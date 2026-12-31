@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
-import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant } from './risk-triage.js'
+import { RISK_DIMENSIONS, parseRiskTriage, computeEffectiveRelevant, dimensionKeyOfLabel } from './risk-triage.js'
 import { writeAtomicSync } from './fs-atomic.js'
 import { wrapSection, verifyMarkers, reanchorText, bodyHash, parseMarkerBlocks } from './machine-draft.js'
 // 占位句常量真同源（2026-10-03-fr-skeleton-gate 评审 P3 清偿）：起草端 Then 兜底与骨架判据
@@ -32,14 +32,22 @@ import { detectFileListSectionIssue } from './change-list.js'
 import { parseEntryTable, isEntryTableGeneration, ENTRY_TABLE_EXAMPLE_ROW } from './entry-table.js'
 import { verifyMicro } from './flow-micro.js'
 
-/** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头）。 */
+/** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头；半角冒号同等有效，2026-12-30 FR-04）。 */
 function hasNaExemptionLine(lines, start, end) {
   for (let i = start + 1; i < end; i++) {
     const t = lines[i].trim()
-    if (t.startsWith('不适用：') && !t.startsWith('|')) return true
+    if (/^不适用[：:]/.test(t) && !t.startsWith('|')) return true
   }
   return false
 }
+
+/** v3 三个固定受管章节（骨架/校验/受管标题集合单一来源，2026-12-30 FR-04）。 */
+const V3_MANAGED = Object.freeze({
+  approach: '做法概述',
+  risk: '风险自判',
+  fileList: '文件变更清单',
+})
+const V3_FILELIST_HEADING = V3_MANAGED.fileList
 
 /** 读文件并归一化 CRLF→LF（2026-09-25-feedback-fixes④：Python/编辑器写盘 CRLF 会破坏 
  锚定的槽位识别 regex）。 */
@@ -305,7 +313,7 @@ function draftRequirementsV2({ change, criteria }) {
     ].join('\n')
   })
   const bindingRows = Array.from({ length: n }, (_, i) =>
-    `FR-${String(i + 1).padStart(2, '0')}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
+    `FR-${String(i + 1).padStart(2, '0')}: （待填——写验证方式：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）`)
   return [
     '---',
     `author: flow-machine-draft`,
@@ -316,7 +324,7 @@ function draftRequirementsV2({ change, criteria }) {
     '## 功能需求',
     '',
     ...frBlocks.flatMap((b) => [b, '']),
-    '## 测试绑定（每条 FR 至少一行——`FR-NN: test/路径「用例名」`；空行/待填在 flow done 拒收）',
+    '## 验证方式（每条 FR 至少一行——`FR-NN: <验证方式>`；低风险可写一行 `统一：<验证方式>`；空行/待填在 flow done 拒收）',
     '',
     ...bindingRows.join('\n').split('\n'),
     '',
@@ -402,12 +410,12 @@ function draftRequirementsV3({ change, criteria }) {
     const id = `FR-${String(i + 1).padStart(2, '0')}`
     return [`### ${id}: ${c}`, '', '- 行为规定：复用成功标准原文', '']
   })
-  const rows = list.map((_, i) => `FR-${String(i + 1).padStart(2, '0')}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
+  const rows = list.map((_, i) => `FR-${String(i + 1).padStart(2, '0')}: （待填——写验证方式：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）`)
   return [
     '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
     `# 需求规格（Requirements）— ${change}`, '', '## 功能需求', '',
     ...blocks.flatMap((b) => b),
-    '## 测试绑定（每条 FR 至少一行——`FR-NN: test/路径「用例名」`；空行/待填在 flow done 拒收）', '',
+    '## 验证方式（每条 FR 至少一行——`FR-NN: <验证方式>`；低风险可写一行 `统一：<验证方式>`；空行/待填在 flow done 拒收）', '',
     ...rows,
     '',
   ].join('\n')
@@ -418,11 +426,11 @@ function draftDesignRecordV3({ change }) {
   return [
     '---', 'author: flow-machine-draft', `created_at: ${new Date().toISOString()}`, '---',
     `# 设计记录（Design Record）— ${change}`, '',
-    '## 做法概述', '本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。', '',
-    '## 风险自判', '',
+    `## ${V3_MANAGED.approach}`, '本变更怎么解决问题？改哪里、为什么选这个方案（一两段）。', '',
+    `## ${V3_MANAGED.risk}`, '',
     '> 四维全不相关时可单行写「全部不相关：<共享依据>」；表格与简写不得混用。', '',
     '| 维度 | 相关性 | 依据 |', '|---|---|---|', ...rows, '',
-    '## 文件变更清单', '',
+    `## ${V3_FILELIST_HEADING}`, '',
     '| 操作 | 文件路径 | 说明 |', '|---|---|---|',
     '',
   ].join('\n')
@@ -511,7 +519,7 @@ export function splitDesignBlocks(designText) {
 }
 
 function managedHeadings(designQuestions = [], baseline = null) {
-  const set = new Set(['## 做法概述', '## 风险自判', '## 文件变更清单'])
+  const set = new Set([`## ${V3_MANAGED.approach}`, `## ${V3_MANAGED.risk}`, `## ${V3_FILELIST_HEADING}`])
   for (const d of RISK_DIMENSIONS) set.add(`## ${d.heading}`)
   for (const s of DESIGN_QUESTIONS.sections) set.add(`## ${s.heading}`)
   for (const s of (Array.isArray(designQuestions) ? designQuestions : [])) {
@@ -616,6 +624,104 @@ export function computeSupplementDigest({ designText, specBaseline, designQuesti
   }
 }
 
+/**
+ * 维度节定位（2026-12-30 FR-04）：先按锚/常量完整标题逐字匹配，再按别名等价（`## 边界与并发`
+ * 等短标题或带注记标题）兜底——别名只对维度节的标题行生效，受管章节（做法/风险自判/清单）不受影响。
+ * @returns {number} 命中行下标；-1 未找到
+ */
+function findDimensionSectionIndex(lines, d, anchorSections) {
+  const sec = (Array.isArray(anchorSections) ? anchorSections : []).find((s) => s && s.key === d.key)
+  const exact = new Set([`## ${d.heading}`])
+  if (sec && sec.heading) exact.add(`## ${sec.heading}`)
+  for (let i = 0; i < lines.length; i++) {
+    if (exact.has(lines[i].trim())) return i
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim()
+    // 受管章节优先于别名（`## 风险自判` 含「风险」不得被误认成「风险与死路」维度节）
+    if (t === `## ${V3_MANAGED.approach}` || t === `## ${V3_MANAGED.risk}` || new RegExp(`^##\\s+${V3_FILELIST_HEADING}`).test(t)) continue
+    const m = /^##\s+(.+)$/.exec(t)
+    if (m && dimensionKeyOfLabel(m[1]) === d.key) return i
+  }
+  return -1
+}
+
+// ── 验证方式节解析与引用链（2026-12-31-test-policy-consistency-fixes P1-2）──
+// 节名双匹配（新「## 验证方式」兼容旧「## 测试绑定」）；`统一：<验证方式>` 一行覆盖无独立行的低风险 FR；
+// `复用/共享 FR-NN`、`复用/共享 变更级` 为引用——沿引用链求实际依据（visited 防环），引用不存在 /
+// 变更级缺失 / 循环引用三类无实际依据在校验门拒收；extract 按解析后的实际依据产测试锚（共享自动化测试
+// 的关联传播）。命令验证/行为实测/人工验收天然无测试路径 token，不产锚、不要求伪造。
+const VERIFY_HEAD_LINE_RE = /^##\s*(验证方式|测试绑定)/m
+const VERIFY_ROW_LINE_RE = /^(FR-\d{2})[：:]\s*(.*)$/
+const UNIFIED_ROW_RE = /^统一[：:]\s*(\S.*)$/
+const REF_FR_RE = /(?:复用|共享)\s*(FR-\d{2})/
+const REF_UNIFIED_RE = /(?:复用|共享)\s*(?:变更级|统一)/
+
+/** 解析 requirements「## 验证方式」（兼容旧「## 测试绑定」）节：FR 行表 + 统一行（低风险共享）。 */
+export function parseVerificationSection(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const start = lines.findIndex((l) => VERIFY_HEAD_LINE_RE.test(l))
+  const rows = new Map()
+  let unified = null
+  if (start !== -1) {
+    for (let i = start + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
+      const t = lines[i].trim()
+      const um = UNIFIED_ROW_RE.exec(t)
+      if (um) { if (unified == null) unified = um[1].trim(); continue }
+      const bm = VERIFY_ROW_LINE_RE.exec(t)
+      if (bm && !rows.has(bm[1])) rows.set(bm[1], bm[2].trim())
+    }
+  }
+  return { present: start !== -1, rows, unified }
+}
+
+/**
+ * 沿「复用/共享」引用链解析某 FR 的实际验证依据。
+ * @returns {{ basis: 'own'|'unified'|'none', content: string, refChain: string[], problem: string|null }}
+ *  problem：'missing-fr:<id>'（引用的 FR 不存在）| 'missing-unified'（引用变更级但无统一行）| 'cycle'
+ */
+export function resolveVerificationBasis(frId, rows, unified, frIds) {
+  const refChain = [frId]
+  const seen = new Set(refChain)
+  let cur = frId
+  for (;;) {
+    const content = rows.get(cur)
+    if (content === undefined) {
+      return unified != null
+        ? { basis: 'unified', content: unified, refChain, problem: null }
+        : { basis: 'none', content: '', refChain, problem: null }
+    }
+    const rm = REF_FR_RE.exec(content)
+    if (rm) {
+      const target = rm[1]
+      if (!frIds.includes(target)) return { basis: 'none', content, refChain, problem: `missing-fr:${target}` }
+      if (seen.has(target)) { refChain.push(target); return { basis: 'none', content, refChain, problem: 'cycle' } }
+      seen.add(target); refChain.push(target); cur = target; continue
+    }
+    if (REF_UNIFIED_RE.test(content)) {
+      return unified != null
+        ? { basis: 'unified', content: unified, refChain, problem: null }
+        : { basis: 'none', content, refChain, problem: 'missing-unified' }
+    }
+    return { basis: 'own', content, refChain, problem: null }
+  }
+}
+
+/** 校验（verifyThinDocsV3 / verifyThinDocsV2 / verifyRequirementBindings 共用）：空槽、缺行、无依据引用。 */
+export function verifyVerificationRows(frIds, rows, unified) {
+  const out = []
+  for (const id of frIds) {
+    const v = rows.get(id)
+    if (v !== undefined && (!v || v.startsWith('（待填'))) { out.push({ id, kind: 'unanswered', message: `${id} 验证方式未作答——空行/待填在收口拒收` }); continue }
+    if (v === undefined && unified == null) { out.push({ id, kind: 'missing', message: `${id} 验证方式行缺失——格式 \`FR-NN: <验证方式>\`（低风险可写一行 \`统一：<验证方式>\`）` }); continue }
+    const r = resolveVerificationBasis(id, rows, unified, frIds)
+    if (r.problem === 'cycle') out.push({ id, kind: 'cycle', message: `${id} 验证方式循环引用（${r.refChain.join('→')}），无实际验证依据——至少一条 FR 须写实际验证手段` })
+    else if (typeof r.problem === 'string' && r.problem.startsWith('missing-fr:')) out.push({ id, kind: 'missing-ref', message: `${id} 验证方式引用的 ${r.problem.slice('missing-fr:'.length)} 不存在——只能复用/共享本变更内已有 FR 的验证` })
+    else if (r.problem === 'missing-unified') out.push({ id, kind: 'missing-unified', message: `${id} 验证方式引用变更级验证，但节内无「统一：<验证方式>」行` })
+  }
+  return out
+}
+
 /** v3 工件校验（design 2026-12-18-thin-flow-doc-protocol）。 */
 export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair = true, specBaseline = null, effectiveRelevant = [] }) {
   const violations = []
@@ -627,24 +733,24 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
     if (dText === null) violations.push('design.md 缺失——删除后重入 flow start 补生成')
     else {
       const lines = dText.split('\n')
-      const approachHead = lines.findIndex((l) => /^##\s+做法概述\s*$/.test(l.trim()))
-      if (approachHead === -1) violations.push('design「## 做法概述」节缺失')
+      const approachHead = lines.findIndex((l) => l.trim() === `## ${V3_MANAGED.approach}`)
+      if (approachHead === -1) violations.push(`design「## ${V3_MANAGED.approach}」节缺失`)
       else {
         let end = lines.findIndex((l, i) => i > approachHead && /^##\s/.test(l))
         if (end === -1) end = lines.length
         const ans = lines.slice(approachHead + 1, end).some((l) => { const t = l.trim(); return t && !t.startsWith('>') && !/^本变更怎么解决问题/.test(t) })
-        if (!ans) violations.push('design「做法概述」未作答')
+        if (!ans) violations.push(`design「${V3_MANAGED.approach}」未作答`)
       }
       const triage = parseRiskTriage(dText)
-      if (triage.invalid.length > 0) violations.push(`design「风险自判」无效：${triage.invalid.join('；')}`)
-      if (triage.missing.length > 0) violations.push(`design「风险自判」缺维度：${triage.missing.join('、')}`)
+      if (triage.invalid.length > 0) violations.push(`design「${V3_MANAGED.risk}」无效：${triage.invalid.join('；')}`)
+      if (triage.missing.length > 0) violations.push(`design「${V3_MANAGED.risk}」缺维度：${triage.missing.join('、')}`)
       const baseRel = computeEffectiveRelevant({ triage, supplemented: [] })
       const eff = [...new Set([...baseRel, ...(Array.isArray(effectiveRelevant) ? effectiveRelevant : [])])]
       const anchorSections = ledger?.anchor?.designQuestions?.sections || DESIGN_QUESTIONS.sections
       for (const d of RISK_DIMENSIONS) {
         const sec = anchorSections.find((s) => s.key === d.key)
         const heading = sec ? sec.heading : d.heading
-        const hIdx = lines.findIndex((l) => l.trim() === `## ${heading}` || l.trim() === `## ${d.heading}`)
+        const hIdx = findDimensionSectionIndex(lines, d, anchorSections)
         if (hIdx === -1) {
           if (eff.includes(d.key)) violations.push(`design 缺少相关维度节「${heading}」（effectiveRelevant 强制应存）`)
           continue
@@ -653,23 +759,22 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
         if (end === -1) end = lines.length
         const secLines = lines.slice(hIdx + 1, end)
         if (d.key === 'entries') {
-          const { rows, invalid } = parseEntryTable(dText)
+          // 以定位到的节内容构造规范标题子文本喂单源解析器（别名标题 `## 入口` 也能解析）
+          const entriesText = `## ${d.heading}\n${lines.slice(hIdx + 1, end).join('\n')}`
+          const { rows, invalid } = parseEntryTable(entriesText)
           for (const inv of invalid) violations.push(`design「${heading}」入口表无效行：${inv}`)
           // 「未作答」只对有效相关维度判（2026-12-24-micro-escalation-governance）：风险自判表判「不相关」的预置节
           // 无需作答；「相关性未填」已由风险自判 invalid 独立拦截——不放松任何门
           if (rows.length === 0 && eff.includes(d.key) && !hasNaExemptionLine(lines, hIdx, end)) violations.push(`design「${heading}」未作答——至少一行有效入口表或「不适用：<理由>」`)
         } else {
-          const qList = sec ? sec.lines : []
-          for (const q of qList) {
-            if (!secLines.some((l) => l.trim() === q || l.trim().includes(q))) violations.push(`design「${heading}」缺少问题原文：${q}`)
-          }
-          const qSet = new Set(qList)
+          // 2026-12-30 FR-04：v3 不再强制问题原文逐字在场（问句是引导模板非语义契约；实质作答判定仍在下方）
+          const qSet = new Set(sec ? sec.lines : [])
           const substantive = secLines.some((l) => { const t = l.trim(); return t && !qSet.has(t) && !t.startsWith('>') && !/^\d+[.、)]\s.*[？?]/.test(t) })
           if (!substantive && eff.includes(d.key)) violations.push(`design「${heading}」未作答——问题原文下方至少一行实质作答`) // 同上：仅有效相关维度要求实质作答
         }
       }
-      const flHead = lines.findIndex((l) => /^##\s+文件变更清单/.test(l.trim()))
-      if (flHead === -1) violations.push('design「## 文件变更清单」节缺失')
+      const flHead = lines.findIndex((l) => new RegExp(`^##\\s+${V3_FILELIST_HEADING}`).test(l.trim()))
+      if (flHead === -1) violations.push(`design「## ${V3_FILELIST_HEADING}」节缺失`)
       else {
         const issue = detectFileListSectionIssue(join(changeDir, 'design.md'))
         if (issue) violations.push(`design 文件变更清单节未解析出有效路径（标题「${issue.headingLine}」在场）`)
@@ -713,19 +818,11 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
       i = j - 1
     }
     if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为规定')
-    const bindStart = rLines.findIndex((l) => /^##\s*测试绑定/.test(l))
-    if (bindStart === -1) violations.push('requirements「## 测试绑定」节缺失——每条 FR 至少一行绑定')
+    const bindStart = rLines.findIndex((l) => VERIFY_HEAD_LINE_RE.test(l))
+    if (bindStart === -1) violations.push('requirements「## 验证方式」节缺失——每条 FR 至少一行验证方式（兼容旧「## 测试绑定」）')
     else {
-      const bindRows = new Map()
-      for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
-        const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-        if (bm) bindRows.set(bm[1], bm[2].trim())
-      }
-      for (const id of frIds) {
-        const v = bindRows.get(id)
-        if (v === undefined) violations.push(`${id} 测试绑定行缺失——格式 \`FR-NN: test/路径「用例名」\`（无测试面写「不适用：理由」）`)
-        else if (!v || v.startsWith('（待填')) violations.push(`${id} 测试绑定未作答——空行/待填在收口拒收`)
-      }
+      const { rows: bindRows, unified } = parseVerificationSection(rText)
+      for (const v of verifyVerificationRows(frIds, bindRows, unified)) violations.push(v.message)
     }
   }
   const tText = read('tasks.md')
@@ -735,6 +832,105 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
   if (pText === null) violations.push('proposal.md 缺失')
   else if (!/^##\s+成功标准/m.test(pText)) violations.push('proposal「## 成功标准」节缺失')
   return { violations, advisories, repairs, triage: dText != null ? parseRiskTriage(dText) : null }
+}
+
+/**
+ * v3 design 结构补齐（2026-12-30 FR-04；verify-drafts --fix 专用，批准前才调用）：只对当前
+ * design.md **插入**缺失结构件，绝不改写/删除已有正文、不填相关性/依据/任何答案：
+ *   - 缺受管章节（做法概述 / 风险自判 / 文件变更清单）→ 补标题与模板表头/引导问句；
+ *   - 风险自判表缺维度行 → 补空行（`| 维度 |  |  |`；「全部不相关」简写在场则不补表）；
+ *   - effectiveRelevant 中缺节的相关维度 → 追加 `## <heading>` + 逐字问题原文（`> ` 引用行）；
+ *   - 已有维度节完全无问题原文 → 标题行后插入 `> <q>` 行（其下答案原样不动）。
+ * 纯计算返回新文本，写盘由调用方执行（已批准/有 spec_baseline 的文档调用方须拒绝调用）。
+ * @returns {{ changed: boolean, inserted: string[], text: string|null }}
+ */
+export function repairDesignStructure({ changeDir, ledger, effectiveRelevant = [] }) {
+  const inserted = []
+  const p = join(changeDir, 'design.md')
+  let orig = ''
+  try { orig = normalizeLf(readFileSync(p, 'utf8')) } catch { return { changed: false, inserted, text: null } }
+  const anchorSections = ledger?.anchor?.designQuestions?.sections || DESIGN_QUESTIONS.sections
+  const secSpec = (key) => anchorSections.find((s) => s && s.key === key) || DESIGN_QUESTIONS.sections.find((s) => s.key === key)
+  const lines = orig.split('\n')
+  const sectionEnd = (hIdx) => {
+    let end = lines.findIndex((l, i) => i > hIdx && /^##\s/.test(l))
+    if (end === -1) end = lines.length
+    return end
+  }
+  const appendBlock = (block) => {
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop()
+    lines.push('', ...block)
+  }
+
+  // 1) 受管章节：做法概述 / 风险自判
+  if (!lines.some((l) => l.trim() === `## ${V3_MANAGED.approach}`)) {
+    const q = (DESIGN_QUESTIONS.sections.find((s) => s.key === 'approach') || {}).lines || []
+    const block = [`## ${V3_MANAGED.approach}`, ...q.map((x) => `> ${x}`), '']
+    const riskAt = lines.findIndex((l) => l.trim() === `## ${V3_MANAGED.risk}`)
+    if (riskAt !== -1) lines.splice(riskAt, 0, ...block)
+    else appendBlock(block)
+    inserted.push(`section:${V3_MANAGED.approach}`)
+  }
+  const riskIdx = lines.findIndex((l) => l.trim() === `## ${V3_MANAGED.risk}`)
+  if (riskIdx === -1) {
+    const rows = RISK_DIMENSIONS.map((d) => `| ${d.heading} |  |  |`)
+    appendBlock([`## ${V3_MANAGED.risk}`, '', '> 四维全不相关时可单行写「全部不相关：<共享依据>」；表格与简写不得混用。', '', '| 维度 | 相关性 | 依据 |', '|---|---|---|', ...rows, ''])
+    inserted.push(`section:${V3_MANAGED.risk}`)
+  } else {
+    const riskEnd = sectionEnd(riskIdx)
+    const secLines = lines.slice(riskIdx + 1, riskEnd)
+    const hasShorthand = secLines.some((l) => /^\s*全部不相关\s*[：:]\s*\S/.test(l))
+    if (!hasShorthand) {
+      const present = new Set()
+      for (const l of secLines) {
+        if (!l.trim().startsWith('|')) continue
+        const cells = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim())
+        if (cells.length < 3 || cells.every((c) => /^:?-{2,}:?$/.test(c))) continue
+        const key = dimensionKeyOfLabel(cells[0].replace(/[*`]/g, ''))
+        if (key) present.add(key)
+      }
+      const missing = RISK_DIMENSIONS.filter((d) => !present.has(d.key))
+      if (missing.length > 0) {
+        let lastTable = -1
+        for (let i = riskIdx + 1; i < riskEnd; i++) { if (lines[i].trim().startsWith('|')) lastTable = i }
+        const ins = missing.map((d) => `| ${d.heading} |  |  |`)
+        lines.splice(lastTable !== -1 ? lastTable + 1 : riskEnd, 0, ...ins)
+        for (const d of missing) inserted.push(`risk-row:${d.key}`)
+      }
+    }
+  }
+
+  // 2) 维度节：相关维度缺节补模板；已有节缺问题原文在标题行后补 `> <q>`
+  for (const d of RISK_DIMENSIONS) {
+    const hIdx = findDimensionSectionIndex(lines, d, anchorSections)
+    const spec = secSpec(d.key)
+    const qs = (spec && Array.isArray(spec.lines)) ? spec.lines : []
+    if (hIdx === -1) {
+      if (!Array.isArray(effectiveRelevant) || !effectiveRelevant.includes(d.key)) continue
+      appendBlock([`## ${(spec && spec.heading) || d.heading}`, ...qs.map((q) => `> ${q}`), ''])
+      inserted.push(`dimension-section:${d.key}`)
+      continue
+    }
+    if (qs.length > 0) {
+      const end = sectionEnd(hIdx)
+      const body = lines.slice(hIdx + 1, end)
+      const hasAny = qs.some((q) => body.some((l) => l.trim() === q || l.trim().includes(q)))
+      if (!hasAny) {
+        lines.splice(hIdx + 1, 0, ...qs.map((q) => `> ${q}`))
+        inserted.push(`questions:${d.key}`)
+      }
+    }
+  }
+
+  // 3) 文件变更清单节（缺节补标题与表头；已有节不重写其行）
+  if (!lines.some((l) => new RegExp(`^##\\s+${V3_FILELIST_HEADING}`).test(l.trim()))) {
+    appendBlock([`## ${V3_FILELIST_HEADING}`, '', '| 操作 | 文件路径 | 说明 |', '|---|---|---|', ''])
+    inserted.push(`section:${V3_FILELIST_HEADING}`)
+  }
+
+  const changed = inserted.length > 0
+  const text = changed ? lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n*$/, '\n') : orig
+  return { changed, inserted, text }
 }
 
 export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair = true }) {
@@ -887,19 +1083,11 @@ export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair
     }
     if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为句')
     // 绑定行：## 测试绑定 节内 `FR-NN: 内容`
-    const bindStart = rLines.findIndex((l) => /^##\s*测试绑定/.test(l))
-    if (bindStart === -1) violations.push('requirements「## 测试绑定」节缺失——每条 FR 至少一行绑定')
+    const bindStart = rLines.findIndex((l) => VERIFY_HEAD_LINE_RE.test(l))
+    if (bindStart === -1) violations.push('requirements「## 验证方式」节缺失——每条 FR 至少一行验证方式（兼容旧「## 测试绑定」）')
     else {
-      const bindRows = new Map()
-      for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
-        const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-        if (bm) bindRows.set(bm[1], bm[2].trim())
-      }
-      for (const id of frIds) {
-        const v = bindRows.get(id)
-        if (v === undefined) violations.push(`${id} 测试绑定行缺失——格式 \`FR-NN: test/路径「用例名」\`（无测试面写「不适用：理由」）`)
-        else if (!v || v.startsWith('（待填')) violations.push(`${id} 测试绑定未作答——空行/待填在收口拒收`)
-      }
+      const { rows: bindRows, unified } = parseVerificationSection(rText)
+      for (const v of verifyVerificationRows(frIds, bindRows, unified)) violations.push(v.message)
     }
   }
 
@@ -1013,21 +1201,15 @@ export function verifyRequirementBindings({ changeDir }) {
   const path = join(changeDir, 'requirements.md')
   if (!existsSync(path)) return { applicable: false, emptySlots: [] }
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
-  // v2 纯文本绑定：文档含 ## 测试绑定 节且无 AGENT 绑定槽 → 走行级校验
-  if (/^##\s*测试绑定/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
-    const lines = text.split('\n')
+  // v2 纯文本验证方式（兼容旧 `## 测试绑定`）：文档含节点且无 AGENT 绑定槽 → 走行级校验
+  if (VERIFY_HEAD_LINE_RE.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
     const frIds = [...text.matchAll(/^### (FR-\d{2}):/gm)].map((m) => m[1])
-    const bindStart = lines.findIndex((l) => /^##\s*测试绑定/.test(l))
-    const rows = new Map()
-    for (let i = bindStart + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
-      const bm = lines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-      if (bm) rows.set(bm[1], bm[2].trim())
-    }
+    const { rows, unified } = parseVerificationSection(text)
+    const ids = frIds.length > 0 ? frIds : ['FR-01']
     const emptySlots = []
-    for (const id of frIds.length > 0 ? frIds : ['FR-01']) {
-      const v = rows.get(id)
-      if (v === undefined) emptySlots.push(`测试绑定${id}（行缺失）`)
-      else if (!v || v.startsWith('（待填')) emptySlots.push(`测试绑定${id}`)
+    for (const v of verifyVerificationRows(ids, rows, unified)) {
+      // 缺行沿用历史「测试绑定FR-NN（行缺失）」文案（flow done ledger 消费面/既有断言锚）；其余按新口径
+      emptySlots.push(v.kind === 'missing' ? `测试绑定${v.id}（行缺失）` : (v.kind === 'unanswered' ? `测试绑定${v.id}` : v.message))
     }
     if (frIds.length === 0) emptySlots.push('FR区（agent 未填写功能需求——每条 FR 格式 ### FR-NN: 标题 + 强度词行为句）')
     return { applicable: true, emptySlots }
@@ -1156,26 +1338,29 @@ export function extractRequirementBindings({ changeDir, change }) {
   const path = join(changeDir, 'requirements.md')
   if (!existsSync(path)) return []
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
-  // v2 纯文本绑定行（`## 测试绑定` 节内 `FR-NN: 内容`）——tests 锚与 v1 同规则
-  // （extractTestAnchors：路径 token＋可选用例锚；「不适用」/「（待填」不产行）。
-  if (/^##\s*测试绑定/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
+  // v2 纯文本验证方式/测试绑定行（`## 验证方式` 兼容旧 `## 测试绑定` 节内 `FR-NN: 内容`）——tests 锚与 v1 同规则
+  // （extractTestAnchors：路径 token＋可选用例锚；「不适用」/「（待填」/「无需独立验证」不产行）。
+  if (VERIFY_HEAD_LINE_RE.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
     let root = null
     try {
       const r = dirname(dirname(dirname(changeDir)))
       root = existsSync(join(r, '.sillyspec')) ? r : process.cwd()
     } catch { root = process.cwd() }
     const indexRef = { files: null }
-    const lines = text.split('\n')
-    const bindStart = lines.findIndex((l) => /^##\s*测试绑定/.test(l))
+    const frIds = [...text.matchAll(/^### (FR-\d{2}):/gm)].map((m) => m[1])
+    const { rows: vrows, unified } = parseVerificationSection(text)
+    // 覆盖面 = 功能需求区 FR ∪ 节内出现的 FR 行（无 ### 标题的旧骨架仍可提取）
+    const ids = [...new Set([...frIds, ...[...vrows.keys()].filter((k) => /^FR-\d{2}$/.test(k))])]
     const rows = []
-    for (let i = bindStart + 1; i >= 0 && i < lines.length && !/^##\s/.test(lines[i]); i++) {
-      const bm = lines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-      if (!bm) continue
-      const content = bm[2].trim()
-      if (!content || content.startsWith('（待填') || /^不适用/.test(content)) continue
-      const tests = extractTestAnchors(content, root, indexRef)
+    for (const id of ids) {
+      // 2026-12-31 P1-2：按引用链解析后的**实际依据**产锚——统一行锚传播给无独立行的 FR，
+      // `复用/共享 FR-NN` 传播目标锚；悬空/循环引用无依据不产行。
+      const r = resolveVerificationBasis(id, vrows, unified, frIds)
+      if (r.problem || !r.content) continue
+      if (/^不适用|^无需独立验证/.test(r.content)) continue
+      const tests = extractTestAnchors(r.content, root, indexRef)
       if (tests.length === 0) continue
-      rows.push({ anchor: bm[1], row_id: `${change}:flow:测试绑定${bm[1]}`, tests, reason: 'spec', state: 'candidate', discovery: 'machine', confirmed_by: null, source_change: change })
+      rows.push({ anchor: id, row_id: `${change}:flow:测试绑定${id}`, tests, reason: 'spec', state: 'candidate', discovery: 'machine', confirmed_by: null, source_change: change })
     }
     return rows
   }
@@ -1692,7 +1877,7 @@ export function ensureBindingSlots({ changeDir }) {
   if (!existsSync(path)) return { appended: false, slots: 0 }
   let text = readText(path)
   // 双格式在场即 no-op：v1 AGENT 槽或 v2 纯文本节任一在场（redraft 先产新稿自带绑定面）
-  if (/<!--\s*AGENT:测试绑定/.test(text) || /^##\s*测试绑定/m.test(text)) return { appended: false, slots: 0 }
+  if (/<!--\s*AGENT:测试绑定/.test(text) || /^##\s*(验证方式|测试绑定)/m.test(text)) return { appended: false, slots: 0 }
   const ids = []
   for (const m of text.matchAll(/(?:^|\n)#{2,4}\s*(FR-\d+)[^\n]*/g)) {
     const id = m[1]
@@ -1701,10 +1886,10 @@ export function ensureBindingSlots({ changeDir }) {
   const list = ids.length > 0 ? ids : ['FR-01']
   // v2 纯文本绑定节（2026-10-04-thin-docs-v2）：行式 `FR-NN: （待填…）`——与 draftRequirementsV2
   // 及 verifyRequirementBindings/extractRequirementBindings 的 v2 分支同格式
-  const slots = list.map((id) => `${id}: （待填——哪个测试文件/用例覆盖这条 FR；无测试面写「不适用：理由」）`)
-  const section = `\n## 测试绑定（每条 FR 至少一行：\`FR-NN: test/路径「用例名」\`；不适用要写理由；flow done 空行拒收）\n\n${slots.join('\n')}\n`
+  const slots = list.map((id) => `${id}: （待填——写验证方式：自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享验证 / 无需独立验证）`)
+  const section = `\n## 验证方式（每条 FR 至少一行：\`FR-NN: <验证方式>\`；低风险可写一行 \`统一：<验证方式>\`；flow done 空行拒收）\n\n${slots.join('\n')}\n`
   writeAtomicSync(path, text.endsWith('\n') ? text + section : text + '\n' + section)
   return { appended: true, slots: list.length }
 }
 
-export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, verifyThinDocsV3, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, DRAFT_SCHEMA_V3, splitDesignBlocks, validateSpecBaselineIntegrity, computeSupplementDigest, draftScopeGuidanceLines }
+export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, verifyThinDocsV3, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, DRAFT_SCHEMA_V3, splitDesignBlocks, validateSpecBaselineIntegrity, computeSupplementDigest, draftScopeGuidanceLines, parseVerificationSection, resolveVerificationBasis, verifyVerificationRows }

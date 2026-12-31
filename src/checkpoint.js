@@ -17,9 +17,9 @@
  * 总量超阈值（缺省 200MB，checkpoint.maxUntrackedMB）早停跳过；.sillyspec/.runtime 与
  * 常见产物目录/.env* 硬排除不进快照（gitignore 之外的第二道防线）。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { dirname, join, resolve as resolvePath } from 'path'
-import { git, gitRead } from './git-helper.js'
+import { git, gitRead, safeGit } from './git-helper.js'
 import { runtimeStatePath } from './runtime-paths.js'
 
 const REF_PREFIX = 'refs/sillyspec/checkpoints/'
@@ -109,9 +109,11 @@ function isWorktreeSession(repoRoot) {
 
 /**
  * 落一个影子提交（fail-open：任何失败返回 {kind:'skipped', reason}，绝不抛出）。
- * @param {{repoRoot: string, changeName: string, session?: string, taskId?: string}} opts
+ * @param {{repoRoot: string, changeName: string, session?: string, taskId?: string, fingerprintExclude?: string[]}} opts
+ *   fingerprintExclude：仓根相对 POSIX 前缀，命中路径不参与指纹（勾选簿记面——见
+ *   computeCheckpointFingerprint；缺省空=全量参与，语义向后兼容）。
  * @returns {Promise<{kind:'created'|'noop'|'skipped', sha?: string, treeSha?: string,
- *   parent?: string, files?: number, reason?: string, detail?: string}>}
+ *   parent?: string, files?: number, reason?: string, detail?: string, deduped?: true}>}
  */
 /** 临时索引路径（2026-11-30-checkpoint-tick-scope）：session + pid + 随机段——同机两匿名
  * 并发 tick 共用 anon 会话时旧路径互删（半态/索引互踩）。 */
@@ -120,6 +122,77 @@ export function tmpIndexPathFor(gitDir, session) {
   // 零依赖纪律（shadow-checkpoint 测试钉：仅 fs/path/git-helper）：pid+毫秒+随机段，仅作临时索引名不需密码学随机
   const uniq = Math.random().toString(16).slice(2, 10)
   return join(gitDir, `sillyspec-cp-index-${sessionId}.${process.pid}.${Date.now().toString(36)}.${uniq}`)
+}
+
+/**
+ * 工作区内容指纹（2026-12-30-task-tick-fast-path FR-02）：HEAD + 快照候选路径集（diff HEAD ∪
+ * untracked，collectSnapshotPaths 同源命令、不滤忽略=超集）内每个文件的 git blob sha 清单文本。
+ * 快照树由 (HEAD, 快照路径集的工作区 blob) 唯一决定，超集指纹相等 ⇒ 快照树必然相等 ⇒ 与上次
+ * 成功存档后落盘的指纹一致时可安全短路（跳过 read-tree/add/write-tree 全套）。blob sha 自身是
+ * 内容哈希——清单全文即指纹，不引入摘要依赖（守本模块「仅 fs/path/仓内模块」零依赖钉）。
+ * 一次 `hash-object --stdin-paths` 批量（stdin 喂路径无命令行长度问题；缺失路径〔已删除的
+ * diff 条目〕预置 missing 不进 stdin——stdin-paths 对缺失文件整批 fatal）。与 add 同口径应用
+ * clean filter，autocrlf 仓指纹稳定。任一 git 读失败 → null（调用方 fail-open 不短路）。
+ * excludePrefixes（仓根相对 POSIX 前缀）：命中路径不参与指纹——勾选簿记面（.sillyspec/changes/
+ * 前缀）的变化不得使指纹失效：翻格本身必然改 tasks.md/侧车，若计入则连续 tick 永不短路；
+ * 短路档的 tasks.md 停在旧勾选态可接受（存档恢复目标是工作区代码现场，勾选证据主通道是
+ * 提交 token/侧车/事件流）。排除面是纯收窄：被排除路径的树内取值随簿记漂移，恰是本条接受的
+ * 偏差面；其余路径与 HEAD 仍全量参与，非簿记变化照常触发完整存档。
+ * @param {string} repoRoot
+ * @param {{ excludePrefixes?: string[] }} [opts]
+ * @returns {string|null}
+ */
+export function computeCheckpointFingerprint(repoRoot, { excludePrefixes = [] } = {}) {
+  const head = rq(repoRoot, ['rev-parse', 'HEAD'])
+  if (!head) return null
+  const trackedRaw = rq(repoRoot, ['diff', '--name-only', '-z', 'HEAD'])
+  const untrackedRaw = rq(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z'])
+  if (trackedRaw === null || untrackedRaw === null) return null
+  const excl = (Array.isArray(excludePrefixes) ? excludePrefixes : []).map((p) => String(p).replace(/\\/g, '/')).filter(Boolean)
+  const paths = [...new Set([...String(trackedRaw).split('\u0000'), ...String(untrackedRaw).split('\u0000')].filter(Boolean))]
+    .filter((p) => !excl.some((pre) => p.startsWith(pre)))
+    .sort()
+  const present = []
+  const blobOf = new Map()
+  for (const p of paths) {
+    let isFile = false
+    try { isFile = statSync(join(repoRoot, p)).isFile() } catch { isFile = false }
+    if (isFile) present.push(p)
+    else blobOf.set(p, 'missing')
+  }
+  if (present.length > 0) {
+    const r = safeGit(repoRoot, ['hash-object', '--stdin-paths'], { trim: false, timeout: CP_GIT_TIMEOUT_MS, input: present.join('\n') + '\n' })
+    if (r.value === null) return null
+    const out = String(r.value).split('\n')
+    if (out.length > 0 && out[out.length - 1] === '') out.pop()
+    if (out.length !== present.length) return null // 行数失配：整批不可用，fail-open 走完整路径
+    for (let i = 0; i < present.length; i++) blobOf.set(present[i], out[i].trim())
+  }
+  return `${head}\n` + paths.map((p) => `${p}\u0000${blobOf.get(p)}`).join('\n')
+}
+
+/** 指纹文件路径（gitDir 内，与存档 ref 同生命周期；ref 更新时写、ref 删除时清）。 */
+function fingerprintPathFor(gitDir, changeName) {
+  const safe = String(changeName || '').replace(/[^A-Za-z0-9._-]/g, '_') || 'unknown'
+  return join(gitDir, `sillyspec-cp-fp-${safe}`)
+}
+
+/** 读上次成功存档后的指纹（缺失/损坏 → null）。 */
+function readCheckpointFingerprint(fpPath) {
+  try {
+    if (!existsSync(fpPath)) return null
+    const v = readFileSync(fpPath, 'utf8')
+    return v || null
+  } catch { return null }
+}
+
+/** 写指纹（tmp+rename 原子替换；失败静默——下次多跑一次完整存档，安全方向）。 */
+function writeCheckpointFingerprint(fpPath, fingerprint) {
+  try {
+    const tmp = `${fpPath}.tmp-${process.pid}`
+    writeFileSync(tmp, fingerprint, 'utf8')
+    renameSync(tmp, fpPath)
+  } catch { /* fail-open */ }
 }
 
 /** 裸 add -A 的显式 pathspec 替代（2026-11-30-checkpoint-tick-scope）：diff HEAD ∪ untracked
@@ -138,7 +211,7 @@ function collectSnapshotPaths(repoRoot) {
   return all.filter((p) => !ignored.has(p))
 }
 
-export async function createCheckpoint({ repoRoot, changeName, session, taskId }) {
+export async function createCheckpoint({ repoRoot, changeName, session, taskId, fingerprintExclude = [] }) {
   const name = String(changeName || '')
   if (!SAFE_CHANGE_NAME_RE.test(name)) return { kind: 'skipped', reason: 'invalid-change-name', detail: name }
   const cfg = readCheckpointConfig(repoRoot)
@@ -154,6 +227,15 @@ export async function createCheckpoint({ repoRoot, changeName, session, taskId }
   const idxEnv = { ...process.env, GIT_INDEX_FILE: tmpIndex }
   const head = rq(repoRoot, ['rev-parse', 'HEAD'])
   if (!head) return { kind: 'skipped', reason: 'no-head-commit' }
+
+  // 内容指纹短路（2026-12-30-task-tick-fast-path FR-02）：read-tree 前先比「上次成功存档后」
+  // 落盘的工作区指纹——相等 ⇒ 快照树必然相同（超集指纹等价性，见 computeCheckpointFingerprint）
+  // ⇒ 跳过全套临时索引操作直接 noop（deduped 留痕）。指纹算不出（git 失败 null）不短路，走完整路径。
+  const fpPath = fingerprintPathFor(gitDir, name)
+  const fpNow = computeCheckpointFingerprint(repoRoot, { excludePrefixes: fingerprintExclude })
+  if (fpNow !== null && fpNow === readCheckpointFingerprint(fpPath)) {
+    return { kind: 'noop', deduped: true }
+  }
 
   try {
     rmSync(tmpIndex, { force: true }) // 清上次中断残留（同会话同路径幂等）
@@ -196,7 +278,11 @@ export async function createCheckpoint({ repoRoot, changeName, session, taskId }
     const current = rq(repoRoot, ['rev-parse', '--verify', ref])
     if (current) {
       const currentTree = rq(repoRoot, ['rev-parse', `${ref}^{tree}`])
-      if (currentTree === treeSha) return { kind: 'noop', treeSha } // 无变化：零对象零翻转
+      if (currentTree === treeSha) {
+        // 真跑出的 noop 同样落指纹（树已一致，下次同态直接短路）；fpNow 为 null 时不写（fail-open）
+        if (fpNow !== null) writeCheckpointFingerprint(fpPath, fpNow)
+        return { kind: 'noop', treeSha }
+      }
     }
 
     const parent = current || head
@@ -217,6 +303,9 @@ export async function createCheckpoint({ repoRoot, changeName, session, taskId }
     let files = 0
     const changed = rq(repoRoot, ['diff-tree', '--no-commit-id', '--name-only', '-r', sha])
     if (changed) files = changed.split('\n').filter(Boolean).length
+    // update-ref 成功后才落指纹（顺序钉死：ref 更新而指纹写失败 → 下次多跑一次完整存档，不丢档；
+    // 反向「指纹新而快照旧」的窗口不存在）
+    if (fpNow !== null) writeCheckpointFingerprint(fpPath, fpNow)
     return { kind: 'created', sha, treeSha, parent, files, ...(otherInflightExcluded.length ? { advisoryExcluded: otherInflightExcluded } : {}) }
   } catch (e) {
     return { kind: 'skipped', reason: 'git-error', detail: e && e.message ? e.message : String(e) }
@@ -301,6 +390,10 @@ export function deleteCheckpointRef(repoRoot, changeName) {
   if (!SAFE_CHANGE_NAME_RE.test(name)) return false
   try {
     git(repoRoot, ['update-ref', '-d', REF_PREFIX + name], { ...CP_W })
+    // 指纹与 ref 同生命周期（2026-12-30-task-tick-fast-path）：ref 删除后残留指纹会让
+    // 重建链的首次存档被误短路——一并清理（best-effort）
+    const gitDir = rq(repoRoot, ['rev-parse', '--absolute-git-dir'])
+    if (gitDir) { try { rmSync(fingerprintPathFor(gitDir, name), { force: true }) } catch { /* 清理失败不阻断 */ } }
     return true
   } catch {
     return false
@@ -371,4 +464,4 @@ export function resetCheckpointSkipState(statePath) {
   }
 }
 
-export default { createCheckpoint, listCheckpoints, previewRestore, restoreCheckpoint, deleteCheckpointRef, hasCheckpointRef, readCheckpointConfig, checkpointSkipStatePath, advanceCheckpointSkipState, readCheckpointSkipState, writeCheckpointSkipState, resetCheckpointSkipState }
+export default { createCheckpoint, listCheckpoints, previewRestore, restoreCheckpoint, deleteCheckpointRef, hasCheckpointRef, readCheckpointConfig, checkpointSkipStatePath, advanceCheckpointSkipState, readCheckpointSkipState, writeCheckpointSkipState, resetCheckpointSkipState, computeCheckpointFingerprint }

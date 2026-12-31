@@ -42,6 +42,8 @@ execute 完成时，每个 task 必须有 `review.json` 且 verdict 通过，否
 
 ## Stage Review Gate（execute 末尾的 acceptance review.json）
 
+> **按需独立评审（2026-12-30-review-on-demand-simplification）**：Stage Review Gate 默认不要求 stage review.json（`tier=self`，gate 放行并出非阻断风险提示）；仅当用户显式要求（`local.yaml ceremony.force_tier` 为 S2/S3，或 MASTER 子包 `master-ownership.json` 在场）时 `tier=independent` 并强制校验 review.json（FAIL 阻断/PASS 放行）。确定性检查（实测门/验证证据一致性/交付归属对账/risk-recheck）不受影响。
+
 execute 还有**第二道**独立的 stage 级审查：除逐 task review.json 外，整个 execute 阶段完成还需一个 stage 级 `review.json`（在 "完成确认"/acceptance 步骤产出）。CLI `Stage Review Gate` 硬校验其 schema 与 `docHash` 真实性。
 
 - 路径：`.sillyspec/.runtime/stage-reviews/execute-<run-id>/review.json`——**目录名 = `execute-` + marker 值原样**（run-id 本身已带 `review-` 前缀：marker 值 `review-2026-10-15-001431` → 目录 `execute-review-2026-10-15-001431`。勿再拼一层 review-，也勿拿 marker 值当完整目录名）。目录可能不存在需手建；run-id 由该步 `--done` prompt 输出指定；marker 文件 `.runtime/current-stage-review-run-id-execute-<变更名>`。
@@ -65,7 +67,7 @@ execute 还有**第二道**独立的 stage 级审查：除逐 task review.json �
   ```
 
 - `docHash` = `sha256(主审查文档内容)`（hex）—— execute 主审查文档是 `design.md`，即 `reviewedFiles[0]`。CLI 会重算 sha256 比对，不符判伪造（fail-closed）；找不到主文档也 fail。**docHash 可先占位（如 "TODO"）勿手算**——改 design.md 后跑 `sillyspec register-stage-review --change <变更名> --stage execute --refresh-hash` 一键重算代填（verdict 保留；design 改版多阶段联动加 --all）。忘跑也不会被拦：gate 检测到「仅 docHash 失配」时自动机械重算放行（verdict 保留 + 审计行留痕）；schema/verdict 错误照常 fail-closed。
-- `tier=independent` 时必须由独立 QA 子代理产出该 review.json（独立上下文，不共享实现者分析）；`tier=self`（变更 ≤3 文件）降级为当前 agent 自审。
+- `tier=independent`（仅用户显式要求独立评审时）必须由独立 QA 子代理产出该 review.json（独立上下文，不共享实现者分析）；`tier=self`（默认按需独立评审）由当前 agent 自审。
 - **审查范围分级**（tier=independent 时省重复消耗）：Task Review Gate 已产出 review.json 且 specVerdict/qualityVerdict 双 pass 的 task，QA 子代理只抽查（读 1-2 个核心 diff 文件抽验 reviewerNotes 与实际改动相符）；fail/cannot_verify/缺失的 task 全量重审。三项始终必查：跨 task 交界、design.md 整体对照、组装行为（全量测试/构建/启动）——task review 只看单 task diff，覆盖不到这三项。
 - 该 acceptance review 同时覆盖"代码审查"视角，后续代码审查步骤仅需轻量复审。
 

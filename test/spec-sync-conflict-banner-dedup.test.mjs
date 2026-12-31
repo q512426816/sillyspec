@@ -165,24 +165,27 @@ test('④ 成功轮：清残留冲突标记（冲突已不存在，status 不永
 test('⑤ 冲突自动消解轮（全 follower）：同样清残留冲突标记', async () => {
   const fx = makeFixture()
   const specRoot = join(fx, '.sillyspec')
-  mkdirSync(join(specRoot, 'changes'), { recursive: true })
+  const CN5 = 'quick-auto'
+  // 文件放 changes/<变更名>/（生产形态）：范围过滤（60228583 FR-02）后 changes 顶层直接文件不属任何变更会被滤掉
+  mkdirSync(join(specRoot, 'changes', CN5), { recursive: true })
   mkdirSync(join(specRoot, '.runtime'), { recursive: true })
   // quicksync-conflict-granularity ④ 同款构造：mtime alibi（本地一小时前落盘、未改动）→ follower
-  writeFileSync(join(specRoot, 'changes/quicklog.md'), 'ql v1\n', 'utf8')
-  utimesSync(join(specRoot, 'changes/quicklog.md'), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000))
+  const qlRel = `changes/${CN5}/quicklog.md`
+  writeFileSync(join(specRoot, qlRel), 'ql v1\n', 'utf8')
+  utimesSync(join(specRoot, qlRel), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000))
   mkdirSync(join(specRoot, '.runtime', 'state'), { recursive: true })
   writeFileSync(join(specRoot, '.runtime', 'state', 'spec-sync-last-success.json'), JSON.stringify({ ts: Date.now() }), 'utf8')
   // 残留的历史冲突标记（上一轮真冲突遗留）
   mkdirSync(join(specRoot, '.runtime', 'state'), { recursive: true })
-  const stalePath = join(specRoot, '.runtime', 'state', 'spec-sync-conflict-quick-auto.json')
-  writeFileSync(stalePath, JSON.stringify({ change: 'quick-auto', conflicting_paths: ['changes/old.md'] }), 'utf8')
+  const stalePath = join(specRoot, '.runtime', 'state', `spec-sync-conflict-${CN5}.json`)
+  writeFileSync(stalePath, JSON.stringify({ change: CN5, conflicting_paths: ['changes/old.md'] }), 'utf8')
 
   const m = mockFetch({
     manifest: {},
-    postResponse: { ok: true, new_versions: {}, conflict: true, server_versions: { 'changes/quicklog.md': 9 } },
+    postResponse: { ok: true, new_versions: {}, conflict: true, server_versions: { [qlRel]: 9 } },
   })
   try {
-    const r = await captureWarn(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, 'quick-auto'))
+    const r = await captureWarn(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, CN5))
     assert.equal(r.result.conflict, false, '全 follower 自动消解')
     assert.equal(r.result.autoResolved, 1)
     assert.ok(!existsSync(stalePath), '消解轮清残留冲突标记（修复前永久红标）')
@@ -192,24 +195,26 @@ test('⑤ 冲突自动消解轮（全 follower）：同样清残留冲突标记'
 test('⑥ forcePush（resolve --keep-local 重推）不参与去重：真实判定 + 刷新冲突文件', async () => {
   const fx = makeFixture()
   const specRoot = join(fx, '.sillyspec')
-  mkdirSync(join(specRoot, 'changes'), { recursive: true })
-  writeFileSync(join(specRoot, 'changes/a.md'), 'local v2\n', 'utf8')
-  const manifest = { 'changes/a.md': { hash: 'SRVHASH-a', version: 3, exists: true } }
+  const CN6 = 'fp-chg'
+  mkdirSync(join(specRoot, 'changes', CN6), { recursive: true })
+  const aRel = `changes/${CN6}/a.md`
+  writeFileSync(join(specRoot, aRel), 'local v2\n', 'utf8')
+  const manifest = { [aRel]: { hash: 'SRVHASH-a', version: 3, exists: true } }
   let srvVersion = 3
   const m = mockFetch({
     manifest,
-    postResponse: () => ({ ok: true, new_versions: {}, conflict: true, server_versions: { 'changes/a.md': srvVersion } }),
+    postResponse: () => ({ ok: true, new_versions: {}, conflict: true, server_versions: { [aRel]: srvVersion } }),
   })
-  const cfPath = join(specRoot, '.runtime', 'state', 'spec-sync-conflict-fp-chg.json')
+  const cfPath = join(specRoot, '.runtime', 'state', `spec-sync-conflict-${CN6}.json`)
   try {
-    await captureWarn(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, 'fp-chg'))
+    await captureWarn(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, CN6))
     assert.ok(existsSync(cfPath), '首轮落冲突文件')
     srvVersion = 4 // 裁决期间平台又有更新
-    const r2 = await captureWarn(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, 'fp-chg', { forcePush: true }))
+    const r2 = await captureWarn(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, CN6, { forcePush: true }))
     assert.equal(r2.result.conflict, true)
     assert.equal(r2.result.suppressed, undefined, 'forcePush 不走单行降噪')
     assert.ok(r2.lines.some((l) => l.includes('检测到 spec 树冲突')), '仍全幅横幅（resolve 流程需真实判定）')
     const cf = JSON.parse(readFileSync(cfPath, 'utf8'))
-    assert.equal(cf.server_versions['changes/a.md'], 4, '冲突文件已刷新为最新服务器版本')
+    assert.equal(cf.server_versions[aRel], 4, '冲突文件已刷新为最新服务器版本')
   } finally { m.restore() }
 })

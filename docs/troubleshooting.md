@@ -1,7 +1,7 @@
 ---
 author: qinyi
 created_at: 2026-07-24
-updated_at: 2026-11-12
+updated_at: 2026-12-31
 ---
 
 # 故障排查（Troubleshooting）
@@ -222,3 +222,21 @@ sed -n '20,34p' src/decision-values.js
 **规避通路**（已两次实证有效）：包装层采集持续失败时，python 子进程直调 `git commit`（subprocess.run，cwd 锚定仓根，显式 pathspec）绕过包装层；推送仍走 `sillyspec push`（平台通道正常）。与「删除文件的 commit 被包装层拦」同款场景同款通路。
 
 **平台侧建议**：① `status=partial` 降级为部分清单放行+留痕（日志多数 turn 已是 `delivered partial` 宽松语义，git 代执行面应统一）；② 采集超时放宽（1.5s → 5s 量级）或让 daemon 侧 status 命中 fsmonitor 缓存（review `--no-optional-locks` 与缓存写入的取舍）。
+
+## 命令炸「模块加载失败：Invalid or unexpected token」且短窗内重试恒炸——并行会话写坏源码的半写态窗口，勿误诊为参数/进度库污染
+
+### 现象
+任意 sillyspec 命令（实证：`flow start --input "..."`）报 `❌ SillySpec 模块加载失败：Invalid or unexpected token`，加载栈只有 Node 内部帧（`compileSourceTextModule` 等）、**不含任何源码文件路径**；短窗内重试恒炸，`status` / `next` / `doctor` / `help` 却正常。实证会话（2026-12-31 patrol 巡查）因此误诊为「--input 正则字面量污染进度库、同名重跑恒炸、换名即好」，并留下了错误的坑记录。
+
+### 根因
+全局 `sillyspec` 经 **npm link 直指本源码仓**（`npm ls -g sillyspec` → `...\IdeaProjects\sillyspec`）——任何仓跑 sillyspec 执行的都是本仓 `src/`。多会话并发开发时，正在被写的 src 文件存在**半写态窗口**（内容语法非法）：撞上窗口的命令在动态 import 该文件时 V8 编译错；窗口结束（写码会话写完/提交）后同一命令恢复。ESM import 编译失败的 SyntaxError **不携带文件路径**（`url`/`fileName` 均 undefined，stack 只有 Node 内部帧），观察者拿不到坏文件定位，只能自建错误理论——「input 污染」「同名污染」均属此类误读（时间相关当因果：重试撞窗、换名恰逢窗口结束）。实证排除：进度库 db / changes 目录 / state 文件里旧名零痕迹；bash/PowerShell/shim 三组合跑含正则字面量 input 全部正常建档；临时副本实验证明换名照样炸、修好源码后原名直接成功。
+
+### 诊断
+```bash
+npm ls -g sillyspec          # 确认是否 npm link 直指源码仓（本坑前提）
+git log --format="%h %cI %s" --since="30 minutes ago" -- src/   # 撞炸窗口内是否有会话在提交 src
+```
+半写态嫌疑文件 = 撞炸窗口内 mtime 新的 src js 文件，逐个 `node --check <file>` 即得 `path:line`。
+
+### 处置
+**已修复**（`2026-12-31-syntax-error-locate`）：`describeFatalError` 在 SyntaxError 场景对包根 `src/`、`bin/` 下最近 15 分钟修改的 js/cjs/mjs 文件跑 `node --check`，输出补一行 `🎯 语法错误定位：<file>:<line> —— 该文件可能正被并行会话写入（半写态）……与本条命令参数、变更名、--input 内容无关`。探测 best-effort（异常吞掉、无最近修改文件不扫、至多 6 文件各 3s 超时）；非 SyntaxError 模块加载错（自带路径）与业务错误不探测，输出零变化。观察者见到定位行后：等待写码会话完成或修复该文件后重试即可，无需换变更名、无需清理进度库。

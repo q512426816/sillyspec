@@ -72,7 +72,7 @@ test('① 他侧归因改判：他侧后缀交付不报未归因（信息行 + �
     const lines = renderHunkAttributionLines(r).join('\n')
     assert.ok(lines.includes('他侧归因（提交事实）：`f.js` 窗口提交全部属 ' + OTHER), '渲染含他侧归因信息行（ℹ️ 非警告）')
     assert.ok(lines.includes('`bare.js` 窗口内仅纯裸提交（无名无 task token'), '纯裸归因走专属渲染行（owners 空不渲染空尾巴）')
-    assert.ok(lines.includes('声明面归因 1、他侧归因（提交事实）2、未归因 1'), `汇总行三计数（${lines.split('\n')[1]}）`)
+    assert.ok(lines.includes('本变更声明面归因 1、他侧归因 2、同文件混合 0、未归因 1'), `汇总行三计数（${lines.split('\n')[1]}）`)
     assert.ok(!lines.includes('未归因：`f.js`'), 'f.js 不再出现在未归因警告行')
     assert.ok(!lines.includes('未归因：`bare.js`'), 'bare.js 不再出现在未归因警告行')
   } finally { f.cleanup() }
@@ -94,7 +94,7 @@ test('③ 他侧归因不阻 ok（清零行与他侧归因并存）', async () =
     assert.equal(r.foreignByCommit.length, 1)
     assert.equal(r.ok, true, 'gate=error 档他侧归因不阻断（不计 ok 面）')
     const lines = renderHunkAttributionLines(r).join('\n')
-    assert.ok(lines.includes('✅ 提交面全部文件归属清晰'), '清零行与他侧归因并存')
+    assert.ok(lines.includes('✅ 提交窗口无本变更归属风险'), '清零行与他侧归因并存')
   } finally { f.cleanup() }
 })
 

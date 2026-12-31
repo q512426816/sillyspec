@@ -677,7 +677,9 @@ const CHECK_JS = [
 
 const E2E_YAML = ['project:', '  type: generic', 'test_strategy: skip', 'flow:', '  mode: thin', 'checks:', '  build:', '    command: "node check.cjs build"', '    required: true', ''].join('\n')
 const NO_REPARSE_RE = /归属快照漂移重解析|归属快照重解析（无预检签名/
-const ACCEPTANCE_RE = /验收清单未记录|验收门（self 闸门|--acceptance/
+// 2026-12-30-micro-escalation-precheck-recovery：升档汇总的恢复路径合法列出后续 --acceptance <self|agent|skip> 选项，
+// 此断言改为只校验收口预检/验收门未被触发（不把恢复路径中的选项字样当作本次要求验收）。
+const ACCEPTANCE_RE = /验收清单未记录|验收门（self 闸门|验收门（独立子步）/
 
 function cleanupDir(d) { try { rmSync(d, { recursive: true, force: true }) } catch { /* best-effort（Windows 句柄延迟 EPERM 不伪装失败） */ } }
 
@@ -1268,7 +1270,9 @@ describe('E10b fault-inject 中断（patch 已 done）→ 新增 own 提交 → 
       // 既有预检块 + 无预检签名保守重解析」在现实链路不可达（head 漂移必先踏 ledger 证据失效），保守分支保留为防御。
       const m = measuredDone(cwd, change)
       assert.equal(m.r.status, 0, `${m.r.stdout}\n${m.r.stderr}`)
-      assert.match(m.r.stdout, /meta_drift:codeVersion\.head/, '既有验证证据 meta_drift 失效重跑')
+      // 2026-12-30-closeout-evidence-head-drift-immunity：own 新提交使 own 交付面变化 → inputManifestSha 漂移失效
+      //（head/dirtyFaceHash 不再参与比对——他侧并行漂移免疫）；失效重跑 + 归档含新提交的行为断言不变
+      assert.match(m.r.stdout, /meta_drift:inputManifestSha/, '既有验证证据 meta_drift 失效重跑')
       assert.doesNotMatch(m.r.stdout, /归属快照重解析（无预检签名/, '预检随 ledger 重跑重新记录签名（不走无签名保守分支）')
       assert.equal(m.hits, 2, '验证脚本重跑（首轮 1 + 重跑 1）')
       assert.equal(m.st.archived, true)

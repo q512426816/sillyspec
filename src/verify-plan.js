@@ -21,6 +21,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { readGitStatusZ } from './git-helper.js'
 import { evaluateVerifyEvidence as evaluateVerifyEvidenceShared, compareVerifyEvidenceMeta } from './flow-state.js'
+import { buildVerifyFailureDiagnosis } from './verify-diagnosis.js'
 
 export { evaluateVerifyEvidence } from './flow-state.js'
 
@@ -180,7 +181,16 @@ function runShellItem({ item, cwd, changeName, limit }) {
         stdio: ['ignore', 'pipe', 'pipe'],
       })
     } catch (e) {
-      resolve({ ...base, exitCode: null, durationMs: Date.now() - started, outputSha256: null, logPath: null, status: 'failed', error: String(e?.message || e) })
+      const errMsg = String(e?.message || e)
+      const dur = Date.now() - started
+      let diagnosis = null
+      try {
+        diagnosis = buildVerifyFailureDiagnosis({
+          change: changeName, ranAt: new Date().toISOString(),
+          items: [{ name: item.name, kind: 'shell', command: item.command, cwd: itemCwd, exitCode: null, durationMs: dur, status: 'failed', output: '', error: errMsg }],
+        })
+      } catch { diagnosis = null }
+      resolve({ ...base, exitCode: null, durationMs: dur, outputSha256: null, logPath: null, status: 'failed', error: errMsg, ...(diagnosis ? { diagnosis } : {}) })
       return
     }
     const chunks = []
@@ -202,7 +212,25 @@ function runShellItem({ item, cwd, changeName, limit }) {
         logPath = join(logDir, `verify-plan-${sanitizeName(changeName)}-${sanitizeName(item.name)}.log`)
         writeFileSync(logPath, buf)
       } catch { logPath = null }
-      resolve({ ...base, durationMs: Date.now() - started, outputSha256: sha256Hex(buf), logPath, ...extra })
+      const durationMs = Date.now() - started
+      const status = extra && extra.status ? extra.status : (extra && extra.exitCode === 0 ? 'executed' : 'failed')
+      // 失败诊断（2026-12-30-verify-failure-diagnosis）：失败时由全量输出生成诊断（成功不增字段）
+      let diagnosis = null
+      if (status === 'failed') {
+        try {
+          diagnosis = buildVerifyFailureDiagnosis({
+            change: changeName, ranAt: new Date().toISOString(),
+            items: [{
+              name: item.name, kind: 'shell', command: item.command, cwd: itemCwd,
+              exitCode: extra && extra.exitCode != null ? extra.exitCode : null,
+              signal: extra && extra.signal ? extra.signal : null,
+              timedOut: !!(extra && extra.timedOut), durationMs, status: 'failed',
+              output: buf.toString('utf8'), logPath, error: extra && extra.error ? extra.error : null,
+            }],
+          })
+        } catch { diagnosis = null }
+      }
+      resolve({ ...base, durationMs, outputSha256: sha256Hex(buf), logPath, ...extra, ...(diagnosis ? { diagnosis } : {}) })
     }
     child.stdout.on('data', (d) => chunks.push(Buffer.from(d)))
     child.stderr.on('data', (d) => chunks.push(Buffer.from(d)))
@@ -353,6 +381,7 @@ export async function runVerifyPlan(plan, { cwd = '', timeoutMs = 600000, runner
           logPath: r.logPath || null,
           status,
           ...(r.reason ? { reason: String(r.reason) } : {}),
+          ...(r.diagnosis ? { diagnosis: r.diagnosis } : {}),
         })
       } catch (e) {
         out.push({ ...base, exitCode: null, durationMs: Date.now() - started, outputSha256: null, logPath: null, status: 'failed', error: String(e?.message || e) })
@@ -406,8 +435,8 @@ export function computeDepsFingerprint({ cwd = '' } = {}) {
   return sha256Hex(parts.sort().join('\n'))
 }
 
-/** 证据四元组（父包 D-020@v2）：planHash / codeVersion / anchorHash / checksConfigHash；depsHash（2026-12-25 FR-03 依赖指纹分量，写入 verify_plan.meta）。 */
-export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, dirtyFaceHash = null, anchorHash = null, checksConfigHash = null, depsHash = null } = {}) {
+/** 证据四元组（父包 D-020@v2）：planHash / codeVersion / anchorHash / checksConfigHash；depsHash（2026-12-25 FR-03 依赖指纹分量，写入 verify_plan.meta）；inputManifestSha（P0-4 验证输入清单摘要）。 */
+export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, dirtyFaceHash = null, anchorHash = null, checksConfigHash = null, depsHash = null, inputManifestSha = null } = {}) {
   const items = Array.isArray(plan) ? plan : (plan?.items || [])
   const planHash = (plan && !Array.isArray(plan) && typeof plan.planHash === 'string' && plan.planHash) || canonicalPlanHash(items)
   return {
@@ -416,6 +445,7 @@ export function bindVerifyEvidenceMeta({ plan, head = null, patchSha256 = null, 
     anchorHash: anchorHash ?? null,
     checksConfigHash: checksConfigHash ?? null,
     depsHash: depsHash ?? null,
+    inputManifestSha: inputManifestSha ?? null,
   }
 }
 
@@ -489,3 +519,7 @@ export function shouldAutoTickFromEvidence({ verifyPlan, metaNow, expectedPlan =
   const r = evaluateVerifyEvidenceShared({ verifyPlan, metaNow, expectedPlan })
   return { ok: r.ok, reasons: r.reasons }
 }
+
+// 同轮覆盖合并（2026-12-30-verify-plan-dedup-and-reuse FR-01）：合并改变 command 后按同源算法
+// 重算 dedupKey 与 planHash——verify-plan-dedup.js 消费（与 buildVerifyPlan 内部算法单一源）。
+export { makeDedupKey as makeVerifyDedupKey, canonicalPlanHash as canonicalVerifyPlanHash }

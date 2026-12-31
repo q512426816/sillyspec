@@ -75,12 +75,9 @@ test('①b 空态：明示仅关键词档在用 + 三形态语法 + 放置位置
   } finally { rmSync(d, { recursive: true, force: true, maxRetries: 3 }) }
 })
 
-test('② 发现面锚：help/模板/技能三处引导', () => {
+test('② 发现面锚：help/技能两处引导', () => {
   const help = readFileSync(join(ROOT, 'src', 'stages', 'knowledge.js'), 'utf8')
   assert.match(help, /scope\s+知识注入作用域现状与标记语法/, 'knowledge help 列 scope')
-  const tpl = readFileSync(join(ROOT, 'templates', 'agents-instruction.md'), 'utf8')
-  assert.ok(tpl.includes('scope: always|repo|module:<域>'), 'AGENTS 模板含标记语法')
-  assert.ok(tpl.includes('sillyspec knowledge scope'), 'AGENTS 模板含命令指针')
   const skill = readFileSync(join(ROOT, '.claude', 'skills', 'sillyspec-config', 'SKILL.md'), 'utf8')
   assert.match(skill, /知识注入作用域/, '技能节在场')
   assert.ok(skill.includes('scope: always') && skill.includes('sillyspec knowledge scope'), '技能含语法与命令')

@@ -134,7 +134,7 @@ needs_human_review: true | false
 > plan.md Wave 段格式：`- task-01`（纯 ID 引用，execute 据此分组）
 
 > **拆分粒度纪律（D-006@v1 / FR-11，R7 实证：18 卡细拆给反仪式变更预付协议税）**：
-> - **默认「实现+单测同卡」**——测试与实现放同一任务卡（TDD 同任务），不单独开「测试卡」「验收 Wave」；纯验收类动作（跑全量回归）并入相关实现卡的 acceptance/verify。
+> - **默认「实现+测试同卡」**——测试与实现放同一任务卡（如写测试，TDD 同任务），不单独开「测试卡」「验收 Wave」；纯验收类动作（跑全量回归）并入相关实现卡的 acceptance/verify。
 > - **禁止仪式卡**：「纯接线」「纯 module-map 录入」「纯全量回归绿」不独立成卡——此类收尾动作写进相关实现卡的 implementation 与 acceptance（几行接线并入实现，module-map 录入并入该片最后一张实现卡）。
 > - **「同 Wave 文件不相交」语义澄清**：该约束防并行子代理同文件互写（调度约束），**不要求**把测试/接线/录入拆成独立任务——同一张卡携带多个文件（实现+测试+module-map）完全合法，约束只作用于 Wave 内**多任务之间**的 allowed_paths 交集。
 > - 拆分对齐「可独立验收的能力边界」而非「工序步骤」——一个能力（实现+接线+单测+登记）通常=一张卡；协议成本与任务卡数线性挂钩，卡片数是税。
@@ -261,7 +261,7 @@ task-01 → task-03（最长路径，决定最短交付周期）
 - 示例：Node ≥ 20；禁止新增运行时依赖；错误文案一律中文
 
 ## 全局验收标准
-1. 所有单元测试通过
+1. 变更验证通过（测试先行要求与测试范围按当前 tdd 档位；验证手段见 requirements 验证方式与 testcase-design）
 2. 集成敏感 task（路由/layout/跨进程装配）建议加集成冒烟验收——组件单测全绿 ≠ 集成正确
 3. （brownfield）未配置新功能时行为不变
 
@@ -365,8 +365,8 @@ plan.md 审查通过后、进入 execute 前，若 plan_level=full（跨模块/�
 
 ### 当前审查分级（CLI 按 ceremony_tier 风险定价，占位符由 run.js 注入）
 tier: {REVIEW_TIER}（{REVIEW_TIER_REASON}）
-- tier=self（ceremony 档 S0/S1）：当前 agent 直接执行下方审查清单——S0=CLI 清单核验；S1=CLI 清单核验+定向探针抽查（对最高风险条目定向读源码验证）。轻仪是风险定价的正常形态而非偷懒豁免，清单机械项一条不省
-- tier=independent（ceremony 档 S2/S3）：必须用 Agent tool 启动独立的计划审查子代理（独立上下文，不共享你生成 plan 时的分析与倾向），由子代理执行下方审查清单并输出 review.json——S2=单轮；**S3=双视角并联评审**：A 视角（计划可执行性：任务拆分/依赖/契约/规模映射，按下方审查清单）+ B 视角（计划与四件套对账：FR↔任务覆盖、design 文件清单↔allowed_paths、测试绑定↔任务验收、任务计数与依赖无环）两路子代理 run_in_background: true 并行，各写 review-A.json / review-B.json 中间件，主代理合并为单一 review.json（checklist 加 lens:"A"|"B"，verdict 取严）；第二轮只复核 A/B 分歧与首轮未决项，不重开全文
+- tier=self（默认按需独立评审）：当前 agent 直接执行下方审查清单——S0=CLI 清单核验；S1=CLI 清单核验+定向探针抽查（对最高风险条目定向读源码验证）；S2/S3 风险档按需默认同样不强制独立评审（CLI 已出非阻断风险提示）——清单机械项一条不省
+- tier=independent（仅用户显式要求：local.yaml ceremony.force_tier 为 S2/S3，或 MASTER 子包）：必须用 Agent tool 启动独立的计划审查子代理（独立上下文，不共享你生成 plan 时的分析与倾向），由子代理执行下方审查清单并输出 review.json——S2=单轮；**S3=双视角并联评审**：A 视角（计划可执行性：任务拆分/依赖/契约/规模映射，按下方审查清单）+ B 视角（计划与四件套对账：FR↔任务覆盖、design 文件清单↔allowed_paths、验证方式↔任务验收、任务计数与依赖无环）两路子代理 run_in_background: true 并行，各写 review-A.json / review-B.json 中间件，主代理合并为单一 review.json（checklist 加 lens:"A"|"B"，verdict 取严）；第二轮只复核 A/B 分歧与首轮未决项，不重开全文
 - 仪式按 risk 计价，plan_level 仅编排：agent 自报 plan_level=full 而 CLI 判档 S0/S1 时，CLI 强制轻仪执行并在注入文案留审计痕（强制轻仪说明行随 tier 注入）——不因「计划写得完整」进入 independent×2，勿自行升仪对抗定价
 
 ### 审查清单（读取 plan.md 的 plan_level，逐条核对）

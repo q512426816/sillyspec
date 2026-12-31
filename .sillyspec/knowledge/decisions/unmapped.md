@@ -1788,3 +1788,166 @@ supersedes：D-004@v1
 理由：淘汰。满足 C1/C3/C4/C5，违反 C2 的 clean 路径面——树等价命中前的 clean 非空中间提交（迭代抵消场景中本应整体跳过的后缀链）会先被 applied 产生多余重放提交甚至中途冲突，短路时机太晚。
 否决理由：检查时机在冲突之后，clean 路径的中间迭代提交已被 applied——链上多噪声提交且可能提前撞真冲突失败。
 复潮条件：若逐提交重放开销成为瓶颈且实测证明 clean 中间提交不产生多余重放，可重议为惰性信号。
+
+## D-unmapped-681@v1 落选——把子仓状态文件同步/镜像进父 specBase（写同步方案）
+状态：rejected
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-005@v1
+锚点：未记录
+最近确认：92a8b64e
+理由：淘汰。需在父 specBase 复制/镜像子仓 changes/ 与 DB 的实时状态——引入双写双源漂移（子仓继续演进后父镜像过期）、status 本应只读无副作用、且跨仓证据（close-receipt/sha256）在父镜像无法保真。
+否决理由：写同步引入双源漂移与只读契约破坏，历史镜像易失真。
+复潮条件：若未来平台要求离线快照且无法在 status 时跨仓直读，可重议为只读缓存+校验和。
+
+## D-unmapped-682@v1 落选——只改 master-cli 生命周期判定（不动 inspectChild 读源）
+状态：rejected
+变更：2026-12-29-master-cross-repo-child-status-aggregation
+原编号：D-006@v1
+锚点：未记录
+最近确认：92a8b64e
+理由：淘汰。只改 lifecycle 判定无法让 stage/progress/lane/blockers/tasks 等字段反映子仓真实状态（它们来自 inspectChild 的 progress/flowState 读取），stage 仍 null、progress 仍空、blockers 仍报骨架未启动。
+否决理由：仅改判定层，stage/progress/blockers 等字段仍失真，不满足 C2。
+复潮条件：若未来 inspectChild 已做状态聚合而只需微调 lifecycle 文案与门控，可重议。
+
+## D-unmapped-468q4adg@v1 落选——3-way merge 归约树比较（merge-tree -X ours 结果 === onto 树）
+状态：rejected
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-005@v1
+锚点：未记录
+最近确认：e0b7bbfa
+理由：淘汰。回归 r12 D-008 rejected：`-X ours` 单判在真冲突时也会归约为 ours 树（把 theirs 真新内容静默丢弃）→ 误跳真冲突；历史现场也未必能 clean 归约。
+否决理由：-X ours 归约树可等于 onto 树却含真冲突（r12 已否决），不满足 C2。
+复潮条件：若同时叠加冲突块「theirs 已被 ours 包含」行级包含核验（r12 signal B 已实现）且证明不误跳，可重议。
+
+## D-unmapped-4fiq3v9h@v1 落选——按 change 名/文件内容相似度做近似等价（启发式）
+状态：rejected
+变更：2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut
+原编号：D-006@v1
+锚点：未记录
+最近确认：e0b7bbfa
+理由：淘汰。近似判定（相似度阈值/同 change 名）在内容略有差异时同样可能误跳真冲突或漏判；且需维护阈值，判定不精确不满足 C2。
+否决理由：启发式等价不可靠（误跳真冲突/阈值漂移），不满足 C2 精确性。
+复潮条件：若引入可验证的内容级「包含」证明（非相似度）且无歧义，可重议。
+
+## D-unmapped-0s8tzizi@v1 共享工作树夹带：部分 P0-5 代码经 P0-6 提交 6e263a4f 入库（归属 P0-5，不改写历史）
+状态：implemented
+变更：2026-12-30-micro-escalation-precheck-recovery
+原编号：D-001@v1
+锚点：未记录
+文件：.claude/skills/sillyspec-flow/SKILL.md, assets/command-cards/flow.md, src/cli-result.js, src/flow-micro.js, src/flow-preflight.js, src/flow-validity.js, src/micro-risk-face.js, test/flow-micro-escalation.test.mjs, test/micro-escalation-precheck.test.mjs, test/micro-escalation-recovery.test.mjs, test/micro-scope-delivery-governance.test.mjs
+最近确认：574358884c72bdd4cdccc5e586648ea4a8022622
+理由：确认归属 P0-5、不重复提交同代码、不改写已落 main 的 6e263a4f；剩余 P0-5 文件由本会话提交 611c915d；收口审计同时引用 6e263a4f 与 611c915d；后续并行提交改用常规显式 pathspec（不用 GIT_INDEX_FILE 自定义 index，避免自动提交层改写夹带）
+
+## D-unmapped-4ct6t1r0@v1 tdd 配置形态为 local.yaml 根级三态标量
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-001@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：`.sillyspec/local.yaml` 根级标量 `tdd: auto | off | strict`，缺省 auto；不提供 forbid 档，不增加环境变量覆盖（用户 2026-12-31 决策 2c）。
+故障面：配置写坏或拼错键名被静默忽略，回落 auto
+退役判据：若 tdd 语义并入统一测试策略配置层时再评估
+
+## D-unmapped-2a3tiboo@v1 三档语义边界（均不关闭回归测试与收口实测门）
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-002@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：off 不强制测试先行、允许按需增改测试；auto 仅实际高风险行为强制测试先行；strict 保留现有严格测试先行策略。三档均不关闭已有回归测试与必要验证（收口实测门不变）。
+故障面：误把 off 当成「不跑测试」开关
+
+## D-unmapped-5hbul2pa@v1 风险分档按行为与失败后果判定，结构信号仅参考
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-003@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：低/普通/高风险三档按实际行为变化与失败后果判定；普通变更默认零新增测试，存在明确且值得长期防范的独立回归风险才新增；risk-recheck 结构信号仅作参考，不得机械映射为强制 TDD，不得因文件类别、新增函数、新增分支或权限/入口/状态机关键词直接要求新增测试。
+故障面：关键词误判导致普通变更被强推 TDD
+
+## D-unmapped-0rmhd9vg@v1 测试策略单一来源 = testcase-design.md，常驻规则保持简短
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-004@v1
+锚点：templates/prompts/testcase-design.md
+文件：templates/prompts/testcase-design.md
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：单一来源 `templates/prompts/testcase-design.md`；AGENTS/CLAUDE 常驻规则简短（只保留原则一句 + 引用），各 CLI 提示词引用同一来源并注入当前 tdd 档位策略行；传播链全部入口一次统一。
+故障面：新入口加入时忘记引用单一来源，口径漂移
+
+## D-unmapped-2udumdds@v1 FR 测试绑定改轻量验证方式（七类可选，不做复杂强制校验）
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-005@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：`## 验证方式` 每条 FR 一行，可选验证手段（自动化测试 / 复用已有测试 / 命令验证 / 行为实测 / 人工验收 / 共享其他 FR 或变更级验证 / 无需独立验证并说明理由）；低风险 FR 可统一复用变更级验证免逐条填写；普通 FR 允许共享；规格阶段不要求提前确定测试路径与用例名；不要求逐条填写验证结果/证据等额外表单。
+故障面：轻量门之下出现「只写一行敷衍」→ 由高风险规则与评审兜底
+
+## D-unmapped-3bnwhdrf@v1 兼容策略——旧测试绑定与历史数据不动
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-006@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：新解析器同时接受 `## 验证方式` 与旧 `## 测试绑定`；旧「不适用：理由」等同「无需独立验证」；历史 requirements / 归档记录 / 知识库数据不批量迁移；自动化测试归类仍维护 FR↔测试关联（test-trace、知识库追踪、回归选择、证据复用）；Micro 不增加逐条 FR 验证负担。
+故障面：新旧节并存时解析歧义
+
+## D-unmapped-2tzt3riz@v1 本次改造自身遵循最小充分测试原则
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-008@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：最小充分测试集合（配置三态、校验解析、兼容、传播链一致性用少量行为断言/静态检查）；不使用大量源码字符串、提示词逐字匹配测试来验证本次测试策略改造。
+故障面：改造自身反而制造新的文案脆性测试
+
+## D-unmapped-1k0qdi9w@v1 选定方案——单变更承载的轻量测试策略改造
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-010@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：用户 2026-12-31 有条件批准：阶段 1-3 + 7 条失效断言修复 + 治理清单合并为**一个正式变更**（内部按任务拆分）；tdd 只保留 auto|off|strict 三态（无 forbid、无 env 覆盖）；存量只修 7 条+出清单不批量删除；允许分身并行实施独立模块，主控统一契约/拆分/仲裁/集成/交付。
+故障面：单变更任务面过大导致上下文与冲突压力（由分任务 + 分身并行缓解）
+退役判据：若单变更任务数持续 >10 且出现独立交付需要时，再评估拆分
+
+## D-unmapped-2phb9lc1@v1 落选——五阶段独立立项串行推进
+状态：rejected
+变更：2026-12-31-test-strategy-slimming
+原编号：D-011@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：用户否决（选 1b）：合并为一个正式变更，内部按任务拆分。
+否决理由：每个阶段独立立项会重复走流程、改造成本过高，违背「控制改造自身复杂度」。
+复潮条件：单变更任务面显著膨胀（如任务数 > 10）且出现独立交付/回滚需求时
+
+## D-unmapped-4pgywvzw@v1 落选——七类验证方式强制校验 + 逐条验证结果登记
+状态：rejected
+变更：2026-12-31-test-strategy-slimming
+原编号：D-012@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：用户否决：这些是可选验证手段，不建复杂强制校验体系；不得把测试绑定变成逐条填验证方式/验证结果/证据的形式主义；规格阶段不要求测试路径与用例名。
+否决理由：把逐条测试绑定换成逐条验证方式+结果+证据登记，只是换一种形式主义，负担不降。
+复潮条件：若验证方式被滥用（大量 FR 无依据填写）且轻量门无法识别时，可局部加权
+
+## D-unmapped-3c7z83xo@v1 落选——tdd 增加 forbid 档与环境变量覆盖
+状态：rejected
+变更：2026-12-31-test-strategy-slimming
+原编号：D-013@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：用户否决（选 2c）：只保留 auto|off|strict 三态，不增加 forbid，暂不增加环境变量覆盖。
+否决理由：简化配置面；forbid 语义与 off 边界模糊，env 覆盖增加不必要的配置层复杂度。
+复潮条件：出现「项目级明确禁止写测试」的真实需求且 off 语义不足时
+
+## D-unmapped-16h65m1a@v1 机制词检索结论——无 rejected 防复潮条目命中
+状态：implemented
+变更：2026-12-31-test-strategy-slimming
+原编号：D-014@v1
+锚点：未记录
+最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
+理由：已跑 `sillyspec knowledge search --query "验证方式 测试绑定 轻量"` 与 `--query "tdd 配置 风险分档"`，无 status=rejected 的相关条目命中。
+故障面：知识库检索为弱相关（仅 score 命中），不构成否决依据

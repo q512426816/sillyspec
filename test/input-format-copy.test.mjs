@@ -30,7 +30,7 @@ test('② 教学点均带可照抄多行实例（2026-10-05-input-teach-copyable
   for (const p of ['src/run/command.js', 'src/flow.js', 'src/stages/brainstorm.js']) {
     assert.ok(read(p).includes('--input "<一句 10-30 字中文概括（首行即变更标题'), `${p} 教学带实例起行`)
   }
-  assert.ok(read('src/flow.js').includes('用法: sillyspec flow start --change <名> --input "<一句 10-30 字中文概括（首行即变更标题，硬区间 10-30 必须、建议 ~20 字）＋动机与背景详述＋独立一行『成功标准：』＋每行一条『- 可验证标准』>"'), 'flow 用法行带格式')
+  assert.ok(read('src/flow.js').includes('用法: sillyspec flow start --change <名> --input "<一句 10-30 字中文概括（首行即变更标题，建议 10-30 字、~20 字；过长自动提炼，过短不阻断）＋动机与背景详述＋独立一行『成功标准：』＋每行一条『- 可验证标准』>"'), 'flow 用法行带格式')
   const guard = read('src/hooks/worktree-guard.js')
   assert.ok(!guard.includes('--input "<描述+成功标准>"'), 'worktree-guard 无模糊形态残留')
   assert.ok((guard.match(/- <可验证标准>/g) || []).length >= 3, 'worktree-guard 三处 stage 提示各带实例')

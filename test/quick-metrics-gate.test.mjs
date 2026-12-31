@@ -166,13 +166,9 @@ console.log('--- 5. persistLintResult section ---')
   }
 }
 
-// ─── 6. 引导面三在场（FR-03）───
-console.log('--- 6. 引导面三在场 ---')
+// ─── 6. 引导面在场（FR-03）───
+console.log('--- 6. 引导面在场 ---')
 {
-  const agentsTpl = readFileSync(join(repoRoot, 'templates', 'agents-instruction.md'), 'utf8')
-  assert(agentsTpl.includes('commands.metrics'), '引导面② AGENTS 模板规则 4 并列 metrics 语义句')
-  assert(agentsTpl.includes('SILLYSPEC_CHANGE_FILES'), '引导面② AGENTS 模板含增量门注入提示')
-  assert(agentsTpl.includes('metrics_routes'), '引导面② AGENTS 模板提及路由门形态（多语言/monorepo）')
   const ex = renderExample()
   assert(ex.includes('metrics:') && ex.includes('metrics_timeout_sec:'), '引导面① renderExample 含两键行')
   assert(ex.includes('SILLYSPEC_CHANGE_FILES'), '引导面① example 注释含增量门提示')

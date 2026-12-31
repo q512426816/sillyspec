@@ -80,6 +80,7 @@ modules:
       - src/flow-review.js
       - src/risk-triage.js
       - src/risk-signals.js
+      - src/micro-contract.js
       - src/risk-recheck.js
       - src/flow-review-pack.js
       - src/review-probes.js
@@ -89,9 +90,26 @@ modules:
       - src/contract-reconcile.js
       - src/verify-plan.js
       - src/flow-micro.js
+      - src/flow-validity.js
+      - src/flow-reconcile.js
+      - src/flow-start-preflight.js
+      - src/flow-snapshot.js
+      - src/tick-commit-hint.js
+      - src/review-fingerprint.js
+      - src/micro-risk-face.js
+      - src/verify-diagnosis.js
+      - src/verify-code-identity.js
+      - src/verify-plan-dedup.js
+      - src/verify-precheck.js
       - src/verify-reuse.js
+      - src/run/verify-input.js
+      - src/run/verify-attribution.js
+      - src/run/link-farm-cache.js
+      - src/run/baseline-control-cache.js
       - src/ask-resume.js
+      - src/close-trace.js
       - test/micro-verify-reuse-e2e.test.mjs
+      - src/review-fingerprint.js
 
   progress:
     status: active
@@ -159,6 +177,7 @@ modules:
       - src/knowledge-graph-warm.js
       - src/greenfield-bootstrap.js
       - src/fr-index.js
+      - src/fr-history-summary.js
       - src/knowledge-id.js
       - src/merge-driver.js
       - src/knowledge-contract-sample.js
@@ -201,6 +220,7 @@ modules:
     needs_review: false
     review_reasons: []
     paths:
+      - docs/sillyspec/
       - src/docs-check.js
       - src/docs-migrate.js
       - src/docs-gate.js
@@ -335,6 +355,7 @@ modules:
       - src/merge-driver-install.js
       - src/config-schema.js
       - src/config-validate.js
+      - src/tdd-policy.js
       - src/local-detect.js
       - templates/
       - assets/command-cards/

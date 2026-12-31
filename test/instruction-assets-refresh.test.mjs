@@ -130,7 +130,7 @@ test('真实副本首次刷新：AGENTS.md 节级合并含 micro 行且仓特定
     const r = await quiet(() => refresh(d))
     const agents = readFileSync(join(d, 'AGENTS.md'), 'utf8')
     assert.ok(agents.startsWith(`<!-- SillySpec v${getVersion()}`), 'AGENTS.md 刷到当前版本')
-    assert.ok(agents.includes('--micro'), 'AGENTS.md 含 micro 选道行')
+    assert.ok(agents.includes('智能选道'), 'AGENTS.md 含智能选道指引')
     assert.equal(agents.split('\n## 完成汇报格式')[1], legacySection, '仓特定节「完成汇报格式」逐字保留')
     const rootBaks = readdirSync(d).filter((f) => BAK_RE.test(f))
     assert.ok(rootBaks.some((f) => f.startsWith('AGENTS.md.bak-v3.33.1-')), 'AGENTS.md 备份在场（旧版本号）')
