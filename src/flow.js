@@ -2773,15 +2773,9 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   // collectFreezeFiles、hunk 归属门、评审漂移 detectPatchDrift/deliveryFaceAnchoredAfter 共用同一快照——
   // 预检（flow-preflight）自行解析同参数快照，保证预检与权威门归属一致（T32）。解析失败或
   // legacyFallback（无 git/baseline）→ null，各消费面回退旧口径（流程仍可继续，不新增门禁）。
+  // 2026-12-31-flow-done-perf P1-10：解析推迟到全部便宜前置门（状态/审批/验收参数/准入）之后
+  // （见下方「ownership 快照解析（推迟）」块）——被便宜门拦下的尝试零归属成本；此处仅声明容器。
   let ownershipSnap = null
-  try {
-    const { resolveChangeOwnership: _resolveOwnership } = await import('./change-ownership.js')
-    // 2026-12-30-verify-plan-dedup-and-reuse：maxBlameLines 抬至 20000——主仓大文件（flow.js 7.8k 行、
-    // verify-postcheck.js 5.4k 行）超默认 5000 帽会 degraded → hunk 归属缺失 → 冻结面误丢本变更 own hunk。
-    const _snap = await _resolveOwnership({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
-    if (_snap && _snap.legacyFallback !== true) ownershipSnap = _snap
-  } catch { ownershipSnap = null }
-  try { _closeTrace?.mark('ownership') } catch { /* trace fail-open */ }
   // 预检时点 dirty 缺口数（2026-11-19-closeout-noise-fix 负面③）：函数体级作用域——收口预检块
   // 与 patch 子步权威门分处不同子步骤块，解释行（两时点数字对比）须经函数级变量传递；
   // null=预检未算（patchDone 守卫跳过/异常 fail-safe）。
@@ -3575,6 +3569,19 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     st.risk_recheck = null
     console.log(`⚠️ ${reason}——ledger 及下游失效 + auto_ticked 回滚${unticked ? '（tasks.md 已还原）' : ''}，本轮重跑`)
   }
+  // ── ownership 快照解析（2026-12-31-flow-done-perf P1-10；原位于入口顶部）──
+  // 便宜前置门（状态/legacy/审阅参数/--scope/spec 审批有效性/验收参数/受管子包准入）全部通过后
+  // 才付昂贵归属解析（大仓 13-27s，blame 为主）；走输入签名缓存（resolveChangeOwnershipCached）：
+  // 同输入重入跨进程复用落盘快照，任一输入变化失效重解析（fail-closed）。
+  try {
+    const { resolveChangeOwnershipCached: _resolveOwnershipCached } = await import('./change-ownership.js')
+    // 2026-12-30-verify-plan-dedup-and-reuse：maxBlameLines 抬至 20000——主仓大文件（flow.js 7.8k 行、
+    // verify-postcheck.js 5.4k 行）超默认 5000 帽会 degraded → hunk 归属缺失 → 冻结面误丢本变更 own hunk。
+    const _ownRes = await _resolveOwnershipCached({ cwd, specBase, change, opts: { maxBlameLines: 20000 } })
+    if (_ownRes && _ownRes.snapshot) ownershipSnap = _ownRes.snapshot
+    try { _closeTrace?.cache('ownershipSnapshot', _ownRes && _ownRes.cached ? 'hit' : 'miss', _ownRes && _ownRes.cached ? null : (_ownRes && _ownRes.reason) || null) } catch { /* trace fail-open */ }
+  } catch { ownershipSnap = null }
+  try { _closeTrace?.mark('ownership') } catch { /* trace fail-open */ }
   // micro 证据漂移复验（序 0 入口预检，P0-2/P0-3）：统一评估（结构 + 状态 + 充分性 + meta 四元组）
   // 任一无效（failed/缺失/损坏/不充分/内容漂移）→ 失效重跑；auto_ticked 不能豁免真实性。
   // 2026-12-25-agent-efficiency-review-fix FR-03（D-005@v2）：跨轮按项复用——整单失效前先用既有证据按预期计划逐项算可复用集
@@ -4271,6 +4278,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         onGate: (g) => { _gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_meta.inferred, _plan, evidence),
         verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true, acceptedGapFiles: _acceptedGapFilesForVerify() },
+        // 2026-12-31-flow-done-perf P1-10：计划含显式 shell 项（--verify/--check）→ gate 不得短路隔离快照
+        externalExecutable: (Array.isArray(_plan && _plan.items) ? _plan.items : []).some((it) => it && it.execChannel === 'shell'),
         ...(Array.isArray(_meta.excludedTestFiles) && _meta.excludedTestFiles.length > 0 ? { excludeTestFiles: _meta.excludedTestFiles } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
@@ -4770,6 +4779,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         onGate: (g) => { gate = g },
         precomputedRolesFor: ({ evidence }) => buildGatePrecomputedRoles(_inferredEntries, _plan, evidence),
         verifyInput: { baselineCommit: st.baseline_commit, ownership: ownershipSnap, freezeDirty: freezeDirty === true, acceptedGapFiles: _acceptedGapFilesForVerify() },
+        // 2026-12-31-flow-done-perf P1-10：计划含显式 shell 项（--verify/--check）→ gate 不得短路隔离快照
+        externalExecutable: (Array.isArray(_plan && _plan.items) ? _plan.items : []).some((it) => it && it.execChannel === 'shell'),
         ...(Array.isArray(_exclude3) && _exclude3.length > 0 ? { excludeTestFiles: _exclude3 } : {}),
       })
       const _evidence = await runVerifyPlan(_plan, {
