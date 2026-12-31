@@ -29,3 +29,7 @@ Agent 侧的第一手操作文档（安装 sillyspec 后落入消费仓 .claude/
 ## 契约摘要
 
 - **黑盒使用原则落点**（2026-12-24-agent-blackbox-contract）：`templates/agents-instruction.md` 新增「## 黑盒使用（原则）」节（`AGENTS.md` 经 `sillyspec init --refresh-instructions` 刷新）；`src/run/prompt.js` 铁律段同句；`.claude/skills/sillyspec-flow|continue|resume/SKILL.md` 同句；`assets/command-cards/status.md` 扩 next 行 / 阻断七段与 `sillyspec_result` 说明；`docs/prompt/README.md` 通用铁律表补行
+
+## 最小充分流程选道（2026-12-29-minimum-sufficient-routing）
+
+- `.claude/skills/sillyspec-flow/SKILL.md` 阶梯化描述与触发判据（micro 前置、`--upgrade-thick` 修正）、`sillyspec-quick` 补退役标注；`docs/sillyspec/agent-profile-intelligent-routing.md` 平台档案阶梯版；四份指引「四节/五节」措辞按 main FR-07 改 v3 口径。

@@ -1673,3 +1673,71 @@ supersedes：D-009@v1
 文件：src/flow-parity.js, src/flow-review.js, src/flow.js, test/flow-protocol.test.mjs, test/review-on-demand-followup.test.mjs
 最近确认：481180d16a93d882329bf861feac23c016c92bf9
 理由：P0-15（2026-12-30-review-on-demand-simplification）按需化独立评审后的收尾修复：只改 CLI 输出文案、评审任务书模板与字符串清理，并把 test/flow-protocol.test.mjs 的基线红夹具/断言对齐现行契约，不改评审判定逻辑与门禁。 1) `src/flow.js` 的 `renderMicroStartLines` 新增 `reviewForce` 参数：`reviewForce === true`（显式 `--micro --review`）时「三步收口」行改为「收口要求独立评审（已声明 --review）」并追加一行说明收口将下发评审任务书；未声明时输出逐字不变（保留「无独立评审」）。调用点透传 `reviewForce`。 2) `src/flow-review.js` 新增内部判定 `detectMicroForm(changeDir)`（flow-state 含 `mode: micro`，或 requirements.md/design.md 均缺席而 tasks.md 在场）：`renderReviewerTaskbook` 与 `renderQuickReviewTaskbook` 的【材料】清单与检查单第 1 条（及引用 design/requirements 的检查项措辞）按 micro 形态列真实在场材料（tasks.md / flow-state.yaml 的 micro_anchor / change.patch），非 micro 分支逐字保持原文本。 3) `src/flow.js` flow done 的 `!tier.required` 分支：风险提示下的指引由不可达的「同名 flow start --review 后重跑 flow done」改为「本变更已按需豁免独立评审；如需对后续变更启用独立评审，请在 flow start 时带 --review」；新增 `st.review_force === false` 分支——显式 `--no-review` 时只打一行「⚖️ 独立评审已按显式 --no-review 声明豁免」而不出风险提示/推销；未声明时行为不变。顺带把承诺词风险提示里残留的「（一票升级）」旧口径文案改为按需口径（避免「非阻断风险提示」里出现「一票升级」自相矛盾）。 4) `src/flow.js` 评审通过行与 `src/flow-parity.js` 回执豁免行去除 `sampled ? '…抽查采样命中' : ''` 死分支；`src/flow-review.js` 顶部注释「漏报兜底：豁免面 1/4 抽查采样…」改为按需口径。 5) `test/flow-protocol.test.mjs`：夹具提交消息改为带变更名归属（`(<change> task-NN)`）；⑮ 改写为「默认承诺词仅非阻断风险提示并继续收口」+ 新 ⑮b「显式 --review 全链」；⑰ 补 `--no-review` 豁免侧断言；⑭ 对齐相位移位后的执行相规则指引（`flow approve` 后的 `--freeze-dirty` 指引）；同文件 ①③⑥⑥b⑨⑬⑱ 同因夹具修复。新增 `test/review-on-demand-followup.test.mjs` 覆盖 micro --review 立项文案、micro 任务书适配与 sampled 清理回归。
+
+## D-cli-entry-2o125aqk@v1 方案选择——阶梯文案统一 + 全流程选道留痕 + 前门弱提示·事后强信号·单源分发（方案 B）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-001@v1
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：用户选方案 B：三层齐修——①文案阶梯重排（micro 前置、去「默认快道」标签、补流程足够性判断维度与禁止单独理由清单）；②routing 全流程留痕（复用 flow-state.routing 推广到 thin/full/adopt，--route-basis 全流程可选参数，非 micro 自动选道 stderr 一行弱提示不阻断，decided_by: user 收紧须有用户原话，升档 reasons 落盘，adopt 支持 --micro 收编）；③防绕过走前门弱提示 + 事后强信号（route-hindsight 增加 thin-but-micro-shaped 确定性信号，下一变更同意门点名）——与 D-unmapped-190@v1「前门弱盘问＋事后强信号」同构；④选道规则单源在工具仓，平台纪律段/档案/心跳投影/前端展示同步单源口径。
+复潮条件：无（用户选定）
+
+## D-cli-entry-2pxxyuev@v2 micro 事后信号仅留痕提醒统计，不进同意门（tier: thin 互斥假设修正）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-003@v2
+锚点：src/route-hindsight.js:249
+最近确认：4af98da0
+理由：用户裁决两点：①事实修正——真实 Micro 同样是 tier: thin + mode: micro，v1 以 tier=thin 做互斥假设错误（会把当前 micro 变更误标）；判定必须显式排除：当前 Micro（mode: micro 在场）、曾经 Micro 后升档（escalated_from_micro 非空）、用户显式指定流程（decided_by: user 两通道）、routing: manual 仓、缺失可靠证据（patch unavailable / 冻结面不可解析）、旧协议无法可靠判定（routing 块缺失的存量变更）。②处置降级——新增 micro 事后信号仅留痕、提醒和统计，MUST NOT 通过 exit 2 阻断下一无关变更；既有 Brainstorm 同意门行为保持不变。提醒形态：下一次 flow start 时 stderr 一行（不阻断，带变更名归属，reminded_at 一次性）；读取侧按 reasons 分流——仅含 thin-but-micro-shaped 走提醒路径，含 brainstorm 类 reasons 走既有 exit 2 门（混合历史标记 brainstorm 类优先，micro 提醒并入点名文案）。
+supersedes：D-003@v1
+
+## D-cli-entry-1xu9z3fc@v2 routing.selected 枚举收窄为 micro|thin|thick（full/master 由决策台账承载）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-006@v2
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：独立评审批次 B3 裁决：枚举收窄为 micro|thin|thick（thick 写入点=--thick 显式升厚）；full/master 的选道可解释性由 brainstorm 决策台账承载——方案选择必落 decisions.md（本变更 D-001@v1 即实例），五问在 full/master 场景由决策台账回答，不设空枚举、不改 src/run/command.js。selected 不被升档改写、escalated_to 追加语义沿 v1 不变。
+supersedes：D-006@v1
+
+## D-cli-entry-4hpa2fm2@v1 全流程选道可解释性——协议层必带理由 + CLI 非阻断 + 决策台账结构化
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-007@v1
+锚点：templates/agents-instruction.md:22
+最近确认：4af98da0
+理由：用户裁决三点落地：①协议层要求 Agent 自动选择更重流程（thin/full/master）时必须提供一句真实理由（走既有 --route-basis 参数，不新增独立文档或模型调用）；CLI 保持兼容非阻断（缺失仅弱提示，exit 0）。②完整流程与 MASTER 的结构化载体：decisions.md frontmatter 加 routing 块 {decided_by, selected, basis, authorization, recorded_at}（既有文件既有机制，不新增台账）——完整流程在 brainstorm Step 8 落值（selected: full）、MASTER 在 MASTER.md frontmatter 同构落值（selected: master，master_schema: v1 既有头的扩展键）；五问明细仍由 decisions.md 方案选择条目 + proposal.md 淘汰方案（更轻为何不满足）+ design.md scale 回答。③平台读取展示：backend parser 对变更目录 decisions.md/MASTER.md frontmatter 的 routing 块做结构化读取（既有扫目录能力扩展一个 frontmatter 解析），详情卡与 thin 同卡展示。
+
+## D-cli-entry-4s7slxed@v1 黑盒验收与发布分离——隔离候选版本验证，正式发布不作首次验证前置
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-008@v1
+锚点：未记录
+最近确认：4af98da0
+理由：用户裁决两点：①恢复 9+8 全场景覆盖，未执行的场景必须标记未完成，不允许部分通过（原「至少 5/8」门槛作废）。②隔离候选版本验证与正式发布/生产运营动作分开安排：工具仓构建候选版本（npm pack 本地 tgz 或仓内直跑路径），消费仓隔离副本以候选版本安装验证——MUST NOT 依赖正式 npm publish；正式发布、消费仓正式升级、生产档案 UPDATE 等生产运营动作排在黑盒验证通过之后，作为独立交付步骤（Wave 5）。
+复潮条件：无
+
+## D-cli-entry-5ud2jy0w@v1 平台 routing 投影走 parser 文档行单路径，心跳白名单不扩
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-009@v1
+锚点：src/progress.js:691
+最近确认：4af98da0
+理由：补充调查实证（proposal.md 第八节逐跳证据）：心跳路径有三层白名单静默剥离（daemon upgrade.ts:553-584 → Pydantic heartbeat.py:207-238 → backend 落库 9 键整对象重建 runtime/service.py:931-943）+ 四个易失点（内存 Map 重启即失 / 15s 窗口 / 归档停采 / reparse 整包重建丢键且归档无自愈）；flow_kind 走 parser 文档行路径已被生产验证归档后可靠。裁决：routing 投影走 parser 单路径（change/parser.py 扩展解析 flow-state routing/mode/escalate_reasons 写 changes.stages["routing"] 子键，read-modify-write+行锁），四个端到端反例（两拍之间完成并归档/旧 daemon/重启恢复/归档后重新解析）全部在场；daemon 心跳三层白名单有意不扩（修透传=维护第二条平行数据源，违 C19 单源）；CLI progress --json 的 routing 字段服务本地消费面。
+
+## D-cli-entry-1mbs8f4k@v1 候选版本与发布产物一致性——文档先行、摘要锁定、同产物发布
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-010@v1
+锚点：CHANGELOG.md:7
+最近确认：4af98da0
+理由：用户裁决四点：①目标版本号（package.json 4.0.3→4.0.4）、package-lock.json、CHANGELOG.md（4.0.4 条目）、quick-retired R5 版本断言（test/quick-retired.test.mjs 等对模板/AGENTS.md 的版本锚断言）在候选构建前同步——版本与文档同步任务（task-10 扩展）MUST 先于候选打包（task-09）；②候选 tgz 记录 sha256 摘要进验收报告；③正式发布（task-11）MUST 使用与验收同一份 tgz（摘要核对一致才 publish），MUST NOT 重新打包；④验收后内容发生变化则重新构建并复验受影响面（回到 task-09）。
+
+## D-cli-entry-5272xoqe@v1 hindsight 消费路径乐观并发——reminded_at 更新不得覆盖并行会话新标记
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-011@v1
+锚点：src/route-hindsight.js:252
+最近确认：4af98da0
+理由：用户裁决补齐：既有 writeAtomicSync 只防撕裂不防丢失更新——标记写入（markRoutingHindsight）与提醒消费（reminded_at 更新）同为 read-判-write 序列，MUST 加乐观并发保护：写前重读比对（内容或 mtime），读写间隙槽位被并行会话改写（典型：micro 提醒消费间隙并行会话写入新 brainstorm 标记）则放弃本次 reminded_at 更新（保 brainstorm 标记，下次 flow start 重新提醒）；读、判定、合并（同变更双信号 reasons 合并）、消费四步全序列按此口径。增加确定性并发回归与混合标记回归；复用现有并发治理能力（writeAtomicSync + 既有 CAS/比对先例），不新增锁机制。

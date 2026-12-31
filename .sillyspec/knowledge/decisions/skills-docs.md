@@ -63,3 +63,28 @@ supersedes：D-007@v1
 文件：.claude/commands/sillyspec/flow.md, .claude/commands/sillyspec/push.md, .claude/commands/sillyspec/run-archive.md, .claude/commands/sillyspec/run-brainstorm.md, .claude/commands/sillyspec/run-execute.md, .claude/commands/sillyspec/run-plan.md, .claude/commands/sillyspec/status.md, .claude/skills/sillyspec-archive/SKILL.md, .claude/skills/sillyspec-auto/SKILL.md, .claude/skills/sillyspec-brainstorm/SKILL.md, .claude/skills/sillyspec-commit/SKILL.md, .claude/skills/sillyspec-config/SKILL.md, .claude/skills/sillyspec-continue/SKILL.md, .claude/skills/sillyspec-diagnose/SKILL.md, .claude/skills/sillyspec-doctor/SKILL.md, .claude/skills/sillyspec-execute/SKILL.md, .claude/skills/sillyspec-explore/SKILL.md, .claude/skills/sillyspec-export/SKILL.md, .claude/skills/sillyspec-flow/SKILL.md, .claude/skills/sillyspec-init/SKILL.md
 最近确认：dd8ea0dea05b9e1eb297256afe3f823fcf8d235f
 理由：4.0.2 发版后（package.json 4.0.2），CLI 的新鲜度发现点提示：本仓 AGENTS.md v4.0.1、skills 92 个旧版、命令卡 13 个旧版，并给出刷新命令。本变更按提示执行 `sillyspec init --refresh-instructions`：AGENTS.md 走向量节级合并（模板同名节取新版、仓特定节保留、刷新前同目录备份 `AGENTS.md.bak-v4.0.1-<stamp>-<pid>`），CLAUDE.md 指针头版本照常刷新，skills 与命令卡走三态 writer 更新尾锚/卡锚到 4.0.2；所有落点由 CLI 的 `listInstructionAssets` 单源枚举。 同时核对本地残留归属：`.codex/`、`.opencode/`（其他 Agent runtime 的受管指引副本，本仓入库面为 `.claude/skills`）、`.scratch/`（会话导出分析，含敏感信息）、`AGENTS.md.bak-*` / `CLAUDE.md.bak-*`（刷新备份）——均为本地生成物/本地材料，不入库，写入 `.gitignore` 使 `git status` 回到干净态。
+
+## D-cli-entry-2o125aqk@v1 方案选择——阶梯文案统一 + 全流程选道留痕 + 前门弱提示·事后强信号·单源分发（方案 B）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-001@v1
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：用户选方案 B：三层齐修——①文案阶梯重排（micro 前置、去「默认快道」标签、补流程足够性判断维度与禁止单独理由清单）；②routing 全流程留痕（复用 flow-state.routing 推广到 thin/full/adopt，--route-basis 全流程可选参数，非 micro 自动选道 stderr 一行弱提示不阻断，decided_by: user 收紧须有用户原话，升档 reasons 落盘，adopt 支持 --micro 收编）；③防绕过走前门弱提示 + 事后强信号（route-hindsight 增加 thin-but-micro-shaped 确定性信号，下一变更同意门点名）——与 D-unmapped-190@v1「前门弱盘问＋事后强信号」同构；④选道规则单源在工具仓，平台纪律段/档案/心跳投影/前端展示同步单源口径。
+复潮条件：无（用户选定）
+
+## D-skills-docs-4pbhm9gz@v1 平台纪律段瘦身不删除——选道细则改阶梯一句话指向单源
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-004@v1
+锚点：templates/agents-instruction.md:22
+最近确认：4af98da0
+理由：我的判断：纪律段保留（平台强制力是治理需要，删除超出本变更授权），选道行改为与单源一致的阶梯表述一句话（未指定流程按最小充分阶梯：满足 micro 条件优先 micro→不够再轻量→再完整流程→独立交付治理需求才 MASTER；细则见 AGENTS.md/skill），不再在纪律段内展开各档细节——消除两套独立选道逻辑。
+
+## D-cli-entry-4hpa2fm2@v1 全流程选道可解释性——协议层必带理由 + CLI 非阻断 + 决策台账结构化
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-007@v1
+锚点：templates/agents-instruction.md:22
+最近确认：4af98da0
+理由：用户裁决三点落地：①协议层要求 Agent 自动选择更重流程（thin/full/master）时必须提供一句真实理由（走既有 --route-basis 参数，不新增独立文档或模型调用）；CLI 保持兼容非阻断（缺失仅弱提示，exit 0）。②完整流程与 MASTER 的结构化载体：decisions.md frontmatter 加 routing 块 {decided_by, selected, basis, authorization, recorded_at}（既有文件既有机制，不新增台账）——完整流程在 brainstorm Step 8 落值（selected: full）、MASTER 在 MASTER.md frontmatter 同构落值（selected: master，master_schema: v1 既有头的扩展键）；五问明细仍由 decisions.md 方案选择条目 + proposal.md 淘汰方案（更轻为何不满足）+ design.md scale 回答。③平台读取展示：backend parser 对变更目录 decisions.md/MASTER.md frontmatter 的 routing 块做结构化读取（既有扫目录能力扩展一个 frontmatter 解析），详情卡与 thin 同卡展示。

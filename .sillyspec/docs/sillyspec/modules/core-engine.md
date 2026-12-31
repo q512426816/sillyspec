@@ -290,3 +290,10 @@ detectWorktreeHealth（复用 WorktreeManager.doctor 薄适配 + sillyspec/* 残
 - `src/review-tier.js`：`classifyReviewTier` 默认 `tier='self'`、新增 `riskTier`/`advisory` 与可选入参 `explicitIndependent`；新增 `resolveIndependentReviewExplicit({cwd, changeDir})`（local.yaml `ceremony.force_tier` S2/S3 或 `master-ownership.json` 在场=显式要求；缺失/坏配置 fail-soft 按未要求）。
 - `src/flow-review.js`：`classifyReviewNeed` 按需化——默认 `required=false`，仅 `review_force===true`（`flow start --review`）时 `required=true`；危险证据信号只作非阻断 `riskHints`；1/4 抽查采样关闭（`sampled` 恒 false）。
 - `src/run/gates.js`：Stage Review Gate 与 doctor align 前置门默认不要求 stage review.json（S2/S3 风险档仅非阻断提示），显式要求才强制校验（FAIL 阻断/PASS 放行）；确定性检查（实测门/验证证据一致性/交付归属对账/risk-recheck）零改动。
+
+## 最小充分流程选道（2026-12-29-minimum-sufficient-routing）
+
+- flow-state.routing 全模式写入（decided_by/selected/basis/authorization/recorded_at，首写者胜）；`--route-basis` / `--route-by` 全流程化；decided_by 收紧。
+- D-017@v1：未升档 Micro 免规格审批（flow-validity `microExempt`；升档/v3 仍须批准）；D-018@v2 越界升档 reasons 并集 + 升档未批准回 spec 相位。
+- D-024@v2：裁决回答证据门（新增 `src/confirm-evidence.js`：Ed25519 裁决回执校验 + 消费留痕；`--decision-receipt` 接线）；D-026@v1 `flow start --verify --replace-verify` 留痕纠错。
+- 合并 main 后：公开面分类器（无 cwd 保守升档）与只读审批有效性门并存；`master-status` D-021 归档锚 manifestOk 并入交付判定。

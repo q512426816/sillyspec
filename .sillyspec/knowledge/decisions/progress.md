@@ -97,3 +97,12 @@ supersedes：D-007@v1
 理由：否决：现有批准协议（D-016@v1 / E2E-15/16）在阶段收口门、flow 入口、start-child 与 status 生效；入口阻断属于扩大依赖语义，未经审批不做。
 否决理由：未经审批扩大依赖语义，会改变既有 run brainstorm/execute 可推进步骤的批准行为并破坏 E2E-15/16 契约。
 复潮条件：用户明确批准入口级依赖阻断（新协议修订）且同步更新依赖阶段文档与全部回归锚后可重新评估。
+
+## D-cli-entry-2o125aqk@v1 方案选择——阶梯文案统一 + 全流程选道留痕 + 前门弱提示·事后强信号·单源分发（方案 B）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-001@v1
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：用户选方案 B：三层齐修——①文案阶梯重排（micro 前置、去「默认快道」标签、补流程足够性判断维度与禁止单独理由清单）；②routing 全流程留痕（复用 flow-state.routing 推广到 thin/full/adopt，--route-basis 全流程可选参数，非 micro 自动选道 stderr 一行弱提示不阻断，decided_by: user 收紧须有用户原话，升档 reasons 落盘，adopt 支持 --micro 收编）；③防绕过走前门弱提示 + 事后强信号（route-hindsight 增加 thin-but-micro-shaped 确定性信号，下一变更同意门点名）——与 D-unmapped-190@v1「前门弱盘问＋事后强信号」同构；④选道规则单源在工具仓，平台纪律段/档案/心跳投影/前端展示同步单源口径。
+复潮条件：无（用户选定）

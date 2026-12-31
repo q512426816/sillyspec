@@ -456,3 +456,20 @@ supersedes：D-009@v1
 文件：.claude/CLAUDE.md, .claude/skills/sillyspec-flow/SKILL.md, AGENTS.md, CLAUDE.md, assets/command-cards/flow.md, docs/prompt/_extracted.json, docs/prompt/execute.md, docs/prompt/plan.md, docs/sillyspec/file-lifecycle.md, src/change-ownership.js, src/dispatch/backends/local-agent.js, src/dispatch/backends/sillyhub-mcp.js, src/flow-draft.js, src/flow.js, src/stages/execute.js, src/stages/plan.js, src/tdd-policy.js, templates/agents-instruction.md, templates/prompts/testcase-design.md, test/flow-order-canon.test.mjs
 最近确认：56c389ad8ffb5ee343d81ed8441f8d79fbb8715d
 理由：独立修复已归档变更 2026-12-31-test-strategy-slimming 的三处复核缺陷，不扩展执行效率优化范围。 - **P1-1 渲染单源化**：测试先行规则只在 `src/tdd-policy.js` 的 `TDD_POLICY_LINES` 按档位生成（auto=仅高风险先行、off=均不先行、strict=纯逻辑与高风险先行）；`templates/prompts/testcase-design.md` 与 execute / dispatch 双后端 / flow / AGENTS / CLAUDE / skills / 命令卡的静态文本删掉写死的 auto 口径，只保留各档通用的风险分类、测试必要性（先判独立失败场景、复用优先、说不出来不写）、低价值禁令与质量条款；execute 步与 dispatch 指令改用 `{TDD_POLICY}` 占位符（outputStep 统一替换）；`flow start` 横幅不经 outputStep，直接嵌入 `renderTddPolicyLine(readTddMode(specBase))`。验收以三档最终渲染全文为准（仅当前档位标记在场、他档与旧静态措辞零命中）。 - **P1-2 共享/引用传播与门禁**：`src/flow-draft.js` 抽出 `parseVerificationSection`（行表 + `统一：`行）/ `resolveVerificationBasis`（沿 `复用|共享 FR-NN` / `复用变更级` 引用链求实际依据，visited 防环，缺失/循环/变更级缺失返回 problem）/ `verifyVerificationRows`（三处校验共用：空槽、缺行、无依据引用）；`extractRequirementBindings` 改为按解析后的实际依据产锚——统一行锚传播给无独立行的 FR，引用传播目标锚；`change-ownership.js` 声明面解析补 `统一：` 行。命令验证/行为实测/人工验收天然无测试路径不产锚，不新增任何表单。 - **P2 skills 副本刷新**：生成源 = 包内 `.claude/skills`（本仓经 npm link 即包源，`instruction-assets.js` INSTRUCTION_TARGETS 单源）；`.codex/.opencode/.zcode` 为 gitignored 安装副本，三态刷新（source==target 零写 / 锚 sha 不符=手改跳过 / 锚匹配=覆盖并备份）。修复源文件后运行 `node bin/sillyspec.js init --refresh-instructions` 刷新副本并核对口径；tdd-policy.test 增「源与在场副本口径守卫」。
+
+## D-cli-entry-2o125aqk@v1 方案选择——阶梯文案统一 + 全流程选道留痕 + 前门弱提示·事后强信号·单源分发（方案 B）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-001@v1
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：用户选方案 B：三层齐修——①文案阶梯重排（micro 前置、去「默认快道」标签、补流程足够性判断维度与禁止单独理由清单）；②routing 全流程留痕（复用 flow-state.routing 推广到 thin/full/adopt，--route-basis 全流程可选参数，非 micro 自动选道 stderr 一行弱提示不阻断，decided_by: user 收紧须有用户原话，升档 reasons 落盘，adopt 支持 --micro 收编）；③防绕过走前门弱提示 + 事后强信号（route-hindsight 增加 thin-but-micro-shaped 确定性信号，下一变更同意门点名）——与 D-unmapped-190@v1「前门弱盘问＋事后强信号」同构；④选道规则单源在工具仓，平台纪律段/档案/心跳投影/前端展示同步单源口径。
+复潮条件：无（用户选定）
+
+## D-cli-entry-4hpa2fm2@v1 全流程选道可解释性——协议层必带理由 + CLI 非阻断 + 决策台账结构化
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-007@v1
+锚点：templates/agents-instruction.md:22
+最近确认：4af98da0
+理由：用户裁决三点落地：①协议层要求 Agent 自动选择更重流程（thin/full/master）时必须提供一句真实理由（走既有 --route-basis 参数，不新增独立文档或模型调用）；CLI 保持兼容非阻断（缺失仅弱提示，exit 0）。②完整流程与 MASTER 的结构化载体：decisions.md frontmatter 加 routing 块 {decided_by, selected, basis, authorization, recorded_at}（既有文件既有机制，不新增台账）——完整流程在 brainstorm Step 8 落值（selected: full）、MASTER 在 MASTER.md frontmatter 同构落值（selected: master，master_schema: v1 既有头的扩展键）；五问明细仍由 decisions.md 方案选择条目 + proposal.md 淘汰方案（更轻为何不满足）+ design.md scale 回答。③平台读取展示：backend parser 对变更目录 decisions.md/MASTER.md frontmatter 的 routing 块做结构化读取（既有扫目录能力扩展一个 frontmatter 解析），详情卡与 thin 同卡展示。

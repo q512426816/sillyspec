@@ -366,3 +366,37 @@ supersedes：D-007@v1
 文件：.claude/skills/sillyspec-flow/SKILL.md, AGENTS.md, assets/command-cards/flow.md, docs/prompt/_extracted.json, docs/prompt/brainstorm.md, docs/sillyspec/agent-profile-intelligent-routing.md, docs/sillyspec/file-lifecycle.md, eval/replay/lib/flow-replay.mjs, eval/replay/run.mjs, package.json, src/db.js, src/flow-draft.js, src/flow-start-preflight.js, src/hooks/worktree-guard.js, src/index.js, src/init.js, src/local-detect.js, src/quicklog.js, src/risk-triage.js, src/run/command.js
 最近确认：80fbb392f09d0a623a0d7ede36c8defd1d7bb34b
 理由：基于实证调查（会话导出 525225a2 + 仓库源码/测试盘点），按「最少交互、最少调用、CLI 能确定的事实由程序处理、自动化不伪造授权/决策」原则分六块落地；只动立项与规格文档编辑面，不碰收口状态机、审批语义（D-017@v1 由在途变更 2026-12-29-minimum-sufficient-routing 承载）、风险门禁与实测/评审强度。 1. **init 生成最小可用 local.yaml**（FR-01）：把 `local detect` CLI 里的 local.yaml 文本模板抽到 `src/local-detect.js` 的 `renderLocalYamlSkeleton(detected)` 单源；`src/init.js` 在 `local.yaml.example` 落盘后用同一函数、同一纯 fs 探测 `detectLocalYaml(projectDir)` 生成 `.sillyspec/local.yaml`（仅限目标路径缺失时；已存在不读不写；探测异常 fail-soft 写仅注释的最小文件）。不写 platform/mcp 占位凭据（`renderExample` 的占位凭据不得复制）；不写 `test_strategy: skip` 等关闭项；不碰 `--refresh-instructions` 早退路径。`src/index.js` 的 `local detect` 改调同一函数保持输出一致。 2. **标题 10-30 由硬门降为建议**（FR-02）：`src/quicklog.js` 新增 `normalizeChangeTitle`（折叠换行/控制符/连续空白），`resolveStartTitle` 改为永不因长度拒启——`--title` 显式值归一化后 >30 字按既有提炼口径产出展示标题（保留 `originalTitle` 供告警），`--input` 首行提炼沿用 `deriveShortChangeTitleEx`，空标题回退变更名，均返回 `warn` 标记；删除硬门拒绝文案函数与三处 `exit 2`（fresh/adopt/resume），改为统一的 ⚠️ 建议行；`--input` 原文/成功标准/授权字段一概不改写。 3. **flow start 前置检查一次报全 + 失败零副作用**（FR-03）：新增 `src/flow-start-preflight.js` 纯收集函数 `collectFlowStartBlockers`，把现散落的阻断按下表分组一次性收集：参数/配置类（`--route-by` 非法、`--authorized` 互斥、`--doc-protocol` 非法、`flow.mode=legacy`）→ 路径分支（resume / adopt / 预建空目录 / 存量无状态）→ 全新路径类（缺 local.yaml、需求清晰度、预段同意门、归档同名）。全部阻断在 `pm.initChange`、`clearHindsightMark`、watcher、写盘之前判断并一次打印（逐条保留现行文案与 exit 2，单条件输出与现状逐字一致）；`--no-prestage` 的标记消费延后到全部阻断清零之后；缺失 local.yaml 的报错补 `sillyspec local detect` 出路。adopt/resume 的 `--title` 校验随标题放宽不再 exit 2。 4. **v3 design 结构与校验单源 + `--fix` 结构补齐**（FR-04）：在 `src/flow-draft.js` 集中 `## 做法概述` / `## 风险自判` / `## 文件变更清单` 等受管标题常量（起草、校验、受管标题集合共用）；`src/risk-triage.js` 导出 `dimensionKeyOfLabel` 供别名匹配。`verifyThinDocsV3` 容错：维度节按别名（`边界与并发` 等）等价识别、风险自判表重复且完全同值的行视为一行、`不适用:` 半角豁免、已有实质作答的维度节不再强制问题原文逐字在场（问句是引导非契约）；`spec_baseline` 完整性校验与 `supplemented` 语义零变化。新增纯函数 `repairDesignStructure`：仅在「v3 且有 ledger 且未批准/无 spec_baseline」时把缺失结构补齐——缺受管章节补标题与问题行/表头、风险表缺维度行补空行、生效相关维度缺节追加 `## <heading>` + 逐字问题原文模板、重复同值行去重；**只插入不删改已有正文、不填相关性/依据/任何答案**。`verify-drafts` 新增 `--fix` 开关（默认仍只读零写盘）：先补齐（写盘经 `writeAtomicSync`）再按原判定复检输出；已批准/有基线时拒绝写盘并明示原因。 5. **micro 路由文案一致性**（FR-05）：`--micro` 缺 `--route-basis` 仍为弱提示不阻断（沿 D-002@v1/D-007@v1，不新增阻断或审批）；仅把告警文案改为不承诺 CLI 无法执行的重入补记；模板/skill/命令卡/档案文档中「必须/须 `--route-basis`」统一为「协议要求：自动选道带 `--route-basis` 记录依据；CLI 缺失弱提示不阻断」；`routing` 块字段与首写者胜语义、互斥 exit 2、授权三值枚举一律不变。 6. **可复用隔离回放 + 指引瘦身**（FR-06/07）：新增 `eval/replay/lib/flow-replay.mjs` 与 `eval/replay/run.mjs`（`.npmignore` 已排除 eval/，非生产命令）：沙箱 HOME/TEMP/gitconfig、关闭 watcher/图谱预热/知识上报/平台 env、一次准备模板仓、按场景复制运行 `flow start`，输出结构化 `{ exit, status, tier, mode, review_force, turbo, routing, warnings, blockers, outputChars }`；`package.json` 加 `replay:flow-start` 脚本。同步 AGENTS 模板 / `sillyspec-flow` skill / 命令卡 / CLI 帮助与横幅：v3 横幅改按 v3 口径描述（做法概述 + 风险自判表 + 相关维度节 + 文件变更清单，`verify-drafts --fix` 自动补结构），清除「四节/五节」「硬区间」「须 --route-basis」「≤50 字」等矛盾文案；`docs/sillyspec/file-lifecycle.md` 登记 init 产出 local.yaml 与回放工具。 **保留不动（不得放松）**：spec_baseline 逐块哈希冻结与重批可达性、批准通道 attest、低确定性入口行裁决、风险信号与升档、FR 强绑定/契约对账、测试与 lint 实测门、评审定档与派发、`--turbo` 与风险豁免需用户明示、`--authorized` 仅用户原话且与 `--route-basis` 互斥。**并行边界**：在途分支 2026-12-29-minimum-sufficient-routing（未合 main）与 P0-2 设计同样触及 `src/flow.js`、`src/flow-draft.js`、模板/skill/命令卡——本变更只做上述最小接线，合入时按文件串行对账；不触碰收口子步、评审派发、验收机制与 D-017 免审批语义。
+
+## D-cli-entry-2o125aqk@v1 方案选择——阶梯文案统一 + 全流程选道留痕 + 前门弱提示·事后强信号·单源分发（方案 B）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-001@v1
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：用户选方案 B：三层齐修——①文案阶梯重排（micro 前置、去「默认快道」标签、补流程足够性判断维度与禁止单独理由清单）；②routing 全流程留痕（复用 flow-state.routing 推广到 thin/full/adopt，--route-basis 全流程可选参数，非 micro 自动选道 stderr 一行弱提示不阻断，decided_by: user 收紧须有用户原话，升档 reasons 落盘，adopt 支持 --micro 收编）；③防绕过走前门弱提示 + 事后强信号（route-hindsight 增加 thin-but-micro-shaped 确定性信号，下一变更同意门点名）——与 D-unmapped-190@v1「前门弱盘问＋事后强信号」同构；④选道规则单源在工具仓，平台纪律段/档案/心跳投影/前端展示同步单源口径。
+复潮条件：无（用户选定）
+
+## D-skills-docs-4pbhm9gz@v1 平台纪律段瘦身不删除——选道细则改阶梯一句话指向单源
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-004@v1
+锚点：templates/agents-instruction.md:22
+最近确认：4af98da0
+理由：我的判断：纪律段保留（平台强制力是治理需要，删除超出本变更授权），选道行改为与单源一致的阶梯表述一句话（未指定流程按最小充分阶梯：满足 micro 条件优先 micro→不够再轻量→再完整流程→独立交付治理需求才 MASTER；细则见 AGENTS.md/skill），不再在纪律段内展开各档细节——消除两套独立选道逻辑。
+
+## D-cli-entry-4s7slxed@v1 黑盒验收与发布分离——隔离候选版本验证，正式发布不作首次验证前置
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-008@v1
+锚点：未记录
+最近确认：4af98da0
+理由：用户裁决两点：①恢复 9+8 全场景覆盖，未执行的场景必须标记未完成，不允许部分通过（原「至少 5/8」门槛作废）。②隔离候选版本验证与正式发布/生产运营动作分开安排：工具仓构建候选版本（npm pack 本地 tgz 或仓内直跑路径），消费仓隔离副本以候选版本安装验证——MUST NOT 依赖正式 npm publish；正式发布、消费仓正式升级、生产档案 UPDATE 等生产运营动作排在黑盒验证通过之后，作为独立交付步骤（Wave 5）。
+复潮条件：无
+
+## D-cli-entry-1mbs8f4k@v1 候选版本与发布产物一致性——文档先行、摘要锁定、同产物发布
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-010@v1
+锚点：CHANGELOG.md:7
+最近确认：4af98da0
+理由：用户裁决四点：①目标版本号（package.json 4.0.3→4.0.4）、package-lock.json、CHANGELOG.md（4.0.4 条目）、quick-retired R5 版本断言（test/quick-retired.test.mjs 等对模板/AGENTS.md 的版本锚断言）在候选构建前同步——版本与文档同步任务（task-10 扩展）MUST 先于候选打包（task-09）；②候选 tgz 记录 sha256 摘要进验收报告；③正式发布（task-11）MUST 使用与验收同一份 tgz（摘要核对一致才 publish），MUST NOT 重新打包；④验收后内容发生变化则重新构建并复验受影响面（回到 task-09）。

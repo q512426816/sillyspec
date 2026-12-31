@@ -128,3 +128,29 @@
 文件：src/spec-sync.js, test/spec-sync-change-scope.test.mjs, test/sync-push-adaptive-timeout.test.mjs
 最近确认：602285830c13ddb6c9ffa20dfe05dc0cc79c87c5
 理由：2026-12-29 生产取证（multi-agent-platform 工作区，daemon.log + 云端 slow.request 日志 + 本地 10MB 上传探针）：用户机器持久化环境变量 `SILLYSPEC_SPEC_SYNC_PUSH_TIMEOUT_MS=90000` 把 `resolvePushTimeoutMs` 的按块字节自适应预算压成 90s；当天新归档的 `changes/archive/<另一个变更>/change.patch` 27MB（base64 后约 35MB）作为单个 op 上传实测需 153s → 每次 `platform sync` 都在 90s 被客户端 AbortSignal 掐断（服务端记 400），全树 73 ops 积压卡死 30 分钟；且 `platform sync --change <名>` 的 spec 树同步实际走全树 diff（`syncSpecTree` 的 `changeName` 只用于日志/冲突归因），一个变更的同步会被其它变更的巨大文件拖死。 改法（全部集中在 `src/spec-sync.js`，零新增文件）： 1. **env 只当预算下限**：`resolvePushTimeoutMs(chunkBytes)` 的合法 env 值从「绝对覆盖」改为 `max(env, 自适应值)`——自适应公式不变（`max(30s, 15s + chunkBytes÷32KB/s)`），纯无参调用仍 30s；不再允许旧 env（如 90000）把巨型块的时间预算压低到算出来的需要量以下。 2. **changeName 范围过滤**：`syncSpecTreeImpl` 在 `computeSpecOps` / `dropFollowServerUpdates` / `filterStaleUpdates` 之后、`ops.length===0` 早退之前，若 `changeName` 非空，仅保留「该变更自有目录（`changes/<名>/...` 与 `changes/archive/<名>/...`）」+「非 `changes/` 顶层的共享路径（knowledge/docs/quicklog/…）」的 ops；其它变更目录的 ops 丢弃。`changeName=null` 的全树入口（`platform sync` 不带 `--change`）行为不变。 3. **测试**：新增 `test/spec-sync-change-scope.test.mjs`（范围过滤 + 全树不滤），并在 `test/sync-push-adaptive-timeout.test.mjs` 增加「env 压不低超大块自适应」断言（既有断言不弱化）。
+
+## D-cli-entry-2o125aqk@v1 方案选择——阶梯文案统一 + 全流程选道留痕 + 前门弱提示·事后强信号·单源分发（方案 B）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-001@v1
+锚点：src/flow.js:1337
+最近确认：4af98da0
+理由：用户选方案 B：三层齐修——①文案阶梯重排（micro 前置、去「默认快道」标签、补流程足够性判断维度与禁止单独理由清单）；②routing 全流程留痕（复用 flow-state.routing 推广到 thin/full/adopt，--route-basis 全流程可选参数，非 micro 自动选道 stderr 一行弱提示不阻断，decided_by: user 收紧须有用户原话，升档 reasons 落盘，adopt 支持 --micro 收编）；③防绕过走前门弱提示 + 事后强信号（route-hindsight 增加 thin-but-micro-shaped 确定性信号，下一变更同意门点名）——与 D-unmapped-190@v1「前门弱盘问＋事后强信号」同构；④选道规则单源在工具仓，平台纪律段/档案/心跳投影/前端展示同步单源口径。
+复潮条件：无（用户选定）
+
+## D-cli-entry-2pxxyuev@v2 micro 事后信号仅留痕提醒统计，不进同意门（tier: thin 互斥假设修正）
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-003@v2
+锚点：src/route-hindsight.js:249
+最近确认：4af98da0
+理由：用户裁决两点：①事实修正——真实 Micro 同样是 tier: thin + mode: micro，v1 以 tier=thin 做互斥假设错误（会把当前 micro 变更误标）；判定必须显式排除：当前 Micro（mode: micro 在场）、曾经 Micro 后升档（escalated_from_micro 非空）、用户显式指定流程（decided_by: user 两通道）、routing: manual 仓、缺失可靠证据（patch unavailable / 冻结面不可解析）、旧协议无法可靠判定（routing 块缺失的存量变更）。②处置降级——新增 micro 事后信号仅留痕、提醒和统计，MUST NOT 通过 exit 2 阻断下一无关变更；既有 Brainstorm 同意门行为保持不变。提醒形态：下一次 flow start 时 stderr 一行（不阻断，带变更名归属，reminded_at 一次性）；读取侧按 reasons 分流——仅含 thin-but-micro-shaped 走提醒路径，含 brainstorm 类 reasons 走既有 exit 2 门（混合历史标记 brainstorm 类优先，micro 提醒并入点名文案）。
+supersedes：D-003@v1
+
+## D-cli-entry-5272xoqe@v1 hindsight 消费路径乐观并发——reminded_at 更新不得覆盖并行会话新标记
+状态：implemented
+变更：2026-12-29-minimum-sufficient-routing
+原编号：D-011@v1
+锚点：src/route-hindsight.js:252
+最近确认：4af98da0
+理由：用户裁决补齐：既有 writeAtomicSync 只防撕裂不防丢失更新——标记写入（markRoutingHindsight）与提醒消费（reminded_at 更新）同为 read-判-write 序列，MUST 加乐观并发保护：写前重读比对（内容或 mtime），读写间隙槽位被并行会话改写（典型：micro 提醒消费间隙并行会话写入新 brainstorm 标记）则放弃本次 reminded_at 更新（保 brainstorm 标记，下次 flow start 重新提醒）；读、判定、合并（同变更双信号 reasons 合并）、消费四步全序列按此口径。增加确定性并发回归与混合标记回归；复用现有并发治理能力（writeAtomicSync + 既有 CAS/比对先例），不新增锁机制。

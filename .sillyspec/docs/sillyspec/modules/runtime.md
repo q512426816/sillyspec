@@ -172,3 +172,8 @@ runCommand 有独立于 `resolvePlatformSpecDir` 的平台参数恢复链（`com
 
 - `src/run/next.js`：`childStageLabel` 按 phase 出文案（PHASE_LABELS 单源；unknown 带 phaseReason）；父包摘要计数按 `PHASE_BUCKETS`→`PHASE_SUMMARY_GROUPS` 分桶（「已交付 N · 进行中 N · 未启动 N · 不可核验 N」，不再把未交付计数标注「未启动」）；`childActionCommand` 改为消费 `childPhaseAction` 单源；未启动 dir_missing 形态 problems 整体豁免 + 推荐主控协调 `master start-child <child>`（nextCommand=null），不再推荐对不存在目录 run brainstorm；unknown 推荐 null + 核验提示；plan_completed 推荐 run execute（不重新 brainstorm）。
 - `src/run/prompt.js`：REVIEW_TIER 注入块同步替换 `{REVIEW_HOST_GUIDANCE}`（仅模板含槽时；异常降级为缺省同步文案）。
+
+## 最小充分流程选道（2026-12-29-minimum-sufficient-routing）
+
+- `src/run/prompt.js` four-piece-rules 扩 decisions.md frontmatter routing 块存在性提示（缺失不阻断）；D2 分档理由协议。
+- `src/run/complete.js` D-024@v2 裁决回答证据门接线；`src/run/next.js` micro 基线漂移指引 `flow start` 重锚（免审批）。

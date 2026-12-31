@@ -106,3 +106,7 @@ SillyHub 平台同步模块，负责与远程 SillyHub 服务建立连接、同�
 | 2026-09-14 | ql-20260914-007（quick，change_deleted 回执噪音闸） | sync-noise.js 加按变更名键控的 change_deleted 回执噪音闸（syncChangeDeletedLog/Warn + noteChangeDeletedResolved，marker sync-noise-change-deleted.json）：sync() 三处回执行走闸（status=deleted info 前置行 / 409 ℹ️ 预期回执 / ⚠️ 本地仍 active 可行动 warn）；res.ok 推送成功按变更名精清窗口；index.js platform sync 手动命令传 manual:true 旁路。新增 test/sync-change-deleted-noise.test.mjs（单元 4 + 集成 3）。 |
 
 - 2026-09-23-watcher-preview-progress：watcher 循环 inferEvents 后接线 best-effort 预览投影（projectPreviewStages/writePreviewStages，src/preview-progress.js——认领语义 D-005@v2：watcher 行自刷∪CLI 未触碰 pending 行认领；短连接+自带 busy_timeout+maxRows=8+fail-open）。测试锚 test/preview-progress.test.mjs。
+
+## 最小充分流程选道（2026-12-29-minimum-sufficient-routing）
+
+- `src/route-hindsight.js` 新增 `markRoutingHindsight` / `evaluateRoutingHindsight` / `consumeRoutingHindsightReminder`（八条件判定、一次性提醒、reasons 分流，不进同意门）。
