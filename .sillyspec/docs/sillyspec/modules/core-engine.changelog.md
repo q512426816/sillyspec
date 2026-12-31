@@ -189,3 +189,4 @@
 | 2026-12-30 | 2026-12-30-task-tick-fast-path | task tick 勾选快路径性能治理；P1-5：新勾一格 task tick 同步做全量归属解析（… |
 | 2026-12-30 | 2026-12-30-review-on-demand-simplification | 独立评审按需化：默认不强制，仅显式要求才评审；动机：平台开关已默认关闭但 SillySpec 自身仍… |
 | 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
+| 2026-12-31 | 2026-12-31-test-policy-consistency-fixes | 测试策略渲染一致性与共享验证追踪修复 |

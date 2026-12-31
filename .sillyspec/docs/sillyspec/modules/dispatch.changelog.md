@@ -18,3 +18,4 @@
 | 2026-12-30 | 2026-12-30-closure-no-rework-on-declaration-drift | 收口漂移免重跑：只读有效性、声明对账与派单幂等；动机与背景：收口链（flow status/next… |
 | 2026-12-30 | 2026-12-30-review-fingerprint-idempotency | 评审内容指纹与幂等派发（验证评审独立失效） |
 | 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
+| 2026-12-31 | 2026-12-31-test-policy-consistency-fixes | 测试策略渲染一致性与共享验证追踪修复 |
