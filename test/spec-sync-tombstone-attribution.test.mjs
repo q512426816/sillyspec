@@ -51,7 +51,10 @@ async function capture(fn) {
   try { return { result: await fn(), lines } } finally { console.warn = savedWarn; console.log = savedLog }
 }
 
-const LABEL = 'sync-label-chg'   // 当轮同步标签（≠被删变更名，防巧合遮蔽归因断言）
+const LABEL = 'sync-label-chg'   // 对照名（≠被删变更名）：断言归因不落到它名下
+// 墓碑场景走全树入口（changeName=null）：60228583（spec-sync-scope-and-adaptive-timeout FR-02）
+// 范围过滤后，带 changeName 的同步只推本变更目录，他变更目录的删除 ops 不再顺带推——
+// 「本轮发现他变更被删→归因到被删名」天然属 platform sync 全树兜底面（该变更 design 风险节）。
 const DELETED = 'deleted-target' // 被删变更（真凶）
 
 function makeFixtureWithTombstone() {
@@ -73,12 +76,13 @@ test('① 归因落盘：按被删变更名（非当轮标签）+ kind=tombstone
     postResponse: { ok: true, new_versions: {}, conflict: true, server_versions: {}, platform_deleted: paths },
   })
   try {
-    const { result, lines } = await capture(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, LABEL))
+    const { result, lines } = await capture(() => syncSpecTree(specRoot, { url: 'http://127.0.0.1:9', token: 't' }, null))
     assert.equal(result.conflict, true)
     assert.deepEqual(result.tombstonedChanges, [DELETED], '回执透传归因名单')
     const cfPath = join(specRoot, '.runtime', 'state', `spec-sync-conflict-${DELETED}.json`)
     assert.ok(existsSync(cfPath), '记录落在被删变更名下')
-    assert.ok(!existsSync(join(specRoot, '.runtime', 'state', `spec-sync-conflict-${LABEL}.json`)), '不落当轮标签名')
+    assert.ok(!existsSync(join(specRoot, '.runtime', 'state', `spec-sync-conflict-${LABEL}.json`)), '不落对照名')
+    assert.ok(!existsSync(join(specRoot, '.runtime', 'state', 'spec-sync-conflict-full-tree.json')), '不落全树日志标签名（按被删变更名归因）')
     const cf = JSON.parse(readFileSync(cfPath, 'utf8'))
     assert.equal(cf.change, DELETED)
     assert.equal(cf.kind, 'tombstone')

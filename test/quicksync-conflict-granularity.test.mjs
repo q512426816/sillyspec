@@ -105,9 +105,11 @@ test('② partitionConflictPaths：内容基线命中或 mtime 过期 → follow
 test('③ 事故复现链闭环：首同步建基线 → 他端推进+本地 mtime 被刷新 → follower 不再回推不冲突', async () => {
   const fx = makeFixture()
   const specRoot = join(fx, '.sillyspec')
-  mkdirSync(join(specRoot, 'changes/archive'), { recursive: true })
+  mkdirSync(join(specRoot, 'changes/archive/my-change'), { recursive: true })
   mkdirSync(join(specRoot, 'changes/my-change'), { recursive: true })
-  const archPath = join(specRoot, 'changes/archive/2026-08-01-old.md')
+  // 归档文件放 changes/archive/<变更名>/（生产形态；2026-12-29-spec-sync-scope-and-adaptive-timeout
+  // FR-02 范围过滤后，archive 顶层直接文件不属任何变更会被过滤）
+  const archPath = join(specRoot, 'changes/archive/my-change/2026-08-01-old.md')
   const docPath = join(specRoot, 'changes/my-change/module-docs.md')
   writeFileSync(archPath, '旧归档内容 v1\n', 'utf8')
   writeFileSync(docPath, '模块文档 v1\n', 'utf8')
@@ -130,7 +132,7 @@ test('③ 事故复现链闭环：首同步建基线 → 他端推进+本地 mti
 
   m = mockFetch({
     manifest: {
-      'changes/archive/2026-08-01-old.md': { hash: advanced, version: 4, exists: true },
+      'changes/archive/my-change/2026-08-01-old.md': { hash: advanced, version: 4, exists: true },
       'changes/my-change/module-docs.md': { hash: sha('模块文档 v1\n'), version: 2, exists: true },
     },
     postResponse: { ok: true, new_versions: {}, conflict: false },
@@ -142,7 +144,7 @@ test('③ 事故复现链闭环：首同步建基线 → 他端推进+本地 mti
     assert.equal(m.postedBodies.length, 1, '只发一轮 POST')
     const paths = m.postedBodies[0].ops.map(o => o.path)
     assert.deepEqual(paths, ['changes/my-change/module-docs.md'], '归档 follower（内容未变+mtime 已刷新）不回推')
-    assert.ok(!m.postedBodies[0].ops.some(o => o.path === 'changes/archive/2026-08-01-old.md'),
+    assert.ok(!m.postedBodies[0].ops.some(o => o.path === 'changes/archive/my-change/2026-08-01-old.md'),
       '陈旧副本不进 ops（修复前：mtime 新 → 推送 → 服务器回退）')
   } finally { m.restore() }
 })
@@ -150,13 +152,15 @@ test('③ 事故复现链闭环：首同步建基线 → 他端推进+本地 mti
 test('④ 竞态冲突自动消解：全部冲突路径为本地未改动 → 不落冲突文件、写基线、返回成功', async () => {
   const fx = makeFixture()
   const specRoot = join(fx, '.sillyspec')
-  mkdirSync(join(specRoot, 'changes'), { recursive: true })
+  mkdirSync(join(specRoot, 'changes/quick-abc'), { recursive: true })
   // 本地一小时前落盘的文件（早于 last-success 标记 → mtime alibi）；无基线快照（过渡期）。
   // GET 清单不含它（服务器此刻没有）→ add op；竞态：POST 前他端在服务器创建了同名文件
   // → 服务器回 conflict（add 的 base_version=0 撞已有行）。add op 不受 mtime 预过滤
   // （filterStaleUpdates 只滤 update），冲突回告分流时 mtime alibi 判 follower。
-  writeFileSync(join(specRoot, 'changes/quicklog.md'), 'ql v1\n', 'utf8')
-  utimesSync(join(specRoot, 'changes/quicklog.md'), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000))
+  // 路径放 changes/<变更名>/ 下（范围过滤后 changes 顶层直接文件不属任何变更会被过滤）。
+  const qlRel = 'changes/quick-abc/quicklog.md'
+  writeFileSync(join(specRoot, qlRel), 'ql v1\n', 'utf8')
+  utimesSync(join(specRoot, qlRel), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000))
   mkdirSync(join(specRoot, '.runtime'), { recursive: true })
   mkdirSync(join(specRoot, '.runtime', 'state'), { recursive: true })
   writeFileSync(join(specRoot, '.runtime', 'state', 'spec-sync-last-success.json'), JSON.stringify({ ts: Date.now() }), 'utf8')
@@ -164,7 +168,7 @@ test('④ 竞态冲突自动消解：全部冲突路径为本地未改动 → �
 
   const m = mockFetch({
     manifest: {},
-    postResponse: { ok: true, new_versions: {}, conflict: true, server_versions: { 'changes/quicklog.md': 9 } },
+    postResponse: { ok: true, new_versions: {}, conflict: true, server_versions: { [qlRel]: 9 } },
   })
   try {
     const r = await syncSpecTree(specRoot, platform, 'quick-abc')
