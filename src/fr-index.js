@@ -20,9 +20,10 @@
 import { readChangeTrace, upsertFrBindings, applySupersededToEntryLines, testAnchorFile, resolveTestFileRel } from './test-bindings.js'
 import { modulePathMatches } from './modules.js'
 import { suggestDomainFromFiles, snapDomainToDictionary } from './knowledge-digest.js'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'fs';
 import { basename, dirname, join, relative } from 'path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { writeAtomicSync, withSyncFileLock } from './fs-atomic.js';
 import { withReceipt } from './write-claims.js';
 import { buildFrSectionRegex, buildGlobalFrIdRegex, buildFrNumericTailScanRegex, mintHashId, extractFrLocalId } from './knowledge-id.js'
@@ -162,6 +163,204 @@ export function frCoverageFiles({ archiveRoot, changeName, historyIndex = null, 
     } catch { /* 源3 fail-soft */ }
   }
   return [...out].filter((p) => !p.startsWith('.sillyspec/'));
+}
+
+// ── FR 覆盖缓存（2026-12-31-flow-start-knowledge-perf FR-03）────────────────────────
+// 背景：flow start 的 rankFrDigestForInjection → partitionActiveByCoverage → 对 913 个来源变更
+// 逐个 frCoverageFiles（读归档 design.md + change-patch.json）；60 个归档空覆盖来源逐个触发
+// historyIndexFor（每次 git rev-parse --all 0.5s + 首次 git log --all --name-only 16-30s）。
+// 本缓存两层：
+//   ① archive：按变更 design.md/change-patch.json 的 stat 指纹（mtimeMs:size）缓存归档覆盖文件集；
+//      指纹变化/新增变更即重算（失效键覆盖归档新增与原地改动）。
+//   ② history：按 refs 指纹（sha256(git rev-parse --all)）缓存历史覆盖；冷路径改两步查询
+//      （一次全提交消息遍历 1.7s + 仅命中提交的 name-only 0.7s，实测替代 16-30s 全量索引），
+//      结果与 coverageFromHistory 等价；refs 变化即整段失效重算。
+// 落盘 .sillyspec/.runtime/cache/fr-coverage-cache.json（specBase 由 <specBase>/changes/archive
+// 形态推导；非此形态不持久化）。SILLYSPEC_HOT_CACHE=off 关闭缓存读写。读写 fail-soft。
+
+const COVERAGE_CACHE_FILENAME = 'fr-coverage-cache.json'
+const COVERAGE_CACHE_SCHEMA = 1
+
+function coverageCacheLocation(archiveRoot) {
+  try {
+    const norm = String(archiveRoot || '').replace(/[\\/]+$/, '')
+    if (basename(norm) !== 'archive' || basename(dirname(norm)) !== 'changes') return null
+    const specBase = dirname(dirname(norm))
+    return { specBase, cachePath: join(specBase, '.runtime', 'cache', COVERAGE_CACHE_FILENAME) }
+  } catch { return null }
+}
+
+function readCoverageCache(cachePath) {
+  if (process.env.SILLYSPEC_HOT_CACHE === 'off') return null
+  try {
+    const j = JSON.parse(readFileSync(cachePath, 'utf8'))
+    if (!j || j.schemaVersion !== COVERAGE_CACHE_SCHEMA) return null
+    return {
+      schemaVersion: COVERAGE_CACHE_SCHEMA,
+      archive: (j.archive && typeof j.archive === 'object' && !Array.isArray(j.archive)) ? j.archive : {},
+      history: (j.history && typeof j.history === 'object' && !Array.isArray(j.history)) ? j.history : null,
+    }
+  } catch { return null }
+}
+
+/** 单变更归档覆盖指纹：design.md / change-patch.json 的 mtimeMs:size（缺件记 '-'）。 */
+function archiveCoverageKey(archiveRoot, changeName) {
+  const dir = join(archiveRoot, String(changeName || ''))
+  const statOf = (p) => {
+    try { const s = statSync(p); return `${s.mtimeMs}:${s.size}` } catch { return '-' }
+  }
+  return `${statOf(join(dir, 'design.md'))}|${statOf(join(dir, 'change-patch.json'))}`
+}
+
+function coverageRefsSig(gitRoot) {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--all'], { cwd: gitRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    const raw = String(out || '').trim()
+    if (!raw) return null
+    return createHash('sha256').update(raw, 'utf8').digest('hex')
+  } catch { return null }
+}
+
+/**
+ * 两步历史覆盖查询（只对给定变更名集合展开文件列表）：① 一次 `git log --all` 取全部提交
+ * hash+消息（不取 name-only——那才是 16-30s 的瓶颈），筛出消息含变更名的提交；② 仅对这些
+ * 命中提交 `git log --no-walk=unsorted --name-only` 取文件列表。口径与 buildGitHistoryIndex
+ * + coverageFromHistory 等价（消息子串匹配、剥 .sillyspec/ 前缀、POSIX 归一）。fail-soft。
+ * @returns {Map<string, string[]>} 每个变更名 → 去重文件列表（无命中为空数组）
+ */
+export function historyCoverageForNames(gitRoot, names) {
+  const wanted = [...new Set((Array.isArray(names) ? names : []).map((x) => String(x || '')).filter(Boolean))]
+  const out = new Map()
+  for (const n of wanted) out.set(n, [])
+  if (wanted.length === 0) return out
+  let msgOut
+  try {
+    msgOut = execFileSync('git', ['log', '--all', '--pretty=format:%x1e%H%x1f%B%x1f'], { cwd: gitRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true })
+  } catch { return out }
+  const matched = new Map()
+  for (const raw of String(msgOut).split('\x1e')) {
+    if (!raw) continue
+    const parts = raw.split('\x1f')
+    if (parts.length < 3) continue
+    const hash = parts[0].trim()
+    const message = parts[1]
+    if (!hash) continue
+    for (const n of wanted) {
+      if (!message.includes(n)) continue
+      if (!matched.has(n)) matched.set(n, new Set())
+      matched.get(n).add(hash)
+    }
+  }
+  const allHashes = [...new Set([...matched.values()].flatMap((s) => [...s]))]
+  if (allHashes.length === 0) return out
+  let nameOut
+  try {
+    nameOut = execFileSync('git', ['log', '--no-walk=unsorted', '--name-only', '--pretty=format:%x1e%H%x1f', ...allHashes], { cwd: gitRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true })
+  } catch { return out }
+  const filesByHash = new Map()
+  for (const raw of String(nameOut).split('\x1e')) {
+    if (!raw) continue
+    const sep = raw.indexOf('\x1f')
+    if (sep === -1) continue
+    const hash = raw.slice(0, sep).trim()
+    const files = new Set()
+    for (const f of raw.slice(sep + 1).split(/\r?\n/)) {
+      const v = f.trim().replace(/\\/g, '/')
+      if (v && !v.startsWith('.sillyspec/')) files.add(v)
+    }
+    if (!filesByHash.has(hash)) filesByHash.set(hash, new Set())
+    for (const f of files) filesByHash.get(hash).add(f)
+  }
+  for (const [n, hashes] of matched) {
+    const set = new Set()
+    for (const h of hashes) {
+      const fsSet = filesByHash.get(h)
+      if (fsSet) for (const f of fsSet) set.add(f)
+    }
+    out.set(n, [...set])
+  }
+  return out
+}
+
+/**
+ * 批量解析来源变更覆盖（归档 stat 指纹缓存 + refs 指纹历史缓存 + historyLookup 优先）。
+ * @param {{ archiveRoot: string, changeNames: string[], historyLookup?: Function|null,
+ *   specBase?: string|null, cachePath?: string|null, fallbackHistory?: 'cache'|'none' }} opts
+ *   historyLookup(changeName) → string[]|null：优先摘要（null=摘要未覆盖）；fallbackHistory='cache'
+ *   时未覆盖者回落缓存化两步历史查询（'none' 保持严格摘要语义——null 即无历史覆盖）。
+ * @returns {Map<string, string[]>}
+ */
+export function resolveCoverageMap({ archiveRoot, changeNames = [], historyLookup = null, specBase = null, cachePath = null, fallbackHistory = 'cache' } = {}) {
+  const names = [...new Set((Array.isArray(changeNames) ? changeNames : []).map((x) => String(x || '')).filter(Boolean))]
+  const result = new Map()
+  if (names.length === 0) return result
+  let path = cachePath || null
+  if (!path) {
+    const loc = coverageCacheLocation(archiveRoot)
+    const sb = specBase || (loc ? loc.specBase : null)
+    if (sb) path = join(sb, '.runtime', 'cache', COVERAGE_CACHE_FILENAME)
+  }
+  const cacheEnabled = !!path && process.env.SILLYSPEC_HOT_CACHE !== 'off'
+  const cache = cacheEnabled ? (readCoverageCache(path) || { schemaVersion: COVERAGE_CACHE_SCHEMA, archive: {}, history: null }) : null
+  let dirty = false
+  const archiveCache = cache ? cache.archive : {}
+  // ① 归档覆盖（归档读取 + stat 指纹缓存）
+  for (const name of names) {
+    const key = archiveCoverageKey(archiveRoot, name)
+    const hit = archiveCache[name]
+    if (hit && typeof hit.key === 'string' && hit.key === key && Array.isArray(hit.files)) {
+      result.set(name, hit.files)
+      continue
+    }
+    const files = frCoverageFiles({ archiveRoot, changeName: name, historyLookup: () => null })
+    result.set(name, files)
+    if (cache) { archiveCache[name] = { key, files }; dirty = true }
+  }
+  // ② 历史覆盖（仅归档空覆盖来源）
+  const needHistory = names.filter((n) => (result.get(n) || []).length === 0)
+  if (needHistory.length > 0) {
+    const resolved = new Map()
+    let remaining = needHistory
+    if (typeof historyLookup === 'function') {
+      remaining = []
+      for (const n of needHistory) {
+        let looked = null
+        try { looked = historyLookup(n) } catch { looked = null }
+        if (Array.isArray(looked)) resolved.set(n, looked)
+        else remaining.push(n)
+      }
+    }
+    if (remaining.length > 0 && fallbackHistory === 'cache') {
+      const refsSig = coverageRefsSig(archiveRoot)
+      if (refsSig) {
+        const histOk = !!(cache && cache.history && cache.history.refsSig === refsSig && cache.history.coverage && typeof cache.history.coverage === 'object' && !Array.isArray(cache.history.coverage))
+        const histCov = histOk ? cache.history.coverage : null
+        const missing = []
+        for (const n of remaining) {
+          if (histCov && Object.prototype.hasOwnProperty.call(histCov, n) && Array.isArray(histCov[n])) resolved.set(n, histCov[n])
+          else missing.push(n)
+        }
+        if (missing.length > 0) {
+          const computed = historyCoverageForNames(archiveRoot, missing)
+          const nextCov = histOk ? { ...histCov } : {}
+          for (const n of missing) {
+            const files = computed.get(n) || []
+            nextCov[n] = files
+            resolved.set(n, files)
+          }
+          if (cache) {
+            cache.history = { refsSig, coverage: nextCov }
+            dirty = true
+          }
+        }
+      }
+    }
+    for (const [n, files] of resolved) result.set(n, files)
+  }
+  if (cacheEnabled && dirty) {
+    try { writeAtomicSync(path, JSON.stringify(cache)) } catch { /* 缓存写失败 fail-soft */ }
+  }
+  return result
 }
 
 /** 条目「测试绑定：」子块的 tests 文件提取（多文件 | 分隔）。边界=下一个 ## 节头（FR 节）——
@@ -1059,7 +1258,16 @@ export function partitionActiveByCoverage({ archiveRoot, frs, changed, covCache 
  * 43 条非日期形态实证）；同档 tie-break 全局 id 升序。纯排序不删条目，cap/指针行由消费方裁。
  * @returns {{ ranked: Array, tierAIds: Set<string> }}
  */
-export function rankFrDigestForInjection({ archiveRoot, frs, changed = [], covCache = new Map() }) {
+export function rankFrDigestForInjection({ archiveRoot, frs, changed = [], covCache = new Map(), historyLookup = null, specBase = null }) {
+  // 2026-12-31-flow-start-knowledge-perf FR-03：覆盖映射经 resolveCoverageMap 批量解析（归档 stat
+  // 指纹缓存 + historyLookup 摘要优先 + 缓存化两步历史查询），预填 covCache 后原口径不变。
+  try {
+    const names = [...new Set((frs || []).map((f) => f.change).filter(Boolean))]
+    if (names.length > 0) {
+      const resolved = resolveCoverageMap({ archiveRoot, changeNames: names, historyLookup, specBase })
+      for (const [name, files] of resolved) covCache.set(name, files)
+    }
+  } catch { /* 缓存解析 fail-soft：回退 partition 内 frCoverageFiles 原路径 */ }
   const normalized = (Array.isArray(changed) ? changed : []).map((f) => String(f || '').replace(/\\/g, '/')).filter(Boolean)
   const { hits } = partitionActiveByCoverage({ archiveRoot, frs, changed: normalized, covCache })
   const tierAIds = new Set(hits.map((h) => h.id))

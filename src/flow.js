@@ -776,7 +776,15 @@ export async function flowKnowledgeDigest({ specBase, change, changeDir, input, 
     let tierAIds = new Set()
     let frRanked = frs
     if (frs.length > 0 && touched.length > 0) {
-      ({ ranked: frRanked, tierAIds } = rankFrDigestForInjection({ archiveRoot: join(specBase, 'changes', 'archive'), frs, changed: touched }))
+      // 2026-12-31-flow-start-knowledge-perf FR-03：历史覆盖复用 P0-1 版本化摘要（状态 ok 才用；
+      // 缺失/陈旧/损坏 → null，rank 侧走按 refs 指纹缓存的冷路径两步查询，不每次冷建全量索引）。
+      let frHistoryLookup = null
+      try {
+        const { readFrHistorySummary, makeFrHistoryLookup } = await import('./fr-history-summary.js')
+        const sumState = readFrHistorySummary(specBase, { cwd: dirname(specBase) })
+        if (sumState.status === 'ok' && sumState.summary) frHistoryLookup = makeFrHistoryLookup(sumState.summary)
+      } catch { /* 摘要不可用 → 缓存化历史冷路径 */ }
+      ({ ranked: frRanked, tierAIds } = rankFrDigestForInjection({ archiveRoot: join(specBase, 'changes', 'archive'), frs, changed: touched, historyLookup: frHistoryLookup }))
     }
     // 骨架门（2026-10-03-fr-skeleton-gate）：纯骨架条目不占注入席位（TierA 命中例外——它可能是
     // 该文件唯一行为痕迹）；指针行披露骨架数。查重/rot/绑定面不滤。

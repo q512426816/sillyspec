@@ -15,9 +15,13 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 
 const { buildKnowledgeGraph, getKnowledgeGraph, rebuildKnowledgeCache } = await import('../src/knowledge-graph.js')
+const {
+  resolveCoverageMap, rankFrDigestForInjection, frCoverageFiles, historyCoverageForNames,
+} = await import('../src/fr-index.js')
 
 function fakeChild() {
   const c = new EventEmitter()
@@ -161,5 +165,132 @@ test('FR-02 rebuildKnowledgeCache 真实指纹稳定 → 默认双尝试内直�
     assert.ok(r.fingerprint && typeof r.fingerprint === 'object')
     const cache = JSON.parse(readFileSync(join(spec, '.runtime', 'cache', 'knowledge-graph.json'), 'utf-8'))
     assert.ok(Array.isArray(cache.payload.nodes) && cache.payload.nodes.length > 0, '缓存落盘')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+// ───────────────────────── FR-03：FR 覆盖缓存 ─────────────────────────
+
+function gitFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'fskp-cov-'))
+  execSync('git init -q', { cwd: root, stdio: 'pipe' })
+  execSync('git config user.email t@t.com', { cwd: root, stdio: 'pipe' })
+  execSync('git config user.name t', { cwd: root, stdio: 'pipe' })
+  const specBase = join(root, '.sillyspec')
+  const archiveRoot = join(specBase, 'changes', 'archive')
+  mkdirSync(archiveRoot, { recursive: true })
+  const covCachePath = join(specBase, '.runtime', 'cache', 'fr-coverage-cache.json')
+  return { root, specBase, archiveRoot, covCachePath }
+}
+function gcommit(root, msg, files = {}) {
+  for (const [rel, content] of Object.entries(files)) {
+    mkdirSync(join(root, rel, '..'), { recursive: true })
+    writeFileSync(join(root, rel), content)
+  }
+  execSync('git add -A', { cwd: root, stdio: 'pipe' })
+  execSync(`git commit -q --allow-empty -m "${msg.replace(/"/g, '\\"')}"`, { cwd: root, stdio: 'pipe' })
+}
+function mkArchiveChange(archiveRoot, name, { design, patch } = {}) {
+  const dir = join(archiveRoot, name)
+  mkdirSync(dir, { recursive: true })
+  if (design !== undefined) writeFileSync(join(dir, 'design.md'), design)
+  if (patch !== undefined) writeFileSync(join(dir, 'change-patch.json'), JSON.stringify(patch))
+  return dir
+}
+const DESIGN_TABLE = '| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/a.js | x |\n'
+
+test('FR-03 resolveCoverageMap 归档覆盖缓存：设计表∪patch 合并、缓存命中、归档改动/新增即失效重算', () => {
+  const { root, archiveRoot, covCachePath } = gitFixture()
+  try {
+    gcommit(root, 'base', { 'README.md': 'x\n' })
+    mkArchiveChange(archiveRoot, '2026-01-01-c1', { design: DESIGN_TABLE, patch: { files: ['src/d.js'] } })
+    const r1 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c1'] })
+    assert.deepEqual([...r1.get('2026-01-01-c1')].sort(), ['src/a.js', 'src/d.js'], 'design 表 ∪ change-patch files')
+    assert.ok(existsSync(covCachePath), '缓存文件落盘')
+    const cache1 = JSON.parse(readFileSync(covCachePath, 'utf-8'))
+    assert.equal(cache1.schemaVersion, 1)
+    assert.ok(cache1.archive['2026-01-01-c1'] && cache1.archive['2026-01-01-c1'].key, '归档条目含 stat 指纹 key')
+    // 命中证明：篡改缓存 files 值（保留 key）→ 下次直接返回缓存值（不重读归档）
+    cache1.archive['2026-01-01-c1'].files = ['sentinel/x.js']
+    writeFileSync(covCachePath, JSON.stringify(cache1))
+    const r2 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c1'] })
+    assert.deepEqual(r2.get('2026-01-01-c1'), ['sentinel/x.js'], '缓存命中（key 未变不复算）')
+    // 归档改动（design.md 追加行 → stat 指纹变化）→ 失效重算
+    writeFileSync(join(archiveRoot, '2026-01-01-c1', 'design.md'), DESIGN_TABLE + '| 修改 | src/e.js | y |\n')
+    const r3 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c1'] })
+    assert.deepEqual([...r3.get('2026-01-01-c1')].sort(), ['src/a.js', 'src/d.js', 'src/e.js'], '归档改动后重算（含新行，无 sentinel）')
+    // 归档新增（新变更目录）
+    mkArchiveChange(archiveRoot, '2026-01-02-c2', { design: '| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | src/n.js | z |\n' })
+    const r4 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-02-c2'] })
+    assert.deepEqual(r4.get('2026-01-02-c2'), ['src/n.js'], '归档新增变更被解析')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-03 resolveCoverageMap 历史覆盖：两步查询与基线等价、refs 变化失效重算、缓存命中', () => {
+  const { root, archiveRoot, covCachePath } = gitFixture()
+  try {
+    gcommit(root, 'feat: c2 (2026-01-01-c2)', { 'src/b.js': 'export const b = 1\n' })
+    gcommit(root, 'chore: misc', { 'misc.js': 'x\n' })
+    const r1 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c2'] })
+    assert.deepEqual([...r1.get('2026-01-01-c2')].sort(), ['src/b.js'], '空归档覆盖走历史两步查询')
+    // 与基线 frCoverageFiles（全量 git 索引路径）等价
+    const baseline = frCoverageFiles({ archiveRoot, changeName: '2026-01-01-c2' }).sort()
+    assert.deepEqual([...r1.get('2026-01-01-c2')].sort(), baseline, '与 frCoverageFiles 历史口径等价')
+    // 直接单测 historyCoverageForNames
+    const direct = historyCoverageForNames(root, ['2026-01-01-c2', '2026-01-01-none'])
+    assert.deepEqual([...direct.get('2026-01-01-c2')].sort(), ['src/b.js'])
+    assert.deepEqual(direct.get('2026-01-01-none'), [], '无命中为空')
+    // 缓存历史条目存在且带 refsSig
+    const cache1 = JSON.parse(readFileSync(covCachePath, 'utf-8'))
+    assert.ok(cache1.history && cache1.history.refsSig, '历史缓存带 refsSig')
+    assert.deepEqual(cache1.history.coverage['2026-01-01-c2'], ['src/b.js'])
+    // 命中证明：篡改缓存历史 coverage（refsSig 不变）→ 返回缓存值
+    cache1.history.coverage['2026-01-01-c2'] = ['sentinel/h.js']
+    writeFileSync(covCachePath, JSON.stringify(cache1))
+    const r2 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c2'] })
+    assert.deepEqual([...r2.get('2026-01-01-c2')], ['sentinel/h.js'], '历史缓存命中（refs 未变不复算）')
+    // refs 前进（新提交含变更名）→ 历史缓存失效重算
+    gcommit(root, 'fix: c2 supplement (2026-01-01-c2)', { 'src/c.js': 'export const c = 1\n' })
+    const r3 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c2'] })
+    assert.deepEqual([...r3.get('2026-01-01-c2')].sort(), ['src/b.js', 'src/c.js'], 'refs 变化后失效重算（含新提交文件，无 sentinel）')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-03 historyLookup 摘要优先：命中直接用、未覆盖回落缓存化冷路径、none 不回落', () => {
+  const { root, archiveRoot, covCachePath } = gitFixture()
+  try {
+    gcommit(root, 'feat: c3 (2026-01-01-c3)', { 'src/l.js': 'export const l = 1\n' })
+    const r1 = resolveCoverageMap({
+      archiveRoot, changeNames: ['2026-01-01-c3'],
+      historyLookup: (n) => (n === '2026-01-01-c3' ? ['lookup/x.js'] : null),
+    })
+    assert.deepEqual(r1.get('2026-01-01-c3'), ['lookup/x.js'], 'historyLookup 数组命中优先（不回退 git）')
+    // 未覆盖（null）→ 默认 fallbackHistory='cache' 回落缓存化两步历史查询
+    const r2 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c3'], historyLookup: () => null })
+    assert.deepEqual([...r2.get('2026-01-01-c3')].sort(), ['src/l.js'], '摘要无条目回落缓存历史冷路径')
+    // 严格模式 none：不回落
+    const r3 = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c3'], historyLookup: () => null, fallbackHistory: 'none' })
+    assert.deepEqual(r3.get('2026-01-01-c3'), [], "fallbackHistory='none' 保持摘要严格语义")
+    assert.ok(existsSync(covCachePath))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('FR-03 rankFrDigestForInjection 经覆盖缓存排序：归档覆盖与历史覆盖都能进 TierA', () => {
+  const { root, archiveRoot } = gitFixture()
+  try {
+    gcommit(root, 'feat: c2 (2026-01-01-c2)', { 'src/b.js': 'export const b = 1\n' })
+    mkArchiveChange(archiveRoot, '2026-01-01-c1', { design: DESIGN_TABLE })
+    const frs = [
+      { id: 'FR-x-001', change: '2026-01-01-c1', domain: 'x', title: 'A', bindings: [] },
+      { id: 'FR-x-002', change: '2026-01-01-c2', domain: 'x', title: 'B', bindings: [] },
+      { id: 'FR-x-003', change: '2026-01-01-c9', domain: 'x', title: 'C', bindings: [] },
+    ]
+    const { ranked, tierAIds } = rankFrDigestForInjection({ archiveRoot, frs, changed: ['src/b.js'] })
+    assert.equal(tierAIds.has('FR-x-002'), true, '历史覆盖命中进 TierA')
+    assert.equal(tierAIds.has('FR-x-001'), false, '归档覆盖无交集不入 TierA')
+    assert.equal(ranked[0].id, 'FR-x-002', 'TierA 置前')
+    // historyLookup 覆盖优先于历史缓存
+    const frs2 = [{ id: 'FR-y-001', change: '2026-01-01-c2', domain: 'x', title: 'B', bindings: [] }]
+    const r2 = rankFrDigestForInjection({ archiveRoot, frs: frs2, changed: ['src/zzz.js'], historyLookup: (n) => (n === '2026-01-01-c2' ? ['src/zzz.js'] : null) })
+    assert.equal(r2.tierAIds.has('FR-y-001'), true, 'historyLookup 命中优先驱动 TierA')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
