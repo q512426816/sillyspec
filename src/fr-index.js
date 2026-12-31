@@ -212,6 +212,33 @@ function archiveCoverageKey(archiveRoot, changeName) {
   return `${statOf(join(dir, 'design.md'))}|${statOf(join(dir, 'change-patch.json'))}`
 }
 
+/** 归档覆盖详细版（等价 frCoverageFiles 源 1/2，多回传 raw=过滤 .sillyspec/ 前是否非空）——
+ * 老口径 out.size===0 判历史回退发生在过滤前：归档只有 .sillyspec/ 内部路径的变更不回退历史。 */
+function archiveCoverageDetailed(archiveRoot, changeName) {
+  const out = new Set()
+  let rawHasAny = false
+  try {
+    const dp = join(archiveRoot, String(changeName || ''), 'design.md')
+    if (existsSync(dp)) {
+      for (const f of deliverableFilesFromDesignText(readFileSync(dp, 'utf8'))) {
+        const v = f.replace(/\\/g, '/').replace(/\/+$/, '')
+        if (v) { out.add(v); rawHasAny = true }
+      }
+    }
+  } catch { /* 源1 fail-soft */ }
+  try {
+    const pp = join(archiveRoot, String(changeName || ''), 'change-patch.json')
+    if (existsSync(pp)) {
+      const j = JSON.parse(readFileSync(pp, 'utf8'))
+      for (const f of (Array.isArray(j && j.files) ? j.files : [])) {
+        const v = String(f || '').replace(/\\/g, '/').replace(/\/+$/, '')
+        if (v) { out.add(v); rawHasAny = true }
+      }
+    }
+  } catch { /* 源2 fail-soft */ }
+  return { files: [...out].filter((p) => !p.startsWith('.sillyspec/')), raw: rawHasAny }
+}
+
 function coverageRefsSig(gitRoot) {
   try {
     const out = execFileSync('git', ['rev-parse', '--all'], { cwd: gitRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true })
@@ -305,19 +332,22 @@ export function resolveCoverageMap({ archiveRoot, changeNames = [], historyLooku
   let dirty = false
   const archiveCache = cache ? cache.archive : {}
   // ① 归档覆盖（归档读取 + stat 指纹缓存）
+  const rawFlags = new Map()
   for (const name of names) {
     const key = archiveCoverageKey(archiveRoot, name)
     const hit = archiveCache[name]
     if (hit && typeof hit.key === 'string' && hit.key === key && Array.isArray(hit.files)) {
       result.set(name, hit.files)
+      rawFlags.set(name, typeof hit.raw === 'boolean' ? hit.raw : hit.files.length > 0)
       continue
     }
-    const files = frCoverageFiles({ archiveRoot, changeName: name, historyLookup: () => null })
-    result.set(name, files)
-    if (cache) { archiveCache[name] = { key, files }; dirty = true }
+    const detailed = archiveCoverageDetailed(archiveRoot, name)
+    result.set(name, detailed.files)
+    rawFlags.set(name, detailed.raw)
+    if (cache) { archiveCache[name] = { key, files: detailed.files, raw: detailed.raw }; dirty = true }
   }
-  // ② 历史覆盖（仅归档空覆盖来源）
-  const needHistory = names.filter((n) => (result.get(n) || []).length === 0)
+  // ② 历史覆盖（仅归档原始覆盖为空来源——raw=false 才回退历史，等价老 out.size===0 口径）
+  const needHistory = names.filter((n) => !rawFlags.get(n))
   if (needHistory.length > 0) {
     const resolved = new Map()
     let remaining = needHistory

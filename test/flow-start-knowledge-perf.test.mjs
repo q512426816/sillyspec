@@ -279,6 +279,20 @@ test('FR-03 historyLookup 摘要优先：命中直接用、未覆盖回落缓存
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('FR-03 归档覆盖只含 .sillyspec/ 内部路径 → 过滤后为空但不再回退历史（与 frCoverageFiles 老口径等价）', () => {
+  const { root, archiveRoot } = gitFixture()
+  try {
+    gcommit(root, 'feat: c4 (2026-01-01-c4)', { 'src/k.js': 'export const k = 1\n' })
+    mkArchiveChange(archiveRoot, '2026-01-01-c4', { design: '| 操作 | 路径 | 说明 |\n|---|---|---|\n| 新增 | .sillyspec/foo.md | internal |\n' })
+    const baseline = frCoverageFiles({ archiveRoot, changeName: '2026-01-01-c4' })
+    assert.deepEqual(baseline, [], '基线 frCoverageFiles：原始 out 非空 → 不回退历史，过滤 .sillyspec/ 后为空')
+    const r = resolveCoverageMap({ archiveRoot, changeNames: ['2026-01-01-c4'] })
+    assert.deepEqual(r.get('2026-01-01-c4'), [], '新路径口径等价：raw 非空不触发历史回退')
+    const cache = JSON.parse(readFileSync(join(root, '.sillyspec', '.runtime', 'cache', 'fr-coverage-cache.json'), 'utf-8'))
+    assert.equal(cache.archive['2026-01-01-c4'].raw, true, '缓存记录 raw 标志')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('FR-03 rankFrDigestForInjection 经覆盖缓存排序：归档覆盖与历史覆盖都能进 TierA', () => {
   const { root, archiveRoot } = gitFixture()
   try {
