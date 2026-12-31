@@ -16,6 +16,7 @@ import {
   makeTempRepo, cli, buildParentViaRealCli, deliverChildFull, deliverChildLightweight,
   writeJointReport, seedParentExecute, seedParentExecuteCompleted, parentExecuteDone, driveArchive, cleanupRepo,
   readStage, registerStageReview, openPm, seedStage, parentArtifacts, parentProposal, simulateLegacyPhase, driveRunStage, writeChildCode, git, fillChildBrainstormSpec, CLI_SELF, commitAll,
+  prepareChildLightweightSpec, runSmokeEvidence,
 } from './_master-e2e-harness.mjs'
 
 test('E2E-1 完整生命周期真实 CLI：批准拆分→自动建包→子包独立选道（flow 自动升厚 / run 完整）→交付→父 execute --done 自动联验→归档重验→归档成功（含 E2E-4/6/7/8/9 负例）', async () => {
@@ -971,5 +972,39 @@ test('E2E-20 Wave 10 真实 CLI：父包自身阶段优先——brainstorm 真�
     r = cli(repo.cwd, ['next', '--change', parent, '--json'])
     try { j = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1)) } catch { /* ignore */ }
     assert.deepEqual(j?.nextCommand?.argv, ['run', 'archive', '--change', parent], '⑥ argv=归档')
+  } finally { cleanupRepo(repo) }
+})
+
+test('E2E-21 P0-16 真实 CLI（2026-12-31-verify-own-test-attribution-guard）：轻量子包错实现 + 新增验收测试失败 → flow done 阻断判 A 本变更、不签发 delivered 轮次、不归档（原被「B 基线存量」放行）；修复后同路径交付成功', async () => {
+  const repo = makeTempRepo('master-e2e-p016-')
+  const parent = '2026-12-31-p016-parent', prefix = '2026-12-31-p016'
+  const child = `${prefix}-child-a`
+  const ownPath = join(repo.specBase, 'changes', child, 'master-ownership.json')
+  try {
+    // 仓级 test 命令（归属判定需真实单元测试面；makeTempRepo 不走 init 无 local.yaml）
+    mkdirSync(repo.specBase, { recursive: true })
+    writeFileSync(join(repo.specBase, 'local.yaml'), 'project:\n  type: generic\ncommands:\n  test: "node --test"\n')
+    await buildParentViaRealCli(repo, { parent, prefix, twoChildren: false })
+    prepareChildLightweightSpec(repo, child)
+    // 用户复现一形态：新增乘法功能故意写错（a*b + 1），新增验收测试期望 6 → 真实单元测试失败
+    writeChildCode(repo, { fn: 'multiply', testFile: 'test/multiply.test.mjs', expr: 'a * b', expected: 6, testName: 'multiply 返回乘积', change: child, failFirst: true })
+    const r = cli(repo.cwd, ['flow', 'done', '--change', child, '--acceptance', 'skip'])
+    const attrLines = r.out.split('\n').filter((l) => /归属|失败由本变更|交付面|阻断 \[/.test(l)).join(' | ')
+    assert.notEqual(r.status, 0, `错实现下子包 flow done 不得成功：${attrLines}`)
+    assert.match(r.out, /A 本变更引入/, `归属必须判 A：${attrLines}`)
+    assert.equal(existsSync(join(repo.specBase, 'changes', 'archive', child)), false, '不得归档')
+    if (existsSync(ownPath)) assert.notEqual(JSON.parse(readFileSync(ownPath, 'utf8')).roundState, 'delivered', '不得签发 delivered 轮次')
+    // 闭环：修复实现后同一条 flow done 路径交付成功（修复不误伤正常交付）
+    git(repo.cwd, ['checkout', '--', 'app.js', 'test/multiply.test.mjs'])
+    writeChildCode(repo, { fn: 'multiply', testFile: 'test/multiply.test.mjs', expr: 'a * b', expected: 6, testName: 'multiply 返回乘积', change: child })
+    const smoke = runSmokeEvidence(repo, { testFile: 'test/multiply.test.mjs', child })
+    let d2 = cli(repo.cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke])
+    if (d2.status !== 0 && /review\.json/.test(d2.out)) {
+      writeFileSync(join(repo.specBase, 'changes', child, 'review.json'), JSON.stringify({ schemaVersion: 1, change: child, reviewer: 'subagent', verdict: 'PASS', reviewedAgainst: git(repo.cwd, ['rev-parse', 'HEAD']), findings: [], dimensionNotes: { 乱序: 'n/a', 并发: 'n/a', 切换: 'n/a', 作用域: 'n/a' }, reviewedAt: new Date().toISOString() }, null, 2) + '\n')
+      d2 = cli(repo.cwd, ['flow', 'done', '--change', child, '--acceptance', 'agent', '--evidence', smoke])
+    }
+    assert.equal(d2.status, 0, `修复后应正常交付：${d2.out.split('\n').filter((l) => /❌|⛔/.test(l)).slice(0, 6).join(' | ')}`)
+    const own = JSON.parse(readFileSync(join(repo.specBase, 'changes', 'archive', child, 'master-ownership.json'), 'utf8'))
+    assert.equal(own.roundState, 'delivered')
   } finally { cleanupRepo(repo) }
 })
