@@ -191,3 +191,4 @@
 | 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
 | 2026-12-31 | 2026-12-31-test-policy-consistency-fixes | 测试策略渲染一致性与共享验证追踪修复 |
 - 2026-12-29-minimum-sufficient-routing | 最小充分流程选道 CLI 核心：flow-state.routing 全模式留痕（decided_by/selected/basis/authorization/recorded_at，首写者胜）+ --route-basis/--route-by 全流程化；D-017 Micro 免规格审批（flow-validity microExempt）；D-018@v2 越界并集与升档相位；D-024@v2 裁决回答证据门（新增 src/confirm-evidence.js）；D-026 --replace-verify 纠错；main 合并适配（公开面分类器/只读有效性门并存）
+| 2026-12-31 | 2026-12-31-flow-start-knowledge-perf | flow start 知识注入冷路径性能治理 |
