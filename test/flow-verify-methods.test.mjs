@@ -21,7 +21,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { verifyRequirementBindings, extractRequirementBindings, verifyThinDocsV3, parseVerificationSection, resolveVerificationBasis } from '../src/flow-draft.js'
+import { verifyRequirementBindings, extractRequirementBindings, verifyThinDocsV3, parseVerificationSection, resolveVerificationBasis, verifyVerificationRows } from '../src/flow-draft.js'
 
 function makeChange() {
   const root = mkdtempSync(join(tmpdir(), 'vm-'))
@@ -266,6 +266,9 @@ test('⑩ 解析器：parseVerificationSection / resolveVerificationBasis 边界
   const cycle = parseVerificationSection(reqWithBindings('验证方式', ['FR-01: 复用 FR-02', 'FR-02: 共享 FR-01'], 2))
   assert.equal(resolveVerificationBasis('FR-01', cycle.rows, cycle.unified, ['FR-01', 'FR-02']).problem, 'cycle', '互引判 cycle')
   assert.equal(resolveVerificationBasis('FR-02', cycle.rows, cycle.unified, ['FR-01', 'FR-02']).problem, 'cycle')
+  assert.deepEqual(verifyVerificationRows(['FR-01', 'FR-02'], cycle.rows, cycle.unified).map((x) => x.kind), ['cycle', 'cycle'], '校验器对两条互引 FR 各报一条 cycle')
+  assert.deepEqual(verifyVerificationRows(['FR-01'], new Map([['FR-01', '']]), null).map((x) => x.kind), ['unanswered'], '空行报 unanswered')
+  assert.deepEqual(verifyVerificationRows(['FR-01'], new Map(), null).map((x) => x.kind), ['missing'], '无行无统一行报 missing')
   // 自引
   const self = parseVerificationSection(reqWithBindings('验证方式', ['FR-01: 复用 FR-01', 'FR-02: 命令验证 x'], 2))
   assert.equal(resolveVerificationBasis('FR-01', self.rows, self.unified, ['FR-01', 'FR-02']).problem, 'cycle', '自引判 cycle')
