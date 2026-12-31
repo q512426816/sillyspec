@@ -646,6 +646,82 @@ function findDimensionSectionIndex(lines, d, anchorSections) {
   return -1
 }
 
+// ── 验证方式节解析与引用链（2026-12-31-test-policy-consistency-fixes P1-2）──
+// 节名双匹配（新「## 验证方式」兼容旧「## 测试绑定」）；`统一：<验证方式>` 一行覆盖无独立行的低风险 FR；
+// `复用/共享 FR-NN`、`复用/共享 变更级` 为引用——沿引用链求实际依据（visited 防环），引用不存在 /
+// 变更级缺失 / 循环引用三类无实际依据在校验门拒收；extract 按解析后的实际依据产测试锚（共享自动化测试
+// 的关联传播）。命令验证/行为实测/人工验收天然无测试路径 token，不产锚、不要求伪造。
+const VERIFY_HEAD_LINE_RE = /^##\s*(验证方式|测试绑定)/m
+const VERIFY_ROW_LINE_RE = /^(FR-\d{2})[：:]\s*(.*)$/
+const UNIFIED_ROW_RE = /^统一[：:]\s*(\S.*)$/
+const REF_FR_RE = /(?:复用|共享)\s*(FR-\d{2})/
+const REF_UNIFIED_RE = /(?:复用|共享)\s*(?:变更级|统一)/
+
+/** 解析 requirements「## 验证方式」（兼容旧「## 测试绑定」）节：FR 行表 + 统一行（低风险共享）。 */
+export function parseVerificationSection(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const start = lines.findIndex((l) => VERIFY_HEAD_LINE_RE.test(l))
+  const rows = new Map()
+  let unified = null
+  if (start !== -1) {
+    for (let i = start + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
+      const t = lines[i].trim()
+      const um = UNIFIED_ROW_RE.exec(t)
+      if (um) { if (unified == null) unified = um[1].trim(); continue }
+      const bm = VERIFY_ROW_LINE_RE.exec(t)
+      if (bm && !rows.has(bm[1])) rows.set(bm[1], bm[2].trim())
+    }
+  }
+  return { present: start !== -1, rows, unified }
+}
+
+/**
+ * 沿「复用/共享」引用链解析某 FR 的实际验证依据。
+ * @returns {{ basis: 'own'|'unified'|'none', content: string, refChain: string[], problem: string|null }}
+ *  problem：'missing-fr:<id>'（引用的 FR 不存在）| 'missing-unified'（引用变更级但无统一行）| 'cycle'
+ */
+export function resolveVerificationBasis(frId, rows, unified, frIds) {
+  const refChain = [frId]
+  const seen = new Set(refChain)
+  let cur = frId
+  for (;;) {
+    const content = rows.get(cur)
+    if (content === undefined) {
+      return unified != null
+        ? { basis: 'unified', content: unified, refChain, problem: null }
+        : { basis: 'none', content: '', refChain, problem: null }
+    }
+    const rm = REF_FR_RE.exec(content)
+    if (rm) {
+      const target = rm[1]
+      if (!frIds.includes(target)) return { basis: 'none', content, refChain, problem: `missing-fr:${target}` }
+      if (seen.has(target)) { refChain.push(target); return { basis: 'none', content, refChain, problem: 'cycle' } }
+      seen.add(target); refChain.push(target); cur = target; continue
+    }
+    if (REF_UNIFIED_RE.test(content)) {
+      return unified != null
+        ? { basis: 'unified', content: unified, refChain, problem: null }
+        : { basis: 'none', content, refChain, problem: 'missing-unified' }
+    }
+    return { basis: 'own', content, refChain, problem: null }
+  }
+}
+
+/** 校验（verifyThinDocsV3 / verifyThinDocsV2 / verifyRequirementBindings 共用）：空槽、缺行、无依据引用。 */
+export function verifyVerificationRows(frIds, rows, unified) {
+  const out = []
+  for (const id of frIds) {
+    const v = rows.get(id)
+    if (v !== undefined && (!v || v.startsWith('（待填'))) { out.push({ id, kind: 'unanswered', message: `${id} 验证方式未作答——空行/待填在收口拒收` }); continue }
+    if (v === undefined && unified == null) { out.push({ id, kind: 'missing', message: `${id} 验证方式行缺失——格式 \`FR-NN: <验证方式>\`（低风险可写一行 \`统一：<验证方式>\`）` }); continue }
+    const r = resolveVerificationBasis(id, rows, unified, frIds)
+    if (r.problem === 'cycle') out.push({ id, kind: 'cycle', message: `${id} 验证方式循环引用（${r.refChain.join('→')}），无实际验证依据——至少一条 FR 须写实际验证手段` })
+    else if (typeof r.problem === 'string' && r.problem.startsWith('missing-fr:')) out.push({ id, kind: 'missing-ref', message: `${id} 验证方式引用的 ${r.problem.slice('missing-fr:'.length)} 不存在——只能复用/共享本变更内已有 FR 的验证` })
+    else if (r.problem === 'missing-unified') out.push({ id, kind: 'missing-unified', message: `${id} 验证方式引用变更级验证，但节内无「统一：<验证方式>」行` })
+  }
+  return out
+}
+
 /** v3 工件校验（design 2026-12-18-thin-flow-doc-protocol）。 */
 export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair = true, specBaseline = null, effectiveRelevant = [] }) {
   const violations = []
@@ -742,22 +818,11 @@ export function verifyThinDocsV3({ changeDir, ledger, skipDesign = false, repair
       i = j - 1
     }
     if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为规定')
-    const bindStart = rLines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
+    const bindStart = rLines.findIndex((l) => VERIFY_HEAD_LINE_RE.test(l))
     if (bindStart === -1) violations.push('requirements「## 验证方式」节缺失——每条 FR 至少一行验证方式（兼容旧「## 测试绑定」）')
     else {
-      const bindRows = new Map()
-      let unified = false
-      for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
-        const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-        if (bm) bindRows.set(bm[1], bm[2].trim())
-        else if (/^统一[：:]\s*\S/.test(rLines[i].trim())) unified = true
-      }
-      for (const id of frIds) {
-        const v = bindRows.get(id)
-        if (v === undefined) {
-          if (!unified) violations.push(`${id} 验证方式行缺失——格式 \`FR-NN: <验证方式>\`（低风险可写一行 \`统一：<验证方式>\`）`)
-        } else if (!v || v.startsWith('（待填')) violations.push(`${id} 验证方式未作答——空行/待填在收口拒收`)
-      }
+      const { rows: bindRows, unified } = parseVerificationSection(rText)
+      for (const v of verifyVerificationRows(frIds, bindRows, unified)) violations.push(v.message)
     }
   }
   const tText = read('tasks.md')
@@ -1018,22 +1083,11 @@ export function verifyThinDocsV2({ changeDir, ledger, skipDesign = false, repair
     }
     if (frIds.length === 0) violations.push('requirements 功能需求区为空——至少一条 `### FR-NN: 标题` + 行为句')
     // 绑定行：## 测试绑定 节内 `FR-NN: 内容`
-    const bindStart = rLines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
+    const bindStart = rLines.findIndex((l) => VERIFY_HEAD_LINE_RE.test(l))
     if (bindStart === -1) violations.push('requirements「## 验证方式」节缺失——每条 FR 至少一行验证方式（兼容旧「## 测试绑定」）')
     else {
-      const bindRows = new Map()
-      let unified = false
-      for (let i = bindStart + 1; i < rLines.length && !/^##\s/.test(rLines[i]); i++) {
-        const bm = rLines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-        if (bm) bindRows.set(bm[1], bm[2].trim())
-        else if (/^统一[：:]\s*\S/.test(rLines[i].trim())) unified = true
-      }
-      for (const id of frIds) {
-        const v = bindRows.get(id)
-        if (v === undefined) {
-          if (!unified) violations.push(`${id} 验证方式行缺失——格式 \`FR-NN: <验证方式>\`（低风险可写一行 \`统一：<验证方式>\`）`)
-        } else if (!v || v.startsWith('（待填')) violations.push(`${id} 验证方式未作答——空行/待填在收口拒收`)
-      }
+      const { rows: bindRows, unified } = parseVerificationSection(rText)
+      for (const v of verifyVerificationRows(frIds, bindRows, unified)) violations.push(v.message)
     }
   }
 
@@ -1148,22 +1202,14 @@ export function verifyRequirementBindings({ changeDir }) {
   if (!existsSync(path)) return { applicable: false, emptySlots: [] }
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
   // v2 纯文本验证方式（兼容旧 `## 测试绑定`）：文档含节点且无 AGENT 绑定槽 → 走行级校验
-  if (/^##\s*(验证方式|测试绑定)/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
-    const lines = text.split('\n')
+  if (VERIFY_HEAD_LINE_RE.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
     const frIds = [...text.matchAll(/^### (FR-\d{2}):/gm)].map((m) => m[1])
-    const bindStart = lines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
-    const rows = new Map()
-    let unified = false
-    for (let i = bindStart + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
-      const bm = lines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-      if (bm) rows.set(bm[1], bm[2].trim())
-      else if (/^统一[：:]\s*\S/.test(lines[i].trim())) unified = true
-    }
+    const { rows, unified } = parseVerificationSection(text)
+    const ids = frIds.length > 0 ? frIds : ['FR-01']
     const emptySlots = []
-    for (const id of frIds.length > 0 ? frIds : ['FR-01']) {
-      const v = rows.get(id)
-      if (v === undefined) { if (!unified) emptySlots.push(`测试绑定${id}（行缺失）`) }
-      else if (!v || v.startsWith('（待填')) emptySlots.push(`测试绑定${id}`)
+    for (const v of verifyVerificationRows(ids, rows, unified)) {
+      // 缺行沿用历史「测试绑定FR-NN（行缺失）」文案（flow done ledger 消费面/既有断言锚）；其余按新口径
+      emptySlots.push(v.kind === 'missing' ? `测试绑定${v.id}（行缺失）` : (v.kind === 'unanswered' ? `测试绑定${v.id}` : v.message))
     }
     if (frIds.length === 0) emptySlots.push('FR区（agent 未填写功能需求——每条 FR 格式 ### FR-NN: 标题 + 强度词行为句）')
     return { applicable: true, emptySlots }
@@ -1294,24 +1340,27 @@ export function extractRequirementBindings({ changeDir, change }) {
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
   // v2 纯文本验证方式/测试绑定行（`## 验证方式` 兼容旧 `## 测试绑定` 节内 `FR-NN: 内容`）——tests 锚与 v1 同规则
   // （extractTestAnchors：路径 token＋可选用例锚；「不适用」/「（待填」/「无需独立验证」不产行）。
-  if (/^##\s*(验证方式|测试绑定)/m.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
+  if (VERIFY_HEAD_LINE_RE.test(text) && !/<!--\s*AGENT:测试绑定/.test(text)) {
     let root = null
     try {
       const r = dirname(dirname(dirname(changeDir)))
       root = existsSync(join(r, '.sillyspec')) ? r : process.cwd()
     } catch { root = process.cwd() }
     const indexRef = { files: null }
-    const lines = text.split('\n')
-    const bindStart = lines.findIndex((l) => /^##\s*(验证方式|测试绑定)/.test(l))
+    const frIds = [...text.matchAll(/^### (FR-\d{2}):/gm)].map((m) => m[1])
+    const { rows: vrows, unified } = parseVerificationSection(text)
+    // 覆盖面 = 功能需求区 FR ∪ 节内出现的 FR 行（无 ### 标题的旧骨架仍可提取）
+    const ids = [...new Set([...frIds, ...[...vrows.keys()].filter((k) => /^FR-\d{2}$/.test(k))])]
     const rows = []
-    for (let i = bindStart + 1; i >= 0 && i < lines.length && !/^##\s/.test(lines[i]); i++) {
-      const bm = lines[i].match(/^(FR-\d{2})[：:]\s*(.*)$/)
-      if (!bm) continue
-      const content = bm[2].trim()
-      if (!content || content.startsWith('（待填') || /^不适用/.test(content)) continue
-      const tests = extractTestAnchors(content, root, indexRef)
+    for (const id of ids) {
+      // 2026-12-31 P1-2：按引用链解析后的**实际依据**产锚——统一行锚传播给无独立行的 FR，
+      // `复用/共享 FR-NN` 传播目标锚；悬空/循环引用无依据不产行。
+      const r = resolveVerificationBasis(id, vrows, unified, frIds)
+      if (r.problem || !r.content) continue
+      if (/^不适用|^无需独立验证/.test(r.content)) continue
+      const tests = extractTestAnchors(r.content, root, indexRef)
       if (tests.length === 0) continue
-      rows.push({ anchor: bm[1], row_id: `${change}:flow:测试绑定${bm[1]}`, tests, reason: 'spec', state: 'candidate', discovery: 'machine', confirmed_by: null, source_change: change })
+      rows.push({ anchor: id, row_id: `${change}:flow:测试绑定${id}`, tests, reason: 'spec', state: 'candidate', discovery: 'machine', confirmed_by: null, source_change: change })
     }
     return rows
   }
@@ -1843,4 +1892,4 @@ export function ensureBindingSlots({ changeDir }) {
   return { appended: true, slots: list.length }
 }
 
-export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, verifyThinDocsV3, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, DRAFT_SCHEMA_V3, splitDesignBlocks, validateSpecBaselineIntegrity, computeSupplementDigest, draftScopeGuidanceLines }
+export default { draftAll, amendFlowDraft, verifyFlowDrafts, verifyDesignRecordFilled, verifyRequirementBindings, verifyThinDocsV2, verifyThinDocsV3, extractRequirementBindings, ensureBindingSlots, draftDesignRecord, redraftMissingArtifacts, draftDecisions, extractSuccessCriteria, draftLedgerPath, DESIGN_QUESTIONS, DRAFT_SCHEMA_V2, DRAFT_SCHEMA_V3, splitDesignBlocks, validateSpecBaselineIntegrity, computeSupplementDigest, draftScopeGuidanceLines, parseVerificationSection, resolveVerificationBasis, verifyVerificationRows }

@@ -112,7 +112,8 @@ function parseRequirementBindings(requirementsPath) {
     // 2026-12-31-test-strategy-slimming：验证方式行首 token 可为「自动化测试」等，改为行内扫描路径 token
     const pathTokenRe = /[A-Za-z0-9_/.-]+\.(?:mjs|cjs|tsx|ts|js|py)/g
     for (const line of text.split('\n')) {
-      if (!/^(?:FR|NFR)-[A-Za-z0-9]+[：:]/.test(line)) continue
+      // FR 行与 `统一：` 共享行（2026-12-31 P1-2：统一行锚同属本变更声明面）都扫路径 token
+      if (!/^(?:FR|NFR)-[A-Za-z0-9]+[：:]/.test(line) && !/^\s*统一[：:]/.test(line)) continue
       for (const m of line.matchAll(pathTokenRe)) {
         const p = toPosix(m[0])
         if (p && !out.includes(p)) out.push(p)
