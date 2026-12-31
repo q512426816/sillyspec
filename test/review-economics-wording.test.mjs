@@ -90,8 +90,8 @@ console.log('\n=== 审查经济学文案（brainstorm.js + plan.js 两处同口�
   for (const kw of ['数据模型完整性', 'FR↔决策↔任务覆盖', '计数与路径跨文档一致', '文档自洽']) {
     assert(brainstorm.includes(kw), `brainstorm B 视角清单含「${kw}」`)
   }
-  // plan B 视角对账点（FR-03）
-  for (const kw of ['FR↔任务覆盖', 'allowed_paths', '测试绑定↔任务验收', '依赖无环']) {
+  // plan B 视角对账点（FR-03）——ed165010 文案统一：测试绑定→验证方式，第四项随现行渲染文案
+  for (const kw of ['FR↔任务覆盖', 'allowed_paths', '验证方式↔任务验收', '依赖无环']) {
     assert(plan.includes(kw), `plan B 视角对账点含「${kw}」`)
   }
 }

@@ -25,12 +25,15 @@ test('① status --json pendingReview：等待评审时含身份字段，review 
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'design.md'), '# D\n\n## 文件变更清单\n\n| 操作 | 文件路径 | 说明 |\n|---|---|---|\n| 新增 | src/a.js | x |\n')
     writeFileSync(join(dir, 'requirements.md'), '### FR-01: x\n')
+    // 时间相对 Date.now()（原写死 2026-12-31T00:00:00Z 当天过期成时间炸弹）：未过期态 now-1min 签发 / now+1h 到期
+    const issuedAt = new Date(Date.now() - 60_000).toISOString()
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
     const st = {
       tier: 'thin', doc_protocol: 'v3', spec_approved: true, substeps: {},
       review_dispatch: {
         id: 'disp-abc', state: 'active', generation: 2, material_key: 'mk-1',
         design_sha256: 'ds-1', patch_fingerprint: 'pf-1', requirements_sha256: 'rq-1',
-        issued_at: '2026-12-30T00:00:00.000Z', expires_at: '2026-12-31T00:00:00.000Z',
+        issued_at: issuedAt, expires_at: expiresAt,
       },
     }
     writeFileSync(join(dir, 'flow-state.yaml'), yaml.dump(st))
@@ -45,9 +48,18 @@ test('① status --json pendingReview：等待评审时含身份字段，review 
     assert.equal(j.pendingReview.patchFingerprint, 'pf-1')
     assert.equal(j.pendingReview.requirementsSha256, 'rq-1')
     assert.equal(j.pendingReview.generation, 2)
-    assert.equal(j.pendingReview.expiresAt, '2026-12-31T00:00:00.000Z')
+    assert.equal(j.pendingReview.expiresAt, expiresAt)
     assert.ok(String(j.pendingReview.taskbookPath).endsWith('review-taskbook.md'))
     assert.equal(j.pendingReview.expired, false)
+    // 过期态：expires_at 已过（now-1h）→ expired true，但派发仍 active（待裁决不因过期改态）
+    const expiredAt = new Date(Date.now() - 3_600_000).toISOString()
+    writeFileSync(join(dir, 'flow-state.yaml'), yaml.dump({ ...st, review_dispatch: { ...st.review_dispatch, expires_at: expiredAt } }))
+    const rExp = runCli(cwd, ['flow', 'status', '--change', change, '--json'])
+    const jExp = JSON.parse(rExp.stdout.trim().split('\n').filter(Boolean).pop())
+    assert.equal(jExp.pendingReview.expiresAt, expiredAt)
+    assert.equal(jExp.pendingReview.expired, true, '过期态 expired=true')
+    assert.equal(jExp.pendingReview.active, true, '过期不改 active')
+    writeFileSync(join(dir, 'flow-state.yaml'), yaml.dump(st))
     // review.json 已交卷 → pendingReview null
     writeFileSync(join(dir, 'review.json'), '{}')
     const r2 = runCli(cwd, ['flow', 'status', '--change', change, '--json'])

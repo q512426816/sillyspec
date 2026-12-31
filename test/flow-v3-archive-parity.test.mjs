@@ -232,7 +232,8 @@ function requirementUnits(markdown, { v3 }) {
     }
   }
   let bindings = 0
-  const bStart = lines.findIndex((l) => /^##\s*测试绑定/.test(l))
+  // 2026-12-31 verify-methods（6f87446e）：模板节名「## 测试绑定」→「## 验证方式」（双节兼容旧名）
+  const bStart = lines.findIndex((l) => /^##\s*(测试绑定|验证方式)/.test(l))
   if (bStart !== -1) {
     for (let i = bStart + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
       if (/^FR-\d{2}[：:]\s*\S/.test(lines[i]) && !/^FR-\d{2}[：:]\s*（待填/.test(lines[i])) bindings++
