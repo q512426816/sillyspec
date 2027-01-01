@@ -256,7 +256,15 @@ export function classifyTestFileEdits({ patchText = '', files = [], split = unde
       if (line[0] === '+') added.push(line.slice(1))
       else if (line[0] === '-') removed.push(line.slice(1))
     }
-    const count = (arr, re) => arr.reduce((n, l) => n + (re.test(l) ? 1 : 0), 0)
+    // 逐行出现次数计数（2027-01-01-flow-done-precheck-micro-signals 精度校准）：按行布尔计数时
+    // 「同一行合并多条断言 / 拆分多条断言行」会被当成 2→1 而误报断言净减（无害修改误升档）——
+    // 改为按正则出现次数计（行锚正则逐行执行，等价语义不变；同行多断言各计一次）。
+    const count = (arr, re) => {
+      const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)
+      let n = 0
+      for (const l of arr) { const m = l.match(g); if (m) n += m.length }
+      return n
+    }
     const weak = []
     const casesAdd = count(added, CASE_LINE_RE)
     const casesRem = count(removed, CASE_LINE_RE)
@@ -380,11 +388,14 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
     ['DECLARATION_RE', MICRO_CONTRACT_RE, 'micro-narrow', 'public_contract', '公共导出/公开声明改动（micro 收窄信号：export/public/Python 公开 def/Go 导出 func）'],
     ['ENTRY_RE', ENTRY_RE, null, 'entry', '入口/路由/命令注册改动'],
   ]
+  // 全部内容信号统一先剥离注释与字符串/模板字面量内容（2027-01-01-flow-done-precheck-micro-signals：
+  // 此前仅 PERMISSION_RE 走 mask，DDL/PRIMITIVE/ENTRY 直接扫原行——注释/文案里的关键词误升档）。
+  // 标识符/对象键/调用等代码骨架保留仍正常命中；LINT_EXEMPTION_RE（下方独立扫描）不 mask（抑制注释必须命中）。
+  checkedSignals.push('comment_masked:content_signals')
   for (const [name, re, note, type, desc] of contentSignals) {
     checkedSignals.push(note ? `${name}:${note}` : name)
-    if (name === 'DECLARATION_RE') continue // 对外契约 vs 内部模块共享分类器单独处理（下方）
-    // 权限信号：先剥离注释与字符串/模板字面量内容（文案/注释不误判；标识符/对象键/调用仍命中）
-    const hits = name === 'PERMISSION_RE' ? scanSignal(re, { mask: maskNonCodeLine }) : scanSignal(re)
+    if (name === 'DECLARATION_RE') continue // 对外契约 vs 内部模块共享分类器单独处理（下方；已内部 mask）
+    const hits = scanSignal(re, { mask: maskNonCodeLine })
     if (hits.length > 0) {
       pushReason(`content_signal:${name}`)
       findings.push({

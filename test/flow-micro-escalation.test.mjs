@@ -559,3 +559,77 @@ test('D-022@v1 approve 拒 --by（批准人身份取环境，禁 agent 代填他
     assert.doesNotMatch(fsRaw, /spec_approved_by: qinyi/, '拒绝后零写入（不得出现冒名批准人）')
   } finally { cleanup(cwd) }
 })
+
+// ── 2027-01-01-flow-done-precheck-micro-signals FR-01：内容信号统一剥离注释/字符串 + modified 测试文件审计锁 ──
+
+test('内容信号统一剥离注释与字符串字面量：注释/文案内关键词不升档，真实代码行命中仍升档', () => {
+  const appCwd = makeAppFace()
+  try {
+    const BIZ = 'src/components/card.tsx'
+    const noise = [
+      segMod(BIZ, '@@ -1,0 +2 @@\n+// 写守卫 不落档案库 grant revoke permission\n'),
+      segMod(BIZ, '@@ -1,0 +2 @@\n+/* ALTER TABLE users DROP COLUMN role; authorize(x) */\n'),
+      segMod(BIZ, '@@ -1,0 +2 @@\n+const msg = "DROP TABLE users; GRANT ALL; authorize(x); app.get(\'/x\', h); with_for_update"\n'),
+      segMod(BIZ, '@@ -1,0 +2 @@\n+const s = `CREATE TABLE t (id int)`\n'),
+      segMod(BIZ, '@@ -1,0 +2 @@\n+const x = 1 // ALTER TABLE t; authorize(x)\n'),
+    ]
+    for (const seg of noise) {
+      const r = evaluateMicroEscalation({ patchText: seg, frozenFiles: [BIZ], scope: [BIZ], cwd: appCwd })
+      assert.equal(r.escalate, false, `注释/字符串内关键词不应升档：${JSON.stringify(r.reasons)}`)
+      assert.ok(r.checkedSignals.includes('comment_masked:content_signals'), 'checkedSignals 留痕 comment_masked')
+    }
+    const hits = [
+      [segMod('src/a.sql', '@@ -1,0 +2 @@\n+CREATE TABLE users (id int);\n'), 'src/a.sql', 'IRREVERSIBLE_DDL_RE'],
+      [segMod(BIZ, '@@ -1,0 +2 @@\n+authorize(user)\n'), BIZ, 'PERMISSION_RE'],
+      [segMod(BIZ, '@@ -1,0 +2 @@\n+const ac = new AbortController()\n'), BIZ, 'PRIMITIVE_RE'],
+      [segMod(BIZ, '@@ -1,0 +2 @@\n+app.get(\'/x\', handler)\n'), BIZ, 'ENTRY_RE'],
+    ]
+    for (const [seg, f, name] of hits) {
+      const r = evaluateMicroEscalation({ patchText: seg, frozenFiles: [f], scope: [f], cwd: appCwd })
+      assert.ok(r.reasons.includes(`content_signal:${name}`), `真实代码行应命中 ${name}：${JSON.stringify(r.reasons)}`)
+    }
+  } finally { cleanup(appCwd) }
+})
+
+test('测试文件 modified 无弱化不升档（锁）：同步改断言/改用例标题/同行多断言合并 不升档；弱化仍升档', () => {
+  // 同行多断言合并（expect(a)...; expect(b)... 并成一行）不再因按行布尔误报断言净减
+  const tst = 'src/__tests__/card.test.tsx'
+  const merged = classifyTestFileEdits({
+    files: [tst],
+    patchText: segMod(tst, '@@ -10,2 +10 @@\n-  expect(a).toBe(1)\n-  expect(b).toBe(2)\n+  expect(a).toBe(1); expect(b).toBe(2)\n'),
+  })
+  assert.equal(merged.escalate, false, `同行断言合并不应误升档：${JSON.stringify(merged.checkedSignals)}`)
+  assert.ok(merged.clearedFiles.includes(tst))
+  // 改用例标题（cases 数不变）
+  const renamedCase = classifyTestFileEdits({
+    files: [tst],
+    patchText: segMod(tst, '@@ -1 +1 @@\n-it("old title", () => {\n+it("new title", () => {\n'),
+  })
+  assert.equal(renamedCase.escalate, false)
+  // 同步断言值（断言数不变）
+  const syncAssert = classifyTestFileEdits({
+    files: [tst],
+    patchText: segMod(tst, '@@ -10 +10 @@\n-  expect(x).toBe(1)\n+  expect(x).toBe(2)\n'),
+  })
+  assert.equal(syncAssert.escalate, false)
+  // 无弱化的 modified 测试文件不进入 evaluateMicroEscalation 升档（touches_test_files 不出现）
+  const ev = evaluateMicroEscalation({
+    patchText: segMod(tst, '@@ -10 +10 @@\n-  expect(x).toBe(1)\n+  expect(x).toBe(2)\n'),
+    frozenFiles: [tst], scope: [tst],
+  })
+  assert.equal(ev.escalate, false, `modified 无弱化不应升档：${JSON.stringify(ev.reasons)}`)
+  assert.ok(ev.checkedSignals.some((s) => s.startsWith('test_edit_checked:')))
+  // 弱化仍升档：断言净减（真删一条）
+  const fewer = classifyTestFileEdits({
+    files: [tst],
+    patchText: segMod(tst, '@@ -10,2 +10 @@\n-  expect(a).toBe(1)\n-  expect(b).toBe(2)\n+  expect(a).toBe(1)\n'),
+  })
+  assert.equal(fewer.escalate, true)
+  assert.ok(fewer.checkedSignals.some((s) => s.includes('asserts-net-decrease')))
+  // 弱化仍升档：新增 skip 标记
+  const skip = classifyTestFileEdits({
+    files: [tst],
+    patchText: segMod(tst, '@@ -20,0 +21 @@\n+  it.skip("x", () => {})\n'),
+  })
+  assert.equal(skip.escalate, true)
+})
