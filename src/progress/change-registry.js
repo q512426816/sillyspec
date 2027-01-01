@@ -238,7 +238,7 @@ export class ChangeRegistry {
       let claimed = 0;
       if (session) {
         claimed = sqlDb.prepare(
-          `UPDATE changes SET owner_session = ? WHERE name = ? AND (owner_session IS NULL OR owner_session = '')`
+          `UPDATE changes SET owner_session = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ? AND (owner_session IS NULL OR owner_session = '')`
         ).run(session, changeName).changes;
       }
       // 3) 实际变更（首建/认领命中）才标脏；纯读回（他人持有）不扰动同步脏度
@@ -324,7 +324,7 @@ export class ChangeRegistry {
          VALUES (?, ?, ?, ?)`
       ).run(changeName, now, now, session || null);
       const upd = sqlDb.prepare(
-        'UPDATE changes SET owner_session = ?, last_active = ? WHERE name = ?'
+        'UPDATE changes SET owner_session = ?, last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?'
       ).run(session || null, now, changeName);
       if (ins.changes > 0 || upd.changes > 0) this.pm._touchLocalModified(cwd, changeName, now);
     });
@@ -343,7 +343,7 @@ export class ChangeRegistry {
         const sqlDb = db.getDb();
         const now = new Date().toISOString();
         sqlDb.prepare(
-          `UPDATE changes SET isolation_status = ?, isolation_mode = ?, isolation_reason = ?, last_active = ? WHERE name = ?`
+          `UPDATE changes SET isolation_status = ?, isolation_mode = ?, isolation_reason = ?, last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?`
         ).run(isolation.status, isolation.mode || null, isolation.reason || null, now, changeName);
         // 本地脏度（D-013 / task-04）：隔离状态变更也是本地推进
         this.pm._touchLocalModified(cwd, changeName, now);
@@ -374,7 +374,13 @@ export class ChangeRegistry {
         if (meta.quicklogId !== undefined) { sets.push('quicklog_id = ?'); params.push(meta.quicklogId); }
         if (sets.length === 0) return;
         params.push(changeName);
-        sqlDb.prepare(`UPDATE changes SET ${sets.join(', ')} WHERE name = ?`).run(...params);
+        sets.push('revision = COALESCE(revision, 0) + 1');
+        const updMeta = sqlDb.prepare(`UPDATE changes SET ${sets.join(', ')} WHERE name = ?`).run(...params);
+        // 同命令续锚：本实例自写后记录新修订号（updateChangeMeta 不调 _touchLocalModified）
+        if (updMeta.changes > 0) {
+          const revRow = sqlDb.prepare('SELECT COALESCE(revision, 0) AS revision FROM changes WHERE name = ?').get(changeName);
+          if (revRow) this.pm._noteOwnRevision(changeName, Number(revRow.revision));
+        }
       });
     } catch (err) {
       console.warn('⚠️  更新 change 元信息失败:', err.message);
@@ -440,9 +446,13 @@ export class ChangeRegistry {
       // 判据是 stored > base，base 偏高只会让推送被接受，绝不产生假 409）；仅当回执比现存
       // base 旧（乱序/平台侧回退）时改变行为——正是要防的覆写。与 resolve/自愈路径的
       // MAX 写法（sync.js 四处）对齐，消除本仓最后一个直写点。
-      sqlDb.prepare(
-        'UPDATE changes SET platform_last_sync = ?, platform_sync_enabled = 1, last_synced_platform_ts = MAX(COALESCE(?, last_synced_platform_ts), COALESCE(last_synced_platform_ts, ?)) WHERE name = ?'
+      const updSync = sqlDb.prepare(
+        'UPDATE changes SET platform_last_sync = ?, platform_sync_enabled = 1, last_synced_platform_ts = MAX(COALESCE(?, last_synced_platform_ts), COALESCE(last_synced_platform_ts, ?)), revision = COALESCE(revision, 0) + 1 WHERE name = ?'
       ).run(new Date().toISOString(), syncedTs, syncedTs, changeName);
+      if (updSync.changes > 0) {
+        const revRow = sqlDb.prepare('SELECT COALESCE(revision, 0) AS revision FROM changes WHERE name = ?').get(changeName);
+        if (revRow) this.pm._noteOwnRevision(changeName, Number(revRow.revision));
+      }
     });
   }
 
@@ -508,7 +518,7 @@ export class ChangeRegistry {
         const row = sqlDb.prepare(`SELECT name FROM changes WHERE name = ?`).get(oldName);
         if (row === undefined) return 'missing';
         if (sqlDb.prepare(`SELECT 1 FROM changes WHERE name = ?`).get(newName) !== undefined) return 'conflict';
-        const r = sqlDb.prepare(`UPDATE changes SET name = ?, last_active = ? WHERE name = ?`).run(newName, now, oldName);
+        const r = sqlDb.prepare(`UPDATE changes SET name = ?, last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?`).run(newName, now, oldName);
         if (r.changes !== 1) return 'stolen'; // 并发窗口：检查后他进程已把 oldName 改走
         // 本地脏度（D-013 / task-04）：重命名也是本地推进（标新名）
         this.pm._touchLocalModified(cwd, newName, now);
@@ -543,7 +553,7 @@ export class ChangeRegistry {
         try {
           db.transaction(() => {
             const sqlDb = db.getDb();
-            sqlDb.prepare(`UPDATE changes SET name = ?, last_active = ? WHERE name = ?`).run(oldName, now, newName);
+            sqlDb.prepare(`UPDATE changes SET name = ?, last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?`).run(oldName, now, newName);
             // 回滚也是写（恢复 oldName），对称标脏旧名
             this.pm._touchLocalModified(cwd, oldName, now);
           });
@@ -593,7 +603,7 @@ export class ChangeRegistry {
     db.transaction(() => {
       const sqlDb = db.getDb();
       const now = new Date().toISOString();
-      sqlDb.prepare(`UPDATE changes SET status = 'deleted', last_active = ? WHERE name = ?`).run(now, changeName);
+      sqlDb.prepare(`UPDATE changes SET status = 'deleted', last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?`).run(now, changeName);
       // 本地脏度（D-013 / task-04）：删除也是本地状态推进（triggerSync 据此推终态/墓碑上行）
       this.pm._touchLocalModified(cwd, changeName, now);
     });
@@ -622,7 +632,7 @@ export class ChangeRegistry {
     db.transaction(() => {
       const sqlDb = db.getDb();
       const now = new Date().toISOString();
-      let sql = `UPDATE changes SET status = 'archived', last_active = ?`;
+      let sql = `UPDATE changes SET status = 'archived', last_active = ?, revision = COALESCE(revision, 0) + 1`;
       const params = [now];
       if (Array.isArray(opts.archiveStepNames)) sql += `, current_stage = 'archive'`;
       sql += ` WHERE name = ?`;

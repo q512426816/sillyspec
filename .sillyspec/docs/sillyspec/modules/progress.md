@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: progress
 author: qinyi
 created_at: 2026-08-16T19:05:00+08:00
-updated_at: 2026-12-01T09:10:00+08:00
+updated_at: 2027-01-01T14:00:00+08:00
 ---
 
 # progress
@@ -75,3 +75,33 @@ changes 表 v6 加 `owner_session` 列（NULL=无主——存量行迁移后任�
 ## 最小充分流程选道（2026-12-29-minimum-sufficient-routing）
 
 - `serializeForSync` 旁读 flow-state，投影只增 `routing` / `mode` / `escalate_reasons` 字段（fail-soft，旧字段不变）。
+
+## 变更级修订号 CAS（2026-12-28-mm-t2-progress-cas T2 / D-003@v1 / D-008@v1）
+
+- **列**：`changes.revision INTEGER NOT NULL DEFAULT 0`（变更级单调修订号——CAS 版本锚；独立于 `stages.revision` 的 reopen 计数语义，不得混用）。`DB_SCHEMA_VERSION` 9→10；加列四处一并改（R-01）：`_createSchema` DDL / `_migrateAddColumn('changes','revision','INTEGER NOT NULL DEFAULT 0')` / `read()` SELECT / `_writeImpl` 映射。存量旧行回填 0 =「无版本」按 0 参与 CAS（写路径 `COALESCE(revision, 0)` 兜底历史 NULL）。`serializeForSync` **不输出** revision；`import()` 事务内无条件 bump、不消费 payload 载入的 revision。
+- **读**：`read()` 整段包进 `db.transaction` 读事务（同一个一致性快照读 6 段 SELECT + changes.revision），返回对象新增 `revision` 字段（向后兼容）。`readWithRevision(cwd, changeName) -> { progress, revision } | null`——三态可区分（D-006@v1）：缺行 → `null`；读失败 → 抛错（fail-closed，不得伪造版本 0）；无版本存量 → `{ progress, revision: 0 }`。
+- **写门**：`writeWithRevision(cwd, changeName, expectedRevision, mutateFn)`——同一短事务内先 `SELECT id FROM changes WHERE name=?`（缺行 → `{ok:false, reason:'missing_row'}`）→ 条件更新 `UPDATE changes SET revision = COALESCE(revision,0) + 1, last_active = ? WHERE name = ? AND COALESCE(revision,0) = ?` → 未命中抛 `CasRevisionConflictError` 令整笔 ROLLBACK（子表 stages/steps/approvals/batch **一行不写**）→ 命中才调 `mutateFn(sqlDb, changeId)`（只准同步 SQL；长测试/评审/网络/备份留在事务外，D-007@v1）→ 返回 `{ ok:true, revision }`（新修订号）。外层捕获哨兵转 `{ok:false, reason:'revision_conflict', expectedRevision, currentRevision}`（不抛错）；其它异常 fail-closed 上抛。冲突必须留证据（expectedRevision/currentRevision），重读后按规则重算，禁止盲目重放外部副作用。
+- **既有写入口**：`_write(cwd, data, changeName, { expectedRevision }?)` 增可选第 4 参——无条件分支 `revision = COALESCE(revision,0)+1` 并返回 `{ok:true, revision}`（既有全部 `_write` 调用自动推进修订号）；条件分支未命中整笔回滚返回冲突对象不抛错、成功同样返回 `{ok:true, revision}`。`_writeOptimistic(cwd, data, changeName, expectedRevision)` 定稿为 CAS 兼容包装（转调条件分支，命中返回 `{ok:true, revision, ts}`（ts=写后 `last_local_modified_ts` 兼容字段），未命中返回同一冲突对象）——`last_local_modified_ts` 时间戳锚淘汰（D-011@v1），`readChangeModifiedTs` 仅保留只读兼容。
+- **同命令续锚（R-03）**：`src/run/complete.js` 进入命令改由 `readWithRevision` 取修订号锚 `_writeRevision`；`_persist` 走 `_writeOptimistic(..., _currentAnchor())`，成功续用返回的 revision；**删除门前盲刷 `_writeTsAnchor`**（只刷版本不刷 progress 的缺陷源）；冲突输出带 expectedRevision/currentRevision 并 exit 1（missing_row 单列提示）。同命令内散落无条件写（自愈重播种 `_write` 返回 revision 续锚；handler/gates 内经 `onPersist: () => _persist()` 续锚）不允许把自己刚才的合法写误判为他人推进——为此 `ProgressManager` 增本实例自写镜像 `_noteOwnRevision` / `getOwnRevision`（`_writeImpl` / `writeWithRevision` / `_touchLocalModified` / `import` / `updateChangeMeta` / `_updatePlatformLastSync` 成功后记录；`_currentAnchor()` = max(`_writeRevision`, `getOwnRevision`)）：同一命令经同一 pm 实例的散落写（updateChangeMeta、unregisterChange、_touchLocalModified 等）自动续锚，**别的进程/别的 pm 实例的写不动镜像**（外部推进仍被 CAS 拒绝）。`src/run/gates.js` 的 `rollbackCompletionAndReturn` 经可选第 11 参 `onPersist`（arguments[10] 取，保留既有 10 参签名守卫断言）走同一锚并回传新 revision；`runStageCompletionGates` / `runBoundaryStageGate` / `runMasterExecuteCompletion` 透传本命令 `onPersist`（未注入时退回 `pm._write`，兼容 fakePm 测试桩）；auxiliary 复位写点既有 `onPersist` 分支不变。
+- **坑（实测）**：`updateChangeMeta` 也 bump revision（在 change-registry 写点清单内）——`refreshChangeTitleFromArtifacts` 在 completeStep 同命令内调用，若无可续锚机制会立刻把 `_persist` 打成冲突（同命令多次合法写测试即此失败面）；解法=自写镜像而非删 bump。
+- **全量写入口盘点清单（R-02，D-005@v1）**：
+
+| 入口 | 文件/位置 | 修订号策略 |
+|---|---|---|
+| `_writeImpl` 无条件分支 | src/progress.js | `revision = COALESCE(revision,0)+1`，返回 `{ok:true, revision}`（跨命令散落 `pm._write` 自动推进） |
+| `_writeImpl` 条件分支 / `writeWithRevision` | src/progress.js | 同事务 `WHERE ... AND COALESCE(revision,0) = expected` CAS，未命中整笔回滚 |
+| `_touchLocalModified` | src/progress.js | 同 UPDATE 内 bump（调用方事务内原子）+ 记自写镜像 |
+| `import()` | src/progress.js | 事务内无条件 bump，不消费 payload revision + 记自写镜像 |
+| `register` / `claimChangeOwner` / `setChangeOwner` | src/progress/change-registry.js | INSERT 行 DEFAULT 0；UPDATE 同语句 bump + `_touchLocalModified` bump；claim 守卫 UPDATE 同句 bump |
+| `updateChangeIsolation` / `updateChangeMeta` | src/progress/change-registry.js | UPDATE 同句 bump（meta 另记自写镜像）；isolation 另调 `_touchLocalModified` |
+| `_updatePlatformLastSync` | src/progress/change-registry.js | UPDATE 同句 bump + 记自写镜像 |
+| `_updateApprovalStatus`（**审批**） | src/progress/change-registry.js | approvals INSERT/UPSERT 与 `_touchLocalModified`（bump）同事务原子提交（R-07） |
+| `renameChange` / `deleteChange` / `unregisterChange` | src/progress/change-registry.js | UPDATE 同句 bump + `_touchLocalModified` |
+| `setStage` / `addStep` / `updateStep` / `updateBatchProgress`（**步骤**） | src/progress/step-store.js | UPDATE changes 同句 bump + `_touchLocalModified`（batch 走 `_touchLocalModified`） |
+| `completeStage` / `legacyCompleteRetiredStage` / `reset`（含全量重置） | src/progress/stage-machine.js | UPDATE changes 同句 bump + `_touchLocalModified`；reset 阶段分支走 `pm._write` 无条件 bump |
+| `reopenStage` | src/progress/stage-machine.js | `pm._write` 无条件 bump（reopen 推进 revision；旧锚写入被拒） |
+| `import` | src/progress.js | 见上（**导入**入口） |
+| 跨命令散落 `pm._write` | src/run/command.js、src/run/stage.js、src/run/complete-handlers.js、src/progress/consistency-doctor.js 等 | 由 `_writeImpl` 无条件 bump 自动推进，无需每处传 expected |
+| 非本变更接入（残余直写点，登记备查） | src/change-delete.js:171 回滚 status、src/doctor-diagnostics.js:2271/2286、src/flow.js:1235（`resetThinStageRowOnUpgrade`）、src/sync.js 多处 `last_synced_platform_ts`、src/db.js v8 迁移 UPDATE | 非进度快照路径 / schema 一次性迁移 / 平台 base_ts 回写；超出本变更 allowed_paths，未纳入 bump（后续变更可按需接入） |
+
+- **测试锚**：`test/progress-cas-interleave.test.mjs`（fork+IPC 同步点双进程交错 7 场景：比较前写/比较后写/门禁期间写/回滚/重新打开/导入/同一命令多次合法写 + 同旧版本最多一方成功 + 失败方零子表写入 + 两个变更独立推进 + v9→v10 迁移 + readWithRevision 三态 + 备份恢复演练（VACUUM INTO / .bak / pre-import））；`test/progress-write-cas.test.mjs`（C1/C2 新 CAS API）；`test/autotick-task-identity.test.mjs`（存量库迁移戳断言随 bump 同步 10）。

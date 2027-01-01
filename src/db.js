@@ -8,7 +8,8 @@ import { dirname } from 'path';
 // 每次 new ProgressManager 都过 init，靠版本戳跳过建表省开销）。
 // node:sqlite（DatabaseSync）是原生 SQLite 引擎，打开即持久化（不像 sql.js 纯内存需整库 export 落盘），
 // _createSchema 内 DDL 直接落盘，无需额外 _save。
-const DB_SCHEMA_VERSION = 9; // 9：stages.reopen_head（2026-12-15-autotick-change-attribution 加列迁移但漏 bump——存量库戳匹配跳过 _createSchema，列从未落库；临时测试库走 _freshCreate 必跑 schema 故未暴露。2026-12-15-autotick-task-identity-hardening 补 bump）
+const DB_SCHEMA_VERSION = 10; // 9：stages.reopen_head（2026-12-15-autotick-change-attribution 加列迁移但漏 bump——存量库戳匹配跳过 _createSchema，列从未落库；临时测试库走 _freshCreate 必跑 schema 故未暴露。2026-12-15-autotick-task-identity-hardening 补 bump）
+// 10：changes.revision（2026-12-28-mm-t2-progress-cas T2 ——变更级单调修订号，CAS 版本锚；加列四处一并改 + bump 版本戳）
 
 // SQLITE_BUSY 应用层有限重试（R-08 / NFR-03）：WAL 单写者模型，并发写第二者在
 // busy_timeout=5000（init PRAGMA）后抛 SQLITE_BUSY。busy_timeout 已在引擎层处理大部分等待；
@@ -306,7 +307,8 @@ export class DB {
         platform_workspace_id INTEGER,
         platform_last_sync TEXT,
         platform_sync_enabled INTEGER DEFAULT 0,
-        owner_session TEXT
+        owner_session TEXT,
+        revision INTEGER NOT NULL DEFAULT 0
       )
     `);
 
@@ -427,6 +429,12 @@ export class DB {
     // change-registry 首建/claimChangeOwner（task-02 接线会话标识）；消费方=assertChangeOwnership
     // （task-02）+ serializeForSync 平台同步投影。幂等 ALTER（列存在跳过，v5 先例同款）。
     this._migrateAddColumn('changes', 'owner_session', 'TEXT');
+
+    // v10（2026-12-28-mm-t2-progress-cas T2 / D-003@v1）：changes.revision——变更级单调修订号
+    // （CAS 版本锚，独立于 stages.revision 的 reopen 计数语义）。存量行回填 DEFAULT 0 =「无版本」
+    // 按 0 参与 CAS（D-006@v1）；写路径另以 COALESCE(revision, 0) 兜底历史 NULL 行。
+    // 加列四处一并改（R-01：DDL / 本迁移 / read() SELECT / _writeImpl 列映射）+ DB_SCHEMA_VERSION bump。
+    this._migrateAddColumn('changes', 'revision', 'INTEGER NOT NULL DEFAULT 0');
 
     // v8（2026-09-27-change-birth-stage-brainstorm）：出生阶段 'scan'→'brainstorm' 的存量数据迁移。
     // 旧版 changes 行出生 current_stage='scan'（db.js DDL 默认值 + progress.js 两处 INSERT），

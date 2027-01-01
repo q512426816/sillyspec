@@ -29,3 +29,4 @@ ql-20260911-030-bad4 | updateStep stepId 查找收进 UPDATE 同一事务+阶段
 | 2026-12-15 | 2026-12-15-autotick-change-attribution | 修复自动勾选跨变更提交归属误勾缺陷；动机：execute --done 的 autoTickTask… |
 - 2026-12-29-minimum-sufficient-routing | serializeForSync 投影补 routing 与 mode 字段（旁读 flow-state，只增字段 fail-soft）
 | 2026-12-31 | 2027-01-01-archive-taskreview-legacy | 清理归档完成度遗留任务评审草稿复核回路 |
+- 2026-12-28-mm-t2-progress-cas | 变更级修订号 CAS：changes.revision（独立于 stages.revision 的 reopen 计数）+ read() 读事务一致快照返回 revision + readWithRevision 三态 + writeWithRevision 中央 CAS 写门（未命中整笔回滚子表零写）+ _write 条件/无条件分支返回 {ok,revision} + _writeOptimistic 兼容包装（时间戳锚淘汰 D-011@v1）+ _touchLocalModified/import/change-registry/step-store/stage-machine 各写点同事务 bump + 自写镜像 getOwnRevision 同命令续锚。详见 progress.md「变更级修订号 CAS」节与全量写入口盘点清单。

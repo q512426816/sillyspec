@@ -2012,3 +2012,51 @@ supersedes：D-004@v1
 锚点：.sillyspec/changes/archive/2026-12-28-unify-change-naming/flow-state.yaml:118
 最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
 理由：我的判断（design-grill 交叉审查补答）：`anchors.baseline` 取归档变更 `change-patch.json` 的 `baseline`（真实提交 SHA）；`anchors.head`/`anchors.patch_sha256` 取 `verify_plan.meta.codeVersion` 的 `head`/`patchSha256`（可空）；`meta` 四元组取 `verify_plan.meta`（planHash/anchorHash/checksConfigHash/depsHash → snake_case）；`dedup_key` 取证据项 `dedupKey`；`exit_code`/`output_sha256` 取 `exitCode`/`outputSha256`。本机字段（cwd/logPath/durationMs/presetStatus）不入契约。
+
+## D-unmapped-0bdp1xsb@v1 已知反例先行（红色失败用例基线）
+状态：implemented
+变更：2026-12-28-mm-t2-progress-cas
+原编号：D-002@v1
+锚点：src/run/complete.js:1321
+最近确认：57c137f1
+理由：必须作为先补的双进程测试失败用例（红→绿）：(a) 内存 SQLite 受控交错中，另一方在比较通过后、事务开始前写入 archive，旧快照仍成功写回 execute；(b) 现有门前刷新版本却没有同时刷新进度——src/run/complete.js:1321 只重读 _writeTsAnchor，进度 progress 仍是进入命令时的旧快照，gates 之后仍按旧 progress 落盘。
+
+## D-unmapped-36brpwk6@v1 采用方案 A——changes 表 revision 列 + 中央 CAS 写门
+状态：implemented
+变更：2026-12-28-mm-t2-progress-cas
+原编号：D-008@v1
+锚点：src/progress.js:1131
+最近确认：57c137f1
+理由：用户选择方案 A。核心：changes 表加 revision INTEGER NOT NULL DEFAULT 0（bump DB_SCHEMA_VERSION 并补齐读写映射四处）；readWithRevision 同事务读数据+修订号；writeWithRevision(cwd, change, expectedRevision, mutateFn) 在同一短事务内先条件 UPDATE changes SET revision = revision + 1 WHERE name = ? AND revision = ?，命中才执行 mutateFn（写阶段/步骤/审批/batch），未命中整笔回滚返回冲突信息；返回本次事务确认的新修订号。
+故障面：漏改某写入口→该入口不走条件更新导致旧快照覆盖；加列漏 bump/漏映射→存量库 no such column
+退役判据：SQLite 事务模型改变时重评估
+
+## D-unmapped-5sx037lv@v1 方案 B（独立 change_revisions 表）落选
+状态：rejected
+变更：2026-12-28-mm-t2-progress-cas
+原编号：D-009@v1
+锚点：未记录
+最近确认：57c137f1
+理由：用户未选方案 B。
+否决理由：多一张表 + register/rename/delete/unregister 全生命周期要维护行与级联；读要 join；「无版本存量」多一个缺行分支，新表行与 changes 行漂移会产生语义分叉与孤儿行。
+复潮条件：需要在不改 changes 表结构的前提下实现单调修订号，或 changes 表列扩展受限时重议。
+
+## D-unmapped-1cmwgcd1@v1 方案 C（changes.revision 列 + 各入口就地条件更新）落选
+状态：rejected
+变更：2026-12-28-mm-t2-progress-cas
+原编号：D-010@v1
+锚点：未记录
+最近确认：57c137f1
+理由：用户未选方案 C。
+否决理由：条件判断散落十余处调用点（src/run/complete.js 多处 pm._write、src/run/gates.js:572 等），重复代码且事务边界靠各调用点自觉，难证明无遗漏、难以集中测试。
+复潮条件：调用点数量大幅收敛到单一入口后重议。
+
+## D-unmapped-1wsic6zu@v1 复用 last_local_modified_ts 时间戳当 CAS 锚的淘汰方案
+状态：rejected
+变更：2026-12-28-mm-t2-progress-cas
+原编号：D-011@v1
+锚点：未记录
+最近确认：57c137f1
+理由：淘汰——违反 C2（任务书要求新增单调修订号、时间戳不单调）与 C5（现 _writeOptimistic 比较与写不在同一事务）。
+否决理由：时间戳不保证单调且与平台脏度语义耦合，比较与写不在同一事务会复现「比较通过后、事务前被写入」反例。
+复潮条件：无（单调修订号是任务书硬要求）。

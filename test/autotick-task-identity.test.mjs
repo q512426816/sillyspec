@@ -161,7 +161,7 @@ test('FR-04 存量库：旧戳 8 + 无 reopen_head 列 → init 补列、戳升�
   db.init()
   const cols = db.getDb().prepare('PRAGMA table_info(stages)').all().map((c) => c.name)
   assert.ok(cols.includes('reopen_head'), `新库含 reopen_head：${cols.join(',')}`)
-  assert.equal(readFileSync(`${dbPath}.schema-version`, 'utf8').trim(), '9', '戳=9')
+  assert.equal(readFileSync(`${dbPath}.schema-version`, 'utf8').trim(), '10', '戳=10')
   // 模拟存量库戳回退到 8 且列被删（SQLite DROP COLUMN，node:sqlite 原生支持）→ 再 init 应补列升戳
   db.getDb().exec('ALTER TABLE stages DROP COLUMN reopen_head')
   writeFileSync(`${dbPath}.schema-version`, '8')
@@ -172,7 +172,7 @@ test('FR-04 存量库：旧戳 8 + 无 reopen_head 列 → init 补列、戳升�
   db2.init()
   const cols2 = db2.getDb().prepare('PRAGMA table_info(stages)').all().map((c) => c.name)
   assert.ok(cols2.includes('reopen_head'), `存量库重开补列：${cols2.join(',')}`)
-  assert.equal(readFileSync(`${dbPath}.schema-version`, 'utf8').trim(), '9', '戳回升 9')
+  assert.equal(readFileSync(`${dbPath}.schema-version`, 'utf8').trim(), '10', '戳回升 10')
   const db3 = new DB(dbPath)
   db3.init()
   assert.ok(db3.getDb().prepare('PRAGMA table_info(stages)').all().map((c) => c.name).includes('reopen_head'), '三次 init 幂等')

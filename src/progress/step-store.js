@@ -102,7 +102,7 @@ export class StepStore {
       const changeId = changeRow.id;
 
       // UPDATE changes.current_stage + last_active
-      sqlDb.prepare('UPDATE changes SET current_stage = ?, last_active = ? WHERE name = ?').run(stage, now, cn);
+      sqlDb.prepare('UPDATE changes SET current_stage = ?, last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?').run(stage, now, cn);
 
       // 确保 stages 行存在（INSERT OR IGNORE）
       sqlDb.prepare(`INSERT OR IGNORE INTO stages (change_id, stage, status) VALUES (?, ?, 'pending')`).run(changeId, stage);
@@ -164,7 +164,7 @@ export class StepStore {
         `INSERT INTO steps (stage_id, name, ordering, status)
          VALUES (?, ?, (SELECT COALESCE(MAX(ordering), 0) + 1 FROM steps WHERE stage_id = ?), 'pending')`
       ).run(stageId, stepName, stageId);
-      tDb.prepare('UPDATE changes SET last_active = ? WHERE name = ?').run(new Date().toISOString(), cn);
+      tDb.prepare('UPDATE changes SET last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?').run(new Date().toISOString(), cn);
       // 本地脏度（D-013 / task-04）：添加步骤是本地推进
       this.pm._touchLocalModified(cwd, cn);
     });
@@ -244,7 +244,7 @@ export class StepStore {
         }
       }
 
-      tDb.prepare('UPDATE changes SET last_active = ? WHERE name = ?').run(now, cn);
+      tDb.prepare('UPDATE changes SET last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?').run(now, cn);
       // 本地脏度（D-013 / task-04）：更新步骤是本地推进
       this.pm._touchLocalModified(cwd, cn, now);
     });

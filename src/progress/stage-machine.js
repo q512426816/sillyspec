@@ -225,7 +225,7 @@ export class StageMachine {
       }
 
       // UPDATE changes.last_active
-      sqlDb.prepare('UPDATE changes SET last_active = ? WHERE name = ?').run(now, cn);
+      sqlDb.prepare('UPDATE changes SET last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?').run(now, cn);
       // 本地脏度（D-013 / task-04）：阶段完成是本地推进
       this.pm._touchLocalModified(cwd, cn, now);
     });
@@ -281,7 +281,7 @@ export class StageMachine {
         "UPDATE steps SET status = 'completed', completed_at = ? WHERE stage_id = ? AND status IN ('pending','in-progress','stale','waiting','blocked')"
       ).run(now, stageRow.id);
       result.steps = upd.changes;
-      sqlDb.prepare('UPDATE changes SET current_stage = ?, last_active = ? WHERE id = ?').run('archive', now, changeRow.id);
+      sqlDb.prepare('UPDATE changes SET current_stage = ?, last_active = ?, revision = COALESCE(revision, 0) + 1 WHERE id = ?').run('archive', now, changeRow.id);
       result.applied = true;
     });
     if (result.applied) {

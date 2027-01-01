@@ -568,13 +568,19 @@ function rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx,
   // friction 尾参（friction-signal-hint task-02）：gate 失败摩擦埋点标签 {type, detail}——各调用点
   // 按所属 gate 段传来源标签（审查两段走 review_rejected），未传兜底通用 gate-cascade。
   // recordFrictionEvent 自带静默降级（非法类型/写失败返回 null），不影响回滚/返回语义。
+  // 2026-12-28-mm-t2-progress-cas T2：可选第 11 参 onPersist——completeStep 注入的 CAS 写回调
+  // （走同一修订号锚 _persist），防长门窗口内「回滚写」用无条件写吸收并行推进。经 arguments[10]
+  // 取可保留既有 10 参字面签名（test/cli-result-wiring 的签名守卫逐字断言）且 11 处既有调用零改动；
+  // 未注入（如测试直调 runBoundaryStageGate 的 fakePm 路径 / 非 completeStep 调用方）退回既有 _write。
+  const onPersist = arguments.length > 10 ? arguments[10] : null
   void recordFrictionEvent({ cwd, changeName, platformOpts, ...(friction || { type: 'gate_rollback', detail: 'gate-cascade' }) })
   rollbackStageCompletion(stageData, steps, currentIdx)
   progress.lastActive = new Date().toLocaleString('zh-CN', { hour12: false })
-  pm._write(cwd, progress, changeName)
+  const persistRet = typeof onPersist === 'function' ? onPersist() : pm._write(cwd, progress, changeName)
   triggerSync(cwd, changeName, platformOpts)
   // result 为可选结构化回执（2026-12-24-agent-blackbox-contract task-05 / FR-02）：缺省 undefined 时返回形态与旧版逐字一致
-  return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx, ...(result ? { result } : {}) }
+  // 2026-12-28-mm-t2-progress-cas T2：onPersist 回传新修订号时随返回值带出（调用方续锚用）
+  return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx, ...(result ? { result } : {}), ...(typeof persistRet === 'number' ? { revision: persistRet } : {}) }
 }
 
 // ════════ 仪式档位摩擦升档（2026-09-18-ceremony-risk-pricing task-03 / D-008）════════
@@ -739,7 +745,7 @@ async function escalateCeremonyTierAtGate({ cwd, specBase, platformOpts, progres
  *
  * @returns {{stageCompleted:false,currentIdx,nextPendingIdx:number}|null}
  */
-export async function runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx = null }) {
+export async function runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx = null, onPersist = null }) {
   const projectName = resolveProjectName(progress.project, cwd)
   // ── 纯文档门收集模式（R16 减负批次，2026-09-24）──
   // 对撞 R15 实证「execute 收口连挡 4 次」：多门串行 fail-fast，每次 --done 只暴露一个门，
@@ -834,7 +840,7 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
         for (const err of planValidation.errors) console.error(`   - ${err}`)
         console.error(`\n   tasks.md/plan.md 不满足 execute 契约，请修复后重新完成此步骤。`)
         // 阻断 completed
-        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'plan-execute-contract' })
+        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'plan-execute-contract' }, undefined, onPersist)
       }
       if (planValidation.warnings.length > 0) {
         console.warn(`\n⚠️  Plan contract 警告（不阻断完成）：`)
@@ -983,7 +989,7 @@ export async function runStageCompletionGates({ stageName, cwd, changeName, plat
     docGateFailures.forEach((f, i) => console.error(`   ${i + 1}. ${f.label}`))
     console.error(`   （各门明细见上方对应 ❌/⚠️ 段落）`)
     const firstFail = docGateFailures[0]
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: firstFail.type, detail: firstFail.detail }, { reason_code: 'gate_failed', reason: `${stageName} 收口被 ${docGateFailures.length} 道纯文档门拦截`, missing: docGateFailures.map((f) => String(f.label || f.id || '文档门')) })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: firstFail.type, detail: firstFail.detail }, { reason_code: 'gate_failed', reason: `${stageName} 收口被 ${docGateFailures.length} 道纯文档门拦截`, missing: docGateFailures.map((f) => String(f.label || f.id || '文档门')) }, onPersist)
   }
 
   // ── 仪式档位摩擦升档检查点（task-03 / D-008，design 生命周期契约表「阶段门升档」行）──
@@ -1340,14 +1346,14 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
 
   // 阶段完成校验 gate 级联（runValidators → test 实测 → Plan→Execute → Stage Review）
   if (settledCount === total && total > 0) {
-    const _gateEarlyReturn = await runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx })
+    const _gateEarlyReturn = await runStageCompletionGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, ctx, onPersist })
     if (_gateEarlyReturn) return _gateEarlyReturn
     // ② B 交付边界阶段门（2026-12-14-delivery-boundary-review task-04 / FR-04 / D-007@v1、D-008@v2）——固定序：
     //    ① 原规范与审查门（上方 runStageCompletionGates，内含 validateDeliveryBoundarySync 纯同步结构校验）
     //    → ② B 异步对账/迁移（reconcileHandoffWithMaster / tryMigratePendingHandoff，本函数；不在持锁回调内 _persist）
     //    → ③ C 自动建包预留位（runMasterApplyOnCompletion：C 落地后由 C task-04 在此增量接入，B 不替 C 建包）
     //    → ④ 落盘 completed（调用方 completeStep）。失败沿用 rollbackCompletionAndReturn（不提交假完成）。
-    const _boundaryEarlyReturn = await runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx })
+    const _boundaryEarlyReturn = await runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, onPersist })
     if (_boundaryEarlyReturn) return _boundaryEarlyReturn
     // ③④ C 自动应用与 execute 收口（固定序：原规范/审查门 → B 校验迁移 → C 自动建包/增量应用 → execute 联验/轮次 → 落盘 completed）
     const _ownPathForGate = changeName ? join(specBase, 'changes', changeName, 'master-ownership.json') : null
@@ -1356,21 +1362,21 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
       if (_admChild.managed && !_admChild.allowed) {
         console.error(`\n❌ 子包阶段准入阻断（master-admission）：${(_admChild.reasons || []).join('；')}`)
         console.error(`   ${_admChild.next || '请先满足父子关系/冻结/依赖条件后重跑 --done'}`)
-        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-admission' }, { reason_code: 'admission_blocked', reason: `子包阶段准入阻断（master-admission）：${(_admChild.reasons || []).join('；')}`, missing: (_admChild.reasons || []).map(String) })
+        return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-admission' }, { reason_code: 'admission_blocked', reason: `子包阶段准入阻断（master-admission）：${(_admChild.reasons || []).join('；')}`, missing: (_admChild.reasons || []).map(String) }, onPersist)
       }
     }
     const _masterApplyRes = await runMasterApplyOnCompletion({ stageName, cwd, changeName, specBase, ctx })
     if (_masterApplyRes && _masterApplyRes.ok === false) {
       console.error(`\n❌ C 自动建包/增量应用阻断（${_masterApplyRes.errorCode || 'master-apply-failed'}）：${_masterApplyRes.message || ''}`)
       console.error('   完成门固定序要求 C 自动应用成功后才允许阶段完成；请按上方错误码处置后重跑 --done。')
-      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-apply-' + (_masterApplyRes.errorCode || 'failed') })
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-apply-' + (_masterApplyRes.errorCode || 'failed') }, undefined, onPersist)
     }
     const _masterAppliedNewRevision = Boolean(ctx && ctx.masterAppliedNewRevision) || Boolean(_masterApplyRes && _masterApplyRes.appliedNewRevision)
     if (_masterApplyRes && _masterApplyRes.appliedNewRevision) {
       console.log(`✅ C 自动应用：获批 pending r${_masterApplyRes.revision} 已发布 active（created=${(_masterApplyRes.created || []).length} reused=${(_masterApplyRes.reused || []).length}）`)
     }
     if (stageName === 'execute') {
-      const _execPost = await runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appliedNewRevision: _masterAppliedNewRevision, platformOpts, progress, pm, stageData, steps, currentIdx })
+      const _execPost = await runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appliedNewRevision: _masterAppliedNewRevision, platformOpts, progress, pm, stageData, steps, currentIdx, onPersist })
       if (_execPost) return _execPost
     }
   } else if (settledCount < total) {
@@ -1378,7 +1384,7 @@ async function completeStageGatesImpl({ stageName, cwd, changeName, platformOpts
   }
   } catch (e) {
     console.error(`\n❌ ${stageName} 阶段完成收尾异常（已 rollback 为 in-progress，请修复后重新 --done）：${e?.message || e}`)
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'internal-error' })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'internal-error' }, undefined, onPersist)
   }
 
   // execute worktree cleanup（completeStep / continueStep 完成分支统一调用，避免双清理）
@@ -1405,7 +1411,7 @@ const BOUNDARY_GATE_STAGES = ['brainstorm', 'plan', 'execute']
  * @param {object} p 参见 completeStageGates 同名参数；masterSubmitter/moduleUrl 仅供测试注入（生产走 loadMasterContract 默认装配）
  * @returns {Promise<object|null>} 阻断时返回 rollbackCompletionAndReturn 的「未完成」对象；放行返回 null
  */
-export async function runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, masterSubmitter = undefined, moduleUrl = undefined }) {
+export async function runBoundaryStageGate({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, masterSubmitter = undefined, moduleUrl = undefined, onPersist = null }) {
   if (!changeName || !BOUNDARY_GATE_STAGES.includes(stageName)) return null
   const changeDir = join(specBase, 'changes', changeName)
   if (!existsSync(join(changeDir, 'delivery-boundary.json'))) return null
@@ -1414,19 +1420,19 @@ export async function runBoundaryStageGate({ stageName, cwd, changeName, platfor
   try { ledger = db.readBoundaryLedger(changeDir) } catch (e) {
     console.error(`\n❌ 交付边界账本损坏（${e.code || e.message}）——阶段收口 fail-closed：`)
     console.error('   请从备份恢复 delivery-boundary.json 或人工核实后重试（账本为 CLI 独占写入，手改即阻断）。')
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-corrupted' })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-corrupted' }, undefined, onPersist)
   }
   let contract = null
   try { contract = await db.loadMasterContract({ masterSubmitter: masterSubmitter ?? null, moduleUrl }) } catch (e) {
     console.error(`\n❌ 子包 C 模块在场但不可用（${e.code || e.message}）——交付边界阶段门 fail-closed，不得静默降级：`)
     console.error('   修复 ./src/master-manifest.js（语法/依赖/三契约导出 submitApprovedPending / cancelPendingRevision / inspectMasterRevision）后重跑 --done。')
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-contract-broken' })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-contract-broken' }, undefined, onPersist)
   }
   const fail = async (detail, lines) => {
     console.error(`\n❌ 交付边界阶段门阻断（${detail}）：阶段不得收口——`)
     for (const l of lines) console.error('   ' + l)
     console.error('   出路：按上方错误码处置（重新专属确认 / 人工核实账本 / 修正提案）后重跑 --done；不得手改账本绕过。')
-    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-' + detail }, { reason_code: 'admission_blocked', reason: `交付边界阶段门阻断（${detail}）`, missing: lines.map(String) })
+    return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'delivery-boundary-' + detail }, { reason_code: 'admission_blocked', reason: `交付边界阶段门阻断（${detail}）`, missing: lines.map(String) }, onPersist)
   }
   const inject = { masterSubmitter: masterSubmitter ?? null, moduleUrl }
   // D-015@v1：阶段门同样前置状态一致性核验（问题类型 × 合法裁决 × 既有批准基线 × 复评冻结态）
@@ -1777,14 +1783,14 @@ export async function collectJointOnExecuteDone({ cwd, changeName, specBase: spe
 }
 
 /** execute 收尾内部：完整子包签发 deliveryRoundId；父包自动联合验收（失败统一回滚）。 */
-async function runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appliedNewRevision, platformOpts, progress, pm, stageData, steps, currentIdx }) {
+async function runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appliedNewRevision, platformOpts, progress, pm, stageData, steps, currentIdx, onPersist = null }) {
   const changeDir = join(specBase, 'changes', changeName)
   const ownPath = join(changeDir, 'master-ownership.json')
   if (existsSync(ownPath)) {
     let own
     try { own = JSON.parse(readFileSync(ownPath, 'utf8')) } catch (e) {
       console.error(`\n❌ 子包归属凭据损坏（${e.code || e.message}）：${ownPath}`)
-      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-ownership-corrupted' })
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-ownership-corrupted' }, undefined, onPersist)
     }
     try {
       const { issueChildDeliveryRound } = await import('../master-status.js')
@@ -1793,7 +1799,7 @@ async function runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appl
     } catch (e) {
       console.error(`\n❌ 子包交付轮次签发失败（${e.code || e.message}）：${e.message || e}`)
       console.error('   execute 完成不得带未签发 deliveryRoundId 推进；请修复后重跑 sillyspec run execute --done。')
-      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-issue-round' })
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-issue-round' }, undefined, onPersist)
     }
     return null
   }
@@ -1812,7 +1818,7 @@ async function runMasterExecuteCompletion({ cwd, changeName, specBase, ctx, appl
       console.error(`\n❌ 父包联合验收未通过（${joint.errorCode || 'joint_blocked'}）：${joint.message || ''}`)
       if (Array.isArray(joint.reasons) && joint.reasons.length > 0) console.error(`   原因：${joint.reasons.join('；')}`)
       console.error('   联合证据未落盘前阶段不得完成；请补齐子包交付/证据或重跑 execute --done。')
-      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-joint-' + (joint.errorCode || 'blocked') })
+      return await rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx, cwd, changeName, platformOpts, { type: 'gate_rollback', detail: 'master-joint-' + (joint.errorCode || 'blocked') }, undefined, onPersist)
     }
     console.log(`✅ 联合验收已落盘：joint-acceptance.json（父包 ${changeName} active r${joint.current?.revision}）`)
     return null

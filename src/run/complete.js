@@ -644,25 +644,47 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   const runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
   const stageData = progress.stages[stageName]
 
-  // ── 写回版本 CAS（2026-11-30-complete-write-cas）──
-  // 进入命令时锚定 changes.last_local_modified_ts；每次落盘前重读，锚变化 =（分钟级实测/评审
-  // 窗口内）并行会话已推进本变更 → 拒绝旧快照全量覆盖并 exit 1（现有防护只覆盖「同一步重复完成」）。
-  // 同命令内多次写以每次写后新锚续用；无锚（读库失败/缺行）退化为普通 _write。
+  // ── 写回修订号 CAS（2026-12-28-mm-t2-progress-cas T2：时间戳锚淘汰 D-011@v1）──
+  // 进入命令时用 readWithRevision 取修订号锚 _writeRevision（与读进度同一一致性快照语义）；
+  // 每次落盘走 _writeOptimistic（内部转调 _write 条件分支：同一事务内 WHERE revision = 预期），
+  // 锚变化 =（分钟级实测/评审窗口内）并行会话已推进本变更 → 拒绝旧快照全量覆盖并 exit 1。
+  // 同命令内每次合法写成功后锚 = 该次写返回的 revision（无条件写也返回值，见 :reseed 与 onPersist）。
+  // 既有测试桩（fakePm 仅有 _write/readChangeModifiedTs）走 typeof 缺省回退保留。
   const _casChange = changeName || progress.currentChange
-  let _writeTsAnchor = typeof pm.readChangeModifiedTs === 'function' ? pm.readChangeModifiedTs(cwd, _casChange) : null
+  let _writeRevision = null
+  if (typeof pm.readWithRevision === 'function' && _casChange) {
+    // 读失败 fail-closed 上抛（不得伪造版本继续，D-006@v1）
+    const _rr = pm.readWithRevision(cwd, _casChange)
+    if (_rr) _writeRevision = _rr.revision
+  }
+  // 同命令续锚：锚 = max(进入/上次成功写返回的 _writeRevision, 本 pm 实例最近一次自写观察到的
+  // 修订号)——同一命令内散落写点（updateChangeMeta/unregisterChange/_touchLocalModified 等）经
+  // 本实例落盘后不会自伤；别的进程/实例的写入不动镜像，外部推进仍被 CAS 拒绝。
+  const _currentAnchor = () => {
+    const own = typeof pm.getOwnRevision === 'function' ? pm.getOwnRevision(_casChange) : null
+    if (own != null && (_writeRevision == null || own > _writeRevision)) return own
+    return _writeRevision
+  }
   const _persist = () => {
     if (typeof pm._writeOptimistic === 'function') {
-      const r = pm._writeOptimistic(cwd, progress, changeName, _writeTsAnchor)
+      const r = pm._writeOptimistic(cwd, progress, changeName, _currentAnchor())
       if (!r.ok) {
-        console.error('❌ 写回冲突：本命令执行期间该变更已被并行会话推进（版本锚变化）——拒绝覆盖，未写入任何状态。')
-        console.error(`   当前锚 ${r.currentTs} ≠ 进入锚 ${_writeTsAnchor}。排查：sillyspec progress show${changeName ? ` --change ${changeName}` : ''}`)
+        if (r.reason === 'missing_row') {
+          console.error(`❌ 写回失败：变更${changeName ? ` ${changeName} ` : ''}在进度库中不存在（missing_row）——未写入任何状态。`)
+          console.error(`   排查：sillyspec progress show${changeName ? ` --change ${changeName}` : ''}`)
+          process.exit(1)
+        }
+        console.error('❌ 写回冲突：本命令执行期间该变更已被并行会话推进（修订号锚变化）——拒绝覆盖，未写入任何状态。')
+        console.error(`   expectedRevision=${r.expectedRevision} currentRevision=${r.currentRevision}（进入锚 ${_currentAnchor()}）。排查：sillyspec progress show${changeName ? ` --change ${changeName}` : ''}`)
         console.error('   若并行会话的推进正确，无需重跑；否则确认后 --reopen 退回对应步骤再重试。')
         process.exit(1)
       }
-      _writeTsAnchor = r.ts
+      // 成功续锚：同命令内后续写以本次返回的新修订号续用（不误拒自己的合法写）
+      _writeRevision = r.revision != null ? r.revision : _writeRevision
       return
     }
-    pm._write(cwd, progress, changeName)
+    const w = pm._write(cwd, progress, changeName)
+    if (w && w.ok && w.revision != null) _writeRevision = w.revision
   }
 
   // ── WAIT MARKER 硬校验 ──
@@ -819,10 +841,15 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
         const reseeded = await ensureStageSteps(progress, stageName, cwd, platformOpts?.specRoot || null)
         const reseedChange = changeName || progress.currentChange
         if (reseeded && reseedChange) {
-          pm._write(cwd, progress, reseedChange)
+          const _reseedW = pm._write(cwd, progress, reseedChange)
           progress = pm.read(cwd, reseedChange) || progress
-          // 2026-11-30-complete-write-cas：自愈写后锚续用（避免后续 _persist 误判自写为他人推进）
-          _writeTsAnchor = typeof pm.readChangeModifiedTs === 'function' ? pm.readChangeModifiedTs(cwd, reseedChange) : null
+          // 2026-12-28-mm-t2-progress-cas T2：同命令合法写后锚续用——锚 = 该次写返回的 revision
+          // （避免后续 _persist 把自己刚才的无条件写误判成他人推进；缺返回形态时 readWithRevision 重取）
+          if (_reseedW && _reseedW.ok && _reseedW.revision != null) _writeRevision = _reseedW.revision
+          else if (typeof pm.readWithRevision === 'function' && reseedChange) {
+            const _rr2 = pm.readWithRevision(cwd, reseedChange)
+            if (_rr2) _writeRevision = _rr2.revision
+          }
         }
         const freshSteps = progress?.stages?.[stageName]?.steps || []
         const freshPending = freshSteps.findIndex(s => s.status === 'pending' || s.status === 'in-progress')
@@ -1348,10 +1375,10 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
     } catch (e) {
       console.warn('⚠️ 阶段完成 ctx 构造失败，降级单仓 gate（' + (e && e.message ? e.message : e) + '）')
     }
-    // 2026-11-30-knowledge-write-atomic：gates 前吸收本命令此前各步自身的合法写（handler/回填等）；
-    // 长门 CAS 只覆盖 gates 窗口内的外部推进（gates 内部写经 onPersist 续锚）。
-    if (typeof pm.readChangeModifiedTs === 'function') _writeTsAnchor = pm.readChangeModifiedTs(cwd, changeName)
-    // 2026-11-30-knowledge-write-atomic：gates 内部的合法写走同一乐观锚（防长门 CAS 自伤）
+    // 2026-12-28-mm-t2-progress-cas T2：删除门前盲刷版本锚（只刷版本不刷 progress 的缺陷源——
+    // 会「吸收」并行会话在门禁前已提交的写入后用旧快照覆盖）。锚只由本命令每次合法写成功后
+    // 续用（_persist / reseed 返回 revision），门禁窗口内的外部推进因此会被 CAS 拒绝。
+    // 2026-11-30-knowledge-write-atomic：gates 内部的合法写走同一锚（onPersist: () => _persist()）
     const _gateCtx = _masterAppliedNewRevision ? { ...(_completeCtx || {}), masterAppliedNewRevision: true } : _completeCtx
     const _stageGatesResult = await completeStageGates({ stageName, cwd, changeName, platformOpts, specBase, progress, pm, stageData, steps, currentIdx, outputText, ctx: _gateCtx, onPersist: () => _persist() })
     // task-04 / A5：gate 失败（stageCompleted===false）设进程退出码 1，对齐 quick 审计 blocked→exit 1 惯例。

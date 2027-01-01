@@ -51,6 +51,22 @@ const PRE_IMPORT_BAK_RE = /^sillyspec\.db\.pre-import-.*\.bak$/;
  */
 
 /**
+ * 修订号 CAS 条件未命中哨兵（2026-12-28-mm-t2-progress-cas T2 / D-004@v1）：
+ * writeWithRevision / _writeImpl 条件分支里 `UPDATE ... WHERE revision = ?` 命中 0 行时抛出，
+ * 令 runTransaction 整笔 ROLLBACK（子表 stages/steps/approvals/batch 一行不写）；外层捕获后
+ * 转成冲突结果对象（ok:false / reason:'revision_conflict' / expectedRevision / currentRevision），
+ * 不向调用方抛错。「缺行」不走哨兵（入口先判定，返回 reason:'missing_row'）。
+ */
+class CasRevisionConflictError extends Error {
+  constructor(expectedRevision) {
+    super(`revision_conflict（expected ${expectedRevision}）`);
+    this.name = 'CasRevisionConflictError';
+    this.code = 'CAS_REVISION_CONFLICT';
+    this.expectedRevision = expectedRevision;
+  }
+}
+
+/**
  * 平台指针不可达错误。pointer 存在但失效时抛出，阻止静默回退到本地孤儿 db。
  * 逃生口：显式 --spec-dir 绕过 pointer 校验。
  */
@@ -434,6 +450,23 @@ export class ProgressManager {
     this._changeRegistry = new ChangeRegistry(this);
     this._stepStore = new StepStore(this);
     this._stageMachine = new StageMachine(this);
+    // 2026-12-28-mm-t2-progress-cas T2：本实例自写修订号镜像（同命令续锚用，见 _noteOwnRevision）
+    this._ownRevisions = new Map();
+  }
+
+  /**
+   * 记录本实例自己写入后观察到的修订号（2026-12-28-mm-t2-progress-cas T2 同命令续锚规则）：
+   * 同一命令内散落写点（updateChangeMeta / unregisterChange / _touchLocalModified 等直接 SQL
+   * 写）经本实例落盘后记下新 revision，completeStep 的 CAS 锚据此续用；别的进程/别的 pm
+   * 实例的写入不会更新本镜像——外部推进仍会被 CAS 拒绝察觉。
+   */
+  _noteOwnRevision(changeName, revision) {
+    if (changeName && Number.isFinite(revision)) this._ownRevisions.set(changeName, revision);
+  }
+
+  /** 读本实例最近一次自写后观察到的修订号（无记录 → null） */
+  getOwnRevision(changeName) {
+    return this._ownRevisions && this._ownRevisions.has(changeName) ? this._ownRevisions.get(changeName) : null;
   }
 
   // ── 路径工具 ──
@@ -545,10 +578,13 @@ export class ProgressManager {
     const db = this._ensureDB(cwd);
     const sqlDb = db.getDb();
 
-    // 1. 从 changes 表获取基本信息
-    const changeRow = sqlDb.prepare('SELECT id, name, current_stage, no_worktree, last_active FROM changes WHERE name = ?').get(changeName);
+    // 2026-12-28-mm-t2-progress-cas T2（D-004@v1）：整段读包进读事务——6 段 SELECT 共享同一
+    // 一致性快照（此前无事务包裹，并发写窗口内可读到撕裂快照），并在同快照内取 changes.revision。
+    return db.transaction(() => {
+    // 1. 从 changes 表获取基本信息（含变更级修订号 revision——CAS 版本锚，独立于 stages.revision）
+    const changeRow = sqlDb.prepare('SELECT id, name, current_stage, no_worktree, last_active, revision FROM changes WHERE name = ?').get(changeName);
     if (changeRow === undefined) return null;
-    const { id: changeId, name: cName, current_stage: currentStage, no_worktree: noWorktree, last_active: lastActive } = changeRow;
+    const { id: changeId, name: cName, current_stage: currentStage, no_worktree: noWorktree, last_active: lastActive, revision: changeRevision } = changeRow;
 
     // 2. 从 stages 表获取所有阶段（含 revision 列）
     const stageRows = sqlDb.prepare(`SELECT id, stage, status, started_at, completed_at, revision, reopened_from_step, reopened_at, stale_reason, reopen_head FROM stages WHERE change_id = ? AND (authority = 'cli' OR authority IS NULL) ORDER BY id`).all(changeId);
@@ -650,6 +686,8 @@ export class ProgressManager {
       currentChange: cName,
       currentStage: currentStage || '',
       lastActive: lastActive || null,
+      // 变更级修订号（与上方 stages/steps/approvals 同一读事务快照；向后兼容：既有调用方忽略未知字段）
+      revision: Number.isFinite(changeRevision) ? changeRevision : 0,
       stages,
     };
 
@@ -660,6 +698,24 @@ export class ProgressManager {
     if (batchProgress) result.batchProgress = batchProgress;
 
     return result;
+    });
+  }
+
+  /**
+   * 读进度数据 + 修订号（同一一致性快照）——CAS 调用的入口读。
+   * 三态可区分（D-006@v1）：
+   *   - 缺行（变更不存在）→ null
+   *   - DB 读失败（异常）→ 抛错（fail-closed，调用方不得伪造版本 0 继续）
+   *   - 无版本存量（旧库迁移后 revision=0）→ { progress, revision: 0 }
+   * @param {string} cwd
+   * @param {string} changeName
+   * @returns {{ progress: object, revision: number } | null}
+   */
+  readWithRevision(cwd, changeName) {
+    if (!changeName) return null;
+    const progress = this.read(cwd, changeName);
+    if (!progress) return null;
+    return { progress, revision: Number.isFinite(progress.revision) ? progress.revision : 0 };
   }
 
   /**
@@ -941,7 +997,8 @@ export class ProgressManager {
         sqlDb.prepare(
           `UPDATE changes SET
              current_stage = ?, status = ?, last_active = ?,
-             last_synced_platform_ts = ?, last_local_modified_ts = ?
+             last_synced_platform_ts = ?, last_local_modified_ts = ?,
+             revision = COALESCE(revision, 0) + 1
            WHERE name = ?`
         ).run(
           ch && ch.current_stage != null ? ch.current_stage : '',
@@ -1019,6 +1076,8 @@ export class ProgressManager {
       // 事务失败自动回滚（DB 未变），.bak 保留可恢复；fail-loud 中文
       throw new Error(`import 失败，本地进度库已回滚（snapshot: ${bakPath}）：${e.message}`);
     }
+    // 同命令续锚：import 无条件推进修订号后记下本实例写后值（失败不影响 import 结果）
+    try { this._noteOwnRevision(cn, this._readRevisionOrNull(this._ensureDB(cwd).getDb(), cn)); } catch { /* 镜像失败不阻断 */ }
 
     return { ok: true, imported: cn, reason: undefined, bakPath };
   }
@@ -1075,7 +1134,12 @@ export class ProgressManager {
     if (!changeName) return;
     const db = this._ensureDB(cwd);
     const stamp = ts || new Date().toISOString();
-    db.getDb().prepare('UPDATE changes SET last_local_modified_ts = ? WHERE name = ?').run(stamp, changeName);
+    // 2026-12-28-mm-t2-progress-cas T2：标记本地脏度同时推进变更级修订号（同事务内原子——
+    // 调用方均在各自事务内调本方法），使在途 CAS 察觉该写。
+    db.getDb().prepare('UPDATE changes SET last_local_modified_ts = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?').run(stamp, changeName);
+    // 同命令续锚：记下本实例写后修订号（读回同一连接未提交态）
+    const revRow = db.getDb().prepare('SELECT COALESCE(revision, 0) AS revision FROM changes WHERE name = ?').get(changeName);
+    if (revRow) this._noteOwnRevision(changeName, Number(revRow.revision));
   }
 
   /**
@@ -1113,8 +1177,68 @@ export class ProgressManager {
     } catch { /* best-effort：快照失败只损失恢复源新鲜度，不影响写入主流程 */ }
   }
 
-  _write(cwd, data, changeName = null) {
-    return timedSync('state-write', () => this._writeImpl(cwd, data, changeName))
+  _write(cwd, data, changeName = null, opts = undefined) {
+    return timedSync('state-write', () => this._writeImpl(cwd, data, changeName, opts))
+  }
+
+  /**
+   * 中央 CAS 写门（2026-12-28-mm-t2-progress-cas T2 / D-004@v1 / D-008@v1）：
+   * 同一短事务内「按预期修订号条件更新 changes.revision + 调 mutateFn 写子表」——
+   * 未命中整笔 ROLLBACK，子表（stages/steps/approvals/batch）一行不写。
+   *
+   *   writeWithRevision(cwd, changeName, expectedRevision, mutateFn)
+   *     -> { ok: true, revision: number }                         // 本次事务确认的新修订号
+   *      | { ok: false, reason: 'revision_conflict', expectedRevision, currentRevision }
+   *      | { ok: false, reason: 'missing_row' }
+   *
+   * - 条件更新：`UPDATE changes SET revision = COALESCE(revision, 0) + 1, last_active = ?
+   *   WHERE name = ? AND COALESCE(revision, 0) = ?`（COALESCE 兜底历史 NULL 行，D-006 口径按 0 计）。
+   * - 缺行 → `missing_row`（新建走 changes.name 唯一约束判冲突，D-006）；读失败/异常 → 上抛 fail-closed。
+   * - mutateFn(sqlDb, changeId)：同步 SQL 写子表（事务内只准同步 SQL——长测试/评审/网络/备份在事务外，D-007）。
+   * - expectedRevision 传 null（无锚）时按无条件推进（同 _write 无条件分支）。
+   */
+  writeWithRevision(cwd, changeName, expectedRevision, mutateFn) {
+    if (!changeName) return { ok: false, reason: 'missing_row' };
+    const expected = expectedRevision == null ? null : Number(expectedRevision);
+    const db = this._ensureDB(cwd);
+    const sqlDb = db.getDb();
+    try {
+      return db.transaction(() => {
+        // 1. 缺行判定（先于条件更新：缺行 ≠ 版本冲突）
+        const row = sqlDb.prepare('SELECT id FROM changes WHERE name = ?').get(changeName);
+        if (row === undefined) return { ok: false, reason: 'missing_row' };
+        // 2. 条件/无条件推进修订号（同一 UPDATE 完成 CAS 比较与写入）
+        const now = new Date().toISOString();
+        const info = expected == null
+          ? sqlDb.prepare('UPDATE changes SET revision = COALESCE(revision, 0) + 1, last_active = ? WHERE name = ?')
+            .run(now, changeName)
+          : sqlDb.prepare('UPDATE changes SET revision = COALESCE(revision, 0) + 1, last_active = ? WHERE name = ? AND COALESCE(revision, 0) = ?')
+            .run(now, changeName, expected);
+        // 3. 未命中 → 抛哨兵令整笔 ROLLBACK（子表零写入）
+        if (info.changes === 0) throw new CasRevisionConflictError(expected);
+        // 4. 命中后才调 mutateFn 写子表（同步 SQL；抛错同样整笔回滚）
+        if (typeof mutateFn === 'function') mutateFn(sqlDb, row.id);
+        // 5. 返回本事务确认的新修订号（同事务内读回，不被外部掺入）
+        const after = sqlDb.prepare('SELECT COALESCE(revision, 0) AS revision FROM changes WHERE name = ?').get(changeName);
+        this._noteOwnRevision(changeName, Number(after.revision));
+        return { ok: true, revision: Number(after.revision) };
+      });
+    } catch (e) {
+      if (e && e.code === 'CAS_REVISION_CONFLICT') {
+        return { ok: false, reason: 'revision_conflict', expectedRevision: expected, currentRevision: this._readRevisionOrNull(sqlDb, changeName) };
+      }
+      throw e; // 读/写失败 fail-closed：不伪造版本继续（D-006）
+    }
+  }
+
+  /** 读变更当前修订号（读失败/缺行 → null，仅供冲突证据回填用） */
+  _readRevisionOrNull(sqlDb, changeName) {
+    try {
+      const row = sqlDb.prepare('SELECT COALESCE(revision, 0) AS revision FROM changes WHERE name = ?').get(changeName);
+      return row === undefined ? null : Number(row.revision);
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -1131,27 +1255,38 @@ export class ProgressManager {
   }
 
   /**
-   * 乐观写（2026-11-30-complete-write-cas）：expectedTs = 调用方读库时的 last_local_modified_ts
-   * （null=无锚，退化为普通 _write）。落盘前重读版本锚——已被他方推进（值变化）→ 不写并返回
-   * { ok:false, currentTs }；否则 _write 并返回写后新锚，供同命令后续写续用。全量 UPSERT 回滚
-   * 并行进度的窗口由此以「拒绝覆盖」收口（CAS 语义：宁失败不静默吞并行进度）。
+   * 乐观写——CAS 兼容包装（2026-12-28-mm-t2-progress-cas T2 / D-011@v1 淘汰「时间戳当锚」）：
+   * 转调 _write 的条件分支（`{ expectedRevision }`），不再在事务外重读 last_local_modified_ts
+   * 比较（那留出「比较通过后、事务开始前」被并行写入的窗口）。
+   *   - expectedRevision == null（无锚）→ 无条件写（同 _write 无条件分支）
+   *   - 命中   → { ok:true, revision, ts }（ts = 写后 last_local_modified_ts，兼容旧调用方字段）
+   *   - 未命中 → 同一冲突对象 { ok:false, reason, expectedRevision, currentRevision }（不抛错）
    */
-  _writeOptimistic(cwd, data, changeName, expectedTs) {
+  _writeOptimistic(cwd, data, changeName, expectedRevision) {
     const cn = changeName || data.currentChange
-    const currentTs = this.readChangeModifiedTs(cwd, cn)
-    if (expectedTs != null && currentTs != null && String(currentTs) !== String(expectedTs)) {
-      return { ok: false, currentTs }
+    const opts = expectedRevision == null ? undefined : { expectedRevision: Number(expectedRevision) }
+    const r = this._write(cwd, data, cn, opts)
+    if (!r || !r.ok) {
+      return {
+        ok: false,
+        reason: (r && r.reason) || 'revision_conflict',
+        expectedRevision: (r && r.expectedRevision) !== undefined ? r.expectedRevision : (expectedRevision == null ? null : Number(expectedRevision)),
+        currentRevision: (r && r.currentRevision) !== undefined ? r.currentRevision : null,
+      }
     }
-    this._write(cwd, data, cn)
-    return { ok: true, ts: this.readChangeModifiedTs(cwd, cn) }
+    return { ok: true, revision: r.revision, ts: this.readChangeModifiedTs(cwd, cn) }
   }
 
-  _writeImpl(cwd, data, changeName = null) {
+  _writeImpl(cwd, data, changeName = null, opts = undefined) {
     const cn = changeName || data.currentChange;
     if (!cn) {
       console.warn('⚠️  _write: 无变更名，跳过写入');
-      return;
+      return { ok: false, reason: 'missing_row' };
     }
+    // 2026-12-28-mm-t2-progress-cas T2（D-004@v1）：条件分支——opts.expectedRevision 给出时
+    // 在同一事务内按预期修订号条件更新；未命中整笔 ROLLBACK 并返回冲突对象（不抛错）。
+    // 无 opts → 无条件 revision = COALESCE(revision, 0) + 1（既有全部 _write 调用自动推进修订号）。
+    const expectedRevision = opts && opts.expectedRevision != null ? Number(opts.expectedRevision) : null;
 
     // 坑 platform-sync-progress-rollback-and-db-corruption 坑2②（2026-09-08 实证）：并发写
     // 把主库打成 0 字节时 .bak 全空——fail-loud 有其设计正当性但无恢复出路，只能删库重放。
@@ -1161,19 +1296,32 @@ export class ProgressManager {
     this._maybeSnapshotBak(cwd);
 
     const db = this._ensureDB(cwd);
-    db.transaction(() => {
+    try {
+      return db.transaction(() => {
       const sqlDb = db.getDb();
-      // 1. 更新 changes 表（last_local_modified_ts 脏度：D-013 / task-04）
+      // 1. 更新 changes 表（last_local_modified_ts 脏度：D-013 / task-04；修订号同句推进）
       const now = new Date().toISOString();
       const noWorktree = data.noWorktree ? 1 : 0;
-      sqlDb.prepare(
-        'UPDATE changes SET current_stage = ?, last_active = ?, no_worktree = ?, last_local_modified_ts = ? WHERE name = ?'
-      ).run(data.currentStage || '', now, noWorktree, now, cn);
+      if (expectedRevision != null) {
+        // 1a. 缺行判定（缺行 ≠ 版本冲突）→ missing_row，子表一行不写
+        const exists = sqlDb.prepare('SELECT id FROM changes WHERE name = ?').get(cn);
+        if (exists === undefined) return { ok: false, reason: 'missing_row' };
+        const cond = sqlDb.prepare(
+          'UPDATE changes SET current_stage = ?, last_active = ?, no_worktree = ?, last_local_modified_ts = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ? AND COALESCE(revision, 0) = ?'
+        ).run(data.currentStage || '', now, noWorktree, now, cn, expectedRevision);
+        // 条件未命中 → 抛哨兵令整笔 ROLLBACK（不写子表），外层捕获转冲突对象
+        if (cond.changes === 0) throw new CasRevisionConflictError(expectedRevision);
+      } else {
+        sqlDb.prepare(
+          'UPDATE changes SET current_stage = ?, last_active = ?, no_worktree = ?, last_local_modified_ts = ?, revision = COALESCE(revision, 0) + 1 WHERE name = ?'
+        ).run(data.currentStage || '', now, noWorktree, now, cn);
+      }
 
-      // 2. 获取 change_id
-      const changeRow = sqlDb.prepare('SELECT id FROM changes WHERE name = ?').get(cn);
-      if (changeRow === undefined) return;
+      // 2. 获取 change_id 与写后修订号（成功分支都返回 { ok:true, revision }）
+      const changeRow = sqlDb.prepare('SELECT id, COALESCE(revision, 0) AS revision FROM changes WHERE name = ?').get(cn);
+      if (changeRow === undefined) return { ok: false, reason: 'missing_row' };
       const changeId = changeRow.id;
+      const newRevision = Number(changeRow.revision);
 
       // 3. 遍历 stages，UPSERT stages 表和 steps 表
       if (data.stages && typeof data.stages === 'object') {
@@ -1244,7 +1392,15 @@ export class ProgressManager {
              skipped = excluded.skipped`
         ).run(changeId, data.batchProgress.total || 0, data.batchProgress.completed || 0, data.batchProgress.failed || 0, data.batchProgress.skipped || 0);
       }
-    });
+      this._noteOwnRevision(cn, newRevision);
+      return { ok: true, revision: newRevision };
+      });
+    } catch (e) {
+      if (e && e.code === 'CAS_REVISION_CONFLICT') {
+        return { ok: false, reason: 'revision_conflict', expectedRevision, currentRevision: this._readRevisionOrNull(db.getDb(), cn) };
+      }
+      throw e;
+    }
   }
 
   // ── 变更管理 ──
