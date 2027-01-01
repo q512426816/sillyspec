@@ -2709,3 +2709,40 @@ test('C-E30 零子包父包（single-change-with-triage）联验：children: [] 
     } finally { rmSync(specBase, { recursive: true, force: true }) }
   }
 })
+
+test('2027-01-01-master-child-delivered-gaps：非受管归档保留有效 execute QA 留档副本 / 无效登记预植件被清除', async () => {
+  function stubPm() { return { unregistered: [], unregisterChange(cwd, name) { this.unregistered.push(name) }, archiveStepNamesForArchive() { return null } } }
+  const specBase = tmpSpec()
+  try {
+    // (a) 有效 pass 登记：原字节复制到归档目录（覆盖预植伪造件）
+    const dirA = '2026-12-15-plain-full-qa'
+    const changeDirA = join(specBase, 'changes', dirA)
+    mkdirSync(changeDirA, { recursive: true })
+    writeFileSync(join(changeDirA, 'design.md'), '# design A\n')
+    writeFileSync(join(changeDirA, 'execute-qa-review.json'), JSON.stringify({ specVerdict: 'pass', qualityVerdict: 'pass', forged: true }) + '\n')
+    const runId = 'review-2026-12-15-010101'
+    const rDir = join(specBase, '.runtime', 'stage-reviews', `execute-${runId}`)
+    mkdirSync(rDir, { recursive: true })
+    const review = {
+      schemaVersion: 1, reviewType: 'acceptance', specVerdict: 'pass', qualityVerdict: 'pass',
+      reviewedFiles: [`changes/${dirA}/design.md`], docHash: '0'.repeat(64), reviewerNotes: 'fixture',
+    }
+    const reviewText = JSON.stringify(review, null, 2) + '\n'
+    writeFileSync(join(rDir, 'review.json'), reviewText)
+    mkdirSync(join(specBase, '.runtime', 'state'), { recursive: true })
+    writeFileSync(runtimeStatePath(join(specBase, '.runtime'), `current-stage-review-run-id-execute-${dirA}`), runId + '\n')
+    const rA = await verifyAndExecuteProtectedArchive({ pm: stubPm(), cwd: specBase, specBase, changeName: dirA, srcDir: changeDirA, destDir: join(specBase, 'changes', 'archive', dirA) })
+    assert.equal(rA.protected, false)
+    assert.equal(rA.moved, true)
+    assert.equal(readFileSync(join(specBase, 'changes', 'archive', dirA, 'execute-qa-review.json'), 'utf8'), reviewText, '归档副本须为 runtime 评审原字节')
+    // (b) 无有效 QA 登记：预植副本不得随包留存，目录无 execute-qa-review.json
+    const dirB = '2026-12-15-plain-no-qa'
+    const changeDirB = join(specBase, 'changes', dirB)
+    mkdirSync(changeDirB, { recursive: true })
+    writeFileSync(join(changeDirB, 'design.md'), '# design B\n')
+    writeFileSync(join(changeDirB, 'execute-qa-review.json'), JSON.stringify({ specVerdict: 'pass', qualityVerdict: 'pass', forged: true }) + '\n')
+    const rB = await verifyAndExecuteProtectedArchive({ pm: stubPm(), cwd: specBase, specBase, changeName: dirB, srcDir: changeDirB, destDir: join(specBase, 'changes', 'archive', dirB) })
+    assert.equal(rB.moved, true)
+    assert.equal(existsSync(join(specBase, 'changes', 'archive', dirB, 'execute-qa-review.json')), false, '无有效 QA 登记不得产出/留存留档副本')
+  } finally { rmSync(specBase, { recursive: true, force: true }) }
+})

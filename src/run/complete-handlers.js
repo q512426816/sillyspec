@@ -1337,6 +1337,20 @@ export async function verifyAndExecuteProtectedArchive({ pm, cwd, specBase, chan
   if (rel.code === 'not_managed') {
     // 非受管普通单变更：零加锁快路径
     if (selfHeal) { finalizeBeforeUnregister(); doUnregister(); return { protected: false, moved: false, healed: true } }
+    // 2027-01-01-master-child-delivered-gaps：跨仓子包在子仓无 ownership 走本分支归档——与受管子包分支同源同规则，
+    // execute QA 当前登记有效且 pass 时把评审原字节留档进变更目录随包移动（无登记/登记无效/未 pass 零行为变化）。
+    try {
+      const curQa = resolveCurrentExecuteQa(specBase, changeName)
+      const qaCopy = preservedQaPathFor(srcDir)
+      if (curQa.state === 'ok' && curQa.qa && curQa.qa.pass && curQa.qa.path && existsSync(curQa.qa.path)) {
+        writeFileSync(qaCopy, readFileSync(curQa.qa.path))
+      } else if (existsSync(qaCopy)) {
+        // 无有效 pass 登记时移除预植副本（与受管子包分支同规则：伪造副本不得随包留存蒙混 delivered）
+        unlinkSync(qaCopy)
+      }
+    } catch (e) {
+      throw new ArchiveGuardError(['execute_qa_preserve_failed'], `execute QA 留档副本写入失败：${e && e.message ? e.message : e}`)
+    }
     mkdirSync(dirname(destDir), { recursive: true })
     try { renameSyncRetry(srcDir, destDir) } catch (e) {
       throw new ArchiveGuardError(['archive_move_failed'], `移动变更目录时出错（${e.message}）`)

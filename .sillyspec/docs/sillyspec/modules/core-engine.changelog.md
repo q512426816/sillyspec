@@ -198,3 +198,4 @@
 | 2027-01-01 | 2027-01-01-closeout-evidence-receipt-gaps | 补齐收口证据通道与回执验收信息；动机与背景：验证型任务无文件交付被哨兵以零证据拒收；task tic… |
 - 2026-12-28-mm-t2-progress-cas | db.js changes 表加 revision INTEGER NOT NULL DEFAULT 0 列 + DB_SCHEMA_VERSION 9→10 + _migrateAddColumn 幂等迁移（存量行回填 0 = 无版本按 0 参与 CAS；加列四处：DDL/迁移/read SELECT/_writeImpl 映射）；写入口/读侧 API 见 progress 卡。
 - 2026-12-28-mm-t3-worktree-evidence | (见该变更 quicklog/归档)
+| 2027-01-01 | 2027-01-01-master-child-delivered-gaps | MASTER 子包交付判定缺口修复：修 archive-manifest 锚比对误判与跨仓子包归档 … |

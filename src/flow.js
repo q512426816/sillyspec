@@ -6700,6 +6700,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
   }
 
   // ⑤ archive：归档经 runArchiveChain（thin 轻量工件面跳过 plan.md 硬校验；thick 不跳）
+  let _archiveManifestDir = null
   if (st.substeps?.archive === 'done') { skip('archive') } else {
     // 已确认评审证据（七次复核返修）：守卫确认的快照 raw 以内存传递给归档链——close-receipt
     // 落盘即证据冻结点，搬迁后 runArchiveChain 以此终裁归档 review.json（迟到覆盖隔离不采信）。
@@ -7040,23 +7041,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     })
     // 归档后 changeDir 已搬走——后续子步标记随归档目录走（flow-state 随变更包留存审计）
     markDir = destDir
-    // 2026-12-30 D-021@v1（P0-1）防手改锚：CLI 归档时签发 archive-manifest.json（子步终态 +
-    // risk_recheck.status + flow-state sha256）。父包 delivered 判定校验现值与锚一致：手工 sed 翻转
-    // substeps/risk 字段会因 sha 不一致判未交付（ctl-master L829 实证形态）。签发失败仅告警（父包
-    // 走 legacy 口径），不阻断归档。
-    try {
-      const _mfsText = readFileSync(join(destDir, FLOW_STATE_FILE), 'utf8')
-      const _mst = readFlowState(destDir) || {}
-      const manifest = {
-        version: 1, change, archived_at: new Date().toISOString(),
-        escalated_from_micro: _mst.escalated_from_micro || null,
-        risk_recheck_status: (_mst.risk_recheck && _mst.risk_recheck.status) || null,
-        substeps: _mst.substeps || {},
-        flow_state_sha256: sha256Text(_mfsText),
-      }
-      writeFileSync(join(destDir, 'archive-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
-      console.log('🔒 归档防手改锚已签发：archive-manifest.json（flow-state sha256 + 子步终态 + risk_recheck 终态）')
-    } catch (e) { console.warn(`⚠️ archive-manifest.json 签发失败（父包按 legacy 口径判定）：${e?.message || e}`) }
+    _archiveManifestDir = destDir
     // 2026-12-25-thin-managed-skip-apply（FR-01/FR-02）：--skip-apply 显式跳过 apply 留痕归档——
     // 归档链完成后把当轮终态冻结（roundState=cancelled）：子包关闭但本轮未经正式交付，cancelled
     // 被联验轮检查跳过（master-branch-ops.js:564 口径），不毒化父包联验/合并门。**必须在归档链之后**
@@ -7103,6 +7088,25 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
       }
     } catch { /* 读回失败不阻断 */ }
     mark('events')
+  }
+
+  // 2026-12-30 D-021@v1（P0-1）防手改锚 / 2027-01-01-master-child-delivered-gaps：archive-manifest.json 须在
+  // archive 与 events 子步终态落盘之后签发，substeps 才完整（旧形态锚缺 archive/events 由 master-status 兼容）。
+  // 签发失败仅告警（父包按 legacy 口径判定），不阻断归档。
+  if (_archiveManifestDir) {
+    try {
+      const _mfsText = readFileSync(join(_archiveManifestDir, FLOW_STATE_FILE), 'utf8')
+      const _mst = readFlowState(_archiveManifestDir) || {}
+      const manifest = {
+        version: 1, change, archived_at: new Date().toISOString(),
+        escalated_from_micro: _mst.escalated_from_micro || null,
+        risk_recheck_status: (_mst.risk_recheck && _mst.risk_recheck.status) || null,
+        substeps: _mst.substeps || {},
+        flow_state_sha256: sha256Text(_mfsText),
+      }
+      writeFileSync(join(_archiveManifestDir, 'archive-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
+      console.log('🔒 归档防手改锚已签发：archive-manifest.json（flow-state sha256 + 子步终态 + risk_recheck 终态）')
+    } catch (e) { console.warn(`⚠️ archive-manifest.json 签发失败（父包按 legacy 口径判定）：${e?.message || e}`) }
   }
 
   // ── 切片四收口面：路由信号醒目打印 + 遥测四列记一笔（advisory 定案——只记录不判罚）──

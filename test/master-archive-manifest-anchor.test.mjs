@@ -67,12 +67,12 @@ function writeArchivedChild(specBase, childDir, { riskStatus, escalated }) {
   return { dir, fsText }
 }
 
-function writeManifest(dir, fsText, { riskStatus, escalated }) {
+function writeManifest(dir, fsText, { riskStatus, escalated, substeps }) {
   writeFileSync(join(dir, 'archive-manifest.json'), JSON.stringify({
     version: 1, change: childName(dir), archived_at: '2026-12-30T00:00:00Z',
     escalated_from_micro: escalated ? '2026-12-30T00:00:00Z' : null,
     risk_recheck_status: riskStatus,
-    substeps: Object.fromEntries(SUBSTEPS_KEYS.map((k) => [k, 'done'])),
+    substeps: substeps || Object.fromEntries(SUBSTEPS_KEYS.map((k) => [k, 'done'])),
     flow_state_sha256: sha256(fsText),
   }, null, 2))
 }
@@ -153,5 +153,37 @@ test('D-021@v1 形态 D：legacy 归档无 manifest → 既有口径（不追加
     writeArchivedChild(repo.specBase, childDir, { riskStatus: 'done', escalated: false })
     const c = await deliveredOf(repo, childDir)
     assert.equal(c.delivered, true, `legacy 无 manifest 保持既有口径：${JSON.stringify(c.blockers)}`)
+  } finally { rmSync(repo.cwd, { recursive: true, force: true }) }
+})
+
+test('2027-01-01-master-child-delivered-gaps：旧锚缺 archive/events 后置键 → delivered=true（T1 形态不误伤）', async () => {
+  const repo = initRepo('old-anchor')
+  const childDir = '2026-12-30-child-old-anchor'
+  try {
+    writeParent(repo, childDir)
+    writeOwnership(repo.specBase, childDir, { roundState: 'delivered', roundId: 'r1-9783a9a1' })
+    const { dir, fsText } = writeArchivedChild(repo.specBase, childDir, { riskStatus: 'done', escalated: false })
+    // 旧版签发时点：archive/events 尚未落盘，manifest substeps 仅含前 8 个键
+    const preArchive = Object.fromEntries(SUBSTEPS_KEYS.filter((k) => k !== 'archive' && k !== 'events').map((k) => [k, 'done']))
+    writeManifest(dir, fsText, { riskStatus: 'done', escalated: false, substeps: preArchive })
+    const c = await deliveredOf(repo, childDir)
+    assert.equal(c.delivered, true, `旧锚缺 archive/events 不得误判锚不一致：${JSON.stringify(c.blockers)}`)
+    assert.ok(!c.blockers.some((b) => /签发锚不一致/.test(String(b))), `不应出现锚不一致 blocker：${JSON.stringify(c.blockers)}`)
+  } finally { rmSync(repo.cwd, { recursive: true, force: true }) }
+})
+
+test('2027-01-01-master-child-delivered-gaps：手改 review 子步（锚与现值不一致）→ 仍阻断（防手改不放松）', async () => {
+  const repo = initRepo('review-tamper')
+  const childDir = '2026-12-30-child-review-tamper'
+  try {
+    writeParent(repo, childDir)
+    writeOwnership(repo.specBase, childDir, { roundState: 'delivered', roundId: 'r1-9783a9a1' })
+    const { dir, fsText } = writeArchivedChild(repo.specBase, childDir, { riskStatus: 'done', escalated: false })
+    // anchor 签发时 review 为 fail；现值 flow-state 被 sed 改成 review: done
+    const anchored = Object.fromEntries(SUBSTEPS_KEYS.map((k) => [k, k === 'review' ? 'fail' : 'done']))
+    writeManifest(dir, fsText, { riskStatus: 'done', escalated: false, substeps: anchored })
+    const c = await deliveredOf(repo, childDir)
+    assert.equal(c.delivered, false, `手改 review 不得翻转交付判定：${JSON.stringify(c.blockers)}`)
+    assert.ok(c.blockers.some((b) => /签发锚不一致/.test(String(b))), `blocker 含锚不一致：${JSON.stringify(c.blockers)}`)
   } finally { rmSync(repo.cwd, { recursive: true, force: true }) }
 })

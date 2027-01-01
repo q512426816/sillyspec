@@ -405,6 +405,8 @@ function reviewPasses(review) {
 const FLOW_CORE_SUBSTEPS = ['artifacts', 'contract', 'acceptance', 'ledger', 'patch', 'review', 'probes', 'distill', 'archive', 'events']
 
 const SUBSTEP_KEYS_MANIFEST = ['artifacts', 'contract', 'ledger', 'acceptance', 'patch', 'risk-recheck', 'review', 'probes', 'distill', 'archive', 'events']
+// 归档后生命周期子步（旧锚签发早于这两步落盘；anchor 缺席时现值 done 合法，其余键不豁免）
+const POST_ANCHOR_SUBSTEPS = new Set(['archive', 'events'])
 
 function lighterSubstepsAllDone(flowState) {
   if (!flowState) return false
@@ -639,7 +641,14 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
         const curSub = cur && typeof cur.substeps === 'object' && cur.substeps ? cur.substeps : {}
         const curRisk = cur && cur.risk_recheck && typeof cur.risk_recheck === 'object' ? (cur.risk_recheck.status ?? null) : null
         const anchorSub = mf.substeps && typeof mf.substeps === 'object' ? mf.substeps : {}
-        const subMismatch = SUBSTEP_KEYS_MANIFEST.some((k) => (curSub[k] ?? null) !== (anchorSub[k] ?? null))
+        // 2027-01-01-master-child-delivered-gaps：archive-manifest 在 archive/events 子步落盘前签发（旧锚/断点续形态），
+        // 两键在 anchor 缺席属合法后置生命周期（现值 done 或不后来者不判不一致）；其余键（review 等）与锚已有键值仍严格比对。
+        const subMismatch = SUBSTEP_KEYS_MANIFEST.some((k) => {
+          const a = anchorSub[k] ?? null
+          const c = curSub[k] ?? null
+          if (a === null && POST_ANCHOR_SUBSTEPS.has(k)) return !(c === null || c === 'done')
+          return c !== a
+        })
         const riskMismatch = (curRisk ?? null) !== (mf.risk_recheck_status ?? null)
         if (subMismatch || riskMismatch) {
           manifestOk = false
