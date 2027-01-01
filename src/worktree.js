@@ -23,10 +23,33 @@ import { git, gitQuiet, unquoteGitPath } from './git-helper.js';
 import { splitOwnVsForeignDiffFiles, loadOwnDeclaredSet } from './foreign-declared.js';
 import { readWorktreePolicy } from './worktree-policy.js';
 import { resolveDeliveryRouting, resolveRoutingSpecBase, DELIVERY_LANE } from './worktree-delivery-routing.js';
+// 统一交付过滤单源（2026-12-28-mm-t3-worktree-evidence task-03 / D-008@v1）——交付面消费统一，
+// 不读 meta.evidenceBase（R-01 结构隔离：本模块绝不 import resolveWorktreeBase 的证据起点分支）
+import { classifyDeliverablePath } from './worktree-evidence.js';
 
 // meta.json 会被 hook 进程与其它 CLI 进程并发读取（worktree-guard / getMeta / create 幽灵判定），
 // 必须原子写：半截 JSON 会让 getMeta 返回 null → 触发幽灵 worktree 强删（可能丢 gitignored 改动）。
 const writeMetaAtomic = (metaPath, meta) => writeAtomicSync(metaPath, JSON.stringify(meta, null, 2) + '\n');
+
+/**
+ * 基线改写审计落盘（2026-12-28-mm-t3-worktree-evidence task-02 / D-007@v1）：
+ * `<main>/.sillyspec/.runtime/worktree-backups/<change>/.audit.json` 追加式数组
+ * （多条 setBase/setEvidenceBase 历史保留；旧对象形态兼容读入）。返回 auditPath。
+ */
+function appendBaselineAudit(backupDir, entry) {
+  const auditPath = join(backupDir, '.audit.json');
+  let rows = [];
+  try {
+    if (existsSync(auditPath)) {
+      const parsed = JSON.parse(readFileSync(auditPath, 'utf8'));
+      if (Array.isArray(parsed)) rows = parsed;
+      else if (parsed && typeof parsed === 'object') rows = [parsed];
+    }
+  } catch { rows = []; }
+  rows.push(entry);
+  writeAtomicSync(auditPath, JSON.stringify(rows, null, 2) + '\n');
+  return auditPath;
+}
 
 const WORKTREES_REL = '.sillyspec/.runtime/worktrees';
 const BRANCH_PREFIX = 'sillyspec/';
@@ -747,49 +770,160 @@ export class WorktreeManager {
   }
 
   /**
+   * 基线改写操作者解析（operator 缺省：显式值 → git config user.name → 环境用户名 → 'unknown'）
+   * @private
+   */
+  _resolveBaselineOperator(operator) {
+    const explicit = typeof operator === 'string' ? operator.trim() : '';
+    if (explicit) return explicit;
+    const fromGit = gitQuiet(this.cwd, ['config', 'user.name']);
+    if (fromGit && String(fromGit).trim()) return String(fromGit).trim();
+    const envUser = process.env.USER || process.env.USERNAME || process.env.LOGNAME || '';
+    return String(envUser || '').trim() || 'unknown';
+  }
+
+  /**
+   * 基线改写写前归属校验（他会话活跃变更拒绝，与 cleanup/apply 同源护栏
+   * ProgressManager.assertChangeOwnership）。进度库不存在 → 无 owner 记录（no-owner 放行）；
+   * 进度库存在但判定失败 → fail-closed 拒改。动态 import progress.js（静态 import 成环）。
+   * @private
+   */
+  async _assertMetaWriteOwnership(changeName, session = null) {
+    const mainRoot = this._resolveMainRepoRoot();
+    const specBase = join(mainRoot, '.sillyspec');
+    const dbPath = join(specBase, '.runtime', 'sillyspec.db');
+    if (!existsSync(dbPath)) return;
+    let own = null;
+    try {
+      const { ProgressManager, resolveSessionIdentity } = await import('./progress.js');
+      const pm = new ProgressManager({ specDir: specBase });
+      const selfSession = resolveSessionIdentity({ flagSession: session, cwd: this.cwd, warn: false }).session;
+      own = pm.assertChangeOwnership(this.cwd, changeName, { selfSession, nowMs: Date.now() });
+    } catch (e) {
+      throw new Error(`变更归属校验失败（${e && e.message ? e.message : e}）——fail-closed 拒改`);
+    }
+    if (!own.allowed) {
+      throw new Error(`变更 ${changeName} 正被其他会话持有（owner: ${own.owner}，最后活跃: ${own.lastActive || '未知'}，活跃窗口 ${Math.round(own.heartbeatMs / 60000)} 分钟）——拒绝了本次基线改写（等对方会话收尾后重试）`);
+    }
+  }
+
+  /**
+   * setBase / setEvidenceBase 写前校验链公共件（2026-12-28-mm-t3-worktree-evidence task-02 /
+   * FR-02 / D-007@v1）。顺序：reason 必填 → 目标 worktree 存在且 meta 可读 → 变更归属
+   * （他会话活跃变更拒绝）→ worktree 实际 HEAD 与 meta 记录一致（漂移拒改）→ rev 可解析为
+   * commit → rev 是 worktree 分支 HEAD 祖先（分支缺失/非祖先/探测失败 fail-closed 拒改）。
+   * @private
+   */
+  async _prepareBaselineWrite(changeName, rev, { reason, operator, session = null, flag = '--set-base' } = {}) {
+    const name = validateChangeName(changeName);
+    const usage = `sillyspec worktree meta ${name} ${flag} <rev> --reason "<理由>" [--operator <操作者>]`;
+    const why = typeof reason === 'string' ? reason.trim() : '';
+    if (!why) throw new Error(`${flag} 需要理由（reason 必填）：${usage}`);
+    const meta = this.getMeta(name);
+    if (!meta) throw new Error(`未找到 worktree meta: ${name}（可能未创建或已被清理）`);
+    const wtPath = meta.worktreePath || this.getWorktreePath(name);
+    if (!wtPath || !existsSync(wtPath)) {
+      throw new Error(`worktree 目录不存在: ${wtPath || '(未设置)'}（${flag} 拒改，fail-closed）；用法：${usage}`);
+    }
+    await this._assertMetaWriteOwnership(name, session);
+    // 实际 HEAD 校验：HEAD 须等于 meta 记录之一（actualBaseHash 或分支 tip），否则视为基线漂移
+    const headRaw = gitQuiet(wtPath, ['rev-parse', '--verify', 'HEAD^{commit}']);
+    const headSha = headRaw ? String(headRaw).trim() : '';
+    if (!/^[0-9a-f]{40}$/i.test(headSha)) {
+      throw new Error(`${flag} 探测失败：worktree ${wtPath} 的 HEAD 不可解析（fail-closed 拒改）；用法：${usage}`);
+    }
+    if (!meta.branch || typeof meta.branch !== 'string') {
+      throw new Error(`${flag} 拒改：meta.branch 缺失，无法校验分支祖先（fail-closed）；重建 worktree 后重试（${usage}）`);
+    }
+    const tipRaw = gitQuiet(this.cwd, ['rev-parse', '--verify', `${meta.branch}^{commit}`]);
+    const branchTip = tipRaw ? String(tipRaw).trim() : '';
+    if (!/^[0-9a-f]{40}$/i.test(branchTip)) {
+      throw new Error(`${flag} 探测失败：worktree 分支 ${meta.branch} 不可解析（fail-closed 拒改）；用法：${usage}`);
+    }
+    const recorded = [meta.actualBaseHash, branchTip].map((s) => String(s || '').trim()).filter(Boolean);
+    if (!recorded.includes(headSha)) {
+      throw new Error(`${flag} 拒改：worktree 实际 HEAD ${headSha.slice(0, 10)} 与 meta 记录（actualBaseHash=${String(meta.actualBaseHash || '(缺)').slice(0, 10)} / 分支 ${meta.branch}=${branchTip.slice(0, 10)}）不一致——基线漂移（fail-closed）；用法：${usage}`);
+    }
+    const target = String(rev || '').trim();
+    if (!target) throw new Error(`${flag} 缺参数：${usage}`);
+    const sha = gitQuiet(this.cwd, ['rev-parse', '--verify', `${target}^{commit}`]);
+    const newBase = sha ? String(sha).trim() : '';
+    if (!/^[0-9a-f]{40}$/i.test(newBase)) {
+      throw new Error(`${flag} 不可解析为提交：${target}（在主仓 ${this.cwd}）`);
+    }
+    if (newBase !== branchTip) {
+      let isAncestor = false;
+      try { git(this.cwd, ['merge-base', '--is-ancestor', newBase, branchTip], { timeout: 30000 }); isAncestor = true } catch { isAncestor = false }
+      if (!isAncestor) {
+        throw new Error(`${flag} ${target}（${newBase.slice(0, 10)}）不是 worktree 分支 ${meta.branch} HEAD 的祖先——基线=变更起点必须先于分支内容（code-first 回退到首个实现提交的父提交）`);
+      }
+    }
+    const metaPath = join(wtPath, META_FILE);
+    // 备份外移到工作树外：<main>/.sillyspec/.runtime/worktree-backups/<change>/（旧实现在 worktree 内
+    // 写 meta.json.bak-set-base-*，会被交付/状态面当未跟踪文件泄漏；D-007@v1）
+    const backupDir = join(dirname(this.worktreeBase), 'worktree-backups', name);
+    mkdirSync(backupDir, { recursive: true });
+    return {
+      name, meta, metaPath, wtPath, newBase, branchTip, backupDir,
+      reason: why, operator: this._resolveBaselineOperator(operator), at: new Date().toISOString(),
+      usage,
+    };
+  }
+
+  /**
    * 显式改写 worktree 基线锚点（坑 2026-11-23-worktree-basehash-codefirst-evidence-false-negative
    * 建议③）。code-first 场景（实现先落 main 再启动 run execute）baseHash 记的是「execute 启动
    * 时刻」而非「变更起点」——gate execute 的 evidence 检查假阴性（base..head 零差异被拦）。
-   * 本方法把 baseHash 与 actualBaseHash 一起改到指定提交，替代手改 meta.json 的规避
-   * （写前留 .bak-set-base-<ts> 备份，原子写防并发读半截）。
-   * 护栏：rev 须可解析为 commit 且是 worktree 分支 HEAD 的祖先或相等（base=起点的语义；
-   * 非祖先会把 diff/gate/derive 全链窗口反过来，拒改 fail-closed）。
+   * 本方法把 baseHash 与 actualBaseHash 一起改到指定提交，替代手改 meta.json 的规避。
+   * 写前校验（task-02 / FR-02 / D-007@v1）：reason 必填 → 目标树与 meta → 变更归属（他会话
+   * 活跃拒绝）→ 实际 HEAD 与 meta 记录一致（漂移拒改）→ rev 可解析且是分支 HEAD 祖先
+   * （分支缺失/非祖先/探测失败 fail-closed）；备份落工作树外并留 baseSetAudit 审计。
    * @param {string} changeName
    * @param {string} rev 待设基线（commit-ish，建议=首个实现提交的父提交）
-   * @returns {{ baseHash: string, previousBaseHash: string, backupPath: string }}
-   * @throws {Error} meta 不存在 / rev 不可解析 / 非 worktree 分支 HEAD 祖先
+   * @param {{ reason: string, operator?: string, session?: string|null }} opts reason 必填
+   * @returns {Promise<{ baseHash: string, previousBaseHash: string, backupPath: string, auditPath: string }>}
+   * @throws {Error} reason 缺失 / meta 不存在 / 归属拒绝 / HEAD 漂移 / rev 不可解析 / 非祖先
    */
-  setBase(changeName, rev) {
-    const name = validateChangeName(changeName);
-    const meta = this.getMeta(name);
-    if (!meta) throw new Error(`未找到 worktree meta: ${name}（可能未创建或已被清理）`);
-    const target = String(rev || '').trim();
-    if (!target) throw new Error('--set-base 缺参数：sillyspec worktree meta <change> --set-base <rev>');
-    const sha = gitQuiet(this.cwd, ['rev-parse', '--verify', `${target}^{commit}`]);
-    if (!sha || !/^[0-9a-f]{40}$/i.test(sha.trim())) {
-      throw new Error(`--set-base 不可解析为提交：${target}（在主仓 ${this.cwd}）`);
-    }
-    const newBase = sha.trim();
-    if (meta.branch) {
-      const tip = gitQuiet(this.cwd, ['rev-parse', '--verify', `${meta.branch}`]);
-      const branchTip = tip ? tip.trim() : '';
-      if (branchTip && newBase !== branchTip) {
-        let isAncestor = false;
-        try { git(this.cwd, ['merge-base', '--is-ancestor', newBase, branchTip], { timeout: 30000 }); isAncestor = true } catch { isAncestor = false }
-        if (!isAncestor) {
-          throw new Error(`--set-base ${target}（${newBase.slice(0, 10)}）不是 worktree 分支 ${meta.branch} HEAD 的祖先——基线=变更起点必须先于分支内容（code-first 回退到首个实现提交的父提交）`);
-        }
-      }
-    }
-    const metaPath = join(this.getWorktreePath(name), META_FILE);
-    const backupPath = `${metaPath}.bak-set-base-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  async setBase(changeName, rev, { reason, operator, session = null } = {}) {
+    const ctx = await this._prepareBaselineWrite(changeName, rev, { reason, operator, session, flag: '--set-base' });
+    const { meta, metaPath, newBase, backupDir, reason: why, operator: op, at } = ctx;
+    const stamp = at.replace(/[:.]/g, '-');
+    const backupPath = join(backupDir, `meta.json.bak-set-base-${stamp}`);
     copyFileSync(metaPath, backupPath);
     const previousBaseHash = String(meta.baseHash || '');
+    const entry = { previous: previousBaseHash, next: newBase, operator: op, reason: why, at };
+    const auditPath = appendBaselineAudit(backupDir, { ...entry, kind: 'base' });
     meta.baseHash = newBase;
     meta.actualBaseHash = newBase;
-    meta.baseHashRewrittenAt = new Date().toISOString();
+    meta.baseHashRewrittenAt = at;
+    meta.baseSetAudit = [...(Array.isArray(meta.baseSetAudit) ? meta.baseSetAudit : []), entry];
     writeMetaAtomic(metaPath, meta);
-    return { baseHash: newBase, previousBaseHash, backupPath };
+    return { baseHash: newBase, previousBaseHash, backupPath, auditPath };
+  }
+
+  /**
+   * 设置「证据起点」（evidenceBase）——与交付基线（baseHash/actualBaseHash/baselineCommit）
+   * 结构分离（D-006@v1）：复用 setBase 同套写前校验链，只写 meta.evidenceBase 与
+   * evidenceBaseAudit，不动 baseHash/actualBaseHash/baselineCommit；仅白名单消费者
+   * （EVIDENCE_CONSUMERS，经 resolveWorktreeBase 授权）可读，apply/cleanup 绝不读它。
+   * @param {string} changeName
+   * @param {string} rev 待设证据起点（commit-ish）
+   * @param {{ reason: string, operator?: string, session?: string|null }} opts reason 必填
+   * @returns {Promise<{ evidenceBase: string, previousEvidenceBase: string|null, backupPath: string, auditPath: string }>}
+   */
+  async setEvidenceBase(changeName, rev, { reason, operator, session = null } = {}) {
+    const ctx = await this._prepareBaselineWrite(changeName, rev, { reason, operator, session, flag: '--set-evidence-base' });
+    const { meta, metaPath, newBase, backupDir, reason: why, operator: op, at } = ctx;
+    const stamp = at.replace(/[:.]/g, '-');
+    const backupPath = join(backupDir, `meta.json.bak-set-evidence-base-${stamp}`);
+    copyFileSync(metaPath, backupPath);
+    const previousEvidenceBase = typeof meta.evidenceBase === 'string' ? meta.evidenceBase : null;
+    const entry = { previous: previousEvidenceBase || '', next: newBase, operator: op, reason: why, at };
+    const auditPath = appendBaselineAudit(backupDir, { ...entry, kind: 'evidenceBase' });
+    meta.evidenceBase = newBase;
+    meta.evidenceBaseAudit = [...(Array.isArray(meta.evidenceBaseAudit) ? meta.evidenceBaseAudit : []), entry];
+    writeMetaAtomic(metaPath, meta);
+    return { evidenceBase: newBase, previousEvidenceBase, backupPath, auditPath };
   }
 
   /**
@@ -2496,7 +2630,7 @@ export class WorktreeManager {
       if (typeof wtStatus === 'string') {
         dirty = wtStatus.split('\n').filter(Boolean)
           .map((l) => l.slice(3).split(' -> ').pop())
-          .some((f) => f && !f.startsWith('.sillyspec/') && f !== 'meta.json');
+          .some((f) => f && classifyDeliverablePath(f) === 'deliverable');
       }
     } catch { dirty = true; /* status 失败 → 不判干净（r4：此前不判脏=放行，现保守视为有改动） */ }
     if (typeof wtStatus !== 'string') dirty = true; // gitQuiet 失败返回 null 不抛：状态不可读同样保守视为有改动（r4 独立审查 P3-8）
@@ -2569,7 +2703,7 @@ export class WorktreeManager {
       return { hasChanges: true, changedFiles: [], reason: 'no diff base (conservative keep)' };
     }
 
-    const isDeliverable = f => f && !f.startsWith('.sillyspec/') && f !== 'meta.json';
+    const isDeliverable = f => Boolean(f) && classifyDeliverablePath(f) === 'deliverable';
     const isDeliverablePath = isDeliverable;
 
     // 集成分支已 apply 短路（D-005@v1③）：受管子包 delivered 且父账本 integrated[] 同轮次在场 → 已落地集成分支，可安全回收

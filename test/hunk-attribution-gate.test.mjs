@@ -171,3 +171,31 @@ test('readHunkGate：三档 + 缺席默认 warn + CRLF', () => {
     assert.equal(readHunkGate(base), 'off')
   } finally { rmSync(base, { recursive: true, force: true }) }
 })
+
+test('声明面内文件的窗口提交全属他侧变更名 → 他侧归因（commitAttributionForChange，不借他会话提交凑证据）', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'hunk-gate-foreign-'))
+  try {
+    git(cwd, ['init', '-q'])
+    git(cwd, ['config', 'user.email', 't@t'])
+    git(cwd, ['config', 'user.name', 't'])
+    writeFileSync(join(cwd, 'a.js'), 'a1\n')
+    git(cwd, ['add', '.'])
+    git(cwd, ['commit', '-qm', 'base'])
+    const baseline = git(cwd, ['rev-parse', 'HEAD']).trim()
+    // 窗口内仅一笔他侧变更名提交触碰 a.js（a.js 在本变更 design 声明面内）
+    writeFileSync(join(cwd, 'a.js'), 'a1\na2\n')
+    git(cwd, ['add', 'a.js'])
+    git(cwd, ['commit', '-qm', 'feat: other delivery (2026-09-27-other)'])
+    const specBase = join(cwd, '.sillyspec')
+    const changeName = '2026-09-27-x'
+    const changeDir = join(specBase, 'changes', changeName)
+    mkdirSync(changeDir, { recursive: true })
+    writeFileSync(join(changeDir, 'design.md'), '# 设计\n## 文件变更清单\n| 操作 | 文件路径 |\n|---|---|\n| 修改 | a.js |\n')
+    writeFileSync(join(changeDir, 'requirements.md'), '# 需求\n## 测试绑定\n<!--AGENT:测试绑定FR-01 t -->\ntest/x.test.mjs「用例」\n')
+    const r = await runHunkAttributionGate({ cwd, specBase, changeName, baselineCommit: baseline, committedFiles: ['a.js'], gitFn, gate: 'warn' })
+    assert.deepEqual(r.unattributed, [], '声明面内文件不报未归因')
+    assert.ok(r.foreignByCommit.some((x) => x.file === 'a.js' && x.declared === true && (x.owners || []).includes('2026-09-27-other')),
+      '窗口提交全属他侧变更名 → 他侧归因（declared 标记，不借他会话提交凑本变更证据）')
+    assert.equal(r.contended.length, 0, '不误报跨变更竞争')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})

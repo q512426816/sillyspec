@@ -30,6 +30,7 @@ import { detectCommittedDrift, formatCommittedDriftWarning } from './run/concurr
 import { readWorktreePolicy } from './worktree-policy.js';
 import { resolveDeliveryRouting, deliveryTargetView, classifyChangeScale, resolveRoutingSpecBase, DELIVERY_LANE } from './worktree-delivery-routing.js';
 import { reAnchorChangePatch } from './patch-reanchor.js';
+import { isPlatformScaffold, filterDeliverableFiles as filterDeliverableFilesUnified } from './worktree-evidence.js';
 
 const CHANGES_REL = '.sillyspec/changes';
 
@@ -73,10 +74,8 @@ function consumeCleanupResult(cr, result) {
 export function classifyToolScaffold(f) {
   const p = String(f || '').replace(/\\/g, '/');
   if (!p) return null;
-  if (p.startsWith('.worktrees/')
-    || /^\.sillyspec-platform(?:-cleaned|-managed)?(?:\.json)?$/.test(p)
-    || p.startsWith('.sillyspec/knowledge/')
-    || p === '.sillyspec/local.yaml') return 'platform';
+  // platform 档识别单源：worktree-evidence.js isPlatformScaffold（2026-12-28-mm-t3-worktree-evidence task-03）
+  if (isPlatformScaffold(p)) return 'platform';
   if (p.startsWith('.claude/skills/')
     || p === 'CLAUDE.md'
     || p.startsWith('attachments/')) return 'tool';
@@ -101,13 +100,9 @@ export function classifyToolScaffold(f) {
  *   对 modified-tracked（git diff）与 untracked（ls-files --others）一视同仁。
  */
 export function filterDeliverableFiles(files) {
-  return files.filter(f =>
-    !f.startsWith('.sillyspec/changes/') &&
-    !f.startsWith('.sillyspec/.runtime/') &&
-    !f.startsWith('.sillyspec/quicklog/') &&
-    f !== 'meta.json' &&
-    classifyToolScaffold(f) !== 'platform'
-  );
+  // 转调统一交付过滤单源（worktree-evidence.js，D-008@v1）：排除 .sillyspec/changes//.runtime//quicklog/、
+  // meta.json、meta.json.bak-* 备份模式与 platform 档工具脚手架；保留 .sillyspec/docs/ 与未知语言文件。
+  return filterDeliverableFilesUnified(files);
 }
 
 /**

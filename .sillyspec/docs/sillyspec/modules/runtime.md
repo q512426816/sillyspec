@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: runtime
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-25T00:20:00+08:00
+updated_at: 2027-01-01T07:04:13.779Z
 ---
 # runtime
 

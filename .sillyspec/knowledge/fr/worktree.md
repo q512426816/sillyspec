@@ -991,3 +991,63 @@ created_at: 2026-10-05T11:39:44.226Z
   confirmed_at: null
   source_change: 2026-11-30-apply-batch-git
   status: active
+
+## FR-worktree-5bdxo1tq 证据起点与交付基线分离（保留原锚点语义 + 白名单授权 consumer）
+变更：2026-12-28-mm-t3-worktree-evidence
+状态：active
+摘要：默认锚点链不变；白名单授权消费者读证据起点；非白名单消费者不生效；切换证据起点前后交付面不变
+依据决策：D-003@v1、D-006@v1
+场景正文：
+- 场景：默认锚点链不变 — Given worktree meta 已有 baselineCommit/actualBaseHash/baseHash；When 任意消费者调用 `resolveWorktreeBase(meta)`（未授权）；Then 返回与现有内联优先级完全一致（baselineCommit > actualBaseHash > baseHash），source 标明来源
+- 场景：白名单授权消费者读证据起点 — Given meta.evidenceBase 是合法 sha 且 consumer ∈ EVIDENCE_CONSUMERS；When 调用 `resolveWorktreeBase(meta, { consumer, authorized: true })`；Then 返回 `{ base: evidenceBase, source: 'evidenceBase' }`
+- 场景：非白名单消费者不生效 — Given meta.evidenceBase 存在；When 非白名单 consumer 传 authorized:true 或未授权调用；Then MUST 仍返回原锚点链，不得返回 evidenceBase（fail-closed）
+- 场景：切换证据起点前后交付面不变 — Given 已设置 evidenceBase 与未设置；When 分别执行 apply 文件集合/清理结论/原始基线计算；Then 三者 MUST 一致（evidenceBase 不参与交付基线）
+全文：.sillyspec/changes/archive/2026-12-28-mm-t3-worktree-evidence/requirements.md#FR-01
+最近确认：0bed27b1
+
+## FR-worktree-221inw49 `--set-base` 写前校验 + 备份外移 + 审计
+变更：2026-12-28-mm-t3-worktree-evidence
+状态：active
+摘要：写前校验拒变更锚点；备份外移与审计；CLI --reason 必填
+依据决策：D-003@v1、D-007@v1
+场景正文：
+- 场景：写前校验拒变更锚点 — Given 变更归属不符 / 实际 HEAD 漂移 / 分支缺失 / rev 非祖先 / git 探测失败；When 调用 setBase 或 setEvidenceBase；Then MUST 抛错拒改，meta 不落盘
+- 场景：备份外移与审计 — Given 合法 setBase 调用带 reason/operator；When 写入成功；Then 备份文件在 `<main>/.sillyspec/.runtime/worktree-backups/<change>/`（不在 worktree 内）；met
+- 场景：CLI --reason 必填 — Given 运行 `sillyspec worktree meta <change> --set-base <rev>` 未带 --reason；When CLI 校验；Then MUST 报用法错误 exit 1（不写 meta）
+全文：.sillyspec/changes/archive/2026-12-28-mm-t3-worktree-evidence/requirements.md#FR-02
+最近确认：0bed27b1
+
+## FR-worktree-4s5efj7e 统一交付过滤单源（排除元数据/备份/运行产物，保留 docs 与未知语言）
+变更：2026-12-28-mm-t3-worktree-evidence
+状态：active
+摘要：备份与元数据不判有交付；合法文档与未知语言保留
+依据决策：D-003@v1、D-008@v1
+场景正文：
+- 场景：备份与元数据不判有交付 — Given worktree 仅有 meta.json 与 meta.json.bak-set-base-*；When 计算未交付改动（hasUnappliedChanges）与 apply 交付文件集合；Then 过滤后为空 → MUST NOT 判有交付、apply 交付集合不漂移
+- 场景：合法文档与未知语言保留 — Given 变更含 `.sillyspec/docs/sillyspec/modules/foo.md`、`docs/a.md`、未知扩展名文件；When 过滤交付文件；Then MUST 全部保留（不做语言白名单过滤）
+全文：.sillyspec/changes/archive/2026-12-28-mm-t3-worktree-evidence/requirements.md#FR-03
+最近确认：0bed27b1
+
+## FR-worktree-0pyy8lvx 多场景覆盖与清理保护（T06）
+变更：2026-12-28-mm-t3-worktree-evidence
+状态：active
+摘要：T06 场景矩阵；主仓保护不受 force 绕过；已有保护测试继续通过
+依据决策：D-001@v1、D-003@v1
+场景正文：
+- 场景：T06 场景矩阵 — Given 临时 git 仓隔离夹具（降级/无分支/链接/junction/基线变更/仅备份文件）；When 对每种场景执行 worktree 创建/交付/清理路径；Then 主仓与未交付成果保留、无假绿、交付集合不漂移
+- 场景：主仓保护不受 force 绕过 — Given 存在未落主仓交付变更或有主仓保护条件；When cleanup 带 force；Then MUST NOT 绕过主仓保护（按既有保护语义逐项断言）
+- 场景：已有保护测试继续通过 — Given 既有主仓保护与跨仓失败保留测试（cross-worktree-*/worktree-allow-list-violations 等）；When 运行受影响测试面；Then MUST 全绿
+全文：.sillyspec/changes/archive/2026-12-28-mm-t3-worktree-evidence/requirements.md#FR-04
+最近确认：0bed27b1
+
+## FR-worktree-66j3i3qe 测试账本回归与三态证据
+变更：2026-12-28-mm-t3-worktree-evidence
+状态：active
+摘要：摘要读取失败→重测；环境/范围变化→重测；三态证据可区分
+依据决策：D-003@v1
+场景正文：
+- 场景：摘要读取失败→重测 — Given 测试面摘要读取失败（computeTestFaceDigest 返回 null）；When consultTestLedger 查询；Then MUST 返回 reuse:false 且 reason 标明摘要读取失败（不记不复用）
+- 场景：环境/范围变化→重测 — Given 运行环境探针或测试范围（testSet/configDigest）变化；When consultTestLedger 查询；Then MUST 返回不复用（reason 说明键不等/环境变化）
+- 场景：三态证据可区分 — Given 门禁输出跳过/复用/实际通过三种情形；When 读取门禁证据；Then 三态 MUST 在输出字段/摘要中可区分，且按变更过滤
+全文：.sillyspec/changes/archive/2026-12-28-mm-t3-worktree-evidence/requirements.md#FR-05
+最近确认：0bed27b1

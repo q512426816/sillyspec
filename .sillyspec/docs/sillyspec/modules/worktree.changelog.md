@@ -46,3 +46,4 @@ ql-20260911-030-bad4 | hasUnappliedChanges 无 meta 改保守 true（对齐 dir 
 | 2026-12-24 | 2026-12-24-deps-gate-hash-unlink | 修复依赖哈希行尾差异与门控重供给洗主仓；worktree 依赖清单哈希按原始字节计算，Windows… |
 | 2026-12-24 | 2026-12-24-deps-gate-hardening | worktree 依赖门控加固与失败可诊断 |
 | 2026-12-25 | 2026-12-25-cli-windows-hide | CLI子进程补隐藏窗口防黑框闪现；动机：daemon 无控制台时调用 sillyspec CLI 的… |
+- 2026-12-28-mm-t3-worktree-evidence | (见该变更 quicklog/归档)

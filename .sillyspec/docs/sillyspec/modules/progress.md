@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: progress
 author: qinyi
 created_at: 2026-08-16T19:05:00+08:00
-updated_at: 2027-01-01T14:00:00+08:00
+updated_at: 2027-01-01T07:04:13.783Z
 ---
 
 # progress

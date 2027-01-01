@@ -41,6 +41,9 @@ import { loadSpanRiskPatternsAllProjects } from './span-risk-surface.js'
 import { safeGit, unquoteGitPath } from './git-helper.js'
 import { parseFileChangeListDetailed, pathMatches } from './change-list.js'
 import { classifyToolScaffold, filterDeliverableFiles } from './worktree-apply.js'
+// 锚点解析单源（2026-12-28-mm-t3-worktree-evidence task-04）：scope-audit 非证据校验面——
+// 不授权读 evidenceBase（默认原锚点链，fail-closed）
+import { resolveWorktreeBase } from './worktree-evidence.js'
 import { isToolGovernancePath } from './flow-parity.js'
 import { parseRepoRegistry } from './stages/plan-postcheck.js'
 // 跨仓 per-repo 采集共享内核（2026-09-20 scope-audit-cross-repo task-02 消费 task-01 产物）。
@@ -1014,7 +1017,7 @@ async function computeFullFlowAudit({ cwd, specBase, changeName, platformOpts, c
     const found = _readWorktreeMeta(sb || null, cwd, changeName)
     if (found) {
       const wtRoot = found.gitDir
-      const anchor = found.meta.baselineCommit || found.meta.actualBaseHash || found.meta.baseHash || null
+      const anchor = resolveWorktreeBase(found.meta).base
       if (anchor) {
         const diffOut = safeGit(wtRoot, ['diff', '--name-only', anchor], { timeout: 30 * 1000 })
         if (!diffOut.error && typeof diffOut.value === 'string') {

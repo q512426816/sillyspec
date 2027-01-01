@@ -170,8 +170,23 @@ console.log('--- Case 9: 平台设施硬排（filterDeliverableFiles）+ 工具�
   assertDeep(classifyToolScaffold(''), null, '空路径 null')
 }
 
+// ── Case 10（2026-12-28-mm-t3-worktree-evidence task-03）：meta.json.bak-* 备份模式排除 ──
+console.log('--- Case 10: meta.json.bak-* 备份模式排除（统一交付过滤单源）---')
+{
+  const files = [
+    'meta.json',
+    'meta.json.bak-set-base-1700000000000',
+    'meta.json.bak-set-evidence-base-2027-01-01',
+    'src/worktree.js',
+  ]
+  assertDeep(filterDeliverableFiles(files), ['src/worktree.js'],
+    'meta.json 与 meta.json.bak-* 备份模式排除，src/* 交付物保留')
+  assertDeep(filterDeliverableFiles(['meta.json.bak-set-base-1']), [],
+    '仅备份文件 → 过滤为空（不判有交付）')
+}
+
 // ── 结果 ──
-const total = 8
+const total = 9
 console.log(`\n${'='.repeat(50)}`)
 console.log(`✅ 通过: ${total - failed}  ❌ 失败: ${failed}`)
 if (failures.length > 0) { console.log('失败项:'); failures.forEach(f => console.log(`  - ${f}`)) }

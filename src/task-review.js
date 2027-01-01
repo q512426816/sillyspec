@@ -24,6 +24,9 @@ import { readFlowState, isMicroAutoTicked } from './flow-state.js'
 import { WorktreeManager } from './worktree.js'
 import { resolveRuntimeRoot } from './run/shared.js'
 import { DB } from './db.js'
+// 锚点解析单源（2026-12-28-mm-t3-worktree-evidence task-04）：task-review 不授权读 evidenceBase；
+// 锚点链统一为 baselineCommit > actualBaseHash > baseHash（原内联缺 actualBaseHash 档，口径对齐）
+import { resolveWorktreeBase } from './worktree-evidence.js'
 
 // ── review.json schema version ──
 //
@@ -1532,7 +1535,7 @@ export async function generateTaskReviewDrafts({ changeName, cwd, platformOpts =
   try {
     const wm = new WorktreeManager({ cwd })
     const meta = wm.getMeta(changeName)
-    base = (meta && (meta.baselineCommit || meta.baseHash)) || null
+    base = (meta && resolveWorktreeBase(meta).base) || null
     if (meta && meta.worktreePath && meta.mode !== 'in-place-fallback' && existsSync(meta.worktreePath)) {
       reviewGitDir = meta.worktreePath
     }
@@ -1765,7 +1768,7 @@ export async function adoptTaskReviewMechanics({ changeName, cwd, platformOpts =
   try {
     const wm = new WorktreeManager({ cwd })
     const meta = wm.getMeta(changeName)
-    base = (meta && (meta.baselineCommit || meta.baseHash)) || null
+    base = (meta && resolveWorktreeBase(meta).base) || null
     if (meta && meta.worktreePath && meta.mode !== 'in-place-fallback' && existsSync(meta.worktreePath)) {
       reviewGitDir = meta.worktreePath
     }
@@ -2120,7 +2123,7 @@ export async function writeTaskReview({
     try {
       const wm = new WorktreeManager({ cwd })
       const meta = wm.getMeta(changeName)
-      if (!base) base = (meta && (meta.baselineCommit || meta.baseHash)) || null
+      if (!base) base = (meta && resolveWorktreeBase(meta).base) || null
       if (meta && meta.worktreePath && meta.mode !== 'in-place-fallback' && existsSync(meta.worktreePath)) {
         reviewGitDir = meta.worktreePath
       }

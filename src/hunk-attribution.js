@@ -249,13 +249,24 @@ export async function runHunkAttributionGate({ cwd, specBase, changeName, baseli
         result.unattributed.push({ file: f, hunks: countHunks(gitFn, cwd, baselineCommit, f) })
       }
     }
-    // 声明面内文件的 hunk 级混合/他侧（ownership 可得时才判；旧口径对声明面内文件不查）
+    // 声明面内文件的 hunk 级混合/他侧：ownership 可得时按 hunk 归属判（混合/他侧）；
+    // 旧口径（无 ownership 证据）也回看提交归属按本变更核对（commitAttributionForChange
+    // 语义，2026-12-28-mm-t3-worktree-evidence task-04）——声明面内文件窗口提交全部属他侧
+    // 变更名/纯裸 → 他侧归因，不借他会话提交凑本变更证据。
     for (const f of deliverables) {
       if (!isDeclared(f)) continue
       const o = ownOfFile(f)
-      if (!o) continue
-      if (o.hasOwn && o.hasForeign) result.contended.push({ file: f, by: o.owners.length ? o.owners : o.foreignShas, byOwnership: true, hunks: o.hunks, declared: true })
-      else if (!o.hasOwn && o.hasForeign) result.foreignByCommit.push({ file: f, owners: o.owners, ownershipForeign: true, declared: true })
+      if (o) {
+        if (o.hasOwn && o.hasForeign) result.contended.push({ file: f, by: o.owners.length ? o.owners : o.foreignShas, byOwnership: true, hunks: o.hunks, declared: true })
+        else if (!o.hasOwn && o.hasForeign) result.foreignByCommit.push({ file: f, owners: o.owners, ownershipForeign: true, declared: true })
+        continue
+      }
+      if (isForeign) {
+        const entry = attr ? attr.get(f) : null
+        if (isForeign(entry, changeName)) {
+          result.foreignByCommit.push({ file: f, owners: [...entry.owners], declared: true })
+        }
+      }
     }
   } else {
     result.notes.push('本变更无文件声明面（design 无清单、requirements 无绑定）——未归因判定降为提示')

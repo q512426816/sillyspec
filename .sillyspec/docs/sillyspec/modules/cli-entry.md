@@ -4,7 +4,7 @@ doc_type: module-card
 module_id: cli-entry
 author: qinyi
 created_at: 2026-06-03T07:42:00+08:00
-updated_at: 2026-12-30T23:24:00+08:00
+updated_at: 2027-01-01T07:04:13.778Z
 ---
 # cli-entry
 

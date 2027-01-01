@@ -252,18 +252,30 @@ export function computeTestLedgerKey({ projectRoot, testSet, cwd, env, ignoreFil
   return sha256(JSON.stringify({ code, testSet, env: profile }))
 }
 
-/** consult/record 共用键计算（同源防两端口径漂移） */
+/** consult/record 共用键计算（同源防两端口径漂移）。
+ * 细分原因（task-05 / FR-05）：face 摘要读失败 → `test-face-unreadable`（区别于身份不可得 /
+ * 其他键分量不可得 / 普通键不等）；identity 不可得 → `test-set-identity-unavailable`；
+ * code/env 等其他分量不可得 → `key-component-unavailable`。
+ * @returns {{ identity: object|null, key: string|null, reason: string|null }}
+ */
 function ledgerKeyFor({ runtimeRoot, changeName, projectRoot, testRoot, specBase, cwd, env }) {
   const selfIgnore = ledgerIgnorePath(runtimeRoot, changeName, projectRoot)
   const identity = resolveTestSetIdentity({ specBase })
-  if (!identity) return { identity: null, key: null }
-  const face = computeSelectedTestFaceDigest(testRoot, identity.runPlan[0]?.files) || computeTestFaceDigest(testRoot)
+  if (!identity) return { identity: null, key: null, reason: 'test-set-identity-unavailable' }
+  // 选中集合摘要（files 非空时）优先；未选中 / 空集合 → 整目录摘要兜底（既有语义）。
+  // 任一摘要读取失败（返回 null）→ test-face-unreadable（不再与普通分量不可得混同）。
+  const selected = identity.runPlan[0]?.files
+  const face = (Array.isArray(selected) && selected.length > 0)
+    ? computeSelectedTestFaceDigest(testRoot, selected)
+    : computeTestFaceDigest(testRoot)
+  if (face === null) return { identity, key: null, reason: 'test-face-unreadable' }
   const key = computeTestLedgerKey({
     projectRoot,
     testSet: { runPlan: identity.runPlan, configDigest: identity.configDigest, testFaceDigest: face },
     cwd, env, ignoreFiles: selfIgnore ? [selfIgnore] : [],
   })
-  return { identity, key }
+  if (!key) return { identity, key: null, reason: 'key-component-unavailable' }
+  return { identity, key, reason: null }
 }
 
 /** 账本路径（per-change 单文件） */
@@ -274,29 +286,43 @@ export function testLedgerPath(runtimeRoot, changeName) {
 /**
  * 查询：三键全等且有通过记录 → 复用。任一分量不可得/键不等/账本缺失损坏/版本不符 → 不复用
  * （fail-closed）。runPlan 随命中回放（供消费方如实展示实际命令）。
- * @returns {{ reuse: boolean, result?: object, runPlan?: Array<object>|null, reason: string, key?: string }}
+ *
+ * 返回值增量（task-05 / FR-05，向后兼容：只增字段）：
+ *   - `reason` 细分：`fail-closed: test-face-unreadable（…）`（测试面摘要读取失败）/
+ *     `fail-closed: test-set-identity-unavailable（…）` / `fail-closed: key-component-unavailable（…）` /
+ *     `no-ledger` / `key-mismatch` / `ledger-expired` / `ledger-invalid-or-failed-entry` / `ledger-read-error`
+ *   - `status`：`reused`（账本命中，复用既有通过证据）| `skipped`（未复用——跳过复用链，由消费方
+ *     实跑后在门禁证据投影为 `executed`；三门投影见 gates.js projectTestGateEvidence）
+ * @returns {{ reuse: boolean, result?: object, runPlan?: Array<object>|null, reason: string, key?: string, status: 'reused'|'skipped' }}
  */
 export function consultTestLedger({ runtimeRoot, changeName, projectRoot, testRoot, specBase, cwd, env }) {
-  const { key } = ledgerKeyFor({ runtimeRoot, changeName, projectRoot, testRoot, specBase, cwd, env })
-  if (!key) return { reuse: false, reason: 'fail-closed: 键分量不可得（git/测试面/环境探针/配置身份任一失败）' }
+  const { key, reason: keyReason } = ledgerKeyFor({ runtimeRoot, changeName, projectRoot, testRoot, specBase, cwd, env })
+  if (!key) {
+    const detail = keyReason === 'test-face-unreadable'
+      ? '测试面摘要读取失败（test-face-unreadable）'
+      : keyReason === 'test-set-identity-unavailable'
+        ? '配置测试集身份不可解析（test-set-identity-unavailable）'
+        : '键分量不可得（git/环境探针/配置身份任一失败，key-component-unavailable）'
+    return { reuse: false, status: 'skipped', reason: `fail-closed: ${detail}`, keyReason: keyReason || null }
+  }
   try {
     const p = testLedgerPath(runtimeRoot, changeName)
-    if (!existsSync(p)) return { reuse: false, reason: 'no-ledger', key }
+    if (!existsSync(p)) return { reuse: false, status: 'skipped', reason: 'no-ledger', key }
     const j = JSON.parse(readFileSync(p, 'utf8'))
     if (!j || j.schemaVersion !== 2 || !j.key || !j.result || j.result.pass !== true) {
-      return { reuse: false, reason: 'ledger-invalid-or-failed-entry', key }
+      return { reuse: false, status: 'skipped', reason: 'ledger-invalid-or-failed-entry', key }
     }
-    if (j.key !== key) return { reuse: false, reason: 'key-mismatch', key }
+    if (j.key !== key) return { reuse: false, status: 'skipped', reason: 'key-mismatch', key }
     // 时效（2026-11-30-test-ledger-content-ttl）：陈旧绿不复用（环境/依赖漂移防线）
     const ttlRaw = Number(process.env.SILLYSPEC_TEST_LEDGER_TTL_MS)
     const ttlMs = Number.isFinite(ttlRaw) && ttlRaw >= 0 ? ttlRaw : LEDGER_TTL_MS
     const ranAt = Date.parse(String(j.result.ranAt || ''))
     if (!Number.isFinite(ranAt) || Date.now() - ranAt > ttlMs) {
-      return { reuse: false, reason: 'ledger-expired', key }
+      return { reuse: false, status: 'skipped', reason: 'ledger-expired', key }
     }
-    return { reuse: true, result: j.result, runPlan: Array.isArray(j.runPlan) ? j.runPlan : null, reason: 'match', key }
+    return { reuse: true, status: 'reused', result: j.result, runPlan: Array.isArray(j.runPlan) ? j.runPlan : null, reason: 'match', key }
   } catch {
-    return { reuse: false, reason: 'ledger-read-error', key }
+    return { reuse: false, status: 'skipped', reason: 'ledger-read-error', key }
   }
 }
 

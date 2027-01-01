@@ -51,6 +51,9 @@ import { isEndToEndTaskText } from '../change-risk-profile.js'
 import { deriveTitleFromLinkedChange } from '../quicklog.js'
 import { validateArchitectureAssessment, renderMasterAlternative } from '../delivery-architecture.js'
 import { stageRegistry } from '../stages/index.js' // hasPendingVerifyScanStep 判定面（cli-protocol-trust；缺 import 时 ReferenceError 被 fail-open catch 吞成恒 false——本行即其修复）
+// 锚点解析单源（2026-12-28-mm-t3-worktree-evidence task-04）：complete 不授权读 evidenceBase；
+// 锚点链统一 baselineCommit > actualBaseHash > baseHash（补 actualBaseHash 档，口径对齐）
+import { resolveWorktreeBase } from '../worktree-evidence.js'
 
 // validateMetadata / readDesignScale / validateFileLocations 已迁至 ./gates.js（completeStageGates
 // 共享收尾管线，消除 noAI 末步 / continueStep 完成分支绕过 gate 的 S1/S2/S3 不对称）。
@@ -1739,7 +1742,7 @@ async function buildDraftContext(cwd, changeName) {
   try {
     const { WorktreeManager } = await import('../worktree.js')
     const meta = new WorktreeManager({ cwd }).getMeta(changeName)
-    const base = meta?.baselineCommit || meta?.baseHash || null
+    const base = resolveWorktreeBase(meta).base
     let gitDir = cwd
     let head = null
     if (meta?.worktreePath && meta.mode !== 'in-place-fallback' && existsSync(meta.worktreePath)) {
@@ -2106,7 +2109,7 @@ async function resolveAutoTickWindowAnchor({ cwd, changeName, specBase, progress
   try {
     const { WorktreeManager } = await import('../worktree.js')
     const _meta = new WorktreeManager({ cwd }).getMeta(changeName)
-    const _base = String(_meta?.baselineCommit || _meta?.baseHash || '').trim()
+    const _base = String(resolveWorktreeBase(_meta).base || '').trim()
     if (_base && gitQuiet(cwd, ['rev-parse', '--verify', '-q', `${_base}^{commit}`])) return { status: 'ok', base: _base, kind: 'worktree-meta' }
   } catch { /* meta 不可读 → 退 flow-state */ }
   try {

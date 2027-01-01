@@ -40,6 +40,10 @@ import { reconcileCrossRepoDeclarations } from './cross-repo-reconcile.js'
 import { parseFileChangeListDetailed, pathMatches } from './change-list.js'
 import { extractFailureSignatures } from './run/verify-attribution.js'
 import { filterDeliverableFiles, classifyToolScaffold } from './worktree-apply.js'
+// 证据起点/锚点解析单源（2026-12-28-mm-t3-worktree-evidence task-04 / D-006@v1）：
+// verify-postcheck 是 EVIDENCE_CONSUMERS 白名单内的证据校验消费者——显式 authorized:true
+// 才可读 meta.evidenceBase，未设置时默认返回原锚点链（零回归）。
+import { resolveWorktreeBase } from './worktree-evidence.js'
 // ceremony 双跑收口（2026-09-18-ceremony-risk-pricing task-04 / FR-03 / D-003）：引擎与账本均为
 // 纯/叶子依赖（ceremony-tier → change-risk-profile；friction-ledger → fs-atomic+quicklog），无环。
 import { resolveChangeRisk } from './change-risk-profile.js'
@@ -2272,7 +2276,7 @@ export function resolveVerifyChangedFiles(cwd, changeName, ctx = null, opts = {}
             const mainHead = gitQuiet(cwd, ['rev-parse', 'HEAD'], { timeout: 15000 })
             const wtHead = gitQuiet(wtGitDir, ['rev-parse', 'HEAD'], { timeout: 15000 })
             const metaBase = found && found.meta
-              ? (found.meta.baselineCommit || found.meta.actualBaseHash || found.meta.baseHash || null)
+              ? resolveWorktreeBase(found.meta, { consumer: 'verify-postcheck', authorized: true }).base
               : null
             const mb = metaBase
               || ((mainHead && wtHead)
@@ -2411,8 +2415,8 @@ function resolveMainChangedFiles(cwd, changeName, specBase = null) {
     const found = _readWorktreeMeta(specBase || null, cwd, changeName)
     if (found) {
       const meta = found.meta
-      // 优先 baselineCommit/actualBaseHash（baseline checkpoint 之后），回退 baseHash
-      const diffBase = meta?.baselineCommit || meta?.actualBaseHash || meta?.baseHash
+      // 锚点单源（baselineCommit > actualBaseHash > baseHash；授权证据消费者可读 evidenceBase）
+      const diffBase = resolveWorktreeBase(meta, { consumer: 'verify-postcheck', authorized: true }).base
       if (diffBase) {
         const gitDir = found.gitDir
         // 基点 merge-base 化（坑 verify-reconcile-base-stale-parallel-drift，2026-10-10 实证：
@@ -4631,9 +4635,9 @@ export function resolveReconcileActualFiles({ cwd, specBase, runtimeRoot, change
       return { ok: false, form, files: [], sources, foreignExcluded, foreignExcludedFiles,
         degradedReason: 'worktree 锚点 diff 与主仓 fallback 均失败（git 不可用 / 非仓库）', baseAnchor: null }
     }
-    // baseAnchor：读形态判定命中的同一份 worktree meta.json 锚点（baselineCommit>
-    // actualBaseHash>baseHash，resolveMainChangedFiles 同口径；三锚全缺 → null）
-    baseAnchor = wtMeta?.meta?.baselineCommit || wtMeta?.meta?.actualBaseHash || wtMeta?.meta?.baseHash || null
+    // baseAnchor：读形态判定命中的同一份 worktree meta.json 锚点（resolveWorktreeBase 单源；
+    // 授权证据消费者——设置 evidenceBase 时取之；三锚全缺 → null）
+    baseAnchor = resolveWorktreeBase(wtMeta?.meta, { consumer: 'verify-postcheck', authorized: true }).base
     sources.push('worktree:diff-base..HEAD', 'worktree:status-porcelain(uncommitted)')
     for (const f of files) union.add(normalizeReconcilePath(f))
   } else {
@@ -4810,7 +4814,7 @@ export function resolveReconcileActualFiles({ cwd, specBase, runtimeRoot, change
     if (form === 'post-apply' && baseAnchor) {
       probePair(cwd, [baseAnchor])
     } else if (form === 'worktree' && wtMeta) {
-      const mb = wtMeta.meta && (wtMeta.meta.baselineCommit || wtMeta.meta.actualBaseHash || wtMeta.meta.baseHash)
+      const mb = wtMeta.meta ? resolveWorktreeBase(wtMeta.meta, { consumer: 'verify-postcheck', authorized: true }).base : null
       if (mb) probePair(wtMeta.gitDir, [mb, 'HEAD'])
     }
     for (const f of eolOnlySet) {

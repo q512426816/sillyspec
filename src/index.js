@@ -3754,7 +3754,7 @@ SillySpec worktree — git worktree 隔离管理
   sillyspec worktree assess <change-name>                     风险审计 + 自动 apply（自动路径受所有权护栏约束：他人活跃 change 跳过自动落盘并 warning）；MASTER 受管子包只做集成分支预检不写入（integration_branch 不自动 apply）；--json 只读结构化输出不自动 apply
   sillyspec worktree diff <change-name> [--base <commit>]      查看 worktree 相对 base 的变更
   sillyspec worktree list                                      列出所有活跃 worktree
-  sillyspec worktree meta <change-name> [--set-base <rev>]     读取 worktree meta.json / 显式改写基线锚点（code-first 起点回退）
+  sillyspec worktree meta <change-name> [--set-base <rev> --reason <理由> [--operator <操作者>] | --set-evidence-base <rev> --reason <理由> [--operator <操作者>]]   读取 worktree meta.json / 改写基线锚点或证据起点（--reason 必填；--set-base 与 --set-evidence-base 互斥；写前校验归属/HEAD 漂移/分支祖先）
   sillyspec worktree cleanup <change-name> [--force] [--takeover]   强制清理 worktree（受所有权护栏约束：他人活跃 change 拒绝，--takeover 显式接管）
   sillyspec worktree doctor [--fix] [--stale-hours N] [--change <name>]   健康检查 + 修复（--change 仅扫指定 change）
 
@@ -3768,6 +3768,9 @@ SillySpec worktree — git worktree 隔离管理
   --from <branch>       sync-base: 集成分支名（须 sillyspec/master/<parentId> 命名空间并命中账本）
   --takeover            apply/cleanup: 所有权护栏拒绝时的显式强制接管口（owner 他人且活跃时解锁，重写 owner 留痕）
   --session <id>        显式会话标识（所有权三级解析最高优先级；缺省 env SILLYSPEC_SESSION_ID，再缺省 anon@<host> 机器级降级——同机并行不设防）
+  --reason <理由>       meta --set-base/--set-evidence-base: 必填，理由落 .audit.json 与 meta 审计数组
+  --operator <操作者>   meta --set-base/--set-evidence-base: 操作者（缺省 git config user.name / 环境用户名）
+  --set-evidence-base <rev>  meta: 设置证据起点（与 --set-base 互斥；只写 meta.evidenceBase/evidenceBaseAudit，不动交付基线）
 `);
         break;
       }
@@ -4338,24 +4341,54 @@ SillySpec worktree — git worktree 隔离管理
         }
         case 'meta': {
           if (!wtName) {
-            console.error('❌ 用法: sillyspec worktree meta <change-name> [--set-base <rev>]');
+            console.error('❌ 用法: sillyspec worktree meta <change-name> [--set-base <rev> --reason <理由> [--operator <操作者>] | --set-evidence-base <rev> --reason <理由> [--operator <操作者>]]');
             process.exit(1);
           }
-          // --set-base <rev>：显式改写基线锚点（坑 2026-11-23-worktree-basehash-codefirst 建议③）
+          // --set-base / --set-evidence-base：显式改写基线锚点 / 证据起点（task-02 /
+          // 2026-12-28-mm-t3-worktree-evidence：--reason 必填、--operator 可选、两参数互斥）
           const sbIdx = filteredArgs.indexOf('--set-base');
-          if (sbIdx !== -1) {
-            const sbRev = filteredArgs[sbIdx + 1];
-            if (!sbRev || sbRev.startsWith('-')) {
-              console.error('❌ 用法: sillyspec worktree meta <change-name> --set-base <rev>（rev 建议=首个实现提交的父提交）');
+          const ebIdx = filteredArgs.indexOf('--set-evidence-base');
+          const flagVal = (flag) => {
+            const i = filteredArgs.indexOf(flag);
+            if (i === -1) return null;
+            const v = filteredArgs[i + 1];
+            return (v === undefined || String(v).startsWith('--')) ? '' : String(v);
+          };
+          if (sbIdx !== -1 && ebIdx !== -1) {
+            console.error('❌ --set-base 与 --set-evidence-base 互斥，只能二选一');
+            process.exit(1);
+          }
+          if (sbIdx !== -1 || ebIdx !== -1) {
+            const isEvidence = ebIdx !== -1;
+            const flag = isEvidence ? '--set-evidence-base' : '--set-base';
+            const rev = filteredArgs[(isEvidence ? ebIdx : sbIdx) + 1];
+            if (!rev || String(rev).startsWith('-')) {
+              console.error(`❌ 用法: sillyspec worktree meta <change-name> ${flag} <rev> --reason "<理由>" [--operator <操作者>]（rev 建议=首个实现提交的父提交）`);
               process.exit(1);
             }
+            const scReason = flagVal('--reason');
+            if (!scReason) {
+              console.error(`❌ ${flag} 需要 --reason <理由>（必填，落审计留痕）`);
+              console.error(`   用法: sillyspec worktree meta ${wtName} ${flag} ${rev} --reason "<理由>" [--operator <操作者>]`);
+              process.exit(1);
+            }
+            const scOperator = flagVal('--operator') || undefined;
             try {
-              const r = wm.setBase(wtName, sbRev);
-              console.log(`✅ 基线已改写: ${String(r.previousBaseHash).slice(0, 10) || '(空)'} → ${r.baseHash.slice(0, 10)}`);
-              console.log(`   备份: ${r.backupPath}`);
-              console.log(`   baseHash 与 actualBaseHash 已同步更新；evidence/diff/gate 窗口自此以新基线计算`);
+              if (isEvidence) {
+                const r = await wm.setEvidenceBase(wtName, rev, { reason: scReason, operator: scOperator });
+                console.log(`✅ 证据起点已设置: ${String(r.previousEvidenceBase || '(空)').slice(0, 10)} → ${String(r.evidenceBase).slice(0, 10)}`);
+                console.log(`   备份: ${r.backupPath}`);
+                console.log(`   审计: ${r.auditPath}`);
+                console.log(`   只写 meta.evidenceBase/evidenceBaseAudit；baseHash/actualBaseHash/baselineCommit 未动；仅白名单证据消费者（verify-postcheck）授权读取`);
+              } else {
+                const r = await wm.setBase(wtName, rev, { reason: scReason, operator: scOperator });
+                console.log(`✅ 基线已改写: ${String(r.previousBaseHash).slice(0, 10) || '(空)'} → ${r.baseHash.slice(0, 10)}`);
+                console.log(`   备份: ${r.backupPath}`);
+                console.log(`   审计: ${r.auditPath}`);
+                console.log(`   baseHash 与 actualBaseHash 已同步更新；evidence/diff/gate 窗口自此以新基线计算`);
+              }
             } catch (e) {
-              console.error(`❌ --set-base 失败：${e.message}`);
+              console.error(`❌ ${flag} 失败：${e.message}`);
               process.exit(1);
             }
             break;

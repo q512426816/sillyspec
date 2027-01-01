@@ -2060,3 +2060,66 @@ supersedes：D-004@v1
 理由：淘汰——违反 C2（任务书要求新增单调修订号、时间戳不单调）与 C5（现 _writeOptimistic 比较与写不在同一事务）。
 否决理由：时间戳不保证单调且与平台脏度语义耦合，比较与写不在同一事务会复现「比较通过后、事务前被写入」反例。
 复潮条件：无（单调修订号是任务书硬要求）。
+
+## D-unmapped-1zyrm6gw@v1 采纳方案 A（集中单源：worktree-evidence 单源 + 存量模块接线）
+状态：implemented
+变更：2026-12-28-mm-t3-worktree-evidence
+原编号：D-003@v1
+锚点：未记录
+文件：src/worktree-evidence.js
+最近确认：0bed27b1
+理由：用户选择方案 A——新增 src/worktree-evidence.js 作为证据起点解析/授权 + 交付过滤分类单源；worktree.js setBase 加写前校验 + 备份移出工作树 + 审计记录；worktree-apply.js 过滤转单源；消费方接线；run/test-ledger.js 补摘要读取失败 fail-closed 与三态区分。理由要点：单源防 5+ 消费点口径漂移，结构上保证切换证据起点前后 apply/清理/原始基线一致。
+故障面：接线遗漏某消费方则其仍用旧锚点（安全侧）；单源模块成为新耦合点
+退役判据：若无消费者再区分证据视图与交付基线，可收敛回单一 meta 字段
+
+## D-unmapped-1n9lereu@v1 方案 B（旁路状态文件）落选
+状态：rejected
+变更：2026-12-28-mm-t3-worktree-evidence
+原编号：D-004@v1
+锚点：未记录
+最近确认：0bed27b1
+理由：未采用方案 B（证据起点落变更 sidecar evidence-base.json，不改 meta schema）。
+否决理由：状态分散两处（meta + sidecar）一致性/清理语义成本高，跨文件 fail-closed 风险大。
+复潮条件：若 worktree meta 写路径出现并发冲突或旧字段兼容成为硬阻断时重议。
+
+## D-unmapped-5qqux0jy@v1 方案 C（就地打补丁）落选
+状态：rejected
+变更：2026-12-28-mm-t3-worktree-evidence
+原编号：D-005@v1
+锚点：未记录
+最近确认：0bed27b1
+理由：未采用方案 C（不新增模块，setBase/filterDeliverableFiles 就地改，各消费者内联 evidenceBase 分支）。
+否决理由：同一逻辑复制 5+ 处口径漂移风险高，漏改一处即同一基线两个答案，难发现。
+复潮条件：若后续把消费者数收敛到 ≤2 且明确无新增消费者时重议。
+
+## D-unmapped-1loj7gll@v1 证据起点与交付基线分离——meta 新增 evidenceBase + 白名单授权消费者
+状态：implemented
+变更：2026-12-28-mm-t3-worktree-evidence
+原编号：D-006@v1
+锚点：未记录
+最近确认：0bed27b1
+理由：我的判断：worktree meta 新增 `evidenceBase`（sha 或 null）与 `evidenceBaseAudit`（{previous,next,operator,reason,at} 数组），不改 baseHash/actualBaseHash/baselineCommit 既有语义；新增 `resolveWorktreeBase(meta, { consumer, authorized })` 单源——默认返回原锚点链 baselineCommit>actualBaseHash>baseHash，仅当 consumer 在白名单 EVIDENCE_CONSUMERS 且 authorized===true 且 meta.evidenceBase 合法时返回 evidenceBase；apply/cleanup/交付基线路径绝不读 evidenceBase。
+故障面：若某消费者误用 evidenceBase 作为交付基线，会改变 apply/cleanup 结论——由「apply/cleanup 不读 evidenceBase」的结构隔离防止
+退役判据：若所有消费者统一使用单一锚点且无证据视图需求，可删 evidenceBase 字段
+
+## D-unmapped-01nb9y12@v1 --set-base 备份外移至主仓 .sillyspec/.runtime/worktree-backups/ 并留审计
+状态：implemented
+变更：2026-12-28-mm-t3-worktree-evidence
+原编号：D-007@v1
+锚点：未记录
+文件：meta.json
+最近确认：0bed27b1
+理由：我的判断：备份路径从 worktree 内 `meta.json.bak-set-base-<ts>` 改到 `<mainRepo>/.sillyspec/.runtime/worktree-backups/<change>/meta.json.bak-set-base-<ts>`（工作树外）；同时写同目录 `.audit.json` 并在 meta 写 `baseSetAudit`（旧值/新值/操作者/理由/时间）；CLI `--set-base <rev>` 必填 `--reason <理由>`，`--operator` 可选（默认 git config user.name / 环境用户）；写前校验：变更归属（change-ownership）、目标 worktree 存在、实际 HEAD 与 meta 记录一致（漂移拒改）、rev 为 worktree 分支 HEAD 祖先（既有逻辑保留）、分支缺失/探测失败 fail-closed 拒改。
+故障面：备份若仍在 worktree 内会被 git status/交付面当未跟踪文件（备份泄漏）
+退役判据：无须留备份的基线切换场景出现时可改为不落盘审计
+
+## D-unmapped-4gzgmm0z@v1 统一交付过滤单源 classifyDeliverablePath（排除备份/元数据/运行产物，保留 docs 与未知语言文件）
+状态：implemented
+变更：2026-12-28-mm-t3-worktree-evidence
+原编号：D-008@v1
+锚点：src/worktree-evidence.js
+文件：meta.json, src/worktree-evidence.js
+最近确认：0bed27b1
+理由：我的判断：在 src/worktree-evidence.js 导出 `classifyDeliverablePath(f)`/`filterDeliverableFiles(files)` 单源（原 worktree-apply 导出转调保留兼容）；排除 `.sillyspec/changes/`、`.sillyspec/.runtime/`、`.sillyspec/quicklog/`、`meta.json`、`meta.json.bak-*`（备份模式）及 classifyToolScaffold 的 platform 档；保留 `.sillyspec/docs/` 与合法项目文档、未知语言文件（不做语言白名单）；hasUnappliedChanges/cleanup/assess/apply/scope-audit/task-review/verify-postcheck 统一消费该单源。
+故障面：漏排某类生成文件会误当交付；误排 docs/未知语言会漏交付
+退役判据：若后续引入统一 janitor 清单替代逐路径规则时可重构

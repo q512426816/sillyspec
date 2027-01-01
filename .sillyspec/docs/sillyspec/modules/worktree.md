@@ -1,13 +1,13 @@
 ---
 author: qinyi
 created_at: 2026-06-01T09:05:00
-updated_at: 2026-12-24T12:10:00+08:00
+updated_at: 2027-01-01T14:46:00+08:00
 ---
 
 # worktree
-> 最后更新：2026-12-24
-> 最近变更：2026-12-03-closeout-guidance-polish（git-helper.js 抛错版 `git()` 补 `opts.retryOnTimeout`——ETIMEDOUT 用 2× timeout 重试一次，默认 false 向后兼容，与 safeGit 既有选项同语义；消费方 checkpoint.js 写侧 CP_W）/ 2026-10-12-close-trace-freeze-integrity（FR-03 归档锚点回写：新模块 src/patch-reanchor.js `reAnchorChangePatch`——worktree 内收口的 change-patch.json 记 worktree 本地 SHA，apply 重放回主仓后悬空；按「提交主题含变更名」归属推导主仓锚点区间回写 baseline/head/scopeAudit.baseAnchor + change.patch 重冻结 + patchSha256 重锚，原锚降级 worktreeBaseline/worktreeHead 溯源；apply 成功尾声（8.5 步）best-effort 自动回写，doctor 归档完整性与顶层命令 `sillyspec patch-reanchor --change <名>` 补位；fail-closed：无归属提交/拓扑不一致/零重叠不改写）/ 2026-09-14-change-ownership-guards（放行相交过滤 D-003@v1：review 声明只承认与 allow 面相交文件，外来声明剔除进 violations + `result.reviewOverdeclaredFiles`；applyWorktree checkOnly 被归档收口门复用探测未 apply 交付面——接线见 runtime 卡）/ 2026-09-14-apply-conflict-hardening（merge 写回批末 git add + 三出口统一 writeApplyManifest + rescue # 指引行 + guard 相交预检三分支/--force/autoApply）/ ql-20260908-008（meta.json BOM 容错 + apply allowlist 平台模式读 specRoot——resolveApplyAllowSet/collectReviewDeclaredFiles 加 specBase/runtimeRoot 参 + 指针静默回退） / 2026-08-19-reopen-and-execute-batch-guard（W3 apply 锚点默认 merge-base + --base 回退 + 冲突列表 stderr 解析）/ 2026-08-16-state-split-fixes（#2 applyByMerge merge 前预对齐 baseline 并行文件：preAlignBase
-> 模块路径：src/worktree.js, src/worktree-apply.js, src/worktree-delivery-routing.js, src/worktree-target-apply.js, src/worktree-deps.js, src/git-helper.js
+> 最后更新：2027-01-01
+> 最近变更：2026-12-28-mm-t3-worktree-evidence（新模块 src/worktree-evidence.js 证据视图单源：resolveWorktreeBase/EVIDENCE_CONSUMERS + 统一交付过滤 classifyDeliverablePath/filterDeliverableFiles/isPlatformScaffold；meta 新字段 evidenceBase/evidenceBaseAudit/baseSetAudit；setBase 写前校验链 + 备份外移 `.runtime/worktree-backups/<change>/` + 审计；新增 setEvidenceBase 与 CLI --reason/--operator/--set-evidence-base）/ 2026-12-03-closeout-guidance-polish（git-helper.js 抛错版 `git()` 补 `opts.retryOnTimeout`——ETIMEDOUT 用 2× timeout 重试一次，默认 false 向后兼容，与 safeGit 既有选项同语义；消费方 checkpoint.js 写侧 CP_W）/ 2026-10-12-close-trace-freeze-integrity（FR-03 归档锚点回写：新模块 src/patch-reanchor.js `reAnchorChangePatch`——worktree 内收口的 change-patch.json 记 worktree 本地 SHA，apply 重放回主仓后悬空；按「提交主题含变更名」归属推导主仓锚点区间回写 baseline/head/scopeAudit.baseAnchor + change.patch 重冻结 + patchSha256 重锚，原锚降级 worktreeBaseline/worktreeHead 溯源；apply 成功尾声（8.5 步）best-effort 自动回写，doctor 归档完整性与顶层命令 `sillyspec patch-reanchor --change <名>` 补位；fail-closed：无归属提交/拓扑不一致/零重叠不改写）/ 2026-09-14-change-ownership-guards（放行相交过滤 D-003@v1：review 声明只承认与 allow 面相交文件，外来声明剔除进 violations + `result.reviewOverdeclaredFiles`；applyWorktree checkOnly 被归档收口门复用探测未 apply 交付面——接线见 runtime 卡）/ 2026-09-14-apply-conflict-hardening（merge 写回批末 git add + 三出口统一 writeApplyManifest + rescue # 指引行 + guard 相交预检三分支/--force/autoApply）/ ql-20260908-008（meta.json BOM 容错 + apply allowlist 平台模式读 specRoot——resolveApplyAllowSet/collectReviewDeclaredFiles 加 specBase/runtimeRoot 参 + 指针静默回退） / 2026-08-19-reopen-and-execute-batch-guard（W3 apply 锚点默认 merge-base + --base 回退 + 冲突列表 stderr 解析）/ 2026-08-16-state-split-fixes（#2 applyByMerge merge 前预对齐 baseline 并行文件：preAlignBase
+> 模块路径：src/worktree.js, src/worktree-apply.js, src/worktree-evidence.js, src/worktree-delivery-routing.js, src/worktree-target-apply.js, src/worktree-deps.js, src/git-helper.js
 
 ## 职责
 Git worktree 的创建、管理、变更应用与依赖供给 — 为 SillySpec 提供隔离且立即可构建的开发环境。
@@ -23,6 +23,8 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 **worktree-deps.js** 提供 `provisionDeps()` 依赖供给引擎。在 `create()` 的 baseline overlay 之后调用，让 worktree 立即可构建/测试：lockfile 一致时 junction/symlink 主 checkout 的 node_modules（瞬时零网络），否则按 `local.yaml` 的 `project.type` + lockfile 推断并执行 install。供给结果（depsStatus 等）写入 meta.json，供 execute 阶段的验证硬门读取。供给可失败，但失败状态可观测、可由 doctor 重试（doctor --fix 走 `_doctorReprovision`：先解 node_modules junction（**解链失败 fail-loud 阻断，不调 provisionDeps，D-002@v1**）再 `provisionDeps(force=true)` 强制重供，绕过 tryLink 幂等短路，修 deps-main-drift 等主仓 lockfile 漂移场景）。另导出 H1 `checkDepsFreshness(meta, wtPath, mainCwd)`，统一 doctor 与 execute 入口的 deps 新鲜度判定（status 含新增 `main-drift`）。`lockfileHash` 哈希前换行归一（CRLF/CR→LF）：Windows 主仓 CRLF 与 worktree 检出 LF 同内容同 hash，不误判 main-drift。重供给调用方（`gates.js enforceDepsGate` 的 --done 重供给、`stage.js ensureDepsFreshness` 的 execute 入口自检）在调 `provisionDeps` 前先 `unlinkNodeModulesLinks` 解 worktree node_modules 链接（in-place-fallback 跳过；解链失败 fail-loud 不供给），防 npm ci 经 junction 穿透洗残主仓 node_modules（2026-12-24-deps-gate-hash-unlink）。2026-12-24-deps-gate-hardening 续修：`depsError` 改为真实错误摘要（`extractInstallErrorLines` 提炼 npm error/ETARGET 行，不再塞 10KB npm warn）+ 完整输出落 `<mainCwd>/.sillyspec/.runtime/logs/deps-install-<ts>.log`；`provisionDeps` install 兜底前自检 `worktree/node_modules` 为链接即 fail-loud 拒绝（纵深防御）；`enforceDepsGate` 对非法 `depsStatus` 显式报错列合法值、不静默重供给；重供给失败写 `depsFailedAt`，`depsRetryCooldown` 10 分钟冷却窗口内 gates/stage 跳过重复供给并回显上次失败原因（成功清 `depsError`/`depsFailedAt`）。
 
 **git-helper.js** 是统一公共 git 调用入口（safeGit + git + gitQuiet：execFileSync 数组形式不经 shell，统一带 `-c safe.directory=<cwd>` 与 `-C cwd` 前缀、默认 timeout 5s 可覆盖、默认 trim；读侧另有 `gitRead`（缺省 30s，返回 {ok,value}）与 `GIT_READ_TIMEOUT_MS`；`safeGit` 与 `git()` 均支持 `retryOnTimeout:true`——ETIMEDOUT 用 2× timeout 重试一次，非超时错误不重试，2026-12-03 起 git() 补齐与 safeGit 对称），worktree 链（worktree.js/worktree-apply.js 全部 git 调用）与 run 层（run/shared.js re-export）共用，消除两套实现口径分裂。2026-08-16 补录进 _module-map v2 paths，卡上原「待升 v2 补录 git-helper.js」needs_review 项闭环。
+
+**worktree-evidence.js**（2026-12-28-mm-t3-worktree-evidence 新增）是「证据视图」单源：① 证据起点解析 `resolveWorktreeBase(meta, { consumer, authorized })`——默认返回原锚点链 `baselineCommit > actualBaseHash > baseHash`（`{ base, source }`），仅当 `consumer ∈ EVIDENCE_CONSUMERS`（当前白名单 `['verify-postcheck']`）且 `authorized === true` 且 `meta.evidenceBase` 为合法 40 位 sha 时返回 `evidenceBase`（非白名单 fail-closed）；apply/cleanup/交付基线路径绝不读 `evidenceBase`（结构隔离）。② 统一交付过滤单源 `classifyDeliverablePath` / `filterDeliverableFiles` / `isPlatformScaffold`——排除 `.sillyspec/changes/`、`.sillyspec/.runtime/`、`.sillyspec/quicklog/`、`meta.json`、`meta.json.bak-*` 备份模式与 platform 档工具脚手架；保留 `.sillyspec/docs/`、合法项目文档与未知语言文件；`worktree-apply.js` 的 `filterDeliverableFiles` / `classifyToolScaffold`（platform 档）与 `worktree.js` 的 `hasUnappliedChanges`/cleanup/doctor 交付面统一转调本模块。模块不 import worktree.js / worktree-apply.js（防环）。
 
 ## 对外接口（表格）
 
@@ -42,6 +44,20 @@ worktree 模块提供基于 git worktree 的分支隔离机制，让每个变更
 | `apply --target-branch` 多轮次交付（src/worktree-target-apply.js；2026-12-18 r3 D-018@v1） | 与 `applyToTargetBranch` 同源：锁内 `computeApplyDelivery` 统一 `patchBase`/候选路径/`changedFiles`/`deletedFiles`/`patchFiles`/交付集合；`patchBase` 取最新真实 integrated/priorRounds commit（sync-base 后 deliverableBase 已含旧轮次时用 deliverableBase）；候选路径仅当前改动 ∪ 历史 owned 路径 ∪ 未跟踪（禁止全树无界 diff）；覆盖撤销新增/恢复删除/恢复修改/纯撤销/兄弟同文件/sync-base/崩溃恢复/priorRounds 回退；交付集合 plumbing 前保存并与崩溃恢复 A/D/M 集合按 Git blob OID 核验 | 见 core-engine 卡 |
 | `WorktreeManager.hasUnappliedChanges(changeName)` | 交付是否尚未落主仓；受管子包 `roundState=delivered` 且父账本 `integrated[]` 有同轮次记录 → 短路 `{hasChanges:false, reason:'integrated to <branch>'}`（已 apply 树可回收）；未 apply delivered 树仍保守保留 | `changeName` |
 | `findMissingDeliverables({ worktreePath, branch, changedFiles })` | execute 阶段级核验（防空跑谎报，D-002@v1）：逐个核验交付文件存在于 worktree 分支 tree（`rev-parse --verify --quiet <branch>:<file>`）或 worktree 工作区，两处皆无 → `missing`；worktree 目录/分支不存在 → `checked:false`（调用方保守提示人工确认）；宽松非阻断，只返回结果由调用方决策 | `{ worktreePath, branch, changedFiles }` |
+
+| `WorktreeManager.setBase(changeName, rev, { reason, operator?, session? })`（async） | 改写交付基线锚点（`baseHash`/`actualBaseHash` 同步 + `baseSetAudit` 追加）；写前校验链：`reason` 必填 → 目标树/meta → 变更归属（他会话活跃拒绝，ProgressManager.assertChangeOwnership）→ 实际 HEAD 与 meta 记录一致（actualBaseHash/分支 tip，漂移拒改）→ rev 可解析且是分支 HEAD 祖先（分支缺失/非祖先/探测失败 fail-closed）；备份外移 `<main>/.sillyspec/.runtime/worktree-backups/<change>/meta.json.bak-set-base-<ts>` + 同目录 `.audit.json`（追加式数组）。**CLI `sillyspec worktree meta <change> --set-base <rev> --reason <理由> [--operator <操作者>]`：`--reason` 必填** | `changeName, rev, { reason, operator?, session? }` |
+| `WorktreeManager.setEvidenceBase(changeName, rev, { reason, operator?, session? })`（async） | 设置证据起点——复用同套写前校验链，只写 `meta.evidenceBase` / `evidenceBaseAudit`（不动 baseHash/actualBaseHash/baselineCommit）；CLI `sillyspec worktree meta <change> --set-evidence-base <rev> --reason <理由>`（与 `--set-base` 互斥） | 同上 |
+
+### src/worktree-evidence.js（2026-12-28-mm-t3-worktree-evidence，证据视图单源）
+| 函数/常量 | 说明 | 参数 |
+|-----------|------|------|
+| `EVIDENCE_CONSUMERS` | 证据消费者白名单（Object.freeze，当前 `['verify-postcheck']`）——仅白名单 consumer + `authorized:true` 可读 evidenceBase | — |
+| `resolveWorktreeBase(meta, { consumer?, authorized? })` | 锚点解析单源 → `{ base, source }`；默认锚点链 `baselineCommit > actualBaseHash > baseHash`；白名单授权且 `meta.evidenceBase` 为合法 40 位 sha → `evidenceBase`（非白名单 fail-closed）；空 meta → `{ base: null, source: null }` 不抛错 | `meta, { consumer, authorized }` |
+| `isPlatformScaffold(f)` | platform 档工具脚手架识别单源（`.worktrees/`、`.sillyspec-platform` 系根标记、`.sillyspec/knowledge/`、`.sillyspec/local.yaml`）；worktree-apply.js `classifyToolScaffold` 复用 | `f` |
+| `classifyDeliverablePath(path)` | 交付路径分类单源 → `'deliverable' \| 'excluded'`（排除 `.sillyspec/changes//.runtime//quicklog/`、`meta.json`、`meta.json.bak-*` 备份模式与 platform 档；保留 `.sillyspec/docs/` 与未知语言文件） | `path` |
+| `filterDeliverableFiles(files)` | 交付过滤单源（worktree-apply.js 同名导出转调本函数，导出签名兼容；worktree.js `hasUnappliedChanges`/cleanup/doctor 交付面同源） | `files` |
+
+**锚点解析消费方**（统一改调 resolveWorktreeBase，2026-12-28-mm-t3-worktree-evidence task-04）：`src/verify-postcheck.js`（证据校验面，consumer='verify-postcheck' + `authorized:true` 可读 evidenceBase）、`src/scope-audit.js` / `src/task-review.js` / `src/run/complete.js`（不授权，走默认链；task-review 与 complete 锚点链由 `baselineCommit>baseHash` 统一为 `baselineCommit>actualBaseHash>baseHash` 口径对齐）。apply/cleanup/交付基线路径不读 evidenceBase。
 
 ### src/worktree-apply.js
 | 函数/常量 | 说明 | 参数 |
@@ -112,6 +128,17 @@ execute 验证硬门（`run.js completeStep` execute 分支）读 `depsStatus`�
 - **非法 depsStatus**（如 `ready`，`2026-12-24-deps-gate-hardening`）：显式 stderr 报错并列出合法值 `linked|installed|n/a|failed|missing|stale`，跳过重供给直接阻断 exit 1（不静默触发 provisionDeps）。
 - **重供给冷却退避**：上次供给失败 `depsFailedAt` 起 10 分钟内 gates/stage 跳过重供给并回显上次失败原因；`doctor --fix` 不受冷却限制，成功供给清 `depsError`/`depsFailedAt`。
 - **fail-loud 块**：拒绝时 stderr 输出显眼阻断块 `❌ ── deps 门控阻断（本次 --done 未完成，进度未推进）──`，明确标注进度未推进，避免被上一次 `completeStep` 的 stdout 残留掩盖。仅改拒绝侧 stderr，不动成功侧 stdout（D-005@v1）。
+
+## meta.json 证据与审计字段（2026-12-28-mm-t3-worktree-evidence 新增，旧 meta 缺省向后兼容）
+
+| 字段 | 取值 | 说明 |
+|---|---|---|
+| `evidenceBase` | sha40 \| null | 证据起点（与交付基线分离）；仅白名单证据消费者（resolveWorktreeBase + authorized:true）可读，apply/cleanup 绝不读 |
+| `evidenceBaseAudit` | Array<{previous,next,operator,reason,at}> | setEvidenceBase 追加式审计数组 |
+| `baseSetAudit` | Array<{previous,next,operator,reason,at}> | setBase 追加式审计数组 |
+| `baseHashRewrittenAt` | ISO8601 | 最近一次 setBase 改写时刻 |
+
+基线改写备份/审计落盘在工作树外：`<mainRepo>/.sillyspec/.runtime/worktree-backups/<change>/`（`meta.json.bak-set-base-<ts>` / `meta.json.bak-set-evidence-base-<ts>` + `.audit.json` 追加式数组 `{kind, previous, next, operator, reason, at}`）——旧实现在 worktree 内写 `meta.json.bak-set-base-*` 已废弃（旧遗留文件被交付过滤当非交付排除，不回删）。
 
 ## 关键数据流
 

@@ -249,6 +249,7 @@ modules:
     paths:
       - src/worktree.js
       - src/worktree-apply.js
+      - src/worktree-evidence.js
       - src/commit-hint.js
       - src/patch-reanchor.js
       - src/worktree-deps.js

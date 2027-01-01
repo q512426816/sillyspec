@@ -61,6 +61,46 @@ export function readReviewUnsupervisedWaiver(changeDir) {
   }
 }
 
+/**
+ * 测试门禁证据三态投影（2026-12-28-mm-t3-worktree-evidence task-05 / FR-05）：
+ * 把「测试账本咨询结果 + 本次实际执行结果」投影为按变更归属的三态证据——
+ *   - `reused`：consultTestLedger 命中（复用既有通过证据；key/ranAt 随证据回放）
+ *   - `executed`：账本未命中但本次实际执行并通过
+ *   - `skipped`：无变更上下文或未实际执行（含账本未命中且未执行 / 显式跳过）
+ * 三态由 `status` 字段互斥区分，并总带 `change` 字段供按变更过滤。
+ * 未接线消费面不得宣称三态已输出——当前接线面仅本 gates 投影（quick 已退役面不投影）。
+ *
+ * @param {{ changeName?: string|null, consult?: object|null, executed?: boolean }} [args]
+ *   consult = consultTestLedger 返回值（reuse/reason/key/result）；executed = 账本未命中后
+ *   消费方是否实际执行测试并通过
+ * @returns {{ change: string|null, status: 'reused'|'executed'|'skipped', reason: string, key: string|null, ranAt: string|null }}
+ */
+export function projectTestGateEvidence({ changeName = null, consult = null, executed = false } = {}) {
+  if (!changeName || typeof changeName !== 'string') {
+    return { change: null, status: 'skipped', reason: 'no-change-context', key: null, ranAt: null }
+  }
+  if (consult && consult.reuse === true) {
+    const ranAt = consult.result && typeof consult.result.ranAt === 'string' ? consult.result.ranAt : null
+    return { change: changeName, status: 'reused', reason: String(consult.reason || 'match'), key: consult.key ?? null, ranAt }
+  }
+  const missReason = consult && consult.reason ? String(consult.reason) : null
+  if (executed === true) {
+    return { change: changeName, status: 'executed', reason: missReason ? `executed (ledger miss: ${missReason})` : 'executed', key: consult?.key ?? null, ranAt: null }
+  }
+  return { change: changeName, status: 'skipped', reason: missReason || 'not-executed', key: consult?.key ?? null, ranAt: null }
+}
+
+/**
+ * 门禁证据按变更过滤（FR-05）：只保留 `change === changeName` 的证据行。
+ * @param {Array<object>} entries
+ * @param {string} changeName
+ * @returns {Array<object>}
+ */
+export function filterTestGateEvidenceByChange(entries, changeName) {
+  if (!Array.isArray(entries) || !changeName) return []
+  return entries.filter((e) => e && e.change === changeName)
+}
+
 /** 豁免放行的统一回显+遥测（调用点持 runtimeRoot/specBase）。 */
 async function waiveWithTelemetry({ changeName, gate, specBase }) {
   console.warn(`⚠️ [评审豁免] review-unsupervised.md 在场（${gate}）——环境无嵌套派发能力，阶段评审降级留痕放行（不产自审 review.json 不表演）；声明随归档留痕，可经遥测观测豁免率`)

@@ -69,7 +69,7 @@ function rmFixture(p) {
     assert(before.baseHash === startHead, '坑形态在位：baseHash 记 execute 启动时刻（最后一笔实现提交）')
 
     // 回退：set-base 到首个实现提交（本夹具单父链上等价其父提交的语义位——首笔实现本身）
-    const r = wm.setBase(cn, parentOfFirstImpl + '~1')
+    const r = await wm.setBase(cn, parentOfFirstImpl + '~1', { reason: 'code-first 起点回退：基线锚到首个实现提交的父提交' })
     assert(r.baseHash === git(d, ['rev-parse', parentOfFirstImpl + '~1']).out.trim(), 'baseHash 改写到位')
     const after = wm.getMeta(cn)
     assert(after.actualBaseHash === r.baseHash, 'actualBaseHash 同步更新（坑内手改须两处同改的官方化）')
@@ -101,14 +101,14 @@ function rmFixture(p) {
     const mainHead = git(d, ['rev-parse', 'HEAD']).out.trim()
 
     let err = null
-    try { wm.setBase(cn, mainHead) } catch (e) { err = e }
+    try { await wm.setBase(cn, mainHead, { reason: '祖先护栏测试' }) } catch (e) { err = e }
     assert(err !== null, '非分支祖先的 rev 拒改')
     assert(String(err && err.message).includes('祖先'), '报错点名护栏语义')
     assert(wm.getMeta(cn).baseHash !== mainHead, 'meta 未被改动（fail-closed）')
 
     // 等值形态放行：set-base 到分支 HEAD 本身
     const branchTip = git(d, ['rev-parse', `sillyspec/${cn}`]).out.trim()
-    const r2 = wm.setBase(cn, branchTip)
+    const r2 = await wm.setBase(cn, branchTip, { reason: '等值形态放行测试' })
     assert(r2.baseHash === branchTip, 'rev==分支 HEAD 等值形态放行（零窗口合法）')
   } finally { rmFixture(d) }
 }
@@ -119,15 +119,15 @@ function rmFixture(p) {
   const d = makeRepo()
   try {
     const wm = new WorktreeManager({ cwd: d })
-    let e1 = null; try { wm.setBase('2026-11-23-no-such-change', 'HEAD') } catch (e) { e1 = e }
+    let e1 = null; try { await wm.setBase('2026-11-23-no-such-change', 'HEAD', { reason: '测试' }) } catch (e) { e1 = e }
     assert(e1 !== null && String(e1.message).includes('未找到'), '无 meta 明确报错')
 
     const cn = '2026-11-23-setbase-badrev'
     wm.create(cn)
-    let e2 = null; try { wm.setBase(cn, 'no-such-rev-xyz') } catch (e) { e2 = e }
+    let e2 = null; try { await wm.setBase(cn, 'no-such-rev-xyz', { reason: '测试' }) } catch (e) { e2 = e }
     assert(e2 !== null && String(e2.message).includes('不可解析'), '非法 rev 明确报错')
 
-    let e3 = null; try { wm.setBase(cn, '') } catch (e) { e3 = e }
+    let e3 = null; try { await wm.setBase(cn, '', { reason: '测试' }) } catch (e) { e3 = e }
     assert(e3 !== null, '空 rev 拒绝')
   } finally { rmFixture(d) }
 }

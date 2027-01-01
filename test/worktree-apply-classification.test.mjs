@@ -59,6 +59,8 @@ console.log('--- tracked 改动 + untracked 新文件混合 → 都正确应用�
   fs.writeFileSync(path.join(wtDir, 'shared.txt'), 'modified-by-worktree\n')
   // untracked-new：new.txt 不在 diffBase、不在 index
   fs.writeFileSync(path.join(wtDir, 'new.txt'), 'brand-new-file\n')
+  // 旧遗留 setBase 备份（meta.json.bak-*）→ 统一过滤单源当非交付排除（2026-12-28-mm-t3-worktree-evidence task-03）
+  fs.writeFileSync(path.join(wtDir, 'meta.json.bak-set-base-1700000000000'), '{"baseHash":"x"}\n')
 
   // baselineHash 省略 → step 4.5 跳过；主仓库干净 + HEAD==base → 5a/5b 通过 → 直达 apply
   const meta = {
@@ -90,11 +92,18 @@ console.log('--- tracked 改动 + untracked 新文件混合 → 都正确应用�
   assertTrue(norm(newActual) === 'brand-new-file\n',
     `new.txt 内容正确（实际: ${JSON.stringify(newActual)}）`)
 
+  // meta.json.bak-* 备份模式：不入交付面（changedFiles 不含备份文件，主仓不落备份；
+  // 过滤是纯函数不回删文件——apply 成功后整棵 worktree 随 auto cleanup 回收另当别论）
+  assertTrue(!(r.changedFiles || []).some(f => /^meta\.json\.bak-/.test(f)),
+    'meta.json.bak-* 不进 apply 交付集合（changedFiles 无备份模式）')
+  assertTrue(!fs.existsSync(path.join(d, 'meta.json.bak-set-base-1700000000000')),
+    '主仓不落 meta.json.bak-* 备份（过滤排除）')
+
   process.chdir(os.tmpdir()); fs.rmSync(d, { recursive: true, force: true })
 }
 
 console.log(`\n${'='.repeat(50)}`)
-const total = 6
+const total = 8
 console.log(`✅ 通过: ${total - failed}  ❌ 失败: ${failed}`)
 if (failures.length > 0) { console.log('失败项:'); failures.forEach(f => console.log(`  - ${f}`)) }
 console.log('='.repeat(50))
