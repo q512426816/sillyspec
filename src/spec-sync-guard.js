@@ -22,6 +22,7 @@ import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 
 import { runtimeStatePath } from './runtime-paths.js'
+import { loadConfirmedBaseline } from './spec-sync-client.js'
 
 /**
  * 同步基线快照文件名（与 spec-sync.js BASE_SNAPSHOT / sync.js 读写点同源）。
@@ -33,18 +34,34 @@ const SPEC_SYNC_BASE_FILENAME = 'spec-sync-base.json'
 /**
  * 读同步基线 hash 表（`specDir/.runtime/spec-sync-base.json` 的 hashes 键）。
  *
- * @returns {Record<string, string> | null} 缺失/损坏/形状异常 → null（调用方按
- *   「基线缺失」保守处理，见 shouldKeepLocal）
+ * 2026-12-28-mm-t4-sync-client：合并确认基线——确认基线 entries[path].hash 优先覆盖同路径
+ * （确认条目是服务端已确认内容的权威摘要）；确认基线缺失/损坏/无条目时回退旧快照 hashes
+ * （零回归）。两者都缺 → null（调用方按「基线缺失」保守处理，见 shouldKeepLocal）。
+ *
+ * @returns {Record<string, string> | null} 缺失/损坏/形状异常 → null
  */
 export function readBaseHashes(specDir) {
+  let legacy = null
   try {
     const p = runtimeStatePath(join(specDir, '.runtime'), SPEC_SYNC_BASE_FILENAME)
     const base = JSON.parse(readFileSync(p, 'utf8'))
-    if (base && typeof base.hashes === 'object' && base.hashes !== null) return base.hashes
-    return null
+    if (base && typeof base.hashes === 'object' && base.hashes !== null) legacy = base.hashes
   } catch {
-    return null
+    legacy = null
   }
+  let confirmedEntries = null
+  try {
+    const cb = loadConfirmedBaseline(specDir)
+    if (cb.valid && cb.entries) confirmedEntries = cb.entries
+  } catch {
+    confirmedEntries = null
+  }
+  if (!confirmedEntries || Object.keys(confirmedEntries).length === 0) return legacy
+  const merged = { ...(legacy || {}) }
+  for (const [p, e] of Object.entries(confirmedEntries)) {
+    if (e && typeof e.hash === 'string') merged[p] = e.hash
+  }
+  return merged
 }
 
 /** 单文件内容 sha256（读失败/不存在 → null）。模块私有（同上，无外部消费）。 */

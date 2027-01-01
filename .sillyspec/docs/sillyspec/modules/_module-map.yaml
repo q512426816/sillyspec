@@ -296,6 +296,7 @@ modules:
       - src/sync.js
       - src/deleted-ledger.js
       - src/spec-sync.js
+      - src/spec-sync-client.js
       - src/spec-sync-guard.js
       - src/final-sync.js
       - src/sync-noise.js

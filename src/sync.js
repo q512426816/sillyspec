@@ -20,6 +20,7 @@ import { shouldKeepLocal, readBaseHashes, KEEP_REASON_LABEL } from './spec-sync-
 import { openDatabase } from './db-engine.js';
 import { PLATFORM_MANAGED_FILENAME, QUICK_SID_RE } from './run/shared.js';
 import { syncSpecTree } from './spec-sync.js';
+import { loadConfirmedBaseline, saveConfirmedBaseline } from './spec-sync-client.js';
 import { lookupDeletedLedger, appendDeletedLedger } from './deleted-ledger.js';
 import { bindSyncNoiseFromCwd, syncConnectionWarn, isConnectionClassStatus, noteSyncSuccess, syncChangeDeletedLog, syncChangeDeletedWarn, noteChangeDeletedResolved, syncSelfHealWarn } from './sync-noise.js';
 
@@ -2265,6 +2266,39 @@ export class SyncManager {
       writeFileSync(baseFile, JSON.stringify({ ts: Date.now(), hashes }, null, 2) + '\n', 'utf8');
     } catch { /* 快照失败只损失下次的防回推精度，覆盖结果本身已成立 */ }
 
+    // 确认基线推进（2026-12-28-mm-t4-sync-client FR-07）：被覆盖路径写入确认基线
+    // （hash=实际落盘内容哈希，version 优先取冲突记录 server_versions[path] 缺失 null，
+    // source=take-platform）；被删路径移除条目；保留路径（keptLocal）不动基线。
+    try {
+      const cb = loadConfirmedBaseline(specDir);
+      const entries = cb.valid ? { ...cb.entries } : {};
+      const confirmedAt = new Date().toISOString();
+      const serverVersions = opts.serverVersions && typeof opts.serverVersions === 'object' ? opts.serverVersions : {};
+      const keptSet = new Set(keptLocal.map((k) => k.path));
+      const writtenPaths = new Set(writtenEntries.map(([p]) => p));
+      let changed = false;
+      for (const [p] of writtenEntries) {
+        let hash;
+        try { hash = createHash('sha256').update(readFileSync(join(specDir, p))).digest('hex'); } catch { hash = null; }
+        if (!hash) continue;
+        entries[p] = {
+          hash,
+          version: Number.isInteger(serverVersions[p]) ? serverVersions[p] : null,
+          confirmed_at: confirmedAt,
+          source: 'take-platform',
+        };
+        changed = true;
+      }
+      for (const p of normalized) {
+        if (keptSet.has(p) || writtenPaths.has(p)) continue;
+        if (Object.prototype.hasOwnProperty.call(entries, p)) {
+          delete entries[p];
+          changed = true;
+        }
+      }
+      if (changed) saveConfirmedBaseline(specDir, { entries });
+    } catch { /* 基线失败只损失确认精度，覆盖结果本身已成立 */ }
+
     return { ok: true, overwritten, removed, skipped, keptLocal };
   }
 
@@ -2428,7 +2462,7 @@ export class SyncManager {
         const paths = Array.isArray(specCf.conflicting_paths) && specCf.conflicting_paths.length > 0
           ? specCf.conflicting_paths
           : Object.keys(specCf.server_versions || {});
-        const r = await this._takePlatformSpecPaths(specDir, paths, { force: opts.force === true });
+        const r = await this._takePlatformSpecPaths(specDir, paths, { force: opts.force === true, serverVersions: specCf.server_versions || {} });
         if (r.ok) {
           this.clearSpecConflictFile(changeName);
           const skippedNote = r.skipped && r.skipped.length > 0

@@ -81,6 +81,8 @@ export const RUNTIME_STATE_SINGLETONS = [
   'spec-sync-last-success.json',
   'spec-sync-fail-streak.json',
   'spec-sync-follow-reported.json',
+  // 2026-12-28-mm-t4-sync-client：客户端确认基线（逐路径 {hash, version}，仅按服务端回执前移）
+  'spec-sync-confirmed-baseline.json',
   // 2026-10-21-cli-manifest-since-cache：spec-manifest 增量游标缓存（有读者、
   // 不可再生前同步全量代价高——state/ 语义）
   'spec-manifest-cache.json',
@@ -106,6 +108,8 @@ const TEMP_PATTERNS = [
   /^sillyspec\.db\.corrupt-/,
   /^sillyspec\.db\.pre-import-/,
   /^watcher\.lock\.\d+\.tmp$/,
+  // 2026-12-28-mm-t4-sync-client：确认基线损坏留证备份（覆写前复制，D-012）
+  /^spec-sync-confirmed-baseline\.corrupt-/,
 ]
 
 /**

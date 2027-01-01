@@ -15,13 +15,24 @@
  * 落地回各端本地（2026-08-26/27 两次实证）。
  */
 
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { timedAsync } from './timing.js';
 import { existsSync, readdirSync, readFileSync, statSync, mkdirSync, writeFileSync, unlinkSync, rmSync } from 'fs';
 import { join, relative, sep } from 'path';
 import { bindSyncNoiseRoot, syncConnectionWarn, isConnectionClassStatus, noteSyncSuccess } from './sync-noise.js';
 import { runtimeStatePath } from './runtime-paths.js';
 import { writeAtomicSync } from './fs-atomic.js';
+// 客户端确认基线状态机（2026-12-28-mm-t4-sync-client）：确认基线三方路径 + 逐项回执 + 协议 seam
+import {
+  loadConfirmedBaseline,
+  saveConfirmedBaseline,
+  computeClientOps,
+  reconcileVersionsFromManifest,
+  applyReceipt,
+  parseReceipt,
+  legacyReceipt,
+  toProtocolPayload,
+} from './spec-sync-client.js';
 
 // 与 sillyhub-daemon/src/spec-sync.ts 共用排除口径（task-07 / FR-06 / D-008@v2）：
 // .runtime（有点）/ runtime（无点）/ projects（本地环境文件）在顶层排除；
@@ -166,7 +177,9 @@ function isRetriablePushError(err) {
  */
 async function pushChunkWithFallback(sendChunk, chunk, depth = 0) {
   try {
-    return { ok: true, bodies: [await sendChunk(chunk)] };
+    const sentBody = await sendChunk(chunk);
+    // pairs：逐子块对应的回执响应（逐项回执应用需要「哪块响应对应哪些 ops」）
+    return { ok: true, bodies: [sentBody], pairs: [{ ops: chunk, body: sentBody }] };
   } catch (err) {
     if (isRetriablePushError(err) && chunk.length > 1 && depth < PUSH_SPLIT_MAX_DEPTH) {
       const mid = Math.ceil(chunk.length / 2);
@@ -174,7 +187,12 @@ async function pushChunkWithFallback(sendChunk, chunk, depth = 0) {
       if (!left.ok) return left;
       const right = await pushChunkWithFallback(sendChunk, chunk.slice(mid), depth + 1);
       if (!right.ok) return right;
-      return { ok: true, bodies: [...left.bodies, ...right.bodies], split: (left.split || 0) + (right.split || 0) + 1 };
+      return {
+        ok: true,
+        bodies: [...left.bodies, ...right.bodies],
+        pairs: [...(left.pairs || []), ...(right.pairs || [])],
+        split: (left.split || 0) + (right.split || 0) + 1,
+      };
     }
     return { ok: false, err };
   }
@@ -1078,34 +1096,112 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
   // 「本机确已删除」证据）与下方旧副本回推防护共用同一份快照。
   const lastSyncTs = readLastSyncTs(specRoot);
   const baseHashes = readBaseSnapshot(specRoot);
-  let ops = computeSpecOps(serverManifest, localFiles, baseHashes);
+  // 确认基线（2026-12-28-mm-t4-sync-client）：有效 → 三方差异路径；缺失/损坏 → 既有 legacy 路径零回归
+  const confirmed = loadConfirmedBaseline(specRoot);
+  // 空清单退化：服务器无任何 active 行（新工作区/被重置）而本地非空时退 legacy——空锚全按
+  // remote-delete 会静默零 ops，与既有「空清单 → add 上传（承接服务器冲突判定）」行为不符
+  const serverLiveCount = Object.keys(serverManifest || {}).filter((p) => serverManifest[p]?.exists !== false).length;
+  const usingConfirmed = confirmed.valid === true && !(serverLiveCount === 0 && localFiles.length > 0);
+  let baselineState = {
+    entries: confirmed.valid ? { ...confirmed.entries } : {},
+    updated_at: confirmed.updated_at ?? null,
+  };
+  let ops;
+  let followedPaths = [];
+  let divergenceConflicts = [];
+  let baselineDirty = false;
 
-  // 旧副本回推防护（并行会话一致性）：上次同步后本地从未改动的文件不回推覆盖服务器新内容。
-  // 双层判据（坑 quicksync-conflict-granularity）：内容基线快照（hash 级，免疫 git 操作刷新
-  // mtime——pull/checkout/归档重写后的旧文件内容未变即「未改动」）为主，mtime 启发式兜底
-  // 快照缺失的过渡期/新文件。forcePush（resolve --keep-local 强制重推）全旁路——用户显式
-  // 裁决「以本地为准」时本地意志高于跟随服务器语义，不得被防回推削掉。
-  if (!opts.forcePush) {
-    const dropped = dropFollowServerUpdates(ops, localFiles, baseHashes);
-    if (dropped.followed.length > 0) {
-      // 集合未变不重报（坑 spec-sync-follow-banner-spam）：本地落后集合每轮都重算出，
-      // 平台未就绪期同一批文件逐条命令刷屏。集合变化（新增漂移/清空后再现）才报。
-      if (isFollowerSetChanged(specRoot, 'follow', dropped.followed)) {
-        console.log(
-          `[spec-sync] ${dropped.followed.length} 个本地未改动文件自动跟随服务器（他端推进，内容未变不回推）: ${dropped.followed.slice(0, 5).join(', ')}${dropped.followed.length > 5 ? ' 等' : ''}`
-        );
-      } else {
-        debugLog(`[spec-sync] ${dropped.followed.length} 个本地未改动文件自动跟随服务器（集合与上次相同，不重报）`);
+  if (usingConfirmed) {
+    const clientRes = computeClientOps({
+      confirmedBaseline: confirmed.entries,
+      serverManifest,
+      localFiles,
+      options: { forcePush: opts.forcePush === true },
+    });
+    // 弱基线（legacy 确认的 version:null 条目）走 legacy 兼容分流：无版本锚不可作三方严格判定；
+    // 与 unknown-base 同组交 computeSpecOps 子集 + 既有 follower/stale 过滤（既有测试零回归）
+    const fallbackPaths = new Set();
+    for (const d of clientRes.decisions) {
+      if (d.kind === 'unknown-base') fallbackPaths.add(d.path);
+      else if (d.base && typeof d.base.hash === 'string' && !Number.isInteger(d.base.version)) fallbackPaths.add(d.path);
+    }
+    ops = clientRes.ops.filter((op) => !fallbackPaths.has(op.path) && !(op.new_path && fallbackPaths.has(op.new_path)));
+    divergenceConflicts = (clientRes.conflicts || []).filter((c) => !fallbackPaths.has(c.path));
+    followedPaths = clientRes.decisions
+      .filter((d) => d.kind === 'remote-only' && !fallbackPaths.has(d.path))
+      .map((d) => d.path);
+    const at = new Date().toISOString();
+    // both-same 收敛基线（source=converge）
+    for (const d of clientRes.decisions) {
+      if (d.kind === 'both-same' && d.server && typeof d.server.hash === 'string') {
+        baselineState.entries[d.path] = {
+          hash: d.server.hash,
+          version: Number.isInteger(d.server.version) ? d.server.version : (baselineState.entries[d.path]?.version ?? null),
+          confirmed_at: at,
+          source: 'converge',
+        };
+        baselineDirty = true;
       }
     }
-    ops = dropped.ops;
-    const filtered = filterStaleUpdates(ops, localFiles, lastSyncTs);
-    if (filtered.stale.length > 0 && isFollowerSetChanged(specRoot, 'stale', filtered.stale)) {
-      console.warn(
-        `[spec-sync] 拦下 ${filtered.stale.length} 个旧副本回推（本地自上次同步未改动而服务器已前进，如确需以本地为准：重存后重推）: ${filtered.stale.slice(0, 5).join(', ')}${filtered.stale.length > 5 ? ' 等' : ''}`
-      );
+    // 版本补全（仅同 hash 时补 version，比较观察不改 hash）
+    const rec = reconcileVersionsFromManifest(baselineState, serverManifest);
+    if (rec.updated.length > 0) { baselineState = rec.baseline; baselineDirty = true; }
+    // unknown-base / 弱基线路径 → 兼容 legacy（computeSpecOps 子集 + 既有 follower/stale 逐层过滤）
+    if (fallbackPaths.size > 0) {
+      const subManifest = {};
+      for (const p of fallbackPaths) if (serverManifest[p]) subManifest[p] = serverManifest[p];
+      const subLocal = localFiles.filter((f) => fallbackPaths.has(f.path));
+      let legacyOps = computeSpecOps(subManifest, subLocal, baseHashes);
+      for (const op of legacyOps) {
+        if ((op.op === 'update' || op.op === 'rename') && op.base_hash === undefined) {
+          op.base_hash = serverManifest[op.path]?.hash ?? null;
+        }
+      }
+      if (!opts.forcePush) {
+        legacyOps = dropFollowServerUpdates(legacyOps, localFiles, baseHashes).ops;
+        legacyOps = filterStaleUpdates(legacyOps, localFiles, lastSyncTs).ops;
+      }
+      ops = ops.concat(legacyOps);
     }
-    ops = filtered.ops;
+    // follower 日志（保留既有去重 marker 口径）
+    if (followedPaths.length > 0) {
+      if (isFollowerSetChanged(specRoot, 'follow', followedPaths)) {
+        console.log(
+          `[spec-sync] ${followedPaths.length} 个本地未改动文件自动跟随服务器（他端推进，内容未变不回推）: ${followedPaths.slice(0, 5).join(', ')}${followedPaths.length > 5 ? ' 等' : ''}`
+        );
+      } else {
+        debugLog(`[spec-sync] ${followedPaths.length} 个本地未改动文件自动跟随服务器（集合与上次相同，不重报）`);
+      }
+    }
+  } else {
+    ops = computeSpecOps(serverManifest, localFiles, baseHashes);
+    // 旧副本回推防护（并行会话一致性）：上次同步后本地从未改动的文件不回推覆盖服务器新内容。
+    // 双层判据（坑 quicksync-conflict-granularity）：内容基线快照（hash 级，免疫 git 操作刷新
+    // mtime——pull/checkout/归档重写后的旧文件内容未变即「未改动」）为主，mtime 启发式兜底
+    // 快照缺失的过渡期/新文件。forcePush（resolve --keep-local 强制重推）全旁路——用户显式
+    // 裁决「以本地为准」时本地意志高于跟随服务器语义，不得被防回推削掉。
+    if (!opts.forcePush) {
+      const dropped = dropFollowServerUpdates(ops, localFiles, baseHashes);
+      if (dropped.followed.length > 0) {
+        // 集合未变不重报（坑 spec-sync-follow-banner-spam）：本地落后集合每轮都重算出，
+        // 平台未就绪期同一批文件逐条命令刷屏。集合变化（新增漂移/清空后再现）才报。
+        if (isFollowerSetChanged(specRoot, 'follow', dropped.followed)) {
+          console.log(
+            `[spec-sync] ${dropped.followed.length} 个本地未改动文件自动跟随服务器（他端推进，内容未变不回推）: ${dropped.followed.slice(0, 5).join(', ')}${dropped.followed.length > 5 ? ' 等' : ''}`
+          );
+        } else {
+          debugLog(`[spec-sync] ${dropped.followed.length} 个本地未改动文件自动跟随服务器（集合与上次相同，不重报）`);
+        }
+      }
+      ops = dropped.ops;
+      const filtered = filterStaleUpdates(ops, localFiles, lastSyncTs);
+      if (filtered.stale.length > 0 && isFollowerSetChanged(specRoot, 'stale', filtered.stale)) {
+        console.warn(
+          `[spec-sync] 拦下 ${filtered.stale.length} 个旧副本回推（本地自上次同步未改动而服务器已前进，如确需以本地为准：重存后重推）: ${filtered.stale.slice(0, 5).join(', ')}${filtered.stale.length > 5 ? ' 等' : ''}`
+        );
+      }
+      ops = filtered.ops;
+    }
   }
 
   // changeName 范围过滤（2026-12-29-spec-sync-scope-and-adaptive-timeout FR-02）：
@@ -1118,7 +1214,11 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
     }
   }
 
-  if (ops.length === 0) {
+  const hasDivergence = divergenceConflicts.length > 0;
+  if (ops.length === 0 && !hasDivergence) {
+    if (usingConfirmed && baselineDirty) {
+      try { saveConfirmedBaseline(specRoot, baselineState); } catch { /* fail-soft：下次重算 */ }
+    }
     debugLog(`[spec-sync] 无差异，跳过同步: ${logLabel}`);
     clearStaleTombstoneMarkers(specRoot);
     clearFailStreakPrefix(specRoot, logLabel);
@@ -1133,16 +1233,29 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
       console.log(`[spec-sync] 推送分批：${ops.length} ops 切 ${chunks.length} 块顺序提交（块上限 ${resolveChunkOps()} ops / ${Math.round(resolveChunkBytes() / 1024)}KB 估算）: ${logLabel}`);
     }
     let landedChunks = 0;
+    // 每块唯一 operation_id（同块重试复用同一 id——P2 幂等键语义；协议字段映射收口 toProtocolPayload）
+    const opIdByChunk = new WeakMap();
+    const opIdForChunk = (chunk) => {
+      let id = opIdByChunk.get(chunk);
+      if (!id) { id = `chunk-${randomUUID()}`; opIdByChunk.set(chunk, id); }
+      return id;
+    };
     // 2026-11-28-spec-sync-push-adaptive-timeout：单块发送器（超时按块字节自适应，FR-01）；
     // 失败分两类——HTTP 非 2xx 抛 PushHttpError（不降级），超时/网络抛原生错误（可降级）。
     const sendChunk = async (subChunk) => {
+      const payload = toProtocolPayload(subChunk, {
+        operationId: opIdForChunk(subChunk),
+        changeDirs: extractChangeDirs(subChunk),
+        lease: opts.lease,
+      });
       const res = await fetch(syncUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${platform.token}`,
+          ...payload.headers,
         },
-        body: JSON.stringify({ ops: subChunk }),
+        body: JSON.stringify(payload.body),
         signal: withSignal(resolvePushTimeoutMs(estimateChunkBytes(subChunk))),
       });
       if (!res.ok) {
@@ -1152,6 +1265,7 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
       return await res.json().catch(() => ({}));
     };
     const body = { conflict: false, server_versions: {}, platform_deleted: [] };
+    const receiptConflicts = [];
     for (let ci = 0; ci < chunks.length; ci++) {
       const result = await pushChunkWithFallback(sendChunk, chunks[ci]);
       if (!result.ok) {
@@ -1187,9 +1301,29 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
         Object.assign(body.server_versions, chunkBody.server_versions || {});
         if (Array.isArray(chunkBody.platform_deleted)) body.platform_deleted.push(...chunkBody.platform_deleted);
       }
+      // 逐项回执 → 确认基线前移并立即原子落盘（部分成功后前块确认不回退，下轮按确认基线续传）
+      const pairs = result.pairs || result.bodies.map((b) => ({ ops: chunks[ci], body: b }));
+      for (const pair of pairs) {
+        const sentOps = pair.ops || chunks[ci];
+        const receipt = parseReceipt(pair.body, sentOps) || legacyReceipt(pair.body, sentOps);
+        const applied = applyReceipt(baselineState, receipt, sentOps, { at: new Date().toISOString() });
+        baselineState = applied.baseline;
+        if (Array.isArray(applied.conflicts) && applied.conflicts.length > 0) receiptConflicts.push(...applied.conflicts);
+        try {
+          // legacy 路径只有真产生确认条目（整批成功/部分成功）才建立确认基线文件；
+          // 全冲突响应（无 confirmed 项）不落空基线，避免下一轮被误当「有确认基线」改道。
+          if (usingConfirmed || Object.keys(baselineState.entries).length > 0) {
+            saveConfirmedBaseline(specRoot, baselineState);
+          }
+        } catch (err) {
+          // R-05 fail-closed：回执落盘失败不继续发送下一块（下轮按磁盘确认基线重算）
+          console.warn(`[spec-sync] 确认基线落盘失败（停止后续块发送，下轮按磁盘确认基线重算）: ${err.message}`);
+          return { synced: 0, ok: false };
+        }
+      }
       if (chunks.length > 1) debugLog(`[spec-sync] 分批 ${ci + 1}/${chunks.length} 落地（${chunks[ci].length} ops）`);
     }
-    if (body.conflict) {
+    if (body.conflict || hasDivergence || (usingConfirmed && receiptConflicts.length > 0)) {
       // HUB-08 冲突闭环：落 spec-sync-conflict-<change>.json（与进度 sync-conflict-* 同目录），
       // 供 platform status 列出 + platform resolve 三态处置。此前只 warn 返回，下次 sync 用
       // 同一 base_version 继续冲突循环，无人工裁决入口。
@@ -1210,9 +1344,27 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
         ? body.platform_deleted.filter((p) => typeof p === 'string')
         : [];
       const tombSet = new Set(tombstoned);
-      const { followers, real } = opts.forcePush
-        ? { followers: [], real: serverVersions }
-        : partitionConflictPaths(serverVersions, localFiles, baseHashes, lastSyncTs);
+      // 冲突条目（确认基线路径：divergence 本地判定 + 回执逐项冲突；legacy 路径无该映射）
+      const conflictEntryByPath = new Map();
+      let followers;
+      let real;
+      if (usingConfirmed) {
+        real = {};
+        for (const e of [...divergenceConflicts, ...receiptConflicts]) {
+          if (!e || !e.path) continue;
+          if (!conflictEntryByPath.has(e.path)) conflictEntryByPath.set(e.path, e);
+          real[e.path] = Number.isInteger(e.server_version)
+            ? e.server_version
+            : (serverVersions[e.path] ?? null);
+        }
+        followers = followedPaths;
+      } else {
+        const partitioned = opts.forcePush
+          ? { followers: [], real: serverVersions }
+          : partitionConflictPaths(serverVersions, localFiles, baseHashes, lastSyncTs);
+        followers = partitioned.followers;
+        real = partitioned.real;
+      }
       const realPaths = Object.keys(real).filter((p) => !tombSet.has(p));
       // 全树入口（changeName=null）冲突归因：单一变更 → 该变更名（冲突文件/markers 与
       // per-change 流程同名兼容）；跨变更 → 'full-tree' 单文件合并裁决。
@@ -1261,6 +1413,24 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
         console.log(`[spec-sync] 冲突已自动消解（0 个需人工裁决；本会话改动 ${ops.length - followers.length > 0 ? '已同步' : '无差异'}）: ${conflictLabel}`);
         return { synced: Math.max(ops.length - followers.length, 0), ok: true, conflict: false, autoResolved: followers.length };
       }
+      // 冲突记录扩展字段（确认基线路径）：common_baseline / local_hashes / server_hashes 三映射
+      // （单条 buildConflictEntry 结果按 path 聚合；既有 server_versions/conflicting_paths 语义不变）
+      const conflictMapping = (() => {
+        if (!usingConfirmed || conflictEntryByPath.size === 0) return {};
+        const common_baseline = {};
+        const local_hashes = {};
+        const server_hashes = {};
+        let any = false;
+        for (const p of realPaths) {
+          const e = conflictEntryByPath.get(p);
+          if (!e) continue;
+          any = true;
+          common_baseline[p] = e.common_baseline;
+          local_hashes[p] = e.local_hash;
+          server_hashes[p] = e.server_hash;
+        }
+        return any ? { common_baseline, local_hashes, server_hashes } : {};
+      })();
       let conflictPath = null;
       try {
         const runtimeDir = join(specRoot, '.runtime');
@@ -1274,6 +1444,7 @@ async function syncSpecTreeImpl(specRoot, platform, changeName, opts = {}) {
           conflicting_paths: realPaths,
           ...(tombstoned.length > 0 ? { platform_deleted: tombstoned } : {}),
           auto_followed: followers,
+          ...conflictMapping,
           note: 'spec 树文件冲突（仅列本地真改动文件；本地未改动文件已自动跟随服务器）。resolve --keep-local 以本地为准重推；--take-platform 拉平台 bundle 覆盖冲突文件（接受服务器版本，2026-09-03 起支持）',
         }, null, 2) + '\n', 'utf8');
       } catch (e) {
