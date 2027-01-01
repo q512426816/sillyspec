@@ -4495,6 +4495,19 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           // 证据该落在哪）——声明哨兵只扫工作区仓与变更目录，跨仓仓提交天然不在面内。
           console.error(`   证据扫描面：工作区仓 git log ${st.baseline_commit ? String(st.baseline_commit).slice(0, 10) : 'baseline'}..HEAD 的提交消息（标题+正文）+ 变更目录内 review.json + task-evidence.jsonl（task tick --evidence 补录的有效证据）；`)
           console.error('   跨仓仓（register-repo 登记的外部仓）的提交不在扫描面——交付提交在其他仓时，须在工作区仓的提交消息带 task-NN（如治理工件提交）或产出 review.json 补证。')
+          // 逐任务现成命令（2027-01-01-flow-done-precheck-micro-signals FR-02）：按 sent.missing 逐条给可照抄修复命令；
+          // 任务多于 8 个给模板 + 缺失任务列表（保持输出精简）。
+          {
+            const _missingTasks = Array.isArray(sent.missing) ? sent.missing.filter(Boolean) : []
+            console.error(`   ▸ 逐任务补证据（复制即用；缺失 ${_missingTasks.length} 个）：`)
+            if (_missingTasks.length <= 8) {
+              for (const id of _missingTasks) console.error(`     sillyspec task tick --change ${change} --task ${id} --evidence "<说明或 @证据路径>"`)
+            } else {
+              console.error(`     sillyspec task tick --change ${change} --task ${_missingTasks[0]} --evidence "<说明或 @证据路径>"`)
+              console.error(`     …其余 ${_missingTasks.length - 1} 个（同格式换 --task）：${_missingTasks.slice(1).join('、')}`)
+            }
+            console.error('   ▸ 备选（任一即算证据）：交付提交消息带结构化交付标记 (<变更名> task-NN) / 产出 review.json / 取消勾选后重跑')
+          }
           appendTelemetry({ sentinel: 'fake', missing: sent.missing.length })
           reportMidFail('ledger')
           process.exit(1)
