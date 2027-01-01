@@ -195,3 +195,4 @@
 | 2026-12-31 | 2026-12-31-flow-done-perf | flow done 收口性能：归属快照复用与验证快照短路 |
 | 2027-01-01 | 2027-01-01-archive-taskreview-legacy | 清理已退役 Task Review 层遗留回路：execute 批量完成（`detectExecuteBatchFinish`）不再自动补 `cannot_verify` 草稿与读 review.json 阻断；`summarizeTaskCompletion` 完成度改确定性证据口径（tasks.md 勾选 × task tick 侧车 / 提交 task token / 显式 review.json / micro verify 闸门；cannot_verify 自动草稿仅信息注记不要求补复核不阻断）；archive 与 task-review 文案改写 |
 | 2027-01-01 | 2026-12-28-mm-t1-contract-data-format | 2026-12-28-mm-t1-contract-data-format |
+| 2027-01-01 | 2027-01-01-closeout-evidence-receipt-gaps | 补齐收口证据通道与回执验收信息；动机与背景：验证型任务无文件交付被哨兵以零证据拒收；task tic… |
