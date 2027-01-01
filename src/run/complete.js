@@ -645,7 +645,7 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // 2026-11-30-runtime-root-passthrough：运行期产物（user-inputs/会话账本）落 resolveRuntimeRoot
   // 口径——平台模式 --runtime-root 异位时不再误写 specBase/.runtime。
   const runtimeRoot = resolveRuntimeRoot(platformOpts || {}, specBase)
-  const stageData = progress.stages[stageName]
+  let stageData = progress.stages[stageName]
 
   // ── 写回修订号 CAS（2026-12-28-mm-t2-progress-cas T2：时间戳锚淘汰 D-011@v1）──
   // 进入命令时用 readWithRevision 取修订号锚 _writeRevision（与读进度同一一致性快照语义）；
@@ -655,10 +655,31 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   // 既有测试桩（fakePm 仅有 _write/readChangeModifiedTs）走 typeof 缺省回退保留。
   const _casChange = changeName || progress.currentChange
   let _writeRevision = null
+  // 调用方快照视角的「当前步」名（并发 --done 防护用）：入口同源快照把 progress 数据换成 fresh 之前取——
+  // 若与入口快照的当前步不一致 = 调用方读库后有人推进了步骤 → 拒绝（防旧摘要误标下一步）。
+  let _callerCurrentName = null
+  try {
+    const _cs = progress?.stages?.[stageName]?.steps
+    if (Array.isArray(_cs)) {
+      const _ci = _cs.findIndex(s => s && (s.status === 'pending' || s.status === 'in-progress' || s.status === 'blocked'))
+      if (_ci >= 0 && _cs[_ci].name) _callerCurrentName = _cs[_ci].name
+    }
+  } catch { _callerCurrentName = null }
   if (typeof pm.readWithRevision === 'function' && _casChange) {
     // 读失败 fail-closed 上抛（不得伪造版本继续，D-006@v1）
     const _rr = pm.readWithRevision(cwd, _casChange)
-    if (_rr) _writeRevision = _rr.revision
+    if (_rr) {
+      _writeRevision = _rr.revision
+      // FR-04（D-004@v1）：数据与修订号 MUST 同源——以本次 readWithRevision 的同一快照 progress 作为
+      // 后续写入的数据源，不沿用调用方更早的独立 pm.read 结果（两次读之间若被外部推进，旧快照会以
+      // 新锚命中并把他人写入整笔覆盖——「沿用旧快照 + 新锚吸收」缺陷）。
+      // 就地回填调用方 progress 对象（保持对象同一性：completeStepBurst 等循环调用方按同一引用
+      // 读回本轮推进后的状态）。
+      if (_rr.progress && typeof _rr.progress === 'object') {
+        Object.assign(progress, _rr.progress)
+        stageData = progress.stages[stageName]
+      }
+    }
   }
   // 同命令续锚：锚 = max(进入/上次成功写返回的 _writeRevision, 本 pm 实例最近一次自写观察到的
   // 修订号)——同一命令内散落写点（updateChangeMeta/unregisterChange/_touchLocalModified 等）经
@@ -684,10 +705,11 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
       }
       // 成功续锚：同命令内后续写以本次返回的新修订号续用（不误拒自己的合法写）
       _writeRevision = r.revision != null ? r.revision : _writeRevision
-      return
+      return _writeRevision
     }
     const w = pm._write(cwd, progress, changeName)
     if (w && w.ok && w.revision != null) _writeRevision = w.revision
+    return _writeRevision
   }
 
   // ── WAIT MARKER 硬校验 ──
@@ -1195,6 +1217,13 @@ async function _completeStepInner(pm, progress, stageName, cwd, outputText, inpu
   } catch { /* 重读失败（平台模式瞬态等）不阻断——横幅防护仍在 */ }
   if (_dupCompletedByPeer) {
     console.error(`❌ 步骤「${steps[currentIdx].name}」刚被并行会话完成（本命令读库后被推进），拒绝重复推进——防把下一步误标完成。`)
+    console.error(`   排查：sillyspec progress show${changeName ? ` --change ${changeName}` : ''} 确认当前步；你若也完成了同一 Wave，无需再次 --done；若要完成的是下一步，重跑 --done（此时它会落在正确的当前步）。`)
+    process.exit(1)
+  }
+  // 入口同源快照（readWithRevision）后调用方快照过期：fresh 当前步 ≠ 调用方当时认为的当前步
+  // → 并行会话已推进（同上方并发 --done 防护语义）→ 拒绝，否则会用旧摘要误标下一步。
+  if (!_dupCompletedByPeer && _callerCurrentName != null && steps[currentIdx] && steps[currentIdx].name !== _callerCurrentName) {
+    console.error(`❌ 步骤「${_callerCurrentName}」刚被并行会话完成（本命令读库后被推进），拒绝重复推进——防把下一步误标完成。`)
     console.error(`   排查：sillyspec progress show${changeName ? ` --change ${changeName}` : ''} 确认当前步；你若也完成了同一 Wave，无需再次 --done；若要完成的是下一步，重跑 --done（此时它会落在正确的当前步）。`)
     process.exit(1)
   }

@@ -15,6 +15,8 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { ProgressManager } from '../src/progress.js'
+import { completeStep } from '../src/run/complete.js'
+import { makeRepo, seedStage, runCapturing, cleanup as harnessCleanup, initChange } from './_complete-step-harness.mjs'
 
 const roots = []
 function mk() { const d = mkdtempSync(join(tmpdir(), 'write-cas-')); roots.push(d); return d }
@@ -78,4 +80,70 @@ test('C2 同命令写后新锚续用：以返回的 revision 再次乐观写成�
   assert.equal(rev1, r1.revision, '读回修订号与写后返回一致')
   const r2 = pm._writeOptimistic(cwd, fresh2, 'cas-change', r1.revision)
   assert.equal(r2.ok, true, '以新锚续写不被误拒')
+})
+
+// ── 2026-12-28-mm-t2-progress-cas T2 返修补齐：completeStep 真路径（此前只直调 _writeOptimistic）──
+// FR-01 已知反例(b)（complete.js 门前只刷锚不刷 progress）与 FR-04「CAS 冲突留证据 exit 1」绑定用例。
+const WCN = '2026-12-28-mm-t2-complete-cas'
+const BRAINSTORM_STEPS = ['进度确认', '加载项目上下文', '对话式探索与需求澄清', '提出 2-3 种方案', '分段展示设计', '写设计文档并自审', 'Design Grill 交叉审查', '生成规范文件']
+
+async function seedBrainstormForComplete() {
+  const { cwd, specBase } = makeRepo('wc-complete-')
+  const pm = await initChange(cwd, specBase, WCN)
+  const progress = await seedStage(pm, cwd, WCN, 'brainstorm', BRAINSTORM_STEPS.map((name, i) => (
+    i < 3 ? { name, status: 'completed', completedAt: '2026/09/28 10:00:00' } : { name, status: 'pending' }
+  )))
+  return { cwd, specBase, pm, progress }
+}
+
+test('C3 completeStep 入口同源快照（FR-01 反例b）：调用方旧快照不吸收并行推进', async () => {
+  const { cwd, specBase, pm, progress: stale } = await seedBrainstormForComplete()
+  try {
+    // 调用方持旧快照；另一会话在 completeStep 入口 readWithRevision 之前推进（revision +1）
+    const pmB = new ProgressManager({ specDir: specBase })
+    const pB = pmB.read(cwd, WCN)
+    pB.stages.brainstorm.steps[7].output = 'B-NOTE'
+    const wB = pmB._write(cwd, pB, WCN)
+    assert.equal(wB.ok, true, 'B 的推进成功')
+
+    const r = await runCapturing(() => completeStep(pm, stale, 'brainstorm', cwd, '方案A：完成第4步', null, {
+      changeName: WCN, doneAnswer: '用户选方案A', printNext: false,
+    }))
+    assert.equal(r.exitCode, null, `completeStep 正常完成（exit=${r.exitCode}）：${r.stdout.slice(-400)}`)
+    const after = pm.read(cwd, WCN)
+    const st = (n) => after.stages.brainstorm.steps.find((x) => x.name === n)
+    assert.equal(st(BRAINSTORM_STEPS[7]).output, 'B-NOTE', '入口 readWithRevision 同源快照：B 的推进不被旧快照覆盖')
+    assert.equal(st(BRAINSTORM_STEPS[3]).status, 'completed', 'A 的当前步照常完成')
+  } finally { harnessCleanup() }
+})
+
+test('C4 CAS 冲突留证据 exit 1（FR-04）：门禁窗口内并行推进 → 写回被拒并打印 expectedRevision/currentRevision', async () => {
+  const { cwd, specBase, pm, progress } = await seedBrainstormForComplete()
+  try {
+    const origWO = pm._writeOptimistic.bind(pm)
+    let bumped = false
+    pm._writeOptimistic = (c, prog, cn, exp) => {
+      if (!bumped) {
+        bumped = true
+        // 门禁窗口内另一会话推进 revision（无条件写）
+        const pmB = new ProgressManager({ specDir: specBase })
+        const pB = pmB.read(cwd, WCN)
+        pB.stages.brainstorm.steps[7].output = 'B-NOTE'
+        pmB._write(cwd, pB, WCN)
+      }
+      return origWO(c, prog, cn, exp)
+    }
+    const revBefore = pm.readWithRevision(cwd, WCN).revision
+    const r = await runCapturing(() => completeStep(pm, progress, 'brainstorm', cwd, '方案A：完成第4步', null, {
+      changeName: WCN, doneAnswer: '用户选方案A', printNext: false,
+    }))
+    assert.equal(r.exitCode, 1, `冲突必须 exit 1（实际 exit=${r.exitCode}）：${r.stdout.slice(-400)}`)
+    assert.match(r.stdout, /写回冲突/, '冲突文案在场')
+    assert.match(r.stdout, /expectedRevision=\d+ currentRevision=\d+/, '冲突留证：expectedRevision/currentRevision 数值行在场')
+    const after = pm.read(cwd, WCN)
+    const st = (n) => after.stages.brainstorm.steps.find((x) => x.name === n)
+    assert.equal(st(BRAINSTORM_STEPS[3]).status, 'pending', 'A 的旧快照未落盘（当前步仍 pending）')
+    assert.equal(st(BRAINSTORM_STEPS[7]).output, 'B-NOTE', 'B 的推进保留')
+    assert.ok(after.revision > revBefore, 'B 的推进使 revision 前进')
+  } finally { harnessCleanup() }
 })

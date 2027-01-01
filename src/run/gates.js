@@ -619,8 +619,13 @@ function rollbackCompletionAndReturn(pm, progress, stageData, steps, currentIdx,
   const persistRet = typeof onPersist === 'function' ? onPersist() : pm._write(cwd, progress, changeName)
   triggerSync(cwd, changeName, platformOpts)
   // result 为可选结构化回执（2026-12-24-agent-blackbox-contract task-05 / FR-02）：缺省 undefined 时返回形态与旧版逐字一致
-  // 2026-12-28-mm-t2-progress-cas T2：onPersist 回传新修订号时随返回值带出（调用方续锚用）
-  return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx, ...(result ? { result } : {}), ...(typeof persistRet === 'number' ? { revision: persistRet } : {}) }
+  // 2026-12-28-mm-t2-progress-cas T2：onPersist 回传新修订号时随返回值带出（调用方续锚用）。
+  // onPersist（completeStep 的 _persist）成功时返回 number；未注入时 pm._write 返回 { ok, revision } 对象
+  // → 两种回执形态都规整成 number（此前只认 number，注入分支恒 undefined 令承诺落空）。
+  const persistRevision = typeof persistRet === 'number'
+    ? persistRet
+    : (persistRet && typeof persistRet.revision === 'number' ? persistRet.revision : null)
+  return { stageCompleted: false, currentIdx, nextPendingIdx: currentIdx, ...(result ? { result } : {}), ...(persistRevision != null ? { revision: persistRevision } : {}) }
 }
 
 // ════════ 仪式档位摩擦升档（2026-09-18-ceremony-risk-pricing task-03 / D-008）════════
