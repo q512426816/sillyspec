@@ -3090,6 +3090,44 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     }
   }
 
+  // ── 入口并列前置检查（2027-01-01-flow-done-precheck-micro-signals FR-03）──
+  // 只读收集可静态判定的阻断项（spec/升档待确认、v3 漂移、tasks 未勾、零证据、验收缺参、面预检）：
+  // ≥2 项同时存在 → 一次列全并 exit 1（不进入重活）；0/1 项 → 不拦，照旧走原门（原文案/exit 码零变）。
+  // 只在已发现 ≥1 项便宜阻断时才补算面预检（dirty/越界，需 ownership 解析）——无阻断时零 ownership 成本（P1-10）。
+  // --acceptance 非法/agent 缺 evidence 时跳过预检（由下方原参数校验报 exit 2，错误优先）。
+  try {
+    const _accInvalid = acceptance != null && !['self', 'agent', 'skip'].includes(acceptance)
+    const _accAgentNoEv = acceptance === 'agent' && (!evidence || !String(evidence).trim())
+    if (!_accInvalid && !_accAgentNoEv) {
+      const { collectFlowDoneEntryBlockers, collectFacePreflightBlockers, renderFlowDoneEntryBlockers } = await import('./flow-entry-precheck.js')
+      const _pre = await collectFlowDoneEntryBlockers({ cwd, specBase, change, runtimeRoot, st, specApproved: specApprovalValid(st), acceptance, evidence })
+      const _entryBlockers = _pre && Array.isArray(_pre.blockers) ? [..._pre.blockers] : []
+      if (_entryBlockers.length > 0) {
+        let _anchorPre = null
+        try { _anchorPre = JSON.parse(readFileSync(runtimeStatePath(runtimeRoot, `draft-ledger-${change}.json`), 'utf8'))?.anchor || null } catch { /* 无 ledger */ }
+        const _faceBlockers = await collectFacePreflightBlockers({
+          cwd, specBase, change, st, freezeDirty, acceptDirtyGap, acceptOrphanFace,
+          turbo: st.turbo === true && st.tier !== 'thick',
+          anchor: _anchorPre,
+          designExists: existsSync(join(changeDir, 'design.md')),
+          validity: _validityForPreflight,
+        })
+        for (const b of _faceBlockers) if (b && b.id && !_entryBlockers.some((x) => x.id === b.id)) _entryBlockers.push(b)
+      }
+      // 仅由既有收口预检（dirty-gap/orphan-face/acceptance/micro-out-of-scope）组成的组合 → 交给原预检门渲染
+      // （4604/4162 本来即 fail-together，含验收清单渲染/双阻断合并序列等既有权语义——不重复造轮子）。
+      const _legacyFaceIds = new Set(['dirty-gap', 'orphan-face', 'acceptance', 'micro-out-of-scope'])
+      const _onlyLegacyFace = _entryBlockers.every((b) => _legacyFaceIds.has(b.id))
+      if (_entryBlockers.length >= 2 && !_onlyLegacyFace) {
+        for (const l of renderFlowDoneEntryBlockers({ change, blockers: _entryBlockers })) console.error(l)
+        try {
+          await emitFlowBlock({ change, reasonCode: 'entry_precheck', reason: `flow done 入口前置检查未过——${_entryBlockers.length} 项阻断同时存在（一次列全）`, missing: _entryBlockers.map((b) => b.id), json: _doneJson })
+        } catch { /* 尾块失败不影响阻断输出 */ }
+        process.exit(1)
+      }
+    }
+  } catch { /* 前置检查 fail-safe：异常静默继续原流程（不新增失败面） */ }
+
   // 显式拒绝（任意代别）先于所有缓存跳过：reject 后不得借旧 artifacts/contract/review 结果归档。
   if (!specApprovalValid(st) && (st.doc_protocol === 'v3' || st.spec_rejected === true)) {
     if (st.escalated_from_micro) {

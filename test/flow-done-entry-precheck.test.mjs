@@ -85,3 +85,81 @@ test('FR-02 哨兵拒收逐任务命令：sent.missing 每个缺失任务给可�
     assert.ok(out.includes('备选'), '备选处置提示在场')
   } finally { rmFixture(cwd) }
 })
+
+test('FR-03 入口并列前置检查：升档待确认 + tasks 未全勾 + 任务零证据同时存在 → 一次输出全含各项与命令', () => {
+  const { cwd, run } = makeRepo()
+  const cn = '2027-01-01-entry-triple'
+  try {
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', cn, '--authorized', '走 micro（入口预检夹具）', '--input', '入口预检三问题夹具标题\n\n成功标准：\n- 标准一\n- 标准二'])
+    assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
+    // 触发 micro 升档（无 package.json → 公开面未判定保守升档）
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'index.js'), 'export const a = 1\n')
+    run(['add', 'src/index.js'])
+    run(['commit', '-q', '-m', `feat: x (${cn})`])
+    const d1 = cli(cwd, ['flow', 'done', '--change', cn])
+    assert.equal(d1.status, 1, `应升档 exit 1：${d1.stdout}\n${d1.stderr}`)
+    assert.match(d1.stdout + d1.stderr, /自动升档/)
+    // 造三问题并存：升档待确认（未批准）+ task-02 未勾 + task-01 已勾但零证据
+    const cd = join(cwd, '.sillyspec', 'changes', cn)
+    writeFileSync(join(cd, 'tasks.md'), '---\nauthor: t\n---\n\n# 任务\n\n- [x] task-01: 标准一\n- [ ] task-02: 标准二\n')
+    const d2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', cn])
+    assert.equal(d2.status, 1, `入口预检应阻断 exit 1：${d2.stdout}\n${d2.stderr}`)
+    const out = d2.stdout + d2.stderr
+    assert.match(out, /入口前置检查未过/, '入口并列清单头')
+    assert.match(out, /3 项阻断同时存在/, '三项并列')
+    assert.ok(out.includes('升档待确认') && out.includes('spec 断点未批准'), '项①升档待确认')
+    assert.ok(out.includes('tasks 未全勾'), '项②tasks 未全勾')
+    assert.ok(out.includes('零完成证据'), '项③任务零证据')
+    assert.ok(out.includes(`sillyspec flow approve --change ${cn} --user-confirmed`), '项①修复命令')
+    assert.ok(out.includes(`sillyspec task tick --change ${cn} --task task-02`), '项②修复命令')
+    assert.ok(out.includes(`sillyspec task tick --change ${cn} --task task-01 --evidence`), '项③修复命令')
+    // 幂等：同一状态重跑仍 exit 1
+    const d3 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', cn])
+    assert.equal(d3.status, 1)
+  } finally { rmFixture(cwd) }
+})
+
+test('FR-03 单项存在照旧：仅升档待确认（tasks 全勾且有证据）→ 走原门，不输出入口并列清单', () => {
+  const { cwd, run } = makeRepo()
+  const cn = '2027-01-01-entry-single'
+  try {
+    const s = cli(cwd, ['flow', 'start', '--micro', '--change', cn, '--authorized', '走 micro（入口预检夹具）', '--input', '入口预检单项夹具标题\n\n成功标准：\n- 标准一\n- 标准二'])
+    assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    writeFileSync(join(cwd, 'src', 'index.js'), 'export const a = 1\n')
+    run(['add', 'src/index.js'])
+    run(['commit', '-q', '-m', `feat: x (${cn})`])
+    const d1 = cli(cwd, ['flow', 'done', '--change', cn])
+    assert.equal(d1.status, 1, '应升档 exit 1')
+    // 所有任务勾上且有配对证据提交 → 只剩「升档待确认」一项
+    const cd = join(cwd, '.sillyspec', 'changes', cn)
+    writeFileSync(join(cd, 'tasks.md'), '---\nauthor: t\n---\n\n# 任务\n\n- [x] task-01: 标准一\n- [x] task-02: 标准二\n')
+    writeFileSync(join(cwd, 'ev.txt'), 'done\n')
+    run(['add', 'ev.txt'])
+    run(['commit', '-q', '-m', `chore: evidence (${cn} task-01 task-02)`])
+    const d2 = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', cn])
+    assert.equal(d2.status, 1, '单项仍阻断 exit 1')
+    const out = d2.stdout + d2.stderr
+    assert.match(out, /spec 断点未批准|升档待确认|spec 断点已撤销/, '原门文案（spec 未批准）')
+    assert.ok(!out.includes('入口前置检查未过'), '单项不触发入口并列清单（照旧走原门）')
+  } finally { rmFixture(cwd) }
+})
+
+test('FR-03 全过静默：无阻断时不输出入口前置检查，正常走原流程收口成功', () => {
+  const { cwd, run } = makeRepo()
+  const cn = '2027-01-01-entry-clean'
+  try {
+    const s = cli(cwd, ['flow', 'start', '--doc-protocol', 'v2', '--change', cn, '--autopilot', '--no-review', '--input', '入口预检全过夹具标题\n\n成功标准：\n- 行为乙'])
+    assert.equal(s.status, 0, `${s.stdout}\n${s.stderr}`)
+    const cd = join(cwd, '.sillyspec', 'changes', cn)
+    fillV2(cwd, cn)
+    writeFileSync(join(cd, 'tasks.md'), '---\nauthor: t\n---\n\n# 任务\n\n- [x] task-01: 做甲\n')
+    writeFileSync(join(cwd, 'work.js'), 'export const a = 1\n')
+    run(['add', 'work.js'])
+    run(['commit', '-q', '-m', `work (${cn} task-01)`])
+    const d = cli(cwd, ['flow', 'done', '--acceptance', 'skip', '--change', cn])
+    assert.equal(d.status, 0, `全过应成功收口：${d.stdout}\n${d.stderr}`)
+    assert.ok(!(d.stdout + d.stderr).includes('入口前置检查未过'), '全过静默（无入口前置检查输出）')
+  } finally { rmFixture(cwd) }
+})
