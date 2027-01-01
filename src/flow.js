@@ -4408,7 +4408,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         const _histMicro = appendVerifyFailureHistory(readFlowState(changeDir) || {}, null)
         writeFlowState(changeDir, {
           verify_plan: _verifyPlanRec,
-          gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}${_gate && _gate.attribution ? `｜归属 ${_gate.attribution.verdict}` : ''}${_explicitSummary}`,
+          gate_summary: `micro: test ${(_gate && _gate.test && _gate.test.status) || '—'}｜lint ${(_gate && _gate.lint && _gate.lint.status) || '—'}｜验证项 ${_evidence.length}${_reusedCount > 0 ? `（复用 ${_reusedCount}）` : ''}${_gate && _gate.testEvidence ? `｜三态证据 ${_gate.testEvidence.status}${_gate.testEvidence.change ? `（${_gate.testEvidence.change}）` : ''}` : ''}${_gate && _gate.attribution ? `｜归属 ${_gate.attribution.verdict}` : ''}${_explicitSummary}`,
           verify_failure: null,
           ...(_histMicro.length > 0 ? { verify_failure_history: _histMicro } : {}),
         })
@@ -4939,7 +4939,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
     const fmt = (r) => r
       ? `${r.status}${r.command ? ` ← ${r.command}` : ''}${typeof r.durationMs === 'number' ? `（${(r.durationMs / 1000).toFixed(1)}s）` : ''}${r.resultPath ? ` 结果：${r.resultPath}` : ''}${r.status === 'skipped' && r.reason ? ` — 跳过原因：${String(r.reason).split('。')[0]}。` : ''}`
       : '—'
-    gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}${_explicitVerdicts.length > 0 ? `｜显式项归属 ${[...new Set(_explicitVerdicts)].join('/')}` : ''}` /* 2026-12-30-closeout-evidence-head-drift-immunity：v3 分支 gate_summary 并入显式归属摘要（评审 P2） */
+    gateSummaryText = `${turbo ? '⚡极速模式｜' : ''}test: ${fmt(gate && gate.test)}｜lint: ${fmt(gate && gate.lint)}｜门文件 ${Array.isArray(changedFiles) ? changedFiles.length : '?'} 个${gate && gate.testEvidence ? `｜三态证据 ${gate.testEvidence.status}${gate.testEvidence.change ? `（${gate.testEvidence.change}）` : ''}` : ''}${gate && gate.attribution ? `｜归属 ${gate.attribution.verdict}（${gate.attribution.allowed ? '放行留痕' : '阻断'}）` : ''}${_explicitVerdicts.length > 0 ? `｜显式项归属 ${[...new Set(_explicitVerdicts)].join('/')}` : ''}` /* 2026-12-30-closeout-evidence-head-drift-immunity：v3 分支 gate_summary 并入显式归属摘要（评审 P2）；2026-12-28-mm-t3-worktree-evidence FR-05：并入门禁证据三态（reused/executed/skipped，按变更） */
     console.log(`🧾 实测面对账 — ${gateSummaryText}`)
     try {
       const { appendVerifyFailureHistory } = await import('./flow-state.js')

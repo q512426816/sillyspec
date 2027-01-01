@@ -501,8 +501,15 @@ function mergeControlParts(parts) {
 }
 
 export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], declaredFiles = [], changeName = null, skipSentinel = false, precomputedRoles = null, verifyInput = null, excludeTestFiles = null, externalExecutable = false }) {
+  // FR-05 门禁证据三态投影（2026-12-28-mm-t3-worktree-evidence）：本门是 test 账本咨询的真实消费方，
+  // 把「账本复用(reused) / 实际执行通过(executed) / 跳过(skipped)」投影成按变更归属的门禁证据随 gate
+  // 回执透出（additive；gates↔complete-handlers↔quick-audit 有静态链，故动态 import 防成环）。
+  const _tgEv = await import('./gates.js').catch(() => null)
+  const _projTestGateEvidence = (args) => (_tgEv && typeof _tgEv.projectTestGateEvidence === 'function'
+    ? _tgEv.projectTestGateEvidence(args)
+    : { change: args && args.changeName ? args.changeName : null, status: 'skipped', reason: 'projection-unavailable', key: null, ranAt: null })
   if (process.env.SILLYSPEC_QUICK_TEST_GATE === 'skip') {
-    return { action: 'skip', failed: [], reason: 'SILLYSPEC_QUICK_TEST_GATE=skip 显式跳过（审计留痕）', test: null, lint: null, metrics: null, metricsRoutes: null }
+    return { action: 'skip', failed: [], reason: 'SILLYSPEC_QUICK_TEST_GATE=skip 显式跳过（审计留痕）', test: null, lint: null, metrics: null, metricsRoutes: null, testEvidence: _projTestGateEvidence({ changeName, consult: null, executed: false }) }
   }
   const audited = Array.isArray(changedFiles) ? changedFiles : []
   // 门禁文件集 = 审计 ∪ 声明边界（并集，2026-09-23 ql-018 修复）：旧口径二选一（审计非空时
@@ -527,10 +534,10 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   // 旧扩展名白名单把 Dart/.m/.sql/.sh/Lua 等判纯 doc 静默 SKIP 实测门（AGENTS 规约 00 违规形态）。
   const codeFiles = files.filter(isCodeFaceFile)
   if (files.length === 0) {
-    return { action: 'skip', failed: [], reason: `无变更文件清单（${fileSource}口径均空——brownfield 无 guard 或空审计），跳过`, test: null, lint: null, metrics: null, metricsRoutes: null }
+    return { action: 'skip', failed: [], reason: `无变更文件清单（${fileSource}口径均空——brownfield 无 guard 或空审计），跳过`, test: null, lint: null, metrics: null, metricsRoutes: null, testEvidence: _projTestGateEvidence({ changeName, consult: null, executed: false }) }
   }
   if (codeFiles.length === 0) {
-    return { action: 'skip', failed: [], reason: `纯 doc/配置改动（${files.length} 个文件均未触及 src/test，规则 8 语义跳过 test+lint）`, test: null, lint: null, metrics: null, metricsRoutes: null }
+    return { action: 'skip', failed: [], reason: `纯 doc/配置改动（${files.length} 个文件均未触及 src/test，规则 8 语义跳过 test+lint）`, test: null, lint: null, metrics: null, metricsRoutes: null, testEvidence: _projTestGateEvidence({ changeName, consult: null, executed: false }) }
   }
 
   // ── 语义护栏检测（task-06，FR-04 断言重写 WARNING，D-001@v1 非阻断）──
@@ -720,6 +727,11 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
   let lint = null
   let metrics = null
   let metricsRoutes = null
+  // FR-05 三态门禁证据（2026-12-28-mm-t3-worktree-evidence）：testEvidence 随 gate 回执透出；
+  // testLedgerConsult 记 consultTestLedger 结果（三态投影输入；null = 未咨询）。
+  let testEvidence = null
+  let testLedgerConsult = null
+  let testLedgerReused = false
   try {
     // 调用方已通过统一验证计划执行（或确实跳过）inferred test/lint 角色时，经 precomputedRoles
     // 注入真实结果——避免合入 named/ad-hoc 的同一命令被 gate 重复执行；metrics / 路由等侧门照常实测。
@@ -745,6 +757,7 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
           runtimeRoot: resolveRuntimeRoot(null, specBase), changeName,
           projectRoot: gateCwd, testRoot: join(gateCwd, 'test'), specBase: gateSpecBase, cwd: gateCwd,
         })
+        testLedgerConsult = consult
         if (consult.reuse) testLedgerReuse = consult
       } catch { /* 咨询异常 → 真跑 */ }
     }
@@ -781,6 +794,11 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
         })
       } catch { /* 记账异常不影响门禁（下次仍真跑） */ }
     }
+    // FR-05 门禁三态证据（2026-12-28-mm-t3-worktree-evidence）：账本命中→reused；未命中且本次实跑通过
+    // →executed；其余（失败/跳过/无变更上下文）→skipped。随 gate 回执透出 + 门禁输出可读。
+    testLedgerReused = Boolean(testLedgerReuse)
+    testEvidence = _projTestGateEvidence({ changeName, consult: testLedgerConsult, executed: Boolean(!testLedgerReuse && test && test.status === 'passed') })
+    try { console.log(`🧾 门禁证据：change=${testEvidence.change || '-'} status=${testEvidence.status}${testEvidence.reason ? `（${testEvidence.reason}）` : ''}`) } catch { /* 打印 fail-open */ }
     timing.testMs = Date.now() - testT0
     }
 
@@ -1206,6 +1224,16 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
       const fmtMs = (ms) => (typeof ms === 'number' ? `${(ms / 1000).toFixed(1)}s` : '—')
       console.log(`⏱️ 验证分段耗时：快照构建 ${fmtMs(timing.snapshotBuildMs)}｜lint ${fmtMs(timing.lintMs)}｜test ${fmtMs(timing.testMs)}｜基线对照 ${fmtMs(timing.baselineControlMs)}${typeof timing.revertOwnMs === 'number' ? `｜revert-own ${fmtMs(timing.revertOwnMs)}` : ''}`)
     } catch { /* 打印 fail-open */ }
+    // FR-05 三态证据兜底投影（precomputedRoles 短路等未走 execTest 的路径也须可区分）
+    if (!testEvidence) {
+      testEvidence = _projTestGateEvidence({ changeName, consult: testLedgerConsult, executed: Boolean(!testLedgerReused && test && test.status === 'passed') })
+    }
+    const gateEvidence = (() => {
+      const all = testEvidence ? [testEvidence] : []
+      return _tgEv && typeof _tgEv.filterTestGateEvidenceByChange === 'function'
+        ? _tgEv.filterTestGateEvidenceByChange(all, changeName)
+        : all
+    })()
     return {
       action: failed.length > 0 ? 'fail' : 'pass',
       failed,
@@ -1216,6 +1244,9 @@ export async function runQuickTestLintGate({ cwd, specBase, changedFiles = [], d
       lint,
       metrics,
       metricsRoutes,
+      // FR-05 门禁证据三态投影（reused/executed/skipped）与按变更过滤后的证据行（additive，旧字段语义不变）
+      testEvidence,
+      evidence: gateEvidence,
       // 语义护栏 WARNING（task-06）：只增可选字段，action/failed 判定与调用方读取面均不受影响
       semanticGuard,
       // P0-4：结构化归属结论与隔离输入观测（未传 verifyInput 时为 null，旧字段零变化）
