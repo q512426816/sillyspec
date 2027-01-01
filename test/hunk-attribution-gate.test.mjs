@@ -96,6 +96,33 @@ test('声明面归集：design 清单 + requirements 绑定（NEW: 前缀与反�
   } finally { sc.cleanup() }
 })
 
+test('execution_supplements 路径并入归属声明面：已入册不再未归因，未入册仍归因', async () => {
+  const sc = makeScenario({ withForeignChange: false })
+  try {
+    writeFileSync(join(sc.changeDir, 'flow-state.yaml'), "tier: thin\nexecution_supplements:\n  - path: b.js\n    kind: additive_test\n  - path: 'src\\sub\\x.js'\n    kind: new_test\n")
+    const { declared } = await collectDeclaredFace(sc.changeDir, sc.changeName)
+    assert.ok(declared.has('b.js'), 'supplements 路径入声明面')
+    assert.ok(declared.has('src/sub/x.js'), 'supplements 路径反斜杠归一')
+    const r = await runHunkAttributionGate({
+      cwd: sc.cwd, specBase: sc.specBase, changeName: sc.changeName,
+      baselineCommit: sc.baseline, committedFiles: sc.committed, gitFn, gate: 'warn',
+    })
+    assert.deepEqual(r.unattributed.map((u) => u.file), [], '已入 supplements 的 b.js 不再未归因')
+    assert.equal(r.ok, true)
+  } finally { sc.cleanup() }
+
+  const sc2 = makeScenario({ withForeignChange: false })
+  try {
+    writeFileSync(join(sc2.changeDir, 'flow-state.yaml'), 'tier: thin\nexecution_supplements:\n  - path: test/other.test.mjs\n')
+    const r2 = await runHunkAttributionGate({
+      cwd: sc2.cwd, specBase: sc2.specBase, changeName: sc2.changeName,
+      baselineCommit: sc2.baseline, committedFiles: sc2.committed, gitFn, gate: 'warn',
+    })
+    assert.deepEqual(r2.unattributed.map((u) => u.file), ['b.js'], '非 supplements 文件的未归因仍告警')
+    assert.equal(r2.ok, false)
+  } finally { sc2.cleanup() }
+})
+
 test('全声明零信号 → ok=true，渲染含 ✅ 清零行', async () => {
   const sc = makeScenario({ withForeignChange: false })
   try {

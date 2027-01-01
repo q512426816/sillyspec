@@ -4479,20 +4479,21 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         // token——他变更 / 归属不明提交不再为已勾任务背书；review.json 两通道独立补足）
         const commitMessages = _ownCommits
         // 证据判据统一（2026-10-07-thin-tasks-v3，镜像豁免/收口代勾退役）：tasks.md 是 agent
-        // 工作分解队列，每格勾选一律按 per-task 证据判（提交 token / review.json）——不再读
+        // 工作分解队列，每格勾选一律按 per-task 证据判（提交 token / review.json /
+        // task-evidence.jsonl 有效证据，2027-01-01-closeout-evidence-receipt-gaps）——不再读
         // 机器稿基线做镜像豁免（route-hindsight 基线快照仍供改写比指标，与哨兵解耦）。
         const sent = detectFakeCheckCompletion({ changeDir, tasksMd: readFileSync(tasksPath, 'utf8'), commits: commitMessages, opts: { changesDirPrefix: _changesDirPrefix } })
         if (sent.status === 'fake') {
-          console.error(`🚫 哨兵断言拒收：tasks.md 全勾（${sent.checked}/${sent.claimTotal}）但 ${sent.missing.length} 个任务零完成证据（baseline..HEAD 内**归属本变更**的提交无配对交付标记、无 review.json）：${sent.missing.join('、')}`)
+          console.error(`🚫 哨兵断言拒收：tasks.md 全勾（${sent.checked}/${sent.claimTotal}）但 ${sent.missing.length} 个任务零完成证据（baseline..HEAD 内**归属本变更**的提交无配对交付标记、无 review.json、无 task-evidence.jsonl 有效证据）：${sent.missing.join('、')}`)
           if (Array.isArray(sent.unattributed) && sent.unattributed.length > 0) {
             console.error(`   其中 ${sent.unattributed.length} 笔本变更提交带 task token 但未与变更名配对（段外散文/多名段），不计入证据：${sent.unattributed.map((s) => { const t = String(s); return t.length > 72 ? `${t.slice(0, 30)}…${t.slice(-40)}` : t }).join('；')}`)
           }
           // token 合法形态写明（2026-10-11-flow-start-redline-frontload）：实证「task-01..task-05」
           // 区间写法被判零证据时才知道格式约束——拒收文案自释，减少一轮试错。
-          console.error('   补证据（提交标题或正文带结构化交付标记 (<变更名> task-NN)——逐个列出或 /、，连写（如 task-01/02/03），「task-01..task-05」区间写法不认；散文句中的 task-NN 不算证据；或产 review.json / sillyspec task tick --evidence 补录）或取消勾选后重跑——假完成主张不许过门')
+          console.error('   补证据（提交标题或正文带结构化交付标记 (<变更名> task-NN)——逐个列出或 /、，连写（如 task-01/02/03），「task-01..task-05」区间写法不认；散文句中的 task-NN 不算证据；或产 review.json / sillyspec task tick --evidence 补录——已勾任务也补写 task-evidence.jsonl，空串/占位串/失效 @路径不算证据）或取消勾选后重跑——假完成主张不许过门')
           // 扫描面透明化（2026-10-12-cli-friction-signal，dogfood 实证：跨仓交付的 agent 靠猜
           // 证据该落在哪）——声明哨兵只扫工作区仓与变更目录，跨仓仓提交天然不在面内。
-          console.error(`   证据扫描面：工作区仓 git log ${st.baseline_commit ? String(st.baseline_commit).slice(0, 10) : 'baseline'}..HEAD 的提交消息（标题+正文）+ 变更目录内 review.json；`)
+          console.error(`   证据扫描面：工作区仓 git log ${st.baseline_commit ? String(st.baseline_commit).slice(0, 10) : 'baseline'}..HEAD 的提交消息（标题+正文）+ 变更目录内 review.json + task-evidence.jsonl（task tick --evidence 补录的有效证据）；`)
           console.error('   跨仓仓（register-repo 登记的外部仓）的提交不在扫描面——交付提交在其他仓时，须在工作区仓的提交消息带 task-NN（如治理工件提交）或产出 review.json 补证。')
           appendTelemetry({ sentinel: 'fake', missing: sent.missing.length })
           reportMidFail('ledger')
@@ -4501,7 +4502,7 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
         _sentinelNonMirrorTasks = sent.claimTotal
         if (sent.status === 'complete') {
           _sentinelEvidenceComplete = true
-          console.log(`🛡️ 哨兵：全勾 ${sent.checked}/${sent.claimTotal} 证据齐（提交 token/review.json）`)
+          console.log(`🛡️ 哨兵：全勾 ${sent.checked}/${sent.claimTotal} 证据齐（提交 token/review.json/task-evidence.jsonl）`)
           // 勾选时点判定（2026-10-17-tick-timing-source 换源）：判据从「tasks.md git 首次提交
           // == 收口最后提交」整体退役——git 历史形态被官方允许的 reset --soft 压扁无声摧毁
           // （tick-timing-squash-blindspot 坑：并行会话压扁归档把边干边勾的渐进历史抹平，警告
@@ -6893,6 +6894,8 @@ export async function cmdFlowDone({ change, cwd, specBase, runtimeRootOpt = null
           verifyFailureHistory: Array.isArray(_stReceipt.verify_failure_history) ? _stReceipt.verify_failure_history : null,
           verifyPlan: _stReceipt.verify_plan || null,
           substepTimings: _stReceipt.substep_timings || null,
+          acceptance: _stReceipt.acceptance || null,
+          cwd,
           micro: _stReceipt.mode === 'micro' ? {
             anchor: _stReceipt.micro_anchor || null,
             diffstat: (() => {

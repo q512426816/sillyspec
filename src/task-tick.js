@@ -15,6 +15,7 @@
  *   - 纯簿记动词：无 review/verdict/ownership 仪式（与 task done 四合一的分界——那是厚档
  *     任务卡的收尾件；本动词对 thin 工作分解面与覆写面同样适用，自愿使用不违 D-007）。
  *   - 幂等：已勾再勾走 already 分支（exit 0，零事件直写）——并发/重放零副作用；写盘走 writeAtomicSync。
+ *     唯一例外：带 --evidence 时补录 task-evidence.jsonl（task+文本去重幂等，2027-01-01-closeout-evidence-receipt-gaps）。
  *   - 行内替换只动 checkbox 态字符，其余字节（含 CRLF）逐字保留。
  *   - 归档件只读：变更已归档时拒收（exit 2）。
  */
@@ -288,9 +289,11 @@ export function tickTasksMd({ tasksMd, taskId }) {
 
 /**
  * 证据解析（2026-10-12-tick-evidence-multi-anchor）：自由文本或 @路径 引用——@file 读文件内容
- * （帽 8KB，超帽截断留痕）；读取失败 fail-soft 原样登记「@路径」文本并告警（不拒翻格——证据是
- * 自愿补录面，不进门禁判据）。dogfood 驱动：限流截断场景构建回执（/tmp 日志 exit 0）无法补录，
- * 恢复后只能重跑构建。
+ * （帽 8KB，超帽截断留痕）；读取失败 fail-soft 原样登记「@路径」文本并告警（不拒翻格）。
+ * 自 2027-01-01-closeout-evidence-receipt-gaps 起 task-evidence.jsonl 是收口哨兵
+ * detectFakeCheckCompletion 的证据通道之一（有效非空判据在 sentinel-assertions.isValidTaskEvidence：
+ * 空串/占位串/失效 @路径不计；读取失败仍按原样登记，是否计入由哨兵判据决定）。
+ * dogfood 驱动：限流截断场景构建回执（/tmp 日志 exit 0）无法补录，恢复后只能重跑构建。
  */
 export function resolveTickEvidence({ evidence }) {
   const raw = String(evidence ?? '').trim()
@@ -311,9 +314,39 @@ export function resolveTickEvidence({ evidence }) {
 }
 
 /**
+ * 证据落盘 + 幂等去重（2027-01-01-closeout-evidence-receipt-gaps FR-01）：
+ * 读现有 task-evidence.jsonl，按 task + evidence 文本去重——同任务同文已登记 → 跳过
+ * （幂等可重入，重复补录不膨胀 JSONL）；新文本追加一行四键 JSONL（ts/task/evidence/source）。
+ * 写失败抛出由调用方告警不阻断（翻格/幂等返回不受影响）。
+ * @returns {{appended: boolean, deduped: boolean, path: string}}
+ */
+function appendTaskEvidence({ changesRoot, changeName, taskId, text }) {
+  const evidencePath = join(changesRoot, changeName, 'task-evidence.jsonl')
+  const task = normalizeTaskId(taskId) || taskId
+  try {
+    const raw = readFileSync(evidencePath, 'utf8')
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue
+      try {
+        const rec = JSON.parse(line)
+        if (rec && (normalizeTaskId(rec.task) || rec.task) === task && String(rec.evidence ?? '') === text) {
+          return { appended: false, deduped: true, path: evidencePath }
+        }
+      } catch { /* 坏行忽略——不阻断去重扫描 */ }
+    }
+  } catch { /* 文件不存在/不可读 → 视为无既有条目，直接追加 */ }
+  appendFileSync(evidencePath, JSON.stringify({
+    ts: Date.now(), task, evidence: text, source: 'task-tick',
+  }) + '\n', 'utf8')
+  return { appended: true, deduped: false, path: evidencePath }
+}
+
+/**
  * IO 编排（index.js 分派入口）：定位变更目录 → tickTasksMd → 原子写盘 → 回显。
  * exit 0=翻格/幂等；exit 2=未知 id / 缺 tasks.md / 已归档。
- * evidence（可选）：自愿证据补录——翻格成功后追加 task-evidence.jsonl（幂等重勾零追加）。
+ * evidence（可选）：任务证据登记——ticked 翻格成功后追加，already 已勾任务也补写
+ * task-evidence.jsonl（task+文本去重幂等，2027-01-01-closeout-evidence-receipt-gaps；
+ * 哨兵 detectFakeCheckCompletion 有效非空证据通道之一）。
  */
 /**
  * task tick 阻断结构化尾块（2026-12-24-agent-blackbox-contract task-06 / FR-02）：既有 console.error 散文原位保留，
@@ -370,18 +403,19 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
   if (r.kind === 'ticked') {
     const { writeAtomicSync } = await import('./fs-atomic.js')
     writeAtomicSync(tasksPath, r.tasksMd)
-    // 证据补录（2026-10-12-tick-evidence-multi-anchor）：翻格成功后追加四键 JSONL——
-    // 幂等重勾零追加（already 分支不进此块）；自愿面不接任何收口门判据。
+    // 证据登记（2026-10-12-tick-evidence-multi-anchor；2027-01-01-closeout-evidence-receipt-gaps）：
+    // 翻格成功后按 task+文本去重追加四键 JSONL；ticked 语义与原实现一致（新文本即落盘）。
+    // task-evidence.jsonl 是收口哨兵 detectFakeCheckCompletion 的证据通道之一（有效非空证据才计入）。
     if (ev.text) {
       try {
-        appendFileSync(join(changesRoot, changeName, 'task-evidence.jsonl'), JSON.stringify({
-          ts: Date.now(), task: normalizeTaskId(taskId) || taskId, evidence: ev.text, source: 'task-tick',
-        }) + '\n', 'utf8')
-        console.log(`📎 证据已登记：${join(changesRoot, changeName, 'task-evidence.jsonl')}（task ${normalizeTaskId(taskId) || taskId}）`)
+        const rEv = appendTaskEvidence({ changesRoot, changeName, taskId, text: ev.text })
+        if (rEv.appended) console.log(`📎 证据已登记：${rEv.path}（task ${normalizeTaskId(taskId) || taskId}）`)
+        else console.log(`ℹ️ 证据已登记过（task ${normalizeTaskId(taskId) || taskId} 同文证据幂等跳过）`)
       } catch (e) {
         console.warn(`⚠️ 证据登记失败（${e && e.message ? e.message : e}）——翻格不受影响`)
       }
     }
+
     // 事件直写（2026-10-07-thin-tasks-v3）：精确单格跳进事件流，节奏门按 source 去重采样合并跳。
     try {
       const { resolveRuntimeRoot } = await import('./run/shared.js')
@@ -460,6 +494,19 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
       }
     } catch { /* 重推 best-effort：失败不影响翻格主流程 */ }
     tickPhases.sync = Date.now() - syncT
+  }
+  // 已勾任务证据补录（2027-01-01-closeout-evidence-receipt-gaps FR-01）：already 分支不再吞掉
+  // --evidence——按 task+文本去重补写 task-evidence.jsonl（同文幂等跳过、异文追加）；无 --evidence
+  // 时 already 行为与旧版逐字一致（零写盘）；写失败仅告警不影响幂等返回。
+  if (r.kind === 'already' && ev.text) {
+    try {
+      const rEv = appendTaskEvidence({ changesRoot, changeName, taskId, text: ev.text })
+      const tid = normalizeTaskId(taskId) || taskId
+      if (rEv.appended) console.log(`📎 证据已补录：${rEv.path}（task ${tid}，已勾任务补录）`)
+      else console.log(`ℹ️ 证据已登记过（task ${tid} 同文证据幂等跳过）`)
+    } catch (e) {
+      console.warn(`⚠️ 证据补录失败（${e && e.message ? e.message : e}）——已勾状态不受影响`)
+    }
   }
   // 软门留痕（2026-11-22-tasks-blocked-by FR-02）：被未勾任务阻塞仍翻格成功——warn 提示顺序存疑
   if (r.blockedWarning) console.warn(`⚠️ ${r.blockedWarning}`)

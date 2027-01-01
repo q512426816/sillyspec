@@ -20,7 +20,7 @@
  */
 import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { modulePathMatches } from './modules.js'
-import { join, relative, dirname } from 'node:path'
+import { join, relative, dirname, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { splitOwnVsForeignDiffFiles, commitAttributionForChange, isForeignByCommit, isOwnCommitForChange, COMMIT_LOG_ARGS, parseCommitLog } from './foreign-declared.js'
@@ -367,8 +367,32 @@ function evidenceConclusionLine(evidenceVerdict, { passSuffix = '' } = {}) {
   return `- **结论**：未验证 / 需重验（${reasons}）`
 }
 
-export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null, verifyPlan = null, substepTimings = null, micro = null, evidenceVerdict = null, verifyFailureHistory = null }) {
+/**
+ * 验收信息行（2027-01-01-closeout-evidence-receipt-gaps FR-05）：flow-state.acceptance →
+ * `- **验收**：<mode>`；agent 带证据时 `agent（证据：<path>）`。证据为绝对路径且位于 cwd 仓根下
+ * 时相对化为仓根相对正斜杠路径（仓外/跨盘/相对路径保留原样）。无 acceptance 记录返回 null
+ * （回执省略该行，旧输出形态逐字不变）。
+ */
+function formatAcceptanceLine(acceptance, cwd) {
+  if (!acceptance || typeof acceptance !== 'object') return null
+  const mode = String(acceptance.mode || '').trim()
+  if (!mode) return null
+  if (mode === 'agent') {
+    let ev = acceptance.evidence != null ? String(acceptance.evidence).trim() : ''
+    if (ev && cwd && isAbsolute(ev)) {
+      try {
+        const rel = relative(cwd, ev)
+        if (rel && !rel.startsWith('..') && !isAbsolute(rel)) ev = rel.replace(/\\/g, '/')
+      } catch { /* 相对化失败保留原值 */ }
+    }
+    return ev ? `- **验收**：agent（证据：${ev}）` : '- **验收**：agent'
+  }
+  return `- **验收**：${mode}`
+}
+
+export function renderVerifyReceipt({ change, baseline, head, gateSummary, review, traceCount, patchMeta, generatedAt, reviewEvidenceSha256 = null, verifyPlan = null, substepTimings = null, micro = null, evidenceVerdict = null, verifyFailureHistory = null, acceptance = null, cwd = null }) {
   const sha = patchMeta && patchMeta.patchSha256 ? patchMeta.patchSha256.slice(0, 12) : null
+  const accLine = formatAcceptanceLine(acceptance, cwd)
   // 空面跨仓冻结（2026-10-19-thin-empty-face-cross-repo-freeze）：JSON-only 留档没有顶级
   // patchSha256，但 scopeAudit.repos[] 内有跨仓 patch 正文——回执须如实报「跨仓 N 仓」，
   // 不能写「无冻结件」（否则平台/归档读者把成功冻结误判成缺件）。
@@ -418,6 +442,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
       '',
       '## 验证',
       `- **实测面**：${gateSummary || '—'}`,
+      ...(accLine ? [accLine] : []),
       '',
       '**验证证据表**：',
       ...fmtEvidenceTable(verifyPlan && verifyPlan.items),
@@ -449,6 +474,7 @@ export function renderVerifyReceipt({ change, baseline, head, gateSummary, revie
     evidenceVerdict != null ? evidenceConclusionLine(evidenceVerdict) : '- **结论**：PASS（flow done 2/2 协议调用收口）',
     `- **基线..收口时 HEAD**：${fade}`,
     `- **实测面**：${gateSummary || '—'}`,
+    ...(accLine ? [accLine] : []),
     `- **独立评审**：${reviewLine}`,
     `- **测试绑定**：${traceCount > 0 ? `${traceCount} 行（test-trace.json，已随发号提升）` : '0（无锚行）'}`,
     `- **交付冻结**：${freezeLine}`,

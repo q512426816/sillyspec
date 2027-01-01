@@ -7,8 +7,9 @@
  * 证），改为把对账升到 hunk 级归属门。
  *
  * 三类信号（诚实口径：机器无法判定「哪行是谁的」，门的目标是把静默混合变成显式中断）：
- *   ① 未归因文件：提交面文件不在本变更声明面（design 清单 ∪ requirements 测试绑定，
- *      复用 parseFileChangeList / extractRequirementBindings / testAnchorFile 同源解析）；
+ *   ① 未归因文件：提交面文件不在本变更声明面（design 清单 ∪ requirements 测试绑定 ∪
+ *      micro_anchor.scope ∪ flow-state execution_supplements，复用 parseFileChangeList /
+ *      extractRequirementBindings / testAnchorFile 同源解析）；
  *      其中「窗口内全部提交均属他侧变更名」的文件改判他侧归因（提交事实，2026-10-05-
  *      hunk-gate-commit-attribution：归档他侧变更声明面不可见致误报——信息行不计数 ok 面）；
  *   ② 跨变更竞争：其他活跃变更的声明面与提交面相交——同文件无法按行归属，显式列出
@@ -53,11 +54,14 @@ function normalizePath(p) {
 }
 
 /**
- * 本变更声明面（design 清单 ∪ requirements 测试绑定路径 ∪ micro_anchor.scope〔仅 micro〕）。解析器与
+ * 本变更声明面（design 清单 ∪ requirements 测试绑定路径 ∪ micro_anchor.scope〔仅 micro〕 ∪
+ * flow-state execution_supplements[].path〔仅只读并入，不改 design/批准面〕）。解析器与
  * flow done 既有「提交面夹带嫌疑 advisory」同源（不二算口径一致）。
  * micro 并入（2026-12-24-micro-scope-delivery-governance D-001@v1 / D-014 执行期裁决）：无 design.md 时
  * 声明面权威源是 flow-state.micro_anchor.scope——目录 scope 下声明面内文件保留 declared 标签、不被归入
  * unattributed；scope 条目经 normalizePath 剥 NEW: 但**保留尾斜杠**（目录语义由 scopeEntryMatches 消费）。
+ * execution_supplements 并入（2027-01-01-closeout-evidence-receipt-gaps FR-04）：flow done 按证据自动对账
+ * 记入执行期补充的合格测试文件不再报「未归因」（真正不在任何声明面的文件仍告警）。
  * @returns {{ declared: Set<string>, parseFailed: boolean }}
  */
 export async function collectDeclaredFace(changeDir, change) {
@@ -72,6 +76,12 @@ export async function collectDeclaredFace(changeDir, change) {
     if (st && st.mode === 'micro' && st.micro_anchor && Array.isArray(st.micro_anchor.scope)) {
       for (const p of st.micro_anchor.scope) {
         const n = normalizePath(p)
+        if (n) declared.add(n)
+      }
+    }
+    if (st && Array.isArray(st.execution_supplements)) {
+      for (const s of st.execution_supplements) {
+        const n = normalizePath(s && s.path)
         if (n) declared.add(n)
       }
     }
@@ -360,7 +370,7 @@ export function renderHunkAttributionLines(r, opts = {}) {
     for (const x of fb.slice(0, MAX_INLINE)) L.push(renderForeign(x))
     L.push(`- ℹ️ 其余 ${fb.length - MAX_INLINE} 个他侧归因文件已聚合（${namesHint(fb.slice(MAX_INLINE).map((x) => x.file))}）——${fullHint}`)
   }
-  const renderUn = (u) => `- ⚠️ 未归因：\`${u.file}\`（${u.hunks >= 0 ? `${u.hunks} hunk` : 'hunk 数不可得'}）不在 design 清单与 requirements 测试绑定——属并行会话在途交付则须显式 pathspec 隔离并协调归属；属本变更则补 design 自声明`
+  const renderUn = (u) => `- ⚠️ 未归因：\`${u.file}\`（${u.hunks >= 0 ? `${u.hunks} hunk` : 'hunk 数不可得'}）不在 design 清单、requirements 测试绑定与 execution_supplements——属并行会话在途交付则须显式 pathspec 隔离并协调归属；属本变更则补 design 自声明`
   if (un.length <= MAX_INLINE || verbose) {
     for (const u of un) L.push(renderUn(u))
   } else {

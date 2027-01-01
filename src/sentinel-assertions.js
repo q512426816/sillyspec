@@ -11,8 +11,9 @@
  * 纯度口径：无副作用（零写盘/零 db），输出由参数+只读盘面（review.json 在场探测）决定；
  * 盘面探测可经 opts.listReviewsImpl 注入替身（单测零真 fs）。证据判据与 R1 同口径：
  * commit 消息（标题或正文——2026-09-25 起收口侧取 %B 整条消息）含完整 token task-NN
- * （负向前瞻，task-01 不证 task-010）或对应 review.json 在场（.runtime/execute-runs
- * 任意 run 的 tasks 目录下对应任务子目录）。
+ * （负向前瞻，task-01 不证 task-010）、对应 review.json 在场（.runtime/execute-runs
+ * 任意 run 的 tasks 目录下对应任务子目录）或变更目录 task-evidence.jsonl 有效非空证据
+ * （2027-01-01-closeout-evidence-receipt-gaps FR-02，判据见 isValidTaskEvidence）。
  */
 import { join, dirname, basename } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
@@ -192,13 +193,76 @@ function readChangeReviewText(changeDir) {
   }
 }
 
+/** 证据占位串黑名单（防橡皮图章：空串/占位符不算完成证据，2027-01-01-closeout-evidence-receipt-gaps FR-02）。 */
+const EVIDENCE_PLACEHOLDER_RE = /^(?:-+|—+|n\/?a|none|null|nil|todo|tbd|placeholder|无|略|待补(?:充)?|占位)$/i;
+/** 纯标点/符号串（无字母数字汉字，如 "..."、"---"）同样视为占位。 */
+const EVIDENCE_PUNCT_ONLY_RE = /^[\p{P}\p{S}\s]+$/u;
+
+/**
+ * tick 证据有效性判据（2027-01-01-closeout-evidence-receipt-gaps FR-02）：
+ * task-evidence.jsonl 的 evidence 文本要作为哨兵证据计入，必须满足——
+ *   ① trim 后非空，且非占位串（黑名单/纯标点，大小写不敏感）；
+ *   ② `@` 开头（resolveTickEvidence 形态）：带内联展开内容（`@路径\n内容`）时按内联内容
+ *      非空非占位判有效；无内联内容（`@路径` 或 `@路径（空文件）`）时必须路径盘上存在
+ *      （文件）且内容 trim 非空非占位才有效（失效指针/空文件不算证据）。
+ * 自由文本（非 @）只要非空非占位即有效——强结构约束属开放世界红线，不做。
+ * @param {string|null|undefined} evidence
+ * @returns {boolean}
+ */
+export function isValidTaskEvidence(evidence) {
+  const text = String(evidence ?? '').trim();
+  if (!text) return false;
+  if (text.startsWith('@')) {
+    const nl = text.indexOf('\n');
+    if (nl !== -1) {
+      const inline = text.slice(nl + 1).trim();
+      if (!inline) return false;
+      return !EVIDENCE_PLACEHOLDER_RE.test(inline) && !EVIDENCE_PUNCT_ONLY_RE.test(inline);
+    }
+    const ptr = text.replace(/（空文件）$/, '').slice(1).trim();
+    if (!ptr) return false;
+    try {
+      if (!existsSync(ptr)) return false;
+      const content = readFileSync(ptr, 'utf8').trim();
+      return Boolean(content) && !EVIDENCE_PLACEHOLDER_RE.test(content) && !EVIDENCE_PUNCT_ONLY_RE.test(content);
+    } catch { return false; }
+  }
+  return !EVIDENCE_PLACEHOLDER_RE.test(text) && !EVIDENCE_PUNCT_ONLY_RE.test(text);
+}
+
+/**
+ * task-evidence.jsonl 有效证据任务集（第三通道，2027-01-01-closeout-evidence-receipt-gaps FR-02）：
+ * 逐行解析变更目录 task-evidence.jsonl（坏行/坏 JSON 忽略），task 归一 task-NN，evidence 过
+ * isValidTaskEvidence 才计入。读失败/缺失 → 空集合（按通道缺席）。
+ */
+function readTaskEvidenceTasks(changeDir) {
+  const out = new Set();
+  if (!changeDir) return out;
+  let raw = '';
+  try {
+    raw = readFileSync(join(changeDir, 'task-evidence.jsonl'), 'utf8');
+  } catch { return out; }
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const rec = JSON.parse(line);
+      if (!rec || typeof rec !== 'object') continue;
+      const m = /^task-(\d+)$/.exec(String(rec.task || '').trim());
+      const id = m ? `task-${String(Number(m[1])).padStart(2, '0')}` : null;
+      if (!id) continue;
+      if (isValidTaskEvidence(rec.evidence)) out.add(id);
+    } catch { /* 坏行忽略——不阻断其余行与 token/review 通道 */ }
+  }
+  return out;
+}
+
 /**
  * 假勾选三态判定（L0 收口拒收支点）。
  *
  * 证据判据统一（2026-10-07-thin-tasks-v3，镜像豁免退役）：tasks.md 是 agent 的工作分解
  * 队列，每格勾选都是 agent 的完成主张——一律按 per-task 证据判（提交消息含完整 token
- * task-NN（负向前瞻，task-01 不证 task-010）或对应 review.json 在场）。机器种子与
- * agent 改写行同判，不再区分「镜像/覆写」。
+ * task-NN（负向前瞻，task-01 不证 task-010）、对应 review.json 在场、或变更目录
+ * task-evidence.jsonl 有效非空证据）。机器种子与 agent 改写行同判，不再区分「镜像/覆写」。
  *
  * @param {object} args
  * @param {string|null} args.changeDir 变更目录（推导 specBase 定位 execute-runs；null/探测
@@ -246,6 +310,8 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
   const reviews = listReviewEvidence(changeDir, opts, changeName);
   // 第三通道（2026-11-15-sentinel-evidence-channel FR-02）：变更目录 review.json 文本证据
   const changeReviewText = readChangeReviewText(changeDir);
+  // 第四通道（2027-01-01-closeout-evidence-receipt-gaps FR-02）：变更目录 task-evidence.jsonl 有效证据
+  const tickEvidenceTasks = readTaskEvidenceTasks(changeDir);
   // 连写组先展开（坑 flow-done-sentinel-token-split）：task-01/02/03 → 独立 token 再字面判
   const expanded = expandTaskShorthand(messages);
   // 提交 token 证据（2026-12-15-autotick-change-attribution）：有日期式变更名 → 配对判据
@@ -268,7 +334,8 @@ export function detectFakeCheckCompletion({ changeDir, tasksMd, commits, opts = 
       const byCommit = dated ? tokenEvidence.has(e.id) : expanded.some((msg) => re.test(msg));
       const byReview = reviews.some((p) => p.includes(`/tasks/${e.id}/`))
         || (changeReviewText !== null && re.test(changeReviewText));
-      return !(byCommit || byReview);
+      const byTickEvidence = tickEvidenceTasks.has(e.id);
+      return !(byCommit || byReview || byTickEvidence);
     })
     .map((e) => e.id);
   const result = { status: missing.length === 0 ? 'complete' : 'fake', claimTotal, checked, missing };

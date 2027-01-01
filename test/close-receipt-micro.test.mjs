@@ -1,5 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { renderVerifyReceipt } from '../src/flow-parity.js'
 
 const baseArgs = {
@@ -61,4 +65,33 @@ test('契约 micro-doc-shape v1 字段/节名快照断言', () => {
   const out = renderVerifyReceipt({ ...baseArgs, verifyPlan, micro })
   const requiredTokens = ['## 需求', '## 变更', '## 验证', '## 风险', '## 交付', 'sufficiency', 'planHash', 'codeVersion', 'anchorHash', 'checksConfigHash', '名称', '来源', 'required', 'repo', 'cwd', '命令', 'exit', '耗时', '输出指纹', '日志路径']
   for (const t of requiredTokens) assert.ok(out.includes(t), `missing ${t}`)
+})
+
+test('验收行：agent+evidence / self / skip / 无 acceptance 旧形态 / 证据路径相对化', () => {
+  const ag = renderVerifyReceipt({ ...baseArgs, acceptance: { mode: 'agent', evidence: 'logs/smoke.log' } })
+  assert.ok(ag.includes('- **验收**：agent（证据：logs/smoke.log）'), 'agent 带证据行')
+  const abs = join(process.cwd(), 'logs', 'smoke.log')
+  const rel = renderVerifyReceipt({ ...baseArgs, acceptance: { mode: 'agent', evidence: abs }, cwd: process.cwd() })
+  assert.ok(rel.includes('- **验收**：agent（证据：logs/smoke.log）'), '仓内绝对路径相对化为正斜杠路径')
+  const outsidePath = join(tmpdir(), 'outside-smoke.log')
+  const outside = renderVerifyReceipt({ ...baseArgs, acceptance: { mode: 'agent', evidence: outsidePath }, cwd: process.cwd() })
+  assert.ok(outside.includes(`- **验收**：agent（证据：${outsidePath}）`), '仓外路径保留原样')
+  const noEv = renderVerifyReceipt({ ...baseArgs, acceptance: { mode: 'agent' } })
+  assert.ok(noEv.includes('- **验收**：agent\n'), 'agent 无证据仍出模式行')
+  assert.ok(renderVerifyReceipt({ ...baseArgs, acceptance: { mode: 'self' } }).includes('- **验收**：self'), 'self 行')
+  assert.ok(renderVerifyReceipt({ ...baseArgs, acceptance: { mode: 'skip' } }).includes('- **验收**：skip'), 'skip 行')
+
+  // 无 acceptance 旧形态兼容：输出逐字不含验收行（v3 与 micro 双形态）
+  const legacy = renderVerifyReceipt(baseArgs)
+  assert.ok(!legacy.includes('**验收**'), '无 acceptance 不出验收行')
+  assert.ok(!renderVerifyReceipt({ ...baseArgs, micro }).includes('**验收**'), 'micro 无 acceptance 不出验收行')
+
+  // micro 分支同样支持验收行
+  const microAcc = renderVerifyReceipt({ ...baseArgs, micro, acceptance: { mode: 'agent', evidence: 'logs/x.log' } })
+  assert.ok(microAcc.includes('- **验收**：agent（证据：logs/x.log）'))
+
+  // 接线闭环：flow done 合成 close-receipt 时传当前 acceptance 与 cwd
+  const flowSrc = readFileSync(fileURLToPath(new URL('../src/flow.js', import.meta.url)), 'utf8')
+  assert.match(flowSrc, /acceptance: _stReceipt\.acceptance \|\| null/, 'flow.js 传 acceptance')
+  assert.match(flowSrc, /acceptance: _stReceipt\.acceptance \|\| null,\n\s+cwd,/, 'flow.js 传 cwd')
 })

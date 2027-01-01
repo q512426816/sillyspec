@@ -71,13 +71,32 @@ test('evidence 三态 + JSONL 追加 + 幂等零追加 + 无 evidence 零回归'
     const e2 = JSON.parse(lines[1])
     assert.match(e2.evidence, /@.*build\.log/)
     assert.match(e2.evidence, /BUILD_EXIT=0/)
-    // ③ 读取失败 fail-soft：原样登记 + 告警 + 翻格不受影响（复用已勾的 task-01 → already 幂等路径不追加；改测未勾态需新任务——直接验证 already 零追加）
+    // ③ 读取失败 fail-soft + 已勾任务补录（2027-01-01-closeout-evidence-receipt-gaps FR-01）：
+    //    @file 读取失败原样登记 + 告警；already 分支不再吞 --evidence——补写 task-evidence.jsonl；
+    //    同文重复补录幂等跳过（不新增行），异文追加新行。
     r = cli(['task', 'tick', '--change', CHANGE, '--task', 'task-01', '--evidence', '@/no/such/file.log'])
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /读取失败/)
     assert.match(r.stdout, /幂等/)
-    const after = readFileSync(join(changeDir, 'task-evidence.jsonl'), 'utf8').trim().split('\n')
-    assert.equal(after.length, 2) // 幂等重勾零追加（证据不先于事实）
+    assert.match(r.stdout, /证据已补录/)
+    let after = readFileSync(join(changeDir, 'task-evidence.jsonl'), 'utf8').trim().split('\n')
+    assert.equal(after.length, 3, '已勾任务 --evidence 补写 task-evidence.jsonl')
+    const e3 = JSON.parse(after[2])
+    assert.equal(e3.task, 'task-01')
+    assert.equal(e3.evidence, '@/no/such/file.log')
+    assert.equal(e3.source, 'task-tick')
+    // 同文重复补录：幂等跳过零追加
+    r = cli(['task', 'tick', '--change', CHANGE, '--task', 'task-01', '--evidence', '@/no/such/file.log'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /同文证据幂等跳过/)
+    after = readFileSync(join(changeDir, 'task-evidence.jsonl'), 'utf8').trim().split('\n')
+    assert.equal(after.length, 3, '同文证据重复补录幂等跳过')
+    // 异文证据：追加新行
+    r = cli(['task', 'tick', '--change', CHANGE, '--task', 'task-01', '--evidence', '验证日志已复核'])
+    assert.equal(r.status, 0, r.stderr)
+    after = readFileSync(join(changeDir, 'task-evidence.jsonl'), 'utf8').trim().split('\n')
+    assert.equal(after.length, 4, '异文证据追加')
+    assert.equal(JSON.parse(after[3]).evidence, '验证日志已复核')
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 })
 
