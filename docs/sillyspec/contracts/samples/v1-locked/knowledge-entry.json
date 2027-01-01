@@ -1,0 +1,14 @@
+{
+  "uid": "D-unmapped-537@v1",
+  "kind": "decision",
+  "domain": "unmapped",
+  "version": 1,
+  "status": "implemented",
+  "title": "右边界字符类与左边界对称（A-Za-z0-9_-），不纳入 '.'——task-01.md 文件引用形态待用户裁决",
+  "summary": "与左边界同字符类 A-Za-z0-9_-（字母/数字/下划线/连字符），单一源常量 TASK_TOKEN_BOUNDARY_CLASS 两边派生。用户复验报告的 task-01-extra/_test/a 三类全覆盖。'.' 不纳入：保持对称且用户未报告；代价是 task-01.md（文件引用）仍识别为 task-01——纳入则英文句末 task-01. 漏识别（安全方向）。本轮不擅自扩，汇报提请裁决。判集行锚同步加冒号紧邻（与 task-tick TASK_ROW_RE 同口径）。",
+  "change": "2026-12-15-autotick-token-right-boundary",
+  "origin_id": "D-001@v1",
+  "supersedes": [],
+  "anchor": "src/foreign-declared.js",
+  "body_ref": ".sillyspec/knowledge/decisions/unmapped.md#D-unmapped-537@v1"
+}

@@ -688,6 +688,148 @@ async function tryImportSubcommandImpl(importPath, moduleName) {
   }
 }
 
+// ── contract-sample（v1-locked 证据 / 差异兼容样本，2026-12-28-mm-t1-contract-data-format）──
+
+const CONTRACT_SAMPLE_KINDS = ['knowledge-entry', 'module-index-event', 'evidence', 'diff-delete', 'diff-rename', 'diff-retry', 'diff-unknown-field']
+
+/**
+ * 解析 `git diff --name-status -z` 输出 → [{ status, oldPath, path }]。
+ * -z 下：R/C 记录为 `R100\0旧路径\0新路径\0`；其余为 `<状态>\0路径\0`（A 无旧路径、D 无新路径）。
+ */
+function parseNameStatusZ(text) {
+  const parts = String(text || '').split('\0')
+  const rows = []
+  for (let i = 0; i < parts.length; i++) {
+    const status = parts[i]
+    if (!status) continue
+    const code = status[0]
+    if (code === 'R' || code === 'C') {
+      rows.push({ status, oldPath: parts[i + 1], path: parts[i + 2] })
+      i += 2
+    } else {
+      rows.push({ status, oldPath: code === 'A' ? null : parts[i + 1], path: code === 'D' ? null : parts[i + 1] })
+      i += 1
+    }
+  }
+  return rows
+}
+
+/**
+ * evidence kind：归档变更 flow-state.yaml 的真实 verify_plan 证据项 + git 锚（D-005 / D-010）。
+ * 优先取满足通过证据三要件的项（status=executed ∧ exitCode=0 ∧ outputSha256 在场），否则取首项。
+ */
+async function buildArchivedEvidenceSample({ archiveDir, changeName }) {
+  const fsPath = join(archiveDir, 'flow-state.yaml')
+  if (!existsSync(fsPath)) {
+    return { error: { code: 'verify_plan_missing', change: changeName, message: '归档变更缺 flow-state.yaml，无 verify_plan 真实证据项可固化' } }
+  }
+  let state
+  try {
+    const yaml = (await import('js-yaml')).default
+    state = yaml.load(readFileSync(fsPath, 'utf8'))
+  } catch (e) {
+    return { error: { code: 'flow_state_invalid', change: changeName, message: `flow-state.yaml 不可解析：${String((e && e.message) || e)}` } }
+  }
+  const plan = state && state.verify_plan
+  const items = plan && Array.isArray(plan.items) ? plan.items : []
+  if (items.length === 0) {
+    return { error: { code: 'verify_plan_missing', change: changeName, message: '归档变更 flow-state.yaml 无 verify_plan.items 真实证据项' } }
+  }
+  const passed = items.find((it) => it && it.status === 'executed' && it.exitCode === 0 && it.outputSha256)
+  const item = passed || items[0]
+  let patch = {}
+  const patchPath = join(archiveDir, 'change-patch.json')
+  if (existsSync(patchPath)) {
+    try { patch = JSON.parse(readFileSync(patchPath, 'utf8')) } catch { patch = {} }
+  }
+  const codeVersion = (plan.meta && plan.meta.codeVersion) || {}
+  const anchors = {
+    baseline: patch && patch.baseline ? patch.baseline : null,
+    head: codeVersion.head ?? null,
+    patch_sha256: codeVersion.patchSha256 ?? null,
+  }
+  const { buildEvidenceSample } = await import('../knowledge-contract-sample.js')
+  return { sample: buildEvidenceSample({ change: changeName, repo: item.repo || 'main', verifyItem: item, meta: plan.meta || null, anchors }) }
+}
+
+/**
+ * diff kinds：归档变更 change-patch.json 的 baseline/head 真 git 对象 → computeSpecOps 输入 → 真实 diff ops（D-006 / D-009）。
+ * 仅取 spec 根（`.sillyspec/`）内路径并相对化为契约 §4.2 的 path（spec_root 相对 POSIX 路径）。
+ * serverManifest = baseline 树真实 blob 摘要（version=1）/ localFiles = head 树真实 blob（含 buf）/ baseHashes = baseline 摘要映射。
+ */
+async function buildArchivedDiffSample({ dir, archiveDir, kind, changeName }) {
+  const patchPath = join(archiveDir, 'change-patch.json')
+  if (!existsSync(patchPath)) {
+    return { error: { code: 'change_patch_missing', change: changeName, message: '归档变更缺 change-patch.json——diff 样本真实输入需 baseline/head 真 git 锚' } }
+  }
+  let patch
+  try { patch = JSON.parse(readFileSync(patchPath, 'utf8')) } catch (e) {
+    return { error: { code: 'change_patch_invalid', change: changeName, message: `change-patch.json 不可解析：${String((e && e.message) || e)}` } }
+  }
+  const baseline = patch && patch.baseline
+  const head = patch && patch.head
+  if (!baseline || !head) {
+    return { error: { code: 'change_patch_invalid', change: changeName, message: 'change-patch.json 缺 baseline/head 真 git 锚' } }
+  }
+  const { git, batchCatFileContent } = await import('../git-helper.js')
+  const { computeSpecOps } = await import('../spec-sync.js')
+  const helpers = await import('../knowledge-contract-sample.js')
+
+  let nsText
+  try {
+    nsText = git(dir, ['diff', '--name-status', '-M', '-z', `${baseline}..${head}`], { trim: false, timeout: 30000 })
+  } catch (e) {
+    return { error: { code: 'git_diff_failed', change: changeName, message: `git diff 失败（baseline..head 真 git 锚不可解析）：${String((e && e.message) || e)}` } }
+  }
+  const rows = parseNameStatusZ(nsText)
+  const PREFIX = '.sillyspec/'
+  const olds = Array.from(new Set(rows.filter((r) => r.oldPath && String(r.oldPath).startsWith(PREFIX)).map((r) => r.oldPath)))
+  const news = Array.from(new Set(rows.filter((r) => r.path && String(r.path).startsWith(PREFIX)).map((r) => r.path)))
+  if (olds.length === 0 || news.length === 0) {
+    return { error: { code: 'diff_op_missing', change: changeName, message: '归档变更 baseline..head 在 spec 根（.sillyspec/）内缺真实改动路径，无法产出 diff op 样本' } }
+  }
+  const refs = [...olds.map((p) => `${baseline}:${p}`), ...news.map((p) => `${head}:${p}`)]
+  const blobs = batchCatFileContent(dir, refs)
+  const toRel = (p) => String(p).slice(PREFIX.length)
+  const serverManifest = {}
+  const baseHashes = {}
+  for (const p of olds) {
+    const buf = blobs.get(`${baseline}:${p}`)
+    if (!buf) continue
+    const h = helpers.sha256Hex(buf)
+    serverManifest[toRel(p)] = { hash: h, version: 1 }
+    baseHashes[toRel(p)] = h
+  }
+  let mtime = 0
+  try {
+    const ct = git(dir, ['show', '-s', '--format=%ct', head], { timeout: 10000 })
+    const n = Number.parseInt(ct, 10)
+    if (Number.isFinite(n)) mtime = n
+  } catch { /* mtime 仅可选字段：取不到保持 0 */ }
+  const localFiles = []
+  for (const p of news) {
+    const buf = blobs.get(`${head}:${p}`)
+    if (!buf) continue
+    localFiles.push({ path: toRel(p), hash: helpers.sha256Hex(buf), mtime, buf })
+  }
+  const ops = computeSpecOps(serverManifest, localFiles, baseHashes)
+  if (kind === 'diff-retry') {
+    const ops2 = computeSpecOps(serverManifest, localFiles, baseHashes)
+    if (JSON.stringify(ops) !== JSON.stringify(ops2)) {
+      return { error: { code: 'diff_retry_unstable', change: changeName, message: '同输入两次 computeSpecOps 输出字节不一致（重试兼容语义被破坏）' } }
+    }
+  }
+  const samples = helpers.buildDiffSamplesFromOps({ ops })
+  const sample = kind === 'diff-delete' ? samples.delete
+    : kind === 'diff-rename' ? samples.rename
+      : kind === 'diff-retry' ? samples.retry
+        : samples.unknownField
+  if (!Array.isArray(sample) || sample.length === 0) {
+    return { error: { code: 'diff_op_missing', change: changeName, message: `归档变更 baseline..head 未产出该形态的真实 op（${kind}）——换一个归档变更或核对 --change` } }
+  }
+  return { sample }
+}
+
 /**
  * @param {string[]} args - filteredArgs.slice(1)（去掉 'knowledge'）
  * @param {string} dir - 项目根目录
@@ -712,7 +854,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       '  propose --title "..." [--body "<文本>" | --body-file <路径>] [--category <名>] [--from <来源>]   提议新知识（长中文正文用 --body-file 从文件读正文，绕开命令行传参）',
       '  accept --id proposed/<slug> [--file <目标>] [--dry-run]   合并待审提议为正式知识（用户确认后执行；category 有效时可省 --file 自动路由）',
       '  index rebuild  双形态重算 knowledge/INDEX.md 路由行（decisions + FR 需求索引；幂等）',
-      '  contract-sample <knowledge-entry|module-index-event> --change <已归档变更> [--out <path>]  契约 v1-draft 真实样本',
+      '  contract-sample <knowledge-entry|module-index-event|evidence|diff-delete|diff-rename|diff-retry|diff-unknown-field> --change <已归档变更> [--out <path>]  契约真实样本（knowledge-entry/module-index-event 为 v1-draft 历史层，其余为 v1-locked 样本）',
       '  renumber [--dry-run|--apply] [--duplicates]  存量决策号迁移 / 撞号人工修复（--duplicates：dry-run 出计划，--apply 按文件原子写）',
       '  redomain-unmapped [--face decisions|fr] [--apply]  unmapped 停车场存量批量清偿（文件锚/覆盖面投票目标域；dry-run 先行）',
       '  distill-backfill [--apply] [--change <名>]  对已归档变更完整重跑决策蒸馏（蒸馏规则变更后的存量回填；dry-run 先行）',
@@ -962,8 +1104,8 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       const changeName = ci >= 0 ? rest[ci + 1] : null
       const oi = rest.indexOf('--out')
       const outPath = oi >= 0 ? rest[oi + 1] : null
-      if (!['knowledge-entry', 'module-index-event'].includes(kind) || !changeName) {
-        output(false, {}, { code: 'usage', message: '用法：sillyspec knowledge contract-sample <knowledge-entry|module-index-event> --change <已归档变更名> [--out <path>]' })
+      if (!CONTRACT_SAMPLE_KINDS.includes(kind) || !changeName) {
+        output(false, {}, { code: 'usage', message: `用法：sillyspec knowledge contract-sample <${CONTRACT_SAMPLE_KINDS.join('|')}> --change <已归档变更名> [--out <path>]` })
         return
       }
       const specBase = opts.specDir || join(dir, '.sillyspec')
@@ -1012,7 +1154,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
             return
           }
           sample = buildKnowledgeEntrySample({ section: chosen.section, rawDecisionsText, knowledgeFile: chosen.knowledgeFile, projectPrefix: '.sillyspec' })
-        } else {
+        } else if (kind === 'module-index-event') {
           const docsDir = join(specBase, 'docs')
           let found = null
           if (existsSync(docsDir)) {
@@ -1033,11 +1175,21 @@ export async function cmdKnowledge(args, dir, opts = {}) {
             return
           }
           sample = buildModuleIndexEventSample(found)
+        } else if (kind === 'evidence') {
+          const r = await buildArchivedEvidenceSample({ archiveDir: join(specBase, 'changes', 'archive', changeName), changeName })
+          if (r.error) { output(false, {}, r.error); return }
+          sample = r.sample
+        } else {
+          const r = await buildArchivedDiffSample({ dir, archiveDir: join(specBase, 'changes', 'archive', changeName), kind, changeName })
+          if (r.error) { output(false, {}, r.error); return }
+          sample = r.sample
         }
         if (outPath) {
           mkdirSync(dirname(outPath), { recursive: true })
           writeAtomicSync(outPath, JSON.stringify(sample, null, 2) + '\n')
           output(true, { subcommand: 'contract-sample', kind, change: changeName, out: outPath, sample })
+        } else if (Array.isArray(sample)) {
+          output(true, { subcommand: 'contract-sample', kind, change: changeName, sample })
         } else {
           output(true, sample)
         }

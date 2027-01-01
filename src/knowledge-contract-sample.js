@@ -1,13 +1,17 @@
 /**
- * knowledge-contract-sample.js — 契约 v1-draft 样本构造（2026-12-14-sillyspec-c1-c3-knowledge task-08）
+ * knowledge-contract-sample.js — 契约样本构造（v1-draft 知识条目 / 模块索引事件 + v1-locked 证据 / 差异兼容样本）
  *
- * 纯函数（零 fs）：CLI 层读归档决策原文 / 蒸馏产物 / 模块 changelog 行后传入，本模块构造契约样本 JSON。
- * 设计依据：D-010@v1（主本 docs/sillyspec/spec-sync-contract-data-format.md 与样本落 docs/sillyspec/contracts/samples/v1-draft/）、
- * design.md 样本字段集：
+ * 纯函数（零 fs）：CLI 层读归档决策原文 / 蒸馏产物 / 模块 changelog 行 / verify_plan / 真实 git blob 后传入，
+ * 本模块构造契约样本 JSON（2026-12-28-mm-t1-contract-data-format：扩 evidence 与 diff 兼容样本，D-005~D-010）。
  *   knowledge-entry: uid / kind / domain / version / status / title / summary / change / origin_id / supersedes / anchor / body_ref
  *   module-index-event: project / module / change / date / summary / target_uid
- * 样本由 CLI 真实输出固化，MUST NOT 手写；状态恒为 v1-draft（未锁定）。
+ *   evidence（契约 §4.1，snake_case，字段序即序列化序）：kind / change / repo / name / command / exit_code /
+ *     status / output_sha256 / sources / required / dedup_key / anchors{baseline,head,patch_sha256} /
+ *     meta{plan_hash,anchor_hash,checks_config_hash,deps_hash}
+ *   diff op（契约 §4.2，与 computeSpecOps 真实输出同形）：op / path / new_path / hash / content / base_version / mtime
+ * 样本由 CLI 真实输出固化，MUST NOT 手写；v1-draft 样本恒为历史层，MUST NOT 标 v1-locked。
  */
+import { createHash } from 'node:crypto'
 import { splitKnowledgeSections } from './decision-distill.js'
 import { buildGlobalUidFindAllRegex } from './knowledge-id.js'
 
@@ -103,3 +107,107 @@ export function buildModuleIndexEventSample({ project, module, line }) {
 }
 
 export default { buildKnowledgeEntrySample, buildModuleIndexEventSample }
+
+// ── v1-locked 证据 / 差异兼容样本（2026-12-28-mm-t1-contract-data-format，契约 §4.1 / §4.2 / §6）──
+
+/** 差异 op 规范排序的枚举序：rename < update < delete < add（契约 §4.2）。 */
+const DIFF_OP_ORDER = { rename: 0, update: 1, delete: 2, add: 3 }
+
+/** 未知字段样本的确定性扩展字段名与取值（契约 §4.2「未知字段」兼容语义：消费方 MUST 忽略）。 */
+export const UNKNOWN_FIELD_NAME = 'x_contract_ext'
+export const UNKNOWN_FIELD_VALUE = 'v1-deterministic-extension'
+
+/** SHA-256 十六进制小写 hex（64 位，契约 §3 摘要口径）。 */
+export function sha256Hex(content) {
+  return createHash('sha256').update(content).digest('hex')
+}
+
+/**
+ * 规范排序 diff ops（纯函数，不改入参）：(path 码点升序, op 枚举序 rename<update<delete<add)。
+ * path 比较用 UTF-8 字节序（== Unicode 码点序，跨 Node / Python / TS 一致；不使用 localeCompare）。
+ * @param {Array<object>} ops computeSpecOps 真输出
+ * @returns {Array<object>} 规范排序后的新数组
+ */
+export function canonicalSortDiffOps(ops) {
+  const list = Array.isArray(ops) ? [...ops] : []
+  return list.sort((a, b) => {
+    const pa = Buffer.from(String(a && a.path != null ? a.path : ''), 'utf8')
+    const pb = Buffer.from(String(b && b.path != null ? b.path : ''), 'utf8')
+    const cmp = Buffer.compare(pa, pb)
+    if (cmp !== 0) return cmp
+    return (DIFF_OP_ORDER[a && a.op] ?? 99) - (DIFF_OP_ORDER[b && b.op] ?? 99)
+  })
+}
+
+/**
+ * 由真实 verify_plan 证据项 + git 锚构造证据记录样本（纯函数，契约 §4.1）。
+ * 字段序即序列化序；本机字段（cwd / logPath / durationMs / presetStatus）MUST NOT 进入记录。
+ * @param {{ change: string, repo?: string, verifyItem: object, meta?: object|null, anchors?: object|null }} args
+ *   verifyItem 为 verify_plan.items[] 真实项（camelCase 原形），meta 为 verify_plan.meta，anchors 为 git 锚
+ */
+export function buildEvidenceSample({ change, repo, verifyItem, meta, anchors }) {
+  const item = verifyItem || {}
+  const a = anchors || {}
+  const m = meta || null
+  return {
+    kind: 'verification',
+    change: change || null,
+    repo: repo || item.repo || 'main',
+    name: item.name ?? null,
+    command: item.command ?? null,
+    exit_code: item.exitCode ?? null,
+    status: item.status ?? null,
+    output_sha256: item.outputSha256 ?? null,
+    sources: Array.isArray(item.sources) ? [...item.sources] : [],
+    required: !!item.required,
+    dedup_key: item.dedupKey ?? null,
+    anchors: {
+      baseline: a.baseline ?? null,
+      head: a.head ?? null,
+      patch_sha256: a.patch_sha256 ?? null,
+    },
+    meta: m ? {
+      plan_hash: m.planHash ?? null,
+      anchor_hash: m.anchorHash ?? null,
+      checks_config_hash: m.checksConfigHash ?? null,
+      deps_hash: m.depsHash ?? null,
+    } : null,
+  }
+}
+
+/**
+ * 由 computeSpecOps 真实输出构造 delete / rename / retry / unknown-field 四形态兼容样本（纯函数，契约 §4.2）。
+ * - delete：真实 op 中 op=delete 的子集（规范排序）
+ * - rename：真实 op 中 op=rename 的子集（规范排序）
+ * - retry：全量真实 op 规范排序（同输入重算字节一致的幂等重放基线）
+ * - unknownField：在规范排序首个真实 op 上附加确定性未知扩展字段（已知字段投影不变）
+ * @param {{ ops: Array<object> }} args
+ * @returns {{ delete: Array<object>, rename: Array<object>, retry: Array<object>, unknownField: Array<object> }}
+ */
+export function buildDiffSamplesFromOps({ ops }) {
+  const sorted = canonicalSortDiffOps(ops)
+  const del = sorted.filter((o) => o && o.op === 'delete')
+  const ren = sorted.filter((o) => o && o.op === 'rename')
+  const unknownField = sorted.length > 0
+    ? [{ ...sorted[0], [UNKNOWN_FIELD_NAME]: UNKNOWN_FIELD_VALUE }]
+    : []
+  return { delete: del, rename: ren, retry: sorted, unknownField }
+}
+
+/**
+ * SHA-256 清单摘要（纯函数，契约 §6）：
+ * files[{path, sha256}] 按 path 码点升序 → aggregate = sha256(按序「path<TAB>sha256<LF>」行拼接)。
+ * SHA256SUMS.json 自身不入 files / aggregate（调用方只传 7 个样本）。
+ * @param {Array<{path: string, sha256: string}>} files
+ * @returns {{ version: string, algorithm: string, files: Array<{path: string, sha256: string}>, aggregate: string }}
+ */
+export function sha256DigestManifest(files) {
+  const entries = (Array.isArray(files) ? files : []).map((f) => ({
+    path: String(f && f.path != null ? f.path : ''),
+    sha256: String(f && f.sha256 != null ? f.sha256 : ''),
+  }))
+  entries.sort((a, b) => Buffer.compare(Buffer.from(a.path, 'utf8'), Buffer.from(b.path, 'utf8')))
+  const h = createHash('sha256')
+  for (const e of entries) h.update(`${e.path}\t${e.sha256}\n`, 'utf8')
+  return { version: 'v1', algorithm: 'sha256', files: entries, aggregate: h.digest('hex') }
+}

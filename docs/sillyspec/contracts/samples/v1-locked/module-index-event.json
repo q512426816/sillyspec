@@ -1,0 +1,8 @@
+{
+  "project": "sillyspec",
+  "module": "core-engine",
+  "change": "2026-12-15-autotick-token-right-boundary",
+  "date": "2026-12-15",
+  "summary": "任务 token 右边界与左边界对称加固；动机：独立复验实证 token 右边界 (?!\\d) 只排…",
+  "target_uid": null
+}

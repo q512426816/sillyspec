@@ -110,3 +110,4 @@
 - ql-20260920-002 | P0 批（对撞实验驱动）：①plan.js TaskCard 步默认主代理直填（≤8任务/单仓不派子代理；>8且跨模块才batch≤3——6填卡子代理6.7M誊写税的终结）+brainstorm.js探索步薄跑判定（需求来源已收敛→直书结论省明知故问交互轮，Grill/规范文件永不省）②run/complete.js detectVerifyBatchFinish（verify批量补完：报告结论已填+facts在场+锚定步过→剩余step一次标完，收尾门禁照常全跑——verify尾巴110req/35M编排税的终结；8/8直测）③run/gate-snapshot.js双写一致性（主仓直写新/worktree陈旧→快照三方取新，行尾归一防autocrlf误判——红线机检变更import假红根因；5/5快照测试含新回归钉）
 - ql-20260920-009 | 审查只读纪律（第四律，补 6361390c 三律缺口）——审查子代理工具面只读（Read/Grep/只读 Bash），禁 Edit/Write 被审产物，唯一可写 review.json；2026-09-20 实证 Grill 审查员在主会话零请求窗口直接 Edit design.md 15 处（独立性破坏/责任链断裂/48 回合爆炸三重危害），且③并行化下审查员后台改文件与主链前台写产物=同文件双写竞态——只读纪律是并行化的前置安全条件；brainstorm 全文版+plan/execute 浓缩版三处同位落码
 | 2026-12-31 | 2027-01-01-archive-taskreview-legacy | 清理归档完成度遗留任务评审草稿复核回路 |
+| 2027-01-01 | 2026-12-28-mm-t1-contract-data-format | 2026-12-28-mm-t1-contract-data-format |

@@ -1,0 +1,26 @@
+{
+  "kind": "verification",
+  "change": "2026-12-28-unify-change-naming",
+  "repo": "main",
+  "name": "test",
+  "command": "node --test --test-reporter=spec --test-reporter-destination=stderr --test-reporter=tap --test-reporter-destination=stdout test/flow-help-flag.test.mjs test/flow-micro-protocol.test.mjs test/instruction-content.test.mjs test/intelligent-routing.test.mjs",
+  "exit_code": 0,
+  "status": "executed",
+  "output_sha256": "01aaf9c70465966d196a9874d27a6c56bc284ae485c7368462d776cb9a9e58c7",
+  "sources": [
+    "inferred"
+  ],
+  "required": false,
+  "dedup_key": "c3ad2305ad193211216d29297d8da12af568a8cf0aee9807cb48bb4a4800e11c",
+  "anchors": {
+    "baseline": "a66f69cfe4837b566a4016d4d165d80af974126e",
+    "head": "20c3d9d1f3334daa1cae7425916725d9c1619b86",
+    "patch_sha256": null
+  },
+  "meta": {
+    "plan_hash": "fec71ce58446ba5825196f1386928d88b7a8a7c369421651b75bc792862f1690",
+    "anchor_hash": "dcc155abf36516552ceff4a9f9080833276b56702acf9e60e68d89b19dc02fac",
+    "checks_config_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "deps_hash": null
+  }
+}

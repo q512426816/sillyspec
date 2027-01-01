@@ -402,3 +402,11 @@ supersedes：D-011@v3
 理由：我的判断（平台提问超时 30min 回退推荐项）：选方案 A——NEW docs/sillyspec/micro-sample-eval.md 单文件一体承载口径 + 数据源映射 + 报告模板 + 当前条件性报告；默认选道决策记录落变更 decisions.md（归档蒸馏入知识库）。理由：改动面最小（1 新文档无源码）、同 docs/sillyspec/cost-baseline-2026-09-18.md 单一基线报告先例、当前 n=0 报告内容薄无需拆分。
 故障面：单一文件混写方案与报告 → 复评易覆盖历史；缓解=报告分节标注轮次与日期，复评另立新变更追加节或另立新报告文件。
 退役判据：复评轮次增多导致单文件过长 → 拆分为方案 + 多轮报告文件。
+
+## D-docs-consistency-1a164n3y@v1 契约主本与样本落位（v1-draft 历史样本保留不改写）
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-002@v1
+锚点：docs/sillyspec/spec-sync-contract-data-format.md:59
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断：契约主本维持工具仓 docs/sillyspec/spec-sync-contract-data-format.md（旧总纲 D-010@v1 数据格式域权威在工具仓）；新增样本落 docs/sillyspec/contracts/samples/v1-locked/，既有 v1-draft 样本（knowledge-entry.json / module-index-event.json）原样保留不覆盖（历史层）；平台仓镜像仍为 docs/contracts/spec-sync-contract-data-format.md（P1 产出，不由 T1 单方面修改）。

@@ -2072,3 +2072,21 @@ supersedes：D-005@v1
 文件：docs/sillyspec/file-lifecycle.md, src/change-ownership.js, src/flow.js, src/run/quick-audit.js, src/verify-postcheck.js, test/flow-done-perf.test.mjs
 最近确认：ce481dc4e9d0421964b3c08661ee1c1273162fff
 理由：背景（2026-12-31 平台仓 `flow done` 实测 100s，两次尝试）：尝试 1 在验收参数校验（`--acceptance agent` 缺 `--evidence`，exit 2、零写入）被拦，却已在入口顶部付掉 13.1s ownership（blame 9.3s）；成功轮 wall 84.8s 中 ownership 27.5s，ledger 阶段内 `verify.snapshotBuild` 等待 13.4s（`createVerificationInput` 建隔离快照的 worktree add/reset），而该仓 `test_strategy: skip` 且 `commands.lint` 未配置——test/lint 两项均 skipped，没有任何验证会执行。 改法三处（不改变归属/验证判定语义与输出）： 1. **ownership 下移 + 输入签名缓存（`src/change-ownership.js` + `src/flow.js`）**： - `flow.js` 把入口顶部的 ownership 解析块整体移到全部便宜确定性前置门之后（验收参数校验、spec 审批/漂移门、`--scope`、受管子包准入之后，子步序列/证据复验之前），被前置门拦下的尝试零归属成本。 - `change-ownership.js` 新增 `ownershipInputSignature`：从 `resolveChangeOwnership` 实际读取的同一批数据源计算输入签名——root/head/baseline、`status` 全量条目（xy/path/orig）、脏文件工作区字节内容、`ls-files -s` index blob、claims 状态文件内容（write-claims/claims/cli-claims/claim-bindings）、本变更声明面与他者声明面（经既有 `declaredPathsOf` / `collectForeignDeclarersUnified` 口径）、flow-state 相关字段（baseline_commit/mode/freeze_dirty/accept_dirty_gap/micro_anchor/spec_baseline）、worktree meta.json、解析选项（maxBlameLines/claimSessionId/exclusiveWorktree/runtimeRoot）；任一读失败返回 null（fail-closed 不复用）。 - 新增 `resolveChangeOwnershipCached`：签名一致且缓存快照 `inputSignature` 匹配、非 `legacyFallback`、head/baseline 一致（`ownershipCacheReusable` 纯函数）→ 复用落盘快照（`readOwnershipCache`）；否则重新解析并通过 `opts.cacheSignature` 让 `finishSnapshot` 把签名随快照落盘（缓存副本带 `inputSignature`，内存快照形态不变）。确定性降级快照（over-max-lines/lossy-utf8/file-level/deletion-unmatched——平台仓大文件常态）仍可带签名缓存复用（输入签名覆盖其内容输入）；瞬态 git 读失败（blame/status/commit-log/name-status/diff 失败或批量回退，`_transientFailure`/`cacheUnsafe`）不落签名，避免瞬态失败快照被缓存持久化；blame 失败同时标记该文件 `degraded`/`blame-failed`。 - 同轮内「预检时点签名 vs patch 冻结前签名」漂移重解析（`ownershipSnapshotSig`）保持不变；`flow.js` 记录 `close-trace` 缓存事件 `ownershipSnapshot`（hit/miss）。 2. **验证全 skipped 短路隔离快照（`src/run/quick-audit.js` + `src/verify-postcheck.js` + `src/verify-plan.js` + `src/flow.js`）**： - `verify-postcheck.js` 新增只读判定 `sideGatesWillExecute({ specBase, changeFiles })`（`commands.metrics` 已配置即真；`metrics_routes` 存在且命中变更面即真）。 - `quick-audit.js` 在快照构建前先归一 `precomputedRoles` 的 test/lint 角色：当两者均 `skipped`、调用方未声明外部可执行项（新增入参 `externalExecutable`）、且无会执行的侧门，走 verifyInput 隔离路径时跳过 `createVerificationInput` 快照与输入指纹计算；test/lint 仍按 precomputed 角色如实产出 skipped（含原 reason），对账/回执不变。任何不确定（缺角色、判定异常、有侧门、有外部项）一律照旧构建（fail-closed）；非 verifyInput 老路径（`createGateSnapshot`）不变。 - `verifyPlanRunnerAdapter` 新增 `externalExecutable` 选项透传到 gate；`flow.js` 的 micro/v3 两处 adapter 按计划是否含 `execChannel === 'shell'` 的显式项（`--verify`/`--check`）传入——有显式项即照旧构建快照。 3. **测试与文档**：新增 `test/flow-done-perf.test.mjs` 覆盖签名稳定/各分量失效/越界脏改/flow-state 字段失效、缓存命中与降级不复用、快照短路与仍构建、前置门零 ownership；同步 `docs/sillyspec/file-lifecycle.md` 中 ownership 缓存文件说明。
+
+## D-docs-consistency-1a164n3y@v1 契约主本与样本落位（v1-draft 历史样本保留不改写）
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-002@v1
+锚点：docs/sillyspec/spec-sync-contract-data-format.md:59
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断：契约主本维持工具仓 docs/sillyspec/spec-sync-contract-data-format.md（旧总纲 D-010@v1 数据格式域权威在工具仓）；新增样本落 docs/sillyspec/contracts/samples/v1-locked/，既有 v1-draft 样本（knowledge-entry.json / module-index-event.json）原样保留不覆盖（历史层）；平台仓镜像仍为 docs/contracts/spec-sync-contract-data-format.md（P1 产出，不由 T1 单方面修改）。
+
+## D-core-engine-5rqt66z9@v1 CLI contract-sample 扩展 kinds 与真实输入来源
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-008@v1
+锚点：src/stages/knowledge.js:956
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断：扩 `sillyspec knowledge contract-sample` kinds：evidence（取真实已归档变更 flow-state verify_plan 真实项 + change-patch 锚）与 diff-delete/diff-rename/diff-retry/diff-unknown-field（对真实归档变更目录真实文件运行 computeSpecOps 的真实输出；未知字段样本在真实 op 上附加确定性未知扩展字段并断言已知字段投影不变）；新增纯函数入 src/knowledge-contract-sample.js（零 fs，既有两 kind 不动），路由/帮助改 src/stages/knowledge.js:942 一带（既有 kinds 行为不变），同步 docs/sillyspec/file-lifecycle.md:486 命令描述；不改运行时路径。
+故障面：扩展 contract-sample kinds 若改变既有两 kind 输出字段集或路由分发，会波及 T5 契约样本断言与下游消费方；新增纯函数若引入 fs 依赖会破坏零 fs 约定与单测可测性。
+退役判据：契约 v1 不再新增样本种类、或 contract-sample 子命令整体并入统一契约校验器时，本扩展可收编重构。

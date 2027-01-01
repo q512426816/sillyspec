@@ -1,0 +1,17 @@
+[
+  {
+    "op": "delete",
+    "path": "changes/2026-09-26-thin-gate-module-source/design.md",
+    "base_version": 1
+  },
+  {
+    "op": "delete",
+    "path": "changes/2026-09-26-thin-gate-module-source/flow-state.yaml",
+    "base_version": 1
+  },
+  {
+    "op": "delete",
+    "path": "changes/2026-09-26-thin-gate-module-source/requirements.md",
+    "base_version": 1
+  }
+]

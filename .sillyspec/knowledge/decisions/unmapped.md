@@ -1951,3 +1951,64 @@ supersedes：D-004@v1
 最近确认：05fecd0908e44c8f136592156f70e3697c5cbb08
 理由：已跑 `sillyspec knowledge search --query "验证方式 测试绑定 轻量"` 与 `--query "tdd 配置 风险分档"`，无 status=rejected 的相关条目命中。
 故障面：知识库检索为弱相关（仅 score 命中），不构成否决依据
+
+## D-unmapped-04xwjtgm@v1 实现方案 A——扩 contract-sample 真实输出固化 + Node 校验 + SHA-256 清单
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-003@v1
+锚点：未记录
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：用户于 brainstorm Step 4 选择方案 A：契约主本补齐「证据结构 / 差异结构 / 版本语义」三节（以工具仓既有真实结构为锚）；扩 `sillyspec knowledge contract-sample` 新增证据/差异兼容样本 kinds，从真实归档变更（verify_plan 等）与真实数据经纯函数产出真实输出固化到 `docs/sillyspec/contracts/samples/v1-locked/`；Node 校验测试逐样本断言字段/语义并校验 SHA-256 清单；与 P1 对同一清单预期一致后升 v1-locked 并出联合冻结回执。
+故障面：新样本构造纯函数或 stages 帮助面若与既有 T5 契约样本断言不一致，可能触发文档同步门或回归；联合回执依赖 P1 侧并行产出。
+退役判据：契约 v1 进入稳定期不再产出新样本、或 contract-sample CLI 面整体重构时，本采样机制可并入统一契约校验器。
+
+## D-unmapped-1vssoe8s@v1 落选——方案 B 零源码一次性导出
+状态：rejected
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-004@v1
+锚点：未记录
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：落选。
+否决理由：样本不能经 CLI 一键再生（再生需重写一次性导出脚本），与 T5 已建立的「contract-sample 真实输出固化」口径不一致，真实输入来源可追溯性较弱。
+复潮条件：CLI contract-sample 扩展被判定不可行（stages 文档同步成本不可接受或 CLI 面冻结），且契约再冻结频次降至一次性时。
+
+## D-unmapped-3bpo2zvu@v1 证据结构字段与规则（锚定 verify_plan 真实证据 + git 锚）
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-005@v1
+锚点：未记录
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断：锚定工具仓现有 verify_plan 证据项真实形态与 git 锚，定义 snake_case 证据记录字段：kind（verification）/change/repo/name/command/exit_code/status（executed|skipped|failed）/output_sha256/sources/required/dedup_key/anchors{baseline,head,patch_sha256}/meta{plan_hash,anchor_hash,checks_config_hash,deps_hash}；本机字段 cwd/logPath/durationMs 不入契约（不可跨机复核）；通过证据三要件 = status=executed ∧ exit_code=0 ∧ output_sha256 在场；锚点必须为真实 git 对象/真实摘要；列表序 (change,name)，UTF-8/LF，标准 JSON 转义；未知字段忽略。
+
+## D-unmapped-0m45j4ob@v1 差异结构字段、排序与四条兼容语义（锚定 computeSpecOps 真实输出）
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-006@v1
+锚点：未记录
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断：锚定 computeSpecOps 真实输出 op 对象（snake_case）：op（add|update|delete|rename）/path/new_path/hash/content(base64)/base_version/mtime；规范排序 (path, op 枚举序 rename<update<delete<add)，ops 集合语义无序、序仅用于序列化与摘要；四条兼容语义——删除（delete 只带 path+base_version，禁带 content/hash/new_path，MUST NOT 复活）；改名（rename 必带 path+new_path 且不等，可省 content/hash，MUST NOT 拆成 delete+add）；重试（同输入重算字节一致、op 自含身份可幂等重放）；未知字段（消费方 MUST 忽略且不得影响判定）。
+
+## D-unmapped-5u1z12cc@v1 v1-locked 样本层、SHA-256 清单与联合冻结回执落位
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-007@v1
+锚点：未记录
+文件：docs/sillyspec/contracts/samples/v1-locked/SHA256SUMS.json, docs/sillyspec/contracts/v1-locked-receipt.md
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断：v1-locked 样本组落 docs/sillyspec/contracts/samples/v1-locked/（7 样本：knowledge-entry.json / module-index-event.json / evidence.json / diff-delete.json / diff-rename.json / diff-retry.json / diff-unknown-field.json）；清单 docs/sillyspec/contracts/samples/v1-locked/SHA256SUMS.json（version/algorithm/files[{path,sha256}] 按 path 排序 / aggregate=sha256(按 path 排序的「path<TAB>sha256<LF>」行拼接)）；联合冻结回执 docs/sillyspec/contracts/v1-locked-receipt.md；契约主本 status 头升 v1-locked；v1-draft 历史样本原样保留不改写；平台仓镜像/CI 归 P1，本变更不碰。
+
+## D-unmapped-0nh5dver@v1 diff 样本真实输入构造与 SHA-256 清单口径（design-grill 补答）
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-009@v1
+锚点：未记录
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断（design-grill 交叉审查补答）：以归档变更 `change-patch.json` 的 `baseline`/`head` 真 git 锚构造输入——`serverManifest` 取 baseline 树中该变更触碰路径的真实 blob 摘要（`{ hash, version: 1 }`）、`localFiles` 取 head 树对应路径的真实 blob（含 `buf`）、`baseHashes` 为 baseline 摘要映射；跑 `computeSpecOps` 得真实 op（delete：baseline 有/head 无且 baseHashes 含该路径；rename：旧路径消失且新路径同 hash 的 R100 真改名）。清单 `path` 取相对 `samples/v1-locked/` 的文件名、排序按码点升序、每行 `path<TAB>sha256<LF>` 拼接不另加分隔、`SHA256SUMS.json` 自身不入 files/aggregate；`--change` 必填与既有 kind 同口径。
+
+## D-unmapped-3pfj8hks@v1 证据记录字段映射与 anchors.baseline 来源（design-grill 补答）
+状态：implemented
+变更：2026-12-28-mm-t1-contract-data-format
+原编号：D-010@v1
+锚点：.sillyspec/changes/archive/2026-12-28-unify-change-naming/flow-state.yaml:118
+最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
+理由：我的判断（design-grill 交叉审查补答）：`anchors.baseline` 取归档变更 `change-patch.json` 的 `baseline`（真实提交 SHA）；`anchors.head`/`anchors.patch_sha256` 取 `verify_plan.meta.codeVersion` 的 `head`/`patchSha256`（可空）；`meta` 四元组取 `verify_plan.meta`（planHash/anchorHash/checksConfigHash/depsHash → snake_case）；`dedup_key` 取证据项 `dedupKey`；`exit_code`/`output_sha256` 取 `exitCode`/`outputSha256`。本机字段（cwd/logPath/durationMs/presetStatus）不入契约。

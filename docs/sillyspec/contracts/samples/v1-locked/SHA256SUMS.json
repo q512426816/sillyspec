@@ -1,0 +1,35 @@
+{
+  "version": "v1",
+  "algorithm": "sha256",
+  "files": [
+    {
+      "path": "diff-delete.json",
+      "sha256": "1efaaae786b1cea4e1dd155c09528af3b70c44b9e51efaf196ab5d18f15c015f"
+    },
+    {
+      "path": "diff-rename.json",
+      "sha256": "761537a2cf6a82ed24a03ba8c6758f9e7569d9deae70149bf9e4d3a3f06cb009"
+    },
+    {
+      "path": "diff-retry.json",
+      "sha256": "f217db4514398282ee245a8658d9bf766275202d2ded7268b0f1afbe1d467785"
+    },
+    {
+      "path": "diff-unknown-field.json",
+      "sha256": "1a298dcd7fdfc898cdb5112cfc1ac4362e9b9e9830cbf2f95572cb7ccbe272e0"
+    },
+    {
+      "path": "evidence.json",
+      "sha256": "df865e31e7e2a9fd485649993f35acacabacc0a85569d9d74cb0a1a7e8f61781"
+    },
+    {
+      "path": "knowledge-entry.json",
+      "sha256": "fb3b9ccb0f62b5c94ce767cc75267d5e3336bbb47b67183768c06e11e53bf3db"
+    },
+    {
+      "path": "module-index-event.json",
+      "sha256": "9ad024b357c8f2d8b7b424e0edc48b9ae0e605591920222496f2c1a8f4472ce5"
+    }
+  ],
+  "aggregate": "12afbc1980f70ebc2dfe9fc279d96a8a9ef81a5773c311f7620afe756c3584d3"
+}
