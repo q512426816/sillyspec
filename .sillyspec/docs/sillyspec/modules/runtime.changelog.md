@@ -172,3 +172,4 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-28-mm-t2-progress-cas | completeStep 写回 CAS 锚改 changes.revision：入口 readWithRevision 取 _writeRevision、_persist 走 _writeOptimistic 条件写（冲突 exit 1 带 expectedRevision/currentRevision）、删除门前盲刷 _writeTsAnchor；同命令内散落写（updateChangeMeta/unregisterChange/_touchLocalModified）经 ProgressManager 自写镜像 getOwnRevision 续锚（外部进程写不动镜像）。gates.js rollbackCompletionAndReturn 经可选第 11 参 onPersist（arguments[10] 取，保留 10 参签名守卫断言）走同一 CAS 锚并回传新 revision；runStageCompletionGates/runBoundaryStageGate/runMasterExecuteCompletion 透传 onPersist（未注入退回 pm._write，兼容 fakePm 测试桩）。
 - 2026-12-28-mm-t3-worktree-evidence | (见该变更 quicklog/归档)
 - 2027-01-01-master-child-delivered-gaps | MASTER 子包交付判定缺口修复：修 archive-manifest 锚比对误判与跨仓子包归档 …
+- 2026-12-28-mm-t4-sync-client | 2026-12-28-mm-t4-sync-client

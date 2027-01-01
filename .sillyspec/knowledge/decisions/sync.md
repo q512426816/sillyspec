@@ -154,3 +154,105 @@ supersedes：D-003@v1
 锚点：src/route-hindsight.js:252
 最近确认：4af98da0
 理由：用户裁决补齐：既有 writeAtomicSync 只防撕裂不防丢失更新——标记写入（markRoutingHindsight）与提醒消费（reminded_at 更新）同为 read-判-write 序列，MUST 加乐观并发保护：写前重读比对（内容或 mtime），读写间隙槽位被并行会话改写（典型：micro 提醒消费间隙并行会话写入新 brainstorm 标记）则放弃本次 reminded_at 更新（保 brainstorm 标记，下次 flow start 重新提醒）；读、判定、合并（同变更双信号 reasons 合并）、消费四步全序列按此口径。增加确定性并发回归与混合标记回归；复用现有并发治理能力（writeAtomicSync + 既有 CAS/比对先例），不新增锁机制。
+
+## D-sync-0ld8gaiw@v1 T4 代码面限定工具仓 CLI 客户端，服务端与 Daemon 归 P2
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-002@v1
+锚点：src/spec-sync-client.js:1
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：T4 只改工具仓 sillyspec 的 CLI 客户端同步面（src/spec-sync.js、src/spec-sync-guard.js、src/sync.js 及 CLI 入口/测试）；平台仓服务端仲裁与 Daemon 侧归 P2（P2 同时产出交 T4 的 sync-strict-write-protocol 协议与样本）。
+
+## D-sync-41579mn3@v1 T4 依赖 P2 交付与协议样本，设计期可先行但不得消费 v1-draft
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-003@v1
+锚点：src/spec-sync-client.js:1
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：按父包约束 T4 的 execute 等 P2 服务端语义实际落地（delivered）并取得 sync-strict-write-protocol 协议样本；本会话仅推进 brainstorm/plan，设计必须声明协议适配缝（客户端只依赖 P2 协议结构，样本到齐后对齐），不得把 v1-draft 草案当消费基线。
+
+## D-sync-0mlgckwu@v1 三层版本语义与 base_hash / FileOp.hash 分列（沿用旧总纲 D-003@v1 / D-004@v2）
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-004@v1
+锚点：src/spec-sync-client.js:1
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：沿用旧总纲：文件 ops 用服务端版本号（base_version 乐观锁）+ 共同基线摘要 base_hash（客户端编辑所基于的既有文件内容 SHA-256，取自服务器 manifest 的 files[path].hash）；FileOp.hash 是待写入新内容哈希，与 base_hash 独立不得混用；进度上行用 base_ts + 服务端修订号；不得以时间戳或最大阶段自动合并。
+
+## D-sync-442qg5y1@v1 最后确认基线独立于本地改动快照，远端清单仅用于比较
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-005@v1
+锚点：src/spec-sync.js:629
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：我的判断：现有 spec-sync-base.json 存的是「上次成功同步时刻的本地文件 hash 全集」（src/spec-sync.js:629-648，local-at-last-sync 语义，仅供本地是否改动的判据），不是「最后确认基线」。最后确认基线 MUST 是逐路径 {hash, version} 且只按服务端逐项回执前移的持久化状态（可恢复共同基线：冲突或离线后仍能据此判定双方相对共同基线的改动）；远端清单仅用于比较（diff 锚），MUST NOT 直接推进本地最后确认基线。
+
+## D-sync-1dwehtf9@v1 差异计算不冒领——op 生成必须有本地或基线证据
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-006@v1
+锚点：src/spec-sync.js:364
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：我的判断：任何 op 必须有证据——add 仅本地有且服务器无（平台已审软删候选除外）；delete 仅基线显式含该路径（本机确已删除证据；local.yaml 排除残留例外）；update 仅本地内容相对基线真改动（本地未改动的他端推进为 follower，不生成 op）；rename 仅服务器旧路径有、本地新路径有且 hash 相同；远端清单只作比较锚，不得把他人推进算作本机待推或已确认。
+
+## D-sync-50025flb@v1 强校验开关默认关闭且旧端/旧响应兼容降级
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-007@v1
+锚点：src/spec-sync.js:1041
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：沿用旧总纲 D-004@v2 与 P2 已确认方向：强校验按工作区粒度开关、默认关闭；关闭时现有 last-writer-wins 与缺 base_ts 行为逐字不变。我的判断：新客户端对不返回逐项回执的旧平台响应必须降级到现有整批结果语义（不因缺字段崩或误前移基线），旧客户端对接新服务端保持可读兼容。
+
+## D-sync-1xt70q2e@v1 实现方案选 A——独立客户端状态机 + 协议适配层
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-009@v1
+锚点：src/spec-sync-client.js:1
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：用户在方案选择轮选定方案 A（推荐）：新增独立客户端模块承载「确认基线存储 + 证据判定 + 逐项回执应用 + 分叉状态」，syncSpecTree 保留编排与网络/护栏，P2 协议经 adapter 映射，旧服务端响应降级整批语义。理由：现有路径 src/spec-sync.js:364/:629/:1165 把本地改动判定与确认回执耦合，独立状态机可隔离新增量、可单测、旧行为路径不动且回滚面小。
+故障面：双基线并行窗口内读取错位；adapter 与 P2 协议字段漂移
+退役判据：P2 协议与客户端状态机完全收敛且无旧服务端响应形态时，可把 adapter 并入编排层简化
+
+## D-sync-3nai2667@v1 落选方案 B——原地改造 spec-sync.js
+状态：rejected
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-010@v1
+锚点：src/spec-sync.js:364
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：方案 B（原地改造 spec-sync.js 与 spec-sync-base.json 双语义）落选。
+否决理由：1293 行巨模块继续膨胀；本地改动快照与确认基线两种语义混存于同一文件易混淆；既有 spec-sync 测试回归面大
+复潮条件：若新增独立模块无法接入现有 module-map / 测试约束硬性阻断方案 A，或改动面要求压到单文件以下
+
+## D-sync-09m11dz4@v1 落选方案 C——离线 Outbox 队列
+状态：rejected
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-011@v1
+锚点：src/spec-sync.js:364
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：方案 C（所有本地写入口接 outbox 队列并按 ack drain）落选。
+否决理由：改造面最大（需接入大量 .sillyspec 写入口，漏接即丢 op），与现行「树 diff 为真相」同步架构冲突，队列与树双真相易漂移
+复潮条件：若未来要求真正的离线写入队列语义（本地变更在无树状态时也可排队），或 tree-diff 架构被整体替换
+
+## D-sync-5sme1r9t@v1 Design Grill 修正——损坏确认基线留证备份后可覆写续用
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-012@v1
+锚点：src/spec-sync-client.js:1
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：不矛盾但需明确时序：损坏时本次返回 valid:false 走 legacy 路径且不即时改写；下次成功同步写入新基线前，先把损坏原文 best-effort 复制到 `.runtime/temp/spec-sync-confirmed-baseline.corrupt-<ts>.json` 留证，再由 saveConfirmedBaseline 原子覆写（避免永久滞留 legacy）。
+
+## D-sync-0hzoetfi@v1 Design Grill 修正——护栏/runtime-paths/take-platform 来源/冲突映射/下载断言口径
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-013@v1
+锚点：src/spec-sync.js:376
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：① computeClientOps 复制两道 fail-closed 护栏（空树/`changes/` 整删，src/spec-sync.js:376-398）；② 新状态文件登记入 runtime-paths.js 的 RUNTIME_STATE_SINGLETONS，损坏备份入 TEMP_PATTERNS；③ take-platform 的确认条目 hash 取落盘内容哈希、version 优先取冲突记录 server_versions[path] 缺失记 null 由 manifest 比较补全；④ 冲突记录沿用既有 server_versions，追加 common_baseline/local_hashes/server_hashes 映射，单条 buildConflictEntry 按 path 聚合；⑤ 「下载」验收=remote-only follower/both-same 收敛/take-platform 基线前移，不新增 spec-sync 写盘下载路径。
+
+## D-sync-66imjypz@v1 task-01 P2 严格写协议样本字段对照——协议 seam 映射确认与差异登记
+状态：implemented
+变更：2026-12-28-mm-t4-sync-client
+原编号：D-014@v1
+锚点：src/spec-sync-client.js:1
+最近确认：81390e503a4715047984ff05077e3c279b37cef8
+理由：P2 已于 2027-01-01 delivered（平台仓 .sillyspec/changes/2026-12-28-mm-p2-sync-arbitration/master-ownership.json roundState=delivered，协议与四类样本落于平台仓 commit 33139236f docs/contracts/spec-sync-strict-write-protocol.md 与 docs/contracts/samples/strict/）。字段逐项对照：① 请求侧 FileOp：样本 update 带 op/path/hash/base_hash/content/base_version（+mtime 可选）——与内部 FileOp 一致（base_hash=编辑所基于既有内容 SHA-256 与 FileOp.hash=待写入新内容哈希分列）；delete 带 op/path/base_version（无 hash/base_hash）；rename 带 op/path/new_path/base_version（样本 base_hash=null）；add 带 op/path/hash/content/base_version=0。② 请求侧 chunk 元：body.operation_id（每块唯一、同块重试复用）+ change_dirs 可选；X-SillySpec-Sync-Lease 头（<lease_id>:<generation>，客户端透传、本变更不主动取租约，归 P2/Daemon）。③ 响应侧逐项冲突：conflicts[] 项字段 path/op/conflict_id/reason/base_version/server_version/base_hash/client_hash/server_hash/next_action——映射为 NormalizedReceipt.items[] 的 status='conflict'（client_hash→item.hash、base_hash、server_hash、server_version→item.version、reason）；conflicts 空列表不序列化。④ 响应侧成功项：样本无逐项 items[] 数组（差异点），由 parseReceipt 从 applied_ops/skipped_conflict/skipped_tombstone 存在性判定新协议 + 以 sentOps 为基：不在 conflicts[] 且不在 platform_deleted 的 op 视为 confirmed（version 取 new_versions[path] 或 server_versions[path]，无则 null 后续 reconcile 补）；platform_deleted 路径 → rejected（reason=platform_deleted）。⑤ 旧响应（无 applied_ops/skipped_*/conflicts 三件套）→ parseReceipt 返回 null，legacyReceipt 降级：无 conflict 全部 confirmed（version 取 new_versions[path] 或 null）；conflict=true 时 server_versions 键路径标 conflict、platform_deleted 标 rejected、其余 confirmed。⑥ 错误形态：进度通道 409 字段/租约三态属 P2 服务端与 Daemon 范围，T4 只消费文件 ops 通道响应（旧 409/新 conflicts[]）。⑦ 样本 status 标 v1-draft（未锁定）——P2 交付版本即消费基线，字段以本表为 seam 唯一映射点（toProtocolPayload/parseReceipt/legacyReceipt）。

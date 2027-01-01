@@ -20,3 +20,4 @@
 | 2026-11-30 | 2026-11-30-sync-localdirty-null-base | pull 脏度谓词兼容无同步基线 |
 | 2026-12-01 | 2026-11-13-review-dispatch-origin-session | 审查派发带会话锚点，平台会话页可见进度 |
 | 2026-12-10 | 2026-12-10-archive-dir-tombstone-fallback | 归档变更台账缺失时按归档目录补推终态；平台状态卡 draft 的根因之一：已归档变更若 DB 行被清… |
+| 2027-01-01 | 2026-12-28-mm-t4-sync-client | 2026-12-28-mm-t4-sync-client |
