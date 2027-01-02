@@ -200,3 +200,4 @@
 - 2026-12-28-mm-t3-worktree-evidence | (见该变更 quicklog/归档)
 | 2027-01-01 | 2027-01-01-master-child-delivered-gaps | MASTER 子包交付判定缺口修复：修 archive-manifest 锚比对误判与跨仓子包归档 … |
 | 2027-01-02 | 2026-12-28-mm-t5-knowledge-gap | merge driver 行类（index / changelog）同键分歧报冲突阻断（冲突块 + conflicts + exit 1）；contract-sample 扩 3 kinds + knowledge-dual-read 样本组 |
+| 2027-01-02 | 2027-01-02-crossrepo-merge-integrated-gate | merge_to_main 对跨仓直达交付子包放行：verifyCurrentRoundIntegrated 首个非 main 归属仓缺 integrated 当前条目时改核子仓 specBase 交付证据（assessCrossRepoChildDelivery，与 inspectChild 跨仓 delivered 同源）；新 reason round_delivery_crossrepo_evidence_missing:<basis>；共享函数迁 master-delivery-evidence.js + checkArchiveManifest 抽出 |

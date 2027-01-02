@@ -15,7 +15,7 @@
  * 依赖方向：master-cli.js → 本模块（本模块不 import master-cli.js，避免循环）；命令层（syncMain /
  * mergeToMain / dropBranch / syncChildrenBases）由 task-04 追加。
  */
-import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { join, resolve, dirname, isAbsolute, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -23,7 +23,8 @@ import { execFileSync } from 'node:child_process'
 import { git, gitQuiet } from './git-helper.js'
 import { writeAtomicSync } from './fs-atomic.js'
 // r10 D-040@v1：交付证据共享模块（bootstrap 核验的文件面存活性与 master-cli 同源，禁止两份 liveness 口径）
-import { readDeliveryEvidence, evaluateLiveness, blobId } from './master-delivery-evidence.js'
+// 2027-01-02-crossrepo-merge-integrated-gate：assessCrossRepoChildDelivery——CRI 跨仓直达交付核验（与 inspectChild 跨仓 delivered 同源）
+import { readDeliveryEvidence, evaluateLiveness, blobId, assessCrossRepoChildDelivery } from './master-delivery-evidence.js'
 import { parseRepoRegistry } from './stages/plan-postcheck.js'
 import { computeManifestDigest } from './delivery-canonical.js'
 import { findChildOwnershipForParent, readOwnershipEvidence } from './master-relations.js'
@@ -861,6 +862,14 @@ function effectiveMergeHistory(repoRoot, rec, defHead) {
  * `unknown` → `round_delivery_commit_unknown:<childId>@<round>:<repo>:<basis>`（脱链 commit_not_in_chain / 不可读 commit_unreadable /
  * 分支缺失 branch_missing / 默认分支 HEAD 不可解析 def_head_unresolved / 仓不可达 repo_unavailable）；`merged`/`pending`/`empty` 放行。
  * 无 roots 的纯读调用跳过 git 核验并在 entries 标 `dispositionChecked:false`（不静默——mergeToMain / disposed / drop 传 roots 强制）。
+ * 2027-01-02-crossrepo-merge-integrated-gate：跨仓直达交付子包（`childRepos[childId]` 首个非 main 归属仓，与 master-status
+ * `resolveChildSpecBase` 同口径）内容直落子仓默认分支、从未经集成分支 apply → `integrated[]` 恒空。该仓无当前条目时改核
+ * 「子仓直达交付证据」（`assessCrossRepoChildDelivery`，判据与 inspectChild 跨仓 delivered 同源）：子仓根经 roots 或
+ * specBase/local.yaml `repos:` 注册表解析；子仓真实 specBase（`<子仓根>/.sillyspec`）可用且证据齐备 → 放行（entries 记
+ * `crossRepo:true` / `lane` / `evidence`）；证据不完整 → `round_delivery_crossrepo_evidence_missing:<childId>@<round>:<repo>:<basis>`
+ * （basis：dir_missing / not_archived / close_patch_missing / substeps_incomplete / manifest_mismatch / execute_incomplete /
+ * qa_missing / qa_not_pass / lane_undecided）；子仓 specBase 不可用（仓未注册/路径缺失/无 .sillyspec）→ 落回既有
+ * `round_delivery_missing`；integrated 当前条目命中时走既有逐条核验零变化；非 main 归属仓（rk==='main'）缺条目判定原样。
  * @returns {{ ok: boolean, skipped?: string, reasons: string[], entries: Array<object> }}
  */
 export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = null, repoRoots = null, cwd = null } = {}) {
@@ -894,6 +903,29 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
   const entries = []
   // r9 D-035@v1：交付提交有效性核验的仓根（显式 repoRoots 或按 cwd 同步解析——与 assessParentDeliveries 同口径）；逐分支记录 assess 一次
   const roots = repoRoots || (cwd ? repoRootsForOpsSync({ cwd, specBase }) : null)
+  // 2027-01-02-crossrepo-merge-integrated-gate：跨仓直达交付核验的子仓根解析——roots 优先，缺省回落 specBase/local.yaml
+  // repos: 注册表（非 main 仓键解析不依赖 cwd，纯读调用同样可核；未注册/路径缺失 → 落回既有 round_delivery_missing fail-closed）
+  let localRepoRoots
+  const crossRepoRootOf = (rk) => {
+    if (roots && typeof roots[rk] === 'string' && roots[rk]) return roots[rk]
+    if (rk === 'main') return null
+    if (localRepoRoots === undefined) {
+      localRepoRoots = null
+      try {
+        const reg = parseRepoRegistry(readFileSync(join(specBase, 'local.yaml'), 'utf8'))
+        if (reg && typeof reg.forEach === 'function') {
+          const m = {}
+          for (const [key, p] of reg.entries()) {
+            if (!key || typeof p !== 'string' || !p) continue
+            m[key] = isAbsolute(p) ? resolve(p) : resolve(dirname(specBase), p)
+          }
+          localRepoRoots = m
+        }
+      } catch { localRepoRoots = null }
+    }
+    return localRepoRoots ? (localRepoRoots[rk] || null) : null
+  }
+  const isDirPath = (p) => { try { return statSync(p).isDirectory() } catch { return false } }
   const assessByRepo = new Map()
   const assessOf = (rk, rec) => {
     if (!assessByRepo.has(rk)) {
@@ -979,11 +1011,35 @@ export function verifyCurrentRoundIntegrated({ specBase, parentId, parentDir = n
     }
     const repoKeys = childRepos && Array.isArray(childRepos[c.id]) ? childRepos[c.id].filter((k) => typeof k === 'string' && k) : null
     if (!repoKeys || repoKeys.length === 0) { reasons.push(`round_delivery_repo_unresolved:${c.id}`); entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [], found: false }); continue }
+    // 2027-01-02-crossrepo-merge-integrated-gate：跨仓直达交付归属仓（首个非 main 仓 key，与 master-status resolveChildSpecBase 同口径）
+    const crossRepoKey = repoKeys.find((k) => k !== 'main') || null
     for (const rk of repoKeys) {
       const rec = (mb.branches || []).find((b) => b && b.repo === rk)
       if (!rec) { reasons.push(`round_delivery_branch_missing:${c.id}@${rk}`); entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: false }); continue }
       const hit = (Array.isArray(rec.integrated) ? rec.integrated : []).find((i) => i && i.childId === c.id && i.deliveryRoundId === own.deliveryRoundId)
-      if (!hit) { reasons.push(`round_delivery_missing:${c.id}@${own.deliveryRoundId}:${rk}`); entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: false }); continue }
+      if (!hit) {
+        // 2027-01-02-crossrepo-merge-integrated-gate：跨仓直达交付（内容直落子仓默认分支，未经集成分支 apply → integrated[] 恒空）——
+        // 首个非 main 归属仓缺当前条目时改核子仓直达交付证据（assessCrossRepoChildDelivery，与 inspectChild 跨仓 delivered 同源）：
+        // 齐备 → 视为满足集成要求（entries 记 crossRepo/lane/evidence）；证据不完整 → round_delivery_crossrepo_evidence_missing；
+        // 子仓 specBase 不可用（仓未注册/路径缺失/无 .sillyspec）→ 不进入跨仓分支，落回既有 round_delivery_missing（fail-closed 原语义）。
+        if (crossRepoKey && rk === crossRepoKey) {
+          const rr = crossRepoRootOf(rk)
+          const childSpecBase = rr ? join(rr, '.sillyspec') : null
+          if (childSpecBase && isDirPath(childSpecBase)) {
+            const assess = assessCrossRepoChildDelivery({ childSpecBase, childDir: c.dir, roundState: own.roundState, deliveryRoundId: own.deliveryRoundId })
+            if (assess.ok) {
+              entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: true, crossRepo: true, lane: assess.lane, evidence: assess.evidence })
+              continue
+            }
+            reasons.push(`round_delivery_crossrepo_evidence_missing:${c.id}@${own.deliveryRoundId}:${rk}:${assess.basis}`)
+            entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: false, crossRepo: true, lane: assess.lane, basis: assess.basis, evidence: assess.evidence })
+            continue
+          }
+        }
+        reasons.push(`round_delivery_missing:${c.id}@${own.deliveryRoundId}:${rk}`)
+        entries.push({ childId: c.id, deliveryRoundId: own.deliveryRoundId, repos: [rk], found: false })
+        continue
+      }
       // r8 审查返修 P3：同内容复用条目账本一致性——commit 须等于 reusedFrom.commit ∧ priorRounds 含对应载体（apply 产物形态）；
       // 手写 reusedContent 指向非载体/无载体链的条目不认（账本写权限级伪造的最低成本交叉核验；git 祖先位置由 assess 承担）
       if (hit.reusedContent === true) {

@@ -8,9 +8,9 @@
  *   - 轮次签发/失效用 withStrictLockSync 持 master 锁（调用方须保证不在 db.transaction 内）。
  *   - acceptJoint / collectAndAcceptJoint 异步持 master 锁重验并原子落盘 joint-acceptance.json。
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative, isAbsolute, dirname, basename, resolve } from 'node:path'
-import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join, isAbsolute, dirname, basename, resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { writeAtomicSync } from './fs-atomic.js'
 import yaml from 'js-yaml'
 import { readMaster, classifyDefect, resolveParentDir, identifyManagedRelation } from './master-manifest.js'
@@ -20,26 +20,16 @@ import { findChildOwnershipForParent } from './master-relations.js'
 import { readBoundaryFreezeState, dependencyAppliesToStage, resolveDependencyPhase, DEPENDENCY_PHASES, computeManifestDigest } from './delivery-canonical.js'
 import { withStrictLock, withStrictLockSync } from './delivery-lock.js'
 import { readFlowState } from './flow-state.js'
-import { runtimeStatePath } from './runtime-paths.js'
-import { openDatabase } from './db-engine.js'
+// 2027-01-02-crossrepo-merge-integrated-gate：交付证据共享函数自本文件迁入 master-delivery-evidence.js（同一实现同源消费，
+// 避免 master-branch-ops 静态回引本模块形成模块环；本模块导出面与行为不变）
+import { readProgressFacts, lighterSubstepsAllDone, resolveCurrentExecuteQa, findStageReview, readPreservedQa, preservedQaPathFor, checkArchiveManifest, isDir, sha256File, relPosix } from './master-delivery-evidence.js'
+
+export { resolveCurrentExecuteQa, preservedQaPathFor }
 
 const now = () => new Date().toISOString()
 
 function ctxSpecBase(ctx = {}) {
   return ctx.specBase || join(ctx.cwd || process.cwd(), '.sillyspec')
-}
-
-function isDir(p) {
-  try { return statSync(p).isDirectory() } catch { return false }
-}
-
-function sha256File(p) {
-  return createHash('sha256').update(readFileSync(p)).digest('hex')
-}
-
-function relPosix(base, abs) {
-  const r = relative(base, abs).replace(/\\/g, '/')
-  return r
 }
 
 function resolveRefPath(specBase, ref, ctx = {}) {
@@ -64,29 +54,6 @@ function readOwnershipFrom(dir) {
   if (!Number.isInteger(j.roundSeq) || j.roundSeq < 0) return { exists: true, record: null, reason: 'invalid_roundSeq' }
   if (!['pending', 'delivered', 'invalidated', 'cancelled'].includes(j.roundState)) return { exists: true, record: null, reason: 'invalid_roundState' }
   return { exists: true, record: j, reason: null }
-}
-
-/**
- * 进度库只读事实读取（四态，2026-12-30-master-status-consistency / D-004@v1）：
- *   { status:'ok', changeStatus, currentStage, stages } | { status:'no_db' } | { status:'no_row' } | { status:'read_error', error }
- * 四态让下游区分「库缺失 / 无行 / 读取异常 / 正常」——信息不可用不得默认判骨架。
- * 模块内部函数（非导出），全仓两个内部调用点：inspectChild 与 childFlowLaneAdmission。
- */
-function readProgressFacts(specBase, changeName) {
-  const dbPath = join(specBase, '.runtime', 'sillyspec.db')
-  if (!existsSync(dbPath)) return { status: 'no_db' }
-  let db = null
-  try {
-    db = openDatabase(dbPath, { readOnly: true })
-    const row = db.prepare('SELECT id, current_stage, status FROM changes WHERE name = ?').get(changeName)
-    if (!row) return { status: 'no_row' }
-    const stages = db.prepare('SELECT stage, status, completed_at FROM stages WHERE change_id = ? ORDER BY id').all(row.id)
-    return { status: 'ok', changeStatus: row.status, currentStage: row.current_stage, stages }
-  } catch (e) {
-    return { status: 'read_error', error: String((e && e.message) || e) }
-  } finally {
-    try { if (db && typeof db.close === 'function') db.close() } catch { /* ignore */ }
-  }
 }
 
 /** 10 态互斥 phase 枚举（流程轴）——与 lifecycle（交付/生命周期轴）正交；判定序见 classifyChildPhase。 */
@@ -238,136 +205,12 @@ function readTasksFacts(dir) {
 }
 
 /** 评审目录读侧归一（镜像 src/stage-review.js:resolveStageReviewDir，不引入其导入链防环）：规范 → 双前缀 → 裸 runId。 */
-function stageReviewDirCandidates(reviewsDir, stage, runId) {
-  return [join(reviewsDir, `${stage}-${runId}`), join(reviewsDir, `${stage}-review-${runId}`), join(reviewsDir, runId)]
-}
-
-/** execute QA 评审身份归属：reviewType 须 acceptance 且 reviewedFiles[0] 锚定本变更 design.md（登记指向他人评审 = 指向错误）。 */
-function executeQaIdentityIssues(review, changeName) {
-  const issues = []
-  if (!review || typeof review !== 'object' || Array.isArray(review)) return ['not_object']
-  if (review.reviewType !== 'acceptance') issues.push('review_type')
-  const rf = Array.isArray(review.reviewedFiles) ? review.reviewedFiles : []
-  const r0 = typeof rf[0] === 'string' ? rf[0].replace(/\\/g, '/') : ''
-  if (r0 !== `changes/${changeName}/design.md`) issues.push('foreign_review')
-  return issues
-}
-
-/**
- * marker 回拨检测：扫描 stage-reviews 中归属本变更且 runId 字典序更新（更新登记）的 execute 评审目录，返回其 runId 或 null。
- * 目录名归一（对抗审查 P2-A/P2-B）：规范 execute-<id> / 双前缀 execute-review-<id>（读侧 resolveStageReviewDir 容错形态）/ 裸 <id>
- * 三形态统一还原为 id 后比较——同 runId 的错位残留不算更新登记；非规范命名的孤儿目录不参与（避免把登记自己判成回拨）。
- */
-function newerOwnedReviewDir(specBase, changeName, markerRunId) {
-  const reviewsDir = join(specBase, '.runtime', 'stage-reviews')
-  if (!existsSync(reviewsDir)) return null
-  let entries = []
-  try { entries = readdirSync(reviewsDir) } catch { return null }
-  const normalize = (name) => {
-    if (name.startsWith('execute-')) {
-      const rest = name.slice('execute-'.length)
-      return rest.startsWith('review-review-') ? rest.slice('review-'.length) : rest
-    }
-    return name.startsWith('review-') ? name : null
-  }
-  let newest = null
-  for (const name of entries) {
-    const id = normalize(name)
-    if (!id || !/^review-[A-Za-z0-9-]+$/.test(id)) continue
-    if (!(id > markerRunId)) continue
-    let review
-    try { review = JSON.parse(readFileSync(join(reviewsDir, name, 'review.json'), 'utf8')) } catch { continue }
-    if (executeQaIdentityIssues(review, changeName).length) continue
-    if (!newest || id > newest) newest = id
-  }
-  return newest
-}
-
-/**
- * 发现某阶段某变更的 review.json。marker 在场即权威：命中的评审须归属本变更（reviewedFiles[0] 含 changes/<change>/），
- * 指向他人评审或 run 目录丢失一律返回 null 且不回退目录扫描（D-013@v1：防登记指向错误与历史 pass 回退）；
- * marker 缺席才按目录扫描取最新归属本变更的评审（与 Stage Review Gate 读侧同源）。
- */
-function findStageReview(specBase, stage, changeName) {
-  const runtimeRoot = join(specBase, '.runtime')
-  const reviewsDir = join(runtimeRoot, 'stage-reviews')
-  const markerPath = runtimeStatePath(runtimeRoot, `current-stage-review-run-id-${stage}-${changeName}`)
-  let runId = null
-  try { if (existsSync(markerPath)) { const c = readFileSync(markerPath, 'utf8').trim(); if (/^review-/.test(c)) runId = c } } catch { /* ignore */ }
-  const tryDir = (d) => {
-    const rp = join(d, 'review.json')
-    if (!existsSync(rp)) return null
-    try {
-      const review = JSON.parse(readFileSync(rp, 'utf8'))
-      return { path: rp, review }
-    } catch { return null }
-  }
-  const toHit = (hit, id) => ({ ...hit, runId: id.replace(/^review-/, ''), relPath: relPosix(specBase, hit.path), sha256: sha256File(hit.path), pass: reviewPasses(hit.review), specVerdict: hit.review?.specVerdict ?? null, qualityVerdict: hit.review?.qualityVerdict ?? null })
-  const ownedBy = (review) => {
-    const r0 = Array.isArray(review?.reviewedFiles) ? String(review.reviewedFiles[0] || '') : ''
-    return r0.includes(`changes/${changeName}/`)
-  }
-  if (runId) {
-    for (const d of stageReviewDirCandidates(reviewsDir, stage, runId)) {
-      const hit = tryDir(d)
-      if (!hit) continue
-      if (!ownedBy(hit.review)) return null // 登记指向他人评审：不认、不回退
-      return toHit(hit, runId)
-    }
-    return null // marker 在场但 run 目录丢失：不回退扫描（旧 pass 目录不得顶替当前登记）
-  }
-  if (!existsSync(reviewsDir)) return null
-  let entries = []
-  try { entries = readdirSync(reviewsDir).filter((n) => n.startsWith(`${stage}-review-`) || n.startsWith('review-')).sort().reverse() } catch { return null }
-  for (const name of entries) {
-    const hit = tryDir(join(reviewsDir, name))
-    if (!hit) continue
-    if (!ownedBy(hit.review)) continue
-    return toHit(hit, name.startsWith(`${stage}-review-`) ? name.slice(stage.length + 1) : name)
-  }
-  return null
-}
-
 /** 只读发现某变更的 execute QA review（供完成门双保险时序校验/联验采集共用）。 */
 export function findExecuteReview(specBase, changeName) {
   return findStageReview(specBase, 'execute', changeName)
 }
 
 // ============ 当前有效父 QA 登记同源核验（Wave 7 / D-013@v1） ============
-
-/**
- * 当前有效 execute QA 登记（纯同步只读，唯一来源）：登记 = marker ↔ run 目录 ↔ review.json 三件自洽。
- * marker 在场即权威——前缀 review-、run 目录与 review.json 在场可解析、reviewType=acceptance、reviewedFiles[0] 锚定本变更 design.md；
- * 任一不满足按类给码（registration_invalid / registration_lost / corrupted）且 fail-closed 不回退目录扫描；
- * marker 缺席才按目录扫描取最新归属本变更的评审（与 Stage Review Gate 读侧同源）；全无 → missing。
- * 旧 QA 文件在场且 SHA 一致不能单独证明当前 QA 有效——本函数的返回才是「当前登记」。
- */
-export function resolveCurrentExecuteQa(specBase, changeName) {
-  const runtimeRoot = join(specBase, '.runtime')
-  const fail = (state, reasons) => ({ state, qa: null, reasons })
-  const markerPath = runtimeStatePath(runtimeRoot, `current-stage-review-run-id-execute-${changeName}`)
-  if (existsSync(markerPath)) {
-    let runId = ''
-    try { runId = readFileSync(markerPath, 'utf8').trim() } catch (e) { return fail('registration_invalid', [`parent_qa_registration_invalid:marker_unreadable:${(e && e.code) || e}`]) }
-    if (!/^review-[A-Za-z0-9-]+$/.test(runId)) return fail('registration_invalid', [`parent_qa_registration_invalid:marker_format:${runId.slice(0, 40) || '空'}`])
-    let rp = null
-    for (const d of stageReviewDirCandidates(join(runtimeRoot, 'stage-reviews'), 'execute', runId)) { if (existsSync(join(d, 'review.json'))) { rp = join(d, 'review.json'); break } }
-    if (!rp) return fail('registration_lost', [`parent_qa_registration_lost:${runId}`])
-    let review
-    try { review = JSON.parse(readFileSync(rp, 'utf8')) } catch { return fail('corrupted', [`parent_qa_corrupted:${relPosix(specBase, rp)}`]) }
-    if (!review || typeof review !== 'object' || Array.isArray(review)) return fail('corrupted', [`parent_qa_corrupted:${relPosix(specBase, rp)}`])
-    const identity = executeQaIdentityIssues(review, changeName)
-    if (identity.length) return fail('registration_invalid', identity.map((x) => `parent_qa_registration_invalid:${x}:${relPosix(specBase, rp)}`))
-    // 对抗审查 P2-6：marker 单文件回拨——存在归属本变更且 runId 更新的评审目录而 marker 指向旧登记 → 回拨嫌疑 fail-closed
-    // （runId 为 review-YYYY-MM-DD-HHMMSS 字典序可比；登记写序「先目录后 marker」的并发窗口属瞬时态，重跑即自洽）
-    const rewound = newerOwnedReviewDir(specBase, changeName, runId)
-    if (rewound) return fail('registration_invalid', [`parent_qa_registration_rewound:${rewound}`])
-    return { state: 'ok', reasons: [], qa: { path: rp, relPath: relPosix(specBase, rp), sha256: sha256File(rp), pass: reviewPasses(review), specVerdict: review.specVerdict ?? null, qualityVerdict: review.qualityVerdict ?? null, reviewType: review.reviewType ?? null, reviewedFiles: Array.isArray(review.reviewedFiles) ? review.reviewedFiles : [], source: 'marker', review } }
-  }
-  const hit = findStageReview(specBase, 'execute', changeName)
-  if (!hit) return fail('missing', ['parent_qa_review_missing'])
-  return { state: 'ok', reasons: [], qa: { path: hit.path, relPath: hit.relPath, sha256: hit.sha256, pass: hit.pass, specVerdict: hit.specVerdict, qualityVerdict: hit.qualityVerdict, reviewType: hit.review?.reviewType ?? null, reviewedFiles: Array.isArray(hit.review?.reviewedFiles) ? hit.review.reviewedFiles : [], source: 'scan', review: hit.review } }
-}
 
 const normRef = (p) => { const s = String(p || '').replace(/\\/g, '/'); return process.platform === 'win32' ? s.toLowerCase() : s }
 
@@ -388,36 +231,6 @@ export function verifyParentQaCurrent(specBase, parentId, jointCurrent) {
   else if (normRef(ref) !== normRef(qa.relPath)) reasons.push(`parent_qa_superseded:${qa.relPath}`)
   else if (sha !== qa.sha256) reasons.push(`parent_qa_evidence_replaced:${qa.relPath}`)
   return reasons
-}
-
-function reviewPasses(review) {
-  if (!review || typeof review !== 'object') return false
-  if (review.specVerdict || review.qualityVerdict) {
-    const sv = review.specVerdict === 'pass'
-    const qv = review.qualityVerdict === undefined ? true : review.qualityVerdict === 'pass'
-    return sv && qv
-  }
-  return review.verdict === 'pass'
-}
-
-// flow done 已登记的完整子步集（轻量收口链 artifacts→contract→acceptance→ledger→patch→review→probes→distill→archive→events）：
-// 「全 done」须核心子步全部在场且为 done——中途失败/升厚未完成的 flow-state 只记录已完成子步，缺席键不得视作 done（E2E-5 实证）
-const FLOW_CORE_SUBSTEPS = ['artifacts', 'contract', 'acceptance', 'ledger', 'patch', 'review', 'probes', 'distill', 'archive', 'events']
-
-const SUBSTEP_KEYS_MANIFEST = ['artifacts', 'contract', 'ledger', 'acceptance', 'patch', 'risk-recheck', 'review', 'probes', 'distill', 'archive', 'events']
-// 归档后生命周期子步（旧锚签发早于这两步落盘；anchor 缺席时现值 done 合法，其余键不豁免）
-const POST_ANCHOR_SUBSTEPS = new Set(['archive', 'events'])
-
-function lighterSubstepsAllDone(flowState) {
-  if (!flowState) return false
-  const sub = flowState.substeps
-  if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
-    const vals = Object.values(sub)
-    if (vals.length === 0) return false
-    if (!vals.every((v) => v === 'done')) return false
-    return FLOW_CORE_SUBSTEPS.every((k) => sub[k] === 'done')
-  }
-  return false
 }
 
 export const ROUND_ID_RE = /^r([1-9]\d*)-[a-f0-9]{8}$/ // 不接受前导零（r01-… 与 roundSeq 数值化后撞车）
@@ -484,23 +297,6 @@ export function verifyChildOwnershipIdentity(specBase, child, own, { project = n
   }
   return { ok: conflicts.length === 0, conflicts }
 }
-
-/** 归档留档的 execute QA 副本（完整子包归档时由归档守卫从 .runtime/stage-reviews 复制进变更目录，随目录留存）。 */
-const PRESERVED_QA_FILE = 'execute-qa-review.json'
-
-function readPreservedQa(specBase, baseDir) {
-  if (!baseDir) return null
-  const p = join(baseDir, PRESERVED_QA_FILE)
-  if (!existsSync(p)) return null
-  let review
-  try { review = JSON.parse(readFileSync(p, 'utf8')) } catch { return null }
-  if (!review || typeof review !== 'object') return null
-  const pass = reviewPasses(review)
-  return { path: p, relPath: relPosix(specBase, p), sha256: sha256File(p), pass, specVerdict: review.specVerdict ?? null, qualityVerdict: review.qualityVerdict ?? null, preserved: true }
-}
-
-/** 归档留档 QA 副本路径（供归档守卫复制与证据路径回退共用）。 */
-export function preservedQaPathFor(childDir) { return join(childDir, PRESERVED_QA_FILE) }
 
 /**
  * micro 极简变更子包归档态判定（2026-12-21-micro-spec-core）：归档目录 flow-state mode: micro
@@ -628,39 +424,13 @@ function inspectChild(specBase, child, { project = null, parentId = null, active
     // 2026-12-30 D-021@v1（P0-1）防手改锚：CLI 归档时签发 archive-manifest.json；manifest 在场时校验
     // flow-state 现值与签发锚一致——手工 sed 翻转 substeps/risk 字段（ctl-master L829 实证）会因 sha
     // 不一致判未交付。manifest 缺失（legacy 归档/签发失败）保持既有口径，不追加阻断。
+    // 2027-01-02-crossrepo-merge-integrated-gate：校验实现抽至共享 checkArchiveManifest（master-delivery-evidence.js），
+    // 与 CRI 跨仓直达交付核验（assessCrossRepoChildDelivery）同源消费；语义与文案逐字不变。
     let manifestOk = true
-    const manifestPath = join(archivedDir, 'archive-manifest.json')
-    if (archivedExists && existsSync(manifestPath)) {
-      try {
-        const mf = JSON.parse(readFileSync(manifestPath, 'utf8'))
-        // 2026-12-30 D-021@v1 语义级校验（复测修正）：归档链 distill/events 子步在锚签发后仍会写
-        // flow-state（updatedAt 漂移）——全文 sha 比较会误伤合法归档，改比语义字段（substeps +
-        // risk_recheck.status）：手改 substeps/risk 字段（ctl-master L829 sed 形态）仍被检出。
-        let cur = null
-        try { cur = yaml.load(readFileSync(join(archivedDir, 'flow-state.yaml'), 'utf8')) } catch { cur = null }
-        const curSub = cur && typeof cur.substeps === 'object' && cur.substeps ? cur.substeps : {}
-        const curRisk = cur && cur.risk_recheck && typeof cur.risk_recheck === 'object' ? (cur.risk_recheck.status ?? null) : null
-        const anchorSub = mf.substeps && typeof mf.substeps === 'object' ? mf.substeps : {}
-        // 2027-01-01-master-child-delivered-gaps：archive-manifest 在 archive/events 子步落盘前签发（旧锚/断点续形态），
-        // 两键在 anchor 缺席属合法后置生命周期（现值 done 或不后来者不判不一致）；其余键（review 等）与锚已有键值仍严格比对。
-        const subMismatch = SUBSTEP_KEYS_MANIFEST.some((k) => {
-          const a = anchorSub[k] ?? null
-          const c = curSub[k] ?? null
-          if (a === null && POST_ANCHOR_SUBSTEPS.has(k)) return !(c === null || c === 'done')
-          return c !== a
-        })
-        const riskMismatch = (curRisk ?? null) !== (mf.risk_recheck_status ?? null)
-        if (subMismatch || riskMismatch) {
-          manifestOk = false
-          blockers.push('归档 flow-state 与 archive-manifest.json 签发锚不一致（substeps/risk_recheck 语义字段在归档后被改动——D-021@v1 防手改锚，不得以手改翻转交付判定）')
-        } else if (mf.escalated_from_micro && mf.risk_recheck_status !== 'done') {
-          manifestOk = false
-          blockers.push(`归档锚记录升档风险复核未完成（risk_recheck_status=${mf.risk_recheck_status}）——半残归档不计交付（D-021@v1）`)
-        }
-      } catch {
-        manifestOk = false
-        blockers.push('archive-manifest.json 解析失败——按锚不一致处理（D-021@v1）')
-      }
+    if (archivedExists) {
+      const manifestCheck = checkArchiveManifest(archivedDir)
+      manifestOk = manifestCheck.ok
+      for (const b of manifestCheck.blockers) blockers.push(b)
     }
     delivered = Boolean(identity.ok && rState === 'delivered' && deliveryRoundId && archivedExists && closePatchOk && substepsDone && manifestOk)
       || Boolean(crossRepoDeliverable && archivedExists && closePatchOk && substepsDone && manifestOk)

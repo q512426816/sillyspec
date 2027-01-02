@@ -2140,3 +2140,12 @@ supersedes：D-005@v1
 理由：落选方案 C：把可运行时化的校验（驱动命中/共享样本自检/重建一致性摘要）折入 `knowledge validate` 新检查项 / doctor 新诊断码，CI 现有 knowledge validate 步自动覆盖。
 否决理由：validate 诊断面膨胀、把场景验证与常规校验耦合且拖慢常驻路径、改变既有退出码契约面；100+100 重场景不适合每次 validate 常驻
 复潮条件：若需在生产/CI 对真实仓库常态巡检驱动占位与共享样本漂移（而非一次性补缺验收），可重议方案 C
+
+## D-core-engine-1f3ady3g@v1 2027-01-02-crossrepo-merge-integrated-gate——根因：跨仓直达交付子包（如 MASTER `2026-12-28-multimachine-reliability-managed` 的 T0–T5，`chil
+状态：implemented
+变更：2027-01-02-crossrepo-merge-integrated-gate
+原编号：D-000@v1
+锚点：.sillyspec/changes/2027-01-02-crossrepo-merge-integrated-gate/design.md
+文件：src/master-branch-ops.js, src/master-delivery-evidence.js, src/master-status.js, test/master-crossrepo-cri-gate.test.mjs
+最近确认：555d02466d1b1447a806a46c9fae05a73b5c8e77
+理由：根因：跨仓直达交付子包（如 MASTER `2026-12-28-multimachine-reliability-managed` 的 T0–T5，`childRepos` 仅 `sillyspec`）的内容直接提交到子仓默认分支，从不经集成分支 `worktree apply`，其 `master-branch.json branches[sillyspec].integrated[]` 恒为空；而 `merge_to_main` 的 `verifyCurrentRoundIntegrated`（CRI）对「已签发 delivered 轮次」的子包一律要求归属仓 `integrated[]` 有当前轮次精确条目 → 必报 `round_delivery_missing` 阻断 `merge_joint_invalid`。 做法：在 CRI（`src/master-branch-ops.js` `verifyCurrentRoundIntegrated`）的逐仓核验中，保持原有 integrated 条目判定为第一优先（命中即走原路径零变化）；未命中且该仓是子包的首个非 main 归属仓（`childRepos[childId]` 中第一个非 `main` key，与 master-status `resolveChildSpecBase` 同口径）时，改核「子仓直达交付证据」：子仓根经调用方 `repoRoots`（或 `cwd` 同源根表）或父 `specBase/local.yaml` `repos:` 解析 → `<子仓根>/.sillyspec` 存在 → 调共享新函数 `assessCrossRepoChildDelivery`（落 `src/master-delivery-evidence.js`，交付证据单一口径叶子模块）核子仓真实 specBase 的交付证据（与 master-status `inspectChild` 跨仓 `delivered` 判据同源：轻量 = 归档目录 + flow-state 子步全 done + close-receipt.md + change-patch.json + archive-manifest 语义锚一致；完整 = execute 完成 + QA pass）。证据齐备 → 视为满足集成要求（entries 记 `crossRepo: true`）；子仓 specBase 可用但证据缺失 → 报新原因码 `round_delivery_crossrepo_evidence_missing:<id>@<round>:<repo>:<basis>`；子仓 specBase 不可用 → 不进入跨仓分支，落回既有 `round_delivery_missing`（原 fail-closed 语义不变）。 为让 CRI 与 inspectChild 同源而不制造模块环（`master-status.js` 静态依赖 `master-branch-ops.js`，后者按设计禁止静态回引 master-status），把 inspectChild 已用的纯函数（`readProgressFacts`/`resolveCurrentExecuteQa`/`readPreservedQa`/`findStageReview`/`lighterSubstepsAllDone`/归档锚语义校验等）自 `master-status.js` 机械迁入叶子模块 `src/master-delivery-evidence.js`，两边共同 import，判定逻辑与文案逐字保持。 不做的选择：不逐文件核验交付文件是否在子仓默认分支——实测 T0/T1 的 `change-patch.json head` 非 main 祖先（后被 squash/重排），T2/T3 交付面含 `.runtime` 残渣不在 main；按文件/祖先核验会误杀真实已交付子包。跨仓直达交付的契约就是「交付即落默认分支」，故以子仓证据齐备判定。
