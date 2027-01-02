@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   classifyDeclarationEscalation, classifyFilePublic, createFaceCache, isDocLikeFile, maskNonCodeLine,
+  maskSegmentChangedLines,
 } from '../src/micro-contract.js'
 import { evaluateMicroEscalation } from '../src/flow-micro.js'
 import { MICRO_PERMISSION_RE } from '../src/risk-signals.js'
@@ -288,4 +289,164 @@ test('升档诊断：命中文件行号原因完整、多信号同时命中不�
     })
     assert.equal(internalOnly.escalate, false, `内部共享不应升档：${JSON.stringify(internalOnly.reasons)}`)
   } finally { cleanup(cwd) }
+})
+
+// ── P1-15（2027-01-02-micro-escalation-false-positives）：跨行掩蔽状态机 + DECLARATION 测试豁免 ──
+// 用户实测坑：多行三引号 docstring 的续行（行内无引号）逃过单行 maskNonCodeLine 命中 PERMISSION_RE；
+// 测试模块 def test_* 声明被分类器判 unresolved-public-face 连锁升档。
+
+test('maskSegmentChangedLines：多行 docstring 续行掩蔽，真实代码行保留（P1-15 坑1-连锁3 单元）', () => {
+  const seg = [
+    '@@ -10,2 +10,8 @@',
+    ' def existing():',
+    '+def new_case():',
+    '+    """',
+    '+    autoStart 键，grant 授权行为与 CREATE TABLE 说明',
+    '+    """',
+    '+    return client.grant(role)',
+    '+    x = policy_map["k"]',
+  ].join('\n')
+  const rows = maskSegmentChangedLines({ seg, file: 'backend/src/patrol_service.py' })
+  assert.equal(rows.length, 6)
+  assert.deepEqual(rows.map((r) => r.sign), ['+', '+', '+', '+', '+', '+'])
+  const byLine = new Map(rows.map((r) => [r.lineNo, r]))
+  assert.ok(byLine.get(11).masked.includes('def new_case'), 'docstring 首行前正常代码保留')
+  assert.equal(byLine.get(12).masked.trim(), '', 'docstring 开引号行掩蔽')
+  assert.ok(!/grant|CREATE|autoStart/.test(byLine.get(13).masked), 'docstring 续行（行内无引号）被段级状态掩蔽')
+  assert.ok(!/grant|CREATE/.test(byLine.get(14).masked), 'docstring 闭引号行掩蔽（引号占位除外）')
+  assert.ok(byLine.get(15).masked.includes('grant'), 'docstring 结束后真实代码行保留（grant 可命中）')
+  assert.ok(byLine.get(16).masked.includes('policy_map'), '后续代码行正常保留')
+  // 原行文本保留（lint 扫描面需要原行）
+  assert.ok(rows.every((r) => typeof r.text === 'string' && r.text.length > 0))
+})
+
+test('maskSegmentChangedLines：块注释续行掩蔽（C 系）与 JS 模板字面量跨行掩蔽', () => {
+  // 块注释续行：首行 /* 无闭合、中间行无引号无注释符
+  const cmt = [
+    '@@ -1,1 +1,5 @@',
+    ' const a = 1',
+    '+/* grant 授权策略说明：',
+    '+   多行注释续行含 policy 词',
+    '+ */',
+    '+const b = a + 1',
+  ].join('\n')
+  const r1 = maskSegmentChangedLines({ seg: cmt, file: 'web/src/policy.ts' })
+  assert.equal(r1[0].masked.trim(), '', '/* 开启行掩蔽')
+  assert.equal(r1[1].masked.trim(), '', '块注释续行掩蔽')
+  assert.equal(r1[2].masked.trim(), '', '*/ 闭合行掩蔽')
+  assert.ok(r1[3].masked.includes('const b'), '块注释结束后代码保留')
+  // JS 模板字面量跨行（SQL 模板场景）
+  const tpl = [
+    '@@ -1,1 +1,4 @@',
+    ' const q = 1',
+    '+const sql = `SELECT 1',
+    '+FROM t WHERE grant = 1`',
+    '+const ok = sql',
+  ].join('\n')
+  const r2 = maskSegmentChangedLines({ seg: tpl, file: 'web/src/db.ts' })
+  assert.ok(!r2[1].masked.includes('grant'), '模板字面量续行掩蔽（闭合占位除外）')
+  assert.ok(r2[2].masked.includes('const ok'), '模板闭合后代码保留')
+})
+
+test('maskSegmentChangedLines：hunk 起点重置状态（hunk 间不传染）；- 行走旧状态流', () => {
+  const seg = [
+    '@@ -1,2 +1,3 @@',
+    ' base = 0',
+    '+"""',
+    '+ hunk 内 docstring',
+    '@@ -20,2 +21,3 @@',
+    ' other = 0',
+    '+grant(role)',
+  ].join('\n')
+  const rows = maskSegmentChangedLines({ seg, file: 'backend/src/svc.py' })
+  // 第二 hunk 起点重置：hunk 1 尾部未闭合不传染到 hunk 2——真实代码行 grant 必须保留可命中
+  const grantRow = rows.find((r) => r.text.includes('grant(role)'))
+  assert.ok(grantRow.masked.includes('grant'), 'hunk 边界重置后真实代码不因前 hunk 未闭合被掩蔽')
+  // - 行（删除行）也进结果且走旧文件状态流
+  const del = [
+    '@@ -5,2 +5,2 @@',
+    '-"""',
+    '-旧 docstring 行含 grant',
+    '+def fresh():',
+    '+    pass',
+  ].join('\n')
+  const rd = maskSegmentChangedLines({ seg: del, file: 'backend/src/x.py' })
+  assert.deepEqual(rd.map((r) => r.sign), ['-', '-', '+', '+'])
+  assert.equal(rd[1].masked.trim(), '', '- 行续行同样掩蔽')
+})
+
+test('maskNonCodeLine 单行语义不变（既有行为锚）', () => {
+  assert.equal(maskNonCodeLine('const x = 1 // grant', 'a.js'), 'const x = 1 ')
+  assert.ok(!maskNonCodeLine('"""grant in one line"""', 'a.py').includes('grant'), '同行闭合三引号内容剔除')
+  // 同行闭合块注释 → 注释剔除、代码骨架保留
+  const m = maskNonCodeLine('/* grant */ const y = policy_map', 'a.ts')
+  assert.ok(!m.includes('grant'), '同行闭合块注释内容剔除')
+  assert.ok(m.includes('policy_map'), '代码骨架保留')
+  assert.equal(maskNonCodeLine('# grant 注释', 'a.py'), '')
+  assert.equal(maskNonCodeLine('x = "grant in string"  # 尾注释', 'a.py'), 'x = ""  ')
+})
+
+test('evaluateMicroEscalation：多行 docstring / 块注释续行不命中内容信号，真实代码行命中仍升档（P1-15 坑1-连锁3 集成）', () => {
+  // 场景 1：非测试 py 文件的多行 docstring 含权限/DDL 词 → 掩蔽不升档
+  const f = 'backend/src/patrol_service.py'
+  const segDoc = segMod(f, [
+    '@@ -10,2 +10,9 @@',
+    ' def run(self):',
+    '+    """',
+    '+    autoStart 键，grant 授权后再入队；',
+    '+    历史迁移用 CREATE TABLE 语句已废弃',
+    '+    """',
+    '+    return self.queue.push(job)',
+  ].join('\n') + '\n')
+  const r1 = evaluateMicroEscalation({ patchText: segDoc, frozenFiles: [f], scope: [], cwd: null })
+  assert.equal(r1.escalate, false, `docstring 续行掩蔽：${JSON.stringify(r1.reasons)}`)
+  // 场景 2：真实代码行含 grant（调用形态）→ 仍升档
+  const segCode = segMod(f, [
+    '@@ -10,2 +10,4 @@',
+    ' def run(self):',
+    '+    client.grant(role, user)',
+    '+    return ok',
+  ].join('\n') + '\n')
+  const r2 = evaluateMicroEscalation({ patchText: segCode, frozenFiles: [f], scope: [], cwd: null })
+  assert.ok(r2.escalate, '真实代码行命中仍升档')
+  assert.ok(r2.reasons.includes('content_signal:PERMISSION_RE'))
+  // 场景 3：JS 块注释续行含权限词 → 掩蔽不升档
+  const jf = 'web/src/policy.ts'
+  const segCmt = segMod(jf, [
+    '@@ -1,2 +1,5 @@',
+    ' const x = 1',
+    '+/* grant 授权策略说明：',
+    '+   多行注释续行含 policy 词',
+    '+ */',
+    '+const y = compute(x)',
+  ].join('\n') + '\n')
+  const r3 = evaluateMicroEscalation({ patchText: segCmt, frozenFiles: [jf], scope: [], cwd: null })
+  assert.equal(r3.escalate, false, `块注释续行掩蔽：${JSON.stringify(r3.reasons)}`)
+})
+
+test('DECLARATION 测试豁免：测试模块文件级 + def test_* 符号级 test-exempt；re-export 恒升档；非测试 def 判定不变（P1-15 坑1-连锁2）', () => {
+  // 1) 测试用例文件的 async def test_* → 豁免（无 cwd 也不再 unresolved-public-face）
+  const tf = 'backend/tests/test_master_patrol.py'
+  const r1 = classifyDeclarationEscalation({ cwd: null, patchText: segMod(tf, '@@ -10,0 +11,2 @@\n+async def test_reentry_guard():\n+    assert True\n'), files: [tf] })
+  assert.equal(r1.escalate, false, `测试模块声明豁免：${JSON.stringify(r1.hits)}`)
+  assert.ok(r1.checkedSignals.some((s) => s.includes('test-exempt')), `留痕：${JSON.stringify(r1.checkedSignals)}`)
+  assert.ok(r1.internal.some((x) => x.symbol === 'test_reentry_guard'))
+  // 2) 非测试文件里的 def test_* 符号级豁免
+  const sf = 'backend/src/checks.py'
+  const r2 = classifyDeclarationEscalation({ cwd: null, patchText: segMod(sf, '@@ -0,0 +1 @@\n+def test_internal_smoke():\n'), files: [sf] })
+  assert.equal(r2.escalate, false, `def test_* 符号级豁免：${JSON.stringify(r2.hits)}`)
+  assert.ok(r2.internal.some((x) => x.symbol === 'test_internal_smoke'))
+  // 3) 非测试文件的普通 def 判定不变（无 cwd → 保守升档）
+  const nf = 'backend/src/service.py'
+  const r3 = classifyDeclarationEscalation({ cwd: null, patchText: segMod(nf, '@@ -0,0 +1 @@\n+def normal_func(x):\n'), files: [nf] })
+  assert.equal(r3.escalate, true)
+  assert.equal(r3.hits[0].kind, 'unresolved-public-face')
+  // 4) 测试文件里显式 re-export 恒升档不变
+  const r4 = classifyDeclarationEscalation({ cwd: null, patchText: segMod('web/src/login-flow.test.ts', "@@ -0,0 +1 @@\n+export { helper } from './h'\n"), files: ['web/src/login-flow.test.ts'] })
+  assert.equal(r4.escalate, true, '显式 re-export 恒升档')
+  assert.equal(r4.hits[0].kind, 're-export')
+  // 5) 测试用例文件里普通 export 声明 → 文件级 test-exempt
+  const r5 = classifyDeclarationEscalation({ cwd: null, patchText: segMod('web/src/login-flow.test.ts', '@@ -0,0 +1 @@\n+export function makeFixture() {}\n'), files: ['web/src/login-flow.test.ts'] })
+  assert.equal(r5.escalate, false, `测试文件普通导出文件级豁免：${JSON.stringify(r5.hits)}`)
+  assert.ok(r5.internal.some((x) => x.kind === 'test-exempt' && x.symbol === 'makeFixture'))
 })

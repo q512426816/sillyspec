@@ -122,7 +122,8 @@ export function renderTickCommitHint({ hint, deliverable = '<交付文件…>', 
     }
   } else {
     // 证据路径全不可入库：绝不输出含被忽略路径的 add/commit，也不建议 -f / 改 gitignore
-    evidenceAdvice = `任务证据可达方式：交付提交消息带 ${msg}（提交交付文件），或产出 review.json；逐项勾选已记 task-ticks.jsonl 侧车（不入库）`
+    // P1-15：证据方式清单补 --evidence 文本证据通道（task-evidence.jsonl，哨兵有效非空证据通道之一）
+    evidenceAdvice = `任务证据可达方式：交付提交消息带 ${msg}（提交交付文件），或 sillyspec task tick --change ${changeName} --task ${taskId} --evidence "<说明或 @路径>" 补录文本证据，或产出 review.json；逐项勾选已记 task-ticks.jsonl 侧车（不入库）`
     if (hasDeliverableCandidate && deliverablePathspec) {
       addCommand = `git add -- ${deliverablePathspec}`
       commitCommand = `git commit -m "<本任务交付概括> ${msg}" -- ${deliverablePathspec}`

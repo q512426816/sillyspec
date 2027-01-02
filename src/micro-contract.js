@@ -23,6 +23,11 @@
  * `__all__`/re-export 视为公开）；Go（`package main` 或 `internal/` 路径下的导出 func 视为内部，其余保守）。
  * 权限语境与文档豁免：maskNonCodeLine 剥离注释与字符串/模板字面量内容（文案 `"Runtime Policy 拒绝"`
  * 不再误判，标识符/对象键/函数名仍命中）；isDocLikeFile 排除 markdown 等文档文件的内容信号扫描。
+ *
+ * 2027-01-02-micro-escalation-false-positives（P1-15）：maskSegmentChangedLines 段级跨行掩蔽（多行
+ * docstring / 块注释 / 模板字面量续行不再逃过掩蔽误命中内容信号）；isTestCaseFilePath 用例文件形态
+ * 单一源（补 pytest test_*.py / *_test.py 与 Go *_test.go 约定）；测试面声明豁免——测试用例文件与
+ * def test_* 不进 public-face 判定（测试不构成对外契约），留 test-exempt 痕。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve, relative, sep } from 'node:path'
@@ -66,30 +71,66 @@ export function isDocLikeFile(relPath) {
   return DOC_FILE_RE.test(toPosix(relPath))
 }
 
-/**
- * 剥离单行注释与字符串/模板字面量内容（保留引号占位）——恢复「代码语境」。
- * 限定单行（diff 逐行），块注释同行的 `/* … *\/` 一并剔除，未闭合的块注释到行尾视为注释。
- * 已知边界：跨行 docstring / 模板插值 ${…} 内的代码也会被掩蔽（保守方向=可能漏命中，见 design 风险）。
- */
-export function maskNonCodeLine(line, file = '') {
+// ── 用例文件形态判定单一源（2027-01-02-micro-escalation-false-positives FR-01）──
+// 只认「命名即可靠识别用例」的生态级强约定：JS/TS 的 *.test.* / *.spec.*（既有）、pytest 收集规则
+// test_*.py / *_test.py、Go 编译器规则 *_test.go。conftest.py / 夹具 / 运行器等不匹配任一形态仍归
+// 测试基础设施。不枚举 Java/Rust 等「靠注解/属性/目录识别」的语言（命名不可靠——业务类也有
+// TestXxx 形态，误放真 infra 的风险大于收益）。定义在本模块（flow-micro 的下层依赖）防环。
+const JS_TS_TEST_FILE_RE = /\.(?:test|spec)\.[A-Za-z0-9]+$/
+const PY_TEST_FILE_RE = /(^|\/)test_[^/]*\.py$/
+const PY_TEST_SUFFIX_RE = /(^|\/)[^/]*_test\.py$/
+const GO_TEST_FILE_RE = /(^|\/)[^/]*_test\.go$/
+/** 测试用例文件（按命名约定）：修改走弱化判定分流，而非测试基础设施。 */
+export const isTestCaseFilePath = (f) => {
+  const p = toPosix(f)
+  return JS_TS_TEST_FILE_RE.test(p) || PY_TEST_FILE_RE.test(p) || PY_TEST_SUFFIX_RE.test(p) || GO_TEST_FILE_RE.test(p)
+}
+
+/** 掩蔽语言选项：块语法按扩展名白名单启用（防 shell glob `/*` 等误开跨行块）。 */
+function maskOptsForFile(file) {
   const ext = extOf(file)
-  const hashComment = PY_LIKE_EXT.has(ext) || /(^|\/)(?:Dockerfile|Makefile|Rakefile)$/.test(toPosix(file))
-  const s = String(line || '')
-  // JSDoc/块注释续行（` * ...` / ` */`）整行视为注释
-  if (/^\s*\*(?=\s|\/|$)/.test(s)) return ''
+  const posix = toPosix(file)
+  return {
+    hashComment: PY_LIKE_EXT.has(ext) || /(^|\/)(?:Dockerfile|Makefile|Rakefile)$/.test(posix),
+    tripleQuotes: ext === 'py' || ext === 'pyi',
+    blockComment: /\.(?:[cm]?[jt]sx?|mts|cts|go|java|c|cc|cpp|h|hpp|cs|rs|kt|swift|css|scss|less|php)$/i.test(posix),
+    template: /\.(?:[cm]?[jt]sx?|mts|cts)$/i.test(posix),
+  }
+}
+
+/**
+ * 逐字符扫描核心（2027-01-02-micro-escalation-false-positives）：单行注释/字符串/模板字面量内容
+ * 剥离（字符串保留引号占位），跨行块（Python 三引号 docstring、C 系块注释、JS 模板字面量）
+ * 以 block 状态进出——进入行前处于块内则整行至闭合符前掩蔽；行尾未闭合则返回块状态由调用方
+ * 跨行延续（maskSegmentChangedLines）或丢弃（maskNonCodeLine 单行语义）。块语法按语言白名单启用。
+ * @param {string} s 行内容（已剥 +/- 前缀）
+ * @param {{ block: string|null }} state 进入行前的开块状态（块注释符 / 三引号 / 反引号 / null）
+ * @returns {{ masked: string, block: string|null }}
+ */
+function scanCodeLine(s, state, opts) {
   let out = ''
   let i = 0
+  let block = state && state.block ? state.block : null
+  // JSDoc/块注释续行（` * …` / ` */`）启发式（P1-14 既有行为，段级保持）：块的 `/**` 开启行在
+  // hunk 之前（段内不可见）时状态机无初态——按行形态整行视为注释，状态保持不变（不猜块开闭）。
+  if (!block && /^\s*\*(?=\s|\/|$)/.test(s)) return { masked: '', block: null }
   while (i < s.length) {
-    const ch = s[i]
-    if (ch === '/' && s[i + 1] === '/') break
-    if (ch === '/' && s[i + 1] === '*') {
-      const end = s.indexOf('*/', i + 2)
-      if (end === -1) break
-      i = end + 2
+    if (block) {
+      const closer = block === '/*' ? '*/' : block
+      const end = s.indexOf(closer, i)
+      if (end === -1) { i = s.length; break } // 行尾仍在块内——剩余全掩蔽
+      i = end + closer.length
+      if (block !== '/*') out += '""' // 字符串类块闭合留引号占位（防跨块拼接误连标识符）
+      block = null
       continue
     }
-    if (hashComment && ch === '#') break
+    const ch = s[i]
+    if (opts.tripleQuotes && (s.startsWith('"""', i) || s.startsWith("'''", i))) { block = s.slice(i, i + 3); i += 3; continue }
+    if (ch === '/' && s[i + 1] === '*') { block = '/*'; i += 2; continue }
+    if (ch === '/' && s[i + 1] === '/') break
+    if (opts.hashComment && ch === '#') break
     if (ch === '"' || ch === "'" || ch === '`') {
+      if (opts.template && ch === '`') { block = '`'; i++; continue } // 模板字面量可跨行——按块跟踪
       const q = ch
       let j = i + 1
       while (j < s.length) {
@@ -104,7 +145,62 @@ export function maskNonCodeLine(line, file = '') {
     out += ch
     i++
   }
-  return out
+  return { masked: out, block }
+}
+
+/**
+ * 剥离单行注释与字符串/模板字面量内容（保留引号占位）——恢复「代码语境」。
+ * 限定单行（diff 逐行）：同行闭合的 `/* … *\/` 一并剔除，未闭合的块注释到行尾视为注释、
+ * 行尾丢弃块状态（跨行跟踪见 maskSegmentChangedLines）。JSDoc/块注释续行（` * …`）整行视为注释。
+ */
+export function maskNonCodeLine(line, file = '') {
+  const s = String(line || '')
+  if (/^\s*\*(?=\s|\/|$)/.test(s)) return ''
+  return scanCodeLine(s, { block: null }, maskOptsForFile(file)).masked
+}
+
+/**
+ * 段级跨行掩蔽（2027-01-02-micro-escalation-false-positives FR-03）：按 diff 文件段（含上下文行）
+ * 跟踪块状态后对增删行掩蔽——多行 docstring / 块注释 / 模板字面量的**续行**（行内无引号）不再
+ * 逃过掩蔽误命中内容信号。旧/新状态流按行符号分离（`-` 行走旧文件状态、`+` 行走新文件状态、
+ * 上下文行双推进）；每个 hunk 起点重置状态（hunk 间不可见内容不猜——未闭合不跨 hunk 延续，
+ * 宁少掩蔽不放宽：掩蔽是放宽操作，误开块会吞掉后续真实代码行）。
+ * @param {{ seg: string, file: string }} p
+ * @returns {Array<{ sign: '+'|'-', lineNo: number, text: string, masked: string }>}（text 保留原行供 lint 扫描）
+ */
+export function maskSegmentChangedLines({ seg, file = '' } = {}) {
+  const opts = maskOptsForFile(file)
+  const rows = []
+  let oldSt = { block: null }
+  let newSt = { block: null }
+  let oldNo = 0
+  let newNo = 0
+  for (const raw of String(seg || '').split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
+    if (hunk) { oldNo = Number(hunk[1]); newNo = Number(hunk[2]); oldSt = { block: null }; newSt = { block: null }; continue }
+    if (/^\+\+\+|^---/.test(raw)) continue
+    if (raw[0] === '+') {
+      const r = scanCodeLine(raw.slice(1), newSt, opts)
+      newSt = { block: r.block }
+      rows.push({ sign: '+', lineNo: newNo, text: raw.slice(1), masked: r.masked })
+      newNo++
+      continue
+    }
+    if (raw[0] === '-') {
+      const r = scanCodeLine(raw.slice(1), oldSt, opts)
+      oldSt = { block: r.block }
+      rows.push({ sign: '-', lineNo: oldNo, text: raw.slice(1), masked: r.masked })
+      oldNo++
+      continue
+    }
+    if (raw[0] === '\\') continue
+    if (raw.length > 0) {
+      oldSt = { block: scanCodeLine(raw.slice(1), oldSt, opts).block }
+      newSt = { block: scanCodeLine(raw.slice(1), newSt, opts).block }
+      oldNo++; newNo++
+    }
+  }
+  return rows
 }
 
 /** 单次评估的公开面缓存（同一 cwd 内复用；不跨进程共享）。 */
@@ -336,21 +432,9 @@ export function classifyFilePublic({ cwd, relFile, cache = null } = {}) {
   return { determined: true, isPublic: false, why: 'not-in-public-face' }
 }
 
-/** 拆分 diff 段为带行号的增删行（+ 行给新行号，- 行给旧行号）。 */
-function parseChangedLines(seg) {
-  const out = []
-  let oldNo = 0
-  let newNo = 0
-  for (const line of String(seg || '').split('\n')) {
-    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
-    if (m) { oldNo = Number(m[1]); newNo = Number(m[2]); continue }
-    if (/^\+\+\+|^---/.test(line)) continue
-    if (line[0] === '+') { out.push({ sign: '+', lineNo: newNo, text: line.slice(1) }); newNo++; continue }
-    if (line[0] === '-') { out.push({ sign: '-', lineNo: oldNo, text: line.slice(1) }); oldNo++; continue }
-    if (line[0] === '\\') continue
-    if (line.length > 0) { newNo++; oldNo++ }
-  }
-  return out
+/** 拆分 diff 段为带行号的增删行并做段级跨行掩蔽（P1-15 FR-03；+ 行给新行号，- 行给旧行号）。 */
+function parseChangedLines(seg, file) {
+  return maskSegmentChangedLines({ seg, file })
 }
 
 function snippetOf(s) {
@@ -381,8 +465,7 @@ export function classifyDeclarationEscalation({ cwd = null, patchText = '', file
     const f = toPosix(fRaw)
     if (clearedSet.has(f)) continue
     if (isDocLikeFile(f)) { signal(`doc_exempt:${f}`); continue }
-    for (const { sign, lineNo, text: rawText } of parseChangedLines(seg)) {
-      const masked = maskNonCodeLine(rawText, f)
+    for (const { sign, lineNo, text: rawText, masked } of parseChangedLines(seg, f)) {
       if (!MICRO_CONTRACT_RE.test(masked)) continue
       const snippet = snippetOf(rawText)
       const addHit = (kind, symbol = '') => {
@@ -394,7 +477,7 @@ export function classifyDeclarationEscalation({ cwd = null, patchText = '', file
         signal(`DECLARATION_RE:${kind}:${f}${symbol ? `:${symbol}` : ''}`)
       }
       const addInternal = (symbol, kind = 'internal-share') => {
-        out.internal.push({ file: f, line: lineNo, sign, symbol, snippet })
+        out.internal.push({ file: f, line: lineNo, sign, symbol, kind, snippet })
         signal(`DECLARATION_RE:${kind}:${f}${symbol ? `:${symbol}` : ''}`)
       }
 
@@ -404,9 +487,20 @@ export function classifyDeclarationEscalation({ cwd = null, patchText = '', file
       // 2) 语言专属声明
       const ext = extOf(f)
       const pyM = PY_DEF_RE.exec(masked)
+      // P1-15（2027-01-02-micro-escalation-false-positives FR-02）测试面豁免：测试用例文件（命名
+      // 约定）的声明与任何文件里的 def test_* 符号不进 public-face 判定——测试不构成对外契约
+      // （此前 pytest 测试模块的 async def test_* 被判 unresolved-public-face 连锁升档）。
+      // 显式 re-export 在上方已恒升档（契约面导出式变化，即使在测试文件）；非测试文件普通 def 不变。
+      if (isTestCaseFilePath(f)) {
+        let sym = pyM ? pyM[1] : ''
+        if (!sym) for (const re of DECL_SYMBOL_RES) { const m = re.exec(masked); if (m) { sym = m[1]; break } }
+        addInternal(sym, 'test-exempt')
+        continue
+      }
       if (ext === 'py' && pyM) {
         const symbol = pyM[1]
         if (/^\s/.test(rawText)) { addInternal(symbol, 'python-method'); continue } // 缩进 def = 方法/嵌套函数
+        if (/^test_/.test(symbol)) { addInternal(symbol, 'test-exempt'); continue } // 测试函数符号级豁免
         const pub = classifyFilePublic({ cwd, relFile: f, cache })
         if (!pub.determined) { addHit('unresolved-public-face', symbol); continue }
         if (pub.isPublic) { addHit('public-face', symbol); continue }

@@ -28,7 +28,7 @@ const CLI = join(ROOT, 'src', 'index.js')
 const {
   draftAll, amendFlowDraft, verifyFlowDrafts, extractSuccessCriteria, draftLedgerPath, draftDecisions,
   draftDesignRecord, verifyDesignRecordFilled, redraftMissingArtifacts,
-  verifyRequirementBindings, extractRequirementBindings, ensureBindingSlots,
+  verifyRequirementBindings, extractRequirementBindings, ensureBindingSlots, repairDesignStructure,
 } = await import('../src/flow-draft.js')
 const { wrapSection, bodyHash } = await import('../src/machine-draft.js')
 // decisions 起草器：零真实决策=不落文件（转写任务通常为零）；有输入才有产物——锚定存在性+空态语义
@@ -521,5 +521,38 @@ test('⑫ 无 ledger（回退常量）形态：entries 节被剔除不校验（D
     rmSync(join(runtimeRoot, 'state', 'draft-ledger-c1.json'))
     const v = verifyFlowDrafts({ changeDir, change: 'c1', runtimeRoot, repair: false })
     assert.ok(!v.violations.some((x) => x.includes('入口与边界')), '回退形态零第五节校验')
+  } finally { cleanup(root) }
+})
+
+// ── P1-15（2027-01-02-micro-escalation-false-positives FR-05）：--fix 为「入口与边界」节补五列固定表头 ──
+// 用户实测坑：verify-drafts --fix 只插 blockquote 说明不插表头，自拟表头被校验器当数据行校验。
+
+test('⑬ repairDesignStructure：entries 节缺失补节带五列表头；节在无管道行补表头；已有管道行不插（P1-15 坑3）', () => {
+  const { root, changeDir } = makeFixtureDir()
+  try {
+    // 场景 1：整个 design 缺「入口与边界」节（相关维度）→ 补节 + 问题原文 + 表头 + 分隔行
+    writeFileSync(join(changeDir, 'design.md'), '## 做法概述\n\n答：略。\n')
+    const r1 = repairDesignStructure({ changeDir, ledger: null, effectiveRelevant: ['entries'] })
+    assert.ok(r1.changed)
+    assert.ok(r1.inserted.includes('dimension-section:entries'), `inserted：${JSON.stringify(r1.inserted)}`)
+    assert.ok(r1.text.includes('## 入口与边界'))
+    assert.ok(r1.text.includes('| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |'), '补节带五列固定表头')
+    assert.ok(r1.text.includes('|---|---|---|---|---|'), '带分隔行')
+    // 场景 2：节在场但全无管道行（只有引导文字）→ 只补表头 + 分隔行，不重复补节
+    writeFileSync(join(changeDir, 'design.md'), [
+      '## 做法概述', '', '答：略。', '',
+      '## 入口与边界', '', '> 逐行列出本功能的所有操作入口及其改动后预期行为。', '', '（还没填）', '',
+    ].join('\n'))
+    const r2 = repairDesignStructure({ changeDir, ledger: null, effectiveRelevant: ['entries'] })
+    assert.ok(!r2.inserted.includes('dimension-section:entries'), '节在场不重复补节')
+    assert.ok(r2.text.includes('| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |'), '空表补表头')
+    assert.equal(r2.text.split('| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |').length - 1, 1, '表头恰一处')
+    // 场景 3：节内已有管道行（歪表头）→ 不插标准表头（防混排制造新噪音；歪表头由校验器报错指引）
+    writeFileSync(join(changeDir, 'design.md'), [
+      '## 做法概述', '', '答：略。', '',
+      '## 入口与边界', '', '| 操作 | 行为 | 确定性 | 依据 | 约束 |', '|---|---|---|---|---|', '| 新建 | 保持 | 高 | FR-01 | — |', '',
+    ].join('\n'))
+    const r3 = repairDesignStructure({ changeDir, ledger: null, effectiveRelevant: ['entries'] })
+    assert.ok(!r3.text.includes('| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |'), '已有管道行不插表头')
   } finally { cleanup(root) }
 })

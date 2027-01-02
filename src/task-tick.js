@@ -498,11 +498,14 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
   // 已勾任务证据补录（2027-01-01-closeout-evidence-receipt-gaps FR-01）：already 分支不再吞掉
   // --evidence——按 task+文本去重补写 task-evidence.jsonl（同文幂等跳过、异文追加）；无 --evidence
   // 时 already 行为与旧版逐字一致（零写盘）；写失败仅告警不影响幂等返回。
+  // P1-15（2027-01-02-micro-escalation-false-positives FR-04）：补写成功时主行输出「证据已补写」
+  // 语义——此前实际写了盘仍说「幂等跳过写盘」，输出与事实不符。
+  let evidenceBackfilled = false
   if (r.kind === 'already' && ev.text) {
     try {
       const rEv = appendTaskEvidence({ changesRoot, changeName, taskId, text: ev.text })
       const tid = normalizeTaskId(taskId) || taskId
-      if (rEv.appended) console.log(`📎 证据已补录：${rEv.path}（task ${tid}，已勾任务补录）`)
+      if (rEv.appended) { evidenceBackfilled = true; console.log(`📎 证据已补录：${rEv.path}（task ${tid}，已勾任务补录）`) }
       else console.log(`ℹ️ 证据已登记过（task ${tid} 同文证据幂等跳过）`)
     } catch (e) {
       console.warn(`⚠️ 证据补录失败（${e && e.message ? e.message : e}）——已勾状态不受影响`)
@@ -513,7 +516,13 @@ export async function runTaskTick({ changeName, cwd, taskId, specBase, evidence 
   const nextTip = r.next
     ? `｜下一任务：${r.next.id} ${r.next.desc.slice(0, 40)}${r.next.desc.length > 40 ? '…' : ''}${r.next.blockedBy ? `（等 ${r.next.blockedBy.join('/')}…）` : ''}`
     : `｜🎉 ${r.total}/${r.total} 全勾——可收口：sillyspec flow done --change ${changeName}`
-  console.log(`${r.kind === 'ticked' ? '✅ 已勾' : 'ℹ️ 已是勾选态（幂等跳过写盘）'}（${r.checked}/${r.total}）${nextTip}`)
+  const alreadyLabel = evidenceBackfilled ? 'ℹ️ 已是勾选态（证据已补写）' : 'ℹ️ 已是勾选态（幂等跳过写盘）'
+  console.log(`${r.kind === 'ticked' ? '✅ 已勾' : alreadyLabel}（${r.checked}/${r.total}）${nextTip}`)
+  // P1-15 FR-04：零证据勾选当场警告——收口哨兵 detectFakeCheckCompletion 拒收零证据勾选，
+  // 此前参数名要等拒收后才首次出现（tick 时点静默）；警告只在 ticked 分支（翻格成功才有拒收面）。
+  if (r.kind === 'ticked' && !ev.text) {
+    console.log(`⚠️ 本次勾选未附证据——收口哨兵将拒收零证据勾选；建议补录：sillyspec task tick --change ${changeName} --task ${normalizeTaskId(taskId) || taskId} --evidence "<说明或 @路径>"`)
+  }
   // 2026-12-25-agent-efficiency-review-fix FR-04（D-006@v2）：execute 相块三落点之二——首次勾选（0→1）回显交付纪律三行 + 指针
   if (r.kind === 'ticked' && r.checked === 1) {
     try {

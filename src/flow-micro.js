@@ -21,7 +21,7 @@ import { tickTasksMd } from './task-tick.js'
 import { MICRO_PERMISSION_RE, IRREVERSIBLE_DDL_RE, PRIMITIVE_RE, MICRO_CONTRACT_RE, ENTRY_RE, IRREVERSIBLE_PATH_RE } from './risk-signals.js'
 import { splitUnifiedDiffByFile } from './diff-split.js'
 import { scopeEntryMatches } from './change-list.js'
-import { classifyDeclarationEscalation, isDocLikeFile, maskNonCodeLine } from './micro-contract.js'
+import { classifyDeclarationEscalation, isDocLikeFile, maskNonCodeLine, maskSegmentChangedLines, isTestCaseFilePath } from './micro-contract.js'
 
 const sha256Hex = (s) => createHash('sha256').update(String(s)).digest('hex')
 
@@ -170,23 +170,24 @@ export function verifyMicro({ changeDir, st = null, anchor = null } = {}) {
 // 剥成无尾斜杠 `src` 后永不命中；统一走 change-list.scopeEntryMatches（精确 ∪ 尾斜杠 ∪ 无尾斜杠目录
 // 前缀，glob 不参与）与 dirty 门 collectFreezeFiles.inFace 同判。
 
-/** 测试路径判定（范围不变）：tests?/ 与 __tests__/ 目录，或 *.test.* / *.spec.* 文件。 */
+/** 测试路径判定：tests?/ 与 __tests__/ 目录，或用例文件命名约定（isTestCaseFilePath 单一源）。 */
 const TEST_PATH_RE = /(^|\/)(tests?|__tests__)\//i
-const TEST_FILE_RE = /\.(test|spec)\.[A-Za-z0-9]+$/
-export const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || TEST_FILE_RE.test(String(f))
+export const isTestPath = (f) => TEST_PATH_RE.test(String(f)) || isTestCaseFilePath(f)
 /**
- * 测试基础设施判定（2026-12-30-micro-escalation-precheck-recovery FR-03）：测试路径下但不是用例文件
- * （*.test.* / *.spec.*）——脚本、夹具、白名单、运行器等。改动它可能放宽全局测试约束 → 升档。
+ * 测试基础设施判定（2026-12-30-micro-escalation-precheck-recovery FR-03；P1-15 用例形态扩展）：
+ * 测试路径下但不是用例文件——脚本、夹具（conftest.py）、白名单、运行器等。改动它可能放宽全局
+ * 测试约束 → 升档。用例文件形态（*.test.* / *.spec.* / test_*.py / *_test.py / *_test.go）走
+ * classifyTestFileEdits 弱化分流，不算 infra（此前 pytest 用例文件被误判 infra 恒升档）。
  */
 export function isTestInfraPath(f) {
-  return isTestPath(f) && !TEST_FILE_RE.test(String(f))
+  return isTestPath(f) && !isTestCaseFilePath(f)
 }
 /** lint 豁免抑制标记（只看 + 行）：新增抑制注释视为放宽 lint 约束 → 升档。 */
 const LINT_EXEMPTION_RE = /\b(?:eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|@ts-nocheck|istanbul\s+ignore|c8\s+ignore|v8\s+ignore|pylint:\s*disable|ruff:\s*noqa|type:\s*ignore|noqa(?::|\b))/
 /** lint 配置路径（修改可能放宽/改规则）：工具名级匹配，不枚举业务语言。 */
 const LINT_CONFIG_PATH_RE = /(^|\/)(?:eslint[^/]*|\.eslintrc[^/]*|prettier[^/]*|\.prettierrc[^/]*|biome\.jsonc?|\.flake8|ruff\.toml|\.ruff\.toml|\.lintstagedrc[^/]*|lint-staged\.config\.[^/]+)$/i
-/** 用例声明行（js 系 test/it（含 .each 等链式）/ python test_ 函数）。 */
-const CASE_LINE_RE = /^\s*(?:test|it)(?:\.\w+)*\s*\(|^\s*(?:async\s+)?def\s+test_\w*\s*\(/
+/** 用例声明行（js 系 test/it（含 .each 等链式）/ python test_ 函数 / Go Test* 函数——P1-15 补 Go 形态）。 */
+const CASE_LINE_RE = /^\s*(?:test|it)(?:\.\w+)*\s*\(|^\s*(?:async\s+)?def\s+test_\w*\s*\(|^\s*func\s+Test\w*\s*\(/
 /** 非空断言行（expect( / assert / assert.xxx( / python assert 语句）。 */
 const ASSERT_LINE_RE = /\bexpect\s*\(|^\s*assert\b|\bassert\.\w+\s*\(/
 /** 弱化标记（只看 + 行）：跳过/独跑/待办/预期失败类。 */
@@ -337,46 +338,38 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
   if (testPolicy.escalate && !testPolicy.findings.some((f) => f.type === 'test_infra' || f.type === 'test_weakening')) pushReason('touches_test_files')
   checkedSignals.push(...testPolicy.checkedSignals)
   const cleared = new Set(testPolicy.clearedFiles)
-  // 逐文件增删行（带行号：+ 行新行号 / - 行旧行号，按 @@ 头推算）；文档文件不参与内容信号（留痕 doc_exempt）
+  // 逐文件增删行（带行号：+ 行新行号 / - 行旧行号，按 @@ 头推算）；文档文件不参与内容信号（留痕 doc_exempt）。
+  // P1-15（2027-01-02-micro-escalation-false-positives FR-03）：changedByFile 改段级跨行掩蔽——
+  // maskSegmentChangedLines 按文件段（含上下文行）跟踪块状态（Python 三引号 docstring / 块注释 /
+  // JS 模板字面量），多行块的续行（行内无引号）不再逃过掩蔽误命中内容信号；text 保留原行供
+  // LINT_EXEMPTION_RE 扫描（抑制注释必须命中，不走掩蔽）。hunk 起点重置状态——宁少掩蔽不放宽。
   const changedByFile = new Map()
-  const parseHunkEntries = (seg) => {
-    const arr = []
-    let oldNo = 0
-    let newNo = 0
-    for (const line of String(seg || '').split('\n')) {
-      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
-      if (m) { oldNo = Number(m[1]); newNo = Number(m[2]); continue }
-      if (/^\+\+\+|^---/.test(line)) continue
-      if (line[0] === '+') { arr.push({ lineNo: newNo, sign: '+', text: line.slice(1) }); newNo++; continue }
-      if (line[0] === '-') { arr.push({ lineNo: oldNo, sign: '-', text: line.slice(1) }); oldNo++; continue }
-      if (line[0] === '\\') continue
-      if (line.length > 0) { newNo++; oldNo++ }
-    }
-    return arr
-  }
   if (split) {
     for (const [p, seg] of split) {
       if (cleared.has(p)) continue
       if (isDocLikeFile(p)) { checkedSignals.push(`doc_exempt:${p}`); continue }
-      changedByFile.set(p, parseHunkEntries(seg))
+      changedByFile.set(p, maskSegmentChangedLines({ seg, file: p }))
     }
   } else {
+    // 无段结构（纯 patch 文本）：退化为单行掩蔽（无跨行状态可跟踪，行为与 P1-15 前一致）
     const arr = []
     let ln = 0
     for (const line of text.split(/\r?\n/)) {
       ln++
       if (/^\+\+\+|^---/.test(line)) continue
-      if (/^[+-]/.test(line)) arr.push({ lineNo: ln, sign: line[0], text: line.slice(1) })
+      if (/^[+-]/.test(line)) {
+        const raw = line.slice(1)
+        arr.push({ lineNo: ln, sign: line[0], text: raw, masked: maskNonCodeLine(raw) })
+      }
     }
     changedByFile.set('(patch)', arr)
   }
   const hitLabel = (h) => `${h.file}${h.lineNo > 0 ? `:${h.lineNo}` : ''}`
-  const scanSignal = (re, { mask = null } = {}) => {
+  const scanSignal = (re) => {
     const hits = []
     for (const [f, entries] of changedByFile) {
       for (const e of entries) {
-        const target = mask ? mask(e.text, f) : e.text
-        if (re.test(target)) { hits.push({ file: f, lineNo: e.lineNo, line: e.text.trim().slice(0, 160) }); break }
+        if (re.test(e.masked)) { hits.push({ file: f, lineNo: e.lineNo, line: e.text.trim().slice(0, 160) }); break }
       }
     }
     return hits
@@ -389,13 +382,14 @@ export function evaluateMicroEscalation({ patchText = '', frozenFiles = [], scop
     ['ENTRY_RE', ENTRY_RE, null, 'entry', '入口/路由/命令注册改动'],
   ]
   // 全部内容信号统一先剥离注释与字符串/模板字面量内容（2027-01-01-flow-done-precheck-micro-signals：
-  // 此前仅 PERMISSION_RE 走 mask，DDL/PRIMITIVE/ENTRY 直接扫原行——注释/文案里的关键词误升档）。
-  // 标识符/对象键/调用等代码骨架保留仍正常命中；LINT_EXEMPTION_RE（下方独立扫描）不 mask（抑制注释必须命中）。
+  // 此前仅 PERMISSION_RE 走 mask，DDL/PRIMITIVE/ENTRY 直接扫原行——注释/文案里的关键词误升档；
+  // P1-15 升级段级跨行掩蔽：多行 docstring / 块注释续行同样剥离）。标识符/对象键/调用等代码骨架
+  // 保留仍正常命中；LINT_EXEMPTION_RE（下方独立扫描）不 mask（抑制注释必须命中）。
   checkedSignals.push('comment_masked:content_signals')
   for (const [name, re, note, type, desc] of contentSignals) {
     checkedSignals.push(note ? `${name}:${note}` : name)
     if (name === 'DECLARATION_RE') continue // 对外契约 vs 内部模块共享分类器单独处理（下方；已内部 mask）
-    const hits = scanSignal(re, { mask: maskNonCodeLine })
+    const hits = scanSignal(re)
     if (hits.length > 0) {
       pushReason(`content_signal:${name}`)
       findings.push({

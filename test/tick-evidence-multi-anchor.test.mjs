@@ -77,7 +77,7 @@ test('evidence 三态 + JSONL 追加 + 幂等零追加 + 无 evidence 零回归'
     r = cli(['task', 'tick', '--change', CHANGE, '--task', 'task-01', '--evidence', '@/no/such/file.log'])
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /读取失败/)
-    assert.match(r.stdout, /幂等/)
+    assert.match(r.stdout, /证据已补写/, '已勾任务补写成功主行输出新语义（P1-15 FR-04——不再说幂等跳过写盘）')
     assert.match(r.stdout, /证据已补录/)
     let after = readFileSync(join(changeDir, 'task-evidence.jsonl'), 'utf8').trim().split('\n')
     assert.equal(after.length, 3, '已勾任务 --evidence 补写 task-evidence.jsonl')

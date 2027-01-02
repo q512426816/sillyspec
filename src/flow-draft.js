@@ -29,7 +29,7 @@ import { runtimeStatePath } from './runtime-paths.js'
 // 2026-11-28-design-file-list-h1-heading：清单节「在场但解析为空」提前拦截。
 import { detectFileListSectionIssue } from './change-list.js'
 // 2026-11-29-flow-entry-table-acceptance：第五节入口表解析单一源（D-006@v2/D-008@v1/D-011@v1）。
-import { parseEntryTable, isEntryTableGeneration, ENTRY_TABLE_EXAMPLE_ROW } from './entry-table.js'
+import { parseEntryTable, isEntryTableGeneration, ENTRY_TABLE_EXAMPLE_ROW, ENTRY_TABLE_HEADER_ROW } from './entry-table.js'
 import { verifyMicro } from './flow-micro.js'
 
 /** 节内「不适用：」豁免行判定（entries 节专用——非表格文本行以「不适用：」开头；半角冒号同等有效，2026-12-30 FR-04）。 */
@@ -905,9 +905,14 @@ export function repairDesignStructure({ changeDir, ledger, effectiveRelevant = [
     const hIdx = findDimensionSectionIndex(lines, d, anchorSections)
     const spec = secSpec(d.key)
     const qs = (spec && Array.isArray(spec.lines)) ? spec.lines : []
+    // P1-15（2027-01-02-micro-escalation-false-positives FR-05）：entries 节补齐带固定五列表头
+    // + 分隔行（此前只插 blockquote 说明不插表头，自拟表头被校验器当数据行报错）。
+    const entryHeader = d.key === 'entries'
+      ? [ENTRY_TABLE_HEADER_ROW, '|---|---|---|---|---|', '']
+      : []
     if (hIdx === -1) {
       if (!Array.isArray(effectiveRelevant) || !effectiveRelevant.includes(d.key)) continue
-      appendBlock([`## ${(spec && spec.heading) || d.heading}`, ...qs.map((q) => `> ${q}`), ''])
+      appendBlock([`## ${(spec && spec.heading) || d.heading}`, ...qs.map((q) => `> ${q}`), ...entryHeader])
       inserted.push(`dimension-section:${d.key}`)
       continue
     }
@@ -918,6 +923,20 @@ export function repairDesignStructure({ changeDir, ledger, effectiveRelevant = [
       if (!hasAny) {
         lines.splice(hIdx + 1, 0, ...qs.map((q) => `> ${q}`))
         inserted.push(`questions:${d.key}`)
+      }
+    }
+    // entries 节在场但全无管道行 → 补表头模板（只插入不改写；节内已有管道行时不插——
+    // 歪表头由校验器报「表头须为」指引，自动混插会制造新噪音）
+    if (d.key === 'entries') {
+      const end = sectionEnd(hIdx)
+      const secLines = lines.slice(hIdx + 1, end)
+      const hasPipe = secLines.some((l) => l.trim().startsWith('|'))
+      const hasNa = secLines.some((l) => /^\s*不适用\s*[：:]\s*\S/.test(l))
+      if (!hasPipe && !hasNa) {
+        let insertAt = end
+        while (insertAt > hIdx + 1 && lines[insertAt - 1].trim() === '') insertAt--
+        lines.splice(insertAt, 0, ...entryHeader)
+        inserted.push('entry-table-header')
       }
     }
   }

@@ -115,6 +115,47 @@ test('①c 未知 id：列可选 id；末格勾完 next=null', () => {
 
 // ── ② CLI 端到端 ──
 
+// P1-15（2027-01-02-micro-escalation-false-positives FR-04）：无证据勾选警告 + 补写输出语义——
+// 用户实测坑：不带 --evidence 翻格成功静默（收口哨兵 detectFakeCheckCompletion 拒收零证据勾选，
+// 参数名要等拒收后才首次出现）；已勾任务带 --evidence 实际补写 task-evidence.jsonl 但输出仍说
+// 「幂等跳过写盘」——语义与事实不符。
+test('②c 无 --evidence 翻格输出补证据警告（含现成命令）；带 --evidence 不出警告', () => {
+  const { cwd, cli } = makeRepo()
+  const change = '2026-10-01-vtt-2c'
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '补齐任务行为验证的面\n成功标准：\n- 行为甲\n- 行为乙']).status, 0)
+  const t1 = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
+  assert.equal(t1.status, 0, t1.stderr)
+  assert.match(t1.stdout, /本次勾选未附证据/, '警告行在场')
+  assert.match(t1.stdout, /--evidence/, '现成补证据命令含参数名')
+  assert.match(t1.stdout, new RegExp(`task tick --change ${change} --task task-01 --evidence`), '命令可照抄')
+  const t2 = cli(['task', 'tick', '--change', change, '--task', 'task-02', '--evidence', '单测通过'])
+  assert.equal(t2.status, 0, t2.stderr)
+  assert.doesNotMatch(t2.stdout, /本次勾选未附证据/, '带证据勾选零警告')
+  rmFixture(cwd)
+})
+
+test('②d 已勾任务带 --evidence 补写成功 → 主行「证据已补写」不再说幂等跳过写盘；同文重放保留幂等语义', () => {
+  const { cwd, cli } = makeRepo()
+  const change = '2026-10-01-vtt-2d'
+  assert.equal(cli(['flow', 'start', '--doc-protocol', 'v2', '--change', change, '--input', '补齐任务行为验证的面\n成功标准：\n- 行为甲\n- 行为乙']).status, 0)
+  assert.equal(cli(['task', 'tick', '--change', change, '--task', 'task-01']).status, 0)
+  // 已勾 + 新证据文本 → 实际补写（P1-13 起行为），主行输出「证据已补写」语义
+  const backfill = cli(['task', 'tick', '--change', change, '--task', 'task-01', '--evidence', '补交：node test/x 全绿'])
+  assert.equal(backfill.status, 0, backfill.stderr)
+  assert.match(backfill.stdout, /证据已补写/, '主行补写语义')
+  assert.doesNotMatch(backfill.stdout, /幂等跳过写盘/, '补写场景不再说幂等跳过写盘')
+  const evPath = join(cwd, '.sillyspec', 'changes', change, 'task-evidence.jsonl')
+  assert.ok(existsSync(evPath), '证据文件落盘')
+  // 同文重放 → 去重幂等（既有语义保留，不算补写）
+  const replay = cli(['task', 'tick', '--change', change, '--task', 'task-01', '--evidence', '补交：node test/x 全绿'])
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.match(replay.stdout, /已登记过/, '同文去重提示保留')
+  // 无 --evidence 的 already → 输出与旧版一致（幂等跳过写盘）
+  const plain = cli(['task', 'tick', '--change', change, '--task', 'task-01'])
+  assert.match(plain.stdout, /幂等跳过写盘/, '无证据 already 行为零变化')
+  rmFixture(cwd)
+})
+
 test('②a task tick：翻格+进度回显+下一任务指针；幂等 exit 0', () => {
   const { cwd, cli } = makeRepo()
   const change = '2026-10-01-vtt-1'

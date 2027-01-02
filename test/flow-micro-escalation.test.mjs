@@ -633,3 +633,66 @@ test('测试文件 modified 无弱化不升档（锁）：同步改断言/改用
   })
   assert.equal(skip.escalate, true)
 })
+
+// ── P1-15（2027-01-02-micro-escalation-false-positives）：pytest/Go 用例文件识别（FR-01）──
+// 用户实测坑：pytest 用例文件（test_*.py）不匹配 JS 形态正则被判「测试基础设施」，
+// 任何修改都 test_infra_changed 升档；同批 vitest 文件走 cleared 零信号——两框架判定不一致。
+
+test('pytest 用例文件（test_*.py / *_test.py）与 Go *_test.go 修改追加用例 → 弱化分流 cleared 不升档；vitest/pytest 判定一致（P1-15 坑1）', () => {
+  // 用户形态：backend pytest 测试文件追加回归用例（「修复+回归用例」最常见 micro 形态）
+  const py = 'backend/tests/test_master_patrol.py'
+  const segPy = segMod(py, [
+    '@@ -10,2 +10,7 @@',
+    ' async def test_existing():',
+    '     pass',
+    '+',
+    '+async def test_reentry_guard():',
+    '+    """autoStart 键授权后再入队"""',
+    '+    assert patrol.run() == "ok"',
+    '+    assert guard.count == 1',
+  ].join('\n') + '\n')
+  const rPy = evaluateMicroEscalation({ patchText: segPy, frozenFiles: [py], scope: [], cwd: null })
+  assert.equal(rPy.escalate, false, `pytest 用例文件追加不升档：${JSON.stringify(rPy.reasons)}`)
+  assert.ok(rPy.checkedSignals.includes(`test_edit_checked:${py}`), '走 modified 无弱化 cleared 分流')
+  assert.ok(!rPy.reasons.some((x) => x.startsWith('test_infra_changed')), '不再误判测试基础设施')
+  // vitest 同形态同判定（两框架一致性）
+  const ts = 'web/src/login-flow.test.ts'
+  const segTs = segMod(ts, [
+    '@@ -10,2 +10,5 @@',
+    " it('existing', () => {})",
+    '+',
+    "+it('reentry guard', async () => {",
+    '+    expect(await reentry()).toBe(true)',
+    '+})',
+  ].join('\n') + '\n')
+  const rTs = evaluateMicroEscalation({ patchText: segTs, frozenFiles: [ts], scope: [], cwd: null })
+  assert.equal(rTs.escalate, false)
+  assert.ok(rTs.checkedSignals.includes(`test_edit_checked:${ts}`))
+  // *_test.py 后缀形态同认
+  const py2 = 'backend/tests/patrol_test.py'
+  const rPy2 = evaluateMicroEscalation({ patchText: segMod(py2, '@@ -0,0 +2 @@\n+def test_x():\n+    assert True\n'), frozenFiles: [py2], scope: [], cwd: null })
+  assert.equal(rPy2.escalate, false, '*_test.py 用例形态同认')
+  assert.ok(rPy2.checkedSignals.includes(`test_edit_checked:${py2}`))
+  // Go *_test.go 编译器强约定同认
+  const go = 'backend/internal/patrol_test.go'
+  const rGo = evaluateMicroEscalation({ patchText: segMod(go, '@@ -0,0 +3 @@\n+func TestReentryGuard(t *testing.T) {\n+\tassert.Equal(t, 1, guard.Count)\n+}\n'), frozenFiles: [go], scope: [], cwd: null })
+  assert.equal(rGo.escalate, false, '*_test.go 用例形态同认')
+  assert.ok(rGo.checkedSignals.includes(`test_edit_checked:${go}`))
+})
+
+test('conftest.py / 测试目录非用例脚本改动仍 test_infra_changed 升档；真实弱化仍升档（P1-15 坑1 反例）', () => {
+  const f = 'backend/tests/conftest.py'
+  const r = evaluateMicroEscalation({ patchText: segMod(f, '@@ -1,2 +1,3 @@\n import pytest\n+pytest_plugins = ["custom_runner"]\n'), frozenFiles: [f], scope: [], cwd: null })
+  assert.ok(r.escalate, 'conftest.py 是测试基础设施')
+  assert.ok(r.reasons.some((x) => x.startsWith('test_infra_changed:')))
+  // pytest 用例文件新增 skip 标记 → 弱化升档
+  const w = 'backend/tests/test_master_patrol.py'
+  const rw = evaluateMicroEscalation({ patchText: segMod(w, '@@ -3,2 +3,4 @@\n async def test_a():\n+    pytest.mark.skip(reason="flaky")\n     pass\n'), frozenFiles: [w], scope: [], cwd: null })
+  assert.ok(rw.escalate, '弱化标记仍升档')
+  assert.ok(rw.checkedSignals.some((x) => x.startsWith('test_file:weakened:')))
+  // Go 用例净减仍升档（弱化判据同认 Go 用例形态）
+  const go = 'backend/internal/patrol_test.go'
+  const rg = evaluateMicroEscalation({ patchText: segMod(go, '@@ -5,4 +5,1 @@\n-func TestA(t *testing.T) {\n-\tt.Log("a")\n-}\n func TestB(t *testing.T) {\n'), frozenFiles: [go], scope: [], cwd: null })
+  assert.ok(rg.escalate, 'Go 用例净减升档')
+  assert.ok(rg.checkedSignals.some((x) => x.includes('cases-net-decrease')))
+})

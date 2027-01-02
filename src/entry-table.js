@@ -13,6 +13,10 @@
 /** 有效行形态（D-008：certainty 枚举 {高,低}；高必须带依据）。 */
 const CERTAINTY_VALUES = ['高', '低']
 
+/** 固定五列表头模板（P1-15：校验报错与 --fix 补齐共用单一源）。 */
+const ENTRY_TABLE_HEADER_CELLS = ['入口', '预期行为', '确定性', '依据', '对端约束']
+export const ENTRY_TABLE_HEADER_ROW = '| 入口 | 预期行为 | 确定性 | 依据 | 对端约束 |'
+
 /** 拒收文案附带的可照抄示例行（R-01：CRLF / 转义竖线 / 列数三坑的恢复面）。 */
 export const ENTRY_TABLE_EXAMPLE_ROW = '| 新建会话 | 分屏组保持，新会话单屏打开 | 高 | FR-app-sessions-pages-014 | — |'
 
@@ -45,6 +49,7 @@ export function parseEntryTable(designText) {
 
   const rows = []
   const invalid = []
+  let sawFirstPipe = false
   // 「不适用：」豁免行：非表格文本行（不以 | 开头）
   const naLine = sectionLines.find((l) => {
     const t = l.trim()
@@ -57,6 +62,20 @@ export function parseEntryTable(designText) {
     if (!t || !t.startsWith('|')) continue // 空行/散文行跳过
     // 表头行与分隔行跳过（表头按首列「入口」识别；分隔行全为 -/:/空格/|）
     const cells = splitPipeRow(t)
+    // P1-15（2027-01-02-micro-escalation-false-positives FR-05）：节内首个管道行含列名词单元格
+    // （入口/预期行为/确定性/依据/对端约束 任一整格全等）但非固定五列表头 → 判歪表头，直接报
+    // 模板并指出当前表头，不再当数据行报「确定性列∉{高,低}」（此前自拟表头 | 操作入口 | 行为 | …
+    // 被当数据行，报错完全不提表头格式）。纯数据行开头（存量无表头形态）/分隔行开头不误报——
+    // 照旧按数据行/分隔行解析（只补报错语义不收紧门）；标准表头与存量合法表零变化。
+    if (!sawFirstPipe) {
+      sawFirstPipe = true
+      const normalized = cells.map((c) => c.trim())
+      if (normalized.join('|') === ENTRY_TABLE_HEADER_CELLS.join('|')) continue
+      if (normalized.some((c) => ENTRY_TABLE_HEADER_CELLS.includes(c))) {
+        invalid.push(`表头须为 \`${ENTRY_TABLE_HEADER_ROW}\`——当前表头：${t.slice(0, 120)}`)
+        continue
+      }
+    }
     // 表头按首列「入口」识别（不绑列数——列数写歪的表头不该被当数据行报错，否则一次歪法报两条噪音）
     if (cells[0] && cells[0].trim() === '入口') continue
     if (cells.every((c) => /^[-:\s]*$/.test(c))) continue
