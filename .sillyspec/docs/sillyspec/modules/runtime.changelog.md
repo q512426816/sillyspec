@@ -22,47 +22,43 @@
 - 2026-09-07-ir-stage-p3c | IR P3c：complete.js 步骤级钩子链（warnMissingUiPrototype 同点位 :283-313）新增 brainstorm「生成规范文件」步模块域核验——errors→exit 1（步骤保持 pending）/warnings 放行/skipped info/fail-open；prompt.js :477-506 brainstorm Step2 _facts.md 注入（{SCAN_FACTS} 占位符+双重门，15KB 截断+fail-soft，plan/execute 零误染）。
 - 2026-09-07-ir-stage-p3d | IR P3d：complete-handlers.js handleArchiveConfirmStep :435-459 归档移动前自动生成 delta.md（fail-soft 不阻断，提示手动补）；产物随归档目录保存。
 - 2026-09-08-ir-verify-facts | gates verify 收尾次序接线：backfill 先行/verifyStartAt 注入/tests 二次回填/cannot_verify 硬门 rollback；getStageCompletedAt 基准
-- ql-20260911-017-0c35 | 变更名日期前缀门禁 CLI 化：shared.js 增 assertDatedChangeName/isDatedChangeName（豁免 default/quick-<8hex>）；run/command.js 净新建门（DB 无行+changes/ 含 archive/ 无目录→非 YYYY-MM-DD-<描述> exit 2 教学式报错；存量与归档旧名不追诉）
 - 2026-09-11-cross-change-decision-guard | 语义护栏三件套：① 新增 src/semantic-guard.js（paths 已录 _module-map runtime 段）——collectRecentForeignDelivery（git log 双标记归因：完整变更名/ql-ID，7 天窗封顶 20 文件，currentChange 跳过）/ detectAssertionRewrites（git diff HEAD -U0 删除侧断言 token，暂存后仍见改动 Grill X-001，纯新增 hunk 不算，样例封顶 5/文件）/ renderSemanticGuardBlock（决策段∪交付段，双零空串）/ readSemanticGuardEnabled（fail-open 默认 true）；② quick step1 进场注入 buildQuickSemanticGuardInjection（run/prompt.js：开关 false 首行全停，候选=guard.allowedFiles∪porcelain 脏文件，去重封顶 20，零命中字节一致静默，fail-soft 单行降级）；③ quick --done 断言 WARNING（run/quick-audit.js）——buildSemanticGuardHits（检测∩归因交集，挂 runQuickTestLintGate 返回对象 semanticGuard 可选字段，action/failed 判定与 complete-handlers 调用方零改动）+ printQuickTestLintGate ⚠️ 点名渲染（文件+交付变更+样例行+quicklog --solution 建议，非阻断 D-001@v1）。
+- ql-20260911-017-0c35 | 变更名日期前缀门禁 CLI 化：shared.js 增 assertDatedChangeName/isDatedChangeName（豁免 default/quick-<8hex>）；run/command.js 净新建门（DB 无行+changes/ 含 archive/ 无目录→非 YYYY-MM-DD-<描述> exit 2 教学式报错；存量与归档旧名不追诉）
 - ql-20260911-029-2892 | 紧急包小修：command.js binSelf 提为 resolveBinSelfPath()（fileURLToPath 解 URL + ../bin→../../bin 层级修正）+ knownFlags 补注册 --wait-interactive；complete.js skipStep/waitStep 谓词纳入 blocked（与 completeStep 口径对齐，deps-gate-blocked-invisible 漏同步面）
-ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnApprovalUnknown 留痕（不再折叠 null 静默放行）；平台模式有意跳过 null 不变；loadSyncMod 测试缝
 - ql-20260912-001-ca16 | autoCheckPlanFromReviews 卡片读取延后到 verdict 可用后（!ok/fail 时卡片值不影响结果，持 tasks 锁期间每 task 省一次 readFileSync）
 - ql-20260912-003-b696 | quick --cancel 去除本地 specBase 重建遮蔽（改用外层平台感知 specBase）+guard 查找走 resolveQuickSessionsDir
 - ql-20260912-009-06b4 | friction-tally record/consume async 化+RMW 持锁（并发丢计数/丢条目收口）
+- 2026-09-14-knowledge-loop-close | 📚 命中知识机械注入 + 归类提议/棘轮 + hits.jsonl 遥测
 - ql-20260914-004-f4c9 | quick 单活跃变更自动关联改信号门控（坑 quick-single-change-auto-link，2026-09-14 实证误挂他者空骨架）：resolveQuickLinkedChanges 单候选也跑 quick-recommend 双信号打分，score>0 才自动关联+大声提示+返回 autoLinked 溯源（原无条件 return [activeChanges[0]]；顺带关掉单候选绕过 quick-<hex8> 会话过滤的互挂洞）；command/stage 传链 guard 落 linkedChangesAuto；closeQuickLinkedChanges 对仅被自动关联的变更 skip 归档（机器猜测非协作声明不触发破坏性归档，显式关联僵尸清理 D-002@v1/v2 契约不变）。回归 test/quick-single-change-auto-link.test.mjs 8 用例。
 - ql-20260914-007-fcb7 | default 系统键停物化空目录 + 辅助阶段 default 行亲和（坑 default-empty-dir-materialized + explore-done-change-default-hint，2026-09-14 用户反馈）：①initChange 对 default 同 quick-<hex8> 待遇不再建 changes/default/ 空目录（产物全在 DB，next.js 报「目录为空→清理」误导 + resolveChangeNameAuto 目录计数被搅动）；②目录停建后辅助阶段续跑锚定显式化——command.js !progress 块新增 resolveAuxiliaryDefaultAffinity（default 行有在途非 completed 且 steps>0 的本阶段 → 锚回 default，显式 --change 恒优先），done-like 幻影守卫加 !progress 前置（亲和已确证目标存在不判磁盘物化）；③守卫报错 ③ 补 explore 分支：default 在活跃列表时提示「重试加 --change default」。回归 test/default-no-dir-and-affinity.test.mjs 19 断言。
-- 2026-09-14-knowledge-loop-close | 📚 命中知识机械注入 + 归类提议/棘轮 + hits.jsonl 遥测
 - 2026-09-16-friction5-hardening | 门禁快照 copy 面（FR-04/D-002@v1，用户驾驭小结④）：gate-snapshot 新增 parseGateSnapshotCopy（主仓 local.yaml 轻量行扫描，块列表+inline flow 双形态）+ 导出 applyGateSnapshotCopy(cwd, snapshotRoot)——createGateSnapshot 环境目录链接段后调用，逐条规整→拒 ../绝对路径→主仓不存在 warn 跳过→overlay 已覆盖跳过→symlinkSync junction→existsSync 后验（Windows 文件 junction 假成功坑：不抛错但产不可解析重解析点）→回退递归 copy/copyFileSync→再失败 warn 不作废快照；未配置全段空转。run/gates.js probe7 advisory 文案双口径（R5）；verify-probes 回执骨架双形态示例两处（R1）。新增 test/gate-snapshot-copy.test.mjs（5）
 - ql-20260919-004-cbd8 | 快照层回归钉（回放 2026-09-18 摩擦#5 收口核验）：createVerifyGateSnapshot native 收养态（meta 缺席、cwd 即 linked worktree）untracked 新文件内容进快照——修复链已在 e47ab3a（ql-20260918-010）resolve 层落地（native 分支 porcelain --untracked-files=all 并入），本钉补快照层端到端守卫（修复前 untracked 不进文件集→overlay 漏拷→快照内 ERR_MODULE_NOT_FOUND 裸崩）；test/verify-gate-snapshot.test.mjs 3→4，实证 tmp 仓 native worktree 复跑通过
 - ql-20260919-006-120b | quick --input 启动门上移（2026-09-19 实测踩）：原位置在 flag 校验后，但 sessionId 生成/「已建立」公告与 agent-log 平台上报都在其之前——缺 --input 的拒绝路径先宣告「已建立+续用提示」再 exit(2) 留幻影会话观感，且给平台报了永不启动的 agent 日志；上移至 id 生成前（--help/-h 显式豁免保住帮助查询），拒绝路径零输出副作用。test/quick-start-input-hint.test.mjs 13→15 断言（拒绝路径无公告/无日志上报 + --help exit 0 不被拦）
-- ql-20260920-001 | quick-audit codeFiles 分类器 monorepo 子包修复（multi-agent-platform 回带收口实证：6 个 sillyhub-daemon/src/**+frontend/src/** 文件被「纯 doc/配置」误判 SKIP）——双通道：路径段全等（任意层 src/test/tests/__tests__，长名不误蹭）+ 代码扩展名兜底（ts/tsx/py 等 20+ 后缀覆盖 backend/app/**.py）；方向宁可多跑不可漏跑；test/quick-test-gate.test.mjs 28/28（+3b 子包用例+防误蹭）
-- ql-20260920-002 | 同批 runtime 侧：detectVerifyBatchFinish 挂 verify --done 收尾路径（镜像 execute 批量模式）+gate-snapshot overlay 三方取新
-- ql-20260920-003 | 所有权写路径断言（2026-09-20 双写碰撞实证：两会话并行驱动同一change，owner他人活跃中另一会话三条--done直通落库步骤槽混写）——run/command.js 写flag（--done/--reset/--reopen/--skip/--answer/--confirm/--files）时 assertChangeOwnership：self放行/takeover-stale放行并自动接管/blocked-active-owner拒绝（结构化错误+--takeover逃生阀+协调指引）；读路径不拦；quick身份=changeName恒self零影响；fail-open同claim；测试9/9（CLI子进程端到端五态+hermetic HOME隔离套件污染+import.meta.url定位BIN治套件cwd差异）
 - ql-20260920-010-7a19 | 质量扫描失败签名去重（dedupKey=指纹+known_failures 哈希，入口对账失败未变即跳过重跑，逃生阀 SILLYSPEC_VERIFY_QUALITY_SCAN_RERUN）+伪影分诊编排 applyArtifactTriageRerun（快照失败命中→主树单点对照：过=放行有据/仍挂=真失败拦截）；storeQualityScan 增 dedupKey/usedSnapshot additive 键
 - 2026-09-21-r5-efficiency-batch2 | M1 指令指纹增量（run/prompt.js：静态段 sha256 指纹+落盘 step-guides+复入短输出，动态段永不缓存；v1 SILLYSPEC_STEP_GUIDE=1 显式开，D-001@v1）+ M2 gate 快照分叉态取 worktree 血统（gate-snapshot.js 仅③态翻转+警告对齐指引，①②态逐字节不动；batch1 假红根治，三态钉 gate-snapshot-lineage + verify-gate-snapshot 端到端复刻，D-002@v2）。
 - 2026-09-21-r5-efficiency-batch3 | P2 测试结果记账（test-ledger 三键指纹 fail-closed+verify-test/quick 实测门双消费，账本自排除防自毁键）/ P3 归档就绪度（buildArchiveReadinessReport 纯函数+verify 收尾渲染：面探测+双草拟待确认+老化强提示）/ P4 M1 缺省开（STEP_GUIDE 未设=开，=0 逃生门，测试族迁移）。
 - 2026-09-24-gate-snapshot-lifecycle | 门禁快照生命周期根治：账本（create 登记/双清确认后销账，active-gate-snapshots.json 原子写幂等）+ fail-closed 双守卫（isSafeSnapshotRoot 路径 / isSafeLedgerEntry 结构，账本可篡改故删除前必过）+ TTL(24h/env)×pid 三态保守判定 + 下个 create 前 best-effort 自愈回收（空结果零输出）+ createGateSnapshot 显式 runtimeRoot 形参（quick/verify 透传，禁 cwd 猜）+ doctor gate_snapshot_leak 维度（warning 级，阈值 env/24h 单源、零新增参数面）+ cleanupSnapshot 可注入清理体（rmSync 重试+非法 --quiet flag 修正+remove 失败补 prune）；实证根因：旧 cleanup 的 `git worktree remove --quiet` 非法 flag 致 remove 恒失败+rmSync 无重试+被杀无 cleanup，攒出 41 目录+2 prunable；测试 gate-snapshot-lifecycle（24 例含真实临时仓 create→cleanup/崩溃自愈/活跃零误删）+ gate-snapshot-cleanup（故障注入 4 例），均入 test:core。
 - 2026-10-09-verify-reuse-friction | verify 复用链路四修（multi-agent-platform tombstone 72min/13轮取证驱动）：①快照口径死循环断根（D-003@v1）——executeVerifyQualityScan 两复用闸（passed幂等/failed签名去重）移到快照创建后按实际口径 Boolean(snap) 判定，快照慢性失败 false==false 收敛命中（原计划口径恒失配 4 轮纯浪费）；②快照回退高可见（FR-02）——gate-snapshot 新增 reportGateSnapshotFallback（⚠️ 告警块+gate_snapshot_fallback 摩擦事件，null/异常同覆盖；gates.js 与质量扫描两调用点，测试 mock 缺导出防御）；③指纹代码树内容键化（D-002@v1）——新模块 run/code-face-key.js（filterCodePorcelain 迁入+isNonCodePath 单点+computeCodeTreeKey：git ls-tree -r -z 过滤哈希，整树 oid 快路径），green-cache 与质量扫描两指纹 HEAD 分量替换为树键——纯文档提交不击穿、代码提交必击穿；④复用观测落盘（FR-04）——真跑轮 test-result.json 携 fingerprint/reuse_decision，复用命中轮落 verify-runs/reuse-decisions-<change>.jsonl，质量扫描记录携 miss_reason/scope_decision；⑤纯事实门前移（D-004@v1）——required-evidence 与 target_files 对账门移到实测门前并入 R16 聚合（②类声明缺失秒级失败零测试执行；reconcileRuntimeRoot/isStrictCheck 提升补作用域）。新测试 5 文件（本模块面）：reuse-actual-scope / snapshot-fallback-visibility / code-face-key-doc-commit-survival / verify-test-result-reuse-observability / gates-verify-cheap-gates-first（全变更新增 8 个，另 3 个见 core-engine/cli-entry 卡）。
-- 2026-10-12-thin-module-gate-and-feed | 轻量变更（默认主流程）收口不产模块文档增量：未登记模块图的交付目录致 FR 蒸馏落伪域 auto-*（静默）、知识图谱模
 - 2026-10-12-cli-friction-signal | dogfood 实证驱动（fire-equipment 会话复盘·子代理A/B取证）：a) deps 门控阻断首条只有标
-- 2026-10-13-proto-reuse-register | fire-equipment 实证暴露规则缝隙：用户已提供可复跑 HTML 原型时，brainstorm 原型分级无「复
+- 2026-10-12-thin-module-gate-and-feed | 轻量变更（默认主流程）收口不产模块文档增量：未登记模块图的交付目录致 FR 蒸馏落伪域 auto-*（静默）、知识图谱模
 - 2026-10-13-autocreate-atomic-claim | 幽灵变更事故源头竞态（2026-10-13-new-change-e5a27813）：run brainstorm / 
-- 2026-10-14-guide-anchor-adopt-proto | sess_fb51d988 实证：CLI 已把含原型分级/真码五要素的完整步骤指引落盘 step-guides（5294
+- 2026-10-13-proto-reuse-register | fire-equipment 实证暴露规则缝隙：用户已提供可复跑 HTML 原型时，brainstorm 原型分级无「复
 - 2026-10-14-brainstorm-auto-retire | 用户裁决：删除 brainstorm-auto 自动道。排查实证：自动道 Step2 设计产物骨架自审为自由格式（不含原
-- 2026-10-14-timeline-ticktime-anchor-scope | 归档时间线烤制透传：bakeArchiveTimeline 读 destDir 侧车 task-ticks.jsonl（parseTickLog）+ resolveCommitAnchors 带 changeName——精确勾选时刻与锚收敛随归档烤制面进 timeline.md |
-- 2026-10-14-supersedes-mislink-and-change-display | 决策展示面变更名限定接入两处：{DECISION_HITS}（run/prompt.js）与 knowledge-gate 回显（run/complete.js）经 decisionChangeQualifier 渲染「变更 <名>」/「变更未记录」——同号条目（D-001@v1 ×296）展示面即可区分 |
 - 2026-10-14-decision-id-p2-hardening | complete.js knowledge-gate「已回应不重弹」收紧行级共现（命中 id 与域名/变更名同行——文件级共现时自身同号 id+常见词撞车会静默吞他变更命中）；{DECISION_HITS} 段头补跨变更引用形态指引（变更名#D-xxx@vN） |
+- 2026-10-14-guide-anchor-adopt-proto | sess_fb51d988 实证：CLI 已把含原型分级/真码五要素的完整步骤指引落盘 step-guides（5294
+- 2026-10-14-supersedes-mislink-and-change-display | 决策展示面变更名限定接入两处：{DECISION_HITS}（run/prompt.js）与 knowledge-gate 回显（run/complete.js）经 decisionChangeQualifier 渲染「变更 <名>」/「变更未记录」——同号条目（D-001@v1 ×296）展示面即可区分 |
+- 2026-10-14-timeline-ticktime-anchor-scope | 归档时间线烤制透传：bakeArchiveTimeline 读 destDir 侧车 task-ticks.jsonl（parseTickLog）+ resolveCommitAnchors 带 changeName——精确勾选时刻与锚收敛随归档烤制面进 timeline.md |
+- 2026-10-15-decision-anchor-backfill | 效果评估实证（用户问「新变更图谱为何不关联代码」）：决策↔代码的图谱边唯一来源是条目「锚点：」字段，…
+- 2026-10-15-lint-triage-path-unify | lint 归属降档共享 helper——接通 noAI 质量扫描路径，消同一失败两路径行为分叉
 - 2026-10-15-pitfall-batch-clearance | 消费仓 multi-agent-platform 变更 2026-10-14-admin-server-status 全
+- 2026-10-15-plan-review-focus | 计划盲区清单与比例自检——对照 Superpowers writing-plans 的 Review…
+- 2026-10-15-session-forensics | 会话取证命令 sillyspec diagnose——对照 Superpowers diagnosi…
 - 2026-10-15-title-label-skip | 标题/摘要提取对段头行免疫：标签行跳过取次行+复合词白名单+模块索引摘要同源+模板首行改概括句+存量…
 - 2026-10-15-ui-proto-form-config | 四例原型形态偏档（fire-equipment/deploy-release-notes/knowl…
-- 2026-10-15-lint-triage-path-unify | lint 归属降档共享 helper——接通 noAI 质量扫描路径，消同一失败两路径行为分叉
-- 2026-10-15-plan-review-focus | 计划盲区清单与比例自检——对照 Superpowers writing-plans 的 Review…
-- 2026-10-15-decision-anchor-backfill | 效果评估实证（用户问「新变更图谱为何不关联代码」）：决策↔代码的图谱边唯一来源是条目「锚点：」字段，…
-- 2026-10-15-session-forensics | 会话取证命令 sillyspec diagnose——对照 Superpowers diagnosi…
-- 2026-10-16-step-guide-dyn-completeness | 复入附录漏收面根治——凡裸 split/join 注入点收编进 dynSegments，评审六值缺失…
 - 2026-10-16-ci-linux-residual-fix | CI test job linux 余项清偿：backlog-batch-a mock consta…
 - 2026-10-16-fix-downstream-tool-defects | 修复 2026-10-16 下游跑流程实证的三条工具缺陷（spec 树删除被拉取复活、verify …
 - 2026-10-16-short-change-title | 变更标题提炼为 30 字内自然断点短句
+- 2026-10-16-step-guide-dyn-completeness | 复入附录漏收面根治——凡裸 split/join 注入点收编进 dynSegments，评审六值缺失…
 - 2026-10-16-title-range-gate | 变更标题强制 10 到 30 字命名
 - 2026-10-17-archive-terminal-sync-strict | 归档终态同步强校验——文件树半态显性化
 - 2026-10-17-strict-sync-signal-shape | 终态强校验默认路径 signal 形状修复——套娃对象回归钉
@@ -72,68 +68,68 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-10-20-proto-provenance-hardline | dsh 会话 sess_a6c2804d 实证（用户裁决：平台仓不应单独做事，一切由工具引导驾驭）：…
 - 2026-10-21-brainstorm-proto-worktree | 头脑风暴原型期早进工作树协议
 - 2026-10-21-cli-manifest-since-cache | CLI 清单增量游标消费
-- 2026-10-21-p0-p1-hardening | P0/P1 硬化：评审回收链与门禁接缝修复
-- 2026-10-21-verify-reuse-large-repo | verify 实测复用大仓全链失效根治
 - 2026-10-21-deps-batch-runner-flags | deps 批保留运行器尾随 flag（并行恢复）
-- 2026-10-21-protocol-tax | 砍协议税：心跳往返合并＋输出增量＋计时观测
-- 2026-10-21-known-failures-unescape | known_failures 三读侧 YAML 反转义对称
-- 2026-10-23-turbo-docs-auto | turbo docs-auto 常设授权档
-- 2026-10-23-push-squash | 推送前按变更压扁本地未推送提交
 - 2026-10-21-knowledge-tier-denoise | 知识库分级治理：注入去噪、缓存止血与存量清偿
+- 2026-10-21-known-failures-unescape | known_failures 三读侧 YAML 反转义对称
+- 2026-10-21-p0-p1-hardening | P0/P1 硬化：评审回收链与门禁接缝修复
+- 2026-10-21-protocol-tax | 砍协议税：心跳往返合并＋输出增量＋计时观测
+- 2026-10-21-verify-reuse-large-repo | verify 实测复用大仓全链失效根治
 - 2026-10-23-flow-done-shared-repo-multi-session-frictions | flow done 归档提交未落库守卫与回归锚
+- 2026-10-23-push-squash | 推送前按变更压扁本地未推送提交
+- 2026-10-23-turbo-docs-auto | turbo docs-auto 常设授权档
 - 2026-10-28-knowledge-hits-cli-push | CLI 直报主通道收尾（用户拍板：本地必写+有平台配置即增量直报）：appendKnowledgeH…
 - 2026-10-28-stages-cycle-root-fix | 断 stages 循环引用：run/shared 惰性取注册表
-- 2026-10-29-open-metrics-gate | 收口开放指标门与假测试评审判据
 - 2026-10-29-metrics-routes | 指标门路由形态：路径集合多语言路由
-- 2026-11-02-knowledge-rank-denoise | 知识检索排序与降噪：四类缺陷转绿
-- 2026-11-02-knowledge-fusion | 检索融合与消费面 scope 键统一
-- 2026-11-02-knowledge-engine-tail | 检索引擎遗留收尾：向量融合与图卫生
-- 2026-11-02-quicklog-inject-retire | quicklog 检索注入面下线
+- 2026-10-29-open-metrics-gate | 收口开放指标门与假测试评审判据
 - 2026-11-02-constraint-mechanize | 约束力机制化：规约 00 反例与事故转写字段
-- 2026-11-09-terminal-sync-background | 终态同步后台化三态marker补报免卡前台
+- 2026-11-02-knowledge-engine-tail | 检索引擎遗留收尾：向量融合与图卫生
+- 2026-11-02-knowledge-fusion | 检索融合与消费面 scope 键统一
+- 2026-11-02-knowledge-rank-denoise | 知识检索排序与降噪：四类缺陷转绿
+- 2026-11-02-quicklog-inject-retire | quicklog 检索注入面下线
 - 2026-11-09-archive-landing-visibility | 归档落库终态可见性与 doctor 残留检查
+- 2026-11-09-terminal-sync-background | 终态同步后台化三态marker补报免卡前台
 - 2026-11-12-freeze-decision-recall | 2026-11-12-freeze-decision-recall
 - 2026-11-14-wait-ask-tool-and-selfcheck-output | 等待点询问工具化与方案自检入产物
-- 2026-11-15-change-key-visibility | 变更创建时向用户展示完整 key 与名称
 - 2026-11-15-auxiliary-scan-no-stick | 辅助阶段 scan/explore 豁免变更吸附路由
+- 2026-11-15-change-key-visibility | 变更创建时向用户展示完整 key 与名称
 - 2026-11-19-pitfall-trio-closeout | flow done 三坑修复倒推收编：归档自愈与冻结披露
-- 2026-11-21-verify-gate-scope-speed | 2026-11-21-verify-gate-scope-speed
 - 2026-11-21-shadow-dispatch-form-respect | 免评审形态收口不再自动派影子审查
-- 2026-11-22-recommend-anchor-recorrect | 提问推荐带依据锚与中途纠正协议
+- 2026-11-21-verify-gate-scope-speed | 2026-11-21-verify-gate-scope-speed
 - 2026-11-22-include-param-primitives | prompt include 参数化与首批纪律原语抽取
+- 2026-11-22-recommend-anchor-recorrect | 提问推荐带依据锚与中途纠正协议
 - 2026-11-23-worktree-fallback-consent | 主仓 worktree 降级改显式同意
-- 2026-11-26-verify-skip-switch | 验证阶段加跳过开关先止血
 - 2026-11-26-flow-help-flag-shortcircuit | flow 帮助旗标短路不再误立项
-- 2026-11-27-cli-roundtrip-merge | 2026-11-27-cli-roundtrip-merge
+- 2026-11-26-verify-skip-switch | 验证阶段加跳过开关先止血
 - 2026-11-27-changes-dir-platform-default | 2026-11-27-changes-dir-platform-default
+- 2026-11-27-cli-roundtrip-merge | 2026-11-27-cli-roundtrip-merge
 - 2026-11-28-spec-sync-push-adaptive-timeout | 文件树推送超时改为按块自适应并在失败时二分降级
 - 2026-11-29-verify-retire-residual-sweep | verify 退役残留清扫：逻辑与说明同步四阶段
-- 2026-11-30-runtime-cleanup-blacklist | 运行时残留清理改黑名单语义
-- 2026-11-30-test-ledger-content-ttl | 测试账本改内容指纹并加时效
-- 2026-11-30-prompt-substitute-literal | 提示词注入替换改字面量
-- 2026-11-30-auto-done-stage-completed-guard | run auto 收口尊重阶段未完成
-- 2026-11-30-platform-pointer-atomic-write | 平台指针三写改原子写
-- 2026-11-30-complete-write-cas | 长门写回加版本 CAS 防覆盖
-- 2026-11-30-bgsync-lock-and-watcher-cache | 后台同步锁加固与观测缓存
-- 2026-11-30-sync-tails-background | 命令入口同步尾巴转后台
-- 2026-11-30-code-face-reverse | 代码面判定改反向口径
-- 2026-11-30-runtime-root-passthrough | runtime root 透传补齐
-- 2026-11-30-cli-rejection-matrix | CLI 拒绝矩阵与用法错退出码
-- 2026-11-30-knowledge-write-atomic | 知识库写入原子化加锁与条目级幂等
-- 2026-11-30-dead-code-sweep | 死码治理切片清理与残留接线移除
-- 2026-11-30-scan-codegraph-chunk | codegraph 受影响测试参数分块
-- 2026-11-30-facade-hint-cache | facade 探测四重循环集合化
-- 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码
-- 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档
 - 2026-11-30-archive-commit-untracked-selfadd | 归档提交命令自包含未跟踪文件 add
-- 2026-11-30-scan-p2-cleanup | 清理 scan 阶段剩余死检查与口径漂移
-- 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦
 - 2026-11-30-archive-docs-add-precise | 归档收尾 docs 暂存改精确清单
 - 2026-11-30-archive-impact-table-warning | 归档 module-impact 表缺失告警
+- 2026-11-30-auto-done-stage-completed-guard | run auto 收口尊重阶段未完成
+- 2026-11-30-bgsync-lock-and-watcher-cache | 后台同步锁加固与观测缓存
+- 2026-11-30-cli-rejection-matrix | CLI 拒绝矩阵与用法错退出码
+- 2026-11-30-code-face-reverse | 代码面判定改反向口径
+- 2026-11-30-complete-write-cas | 长门写回加版本 CAS 防覆盖
+- 2026-11-30-dead-code-sweep | 死码治理切片清理与残留接线移除
+- 2026-11-30-facade-hint-cache | facade 探测四重循环集合化
 - 2026-11-30-failsoft-undef-fixes | 修复审计实测确认的6处代码缺陷；全仓 ESLint 机械扫描+主控逐条读码核验发现：run auto…
-- 2026-12-01-knowledge-backflow-guard | 查堵知识库跨仓污染回潮通道；2026-12-01-knowledge-decontam 已清 .si…
-- 2026-12-01-flow-done-archive-landing-semantics | 修正 flow done 归档未落库的假成功输出
+- 2026-11-30-knowledge-write-atomic | 知识库写入原子化加锁与条目级幂等
+- 2026-11-30-platform-pointer-atomic-write | 平台指针三写改原子写
+- 2026-11-30-prompt-substitute-literal | 提示词注入替换改字面量
+- 2026-11-30-runtime-cleanup-blacklist | 运行时残留清理改黑名单语义
+- 2026-11-30-runtime-root-passthrough | runtime root 透传补齐
+- 2026-11-30-scan-codegraph-chunk | codegraph 受影响测试参数分块
+- 2026-11-30-scan-p2-cleanup | 清理 scan 阶段剩余死检查与口径漂移
+- 2026-11-30-scan-perproject-expand-retire | 删除 scan 阶段步骤展开死代码
+- 2026-11-30-scan-postcheck-hardening | 收紧 scan postcheck 并同步文档
+- 2026-11-30-scan-toolchain-fixes | 修复 scan 工具链三处摩擦
+- 2026-11-30-sync-tails-background | 命令入口同步尾巴转后台
+- 2026-11-30-test-ledger-content-ttl | 测试账本改内容指纹并加时效
 - 2026-12-01-archive-epilogue-doctracking | 归档收尾提示按 doc_tracking 实态分支输出；动机：platform 模式（缺省）下 ar…
+- 2026-12-01-flow-done-archive-landing-semantics | 修正 flow done 归档未落库的假成功输出
+- 2026-12-01-knowledge-backflow-guard | 查堵知识库跨仓污染回潮通道；2026-12-01-knowledge-decontam 已清 .si…
 - 2026-12-02-knowledge-graph-cache-no-ttl | 知识图谱缓存去 TTL 并归档后预构建；动机与背景：knowledge-graph.js 的 GRA…
 - 2026-12-03-closeout-guidance-polish | 收口与勾选输出面四处指引防错收敛；动机：dogfood 实证四处磨手——蒸馏面落库指引 pathsp…
 - 2026-12-14-runtime-capability-facts | 2026-12-14-runtime-capability-facts
@@ -142,34 +138,38 @@ ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnAp
 - 2026-12-19-test-guidance-slimming | 测试引导减负与验证口径统一；动机：用户独立审计证实过度测试——近14天两仓新增测试占新增代码54%、…
 - 2026-12-20-shadow-review-origin-anchor | 影子审查派发接入会话页展示锚点并对齐披露行格式
 - 2026-12-21-shadow-dispatch-disclosure-banner | 影子审查披露行改强制转述横幅
-- 2026-12-24-deps-gate-hash-unlink | 修复依赖哈希行尾差异与门控重供给洗主仓；worktree 依赖清单哈希按原始字节计算，Windows…
 - 2026-12-24-deps-gate-hardening | worktree 依赖门控加固与失败可诊断
+- 2026-12-24-deps-gate-hash-unlink | 修复依赖哈希行尾差异与门控重供给洗主仓；worktree 依赖清单哈希按原始字节计算，Windows…
 - 2026-12-25-thin-managed-skip-apply | 轻量受管子包他路集成收口死路修复
 - 2026-12-25-thin-skip-apply-pre-cancelled | 已取消轮次的 skip-apply 留痕归档
+- 2026-12-28-mm-t2-progress-cas | completeStep 写回 CAS 锚改 changes.revision：入口 readWithRevision 取 _writeRevision、_persist 走 _writeOptimistic 条件写（冲突 exit 1 带 expectedRevision/currentRevision）、删除门前盲刷 _writeTsAnchor；同命令内散落写（updateChangeMeta/unregisterChange/_touchLocalModified）经 ProgressManager 自写镜像 getOwnRevision 续锚（外部进程写不动镜像）。gates.js rollbackCompletionAndReturn 经可选第 11 参 onPersist（arguments[10] 取，保留 10 参签名守卫断言）走同一 CAS 锚并回传新 revision；runStageCompletionGates/runBoundaryStageGate/runMasterExecuteCompletion 透传 onPersist（未注入退回 pm._write，兼容 fakePm 测试桩）。
+- 2026-12-28-mm-t3-worktree-evidence | (见该变更 quicklog/归档)
+- 2026-12-28-mm-t4-sync-client | 2026-12-28-mm-t4-sync-client
+- 2026-12-29-minimum-sufficient-routing | run/prompt four-piece-rules 扩 decisions.md frontmatter routing 块存在性提示；run/complete 裁决回答证据门接线（D-024@v2）；run/next micro 漂移指引 flow start 重锚
+- 2026-12-30-cli-tick-hint-and-review-prompt-slim | 收口提示瘦身与评审契约补全：跟踪感知提示、任务书裁剪、状态机契约；动机与背景：P1-2 要求 CLI…
+- 2026-12-30-closeout-evidence-head-drift-immunity | 收口证据免疫并行漂移并归属显式验证失败；共享主仓多会话并行时，micro 收口的证据复核/五条件复用…
+- 2026-12-30-closeout-verify-cost | 收口验证成本治理：快照缓存+lint先行+对照缓存
 - 2026-12-30-closure-no-rework-on-declaration-drift | 收口漂移免重跑：只读有效性、声明对账与派单幂等；动机与背景：收口链（flow status/next…
-- 2026-12-30-verify-failure-diagnosis | 验证失败诊断：结构化失败证据与精准恢复
 - 2026-12-30-flow-snapshot-dedup | 收口流程 Git 读快照共享与重复调用去重；flow done 主路径上归属解析、预检与补丁冻结对同…
 - 2026-12-30-init-and-spec-experience-p1-3 | 立项与规格文档体验优化
+- 2026-12-30-master-status-consistency | next/handoff 三面同源：childStageLabel 按 phase、摘要按 PHASE_BUCKETS 分桶、childActionCommand=childPhaseAction 单源、dir_missing 豁免与 master start-child 协调推荐；prompt.js 注入 {REVIEW_HOST_GUIDANCE}
+- 2026-12-30-review-on-demand-simplification | 独立评审按需化：默认不强制，仅显式要求才评审；动机：平台开关已默认关闭但 SillySpec 自身仍…
+- 2026-12-30-verify-failure-diagnosis | 验证失败诊断：结构化失败证据与精准恢复
+- 2026-12-30-verify-freeze-dirty-hunk-own | freeze-dirty 显式声明下工作区 ambiguous hunk 按 own 叠加；P0-9…
 - 2026-12-30-verify-input-isolation-attribution | 验证输入隔离与失败归属治理——以可信基线+本变更实际交付构造独立验证输入并输出结构化失败归属
 - 2026-12-30-verify-input-own-dep-closure | 验证输入隔离补齐 own 文件本地依赖闭包与缺失 fail-safe
 - 2026-12-30-verify-input-own-final-state | 验证输入隔离 own 提交改为最终态重建，解除交错提交 apply 冲突
-- 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v…
 - 2026-12-30-verify-input-ts-js-specifier | verify-input 依赖闭包支持 TS .js specifier 映射；平台仓 daemon…
-- 2026-12-30-cli-tick-hint-and-review-prompt-slim | 收口提示瘦身与评审契约补全：跟踪感知提示、任务书裁剪、状态机契约；动机与背景：P1-2 要求 CLI…
-- 2026-12-30-master-status-consistency | next/handoff 三面同源：childStageLabel 按 phase、摘要按 PHASE_BUCKETS 分桶、childActionCommand=childPhaseAction 单源、dir_missing 豁免与 master start-child 协调推荐；prompt.js 注入 {REVIEW_HOST_GUIDANCE}
-- 2026-12-30-verify-snapshot-semantics-v2 | 验证快照语义统一为HEAD最终态主干并隔离他侧新增半成品；并行提交下 own 文件无需手工刷新即可自…
+- 2026-12-30-verify-plan-dedup-and-reuse | 收口验证同轮去重与跨轮证据复用治理；flow done 收口期存在可证明等价的重复验证：显式 --v…
 - 2026-12-30-verify-snapshot-face-sync | 隔离快照文件面与选测同源——排除他侧未提交脏文件；P2 收口实测中并行会话未跟踪测试文件被混入本变更…
-- 2026-12-30-verify-freeze-dirty-hunk-own | freeze-dirty 显式声明下工作区 ambiguous hunk 按 own 叠加；P0-9…
-- 2026-12-30-closeout-verify-cost | 收口验证成本治理：快照缓存+lint先行+对照缓存
-- 2026-12-30-closeout-evidence-head-drift-immunity | 收口证据免疫并行漂移并归属显式验证失败；共享主仓多会话并行时，micro 收口的证据复核/五条件复用…
-- 2026-12-30-review-on-demand-simplification | 独立评审按需化：默认不强制，仅显式要求才评审；动机：平台开关已默认关闭但 SillySpec 自身仍…
+- 2026-12-30-verify-snapshot-semantics-v2 | 验证快照语义统一为HEAD最终态主干并隔离他侧新增半成品；并行提交下 own 文件无需手工刷新即可自…
 - 2026-12-31-accept-dirty-gap-verify-isolation | 签收 dirty 缺口时验证输入隔离误判阻断修复；--accept-dirty-gap 的签收发生在…
+- 2026-12-31-flow-done-perf | flow done 收口性能：归属快照复用与验证快照短路
 - 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming
 - 2026-12-31-verify-own-test-attribution-guard | 验证归属：本变更验收测试失败禁止判存量放行；基线-only 对照排除 own 面文件，test 签名…
-- 2026-12-29-minimum-sufficient-routing | run/prompt four-piece-rules 扩 decisions.md frontmatter routing 块存在性提示；run/complete 裁决回答证据门接线（D-024@v2）；run/next micro 漂移指引 flow start 重锚
-- 2026-12-31-flow-done-perf | flow done 收口性能：归属快照复用与验证快照短路
 - 2027-01-01-archive-taskreview-legacy | 清理归档完成度遗留任务评审草稿复核回路
-- 2026-12-28-mm-t2-progress-cas | completeStep 写回 CAS 锚改 changes.revision：入口 readWithRevision 取 _writeRevision、_persist 走 _writeOptimistic 条件写（冲突 exit 1 带 expectedRevision/currentRevision）、删除门前盲刷 _writeTsAnchor；同命令内散落写（updateChangeMeta/unregisterChange/_touchLocalModified）经 ProgressManager 自写镜像 getOwnRevision 续锚（外部进程写不动镜像）。gates.js rollbackCompletionAndReturn 经可选第 11 参 onPersist（arguments[10] 取，保留 10 参签名守卫断言）走同一 CAS 锚并回传新 revision；runStageCompletionGates/runBoundaryStageGate/runMasterExecuteCompletion 透传 onPersist（未注入退回 pm._write，兼容 fakePm 测试桩）。
-- 2026-12-28-mm-t3-worktree-evidence | (见该变更 quicklog/归档)
 - 2027-01-01-master-child-delivered-gaps | MASTER 子包交付判定缺口修复：修 archive-manifest 锚比对误判与跨仓子包归档 …
-- 2026-12-28-mm-t4-sync-client | 2026-12-28-mm-t4-sync-client
+ql-20260911-030-bad4 | checkApproval 意外异常改 {status:unknown} 走 warnApprovalUnknown 留痕（不再折叠 null 静默放行）；平台模式有意跳过 null 不变；loadSyncMod 测试缝
+- ql-20260920-001 | quick-audit codeFiles 分类器 monorepo 子包修复（multi-agent-platform 回带收口实证：6 个 sillyhub-daemon/src/**+frontend/src/** 文件被「纯 doc/配置」误判 SKIP）——双通道：路径段全等（任意层 src/test/tests/__tests__，长名不误蹭）+ 代码扩展名兜底（ts/tsx/py 等 20+ 后缀覆盖 backend/app/**.py）；方向宁可多跑不可漏跑；test/quick-test-gate.test.mjs 28/28（+3b 子包用例+防误蹭）
+- ql-20260920-002 | 同批 runtime 侧：detectVerifyBatchFinish 挂 verify --done 收尾路径（镜像 execute 批量模式）+gate-snapshot overlay 三方取新
+- ql-20260920-003 | 所有权写路径断言（2026-09-20 双写碰撞实证：两会话并行驱动同一change，owner他人活跃中另一会话三条--done直通落库步骤槽混写）——run/command.js 写flag（--done/--reset/--reopen/--skip/--answer/--confirm/--files）时 assertChangeOwnership：self放行/takeover-stale放行并自动接管/blocked-active-owner拒绝（结构化错误+--takeover逃生阀+协调指引）；读路径不拦；quick身份=changeName恒self零影响；fail-open同claim；测试9/9（CLI子进程端到端五态+hermetic HOME隔离套件污染+import.meta.url定位BIN治套件cwd差异）
