@@ -1,0 +1,19 @@
+{
+  "version": "v1",
+  "algorithm": "sha256",
+  "files": [
+    {
+      "path": "same-key-diff-summary.json",
+      "sha256": "ef5b36ab226154acfbe6a2f8a713923b455886634e1107465ad286102d3ebdd4"
+    },
+    {
+      "path": "same-name-diff-source.json",
+      "sha256": "40a2bbbb0a031939ac159716ff492d1072580fac6a45296c9c4d5b14e6698486"
+    },
+    {
+      "path": "unknown-field-roundtrip.json",
+      "sha256": "1ab7d091b23d6f9eab7074646e63df95d50dbe14f5dfcf392f823c2fc45e2165"
+    }
+  ],
+  "aggregate": "f191d3c23d95d62323a68c1212e7aa4753ea5062f982b5e0fe9216256a40c0b1"
+}

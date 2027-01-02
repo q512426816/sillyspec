@@ -2090,3 +2090,53 @@ supersedes：D-005@v1
 理由：我的判断：扩 `sillyspec knowledge contract-sample` kinds：evidence（取真实已归档变更 flow-state verify_plan 真实项 + change-patch 锚）与 diff-delete/diff-rename/diff-retry/diff-unknown-field（对真实归档变更目录真实文件运行 computeSpecOps 的真实输出；未知字段样本在真实 op 上附加确定性未知扩展字段并断言已知字段投影不变）；新增纯函数入 src/knowledge-contract-sample.js（零 fs，既有两 kind 不动），路由/帮助改 src/stages/knowledge.js:942 一带（既有 kinds 行为不变），同步 docs/sillyspec/file-lifecycle.md:486 命令描述；不改运行时路径。
 故障面：扩展 contract-sample kinds 若改变既有两 kind 输出字段集或路由分发，会波及 T5 契约样本断言与下游消费方；新增纯函数若引入 fs 依赖会破坏零 fs 约定与单测可测性。
 退役判据：契约 v1 不再新增样本种类、或 contract-sample 子命令整体并入统一契约校验器时，本扩展可收编重构。
+
+## D-core-engine-1utkv7nf@v1 模块同键异摘要 / 同名不同源裁决口径——报冲突阻断（取代旧 T5 ours 优先）
+状态：implemented
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-001@v1
+锚点：src/merge-driver.js:292
+最近确认：9a13947d
+理由：用户选定「报冲突阻断」：双方均偏离 base 且彼此不同（同键异 payload / 异摘要）→ 输出行级冲突标记并记 conflict（exit 1），保留 base/双方原文交人工解；一方等于 base 仍取另一方；单侧删除语义沿用既有（base 有 / 对侧未动 → 取删除）。
+故障面：同键分歧从静默择一侧变为 merge 冲突需人工解，增加合并摩擦；以「一方==base 仍自动取」与冲突标记定界最小化误报
+退役判据：若后续引入独立机器记录/自动裁决且能证明不丢差异，再评估放宽
+
+## D-core-engine-5miws78e@v1 共享样本 v1 扩展不修改已冻结 v1-locked 清单
+状态：implemented
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-003@v1
+锚点：src/knowledge-contract-sample.js:204
+最近确认：9a13947d
+理由：我的判断：不改 docs/sillyspec/contracts/samples/v1-locked/ 的已冻结 7 样本与 SHA256SUMS.json（T1 冻结摘要 / 回执已签），补缺样本另落独立样本组目录（自带 SHA256SUMS.json + 由 CLI 真实输出固化），P3 消费同组样本并比对摘要；具体目录名在 design 定。
+故障面：若直接将补缺样本塞入 v1-locked 目录致 T1 冻结清单漂移；以独立目录 + 自有清单规避
+退役判据：若未来契约升版本（v1.1）统一重算清单并双侧重新冻结核对时，本安排随版本合并而退役
+
+## D-core-engine-542zsamu@v1 实现路径选方案 A——既有入口点状扩展 + 测试为证据（不新增 CLI 命令与 CI 步）
+状态：implemented
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-004@v1
+锚点：src/merge-driver.js:292
+最近确认：9a13947d
+理由：用户选定方案 A：在既有入口做点状扩展、验证证据全部落为可复跑 node:test（真实 git 仓库/CLI 子进程/共享样本）：① src/merge-driver.js 行类（index/changelog）同键三侧分歧→行级冲突标记 + conflict + exit 1，既有 ours 优先测试反转；② src/knowledge-contract-sample.js + src/stages/knowledge.js 的 contract-sample 扩 kinds（unknown-field-roundtrip / same-name-diff-source / same-key-diff-summary），真实输出固化到独立样本组（自带 SHA256SUMS），不改 v1-locked；③ 新增测试覆盖共享样本喂工具侧消费者（迁域/停用/图谱边/绑定/旧端往返/导出）、真实 git merge 驱动命中与 check-attr 验证、无驱动环境 `knowledge validate` 兜底、两机 100+100 合成合并 200 可追溯且重跑不增量、干净环境（空缓存+禁用退役组件）重建两遍输出一致；不新增 CLI 命令、不新增 CI 步（test job 自动跑，docs-gate 已有 knowledge validate）。
+故障面：真实 git 子进程测试在 Windows/CI 不稳（复核机 e2e/install 曾 fail）；以跨平台参数（windowsHide、tmpdir、无 shell）与显式断言兜底
+退役判据：若后续需要统一审计入口（P4 联验要求单命令证据）再评估升格方案 B
+
+## D-core-engine-648a6wa0@v1 落选——新增 `knowledge gap-verify` 独立审计命令 + CI 步（方案 B）
+状态：rejected
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-005@v1
+锚点：未记录
+最近确认：9a13947d
+理由：落选方案 B：新增 `sillyspec knowledge gap-verify` 子命令（新叶子模块 + stages/knowledge 路由 + CI 新步）把四问打包为单条可复跑审计命令并输出 JSON 摘要。
+否决理由：新增 CLI 面带动 help/命令卡/技能/文档/模块卡同步税，维护面大；命令逻辑与测试双轨易漂移，CI 时长增加——补缺性质不需要新命令
+复潮条件：P4 联验明确提出「必须单命令复跑并消费 JSON 摘要」或需对第三方交付审计证据包时，可重议方案 B
+
+## D-core-engine-0kbqlf6o@v1 落选——补缺校验并入 `knowledge validate` / doctor 诊断（方案 C）
+状态：rejected
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-006@v1
+锚点：src/stages/knowledge.js:327
+最近确认：9a13947d
+理由：落选方案 C：把可运行时化的校验（驱动命中/共享样本自检/重建一致性摘要）折入 `knowledge validate` 新检查项 / doctor 新诊断码，CI 现有 knowledge validate 步自动覆盖。
+否决理由：validate 诊断面膨胀、把场景验证与常规校验耦合且拖慢常驻路径、改变既有退出码契约面；100+100 重场景不适合每次 validate 常驻
+复潮条件：若需在生产/CI 对真实仓库常态巡检驱动占位与共享样本漂移（而非一次性补缺验收），可重议方案 C

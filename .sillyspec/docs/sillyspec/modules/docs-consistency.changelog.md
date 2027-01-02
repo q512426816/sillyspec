@@ -58,3 +58,4 @@ updated_at: 2026-08-24T00:40:00+08:00
 | 2026-12-30 | 2026-12-30-cli-tick-hint-and-review-prompt-slim | 收口提示瘦身与评审契约补全：跟踪感知提示、任务书裁剪、状态机契约；动机与背景：P1-2 要求 CLI… |
 | 2026-12-31 | 2026-12-31-test-strategy-slimming | 2026-12-31-test-strategy-slimming |
 | 2026-12-31 | 2026-12-31-test-policy-consistency-fixes | 测试策略渲染一致性与共享验证追踪修复 |
+| 2027-01-02 | 2026-12-28-mm-t5-knowledge-gap | 共享样本 knowledge-dual-read 样本组固化（3 样本 + SHA256SUMS + README）与 file-lifecycle 知识库多机协作同步（行类冲突口径 / 新 kinds） |

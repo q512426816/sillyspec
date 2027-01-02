@@ -3,6 +3,7 @@
  * 1. 两分支各追加不同条目 → git merge 零冲突、并集完整（decision + fr 两 kind 经 sillyspec-knowledge driver）
  * 2. 两分支新引入同全局号不同变更 → git merge exit 1、文件写入闭合条目级标记
  * 3. 非空不可解析文件 → driver 走 git merge-file 兜底（两侧内容都保留，不被当空文件并集）
+ * 4. 行类（index / changelog）同键分歧 → git merge exit≠0 + 行级冲突标记在盘；干净并集仍 exit 0（2026-12-28-mm-t5-knowledge-gap task-02 / D-001@v1）
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -96,4 +97,84 @@ test('E2E 解析失败兜底：非空不可解析文件 → git merge-file 文�
   assert.ok(out.includes('shared line A') && out.includes('shared line B'), '两侧内容均保留（不过空并集/不丢修改）')
   assert.ok(out.includes('<<<<<<<'), 'git merge-file 默认冲突标记在场')
   spawnSync('git', ['merge', '--abort'], { cwd: repo, encoding: 'utf8' })
+})
+
+// ── 行类（index / changelog）冲突态 E2E（2026-12-28-mm-t5-knowledge-gap task-02 / FR-01 / D-001@v1）──
+
+const INDEX_BASE = '# Knowledge Index\n\n## Decisions\n- core|决策 → [decisions/core.md](decisions/core.md)\n'
+const CHANGELOG_BASE = '---\nauthor: t\n---\n# core-engine 变更索引（changelog sidecar）\n\n| 日期 | 变更名 | 摘要 |\n|---|---|---|\n| 2026-12-01 | 2026-12-01-aaa | 甲 |\n'
+
+test('E2E 行类 index：路由行同 key 三侧分歧 → git merge exit≠0、三行闭合标记在盘、双方原文保留', () => {
+  const repo = setupRepo('mde-index-')
+  write(repo, '.sillyspec/knowledge/INDEX.md', INDEX_BASE)
+  git(repo, ['add', '.sillyspec/knowledge/INDEX.md']); git(repo, ['commit', '-q', '-m', 'index base'])
+  const mainBranch = HEAD(repo)
+  const A = INDEX_BASE.replace('core.md)', 'core.md#anchor-a)')
+  const B = INDEX_BASE.replace('core.md)', 'core.md#anchor-b)')
+  git(repo, ['checkout', '-q', '-b', 'feat-a'])
+  write(repo, '.sillyspec/knowledge/INDEX.md', A); git(repo, ['commit', '-q', '-am', 'a'])
+  git(repo, ['checkout', '-q', '-b', 'feat-b', mainBranch])
+  write(repo, '.sillyspec/knowledge/INDEX.md', B); git(repo, ['commit', '-q', '-am', 'b'])
+  git(repo, ['checkout', '-q', 'feat-a'])
+  const m = spawnSync('git', ['merge', '--no-edit', 'feat-b'], { cwd: repo, encoding: 'utf8' })
+  assert.notEqual(m.status, 0, '行类三侧分歧 → git merge 非零退出')
+  const out = readFileSync(join(repo, '.sillyspec/knowledge/INDEX.md'), 'utf8')
+  const L = out.split(/\r?\n/)
+  const lo = L.indexOf('<<<<<<< ours'), eq = L.indexOf('======='), gt = L.indexOf('>>>>>>> theirs')
+  assert.ok(lo >= 0 && eq > lo && gt > eq, '行级冲突三行标记闭合')
+  assert.ok(L.slice(lo + 1, eq).some((l) => l.includes('core.md#anchor-a')), 'ours 原文保留')
+  assert.ok(L.slice(eq + 1, gt).some((l) => l.includes('core.md#anchor-b')), 'theirs 原文保留')
+  spawnSync('git', ['merge', '--abort'], { cwd: repo, encoding: 'utf8' })
+})
+
+test('E2E 行类 changelog：同变更名异摘要 → git merge exit≠0、冲突块在盘且保持（日期，变更名）排序位置', () => {
+  const repo = setupRepo('mde-changelog-')
+  const rel = '.sillyspec/docs/sillyspec/modules/core-engine.changelog.md'
+  write(repo, rel, CHANGELOG_BASE)
+  git(repo, ['add', rel]); git(repo, ['commit', '-q', '-m', 'changelog base'])
+  const mainBranch = HEAD(repo)
+  const A = CHANGELOG_BASE + '| 2026-12-10 | 2026-12-10-bbb | 乙 |\n| 2026-12-18 | 2026-12-18-ccc | 丙 |\n'
+  const B = CHANGELOG_BASE + '| 2026-12-18 | 2026-12-18-ccc | 丁 |\n'
+  git(repo, ['checkout', '-q', '-b', 'feat-a'])
+  write(repo, rel, A); git(repo, ['commit', '-q', '-am', 'a'])
+  git(repo, ['checkout', '-q', '-b', 'feat-b', mainBranch])
+  write(repo, rel, B); git(repo, ['commit', '-q', '-am', 'b'])
+  git(repo, ['checkout', '-q', 'feat-a'])
+  const m = spawnSync('git', ['merge', '--no-edit', 'feat-b'], { cwd: repo, encoding: 'utf8' })
+  assert.notEqual(m.status, 0, '同变更名异摘要 → git merge 非零退出')
+  const out = readFileSync(join(repo, rel), 'utf8')
+  const L = out.split(/\r?\n/)
+  const lo = L.indexOf('<<<<<<< ours'), eq = L.indexOf('======='), gt = L.indexOf('>>>>>>> theirs')
+  assert.ok(lo >= 0 && eq === lo + 2 && gt === eq + 2, '冲突块三行闭合且块内相邻')
+  assert.ok(L[lo + 1].includes('2026-12-18-ccc') && L[lo + 1].includes('丙'), 'ours 摘要保留在块上侧')
+  assert.ok(L[lo + 3].includes('2026-12-18-ccc') && L[lo + 3].includes('丁'), 'theirs 摘要保留在块下侧')
+  assert.ok(L.findIndex((l) => l.includes('2026-12-10-bbb')) < lo, '冲突块按（日期，变更名）排在 2026-12-10-bbb 之后')
+  assert.ok(L.findIndex((l) => l.includes('2026-12-01-aaa')) < lo, '更早变更仍在前')
+  spawnSync('git', ['merge', '--abort'], { cwd: repo, encoding: 'utf8' })
+})
+
+test('E2E 行类干净并集：index / changelog 两侧不同键新增 → git merge exit 0、并集完整无标记', () => {
+  const repo = setupRepo('mde-line-clean-')
+  const relCl = '.sillyspec/docs/sillyspec/modules/core-engine.changelog.md'
+  write(repo, '.sillyspec/knowledge/INDEX.md', INDEX_BASE)
+  write(repo, relCl, CHANGELOG_BASE)
+  git(repo, ['add', '.sillyspec/knowledge/INDEX.md', relCl]); git(repo, ['commit', '-q', '-m', 'line base'])
+  const mainBranch = HEAD(repo)
+  git(repo, ['checkout', '-q', '-b', 'feat-a'])
+  write(repo, '.sillyspec/knowledge/INDEX.md', INDEX_BASE + '- kw-a|甲 → [decisions/a.md](decisions/a.md)\n')
+  write(repo, relCl, CHANGELOG_BASE + '| 2026-12-18 | 2026-12-18-aaa | 甲 |\n')
+  git(repo, ['commit', '-q', '-am', 'a'])
+  git(repo, ['checkout', '-q', '-b', 'feat-b', mainBranch])
+  write(repo, '.sillyspec/knowledge/INDEX.md', INDEX_BASE + '- kw-b|乙 → [decisions/b.md](decisions/b.md)\n')
+  write(repo, relCl, CHANGELOG_BASE + '| 2026-12-10 | 2026-12-10-bbb | 乙 |\n')
+  git(repo, ['commit', '-q', '-am', 'b'])
+  git(repo, ['checkout', '-q', 'feat-a'])
+  const m = spawnSync('git', ['merge', '--no-edit', 'feat-b'], { cwd: repo, encoding: 'utf8' })
+  assert.equal(m.status, 0, `干净并集应 exit 0（stdout=${m.stdout} stderr=${m.stderr}）`)
+  const idx = readFileSync(join(repo, '.sillyspec/knowledge/INDEX.md'), 'utf8')
+  assert.ok(idx.includes('decisions/a.md') && idx.includes('decisions/b.md'), 'index 两侧新增并集完整')
+  assert.ok(!idx.includes('<<<<<<<'), '无冲突标记')
+  const cl = readFileSync(join(repo, relCl), 'utf8')
+  assert.ok(cl.includes('2026-12-18-aaa') && cl.includes('2026-12-10-bbb'), 'changelog 两侧新增并集完整')
+  assert.ok(cl.indexOf('2026-12-10-bbb') < cl.indexOf('2026-12-18-aaa'), 'changelog 输出按日期排序')
 })

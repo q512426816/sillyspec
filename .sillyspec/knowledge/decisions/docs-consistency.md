@@ -410,3 +410,33 @@ supersedes：D-011@v3
 锚点：docs/sillyspec/spec-sync-contract-data-format.md:59
 最近确认：058d98a4c28f9edfa0da26960e1ba3ff76bd8f3a
 理由：我的判断：契约主本维持工具仓 docs/sillyspec/spec-sync-contract-data-format.md（旧总纲 D-010@v1 数据格式域权威在工具仓）；新增样本落 docs/sillyspec/contracts/samples/v1-locked/，既有 v1-draft 样本（knowledge-entry.json / module-index-event.json）原样保留不覆盖（历史层）；平台仓镜像仍为 docs/contracts/spec-sync-contract-data-format.md（P1 产出，不由 T1 单方面修改）。
+
+## D-core-engine-1utkv7nf@v1 模块同键异摘要 / 同名不同源裁决口径——报冲突阻断（取代旧 T5 ours 优先）
+状态：implemented
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-001@v1
+锚点：src/merge-driver.js:292
+最近确认：9a13947d
+理由：用户选定「报冲突阻断」：双方均偏离 base 且彼此不同（同键异 payload / 异摘要）→ 输出行级冲突标记并记 conflict（exit 1），保留 base/双方原文交人工解；一方等于 base 仍取另一方；单侧删除语义沿用既有（base 有 / 对侧未动 → 取删除）。
+故障面：同键分歧从静默择一侧变为 merge 冲突需人工解，增加合并摩擦；以「一方==base 仍自动取」与冲突标记定界最小化误报
+退役判据：若后续引入独立机器记录/自动裁决且能证明不丢差异，再评估放宽
+
+## D-core-engine-5miws78e@v1 共享样本 v1 扩展不修改已冻结 v1-locked 清单
+状态：implemented
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-003@v1
+锚点：src/knowledge-contract-sample.js:204
+最近确认：9a13947d
+理由：我的判断：不改 docs/sillyspec/contracts/samples/v1-locked/ 的已冻结 7 样本与 SHA256SUMS.json（T1 冻结摘要 / 回执已签），补缺样本另落独立样本组目录（自带 SHA256SUMS.json + 由 CLI 真实输出固化），P3 消费同组样本并比对摘要；具体目录名在 design 定。
+故障面：若直接将补缺样本塞入 v1-locked 目录致 T1 冻结清单漂移；以独立目录 + 自有清单规避
+退役判据：若未来契约升版本（v1.1）统一重算清单并双侧重新冻结核对时，本安排随版本合并而退役
+
+## D-core-engine-542zsamu@v1 实现路径选方案 A——既有入口点状扩展 + 测试为证据（不新增 CLI 命令与 CI 步）
+状态：implemented
+变更：2026-12-28-mm-t5-knowledge-gap
+原编号：D-004@v1
+锚点：src/merge-driver.js:292
+最近确认：9a13947d
+理由：用户选定方案 A：在既有入口做点状扩展、验证证据全部落为可复跑 node:test（真实 git 仓库/CLI 子进程/共享样本）：① src/merge-driver.js 行类（index/changelog）同键三侧分歧→行级冲突标记 + conflict + exit 1，既有 ours 优先测试反转；② src/knowledge-contract-sample.js + src/stages/knowledge.js 的 contract-sample 扩 kinds（unknown-field-roundtrip / same-name-diff-source / same-key-diff-summary），真实输出固化到独立样本组（自带 SHA256SUMS），不改 v1-locked；③ 新增测试覆盖共享样本喂工具侧消费者（迁域/停用/图谱边/绑定/旧端往返/导出）、真实 git merge 驱动命中与 check-attr 验证、无驱动环境 `knowledge validate` 兜底、两机 100+100 合成合并 200 可追溯且重跑不增量、干净环境（空缓存+禁用退役组件）重建两遍输出一致；不新增 CLI 命令、不新增 CI 步（test job 自动跑，docs-gate 已有 knowledge validate）。
+故障面：真实 git 子进程测试在 Windows/CI 不稳（复核机 e2e/install 曾 fail）；以跨平台参数（windowsHide、tmpdir、无 shell）与显式断言兜底
+退役判据：若后续需要统一审计入口（P4 联验要求单命令证据）再评估升格方案 B

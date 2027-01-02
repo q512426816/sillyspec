@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { buildKnowledgeEntrySample, buildModuleIndexEventSample, buildEvidenceSample, canonicalSortDiffOps, buildDiffSamplesFromOps, sha256DigestManifest, sha256Hex, UNKNOWN_FIELD_NAME, UNKNOWN_FIELD_VALUE } from '../src/knowledge-contract-sample.js'
+import { buildKnowledgeEntrySample, buildModuleIndexEventSample, buildEvidenceSample, canonicalSortDiffOps, buildDiffSamplesFromOps, sha256DigestManifest, sha256Hex, UNKNOWN_FIELD_NAME, UNKNOWN_FIELD_VALUE, buildUnknownFieldRoundtripSample, buildSameNameDiffSourceSample, buildSameKeyDiffSummarySample } from '../src/knowledge-contract-sample.js'
 import { splitKnowledgeSections } from '../src/decision-distill.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -365,5 +365,114 @@ test('CLI contract-sample：新 kinds 临时夹具真实输出（evidence / diff
   assert.equal(uf.sample[0][UNKNOWN_FIELD_NAME], UNKNOWN_FIELD_VALUE)
   // 未归档变更仍按既有错误码拒绝
   const bad = runCli(spec, ['evidence', '--change', '2026-12-20-not-archived'], root)
+  assert.equal(JSON.parse(bad.stdout).error.code, 'archived_change_missing')
+})
+
+// ── knowledge-dual-read 共享样本组（2026-12-28-mm-t5-knowledge-gap，D-003@v1）──
+
+const DUAL_FILES = ['unknown-field-roundtrip.json', 'same-name-diff-source.json', 'same-key-diff-summary.json']
+const DUAL_DIR = join(ROOT, 'docs', 'sillyspec', 'contracts', 'samples', 'knowledge-dual-read')
+const sectionFromEntry = (e) => [
+  `## ${e.uid} ${e.title}`,
+  `状态：${e.status}`,
+  `变更：${e.change}`,
+  ...(e.origin_id ? [`原编号：${e.origin_id}`] : []),
+  `锚点：${e.anchor || '未记录'}`,
+  `理由：${e.summary}`,
+  '',
+].join('\n')
+
+test('纯函数：buildUnknownFieldRoundtripSample / buildSameNameDiffSourceSample / buildSameKeyDiffSummarySample', () => {
+  const ke = JSON.parse(readFileSync(join(LOCKED_DIR, 'knowledge-entry.json'), 'utf8'))
+  const uf = buildUnknownFieldRoundtripSample({ entrySample: ke })
+  assert.deepEqual(Object.keys(uf), [...KE_FIELDS, UNKNOWN_FIELD_NAME], '字段序 = 原字段序 + 尾部未知字段')
+  assert.equal(uf[UNKNOWN_FIELD_NAME], UNKNOWN_FIELD_VALUE)
+  const { [UNKNOWN_FIELD_NAME]: _x, ...known } = uf
+  assert.deepEqual(known, ke, '已知字段不变')
+  assert.throws(() => buildUnknownFieldRoundtripSample({ entrySample: null }), /entrySample/)
+  const a = { ...ke, uid: 'D-x-1@v1', change: 'c-1', title: '同名' }
+  const b = { ...ke, uid: 'D-x-2@v1', change: 'c-2', title: '同名' }
+  assert.deepEqual(buildSameNameDiffSourceSample({ entries: [a, b] }), [a, b])
+  assert.throws(() => buildSameNameDiffSourceSample({ entries: [a, { ...b, title: '异名' }] }), /同 title/)
+  assert.throws(() => buildSameNameDiffSourceSample({ entries: [a, a] }), /uid 必须不同/)
+  const e1 = buildModuleIndexEventSample({ project: 'p', module: 'm', line: '| 2026-12-15 | 2026-12-15-chg | 摘要甲 |' })
+  const e2 = { ...e1, summary: '摘要乙' }
+  assert.deepEqual(buildSameKeyDiffSummarySample({ events: [e1, e2] }), [e1, e2])
+  assert.throws(() => buildSameKeyDiffSummarySample({ events: [e1, { ...e2, change: '2026-12-16-chg' }] }), /同 \(project, module, change\) 键/)
+  assert.throws(() => buildSameKeyDiffSummarySample({ events: [e1, { ...e1 }] }), /summary 必须不同/)
+})
+
+test('knowledge-dual-read 样本组固化：字段语义 / 清单复算 / v1-locked 冻结未变', () => {
+  for (const f of DUAL_FILES) assert.ok(existsSync(join(DUAL_DIR, f)), `样本在场：${f}`)
+  const v1ke = JSON.parse(readFileSync(join(LOCKED_DIR, 'knowledge-entry.json'), 'utf8'))
+  const uf = JSON.parse(readFileSync(join(DUAL_DIR, 'unknown-field-roundtrip.json'), 'utf8'))
+  assert.deepEqual(Object.keys(uf), [...KE_FIELDS, UNKNOWN_FIELD_NAME], 'unknown-field-roundtrip 字段序')
+  assert.equal(uf[UNKNOWN_FIELD_NAME], UNKNOWN_FIELD_VALUE, '确定性未知字段值')
+  const { [UNKNOWN_FIELD_NAME]: _x, ...ufKnown } = uf
+  assert.deepEqual(ufKnown, v1ke, '已知字段投影与 v1-locked/knowledge-entry.json 全等')
+  const sn = JSON.parse(readFileSync(join(DUAL_DIR, 'same-name-diff-source.json'), 'utf8'))
+  assert.ok(Array.isArray(sn) && sn.length === 2, '同名不同源两条成对')
+  for (const e of sn) assert.deepEqual(Object.keys(e), KE_FIELDS, '每条为完整 knowledge-entry 字段序')
+  assert.equal(sn[0].title, sn[1].title, '同 title（同名）')
+  assert.notEqual(sn[0].uid, sn[1].uid, '不同 uid（不同源）')
+  assert.notEqual(sn[0].change, sn[1].change, '不同 change（不同源）')
+  const sk = JSON.parse(readFileSync(join(DUAL_DIR, 'same-key-diff-summary.json'), 'utf8'))
+  assert.ok(Array.isArray(sk) && sk.length === 2, '同键异摘要两条成对')
+  for (const e of sk) assert.deepEqual(Object.keys(e), MIE_FIELDS, '每条为完整 module-index-event 字段序')
+  assert.deepEqual([sk[0].project, sk[0].module, sk[0].change], [sk[1].project, sk[1].module, sk[1].change], '同 (project, module, change) 键')
+  assert.notEqual(sk[0].summary, sk[1].summary, '异 summary')
+  assert.ok(sk[1].summary.endsWith(sk[0].summary), '对照侧 summary 由真实行确定性派生（派生前缀 + 原摘要）')
+  // 清单：3 样本按 path 码点升序 + 逐文件摘要 + aggregate 复算；自身不入清单
+  const manifest = JSON.parse(readFileSync(join(DUAL_DIR, 'SHA256SUMS.json'), 'utf8'))
+  assert.equal(manifest.version, 'v1'); assert.equal(manifest.algorithm, 'sha256')
+  assert.deepEqual(manifest.files.map((f) => f.path), [...DUAL_FILES].sort(), 'files 恰为 3 样本按 path 升序')
+  for (const f of manifest.files) assert.equal(f.sha256, sha256Hex(readFileSync(join(DUAL_DIR, f.path))), `sha256 复算：${f.path}`)
+  assert.equal(manifest.aggregate, sha256DigestManifest(manifest.files).aggregate, 'aggregate 复算一致')
+  // v1-locked 冻结未变：7 样本逐文件摘要复算通过且 aggregate 与冻结回执一致
+  const locked = JSON.parse(readFileSync(join(LOCKED_DIR, 'SHA256SUMS.json'), 'utf8'))
+  assert.deepEqual(locked.files.map((f) => f.path), [...LOCKED_FILES].sort(), 'v1-locked 7 样本清单未变')
+  for (const f of locked.files) assert.equal(f.sha256, sha256Hex(readFileSync(join(LOCKED_DIR, f.path))), `v1-locked 样本未改写：${f.path}`)
+  assert.ok(readFileSync(join(ROOT, 'docs', 'sillyspec', 'contracts', 'v1-locked-receipt.md'), 'utf8').includes(locked.aggregate), 'v1-locked aggregate 与冻结回执一致')
+})
+
+test('CLI contract-sample：三个新 kinds 真实输出与固化样本逐字节一致（CLI 复跑），报错路径明确', () => {
+  const ufFrozen = readFileSync(join(DUAL_DIR, 'unknown-field-roundtrip.json'), 'utf8')
+  const snFrozen = readFileSync(join(DUAL_DIR, 'same-name-diff-source.json'), 'utf8')
+  const skFrozen = readFileSync(join(DUAL_DIR, 'same-key-diff-summary.json'), 'utf8')
+  const v1ke = JSON.parse(readFileSync(join(LOCKED_DIR, 'knowledge-entry.json'), 'utf8'))
+  const sn = JSON.parse(snFrozen)
+  const sk = JSON.parse(skFrozen)
+  // 由固化样本反推最小真实来源夹具（蒸馏节段 + 已归档变更目录 + 模块 changelog 行）
+  const root = mk('kc-dual-')
+  const spec = join(root, '.sillyspec')
+  for (const chg of [v1ke.change, sn[0].change]) mkdirSync(join(spec, 'changes', 'archive', chg), { recursive: true })
+  mkdirSync(join(spec, 'knowledge', 'decisions'), { recursive: true })
+  writeFileSync(join(spec, 'knowledge', 'decisions', 'unmapped.md'), [
+    '# 决策知识 — unmapped', '',
+    sectionFromEntry(v1ke), sectionFromEntry(sn[0]), sectionFromEntry(sn[1]),
+  ].join('\n'))
+  mkdirSync(join(spec, 'docs', sk[0].project, 'modules'), { recursive: true })
+  writeFileSync(join(spec, 'docs', sk[0].project, 'modules', `${sk[0].module}.changelog.md`),
+    `# ${sk[0].module}.changelog\n\n| 日期 | 变更 | 摘要 |\n|---|---|---|\n| ${sk[0].date} | ${sk[0].change} | ${sk[0].summary} |\n`)
+  const runOut = (args) => {
+    const out = join(root, 'out', `${args[0]}.json`)
+    const r = runCli(spec, [...args, '--out', out], root)
+    assert.equal(r.status, 0, `CLI 失败：${r.stdout}${r.stderr}`)
+    return readFileSync(out, 'utf8')
+  }
+  assert.equal(runOut(['unknown-field-roundtrip', '--change', v1ke.change]), ufFrozen, 'unknown-field-roundtrip 复跑逐字节一致')
+  assert.equal(runOut(['same-name-diff-source', '--change', sn[0].change]), snFrozen, 'same-name-diff-source 复跑逐字节一致')
+  assert.equal(runOut(['same-key-diff-summary', '--change', sk[0].change]), skFrozen, 'same-key-diff-summary 复跑逐字节一致')
+  // 报错路径：同名对照缺失 / 未归档变更
+  const noMate = mk('kc-dual-nomate-')
+  const spec2 = join(noMate, '.sillyspec')
+  mkdirSync(join(spec2, 'changes', 'archive', '2026-12-20-no-mate'), { recursive: true })
+  mkdirSync(join(spec2, 'knowledge', 'decisions'), { recursive: true })
+  writeFileSync(join(spec2, 'knowledge', 'decisions', 'solo.md'), [
+    '## D-solo-1@v1 孤名条目', '状态：implemented', '变更：2026-12-20-no-mate', '锚点：未记录', '理由：无同名对照', '',
+  ].join('\n'))
+  const miss = runCli(spec2, ['same-name-diff-source', '--change', '2026-12-20-no-mate'], noMate)
+  assert.equal(JSON.parse(miss.stdout).error.code, 'same_name_counterpart_missing')
+  const bad = runCli(spec, ['same-key-diff-summary', '--change', '2026-12-20-not-archived'], root)
   assert.equal(JSON.parse(bad.stdout).error.code, 'archived_change_missing')
 })

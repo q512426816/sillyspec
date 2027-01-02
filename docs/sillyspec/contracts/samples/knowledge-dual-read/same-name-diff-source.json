@@ -1,0 +1,30 @@
+[
+  {
+    "uid": "D-unmapped-636@v1",
+    "kind": "decision",
+    "domain": "unmapped",
+    "version": 1,
+    "status": "implemented",
+    "title": "工具源码不可见验收环境为核心验收红线",
+    "summary": "验收环境：已安装 SillySpec CLI、已初始化业务仓库、正常项目文档、正常 Skill 和命令卡、正常 Git 环境，但 Agent 无法直接读取 SillySpec 实现源码；在该环境重跑全部验收测试；若 Agent 只能读 flow.js / master-cli.js / gates.js 等内部实现继续，判外部使用契约不完整。",
+    "change": "2026-12-24-agent-eval-harness",
+    "origin_id": "D-004@v1",
+    "supersedes": [],
+    "anchor": null,
+    "body_ref": ".sillyspec/knowledge/decisions/unmapped.md#D-unmapped-636@v1"
+  },
+  {
+    "uid": "D-unmapped-660@v1",
+    "kind": "decision",
+    "domain": "unmapped",
+    "version": 1,
+    "status": "implemented",
+    "title": "工具源码不可见验收环境为核心验收红线",
+    "summary": "专门验收环境：已安装 SillySpec CLI、已初始化业务仓库、正常项目文档、正常 Skill 和命令卡、正常 Git 环境，但 Agent 无法直接读取 SillySpec 实现源码；在该环境重跑上述全部测试。若 Agent 只能通过读 flow.js/master-cli.js/gates.js 等内部实现继续，说明外部使用契约仍不完整。",
+    "change": "2026-12-24-agent-workflow-efficiency",
+    "origin_id": "D-007@v1",
+    "supersedes": [],
+    "anchor": "flow.js/master-cli.js/gates.js",
+    "body_ref": ".sillyspec/knowledge/decisions/unmapped.md#D-unmapped-660@v1"
+  }
+]

@@ -8594,3 +8594,51 @@ superseded_by：FR-core-engine-437
 - 场景：隔离仓测试 — Given 扩 test/master-sync-main-tree-equivalence.test.mjs；Then MUST 覆盖历史树包含命中（复刻现场：main 祖先同树 + 之后叠新提交）+ 无历史同树负例；既有 5 用例 + r12 13 + branch-ops/c
 全文：.sillyspec/changes/archive/2026-12-29-master-sync-main-tree-equivalent-in-history-shortcut/requirements.md#FR-04
 最近确认：e0b7bbfa
+
+## FR-core-engine-2ex1busm merge driver 行类（INDEX / changelog）冲突阻断
+变更：2026-12-28-mm-t5-knowledge-gap
+状态：active
+摘要：三侧分歧报冲突；add-add 与 delete-modify 报冲突；非冲突语义保持
+依据决策：D-001@v1、D-004@v1
+场景正文：
+- 场景：三侧分歧报冲突 — Given INDEX 路由行或 changelog 变更行在同键上 base 有原值、ours 与 theirs 各自改为不同 payload/摘要；When 调用 `mergeKnowledgeSections({ kind: 'index'|'changelog', base, ours, theirs })`
+- 场景：add-add 与 delete-modify 报冲突 — Given 集群中同一键在 base 不存在且双侧各自新增不同 payload；或 base 存在该键、一侧删除而另一侧内容≠base；When 执行行类三方合并
+- 场景：非冲突语义保持 — Given 同键一方等于 base 另一方修改；或 base 无单侧新增；或单侧删除且对侧等于 base；或三侧字节相同；When 执行行类三方合并；Then MUST 取修改侧 / 保留新增 / 取删除 / 逐字透传，`conflicts` MUST 为空且输出与既有行为逐字节一致
+全文：.sillyspec/changes/archive/2026-12-28-mm-t5-knowledge-gap/requirements.md#FR-01
+最近确认：9a13947d
+
+## FR-core-engine-3e96mxu6 共享样本扩展——contract-sample 3 个新 kinds 与独立样本组
+变更：2026-12-28-mm-t5-knowledge-gap
+状态：active
+摘要：未知字段往返样本；同名不同源 / 同键异摘要样本；冻结样本不受影响
+依据决策：D-002@v1、D-003@v1
+场景正文：
+- 场景：未知字段往返样本 — Given 已归档变更存在蒸馏 knowledge-entry 条目；When 运行 `sillyspec knowledge contract-sample unknown-field-roundtrip --change <已归档变更>；Then 输出 MUST 为真实样本字段序 + 尾部 `x_contract_ext` 未知字段，与 `v1-locked/knowledge-entry.json` 同
+- 场景：同名不同源 / 同键异摘要样本 — Given 仓内存在真实同名不同源条目对（如 `D-unmapped-636@v1` 与 `D-unmapped-660@v1`）；When 运行 `contract-sample same-name-diff-source` / `same-key-diff-summary`；Then MUST 输出两条成对样本 JSON（同名条目同 title 不同 uid/change；同键事件同键异 summary），并由 `SHA256SUMS.jso
+- 场景：冻结样本不受影响 — Given `docs/sillyspec/contracts/samples/v1-locked/` 既有 7 样本与 `SHA256SUMS.json`；When 本变更完成后复算 v1-locked 清单；Then MUST 与 `v1-locked-receipt.md` 的 aggregate 一致、逐字节未变；`docs/sillyspec/spec-sync-con
+全文：.sillyspec/changes/archive/2026-12-28-mm-t5-knowledge-gap/requirements.md#FR-02
+最近确认：9a13947d
+
+## FR-core-engine-5z3t7psj 共享样本验证工具侧消费者与真实 Git 驱动/无驱动校验
+变更：2026-12-28-mm-t5-knowledge-gap
+状态：active
+摘要：共享样本驱动双形态消费者；真实 Git 驱动命中；无驱动时独立校验兜底
+依据决策：D-002@v1、D-004@v1
+场景正文：
+- 场景：共享样本驱动双形态消费者 — Given knowledge-dual-read 与 v1-locked 样本（含数字尾与哈希尾 UID）；When 各工具侧消费者解析样本条目；Then 身份（uid/change）与引用目标 MUST 一致解析，图谱边/绑定/迁域结果 MUST 保持原 uid，不得因双形态误判或丢边
+- 场景：真实 Git 驱动命中 — Given 临时 git 仓库通过 `installMergeDriver` 安装驱动并提交基线；When `git check-attr merge` 查询四类路径并执行真实 `git merge`；Then 四类路径 MUST 命中 `sillyspec-knowledge` / `sillyspec-index` / `sillyspec-changelog`；干
+- 场景：无驱动时独立校验兜底 — Given 临时 git 仓库不注册 `merge.*.driver`（无驱动环境）；When 真实 `git merge` 走默认文本合并后运行 `sillyspec knowledge validate` 与 doctor；Then `knowledge validate` MUST 报出异常并以非零退出码阻断；doctor MUST 报驱动未注册（三查状态）；无驱动场景证据与驱动命中场景分
+全文：.sillyspec/changes/archive/2026-12-28-mm-t5-knowledge-gap/requirements.md#FR-03
+最近确认：9a13947d
+
+## FR-core-engine-5adr1xpw T02 / T08 补证与证据报告
+变更：2026-12-28-mm-t5-knowledge-gap
+状态：active
+摘要：T02 两机 100+100；T08 空缓存重建两遍一致；证据报告可复跑
+依据决策：D-002@v1、D-004@v1
+场景正文：
+- 场景：T02 两机 100+100 — Given 两侧各 100 个不同变更名的确定性哈希 UID decision/FR 条目（由真实 mintHashId 计算）；When `mergeKnowledgeSections` 正反双向合并，并重复同向合并一次；Then 输出身份集合 MUST 恰为 200 条、无冲突；重复合并输出 MUST 逐字节零增量（幂等）；证据报告 MUST 含双侧操作摘要与重建摘要 sha256
+- 场景：T08 空缓存重建两遍一致 — Given A0 固定夹具 `test/fixtures/a0-baseline/module-index-snapshot.json`（768 条 / 114 条 `ql；When 连续两遍执行可重建路径（index rebuild / knowledge-graph 空缓存构建 / parseChangelogEntries）；Then 两遍归一化输出 MUST 逐字节一致；768 条与 114 条历史 `ql-` 行 MUST 逐条保全、人工摘要内容 MUST 不丢；证据报告 MUST 含逐条
+- 场景：证据报告可复跑 — Given 新测试文件 `test/knowledge-gap-shared-samples.test.mjs` / `knowledge-gap-driver-ci.te；When 按证据报告列出的复现命令执行；Then 测试 MUST 全绿且报告摘要 MUST 与复算一致
+全文：.sillyspec/changes/archive/2026-12-28-mm-t5-knowledge-gap/requirements.md#FR-04
+最近确认：9a13947d

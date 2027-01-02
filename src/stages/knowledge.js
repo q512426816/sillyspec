@@ -690,7 +690,7 @@ async function tryImportSubcommandImpl(importPath, moduleName) {
 
 // ── contract-sample（v1-locked 证据 / 差异兼容样本，2026-12-28-mm-t1-contract-data-format）──
 
-const CONTRACT_SAMPLE_KINDS = ['knowledge-entry', 'module-index-event', 'evidence', 'diff-delete', 'diff-rename', 'diff-retry', 'diff-unknown-field']
+const CONTRACT_SAMPLE_KINDS = ['knowledge-entry', 'module-index-event', 'evidence', 'diff-delete', 'diff-rename', 'diff-retry', 'diff-unknown-field', 'unknown-field-roundtrip', 'same-name-diff-source', 'same-key-diff-summary']
 
 /**
  * 解析 `git diff --name-status -z` 输出 → [{ status, oldPath, path }]。
@@ -831,6 +831,112 @@ async function buildArchivedDiffSample({ dir, archiveDir, kind, changeName }) {
 }
 
 /**
+ * 在已归档变更的真实蒸馏条目中挑选一条 knowledge-entry 样本来源
+ * （knowledge-entry / unknown-field-roundtrip 共用；决策优先 origin 命中原始 decisions.md 的条目）。
+ * @returns {Promise<{ chosen: { section: object, knowledgeFile: string }|null, rawDecisionsText: string }>}
+ */
+async function findArchivedKnowledgeEntry({ specBase, changeName }) {
+  const { splitKnowledgeSections } = await import('../decision-distill.js')
+  const { buildFrSectionRegex } = await import('../knowledge-id.js')
+  const rawPath = join(specBase, 'changes', 'archive', changeName, 'decisions.md')
+  const rawDecisionsText = existsSync(rawPath) ? readFileSync(rawPath, 'utf8') : ''
+  let rawIds = new Set()
+  if (rawDecisionsText) {
+    try { rawIds = new Set(splitKnowledgeSections(rawDecisionsText).sections.map((s) => s.id)) } catch {}
+  }
+  const dirs = [
+    { name: 'decisions', kind: 'decision', opts: {} },
+    { name: 'fr', kind: 'fr', opts: { sectionRegex: buildFrSectionRegex(), buildId: (n) => n } },
+  ]
+  let chosen = null
+  let fallback = null
+  for (const d of dirs) {
+    const rootDir = join(specBase, 'knowledge', d.name)
+    if (!existsSync(rootDir)) continue
+    for (const f of readdirSync(rootDir).sort()) {
+      if (!f.endsWith('.md')) continue
+      const content = readFileSync(join(rootDir, f), 'utf8')
+      const { sections } = splitKnowledgeSections(content, d.opts)
+      for (const s of sections) {
+        if ((s.change || '') !== changeName) continue
+        const cand = { section: s, knowledgeFile: `knowledge/${d.name}/${f}` }
+        if (d.kind === 'decision' && s.origin && rawIds.has(s.origin)) { chosen = cand; break }
+        if (!fallback) fallback = cand
+      }
+      if (chosen) break
+    }
+    if (chosen) break
+  }
+  return { chosen: chosen || fallback, rawDecisionsText }
+}
+
+/** 在模块 changelog（*.changelog.md）中找该归档变更的真实索引行（module-index-event / same-key-diff-summary 共用）。 */
+function findArchivedModuleChangelogLine({ specBase, changeName }) {
+  const docsDir = join(specBase, 'docs')
+  if (!existsSync(docsDir)) return null
+  for (const project of readdirSync(docsDir).sort()) {
+    const modulesDir = join(docsDir, project, 'modules')
+    if (!existsSync(modulesDir)) continue
+    for (const f of readdirSync(modulesDir).sort()) {
+      if (!f.endsWith('.changelog.md')) continue
+      const lines = readFileSync(join(modulesDir, f), 'utf8').split(/\r?\n/)
+      const line = lines.find((l) => l.includes(changeName))
+      if (line) return { project, module: f.replace(/\.changelog\.md$/, ''), line }
+    }
+  }
+  return null
+}
+
+/**
+ * same-name-diff-source：以归档变更的蒸馏条目为锚，找仓内同 title 不同源（uid 不同）的真实条目成对输出。
+ * 锚优先取该变更中首个有对照侧的真实条目（确定性遍历序）；找不到对照侧 → 明确报错。
+ */
+async function buildSameNameDiffSource({ specBase, changeName }) {
+  const { splitKnowledgeSections } = await import('../decision-distill.js')
+  const { buildFrSectionRegex } = await import('../knowledge-id.js')
+  const { buildKnowledgeEntrySample, buildSameNameDiffSourceSample } = await import('../knowledge-contract-sample.js')
+  const rawPath = join(specBase, 'changes', 'archive', changeName, 'decisions.md')
+  const rawDecisionsText = existsSync(rawPath) ? readFileSync(rawPath, 'utf8') : ''
+  const dirs = [
+    { name: 'decisions', opts: {} },
+    { name: 'fr', opts: { sectionRegex: buildFrSectionRegex(), buildId: (n) => n } },
+  ]
+  const all = []
+  for (const d of dirs) {
+    const rootDir = join(specBase, 'knowledge', d.name)
+    if (!existsSync(rootDir)) continue
+    for (const f of readdirSync(rootDir).sort()) {
+      if (!f.endsWith('.md')) continue
+      const { sections } = splitKnowledgeSections(readFileSync(join(rootDir, f), 'utf8'), d.opts)
+      for (const s of sections) all.push({ section: s, knowledgeFile: `knowledge/${d.name}/${f}` })
+    }
+  }
+  const entryOf = (c, raw = '') => buildKnowledgeEntrySample({ section: c.section, rawDecisionsText: raw, knowledgeFile: c.knowledgeFile, projectPrefix: '.sillyspec' })
+  for (const a of all) {
+    if ((a.section.change || '') !== changeName) continue
+    const anchor = entryOf(a, rawDecisionsText)
+    const mate = all.find((c) => c !== a && (c.section.title || '') !== '' && c.section.title === a.section.title && entryOf(c).uid !== anchor.uid)
+    if (mate) return { sample: buildSameNameDiffSourceSample({ entries: [anchor, entryOf(mate)] }) }
+  }
+  return { error: { code: 'same_name_counterpart_missing', change: changeName, message: `已归档变更 ${changeName} 的蒸馏条目找不到同 title 不同源的真实对照条目，无法产出 same-name-diff-source 样本` } }
+}
+
+/**
+ * same-key-diff-summary：真实 module-index-event（来自归档变更 changelog 行）+ 确定性派生对照侧
+ * （同 project/module/change 键、异 summary；仓内无现成同键异摘要数据，README 注明构造口径）。
+ */
+async function buildSameKeyDiffSummary({ specBase, changeName }) {
+  const found = findArchivedModuleChangelogLine({ specBase, changeName })
+  if (!found) {
+    return { error: { code: 'module_index_event_missing', change: changeName, message: '模块 changelog 未找到该变更索引行（same-key-diff-summary 需要真实行作锚）' } }
+  }
+  const { buildModuleIndexEventSample, buildSameKeyDiffSummarySample } = await import('../knowledge-contract-sample.js')
+  const event = buildModuleIndexEventSample(found)
+  const derived = { ...event, summary: `[same-key-diff-summary-derived] ${event.summary}` }
+  return { sample: buildSameKeyDiffSummarySample({ events: [event, derived] }) }
+}
+
+/**
  * @param {string[]} args - filteredArgs.slice(1)（去掉 'knowledge'）
  * @param {string} dir - 项目根目录
  * @param {object} opts - { specDir }
@@ -854,7 +960,7 @@ export async function cmdKnowledge(args, dir, opts = {}) {
       '  propose --title "..." [--body "<文本>" | --body-file <路径>] [--category <名>] [--from <来源>]   提议新知识（长中文正文用 --body-file 从文件读正文，绕开命令行传参）',
       '  accept --id proposed/<slug> [--file <目标>] [--dry-run]   合并待审提议为正式知识（用户确认后执行；category 有效时可省 --file 自动路由）',
       '  index rebuild  双形态重算 knowledge/INDEX.md 路由行（decisions + FR 需求索引；幂等）',
-      '  contract-sample <knowledge-entry|module-index-event|evidence|diff-delete|diff-rename|diff-retry|diff-unknown-field> --change <已归档变更> [--out <path>]  契约真实样本（knowledge-entry/module-index-event 为 v1-draft 历史层，其余为 v1-locked 样本）',
+      '  contract-sample <knowledge-entry|module-index-event|evidence|diff-delete|diff-rename|diff-retry|diff-unknown-field|unknown-field-roundtrip|same-name-diff-source|same-key-diff-summary> --change <已归档变更> [--out <path>]  契约真实样本（knowledge-entry/module-index-event 为 v1-draft 历史层，evidence/diff-* 为 v1-locked 样本，后三者为 knowledge-dual-read 双读补缺样本）',
       '  renumber [--dry-run|--apply] [--duplicates]  存量决策号迁移 / 撞号人工修复（--duplicates：dry-run 出计划，--apply 按文件原子写）',
       '  redomain-unmapped [--face decisions|fr] [--apply]  unmapped 停车场存量批量清偿（文件锚/覆盖面投票目标域；dry-run 先行）',
       '  distill-backfill [--apply] [--change <名>]  对已归档变更完整重跑决策蒸馏（蒸馏规则变更后的存量回填；dry-run 先行）',
@@ -1114,67 +1220,31 @@ export async function cmdKnowledge(args, dir, opts = {}) {
           output(false, {}, { code: 'archived_change_missing', change: changeName, message: `样本来源必须是已归档变更（changes/archive/${changeName} 不存在）——MUST NOT 用未归档变更或手造样本` })
           return
         }
-        const { buildKnowledgeEntrySample, buildModuleIndexEventSample } = await import('../knowledge-contract-sample.js')
+        const { buildKnowledgeEntrySample, buildModuleIndexEventSample, buildUnknownFieldRoundtripSample } = await import('../knowledge-contract-sample.js')
         let sample
-        if (kind === 'knowledge-entry') {
-          const { splitKnowledgeSections } = await import('../decision-distill.js')
-          const { buildFrSectionRegex } = await import('../knowledge-id.js')
-          const rawPath = join(specBase, 'changes', 'archive', changeName, 'decisions.md')
-          const rawDecisionsText = existsSync(rawPath) ? readFileSync(rawPath, 'utf8') : ''
-          let rawIds = new Set()
-          if (rawDecisionsText) {
-            try { rawIds = new Set(splitKnowledgeSections(rawDecisionsText).sections.map((s) => s.id)) } catch {}
-          }
-          const dirs = [
-            { name: 'decisions', kind: 'decision', opts: {} },
-            { name: 'fr', kind: 'fr', opts: { sectionRegex: buildFrSectionRegex(), buildId: (n) => n } },
-          ]
-          let chosen = null
-          let fallback = null
-          for (const d of dirs) {
-            const rootDir = join(specBase, 'knowledge', d.name)
-            if (!existsSync(rootDir)) continue
-            for (const f of readdirSync(rootDir).sort()) {
-              if (!f.endsWith('.md')) continue
-              const content = readFileSync(join(rootDir, f), 'utf8')
-              const { sections } = splitKnowledgeSections(content, d.opts)
-              for (const s of sections) {
-                if ((s.change || '') !== changeName) continue
-                const cand = { section: s, knowledgeFile: `knowledge/${d.name}/${f}` }
-                if (d.kind === 'decision' && s.origin && rawIds.has(s.origin)) { chosen = cand; break }
-                if (!fallback) fallback = cand
-              }
-              if (chosen) break
-            }
-            if (chosen) break
-          }
-          chosen = chosen || fallback
+        if (kind === 'knowledge-entry' || kind === 'unknown-field-roundtrip') {
+          const { chosen, rawDecisionsText } = await findArchivedKnowledgeEntry({ specBase, changeName })
           if (!chosen) {
             output(false, {}, { code: 'distilled_entry_missing', change: changeName, message: '知识库未找到该变更的蒸馏条目（样本来源三件齐备要求：原始决策 / 蒸馏条目 / changelog 行）' })
             return
           }
-          sample = buildKnowledgeEntrySample({ section: chosen.section, rawDecisionsText, knowledgeFile: chosen.knowledgeFile, projectPrefix: '.sillyspec' })
+          const entrySample = buildKnowledgeEntrySample({ section: chosen.section, rawDecisionsText, knowledgeFile: chosen.knowledgeFile, projectPrefix: '.sillyspec' })
+          sample = kind === 'unknown-field-roundtrip' ? buildUnknownFieldRoundtripSample({ entrySample }) : entrySample
+        } else if (kind === 'same-name-diff-source') {
+          const r = await buildSameNameDiffSource({ specBase, changeName })
+          if (r.error) { output(false, {}, r.error); return }
+          sample = r.sample
         } else if (kind === 'module-index-event') {
-          const docsDir = join(specBase, 'docs')
-          let found = null
-          if (existsSync(docsDir)) {
-            for (const project of readdirSync(docsDir).sort()) {
-              const modulesDir = join(docsDir, project, 'modules')
-              if (!existsSync(modulesDir)) continue
-              for (const f of readdirSync(modulesDir).sort()) {
-                if (!f.endsWith('.changelog.md')) continue
-                const lines = readFileSync(join(modulesDir, f), 'utf8').split(/\r?\n/)
-                const line = lines.find((l) => l.includes(changeName))
-                if (line) { found = { project, module: f.replace(/\.changelog\.md$/, ''), line }; break }
-              }
-              if (found) break
-            }
-          }
+          const found = findArchivedModuleChangelogLine({ specBase, changeName })
           if (!found) {
             output(false, {}, { code: 'module_index_event_missing', change: changeName, message: '模块 changelog 未找到该变更索引行（样本三件齐备要求）' })
             return
           }
           sample = buildModuleIndexEventSample(found)
+        } else if (kind === 'same-key-diff-summary') {
+          const r = await buildSameKeyDiffSummary({ specBase, changeName })
+          if (r.error) { output(false, {}, r.error); return }
+          sample = r.sample
         } else if (kind === 'evidence') {
           const r = await buildArchivedEvidenceSample({ archiveDir: join(specBase, 'changes', 'archive', changeName), changeName })
           if (r.error) { output(false, {}, r.error); return }

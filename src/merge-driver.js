@@ -18,10 +18,11 @@
  *   冲突组就地保留 ours 段 theirs 段并包 `<<<<<<< ours / ======= / >>>>>>> theirs` 标记（标记置于条目外）；dup-global 冲突组
  *   按 ours 骨架中首个成员的位置就地展开（D-016@v1 故障面）。纯函数 → 同 (base, ours, theirs) 三元组多次运行字节一致；
  *   不重排既有行避免 merge 噪音 diff。
- * index kind：`## 段` 内路由行按「关键词串→路径」key 并集，非路由行按整行 key；同 key 异 payload 一方==base 取另一方，
- *   否则 ours 优先，不记冲突（展示级差异，D-005）；不做词表派生（D-unmapped-197 否决一致）。
+ * index kind：`## 段` 内路由行按「关键词串→路径」key 并集，非路由行按整行 key；同 key 三方裁决——一方==base 取另一方，
+ *   三侧分歧 / add-add 异 payload / delete-modify → 行级冲突标记 + conflicts + exit 1（D-001@v1，取代旧 ours 优先）；
+ *   不做词表派生（D-unmapped-197 否决一致）。
  * changelog kind：frontmatter + 标题取 ours；变更行（模块变更索引表格 / 列表行，按变更名整格识别）按变更名 key 并集，
- *   同名异摘要一方==base 取另一方否则 ours 优先不记冲突；输出按（日期，变更名）排序（读侧 module-changelog 本就排序）。
+ *   同变更名异摘要同冲突口径（三侧分歧报冲突阻断，冲突块随变更行参与排序且块内三行相邻不拆散）；输出按（日期，变更名）排序（读侧 module-changelog 本就排序）。
  * 无损贯穿标准（设计目标 7）：两侧每一条独立记录在输出中恰有一条同身份键对应（冲突组成对保留）；身份 / 归属不确定
  *   必须显式报告，MUST NOT 静默覆盖。
  * runMergeDriver：读 %O %A %B → parsed=false（decision/fr 非空文件切段为零）时 driver 不写自身并集产物，改为
@@ -282,12 +283,14 @@ const changeRowKey = (line) => {
 const dateOf = (name) => Number((String(name).match(/\d/g) || []).slice(0, 8).join('') || 0)
 
 /**
- * index / changelog 行级并集（纯函数）。语义行（路由行 / 变更行）按 key 三方裁决——同 key 异 payload：
- * 一方等于 base 取另一方，否则 ours 优先，不记冲突（展示级差异，D-005）；单侧删除取删除。
- * 非语义行（frontmatter / 标题 / 注释 / 空行）逐字透传 ours 原样，不参与去重（空行与 --- 不会被折叠）；
- * theirs 独有的非空非语义行（新节标题 / 注释）与新增语义行按 theirs 原序追加到末尾。
+ * index / changelog 行级并集（纯函数）。语义行（路由行 / 变更行）按 key 三方裁决（D-001@v1）：
+ * 一方等于 base 取另一方；单侧新增保留；单侧删除且对侧未动取删除；三侧分歧（modify）、add-add 异 payload、
+ * delete-modify → 记冲突并输出 `<<<<<<< ours` / `=======` / `>>>>>>> theirs` 三行闭合行级冲突块（取代旧 ours 优先静默择一侧）。
+ * 冲突块在该 key 的 ours 骨架首次出现处就地展开（无 ours 骨架成员时追加末尾）；changelog 冲突块随该变更行参与
+ * （日期，变更名）排序且块内三行保持相邻不拆散。非语义行（frontmatter / 标题 / 注释 / 空行）逐字透传 ours 原样，
+ * 不参与去重（空行与 --- 不会被折叠）；theirs 独有的非空非语义行（新节标题 / 注释）与新增语义行按 theirs 原序追加到末尾。
  * changelog 的变更行输出按（日期，变更名）排序（读侧 module-changelog 本就排序）；index 不排序。
- * @returns {{ parsed: boolean, content: string, conflicts: never[] }}
+ * @returns {{ parsed: boolean, content: string, conflicts: Array<{key:string, kind:string}> }}
  */
 function mergeLineKind({ kind, base, ours, theirs }) {
   // 零改动逐字透传（第二轮复核附带）：三侧字节相同 → 原样返回（保留原行尾与排版）
@@ -300,50 +303,97 @@ function mergeLineKind({ kind, base, ours, theirs }) {
   for (const l of O) { const k = keyOf(l); if (k && !oSem.has(k)) oSem.set(k, l) }
   for (const l of T) { const k = keyOf(l); if (k && !tSem.has(k)) tSem.set(k, l) }
   const oNonSem = new Set(O.filter((l) => !keyOf(l) && l.trim()))
-  const out = []
+  const conflicts = []
+  const conflictKey = (k) => (kind === 'changelog' ? k.slice(1) : k)
+  const renderConflict = (oLine, tLine) => {
+    const lines = ['<<<<<<< ours']
+    if (oLine !== null) lines.push(oLine)
+    lines.push('=======')
+    if (tLine !== null) lines.push(tLine)
+    lines.push('>>>>>>> theirs')
+    return lines.join('\n')
+  }
+  // 逐 key 三方裁决（D-001@v1）
+  const decision = new Map() // k → { action: 'keep'|'delete'|'conflict', text?: string }
+  const allKeys = new Set([...bSem.keys(), ...oSem.keys(), ...tSem.keys()])
+  for (const k of allKeys) {
+    const b = bSem.get(k), o = oSem.get(k), t = tSem.get(k)
+    if (b !== undefined && o !== undefined && t !== undefined) {
+      if (o === t) decision.set(k, { action: 'keep', text: o })
+      else if (o === b) decision.set(k, { action: 'keep', text: t })
+      else if (t === b) decision.set(k, { action: 'keep', text: o })
+      else {
+        decision.set(k, { action: 'conflict', text: renderConflict(o, t) })
+        conflicts.push(conflict(conflictKey(k), 'modify'))
+      }
+    } else if (b === undefined && o !== undefined && t !== undefined) {
+      if (o === t) decision.set(k, { action: 'keep', text: o })
+      else {
+        decision.set(k, { action: 'conflict', text: renderConflict(o, t) })
+        conflicts.push(conflict(conflictKey(k), 'add-add'))
+      }
+    } else if (b === undefined && o !== undefined) {
+      decision.set(k, { action: 'keep', text: o })           // base 无、ours 单侧新增
+    } else if (b === undefined && t !== undefined) {
+      decision.set(k, { action: 'keep', text: t })           // base 无、theirs 单侧新增
+    } else if (o !== undefined) {                             // base 有、theirs 删除
+      if (o === b) decision.set(k, { action: 'delete' })
+      else {
+        decision.set(k, { action: 'conflict', text: renderConflict(o, null) })
+        conflicts.push(conflict(conflictKey(k), 'delete-modify'))
+      }
+    } else if (t !== undefined) {                             // base 有、ours 删除
+      if (t === b) decision.set(k, { action: 'delete' })
+      else {
+        decision.set(k, { action: 'conflict', text: renderConflict(null, t) })
+        conflicts.push(conflict(conflictKey(k), 'delete-modify'))
+      }
+    } else {
+      decision.set(k, { action: 'delete' })                   // 双侧删除
+    }
+  }
+  // ours 骨架：非语义行逐字透传；语义行按裁决就地输出（冲突块在该 key 首次出现位置就地展开）
+  const out = [] // { text, change: string|null }
   const seen = new Set()
+  const changeOf = (k) => (kind === 'changelog' ? k.slice(1) : null)
   for (const l of O) {
     const k = keyOf(l)
-    if (!k) { out.push(l); continue }                       // 非语义行逐字透传
+    if (!k) { out.push({ text: l, change: null }); continue }
     if (seen.has(k)) continue                              // ours 内重复语义行去重
     seen.add(k)
-    if (oSem.get(k) === l && bSem.get(k) === l && tSem.has(k) && tSem.get(k) !== l) out.push(tSem.get(k)) // ours==base 取 theirs
-    else out.push(l)                                       // 其余 ours 优先
+    const d = decision.get(k)
+    if (!d || d.action === 'delete') continue
+    out.push({ text: d.text, change: changeOf(k) })
   }
-  // theirs 独有：语义行（base 无 ours 无）或非空非语义行（新节标题 / 注释）按原序追加
+  // theirs 独有：语义行（单侧新增、或 ours 删除的 delete-modify 冲突块）与非空非语义行（新节标题 / 注释）按原序追加
   const extra = []
   for (const l of T) {
     const k = keyOf(l)
-    if (k) { if (!seen.has(k) && !bSem.has(k)) { extra.push(l); seen.add(k) } continue }
-    if (l.trim() && !oNonSem.has(l) && !extra.includes(l)) extra.push(l)
-  }
-  // theirs 删除（base 有、ours 未动、theirs 无）→ 取删除
-  for (const [k, bl] of bSem) {
-    if (oSem.get(k) === bl && !tSem.has(k)) { const i = out.indexOf(bl); if (i >= 0) out.splice(i, 1) }
+    if (k) {
+      if (seen.has(k)) continue
+      seen.add(k)
+      const d = decision.get(k)
+      if (!d || d.action === 'delete') continue
+      extra.push({ text: d.text, change: changeOf(k) })
+      continue
+    }
+    if (l.trim() && !oNonSem.has(l) && !extra.some((e) => e.text === l)) extra.push({ text: l, change: null })
   }
   let content
   if (kind === 'changelog') {
-    const isChange = (l) => keyOf(l) !== null
-    const rows = [...out.filter(isChange), ...extra.filter(isChange)].sort((a, b) => {
-      const ka = keyOf(a).slice(1), kb = keyOf(b).slice(1)
-      return dateOf(ka) - dateOf(kb) || ka.localeCompare(kb)
-    })
-    const skeleton = out.filter((l) => !isChange(l))
-    const firstIdx = out.findIndex(isChange)
-    // 变更行放回首个变更行原位置；无则追加末尾（frontmatter / 表头 / 非变更行保持 ours 原序）
-    let inserted = 0
-    const merged = []
-    for (let i = 0; i < out.length; i++) {
-      if (i === firstIdx) { merged.push(...rows); inserted = 1 }
-      if (!isChange(out[i])) merged.push(out[i])
-    }
-    if (!inserted) merged.push(...rows)
-    content = [...merged, ...extra.filter((l) => !isChange(l))].join('\n')
+    const rows = [...out.filter((u) => u.change !== null), ...extra.filter((u) => u.change !== null)]
+      .sort((a, b) => dateOf(a.change) - dateOf(b.change) || a.change.localeCompare(b.change))
+    const skeleton = out.filter((u) => u.change === null)
+    const firstIdx = out.findIndex((u) => u.change !== null)
+    // 变更行（含冲突块）放回首个变更行原位置；无则追加末尾（frontmatter / 表头 / 非变更行保持 ours 原序）
+    const insertAt = firstIdx < 0 ? skeleton.length : firstIdx
+    const merged = [...skeleton.slice(0, insertAt), ...rows, ...skeleton.slice(insertAt)]
+    content = [...merged, ...extra.filter((u) => u.change === null)].map((u) => u.text).join('\n')
   } else {
-    content = [...out, ...extra].join('\n')
+    content = [...out, ...extra].map((u) => u.text).join('\n')
   }
   if (content && !content.endsWith('\n')) content += '\n'
-  return { parsed: true, content, conflicts: [] }
+  return { parsed: true, content, conflicts }
 }
 
 /**

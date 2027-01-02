@@ -9,7 +9,7 @@
  * 5. 双侧真矛盾静默择一——MUST 两段保留 + 条目外标记 + exit 1
  * 6. 非确定性输出——同输入多次运行字节不一致
  * 7. 解析失败被当空文件输出空并集冒充成功——MUST 可区分并退回 git merge-file
- * 8. index / changelog 行级并集：同 key 异 payload 无裁决、changelog 输出乱序
+ * 8. index / changelog 行级并集：三侧分歧 / add-add 异 payload / delete-modify 报冲突阻断（D-001@v1）、changelog 输出乱序
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -136,7 +136,7 @@ test('fr kind：哈希尾条目并集 + 撞号 dup-global（形态③内联：FR
   assert.ok(r2.conflicts.some((c) => c.kind === 'dup-global'), 'FR 哈希尾同号不同变更 → dup-global')
 })
 
-test('index kind：路由行按「关键词→路径」key 并集；同 key 异 payload 一方==base 取另一方否则 ours 优先；不记冲突', () => {
+test('index kind：路由行按「关键词→路径」key 三方裁决；三侧分歧 / add-add / delete-modify 报冲突阻断（D-001@v1）', () => {
   const base = '# Knowledge Index\n\n## Decisions\n- core|决策 → [decisions/core.md](decisions/core.md)\n'
   const ours = `${base}- added|ours → [decisions/a.md](decisions/a.md)\n`
   const theirs = `# Knowledge Index\n\n## Decisions\n- core|决策 → [decisions/core.md](decisions/core.md#D-001)\n- added|theirs → [decisions/t.md](decisions/t.md)\n`
@@ -144,12 +144,37 @@ test('index kind：路由行按「关键词→路径」key 并集；同 key 异 
   assert.equal(r.conflicts.length, 0)
   assert.ok(r.content.includes('decisions/a.md') && r.content.includes('decisions/t.md'), '两侧新增路由行都保留')
   assert.ok(r.content.includes('core.md#D-001'), '同 key（core|决策→core.md）ours==base 取 theirs 的锚更新')
-  const r2 = run(base, ours.replace('decisions/a.md', 'decisions/a.md#x'), theirs, 'index')
-  assert.ok(r2.content.includes('decisions/a.md#x'), '同 key 双侧异 payload → ours 优先')
-  assert.equal(r2.conflicts.length, 0, 'index kind 不记冲突')
+  // 三侧分歧（ours 与 theirs 各自改为不同锚）→ modify 冲突块就地展开 + conflicts 非空
+  const o3 = base.replace('core.md)', 'core.md#o)')
+  const t3 = base.replace('core.md)', 'core.md#t)')
+  const r2 = run(base, o3, t3, 'index')
+  assert.equal(r2.conflicts.length, 1, '三侧分歧记冲突')
+  assert.equal(r2.conflicts[0].kind, 'modify')
+  assert.equal(r2.conflicts[0].key, 'core|决策→decisions/core.md')
+  const L = r2.content.split('\n')
+  const lo = L.indexOf('<<<<<<< ours'), eq = L.indexOf('======='), gt = L.indexOf('>>>>>>> theirs')
+  assert.ok(lo >= 0 && eq > lo && gt > eq, '三行闭合标记')
+  assert.ok(L.slice(lo + 1, eq).some((l) => l.includes('core.md#o')), 'ours 行在冲突块上侧')
+  assert.ok(L.slice(eq + 1, gt).some((l) => l.includes('core.md#t')), 'theirs 行在冲突块下侧')
+  // add-add 异 payload（base 无该 key，双侧新增同 key 不同锚）→ add-add 冲突
+  const oAdd = `${base}- new|k → [decisions/n.md](decisions/n.md#o)\n`
+  const tAdd = `${base}- new|k → [decisions/n.md](decisions/n.md#t)\n`
+  const r3 = run(base, oAdd, tAdd, 'index')
+  assert.equal(r3.conflicts.length, 1)
+  assert.equal(r3.conflicts[0].kind, 'add-add')
+  assert.ok(r3.content.includes('<<<<<<< ours') && r3.content.includes('decisions/n.md#o') && r3.content.includes('decisions/n.md#t'), 'add-add 双方原文成对保留')
+  // delete-modify（ours 删 key / theirs 改该 key）→ delete-modify 冲突，删除侧空块闭合、修改侧原文不丢
+  const tMod = base.replace('core.md)', 'core.md#D-001)')
+  const r4 = run(base, '# Knowledge Index\n\n## Decisions\n', tMod, 'index')
+  assert.equal(r4.conflicts.length, 1)
+  assert.equal(r4.conflicts[0].kind, 'delete-modify')
+  const L4 = r4.content.replace(/\n$/, '').split('\n')
+  const lo4 = L4.indexOf('<<<<<<< ours'), eq4 = L4.indexOf('======='), gt4 = L4.indexOf('>>>>>>> theirs')
+  assert.ok(lo4 >= 0 && eq4 === lo4 + 1, '删除侧空块：<<<<<<< ours 后直接 =======')
+  assert.ok(gt4 > eq4 && L4.slice(eq4 + 1, gt4).some((l) => l.includes('core.md#D-001')), '修改侧原文保留')
 })
 
-test('changelog kind：按变更名去重并集，输出按（日期，变更名）排序，frontmatter 与标题取 ours', () => {
+test('changelog kind：按变更名 key 三方裁决；同名异摘要三侧分歧报冲突且块随（日期，变更名）排序不拆散', () => {
   const fm = '---\nauthor: t\n---\n# core-engine 变更索引（changelog sidecar）\n\n'
   const base = `${fm}| 日期 | 变更名 | 摘要 |\n|---|---|---|\n| 2026-12-01 | 2026-12-01-aaa | 甲 |\n`
   const ours = `${base}| 2026-12-18 | 2026-12-18-ccc | 丙 |\n`
@@ -159,9 +184,26 @@ test('changelog kind：按变更名去重并集，输出按（日期，变更名
   assert.ok(r.content.startsWith(fm), 'frontmatter + 标题取 ours')
   const order = ['2026-12-01-aaa', '2026-12-10-bbb', '2026-12-18-ccc'].map((n) => r.content.indexOf(n))
   assert.ok(order[0] < order[1] && order[1] < order[2], `按（日期，变更名）升序（位置 ${JSON.stringify(order)}）`)
+  // 同名异摘要（base 无、双侧新增不同）→ add-add 冲突块整体参与排序且块内行相邻
   const r2 = run(base, ours, `${base}| 2026-12-18 | 2026-12-18-ccc | 乙改 |\n`, 'changelog')
-  assert.equal((r2.content.match(/2026-12-18-ccc/g) || []).length, 1, '同名去重留一份')
-  assert.ok(r2.content.includes('丙'), '同名异摘要 ours 优先')
+  assert.equal(r2.conflicts.length, 1, '同名异摘要记冲突')
+  assert.equal(r2.conflicts[0].kind, 'add-add')
+  const L = r2.content.replace(/\n$/, '').split('\n')
+  const lo = L.indexOf('<<<<<<< ours'), eq = L.indexOf('======='), gt = L.indexOf('>>>>>>> theirs')
+  assert.ok(lo >= 0 && eq === lo + 2 && gt === eq + 2, '块内三行相邻不拆散')
+  assert.ok(L[lo + 1].includes('丙') && L[lo + 3].includes('乙改'), '双方摘要分列上下两侧')
+  assert.ok(L.findIndex((l) => l.includes('2026-12-01-aaa')) < lo, '冲突块随变更行排在其日期位置（2026-12-01 之后）')
+  // 三侧分歧（base 有、ours 与 theirs 各改为不同摘要）→ modify 冲突；theirs==base 单侧修改取 ours 无冲突
+  const base3 = `${base}| 2026-12-18 | 2026-12-18-ccc | 甲 |\n`
+  const ours3 = base3.replace('2026-12-18-ccc | 甲 |', '2026-12-18-ccc | 丙 |')
+  const theirs3 = base3.replace('2026-12-18-ccc | 甲 |', '2026-12-18-ccc | 乙改 |')
+  const r3 = run(base3, ours3, base3, 'changelog')
+  assert.equal(r3.conflicts.length, 0, 'theirs==base 取 ours（单侧修改无冲突）')
+  assert.ok(r3.content.includes('| 丙 |'))
+  const r4 = run(base3, ours3, theirs3, 'changelog')
+  assert.equal(r4.conflicts.length, 1)
+  assert.equal(r4.conflicts[0].kind, 'modify')
+  assert.equal(r4.conflicts[0].key, '2026-12-18-ccc')
 })
 
 test('runMergeDriver：干净并集写 %A exit 0；冲突写带标记 %A exit 1；解析失败走真实 git merge-file 兜底', () => {

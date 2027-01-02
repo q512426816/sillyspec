@@ -211,3 +211,53 @@ export function sha256DigestManifest(files) {
   for (const e of entries) h.update(`${e.path}\t${e.sha256}\n`, 'utf8')
   return { version: 'v1', algorithm: 'sha256', files: entries, aggregate: h.digest('hex') }
 }
+
+// ── knowledge-dual-read 双读补缺样本（2026-12-28-mm-t5-knowledge-gap，D-003@v1）──
+// 独立样本组 docs/sillyspec/contracts/samples/knowledge-dual-read/ 的纯函数构造器；
+// 样本由 CLI 真实输出固化（MUST NOT 手写），不改 v1-locked 已冻结 7 样本与清单。
+
+/**
+ * 未知字段往返样本：真实 knowledge-entry 样本尾部注入确定性未知字段 x_contract_ext（已知字段序不变）。
+ * 消费方 MUST 忽略未知字段并按已知字段投影还原（契约 §4.2「未知字段」兼容语义）。
+ * @param {{ entrySample: object }} args 真实 knowledge-entry 样本（buildKnowledgeEntrySample 输出）
+ * @returns {object} 字段序 = 原样本字段序 + 尾部 [UNKNOWN_FIELD_NAME]: UNKNOWN_FIELD_VALUE
+ */
+export function buildUnknownFieldRoundtripSample({ entrySample }) {
+  if (!entrySample || typeof entrySample !== 'object' || Array.isArray(entrySample)) {
+    throw new Error('unknown-field-roundtrip: entrySample 必须是真实 knowledge-entry 样本对象')
+  }
+  return { ...entrySample, [UNKNOWN_FIELD_NAME]: UNKNOWN_FIELD_VALUE }
+}
+
+/**
+ * 同名不同源样本：两条真实同名不同源 knowledge-entry 成对输出（同 title、不同 uid）。
+ * @param {{ entries: Array<object> }} args 两条真实 knowledge-entry 样本
+ * @returns {Array<object>} [条目一, 条目二]（保持入参序）
+ */
+export function buildSameNameDiffSourceSample({ entries }) {
+  const list = Array.isArray(entries) ? entries : []
+  if (list.length !== 2 || !list[0] || !list[1] || typeof list[0] !== 'object' || typeof list[1] !== 'object') {
+    throw new Error('same-name-diff-source: 需要两条真实 knowledge-entry 样本')
+  }
+  const [a, b] = list
+  if (!a.title || a.title !== b.title) throw new Error('same-name-diff-source: 两条条目必须同 title（同名）')
+  if (a.uid === b.uid) throw new Error('same-name-diff-source: 两条条目 uid 必须不同（不同源）')
+  return [a, b]
+}
+
+/**
+ * 同键异摘要样本：两条同 (project, module, change) 键、不同 summary 的 module-index-event 成对输出。
+ * @param {{ events: Array<object> }} args 两条 module-index-event 样本
+ * @returns {Array<object>} [事件一, 事件二]（保持入参序）
+ */
+export function buildSameKeyDiffSummarySample({ events }) {
+  const list = Array.isArray(events) ? events : []
+  if (list.length !== 2 || !list[0] || !list[1] || typeof list[0] !== 'object' || typeof list[1] !== 'object') {
+    throw new Error('same-key-diff-summary: 需要两条 module-index-event 样本')
+  }
+  const [a, b] = list
+  const keyOf = (e) => JSON.stringify([e.project, e.module, e.change])
+  if (keyOf(a) !== keyOf(b)) throw new Error('same-key-diff-summary: 两条事件必须同 (project, module, change) 键')
+  if (a.summary === b.summary) throw new Error('same-key-diff-summary: 两条事件 summary 必须不同（异摘要）')
+  return [a, b]
+}
